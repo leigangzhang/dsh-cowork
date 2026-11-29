@@ -74,6 +74,7 @@ export function ViewerHeader({
 }: ViewerHeaderProps): ReactElement {
   const [menuOpen, setMenuOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuId = useId()
 
@@ -82,16 +83,32 @@ export function ViewerHeader({
     if (restoreFocus) triggerRef.current?.focus()
   }
 
-  // A pointer outside the trigger + surface closes the menu. Escape is the
-  // shared menu's own contract: it calls `onClose`, which restores the trigger.
+  // A pointer outside the trigger + surface closes the menu; Escape closes it
+  // from anywhere, because the trigger (not only the surface) can own the focus.
+  // The shared menu stops its own Escape from reaching this listener.
   useEffect(() => {
     if (!menuOpen) return
     const close = (event: PointerEvent): void => {
       if (wrapRef.current !== null && event.target instanceof Node && wrapRef.current.contains(event.target)) return
       setMenuOpen(false)
     }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      closeMenu(true)
+    }
     document.addEventListener('pointerdown', close)
-    return () => { document.removeEventListener('pointerdown', close) }
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menuOpen])
+
+  // The first item takes focus once the surface is painted, matching the panel
+  // menu; Escape and the arrow keys then belong to the surface.
+  useEffect(() => {
+    if (!menuOpen) return
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
   }, [menuOpen])
 
   const runMenu = (action: () => void): void => {
@@ -181,6 +198,7 @@ export function ViewerHeader({
           <Menu
             open={menuOpen}
             id={menuId}
+            menuRef={menuRef}
             className="cwi-menu"
             testId="cwi-menu"
             label="更多操作"
