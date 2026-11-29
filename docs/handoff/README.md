@@ -10,6 +10,12 @@
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](WORK_ITEM_RESULT.md) |
 
+## UI 复刻（M0–M4）
+
+| 范围 | 记录 |
+|---|---|
+| M0 设计源校准与 UI 规范文档 | 没有独立的交接或结果记录；交付物是 [设计基线](../design/ui-replication/design-baseline.md) 与四个子计划（[token 映射](../design/ui-replication/token-mapping.md)、[组件收敛](../design/ui-replication/components.md)、[样式守卫](../design/ui-replication/style-guard.md)、[评审验收](../design/ui-replication/review-acceptance.md)），当前 UI 事实入口见 [docs/ui.md](../ui.md) |
+
 ## 代码健康度与模块结构（2026-11-13）
 
 | 顺序 | 记录 |
