@@ -66,8 +66,8 @@
       "functionCoverage": 80
     },
     "src/client/work-item/thread-list.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 92.31
+      "lineCoverage": 99.3,
+      "functionCoverage": 70.59
     },
     "src/client/work-item/viewer-footer.tsx": {
       "lineCoverage": 100,

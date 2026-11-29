@@ -413,9 +413,13 @@ export const PANEL_CSS = CWK_CSS + `
 }
 
 /* One action per state, coloured by what it does; the shared item owns hover,
-   padding, type and the disabled look is the only state this menu adds. */
+   padding, type and the disabled look is the only state this menu adds.
+   The archive red is mixed toward the ink role: the host's bare error alias
+   lands at 4.49:1 on the white menu at 11.5px, and ink is dark on the light
+   theme and light on the dark one, so the mix darkens (resp. lightens) the
+   label and clears 4.5:1 in both themes without a literal colour. */
 .cw-card-menu .cwk-menu-item[data-action="archive"] {
-  color: var(--dsw-alias-state-error-primary, #b42318);
+  color: color-mix(in srgb, var(--cwk-danger) 88%, var(--cwk-ink));
 }
 
 .cw-card-menu .cwk-menu-item[data-action="restore"] {
