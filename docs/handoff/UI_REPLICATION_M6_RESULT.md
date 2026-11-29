@@ -25,7 +25,10 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `dd3922e` `refactor(test): keep the capture lane inside the complexity gate` | 采集 lane 拆分；`fallow audit` introduced/worsened 归零 |
 | `5d1123b` `docs(ui-replication): re-capture the after matrix on the refactored lane` | 最终 after（head=`dd3922e`，porcelain 空，39 张） |
 | `34fe9df` `docs(ui-replication): bind the M6 evidence to the refactored lane head` | 证据 head 回写 |
-| `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 最终 E2E 记录（head=`34fe9df`、dirty=false、6 scenarios / 153 checks） |
+| `239889b` `test(ui): bring the viewer into frame at 390 and fix the review findings` | 390 查看器遮挡修复 + 评审文档项；`assertViewerSurface` 增加遮挡检查 |
+| `eb8d228` `docs(ui-replication): re-capture the before matrix with the viewer in frame` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁，390 格已修） |
+| `0b747e1` `docs(ui-replication): re-capture the after matrix with the viewer in frame` | 最终 after（head=`eb8d228`，porcelain 空，39 张） |
+| `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 中间 E2E 记录（head=`34fe9df`；390 修复后重录，见最终提交） |
 | 本记录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
 历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷；`f2bd887`、`bcfd441` 的 after 图早于复杂度门修复，`731ac4b`/`8777610` 是中间 E2E 记录。它们均已被后续提交重拍/重录，不作为当前证据。
@@ -57,7 +60,7 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 
 - 视口/参数：1280×900、1024×900、768×900、390×844 × 亮/暗，`deviceScaleFactor=2`、`zh-CN`/`Asia/Shanghai`、`reducedMotion=reduce`；固定工作根 `/tmp/cowork-ui-capture-work`。
 - 状态：面板 4 个（菜单、筛选、已解决展开、tab 焦点）；收件箱 1 个（通知）；查看器 2 个（菜单亮/暗）。
-- before manifest：head=`d7fa1b2`、`srcClientDirty=[]`，`porcelain` 记录两项补丁（采集 lane 与 fixture 时间戳）；after manifest：head=`dd3922e`、`porcelain=[]`、`srcClientDirty=[]`。
+- before manifest：head=`d7fa1b2`、`srcClientDirty=[]`，`porcelain` 记录两项补丁（采集 lane 与 fixture 时间戳）；after manifest：head=`eb8d228`、`porcelain=[]`、`srcClientDirty=[]`。
 - 采集命令：
 
 ```sh
@@ -68,6 +71,8 @@ node scripts/evidence/ui-capture.mjs --phase after --interface all \
 node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
   --out docs/design/ui-replication/assets/m6
 ```
+
+查看器 390 格在 `239889b` 修正：宿主的右侧栏在 390px 会盖住会话区，原来的四张图其实拍到了工作项列表面板；lane 现在在该宽度收起右侧栏、拍完恢复，并要求 `cwi-viewer` 是视口中心真正命中的元素（否则直接失败）。
 
 采集过程修掉四处不稳定性：通知时间戳与随机事件 id 的排序抖动（`230146c`）、查看器在重载页面里新建第二个会话导致跨会话只读（`b3fb2cc`）、面板暗色格被会话标题改名污染（`930de42`）、菜单状态关闭后的焦点环泄漏到默认格（`b3fb2cc`）。脚本化模型的回复固定为短文本，截图不发布 agent prompt。
 
@@ -97,6 +102,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 可见影响（全部发生在查看器与菜单，面板默认格不变）：
 
 - 纸面/查看器容器 `--cwi-radius` 由宿主 `radius-lg`（16px）解析改为 `radius-md`（12px），与 [visual-acceptance](../design/work-item/visual-acceptance.md) 的「纸面圆角 12px」一致。1280 默认格差约 3.5k px（亮 3,569 / 暗 3,526），集中在四角圆角与评论栏的相对时间标签；后者随拍摄时刻变化，不是本批 UI 变化。
+- `--cwi-radius-xs` 的实际解析值由 8px（原映射到 `radius-sm`）改为 4px（`radius-xs`），消费它的小徽章（`.cwi-kind`、`.cwi-type-chip`、`.cwi-inline-code`、`.cwi-diagram-error-snippet`、`.cwi-anchor-chip`）因此 R8→R4。查看器截图能看到 `.cwi-type-chip`；**工作项列表/批注栏没有 before/after，这项标未检查**，随 [KI-65](../KNOWN_ISSUES.md) 的下一轮截图补证。
 - 共享菜单外框 R8→R12、项 R8 不变（原先 `xs` 被错误映射到 8px，修正后显式用 `sm`）；阴影由本地 `color-mix` 改为宿主 elevation。面板菜单打开态差 18,368 px（逻辑坐标 1146,482–1279,554）。
 - 样式守卫：冻结条目 18 不变，违规 188→186（radius 99→98、raw-color 15→14，均来自删除查看器菜单自有规则）。
 
@@ -148,10 +154,10 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | 文件 | 行数（base→head） | 字节（base→head） | 备注 |
 |---|---|---|---|
 | [inbox.tsx](../../src/client/inbox.tsx) | 669 → 700 | 24,124 → 25,120 | 低于 30 KB 警戒线 |
-| [viewer-header.tsx](../../src/client/work-item/viewer-header.tsx) | 218 → 241 | 7,235 → 8,228 | 小文件 |
+| [viewer-header.tsx](../../src/client/work-item/viewer-header.tsx) | 209 → 241 | 7,235 → 8,228 | 小文件 |
 | [ui/styles.ts](../../src/client/ui/styles.ts) | 109 → 98 | 3,263 → 2,834 | 删掉暗色阴影块 |
 | [theme.ts](../../src/client/theme.ts) | 139 → 150 | 5,266 → 5,751 | 半径表扩到 6 档 |
-| [work-item/styles.ts](../../src/client/work-item/styles.ts) | 402 → 402 | 36,435 → 36,026 | 删掉菜单自有表面 |
+| [work-item/styles.ts](../../src/client/work-item/styles.ts) | 403 → 402 | 36,435 → 36,026 | 删掉菜单自有表面 |
 
 ## 4 验证
 
@@ -168,7 +174,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | `npm run test:coverage:layered -- --base 59807cc` | exit 0，140 counted files，line 99.71%（43882/44011）；`ok=true`、`failures=[]`，head `3ffb997`、porcelain 空；browser lane 同 head 重跑通过 |
 | `npm run coverage:gaps -- --base 59807cc` | exit 0，`missing covers: none`；`viewer-header.tsx` 93/96/97 是 informational 的 changed-uncovered |
 | `npm run coverage:check` | exit 0 |
-| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`3ffb997`、dirty=false） |
+| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`34fe9df`、dirty=false；390 修复后重录的最终记录见提交表） |
 | `npm run fallow:audit -- --base 59807cc` | exit 0，`No issues in 85 changed files`，introduced/worsened 全零（12 条 inherited 被排除） |
 | `npm run fallow:health` | exit 1；167 above threshold，与 base `59807cc` 的 167 相同（[KI-72](../KNOWN_ISSUES.md) 的既有 gate defect） |
 | `npm run gate-artifact -- --base 59807cc` | exit 0，head=`3ffb997`、`diff.sha256=8cf93323d221c183c647cbb18467b72d2aad295d01342114188bca65b64db290`、`diff.bytes=15,085,659`、`porcelain=[]` |
@@ -191,6 +197,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 ## 6 有意差异
 
 - 查看器纸面与容器圆角 16px→12px（T3 修正，回到设计值）。
+- 小徽章（`.cwi-kind`/`.cwi-type-chip` 等）圆角 8px→4px（`xs` 修正）；工作项列表/批注栏的证据缺口见 §2.4。
 - 共享菜单外框 8px→12px、项圆角保持 8px、阴影改为宿主 elevation；查看器菜单项内距 `6 8`→`5 8`、字号 11→11.5、圆角 5→8（与面板菜单统一）。
 - 收件箱 9 格逐字节相同，没有有意差异。
 
