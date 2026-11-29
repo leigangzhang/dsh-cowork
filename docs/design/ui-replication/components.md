@@ -16,18 +16,48 @@ Status: plan（2026-11-28；M0 定形，M2 执行）
 
 | 原语 | 语义 | 现状 | 状态集 |
 |---|---|---|---|
-| 面板 tab 行 | 互斥视图切换（`role="tablist"` 语义） | `.cw-tabs` / `.cw-tab`（[styles.ts:53-57](../../../src/client/styles.ts#L53-L57)）与工作项视图 tab `.cwi-mode-option` 两套 | active / hover / focus-visible |
-| 按钮 | 主操作、次操作、图标按钮 | `.cw-button`、`.cw-button-primary`、`.cw-icon-button`（[styles.ts:105-146](../../../src/client/styles.ts#L105-L146)）与工作项 `.cwi-primary` / `.cwi-secondary` 两套 | default / hover / active / focus-visible / disabled |
-| 卡片 | 列表项容器（主题卡、工作项卡、请求卡） | `.cw-card` 带 `data-group`/`data-pending` 变体；工作项 `.cwi-card`（列表卡）与 `.cwi-thread`（批注卡，[rail-styles.ts:56](../../../src/client/work-item/rail-styles.ts#L56)）自成一套 | default / hover / selected / disabled（跨会话只读） |
-| 徽章 | 只读状态标记（不参与点击） | `.cw-card-marker`（`data-marker` 变体）与 `.cwi-chip` / `.cwi-attachment-model` | 按枚举取色，无交互态 |
-| 分组头 | 分组标题 + 计数 + 折叠 | `.cw-group-head`、`.cw-group-toggle`、`.cw-group-count`；工作项 `.cwi-group-title` 另有一套（[work-item/styles.ts:122](../../../src/client/work-item/styles.ts#L122)） | default / hover / expanded |
-| ⋯ 菜单 | 浮层动作入口 | 面板的固定定位菜单（避开侧栏滚动裁剪）与工作项 `.cwi-menu-item` 两套 | closed / open / item hover / focus-visible |
+| 面板 tab 行 | 互斥视图切换（`role="tablist"` 语义） | 面板 `.cw-tab` 由共享 `Button role="tab"` 渲染（[styles.ts:54-58](../../../src/client/styles.ts#L54-L58)）；工作项视图 tab `.cwi-mode-option` 仍是自有标记，未迁 | active / hover / focus-visible |
+| 按钮 | 主操作、次操作、图标按钮 | 面板 `.cw-button`、`.cw-button-primary`、`.cw-icon-button`、`.cw-breadcrumb`、`.cw-needs-you`、`.cw-footer-button`（[styles.ts:105-146](../../../src/client/styles.ts#L105-L146)）与工作项按钮都经共享 `Button` 渲染，各自保留类名 | default / hover / active / focus-visible / disabled |
+| 卡片 | 列表项容器（主题卡、工作项卡、请求卡） | 面板 `.cw-card`（`data-group`/`data-pending` 变体）经 `Card as="article"`；工作项 `.cwi-card` 同；`.cwi-thread`（批注卡，[rail-styles.ts:56](../../../src/client/work-item/rail-styles.ts#L56)）仍自有 | default / hover / selected / disabled（跨会话只读） |
+| 徽章 | 只读状态标记（不参与点击） | 面板 `.cw-card-marker`（`data-marker` 变体）与工作项 `.cwi-chip` 都经共享 `Chip`；`.cwi-attachment-model` 仍是自有 span | 按枚举取色，无交互态 |
+| 分组头 | 分组标题 + 计数 + 折叠 | 面板可折叠的 `.cw-group-toggle` 经共享 `Button`（`.cw-group-head`/`.cw-group-count` 是标记）；工作项 `.cwi-group-title` 仍是自有标记（[work-item/styles.ts:122](../../../src/client/work-item/styles.ts#L122)） | default / hover / expanded |
+| ⋯ 菜单 | 浮层动作入口 | 面板卡片菜单与工作项排序菜单都经共享 `Menu`/`MenuItem`；面板只保留固定定位（避开侧栏滚动裁剪）与紧凑尺寸，表面来自 `.cwk-menu` | closed / open / item hover / focus-visible |
 | 回执 / 提示条 | 操作结果与只读提示 | `.cw-receipt`（`data-kind=ok|failed`）与工作项 `.cwi-receipt` | ok / failed / neutral |
-| 加载 / 空 / 错误 | 三态占位 | `.cw-skeleton-bar`、`.cw-tab-placeholder`；工作项 `.cwi-skeleton`、`.cwi-empty`、`.cwi-error` | loading / empty / error（错误必带重试） |
+| 加载 / 空 / 错误 | 三态占位 | 面板 `.cw-skeleton`/`.cw-skeleton-bar` 经 `Skeleton`、`.cw-notice` 三态经 `EmptyState`；工作项 `.cwi-skeleton`/`.cwi-empty`/`.cwi-error` 同。`.cw-tab-placeholder` 是只读文本，未迁 | loading / empty / error（错误必带重试） |
 | 输入 | 单行输入与搜索 | `.cw-req-input`（[styles.ts:1087](../../../src/client/styles.ts#L1087)）与 `.cwi-search-input`（[work-item/styles.ts:110](../../../src/client/work-item/styles.ts#L110)） | default / focus-visible / invalid / disabled |
 | 焦点环 | 键盘可见焦点 | 两套样式各写一次；面板在 [styles.ts:151](../../../src/client/styles.ts#L151) | 2px accent outline，offset 2px |
 
 新增原语进这张表才允许写；不加表就手写第二套实现，评审按 [review-acceptance.md](review-acceptance.md) 判红。
+
+### 1.1 B1 迁移：面板 tab 行与主题列表（2026-11-29）
+
+面板外壳 [panel.tsx](../../../src/client/panel.tsx) 与主题列表 [list.tsx](../../../src/client/list.tsx) 的控件已全部改由本表原语渲染，类名、`data-*`、`data-testid` 与 aria 契约保持不变。
+
+| 面板控件 | 原语 | 保留的钩子 |
+|---|---|---|
+| tab 行（4 个） | `Button role="tab"` | `.cw-tab`、`data-testid="cw-tab"`、`data-tab`、`data-active`、`aria-selected` |
+| 面包屑 / 刷新 / needs-you 横幅 / footer 入口 / 收件箱返回 | `Button` | 各自类名、`data-testid`（`cw-needs-you-banner`、`cw-inbox-back`）、`aria-label`、`disabled` |
+| 主题卡外壳 | `Card as="article"` | `.cw-card`、`data-group`/`data-topic-id`/`data-marker`/`data-pending` |
+| 卡片主按钮 / 筛选 / ⋯ | `Button` | `.cw-card-open`；`.cw-card-filter`（`aria-pressed`、`data-topic-id`/`data-active`）；`.cw-card-more`（`aria-haspopup`/`aria-expanded`/`aria-controls`） |
+| 卡片标记 | `Chip` | `.cw-card-marker[data-marker]` |
+| 已解决组折叠头 | `Button` | `.cw-group-toggle`、`aria-expanded`/`aria-controls` |
+| ⋯ 菜单 / 菜单项 | `Menu` / `MenuItem` | `.cw-card-menu[data-flipped]`、`role=menu`/`menuitem`、`data-action`、`处理中…` 文案 |
+| loading / empty / error | `Skeleton` / `EmptyState` | `.cw-skeleton` + `.cw-skeleton-bar`；`.cw-notice[data-notice]`、`role="alert"`、刷新/重试按钮 |
+
+扩展的 props（全部可选、向后兼容，既有调用不需改）：
+
+| 原语 | 新 props | 理由 |
+|---|---|---|
+| `Button` | `role?: 'tab'`、`ariaSelected`、`ariaControls`、`ariaHaspopup?: 'menu'`、`buttonRef` | tablist 的 tab 语义只能由按钮承担；⋯ 触发器既是菜单的定位锚点又是 Escape 的焦点目标，需要 ref |
+| `Menu` | `id`、`style`、`data`、`onKeyDown`、`menuRef` | 触发器的 `aria-controls` 要指向菜单 id；固定定位菜单要传视口坐标；Tab/方向键/Home/End 归拥有者；首项聚焦与外点判断需要 ref |
+| `MenuItem` | `className`、`data` | 保留 `.cw-card-menu-item` 与 `data-action` 语义色 |
+| `EmptyState` | `data` | 保留 `.cw-notice[data-notice]` |
+
+菜单表面归一化：面板只留定位与宽度，其余交给共享层。选择器写成 `.cw-card-menu.cwk-menu`（两个类）而不是 `.cw-card-menu`：共享表 [ui/styles.ts](../../../src/client/ui/styles.ts) 被内联进 `PANEL_CSS` 与 `WORK_ITEM_CSS` 两次，而 work-item 的 `<style>` 在面板之后挂载，单类名的 `.cw-card-menu` 会输给后挂载的 `.cwk-menu`（实测：位置会退回 `absolute` 而被定位到视口外）。`.cw-card-menu-item` 的盒模型规则整条删除——高度、内边距、字号由 `.cwk-menu-item` 拥有。打开态可见差异：菜单内边距 3→4px、项内边距 `0 9px`→`5px 8px`、项高 28→约 24px、字号 12→11.5px、项圆角 5→8px、边框色与阴影换成共享层 token。
+
+未迁移项（本轮有意保留）：`.cw-receipt` 保持 `<p role="status">`（短生命周期的状态行，不是空/错态，套 `EmptyState` 会带进动作容器）；`.cw-group-title`、`.cw-project`、`.cw-tab-placeholder` 是只读文本节点，无控件语义；收件箱卡片与工作项查看器按批次留在 B2/B4。
+
+半径：本轮不把字面半径换成 `--cwk-radius-*`。实测宿主 `--dsw-radius-sm: 8px`、`--dsw-radius-lg: 16px`，而 [theme.ts](../../../src/client/theme.ts#L97-L104) 把 `xs`/`pill` 映射到 `radius-sm`、`md` 映射到 `radius-lg`，替换会把 999px 胶囊压成 8px、把 12px 变成 16px。这是 T3 缺口，随 B5 修；本轮只靠删除菜单表面的字面量下调基线（radius 28→26、raw-color 1→0）。
 
 ### 2 一个概念一套实现
 

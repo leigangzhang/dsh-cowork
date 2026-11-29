@@ -698,9 +698,14 @@ test('the client sources carry every data-testid the GUI verification drives', a
   for (const id of required) {
     assert.match(inbox, new RegExp(`data-testid="${id}"`), `${id} must be rendered`)
   }
+  // The panel renders these three hooks through the shared `Button` testId
+  // prop; `Button` owns the `data-testid` attribute spelling.
   for (const id of ['cw-inbox-focus', 'cw-inbox-back', 'cw-needs-you-banner']) {
-    assert.match(panel, new RegExp(`data-testid="${id}"`), `${id} must be rendered by the panel`)
+    const marker = id === 'cw-inbox-focus' ? `data-testid="${id}"` : `testId="${id}"`
+    assert.match(panel, new RegExp(marker), `${id} must be rendered by the panel`)
   }
+  const buttonSource = await readFile(new URL('ui/button.tsx', clientUrl), 'utf8')
+  assert.match(buttonSource, /data-testid=\{testId\}/, 'Button renders the test hook')
   assert.match(inbox, /data-item-kind="request"/)
   assert.match(inbox, /data-item-kind="notification"/)
   assert.match(inbox, /data-request-id=\{item\.requestId\}/)
@@ -710,19 +715,23 @@ test('the client sources carry every data-testid the GUI verification drives', a
   assert.match(inbox, /data-action=\{action\}/)
   assert.match(inbox, /data-option-id=\{option\.id\}/)
   assert.match(inbox, /data-notice-kind=\{item\.noticeKind\}/)
-  assert.match(list, /data-testid="cw-topic-filter"/)
-  assert.match(list, /data-topic-id=\{card\.topicId\}/)
-  assert.match(list, /aria-pressed=\{filterActive\}/)
+  // The topic filter keeps its hook and its pressed state through the shared
+  // Button; the attribute spelling is owned by `Button` and asserted there.
+  assert.match(list, /testId="cw-topic-filter"/, 'the filter keeps its test hook through Button')
+  assert.match(list, /'data-topic-id': card\.topicId/)
+  assert.match(list, /ariaPressed=\{filterActive\}/)
 })
 
 test('the topic filter button is a sibling of the open button and never opens the session', async () => {
   const source = await readFile(new URL('../../src/client/list.tsx', import.meta.url), 'utf8')
   const openStart = source.indexOf('className="cw-card-open"')
-  const openEnd = source.indexOf('</button>', openStart)
+  // The open button holds the two text lines as children, so its own closing
+  // tag is the first `</Button>` after the class marker.
+  const openEnd = source.indexOf('</Button>', openStart)
   assert.ok(openStart > 0 && openEnd > openStart)
   const filterStart = source.indexOf('className="cw-card-filter"')
   assert.ok(filterStart > openEnd, 'the filter button renders after the open button closes')
-  const filterEnd = source.indexOf('</button>', filterStart)
+  const filterEnd = source.indexOf('</Button>', filterStart)
   assert.ok(filterEnd > filterStart)
   const openBlock = source.slice(openStart, openEnd)
   assert.equal(openBlock.includes('cw-card-filter'), false, 'the filter button is not nested in cw-card-open')

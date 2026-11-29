@@ -6,8 +6,15 @@
  * topic session) and a sibling ⋯ button (its own button, never nested). The
  * menu is fixed-positioned in viewport coordinates so the sidebar's scroll
  * container cannot clip it; it flips above the ⋯ button near the bottom of the
- * window. Escape and a pointer outside close it; the item is the only action
- * its state has (archive, or restore for a resolved card).
+ * window. Escape (returning focus to the trigger), Tab and a pointer outside
+ * close it through the shared menu contract; the item is the only action its
+ * state has (archive, or restore for a resolved card).
+ *
+ * The controls come from `src/client/ui`: `Button` for every button, `Card` for
+ * the article shell, `Chip` for the marker, `Menu`/`MenuItem` for the popup,
+ * `Skeleton` for the loading rows and `EmptyState` for the empty/error
+ * surfaces. Classes, `data-*` and `data-testid` stay the ones the panel
+ * stylesheet and the browser lane already address.
  *
  * Archive / restore run immediately (no confirmation): the panel owns the
  * optimistic update, rollback and receipt; the card only guards against a
@@ -27,6 +34,12 @@ import {
   type TopicCardView,
   type TopicGroupView,
 } from './model.ts'
+import { Button } from './ui/button.tsx'
+import { Card } from './ui/card.tsx'
+import { Chip } from './ui/chip.tsx'
+import { EmptyState } from './ui/empty-state.tsx'
+import { Menu, MenuItem } from './ui/menu.tsx'
+import { Skeleton } from './ui/skeleton.tsx'
 
 export interface TopicStatesProps {
   readonly state: 'loading' | 'empty' | 'error' | 'default'
@@ -41,24 +54,33 @@ export function TopicStates({ state, notice, onRefresh }: TopicStatesProps): Rea
     return (
       <div className="cw-skeleton" role="status" aria-busy="true" aria-label="正在读取 Cowork 项目">
         <p className="cw-skeleton-label">正在读取 Cowork 项目…</p>
-        <div className="cw-skeleton-bar" />
-        <div className="cw-skeleton-bar" />
-        <div className="cw-skeleton-bar" />
+        <Skeleton count={3} rowClassName="cw-skeleton-bar" />
       </div>
     )
   }
   if (state === 'empty') {
     return (
-      <div className="cw-notice" data-notice={notice.code ?? 'no-topics'}>
+      <EmptyState
+        className="cw-notice"
+        data={{ 'data-notice': notice.code ?? 'no-topics' }}
+        actionLabel={notice.retry ? '刷新' : undefined}
+        actionClassName="cw-button"
+        onAction={onRefresh}
+      >
         <h2 className="cw-notice-title">{notice.title}</h2>
         {notice.detail.trim() === '' ? null : <p className="cw-notice-detail">{notice.detail}</p>}
         {notice.hint === null ? null : <code className="cw-notice-hint">{notice.hint}</code>}
-        {notice.retry ? <button type="button" className="cw-button" onClick={onRefresh}>刷新</button> : null}
-      </div>
+      </EmptyState>
     )
   }
   return (
-    <div className="cw-notice" role="alert">
+    <EmptyState
+      className="cw-notice"
+      role="alert"
+      actionLabel="重试"
+      actionClassName="cw-button"
+      onAction={onRefresh}
+    >
       <h2 className="cw-notice-title">{notice.title}</h2>
       <p className="cw-notice-detail">{notice.detail}</p>
       {notice.code === null ? null : (
@@ -67,8 +89,7 @@ export function TopicStates({ state, notice, onRefresh }: TopicStatesProps): Rea
       {notice.path === null ? null : (
         <p className="cw-notice-path">路径 <code className="cw-filepath">{notice.path}</code></p>
       )}
-      <button type="button" className="cw-button" onClick={onRefresh}>重试</button>
-    </div>
+    </EmptyState>
   )
 }
 
@@ -175,17 +196,16 @@ export function TopicGroup({
     <section className="cw-group" data-group={group.key} aria-labelledby={headingId}>
       <h2 className="cw-group-head" id={headingId}>
         {collapsible ? (
-          <button
-            ref={toggleRef}
-            type="button"
+          <Button
+            buttonRef={toggleRef ?? undefined}
             className="cw-group-toggle"
-            aria-expanded={!collapsed}
-            aria-controls={cardsId}
+            ariaExpanded={!collapsed}
+            ariaControls={cardsId}
             onClick={onToggle}
           >
             <span className="cw-group-label">{group.label}</span>
             <span className="cw-group-count">{group.count}</span>
-          </button>
+          </Button>
         ) : (
           <span className="cw-group-title">
             <span className="cw-group-label">{group.label}</span>
@@ -268,8 +288,9 @@ export function TopicCard({
     setMenuOpen(true)
   }
 
-  // Escape closes and returns focus; a pointer outside closes; a resize or a
-  // scroll of any ancestor re-places the fixed menu instead of letting it drift.
+  // A pointer outside closes; a resize or a scroll of any ancestor re-places the
+  // fixed menu instead of letting it drift. Escape is the menu surface's own
+  // contract: it calls `onClose`, which puts focus back on the ⋯ trigger.
   useEffect(() => {
     if (!menuOpen) return
     const onPointerDown = (event: PointerEvent): void => {
@@ -279,19 +300,12 @@ export function TopicCard({
       if (moreRef.current?.contains(target) === true) return
       closeMenu(false)
     }
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      closeMenu(true)
-    }
     const onViewportChange = (): void => { place() }
     document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown)
     window.addEventListener('resize', onViewportChange)
     window.addEventListener('scroll', onViewportChange, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('resize', onViewportChange)
       window.removeEventListener('scroll', onViewportChange, true)
     }
@@ -339,15 +353,17 @@ export function TopicCard({
   const digest = card.digest.trim().length === 0 ? '（无摘要）' : card.digest
 
   return (
-    <article
+    <Card
+      as="article"
       className="cw-card"
-      data-group={group}
-      data-topic-id={card.topicId}
-      data-marker={card.marker ?? 'none'}
-      data-pending={pending ? 'true' : 'false'}
+      data={{
+        'data-group': group,
+        'data-topic-id': card.topicId,
+        'data-marker': card.marker ?? 'none',
+        'data-pending': pending ? 'true' : 'false',
+      }}
     >
-      <button
-        type="button"
+      <Button
         className="cw-card-open"
         title={title}
         onClick={() => { onOpenTopic(card.topicId) }}
@@ -355,7 +371,9 @@ export function TopicCard({
         <span className="cw-card-line">
           <span className="cw-card-title">{title}</span>
           {card.marker === null ? null : (
-            <span className="cw-card-marker" data-marker={card.marker}>{topicMarkerLabel(card.marker)}</span>
+            <Chip className="cw-card-marker" data={{ 'data-marker': card.marker }}>
+              {topicMarkerLabel(card.marker)}
+            </Chip>
           )}
         </span>
         <span className="cw-card-line">
@@ -364,56 +382,52 @@ export function TopicCard({
             {formatRelativeTime(card.updatedAt, nowMs)}
           </span>
         </span>
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         className="cw-card-filter"
-        data-testid="cw-topic-filter"
-        data-topic-id={card.topicId}
-        data-active={filterActive ? 'true' : 'false'}
-        aria-pressed={filterActive}
+        testId="cw-topic-filter"
+        data={{ 'data-topic-id': card.topicId, 'data-active': filterActive ? 'true' : 'false' }}
+        ariaPressed={filterActive}
         title="只看此主题的收件箱请求"
-        aria-label={`只看主题「${title}」的收件箱请求`}
+        ariaLabel={`只看主题「${title}」的收件箱请求`}
         onClick={() => { onToggleFilter(card.topicId) }}
       >
         筛选
-      </button>
-      <button
-        ref={moreRef}
-        type="button"
+      </Button>
+      <Button
+        buttonRef={moreRef}
         className="cw-card-more"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        aria-controls={menuOpen ? menuId : undefined}
-        aria-label={`主题「${title}」的更多操作`}
+        ariaHaspopup="menu"
+        ariaExpanded={menuOpen}
+        ariaControls={menuOpen ? menuId : undefined}
+        ariaLabel={`主题「${title}」的更多操作`}
         disabled={pending}
         onClick={openMenu}
       >
         ⋯
-      </button>
+      </Button>
       {menuOpen && placement !== null ? (
-        <div
-          ref={menuRef}
+        <Menu
+          open
           id={menuId}
+          menuRef={menuRef}
           className="cw-card-menu"
-          role="menu"
-          aria-label="主题操作"
-          data-flipped={placement.flipped ? 'true' : 'false'}
+          label="主题操作"
           style={{ top: placement.top, left: placement.left }}
+          data={{ 'data-flipped': placement.flipped ? 'true' : 'false' }}
           onKeyDown={onMenuKeyDown}
+          onClose={() => { closeMenu(true) }}
         >
-          <button
-            type="button"
-            role="menuitem"
+          <MenuItem
             className="cw-card-menu-item"
-            data-action={action}
+            data={{ 'data-action': action }}
             disabled={pending}
-            onClick={runAction}
+            onSelect={runAction}
           >
             {pending ? '处理中…' : TOPIC_ACTION_LABELS[action]}
-          </button>
-        </div>
+          </MenuItem>
+        </Menu>
       ) : null}
-    </article>
+    </Card>
   )
 }

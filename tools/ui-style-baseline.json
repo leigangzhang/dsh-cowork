@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "why": "Frozen existing UI-style violations. This is a ratchet, not a waiver: a new violation is red at its own line, and a violation that disappears must lower its count in the same commit or the guard is red too. Each entry freezes a file+rule total and, inside it, a per-selector count, so a colour added to a rule that never had one is red at that line instead of hiding behind an already-frozen neighbour. Entries are grouped per file+rule because the per-line list would be a wall of hundreds of entries would be a wall nobody reviews; the per-selector map keeps the precision and style-guard.md section 6 permits aggregation above 150 entries. Counts are wider than that section: radius covers every non-token literal (including 999px, 50% and values at or below 4px), so 101 is larger than its 64, while raw-color already excludes var(--token, #hex) fallbacks and the light --cwi-* palette now lives in theme.ts, so 16 is far smaller than its pre-migration grep upper bound of 164; font-weight is the plan C3 count of 70, and important (C5) and dsw-token (C6) are zero, so they hold no entries. Samples are the first three violations in each file+rule so a reviewer can check the reason against the tree.",
+  "why": "Frozen existing UI-style violations. This is a ratchet, not a waiver: a new violation is red at its own line, and a violation that disappears must lower its count in the same commit or the guard is red too. Each entry freezes a file+rule total and, inside it, a per-selector count, so a colour added to a rule that never had one is red at that line instead of hiding behind an already-frozen neighbour. Entries are grouped per file+rule because the per-line list would be a wall of hundreds of entries would be a wall nobody reviews; the per-selector map keeps the precision and style-guard.md section 6 permits aggregation above 150 entries. Counts are wider than that section: radius covers every non-token literal (including 999px, 50% and values at or below 4px), so 99 is larger than its 64, while raw-color already excludes var(--token, #hex) fallbacks and the light --cwi-* palette now lives in theme.ts, so 15 is far smaller than its pre-migration grep upper bound of 164; font-weight is the plan C3 count of 70, and important (C5) and dsw-token (C6) are zero, so they hold no entries. Samples are the first three violations in each file+rule so a reviewer can check the reason against the tree.",
   "entries": [
     {
       "file": "src/client/annotation-styles.ts",
@@ -53,14 +53,12 @@
     {
       "file": "src/client/styles.ts",
       "rule": "radius",
-      "count": 28,
+      "count": 26,
       "selectors": {
         ".cw-needs-you": 1,
         ".cw-card": 1,
         ".cw-card-marker": 1,
         ".cw-card-more": 1,
-        ".cw-card-menu": 1,
-        ".cw-card-menu-item": 1,
         ".cw-notice-hint": 1,
         ".cw-code": 1,
         ".cw-notice-card": 1,
@@ -92,20 +90,6 @@
       "reason": "Legacy: panel cards, menu and buttons use literal radii (5px, 10px, 11px and 999px pills). The host radius scale is unverified (T3).",
       "owner": "ui-replication",
       "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
-    },
-    {
-      "file": "src/client/styles.ts",
-      "rule": "raw-color",
-      "count": 1,
-      "selectors": {
-        ".cw-card-menu": 1
-      },
-      "samples": [
-        "L407 .cw-card-menu · box-shadow: rgba("
-      ],
-      "reason": "Legacy: the .cw-card-menu shadow is a literal rgba() value; the host elevation token name is unverified (T2), M1 confirms it and replaces the shadow.",
-      "owner": "ui-replication",
-      "retireWhen": "T2 resolves an elevation token and this shadow is replaced, then the entry is deleted"
     },
     {
       "file": "src/client/work-item/attachment-styles.ts",

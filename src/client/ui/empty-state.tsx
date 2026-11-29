@@ -17,6 +17,8 @@ export interface EmptyStateProps {
   /** `alert` for a failure, `status` for an empty projection. */
   readonly role?: 'status' | 'alert'
   readonly children: ReactNode
+  /** Extra `data-*` markers the owning stylesheet or a test already reads. */
+  readonly data?: Readonly<Record<string, string | undefined>>
   /** Label of the single recovery action, when the state has one. */
   readonly actionLabel?: string
   /** Class of the recovery button. */
@@ -36,6 +38,7 @@ export function EmptyState({
   testId,
   role,
   children,
+  data,
   actionLabel,
   actionClassName,
   actionTestId,
@@ -43,7 +46,7 @@ export function EmptyState({
   onAction,
 }: EmptyStateProps): ReactElement {
   return (
-    <div className={className} data-testid={testId} role={role}>
+    <div className={className} data-testid={testId} role={role} {...data}>
       {children}
       {actionLabel === undefined
         ? null

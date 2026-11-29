@@ -72,6 +72,7 @@ import {
   type InboxRequestView,
 } from './inbox-model.ts'
 import { ensurePanelStyles } from './styles.ts'
+import { Button } from './ui/button.tsx'
 import { WorkItemList } from './work-item/list.tsx'
 
 type LoadPhase = 'loading' | 'ready' | 'error'
@@ -569,42 +570,38 @@ export function CoworkPanel({ sessionId }: TabBodyProps): ReactElement {
           {overview === null ? COWORK_TAB_TITLE : middleEllipsis(overview.project.repoPath, PROJECT_PATH_MAX_CHARS)}
         </span>
         {masterTarget === null ? null : (
-          <button
-            type="button"
+          <Button
             className="cw-breadcrumb"
             onClick={backToMaster}
             disabled={!canOpenSession}
             title="返回主会话"
           >
             ← {masterBreadcrumbLabel()}
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
           className="cw-icon-button"
           onClick={refresh}
           disabled={phase === 'loading'}
-          aria-label="刷新 Cowork 项目"
+          ariaLabel="刷新 Cowork 项目"
         >
           刷新
-        </button>
+        </Button>
       </header>
 
       <div className="cw-tabs" role="tablist" aria-label="Cowork 面板标签" data-testid="cw-tabs">
         {COWORK_PANEL_TABS.map((tab) => (
-          <button
+          <Button
             key={tab.id}
-            type="button"
             role="tab"
             className="cw-tab"
-            data-testid="cw-tab"
-            data-tab={tab.id}
-            data-active={activeTab === tab.id ? 'true' : 'false'}
-            aria-selected={activeTab === tab.id}
+            testId="cw-tab"
+            data={{ 'data-tab': tab.id, 'data-active': activeTab === tab.id ? 'true' : 'false' }}
+            ariaSelected={activeTab === tab.id}
             onClick={() => { setActiveTab(tab.id) }}
           >
             {tab.label}
-          </button>
+          </Button>
         ))}
       </div>
 
@@ -623,28 +620,26 @@ export function CoworkPanel({ sessionId }: TabBodyProps): ReactElement {
       ) : widthMode === 'narrow' && inboxFocus ? (
         <div className="cw-inbox-focus" data-testid="cw-inbox-focus">
           <div className="cw-inbox-focus-bar">
-            <button
-              type="button"
+            <Button
               className="cw-breadcrumb"
-              data-testid="cw-inbox-back"
+              testId="cw-inbox-back"
               onClick={() => { setInboxFocus(false) }}
             >
               ← 返回主题列表
-            </button>
+            </Button>
           </div>
           {inboxPanel}
         </div>
       ) : widthMode === 'narrow' ? (
         <>
-          <button
-            type="button"
+          <Button
             className="cw-needs-you"
-            data-testid="cw-needs-you-banner"
+            testId="cw-needs-you-banner"
             onClick={() => { setInboxFocus(true) }}
           >
             <span className="cw-needs-you-title">{inboxNeedsYouTitle(needsYou.count)}</span>
             {needsYou.detail === '' ? null : <span className="cw-needs-you-hint">{needsYou.detail}</span>}
-          </button>
+          </Button>
           <div className="cw-body">
             {topicStates}
             {topicList}
@@ -751,11 +746,10 @@ export function CoworkFooterAction({ wide }: FooterActionOwnerProps): ReactEleme
   const canOpen = services.sidebarRight !== undefined && typeof services.sidebarRight.openTab === 'function'
   return (
     <div className="cw-footer-slot" data-wide={wide ? 'true' : 'false'}>
-      <button
-        type="button"
+      <Button
         className="cw-footer-button"
-        data-wide={wide ? 'true' : 'false'}
-        aria-label="打开 Cowork 面板"
+        data={{ 'data-wide': wide ? 'true' : 'false' }}
+        ariaLabel="打开 Cowork 面板"
         title={canOpen ? '打开 Cowork 面板' : '当前宿主没有提供右侧栏导航服务，无法打开 Cowork 面板。'}
         disabled={!canOpen}
         onClick={() => {
@@ -765,7 +759,7 @@ export function CoworkFooterAction({ wide }: FooterActionOwnerProps): ReactEleme
       >
         <CoworkGlyph />
         {wide ? <span className="cw-footer-label">{COWORK_TAB_TITLE}</span> : null}
-      </button>
+      </Button>
     </div>
   )
 }

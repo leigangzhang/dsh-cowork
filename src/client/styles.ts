@@ -394,49 +394,35 @@ export const PANEL_CSS = CWK_CSS + `
 
 .cw-card-more:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* Fixed coordinates: the menu is never clipped by the sidebar scroller. */
-.cw-card-menu {
+/*
+ * The card menu surface (border, fill, radius, shadow, padding, item padding and
+ * type) comes from .cwk-menu/.cwk-menu-item. Only the panel's own geometry stays
+ * here: fixed viewport coordinates (the sidebar scroller must not clip it) and a
+ * higher stacking order than the shared default.
+ *
+ * The selector names both classes on purpose. The shared sheet is inlined into
+ * the panel sheet and again into the work-item sheet, and the work-item tag is
+ * mounted after the panel tag, so a bare .cw-card-menu rule would lose to
+ * .cwk-menu for position/z-index/min-width on the same element. Matching both
+ * classes keeps the panel's geometry authoritative without !important.
+ */
+.cw-card-menu.cwk-menu {
   position: fixed;
   z-index: 50;
-  display: flex;
-  flex-direction: column;
   min-width: 104px;
-  padding: 3px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base, #ffffff);
-  box-shadow: 0 10px 26px rgba(16, 24, 40, 0.15);
 }
 
-.cw-card-menu-item {
-  display: block;
-  width: 100%;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.cw-card-menu-item:hover {
-  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
-}
-
-.cw-card-menu-item[data-action="archive"] {
+/* One action per state, coloured by what it does; the shared item owns hover,
+   padding, type and the disabled look is the only state this menu adds. */
+.cw-card-menu .cwk-menu-item[data-action="archive"] {
   color: var(--dsw-alias-state-error-primary, #b42318);
 }
 
-.cw-card-menu-item[data-action="restore"] {
+.cw-card-menu .cwk-menu-item[data-action="restore"] {
   color: var(--dsw-alias-state-success-primary, #067647);
 }
 
-.cw-card-menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.cw-card-menu .cwk-menu-item[data-action]:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .cw-notice {
   display: flex;
