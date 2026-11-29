@@ -15,7 +15,7 @@
     },
     "src/client/inbox.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 91.67
+      "functionCoverage": 91.43
     },
     "src/client/index.tsx": {
       "lineCoverage": 100,
@@ -74,8 +74,8 @@
       "functionCoverage": 100
     },
     "src/client/work-item/viewer-header.tsx": {
-      "lineCoverage": 95.33,
-      "functionCoverage": 90.91
+      "lineCoverage": 98.16,
+      "functionCoverage": 92.31
     },
     "src/client/work-item/viewer-side-tabs.tsx": {
       "lineCoverage": 100,
@@ -134,8 +134,8 @@
       "functionCoverage": 100
     },
     "src/client/ui/menu.tsx": {
-      "lineCoverage": 45,
-      "functionCoverage": 25
+      "lineCoverage": 100,
+      "functionCoverage": 100
     },
     "src/client/ui/skeleton.tsx": {
       "lineCoverage": 100,
