@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 /**
- * Panel UI capture lane: the replayable before/after screenshot matrix.
+ * UI capture lane: the replayable before/after screenshot matrix.
  *
  * Starts one throwaway DSH host from the local `lib/` artifact (random loopback
  * port, scripted model, temporary `DSH_HOME`), seeds the primary browser
- * project fixture, then shoots the Cowork panel at four viewports in both
- * themes plus four panel states. Every image is a viewport screenshot at
- * `deviceScaleFactor: 2`, so a before image and its after counterpart are
- * comparable pixel for pixel.
+ * project fixture, then shoots the requested surfaces — the Cowork panel, its
+ * request inbox, the work-item viewer and the project-memory placeholder — at
+ * four viewports in both themes plus their named states. Every image is a
+ * viewport screenshot at `deviceScaleFactor: 2`, so a before image and its
+ * after counterpart are comparable pixel for pixel.
+ *
+ * The panel is the default surface, so the command M5 recorded keeps producing
+ * the same twelve images. `--interface all` also captures the three surfaces the
+ * UI-replication backlog left without runtime screenshots.
  *
  * The run is split into small steps — arguments, git facts, host boot, page
- * entry, per-state arming, per-shot capture, manifest — so each one reads on its
- * own and the code-health gate keeps it reviewable. The host, dialog, page and
- * CLI plumbing shared with the coverage lane lives in `ui-capture-support.mjs`.
+ * entry, per-surface entry, per-state arming, per-shot capture, manifest — so
+ * each one reads on its own and the code-health gate keeps it reviewable. The
+ * host, dialog, page and CLI plumbing shared with the coverage lane lives in
+ * `ui-capture-support.mjs`.
  *
  * `--phase` only names the files and the manifest; the lane never edits source.
- * It fails instead of falling back when the panel or the dark theme is missing,
- * because a wrong image is worse evidence than no image.
+ * It fails instead of falling back when the surface or the dark theme is
+ * missing, because a wrong image is worse evidence than no image.
  *
- * Usage: `npm run ui:capture -- --phase <before|after> [--out <dir>]`
+ * Usage: `npm run ui:capture -- --phase <before|after> [--interface <name,all>] [--out <dir>]`
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -38,7 +44,8 @@ import {
   writePageDiagnostics,
 } from './ui-capture-support.mjs'
 import { startScriptedModel, text } from '../../tests/e2e/support/scripted-model.mjs'
-import { BROWSER_TOPICS, seedBrowserProject } from '../../tests/browser/fixtures.mjs'
+import { BROWSER_ARTIFACT, BROWSER_TOPICS, seedBrowserProject } from '../../tests/browser/fixtures.mjs'
+import { engageSession } from '../../tests/browser/scenarios.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -54,6 +61,10 @@ const PANEL_TIMEOUT_MS = 30_000
 const MAX_PORCELAIN_LINES = 200
 const MAX_CONSOLE_LINES = 200
 const MENU_OPEN_TAB_LIMIT = 8
+/** The one conversation the viewer surface needs; its reply stays short so the
+ * memory screenshot never publishes a rendered agent prompt. */
+const VIEWER_SESSION_MESSAGE = '截图会话：打开工作项'
+const VIEWER_SESSION_REPLY = '截图会话已就绪。'
 
 /** The four viewports of the §3 matrix; the logical size is the viewport itself. */
 const VIEWPORTS = Object.freeze([
@@ -84,37 +95,71 @@ const SCRIPTED_MODELS = Object.freeze([
   '        contextWindow: 200000',
 ])
 
-/** The panel state the fourth state shot exercises; the rest are `default`. */
-const STATE_SHOTS = Object.freeze([
-  Object.freeze({ name: 'menu-open', label: 'card ⋯ menu open, first item focused' }),
-  Object.freeze({ name: 'filter-active', label: 'card filter toggled on (data-active=true)' }),
-  Object.freeze({ name: 'resolved-expanded', label: 'resolved group expanded, its card visible' }),
-  Object.freeze({ name: 'tab-focus', label: 'keyboard Tab lands on a panel tab' }),
-])
+/** The surfaces this lane can photograph; `panel` is the M5 default. */
+const SURFACES = Object.freeze(['panel', 'inbox', 'viewer', 'memory'])
+const DEFAULT_SURFACE = 'panel'
 
-/** The 12 shots in capture order: light viewports, light states, then dark. */
-function shotList() {
+/**
+ * Named states per surface, shot at 1280 wide after that surface's light
+ * viewports. A state's `theme` defaults to light; the viewer menu is captured in
+ * both themes because its surface elevation is a B5 token decision.
+ */
+const SURFACE_STATES = Object.freeze({
+  panel: Object.freeze([
+    Object.freeze({ name: 'menu-open', label: 'card ⋯ menu open, first item focused' }),
+    Object.freeze({ name: 'filter-active', label: 'card filter toggled on (data-active=true)' }),
+    Object.freeze({ name: 'resolved-expanded', label: 'resolved group expanded, its card visible' }),
+    Object.freeze({ name: 'tab-focus', label: 'keyboard Tab lands on a panel tab' }),
+  ]),
+  inbox: Object.freeze([
+    Object.freeze({ name: 'note', label: 'first proposal notification scrolled into view' }),
+  ]),
+  viewer: Object.freeze([
+    Object.freeze({ name: 'menu-open', theme: 'light', label: 'viewer ⋯ menu open' }),
+    Object.freeze({ name: 'menu-open', theme: 'dark', label: 'viewer ⋯ menu open in the dark theme' }),
+  ]),
+  memory: Object.freeze([]),
+})
+
+/**
+ * One surface's §3 matrix: the four light viewports, its named states, then the
+ * same four viewports in the dark theme.
+ */
+function matrixShots(surface) {
   const shots = []
   for (const viewport of VIEWPORTS) {
-    shots.push({ viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'light', state: 'default' })
+    shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'light', state: 'default' })
   }
-  for (const state of STATE_SHOTS) {
-    shots.push({ viewport: '1280', width: 1280, height: 900, theme: 'light', state: state.name, label: state.label })
+  for (const state of SURFACE_STATES[surface]) {
+    shots.push({
+      surface,
+      viewport: '1280',
+      width: 1280,
+      height: 900,
+      theme: state.theme ?? 'light',
+      state: state.name,
+      label: state.label,
+    })
   }
   for (const viewport of VIEWPORTS) {
-    shots.push({ viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'dark', state: 'default' })
+    shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'dark', state: 'default' })
   }
   return shots
 }
 
-/** Filename of one shot: the phase suffix is the only thing `--phase` changes. */
-function fileName(shot, phase) {
-  const state = shot.state === 'default' ? '' : `-${shot.state}`
-  return `panel-${shot.viewport}-${shot.theme}${state}-${phase}.png`
+/** The shots in capture order for the requested surfaces. */
+function shotList(interfaces) {
+  return interfaces.flatMap((surface) => matrixShots(surface))
 }
 
-function shotsFor(theme) {
-  return shotList().filter((entry) => entry.theme === theme)
+/** Filename of one shot: surface, viewport, theme, state and the phase suffix. */
+function fileName(shot, phase) {
+  const state = shot.state === 'default' ? '' : `-${shot.state}`
+  return `${shot.surface}-${shot.viewport}-${shot.theme}${state}-${phase}.png`
+}
+
+function shotsFor(theme, interfaces) {
+  return shotList(interfaces).filter((entry) => entry.theme === theme)
 }
 
 // ---------------------------------------------------------------- arguments
@@ -134,6 +179,7 @@ function optionValue(argv, index, inline) {
 
 const OPTION_READERS = Object.freeze({
   '--phase': (options, value) => { options.phase = value },
+  '--interface': (options, value) => { options.interfaces = value },
   '--out': (options, value) => { options.out = value },
 })
 
@@ -151,16 +197,31 @@ function assertOut(out) {
   if (typeof out !== 'string' || out.trim() === '') throw new Error('--out needs a directory')
 }
 
+/**
+ * `--interface` accepts one surface, a comma list, or `all`. The parsed order is
+ * the capture order; duplicates collapse so one surface is never shot twice.
+ */
+function resolveInterfaces(value) {
+  const requested = value.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '')
+  if (requested.length === 0) throw new Error('--interface needs at least one surface')
+  const names = requested.includes('all') ? SURFACES : requested
+  for (const name of names) {
+    if (!SURFACES.includes(name)) throw new Error(`--interface must name ${SURFACES.join('|')} or all (got ${name})`)
+  }
+  return [...new Set(names)]
+}
+
 function finishOptions(options) {
   if (options.help === true) return options
   assertPhase(options.phase)
   assertOut(options.out)
+  options.interfaces = resolveInterfaces(options.interfaces)
   return options
 }
 
-/** Parse `--phase <value>` / `--out <value>` (also `--key=value`). */
+/** Parse `--phase`, `--interface` and `--out` (also `--key=value`). */
 function parseArgs(argv) {
-  const options = { phase: null, out: DEFAULT_OUT }
+  const options = { phase: null, interfaces: DEFAULT_SURFACE, out: DEFAULT_OUT }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     const { flag, inline } = splitFlag(arg)
@@ -318,13 +379,93 @@ async function assertDarkTheme(page) {
   if (!(await isDark())) throw new Error('dark theme requested but document.body has no data-ds-dark-theme; refusing to shoot a light page')
 }
 
-/** Every image needs the real panel: visible, painted, and non-zero wide. */
-async function assertPanel(page, shot) {
-  const name = `${shot.viewport}-${shot.theme}-${shot.state}`
-  const panel = page.getByTestId('cw-panel')
-  if (!(await panel.isVisible().catch(() => false))) throw new Error(`[data-testid=cw-panel] is not visible for ${name}`)
-  const box = await panel.boundingBox()
-  if (box === null || box.width <= 0) throw new Error(`[data-testid=cw-panel] has no width for ${name}`)
+/** A named surface's root must be visible and painted before the shutter. */
+async function assertVisibleBox(page, testId, name, label) {
+  const locator = page.getByTestId(testId)
+  if (!(await locator.isVisible().catch(() => false))) throw new Error(`[data-testid=${testId}] is not visible for ${name}`)
+  const box = await locator.boundingBox()
+  if (box === null || box.width <= 0) throw new Error(`[data-testid=${testId}] has no width for ${name} (${label})`)
+}
+
+/** Every image needs the real surface it claims: visible, painted, non-zero wide. */
+async function assertSurface(page, shot) {
+  const name = `${shot.surface}-${shot.viewport}-${shot.theme}-${shot.state}`
+  if (shot.surface === 'panel') return assertVisibleBox(page, 'cw-panel', name, 'panel')
+  if (shot.surface === 'memory') {
+    const placeholder = page.getByTestId('cw-tab-placeholder')
+    if (!(await placeholder.isVisible().catch(() => false))) throw new Error(`[data-testid=cw-tab-placeholder] is not visible for ${name}`)
+    return assertVisibleBox(page, 'cw-panel', name, 'memory tab body')
+  }
+  if (shot.surface === 'inbox') {
+    const focus = page.getByTestId('cw-inbox-focus')
+    const inFocus = await focus.isVisible().catch(() => false)
+    if (inFocus) return assertVisibleBox(page, 'cw-inbox', name, 'narrow inbox focus pane')
+    return assertVisibleBox(page, 'cw-inbox', name, 'wide inbox column')
+  }
+  await assertVisibleBox(page, 'cwi-viewer', name, 'work-item viewer')
+  if (!(await page.getByTestId('cwi-title').isVisible().catch(() => false))) {
+    throw new Error(`[data-testid=cwi-title] is not visible for ${name}`)
+  }
+}
+
+// --------------------------------------------------------------- surfaces
+
+/** The panel list is already on screen when the page opens. */
+async function preparePanel(page) {
+  await waitForOverview(page)
+  await runningCard(page).waitFor({ timeout: PANEL_TIMEOUT_MS })
+}
+
+/**
+ * Enter the request inbox. Every §3 viewport leaves the host sidebar in narrow
+ * mode, where the inbox is one click behind the "需要你处理" banner; a wide
+ * sidebar already shows the inbox column.
+ */
+async function prepareInbox(page) {
+  if (await page.getByTestId('cw-inbox-focus').isVisible().catch(() => false)) return
+  const banner = page.getByTestId('cw-needs-you-banner')
+  if (await banner.isVisible().catch(() => false)) await banner.click()
+  await page.getByTestId('cw-inbox-focus').waitFor({ timeout: PANEL_TIMEOUT_MS })
+  await page.getByTestId('cw-inbox-item').first().waitFor({ timeout: PANEL_TIMEOUT_MS })
+}
+
+/** Start one conversation, open the work-item list and the seeded artifact. */
+async function prepareViewer(page) {
+  if (await page.getByTestId('cwi-title').isVisible().catch(() => false)) return
+  if (await page.getByTestId('cw-inbox-focus').isVisible().catch(() => false)) {
+    await page.getByTestId('cw-inbox-back').click()
+    await page.getByTestId('cw-needs-you-banner').waitFor({ timeout: PANEL_TIMEOUT_MS })
+  }
+  await engageSession(page, VIEWER_SESSION_MESSAGE, VIEWER_SESSION_REPLY)
+  await page.locator('[data-testid="cw-tab"][data-tab="work-items"]').click()
+  await page.getByTestId('cwi-list').waitFor({ timeout: PANEL_TIMEOUT_MS })
+  const artifact = page.locator(`[data-testid="cwi-card"][data-artifact-id="${BROWSER_ARTIFACT}"]`)
+  await artifact.waitFor({ timeout: PANEL_TIMEOUT_MS })
+  await artifact.click()
+  await page.getByTestId('cwi-title').waitFor({ timeout: PANEL_TIMEOUT_MS })
+}
+
+/** Close a viewer if one is open, then show the project-memory placeholder tab. */
+async function prepareMemory(page) {
+  if (await page.getByTestId('cwi-title').isVisible().catch(() => false)) {
+    await page.getByTestId('cwi-back').click()
+    await page.getByTestId('cwi-title').waitFor({ state: 'detached', timeout: PANEL_TIMEOUT_MS })
+  }
+  await page.locator('[data-testid="cw-tab"][data-tab="memory"]').click()
+  await page.getByTestId('cw-tab-placeholder').waitFor({ timeout: PANEL_TIMEOUT_MS })
+}
+
+const SURFACE_PREPARE = Object.freeze({
+  panel: preparePanel,
+  inbox: prepareInbox,
+  viewer: prepareViewer,
+  memory: prepareMemory,
+})
+
+async function prepareSurface(page, surface) {
+  const prepare = SURFACE_PREPARE[surface]
+  if (prepare === undefined) throw new Error(`unknown surface: ${surface}`)
+  await prepare(page)
 }
 
 // ------------------------------------------------------------------ states
@@ -337,7 +478,7 @@ function resolvedGroup(page) {
   return page.locator('.cw-group[data-group="resolved"]')
 }
 
-async function applyMenuOpen(page) {
+async function applyPanelMenuOpen(page) {
   const target = runningCard(page)
   await target.locator('.cw-card-more').click()
   await target.locator('.cw-card-menu').waitFor({ timeout: 10_000 })
@@ -388,7 +529,7 @@ async function applyTabFocus(page) {
   await tabToPanelTab(page)
 }
 
-async function resetMenuOpen(page) {
+async function resetPanelMenuOpen(page) {
   await page.keyboard.press('Escape')
   await page.locator('.cw-card-menu').waitFor({ state: 'detached', timeout: 10_000 })
 }
@@ -403,30 +544,65 @@ async function resetResolvedExpanded(page) {
   await resolvedGroup(page).locator('.cw-group-toggle').click()
 }
 
+async function applyInboxNote(page) {
+  // A viewport change can remount the host panel one frame later; the note can
+  // disappear between the wait and the scroll. Re-enter the inbox and retry.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await prepareInbox(page)
+    const note = page.getByTestId('cw-inbox-note').first()
+    await note.waitFor({ timeout: PANEL_TIMEOUT_MS })
+    // The note is the scrolling list's target; scroll by element identity
+    // instead of Playwright's stability wait, which the rerender can outlive.
+    await note.evaluate((element) => { element.scrollIntoView({ block: 'center' }) }).catch(() => {})
+    await settleFrame(page)
+    const box = await note.boundingBox({ timeout: 2_000 }).catch(() => null)
+    if (box !== null && box.height > 0) return
+  }
+  throw new Error('inbox-note: the notification note never painted a box after scrolling')
+}
+
+/** Open the viewer's ⋯ menu; the trigger owns `aria-expanded`. */
+async function applyViewerMenuOpen(page) {
+  const trigger = page.getByTestId('cwi-more')
+  await trigger.click()
+  await page.getByTestId('cwi-menu').waitFor({ timeout: 10_000 })
+  if (await trigger.getAttribute('aria-expanded') !== 'true') {
+    throw new Error('viewer-menu-open: the trigger did not report aria-expanded=true')
+  }
+}
+
+async function resetViewerMenuOpen(page) {
+  await page.keyboard.press('Escape')
+  await page.getByTestId('cwi-menu').waitFor({ state: 'detached', timeout: 10_000 })
+}
+
 const STATE_APPLY = Object.freeze({
-  'menu-open': applyMenuOpen,
-  'filter-active': applyFilterActive,
-  'resolved-expanded': applyResolvedExpanded,
-  'tab-focus': applyTabFocus,
+  'panel:menu-open': applyPanelMenuOpen,
+  'panel:filter-active': applyFilterActive,
+  'panel:resolved-expanded': applyResolvedExpanded,
+  'panel:tab-focus': applyTabFocus,
+  'inbox:note': applyInboxNote,
+  'viewer:menu-open': applyViewerMenuOpen,
 })
 
 const STATE_RESET = Object.freeze({
-  'menu-open': resetMenuOpen,
-  'filter-active': resetFilterActive,
-  'resolved-expanded': resetResolvedExpanded,
+  'panel:menu-open': resetPanelMenuOpen,
+  'panel:filter-active': resetFilterActive,
+  'panel:resolved-expanded': resetResolvedExpanded,
+  'viewer:menu-open': resetViewerMenuOpen,
 })
 
-/** Put the panel into the shot's state and prove it before the shutter. */
-async function applyState(page, state) {
-  if (state === 'default') return
-  const apply = STATE_APPLY[state]
-  if (apply === undefined) throw new Error(`unknown state: ${state}`)
+/** Put the surface into the shot's state and prove it before the shutter. */
+async function applyState(page, shot) {
+  if (shot.state === 'default') return
+  const apply = STATE_APPLY[`${shot.surface}:${shot.state}`]
+  if (apply === undefined) throw new Error(`unknown state: ${shot.surface}:${shot.state}`)
   await apply(page)
 }
 
-/** Leave the panel as the next shot expects it. */
-async function resetState(page, state) {
-  const reset = STATE_RESET[state]
+/** Leave the surface as the next shot expects it. */
+async function resetState(page, shot) {
+  const reset = STATE_RESET[`${shot.surface}:${shot.state}`]
   if (reset === undefined) return
   await reset(page)
 }
@@ -448,6 +624,7 @@ function contextOptions(theme) {
 function imageRecord(file, shot) {
   return {
     file: manifestPath(file),
+    surface: shot.surface,
     viewport: { width: shot.width, height: shot.height },
     theme: shot.theme,
     state: shot.state,
@@ -457,43 +634,55 @@ function imageRecord(file, shot) {
   }
 }
 
-/** Set the viewport, arm the state, prove the panel, shoot, then reset. */
+/** Set the viewport, enter the surface, arm the state, prove it, shoot, reset. */
 async function captureShot({ page, shot, phase, outDir }) {
   await page.setViewportSize({ width: shot.width, height: shot.height })
-  await applyState(page, shot.state)
   await settleFrame(page)
-  await assertPanel(page, shot)
+  await prepareSurface(page, shot.surface)
+  await applyState(page, shot)
+  await settleFrame(page)
+  await assertSurface(page, shot)
   const file = join(outDir, fileName(shot, phase))
   await page.screenshot({ path: file, animations: 'disabled' })
-  await resetState(page, shot.state)
+  await resetState(page, shot)
   return imageRecord(file, shot)
 }
 
-async function captureShots({ page, theme, phase, outDir }) {
+/**
+ * Shoot one surface's column for one theme. The surface is entered once, then
+ * its viewports and named states are captured in matrix order.
+ */
+async function captureSurface({ page, surface, theme, phase, outDir, interfaces }) {
+  const shots = shotsFor(theme, interfaces).filter((shot) => shot.surface === surface)
+  if (shots.length === 0) return []
   const images = []
-  for (const shot of shotsFor(theme)) {
+  for (const shot of shots) {
     images.push(await captureShot({ page, shot, phase, outDir }))
   }
   return images
 }
 
 /** Shoot one theme's column of the matrix and return its manifest entries. */
-async function captureTheme({ chromium, host, theme, phase, outDir, state }) {
+async function captureTheme({ chromium, host, theme, phase, outDir, interfaces, state }) {
   const context = await chromium.newContext(contextOptions(theme))
   try {
     const page = await openCapturePage({ context, host, consoleLines: state.consoleLines })
     state.page = page
     if (theme === 'dark') await assertDarkTheme(page)
-    return await captureShots({ page, theme, phase, outDir })
+    const images = []
+    for (const surface of interfaces) {
+      images.push(...await captureSurface({ page, surface, theme, phase, outDir, interfaces }))
+    }
+    return images
   } finally {
     await context.close().catch(() => {})
   }
 }
 
-async function captureThemes({ chromium, host, phase, outDir, state }) {
+async function captureThemes({ chromium, host, phase, outDir, interfaces, state }) {
   const images = []
   for (const theme of THEMES) {
-    images.push(...await captureTheme({ chromium, host, theme, phase, outDir, state }))
+    images.push(...await captureTheme({ chromium, host, theme, phase, outDir, interfaces, state }))
   }
   return images
 }
@@ -529,15 +718,16 @@ function imageProblems(images) {
 
 // ---------------------------------------------------------------- manifest
 
-function commandLine(phase, outArg) {
-  return `node scripts/evidence/ui-capture.mjs --phase ${phase} --out ${outArg}`
+function commandLine(phase, interfaces, outArg) {
+  return `node scripts/evidence/ui-capture.mjs --phase ${phase} --interface ${interfaces.join(',')} --out ${outArg}`
 }
 
-function buildManifest({ run, host, images, phase, outArg }) {
+function buildManifest({ run, host, images, phase, interfaces, outArg }) {
   return {
     formatVersion: 1,
     phase,
-    command: commandLine(phase, outArg),
+    command: commandLine(phase, interfaces, outArg),
+    interfaces,
     generatedAt: new Date().toISOString(),
     head: run.facts.head,
     porcelain: run.facts.porcelain,
@@ -559,10 +749,10 @@ function writeManifest(outDir, phase, manifest) {
 }
 
 /** Check the shot contract, write the manifest and return it. */
-function finishCapture({ run, host, images, phase, outArg, outDir }) {
+function finishCapture({ run, host, images, phase, interfaces, outArg, outDir }) {
   const problems = imageProblems(images)
   if (problems.length > 0) throw new Error(problems.join('; '))
-  const manifest = buildManifest({ run, host, images, phase, outArg })
+  const manifest = buildManifest({ run, host, images, phase, interfaces, outArg })
   writeManifest(outDir, phase, manifest)
   return manifest
 }
@@ -584,7 +774,7 @@ async function prepareRun({ phase, outArg, outDir }) {
 /** The scripted model plus the host that points its provider at that model. */
 async function startScriptedHost() {
   const model = await startScriptedModel()
-  model.setHandler(({ prompt }) => text(`收到：${prompt}`))
+  model.setHandler(() => text(VIEWER_SESSION_REPLY))
   const host = await startDshHost({
     patchRepoPath: WORK_REPO,
     cwd: WORK_REPO,
@@ -653,7 +843,7 @@ async function closeLane({ browser, host, model }) {
   await model?.close()
 }
 
-async function capture({ phase, outArg, outDir }) {
+async function capture({ phase, interfaces, outArg, outDir }) {
   const run = await prepareRun({ phase, outArg, outDir })
   const state = { page: undefined, consoleLines: [] }
   let model
@@ -665,8 +855,8 @@ async function capture({ phase, outArg, outDir }) {
     host = started.host
     await seedPrimaryProject(host)
     browser = await run.chromium.launch({ headless: true })
-    const images = await captureThemes({ chromium: browser, host, phase, outDir, state })
-    return finishCapture({ run, host, images, phase, outArg, outDir })
+    const images = await captureThemes({ chromium: browser, host, phase, outDir, interfaces, state })
+    return finishCapture({ run, host, images, phase, interfaces, outArg, outDir })
   } catch (error) {
     await reportFailure(state, error)
     throw error
@@ -686,14 +876,14 @@ function printRun(manifest, outDir) {
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (options.help === true) {
-    console.log('usage: node scripts/evidence/ui-capture.mjs --phase <before|after> [--out <dir>]')
+    console.log('usage: node scripts/evidence/ui-capture.mjs --phase <before|after> [--interface <name,all>] [--out <dir>]')
     return
   }
   const outDir = resolve(root, options.out)
   // The manifest records the argument a reviewer can paste again.
   const outArg = manifestPath(outDir)
   try {
-    const manifest = await capture({ phase: options.phase, outArg, outDir })
+    const manifest = await capture({ phase: options.phase, interfaces: options.interfaces, outArg, outDir })
     printRun(manifest, outDir)
   } finally {
     cleanupWorkRoot()
