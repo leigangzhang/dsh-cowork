@@ -86,7 +86,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | [work-item/styles.ts](../../src/client/work-item/styles.ts) | 36,435 → 36,026 B |
 | `ui/menu.tsx` 浏览器覆盖 | 100% line / 100% function（floor 45/25 → 100/100） |
 | `viewer-header.tsx` 浏览器覆盖 | 98.16% line / 92.31% function（floor 95.33/90.91 → 98.16/92.31） |
-| 菜单打开态像素差 | 38,211 px（before/after，1280 亮；含菜单表面与评论时间标签） |
+| 菜单打开态像素差 | 38,275 px（before/after，1280 亮；含菜单表面与评论时间标签） |
 
 ### 2.4 B5：宿主 token 补课
 
@@ -101,7 +101,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 可见影响（全部发生在查看器与菜单，面板默认格不变）：
 
-- 纸面/查看器容器 `--cwi-radius` 由宿主 `radius-lg`（16px）解析改为 `radius-md`（12px），与 [visual-acceptance](../design/work-item/visual-acceptance.md) 的「纸面圆角 12px」一致。1280 默认格差约 3.5k px（亮 3,569 / 暗 3,526），集中在四角圆角与评论栏的相对时间标签；后者随拍摄时刻变化，不是本批 UI 变化。
+- 纸面/查看器容器 `--cwi-radius` 由宿主 `radius-lg`（16px）解析改为 `radius-md`（12px），与 [visual-acceptance](../design/work-item/visual-acceptance.md) 的「纸面圆角 12px」一致。1280 默认格差约 3.6k px（亮 3,633 / 暗 3,588），集中在四角圆角与评论栏的相对时间标签；后者随拍摄时刻变化，不是本批 UI 变化。
 - `--cwi-radius-xs` 的实际解析值由 8px（原映射到 `radius-sm`）改为 4px（`radius-xs`），消费它的小徽章（`.cwi-kind`、`.cwi-type-chip`、`.cwi-inline-code`、`.cwi-diagram-error-snippet`、`.cwi-anchor-chip`）因此 R8→R4。查看器截图能看到 `.cwi-type-chip`；**工作项列表/批注栏没有 before/after，这项标未检查**，随 [KI-65](../KNOWN_ISSUES.md) 的下一轮截图补证。
 - 共享菜单外框 R8→R12、项 R8 不变（原先 `xs` 被错误映射到 8px，修正后显式用 `sm`）；阴影由本地 `color-mix` 改为宿主 elevation。面板菜单打开态差 18,368 px（逻辑坐标 1146,482–1279,554）。
 - 样式守卫：冻结条目 18 不变，违规 188→186（radius 99→98、raw-color 15→14，均来自删除查看器菜单自有规则）。
