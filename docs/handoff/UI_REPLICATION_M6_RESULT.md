@@ -25,7 +25,9 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `f2bd887` `docs(ui-replication): capture the after matrix` | 第一次 after（被 `bcfd441` 取代） |
 | `49aa202` `refactor(ui): keep the inbox panel inside the complexity gate` | 状态块拆成 `InboxErrorRelay`/`InboxPlaceholder`，`InboxPanel` 不越过复杂度门 |
 | `06cd01e` `test(ui): ratchet the inbox function floor after the status split` | inbox function floor 91.89 |
-| `bcfd441` `docs(ui-replication): re-capture the after matrix on the final code head` | 最终 after（head=`06cd01e`，porcelain 空，39 张） |
+| `bcfd441` `docs(ui-replication): re-capture the after matrix on the final code head` | 第二次 after（被 `dd3922e` 之后的证据提交取代） |
+| `dd3922e` `refactor(test): keep the capture lane inside the complexity gate` | 采集 lane 拆分，`fallow audit` 归零 |
+| 本批次提交 | 最终 after（head=`dd3922e`，porcelain 空，39 张） |
 | 本记录 + E2E 重录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
 历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷，`f2bd887` 的 after 图早于复杂度门修复；三者均已用后续提交重拍，不作为当前证据。
@@ -57,7 +59,7 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 
 - 视口/参数：1280×900、1024×900、768×900、390×844 × 亮/暗，`deviceScaleFactor=2`、`zh-CN`/`Asia/Shanghai`、`reducedMotion=reduce`；固定工作根 `/tmp/cowork-ui-capture-work`。
 - 状态：面板 4 个（菜单、筛选、已解决展开、tab 焦点）；收件箱 1 个（通知）；查看器 2 个（菜单亮/暗）。
-- before manifest：head=`d7fa1b2`、`srcClientDirty=[]`，`porcelain` 记录两项补丁（采集 lane 与 fixture 时间戳）；after manifest：head=`06cd01e`、`porcelain=[]`、`srcClientDirty=[]`。
+- before manifest：head=`d7fa1b2`、`srcClientDirty=[]`，`porcelain` 记录两项补丁（采集 lane 与 fixture 时间戳）；after manifest：head=`dd3922e`、`porcelain=[]`、`srcClientDirty=[]`。
 - 采集命令：
 
 ```sh
