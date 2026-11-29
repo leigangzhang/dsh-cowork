@@ -425,23 +425,37 @@ async function assertInboxSurface(page, name) {
   return assertVisibleBox(page, 'cw-inbox', name, label)
 }
 
-async function assertViewerSurface(page, name) {
-  await assertVisibleBox(page, 'cwi-viewer', name, 'work-item viewer')
-  if (!(await page.getByTestId('cwi-title').isVisible().catch(() => false))) {
-    throw new Error(`[data-testid=cwi-title] is not visible for ${name}`)
-  }
-  // `isVisible` still passes behind the host's narrow overlay, so prove the
-  // viewer is the element the viewport actually shows at its centre.
-  const frame = await page.evaluate(() => {
+/**
+ * What the viewport actually shows at the viewer's centre. `isVisible` still
+ * passes behind the host's narrow overlay, so this is the occlusion proof.
+ */
+function viewerFrame(page) {
+  return page.evaluate(() => {
     const viewer = document.querySelector('[data-testid="cwi-viewer"]')
     if (viewer === null) return null
     const rect = viewer.getBoundingClientRect()
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
     return { width: rect.width, covered: hit === null || !(viewer === hit || viewer.contains(hit)) }
   })
-  if (frame === null || frame.covered || frame.width < 300) {
-    throw new Error(`[data-testid=cwi-viewer] is occluded or narrower than 300px for ${name}`)
+}
+
+async function assertViewerTitle(page, name) {
+  if (!(await page.getByTestId('cwi-title').isVisible().catch(() => false))) {
+    throw new Error(`[data-testid=cwi-title] is not visible for ${name}`)
   }
+}
+
+async function assertViewerFrame(page, name) {
+  const frame = await viewerFrame(page)
+  if (frame === null) throw new Error(`[data-testid=cwi-viewer] is missing for ${name}`)
+  if (frame.covered) throw new Error(`[data-testid=cwi-viewer] is occluded for ${name}`)
+  if (frame.width < 300) throw new Error(`[data-testid=cwi-viewer] is narrower than 300px for ${name}`)
+}
+
+async function assertViewerSurface(page, name) {
+  await assertVisibleBox(page, 'cwi-viewer', name, 'work-item viewer')
+  await assertViewerTitle(page, name)
+  await assertViewerFrame(page, name)
 }
 
 /**
