@@ -2,8 +2,8 @@
   "formatVersion": 1,
   "phase": "after",
   "command": "node scripts/evidence/ui-capture.mjs --phase after --out docs/design/ui-replication/assets/m5",
-  "generatedAt": "2026-11-29T10:25:06.326Z",
-  "head": "16d8ad015f742d9006f00f194bffbaaf396028c0",
+  "generatedAt": "2026-11-29T11:15:46.766Z",
+  "head": "6491fec616ed28f9a7ce2a9c1ee5a2703f884a4a",
   "porcelain": [],
   "srcClientDirty": [],
   "pluginVersion": "0.2.0",
@@ -95,7 +95,7 @@
       },
       "theme": "light",
       "state": "menu-open",
-      "sha256": "90adcc3294c545b8946a0d385baff2051fe19f743dce15c42ba0262cb44d387c",
+      "sha256": "1d6bf8bb83193c8ad3ee8758da85dfd331d38741866fecdd657bd2b0d68b4616",
       "logicalSize": {
         "width": 1280,
         "height": 900
