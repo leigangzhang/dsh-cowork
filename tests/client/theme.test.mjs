@@ -51,9 +51,22 @@ test('the sheet carries no colour literal outside a fallback', () => {
   assert.equal(COWORK_THEME_CSS.includes('!important'), false)
 })
 
-test('radii resolve through host radius tokens', () => {
-  for (const name of ['xs', 'sm', 'md', 'pill']) {
-    assert.match(COWORK_THEME_CSS, new RegExp(`--cwk-radius-${name}: var\\(--dsw-radius-`), `${name} has no radius token`)
+test('radii follow the host R4–R28 scale, one step per role', () => {
+  const steps = {
+    xs: 'radius-xs',
+    sm: 'radius-sm',
+    md: 'radius-md',
+    lg: 'radius-lg',
+    xl: 'radius-xl',
+    panel: 'radius-panel',
   }
+  for (const [name, token] of Object.entries(steps)) {
+    assert.match(
+      COWORK_THEME_CSS,
+      new RegExp(`--cwk-radius-${name}: var\\(--dsw-${token},`),
+      `${name} must consume the matching host step ${token}`,
+    )
+  }
+  assert.equal(COWORK_THEME_CSS.includes('--cwk-radius-pill'), false, 'a full-round pill is not a host step')
   assert.match(COWORK_THEME_CSS, /\.cw-root, \.cwi-viewer, \.cwi-list, \.cwk-root/)
 })

@@ -17,19 +17,11 @@
  * one is on screen, and a shared tag would need a mount owner neither surface
  * can prove.
  */
-import { COWORK_ALIASES, COWORK_DARK_OVERRIDES, COWORK_THEME_CSS } from '../theme.ts'
+import { COWORK_ALIASES, COWORK_THEME_CSS } from '../theme.ts'
 
 /** `var(--cwk-<role>)`: the shared layer, addressed by role, never by value. */
 function aliasVar(role: keyof typeof COWORK_ALIASES): string {
   return `var(--cwk-${role})`
-}
-
-/**
- * One role with its dark fallback spelled out, for a rule that needs the dark
- * value where the alias layer only exposes a light one (a shadow colour).
- */
-function darkVar(role: keyof typeof COWORK_ALIASES): string {
-  return `var(--dsw-${COWORK_ALIASES[role].token}, ${COWORK_DARK_OVERRIDES[role]})`
 }
 
 /**
@@ -43,10 +35,12 @@ const COMPONENT_CSS = `
   min-width: 132px;
   padding: 4px;
   border: 0.5px solid ${aliasVar('borderSoft')};
-  border-radius: var(--cwk-radius-sm);
+  border-radius: var(--cwk-radius-md);
   background: ${aliasVar('surface')};
   color: ${aliasVar('ink')};
-  box-shadow: 0 6px 16px color-mix(in srgb, ${aliasVar('ink')} 14%, transparent);
+  /* The host elevation carries its own hairline stroke and works in both
+     themes; the reviewed fallback keeps a readable card on a host without it. */
+  box-shadow: var(--dsw-elevation-prominent, 0 6px 16px color-mix(in srgb, ${aliasVar('ink')} 14%, transparent));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -55,7 +49,7 @@ const COMPONENT_CSS = `
 .cwk-menu-item {
   padding: 5px 8px;
   border: 0;
-  border-radius: var(--cwk-radius-xs);
+  border-radius: var(--cwk-radius-sm);
   background: transparent;
   color: var(--cwk-ink);
   font: inherit;
@@ -98,11 +92,6 @@ const COMPONENT_CSS = `
   outline-offset: 2px;
 }
 
-/* The dark ink is the readable shadow base on the dark surface; the alias layer
-   cannot express a shadow colour, so the reviewed dark fallback is used here. */
-body[data-ds-dark-theme] .cwk-menu {
-  box-shadow: 0 6px 16px color-mix(in srgb, ${darkVar('ink')} 55%, transparent);
-}
 `
 
 /** The shared sheet: the alias layer first, then the component rules. */

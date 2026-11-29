@@ -94,12 +94,23 @@ export const COWORK_DARK_OVERRIDES: Readonly<Record<CoworkColorRole, string>> = 
   modelSoft: '#1b2a44',
 })
 
-/** The radii the component layer may use, each behind a host radius token. */
+/**
+ * The radii the component layer may use, one host step per role.
+ *
+ * The host publishes the R4/R8/R12/R16/R20/R28 scale as `--dsw-radius-xs` …
+ * `--dsw-radius-panel`; the measured values are in
+ * [token-mapping.md](../docs/design/ui-replication/token-mapping.md) §5. A
+ * full-round pill is not one of those steps, so no role maps to it: a control
+ * that needs one carries a reviewed literal instead of silently compressing to
+ * the nearest step.
+ */
 const COWORK_RADII = Object.freeze({
-  xs: { token: 'radius-sm', fallback: '4px' },
+  xs: { token: 'radius-xs', fallback: '4px' },
   sm: { token: 'radius-sm', fallback: '8px' },
-  md: { token: 'radius-lg', fallback: '12px' },
-  pill: { token: 'radius-sm', fallback: '999px' },
+  md: { token: 'radius-md', fallback: '12px' },
+  lg: { token: 'radius-lg', fallback: '16px' },
+  xl: { token: 'radius-xl', fallback: '20px' },
+  panel: { token: 'radius-panel', fallback: '28px' },
 })
 
 /** Elements that carry the alias layer; the panel and the viewer roots. */
