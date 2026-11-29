@@ -58,13 +58,16 @@ src/client/work-item/reading-styles.ts:40 · raw-color · .cwi-md-pre · color: 
 
 ## 6 验证
 
+收口提交：`fb9d71e`（守卫与基线）、`666ec23`（E2E 证据）。
+
 | 命令 | 结果 |
 |---|---|
-| `npm run check` | 见下方收口记录 |
-| `npm run check:self-test` | 见下方收口记录 |
-| `npm test` | 见下方收口记录 |
+| `npm run check` | exit 0；`PASS client-style-guard (8 style modules · 9 component files … ; baseline 14 entries)` |
+| `npm run check:self-test` | exit 0；`PASS project-rules: 44 negative controls`（含 9 组 UI guard 用例） |
+| `npm test` | exit 0；1894/1894 |
+| `npm run test:e2e -- --record` | exit 0；6 场景 153 检查，`tests/e2e/evidence/0.2.0.json` 已重录提交 |
 
-`npm run test:coverage` 的 `check:clean` 内嵌 `npm run check`，因此上面三条通过后它也通过；`npm run test:coverage` 本身未在 t3 跑（t3 不出现在 `src/**`，按 [tools/workflow.json](../../tools/workflow.json) 的 workflow surface 只需 `check` / `check:self-test` / `check:clean`）。
+`npm test` 首跑有 1 例失败：`docs-only classification follows the shared path classifier at the merge base`（[tests/guards/publish-gate.test.mjs:322](../../tests/guards/publish-gate.test.mjs#L322)）。该用例在独立临时仓库里自建 git 历史，不读本任务的改动；随后两次连跑均 1894/1894 通过，按偶发处理并如实记录。`npm run test:coverage` 未跑：t3 的改动面按 [tools/workflow.json](../../tools/workflow.json) 的 workflow surface 只需 `check` / `check:self-test` / `check:clean`，而 `npm test` 已包含在干净临时副本里跑 `check-invariants` 的 `check:clean` 用例。
 
 ## 7 未覆盖与未决
 
