@@ -1,0 +1,766 @@
+{
+  "formatVersion": 1,
+  "phase": "after",
+  "command": "node scripts/evidence/ui-capture.mjs --phase after --interface panel,inbox,viewer,memory --out docs/design/ui-replication/assets/m6",
+  "interfaces": [
+    "panel",
+    "inbox",
+    "viewer",
+    "memory"
+  ],
+  "generatedAt": "2026-11-29T14:15:59.041Z",
+  "head": "4807fa49de68839b3e7768ed957530f8b88af9e8",
+  "porcelain": [],
+  "srcClientDirty": [],
+  "pluginVersion": "0.2.0",
+  "dshVersion": "0.2.1-rc.2",
+  "nodeVersion": "v22.22.1",
+  "playwrightVersion": "1.65.1",
+  "locale": "zh-CN",
+  "timezone": "Asia/Shanghai",
+  "deviceScaleFactor": 2,
+  "reducedMotion": "reduce",
+  "images": [
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1280-light-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "7be66a97c0f115a751d8e0fbf3a18a1a7b93f5d2014de9caad8cf7d43dd93d93",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1024-light-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "6ee98ed43c7ee526af9d35a8f57078ef4cc726eee92a29fc911e2f3866c46dfb",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-768-light-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "d5c5cf4d503adc2c81ddf0a199c13869e7c5f23e4a2d930436ca7e315ffbdf07",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-390-light-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "aa98a5fab8ffa401676a3345e30c1fd2d5c956a0c9c5c68f4e7d1082c5d91add",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1280-light-menu-open-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "menu-open",
+      "sha256": "6711de114f990388704f9b9234dd34047793abc8545fe43e1ff58bec40df4059",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1280-light-filter-active-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "filter-active",
+      "sha256": "59580ba74fb8676f09d7d2fd578c7a9f7ef8ce70bf75c8c6f1ce115230259bc7",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1280-light-resolved-expanded-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "resolved-expanded",
+      "sha256": "e1eb2873014acc0b3f6d615beed172970c5dfb1778071d1b94a48b5d0e579feb",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1280-light-tab-focus-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "tab-focus",
+      "sha256": "1efd79cf9c231fec289c5cd28fbe5fdcf9d88748bcb45e2226db138f8e28e632",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1280-dark-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "4b805e9e0fe32e32392818212fd57cf69c2788672e4f534f70fe7146ff7ad18b",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-1024-dark-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "b56c2a638775c52fa4f0dedb9b12f8c90fd9c79a726548da8fac032b26bfa0f3",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-768-dark-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "4930ae76ee5afa01908b93d46347c1a4b0637193fd00fc819aaeef0786632d53",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/panel-390-dark-after.png",
+      "surface": "panel",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "496b6ea3ec214b8387b6a8a4d70ca18fa2abe51ceb20c55899c6c3bf8309b398",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-1280-light-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "459f3af94ec59c120c1b9d0917b27bf7816082f72c22234460b74fc5dc336dc3",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-1024-light-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "5c5bae02759c1ec6ec7a3e50a550d6d6bc8bb2596f3957397ca88546deb649b3",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-768-light-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "8de9377e0b29b5477bcfce5ee80b62bcafd34085842dc42465b276bf0f1b16e9",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-390-light-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "8889b486b8abb337d554f19a10d812ef549da2c1ee74eadb37a42536f5d298da",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-1280-light-note-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "note",
+      "sha256": "49bb4bac192aced7d99849a48282fec7fb6e534bccdedd52e4d3e31272179ff6",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-1280-light-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "1670aa40b4b04509408f705661364042e88609660686c701b3eff07609b59a08",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-1024-light-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "0e67935e213071799ffa87008ee732dec13d1797faa13b37d618a4f95300babc",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-768-light-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "68e9ce368505b3a0c47f861860e1c31fe6595c50426daeb5d20871fc9eee9ed3",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-390-light-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "d7c05562fdf260a5dc26e491d4bb4ae59668af04fa7e9625d768f4d6096f3384",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-1280-light-menu-open-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "menu-open",
+      "sha256": "658a6ee7c8cd312254284c39a5ffdd66207687e928642cd3f2d424ed37f7814b",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-1280-light-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "4e01fa4f425869435493e6b85422b3d6366c63acb7bce4ddde1b6f290e2a8d23",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-1024-light-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "fb50d9b8b89c0c9b135d2050ab4b9eca60d5584b8651ccd5ae33ac4501389441",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-768-light-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "38eeec27ec7e46f0dcc4a987ca02ab37bcfc1a5ba0b36f58df2968c9f79bd775",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-390-light-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "438c8d612c591dc1da8d3a9f2ceecbefde59fbf68492b0f717c5c4d19d1cc3ee",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-1280-dark-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "f5e557ab75ca9e89eafee069cd6da67a8e3e2957925229f918f55af2611ffd71",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-1024-dark-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "a9ec92db7dc866cb89b697c8ee7843bbe6cb67f1dee68a9fb540be99b78bc789",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-768-dark-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "4a1a8ca1e7d0c64779fa9e1e04fa4f600d0cb59b5fc9dd4541acffbae53aa79d",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/inbox-390-dark-after.png",
+      "surface": "inbox",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "cb9c7e75b143f439a4f49c1ddab261f7550f976f93aa8cd1c16aa67d112f5c78",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-1280-dark-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "c7f1d60fef7453a223ef1d878300d16e2a0bc16df9f46bfc9d6a1e8fbfebd143",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-1024-dark-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "d705765bf66ecb49884ea2a2c1b0d44c0b32d40dd5f89fe996be98325d73002c",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-768-dark-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "faf9f72c712fa8551afa1c4305d5035d2b36dc9b25820a1e4e6f2767f7121b36",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-390-dark-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "4c40942d24f8343a78946891de9fb19cab2cb8d2968034d31fefd5d4b51f9ea9",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/viewer-1280-dark-menu-open-after.png",
+      "surface": "viewer",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "menu-open",
+      "sha256": "9fdbc48e99b2d288b400494678046d24263dd63cb89462f5dca3f119047fa068",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-1280-dark-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "80f3525cd7c465d2a7bc48af48f1a86483d546dcdc5ce8c82af54daf5d8e21ff",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-1024-dark-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "00abee7ebc29e7478b13b16a4fb8d9f0916378e9222df362afe9f86b18e5f28a",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-768-dark-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "e84fe5791106441f8fb8a1376bd68c386e7fec89df1e4f0a3543bf883b5debed",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m6/memory-390-dark-after.png",
+      "surface": "memory",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "91fb768a4936fff598afc3e1e4a7da298ce884f642604203f1cba9364bac2341",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    }
+  ]
+}
