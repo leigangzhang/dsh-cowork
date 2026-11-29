@@ -28,7 +28,32 @@ Status: result（2026-11-28；M1 实施记录。规则本体见 [design/ui-repli
 8. **错误/空态**：加上 `role="alert"` / 默认无 role，元素与类名不变。
 9. **卡片的 `data-*`** 全部保留（`data-artifact-id`、`data-status`、`data-thread-id`、`data-selected`、`data-summary` …），`data-testid` 一字未改。
 
-**未提交运行态截图**：浏览器 lane 的产物落在 `.dsh-cowork/`（gitignored，文档不得链接）。本轮的视觉结论来自 lane 的实跑断言（63 个计分文件、6 场景 PASS），不是像素对比；G1 仍是未关闭项，按 [review-acceptance.md](../design/ui-replication/review-acceptance.md) §3 采集后再补。
+## 2.1 运行态截图（M1 试点两界面）
+
+真实宿主 + Chromium 采集，放在 [assets/m1/](../design/ui-replication/assets/m1/)：
+
+| 文件 | 界面 | 视口 | 主题 | 状态 |
+|---|---|---|---|---|
+| [work-item-list-1280-light.png](../design/ui-replication/assets/m1/work-item-list-1280-light.png) | WorkItemList | 1280×900 | 亮 | Cowork 面板工作项 tab，`wide` 宽度模式（面板 575px），1 张卡「浏览器交付物 · 需反馈」 |
+| [work-item-list-1024-light.png](../design/ui-replication/assets/m1/work-item-list-1024-light.png) | WorkItemList | 1024×900 | 亮 | 同上，面板 343px，`narrow` 模式 |
+| [work-item-list-768-light.png](../design/ui-replication/assets/m1/work-item-list-768-light.png) | WorkItemList | 768×900 | 亮 | 同上，面板 311px |
+| [work-item-list-390-light.png](../design/ui-replication/assets/m1/work-item-list-390-light.png) | WorkItemList | 390×844 | 亮 | 同上，面板占满宽度（389px） |
+| [work-item-list-1280-dark.png](../design/ui-replication/assets/m1/work-item-list-1280-dark.png) | WorkItemList | 1280×900 | 暗 | 同上第一行 |
+| [comment-rail-1280-light.png](../design/ui-replication/assets/m1/comment-rail-1280-light.png) | CommentRail | 1280×900 | 亮 | 查看器 + 右栏 336px 并排，批注 1 条 |
+| [comment-rail-1024-light.png](../design/ui-replication/assets/m1/comment-rail-1024-light.png) | CommentRail | 1024×900 | 亮 | 同上 |
+| [comment-rail-768-light.png](../design/ui-replication/assets/m1/comment-rail-768-light.png) | CommentRail | 768×900 | 亮 | 右栏改底部抽屉（`data-drawer="true"`） |
+| [comment-rail-390-light.png](../design/ui-replication/assets/m1/comment-rail-390-light.png) | CommentRail | 390×844 | 亮 | 同上，抽屉覆盖正文 |
+| [comment-rail-1280-dark.png](../design/ui-replication/assets/m1/comment-rail-1280-dark.png) | CommentRail | 1280×900 | 暗 | 同 1280 亮色行 |
+
+采集口径与复现条件：
+
+- 宿主：`dsh web`（`0.2.1-rc.2`）临时 profile，脚本化模型；Chromium `deviceScaleFactor=2`、locale `zh-CN`、时区 `Asia/Shanghai`；视口即画板（1280×900 / 1024×900 / 768×900 / 390×844），截图为整视口，含宿主外壳。
+- 数据：`tests/browser/fixtures.mjs` 的 primary 工程（工作项「浏览器交付物」、1 条批注、状态「需反馈」），会话先发起一轮对话再切 tab。
+- 场景差异：列表图保持右侧栏展开；右栏图先点「收起右侧边栏」把面板移出视口，让查看器占满宽度（否则 390px 下侧栏会盖住查看器，拍不到右栏）。这是两张图场景不同的唯一原因。
+- 暗色：宿主跟随系统配色，用 `colorScheme: dark` 仿真后重载，`body[data-ds-dark-theme]` 生效；只采 1280 一档（其余宽度由亮色两档覆盖）。
+- 十张图 sha256 两两不同，没有一张是另一张的重复帧。
+
+口径仍是 [review-acceptance.md](../design/ui-replication/review-acceptance.md) §3 的"运行态实拍、非设计稿渲染图"；本轮没有 before/after 对照（M1 之前没有运行态基线，见 G1 剩余项）。
 
 ## 3 覆盖率登记
 

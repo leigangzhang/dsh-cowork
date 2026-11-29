@@ -103,7 +103,7 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 | 运行态实拍 | as-is 基线与验收证据，按 [review-acceptance.md](review-acceptance.md) 采集 | 用设计稿渲染图冒充 |
 | before/after | 改动前采集 before，内容/主题/视口/状态一致 | 事后补 before、用 fixture 冒充 before |
 
-采集参数、画板尺寸与逐场景清单沿用 [visual-acceptance.md](../work-item/visual-acceptance.md) §1 与 §9（1280×900 亮/暗、768 窄屏、`deviceScaleFactor=2`），扩展到另外三个界面时以该文件为准并在 M1 起为面板与收件箱补同样一份基线。**运行态实拍目前未采集**，见缺口 G1。
+采集参数、画板尺寸与逐场景清单沿用 [visual-acceptance.md](../work-item/visual-acceptance.md) §1 与 §9（1280×900 亮/暗、768 窄屏、`deviceScaleFactor=2`），扩展到另外三个界面时以该文件为准并在 M1 起为面板与收件箱补同样一份基线。**运行态实拍**：M1 起采集。工作项列表与批注栏两处已在真实宿主 + Chromium 下按 1280/1024/768/390 与暗色 1280 出图，见 [assets/m1/](assets/m1/) 与 [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)；主题页、收件箱、项目记忆仍只有交互稿导出，见缺口 G1。
 
 ## 4 阶段与子计划
 
@@ -121,7 +121,7 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 
 | id | 缺口 | 证据 | 去向 |
 |---|---|---|---|
-| G1 | 四界面都没有运行态 as-is 截图；现有图是交互稿导出 | §3；`docs/design/*/assets/*.png` 与同目录 `.html` 成对存在 | M1 起按 §3 采集；[review-acceptance.md](review-acceptance.md) 判红 |
+| G1 | 运行态 as-is 截图：工作项两处已采集（M1），主题页 / 收件箱 / 项目记忆仍只有交互稿导出 | §3；[assets/m1/](assets/m1/) 十张运行态图 + [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)；其余界面仍是 `docs/design/*/assets/*.png` | 部分关闭；剩余三界面在 M4 试点前按 §3 采集，[review-acceptance.md](review-acceptance.md) 判红 |
 | G2 | 主题页与收件箱没有共享视觉基线；只有工作项有 | [visual-acceptance.md](../work-item/visual-acceptance.md) 标题写明只拥有工作项 | M1 抽公共画板与测量口径，三界面共用 |
 | G3 | 工作项亮色主题不吃宿主 token：`--cwi-*` 亮色是本地 hex，暗色才走 `--dsw-alias-*` | [work-item/styles.ts:38-70](../../../src/client/work-item/styles.ts#L38-L70) 对 [:73-100](../../../src/client/work-item/styles.ts#L73-L100) | [token-mapping.md](token-mapping.md) |
 | G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | `cw-*` 与 `cwi-*` 两套类名前缀并存；宿主 `ui-primitives` 不能运行时 import | [components.md](components.md) |
