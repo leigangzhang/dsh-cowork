@@ -52,7 +52,7 @@
 - 样式、文档与规则改动：`npm run check`（含 skill、文档分类、链接与发布检查）。
 - 改到 `.tsx`/`.ts` 行为：`npm run test:coverage` + `npm run typecheck` + `npm run build`；面板交互加 `npm run test:browser`，交付前加 `npm run test:coverage:layered -- --base <verified-base>`。
 - 改到 `tools/workflow.json` 或守卫：再加 `npm run check:self-test`。
-- 视觉结论只认运行态截图，口径见 [review-acceptance.md](design/ui-replication/review-acceptance.md) §3；面板 12 格在 [design/ui-replication/assets/m5/](design/ui-replication/assets/m5/)，工作项两处在 [design/ui-replication/assets/m1/](design/ui-replication/assets/m1/)；收件箱与项目记忆仍缺（G1 部分关闭，[KI-65](KNOWN_ISSUES.md)）。
+- 视觉结论只认运行态截图，口径见 [review-acceptance.md](design/ui-replication/review-acceptance.md) §3；面板 12 格在 [design/ui-replication/assets/m5/](design/ui-replication/assets/m5/)，收件箱/查看器/项目记忆在 [design/ui-replication/assets/m6/](design/ui-replication/assets/m6/)，工作项两处在 [design/ui-replication/assets/m1/](design/ui-replication/assets/m1/)；工作项列表/批注栏的 before/after 与窄屏暗色仍缺（G1 部分关闭，[KI-65](KNOWN_ISSUES.md)）。
 
 证据选择以 [tools/workflow.json](../tools/workflow.json) 为准，本页不维护第二份清单。
 

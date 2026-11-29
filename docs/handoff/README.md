@@ -10,7 +10,7 @@
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](WORK_ITEM_RESULT.md) |
 
-## UI 复刻（M0–M5）
+## UI 复刻（M0–M6）
 
 | 范围 | 记录 |
 |---|---|
@@ -20,6 +20,7 @@
 | M3 评审与验收流程落地 | [UI_REPLICATION_M3_RESULT.md](UI_REPLICATION_M3_RESULT.md) |
 | M4 试点迁移收口与设计源回写 | [UI_REPLICATION_M4_RESULT.md](UI_REPLICATION_M4_RESULT.md) · [M4 交接与下一批 backlog](UI_REPLICATION_M4_HANDOFF.md) |
 | M5 B1 面板迁移：tab 骨架与主题列表、before/after 矩阵、E2E 重录 | [UI_REPLICATION_M5_RESULT.md](UI_REPLICATION_M5_RESULT.md) |
+| M6 B2–B5：收件箱与查看器菜单迁移、三界面矩阵、宿主 token 补课 | [UI_REPLICATION_M6_RESULT.md](UI_REPLICATION_M6_RESULT.md) |
 | 交付说明（M0–M4 证据清单与分支边界） | [UI_REPLICATION_DELIVERY_RESULT.md](UI_REPLICATION_DELIVERY_RESULT.md) |
 
 ## 代码健康度与模块结构（2026-11-13）

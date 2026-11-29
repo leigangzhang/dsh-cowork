@@ -695,8 +695,10 @@ test('the client sources carry every data-testid the GUI verification drives', a
     'cw-inbox-title-count',
     'cw-inbox-filter-clear',
   ]
+  // A migrated control names the hook through the primitive's `testId` prop,
+  // which renders the same `data-testid`; both spellings satisfy the contract.
   for (const id of required) {
-    assert.match(inbox, new RegExp(`data-testid="${id}"`), `${id} must be rendered`)
+    assert.match(inbox, new RegExp(`(?:data-testid|testId)="${id}"`), `${id} must be rendered`)
   }
   // The panel renders these three hooks through the shared `Button` testId
   // prop; `Button` owns the `data-testid` attribute spelling.
@@ -706,13 +708,16 @@ test('the client sources carry every data-testid the GUI verification drives', a
   }
   const buttonSource = await readFile(new URL('ui/button.tsx', clientUrl), 'utf8')
   assert.match(buttonSource, /data-testid=\{testId\}/, 'Button renders the test hook')
-  assert.match(inbox, /data-item-kind="request"/)
-  assert.match(inbox, /data-item-kind="notification"/)
-  assert.match(inbox, /data-request-id=\{item\.requestId\}/)
-  assert.match(inbox, /data-request-kind=\{item\.requestKind\}/)
-  assert.match(inbox, /data-status=\{item\.status\}/)
-  assert.match(inbox, /data-pending=\{item\.pending \? 'true' : 'false'\}/)
-  assert.match(inbox, /data-action=\{action\}/)
+  // A migrated shell passes these markers through the primitive's `data` prop,
+  // which spreads them onto the element; the raw label rows keep the attribute
+  // spelling because they are still plain markup.
+  assert.match(inbox, /'data-item-kind': 'request'/)
+  assert.match(inbox, /'data-item-kind': 'notification'/)
+  assert.match(inbox, /'data-request-id': item\.requestId/)
+  assert.match(inbox, /'data-request-kind': item\.requestKind/)
+  assert.match(inbox, /'data-status': item\.status/)
+  assert.match(inbox, /'data-pending': item\.pending \? 'true' : 'false'/)
+  assert.match(inbox, /'data-action': (?:action|'cancel-revise'|'revise')/)
   assert.match(inbox, /data-option-id=\{option\.id\}/)
   assert.match(inbox, /data-notice-kind=\{item\.noticeKind\}/)
   // The topic filter keeps its hook and its pressed state through the shared
