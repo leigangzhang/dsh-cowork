@@ -99,7 +99,7 @@ export const COWORK_DARK_OVERRIDES: Readonly<Record<CoworkColorRole, string>> = 
  *
  * The host publishes the R4/R8/R12/R16/R20/R28 scale as `--dsw-radius-xs` …
  * `--dsw-radius-panel`; the measured values are in
- * [token-mapping.md](../docs/design/ui-replication/token-mapping.md) §5. A
+ * [token-mapping.md](../../docs/design/ui-replication/token-mapping.md) §5. A
  * full-round pill is not one of those steps, so no role maps to it: a control
  * that needs one carries a reviewed literal instead of silently compressing to
  * the nearest step.

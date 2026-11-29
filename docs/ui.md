@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 面板外壳与 tab 行 | [src/client/panel.tsx:268](../src/client/panel.tsx#L268) | [topic-page.md](design/topic/topic-page.md) | 已实现并已迁移到共享原语（M5/B1） |
 | 主题页 v2（列表、分组、卡片、⋯ 菜单） | [src/client/list.tsx:135](../src/client/list.tsx#L135)（卡片 [:267](../src/client/list.tsx#L267)、状态 [:51](../src/client/list.tsx#L51)）、[model.ts:180](../src/client/model.ts#L180) | [topic-page.md](design/topic/topic-page.md) | 已实现并已迁移（M5/B1） |
-| 收件箱（请求卡与通知） | [src/client/inbox.tsx:69](../src/client/inbox.tsx#L69)、[inbox-model.ts:41](../src/client/inbox-model.ts#L41) | [topic-inbox.md](design/inbox/topic-inbox.md) | 已实现，仍是 `cw-*` 手写 |
+| 收件箱（请求卡与通知） | [src/client/inbox.tsx:77](../src/client/inbox.tsx#L77)、[inbox-model.ts:41](../src/client/inbox-model.ts#L41) | [topic-inbox.md](design/inbox/topic-inbox.md) | 已实现并已迁移到共享原语（M6/B2） |
 | 工作项列表与查看器 | [work-item/panel.tsx:408](../src/client/work-item/panel.tsx#L408)、[work-item/list.tsx:851](../src/client/work-item/list.tsx#L851)、[view-registration.ts:29](../src/client/work-item/view-registration.ts#L29) | [work-item/](design/work-item/) 下的设计与 [visual-acceptance.md](design/work-item/visual-acceptance.md) | 已实现；列表与批注栏已迁移 |
 | 项目记忆 | tab 已存在（[panel.tsx:88](../src/client/panel.tsx#L88)），body 是占位（[:689](../src/client/panel.tsx#L689)） | [project-memory-tab.md](design/memory/project-memory-tab.md) | 未实现 |
 | 活动记录（Artifact 工作室与活动流） | 同上占位分支 | [artifact-studio-activity-stream.md](design/artifact-studio/artifact-studio-activity-stream.md) | 未实现 |

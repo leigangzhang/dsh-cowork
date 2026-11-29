@@ -110,7 +110,7 @@ grep -rho '!important' $(grep -rl 'CSS' src/client --include='*.ts') | wc -l    
 ```
 
 - `font-weight` 与旧计数一致（70），说明 C3 的口径没变。
-- `raw-color` 16 远小于 164 的上界：上界把 `var(--token, #hex)` 的 fallback 也算进去，而守卫排除 fallback；且亮色 `--cwi-*` 色阶已随 M1 迁进 `theme.ts`。
+- `raw-color` 14 远小于 164 的上界：上界把 `var(--token, #hex)` 的 fallback 也算进去，而守卫排除 fallback；且亮色 `--cwi-*` 色阶已随 M1 迁进 `theme.ts`。
 - `radius` 98 大于旧口径的 64：旧口径只数 `4 < r < 99` 的 px，守卫按 §3 C4 数全部非 token 字面量（含 `999px`、`50%`、`≤4px`）。
 - `bare-hover` / `reduced-motion` 是 M0 未统计的新增口径：共享焦点环豁免后剩 3 处 hover，4 个含动效模块已有降级块，只剩 `rail-styles.ts`。
 
@@ -119,7 +119,7 @@ grep -rho '!important' $(grep -rl 'CSS' src/client --include='*.ts') | wc -l    
 - [x] 插入一处裸 hex 后 `npm run check` 红，输出含文件、行、规则 id、修法；删除后绿（2026-11-28 实测：`reading-styles.ts:40 · raw-color · .cwi-md-pre`，exit 1 → 还原 exit 0）。
 - [x] `npm run check:self-test` 覆盖每个 guard id 的正反用例（45 negative controls）。
 - [x] 基线每项都有 `reason`/`owner`/`retireWhen`，没有通配条目，且计数与逐选择器之和一致。
-- [x] 计数与 §6 一致（101 / 16 / 70 / 3 / 1，191 处）。
+- [x] 计数与 §6 一致（98 / 14 / 70 / 3 / 1，186 处）。
 - [x] 报告列出被检查的文件数与排除项（TSX 内联样式、非 client 目录）。
 - [x] `tools/check-ui-style.mjs` 与 `tools/ui-style-baseline.json` 被 workflow surface 与测试认领。
 - [x] 文档与 [design-baseline.md](design-baseline.md) G5 同步：G5 关闭时补上守卫命令与证据路径（M2 结果见 [docs/handoff/UI_REPLICATION_M2_RESULT.md](../../handoff/UI_REPLICATION_M2_RESULT.md)）。
@@ -128,5 +128,5 @@ grep -rho '!important' $(grep -rl 'CSS' src/client --include='*.ts') | wc -l    
 ## 未决
 
 - C7/C8 的落地条件写在 §3；实现前只做评审判断，不冒充守卫覆盖。
-- 基线按 `file`+`rule` 聚合 + 逐选择器计数：147 → 191 处仍不逐条登记，理由与阈值（>150 条再聚合）保留在 `why` 里；若评审要求逐条，需要重写数据模型。
+- 基线按 `file`+`rule` 聚合 + 逐选择器计数：147 → 186 处仍不逐条登记，理由与阈值（>150 条再聚合）保留在 `why` 里；若评审要求逐条，需要重写数据模型。
 - 渲染态形状（抬升面是否真有双边框、焦点环与背景对比度）不能靠文本守卫证明，归 [review-acceptance.md](review-acceptance.md) §3 的截图口径。

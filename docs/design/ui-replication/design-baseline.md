@@ -55,7 +55,7 @@ as-is 截图（运行态实拍，M5 采集；同目录 `*-before.png` 是迁移�
 
 | 代码入口 | 拥有 |
 |---|---|
-| [src/client/inbox.tsx:69](../../../src/client/inbox.tsx#L69) | `InboxPanel`；请求线程 `RequestThread`（[:154](../../../src/client/inbox.tsx#L154)） |
+| [src/client/inbox.tsx:77](../../../src/client/inbox.tsx#L77) | `InboxPanel`；请求线程 `RequestThread`（[:184](../../../src/client/inbox.tsx#L184)） |
 | [src/client/inbox-model.ts:41](../../../src/client/inbox-model.ts#L41) | 宽栏断点 `WIDE_PANEL_MIN_PX = 620`、标题/空态/加载文案、四类 detail 顺序、筛选与通知标签 |
 | [src/client/inbox-layout.ts](../../../src/client/inbox-layout.ts) | 两列列宽、列间距与容器几何常量 |
 | [src/panel/inbox-api.ts](../../../src/panel/inbox-api.ts) | 面板路由与读模型装配 |
@@ -140,8 +140,8 @@ as-is 截图（运行态实拍，M6 采集）：[1280 亮](assets/m6/memory-1280
 | G1 | 运行态 as-is 截图：工作项列表/批注栏（M1）、面板（M5）、收件箱/查看器/项目记忆（M6）已有；工作项列表/批注栏仍无 before/after 与窄屏暗色，项目记忆只有 after（未改动，重复像素无意义） | §3；[assets/m1/](assets/m1/) 十张 + [assets/m5/](assets/m5/) 十二张 + [assets/m6/](assets/m6/) 五十八张运行态图与两份 manifest；[M6 结果 §2.3](../../handoff/UI_REPLICATION_M6_RESULT.md) | **部分关闭**（不得写成已全部关闭）；剩余工作项列表/批注栏与项目记忆实现见 [KI-65](../../KNOWN_ISSUES.md) / [KI-66](../../KNOWN_ISSUES.md) |
 | G2 | 主题页与收件箱没有共享视觉基线；只有工作项有 | [visual-acceptance.md](../work-item/visual-acceptance.md) 写明只拥有工作项；[review-acceptance.md](review-acceptance.md) §3 已给出四界面共用的画板/容差口径 | 未关闭：共用口径已落地，面板与收件箱的逐界面几何基线仍缺，见 [KI-65](../../KNOWN_ISSUES.md) |
 | G3 | 工作项亮色主题不吃宿主 token：`--cwi-*` 亮色是本地 hex，暗色才走 `--dsw-alias-*` | M1 已把亮色 hex 块换成 `--cwk-*` 别名并删除暗色覆盖块（[work-item/styles.ts:34](../../../src/client/work-item/styles.ts#L34) 起） | **已关闭**（M1，见 [M1 结果 §1](../../handoff/UI_REPLICATION_M1_RESULT.md)） |
-| G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | 工作项列表与批注栏（M1）与面板 tab 骨架、主题列表（M5/B1）已用上共享原语；收件箱（`inbox.tsx`）仍是 `cw-*` 手写，两套前缀在收件箱内继续并存 | **部分关闭**（M1 试点 + M5 面板）；收件箱的迁移在 [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) backlog |
-| G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | `npm run check` 现在跑 `client-style-guard`（[tools/check-ui-style.mjs](../../../tools/check-ui-style.mjs)），C1–C6 + 三条焦点/动效规则 gated，棘轮 18 条/188 处 | **已关闭**（M2） |
+| G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | 工作项列表与批注栏（M1）、面板与主题列表（M5/B1）、收件箱与查看器 ⋯ 菜单（M6/B2+B4）已用上共享原语；仍未迁的是查看器内部（纸面、编辑器、附件、批注投递）、工作项视图 tab 与批注卡 `.cwi-thread` | **部分关闭**（M1 + M5 + M6）；剩余迁移登记在 [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) 的未迁移项与 [M6 结果 §2.1](../../handoff/UI_REPLICATION_M6_RESULT.md) |
+| G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | `npm run check` 现在跑 `client-style-guard`（[tools/check-ui-style.mjs](../../../tools/check-ui-style.mjs)），C1–C6 + 三条焦点/动效规则 gated，棘轮 18 条/186 处 | **已关闭**（M2） |
 | G6 | 项目记忆只有 tab 与占位文案，无实现 | [panel.tsx:688-690](../../../src/client/panel.tsx#L688-L690)；服务端 [memory.ts](../../../src/domains/memory/memory.ts) 已就绪 | 未关闭：实现类工作，不在本工作流范围，见 [KI-66](../../KNOWN_ISSUES.md) |
 | G7 | 评审与验收没有单一规则：工作项有验收清单，四界面共用的"谁的证据、怎么判红"缺失 | [review-acceptance.md](review-acceptance.md) 现拥有证据分级、矩阵、容差、finding 格式与十条判红；code-review / pr-description / AgentTeams 已接入 UI evidence 要求 | **已关闭**（M3） |
 | G8 | 设计源分散：PLAN-V0.2、feature 设计记录、交互稿、代码四者的先后顺序此前没有成文 | 各文档各写一段界面现状，没有统一裁定规则 | **已关闭**（M0，§1 权威顺序；PLAN-V0.2 只作历史在五处成文） |
@@ -153,4 +153,5 @@ as-is 截图（运行态实拍，M6 采集）：[1280 亮](assets/m6/memory-1280
 - 强调色别名族：已按宿主 0.2.1-rc.2 实测——`state-business-primary` 是 `#4176e6`/`#7aaaff`，`brand-primary` 是 `#0f1115`/`#f9fafb`（近黑/近白，不是强调色），继续用 business 族（[token-mapping §5.1](token-mapping.md)）。
 - 宿主 token 名：半径刻度已核实为 xs 4 / sm 8 / md 12 / lg 16 / xl 20 / panel 28，`theme.ts` 一步一角色并删除 `pill`（宿主没有全圆角档）；elevation（T2）用 `--dsw-elevation-prominent`；模型紫（T1）在宿主 token 清单与静态色板里都不存在，保留退化。
 - 运行态截图：面板 8 格 + 4 状态、收件箱/查看器/项目记忆 8 格 × 3；工作项列表/批注栏的 before/after 与窄屏暗色仍缺，见 [KI-65](../../KNOWN_ISSUES.md)。
-- wide 模式（面板内容宽 ≥620px 的两列布局）没有运行态截图：1280 画板下侧栏内容宽约 575px，进入 narrow；两列容器随收件箱迁移（B2）一起采集。收件箱迁移与菜单打开态见 [KI-68](../../KNOWN_ISSUES.md)。
+- wide 模式（面板内容宽 ≥620px 的两列布局）**没有采集**：1280 画板下侧栏内容宽约 575px，仍进 narrow；M6 的 B2 只采了窄栏全宽收件箱。补齐时机随 [KI-65](../../KNOWN_ISSUES.md) / [KI-70](../../KNOWN_ISSUES.md) 的下一轮截图任务。
+- 半径 `xs` 的实际解析值从 8px（`radius-sm`）改为 4px（`radius-xs`），消费 `--cwi-radius-xs` 的小徽章（`.cwi-kind`、`.cwi-type-chip` 等）因此 R8→R4；工作项列表/批注栏没有 before/after，这项变化标**未检查**，归 [KI-65](../../KNOWN_ISSUES.md)。

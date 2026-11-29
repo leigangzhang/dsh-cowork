@@ -70,7 +70,7 @@ Status: plan（2026-11-28；M0 定形，M2 执行）
 | 多行评论框 | `Field as="label"` + 原生 textarea | `.cw-req-field`、`.cw-req-input`、`data-testid="cw-inbox-comment"` |
 | loading / empty / error | `EmptyState` | `.cw-inbox-loading`、`.cw-inbox-empty`（`data-testid`）、`.cw-inbox-error`（重试） |
 
-`Field` 新增 `as?: 'div' | 'label'`：收件箱的 `.cw-req-field` 用它自己的文字命名被包裹的控件，`div` 版本没有这个语义。`Chip` 的 tone 增加 `accent`，用于「推荐」标记。多行评论框、单选/复选行和状态行（`.cw-req-status`、`.cw-inbox-receipt`）不在原语表内，本轮保留原生/文本节点。
+`Field` 新增 `as?: 'div' | 'label'`：收件箱的 `.cw-req-field` 用它自己的文字命名被包裹的控件，`div` 版本没有这个语义。`Chip` 的 tone 增加 `accent`，用于「推荐」标记。多行评论框没有专门的多行原语，用 `Field as="label"` 包住原生 textarea；单选/复选行与状态行（`.cw-req-status`、`.cw-inbox-receipt`）也不在原语表内，保留原生/文本节点。
 
 ### 1.3 B4 迁移：查看器 ⋯ 菜单（2026-11-29）
 

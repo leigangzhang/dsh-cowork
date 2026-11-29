@@ -27,8 +27,8 @@ Status: handoff（2026-11-28；M4 收口后交下一批；B1 于 M5、B2–B5 �
 
 - 主题层：[theme.ts](../../src/client/theme.ts)（18 角色 + 半径，暗色只换 fallback）。
 - 原语：[src/client/ui/](../../src/client/ui/) 九个组件 + `styles.ts`；props 契约见 [components.md](../design/ui-replication/components.md)。
-- 守卫：[tools/check-ui-style.mjs](../../tools/check-ui-style.mjs)（C1–C6 + 焦点/动效规则，棘轮 18 条/188 处，`--print-baseline` 重算）。
-- 截图 lane：[scripts/evidence/ui-capture.mjs](../../scripts/evidence/ui-capture.mjs)（`npm run ui:capture`，12 格 before/after 与 manifest；复现条件见 [M5 结果 §4](UI_REPLICATION_M5_RESULT.md)）。
+- 守卫：[tools/check-ui-style.mjs](../../tools/check-ui-style.mjs)（C1–C6 + 焦点/动效规则，棘轮 18 条/186 处，`--print-baseline` 重算）。
+- 截图 lane：[scripts/evidence/ui-capture.mjs](../../scripts/evidence/ui-capture.mjs)（`npm run ui:capture`，`--interface` 选面板/收件箱/查看器/项目记忆；M5 12 格 + M6 58 张与各自 manifest，复现条件见 [M6 结果 §2.2](UI_REPLICATION_M6_RESULT.md)）。
 - 评审：ui skill 的 impact-scope 表与 finding 格式、review-acceptance 的矩阵与十条判红。
 - 先例：[M1 采集脚本做法](UI_REPLICATION_M1_RESULT.md)（真实宿主 + scripted model + `colorScheme` 仿真暗色；右栏图要先「收起右侧边栏」）。
 

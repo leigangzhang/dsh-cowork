@@ -430,6 +430,37 @@ async function assertViewerSurface(page, name) {
   if (!(await page.getByTestId('cwi-title').isVisible().catch(() => false))) {
     throw new Error(`[data-testid=cwi-title] is not visible for ${name}`)
   }
+  // `isVisible` still passes behind the host's narrow overlay, so prove the
+  // viewer is the element the viewport actually shows at its centre.
+  const frame = await page.evaluate(() => {
+    const viewer = document.querySelector('[data-testid="cwi-viewer"]')
+    if (viewer === null) return null
+    const rect = viewer.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return { width: rect.width, covered: hit === null || !(viewer === hit || viewer.contains(hit)) }
+  })
+  if (frame === null || frame.covered || frame.width < 300) {
+    throw new Error(`[data-testid=cwi-viewer] is occluded or narrower than 300px for ${name}`)
+  }
+}
+
+/**
+ * At 390px the host right sidebar overlays the conversation, so the viewer sits
+ * behind it. Collapse the sidebar for those shots and restore it afterwards;
+ * the @media geometry rule itself is covered by the browser lane.
+ */
+async function collapseRightSidebar(page) {
+  const toggle = page.locator('button[data-sidebar-right-toggle]')
+  if (await toggle.count() === 0) throw new Error('viewer 390: the host right sidebar has no collapse control')
+  await toggle.click()
+  await page.locator('button[data-sidebar-right-expand]').waitFor({ timeout: PANEL_TIMEOUT_MS })
+}
+
+async function expandRightSidebar(page) {
+  const expand = page.locator('button[data-sidebar-right-expand]')
+  if (await expand.count() === 0) return
+  await expand.click()
+  await page.getByTestId('cw-panel').waitFor({ timeout: PANEL_TIMEOUT_MS })
 }
 
 const SURFACE_ASSERT = Object.freeze({
@@ -697,13 +728,21 @@ async function captureShot({ page, shot, phase, outDir }) {
   await page.setViewportSize({ width: shot.width, height: shot.height })
   await settleFrame(page)
   await prepareSurface(page, shot.surface)
-  await applyState(page, shot)
-  await settleFrame(page)
-  await assertSurface(page, shot)
-  const file = join(outDir, fileName(shot, phase))
-  await page.screenshot({ path: file, animations: 'disabled' })
-  await resetState(page, shot)
-  return imageRecord(file, shot)
+  // The viewer needs the panel to open it, then the narrow overlay removed so
+  // the conversation view is what the shot actually shows.
+  const hideSidebar = shot.surface === 'viewer' && shot.width <= SIDEBAR_OVERLAY_MAX_WIDTH
+  if (hideSidebar) await collapseRightSidebar(page)
+  try {
+    await applyState(page, shot)
+    await settleFrame(page)
+    await assertSurface(page, shot)
+    const file = join(outDir, fileName(shot, phase))
+    await page.screenshot({ path: file, animations: 'disabled' })
+    await resetState(page, shot)
+    return imageRecord(file, shot)
+  } finally {
+    if (hideSidebar) await expandRightSidebar(page)
+  }
 }
 
 /**
@@ -744,6 +783,9 @@ async function captureTheme({ chromium, host, theme, phase, outDir, interfaces, 
  * another surface ran first, or its dark cell stops matching its light cell.
  */
 const PANEL_ONLY = Object.freeze(['panel'])
+
+/** Below this width the host right sidebar overlays the conversation view. */
+const SIDEBAR_OVERLAY_MAX_WIDTH = 390
 
 /** Split the requested surfaces into the self-contained panel pass and the rest. */
 function surfacePasses(interfaces) {
