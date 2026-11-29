@@ -422,8 +422,13 @@ export const PANEL_CSS = CWK_CSS + `
   color: color-mix(in srgb, var(--cwk-danger) 88%, var(--cwk-ink));
 }
 
+/* The restore green needs the same treatment for a worse reason: the host's
+   state-success alias is #22c55e, which lands at 2.28:1 on the white menu at
+   11.5px. Ink is dark on the light theme and light on the dark one, so one mix
+   clears 4.5:1 in both; the 62 % share keeps the label visibly green while the
+   light ratio lands near 5:1 and the dark one near 9:1. */
 .cw-card-menu .cwk-menu-item[data-action="restore"] {
-  color: var(--dsw-alias-state-success-primary, #067647);
+  color: color-mix(in srgb, var(--cwk-success) 62%, var(--cwk-ink));
 }
 
 .cw-card-menu .cwk-menu-item[data-action]:disabled { opacity: 0.5; cursor: not-allowed; }
