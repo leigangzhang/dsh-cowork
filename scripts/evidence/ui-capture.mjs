@@ -66,6 +66,13 @@ const MENU_OPEN_TAB_LIMIT = 8
 const VIEWER_SESSION_MESSAGE = '截图会话：打开工作项'
 const VIEWER_SESSION_REPLY = '截图会话已就绪。'
 
+/**
+ * The host session the fixture is seeded into. A reloaded page can land on a
+ * blank draft session; typing there would create a second session, and the
+ * artifact (owned by this one) would open in the cross-session read-only state.
+ */
+let PRIMARY_SESSION_ID = ''
+
 /** The four viewports of the §3 matrix; the logical size is the viewport itself. */
 const VIEWPORTS = Object.freeze([
   Object.freeze({ name: '1280', width: 1280, height: 900 }),
@@ -122,13 +129,18 @@ const SURFACE_STATES = Object.freeze({
 })
 
 /**
- * One surface's §3 matrix: the four light viewports, its named states, then the
- * same four viewports in the dark theme.
+ * One surface's §3 matrix: the four light viewports, the same four in the dark
+ * theme, then its named states. States sit last on purpose: closing one
+ * restores focus to its trigger, and a focus ring left behind must not leak into
+ * the default cells a later shot photographs.
  */
 function matrixShots(surface) {
   const shots = []
   for (const viewport of VIEWPORTS) {
     shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'light', state: 'default' })
+  }
+  for (const viewport of VIEWPORTS) {
+    shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'dark', state: 'default' })
   }
   for (const state of SURFACE_STATES[surface]) {
     shots.push({
@@ -140,9 +152,6 @@ function matrixShots(surface) {
       state: state.name,
       label: state.label,
     })
-  }
-  for (const viewport of VIEWPORTS) {
-    shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'dark', state: 'default' })
   }
   return shots
 }
@@ -429,6 +438,18 @@ async function prepareInbox(page) {
   await page.getByTestId('cw-inbox-item').first().waitFor({ timeout: PANEL_TIMEOUT_MS })
 }
 
+/**
+ * Select the seeded session; after a reload the host can be showing a blank
+ * draft instead, and a prompt typed there would start a second session whose
+ * viewer is cross-session read-only.
+ */
+async function selectPrimarySession(page) {
+  const row = page.locator(`[data-row-key="session:${PRIMARY_SESSION_ID}"]`)
+  if (await row.count() === 0) return
+  await row.click()
+  await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: PANEL_TIMEOUT_MS })
+}
+
 /** Start one conversation, open the work-item list and the seeded artifact. */
 async function prepareViewer(page) {
   if (await page.getByTestId('cwi-title').isVisible().catch(() => false)) return
@@ -436,7 +457,14 @@ async function prepareViewer(page) {
     await page.getByTestId('cw-inbox-back').click()
     await page.getByTestId('cw-needs-you-banner').waitFor({ timeout: PANEL_TIMEOUT_MS })
   }
-  await engageSession(page, VIEWER_SESSION_MESSAGE, VIEWER_SESSION_REPLY)
+  await selectPrimarySession(page)
+  // The seeded session keeps its conversation across themes; engaging twice
+  // would add a duplicate turn to the memory screenshot.
+  if ((await page.getByText(VIEWER_SESSION_REPLY, { exact: false }).count()) === 0) {
+    await engageSession(page, VIEWER_SESSION_MESSAGE, VIEWER_SESSION_REPLY)
+  }
+  // Selecting a session can move the host sidebar off the Cowork pane.
+  await openCoworkPanel(page, PANEL_TIMEOUT_MS)
   await page.locator('[data-testid="cw-tab"][data-tab="work-items"]').click()
   await page.getByTestId('cwi-list').waitFor({ timeout: PANEL_TIMEOUT_MS })
   const artifact = page.locator(`[data-testid="cwi-card"][data-artifact-id="${BROWSER_ARTIFACT}"]`)
@@ -836,6 +864,7 @@ function unwrapHostResult(method, body) {
 async function seedPrimaryProject(host) {
   const workspace = await hostRpc(host, 'workspace/create', { path: WORK_REPO })
   const session = await hostRpc(host, 'session/create', { workspaceId: workspace.workspace.workspaceId })
+  PRIMARY_SESSION_ID = session.sessionId
   return seedBrowserProject(WORK_REPO, session.sessionId)
 }
 
