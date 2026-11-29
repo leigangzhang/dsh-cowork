@@ -17,14 +17,14 @@ Status: plan（2026-11-28；M0 定形，M2 执行）
 | 原语 | 语义 | 现状 | 状态集 |
 |---|---|---|---|
 | 面板 tab 行 | 互斥视图切换（`role="tablist"` 语义） | 面板 `.cw-tab` 由共享 `Button role="tab"` 渲染（[styles.ts:54-58](../../../src/client/styles.ts#L54-L58)）；工作项视图 tab `.cwi-mode-option` 仍是自有标记，未迁 | active / hover / focus-visible |
-| 按钮 | 主操作、次操作、图标按钮 | 面板 `.cw-button`、`.cw-button-primary`、`.cw-icon-button`、`.cw-breadcrumb`、`.cw-needs-you`、`.cw-footer-button`（[styles.ts:105-146](../../../src/client/styles.ts#L105-L146)）与工作项按钮都经共享 `Button` 渲染，各自保留类名 | default / hover / active / focus-visible / disabled |
-| 卡片 | 列表项容器（主题卡、工作项卡、请求卡） | 面板 `.cw-card`（`data-group`/`data-pending` 变体）经 `Card as="article"`；工作项 `.cwi-card` 同；`.cwi-thread`（批注卡，[rail-styles.ts:56](../../../src/client/work-item/rail-styles.ts#L56)）仍自有 | default / hover / selected / disabled（跨会话只读） |
-| 徽章 | 只读状态标记（不参与点击） | 面板 `.cw-card-marker`（`data-marker` 变体）与工作项 `.cwi-chip` 都经共享 `Chip`；`.cwi-attachment-model` 仍是自有 span | 按枚举取色，无交互态 |
+| 按钮 | 主操作、次操作、图标按钮 | 面板 `.cw-button`、`.cw-button-primary`、`.cw-icon-button`、`.cw-breadcrumb`、`.cw-needs-you`、`.cw-footer-button`（[styles.ts:105-146](../../../src/client/styles.ts#L105-L146)）、工作项按钮与收件箱的 `.cw-req-action`/`.cw-req-open`/`.cw-inbox-pager-button`/`.cw-inbox-note-link`/`.cw-inbox-filter-clear` 都经共享 `Button` 渲染，各自保留类名 | default / hover / active / focus-visible / disabled |
+| 卡片 | 列表项容器（主题卡、工作项卡、请求卡） | 面板 `.cw-card`（`data-group`/`data-pending` 变体）经 `Card as="article"`；工作项 `.cwi-card` 同；收件箱 `.cw-thread` 经 `Card as="article"`，`.cw-req-card`/`.cw-inbox-item-note` 经 `Card as="div"`；`.cwi-thread`（批注卡，[rail-styles.ts:56](../../../src/client/work-item/rail-styles.ts#L56)）仍自有 | default / hover / selected / disabled（跨会话只读） |
+| 徽章 | 只读状态标记（不参与点击） | 面板 `.cw-card-marker`（`data-marker` 变体）、收件箱 `.cw-inbox-count`/`.cw-inbox-option-tag`/`.cw-req-exit` 与工作项 `.cwi-chip` 都经共享 `Chip`；tone 取 neutral/accent/ok/warn/danger/model；`.cwi-attachment-model` 仍是自有 span | 按枚举取色，无交互态 |
 | 分组头 | 分组标题 + 计数 + 折叠 | 面板可折叠的 `.cw-group-toggle` 经共享 `Button`（`.cw-group-head`/`.cw-group-count` 是标记）；工作项 `.cwi-group-title` 仍是自有标记（[work-item/styles.ts:122](../../../src/client/work-item/styles.ts#L122)） | default / hover / expanded |
-| ⋯ 菜单 | 浮层动作入口 | 面板卡片菜单与工作项排序菜单都经共享 `Menu`/`MenuItem`；面板只保留固定定位（避开侧栏滚动裁剪）与紧凑尺寸，表面来自 `.cwk-menu` | closed / open / item hover / focus-visible |
+| ⋯ 菜单 | 浮层动作入口 | 面板卡片菜单、工作项排序菜单与查看器 ⋯ 菜单都经共享 `Menu`/`MenuItem`；面板只保留固定定位（避开侧栏滚动裁剪）与紧凑尺寸，查看器只保留锚点偏移，表面来自 `.cwk-menu` | closed / open / item hover / focus-visible |
 | 回执 / 提示条 | 操作结果与只读提示 | `.cw-receipt`（`data-kind=ok|failed`）与工作项 `.cwi-receipt` | ok / failed / neutral |
-| 加载 / 空 / 错误 | 三态占位 | 面板 `.cw-skeleton`/`.cw-skeleton-bar` 经 `Skeleton`、`.cw-notice` 三态经 `EmptyState`；工作项 `.cwi-skeleton`/`.cwi-empty`/`.cwi-error` 同。`.cw-tab-placeholder` 是只读文本，未迁 | loading / empty / error（错误必带重试） |
-| 输入 | 单行输入与搜索 | `.cw-req-input`（[styles.ts:1087](../../../src/client/styles.ts#L1087)）与 `.cwi-search-input`（[work-item/styles.ts:110](../../../src/client/work-item/styles.ts#L110)） | default / focus-visible / invalid / disabled |
+| 加载 / 空 / 错误 | 三态占位 | 面板 `.cw-skeleton`/`.cw-skeleton-bar` 经 `Skeleton`、`.cw-notice` 三态经 `EmptyState`；收件箱 `.cw-inbox-loading`/`.cw-inbox-empty` 与 `.cw-inbox-error`（带重试）经 `EmptyState`；工作项 `.cwi-skeleton`/`.cwi-empty`/`.cwi-error` 同。`.cw-tab-placeholder` 是只读文本，未迁 | loading / empty / error（错误必带重试） |
+| 输入 | 单行输入与搜索 | `.cw-req-input` 的单行用法经 `Input`、容器经 `Field as="label"`；`.cwi-search-input`（[work-item/styles.ts:110](../../../src/client/work-item/styles.ts#L110)）仍自有；收件箱的多行评论框与单选/复选行仍是原生控件（本表未覆盖） | default / focus-visible / invalid / disabled |
 | 焦点环 | 键盘可见焦点 | 两套样式各写一次；面板在 [styles.ts:151](../../../src/client/styles.ts#L151) | 2px accent outline，offset 2px |
 
 新增原语进这张表才允许写；不加表就手写第二套实现，评审按 [review-acceptance.md](review-acceptance.md) 判红。
@@ -55,9 +55,30 @@ Status: plan（2026-11-28；M0 定形，M2 执行）
 
 菜单表面归一化：面板只留定位与宽度，其余交给共享层。选择器写成 `.cw-card-menu.cwk-menu`（两个类）而不是 `.cw-card-menu`：共享表 [ui/styles.ts](../../../src/client/ui/styles.ts) 被内联进 `PANEL_CSS` 与 `WORK_ITEM_CSS` 两次，而 work-item 的 `<style>` 在面板之后挂载，单类名的 `.cw-card-menu` 会输给后挂载的 `.cwk-menu`（实测：位置会退回 `absolute` 而被定位到视口外）。`.cw-card-menu-item` 的盒模型规则整条删除——高度、内边距、字号由 `.cwk-menu-item` 拥有。打开态可见差异：菜单内边距 3→4px、项内边距 `0 9px`→`5px 8px`、项高 28→约 24px、字号 12→11.5px、项圆角 5→8px、边框色与阴影换成共享层 token。
 
-未迁移项（本轮有意保留）：`.cw-receipt` 保持 `<p role="status">`（短生命周期的状态行，不是空/错态，套 `EmptyState` 会带进动作容器）；`.cw-group-title`、`.cw-project`、`.cw-tab-placeholder` 是只读文本节点，无控件语义；收件箱卡片与工作项查看器按批次留在 B2/B4。
+### 1.2 B2 迁移：收件箱（2026-11-29）
 
-半径：本轮不把字面半径换成 `--cwk-radius-*`。实测宿主 `--dsw-radius-sm: 8px`、`--dsw-radius-lg: 16px`，而 [theme.ts](../../../src/client/theme.ts#L97-L104) 把 `xs`/`pill` 映射到 `radius-sm`、`md` 映射到 `radius-lg`，替换会把 999px 胶囊压成 8px、把 12px 变成 16px。这是 T3 缺口，随 B5 修；本轮只靠删除菜单表面的字面量下调基线（radius 28→26、raw-color 1→0）。
+[inbox.tsx](../../../src/client/inbox.tsx) 的控件已改由本表原语渲染，类名、`data-*`、`data-testid` 与 aria 契约保持不变。
+
+| 收件箱控件 | 原语 | 保留的钩子 |
+|---|---|---|
+| 请求线程外壳 | `Card as="article"` | `.cw-thread`、`data-item-kind`/`data-request-id`/`data-request-kind`/`data-status`/`data-pending`/`data-topic-id` |
+| 请求卡外壳 | `Card as="div"` | `.cw-req-card`、`data-request-kind`/`data-status`、`data-testid="cw-inbox-request-card"` |
+| 通知行外壳 | `Card as="div"` | `.cw-inbox-item-note`、`data-item-kind`/`data-notice-id`/`data-topic-id` |
+| 所有动作按钮 | `Button` | `.cw-req-action`（`data-action`）、`.cw-req-open`、`.cw-inbox-pager-button`（aria-label）、`.cw-inbox-note-link`、`.cw-inbox-filter-clear` |
+| 计数 / 推荐 / 验证结果 | `Chip` | `.cw-inbox-count`、`.cw-inbox-option-tag`（tone=accent）、`.cw-req-exit`（`data-exit`） |
+| 带标签的单行输入 | `Field as="label"` + `Input` | `.cw-req-field`、`.cw-req-label`、`.cw-req-input`、`data-testid="cw-inbox-answer"`/`cw-inbox-comment` |
+| 多行评论框 | `Field as="label"` + 原生 textarea | `.cw-req-field`、`.cw-req-input`、`data-testid="cw-inbox-comment"` |
+| loading / empty / error | `EmptyState` | `.cw-inbox-loading`、`.cw-inbox-empty`（`data-testid`）、`.cw-inbox-error`（重试） |
+
+`Field` 新增 `as?: 'div' | 'label'`：收件箱的 `.cw-req-field` 用它自己的文字命名被包裹的控件，`div` 版本没有这个语义。`Chip` 的 tone 增加 `accent`，用于「推荐」标记。多行评论框、单选/复选行和状态行（`.cw-req-status`、`.cw-inbox-receipt`）不在原语表内，本轮保留原生/文本节点。
+
+### 1.3 B4 迁移：查看器 ⋯ 菜单（2026-11-29）
+
+[viewer-header.tsx](../../../src/client/work-item/viewer-header.tsx) 的触发按钮改为 `Button`，浮层改为 `Menu`/`MenuItem`。查看器样式表只保留 `.cwi-menu` 的锚点偏移（`right/top/z-index`）；边框、填充、半径、阴影、项内边距、字号与 hover/focus 规则全部交回 `.cwk-menu`/`.cwk-menu-item`，与面板卡片菜单共用一套表面。打开态可见差异：项内边距 `6 8`→`5 8`、字号 11→11.5、项圆角 5→8、外框圆角 8→12、阴影改为宿主 elevation（见 [token-mapping](token-mapping.md) §5 的 T2）。
+
+未迁移项（本轮有意保留）：`.cw-receipt` 保持 `<p role="status">`（短生命周期的状态行，不是空/错态，套 `EmptyState` 会带进动作容器）；`.cw-group-title`、`.cw-project`、`.cw-tab-placeholder` 是只读文本节点，无控件语义；工作项查看器内部（纸面、编辑器、附件、批注投递）仍用本界面自有实现，按批次另行迁移。
+
+半径：B5 已核实完整宿主刻度（xs 4 / sm 8 / md 12 / lg 16 / xl 20 / panel 28），`theme.ts` 改为一步一角色并删掉 `pill`（宿主没有全圆角档，胶囊不再被压成 8px）。已验证的字面半径仍按守卫基线冻结；新增代码必须用 `--cwk-radius-*`。
 
 ### 2 一个概念一套实现
 

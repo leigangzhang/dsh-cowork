@@ -40,12 +40,12 @@ Status: plan（2026-11-28；M0 定形，M1 执行）
 | 成功 / 底色 | `--cwi-success` / `--cwi-success-soft` | `--dsw-alias-state-success-primary` / `-tertiary` | |
 | 警告 / 底色 | `--cwi-warn` / `--cwi-warn-soft` | `--dsw-alias-state-warn-primary` / `-tertiary` | |
 | 错误 / 底色 | `--cwi-danger` / `--cwi-danger-soft` | `--dsw-alias-state-error-primary` / `-tertiary` | |
-| 模型回复（紫） | `--cwi-model` `#6941c6` / `--cwi-model-soft` | 无专用别名：暂用 `--dsw-alias-state-business-primary` / `-tertiary` | 暗色已这样退化，两主题因此都把"模型"显示成蓝色；这是 G3 之外的已知视觉差异，登记为 token 缺口 T1 |
+| 模型回复（紫） | `--cwi-model` `#6941c6` / `--cwi-model-soft` | 无专用别名：暂用 `--dsw-alias-state-business-primary` / `-tertiary` | T1 未关闭：宿主 0.2.1-rc.2 的 `--dsw-*` 清单里没有 model/agent/purple 别名，静态色板也没有紫色。两主题都把"模型"显示成蓝色，登记为 token 缺口 T1 |
 | 行号槽 | `--cwi-gutter` / `--cwi-gutter-line` | `--dsw-alias-bg-layer-1` / `--dsw-alias-border-l1` | |
 | 选中边 | `--cwi-selected-border` | `--dsw-alias-state-business-primary` | |
 | 引用块 | `--cwi-quote-bg` / `--cwi-quote-border` | `--dsw-alias-bg-layer-2` / `--dsw-alias-border-l2` | |
-| 阴影 | `--cwi-shadow` | 无别名：保留 fallback，或改宿主 elevation | 未核实宿主 elevation token 名，M1 实测 |
-| 圆角 | 字面 px（存量见 [style-guard.md](style-guard.md) §6） | `--dsw-radius-sm` 等宿主刻度 | 完整刻度未核实；`--dsw-radius-sm` 是已确认使用的唯一一个 |
+| 阴影 | `--cwi-shadow`（本界面仍自有） | `--dsw-elevation-prominent` / `-panel` / `-soft` | T2 已核实；共享菜单用 prominent，见 §5 |
+| 圆角 | 字面 px（存量见 [style-guard.md](style-guard.md) §6） | `--dsw-radius-xs` … `--dsw-radius-panel` | T3 已核实：宿主刻度 xs 4 / sm 8 / md 12 / lg 16 / xl 20 / panel 28；`theme.ts` 一步一角色，删掉 `pill` |
 | 行内代码/代码块 | 已用 | `--dsw-alias-markdown-inline-code` / `--dsw-alias-markdown-code-block` | 保持 |
 
 ### 3 fallback 写法
@@ -63,15 +63,30 @@ Status: plan（2026-11-28；M0 定形，M1 执行）
 
 ### 5 缺 token 的处理
 
-宿主没有对应语义时（T1 模型紫、阴影、完整半径刻度），保留 fallback 并登记在本文"token 缺口"表，写明退休触发条件。不得自造宿主命名空间的名字，也不得为此新增第三套前缀。
+宿主没有对应语义时（T1 模型紫），保留 fallback 并登记在本文"token 缺口"表，写明退休触发条件。不得自造宿主命名空间的名字，也不得为此新增第三套前缀。
+
+### 5.1 实测记录（B5，2026-11-29）
+
+来源：本机安装的宿主包 `@deepseek-ai/dsh-client-ui-theme@0.2.1-rc.2/lib/client.js`（`dsh 0.2.1-rc.2`），逐字提取 `:root` / `body[data-ds-dark-theme]` 声明；`grep -rho -- '--dsw-[a-z0-9-]*'` 覆盖宿主全部客户端包。
+
+| 族 | 宿主 token | 实测值 |
+|---|---|---|
+| 半径 | `--dsw-radius-xs/sm/md/lg/xl/panel` | 4 / 8 / 12 / 16 / 20 / 28 px |
+| 海拔 | `--dsw-elevation-stroke`、`-panel`、`-prominent`、`-soft` | stroke `0 0 0 .5px var(--dsw-elevation-stroke-color)`，stroke-color 取 `alias-border-l4`；panel/prominent/soft 各带两层低透明度阴影 |
+| 强调（亮） | `--dsw-alias-state-business-primary` → `--dsw-static-deepseek-500` | `#4176e6` |
+| 强调（暗） | `--dsw-alias-state-business-primary` → `--dsw-static-deepseek-400` | `#7aaaff` |
+| brand（亮/暗） | `--dsw-alias-brand-primary` | `#0f1115` / `#f9fafb`（近黑/近白，是品牌填充与反色文字，不是强调色） |
+| 模型紫 | 无 | 全部 `--dsw-*` 名称与静态色板都没有 model/agent/purple/violet 别名；T1 保持退化 |
+
+结论文档化在 [design-baseline](design-baseline.md) §6。
 
 **token 缺口**：
 
 | id | 缺什么 | 现状处理 | 退休触发 |
 |---|---|---|---|
-| T1 | 模型回复的紫族别名 | 退化到 business 族 | 宿主提供 model/agent 别名，或产品决定不再区分模型色 |
-| T2 | 阴影 / elevation token 名 | 保留字面阴影 | M1 在宿主 `ui-theme` 样式表核实后替换 |
-| T3 | 完整 `--dsw-radius-*` 刻度 | 只确认 `--dsw-radius-sm`；其余按字面 fallback | 同上 |
+| T1 | 模型回复的紫族别名 | 退化到 business 族（`#4176e6` / `#7aaaff`） | 宿主提供 model/agent 别名，或产品决定不再区分模型色 |
+| T2 | 阴影 / elevation token 名 | **已核实**：共享菜单用 `--dsw-elevation-prominent`，fallback 是已评审的本地阴影；查看器其余自有阴影按守卫基线冻结 | 宿主改 elevation 材质时 |
+| T3 | 完整 `--dsw-radius-*` 刻度 | **已核实并修正**：`theme.ts` 一步一角色（xs→xs … panel→panel），删掉 `pill`；全圆角控件用已评审字面量，不映射到任何宿主档 | 宿主新增全圆角档时 |
 
 ## 验收清单
 
@@ -86,5 +101,5 @@ Status: plan（2026-11-28；M0 定形，M1 执行）
 
 ## 未决
 
-- 强调色用 `--dsw-alias-state-business-primary` 还是 `--dsw-alias-brand-primary`：现有暗色映射用前者（[work-item/styles.ts:83](../../../src/client/work-item/styles.ts#L83)），默认沿用；M1 开工时用编辑器实测两者在两个主题下的实际色值再定，不接受凭印象选择。
-- T2/T3 需要读宿主 `ui-theme` 的样式表才能确认名字；本仓库看不到那份源码，标"未核实"。
+- **已决**：强调色继续用 `--dsw-alias-state-business-primary`。实测 business 是 `#4176e6`/`#7aaaff`，brand 是 `#0f1115`/`#f9fafb`——brand 是近黑/近白的品牌填充与反色文字，用作强调会在亮色下变成黑色链接；不改。
+- T1 仍是开放缺口；T2/T3 已按 §5.1 的宿主源码关闭，残留的自有阴影登记在守卫基线而不是本文。
