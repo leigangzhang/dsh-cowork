@@ -109,26 +109,10 @@ export function InboxPanel({
         <span className="cw-inbox-hint">按时间从新到旧</span>
       </header>
 
-      {error === null ? null : (
-        <EmptyState
-          className="cw-inbox-error"
-          testId="cw-inbox-error"
-          role="status"
-          actionLabel="重试"
-          actionClassName="cw-button"
-          onAction={onRetry}
-        >
-          <p className="cw-inbox-error-text">读取收件箱失败：{error.message}</p>
-        </EmptyState>
-      )}
+      {error === null ? null : <InboxErrorRelay error={error} onRetry={onRetry} />}
 
       <div className="cw-inbox-list">
-        {view === null && phase === 'loading' ? (
-          <EmptyState className="cw-inbox-loading" role="status">{INBOX_LOADING_LABEL}</EmptyState>
-        ) : null}
-        {view !== null && view.items.length === 0 ? (
-          <EmptyState className="cw-inbox-empty" testId="cw-inbox-empty">{INBOX_EMPTY_LABEL}</EmptyState>
-        ) : null}
+        <InboxPlaceholder view={view} phase={phase} />
         {view === null ? null : view.items.map((item) => item.kind === 'request' ? (
           <RequestThread
             key={`request:${item.requestId}`}
@@ -153,6 +137,39 @@ export function InboxPanel({
       </div>
     </section>
   )
+}
+
+/** The failed inbox read: message plus the retry action, above the list. */
+function InboxErrorRelay({ error, onRetry }: { readonly error: PanelErrorInfo; readonly onRetry: () => void }): ReactElement {
+  return (
+    <EmptyState
+      className="cw-inbox-error"
+      testId="cw-inbox-error"
+      role="status"
+      actionLabel="重试"
+      actionClassName="cw-button"
+      onAction={onRetry}
+    >
+      <p className="cw-inbox-error-text">读取收件箱失败：{error.message}</p>
+    </EmptyState>
+  )
+}
+
+/** The list's first-load and empty labels; a ready list renders its rows instead. */
+function InboxPlaceholder({
+  view,
+  phase,
+}: {
+  readonly view: InboxViewModel | null
+  readonly phase: InboxPanelProps['phase']
+}): ReactElement | null {
+  if (view === null && phase === 'loading') {
+    return <EmptyState className="cw-inbox-loading" role="status">{INBOX_LOADING_LABEL}</EmptyState>
+  }
+  if (view !== null && view.items.length === 0) {
+    return <EmptyState className="cw-inbox-empty" testId="cw-inbox-empty">{INBOX_EMPTY_LABEL}</EmptyState>
+  }
+  return null
 }
 
 interface RequestThreadProps {
