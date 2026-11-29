@@ -376,7 +376,7 @@ test('current tree: the guard passes under the committed baseline and reports it
 test('committed baseline: every entry names a rule, a file, an owner and a retirement trigger', () => {
   const { baseline, error } = readBaseline(root)
   assert.equal(error, null)
-  assert.equal(baseline.entries.length, 19)
+  assert.equal(baseline.entries.length, 18)
   for (const entry of baseline.entries) {
     assert.ok(RULE_IDS.includes(entry.rule), entry.rule)
     assert.ok(entry.file.startsWith('src/client/'), entry.file)
