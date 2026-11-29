@@ -35,4 +35,4 @@ Status: handoff（2026-11-28；M4 收口后交下一批；B1 于 M5、B2–B5 �
 ## 4 收口状态
 
 - 已完成：M0 设计源、M1 token+组件试点、M2 样式守卫、M3 评审验收流程、M4 试点收口与回写、M5 的 B1、M6 的 B2–B5。
-- 仍开：KI-65（工作项列表/批注栏 before/after）、KI-66（项目记忆实现）、KI-70（工作项列表/批注栏窄屏暗色）、KI-71（UI evidence 无 CI 硬门禁）、KI-72（分支 code-health 既有红）、KI-73（测试清理偶发 ENOTEMPTY），见 [KNOWN_ISSUES](../KNOWN_ISSUES.md)。
+- 仍开：KI-65（工作项列表/批注栏 before/after）、KI-66（项目记忆实现）、KI-70（工作项列表/批注栏窄屏暗色）、KI-71（UI evidence 无 CI 硬门禁）、KI-73（测试清理偶发 ENOTEMPTY），见 [KNOWN_ISSUES](../KNOWN_ISSUES.md)。

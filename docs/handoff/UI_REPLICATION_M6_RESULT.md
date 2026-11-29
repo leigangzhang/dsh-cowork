@@ -31,7 +31,10 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 中间 E2E 记录（head=`34fe9df`；被后续 390 修复轮取代） |
 | `b407a59` · `9a91ffb` | 结果记录的 390 修复与像素差回写 |
 | `db1de44` `refactor(test): split the viewer occlusion assertion below the CRAP gate` | 遮挡断言拆成小函数，`fallow audit` 回到 introduced/worsened 0 |
-| `da6df7b` `test(e2e): re-record release evidence after the lane assertion refactor` | 最终 E2E 记录（head=`db1de44`、dirty=false、6 scenarios / 153 checks） |
+| `da6df7b` `test(e2e): re-record release evidence after the lane assertion refactor` | 评审轮 E2E 记录（head=`db1de44`；被 CI 解锁轮取代） |
+| `（本轮）` `refactor(tools): split the style guard and baseline validation` | `check-ui-style.mjs` 四个超阈值函数拆成小助手；`check-invariants.mjs` 自检箭头拆成命名控制 |
+| `（本轮）` `chore(health): refresh the fallow health baseline` | 只减不增的基线刷新（4 个文件退出、6 个计数下降；CLI 3.43.0） |
+| `（本轮）` 本记录 + E2E 重录 | 把 CI 解锁写回结果，并重录 `tests/e2e/evidence/0.2.0.json` |
 | 本记录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
 历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷；`f2bd887`、`bcfd441` 的 after 图早于复杂度门修复，`731ac4b`/`8777610` 是中间 E2E 记录。它们均已被后续提交重拍/重录，不作为当前证据。
@@ -178,8 +181,8 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | `npm run coverage:gaps -- --base 59807cc` | exit 0，`missing covers: none`；`viewer-header.tsx` 93/96/97 是 informational 的 changed-uncovered |
 | `npm run coverage:check` | exit 0 |
 | `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`db1de44`、dirty=false） |
-| `npm run fallow:audit -- --base 59807cc` | exit 0，`No issues in 85 changed files`，introduced/worsened 全零（12 条 inherited 被排除） |
-| `npm run fallow:health` | exit 1；167 above threshold（10,010 analyzed），与 base `59807cc` 的 167 相同（[KI-72](../KNOWN_ISSUES.md) 的既有 gate defect） |
+| `npm run fallow:audit -- --base ffd53e3`（PR base） | exit 0；`complexity_introduced=0`、`complexity_worsened=0`（19 条 inherited 被排除）；`scripts/ci/fallow-gate.mjs` 通过 |
+| `npm run fallow:health` | exit 0；162 above threshold（10,058 analyzed），refreshed baseline 全部匹配（4 个文件退出、6 个计数下降，无新增条目） |
 | `npm run gate-artifact -- --base 59807cc` | exit 0，head=`da6df7b`、`diff.sha256=8c6eb627a8e1fa8de8619c8216734fb9c51dba71e1eb38fa56b282894ce91f40`、`diff.bytes=15,455,420`、`porcelain=[]` |
 | `node tools/check-ui-style.mjs` | exit 0，18 entries / 186 处，`ok` |
 | `node --test tests/client/theme.test.mjs` | exit 0，4/4 |
@@ -195,7 +198,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 - **工作项列表/批注栏**：before/after 与窄屏暗色仍缺，见 [KI-65](../KNOWN_ISSUES.md) / [KI-70](../KNOWN_ISSUES.md)。
 - **真实触摸设备**：390px 仍为 Chromium 仿真。
 - **`npm run test:e2e:live` / `test:e2e:bash`**：观察性 lane，本批未跑。
-- **`npm run fallow:health`**：分支既有 gate defect（[KI-72](../KNOWN_ISSUES.md)），预期 exit 1；本批以 `fallow:audit --base 59807cc` 的 delta 为准。
+- ~~`npm run fallow:health`~~：已随本轮 CI 解锁修复并实跑 exit 0（§4）。
 
 ## 6 有意差异
 
