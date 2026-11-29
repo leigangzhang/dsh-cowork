@@ -9,28 +9,26 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | 提交 | 角色 |
 |---|---|
 | `d7fa1b2` `test(ui): capture the inbox, viewer and memory surfaces` | 采集 lane 扩展：`--interface`、三类界面入口、固定短回复 |
-| `1d3cf83` `docs(ui-replication): capture the pre-migration inbox and viewer matrix` | 第一版 before（被 `a89eb3e`/`4807fa4` 取代） |
 | `f850da6` `feat(ui): migrate the inbox cards to shared primitives` | B2：`inbox.tsx`、`ui/field.tsx`、`ui/chip.tsx` |
 | `a45c4af` `feat(ui): migrate the viewer overflow menu to the shared Menu` | B4：`viewer-header.tsx`、`work-item/styles.ts`、样式基线 |
 | `5d89406` `fix(ui): align the theme radius scale and menu elevation with the host` | B5：`theme.ts`、`ui/styles.ts`、theme 测试、导出基线 |
-| `41a679b` `fix(ui): return Escape to the viewer menu from its trigger` | 菜单打开后首项聚焦 + 触发器的 Esc 路径 |
+| `41a679b` `fix(ui): return Escape to the viewer menu from its trigger` | 菜单首项聚焦 + 触发器的 Esc 路径 |
 | `6f8a383` `docs(ui-replication): record the inbox/viewer migrations and host token audit` | `components.md`、`token-mapping.md` |
 | `230146c` `test(browser): pin the fixture notification order` | 通知时间戳错开，删除随机 id 的排序抖动 |
-| `a89eb3e` `docs(ui-replication): re-capture the before matrix with a pinned note order` | 第二版 before（被 `4807fa4` 取代） |
-| `c7fc485` `test(ui): ratchet the browser floors after B2/B4` | floor：menu 100/100、viewer-header 98.16/92.31、inbox 91.43 |
+| `c7fc485` `test(ui): ratchet the browser floors after B2/B4` | floor：menu 100/100、viewer-header 98.16/92.31 |
 | `9f68864` `docs(known-issues): close the token and inbox migration issues` | KI-67/KI-68 删除，KI-65/KI-70 更新 |
 | `930de42` `test(ui): isolate the panel capture from the viewer session` | 面板单独一轮页面，避免会话标题改名污染暗色格 |
 | `b3fb2cc` `test(ui): keep the viewer capture in the seeded session` | 选中种子会话、按需重开面板、状态图移到默认格之后 |
 | `4807fa4` `docs(ui-replication): re-capture the before matrix in the seeded session` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁） |
-| `f2bd887` `docs(ui-replication): capture the after matrix` | 第一次 after（被 `bcfd441` 取代） |
-| `49aa202` `refactor(ui): keep the inbox panel inside the complexity gate` | 状态块拆成 `InboxErrorRelay`/`InboxPlaceholder`，`InboxPanel` 不越过复杂度门 |
+| `49aa202` `refactor(ui): keep the inbox panel inside the complexity gate` | 状态块拆成 `InboxErrorRelay`/`InboxPlaceholder` |
 | `06cd01e` `test(ui): ratchet the inbox function floor after the status split` | inbox function floor 91.89 |
-| `bcfd441` `docs(ui-replication): re-capture the after matrix on the final code head` | 第二次 after（被 `dd3922e` 之后的证据提交取代） |
-| `dd3922e` `refactor(test): keep the capture lane inside the complexity gate` | 采集 lane 拆分，`fallow audit` 归零 |
-| 本批次提交 | 最终 after（head=`dd3922e`，porcelain 空，39 张） |
-| 本记录 + E2E 重录 | `docs(ui-replication): close B2–B5 and write the result back` |
+| `dd3922e` `refactor(test): keep the capture lane inside the complexity gate` | 采集 lane 拆分；`fallow audit` introduced/worsened 归零 |
+| `5d1123b` `docs(ui-replication): re-capture the after matrix on the refactored lane` | 最终 after（head=`dd3922e`，porcelain 空，39 张） |
+| `34fe9df` `docs(ui-replication): bind the M6 evidence to the refactored lane head` | 证据 head 回写 |
+| `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 最终 E2E 记录（head=`34fe9df`、dirty=false、6 scenarios / 153 checks） |
+| 本记录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
-历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷，`f2bd887` 的 after 图早于复杂度门修复；三者均已用后续提交重拍，不作为当前证据。
+历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷；`f2bd887`、`bcfd441` 的 after 图早于复杂度门修复，`731ac4b`/`8777610` 是中间 E2E 记录。它们均已被后续提交重拍/重录，不作为当前证据。
 
 ## 2 迁移结果
 
@@ -118,7 +116,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 `src/client/ui/**` 与 `theme.ts` 不在基线里，新代码零违规。
 
-### 3.2 Browser lane 覆盖（`npm run test:browser`，head `6f8a383`，63 counted / 64 reported，page error 0）
+### 3.2 Browser lane 覆盖（`npm run test:browser` 在 `49aa202` 上 63 counted / 64 reported、page error 0；最终 layered 在 `3ffb997` 上按同一 floors 通过）
 
 | 文件 | line | function | floor（M6 后） |
 |---|---|---|---|
@@ -128,7 +126,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | [ui/chip.tsx](../../src/client/ui/chip.tsx) | 100% | 100% | 100 / 100 |
 | [viewer-header.tsx](../../src/client/work-item/viewer-header.tsx) | 98.16% | 92.31% | 98.16 / 92.31 |
 
-`6f8a383` 之后到 `b3fb2cc` 之间没有 `src/client/**` 改动（`git diff 6f8a383..b3fb2cc -- src/client` 为空），浏览器证据对最终 UI 代码仍然有效。
+`49aa202` 之后只改了采集脚本、证据、文档与 floors；最终 `npm run test:coverage:layered -- --base 59807cc` 在 `3ffb997` 上重跑 browser lane（head 相同、porcelain 空）并复用同一 floors。
 
 ### 3.3 截图一致性
 
@@ -157,7 +155,27 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 ## 4 验证
 
-（最终验证轮）
+| 命令 | 结果 |
+|---|---|
+| `npm run check` | exit 0，31 PASS，`check-invariants: ok` |
+| `npm run check:self-test` | exit 0，10 check kinds + 45 negative controls |
+| `npm run check:clean` | exit 0，675 文件 |
+| `npm test` | exit 0，1897/1897 |
+| `npm run test:coverage` | exit 0，136/136 测试文件；owner map 102 文件 line 100.00%（37356/37356） |
+| `npm run typecheck` | exit 0（host + client） |
+| `npm run build` | exit 0（layered 的 build 阶段），`lib/client.js` 15,552 KB |
+| `npm run test:browser` | exit 0，63 counted / 64 reported，page error 0（head `49aa202`） |
+| `npm run test:coverage:layered -- --base 59807cc` | exit 0，140 counted files，line 99.71%（43882/44011）；`ok=true`、`failures=[]`，head `3ffb997`、porcelain 空；browser lane 同 head 重跑通过 |
+| `npm run coverage:gaps -- --base 59807cc` | exit 0，`missing covers: none`；`viewer-header.tsx` 93/96/97 是 informational 的 changed-uncovered |
+| `npm run coverage:check` | exit 0 |
+| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`3ffb997`、dirty=false） |
+| `npm run fallow:audit -- --base 59807cc` | exit 0，`No issues in 85 changed files`，introduced/worsened 全零（12 条 inherited 被排除） |
+| `npm run fallow:health` | exit 1；167 above threshold，与 base `59807cc` 的 167 相同（[KI-72](../KNOWN_ISSUES.md) 的既有 gate defect） |
+| `npm run gate-artifact -- --base 59807cc` | exit 0，head=`3ffb997`、`diff.sha256=8cf93323d221c183c647cbb18467b72d2aad295d01342114188bca65b64db290`、`diff.bytes=15,085,659`、`porcelain=[]` |
+| `node tools/check-ui-style.mjs` | exit 0，18 entries / 186 处，`ok` |
+| `node --test tests/client/theme.test.mjs` | exit 0，4/4 |
+| `node --test tests/client/inbox-model.test.mjs` | exit 0 |
+| ui-capture 重放 | after 39 张（head `dd3922e`）；before 19 张（head `d7fa1b2` + 两项补丁） |
 
 ## 5 未运行与未检查
 
@@ -180,7 +198,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 - **T1 模型紫**：宿主没有该 token，模型标记继续显示为蓝色；登记在 [token-mapping](../design/ui-replication/token-mapping.md) T1。
 - **`inbox.tsx` function 覆盖 91.89%**：主函数与其状态块都被场景覆盖，line 仍是 100%；floor 按实测固定（§3.2）。未覆盖的是少数条件回调，补一个点击路径可继续上调。
-- **分支 `code-health` 既有红**（[KI-72](../KNOWN_ISSUES.md)）：本批 `fallow:audit` 以 delta 判定；`fallow:health` 在 base 即红。
+- **分支 `code-health` 既有红**（[KI-72](../KNOWN_ISSUES.md)）：`fallow:audit --base 59807cc` exit 0、85 个变更文件 0 issue、introduced/worsened 全零；`fallow:health` 仍是 exit 1（167 above threshold，与 base `59807cc` 的 167 相同，红在基线本身）。
 - **`panel.tsx` 体积**：34,102 B（M5 记录），本批未改，仍越 30 KB 警戒。
 - **采集 lane 的状态依赖**：截图对宿主会话标题、通知排序与焦点位置敏感，本批用四处补丁固定；后续改 fixture 或宿主栏行为时先重放 before/after。
 
