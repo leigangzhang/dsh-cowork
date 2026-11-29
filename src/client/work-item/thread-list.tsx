@@ -6,7 +6,10 @@
  * summary, and the three-state filter). Its summary cards hold no reply
  * control and no composer: a card click enters the session level.
  */
+import { useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
+import { Button } from '../ui/button.tsx'
+import { Menu, MenuItem } from '../ui/menu.tsx'
 import type { ArtifactDispatchSummary } from '../../panel/artifact-contract.js'
 import {
   commentBody,
@@ -47,6 +50,15 @@ interface ThreadListProps {
   readonly onLoadOlder: () => void
   readonly onCloseDrawer: () => void
   readonly attachmentUrl: (attachmentId: string) => string
+}
+
+/** Display order of the rail rows: the anchor position, or the latest activity. */
+type RailSort = 'position' | 'latest'
+
+/** Sort one already-projected row set without touching the projection itself. */
+function sortedRows(rows: readonly RailListRow[], sort: RailSort): readonly RailListRow[] {
+  if (sort === 'position') return rows
+  return [...rows].sort((left, right) => right.thread.latestAt.localeCompare(left.thread.latestAt))
 }
 
 /** The resolved-summary label: count, first ordinal, and a short excerpt. */
@@ -107,6 +119,9 @@ function card(row: RailListRow, props: ThreadListProps): ReactElement {
 // in rail-state.ts and the browser lane owns the rendered states.
 // fallow-ignore-next-line complexity
 export function ThreadList(props: ThreadListProps): ReactElement {
+  const [sort, setSort] = useState<RailSort>('position')
+  const [sortOpen, setSortOpen] = useState(false)
+  const ordered = sortedRows(props.projection.open, sort)
   return (
     <>
       <div className="cwi-rail-header" data-testid="cwi-thread-count">
@@ -114,17 +129,40 @@ export function ThreadList(props: ThreadListProps): ReactElement {
           <span className="cwi-rail-title">批注</span>
           <span className="cwi-count-pill">{props.threads.length}</span>
           <span className="cwi-rail-spacer" />
-          <span className="cwi-rail-sort">按位置排序</span>
+          <Button
+            className="cwi-rail-sort cwk-menu-trigger"
+            testId="cwi-rail-sort"
+            title={sort === 'position' ? '按位置排序' : '按时间排序'}
+            ariaExpanded={sortOpen}
+            onClick={() => { setSortOpen(value => !value) }}
+          >
+            {sort === 'position' ? '按位置排序' : '按时间排序'}
+          </Button>
+          <Menu open={sortOpen} label="批注排序" testId="cwi-rail-sort-menu" onClose={() => { setSortOpen(false) }}>
+            <MenuItem
+              testId="cwi-rail-sort-position"
+              checked={sort === 'position'}
+              onSelect={() => { setSort('position'); setSortOpen(false) }}
+            >
+              按位置排序
+            </MenuItem>
+            <MenuItem
+              testId="cwi-rail-sort-latest"
+              checked={sort === 'latest'}
+              onSelect={() => { setSort('latest'); setSortOpen(false) }}
+            >
+              按时间排序
+            </MenuItem>
+          </Menu>
           {props.drawer ? (
-            <button
-              type="button"
+            <Button
               className="cwi-rail-close"
-              data-testid="cwi-rail-close"
-              aria-label="收起批注面板"
+              testId="cwi-rail-close"
+              ariaLabel="收起批注面板"
               onClick={props.onCloseDrawer}
             >
               收起
-            </button>
+            </Button>
           ) : null}
         </div>
         <div className="cwi-rail-tools">
@@ -154,26 +192,24 @@ export function ThreadList(props: ThreadListProps): ReactElement {
       {props.children}
       <div className="cwi-threads">
         {props.hasOlder ? (
-          <button
-            type="button"
+          <Button
             className="cwi-older"
-            data-testid="cwi-load-older"
+            testId="cwi-load-older"
             disabled={props.loadingOlder}
             onClick={props.onLoadOlder}
           >
             {props.loadingOlder ? '加载中…' : '加载更早的批注'}
-          </button>
+          </Button>
         ) : null}
         {props.projection.emptyMessage === null
           ? null
           : <p className="cwi-rail-empty">{props.projection.emptyMessage}</p>}
-        {props.projection.open.map((row) => card(row, props))}
+        {ordered.map((row) => card(row, props))}
         {props.projection.showSummary ? (
-          <button
-            type="button"
+          <Button
             className="cwi-resolved-line"
-            data-testid="cwi-resolved-line"
-            aria-expanded={props.showResolved}
+            testId="cwi-resolved-line"
+            ariaExpanded={props.showResolved}
             onClick={props.onToggleResolved}
           >
             <span className="cwi-resolved-dot" aria-hidden="true">✓</span>
@@ -183,7 +219,7 @@ export function ThreadList(props: ThreadListProps): ReactElement {
                 : resolvedSummary(props.projection.resolvedFirst, props.projection.resolvedCount, props.ordinals)}
             </span>
             <span className="cwi-resolved-arrow" aria-hidden="true">{props.showResolved ? '⌃' : '›'}</span>
-          </button>
+          </Button>
         ) : null}
         {props.projection.resolved.map((row) => card(row, props))}
       </div>

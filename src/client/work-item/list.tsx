@@ -34,6 +34,13 @@ import {
   railStatusLabel,
 } from '../../panel/artifact-contract.js'
 import { WorkItemApiError, workItemApi, type ListOptions } from './api.ts'
+import { Button } from '../ui/button.tsx'
+import { Card } from '../ui/card.tsx'
+import { Chip } from '../ui/chip.tsx'
+import { EmptyState } from '../ui/empty-state.tsx'
+import { Field, Input } from '../ui/field.tsx'
+import { IconButton } from '../ui/icon-button.tsx'
+import { Skeleton } from '../ui/skeleton.tsx'
 import {
   activeDispatchSummary,
   boundSearchQuery,
@@ -429,14 +436,13 @@ function WorkItemCard({
 }): ReactElement {
   const dispatch = activeDispatchSummary(item.activeDispatch)
   return (
-    <button
-      type="button"
+    <Card
+      as="button"
       className="cwi-card"
-      data-testid="cwi-card"
-      data-artifact-id={item.artifactId}
-      data-status={item.status}
-      onClick={() => { onOpen(item) }}
+      testId="cwi-card"
+      data={{ 'data-artifact-id': item.artifactId, 'data-status': item.status }}
       title={cardTitle(item)}
+      onClick={() => { onOpen(item) }}
     >
       <span className="cwi-card-top">
         <span className="cwi-kind" data-type={item.type}>{typeLabel(item.type)}</span>
@@ -446,17 +452,17 @@ function WorkItemCard({
       </span>
       <span className="cwi-card-title" data-testid="cwi-card-title">{item.title}</span>
       <span className="cwi-card-meta">
-        <span className="cwi-chip">{item.commentCount} 条评论</span>
-        {item.attachmentCount > 0 ? <span className="cwi-chip">{item.attachmentCount} 个附件</span> : null}
+        <Chip className="cwi-chip">{item.commentCount} 条评论</Chip>
+        {item.attachmentCount > 0 ? <Chip className="cwi-chip">{item.attachmentCount} 个附件</Chip> : null}
         {dispatch === null ? null : (
-          <span className="cwi-chip" data-tone={dispatch.tone} data-testid="cwi-card-dispatch">
+          <Chip className="cwi-chip" tone={dispatch.tone} testId="cwi-card-dispatch">
             {dispatch.label}
-          </span>
+          </Chip>
         )}
         <span className="cwi-card-time">{formatRelativeTime(item.updatedAt, now)}</span>
       </span>
       <span className="cwi-card-source" data-testid="cwi-card-source">{sourceLabel(item.sessionTitle)}</span>
-    </button>
+    </Card>
   )
 }
 
@@ -571,12 +577,13 @@ function ListSurface({ phase, liveNotice, children }: {
 function ListSkeleton(): ReactElement {
   return (
     <>
-      {[0, 1, 2].map((index) => (
-        <div key={index} className="cwi-skeleton-card" data-testid="cwi-skeleton">
-          <div className="cwi-skeleton cwi-skeleton-title" />
-          <div className="cwi-skeleton cwi-skeleton-line" />
-        </div>
-      ))}
+      <Skeleton
+        count={3}
+        rowClassName="cwi-skeleton-card"
+        titleClassName="cwi-skeleton cwi-skeleton-title"
+        lineClassName="cwi-skeleton cwi-skeleton-line"
+        testId="cwi-skeleton"
+      />
     </>
   )
 }
@@ -587,21 +594,26 @@ function ListLoadError({ error, onRetry }: {
   readonly onRetry: () => void
 }): ReactElement {
   return (
-    <div className="cwi-error" data-testid="cwi-list-error">
+    <EmptyState
+      className="cwi-error"
+      testId="cwi-list-error"
+      role="alert"
+      actionLabel="重试"
+      actionClassName="cwi-secondary"
+      onAction={onRetry}
+    >
       无法加载工作项：{messageOf(error)}
-      <div><button type="button" className="cwi-secondary" onClick={onRetry}>重试</button></div>
-    </div>
+    </EmptyState>
   )
 }
 
 /** The empty project surface; the retry re-reads the list. */
 function ListEmpty({ onRetry }: { readonly onRetry: () => void }): ReactElement {
   return (
-    <div className="cwi-empty" data-testid="cwi-list-empty">
+    <EmptyState className="cwi-empty" testId="cwi-list-empty" actionLabel="刷新" actionClassName="cwi-secondary" onAction={onRetry}>
       还没有工作项。让主题会话用 cowork_artifact_create 登记项目里的交付物后，
       它们会出现在这里。
-      <div><button type="button" className="cwi-secondary" onClick={onRetry}>刷新</button></div>
-    </div>
+    </EmptyState>
   )
 }
 
@@ -613,19 +625,23 @@ function ListNoResult({ message, searchActive, onClearSearch }: {
   readonly onClearSearch: () => void
 }): ReactElement {
   return (
-    <div className="cwi-empty" data-testid="cwi-list-no-result">
+    <EmptyState
+      className="cwi-empty"
+      testId="cwi-list-no-result"
+      actionLabel={searchActive ? '清除搜索' : undefined}
+      actionClassName="cwi-secondary"
+      actionTestId="cwi-search-clear-empty"
+      onAction={onClearSearch}
+    >
       {message}
-      {searchActive ? (
-        <div><button type="button" className="cwi-secondary" data-testid="cwi-search-clear-empty" onClick={onClearSearch}>清除搜索</button></div>
-      ) : null}
-    </div>
+    </EmptyState>
   )
 }
 
 /** The truncation note under a capped result set. */
 function TruncatedNotice({ truncated }: { readonly truncated: boolean }): ReactElement | null {
   if (!truncated) return null
-  return <div className="cwi-empty" data-testid="cwi-list-truncated">{LIST_TRUNCATED_MESSAGE}</div>
+  return <EmptyState className="cwi-empty" testId="cwi-list-truncated">{LIST_TRUNCATED_MESSAGE}</EmptyState>
 }
 
 /** The project event stream's disconnect strip. */
@@ -653,18 +669,16 @@ function FilterRow({ filter, counts, onFilter }: {
   return (
     <div className="cwi-filter-row" role="group" aria-label="按状态筛选工作项">
       {WORK_ITEM_FILTERS.map(option => (
-        <button
+        <Button
           key={option}
-          type="button"
           className="cwi-filter"
-          data-testid="cwi-filter"
-          data-filter={option}
-          data-active={filter === option ? 'true' : 'false'}
-          aria-pressed={filter === option}
+          testId="cwi-filter"
+          data={{ 'data-filter': option, 'data-active': filter === option ? 'true' : 'false' }}
+          ariaPressed={filter === option}
           onClick={() => { onFilter(option) }}
         >
           {filterLabel(option)} {filterCount(counts, option)}
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -694,39 +708,32 @@ function SearchControl({
     <div className="cwi-list-tools">
       {searching ? <span className="cwi-search-loading" data-testid="cwi-search-loading" role="status">搜索中…</span> : null}
       {open ? (
-        <div className="cwi-search" role="search">
-          <input
-            ref={inputRef}
+        <Field className="cwi-search" role="search">
+          <Input
+            label="搜索工作项"
             type="search"
             className="cwi-search-input"
-            data-testid="cwi-search-input"
-            aria-label="搜索工作项"
+            testId="cwi-search-input"
             placeholder="搜索"
             value={query}
-            onChange={(event) => { onQuery(event.target.value) }}
+            onValue={onQuery}
+            inputRef={inputRef}
             onKeyDown={onKeyDown}
           />
-          <button
-            type="button"
-            className="cwi-search-clear"
-            data-testid="cwi-search-clear"
-            aria-label="清除搜索"
-            onClick={onClear}
-          >
+          <IconButton className="cwi-search-clear" testId="cwi-search-clear" label="清除搜索" onClick={onClear}>
             ×
-          </button>
-        </div>
+          </IconButton>
+        </Field>
       ) : (
-        <button
-          type="button"
+        <Button
           className="cwi-search-toggle"
-          data-testid="cwi-search-toggle"
-          aria-label="搜索工作项"
-          aria-expanded={false}
+          testId="cwi-search-toggle"
+          ariaLabel="搜索工作项"
+          ariaExpanded={false}
           onClick={onToggle}
         >
           搜索
-        </button>
+        </Button>
       )}
     </div>
   )

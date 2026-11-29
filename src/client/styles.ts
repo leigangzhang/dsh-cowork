@@ -27,8 +27,9 @@ export const PANEL_STYLE_ID = '@dsh-external/dsh-cowork/panel'
 const MONO_FONT = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace"
 
 import { INBOX_COLUMN_GAP_PX, INBOX_COLUMN_MIN_PX, TOPIC_COLUMN_WIDTH_PX } from './inbox-layout.ts'
+import { CWK_CSS } from './ui/styles.ts'
 
-export const PANEL_CSS = `
+export const PANEL_CSS = CWK_CSS + `
 .cw-root {
   /*
    * Raised neutral fill for chips, bubbles and code blocks. bg-layer-2 is

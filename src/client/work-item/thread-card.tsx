@@ -24,6 +24,9 @@ import {
   type WorkItemThread,
 } from './model.ts'
 import { useAttachmentPreview } from './attachment-preview.tsx'
+import { Button } from '../ui/button.tsx'
+import { Card } from '../ui/card.tsx'
+import { Badge, Chip } from '../ui/chip.tsx'
 
 /** Props of one thread card. */
 export interface ThreadCardProps {
@@ -132,7 +135,7 @@ function Attachments({ event, attachmentUrl }: {
                   {attachment.name}
                 </a>
               )}
-          {badge === null ? null : <span className="cwi-attachment-model" data-testid="cwi-attachment-model">{badge}</span>}
+          {badge === null ? null : <Badge className="cwi-attachment-model" testId="cwi-attachment-model">{badge}</Badge>}
         </span>
       ))}
       {attachments.map((attachment) => (
@@ -223,14 +226,17 @@ export function ThreadCard({
     onSelect(thread)
   }
   return (
-    <article
+    <Card
+      as="article"
       className="cwi-thread"
-      data-testid="cwi-thread"
-      data-thread-id={thread.threadId}
-      data-resolved={thread.resolved ? 'true' : 'false'}
-      data-selected={selected ? 'true' : 'false'}
-      data-open={open ? 'true' : 'false'}
-      data-summary={summaryOnly ? 'true' : 'false'}
+      testId="cwi-thread"
+      data={{
+        'data-thread-id': thread.threadId,
+        'data-resolved': thread.resolved ? 'true' : 'false',
+        'data-selected': selected ? 'true' : 'false',
+        'data-open': open ? 'true' : 'false',
+        'data-summary': summaryOnly ? 'true' : 'false',
+      }}
       tabIndex={0}
       onKeyDown={onCardKeyDown}
       onClick={() => { onSelect(thread) }}
@@ -239,7 +245,7 @@ export function ThreadCard({
         {root === null ? null : <Avatar event={root} />}
         <span className="cwi-thread-author">{root === null ? '批注' : commentAuthor(root)}</span>
         <span className="cwi-thread-anchor">{anchorLabel(thread.anchor)}</span>
-        <span className="cwi-anchor-chip" data-tone={stale ? 'warn' : (thread.resolved ? 'done' : 'open')}>#{ordinal}</span>
+        <Chip className="cwi-anchor-chip" tone={stale ? 'warn' : (thread.resolved ? 'done' : 'open')}>#{ordinal}</Chip>
       </div>
       {summaryOnly ? (
         <>
@@ -255,14 +261,13 @@ export function ThreadCard({
           {quote === ''
             ? null
             : (
-                <button
-                  type="button"
+                <Button
                   className="cwi-quote"
-                  data-testid="cwi-thread-focus"
+                  testId="cwi-thread-focus"
                   onClick={(event) => { event.stopPropagation(); onFocus(thread) }}
                 >
                   {quote}
-                </button>
+                </Button>
               )}
         </>
       ) : compact ? (
@@ -278,14 +283,13 @@ export function ThreadCard({
           {quote === ''
             ? null
             : (
-                <button
-                  type="button"
+                <Button
                   className="cwi-quote"
-                  data-testid="cwi-thread-focus"
+                  testId="cwi-thread-focus"
                   onClick={(event) => { event.stopPropagation(); onFocus(thread) }}
                 >
                   {quote}
-                </button>
+                </Button>
               )}
           {root === null ? null : <Comment event={root} now={now} attachmentUrl={attachmentUrl} showMeta={false} />}
           {replies.map((event) => (
@@ -304,16 +308,15 @@ export function ThreadCard({
                   {dispatch.errorCode === null ? null : <span className="cwi-stale">{dispatch.errorCode}</span>}
                   {isRetryableDispatch(dispatch)
                     ? (
-                        <button
-                          type="button"
+                        <Button
                           className="cwi-tstate-retry"
-                          data-testid="cwi-dispatch-retry"
+                          testId="cwi-dispatch-retry"
                           disabled={dispatchRetryDisabled(retrying, readOnly)}
                           title={dispatchRetryTitle(readOnly)}
                           onClick={(event) => { event.stopPropagation(); onRetry(dispatch) }}
                         >
                           {retrying ? '重试中…' : '重试'}
-                        </button>
+                        </Button>
                       )
                     : null}
                   <span className="cwi-tstate-age">{formatElapsed(dispatch.updatedAt, now)}</span>
@@ -335,54 +338,50 @@ export function ThreadCard({
               ? (expandedByGroup
                   ? null
                   : (
-                      <button
-                        type="button"
+                      <Button
                         className="cwi-thread-action"
-                        data-testid="cwi-thread-expand"
+                        testId="cwi-thread-expand"
                         onClick={() => { setExpanded(value => !value) }}
                       >
                         {expanded ? `收起 ${String(comments.length)} 条` : `已解决 · 展开 ${String(comments.length)} 条`}
-                      </button>
+                      </Button>
                     ))
               : (
-                  <button
-                    type="button"
+                  <Button
                     className="cwi-thread-action"
-                    data-testid="cwi-thread-reply"
+                    testId="cwi-thread-reply"
                     disabled={pending || readOnly}
                     title={readOnly ? '跨会话只读：切到所属会话后才能回复' : undefined}
                     onClick={(event) => { event.stopPropagation(); onReply?.(thread) }}
                   >
                     回复
-                  </button>
+                  </Button>
                 ))}
-        <button
-          type="button"
+        <Button
           className="cwi-thread-action"
-          data-testid="cwi-thread-locate"
+          testId="cwi-thread-locate"
           onClick={(event) => { event.stopPropagation(); onFocus(thread) }}
         >
           定位
-        </button>
+        </Button>
         {summaryOnly
           ? null
           : (
               <>
                 <span className="cwi-thread-actions-spacer" />
-                <button
-                  type="button"
+                <Button
                   className="cwi-thread-action"
-                  data-testid="cwi-thread-toggle"
-                  data-resolved={thread.resolved ? 'true' : 'false'}
+                  testId="cwi-thread-toggle"
+                  data={{ 'data-resolved': thread.resolved ? 'true' : 'false' }}
                   disabled={pending || readOnly}
                   title={readOnly ? '跨会话只读：切到所属会话后才能修改批注状态' : undefined}
                   onClick={(event) => { event.stopPropagation(); onToggle(thread) }}
                 >
                   {thread.resolved ? '重新打开' : '标记已解决 ✓'}
-                </button>
+                </Button>
               </>
             )}
       </div>
-    </article>
+    </Card>
   )
 }

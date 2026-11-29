@@ -9,6 +9,7 @@
  * composer's draft so returning to the list never loses it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button } from '../ui/button.tsx'
 import type {
   CSSProperties,
   Dispatch,
@@ -369,15 +370,9 @@ export interface CommentRailProps {
 /** The drawer's close control; the list header and session header each own one. */
 function DrawerClose({ onClick }: { readonly onClick: () => void }): ReactElement {
   return (
-    <button
-      type="button"
-      className="cwi-rail-close"
-      data-testid="cwi-rail-close"
-      aria-label="收起批注面板"
-      onClick={onClick}
-    >
+    <Button className="cwi-rail-close" testId="cwi-rail-close" ariaLabel="收起批注面板" onClick={onClick}>
       收起
-    </button>
+    </Button>
   )
 }
 
@@ -398,14 +393,9 @@ function SessionHead({ thread, pendingAnchor, ordinal, drawer, onBackToList, onC
   return (
     <div className="cwi-rail-header cwi-rail-session-head" data-testid="cwi-rail-session-head">
       <div className="cwi-rail-head-row">
-        <button
-          type="button"
-          className="cwi-rail-back"
-          data-testid="cwi-rail-back"
-          onClick={onBackToList}
-        >
+        <Button className="cwi-rail-back" testId="cwi-rail-back" onClick={onBackToList}>
           ← 返回批注列表
-        </button>
+        </Button>
         <span className="cwi-rail-spacer" />
         {ordinal === null ? null : (
           <span

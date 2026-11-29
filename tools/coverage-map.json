@@ -78,6 +78,50 @@
       "lane": "unit"
     },
     {
+      "path": "src/client/theme.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/ui/button.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/card.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/chip.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/empty-state.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/field.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/icon-button.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/menu.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/skeleton.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/ui/styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/ui/tooltip.tsx",
+      "lane": "browser"
+    },
+    {
       "path": "src/client/work-item/annotation-pop.tsx",
       "lane": "browser"
     },
