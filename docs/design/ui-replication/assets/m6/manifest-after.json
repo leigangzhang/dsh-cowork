@@ -8,8 +8,8 @@
     "viewer",
     "memory"
   ],
-  "generatedAt": "2026-11-29T14:27:52.655Z",
-  "head": "06cd01efb61409143c82c568cbed808e639aea58",
+  "generatedAt": "2026-11-29T14:40:43.950Z",
+  "head": "dd3922ea251b8e86ad7c3a460fb14f4e4ded8d06",
   "porcelain": [],
   "srcClientDirty": [],
   "pluginVersion": "0.2.0",
@@ -353,7 +353,7 @@
       },
       "theme": "light",
       "state": "default",
-      "sha256": "722c427303aa6a2b5ee8e75026d0c898304784d4490db2ff1d00292bd13d55e9",
+      "sha256": "d5c12f45439ce17cbd096829847b9f53cbe7935f8f09e0c0d5917a7f627ab213",
       "logicalSize": {
         "width": 1280,
         "height": 900
@@ -372,7 +372,7 @@
       },
       "theme": "light",
       "state": "default",
-      "sha256": "d211e36e37bf8f6727e019e6cb37d4d615ff7f5ba17a5ef549fa8a082956738d",
+      "sha256": "d4019b0efa7f7382fea8fcb49e7b1293b36f293c4ff80cc429b45e219de832ca",
       "logicalSize": {
         "width": 1024,
         "height": 900
@@ -391,7 +391,7 @@
       },
       "theme": "light",
       "state": "default",
-      "sha256": "84b01a0b987736ed36d5cca78cbf240f52181ade91985d4e240df3cea0ef64c3",
+      "sha256": "a0d947ddbe203c9453edc5a488458fc6e69d7c48683f8d3dab13813586ee6f43",
       "logicalSize": {
         "width": 768,
         "height": 900
@@ -429,7 +429,7 @@
       },
       "theme": "light",
       "state": "menu-open",
-      "sha256": "6c1184e08ac091fbf1788805a8c7e29848eb0c57eee75d9f4ffd5a4226e7788d",
+      "sha256": "b3e4188999f1ec5636f13e99df88b556a78b20ecb33557f7ee3708f04dae4ebf",
       "logicalSize": {
         "width": 1280,
         "height": 900
@@ -448,7 +448,7 @@
       },
       "theme": "light",
       "state": "default",
-      "sha256": "3dfb7aed11797c2cc7ffab522657b7c1b644c4dd8026d76b0f28d24163f6891e",
+      "sha256": "3c8b6de6cf5cc2b3c36c9d0cdc22a46e0070000333c08484a78d8b457af6cc66",
       "logicalSize": {
         "width": 1280,
         "height": 900
@@ -467,7 +467,7 @@
       },
       "theme": "light",
       "state": "default",
-      "sha256": "1947a2c8d8e680620f2f64825424d8c3fd553e3fd97b3c5fcb9fb72a125deb53",
+      "sha256": "094a9036330d071d8387bfc2cb2e7a1dbbaa9e995610727b08935c702eafb9c4",
       "logicalSize": {
         "width": 1024,
         "height": 900
@@ -486,7 +486,7 @@
       },
       "theme": "light",
       "state": "default",
-      "sha256": "bd8a43ed43085597ca3ae7f0fc3530be4b6cb13114770e1decccd489c7650183",
+      "sha256": "5bb11969a10431549e0e3a153885d34f334cf22bb8568a5907a37f43cc17b748",
       "logicalSize": {
         "width": 768,
         "height": 900
@@ -600,7 +600,7 @@
       },
       "theme": "dark",
       "state": "default",
-      "sha256": "7fece9dcf35075a114efc86c055f899d7a7c65f1cbb7bdf00f18f48add7ae777",
+      "sha256": "b425ff5971907194ec292c1a959b7c09bb9be564770a617ac26e3a4b48d25c60",
       "logicalSize": {
         "width": 1280,
         "height": 900
@@ -619,7 +619,7 @@
       },
       "theme": "dark",
       "state": "default",
-      "sha256": "acd07aaf5425aa6ac6702bc2cd136517635ce147044169531f40089e70749b18",
+      "sha256": "55502f2ce28b9d72d3e356dec8b7ca9a26ef84f96378f98904a020f9122128db",
       "logicalSize": {
         "width": 1024,
         "height": 900
@@ -638,7 +638,7 @@
       },
       "theme": "dark",
       "state": "default",
-      "sha256": "0378f522d1b335ac721740cc9cb77101edd8e248758a6315817812ad2bc9e7ca",
+      "sha256": "ff073e5a7dd346df695e47d4e37d0fc478f8914b83ba3b8bcd630754068948c3",
       "logicalSize": {
         "width": 768,
         "height": 900
@@ -676,7 +676,7 @@
       },
       "theme": "dark",
       "state": "menu-open",
-      "sha256": "85cd38ddb5630a2f464719a1426f582284ba01c452ad626705bfecba6f306dea",
+      "sha256": "d909e6c5df2cf86807b2e0107403bae8e37642df7cfcfd99e222002160413b96",
       "logicalSize": {
         "width": 1280,
         "height": 900
@@ -695,7 +695,7 @@
       },
       "theme": "dark",
       "state": "default",
-      "sha256": "95ce0224252e8b133f94e53a69969297e2e70624027477639b693a0d0993e78f",
+      "sha256": "2c27a673db7badff66322cb04ebe3a7820946ae08228382bb2fb19c18109338f",
       "logicalSize": {
         "width": 1280,
         "height": 900
@@ -714,7 +714,7 @@
       },
       "theme": "dark",
       "state": "default",
-      "sha256": "0f9285a9be0c918be499bbec27f520728fe49a2b6165251f004f305be15ec2df",
+      "sha256": "efe1c6e99831564ca1257a427077ea92f258dde791bed12771bba77918e9e9ae",
       "logicalSize": {
         "width": 1024,
         "height": 900
@@ -733,7 +733,7 @@
       },
       "theme": "dark",
       "state": "default",
-      "sha256": "d5be6c8e7dc08077b7765d81814a2efa9217bb5b6f8aaeb6f81bc99f2df49048",
+      "sha256": "290776708f9e30c3362476a74aeb0d7b2d5b530f817d4703949fcaa92210364b",
       "logicalSize": {
         "width": 768,
         "height": 900
