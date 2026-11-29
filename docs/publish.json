@@ -63,6 +63,10 @@
       "reason": "developer setup, build, and local link install; user-facing install steps live in README.md; release automation stays in the GitHub workflow"
     },
     {
+      "pattern": "docs/deepseek-harness-ui.md",
+      "reason": "external-project study report on the DeepSeek Harness agent-coding UI: design lifecycle, architecture, implementation contracts, and practical commands; not dsh-cowork product guidance"
+    },
+    {
       "pattern": "docs/design/*",
       "reason": "feature design records and their current template assets: internal design documents for contributors, not user-facing guides"
     }
