@@ -123,7 +123,7 @@ Status: plan（2026-11-28；M0 定形，M4 执行）
 - `src/client/**` 的改动另附 `npm run test:browser` 的实跑结果（命令 + exitCode + 场景数）；截图与浏览器结果缺一即按 §7 第 8 条判红。
 - 证据路径必须是被跟踪文件；不许链 `.dsh-cowork/`（gitignored，干净检出里不存在）。
 - 结论进评审记录或 PR 描述，并回指 [design-baseline.md](design-baseline.md) 的缺口 id。缺口的状态以基线 §5 为唯一来源，本文只说明与评审直接相关的部分：
-  - **G1 部分关闭，不得写成全部关闭**：工作项列表与批注栏两处已有运行态截图（[assets/m1/](assets/m1/)），主题页、收件箱、项目记忆仍只有交互稿导出；before/after 对照也还没有。
+  - **G1 的关闭程度以 [design-baseline.md](design-baseline.md) §5 为唯一来源**，本文不复述；当前证据目录是面板 [assets/m5/](assets/m5/) 与工作项 [assets/m1/](assets/m1/)。
   - **G2 未关闭**：本文 §3 提供了四界面共用的画板、容差与对比度口径，但面板与收件箱的逐界面几何基线仍未建。
   - **G7 的规则已在本文落地**（§2 证据分级、§4 评审顺序、§5 finding 格式、§7 判红条件）；缺口行是否标记关闭仍由 design-baseline 决定。
 
@@ -141,7 +141,7 @@ Status: plan（2026-11-28；M0 定形，M4 执行）
 
 ## 未决
 
-- 各界面"暗色 1024/768/390"格子在 M1 只采了 1280 暗色；其余格子的补齐时间随 design-baseline 的 G1 一起排。
+- 各界面"暗色 1024/768/390"格子：面板已在 M5 采齐四视口暗色（[assets/m5/](assets/m5/)），工作项仍只有 1280 暗色；其余格子的补齐时间随 design-baseline 的 G1 一起排。
 - 截图落在哪：默认 `docs/design/ui-replication/assets/`（本功能目录只放本文档引用的资产）；若某张图属于某个 feature 界面，移到该 feature 的 `assets/` 并同步 [design/README.md](../README.md) 与 `docs/publish.json` 的分类。
 - 是否新建验收记录模板：不新建。新增 `TEMPLATE.md` 要同时改 `docs/kinds.json` 与发布分类，收益不足；覆盖记录直接写进评审记录或 PR 描述。
 - 390px 的"不可达主操作"需要真实触摸设备复核还是 Chromium 仿真足够：默认 Chromium 仿真，真机差异登记为未检查项，不冒充已验。

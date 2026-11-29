@@ -29,8 +29,8 @@ Status: baseline（2026-11-28；M0 交付。M1–M4 的入口与缺口以此页�
 | 共同入口 | 位置 | 说明 |
 |---|---|---|
 | 浏览器半区 apply | [src/client/index.tsx:33](../../../src/client/index.tsx#L33) | 注册 tab 类型、tab body、title、底栏入口、批注节点与工作项 View |
-| 面板外壳与 tab 行 | [src/client/panel.tsx:161](../../../src/client/panel.tsx#L161) | `CoworkPanel`；tab 类型与顺序定义在 [:80-82](../../../src/client/panel.tsx#L80-L82) |
-| 面板样式表 | [src/client/styles.ts:31](../../../src/client/styles.ts#L31) | `PANEL_CSS`，注入为 `<style data-plugin-css>` |
+| 面板外壳与 tab 行 | [src/client/panel.tsx:268](../../../src/client/panel.tsx#L268) | `CoworkPanel`；tab 类型与顺序定义在 [:80-82](../../../src/client/panel.tsx#L80-L82) |
+| 面板样式表 | [src/client/styles.ts:32](../../../src/client/styles.ts#L32) | `PANEL_CSS`（`CWK_CSS` + 面板规则），注入为 `<style data-plugin-css>` |
 
 ### 2.1 主题页 v2
 
@@ -38,14 +38,16 @@ Status: baseline（2026-11-28；M0 交付。M1–M4 的入口与缺口以此页�
 
 | 代码入口 | 拥有 |
 |---|---|
-| [src/client/list.tsx:98](../../../src/client/list.tsx#L98) | `TopicList`、`TopicGroup`、`TopicCard`（[:158](../../../src/client/list.tsx#L158)、[:231](../../../src/client/list.tsx#L231)） |
+| [src/client/list.tsx:135](../../../src/client/list.tsx#L135) | `TopicList`（[:195](../../../src/client/list.tsx#L195) `TopicGroup`、[:267](../../../src/client/list.tsx#L267) `TopicCard`、[:51](../../../src/client/list.tsx#L51) `TopicStates`）；**已迁移**到 `Card`/`Button`/`Chip`/`Menu`/`Skeleton`/`EmptyState` |
 | [src/client/model.ts:180](../../../src/client/model.ts#L180) | `buildTopicViewModel`：分组、状态点、卡片动作、归档文案 |
-| [src/client/panel.tsx:161](../../../src/client/panel.tsx#L161) | tab 行、宽度模式、窄栏焦点态、收件箱接线 |
-| [src/client/styles.ts:31](../../../src/client/styles.ts#L31) | 列表、卡片、状态点、菜单、焦点环、暗色适配 |
+| [src/client/panel.tsx:268](../../../src/client/panel.tsx#L268) | tab 行、面包屑、宽度模式、窄栏焦点态、收件箱接线；tab/刷新/needs-you 等控件已走 `Button` |
+| [src/client/styles.ts:32](../../../src/client/styles.ts#L32) | 列表、卡片、状态点、菜单定位、焦点环、暗色适配；菜单表面由 [ui/styles.ts:109](../../../src/client/ui/styles.ts#L109) 的 `CWK_CSS` 提供 |
 
 现有设计文档：[topic-page.md](../topic/topic-page.md)（Status: implemented）、其中 2026-11-10 的收件箱扩展段落指向 [topic-inbox.md](../inbox/topic-inbox.md)。交接记录：[TOPIC_PAGE_HANDOFF.md](../../handoff/TOPIC_PAGE_HANDOFF.md)。
 
-as-is 截图：[topic-demo.png](../topic/assets/topic-demo.png) · [topic-demo-overview.png](../topic/assets/topic-demo-overview.png) · [topic-demo-archive.png](../topic/assets/topic-demo-archive.png)；可复现源 [topic-demo.html](../topic/assets/topic-demo.html) 与同目录 `topic-demo.css`。
+as-is 截图（运行态实拍，M5 采集；同目录 `*-before.png` 是迁移前基线，[manifest-after.json](assets/m5/manifest-after.json) 与 [manifest-before.json](assets/m5/manifest-before.json) 记录 head 与拍摄参数）：[1280 亮](assets/m5/panel-1280-light-after.png) · [1024 亮](assets/m5/panel-1024-light-after.png) · [768 亮](assets/m5/panel-768-light-after.png) · [390 亮](assets/m5/panel-390-light-after.png) · [1280 暗](assets/m5/panel-1280-dark-after.png) · [1024 暗](assets/m5/panel-1024-dark-after.png) · [768 暗](assets/m5/panel-768-dark-after.png) · [390 暗](assets/m5/panel-390-dark-after.png) · [菜单打开](assets/m5/panel-1280-light-menu-open-after.png) · [筛选生效](assets/m5/panel-1280-light-filter-active-after.png) · [已解决展开](assets/m5/panel-1280-light-resolved-expanded-after.png) · [tab 焦点](assets/m5/panel-1280-light-tab-focus-after.png)。采集命令与复现条件见 [M5 结果 §4](../../handoff/UI_REPLICATION_M5_RESULT.md)。
+
+目标对照（交互稿导出，非 as-is）：[topic-demo.png](../topic/assets/topic-demo.png) · [topic-demo-overview.png](../topic/assets/topic-demo-overview.png) · [topic-demo-archive.png](../topic/assets/topic-demo-archive.png)；可复现源 [topic-demo.html](../topic/assets/topic-demo.html) 与同目录 `topic-demo.css`。
 
 ### 2.2 收件箱
 
@@ -111,7 +113,7 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 | 运行态实拍 | as-is 基线与验收证据，按 [review-acceptance.md](review-acceptance.md) 采集 | 用设计稿渲染图冒充 |
 | before/after | 改动前采集 before，内容/主题/视口/状态一致 | 事后补 before、用 fixture 冒充 before |
 
-采集参数、画板尺寸与逐场景清单沿用 [visual-acceptance.md](../work-item/visual-acceptance.md) §1 与 §9（1280×900 亮/暗、768 窄屏、`deviceScaleFactor=2`），扩展到另外三个界面时以该文件为准并在 M1 起为面板与收件箱补同样一份基线。**运行态实拍**：M1 起采集。工作项列表与批注栏两处已在真实宿主 + Chromium 下按 1280/1024/768/390 与暗色 1280 出图，见 [assets/m1/](assets/m1/) 与 [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)；主题页、收件箱、项目记忆仍只有交互稿导出，见缺口 G1。
+采集参数、画板尺寸与逐场景清单沿用 [visual-acceptance.md](../work-item/visual-acceptance.md) §1 与 §9（1280×900 亮/暗、768 窄屏、`deviceScaleFactor=2`），扩展到另外三个界面时以该文件为准并在 M1 起为面板与收件箱补同样一份基线。**运行态实拍**：M1 起采集。工作项列表与批注栏两处已在真实宿主 + Chromium 下按 1280/1024/768/390 与暗色 1280 出图，见 [assets/m1/](assets/m1/) 与 [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)。**面板**在 M5 采集了 8 格（四个视口 × 亮/暗）加 4 个状态，见 [assets/m5/](assets/m5/)；收件箱、项目记忆仍只有交互稿导出，见缺口 G1。
 
 ## 4 阶段与子计划
 
@@ -121,7 +123,8 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 | M1（已完成） | token 层 `theme.ts` + `src/client/ui/` 九个原语 + 工作项两界面试点迁移 | [token-mapping.md](token-mapping.md)、[components.md](components.md)；结果见 [M1 结果](../../handoff/UI_REPLICATION_M1_RESULT.md) |
 | M2（已完成） | 样式守卫 `tools/check-ui-style.mjs` + 存量基线棘轮 | [style-guard.md](style-guard.md)；结果见 [M2 结果](../../handoff/UI_REPLICATION_M2_RESULT.md) |
 | M3（已完成） | 评审/验收流程接入 code-review、pr-description、AgentTeams 与截图矩阵 | [review-acceptance.md](review-acceptance.md)；结果见 [M3 结果](../../handoff/UI_REPLICATION_M3_RESULT.md) |
-| M4（本次） | 试点收口：违规数/browser 覆盖/截图一致项统计、本页回写、迁移 backlog | 验收与评审规则沿用 review-acceptance；结果与 backlog 见 [M4 结果](../../handoff/UI_REPLICATION_M4_RESULT.md) · [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) |
+| M4（已完成） | 试点收口：违规数/browser 覆盖/截图一致项统计、本页回写、迁移 backlog | 验收与评审规则沿用 review-acceptance；结果与 backlog 见 [M4 结果](../../handoff/UI_REPLICATION_M4_RESULT.md) · [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) |
+| M5（本次） | B1：面板 tab 骨架与主题列表迁到共享原语；before/after 矩阵、E2E 重录与 gate artifact | 验收与评审规则沿用 review-acceptance；结果见 [M5 结果](../../handoff/UI_REPLICATION_M5_RESULT.md) |
 
 顺序不可颠倒的理由：守卫要检查的规则由 M1/M2 定形；先写守卫会把当前存量钉成制度。
 
@@ -129,10 +132,10 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 
 | id | 缺口 | 证据 | 去向 |
 |---|---|---|---|
-| G1 | 运行态 as-is 截图：工作项两处已采集（M1），主题页 / 收件箱 / 项目记忆仍只有交互稿导出 | §3；[assets/m1/](assets/m1/) 十张运行态图 + [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)；其余界面仍是 `docs/design/*/assets/*.png` | **部分关闭**（不得写成已全部关闭）；剩余三界面与 before/after 见 [KI-65](../../KNOWN_ISSUES.md) |
+| G1 | 运行态 as-is 截图：工作项两处（M1）与面板（M5）已采集；收件箱 / 项目记忆仍只有交互稿导出；收件箱/项目记忆/工作项仍无 before/after | §3；[assets/m1/](assets/m1/) 十张 + [assets/m5/](assets/m5/) 十二张运行态图与 [M5 结果 §2.3](../../handoff/UI_REPLICATION_M5_RESULT.md)；其余界面仍是 `docs/design/*/assets/*.png` | **部分关闭**（不得写成已全部关闭）；剩余界面与 before/after 见 [KI-65](../../KNOWN_ISSUES.md) |
 | G2 | 主题页与收件箱没有共享视觉基线；只有工作项有 | [visual-acceptance.md](../work-item/visual-acceptance.md) 写明只拥有工作项；[review-acceptance.md](review-acceptance.md) §3 已给出四界面共用的画板/容差口径 | 未关闭：共用口径已落地，面板与收件箱的逐界面几何基线仍缺，见 [KI-65](../../KNOWN_ISSUES.md) |
 | G3 | 工作项亮色主题不吃宿主 token：`--cwi-*` 亮色是本地 hex，暗色才走 `--dsw-alias-*` | M1 已把亮色 hex 块换成 `--cwk-*` 别名并删除暗色覆盖块（[work-item/styles.ts:34](../../../src/client/work-item/styles.ts#L34) 起） | **已关闭**（M1，见 [M1 结果 §1](../../handoff/UI_REPLICATION_M1_RESULT.md)） |
-| G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | 工作项列表与批注栏已用上共享原语；面板（`panel.tsx`/`list.tsx`/`inbox.tsx`）仍是 `cw-*` 手写，两套前缀继续并存 | **部分关闭**（M1 试点）；面板与收件箱的迁移在 [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) backlog |
+| G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | 工作项列表与批注栏（M1）与面板 tab 骨架、主题列表（M5/B1）已用上共享原语；收件箱（`inbox.tsx`）仍是 `cw-*` 手写，两套前缀在收件箱内继续并存 | **部分关闭**（M1 试点 + M5 面板）；收件箱的迁移在 [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) backlog |
 | G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | `npm run check` 现在跑 `client-style-guard`（[tools/check-ui-style.mjs](../../../tools/check-ui-style.mjs)），C1–C6 + 三条焦点/动效规则 gated，棘轮 19 条/191 处 | **已关闭**（M2） |
 | G6 | 项目记忆只有 tab 与占位文案，无实现 | [panel.tsx:619-621](../../../src/client/panel.tsx#L619-L621)；服务端 [memory.ts](../../../src/domains/memory/memory.ts) 已就绪 | 未关闭：实现类工作，不在本工作流范围，见 [KI-66](../../KNOWN_ISSUES.md) |
 | G7 | 评审与验收没有单一规则：工作项有验收清单，四界面共用的"谁的证据、怎么判红"缺失 | [review-acceptance.md](review-acceptance.md) 现拥有证据分级、矩阵、容差、finding 格式与十条判红；code-review / pr-description / AgentTeams 已接入 UI evidence 要求 | **已关闭**（M3） |
@@ -143,5 +146,6 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 ## 6 未决项
 
 - 强调色别名族：M1 沿用既有暗色映射的 `--dsw-alias-state-business-primary`，没有做两主题实测对比；重估触发写进 [KI-67](../../KNOWN_ISSUES.md)。
-- 宿主 token 名仍未核实：elevation（T2）与完整 `--dsw-radius-*` 刻度（T3）、模型紫（T1）——本仓库看不到宿主 `ui-theme` 源码，见 [KI-67](../../KNOWN_ISSUES.md)。
-- 运行态截图的补齐与 before/after 见 [KI-65](../../KNOWN_ISSUES.md)；面板/收件箱迁移与菜单打开态见 [KI-68](../../KNOWN_ISSUES.md)。
+- 宿主 token 名：M5 在真实宿主观测到 `--dsw-radius-sm=8px`、`--dsw-radius-lg=16px`；`theme.ts` 的 `xs` 与 `pill` 都映射到 `radius-sm`，胶囊圆角若启用会被压成 8px（当前没有消费方）。elevation（T2）与模型紫（T1）仍未核实，见 [KI-67](../../KNOWN_ISSUES.md)。
+- 运行态截图：面板已采 8 格 + 4 状态，收件箱与项目记忆仍缺；before/after 只有面板，见 [KI-65](../../KNOWN_ISSUES.md)。
+- wide 模式（面板内容宽 ≥620px 的两列布局）没有运行态截图：1280 画板下侧栏内容宽约 575px，进入 narrow；两列容器随收件箱迁移（B2）一起采集。收件箱迁移与菜单打开态见 [KI-68](../../KNOWN_ISSUES.md)。
