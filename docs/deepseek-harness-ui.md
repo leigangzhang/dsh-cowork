@@ -45,17 +45,61 @@ flowchart LR
 DSH Web UI 不是单体前端应用。Host 把启用插件的 `dsh.client` 声明编译成 boot graph；浏览器内核先把插件树全部激活，再由 `ui-renderer` 只做一次根 slot 渲染。之后每个界面区域都是一个 slot，每个功能包只往自己的 slot 注册组件。
 
 ```mermaid
-flowchart TD
-  Host[Host 端<br>扫描 dsh.client 声明] --> Graph[window.__DSH_BOOT__<br>WebBootGraph]
-  Graph --> Modules[client-modules<br>懒 CJS 模块表]
-  Modules --> Loader[vendored Cordis Loader<br>service inject 决定激活]
-  Loader --> Boot[client-web 两段 boot<br>模块段 + 插件段]
-  Boot --> Renderer[ui-renderer<br>hydrate boot DOM]
-  Renderer --> Root[唯一 renderSlot root]
-  Root --> Layout[ui-layout AppFrame]
-  Layout --> Slots[sidebar / main / rightbar<br>shell.leading / shell.bottom / shell.overlay]
-  Slots --> Features[ui-conversation / ui-chat / ui-tool<br>等特性包]
-  Features --> Atoms[ui-primitives<br>零 Cordis React 原子]
+flowchart TB
+  subgraph R1[" "]
+    direction LR
+    S1["S1 Host 端"] --- N1["扫描 dsh.client 声明<br/>产出 boot graph"]
+  end
+  subgraph R2[" "]
+    direction LR
+    S2["S2 Boot graph"] --- N2["window.__DSH_BOOT__<br/>每行一个插件 bundle"]
+  end
+  subgraph R3[" "]
+    direction LR
+    S3["S3 client-modules"] --- N3["lib/client.js 懒 CJS<br/>执行只注册 factory"]
+  end
+  subgraph R4[" "]
+    direction LR
+    S4["S4 Cordis Loader"] --- N4["inject: ['slots']<br/>service 满足才激活"]
+  end
+  subgraph R5[" "]
+    direction LR
+    S5["S5 client-web boot"] --- N5["模块段 + 插件段<br/>失败保留 boot 页"]
+  end
+  subgraph R6[" "]
+    direction LR
+    S6["S6 ui-renderer"] --- N6["uiRenderer.mount(container)<br/>hydrate boot DOM"]
+  end
+  subgraph R7[" "]
+    direction LR
+    S7["S7 root slot"] --- N7["renderSlot('root')<br/>全应用唯一 ctx 级入口"]
+  end
+  subgraph R8[" "]
+    direction LR
+    S8["S8 ui-layout AppFrame"] --- N8["三列布局<br/>main keyed conversation"]
+  end
+  subgraph R9[" "]
+    direction LR
+    S9["S9 区域 slot"] --- N9["sidebar/main/rightbar<br/>shell.leading/bottom/overlay"]
+  end
+  subgraph R10[" "]
+    direction LR
+    S10["S10 特性包"] --- N10["ctx.slots.register(...)<br/>父声明、子渲染"]
+  end
+  subgraph R11[" "]
+    direction LR
+    S11["S11 ui-primitives"] --- N11["Button 等共享原子<br/>零 Cordis、只吃 props"]
+  end
+  R1 --> R2
+  R2 --> R3
+  R3 --> R4
+  R4 --> R5
+  R5 --> R6
+  R6 --> R7
+  R7 --> R8
+  R8 --> R9
+  R9 --> R10
+  R10 --> R11
 ```
 
 分层与归属如下，依赖方向只能从 Host 状态向下到 React，用户动作沿回调反向回传。
