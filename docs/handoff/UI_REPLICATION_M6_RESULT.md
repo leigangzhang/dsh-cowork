@@ -81,7 +81,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | [work-item/styles.ts](../../src/client/work-item/styles.ts) | 36,435 → 36,026 B |
 | `ui/menu.tsx` 浏览器覆盖 | 100% line / 100% function（floor 45/25 → 100/100） |
 | `viewer-header.tsx` 浏览器覆盖 | 98.16% line / 92.31% function（floor 95.33/90.91 → 98.16/92.31） |
-| 菜单打开态像素差 | 37,352 px（before/after，1280 亮） |
+| 菜单打开态像素差 | 38,211 px（before/after，1280 亮；含菜单表面与评论时间标签） |
 
 ### 2.4 B5：宿主 token 补课
 
@@ -96,7 +96,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 可见影响（全部发生在查看器与菜单，面板默认格不变）：
 
-- 纸面/查看器容器 `--cwi-radius` 由宿主 `radius-lg`（16px）解析改为 `radius-md`（12px），与 [visual-acceptance](../design/work-item/visual-acceptance.md) 的「纸面圆角 12px」一致。1280 亮默认格差 2,710 px（四角），暗色差 2,672 px。
+- 纸面/查看器容器 `--cwi-radius` 由宿主 `radius-lg`（16px）解析改为 `radius-md`（12px），与 [visual-acceptance](../design/work-item/visual-acceptance.md) 的「纸面圆角 12px」一致。1280 默认格差约 3.5k px（亮 3,569 / 暗 3,526），集中在四角圆角与评论栏的相对时间标签；后者随拍摄时刻变化，不是本批 UI 变化。
 - 共享菜单外框 R8→R12、项 R8 不变（原先 `xs` 被错误映射到 8px，修正后显式用 `sm`）；阴影由本地 `color-mix` 改为宿主 elevation。面板菜单打开态差 18,368 px（逻辑坐标 1146,482–1279,554）。
 - 样式守卫：冻结条目 18 不变，违规 188→186（radius 99→98、raw-color 15→14，均来自删除查看器菜单自有规则）。
 
@@ -132,7 +132,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 - 面板：与 M5 的 after 图 11/12 sha256 相同，唯一变化是菜单打开态（§2.4）。
 - 收件箱：9/9 sha256 相同。
-- 查看器：10/10 不同，差异范围分别是四角圆角（默认态）与菜单表面（打开态）。
+- 查看器：10/10 不同，差异范围分别是四角圆角与相对时间标签（默认态）与菜单表面（打开态）；时间标签随拍摄时刻变化。
 - 项目记忆：8 张 after，未改动；不采 before 的原因见 §2.2。运行态截图里会话区的时钟标签随拍摄时间变化，项目记忆只作 as-is，不做逐像素对比。
 
 ### 3.4 对比度
