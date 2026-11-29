@@ -198,7 +198,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 - **T1 模型紫**：宿主没有该 token，模型标记继续显示为蓝色；登记在 [token-mapping](../design/ui-replication/token-mapping.md) T1。
 - **`inbox.tsx` function 覆盖 91.89%**：主函数与其状态块都被场景覆盖，line 仍是 100%；floor 按实测固定（§3.2）。未覆盖的是少数条件回调，补一个点击路径可继续上调。
-- **分支 `code-health` 既有红**（[KI-72](../KNOWN_ISSUES.md)）：`fallow:audit --base 59807cc` exit 0、85 个变更文件 0 issue、introduced/worsened 全零；`fallow:health` 仍是 exit 1（167 above threshold，与 base `59807cc` 的 167 相同，红在基线本身）。
+- **分支 `code-health` 既有红**（[KI-72](../KNOWN_ISSUES.md)）：本批 delta 干净——`fallow:audit --base 59807cc` exit 0、85 个变更文件 0 issue、introduced/worsened 全零；`fallow:health` 仍是 exit 1（167 above threshold，与 base `59807cc` 的 167 相同，红在基线本身）。但 PR #89 的 CI 以 `main`（`ffd53e3`）为 base 跑同一命令时仍是 exit 1（5 条 introduced complexity，来自 M2 的守卫脚本与相邻工具函数，早于本批；见 [KI-72](../KNOWN_ISSUES.md)），因此 `code-health` 与依赖它的 `pr-gate` 在 PR 上仍是红；本批 delta 没有新增其中任何一条，也没有在 M6 范围内刷新 health 基线。
 - **`panel.tsx` 体积**：34,102 B（M5 记录），本批未改，仍越 30 KB 警戒。
 - **采集 lane 的状态依赖**：截图对宿主会话标题、通知排序与焦点位置敏感，本批用四处补丁固定；后续改 fixture 或宿主栏行为时先重放 before/after。
 
