@@ -5,10 +5,10 @@
   "catalogSha256": "144adca4bf0717fe5b35860f68f4b20616482e2c001eec7b0b09c8ce4bfe1b8c",
   "nodeVersion": "v22.22.1",
   "command": "npm run test:e2e -- --record",
-  "recordedAt": "2026-11-29T10:27:00.533Z",
+  "recordedAt": "2026-11-29T10:29:21.613Z",
   "result": "pass",
   "artifact": {
-    "head": "3e6d80c7518e221ed14fa3f7841e7da8f12075ef",
+    "head": "36af674c0a5284ea46200414d118bf7fc5697e13",
     "dirty": false,
     "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tarballSha256": "fa3d30b181b855a4adc9d74152956a057bc3a1be2a6c1b005265a0a4da8c6ed9"
@@ -68,59 +68,59 @@
           "passed": true
         },
         {
-          "name": "session session-79348c08-f… runs in the fixture",
+          "name": "session session-9c7dd35e-d… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-79348c08-f… is not running",
+          "name": "session session-9c7dd35e-d… is not running",
           "passed": true
         },
         {
-          "name": "session session-ff749eaf-6… runs in the fixture",
+          "name": "session session-e7c9b77c-8… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-ff749eaf-6… is not running",
+          "name": "session session-e7c9b77c-8… is not running",
           "passed": true
         },
         {
-          "name": "session session-c247e419-7… runs in the fixture",
+          "name": "session session-dbbaf17f-c… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-c247e419-7… is not running",
+          "name": "session session-dbbaf17f-c… is not running",
           "passed": true
         },
         {
-          "name": "session session-bc3b0584-0… runs in the fixture",
+          "name": "session session-2f332952-1… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-bc3b0584-0… is not running",
+          "name": "session session-2f332952-1… is not running",
           "passed": true
         },
         {
-          "name": "topic session-ff749eaf-6… is a real session",
+          "name": "topic session-e7c9b77c-8… is a real session",
           "passed": true
         },
         {
-          "name": "topic session-ff749eaf-6… mounted cowork-topic",
+          "name": "topic session-e7c9b77c-8… mounted cowork-topic",
           "passed": true
         },
         {
-          "name": "topic session-c247e419-7… is a real session",
+          "name": "topic session-dbbaf17f-c… is a real session",
           "passed": true
         },
         {
-          "name": "topic session-c247e419-7… mounted cowork-topic",
+          "name": "topic session-dbbaf17f-c… mounted cowork-topic",
           "passed": true
         },
         {
-          "name": "topic session-bc3b0584-0… is a real session",
+          "name": "topic session-2f332952-1… is a real session",
           "passed": true
         },
         {
-          "name": "topic session-bc3b0584-0… mounted cowork-topic",
+          "name": "topic session-2f332952-1… mounted cowork-topic",
           "passed": true
         },
         {
