@@ -8,7 +8,7 @@
 import type { ReactElement, ReactNode } from 'react'
 
 /** Semantic tone of the marker; the stylesheet decides the colour role. */
-export type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'model'
+export type ChipTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'model'
 
 /** Props of {@link Chip}. */
 export interface ChipProps {
