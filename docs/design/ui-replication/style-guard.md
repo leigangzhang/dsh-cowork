@@ -52,7 +52,7 @@ Status: plan（2026-11-28；M0 定形，M2 已实现并于 2026-11-28 与实现�
 | `reduced-motion` | 模块内有 `transition` / `animation` 却无 `@media (prefers-reduced-motion: reduce)` 块 | 补降级块 |
 | `focus-visible` | `src/client/ui` 下渲染可聚焦元素却无焦点环挂钩的组件 | 组件自身写真实焦点规则、硬编码类在组件层样式表有焦点规则，或声明 `className` prop |
 
-**C7 defer 理由**：判据要求"抬升面 = `border: 0` + elevation"，但宿主 elevation token 名仍未核实（[token-mapping.md](token-mapping.md) T2），现在实现只能对字面阴影判红，而正文里的字面 shadow 已在 `raw-color` 冻结。等 T2 核实后把 C7 写成"中性 `border` + elevation token 同时出现即红"，并补规则块级检测。
+**C7 defer 理由**：判据要求"抬升面 = `border: 0` + elevation"。宿主 elevation token 名已在 B5 核实（[token-mapping.md](token-mapping.md) §5.1），但把 C7 写成"中性 `border` + elevation token 同时出现即红"还需要规则块级检测与一份新基线；本批不动这条规则，留作后续。[ui/styles.ts](../../../src/client/ui/styles.ts) 的共享菜单已经是 `border` 保留 0.5px 分隔 + `--dsw-elevation-prominent`，与宿主 `Menu.module.css` 的材质一致。
 
 **C8 defer 理由**：`corner-shape: round` 是宿主尚未验证的能力；在宿主不支持时要求每个全圆规则块配对，会产出无法落地的红。触发条件是 [deepseek-harness-ui.md](../../deepseek-harness-ui.md) 里确认 `corner-shape` 可用（G-缺口登记后），届时连同 `@supports` 降级写法一起加。
 
@@ -99,7 +99,7 @@ C7/C8 若实现，也只是形状检测而非视觉判断：它只证明"这两�
 
 ### 6 基线计数（2026-11-28，M1 迁移后实测）
 
-守卫口径（精确值）：`radius` 101、`raw-color` 16、`font-weight` 70、`bare-hover` 3、`reduced-motion` 1，`important` 0、`dsw-token` 0；合计 191 处，19 条 `file`+`rule` 条目。
+守卫口径（精确值，M6 后）：`radius` 98、`raw-color` 14、`font-weight` 70、`bare-hover` 3、`reduced-motion` 1，`important` 0、`dsw-token` 0；合计 186 处，18 条 `file`+`rule` 条目。M2 首次冻结时是 101/16/191/19，M5 删除菜单表面后降到 99/15/188/18，B4 删除查看器菜单自有规则后再降到本行。
 
 与 M0 时代 grep 计数的关系：
 
@@ -111,7 +111,7 @@ grep -rho '!important' $(grep -rl 'CSS' src/client --include='*.ts') | wc -l    
 
 - `font-weight` 与旧计数一致（70），说明 C3 的口径没变。
 - `raw-color` 16 远小于 164 的上界：上界把 `var(--token, #hex)` 的 fallback 也算进去，而守卫排除 fallback；且亮色 `--cwi-*` 色阶已随 M1 迁进 `theme.ts`。
-- `radius` 101 大于旧口径的 64：旧口径只数 `4 < r < 99` 的 px，守卫按 §3 C4 数全部非 token 字面量（含 `999px`、`50%`、`≤4px`）。
+- `radius` 98 大于旧口径的 64：旧口径只数 `4 < r < 99` 的 px，守卫按 §3 C4 数全部非 token 字面量（含 `999px`、`50%`、`≤4px`）。
 - `bare-hover` / `reduced-motion` 是 M0 未统计的新增口径：共享焦点环豁免后剩 3 处 hover，4 个含动效模块已有降级块，只剩 `rail-styles.ts`。
 
 ## 验收清单
