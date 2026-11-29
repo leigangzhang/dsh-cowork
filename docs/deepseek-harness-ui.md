@@ -1,6 +1,6 @@
 # DeepSeek Harness Agent Coding UI 设计与实现实操报告
 
-本报告研究 `/Users/ray/Workspace/deepseek-harness` 当前检出版本（版本字段 `0.2.0-rc.2`），以 UI 设计开发生命周期为主线，整理该仓库 agent coding Web UI 的架构、设计系统、实现契约与实操步骤。报告落点在 dsh-cowork 仓库，因此对 deepseek-harness 的源码路径一律使用行内代码而非 Markdown 链接，避免本地链接失效。
+本报告研究 deepseek-harness 的 `dsh-v0.2.2-rc.2` 检出版本（`package.json` version `0.2.2-rc.2`；仓库当前处于该 tag 的 detached HEAD），以 UI 设计开发生命周期为主线，整理该仓库 agent coding Web UI 的架构、设计系统、实现契约与实操步骤。报告落点在 dsh-cowork 仓库，因此对 deepseek-harness 的源码路径一律使用行内代码而非 Markdown 链接，避免本地链接失效。
 
 ## 读者、结果与失败恢复
 
@@ -8,7 +8,7 @@
 - 读完得到：能画出「Host 会话事件 → 浏览器 boot → 模块系统 → Cordis loader → slot 树 → React 像素」的完整链路；能按生命周期新增或修改一个 UI 特性，并跑对相应检查。
 - 最常见失败与恢复：新增 client 插件漏掉三个注册面之一，表现为 build/typecheck/boot 的不同阶段报错；恢复步骤见[第 7 章](#7-常见失败与恢复速查)。样式不达标通常先红在 `pnpm run test:gui` 的样式 guard；恢复先改用共享 token，见[第 5 章](#5-阶段四测试与验收)。
 
-命令证据声明：文中命令均核对自 deepseek-harness 的 `package.json`、`docs/development.md`、`docs/testing.md` 与包 README；本次任务未在该仓库重跑整条 build/test 链，已实际执行的只读核对单独标注。将命令用于真实开发前，在 deepseek-harness 仓库内先跑该仓库自己的最小检查。
+命令证据声明：文中命令均核对自 `dsh-v0.2.2-rc.2` 检出版本的 `package.json`、`docs/development.md`、`docs/testing.md` 与包 README；本次任务未在该仓库重跑整条 build/test 链，已实际执行的只读核对单独标注。将命令用于真实开发前，在 deepseek-harness 仓库内先跑该仓库自己的最小检查。
 
 ## 1 生命周期总览
 
@@ -53,7 +53,7 @@ flowchart TD
   Boot --> Renderer[ui-renderer<br>hydrate boot DOM]
   Renderer --> Root[唯一 renderSlot root]
   Root --> Layout[ui-layout AppFrame]
-  Layout --> Slots[sidebar / main / rightbar<br>shell.leading / shell.overlay]
+  Layout --> Slots[sidebar / main / rightbar<br>shell.leading / shell.bottom / shell.overlay]
   Slots --> Features[ui-conversation / ui-chat / ui-tool<br>等特性包]
   Features --> Atoms[ui-primitives<br>零 Cordis React 原子]
 ```
@@ -71,7 +71,7 @@ flowchart TD
 
 ### 2.2 设计 token 与主题
 
-`ui-theme` 拥有三层 token：`--dsw-static-*` 静态色板、`--dsw-alias-*` 语义别名、`--dsw-specific-*` 具体面材质，以及排版、阴影、滚动条与明暗主题；动效 token 使用 `--ds-*` 前缀。特性组件只消费 `--dsw-alias-*` 语义别名，不复制静态色值，不写字面颜色。`ui-layout` 把解析后的 `ThemeSnapshot` 投影到文档：`html color-scheme`、`body[data-ds-dark-theme]`、别名 token、`--dsh-content-font-size`、一个随 body 背景变化的 `<meta name="theme-color">`。
+`ui-theme` 拥有三层 token：`--dsw-static-*` 静态色板、`--dsw-alias-*` 语义别名、`--dsw-specific-*` 具体面材质，以及排版、阴影、滚动条与明暗主题；动效 token 使用 `--ds-*` 前缀。特性组件只消费 `--dsw-alias-*` 语义别名，不复制静态色值，不写字面颜色；`ui-theme` 的颜色 token guard 还会拒绝特性样式表里的静态色板引用与 hex/颜色函数字面量。`ui-layout` 把解析后的 `ThemeSnapshot` 投影到文档：`html color-scheme`、`body[data-ds-dark-theme]`、别名 token、`--dsh-content-font-size`、`--dsh-code-font-size`、`--dsh-terminal-font-size`、各非空 `--dsh-font-family-<role>` 列表、一个随 body 背景变化的 `<meta name="theme-color">`。第三方主题还能通过 `ThemeDefinition.icons` 替换 ui-primitives 的产品图标。
 
 ```mermaid
 flowchart LR
@@ -91,16 +91,18 @@ flowchart LR
 
 | 主题 | 规则 |
 |---|---|
-| 圆角刻度 | R4（<H20 小细节）、R8（H20–28 紧凑控件）、R12（H32–40 标准控件/单行单元格）、R16（大控件/多行单元格/代码与预览卡）、R20（独立内容卡）、R28（主外壳）。Button `sm`=H28/R8、`md`=H36/R12 |
+| 圆角刻度 | R4（<H20 小细节）、R8（H20–28 紧凑控件）、R12（H32–40 标准控件/单行单元格）、R16（大控件/多行单元格/代码块、diff 与各类预览卡）、R20（独立内容卡）、R28（主外壳）。Button `sm`=H28/R8、`md`=H36/R12 |
 | 全圆 | 头像与状态点用 `50%`，胶囊可用 `999px`；每处全圆必须同规则配对 `corner-shape: round` |
 | 曲线 | 支持引擎用 `corner-shape: superellipse(1.5)`；`corner-shape` 不继承，theme 应用到元素与其 `::before`/`::after` |
-| 嵌套几何 | 同心内缩：inner R = max(0, outer R − inset)；贴边 fill 由外壳拥有可见角；独立子卡片按自己语义档选半径 |
+| 嵌套几何 | 圆形同心内缩：inner R = max(0, outer R − inset)，两弧共圆心并使用 `round`；贴边 fill 由外壳拥有可见角；独立子卡片按自己语义档选半径。超级椭圆不等距，严格等距用圆弧 |
 | 海拔 | 菜单/弹层/对话框/面板/浮动按钮/composer 用 `border: 0` + `--dsw-elevation-panel|prominent|soft`；0.5px hairline 是第一层 shadow，禁止再叠中性 border |
-| 中性边框 | 按钮/输入/卡片/行分隔线/填充型分隔线统一 0.5px；虚线 affordance 与状态色边框保留 1px |
+| 颜色 | 特性组件只消费 `--dsw-alias-*`；`ui-theme` 颜色 guard 拒绝特性样式表的静态色板引用与 hex/颜色函数/`white`/`black` 字面量，特性脚本中的静态色板引用同样被拒 |
+| 中性边框 | 按钮/输入/卡片/行分隔线/填充型分隔线统一 0.5px，实际宽度经 `--dsh-hairline-width`（0.5px fallback）按设备像素取整；虚线 affordance 与状态色边框保留 1px |
 | 菜单 | 标准菜单外层 R16、4px padding、R12 item；compact 外层 R12、4px padding、R8 item。自定义 `role="menu"/"listbox"` 必须包 `MenuSurface` |
 | 焦点 | `:focus-visible` 环用 `--dsw-focus-ring-color` 与 `--dsw-focus-ring-width`（2px）；pointer 模态下普通控件隐藏环，可编辑文本保留自身反馈 |
 | 链接 | 可点击文件/来源链接用 `--dsw-alias-link`、`font-weight: 500`，静止无下划线，hover/focus 用 3px offset 点线下划线 |
 | 动效 | 保留 reduced-motion；`TextShimmer` 用于运行中标题/摘要的共享扫光，运行态状态点动画锚定 document time zero 保持相位一致 |
+| 输入能力 | CSS hover 效果置于 `@media (hover: hover)`；JS hover 预览用 `(any-hover: hover)` 并忽略 touch 进入；`pointer: coarse` 用于触摸尺寸决策 |
 
 ### 2.4 组件资产目录
 
@@ -144,7 +146,7 @@ durable Session 显示路径是：Host Session log → packed Remote `follow`/`p
 
 ### 3.2 Boot 与模块系统
 
-`client-web` 是 boot 内核，拥有三样东西：模块系统、Cordis Loader、framework-free boot 页。Host 注入 `window.__DSH_BOOT__` 与 `window.__ModuleLoader__` facade；模块段 prefetch `immediately` 层，插件段挂载 Loader 并激活每个 graph entry，等全部就绪后才把 boot DOM 交给 `ui-renderer` hydrate。任一 entry 失败，boot 页保留并报出名字与原因，而不是白屏。
+`client-web` 是 boot 内核，拥有三样东西：模块系统、Cordis Loader、framework-free boot 页。Host 注入 `window.__DSH_BOOT__` 与 `window.__ModuleLoader__` facade；模块段 prefetch `immediately` 层，插件段挂载 Loader 并激活每个 graph entry，等完整 roster 稳定且 boot audit 接受后才把 boot DOM 交给 `ui-renderer` hydrate。browser required list 上的 inactive entry 会拒绝启动；其他 inactive entry 只产生一条 console warning；失败仍保留在 boot 页并报出名字与原因，而不是白屏。
 
 `client-modules` 采用 lazy-CJS 模型：执行 bundle 只注册 factory，模块体副作用（含 CSS 注入）在 materialization 时运行。这样插件代码不会在注册时提前执行，也让 HMR 可以按 graph row 失效、prefetch 新脚本、drain 旧 fiber、`entry.refresh()` 重建。
 
@@ -160,6 +162,7 @@ durable Session 显示路径是：Host Session log → packed Remote `follow`/`p
 | store | `PropsStore<H>` | 声明 store 后的 selector hook 与 draft-stripped actions |
 | inject | `InjectFace<I>` | apply 闭包经 `inject` 工厂返回的私有数据/回调/hooks |
 | locale | `PropsLocale<N>` | 声明 locale namespace 后的 `t` |
+| wrapped content | `children`（hoc） | hoc 层收到下一内层；owner content 在最内层，每层最多渲染一次 |
 
 slot 有两个正交轴：cardinality 与 scope。
 
@@ -169,31 +172,49 @@ slot 有两个正交轴：cardinality 与 scope。
 | cardinality | `list` | 按 `id` 寻址，按 `order` 再按注册序 |
 | cardinality | `keyed` | owner 派发 `entryKey`，匹配者渲染并收到 key 专属 props |
 | cardinality | `chain` | 每个 entry 给纯 `select(owner)`，第一个非 null 按优先级渲染并收到 `matched` |
+| cardinality | `hoc` | entry 按 `order` 再 `priority` 再注册序把 owner 的 `children` 包成层，最低层最外层；可选 `key` 只匹配 owner 的 `entryKey`，无 key 是通配层 |
 | scope | `root` | 一个 root 作用域组件与 store |
 | scope | `session-maybe` | 继承 Provider binding，但可无 Session 渲染 |
 | scope | `session` | 需要已解析 Provider，收到确定 Session 值 |
 
 声明即授权：注册到未声明 slot、重复声明 child、把共享 store 挂到两个 scope、chain 不带 `select`，都会在加载期报错。跨包 UI 用 `ctx.slots.inject(name, () => ctx.slots.register(...))` 等待 owner 声明；这是 Cordis effect，owner 塌陷时贡献一并移除。
 
-shipped 层次主干如下，完整树与每个 key 的 cardinality/scope/owner 以 `docs/subsystems/slots.md` 为准。
+`dsh-v0.2.2-rc.2` 的 `docs/subsystems/slots.md` 只展开 Conversation 路径并区分「声明 owner」与「可复用 Factory 根」；下面的树是主干，完整树与每个 key 的 cardinality/scope/owner 以该文件为准。
 
 ```text
-root
-├─ sidebar
-│  ├─ sidebar.brand.mark / sidebar.brand.name
-│  ├─ sidebar.panellist / sidebar.workspaces / sidebar.settings
-├─ main
-│  ├─ main.conversation
-│  │  ├─ conversation.session → conversation.view → conversation.chat.node
-│  │  │  └─ conversation.chat.node → tool.call.toolview → tool.call.images
-│  │  ├─ conversation.header → conversation.session.header.actions/utilities/corner
-│  │  ├─ conversation.composer / conversation.input.overlay / conversation.input.dock
-│  │  └─ conversation.composer.bar → input.attachments/permission/plan/model
-├─ rightbar
-│  └─ rightbar.session → sidebar.right.pane.tab → sidebar.right.tab.guide
+root [AppFrame]
+├─ main[key=conversation] [ConversationPanel]
+│  └─ main.conversation [ConversationRoot / ConversationMainPanel]
+│     ├─ conversation.header [ConversationHeader]
+│     │  ├─ conversation.header.leading
+│     │  └─ conversation.session.header [ConversationSessionHeader]
+│     │     ├─ conversation.session.header.lineage / .actions / .utilities / .views.actions / .corner
+│     └─ Factory: conversation.content [ConversationContent]
+│        ├─ conversation.session [ConversationSession / DefaultConversationViews]
+│        │  └─ conversation.view
+│        │     ├─ id=chat [ChatView]
+│        │     │  ├─ conversation.chat.text-interaction [list]
+│        │     │  ├─ conversation.chat.markdown.fence [hoc, keyed by fence language]
+│        │     │  └─ conversation.chat.flow [ChatFlow]
+│        │     │     └─ conversation.chat.node [ChatNodeSeat dispatch]
+│        │     │        ├─ key=tool-call [ToolCallTree] → tool.call.toolview
+│        │     │        │  └─ key=read_image [ReadImageRow / ToolRow] → tool.call.images
+│        │     │        ├─ key=command [CommandNodeView] → conversation.chat.commandview
+│        │     │        └─ key=turn-tail [TurnTailNodeView] → conversation.chat.turnTail / .assistant-actions
+│        │     └─ id=trajectory [TrajectoryView / TrajectoryTable] → conversation.trajectory.images
+│        ├─ conversation.composer → conversation.approval.detail / conversation.plan-review.actions
+│        ├─ conversation.composer.bar [InputBar]
+│        │  └─ conversation.input.attachments / .permission / .plan / .model / .overlay / .left / .right
+│        ├─ conversation.input.dock → id=queue [QueueDock]
+│        ├─ conversation.hero.frame [hoc] → id=pixel-whale [PixelWhale]
+│        └─ conversation.hero.brand.mark / .workspace / .agentPreset / .options
+├─ rightbar [track] → rightbar.session → sidebar.right.pane.tab
 ├─ shell.leading
+├─ shell.bottom [root-scoped single]
 └─ shell.overlay → shell.quota-notice
 ```
+
+新增的 root-scoped 扩展位还包括 `plugins.add.actions`、`sidebar.panellist.actions`、`conversation.session.header.views.actions`、`sidebar.right.tab.guide.actions` 等 More 菜单行，以及 `sidebar.panel.icon` factory；这些位置让入口定制不必替换整个列表。
 
 ### 3.4 Conversation 装配
 
@@ -208,13 +229,13 @@ root
 | Group Definition | 从物化 Node 派生一个 target 的根引用与分组快照 |
 | View | 如 Chat/Trajectory，只读自己的 target snapshot 并渲染 |
 
-业务定义使用同一接口处理 live `assistant/live-chunk` 与 durable settlement；Assistant 流在重连时由 compact stream 重放，历史页不展开已结算消息。Tool call 节点则保持一个 `callId` 跨越 preparing/dispatched/result 三阶段。
+业务定义使用同一接口处理 live `assistant/live-chunk` 与 durable settlement；Assistant 流在重连时由 compact stream 重放，历史页不展开已结算消息。Tool call 节点则保持一个 `callId` 跨越 preparing/dispatched/result 三阶段。`dsh-v0.2.2-rc.2` 起 Definition 可注册为函数或按事件类型分表；`match` 返回 `exclusive: true` 时在 target 内独占该事件，同 target 的重复 claim 会 throw。Chat 节点用 `groupTree` 声明 exchange/input/turn/process 位置；增量 flush 失败会重建整个已加载窗口并以 `ConversationUpdateError` 上报。
 
 ### 3.5 Agent coding UI 功能地图
 
 | 领域 | 包 | 关键契约 |
 |---|---|---|
-| 会话适配 | `client/ui-session` | `SessionProvider`、`useSessions`、`useSession`、`useSessionStatus`、`useProjection` |
+| 会话适配 | `client/ui-session` | `SessionProvider`、`useSessions`、`useSessionStatus`、`useSessionRetainInfo`、`useSessionAccess`、`useSession`、`sessionId`、`useProjection`、session-scope `useAccess` |
 | 会话外壳与输入 | `client/ui-conversation` | event/view/group registry、`useConversation`/`useInput`/`inputActions`、composer chain |
 | 聊天 | `client/ui-chat` | `conversation.chat.node`、process group、滚动跟随、工作详情折叠 |
 | 工具调用 | `client/ui-tool` | `tool.call.toolview` keyed slot；未注册名走 generic card；Runtime 权威于 call/result 配对 |
@@ -249,19 +270,19 @@ root
 
 | 步骤 | 内容 | 缺失时的失败点 |
 |---|---|---|
-| 1 包骨架 | `package.json`（`@deepseek-ai/dsh-client-<name>`，exports `.`/`./client`/`./src/*`/`./package.json`，`dsh.client` manifest，`files`）；`tsconfig.json`（extends `tsconfig.base.client.json`，每 workspace 依赖一条 `references`）；`tsdown.config.ts`（`clientBundle(id, ['lib/types/index.js'])`）；`src/index.ts`；可选 `src/css-modules.d.ts`；README 含 Model Experience 段 | 依赖检查、publint、构建失败 |
+| 1 包骨架 | `package.json`（`@deepseek-ai/dsh-client-<name>`，exports `.`/`./client`/`./src/*`/`./package.json`，有包内图片再加 `./assets/*`，`dsh.client` manifest，`files`）；`tsconfig.json`（extends `tsconfig.base.client.json`，每 workspace 依赖一条 `references`）；`tsdown.config.ts`（`clientBundle(import.meta.dirname, ['lib/types/index.js'])`）；`src/index.ts`；可选 `src/css-modules.d.ts`；README 含 Model Experience 段 | 依赖检查、publint、构建失败 |
 | 2 `tsconfig.client.json` | aggregate `references` 增加包 | `typecheck` 看不到包，类型门禁失败 |
 | 3 `packages/bundle/web-app/cordis.patch.yml` | 增加一条 `dsh.client` 行 | boot 图没有该行，浏览器不加载 |
 | 4 `packages/bundle/web-app/package.json` | 增加 workspace 依赖 | profile boot 解析 bare row 名失败，import 报错 |
 
-`dsh.client` manifest 语义：`platform: 'web'` 恒为；必须声明 `./client` export；`immediately: true` 只给 stage-one prefetch 基础设施行；`inject` 是信息性 package-name 依赖边（preflight 展示、HMR diff），不决定激活顺序；非 baseline `external` 请求会把动态 supplier 排在 consumer 前。
+`dsh.client` manifest 语义：`platform: 'web'` 恒为；必须声明 `./client` export；`immediately: true` 只给 stage-one prefetch 基础设施行；`inject` 是信息性 package-name 依赖边（preflight 展示、HMR diff），不决定激活顺序；非 baseline `external` 请求会把动态 supplier 排在 consumer 前。baseline externals 以 `PLATFORM_MODULES` 实际表为准，不要重复声明；`packages/experimental/` 下带 `dsh.client` 的包同样纳入依赖策略覆盖。
 
 激活顺序只由 Cordis fiber 的 service inject 等待决定。向其他包的 slot 贡献 UI 用 `ctx.slots.inject(name, () => ctx.slots.register(...))`，而不是裸 `slots.register`。
 
 ### 4.2 新增一个组件
 
 1. 先查 `packages/client/ui-primitives/README.md#component-catalog`；插件不能 import 另一插件组件，共享控件只放 `ui-primitives`。
-2. 组合通过 `register`：把 slot 加进 `SlotMap`，在父 entry 的 `children` 声明，再注册组件。只有「一个可复用 assembly 在无关父下独立渲染」才用 Component Factory。
+2. 组合通过 `register`：把 slot 加进 `SlotMap`，在父 entry 的 `children` 声明，再注册组件。组件或 assembly 设计为可复用即可用 Component Factory，不要求多个 caller 或无关父；一次性组件不必用 Factory。
 3. props 从五个 share 派生，Factory 用 `Factory*PropsOf`；跨 remount 的共享状态进 declared store，组件私有状态留本地。
 4. 组件测试直接喂 props：store 数据用 `createXXXStore().create()`，框架 hooks 用普通 stub，断言用户可见行为，不测 class 名/hook 内部/render 次数。
 5. 样式只写 token；产品文案走 locale；代码注释英文。
@@ -312,8 +333,9 @@ ctx.slots.inject('tool.call.toolview', () =>
 ### 4.4 样式与文案
 
 - 用 CSS Modules + `clsx`；不引组件库，不用 Tailwind。
-- 特性组件只消费 `--dsw-alias-*`；共享 token 改动进 `ui-theme/src/styles/`，语义别名随同静态刻度一起进。
-- 抬升面 `border: 0` + elevation shadow；全圆配对 `corner-shape: round`；自定义菜单包 `MenuSurface`。
+- 特性组件只消费 `--dsw-alias-*`；共享 token 改动进 `ui-theme/src/styles/`，语义别名随同静态刻度一起进。颜色 guard 拒绝特性样式表里的静态色板引用与 hex/颜色函数字面量。
+- 抬升面 `border: 0` + elevation shadow；全圆配对 `corner-shape: round`；自定义菜单包 `MenuSurface`。CSS hover 效果置于 `@media (hover: hover)`；JS hover 预览用 `(any-hover: hover)` 并忽略 touch 进入。
+- 包内图片放在 `src/client/assets/`，代码用相对 `import`、CSS 用相对 `url()` 引用；包声明 `./assets/*` 与 `lib/assets`，构建产物经 client-modules asset route 加载。
 - 每段产品可见文案（含 a11y name、tooltip、placeholder、状态/单位格式化、primitive chrome）进 typed locale dictionary，经 `t` 座位或已本地化 prop 到达组件。
 - 用户/模型/线上的原样数据与代码 token 不翻译；内部匹配用 discriminant 或 stable id，不用本地化文本。
 
@@ -350,6 +372,7 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 | radius guard | 本地字面半径（>4px 且 <99px 的 px 值）或引用不存在的 `--dsw-radius-*` token；例外按 file/selector/declaration 钉在 `radius-exceptions.expected.json` |
 | corner-shape guard | `superellipse(1.5)` 不在 `@supports` 内；全圆不配对 `corner-shape: round` |
 | elevation guard | 抬升面用 `--dsw-alias-border-*` 中性边框叠 elevation shadow；中性实线边框非 0.5px |
+| color-token guard | 特性样式表引用静态色板，或使用 hex/颜色函数/`white`/`black` 字面量；特性脚本引用静态色板 |
 | menu-surface guard | 自定义 `role="menu"/"listbox"` 不包 `MenuSurface`；feature/platform CSS 覆盖菜单 fill/backdrop-filter |
 
 ### 5.3 验收清单
@@ -406,7 +429,7 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 | 工具调用 | `packages/client/ui-tool/src/client/*` |
 | 共享原子 | `packages/client/ui-primitives/src/*` |
 | 状态引擎 | `packages/client/store/src/*` |
-| 文档规范 | `docs/web-styling.md`、`docs/ui-radius.md`、`docs/subsystems/web-client.md`、`docs/subsystems/slots.md`、`docs/subsystems/conversation.md` |
+| 文档规范 | `docs/web-styling.md`、`docs/ui-radius.md`、`docs/ui-design-review-cases.md`、`docs/subsystems/web-client.md`、`docs/subsystems/slots.md`、`docs/subsystems/conversation.md` |
 | 新包登记 | `packages/bundle/web-app/cordis.patch.yml`、`packages/bundle/web-app/package.json`、`tsconfig.client.json` |
 | 样式 guard | `packages/client/ui-theme/tests/*.client.spec.ts` 与 `tests/expected/*.expected.json` |
 
@@ -417,7 +440,7 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 | boot graph | Host 注入浏览器的插件启动图，`window.__DSH_BOOT__` 行集合 |
 | client plugin | 带 `dsh.client` 声明的浏览器插件包，Node 侧 apply 通常为空 |
 | Slot | 类型化 React 扩展位；声明=渲染授权=运行时 spec |
-| Component Factory | 一个可复用 assembly，可被无关父节点独立渲染 |
+| Component Factory | 设计为可复用的组件或 assembly；不要求多个 caller 或无关父节点 |
 | share | 注册组件拿到的五类派生 props 之一 |
 | store | entry 声明的共享视图/交互状态，非业务数据 |
 | Conversation Definition | 把 Session 事件折叠成 target 节点状态的注册物 |
