@@ -22,10 +22,13 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `930de42` `test(ui): isolate the panel capture from the viewer session` | 面板单独一轮页面，避免会话标题改名污染暗色格 |
 | `b3fb2cc` `test(ui): keep the viewer capture in the seeded session` | 选中种子会话、按需重开面板、状态图移到默认格之后 |
 | `4807fa4` `docs(ui-replication): re-capture the before matrix in the seeded session` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁） |
-| `f2bd887` `docs(ui-replication): capture the after matrix` | 最终 after（head=`4807fa4`，porcelain 空，39 张） |
+| `f2bd887` `docs(ui-replication): capture the after matrix` | 第一次 after（被 `bcfd441` 取代） |
+| `49aa202` `refactor(ui): keep the inbox panel inside the complexity gate` | 状态块拆成 `InboxErrorRelay`/`InboxPlaceholder`，`InboxPanel` 不越过复杂度门 |
+| `06cd01e` `test(ui): ratchet the inbox function floor after the status split` | inbox function floor 91.89 |
+| `bcfd441` `docs(ui-replication): re-capture the after matrix on the final code head` | 最终 after（head=`06cd01e`，porcelain 空，39 张） |
 | 本记录 + E2E 重录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
-历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷，均已用后续提交修正并重拍，不作为当前证据。
+历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷，`f2bd887` 的 after 图早于复杂度门修复；三者均已用后续提交重拍，不作为当前证据。
 
 ## 2 迁移结果
 
@@ -35,11 +38,11 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 
 | 文件 | 行数（base→head） | 字节（base→head） |
 |---|---|---|
-| [inbox.tsx](../../src/client/inbox.tsx) | 669 → 683 | 24,124 → 24,614 |
+| [inbox.tsx](../../src/client/inbox.tsx) | 669 → 700 | 24,124 → 25,120 |
 | [ui/field.tsx](../../src/client/ui/field.tsx) | 64 → 92 | 1,861 → 2,712 |
 | [ui/chip.tsx](../../src/client/ui/chip.tsx) | 35 → 35 | 1,293 → 1,304 |
 
-视觉结果：收件箱 9 格 before/after **逐字节相同**（含通知状态），见 §2.2。浏览器场景 63 counted / page error 0；`inbox.tsx` line 100%，function 91.43%（floor 由 91.67 对齐到实测值，见 §3.2）。
+状态块在 `49aa202` 拆成 `InboxErrorRelay`（错误 + 重试）与 `InboxPlaceholder`（loading/empty 文案），`InboxPanel` 因此回到复杂度门内；渲染标记不变。视觉结果：收件箱 9 格 before/after **逐字节相同**（含通知状态），见 §2.2。浏览器场景 63 counted / page error 0；`inbox.tsx` line 100%，function 91.89%（floor 由实测值固定，见 §3.2）。
 
 ### 2.2 B3：三界面矩阵与 before 基线
 
@@ -54,7 +57,7 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 
 - 视口/参数：1280×900、1024×900、768×900、390×844 × 亮/暗，`deviceScaleFactor=2`、`zh-CN`/`Asia/Shanghai`、`reducedMotion=reduce`；固定工作根 `/tmp/cowork-ui-capture-work`。
 - 状态：面板 4 个（菜单、筛选、已解决展开、tab 焦点）；收件箱 1 个（通知）；查看器 2 个（菜单亮/暗）。
-- before manifest：head=`d7fa1b2`、`srcClientDirty=[]`，`porcelain` 记录两项补丁（采集 lane 与 fixture 时间戳）；after manifest：head=`4807fa4`、`porcelain=[]`、`srcClientDirty=[]`。
+- before manifest：head=`d7fa1b2`、`srcClientDirty=[]`，`porcelain` 记录两项补丁（采集 lane 与 fixture 时间戳）；after manifest：head=`06cd01e`、`porcelain=[]`、`srcClientDirty=[]`。
 - 采集命令：
 
 ```sh
@@ -117,7 +120,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 | 文件 | line | function | floor（M6 后） |
 |---|---|---|---|
-| [inbox.tsx](../../src/client/inbox.tsx) | 100% | 91.43% | 100 / 91.43 |
+| [inbox.tsx](../../src/client/inbox.tsx) | 100% | 91.89% | 100 / 91.89 |
 | [ui/menu.tsx](../../src/client/ui/menu.tsx) | 100% | 100% | 100 / 100 |
 | [ui/field.tsx](../../src/client/ui/field.tsx) | 100% | 100% | 100 / 100 |
 | [ui/chip.tsx](../../src/client/ui/chip.tsx) | 100% | 100% | 100 / 100 |
@@ -130,7 +133,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 - 面板：与 M5 的 after 图 11/12 sha256 相同，唯一变化是菜单打开态（§2.4）。
 - 收件箱：9/9 sha256 相同。
 - 查看器：10/10 不同，差异范围分别是四角圆角（默认态）与菜单表面（打开态）。
-- 项目记忆：8 张 after，未改动；不采 before 的原因见 §2.2。
+- 项目记忆：8 张 after，未改动；不采 before 的原因见 §2.2。运行态截图里会话区的时钟标签随拍摄时间变化，项目记忆只作 as-is，不做逐像素对比。
 
 ### 3.4 对比度
 
@@ -144,7 +147,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 | 文件 | 行数（base→head） | 字节（base→head） | 备注 |
 |---|---|---|---|
-| [inbox.tsx](../../src/client/inbox.tsx) | 669 → 683 | 24,124 → 24,614 | 低于 30 KB 警戒线 |
+| [inbox.tsx](../../src/client/inbox.tsx) | 669 → 700 | 24,124 → 25,120 | 低于 30 KB 警戒线 |
 | [viewer-header.tsx](../../src/client/work-item/viewer-header.tsx) | 218 → 241 | 7,235 → 8,228 | 小文件 |
 | [ui/styles.ts](../../src/client/ui/styles.ts) | 109 → 98 | 3,263 → 2,834 | 删掉暗色阴影块 |
 | [theme.ts](../../src/client/theme.ts) | 139 → 150 | 5,266 → 5,751 | 半径表扩到 6 档 |
@@ -174,7 +177,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 ## 7 遗留风险
 
 - **T1 模型紫**：宿主没有该 token，模型标记继续显示为蓝色；登记在 [token-mapping](../design/ui-replication/token-mapping.md) T1。
-- **`inbox.tsx` function 覆盖 91.43%**：比 floor 的旧值 91.67 低 0.24 点，起因是原语回调改变了函数分母；line 覆盖仍 100%，已按实测对齐 floor（§3.2）。升回 91.67 需要补一个覆盖未执行回调的场景。
+- **`inbox.tsx` function 覆盖 91.89%**：主函数与其状态块都被场景覆盖，line 仍是 100%；floor 按实测固定（§3.2）。未覆盖的是少数条件回调，补一个点击路径可继续上调。
 - **分支 `code-health` 既有红**（[KI-72](../KNOWN_ISSUES.md)）：本批 `fallow:audit` 以 delta 判定；`fallow:health` 在 base 即红。
 - **`panel.tsx` 体积**：34,102 B（M5 记录），本批未改，仍越 30 KB 警戒。
 - **采集 lane 的状态依赖**：截图对宿主会话标题、通知排序与焦点位置敏感，本批用四处补丁固定；后续改 fixture 或宿主栏行为时先重放 before/after。
