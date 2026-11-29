@@ -334,8 +334,8 @@
         ".cwi-line:hover": 1
       },
       "samples": [
-        "L192 .cwi-mode:hover .cwi-mode-option[data-active=\"false\"] · no :focus-visible / :focus-within counterpart",
-        "L240 .cwi-line:hover · no :focus-visible / :focus-within counterpart"
+        "L191 .cwi-mode:hover .cwi-mode-option[data-active=\"false\"] · no :focus-visible / :focus-within counterpart",
+        "L239 .cwi-line:hover · no :focus-visible / :focus-within counterpart"
       ],
       "reason": "Legacy: .cwi-mode:hover only recolours its children and has no :focus-within counterpart (a real gap). .cwi-line:hover is decorative line highlighting whose keyboard focus is owned by .cwi-lines:focus-visible.",
       "owner": "ui-replication",
@@ -387,7 +387,7 @@
     {
       "file": "src/client/work-item/styles.ts",
       "rule": "radius",
-      "count": 32,
+      "count": 31,
       "selectors": {
         ".cwi-search-toggle, .cwi-search-input": 1,
         ".cwi-search-clear": 1,
@@ -400,7 +400,6 @@
         ".cwi-skeleton-card": 1,
         ".cwi-skeleton": 1,
         ".cwi-back": 1,
-        ".cwi-menu-item": 1,
         ".cwi-dot": 1,
         ".cwi-live": 1,
         ".cwi-live-dot": 1,
@@ -434,9 +433,8 @@
     {
       "file": "src/client/work-item/styles.ts",
       "rule": "raw-color",
-      "count": 7,
+      "count": 6,
       "selectors": {
-        ".cwi-menu": 1,
         ".cwi-mode-option[data-active=\"true\"]": 1,
         ".cwi-line-pin": 2,
         ".cwi-html-frame": 1,
@@ -444,11 +442,11 @@
         "@media (max-width: 900px) .cwi-rail-backdrop": 1
       },
       "samples": [
-        "L151 .cwi-menu · box-shadow: #1018281f",
-        "L192 .cwi-mode-option[data-active=\"true\"] · box-shadow: #00000014",
-        "L245 .cwi-line-pin · color: #fff"
+        "L191 .cwi-mode-option[data-active=\"true\"] · box-shadow: #00000014",
+        "L244 .cwi-line-pin · color: #fff",
+        "L244 .cwi-line-pin · box-shadow: #1018282e"
       ],
-      "reason": "Legacy: seven literal shadows remain in the work-item sheet (menu #1018281f, active tab #00000014, pin #fff + #1018282e, html frame #fff, 900px rail #1018282e and backdrop #10182866). The light --cwi-* palette now resolves through --cwk-* (theme.ts), so what is left is T2 (elevation) plus the scrim colour that has no host token.",
+      "reason": "Legacy: six literal shadows remain in the work-item sheet (active tab #00000014, pin #fff + #1018282e, html frame #fff, 900px rail #1018282e and backdrop #10182866). The viewer menu now takes the host elevation token, and the light --cwi-* palette resolves through --cwk-* (theme.ts); what is left is the scrim and small local shadows that have no host alias.",
       "owner": "ui-replication",
       "retireWhen": "T2 resolves an elevation token and the 900px scrim gets a token, then the count goes to zero"
     }

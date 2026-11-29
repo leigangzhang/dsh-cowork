@@ -148,10 +148,9 @@ export const WORK_ITEM_CSS = CWK_CSS + `
 .cwi-cross-error > span { flex: 1; min-width: 0; }
 .cwi-more-wrap { position: relative; flex: none; }
 .cwi-more-button { min-width: 28px; padding: 4px 8px; font-weight: 700; }
-.cwi-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 132px; padding: 4px; border: 1px solid var(--cwi-border); border-radius: var(--cwi-radius-sm); background: var(--cwi-surface); box-shadow: 0 8px 24px #1018281f; display: flex; flex-direction: column; }
-.cwi-menu-item { text-align: left; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--cwi-ink); font: inherit; font-size: 11px; cursor: pointer; }
-.cwi-menu-item:hover { background: var(--cwi-surface-muted); }
-.cwi-menu-item:focus-visible { outline: 2px solid var(--cwi-accent); outline-offset: -2px; }
+/* Only the anchor offset stays local; the surface, elevation and item rules are
+   owned by the shared .cwk-menu / .cwk-menu-item layer. */
+.cwi-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; }
 .cwi-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .cwi-title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 26px; font-weight: 700; letter-spacing: -.015em; color: var(--cwi-ink); }
 .cwi-title-spacer { flex: 1; min-width: 8px; }

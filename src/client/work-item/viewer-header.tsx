@@ -7,7 +7,7 @@
  * context and the save/draft state. The host conversation header above already
  * shows the current session, so this header draws no second breadcrumb.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
   ARTIFACT_STATUS_LABELS,
@@ -21,6 +21,8 @@ import {
   typeLabel,
   type ActiveDispatchBadge,
 } from './model.ts'
+import { Button } from '../ui/button.tsx'
+import { Menu, MenuItem } from '../ui/menu.tsx'
 
 /** Props of the viewer header. */
 export interface ViewerHeaderProps {
@@ -71,26 +73,25 @@ export function ViewerHeader({
   onCopyPath,
 }: ViewerHeaderProps): ReactElement {
   const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useRef<HTMLDivElement | null>(null)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuId = useId()
 
+  const closeMenu = (restoreFocus: boolean): void => {
+    setMenuOpen(false)
+    if (restoreFocus) triggerRef.current?.focus()
+  }
+
+  // A pointer outside the trigger + surface closes the menu. Escape is the
+  // shared menu's own contract: it calls `onClose`, which restores the trigger.
   useEffect(() => {
     if (!menuOpen) return
     const close = (event: PointerEvent): void => {
-      if (menuRef.current !== null && event.target instanceof Node && menuRef.current.contains(event.target)) return
+      if (wrapRef.current !== null && event.target instanceof Node && wrapRef.current.contains(event.target)) return
       setMenuOpen(false)
-    }
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      setMenuOpen(false)
-      triggerRef.current?.focus()
     }
     document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', escape)
-    }
+    return () => { document.removeEventListener('pointerdown', close) }
   }, [menuOpen])
 
   const runMenu = (action: () => void): void => {
@@ -164,29 +165,42 @@ export function ViewerHeader({
         >
           导出
         </button>
-        <div className="cwi-more-wrap" ref={menuRef}>
-          <button
-            type="button"
-            ref={triggerRef}
+        <div className="cwi-more-wrap" ref={wrapRef}>
+          <Button
+            buttonRef={triggerRef}
             className="cwi-secondary cwi-more-button"
-            data-testid="cwi-more"
-            aria-label="更多操作"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
+            testId="cwi-more"
+            ariaLabel="更多操作"
+            ariaHaspopup="menu"
+            ariaExpanded={menuOpen}
+            ariaControls={menuOpen ? menuId : undefined}
             onClick={() => { setMenuOpen(value => !value) }}
           >
             ⋯
-          </button>
-          {menuOpen ? (
-            <div className="cwi-menu" role="menu" data-testid="cwi-menu">
-              <button type="button" role="menuitem" className="cwi-menu-item" data-testid="cwi-menu-copy" onClick={() => { runMenu(onCopyPath) }}>
-                复制路径
-              </button>
-              <button type="button" role="menuitem" className="cwi-menu-item" data-testid="cwi-menu-refresh" onClick={() => { runMenu(onRefresh) }}>
-                刷新
-              </button>
-            </div>
-          ) : null}
+          </Button>
+          <Menu
+            open={menuOpen}
+            id={menuId}
+            className="cwi-menu"
+            testId="cwi-menu"
+            label="更多操作"
+            onClose={() => { closeMenu(true) }}
+          >
+            <MenuItem
+              className="cwi-menu-item"
+              testId="cwi-menu-copy"
+              onSelect={() => { runMenu(onCopyPath) }}
+            >
+              复制路径
+            </MenuItem>
+            <MenuItem
+              className="cwi-menu-item"
+              testId="cwi-menu-refresh"
+              onSelect={() => { runMenu(onRefresh) }}
+            >
+              刷新
+            </MenuItem>
+          </Menu>
         </div>
       </div>
       <div className="cwi-sub">
