@@ -679,10 +679,27 @@ async function captureTheme({ chromium, host, theme, phase, outDir, interfaces, 
   }
 }
 
+/**
+ * The panel is photographed in its own page per theme. Starting the viewer
+ * conversation renames the host session, and that title is painted in the left
+ * sidebar of every later screenshot; a panel image must not depend on whether
+ * another surface ran first, or its dark cell stops matching its light cell.
+ */
+const PANEL_ONLY = Object.freeze(['panel'])
+
+/** Split the requested surfaces into the self-contained panel pass and the rest. */
+function surfacePasses(interfaces) {
+  const panel = interfaces.filter((surface) => PANEL_ONLY.includes(surface))
+  const rest = interfaces.filter((surface) => !PANEL_ONLY.includes(surface))
+  return [panel, rest].filter((pass) => pass.length > 0)
+}
+
 async function captureThemes({ chromium, host, phase, outDir, interfaces, state }) {
   const images = []
-  for (const theme of THEMES) {
-    images.push(...await captureTheme({ chromium, host, theme, phase, outDir, interfaces, state }))
+  for (const pass of surfacePasses(interfaces)) {
+    for (const theme of THEMES) {
+      images.push(...await captureTheme({ chromium, host, theme, phase, outDir, interfaces: pass, state }))
+    }
   }
   return images
 }
