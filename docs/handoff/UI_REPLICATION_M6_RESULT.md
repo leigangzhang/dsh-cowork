@@ -28,7 +28,13 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `239889b` `test(ui): bring the viewer into frame at 390 and fix the review findings` | 390 查看器遮挡修复 + 评审文档项；`assertViewerSurface` 增加遮挡检查 |
 | `eb8d228` `docs(ui-replication): re-capture the before matrix with the viewer in frame` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁，390 格已修） |
 | `0b747e1` `docs(ui-replication): re-capture the after matrix with the viewer in frame` | 最终 after（head=`eb8d228`，porcelain 空，39 张） |
-| `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 中间 E2E 记录（head=`34fe9df`；390 修复后重录，见最终提交） |
+| `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 中间 E2E 记录（head=`34fe9df`；被后续 390 修复轮取代） |
+| `239889b` `test(ui): bring the viewer into frame at 390 and fix the review findings` | 390 查看器遮挡修复 + 评审文档项；`assertViewerSurface` 增加遮挡检查 |
+| `eb8d228` `docs(ui-replication): re-capture the before matrix with the viewer in frame` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁，390 格已修） |
+| `0b747e1` `docs(ui-replication): re-capture the after matrix with the viewer in frame` | 最终 after（head=`eb8d228`，porcelain 空，39 张） |
+| `b407a59` · `9a91ffb` | 结果记录的 390 修复与像素差回写 |
+| `db1de44` `refactor(test): split the viewer occlusion assertion below the CRAP gate` | 遮挡断言拆成小函数，`fallow audit` 回到 introduced/worsened 0 |
+| `da6df7b` `test(e2e): re-record release evidence after the lane assertion refactor` | 最终 E2E 记录（head=`db1de44`、dirty=false、6 scenarios / 153 checks） |
 | 本记录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
 历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷；`f2bd887`、`bcfd441` 的 after 图早于复杂度门修复，`731ac4b`/`8777610` 是中间 E2E 记录。它们均已被后续提交重拍/重录，不作为当前证据。
@@ -171,17 +177,17 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | `npm run typecheck` | exit 0（host + client） |
 | `npm run build` | exit 0（layered 的 build 阶段），`lib/client.js` 15,552 KB |
 | `npm run test:browser` | exit 0，63 counted / 64 reported，page error 0（head `49aa202`） |
-| `npm run test:coverage:layered -- --base 59807cc` | exit 0，140 counted files，line 99.71%（43882/44011）；`ok=true`、`failures=[]`，head `3ffb997`、porcelain 空；browser lane 同 head 重跑通过 |
+| `npm run test:coverage:layered -- --base 59807cc` | exit 0，140 counted files，line 99.71%（43882/44011）；`ok=true`、`failures=[]`，head `da6df7b`、porcelain 空；browser lane 同 head、dirty=false |
 | `npm run coverage:gaps -- --base 59807cc` | exit 0，`missing covers: none`；`viewer-header.tsx` 93/96/97 是 informational 的 changed-uncovered |
 | `npm run coverage:check` | exit 0 |
-| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`34fe9df`、dirty=false；390 修复后重录的最终记录见提交表） |
+| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`db1de44`、dirty=false） |
 | `npm run fallow:audit -- --base 59807cc` | exit 0，`No issues in 85 changed files`，introduced/worsened 全零（12 条 inherited 被排除） |
-| `npm run fallow:health` | exit 1；167 above threshold，与 base `59807cc` 的 167 相同（[KI-72](../KNOWN_ISSUES.md) 的既有 gate defect） |
-| `npm run gate-artifact -- --base 59807cc` | exit 0，head=`3ffb997`、`diff.sha256=8cf93323d221c183c647cbb18467b72d2aad295d01342114188bca65b64db290`、`diff.bytes=15,085,659`、`porcelain=[]` |
+| `npm run fallow:health` | exit 1；167 above threshold（10,010 analyzed），与 base `59807cc` 的 167 相同（[KI-72](../KNOWN_ISSUES.md) 的既有 gate defect） |
+| `npm run gate-artifact -- --base 59807cc` | exit 0，head=`da6df7b`、`diff.sha256=8c6eb627a8e1fa8de8619c8216734fb9c51dba71e1eb38fa56b282894ce91f40`、`diff.bytes=15,455,420`、`porcelain=[]` |
 | `node tools/check-ui-style.mjs` | exit 0，18 entries / 186 处，`ok` |
 | `node --test tests/client/theme.test.mjs` | exit 0，4/4 |
 | `node --test tests/client/inbox-model.test.mjs` | exit 0 |
-| ui-capture 重放 | after 39 张（head `dd3922e`）；before 19 张（head `d7fa1b2` + 两项补丁） |
+| ui-capture 重放 | after 39 张（head `eb8d228`，390 格为收起右栏后的查看器）；before 19 张（head `d7fa1b2` + 两项补丁） |
 
 ## 5 未运行与未检查
 
