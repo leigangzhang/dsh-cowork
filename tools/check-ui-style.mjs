@@ -8,15 +8,23 @@
  * a violation is reported at `file:line` with a rule id, the offending
  * declaration, and the fix.
  *
- * The five rules this guard owns:
+ * The rules this guard owns, with the plan ids they implement
+ * (`docs/design/ui-replication/style-guard.md` §3):
  *
- * | id              | rejects                                                          |
- * |-----------------|------------------------------------------------------------------|
- * | `raw-color`     | a literal hex/`rgb()`/`hsl()`/`white`/`black` in a value position  |
- * | `radius`        | a `border-radius` value that is not a token reference              |
- * | `bare-hover`    | a `:hover` rule with no `:focus-visible`/`:focus-within` counterpart |
- * | `reduced-motion`| a module with motion and no `prefers-reduced-motion: reduce` block |
- * | `focus-visible` | an interactive component under `src/client/ui` with no ring hook     |
+ * | id              | plan id | rejects                                                       |
+ * |-----------------|---------|---------------------------------------------------------------|
+ * | `raw-color`     | C1, C2  | a literal hex/`rgb()`/`hsl()`/`white`/`black` in a value position |
+ * | `radius`        | C4      | a `border-radius` value that is not a token reference           |
+ * | `font-weight`   | C3      | a `font-weight` above 500, including `650`/`750` and `bold`     |
+ * | `important`     | C5      | `!important` in any declaration                                |
+ * | `dsw-token`     | C6      | a declaration that defines a host-namespace `--dsw-*` name      |
+ * | `bare-hover`    | —       | a `:hover` rule with no `:focus-visible`/`:focus-within` counterpart |
+ * | `reduced-motion`| —       | a module with motion and no `prefers-reduced-motion: reduce` block |
+ * | `focus-visible` | —       | an interactive component under `src/client/ui` with no ring hook |
+ *
+ * C7 (a neutral border and a box-shadow in one rule block) and C8 (a full-round
+ * radius without a paired `corner-shape`) stay deferred in the plan doc: C7 needs
+ * the elevation token T2, C8 needs the host's `corner-shape` support verified.
  *
  * Existing violations are frozen in `tools/ui-style-baseline.json` with a
  * reason, an owner, and a retirement trigger, per file+rule total and per
@@ -71,6 +79,9 @@ export const RULES = Object.freeze({
   'bare-hover': 'pair the selector with :focus-visible (or the container with :focus-within); hover is only an enhancement (components.md states)',
   'reduced-motion': 'add a @media (prefers-reduced-motion: reduce) block that drops transition/animation to none',
   'focus-visible': 'a focusable component must render the focus-visible ring (components.md states)',
+  'font-weight': 'keep weight at 500 or below; emphasis comes from colour and size, not weight (token-mapping.md §4)',
+  important: 'raise selector specificity instead of !important; the plan baseline is zero',
+  'dsw-token': 'define only --cw-*/--cwi-*/--cwk-* thin aliases; --dsw-* is the host namespace (token-mapping.md §1)',
 })
 
 const RULE_IDS = Object.keys(RULES)
@@ -101,8 +112,8 @@ const MOTION_VALUE = /^(?:(?:0|0s|0ms|none)(?:\s|$)|$)/
 /** Signals that a component can receive keyboard focus. */
 const INTERACTIVE_MARKER = /(?:<button\b|<input\b|<select\b|<textarea\b|<a\s|onClick=|onKeyDown=|role="button"|tabIndex=)/
 
-/** Any focus styling in the component's own file. */
-const FOCUS_RING_MARKER = /:?focus-(?:visible|within)/
+/** A real focus pseudo-class at the end of a selector; prose about focus does not match. */
+const FOCUS_PSEUDO = /:(?:focus-visible|focus-within)$/
 
 /** A hardcoded class name a component emits: `className="a b"`, `className={`a`}`, `className={'a'}`. */
 const HARDCODED_CLASS = /className=(?:"([^"]*)"|\{`([^`]*)`\}|\{'([^']*)'\})/g
@@ -261,6 +272,17 @@ function hasSharedFocusRing(selectors) {
   return selectors.some((selector) => /^(?:[^+~]*\s)?\*?:(?:focus-visible|focus-within)$/.test(selector))
 }
 
+/**
+ * A font weight above 500. Non-hundred values (`650`, `750`) and the `bold`
+ * keyword count; `normal`, `lighter`, `inherit` and `var()` do not, because the
+ * check cannot know a token's resolved weight.
+ */
+function isHeavyWeight(value) {
+  const first = value.trim().split(/\s+/)[0]
+  if (first === 'bold' || first === 'bolder') return true
+  return /^[0-9]{1,4}$/.test(first) && Number(first) > 500
+}
+
 /** Whether a declaration value asks for motion. */
 function isMotion(prop, value) {
   if (prop !== 'transition' && prop !== 'animation') return false
@@ -313,6 +335,15 @@ export function moduleViolations(file, text) {
           violations.push({ file, line: declLine, rule: 'radius', selector, declaration: `${prop}: ${value}` })
         }
       }
+      if (prop === 'font-weight' && isHeavyWeight(value)) {
+        violations.push({ file, line: declLine, rule: 'font-weight', selector, declaration: `${prop}: ${value}` })
+      }
+      if (value.includes('!important')) {
+        violations.push({ file, line: declLine, rule: 'important', selector, declaration: `${prop}: ${value}` })
+      }
+      if (prop.startsWith('--dsw-')) {
+        violations.push({ file, line: declLine, rule: 'dsw-token', selector, declaration: `${prop}: ${value}` })
+      }
       if (isMotion(prop, value) && firstMotion === null) {
         firstMotion = { line: declLine, selector, declaration: `${prop}: ${value}` }
       }
@@ -359,6 +390,39 @@ function hardcodedClasses(text) {
 }
 
 /**
+ * Focus selectors a component really styles: a parsed rule block that carries a
+ * focus pseudo-class and at least one declaration. A mention in prose or a
+ * comment is not a ring.
+ *
+ * @param {string} text Component source.
+ * @returns {string[]} Selector strings, in source order.
+ */
+function componentOwnRingSelectors(text) {
+  const selectors = []
+  for (const span of templateSpans(text)) {
+    for (const block of parseBlocks(stripCssComments(span.body))) {
+      if (block.decls.length === 0) continue
+      for (const selector of selectorsOf(block.selector)) {
+        if (FOCUS_PSEUDO.test(selector)) selectors.push(selector)
+      }
+    }
+  }
+  return selectors
+}
+
+/**
+ * Whether a stylesheet selector targets one class name as a whole token, so
+ * `.cwk-btn` does not match `.cwk-btn-icon`.
+ *
+ * @param {string} selector Parsed CSS selector.
+ * @param {string} name Class name without the dot.
+ */
+function selectorCoversClass(selector, name) {
+  if (!FOCUS_PSEUDO.test(selector) && !selector.includes(':focus-within ')) return false
+  return new RegExp(`\\.${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(selector)
+}
+
+/**
  * Violations in one component file: an interactive component needs a focus ring
  * hook, because hover is only an enhancement.
  *
@@ -377,12 +441,11 @@ function hardcodedClasses(text) {
  * @param {string[]} [ringSelectors] Selectors that carry a focus rule in the component layer.
  */
 export function componentViolations(file, text, ringSelectors = []) {
-  if (!INTERACTIVE_MARKER.test(text) || FOCUS_RING_MARKER.test(text)) return []
+  if (!INTERACTIVE_MARKER.test(text)) return []
+  if (componentOwnRingSelectors(text).length > 0) return []
   const classes = hardcodedClasses(text)
   if (classes.length === 0 && FORWARDED_CLASS.test(text)) return []
-  const ringed = classes.some((name) =>
-    ringSelectors.some((selector) => selector.includes(`.${name}`) && FOCUS_RING_MARKER.test(selector)),
-  )
+  const ringed = classes.some((name) => ringSelectors.some((selector) => selectorCoversClass(selector, name)))
   if (ringed) return []
   const line = lineOf(text, text.search(INTERACTIVE_MARKER))
   return [{
@@ -422,7 +485,7 @@ export function styleGuardReport({ root, styleFiles, componentFiles } = {}) {
     for (const span of templateSpans(text)) {
       for (const block of parseBlocks(stripCssComments(span.body))) {
         for (const selector of selectorsOf(block.selector)) {
-          if (FOCUS_RING_MARKER.test(selector)) ringSelectors.push(selector)
+          if (FOCUS_PSEUDO.test(selector)) ringSelectors.push(selector)
         }
       }
     }

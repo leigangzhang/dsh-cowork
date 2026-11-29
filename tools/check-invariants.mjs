@@ -762,9 +762,25 @@ function uiStyleSelfTestCases() {
       name: 'ui style guard: an interactive component without focus-visible is red, with one is green',
       fail: () => componentViolations('src/client/ui/button.tsx', 'export const B = () => <button onClick={go}>x</button>\n')
         .some((violation) => violation.rule === 'focus-visible')
-        && componentViolations('src/client/ui/button.tsx', 'export const B = () => <button className="focus-visible:ring" onClick={go}>x</button>\n')
-          .length === 0
+        && componentViolations(
+          'src/client/ui/button.tsx',
+          'const S = `.cwk-btn:focus-visible { outline: 2px solid var(--a) }`\n'
+            + 'export const B = () => <button className="cwk-btn" onClick={go}>x</button>\n',
+        ).length === 0
+        && componentViolations(
+          'src/client/ui/button.tsx',
+          '// the caller owns :focus-visible\nexport const B = () => <button onClick={go}>x</button>\n',
+        ).some((violation) => violation.rule === 'focus-visible')
         && componentViolations('src/client/ui/card.tsx', 'export const C = () => <div className="card" />\n').length === 0,
+    },
+    {
+      name: 'ui style guard: a heavy weight, !important, or a self-made --dsw-* name is red',
+      fail: () => styleFixture('weight', '.a { font-weight: 650; }').some((violation) => violation.rule === 'font-weight')
+        && styleFixture('weight-ok', '.a { font-weight: 500; }').every((violation) => violation.rule !== 'font-weight')
+        && styleFixture('important', '.a { color: var(--a) !important; }').some((violation) => violation.rule === 'important')
+        && styleFixture('dsw', '.a { --dsw-alias-new: var(--b); }').some((violation) => violation.rule === 'dsw-token')
+        && styleFixture('cwk', '.a { --cwk-ink: var(--dsw-alias-label-primary, #101828); }')
+          .every((violation) => violation.rule !== 'dsw-token'),
     },
     {
       name: 'ui style guard: a violation that is not in the baseline is red, and a frozen one is green',

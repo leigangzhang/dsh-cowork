@@ -49,8 +49,17 @@ function fixtureBaseline(violations) {
   }
 }
 
-/** The five rule ids the guard owns, in the order the module documents them. */
-const RULE_IDS = ['raw-color', 'radius', 'bare-hover', 'reduced-motion', 'focus-visible']
+/** Every rule id the guard owns, in the order the module documents them. */
+const RULE_IDS = [
+  'raw-color',
+  'radius',
+  'font-weight',
+  'important',
+  'dsw-token',
+  'bare-hover',
+  'reduced-motion',
+  'focus-visible',
+]
 
 // ---------------------------------------------------------------------------
 // scope
@@ -115,7 +124,41 @@ test('radius: every non-token literal is rejected and token references pass', ()
 })
 
 // ---------------------------------------------------------------------------
-// rule 3: bare :hover
+// rule 3: font weight above 500 (plan C3)
+// ---------------------------------------------------------------------------
+
+test('font-weight: anything above 500 is rejected and 500 or below passes', () => {
+  for (const value of ['501', '600', '650', '700', '750', '800', 'bold', 'bolder']) {
+    assert.deepEqual(
+      styleModule(`.cw-x { font-weight: ${value}; }`).map((violation) => violation.rule),
+      ['font-weight'],
+      value,
+    )
+  }
+  for (const value of ['300', '400', '500', 'normal', 'lighter', 'var(--dsh-content-weight)']) {
+    assert.deepEqual(styleModule(`.cw-x { font-weight: ${value}; }`), [], value)
+  }
+})
+
+// ---------------------------------------------------------------------------
+// rule 4: !important and host-namespace token definitions (plan C5, C6)
+// ---------------------------------------------------------------------------
+
+test('important: any !important declaration is rejected', () => {
+  const violations = styleModule('.cw-x { color: var(--a) !important; }')
+  assert.deepEqual(violations.map((violation) => violation.rule), ['important'])
+  assert.deepEqual(styleModule('.cw-x { color: var(--a); }'), [])
+})
+
+test('dsw-token: defining a host-namespace name is rejected while using one is not', () => {
+  const violations = styleModule('.cw-x { --dsw-alias-new: var(--a); }')
+  assert.deepEqual(violations.map((violation) => violation.rule), ['dsw-token'])
+  assert.equal(violations[0].declaration, '--dsw-alias-new: var(--a)')
+  assert.deepEqual(styleModule('.cw-x { --cwk-ink: var(--dsw-alias-label-primary, #101828); }'), [])
+})
+
+// ---------------------------------------------------------------------------
+// rule 5: bare :hover
 // ---------------------------------------------------------------------------
 
 test('bare-hover: hover without a focus counterpart is rejected, paired and shared rings pass', () => {
@@ -165,9 +208,24 @@ test('focus-visible: an interactive component must reference the ring, non-inter
   assert.deepEqual(violations.map((violation) => violation.rule), ['focus-visible'])
   assert.equal(violations[0].file, 'src/client/ui/button.tsx')
 
+  const ownCss = 'const S = `.cwk-btn:focus-visible { outline: 2px solid var(--a) }`\n'
+    + 'export const B = () => <button className="cwk-btn" onClick={go}>x</button>\n'
+  assert.deepEqual(componentViolations('src/client/ui/button.tsx', ownCss), [], 'a real focus rule in the file counts')
+
+  const commentOnly = '// the caller owns :focus-visible for this button\n'
+    + 'export const B = () => <button onClick={go}>x</button>\n'
   assert.deepEqual(
-    componentViolations('src/client/ui/button.tsx', 'export const B = () => <button className="cw-focus-visible" onClick={go}>x</button>\n'),
-    [],
+    componentViolations('src/client/ui/button.tsx', commentOnly).map((violation) => violation.rule),
+    ['focus-visible'],
+    'mentioning focus-visible in prose is not a ring',
+  )
+
+  const emptyRule = 'const S = `.cwk-btn:focus-visible { }`\n'
+    + 'export const B = () => <button className="cwk-btn" onClick={go}>x</button>\n'
+  assert.deepEqual(
+    componentViolations('src/client/ui/button.tsx', emptyRule).map((violation) => violation.rule),
+    ['focus-visible'],
+    'an empty focus block is not a ring',
   )
   assert.deepEqual(componentViolations('src/client/ui/card.tsx', 'export const C = () => <div className="cw-card" />\n'), [])
 })
@@ -183,6 +241,12 @@ test('focus-visible: a hardcoded class counts when the component layer styles it
   assert.deepEqual(problems.map((violation) => violation.rule), ['focus-visible'])
   assert.equal(problems[0].selector, '.cwk-btn')
 
+  assert.deepEqual(
+    componentViolations('src/client/ui/button.tsx', source, ['.cwk-btn-icon:focus-visible']),
+    problems,
+    'a longer class name is not a hit for .cwk-btn',
+  )
+
   const wrapper = 'interface P { readonly className?: string }\nexport const B = ({ className }: P) => <button className={className} onClick={go}>x</button>\n'
   assert.deepEqual(
     componentViolations('src/client/ui/button.tsx', wrapper),
@@ -196,8 +260,14 @@ test('focus-visible: a hardcoded class counts when the component layer styles it
 // ---------------------------------------------------------------------------
 
 test('report: every violation carries file, line, rule, selector and declaration', () => {
-  const violations = styleModule('.a { color: #101828; border-radius: 6px; }\n.b { transition: color 1s }\n.b:hover { color: #fff }')
-  assert.deepEqual([...new Set(violations.map((violation) => violation.rule))], ['raw-color', 'radius', 'bare-hover', 'reduced-motion'])
+  const violations = styleModule(
+    '.a { color: #101828; border-radius: 6px; font-weight: 650; }\n'
+    + '.b { transition: color 1s }\n.b:hover { color: #fff !important; --dsw-x: 1 }',
+  )
+  assert.deepEqual(
+    [...new Set(violations.map((violation) => violation.rule))],
+    ['raw-color', 'radius', 'font-weight', 'important', 'dsw-token', 'bare-hover', 'reduced-motion'],
+  )
   for (const violation of violations) {
     assert.equal(typeof violation.file, 'string')
     assert.ok(Number.isInteger(violation.line) && violation.line >= 1)
@@ -207,7 +277,10 @@ test('report: every violation carries file, line, rule, selector and declaration
   }
   assert.equal(violations[0].line, 2, 'the same input reports the same line twice')
   assert.deepEqual(
-    styleModule('.a { color: #101828; border-radius: 6px; }\n.b { transition: color 1s }\n.b:hover { color: #fff }'),
+    styleModule(
+      '.a { color: #101828; border-radius: 6px; font-weight: 650; }\n'
+      + '.b { transition: color 1s }\n.b:hover { color: #fff !important; --dsw-x: 1 }',
+    ),
     violations,
     'the report is deterministic',
   )
@@ -303,7 +376,7 @@ test('current tree: the guard passes under the committed baseline and reports it
 test('committed baseline: every entry names a rule, a file, an owner and a retirement trigger', () => {
   const { baseline, error } = readBaseline(root)
   assert.equal(error, null)
-  assert.equal(baseline.entries.length, 14)
+  assert.equal(baseline.entries.length, 19)
   for (const entry of baseline.entries) {
     assert.ok(RULE_IDS.includes(entry.rule), entry.rule)
     assert.ok(entry.file.startsWith('src/client/'), entry.file)
