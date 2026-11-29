@@ -147,7 +147,7 @@ node scripts/evidence/ui-capture.mjs --phase after  --out docs/design/ui-replica
 
 - **B2 收件箱 / B4 查看器菜单 / B5 宿主 token**：不在本批。
 - **收件箱、项目记忆、工作项的 before/after**：只有主题页做了；它们的运行态截图与 before 基线随 B2 / 后续批次采集（[KI-65](../KNOWN_ISSUES.md)）。
-- **loading / error notice 状态**：未采集。要制造概览/收件箱读失败需要 mock API；这两个状态的行为由 browser 场景覆盖。空态已用临时探针实测。补拍随 B2 或观测任务。
+- **loading / error notice 状态**：未采集。要制造概览/收件箱读失败需要 mock API；这两个状态的行为由 browser 场景覆盖。空态已用临时探针实测。何时补：随 B2 或下一轮 UI 批次前。
 - **wide 模式（面板内容宽 ≥620px 的两列布局）**：未采集。1280 画板下宿主机侧栏内容宽约 575px，进入 narrow；B1 未改两列容器，wide 两列与收件箱列随 B2 采集，browser lane 的 1440 场景已断言 wide 行为。
 - **真实浏览器 zoom**：未检查。缩放结论来自 CSS 视口仿真（1024×720、853×600），不是浏览器 zoom。
 - **其余文本色**（receipt ok/error 等）：未逐项测量对比度。

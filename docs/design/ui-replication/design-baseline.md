@@ -1,6 +1,6 @@
 # Cowork UI 复刻：设计源校准与 as-is 基线（M0）
 
-Status: baseline（2026-11-28；M0 交付。M1–M4 的入口与缺口以此页为唯一清单）
+Status: baseline（2026-11-28；M0 交付。M1–M5 的入口与缺口以此页为唯一清单）
 
 本页拥有 UI 复刻的**设计源地图、四个界面的 as-is 基线、截图口径和缺口清单**。视觉 token、组件、守卫与评审的规则分别拥有在 [token-mapping.md](token-mapping.md)、[components.md](components.md)、[style-guard.md](style-guard.md)、[review-acceptance.md](review-acceptance.md)；本页不复制它们的规则。
 
@@ -93,7 +93,7 @@ as-is 截图（运行态实拍，M1 采集）：[列表 1280 亮](assets/m1/work
 
 **as-is 是占位，不是界面。** 右侧栏 tab 已存在，body 渲染一行占位文案：
 
-- [src/client/panel.tsx:80](../../../src/client/panel.tsx#L80) 声明 `memory` tab；[:619-621](../../../src/client/panel.tsx#L619-L621) 是占位分支，渲染"项目记忆标签与工作项类型扩展一起实现。"。
+- [src/client/panel.tsx:80](../../../src/client/panel.tsx#L80) 声明 `memory` tab；[:688-690](../../../src/client/panel.tsx#L688-L690) 是占位分支，渲染"项目记忆标签与工作项类型扩展一起实现。"。
 - 服务端已就绪：[src/domains/memory/memory.ts:40](../../../src/domains/memory/memory.ts#L40)（`MEMORY_KINDS`、文件与渲染）、[src/tools/memory.ts:34](../../../src/tools/memory.ts#L34)（记忆工具注册）、[src/app/apply.ts](../../../src/app/apply.ts)（注入）。
 - 客户端没有对应组件、路由或样式；因此本界面没有可对照的 as-is 样式代码。
 
@@ -136,8 +136,8 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 | G2 | 主题页与收件箱没有共享视觉基线；只有工作项有 | [visual-acceptance.md](../work-item/visual-acceptance.md) 写明只拥有工作项；[review-acceptance.md](review-acceptance.md) §3 已给出四界面共用的画板/容差口径 | 未关闭：共用口径已落地，面板与收件箱的逐界面几何基线仍缺，见 [KI-65](../../KNOWN_ISSUES.md) |
 | G3 | 工作项亮色主题不吃宿主 token：`--cwi-*` 亮色是本地 hex，暗色才走 `--dsw-alias-*` | M1 已把亮色 hex 块换成 `--cwk-*` 别名并删除暗色覆盖块（[work-item/styles.ts:34](../../../src/client/work-item/styles.ts#L34) 起） | **已关闭**（M1，见 [M1 结果 §1](../../handoff/UI_REPLICATION_M1_RESULT.md)） |
 | G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | 工作项列表与批注栏（M1）与面板 tab 骨架、主题列表（M5/B1）已用上共享原语；收件箱（`inbox.tsx`）仍是 `cw-*` 手写，两套前缀在收件箱内继续并存 | **部分关闭**（M1 试点 + M5 面板）；收件箱的迁移在 [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) backlog |
-| G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | `npm run check` 现在跑 `client-style-guard`（[tools/check-ui-style.mjs](../../../tools/check-ui-style.mjs)），C1–C6 + 三条焦点/动效规则 gated，棘轮 19 条/191 处 | **已关闭**（M2） |
-| G6 | 项目记忆只有 tab 与占位文案，无实现 | [panel.tsx:619-621](../../../src/client/panel.tsx#L619-L621)；服务端 [memory.ts](../../../src/domains/memory/memory.ts) 已就绪 | 未关闭：实现类工作，不在本工作流范围，见 [KI-66](../../KNOWN_ISSUES.md) |
+| G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | `npm run check` 现在跑 `client-style-guard`（[tools/check-ui-style.mjs](../../../tools/check-ui-style.mjs)），C1–C6 + 三条焦点/动效规则 gated，棘轮 18 条/188 处 | **已关闭**（M2） |
+| G6 | 项目记忆只有 tab 与占位文案，无实现 | [panel.tsx:688-690](../../../src/client/panel.tsx#L688-L690)；服务端 [memory.ts](../../../src/domains/memory/memory.ts) 已就绪 | 未关闭：实现类工作，不在本工作流范围，见 [KI-66](../../KNOWN_ISSUES.md) |
 | G7 | 评审与验收没有单一规则：工作项有验收清单，四界面共用的"谁的证据、怎么判红"缺失 | [review-acceptance.md](review-acceptance.md) 现拥有证据分级、矩阵、容差、finding 格式与十条判红；code-review / pr-description / AgentTeams 已接入 UI evidence 要求 | **已关闭**（M3） |
 | G8 | 设计源分散：PLAN-V0.2、feature 设计记录、交互稿、代码四者的先后顺序此前没有成文 | 各文档各写一段界面现状，没有统一裁定规则 | **已关闭**（M0，§1 权威顺序；PLAN-V0.2 只作历史在五处成文） |
 

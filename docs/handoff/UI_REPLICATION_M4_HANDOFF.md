@@ -11,7 +11,7 @@ Status: handoff（2026-11-28；M4 收口后交下一批；B1 已于 M5 完成，
 | B1 | 面板 tab 骨架 + 主题列表（`src/client/panel.tsx`、`src/client/list.tsx`） | **已完成（M5）**：同构复用生效，暴露并修掉 `cw-*`/`cwk-*` 双前缀与双内联顺序问题；结果见 [M5 结果](UI_REPLICATION_M5_RESULT.md) | 交付证据同左，另附 [assets/m5/](../design/ui-replication/assets/m5/) 12 格 before/after |
 | B2 | 收件箱（`src/client/inbox.tsx`、`noise` 类卡片与请求卡） | 依赖 B1 的容器几何；请求卡/通知两种形态需要 `Card` 的 `as` 变体与 `Chip` 的 tone 扩展 | 同上 + 请求卡与通知两种状态各一张 |
 | B3 | 截图补齐：三界面 × §3 矩阵（含暗色 1024/768/390），并建立 before 基线 | 迁移前拍"before"才有意义；B1/B2 动的是同一批界面 | 运行态实拍（真实宿主 + Chromium DPR2），tracked 路径；before/after 同内容同状态 |
-| B4 | `viewer-header.tsx` 的 ⋯ 菜单迁到 `Menu` 原语 | 打开态现在只有用户可达、自动化不点（KI-69，floor 45.71/25）；迁完由既有 viewer 场景覆盖打开态 | `npm run test:browser` 覆盖打开/关闭/Esc；`menu.tsx` floor 随之上调 |
+| B4 | `viewer-header.tsx` 的 ⋯ 菜单迁到 `Menu` 原语 | 卡片菜单场景已把 `menu.tsx` 实测拉到 100/100，floor 仍 45/25，随 B4 上调；viewer 打开态仍只有用户可达，迁移后由既有 viewer 场景覆盖 | `npm run test:browser` 覆盖打开/关闭/Esc；`menu.tsx` floor 随之上调 |
 | B5 | 宿主 token 补课：T1 模型紫、T2 elevation、T3 完整半径刻度、强调色族实测 | 挡住 theme.ts 的三处退化（KI-67）；需要宿主源码或编辑器实测两主题 | 两主题截图 + token 名出处；改 `theme.ts` 后再跑守卫与 browser |
 
 不做的事：项目记忆实现（[KI-66](../KNOWN_ISSUES.md)，另立工作流）；把 UI evidence 变成 CI 硬门禁（[KI-71](../KNOWN_ISSUES.md)），需要先定证据清单格式。
