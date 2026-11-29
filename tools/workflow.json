@@ -152,14 +152,16 @@
         "tools/doc-gate-engine.mjs",
         "tools/export-baseline.json",
         "scripts/evidence/clean-check.mjs",
-        ".gitignore"
+        ".gitignore",
+        "tools/check-ui-style.mjs",
+        "tools/ui-style-baseline.json"
       ],
       "evidence": [
         "npm run check",
         "npm run check:self-test",
         "npm run check:clean"
       ],
-      "why": "A guard is only real if a violation makes it red and it still runs without local runtime data; the workflow surface proves both."
+      "why": "A guard is only real if a violation makes it red and it still runs without local runtime data; the workflow surface proves both. The UI style guard and the baseline it ratchets against live here for the same reason: a style rule that cannot go red is an article."
     },
     {
       "name": "ci-workflow",
