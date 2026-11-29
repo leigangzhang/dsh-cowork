@@ -14,7 +14,9 @@
 
 | 范围 | 记录 |
 |---|---|
-| M0 设计源校准与 UI 规范文档 | 没有独立的交接或结果记录；交付物是 [设计基线](../design/ui-replication/design-baseline.md) 与四个子计划（[token 映射](../design/ui-replication/token-mapping.md)、[组件收敛](../design/ui-replication/components.md)、[样式守卫](../design/ui-replication/style-guard.md)、[评审验收](../design/ui-replication/review-acceptance.md)），当前 UI 事实入口见 [docs/ui.md](../ui.md) |
+| M0 设计源校准与 UI 规范文档 | [UI_REPLICATION_M0_RESULT.md](UI_REPLICATION_M0_RESULT.md)；交付物是[设计基线](../design/ui-replication/design-baseline.md)与四个子计划（[token 映射](../design/ui-replication/token-mapping.md)、[组件收敛](../design/ui-replication/components.md)、[样式守卫](../design/ui-replication/style-guard.md)、[评审验收](../design/ui-replication/review-acceptance.md)），当前 UI 事实入口见 [docs/ui.md](../ui.md) |
+| M1 token 层与公共组件试点迁移 | [UI_REPLICATION_M1_RESULT.md](UI_REPLICATION_M1_RESULT.md) |
+| M2 UI 样式 guard 与 baseline | [UI_REPLICATION_M2_RESULT.md](UI_REPLICATION_M2_RESULT.md) |
 
 ## 代码健康度与模块结构（2026-11-13）
 
