@@ -29,9 +29,6 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `eb8d228` `docs(ui-replication): re-capture the before matrix with the viewer in frame` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁，390 格已修） |
 | `0b747e1` `docs(ui-replication): re-capture the after matrix with the viewer in frame` | 最终 after（head=`eb8d228`，porcelain 空，39 张） |
 | `3ffb997` `test(e2e): re-record release evidence at the M6 closeout head` | 中间 E2E 记录（head=`34fe9df`；被后续 390 修复轮取代） |
-| `239889b` `test(ui): bring the viewer into frame at 390 and fix the review findings` | 390 查看器遮挡修复 + 评审文档项；`assertViewerSurface` 增加遮挡检查 |
-| `eb8d228` `docs(ui-replication): re-capture the before matrix with the viewer in frame` | 最终 before（head=`d7fa1b2` + lane/fixture 补丁，390 格已修） |
-| `0b747e1` `docs(ui-replication): re-capture the after matrix with the viewer in frame` | 最终 after（head=`eb8d228`，porcelain 空，39 张） |
 | `b407a59` · `9a91ffb` | 结果记录的 390 修复与像素差回写 |
 | `db1de44` `refactor(test): split the viewer occlusion assertion below the CRAP gate` | 遮挡断言拆成小函数，`fallow audit` 回到 introduced/worsened 0 |
 | `da6df7b` `test(e2e): re-record release evidence after the lane assertion refactor` | 最终 E2E 记录（head=`db1de44`、dirty=false、6 scenarios / 153 checks） |
@@ -128,7 +125,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 `src/client/ui/**` 与 `theme.ts` 不在基线里，新代码零违规。
 
-### 3.2 Browser lane 覆盖（`npm run test:browser` 在 `49aa202` 上 63 counted / 64 reported、page error 0；最终 layered 在 `3ffb997` 上按同一 floors 通过）
+### 3.2 Browser lane 覆盖（`npm run test:browser` 在 `49aa202` 上 63 counted / 64 reported、page error 0；最终 layered 在 `da6df7b` 上按同一 floors 通过）
 
 | 文件 | line | function | floor（M6 后） |
 |---|---|---|---|
@@ -138,7 +135,7 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | [ui/chip.tsx](../../src/client/ui/chip.tsx) | 100% | 100% | 100 / 100 |
 | [viewer-header.tsx](../../src/client/work-item/viewer-header.tsx) | 98.16% | 92.31% | 98.16 / 92.31 |
 
-`49aa202` 之后只改了采集脚本、证据、文档与 floors；最终 `npm run test:coverage:layered -- --base 59807cc` 在 `3ffb997` 上重跑 browser lane（head 相同、porcelain 空）并复用同一 floors。
+`49aa202` 之后只改了采集脚本、证据、文档与 floors；最终 `npm run test:coverage:layered -- --base 59807cc` 在 `da6df7b` 上重跑 browser lane（head 相同、porcelain 空、dirty=false）并复用同一 floors。
 
 ### 3.3 截图一致性
 
