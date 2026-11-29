@@ -32,9 +32,10 @@ M6 把收件箱与查看器 ⋯ 菜单迁到 [src/client/ui/](../../src/client/u
 | `b407a59` · `9a91ffb` | 结果记录的 390 修复与像素差回写 |
 | `db1de44` `refactor(test): split the viewer occlusion assertion below the CRAP gate` | 遮挡断言拆成小函数，`fallow audit` 回到 introduced/worsened 0 |
 | `da6df7b` `test(e2e): re-record release evidence after the lane assertion refactor` | 评审轮 E2E 记录（head=`db1de44`；被 CI 解锁轮取代） |
-| `（本轮）` `refactor(tools): split the style guard and baseline validation` | `check-ui-style.mjs` 四个超阈值函数拆成小助手；`check-invariants.mjs` 自检箭头拆成命名控制 |
-| `（本轮）` `chore(health): refresh the fallow health baseline` | 只减不增的基线刷新（4 个文件退出、6 个计数下降；CLI 3.43.0） |
-| `（本轮）` 本记录 + E2E 重录 | 把 CI 解锁写回结果，并重录 `tests/e2e/evidence/0.2.0.json` |
+| `5b93771` `refactor(tools): split the style guard below the complexity thresholds` | `check-ui-style.mjs` 四个超阈值函数拆成小助手；`check-invariants.mjs` 自检箭头拆成命名控制 |
+| `395da54` `chore(health): refresh the fallow health baseline (shrink-only)` | 只减不增的基线刷新（4 个文件退出、0 个新增、5 个计数下降 + 1 个严重度降级；CLI 3.43.0） |
+| `7b0cc84` `docs: close KI-72 and record the code-health unblock` | 结果记录与 KI-72 关闭 |
+| `67a520a` `test(e2e): re-record release evidence after the guard and baseline refresh` | 最终 E2E 记录（head=`7b0cc84`、dirty=false、6 scenarios / 153 checks） |
 | 本记录 | `docs(ui-replication): close B2–B5 and write the result back` |
 
 历史备注：`1d3cf83`、`a89eb3e` 的 before 图分别暴露了通知排序抖动与跨会话只读两个采集缺陷；`f2bd887`、`bcfd441` 的 after 图早于复杂度门修复，`731ac4b`/`8777610` 是中间 E2E 记录。它们均已被后续提交重拍/重录，不作为当前证据。
@@ -180,10 +181,10 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 | `npm run test:coverage:layered -- --base 59807cc` | exit 0，140 counted files，line 99.71%（43882/44011）；`ok=true`、`failures=[]`，head `da6df7b`、porcelain 空；browser lane 同 head、dirty=false |
 | `npm run coverage:gaps -- --base 59807cc` | exit 0，`missing covers: none`；`viewer-header.tsx` 93/96/97 是 informational 的 changed-uncovered |
 | `npm run coverage:check` | exit 0 |
-| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`db1de44`、dirty=false） |
+| `npm run test:e2e` | exit 0，6 scenarios / 153 checks；记录 `tests/e2e/evidence/0.2.0.json`（artifact.head=`7b0cc84`、dirty=false） |
 | `npm run fallow:audit -- --base ffd53e3`（PR base） | exit 0；`complexity_introduced=0`、`complexity_worsened=0`（19 条 inherited 被排除）；`scripts/ci/fallow-gate.mjs` 通过 |
-| `npm run fallow:health` | exit 0；162 above threshold（10,058 analyzed），refreshed baseline 全部匹配（4 个文件退出、6 个计数下降，无新增条目） |
-| `npm run gate-artifact -- --base 59807cc` | exit 0，head=`da6df7b`、`diff.sha256=8c6eb627a8e1fa8de8619c8216734fb9c51dba71e1eb38fa56b282894ce91f40`、`diff.bytes=15,455,420`、`porcelain=[]` |
+| `npm run fallow:health` | exit 0；162 above threshold（10,058 analyzed），refreshed baseline 全部匹配（4 个文件退出、0 个新增、5 个计数下降 + 1 个严重度降级；总 finding 255→223） |
+| `npm run gate-artifact -- --base 59807cc` | exit 0，head=`67a520a`、`diff.sha256=552e80ae317872d711c262610a32b9a95f4e8127c8f492eb53cbbac65ab07eea`、`diff.bytes=15,492,169`、`porcelain=[]` |
 | `node tools/check-ui-style.mjs` | exit 0，18 entries / 186 处，`ok` |
 | `node --test tests/client/theme.test.mjs` | exit 0，4/4 |
 | `node --test tests/client/inbox-model.test.mjs` | exit 0 |
@@ -211,7 +212,8 @@ node scripts/evidence/ui-capture.mjs --phase before --interface inbox,viewer \
 
 - **T1 模型紫**：宿主没有该 token，模型标记继续显示为蓝色；登记在 [token-mapping](../design/ui-replication/token-mapping.md) T1。
 - **`inbox.tsx` function 覆盖 91.89%**：主函数与其状态块都被场景覆盖，line 仍是 100%；floor 按实测固定（§3.2）。未覆盖的是少数条件回调，补一个点击路径可继续上调。
-- **分支 `code-health` 既有红**（[KI-72](../KNOWN_ISSUES.md)）：本批 delta 干净——`fallow:audit --base 59807cc` exit 0、85 个变更文件 0 issue、introduced/worsened 全零；`fallow:health` 仍是 exit 1（167 above threshold，与 base `59807cc` 的 167 相同，红在基线本身）。但 PR #89 的 CI 以 `main`（`ffd53e3`）为 base 跑同一命令时仍是 exit 1（5 条 introduced complexity，来自 M2 的守卫脚本与相邻工具函数，早于本批；见 [KI-72](../KNOWN_ISSUES.md)），因此 `code-health` 与依赖它的 `pr-gate` 在 PR 上仍是红；本批 delta 没有新增其中任何一条，也没有在 M6 范围内刷新 health 基线。
+- **`code-health` 已关闭**：PR base `main`（`ffd53e3`）上的 `fallow:audit` 为 0 introduced / 0 worsened，`fallow:health` exit 0（162 above threshold），CI 的 `code-health` 与 `pr-gate` 已 SUCCESS。守卫拆分见 `5b93771`，基线刷新见 `395da54`。
+- **基线刷新的流程例外**：仓库规则要求基线刷新走独立维护 PR、逐条审阅，本轮按用户明确要求“修复 PR #89 遗留问题、直到可 Merge”在本 PR 内完成。刷新是**只减不增**的（4 个文件退出、0 个新增条目、5 个计数下降 + 1 个严重度降级，pinned fallow 3.43.0），并由独立评审逐项复核；这是规则的一次显式用户授权例外，不是新的默认做法。
 - **`panel.tsx` 体积**：34,102 B（M5 记录），本批未改，仍越 30 KB 警戒。
 - **采集 lane 的状态依赖**：截图对宿主会话标题、通知排序与焦点位置敏感，本批用四处补丁固定；后续改 fixture 或宿主栏行为时先重放 before/after。
 
