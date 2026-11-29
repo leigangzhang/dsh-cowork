@@ -6,7 +6,7 @@
 
 - 读者前提：了解 React + TypeScript、pnpm workspace、Cordis 插件模型；不需要先读完 deepseek-harness 源码。
 - 读完得到：能画出「Host 会话事件 → 浏览器 boot → 模块系统 → Cordis loader → slot 树 → React 像素」的完整链路；能按生命周期新增或修改一个 UI 特性，并跑对相应检查。
-- 最常见失败与恢复：新增 client 插件漏掉三个注册面之一，表现为 build/typecheck/boot 的不同阶段报错；恢复步骤见[第 7 章](#7-常见失败与恢复速查)。样式不达标通常先红在 `pnpm run test:gui` 的样式 guard；恢复先改用共享 token，见[第 5 章](#5-阶段四测试与验收)。
+- 最常见失败与恢复：新增 client 插件漏掉三个注册面之一，表现为 build/typecheck/boot 的不同阶段报错；恢复步骤见[第 7 章](#7-常见失败与恢复速查)。样式不达标通常先红在 `pnpm run test:gui` 的样式 guard；恢复先改用共享 token，见[第 5 章](#5-阶段四测试评审与验收)。
 
 命令证据声明：文中命令均核对自 `dsh-v0.2.2-rc.2` 检出版本的 `package.json`、`docs/development.md`、`docs/testing.md` 与包 README；本次任务未在该仓库重跑整条 build/test 链，已实际执行的只读核对单独标注。将命令用于真实开发前，在 deepseek-harness 仓库内先跑该仓库自己的最小检查。
 
@@ -16,25 +16,25 @@
 
 ```mermaid
 flowchart LR
-  A[阶段一<br>理解产品与设计系统] --> B[阶段二<br>架构设计<br>事件到像素]
+  A[阶段一<br>设计系统与设计判断] --> B[阶段二<br>架构设计<br>事件到像素]
   B --> C[阶段三<br>实现与联调]
-  C --> D[阶段四<br>测试与验收]
+  C --> D[阶段四<br>测试 / 评审 / 验收]
   D --> E[阶段五<br>文档与发布]
   E --> F[阶段六<br>回归与复盘]
-  A -.产出.-> A1[视觉规范/组件目录]
+  A -.产出.-> A1[视觉规范/组件目录/规则 owner]
   B -.产出.-> B1[分层图/Slot 树/数据流]
   C -.产出.-> C1[插件包/组件/样式/i18n]
-  D -.产出.-> D1[test:gui 绿 + test:web 快照]
+  D -.产出.-> D1[test:gui 绿 + 视觉评审记录 + 验收结论]
   E -.产出.-> E1[doc-sync 绿 + 包发布检查]
   F -.产出.-> F1[Agent Note 与复盘]
 ```
 
 | 阶段 | 要回答的问题 | 关键输入 | 关键出口 |
 |---|---|---|---|
-| 1 设计系统 | 用什么 token、圆角、海拔、菜单材质、组件资产 | `docs/web-styling.md`、`docs/ui-radius.md`、`packages/client/ui-theme`、`ui-primitives` | 视觉契约与组件选择 |
+| 1 设计系统 | 用什么 token、圆角、海拔、菜单材质、组件资产，以及按什么设计判断选择 | `docs/web-styling.md`、`docs/ui-radius.md`、`.agents/skills/dsh-client-ui-ux/SKILL.md`、`ui-primitives` | 视觉契约、组件选择与设计判断 |
 | 2 架构设计 | 数据怎么从 Host 到像素，扩展点在哪 | `docs/subsystems/web-client.md`、`slots.md`、`conversation.md` | 分层图、slot 树、数据流 |
 | 3 实现与联调 | 新特性放在哪个包、注册哪些面、怎么写样式 | `packages/client/AGENTS.md`、`packages/README.md`、`packages/bundle/web-app/*` | 新 client 包或新组件 + `dev:web` 可见 |
-| 4 测试与验收 | 内环测试、浏览器快照、样式 guard 是否绿 | `packages/client/AGENTS.md`、`docs/testing.md`、`ui-theme/tests/*` | `test:gui` 绿、`DSH_SNAPSHOT=replay test:web` 绿 |
+| 4 测试/评审/验收 | 内环测试、浏览器快照、样式 guard 是否绿；整页视觉关系是否成立；390px 与状态验收是否通过 | `packages/client/AGENTS.md`、`docs/testing.md`、`docs/ui-design-review-cases.md`、`docs/cookbook/reviewing-ui-design.md`、`.agents/skills/dsh-responsive-ui/SKILL.md` | `test:gui` 绿、`DSH_SNAPSHOT=replay test:web` 绿、视觉评审记录、designer/product 审批 |
 | 5 文档与发布 | 文案是否本地化、文档是否同步、包是否可发布 | `docs/AGENTS.md`、`scripts/verify-client-ui-i18n.ts`、`publint` | `doc-sync` 绿、发布视图闭合 |
 | 6 回归与复盘 | 非平凡改动的决策是否落盘 | `.agents/notes/README.md` | Agent Note |
 
@@ -117,6 +117,33 @@ flowchart LR
 | 图标与品牌 | `icons/*`、`FishLogo`、`BrandWordmark`、`FileTypeIcon`、权限字形、插件 artwork |
 
 易混对：`Tag` 是只读徽章，`Pill` 是可选中胶囊；`Pill` 是互相独立的 chips，`SegmentedControl` 是互斥 tablist；`DisclosureRow` 是 24px 并排布局，不是卡片。
+
+### 2.5 设计判断与规则 owner
+
+UI 开发入口是 `.agents/skills/dsh-client-ui-ux/SKILL.md`。设计阶段先按改动影响面选择检查力度，再按决策类型选规则 owner；常规改动不需要完整设计审计。
+
+| 改动 | 必须做的检查 | 额外记录 |
+|---|---|---|
+| 本地文案、图标复用、颜色或间距 | 打开实际页面，检查受影响元素、相邻元素与相关状态；跑相关测试 | 简要报告结果与缺口；默认不需要 plan、轴线图、场景清单、源码快照或截图报告 |
+| 页面布局、共享组件、全局样式 | 追踪受影响消费者，检查不同布局/内容/状态变体在整页中的表现 | 简要声明 scope；需要说明或回归风险时保留起始版本与可比较截图 |
+| 显式全面评审 | 覆盖约定区域与相关状态，区分「已检查无问题」「缺陷」「未检查」 | 使用 `docs/cookbook/reviewing-ui-design.md` 做覆盖记录、发现与证据 |
+
+按决策类型选 owner，而不是默认加载所有参考：
+
+| 决策 | owner |
+|---|---|
+| 共享轴、文字起点、居中、树缩进、完整 icon box | `dsh-client-ui-ux/references/alignment.md` |
+| 语义分组、内外 gap、重复节奏、分区 | `dsh-client-ui-ux/references/spacing.md` |
+| 图标选择与 icon button、可访问标签、焦点 | `dsh-client-ui-ux/references/icons.md` |
+| 颜色、排版与既有处理 | `dsh-client-ui-ux/SKILL.md#visual-foundation`；token 归 `docs/web-styling.md` |
+| 组件几何、嵌套轮廓、状态填充 | `dsh-client-ui-ux/SKILL.md#component-geometry`；值归 `docs/ui-radius.md` |
+| 反馈生命周期、loading、浮层、滚动、平台窗口 | `dsh-client-ui-ux/SKILL.md#interaction-and-feedback`；失败保证归 `dsh-error-handling` |
+| 响应式、移动交互、截断、icon-only | `.agents/skills/dsh-responsive-ui/SKILL.md` |
+| 官方插件 artwork 与功能预览 | `.agents/skills/dsh-official-plugin-artwork/SKILL.md` |
+| 文案、locale 归属、组件语义 | `dsh-prose-standard`、locale owner、`ui-primitives` catalog |
+| 密度、层级、组合状态、组件选择 | `docs/ui-design-review-cases.md` 第 3–6 节 |
+
+设计基线：复用 token 与完整处理；颜色两主题都验；新增或改动的 feature CSS 字重 ≤500；用 theme 排版角色再参考页面 scale；13px 是既定行/细节尺寸；图标与相邻文本用同一前景。反馈按生命周期选：瞬态用 `shell.overlay` 上的 Toast，失败操作保留可见数据，查询/字段错误用原位 notice，列表加载用 skeleton、页面加载用 spinner，浮层必须能关闭、贴边留 margin、需要时 portal 逃逸裁剪。
 
 ## 3 阶段二：架构设计——从会话事件到像素
 
@@ -350,7 +377,7 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 
 `dev:web` 的 Host 从源码运行，浏览器加载的是构建产物；watcher 按 mtime/ctime/size 轮询并通过 `/plugins/events` SSE 推 `graph`/`rebuilt` 帧。HMR 是粗粒度重载：React 组件 state 丢失，session/workspace/connection 状态保留；失败不回滚旧 bundle，失败项在 Settings → Plugins → Plugin list 可重试。
 
-## 5 阶段四：测试与验收
+## 5 阶段四：测试、评审与验收
 
 ### 5.1 测试梯队
 
@@ -375,14 +402,78 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 | color-token guard | 特性样式表引用静态色板，或使用 hex/颜色函数/`white`/`black` 字面量；特性脚本引用静态色板 |
 | menu-surface guard | 自定义 `role="menu"/"listbox"` 不包 `MenuSurface`；feature/platform CSS 覆盖菜单 fill/backdrop-filter |
 
-### 5.3 验收清单
+### 5.3 视觉评审
+
+自动化 guard 只能证明 token 合法，不能证明整页关系成立。`docs/ui-design-review-cases.md` 拥有评审原则与案例，`docs/cookbook/reviewing-ui-design.md` 拥有全面评审工作流；两者先于实现和交付生效。
+
+评审基线先把适用规则合在一起，再判断组装后的界面是否传达了关系：
+
+| Owner | 评审贡献 | 跨页比较 |
+|---|---|---|
+| `ui-radius.md` | 角色先于尺寸；inset/flush/独立子卡；曲线与例外 | 外壳、字段、hover fill、指示器、裁剪边一起看 |
+| `web-styling.md` | 语义色、排版对、hairline、海拔、菜单材质、动效 | 同角色表面、两主题、Desktop 原生背板 |
+| `dsh-client-ui-ux` | 组件复用、层级、loading、反馈归属、窗口 clearance | loaded/empty/error 与真实周边页面 |
+| `dsh-responsive-ui` | 空间分配先于截断、输入能力、焦点与主操作可达 | 宽/窄、键盘/触摸同一任务 |
+| `dsh-official-plugin-artwork` | 插件 artwork 语义、光学平衡、透明区 | 列表与详情语境；动作图标独立 |
+| `dsh-error-handling` | 可见失败、保留有效状态、安全下一步 | 字段修正/操作失败/查询失败 |
+| `ui-primitives` catalog + 包 README | 既有变体、焦点/交互、特性要求 | 目标组件角色 vs 相似替代品 |
+
+评审优先级固定：对齐与空间分组最先，然后密度、层级、状态、组件选择、图标光学、几何。发现必须写成可观察关系，例如「title 与首个 action 的 gap 小于 action 内部 gap，title 在视觉上粘到了第一个 action」，而不是「间距看起来不对」或「都用了 token」。
+
+| 优先级 | 判断对象 | 失败模式 |
+|---|---|---|
+| 对齐 | 文字起点、icon 中心、控件边缘、重复动作列 | 同角色共享轴断裂；独立 role 被强行对齐 |
+| 空间分组 | label 到内容、item 到 item、group 到 group、section 到 section | 内 gap ≥ 外 gap；层级被压平 |
+| 密度 | 可用空间分配给任务内容，而不是到处减 gap 或字号 | 过度压缩或过度稀疏 |
+| 层级 | 下一个阅读/决策步骤是否可见 | 用五种强调同时堆在标题上；有效文本难读 |
+| 状态 | selected/hover/focus/disabled/expanded 同时出现的区分 | hover 行比选中行更像选中；focus 被 selection 吞掉 |
+| 组件选择 | 由交互语义选组件，再让 peers 视觉一致 | 几何相似导致导航/toggle/checkbox 混用 |
+| 图标光学 | 图标与相邻文本的前景、重心、尺寸适配 | 局部补偿字形导致另一角色错位 |
+| 几何 | 半径、曲线、inset、材质、状态填充一起看 | 同半径数字不同高度仍不协调；hover 改变可见轮廓 |
+
+评审 scope 按视觉影响选，而不是按文件数或包边界：
+
+| 改动 | 最小检查范围 |
+|---|---|
+| 本地文案/图标/颜色/间距 | 读取所在页或模态；检查 owning group、相邻 group 与共享轴/角色的 peers，包括远处 peers |
+| 页面/表单/卡片布局，新页面/模态 | 整页或整个模态，含滚动与展开内容 |
+| 共享组件 | 追踪所有消费者，在装配语境中检查每个不同布局/内容/状态变体 |
+| 全局排版/token/样式 | 映射受影响组件族与页面布局，按族展开覆盖 |
+| 行为变化但样式不变 | 检查能改变可见关系的状态：loading/error/disabled/expanded/focus |
+
+全面评审按「整页 → 组间 → 组内」三遍走，并用关系清单记录覆盖：`Page or dialog and entry / Semantic groups and cross-group relationships / Inspected conditions / Finding and owner / Evidence after correction / Uninspected`。普通改动不需要覆盖表，但必须报告结果与未检查项。
+
+证据规则：实际应用截图是主证据，production-component fixture 只覆盖其渲染条件；before/after 必须保持 content/theme/locale/viewport/zoom/device scale/state/content anchor 一致，before 必须在编辑前保留且包含未提交工作，不能事后用 fixture 冒充 before。颜色/状态/图标必须两主题与真实尺寸检查；尺寸、焦点、draft、dismissal 与主操作可达在布局变化后复查。
+
+### 5.4 验收
+
+通过标准不是「截图好看」，而是行为验收与视觉验收叠加：
+
+| 维度 | 通过标准 |
+|---|---|
+| 最小视口 | 390 CSS px 下无意外重叠、裁剪、页面级横向滚动或不可达主操作；低于 390px 可放宽 |
+| 决策顺序 | 先调整空间分配或换行，再截断/icon-only/移入 More；主操作与主状态不得被省略；不靠全局裁剪、统一缩字号或缩小点击目标 |
+| 截断与标题 | 截断内容必须能在次级页面或菜单看到；错误与关键信息不截断；页面标题优先完整显示，动作区可换行 |
+| icon-only | 图标含义清楚或用户熟悉，且 hover 有 tooltip；「More account information」这类导航不缩成 icon |
+| 移动 hover | CSS hover 在 `@media (hover: hover)` 下；JS hover 忽略 touch 事件；无 hover 时动作仍可见或经显式控件可达；selected/expanded/enabled/pressed/focus 不受 hover 能力影响 |
+| 移动 tooltip | 仅动作名/快捷键的辅助 tooltip 在移动端不显示；补充解释类 tooltip 支持 tap-to-show |
+| 移动键盘 | 移动端不自动拉起输入键盘，除非产品明确要求 |
+| 输入能力与字段 | 用 `(pointer: coarse)`/`(hover: none)`/宽度查询，不解析 UA；coarse 指针下文本字段取 16px 下限防 iOS 缩放 |
+| 视觉评审 | 5.3 的评审关系成立；两主题、约束宽度、长内容、相关状态与整页上下文都查过 |
+| 审批 | 明显用户可感知的 UI/交互改动必须获得 designer 或 product review；没有该角色时申请指定 reviewer |
+
+交付时区分：自动化元数据检查、行为测试、人工视觉检查三类证据；区分「已检查无问题」「缺陷」「未检查」。缺失必需场景时写明缺什么、为什么、下一步怎么验，不得宣称完整验收。
+
+### 5.5 验收清单
 
 1. `pnpm run test:gui` 绿。
 2. 涉及可见 assembled 输出时，`DSH_SNAPSHOT=replay pnpm run test:web` 绿；更新期望前看过 diff。
 3. 新 client 包三个注册面齐全，`typecheck`/`build` 绿。
 4. `pnpm run verify-client-ui-i18n` 绿，无硬编码产品文案。
 5. 样式 guard 绿；`docs/web-styling.md`、`docs/ui-radius.md` 被影响时同步更新。
-6. 包发布面闭合：`files` 覆盖每个相对 runtime import 与产出 asset；需要构建产物的检查先 `pnpm run build`。
+6. 视觉评审按 5.3 scope 走过，普通改动报告结果与缺口，全面评审有覆盖记录。
+7. 验收按 5.4 维度通过，含 390px、两主题、状态、移动 hover/tooltip/keyboard 与 designer/product 审批。
+8. 包发布面闭合：`files` 覆盖每个相对 runtime import 与产出 asset；需要构建产物的检查先 `pnpm run build`。
 
 ## 6 阶段五：文档与发布
 
@@ -430,6 +521,8 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 | 共享原子 | `packages/client/ui-primitives/src/*` |
 | 状态引擎 | `packages/client/store/src/*` |
 | 文档规范 | `docs/web-styling.md`、`docs/ui-radius.md`、`docs/ui-design-review-cases.md`、`docs/subsystems/web-client.md`、`docs/subsystems/slots.md`、`docs/subsystems/conversation.md` |
+| 评审工作流 | `docs/cookbook/reviewing-ui-design.md`、`docs/ui-design-review-cases.md` |
+| 设计/评审技能 | `.agents/skills/dsh-client-ui-ux/SKILL.md` 及其 `references/`、`.agents/skills/dsh-responsive-ui/SKILL.md`、`.agents/skills/dsh-error-handling/SKILL.md`、`.agents/skills/dsh-official-plugin-artwork/SKILL.md` |
 | 新包登记 | `packages/bundle/web-app/cordis.patch.yml`、`packages/bundle/web-app/package.json`、`tsconfig.client.json` |
 | 样式 guard | `packages/client/ui-theme/tests/*.client.spec.ts` 与 `tests/expected/*.expected.json` |
 
@@ -446,4 +539,6 @@ pnpm --filter <pkg> bundle    # 探活 dsh web server 前先重建该包；regis
 | Conversation Definition | 把 Session 事件折叠成 target 节点状态的注册物 |
 | target | Chat/Trajectory 等由 View Definition 物化的会话视图 |
 | Remote waterfall | Host 作用域事件下发给 Client 的等待/响应通道 |
+| impact scope | 按视觉影响选择的评审范围：本地组/整页/共享消费者/全局样式/行为状态 |
+| review baseline | 把 radius、styling、UIUX、responsive、artwork、error、primitives 规则合并后再评审整页关系 |
 | HMR | client bundle 重建后的页面内刷新，粗粒度重载 |
