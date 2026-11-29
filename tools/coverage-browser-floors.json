@@ -15,7 +15,7 @@
     },
     "src/client/inbox.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 91.43
+      "functionCoverage": 91.89
     },
     "src/client/index.tsx": {
       "lineCoverage": 100,
