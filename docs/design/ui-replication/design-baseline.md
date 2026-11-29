@@ -66,18 +66,26 @@ as-is 截图：[topic-reminder-demo.png](../inbox/assets/topic-reminder-demo.png
 
 两处界面：右侧栏工作项列表，以及挂在会话区 View 标签上的查看器（纸面 + 工具栏 + 批注栏 + 附件）。查看器内部已实现 Markdown 阅读/源码切换、块级与选区批注、附件双向管线、跨会话只读。
 
+M1 起列表与批注栏已迁到 [src/client/ui/](../../../src/client/ui/) 的共享原语；查看器内部（纸面、编辑器、附件、批注投递）仍用本界面自有实现。
+
 | 代码入口 | 拥有 |
 |---|---|
-| [src/client/work-item/panel.tsx:408](../../../src/client/work-item/panel.tsx#L408) | `WorkItemViewer`：加载/空/错误/冲突态、纸面与工具栏装配 |
-| [src/client/work-item/list.tsx:851](../../../src/client/work-item/list.tsx#L851) | `WorkItemList`：搜索、待确认合并、已完成折叠卡 |
-| [src/client/work-item/rail.tsx:544](../../../src/client/work-item/rail.tsx#L544) | `CommentRail`：两级批注栏（列表 ↔ 单条会话） |
+| [src/client/work-item/panel.tsx:408](../../../src/client/work-item/panel.tsx#L408) | `WorkItemViewer`：加载/空/错误/冲突态、纸面与工具栏装配（未迁移） |
+| [src/client/work-item/list.tsx:851](../../../src/client/work-item/list.tsx#L851) | `WorkItemList`：搜索、待确认合并、已完成折叠卡；**已迁移**到 `Card`/`Chip`/`Button`/`IconButton`/`Field`+`Input`/`Skeleton`/`EmptyState`，`data-testid` 与 `data-*` 契约不变 |
+| [src/client/work-item/rail.tsx:544](../../../src/client/work-item/rail.tsx#L544) | `CommentRail`：两级批注栏；**已迁移**（`Button` 承担抽屉关闭与返回列表） |
+| [src/client/work-item/thread-list.tsx:141](../../../src/client/work-item/thread-list.tsx#L141) | 批注栏列表级：筛选、已解决摘要、`Menu` 排序触发器（M1 新增「按时间排序」，默认仍按位置） |
+| [src/client/work-item/thread-card.tsx:232](../../../src/client/work-item/thread-card.tsx#L232) | 批注卡：`Card`/`Chip`/`Badge`/`Button`；锚点 chip 与模型生成徽章走共享层 |
+| [src/client/theme.ts:1](../../../src/client/theme.ts#L1) | 主题层：18 个语义角色 + 半径 → 宿主 `--dsw-alias-*`，暗色只换 fallback |
+| [src/client/ui/styles.ts:1](../../../src/client/ui/styles.ts#L1) | 共享组件样式表：别名层 + `cwk-menu`/`cwk-tip`/`cwk-menu-trigger`，内联进面板与查看器两张表 |
+| [src/client/work-item/styles.ts:33](../../../src/client/work-item/styles.ts#L33) | `WORK_ITEM_CSS`：`--cwi-*` 现在是 `--cwk-*` 的薄别名；亮色 hex 与暗色覆盖块已删除 |
+| [src/client/styles.ts:31](../../../src/client/styles.ts#L31) | 面板样式；列表在面板内的样式；查看器样式独立于面板表 |
 | [src/client/work-item/view-registration.ts:29](../../../src/client/work-item/view-registration.ts#L29) | `bindWorkItemView`：挂进宿主 `conversation.view` |
-| [src/client/work-item/styles.ts:33](../../../src/client/work-item/styles.ts#L33) | `WORK_ITEM_CSS`：本界面自有 `--cwi-*` 刻度（亮色 hex，暗色走宿主别名） |
-| [src/client/styles.ts:31](../../../src/client/styles.ts#L31) | 列表在面板内的样式；查看器样式独立于面板表 |
 
 现有设计文档：[work-item-artifact-viewer.md](../work-item/work-item-artifact-viewer.md)、[work-item-frontend.md](../work-item/work-item-frontend.md)、[work-item-backend.md](../work-item/work-item-backend.md)、[work-item-main-view-tab.md](../work-item/work-item-main-view-tab.md)、[work-item-rail-and-annotation.md](../work-item/work-item-rail-and-annotation.md)、[wysiwyg-markdown-editor.md](../work-item/wysiwyg-markdown-editor.md)、[attachment-pipeline.md](../work-item/attachment-pipeline.md)、[annotation-prompt-ux.md](../work-item/annotation-prompt-ux.md)；视觉基线 [visual-acceptance.md](../work-item/visual-acceptance.md)（仅本界面）。交接记录：[WORK_ITEM_HANDOFF.md](../../handoff/WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](../../handoff/WORK_ITEM_RESULT.md)。
 
-as-is 截图：[work-item-main-tab-demo.png](../work-item/assets/work-item-main-tab-demo.png)（3840×1800）· [批注栏](../work-item/assets/annotation-rail-demo.png) · [Markdown 阅读](../work-item/assets/wysiwyg-editor-demo.png) · [附件管线](../work-item/assets/attachment-pipeline-demo.png) · [查看器总览](../work-item/assets/work-item-demo.png)。
+as-is 截图（运行态实拍，M1 采集）：[列表 1280 亮](assets/m1/work-item-list-1280-light.png) · [列表 1024 亮](assets/m1/work-item-list-1024-light.png) · [列表 768 亮](assets/m1/work-item-list-768-light.png) · [列表 390 亮](assets/m1/work-item-list-390-light.png) · [列表 1280 暗](assets/m1/work-item-list-1280-dark.png) · [批注栏 1280 亮](assets/m1/comment-rail-1280-light.png) · [批注栏 1024 亮](assets/m1/comment-rail-1024-light.png) · [批注栏 768 亮](assets/m1/comment-rail-768-light.png) · [批注栏 390 亮](assets/m1/comment-rail-390-light.png) · [批注栏 1280 暗](assets/m1/comment-rail-1280-dark.png)。场景与参数见 [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)。
+
+目标对照（交互稿导出，非 as-is）：[work-item-main-tab-demo.png](../work-item/assets/work-item-main-tab-demo.png)（3840×1800）· [批注栏](../work-item/assets/annotation-rail-demo.png) · [Markdown 阅读](../work-item/assets/wysiwyg-editor-demo.png) · [附件管线](../work-item/assets/attachment-pipeline-demo.png) · [查看器总览](../work-item/assets/work-item-demo.png)。
 
 ### 2.4 项目记忆
 
@@ -109,11 +117,11 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 
 | 阶段 | 交付 | 拥有的规则 |
 |---|---|---|
-| M0（本次） | 本页 + 四个子计划 + [docs/ui.md](../../ui.md) + [ui skill](../../../.agents/skills/ui/SKILL.md) | 源地图、缺口、口径 |
-| M1 | 四界面 token 迁移 | [token-mapping.md](token-mapping.md) |
-| M2 | 控件收敛为项目原语 | [components.md](components.md) |
-| M3 | 规则变可执行守卫 | [style-guard.md](style-guard.md) |
-| M4 | 试点迁移 + 评审验收闭环 | [review-acceptance.md](review-acceptance.md) |
+| M0（已完成） | 本页 + 四个子计划 + [docs/ui.md](../../ui.md) + [ui skill](../../../.agents/skills/ui/SKILL.md) | 源地图、缺口、口径；结果见 [M0 结果](../../handoff/UI_REPLICATION_M0_RESULT.md) |
+| M1（已完成） | token 层 `theme.ts` + `src/client/ui/` 九个原语 + 工作项两界面试点迁移 | [token-mapping.md](token-mapping.md)、[components.md](components.md)；结果见 [M1 结果](../../handoff/UI_REPLICATION_M1_RESULT.md) |
+| M2（已完成） | 样式守卫 `tools/check-ui-style.mjs` + 评分基线棘轮 | [style-guard.md](style-guard.md)；结果见 [M2 结果](../../handoff/UI_REPLICATION_M2_RESULT.md) |
+| M3（已完成） | 评审/验收流程接入 code-review、pr-description、AgentTeams 与截图矩阵 | [review-acceptance.md](review-acceptance.md)；结果见 [M3 结果](../../handoff/UI_REPLICATION_M3_RESULT.md) |
+| M4（本次） | 试点收口：违规数/browser 覆盖/截图一致项统计、本页回写、迁移 backlog | 验收与评审规则沿用 review-acceptance；结果与 backlog 见 [M4 结果](../../handoff/UI_REPLICATION_M4_RESULT.md) · [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) |
 
 顺序不可颠倒的理由：守卫要检查的规则由 M1/M2 定形；先写守卫会把当前存量钉成制度。
 
@@ -121,18 +129,19 @@ as-is 截图：[memory-demo.png](../memory/assets/memory-demo.png)（2560×1800�
 
 | id | 缺口 | 证据 | 去向 |
 |---|---|---|---|
-| G1 | 运行态 as-is 截图：工作项两处已采集（M1），主题页 / 收件箱 / 项目记忆仍只有交互稿导出 | §3；[assets/m1/](assets/m1/) 十张运行态图 + [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)；其余界面仍是 `docs/design/*/assets/*.png` | 部分关闭；剩余三界面在 M4 试点前按 §3 采集，[review-acceptance.md](review-acceptance.md) 判红 |
-| G2 | 主题页与收件箱没有共享视觉基线；只有工作项有 | [visual-acceptance.md](../work-item/visual-acceptance.md) 标题写明只拥有工作项 | M1 抽公共画板与测量口径，三界面共用 |
-| G3 | 工作项亮色主题不吃宿主 token：`--cwi-*` 亮色是本地 hex，暗色才走 `--dsw-alias-*` | [work-item/styles.ts:38-70](../../../src/client/work-item/styles.ts#L38-L70) 对 [:73-100](../../../src/client/work-item/styles.ts#L73-L100) | [token-mapping.md](token-mapping.md) |
-| G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | `cw-*` 与 `cwi-*` 两套类名前缀并存；宿主 `ui-primitives` 不能运行时 import | [components.md](components.md) |
-| G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | 计数与命令在 [style-guard.md](style-guard.md) §6；`tools/workflow.json` 的 forbidden-regex 指向 Markdown 与全仓库冲突标记/密钥，`source-hygiene` 只查 `console`、`debugger`、`@ts-ignore` | [style-guard.md](style-guard.md) |
-| G6 | 项目记忆只有 tab 与占位文案，无实现 | [panel.tsx:619-621](../../../src/client/panel.tsx#L619-L621)；服务端 [memory.ts](../../../src/domains/memory/memory.ts) 已就绪 | 实现类工作，M4 试点；不在 M1–M3 的样式范围 |
-| G7 | 评审与验收没有单一规则：工作项有验收清单，四界面共用的"谁的证据、怎么判红"缺失 | [visual-acceptance.md](../work-item/visual-acceptance.md) §9–§10 只覆盖工作项 | [review-acceptance.md](review-acceptance.md) |
-| G8 | 设计源分散：PLAN-V0.2、feature 设计记录、交互稿、代码四者的先后顺序此前没有成文 | 各文档各写一段界面现状，没有统一裁定规则 | 本页 §1 |
+| G1 | 运行态 as-is 截图：工作项两处已采集（M1），主题页 / 收件箱 / 项目记忆仍只有交互稿导出 | §3；[assets/m1/](assets/m1/) 十张运行态图 + [M1 结果 §2.1](../../handoff/UI_REPLICATION_M1_RESULT.md)；其余界面仍是 `docs/design/*/assets/*.png` | **部分关闭**（不得写成已全部关闭）；剩余三界面与 before/after 见 [KI-65](../../KNOWN_ISSUES.md) |
+| G2 | 主题页与收件箱没有共享视觉基线；只有工作项有 | [visual-acceptance.md](../work-item/visual-acceptance.md) 写明只拥有工作项；[review-acceptance.md](review-acceptance.md) §3 已给出四界面共用的画板/容差口径 | 未关闭：共用口径已落地，面板与收件箱的逐界面几何基线仍缺，见 [KI-65](../../KNOWN_ISSUES.md) |
+| G3 | 工作项亮色主题不吃宿主 token：`--cwi-*` 亮色是本地 hex，暗色才走 `--dsw-alias-*` | M1 已把亮色 hex 块换成 `--cwk-*` 别名并删除暗色覆盖块（[work-item/styles.ts:34](../../../src/client/work-item/styles.ts#L34) 起） | **已关闭**（M1，见 [M1 结果 §1](../../handoff/UI_REPLICATION_M1_RESULT.md)） |
+| G4 | 控件各自手写：tab、卡片、chip、⋯ 菜单、按钮、提示条在面板与工作项各有一套；没有项目原语层 | 工作项列表与批注栏已用上共享原语；面板（`panel.tsx`/`list.tsx`/`inbox.tsx`）仍是 `cw-*` 手写，两套前缀继续并存 | **部分关闭**（M1 试点）；面板与收件箱的迁移在 [M4 交接](../../handoff/UI_REPLICATION_M4_HANDOFF.md) backlog |
+| G5 | 样式规则没有门禁：`npm run check` 不检查 `src/client/**` 的样式字面量 | `npm run check` 现在跑 `client-style-guard`（[tools/check-ui-style.mjs](../../../tools/check-ui-style.mjs)），C1–C6 + 三条焦点/动效规则 gated，棘轮 19 条/191 处 | **已关闭**（M2） |
+| G6 | 项目记忆只有 tab 与占位文案，无实现 | [panel.tsx:619-621](../../../src/client/panel.tsx#L619-L621)；服务端 [memory.ts](../../../src/domains/memory/memory.ts) 已就绪 | 未关闭：实现类工作，不在本工作流范围，见 [KI-66](../../KNOWN_ISSUES.md) |
+| G7 | 评审与验收没有单一规则：工作项有验收清单，四界面共用的"谁的证据、怎么判红"缺失 | [review-acceptance.md](review-acceptance.md) 现拥有证据分级、矩阵、容差、finding 格式与十条判红；code-review / pr-description / AgentTeams 已接入 UI evidence 要求 | **已关闭**（M3） |
+| G8 | 设计源分散：PLAN-V0.2、feature 设计记录、交互稿、代码四者的先后顺序此前没有成文 | 各文档各写一段界面现状，没有统一裁定规则 | **已关闭**（M0，§1 权威顺序；PLAN-V0.2 只作历史在五处成文） |
 
 活动记录（`activity`）tab 同样只有占位，但它不在本次四界面范围内，不登记为缺口。
 
 ## 6 未决项
 
-- G3 的别名族选择（`--dsw-alias-brand-primary` 还是 `--dsw-alias-state-business-primary`）需要在 M1 用编辑器实测两主题后定；现有暗色映射用的是后者（[work-item/styles.ts:83](../../../src/client/work-item/styles.ts#L83)），默认沿用它。
-- G1 的采集依赖真实宿主与 Chromium；本机能否稳定跑通浏览器 lane 到四界面，M1 开工前先用一条命令验证，不通过先修 lane。
+- 强调色别名族：M1 沿用既有暗色映射的 `--dsw-alias-state-business-primary`，没有做两主题实测对比；重估触发写进 [KI-67](../../KNOWN_ISSUES.md)。
+- 宿主 token 名仍未核实：elevation（T2）与完整 `--dsw-radius-*` 刻度（T3）、模型紫（T1）——本仓库看不到宿主 `ui-theme` 源码，见 [KI-67](../../KNOWN_ISSUES.md)。
+- 运行态截图的补齐与 before/after 见 [KI-65](../../KNOWN_ISSUES.md)；面板/收件箱迁移与菜单打开态见 [KI-68](../../KNOWN_ISSUES.md)。

@@ -18,6 +18,7 @@
 | M1 token 层与公共组件试点迁移 | [UI_REPLICATION_M1_RESULT.md](UI_REPLICATION_M1_RESULT.md) |
 | M2 UI 样式 guard 与 baseline | [UI_REPLICATION_M2_RESULT.md](UI_REPLICATION_M2_RESULT.md) |
 | M3 评审与验收流程落地 | [UI_REPLICATION_M3_RESULT.md](UI_REPLICATION_M3_RESULT.md) |
+| M4 试点迁移收口与设计源回写 | [UI_REPLICATION_M4_RESULT.md](UI_REPLICATION_M4_RESULT.md) · [M4 交接与下一批 backlog](UI_REPLICATION_M4_HANDOFF.md) |
 
 ## 代码健康度与模块结构（2026-11-13）
 
