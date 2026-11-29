@@ -289,6 +289,130 @@ function isMotion(prop, value) {
   return !MOTION_VALUE.test(value.trim())
 }
 
+/** `raw-color` for one declaration; token files own raw colours. */
+function colorViolation(file, line, selector, prop, value, tokenFile) {
+  if (tokenFile) return null
+  const literals = colorLiterals(value)
+  return literals.length === 0
+    ? null
+    : { file, line, rule: 'raw-color', selector, declaration: `${prop}: ${literals[0]}` }
+}
+
+/** `radius` for one declaration; only a non-token `border-radius` is a hit. */
+function radiusViolation(file, line, selector, prop, value) {
+  if (prop !== 'border-radius') return null
+  return NONZERO_NUMBER.test(stripVarFallbacks(value).trim())
+    ? { file, line, rule: 'radius', selector, declaration: `${prop}: ${value}` }
+    : null
+}
+
+/** `font-weight` above 500 for one declaration. */
+function weightViolation(file, line, selector, prop, value) {
+  if (prop !== 'font-weight') return null
+  return isHeavyWeight(value)
+    ? { file, line, rule: 'font-weight', selector, declaration: `${prop}: ${value}` }
+    : null
+}
+
+/** `important` for one declaration. */
+function importantViolation(file, line, selector, prop, value) {
+  return value.includes('!important')
+    ? { file, line, rule: 'important', selector, declaration: `${prop}: ${value}` }
+    : null
+}
+
+/** `dsw-token` for one declaration that defines the host namespace. */
+function dswViolation(file, line, selector, prop, value) {
+  return prop.startsWith('--dsw-')
+    ? { file, line, rule: 'dsw-token', selector, declaration: `${prop}: ${value}` }
+    : null
+}
+
+/** Every declaration-level rule for one declaration, in rule-id order. */
+function declarationViolations(context) {
+  const { file, line, selector, prop, value, tokenFile } = context
+  return [
+    colorViolation(file, line, selector, prop, value, tokenFile),
+    radiusViolation(file, line, selector, prop, value),
+    weightViolation(file, line, selector, prop, value),
+    importantViolation(file, line, selector, prop, value),
+    dswViolation(file, line, selector, prop, value),
+  ].filter((violation) => violation !== null)
+}
+
+/** Remember the first motion declaration of the module. */
+function rememberMotion(state, line, selector, parsed) {
+  if (state.firstMotion !== null) return
+  if (!isMotion(parsed.prop, parsed.value)) return
+  state.firstMotion = { line, selector, declaration: `${parsed.prop}: ${parsed.value}` }
+}
+
+/** Declaration violations of one block, plus its first motion declaration. */
+function scanDeclarations(context) {
+  const found = []
+  for (const decl of context.block.decls) {
+    const parsed = splitDeclaration(decl.text)
+    if (parsed === null) continue
+    const line = lineOf(context.text, context.block.base + decl.start)
+    found.push(...declarationViolations({ ...context, line, prop: parsed.prop, value: parsed.value }))
+    rememberMotion(context.state, line, context.selector, parsed)
+  }
+  return found
+}
+
+/** A hover selector needs a focus counterpart unless the module has a shared ring. */
+function needsFocusCounterpart(selector, sharedRing, focusSignatures, reportedHover) {
+  if (sharedRing) return false
+  if (!selector.includes(':hover')) return false
+  if (focusSignatures.has(stateSignature(selector))) return false
+  return !reportedHover.has(selector)
+}
+
+/** Bare hover rules in one block; each selector is reported once per module. */
+function hoverViolations(file, line, own, context) {
+  const found = []
+  for (const selector of own) {
+    if (!needsFocusCounterpart(selector, context.sharedRing, context.focusSignatures, context.reportedHover)) continue
+    context.reportedHover.add(selector)
+    found.push({ file, line, rule: 'bare-hover', selector, declaration: 'no :focus-visible / :focus-within counterpart' })
+  }
+  return found
+}
+
+/** Whether the module carries a reduced-motion branch. */
+function hasReducedMotionBlock(blocks) {
+  return blocks.some((block) =>
+    block.selectorPath.some((entry) => /@media[^{]*prefers-reduced-motion\s*:\s*reduce/.test(entry)),
+  )
+}
+
+/** The reduced-motion rule, appended after the module's first motion declaration. */
+function reducedMotionViolation(file, firstMotion, blocks) {
+  if (firstMotion === null) return null
+  if (hasReducedMotionBlock(blocks)) return null
+  return { file, line: firstMotion.line, rule: 'reduced-motion', selector: firstMotion.selector, declaration: firstMotion.declaration }
+}
+
+/** Template blocks with their absolute source offsets. */
+function collectStyleBlocks(text) {
+  const blocks = []
+  for (const span of templateSpans(text)) {
+    const body = stripCssComments(span.body)
+    for (const block of parseBlocks(body)) blocks.push({ ...block, base: span.bodyStart })
+  }
+  return blocks
+}
+
+/** All violations in one block: declarations, hover, and the block line. */
+function blockViolations(context) {
+  const selector = context.block.selectorPath.concat(context.block.selector).join(' ').replace(/\s+/g, ' ').trim()
+  const line = lineOf(context.text, context.block.base + context.block.selectorStart)
+  const found = scanDeclarations({ ...context, selector })
+  const own = selectorsOf(context.block.selector.replace(/\s+/g, ' '))
+  found.push(...hoverViolations(context.file, line, own, context))
+  return found
+}
+
 /**
  * Violations in one style module.
  *
@@ -297,80 +421,24 @@ function isMotion(prop, value) {
  * @returns {Array<{file: string, line: number, rule: string, selector: string, declaration: string}>}
  */
 export function moduleViolations(file, text) {
-  const violations = []
-  const tokenFile = TOKEN_FILE.test(file)
-  const blocks = []
-  for (const span of templateSpans(text)) {
-    const body = stripCssComments(span.body)
-    for (const block of parseBlocks(body)) blocks.push({ ...block, base: span.bodyStart })
-  }
+  const blocks = collectStyleBlocks(text)
   const selectors = blocks.flatMap((block) => selectorsOf(block.selector))
-  const sharedRing = hasSharedFocusRing(selectors)
   const focusSignatures = new Set(
     selectors.filter((selector) => /:focus-(?:visible|within)\b/.test(selector)).map(stateSignature),
   )
-  const reportedHover = new Set()
-  let firstMotion = null
-
-  for (const block of blocks) {
-    const selector = block.selectorPath.concat(block.selector).join(' ').replace(/\s+/g, ' ').trim()
-    const own = selectorsOf(block.selector.replace(/\s+/g, ' '))
-    const line = lineOf(text, block.base + block.selectorStart)
-    for (const decl of block.decls) {
-      const parsed = splitDeclaration(decl.text)
-      if (!parsed) continue
-      const { prop, value } = parsed
-      const declLine = lineOf(text, block.base + decl.start)
-      if (!tokenFile) {
-        const literals = colorLiterals(value)
-        if (literals.length > 0) {
-          violations.push({
-            file, line: declLine, rule: 'raw-color', selector, declaration: `${prop}: ${literals[0]}`,
-          })
-        }
-      }
-      if (prop === 'border-radius') {
-        const bare = stripVarFallbacks(value).trim()
-        if (NONZERO_NUMBER.test(bare)) {
-          violations.push({ file, line: declLine, rule: 'radius', selector, declaration: `${prop}: ${value}` })
-        }
-      }
-      if (prop === 'font-weight' && isHeavyWeight(value)) {
-        violations.push({ file, line: declLine, rule: 'font-weight', selector, declaration: `${prop}: ${value}` })
-      }
-      if (value.includes('!important')) {
-        violations.push({ file, line: declLine, rule: 'important', selector, declaration: `${prop}: ${value}` })
-      }
-      if (prop.startsWith('--dsw-')) {
-        violations.push({ file, line: declLine, rule: 'dsw-token', selector, declaration: `${prop}: ${value}` })
-      }
-      if (isMotion(prop, value) && firstMotion === null) {
-        firstMotion = { line: declLine, selector, declaration: `${prop}: ${value}` }
-      }
-    }
-    if (!sharedRing) {
-      for (const one of own) {
-        if (!one.includes(':hover')) continue
-        const signature = stateSignature(one)
-        if (focusSignatures.has(signature) || reportedHover.has(one)) continue
-        reportedHover.add(one)
-        violations.push({ file, line, rule: 'bare-hover', selector: one, declaration: 'no :focus-visible / :focus-within counterpart' })
-      }
-    }
+  const context = {
+    file,
+    text,
+    tokenFile: TOKEN_FILE.test(file),
+    sharedRing: hasSharedFocusRing(selectors),
+    focusSignatures,
+    reportedHover: new Set(),
+    state: { firstMotion: null },
   }
-
-  const reducedMotion = blocks.some((block) =>
-    block.selectorPath.some((entry) => /@media[^{]*prefers-reduced-motion\s*:\s*reduce/.test(entry)),
-  )
-  if (firstMotion && !reducedMotion) {
-    violations.push({
-      file,
-      line: firstMotion.line,
-      rule: 'reduced-motion',
-      selector: firstMotion.selector,
-      declaration: firstMotion.declaration,
-    })
-  }
+  const violations = []
+  for (const block of blocks) violations.push(...blockViolations({ ...context, block }))
+  const reduced = reducedMotionViolation(file, context.state.firstMotion, blocks)
+  if (reduced !== null) violations.push(reduced)
   return violations
 }
 
@@ -457,6 +525,65 @@ export function componentViolations(file, text, ringSelectors = []) {
   }]
 }
 
+/** Style modules to scan: caller-supplied fixtures, or the tree. */
+function readStyleSources(root, styleFiles) {
+  if (styleFiles !== undefined && styleFiles !== null) return styleFiles
+  return walkFiles(root, STYLE_ROOT, '.ts')
+    .map((rel) => [rel, readFileSync(resolve(root, rel), 'utf8')])
+    .filter(([rel, text]) => isStyleModule(rel, text))
+}
+
+/** Component files to scan: caller-supplied fixtures, or the tree. */
+function readComponentSources(root, componentFiles) {
+  if (componentFiles !== undefined && componentFiles !== null) return componentFiles
+  return walkFiles(root, COMPONENT_ROOT, '.tsx')
+    .map((rel) => [rel, readFileSync(resolve(root, rel), 'utf8')])
+}
+
+/** Module violations plus the file lists the report prints. */
+function collectModuleViolations(sources) {
+  const violations = []
+  const modules = []
+  const tokenFiles = []
+  for (const [file, text] of sources) {
+    if (TOKEN_FILE.test(file)) tokenFiles.push(file)
+    modules.push(file)
+    violations.push(...moduleViolations(file, text))
+  }
+  return { violations, modules, tokenFiles }
+}
+
+/** Focus selectors a component stylesheet really declares. */
+function ringSelectorsOfText(text) {
+  const selectors = []
+  for (const span of templateSpans(text)) {
+    for (const block of parseBlocks(stripCssComments(span.body))) {
+      for (const selector of selectorsOf(block.selector)) {
+        if (FOCUS_PSEUDO.test(selector)) selectors.push(selector)
+      }
+    }
+  }
+  return selectors
+}
+
+/** Focus selectors from the style modules under the component root. */
+function collectRingSelectors(sources) {
+  return sources
+    .filter(([file]) => file.startsWith(`${COMPONENT_ROOT}/`))
+    .flatMap(([, text]) => ringSelectorsOfText(text))
+}
+
+/** Component violations plus the file list the report prints. */
+function collectComponentViolations(components, ringSelectors) {
+  const violations = []
+  const componentPaths = []
+  for (const [file, text] of components) {
+    componentPaths.push(file)
+    violations.push(...componentViolations(file, text, ringSelectors))
+  }
+  return { violations, componentPaths }
+}
+
 /**
  * Read the tree and produce the guard report.
  *
@@ -466,85 +593,185 @@ export function componentViolations(file, text, ringSelectors = []) {
  * @returns {{violations: Array<object>, modules: string[], tokenFiles: string[], componentFiles: string[], componentRootPresent: boolean}}
  */
 export function styleGuardReport({ root, styleFiles, componentFiles } = {}) {
-  const sources = styleFiles ?? walkFiles(root, STYLE_ROOT, '.ts')
-    .map((rel) => [rel, readFileSync(resolve(root, rel), 'utf8')])
-    .filter(([rel, text]) => isStyleModule(rel, text))
-  const components = componentFiles ?? walkFiles(root, COMPONENT_ROOT, '.tsx')
-    .map((rel) => [rel, readFileSync(resolve(root, rel), 'utf8')])
-  const violations = []
-  const modules = []
-  const tokenFiles = []
-  for (const [file, text] of sources) {
-    if (TOKEN_FILE.test(file)) tokenFiles.push(file)
-    modules.push(file)
-    violations.push(...moduleViolations(file, text))
-  }
-  const ringSelectors = []
-  for (const [file, text] of sources) {
-    if (!file.startsWith(`${COMPONENT_ROOT}/`)) continue
-    for (const span of templateSpans(text)) {
-      for (const block of parseBlocks(stripCssComments(span.body))) {
-        for (const selector of selectorsOf(block.selector)) {
-          if (FOCUS_PSEUDO.test(selector)) ringSelectors.push(selector)
-        }
-      }
-    }
-  }
-  const componentPaths = []
-  for (const [file, text] of components) {
-    componentPaths.push(file)
-    violations.push(...componentViolations(file, text, ringSelectors))
-  }
+  const sources = readStyleSources(root, styleFiles)
+  const components = readComponentSources(root, componentFiles)
+  const module = collectModuleViolations(sources)
+  const component = collectComponentViolations(components, collectRingSelectors(sources))
   return {
-    violations,
-    modules: modules.sort(),
-    tokenFiles: tokenFiles.sort(),
-    componentFiles: componentPaths.sort(),
-    componentRootPresent: componentFiles ? true : existsSync(resolve(root, COMPONENT_ROOT)),
+    violations: [...module.violations, ...component.violations],
+    modules: module.modules.sort(),
+    tokenFiles: module.tokenFiles.sort(),
+    componentFiles: component.componentPaths.sort(),
+    componentRootPresent: componentFiles !== undefined && componentFiles !== null ? true : existsSync(resolve(root, COMPONENT_ROOT)),
   }
+}
+
+/** A non-blank string is required for review metadata. */
+function isBlankString(value) {
+  return typeof value !== 'string' || value.trim() === ''
+}
+
+/** A positive integer is required for counts. */
+function isPositiveInteger(value) {
+  return Number.isInteger(value) && value > 0
+}
+
+/** Whether a baseline entry's file is one concrete path. */
+function invalidEntryFile(file) {
+  return typeof file !== 'string' || file === '' || file.includes('*')
+}
+
+/** The entry's path, rule and count. */
+function entryIdentityProblems(entry, label) {
+  const problems = []
+  if (invalidEntryFile(entry.file)) {
+    problems.push(`${label}: file must be one concrete path; wildcards and directories are not an exception`)
+  }
+  if (!RULE_IDS.includes(entry.rule)) problems.push(`${label}: rule must be one of ${RULE_IDS.join(', ')}`)
+  if (!isPositiveInteger(entry.count)) problems.push(`${label}: count must be a positive integer`)
+  return problems
+}
+
+/** The reviewed reason/owner/retirement fields on one entry. */
+function entryMetadataProblems(entry, label) {
+  return ['reason', 'owner', 'retireWhen']
+    .filter((field) => isBlankString(entry[field]))
+    .map((field) => `${label}: ${field} is required; an exception without one is a permanent waiver`)
+}
+
+/** One frozen selector name and its positive count. */
+function selectorEntryProblems(label, selector, count) {
+  const problems = []
+  if (selector.trim() === '' || selector.includes('*')) {
+    problems.push(`${label}: selector "${selector}" must be concrete; wildcards are not an exception`)
+  }
+  if (!isPositiveInteger(count)) problems.push(`${label}: selector "${selector}" needs a positive count`)
+  return problems
+}
+
+/** Whether an entry's selectors value is the required plain object. */
+function validSelectorMap(selectors) {
+  if (selectors === null || selectors === undefined) return false
+  if (typeof selectors !== 'object') return false
+  return !Array.isArray(selectors)
+}
+
+/** The selector map and its sum, which must equal the entry count. */
+function selectorMapProblems(entry, label) {
+  if (!validSelectorMap(entry.selectors)) {
+    return [`${label}: selectors must be an object mapping each frozen selector to its count`]
+  }
+  const problems = []
+  let sum = 0
+  for (const [selector, count] of Object.entries(entry.selectors)) {
+    problems.push(...selectorEntryProblems(label, selector, count))
+    if (isPositiveInteger(count)) sum += count
+  }
+  if (Number.isInteger(entry.count) && sum !== entry.count) {
+    problems.push(`${label}: count=${entry.count} does not equal the ${sum} selector counts`)
+  }
+  return problems
+}
+
+/** Problems and duplicate key for one baseline entry. */
+function entryProblems(entry, index) {
+  const label = `${BASELINE_PATH} entries[${index}]`
+  if (entry === null || typeof entry !== 'object') return { problems: [`${label}: must be an object`], key: null }
+  return {
+    problems: [
+      ...entryIdentityProblems(entry, label),
+      ...entryMetadataProblems(entry, label),
+      ...selectorMapProblems(entry, label),
+    ],
+    key: `${entry.file}|${entry.rule}`,
+  }
+}
+
+/** Add one entry's problems; return its duplicate key for the caller's set. */
+function addEntryProblems(problems, seen, entry, index) {
+  const result = entryProblems(entry, index)
+  problems.push(...result.problems)
+  if (result.key !== null && seen.has(result.key)) problems.push(`${BASELINE_PATH} entries: repeats ${result.key}`)
+  return result.key
 }
 
 /** Structural problems in the baseline data itself. */
 function baselineShapeProblems(baseline) {
-  const problems = []
-  if (!baseline || typeof baseline !== 'object' || !Array.isArray(baseline.entries)) {
+  if (baseline === null || typeof baseline !== 'object' || !Array.isArray(baseline.entries)) {
     return [`${BASELINE_PATH}: must be an object with an entries array`]
   }
+  const problems = []
   const seen = new Set()
-  for (const [index, entry] of baseline.entries.entries()) {
-    const label = `${BASELINE_PATH} entries[${index}]`
-    if (!entry || typeof entry !== 'object') {
-      problems.push(`${label}: must be an object`)
-      continue
-    }
-    if (typeof entry.file !== 'string' || entry.file === '' || entry.file.includes('*')) {
-      problems.push(`${label}: file must be one concrete path; wildcards and directories are not an exception`)
-    }
-    if (!RULE_IDS.includes(entry.rule)) problems.push(`${label}: rule must be one of ${RULE_IDS.join(', ')}`)
-    if (!Number.isInteger(entry.count) || entry.count <= 0) problems.push(`${label}: count must be a positive integer`)
-    for (const field of ['reason', 'owner', 'retireWhen']) {
-      if (typeof entry[field] !== 'string' || entry[field].trim() === '') {
-        problems.push(`${label}: ${field} is required; an exception without one is a permanent waiver`)
-      }
-    }
-    if (!entry.selectors || typeof entry.selectors !== 'object' || Array.isArray(entry.selectors)) {
-      problems.push(`${label}: selectors must be an object mapping each frozen selector to its count`)
-    } else {
-      let sum = 0
-      for (const [selector, count] of Object.entries(entry.selectors)) {
-        if (selector.trim() === '' || selector.includes('*')) {
-          problems.push(`${label}: selector "${selector}" must be concrete; wildcards are not an exception`)
-        }
-        if (!Number.isInteger(count) || count <= 0) problems.push(`${label}: selector "${selector}" needs a positive count`)
-        else sum += count
-      }
-      if (Number.isInteger(entry.count) && sum !== entry.count) {
-        problems.push(`${label}: count=${entry.count} does not equal the ${sum} selector counts`)
-      }
-    }
-    const key = `${entry.file}|${entry.rule}`
-    if (seen.has(key)) problems.push(`${label}: repeats ${key}`)
-    seen.add(key)
+  baseline.entries.forEach((entry, index) => {
+    const key = addEntryProblems(problems, seen, entry, index)
+    if (key !== null) seen.add(key)
+  })
+  return problems
+}
+
+/** Index current violations by `file|rule` and then selector. */
+function pushFrozen(frozen, violation) {
+  const key = `${violation.file}|${violation.rule}`
+  const bySelector = frozen.get(key) ?? new Map()
+  frozen.set(key, bySelector)
+  const items = bySelector.get(violation.selector) ?? []
+  items.push(violation)
+  bySelector.set(violation.selector, items)
+}
+
+function frozenIndex(violations) {
+  const frozen = new Map()
+  for (const violation of violations) pushFrozen(frozen, violation)
+  return frozen
+}
+
+/** One report line for a violation and the reason it is red. */
+function violationProblem(item, context) {
+  return `${item.file}:${item.line} · ${item.rule} · ${item.selector} · ${item.declaration} — ${context}. Fix: ${RULES[item.rule]}`
+}
+
+/** Selector-level problems for one entry plus the tree's total for it. */
+function selectorProblems(entry, actualSelectors) {
+  const problems = []
+  let total = 0
+  for (const [selector, items] of actualSelectors) {
+    total += items.length
+    const allowed = entry.selectors[selector] ?? 0
+    const context = allowed === 0
+      ? 'new violation; the baseline is not a waiver'
+      : `${items.length} violation(s) for this selector, baseline freezes ${allowed}`
+    for (const item of items.slice(allowed)) problems.push(violationProblem(item, context))
+  }
+  return { problems, total }
+}
+
+/** Selectors the baseline freezes that the tree no longer holds. */
+function missingSelectorProblems(entry, actualSelectors) {
+  return Object.keys(entry.selectors)
+    .filter((selector) => !actualSelectors.has(selector))
+    .map((selector) => `${entry.file} · ${entry.rule} · "${selector}" — baseline selector matches nothing (renamed or removed); drop it from selectors`)
+}
+
+/** One baseline entry against the tree. */
+function baselineEntryProblems(entry, frozen) {
+  const actualSelectors = frozen.get(`${entry.file}|${entry.rule}`)
+  if (actualSelectors === undefined) {
+    return [`${entry.file} · ${entry.rule} — baseline count=${entry.count} matches nothing (file renamed or violations gone); delete the entry`]
+  }
+  const { problems, total } = selectorProblems(entry, actualSelectors)
+  problems.push(...missingSelectorProblems(entry, actualSelectors))
+  if (total < entry.count) {
+    problems.push(`${entry.file} · ${entry.rule} — baseline count=${entry.count} but the tree holds ${total}; lower the count in the same commit`)
+  }
+  return problems
+}
+
+/** Violations whose file+rule has no baseline entry. */
+function extraEntryProblems(frozen, tolerated) {
+  const problems = []
+  for (const [key, bySelector] of frozen) {
+    if (tolerated.has(key)) continue
+    for (const items of bySelector.values()) problems.push(violationProblem(items[0], 'new violation; the baseline is not a waiver'))
   }
   return problems
 }
@@ -563,63 +790,14 @@ function baselineShapeProblems(baseline) {
  * @returns {string[]} Problems; each names the file, line, rule, declaration, and fix.
  */
 export function baselineProblems(baseline, violations) {
-  const problems = baselineShapeProblems(baseline)
-  if (problems.length > 0) return problems
+  const shape = baselineShapeProblems(baseline)
+  if (shape.length > 0) return shape
   const tolerated = new Map(baseline.entries.map((entry) => [`${entry.file}|${entry.rule}`, entry]))
-  const frozen = new Map()
-  for (const violation of violations) {
-    const key = `${violation.file}|${violation.rule}`
-    if (!frozen.has(key)) frozen.set(key, new Map())
-    const bySelector = frozen.get(key)
-    if (!bySelector.has(violation.selector)) bySelector.set(violation.selector, [])
-    bySelector.get(violation.selector).push(violation)
-  }
-
-  for (const entry of baseline.entries) {
-    const key = `${entry.file}|${entry.rule}`
-    const actualSelectors = frozen.get(key)
-    if (!actualSelectors) {
-      problems.push(
-        `${entry.file} · ${entry.rule} — baseline count=${entry.count} matches nothing (file renamed or violations gone); delete the entry`,
-      )
-      continue
-    }
-    let total = 0
-    for (const [selector, items] of actualSelectors) {
-      total += items.length
-      const allowed = entry.selectors[selector] ?? 0
-      for (const item of items.slice(allowed)) {
-        const context = allowed === 0
-          ? 'new violation; the baseline is not a waiver'
-          : `${items.length} violation(s) for this selector, baseline freezes ${allowed}`
-        problems.push(
-          `${item.file}:${item.line} · ${item.rule} · ${item.selector} · ${item.declaration} — ${context}. Fix: ${RULES[item.rule]}`,
-        )
-      }
-    }
-    for (const selector of Object.keys(entry.selectors)) {
-      if (actualSelectors.has(selector)) continue
-      problems.push(
-        `${entry.file} · ${entry.rule} · "${selector}" — baseline selector matches nothing (renamed or removed); drop it from selectors`,
-      )
-    }
-    if (total < entry.count) {
-      problems.push(
-        `${entry.file} · ${entry.rule} — baseline count=${entry.count} but the tree holds ${total}; lower the count in the same commit`,
-      )
-    }
-  }
-
-  for (const [key, bySelector] of frozen) {
-    if (tolerated.has(key)) continue
-    for (const items of bySelector.values()) {
-      const item = items[0]
-      problems.push(
-        `${item.file}:${item.line} · ${item.rule} · ${item.selector} · ${item.declaration} — new violation; the baseline is not a waiver. Fix: ${RULES[item.rule]}`,
-      )
-    }
-  }
-  return problems
+  const frozen = frozenIndex(violations)
+  return [
+    ...baseline.entries.flatMap((entry) => baselineEntryProblems(entry, frozen)),
+    ...extraEntryProblems(frozen, tolerated),
+  ]
 }
 
 /** Read and parse the baseline; a missing or unparsable file is a problem, not a pass. */

@@ -714,6 +714,25 @@ function fixtureBaseline(violations, overrides = {}) {
   }
 }
 
+/** Self-test control: a heavy weight is red and 500 is green. */
+function weightSelfTestFails() {
+  return styleFixture('weight', '.a { font-weight: 650; }').some((violation) => violation.rule === 'font-weight')
+    && styleFixture('weight-ok', '.a { font-weight: 500; }').every((violation) => violation.rule !== 'font-weight')
+}
+
+/** Self-test control: `!important` and a self-made `--dsw-*` are red, a `--cwk-*` alias is green. */
+function tokenSelfTestFails() {
+  return styleFixture('important', '.a { color: var(--a) !important; }').some((violation) => violation.rule === 'important')
+    && styleFixture('dsw', '.a { --dsw-alias-new: var(--b); }').some((violation) => violation.rule === 'dsw-token')
+    && styleFixture('cwk', '.a { --cwk-ink: var(--dsw-alias-label-primary, #101828); }')
+      .every((violation) => violation.rule !== 'dsw-token')
+}
+
+/** Self-test control: the weight and token rules above. */
+function styleWeightAndTokenRulesFail() {
+  return weightSelfTestFails() && tokenSelfTestFails()
+}
+
 /** Negative and positive controls for the UI style guard's five rules and its ratchet. */
 function uiStyleSelfTestCases() {
   const radiusRatio = styleFixture('radius', '.a { border-radius: 6px; }')
@@ -775,12 +794,7 @@ function uiStyleSelfTestCases() {
     },
     {
       name: 'ui style guard: a heavy weight, !important, or a self-made --dsw-* name is red',
-      fail: () => styleFixture('weight', '.a { font-weight: 650; }').some((violation) => violation.rule === 'font-weight')
-        && styleFixture('weight-ok', '.a { font-weight: 500; }').every((violation) => violation.rule !== 'font-weight')
-        && styleFixture('important', '.a { color: var(--a) !important; }').some((violation) => violation.rule === 'important')
-        && styleFixture('dsw', '.a { --dsw-alias-new: var(--b); }').some((violation) => violation.rule === 'dsw-token')
-        && styleFixture('cwk', '.a { --cwk-ink: var(--dsw-alias-label-primary, #101828); }')
-          .every((violation) => violation.rule !== 'dsw-token'),
+      fail: styleWeightAndTokenRulesFail,
     },
     {
       name: 'ui style guard: a violation that is not in the baseline is red, and a frozen one is green',
