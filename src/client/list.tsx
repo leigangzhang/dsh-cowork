@@ -50,29 +50,45 @@ export interface TopicStatesProps {
 /** Loading / empty / error surface; the list renders when state is default. */
 export function TopicStates({ state, notice, onRefresh }: TopicStatesProps): ReactElement | null {
   if (state === 'default') return null
-  if (state === 'loading') {
-    return (
-      <div className="cw-skeleton" role="status" aria-busy="true" aria-label="正在读取 Cowork 项目">
-        <p className="cw-skeleton-label">正在读取 Cowork 项目…</p>
-        <Skeleton count={3} rowClassName="cw-skeleton-bar" />
-      </div>
-    )
-  }
-  if (state === 'empty') {
-    return (
-      <EmptyState
-        className="cw-notice"
-        data={{ 'data-notice': notice.code ?? 'no-topics' }}
-        actionLabel={notice.retry ? '刷新' : undefined}
-        actionClassName="cw-button"
-        onAction={onRefresh}
-      >
-        <h2 className="cw-notice-title">{notice.title}</h2>
-        {notice.detail.trim() === '' ? null : <p className="cw-notice-detail">{notice.detail}</p>}
-        {notice.hint === null ? null : <code className="cw-notice-hint">{notice.hint}</code>}
-      </EmptyState>
-    )
-  }
+  if (state === 'loading') return <TopicStatesLoading />
+  if (state === 'empty') return <TopicStatesEmpty notice={notice} onRefresh={onRefresh} />
+  return <TopicStatesError notice={notice} onRefresh={onRefresh} />
+}
+
+interface TopicStatesNoticeProps {
+  readonly notice: NoticePresentation
+  readonly onRefresh: () => void
+}
+
+/** First load: the label plus three pulsing bars. */
+function TopicStatesLoading(): ReactElement {
+  return (
+    <div className="cw-skeleton" role="status" aria-busy="true" aria-label="正在读取 Cowork 项目">
+      <p className="cw-skeleton-label">正在读取 Cowork 项目…</p>
+      <Skeleton count={3} rowClassName="cw-skeleton-bar" />
+    </div>
+  )
+}
+
+/** No topics yet: the hint plus, when the projection asks for it, a refresh action. */
+function TopicStatesEmpty({ notice, onRefresh }: TopicStatesNoticeProps): ReactElement {
+  return (
+    <EmptyState
+      className="cw-notice"
+      data={{ 'data-notice': notice.code ?? 'no-topics' }}
+      actionLabel={notice.retry ? '刷新' : undefined}
+      actionClassName="cw-button"
+      onAction={onRefresh}
+    >
+      <h2 className="cw-notice-title">{notice.title}</h2>
+      {notice.detail.trim() === '' ? null : <p className="cw-notice-detail">{notice.detail}</p>}
+      {notice.hint === null ? null : <code className="cw-notice-hint">{notice.hint}</code>}
+    </EmptyState>
+  )
+}
+
+/** The read failed: title, detail, code/path and the retry action. */
+function TopicStatesError({ notice, onRefresh }: TopicStatesNoticeProps): ReactElement {
   return (
     <EmptyState
       className="cw-notice"

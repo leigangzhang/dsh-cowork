@@ -16,7 +16,7 @@
  * never a fabricated reply.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ReactElement } from 'react'
+import type { Dispatch, MutableRefObject, ReactElement, SetStateAction } from 'react'
 import {
   errorMessage,
   loadInbox,
@@ -135,6 +135,112 @@ function rollbackTopic(
 ): WireOverview | null {
   if (overview === null || previous === null) return overview
   return replaceTopic(overview, topicId, previous)
+}
+
+/** How the two optimistic topic writes differ from each other. */
+interface TopicActionPlan {
+  /** The shape the card moves to before the route answers. */
+  readonly optimistic: (topic: WireTopic) => WireTopic
+  /** The verb in a failure receipt. */
+  readonly label: string
+  /** Whether the write reveals the resolved group and moves focus into it. */
+  readonly reveal: boolean
+  readonly success: (title: string) => string
+  readonly run: (sessionId: string, topicId: string) => Promise<{ readonly topic: WireTopic }>
+}
+
+/** Archive is the only action that reveals the resolved group. */
+const TOPIC_ACTION_PLANS: Readonly<Record<'archive' | 'restore', TopicActionPlan>> = Object.freeze({
+  archive: Object.freeze({
+    optimistic: archived,
+    label: '归档',
+    reveal: true,
+    success: archiveSuccessMessage,
+    run: (sessionId: string, topicId: string) => resolveTopic(sessionId, topicId),
+  }),
+  restore: Object.freeze({
+    optimistic: restored,
+    label: '恢复',
+    reveal: false,
+    success: restoreSuccessMessage,
+    run: (sessionId: string, topicId: string) => reopenTopic(sessionId, topicId),
+  }),
+})
+
+/** The optimistic next overview for one topic, or the same one when it is gone. */
+function planOverview(
+  overview: WireOverview | null,
+  topicId: string,
+  plan: (topic: WireTopic) => WireTopic,
+): WireOverview | null {
+  if (overview === null) return overview
+  const topic = overview.topics.find(entry => entry.topicId === topicId)
+  return topic === undefined ? overview : replaceTopic(overview, topicId, plan(topic))
+}
+
+/** One kind of optimistic topic write. */
+type TopicActionKind = 'archive' | 'restore'
+
+/** The component state an optimistic topic write touches. */
+interface TopicWriteDeps {
+  readonly pendingRef: MutableRefObject<Set<string>>
+  readonly overviewRef: MutableRefObject<WireOverview | null>
+  readonly markPending: (topicId: string, pending: boolean) => void
+  readonly setOverview: Dispatch<SetStateAction<WireOverview | null>>
+  readonly setReveal: Dispatch<SetStateAction<{ readonly topicId: string; readonly nonce: number } | null>>
+  readonly showFeedback: (feedback: ActionFeedback) => void
+  readonly sessionId: string
+}
+
+/** The row's current value, or null when the list no longer holds it. */
+function previousTopic(overview: WireOverview | null, topicId: string): WireTopic | null {
+  return overview?.topics.find(topic => topic.topicId === topicId) ?? null
+}
+
+/** Guard a second submit, move the card optimistically and, for archive, reveal the group. */
+function beginTopicWrite(deps: TopicWriteDeps, topicId: string, kind: TopicActionKind): boolean {
+  if (deps.pendingRef.current.has(topicId)) return false
+  const plan = TOPIC_ACTION_PLANS[kind]
+  deps.markPending(topicId, true)
+  deps.setOverview(current => planOverview(current, topicId, plan.optimistic))
+  if (plan.reveal) deps.setReveal(current => ({ topicId, nonce: (current?.nonce ?? 0) + 1 }))
+  return true
+}
+
+/** The route answer replaces the optimistic row; a failure rolls that row back. */
+async function commitTopicWrite(
+  deps: TopicWriteDeps,
+  topicId: string,
+  title: string,
+  kind: TopicActionKind,
+  previous: WireTopic | null,
+): Promise<void> {
+  const plan = TOPIC_ACTION_PLANS[kind]
+  try {
+    const result = await plan.run(deps.sessionId, topicId)
+    deps.setOverview(current => replaceTopic(current, topicId, result.topic))
+    deps.showFeedback({ kind: 'ok', text: plan.success(title) })
+  } catch (reason) {
+    deps.setOverview(current => rollbackTopic(current, topicId, previous))
+    deps.showFeedback({ kind: 'failed', text: writeFailureMessage(plan.label, toPanelError(reason)) })
+  } finally {
+    deps.markPending(topicId, false)
+  }
+}
+
+/**
+ * One optimistic topic write: archive and restore differ only in the plan they
+ * pick, so the guard, the optimistic move, the route and the rollback live once.
+ */
+async function writeTopic(
+  deps: TopicWriteDeps,
+  topicId: string,
+  title: string,
+  kind: TopicActionKind,
+): Promise<void> {
+  const previous = previousTopic(deps.overviewRef.current, topicId)
+  if (!beginTopicWrite(deps, topicId, kind)) return
+  await commitTopicWrite(deps, topicId, title, kind, previous)
 }
 
 /** Which layout the panel content width allows. */
@@ -349,49 +455,14 @@ export function CoworkPanel({ sessionId }: TabBodyProps): ReactElement {
   }, [services.uiWorkspace, showFeedback])
 
   /** Archive one topic: optimistic move, then the host route; rollback on failure. */
-  const archiveTopic = useCallback(async (topicId: string, title: string) => {
-    if (pendingRef.current.has(topicId)) return
-    const previous = overviewRef.current?.topics.find(topic => topic.topicId === topicId) ?? null
-    markPending(topicId, true)
-    setOverview(current => {
-      if (current === null) return current
-      const topic = current.topics.find(entry => entry.topicId === topicId)
-      return topic === undefined ? current : replaceTopic(current, topicId, archived(topic))
-    })
-    setReveal(current => ({ topicId, nonce: (current?.nonce ?? 0) + 1 }))
-    try {
-      const result = await resolveTopic(sessionId, topicId)
-      setOverview(current => replaceTopic(current, topicId, result.topic))
-      showFeedback({ kind: 'ok', text: archiveSuccessMessage(title) })
-    } catch (reason) {
-      setOverview(current => rollbackTopic(current, topicId, previous))
-      showFeedback({ kind: 'failed', text: writeFailureMessage('归档', toPanelError(reason)) })
-    } finally {
-      markPending(topicId, false)
-    }
-  }, [markPending, sessionId, showFeedback])
+  const archiveTopic = useCallback((topicId: string, title: string) => (
+    writeTopic({ pendingRef, overviewRef, markPending, setOverview, setReveal, showFeedback, sessionId }, topicId, title, 'archive')
+  ), [markPending, sessionId, showFeedback])
 
   /** Restore one archived topic: optimistic move back to running, rollback on failure. */
-  const restoreTopic = useCallback(async (topicId: string, title: string) => {
-    if (pendingRef.current.has(topicId)) return
-    const previous = overviewRef.current?.topics.find(topic => topic.topicId === topicId) ?? null
-    markPending(topicId, true)
-    setOverview(current => {
-      if (current === null) return current
-      const topic = current.topics.find(entry => entry.topicId === topicId)
-      return topic === undefined ? current : replaceTopic(current, topicId, restored(topic))
-    })
-    try {
-      const result = await reopenTopic(sessionId, topicId)
-      setOverview(current => replaceTopic(current, topicId, result.topic))
-      showFeedback({ kind: 'ok', text: restoreSuccessMessage(title) })
-    } catch (reason) {
-      setOverview(current => rollbackTopic(current, topicId, previous))
-      showFeedback({ kind: 'failed', text: writeFailureMessage('恢复', toPanelError(reason)) })
-    } finally {
-      markPending(topicId, false)
-    }
-  }, [markPending, sessionId, showFeedback])
+  const restoreTopic = useCallback((topicId: string, title: string) => (
+    writeTopic({ pendingRef, overviewRef, markPending, setOverview, setReveal, showFeedback, sessionId }, topicId, title, 'restore')
+  ), [markPending, sessionId, showFeedback])
 
   /** Put one inbox receipt on the row it belongs to. */
   const putReceipt = useCallback((id: string, receipt: InboxReceipt) => {
