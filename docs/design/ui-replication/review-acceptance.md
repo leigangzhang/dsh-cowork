@@ -122,7 +122,10 @@ Status: plan（2026-11-28；M0 定形，M4 执行）
 - 每个界面一组运行态截图，覆盖 §3 矩阵（1280/1024/768/390 × 亮/暗 × DPR2），加一条 as-is → 目标对照，目标引用该界面的设计记录与 [token-mapping.md](token-mapping.md) / [components.md](components.md)。
 - `src/client/**` 的改动另附 `npm run test:browser` 的实跑结果（命令 + exitCode + 场景数）；截图与浏览器结果缺一即按 §7 第 8 条判红。
 - 证据路径必须是被跟踪文件；不许链 `.dsh-cowork/`（gitignored，干净检出里不存在）。
-- 结论进评审记录或 PR 描述，并回指 [design-baseline.md](design-baseline.md) 的缺口 id：G1（无运行态截图）、G2（缺共享基线）、G7（缺评审规则）随本阶段关闭。
+- 结论进评审记录或 PR 描述，并回指 [design-baseline.md](design-baseline.md) 的缺口 id。缺口的状态以基线 §5 为唯一来源，本文只说明与评审直接相关的部分：
+  - **G1 部分关闭，不得写成全部关闭**：工作项列表与批注栏两处已有运行态截图（[assets/m1/](assets/m1/)），主题页、收件箱、项目记忆仍只有交互稿导出；before/after 对照也还没有。
+  - **G2 未关闭**：本文 §3 提供了四界面共用的画板、容差与对比度口径，但面板与收件箱的逐界面几何基线仍未建。
+  - **G7 的规则已在本文落地**（§2 证据分级、§4 评审顺序、§5 finding 格式、§7 判红条件）；缺口行是否标记关闭仍由 design-baseline 决定。
 
 ## 验收清单
 
