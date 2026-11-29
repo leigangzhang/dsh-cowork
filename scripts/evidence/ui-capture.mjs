@@ -134,26 +134,37 @@ const SURFACE_STATES = Object.freeze({
  * restores focus to its trigger, and a focus ring left behind must not leak into
  * the default cells a later shot photographs.
  */
+/** The four default viewports of one theme. */
+function viewportShots(surface, theme) {
+  return VIEWPORTS.map((viewport) => ({
+    surface,
+    viewport: viewport.name,
+    width: viewport.width,
+    height: viewport.height,
+    theme,
+    state: 'default',
+  }))
+}
+
+/** One named state at the 1280 board. */
+function stateShot(surface, state) {
+  return {
+    surface,
+    viewport: '1280',
+    width: 1280,
+    height: 900,
+    theme: state.theme ?? 'light',
+    state: state.name,
+    label: state.label,
+  }
+}
+
 function matrixShots(surface) {
-  const shots = []
-  for (const viewport of VIEWPORTS) {
-    shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'light', state: 'default' })
-  }
-  for (const viewport of VIEWPORTS) {
-    shots.push({ surface, viewport: viewport.name, width: viewport.width, height: viewport.height, theme: 'dark', state: 'default' })
-  }
-  for (const state of SURFACE_STATES[surface]) {
-    shots.push({
-      surface,
-      viewport: '1280',
-      width: 1280,
-      height: 900,
-      theme: state.theme ?? 'light',
-      state: state.name,
-      label: state.label,
-    })
-  }
-  return shots
+  return [
+    ...viewportShots(surface, 'light'),
+    ...viewportShots(surface, 'dark'),
+    ...SURFACE_STATES[surface].map((state) => stateShot(surface, state)),
+  ]
 }
 
 /** The shots in capture order for the requested surfaces. */
@@ -212,11 +223,10 @@ function assertOut(out) {
  */
 function resolveInterfaces(value) {
   const requested = value.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '')
-  if (requested.length === 0) throw new Error('--interface needs at least one surface')
-  const names = requested.includes('all') ? SURFACES : requested
-  for (const name of names) {
-    if (!SURFACES.includes(name)) throw new Error(`--interface must name ${SURFACES.join('|')} or all (got ${name})`)
-  }
+  const names = requested.includes('all') ? [...SURFACES] : requested
+  const unknown = names.find((name) => !SURFACES.includes(name))
+  if (unknown !== undefined) throw new Error(`--interface must name ${SURFACES.join('|')} or all (got ${unknown})`)
+  if (names.length === 0) throw new Error('--interface needs at least one surface')
   return [...new Set(names)]
 }
 
@@ -396,25 +406,45 @@ async function assertVisibleBox(page, testId, name, label) {
   if (box === null || box.width <= 0) throw new Error(`[data-testid=${testId}] has no width for ${name} (${label})`)
 }
 
-/** Every image needs the real surface it claims: visible, painted, non-zero wide. */
-async function assertSurface(page, shot) {
-  const name = `${shot.surface}-${shot.viewport}-${shot.theme}-${shot.state}`
-  if (shot.surface === 'panel') return assertVisibleBox(page, 'cw-panel', name, 'panel')
-  if (shot.surface === 'memory') {
-    const placeholder = page.getByTestId('cw-tab-placeholder')
-    if (!(await placeholder.isVisible().catch(() => false))) throw new Error(`[data-testid=cw-tab-placeholder] is not visible for ${name}`)
-    return assertVisibleBox(page, 'cw-panel', name, 'memory tab body')
-  }
-  if (shot.surface === 'inbox') {
-    const focus = page.getByTestId('cw-inbox-focus')
-    const inFocus = await focus.isVisible().catch(() => false)
-    if (inFocus) return assertVisibleBox(page, 'cw-inbox', name, 'narrow inbox focus pane')
-    return assertVisibleBox(page, 'cw-inbox', name, 'wide inbox column')
-  }
+/** Shorthands for the per-surface assertions below. */
+async function assertPanelSurface(page, name) {
+  return assertVisibleBox(page, 'cw-panel', name, 'panel')
+}
+
+/** The memory tab is a placeholder; its body must still paint inside the panel. */
+async function assertMemorySurface(page, name) {
+  const placeholder = page.getByTestId('cw-tab-placeholder')
+  if (!(await placeholder.isVisible().catch(() => false))) throw new Error(`[data-testid=cw-tab-placeholder] is not visible for ${name}`)
+  return assertVisibleBox(page, 'cw-panel', name, 'memory tab body')
+}
+
+/** The inbox is a narrow focus pane or, on a wide sidebar, its own column. */
+async function assertInboxSurface(page, name) {
+  const focus = page.getByTestId('cw-inbox-focus')
+  const label = await focus.isVisible().catch(() => false) ? 'narrow inbox focus pane' : 'wide inbox column'
+  return assertVisibleBox(page, 'cw-inbox', name, label)
+}
+
+async function assertViewerSurface(page, name) {
   await assertVisibleBox(page, 'cwi-viewer', name, 'work-item viewer')
   if (!(await page.getByTestId('cwi-title').isVisible().catch(() => false))) {
     throw new Error(`[data-testid=cwi-title] is not visible for ${name}`)
   }
+}
+
+const SURFACE_ASSERT = Object.freeze({
+  panel: assertPanelSurface,
+  memory: assertMemorySurface,
+  inbox: assertInboxSurface,
+  viewer: assertViewerSurface,
+})
+
+/** Every image needs the real surface it claims: visible, painted, non-zero wide. */
+async function assertSurface(page, shot) {
+  const name = `${shot.surface}-${shot.viewport}-${shot.theme}-${shot.state}`
+  const assert = SURFACE_ASSERT[shot.surface]
+  if (assert === undefined) throw new Error(`unknown surface: ${shot.surface}`)
+  await assert(page, name)
 }
 
 // --------------------------------------------------------------- surfaces
