@@ -253,7 +253,12 @@ test('combo source paths stay bound to this plugin and indexed maps expose their
   assert.equal(
     clientSourceFile('/plugins/@scope/other/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
     null,
-    'a same-named file from another package must not be attributed here',
+    'a same-named file from another scoped package must not be attributed here',
+  )
+  assert.equal(
+    clientSourceFile('/plugins/other/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
+    null,
+    'a same-named file from an unscoped sibling package must not be attributed here',
   )
   assert.equal(
     clientSourceFile('/plugins/@deepseek-ai/dsh-client-ui-chat/src/client/chat.tsx', '/repo', '/repo/lib', () => true),

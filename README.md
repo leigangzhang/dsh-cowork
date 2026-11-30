@@ -4,6 +4,8 @@
 
 > **内部测试版**：`v0.2.1` 为内部测试版，计划在本次改名合并后发布，不建议作为生产依赖。
 
+项目名仍是 `dsh-cowork`；npm 安装包名是 `dsh-project-cowork`。
+
 一个仓库一个项目。主题、工作项、评审、记忆、活动和通知记录都保存在仓库内的 `.dsh-cowork/`，换会话后还能接着看。
 
 **主要功能** · **一次需求的流转** · **快速安装** · **第一次使用** · **更多文档**
@@ -150,7 +152,12 @@ handoff 会把摘要、决策和验证证据交给下一轮；同一主题继续
 ### 更新 / 卸载
 
 ```bash
-# 更新：先移除旧版本，再安装新 tarball
+# 从 v0.2.0 的旧包名升级：先移除旧包，再安装新包
+# .dsh-cowork/ 项目数据不会删除
+dsh plugin --profile web remove @dsh-external/dsh-cowork
+dsh plugin --profile web add ./dsh-project-cowork-<new-version>.tgz
+
+# 已在新包名下更新
 dsh plugin --profile web remove dsh-project-cowork
 dsh plugin --profile web add ./dsh-project-cowork-<new-version>.tgz
 
