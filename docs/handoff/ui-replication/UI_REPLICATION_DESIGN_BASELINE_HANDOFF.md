@@ -49,7 +49,7 @@ Status: baseline（2026-11-28；M0 交付。M1–M5 的入口与缺口以此页�
 
 as-is 截图（运行态实拍，M5 采集；同目录 `*-before.png` 是迁移前基线，manifest-after.json（截图已清理，证据见 PR #89 / Git 历史） 与 manifest-before.json（截图已清理，证据见 PR #89 / Git 历史） 记录 head 与拍摄参数）：1280 亮（截图已清理，证据见 PR #89 / Git 历史） · 1024 亮（截图已清理，证据见 PR #89 / Git 历史） · 768 亮（截图已清理，证据见 PR #89 / Git 历史） · 390 亮（截图已清理，证据见 PR #89 / Git 历史） · 1280 暗（截图已清理，证据见 PR #89 / Git 历史） · 1024 暗（截图已清理，证据见 PR #89 / Git 历史） · 768 暗（截图已清理，证据见 PR #89 / Git 历史） · 390 暗（截图已清理，证据见 PR #89 / Git 历史） · 菜单打开（截图已清理，证据见 PR #89 / Git 历史） · 筛选生效（截图已清理，证据见 PR #89 / Git 历史） · 已解决展开（截图已清理，证据见 PR #89 / Git 历史） · tab 焦点（截图已清理，证据见 PR #89 / Git 历史）。采集命令与复现条件见 [M5 结果 §4](UI_REPLICATION_M5_RESULT.md)。B5 后的菜单态在 assets/m6/panel-1280-light-menu-open-after.png（截图已清理，证据见 PR #89 / Git 历史）（外框 R12、宿主 elevation）；M6 的其余 11 格与 M5 逐字节相同，因此面板的 before 基线仍用 M5 的 after 图（[M6 结果 §2.3](UI_REPLICATION_M6_RESULT.md)）。
 
-目标对照（交互稿导出，非 as-is）：topic-demo.png（截图已清理，证据见 PR #89 / Git 历史） · topic-demo-overview.png（截图已清理，证据见 PR #89 / Git 历史） · topic-demo-archive.png（截图已清理，证据见 PR #89 / Git 历史）；可复现源 topic-demo.html（截图已清理，证据见 PR #89 / Git 历史） 与同目录 `topic-demo.css`。
+目标对照（交互稿导出，非 as-is）：[topic-demo.png](../../design/topic/assets/topic-demo.png) · [topic-demo-overview.png](../../design/topic/assets/topic-demo-overview.png) · [topic-demo-archive.png](../../design/topic/assets/topic-demo-archive.png)；可复现源 [topic-demo.html](../../design/topic/assets/topic-demo.html) 与同目录 `topic-demo.css`。
 
 ### 2.2 收件箱
 
@@ -66,7 +66,7 @@ as-is 截图（运行态实拍，M5 采集；同目录 `*-before.png` 是迁移�
 
 as-is 截图（运行态实拍，M6 采集；before/after 同命令同参数，manifest-after.json（截图已清理，证据见 PR #89 / Git 历史） 与 manifest-before.json（截图已清理，证据见 PR #89 / Git 历史））：before 1280 亮（截图已清理，证据见 PR #89 / Git 历史） · after 1280 亮（截图已清理，证据见 PR #89 / Git 历史） · after 1024 亮（截图已清理，证据见 PR #89 / Git 历史） · after 768 亮（截图已清理，证据见 PR #89 / Git 历史） · after 390 亮（截图已清理，证据见 PR #89 / Git 历史） · after 1280 暗（截图已清理，证据见 PR #89 / Git 历史） · after 1024 暗（截图已清理，证据见 PR #89 / Git 历史） · after 768 暗（截图已清理，证据见 PR #89 / Git 历史） · after 390 暗（截图已清理，证据见 PR #89 / Git 历史） · 请求卡（截图已清理，证据见 PR #89 / Git 历史） · 通知（截图已清理，证据见 PR #89 / Git 历史）。九格 before/after 逐字节相同（B2 无视觉变化）。
 
-设计稿（目标对照，非 as-is）：topic-reminder-demo.png（截图已清理，证据见 PR #89 / Git 历史）（1600×1950）· 已回复（截图已清理，证据见 PR #89 / Git 历史） · PLAN 修改（截图已清理，证据见 PR #89 / Git 历史） · 窄栏（截图已清理，证据见 PR #89 / Git 历史） · 筛选（截图已清理，证据见 PR #89 / Git 历史）。
+设计稿（目标对照，非 as-is）：[topic-reminder-demo.png](../../design/inbox/assets/topic-reminder-demo.png)（1600×1950）· [已回复](../../design/inbox/assets/topic-reminder-demo-replied.png) · [PLAN 修改](../../design/inbox/assets/topic-reminder-demo-plan-revise.png) · [窄栏](../../design/inbox/assets/topic-reminder-demo-narrow.png) · [筛选](../../design/inbox/assets/topic-reminder-demo-filtered.png)。
 
 ### 2.3 工作项
 
@@ -93,7 +93,7 @@ as-is 截图（列表与批注栏，运行态实拍，M1 采集）：列表 1280
 
 查看器在 M6 补了 before/after 与暗色窄屏格（manifest-after.json（截图已清理，证据见 PR #89 / Git 历史）、manifest-before.json（截图已清理，证据见 PR #89 / Git 历史））：before 1280 亮（截图已清理，证据见 PR #89 / Git 历史） · after 1280 亮（截图已清理，证据见 PR #89 / Git 历史） · after 1024 亮（截图已清理，证据见 PR #89 / Git 历史） · after 768 亮（截图已清理，证据见 PR #89 / Git 历史） · after 390 亮（截图已清理，证据见 PR #89 / Git 历史） · after 1280 暗（截图已清理，证据见 PR #89 / Git 历史） · after 1024 暗（截图已清理，证据见 PR #89 / Git 历史） · after 768 暗（截图已清理，证据见 PR #89 / Git 历史） · after 390 暗（截图已清理，证据见 PR #89 / Git 历史） · 菜单打开 亮（截图已清理，证据见 PR #89 / Git 历史） · 菜单打开 暗（截图已清理，证据见 PR #89 / Git 历史）。十格全部变化（B4 菜单表面、B5 纸面 R16→R12）。
 
-目标对照（交互稿导出，非 as-is）：work-item-main-tab-demo.png（截图已清理，证据见 PR #89 / Git 历史）（3840×1800）· 批注栏（截图已清理，证据见 PR #89 / Git 历史） · Markdown 阅读（截图已清理，证据见 PR #89 / Git 历史） · 附件管线（截图已清理，证据见 PR #89 / Git 历史） · 查看器总览（截图已清理，证据见 PR #89 / Git 历史）。
+目标对照（交互稿导出，非 as-is）：[work-item-main-tab-demo.png](../../design/work-item/assets/work-item-main-tab-demo.png)（3840×1800）· [批注栏](../../design/work-item/assets/annotation-rail-demo.png) · [Markdown 阅读](../../design/work-item/assets/wysiwyg-editor-demo.png) · [附件管线](../../design/work-item/assets/attachment-pipeline-demo.png) · [查看器总览](../../design/work-item/assets/work-item-demo.png)。
 
 ### 2.4 项目记忆
 
@@ -105,7 +105,7 @@ as-is 截图（列表与批注栏，运行态实拍，M1 采集）：列表 1280
 
 现有设计文档：[project-memory-tab.md](../../design/memory/project-memory-tab.md)（Status: draft，design approved 2026-11-10；implementation not started）。
 
-as-is 截图（运行态实拍，M6 采集）：1280 亮（截图已清理，证据见 PR #89 / Git 历史） · 1024 亮（截图已清理，证据见 PR #89 / Git 历史） · 768 亮（截图已清理，证据见 PR #89 / Git 历史） · 390 亮（截图已清理，证据见 PR #89 / Git 历史） · 1280 暗（截图已清理，证据见 PR #89 / Git 历史） · 1024 暗（截图已清理，证据见 PR #89 / Git 历史） · 768 暗（截图已清理，证据见 PR #89 / Git 历史） · 390 暗（截图已清理，证据见 PR #89 / Git 历史）；八格都是占位文案，界面未随本批改动，因此没有 before/after。设计稿：memory-demo.png（截图已清理，证据见 PR #89 / Git 历史）（2560×1800，交互稿导出，**不代表运行态**）。
+as-is 截图（运行态实拍，M6 采集）：1280 亮（已清理） · 1024 亮（已清理） · 768 亮（已清理） · 390 亮（已清理） · 1280 暗（已清理） · 1024 暗（已清理） · 768 暗（已清理） · 390 暗（已清理）；八格都是占位文案，界面未随本批改动，因此没有 before/after。设计稿：[memory-demo.png](../../design/memory/assets/memory-demo.png)（2560×1800，交互稿导出，**不代表运行态**）。
 
 复刻判定：这个界面是"有设计稿、无实现"，复刻任务等于实现（M4 试点候选），不是改样式。它必须先补客户端组件与路由，才能进入 token/组件/守卫的范围。
 

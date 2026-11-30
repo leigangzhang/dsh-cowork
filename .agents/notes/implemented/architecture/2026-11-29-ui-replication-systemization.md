@@ -27,7 +27,7 @@ dsh-cowork 的面板、主题列表、收件箱、工作项查看器与批注栏
 
 4. **把规则变成会红的棘轮。** [check-ui-style.mjs](../../../../tools/check-ui-style.mjs) 接入 `npm run check`，拒绝裸色值、字面圆角、大于 500 的字重、`!important`、自造 `--dsw-*`、没有焦点对偶的 `:hover`、没有 reduced-motion 降级的动效，以及共享原语缺少焦点环。存量违规冻结在 [ui-style-baseline.json](../../../../tools/ui-style-baseline.json) 的 `file + rule + selector` 计数里：新增违规按行判红，修掉一处必须在同一提交下调计数；禁止通配条目、静默豁免和顺手洗白。C7（边框加阴影）与 C8（全圆角 `corner-shape`）明确 deferred，写清触发条件，不冒充已覆盖。守卫本身也必须通过复杂度门禁，不能一边治理 UI、一边新增 code-health 债。
 
-5. **视觉验收必须使用运行态证据，并与产物身份绑定。** 每个被改界面按 1280/1024/768/390 × 亮/暗 × DPR 2 的矩阵采集，覆盖改动涉及的默认、打开、焦点、筛选、已展开、loading/empty/error 等状态；before 必须在改代码前从真实宿主采集，after 必须在代码冻结后从干净树采集。每张图和 manifest 记录 HEAD、脏树、视口、主题、locale、DPR 与 sha256。`src/client/**` 改动没有 `npm run test:browser` 结果或没有 reviewed 运行态截图，评审直接判红。实现者不能给自己的产物下最终结论；审查者必须能实际读图，不能读图的模型只能做静态审查。
+5. **复刻批次的视觉验收使用运行态证据，并与产物身份绑定。** 该固定矩阵只约束已结束的 M0–M6 复刻批次：每个被改界面按 1280/1024/768/390 × 亮/暗 × DPR 2 采集，覆盖改动涉及的默认、打开、焦点、筛选、已展开、loading/empty/error 等状态；before 在改代码前从真实宿主采集，after 在代码冻结后从干净树采集。每张图和 manifest 记录 HEAD、脏树、视口、主题、locale、DPR 与 sha256。当前 UI 改动不再继承固定矩阵，按 [review.md](../../../../docs/ui/review.md) 的影响范围选择检查；`src/client/**` 的渲染改动仍必须有 `npm run test:browser` 结果。实现者不能给自己的产物下最终结论；审查者必须能实际读图，不能读图的模型只能做静态审查。
 
 6. **按可交付批次顺序迁移，不做一次性重写。** 顺序固定为：M0 设计源与缺口基线 → M1 token 层加共享原语试点 → M2 样式守卫 → M3 评审与验收流程 → M4 试点收口 → M5 面板 → M6 收件箱/查看器菜单/宿主 token 补课。先试点再写守卫，因为守卫要检查的规则必须先由真实迁移定形；先写守卫会把当前存量直接钉成制度。未迁移项用 G/KI 编号登记，不把“部分完成”写成“全部关闭”。
 
@@ -67,8 +67,8 @@ dsh-cowork 的面板、主题列表、收件箱、工作项查看器与批注栏
 - [A1] `theme.ts` 的颜色角色只引用宿主 `--dsw-alias-*`，暗色由同一别名解析；新增样式不自造 `--dsw-*`，缺 token 的 T1 保留显式缺口 — `source`：[theme.ts](../../../../src/client/theme.ts)、[token-mapping 快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_TOKEN_MAPPING_HANDOFF.md) §5.1。
 - [A2] `src/client/ui/` 原语不持有产品状态、不 import 宿主服务；迁移调用点保留原有类名、`data-*`、`data-testid` 与 ARIA — `source`：[components 快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_COMPONENTS_HANDOFF.md)、[src/client/ui/](../../../../src/client/ui/)。
 - [A3] 守卫拒绝裸色值、字面圆角、字重 > 500、`!important`、自造 `--dsw-*`、无焦点对偶的 hover、无 reduced-motion 降级的动效；基线是逐 `file + rule + selector` 的棘轮，当前 18 条 / 186 处 — `tests`：[ui-style.test.mjs](../../../../tests/guards/ui-style.test.mjs)、`npm run check`、`npm run check:self-test`。
-- [A4] `src/client/**` 改动必须同时有 `npm run test:browser` 实跑结果与 reviewed 运行态截图；缺一按 [review-acceptance 快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md) §7 判红，实现者不能给自己的产物下最终结论 — `browser`、`decisions`。
-- [A5] 截图矩阵覆盖 1280/1024/768/390 × 亮/暗 × DPR 2；before 来自改代码前的真实宿主，after 来自冻结后的干净树，manifest 记录 head、脏树与 sha256 — `browser`：PR #89 / Git 历史、PR #89 / Git 历史。
+- [A4] 对当前 UI 改动，`src/client/**` 的渲染变化必须有 `npm run test:browser` 实跑结果，并按 [review.md](../../../../docs/ui/review.md) 的影响范围选择复审状态；实现者不能给自己的产物下最终结论 — `browser`、`decisions`。
+- [A5] 固定截图矩阵只属于已结束的 M0–M6 复刻批次；当前改动不继承该矩阵。历史矩阵证据已清理，追溯见 PR #89 / Git 历史 — `browser`、`decisions`。
 - [A6] 收口命令在最终 head 上全绿：`npm run check`（31 PASS）、`npm run check:self-test`（10 kinds / 45 negative controls）、`npm test`（1897/1897）、`npm run test:coverage`（136/136 文件，owner map 102 文件 line 100%）、`npm run test:coverage:layered`（140 files、`ok=true`、`failures=[]`）、`npm run coverage:gaps`（missing covers: none）、`npm run typecheck`、`npm run build`、`npm run test:host-smoke`（5/5）— `tests`、`packaging`。
 - [A7] `npm run test:e2e` 在最终 head 上为 6 scenarios / 153 checks，记录 `dirty=false`；`npm run fallow:audit` introduced/worsened 为 0，`npm run fallow:health` 162 条匹配刷新后的只减不增基线 — `tests`、`e2e`、`source`。
 - [A8] PR #89 的最终身份可复核：最终证据 head `67a520a`（最后的代码/tools head `7b0cc84`）、`diff.sha256=552e80ae317872d711c262610a32b9a95f4e8127c8f492eb53cbbac65ab07eea`、`porcelain=[]`；`pr-gate`、`code-health`、`gate-artifact` 均通过，合并提交为 `7c658f7` — `ci-workflow`：[PR #89](https://github.com/leigangzhang/dsh-cowork/pull/89)。

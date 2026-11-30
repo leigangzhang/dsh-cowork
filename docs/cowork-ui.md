@@ -37,6 +37,8 @@ Status: current
 - 设计稿或本地色值只作 `var(--token, <fallback>)` 的 fallback；新增样式不得直接写字面色值。
 - `--cwk-*` 是本仓库的薄别名层，角色定义在 `theme.ts`；功能样式按角色消费，不复制运行时 token 名。
 - 明暗主题由运行时解析。功能样式不得写主题选择器，也不得维护第二套暗色覆盖块。
+- 暗色通过 `body[data-ds-dark-theme]` 生效；[theme.ts](../src/client/theme.ts) 只在该属性下切换 fallback，组件不自行判断主题。
+- `CWK_CSS` 同时内联进面板表与工作项表，工作项表挂载在后；面板覆盖共享类时必须使用双类选择器（如 `.cw-card-menu.cwk-menu`），不要用单类选择器与后挂载的共享表竞争。
 - 共享原语、组件目录和状态规则以 [components.md](ui/components.md) 为准；颜色、字重和守卫规则以 [styling.md](ui/styling.md) 为准；圆角、嵌套和材质以 [geometry.md](ui/geometry.md) 为准。
 
 ## 改一个 UI 的步骤
