@@ -30,7 +30,7 @@ const patchText = readFileSync(resolve(root, pkg.dsh?.bundle?.patch ?? 'cordis.p
 
 test('package.json keeps the identity and entry points a bundle install relies on', () => {
   assert.equal(pkg.name, 'dsh-project-cowork')
-  assert.equal(pkg.version, '0.2.0')
+  assert.equal(pkg.version, '0.2.1')
   assert.notEqual(pkg.private, true, 'the package is publishable')
   assert.equal(pkg.publishConfig?.access, 'public', 'package must publish publicly')
   assert.equal(pkg.type, 'module')

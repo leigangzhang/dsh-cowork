@@ -2,7 +2,7 @@
 
 > 给 DSH 加一层项目协作：主会话负责分派与决策，主题会话持续推进，独立评审人复核，插件管理收件箱、隔离工作项和合并链路。
 
-> **内部测试版**：当前 `v0.2.0` 仅供受控试用，不建议作为生产依赖。
+> **内部测试版**：`v0.2.1` 为内部测试版，计划在本次改名合并后发布，不建议作为生产依赖。
 
 一个仓库一个项目。主题、工作项、评审、记忆、活动和通知记录都保存在仓库内的 `.dsh-cowork/`，换会话后还能接着看。
 
@@ -116,7 +116,7 @@ handoff 会把摘要、决策和验证证据交给下一轮；同一主题继续
 
 ## 快速安装
 
-当前版本是 `v0.2.0` 内部测试版，通过 GitHub Release 提供 tarball，尚未发布到 npm。发布包已经包含构建好的 host/client 产物，安装时不需要 `npm install` 或 `npm run build`。
+准备发布的是 `v0.2.1` 内部测试版，通过 GitHub Release 提供 tarball，尚未发布到 npm。发布包已经包含构建好的 host/client 产物，安装时不需要 `npm install` 或 `npm run build`。
 
 ### 前置条件
 
@@ -126,11 +126,11 @@ handoff 会把摘要、决策和验证证据交给下一轮；同一主题继续
 
 ### 安装
 
-1. 打开 [Release v0.2.0（内部测试版）](https://github.com/leigangzhang/dsh-cowork/releases/tag/v0.2.0)，下载 `dsh-project-cowork-0.2.0.tgz`。
+1. 打开 [GitHub Releases](https://github.com/leigangzhang/dsh-cowork/releases)，下载 `v0.2.1` 的 `dsh-project-cowork-0.2.1.tgz`（合并后发布）。
 2. 安装到 profile：
 
    ```bash
-   dsh plugin --profile web add ./dsh-project-cowork-0.2.0.tgz
+   dsh plugin --profile web add ./dsh-project-cowork-0.2.1.tgz
    ```
 
 3. 确认配置中出现 `dsh-cowork` 层：
