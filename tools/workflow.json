@@ -442,6 +442,29 @@
       "why": "A retronym list: each entry is a spelling this repository has stopped using, and a ban is added only after the corpus is clean."
     },
     {
+      "id": "ui-system-host-neutral",
+      "kind": "forbidden-regex",
+      "patterns": [
+        "docs/ui/*.md",
+        ".agents/skills/client-ui-ux/*.md",
+        ".agents/skills/client-ui-ux/references/*.md",
+        ".agents/skills/responsive-ui/*.md"
+      ],
+      "regex": [
+        "DeepSeek|deepseek-harness|deepseek-harness-ui",
+        "--dsw-",
+        "data-ds-dark-theme",
+        "ui-replication",
+        "docs/handoff",
+        "复刻",
+        "宿主",
+        "\\b[Hh]ost\\b",
+        "\\bDSH\\b",
+        "dsh-client"
+      ],
+      "why": "The reusable UI design system and its skills must stay independent of the runtime and of the one-off replication history; product integration facts and archived records have separate homes."
+    },
+    {
       "id": "docs-layout",
       "kind": "docs-layout",
       "patterns": [

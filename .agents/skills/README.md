@@ -17,7 +17,8 @@ An agent loads a skill by name once its `description` matches the work. Skills a
 | Which checks should I run before pushing? | [`pre-push-checks`](pre-push-checks/SKILL.md) | smallest owning evidence, lib sync, safe push, and verification |
 | How do I write a PR description with real evidence? | [`pr-description`](pr-description/SKILL.md) | motivation, interface/behavior changes, test design, entries, and proof |
 | What can we safely simplify or remove? | [`find-simplifications`](find-simplifications/SKILL.md) | producer/consumer evidence, maintenance cost, and capability-loss review |
-| How do I change the Cowork panel UI, and when does a UI change pass? | [`ui`](ui/SKILL.md) | impact scope, review order, finding shape, surfaces and code entries, rule owners, token/component limits, guard mechanics, and the evidence a UI change owes |
+| How do I change the Cowork panel UI, and when does a UI change pass? | [`client-ui-ux`](client-ui-ux/SKILL.md) | impact scope, review order, finding shape, rule owners, token/component limits, guard mechanics, and the evidence a UI change owes |
+| How do I handle responsive, touch, truncation or focus changes? | [`responsive-ui`](responsive-ui/SKILL.md) | 390px baseline, space allocation, truncation, icon-only controls, hover capabilities, tooltips and width-change focus |
 
 ## Related
 

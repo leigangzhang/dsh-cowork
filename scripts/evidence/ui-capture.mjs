@@ -10,9 +10,9 @@
  * viewport screenshot at `deviceScaleFactor: 2`, so a before image and its
  * after counterpart are comparable pixel for pixel.
  *
- * The panel is the default surface, so the command M5 recorded keeps producing
- * the same twelve images. `--interface all` also captures the three surfaces the
- * UI-replication backlog left without runtime screenshots.
+ * The panel is the default surface, so the historical M5 command keeps producing
+ * the same twelve images. `--interface all` also captures the other three
+ * surfaces when a comprehensive review needs them.
  *
  * The run is split into small steps — arguments, git facts, host boot, page
  * entry, per-surface entry, per-state arming, per-shot capture, manifest — so
@@ -49,7 +49,7 @@ import { engageSession } from '../../tests/browser/scenarios.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
-const DEFAULT_OUT = 'docs/design/ui-replication/assets/m5'
+const DEFAULT_OUT = '.dsh-cowork/ui-review'
 
 const PHASES = Object.freeze(['before', 'after'])
 const THEMES = Object.freeze(['light', 'dark'])

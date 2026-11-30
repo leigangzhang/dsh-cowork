@@ -63,12 +63,12 @@
       "reason": "developer setup, build, and local link install; user-facing install steps live in README.md; release automation stays in the GitHub workflow"
     },
     {
-      "pattern": "docs/deepseek-harness-ui.md",
-      "reason": "external-project study report on the DeepSeek Harness agent-coding UI: design lifecycle, architecture, implementation contracts, and practical commands; not dsh-cowork product guidance"
+      "pattern": "docs/ui/*",
+      "reason": "Reusable UI design-system rules, review cases and their index: internal guidance for contributors, not a user-facing guide"
     },
     {
-      "pattern": "docs/ui.md",
-      "reason": "current Cowork panel UI facts for contributors: which surfaces exist, their code entries, the style modules, token facts and the checks a UI change owes; the design rules it routes to stay in docs/design/, so this page is internal review material rather than a user-facing guide"
+      "pattern": "docs/cowork-ui.md",
+      "reason": "Current Cowork panel UI facts for contributors: surfaces, code entries, style owners, runtime theme binding and the checks a UI change owes; internal review material rather than a user-facing guide"
     },
     {
       "pattern": "docs/design/*",
