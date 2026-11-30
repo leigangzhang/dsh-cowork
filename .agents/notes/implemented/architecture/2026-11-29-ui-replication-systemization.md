@@ -55,10 +55,10 @@ dsh-cowork 的面板、主题列表、收件箱、工作项查看器与批注栏
 
 - 四个界面的颜色、圆角、字重、hover/焦点和动效有了同一个检查面；新增 UI 代码进入共享层时天然受守卫约束。M6 结束时冻结违规为 18 条 / 186 处，`src/client/ui/**` 与 `theme.ts` 新代码零违规；M5 的 before/after 面板矩阵 11/12 逐字节相同，M6 收件箱 9/9 逐字节相同、查看器 10/10 有可解释差异。
 - 组件迁移不再以“看起来一样”收口：类名、`data-*`、`data-testid`、ARIA 和键盘路径都保留，browser lane 的 63 counted / page error 0 成为行为证据；M6 把 `menu.tsx` 的 floor 从 45/25 提到 100/100，验证了打开态、Esc 与焦点归还。
-- 设计源和验收口径有了单一入口：缺口状态以 [设计基线快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_DESIGN_BASELINE_HANDOFF.md) §5 为唯一来源，评审规则以 [review-acceptance](../../../../docs/handoff/ui-replication/UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md) 为唯一来源，PR 不再用 PLAN 历史段落要求界面“改回旧样”。
+- M0–M6 期间，设计源和验收口径有了单一入口：缺口状态以 [设计基线快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_DESIGN_BASELINE_HANDOFF.md) §5 为准，评审规则以 [review-acceptance 快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md) 为准，PR 不再用 PLAN 历史段落要求界面“改回旧样”。这些快照现已归档；当前缺口状态以 [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 为准，当前评审规则以 [review.md](../../../../docs/ui/review.md) 为准。
+- 复刻结束时仍有 G1/G4 部分关闭、G2/G6 开放；固定矩阵退役后，KI-65/KI-70 于 2026-11-29 关闭。当前仍开放的实现和工具项保留在 [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md)：项目记忆（KI-66）、UI evidence 的 CI 硬门禁（KI-71）和 `store-v2` 偶发 ENOTEMPTY（KI-73）。这些不否定本决策，但任何“UI 已全部复刻完成”的说法都不成立。
 - 代价是宿主 token 与 DOM 结构耦合：T1 模型紫没有宿主 token，仍显示为蓝色；`CWK_CSS` 被面板与 work-item 两张表双内联，后挂载的 `.cwk-*` 会覆盖单类 `.cw-*`，新增样式必须先核对挂载顺序；`panel.tsx` 34,102 B 越过 30 KB 警戒线但未到 50 KB 硬顶。
 - 证据链成本高：一次 UI 批次可能触发多次 E2E 重录、截图重拍和全量验证。M5/M6 的经验是：实现前先预检守卫、硬编码字面量、对比度和 coverage floor，代码冻结后再录最终证据；后续批次应把已知修复合并到一次冻结，而不是每修一行重录一次。
-- 仍未关闭的缺口包括 G1/G4 仍为部分关闭、G2/G6 仍开放；工作项列表/批注栏的 before/after 与窄屏暗色（KI-65/KI-70）、项目记忆实现（KI-66）、wide 模式与 loading/error 运行态截图、UI evidence 的 CI 硬门禁（KI-71）以及 `store-v2` 偶发 ENOTEMPTY（KI-73）仍未完成。这些不否定本决策，但任何“UI 已全部复刻完成”的说法都不成立。
 - 回滚是纯代码/文档/资产回退，没有数据迁移或持久化格式变更；按 UI 复刻提交范围做一次 revert 即可，回滚后需要重跑 `npm run build` 与相关证据。PR #89 已合并，合并后的回滚应使用新的 revert 提交，不改写已推送历史。
 - 重新评估的触发条件：宿主提供模型紫或组件复用能力；宿主 token/DOM 结构发生破坏性升级；UI evidence 能稳定接入 CI 且成本低于人工复核；或下一次 UI 批次的证据重跑成本超过迁移本身。
 
@@ -72,5 +72,5 @@ dsh-cowork 的面板、主题列表、收件箱、工作项查看器与批注栏
 - [A6] 收口命令在最终 head 上全绿：`npm run check`（31 PASS）、`npm run check:self-test`（10 kinds / 45 negative controls）、`npm test`（1897/1897）、`npm run test:coverage`（136/136 文件，owner map 102 文件 line 100%）、`npm run test:coverage:layered`（140 files、`ok=true`、`failures=[]`）、`npm run coverage:gaps`（missing covers: none）、`npm run typecheck`、`npm run build`、`npm run test:host-smoke`（5/5）— `tests`、`packaging`。
 - [A7] `npm run test:e2e` 在最终 head 上为 6 scenarios / 153 checks，记录 `dirty=false`；`npm run fallow:audit` introduced/worsened 为 0，`npm run fallow:health` 162 条匹配刷新后的只减不增基线 — `tests`、`e2e`、`source`。
 - [A8] PR #89 的最终身份可复核：最终证据 head `67a520a`（最后的代码/tools head `7b0cc84`）、`diff.sha256=552e80ae317872d711c262610a32b9a95f4e8127c8f492eb53cbbac65ab07eea`、`porcelain=[]`；`pr-gate`、`code-health`、`gate-artifact` 均通过，合并提交为 `7c658f7` — `ci-workflow`：[PR #89](https://github.com/leigangzhang/dsh-cowork/pull/89)。
-- [A9] 未完成项继续以 design-baseline §5 与 KNOWN_ISSUES 为唯一状态源，不在本记录或 PR 描述中把部分关闭写成全部关闭 — `decisions`：[design-baseline.md](../../../../docs/handoff/ui-replication/UI_REPLICATION_DESIGN_BASELINE_HANDOFF.md)、[KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md)。
+- [A9] 复刻账本内的未完成项以设计基线快照 §5 与 KNOWN_ISSUES 对照；当前状态只以 [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 为准，当前评审规则以 [review.md](../../../../docs/ui/review.md) 为准，不在本记录或 PR 描述中把部分关闭写成全部关闭 — `decisions`：[设计基线快照](../../../../docs/handoff/ui-replication/UI_REPLICATION_DESIGN_BASELINE_HANDOFF.md)、[KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md)。
 - [A10] 本记录落在 `.agents/notes/implemented/architecture/`，保留 `Problem / Decision / Alternatives considered / Consequences / Testing` 骨架，并通过 docs-only 的 `npm run check` — `decisions`。

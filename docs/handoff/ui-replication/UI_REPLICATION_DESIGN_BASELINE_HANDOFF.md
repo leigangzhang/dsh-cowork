@@ -105,7 +105,7 @@ as-is 截图（列表与批注栏，运行态实拍，M1 采集）：列表 1280
 
 现有设计文档：[project-memory-tab.md](../../design/memory/project-memory-tab.md)（Status: draft，design approved 2026-11-10；implementation not started）。
 
-as-is 截图（运行态实拍，M6 采集）：1280 亮（已清理） · 1024 亮（已清理） · 768 亮（已清理） · 390 亮（已清理） · 1280 暗（已清理） · 1024 暗（已清理） · 768 暗（已清理） · 390 暗（已清理）；八格都是占位文案，界面未随本批改动，因此没有 before/after。设计稿：[memory-demo.png](../../design/memory/assets/memory-demo.png)（2560×1800，交互稿导出，**不代表运行态**）。
+as-is 截图（运行态实拍，M6 采集）：1280 亮（截图已清理，证据见 PR #89 / Git 历史） · 1024 亮（截图已清理，证据见 PR #89 / Git 历史） · 768 亮（截图已清理，证据见 PR #89 / Git 历史） · 390 亮（截图已清理，证据见 PR #89 / Git 历史） · 1280 暗（截图已清理，证据见 PR #89 / Git 历史） · 1024 暗（截图已清理，证据见 PR #89 / Git 历史） · 768 暗（截图已清理，证据见 PR #89 / Git 历史） · 390 暗（截图已清理，证据见 PR #89 / Git 历史）；八格都是占位文案，界面未随本批改动，因此没有 before/after。设计稿：[memory-demo.png](../../design/memory/assets/memory-demo.png)（2560×1800，交互稿导出，**不代表运行态**）。
 
 复刻判定：这个界面是"有设计稿、无实现"，复刻任务等于实现（M4 试点候选），不是改样式。它必须先补客户端组件与路由，才能进入 token/组件/守卫的范围。
 

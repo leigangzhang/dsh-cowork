@@ -42,6 +42,7 @@ Status: current
 - 中性平面边框与分隔线使用 0.5px 发丝线；虚线示能和状态色边框可以保留 1px。
 - 菜单、浮层、对话框和面板等抬升面使用无中性 border 的 elevation 材质；elevation 阴影自带发丝描边。
 - 不要在 elevation 表面再叠一条中性 border，也不要给普通设置卡片加阴影来区分 tab。
+- 当前共享菜单 `.cwk-menu` 保留 0.5px 中性分隔边框并叠加运行时 elevation 材质，这是已评审的存量例外；新增或修改其他抬升面仍按无中性 border 的规则评审，C7 守卫落地时再统一处理。
 - 状态色 border 可以保留；填充、描边和阴影在 hover、pressed、selected、loading、disabled 间保持几何稳定。
 
 ## 验收

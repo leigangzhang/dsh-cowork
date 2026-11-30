@@ -42,7 +42,7 @@ Status: current
 ## 交互状态
 
 - 固定状态集：default、hover、active、focus-visible、disabled；hover 只是增强，不承载可达性。
-- `:hover` 写在 `@media (hover: hover)` 内；触摸端必须有可见或显式可触发的动作入口。
+- `:hover` 写在 `@media (hover: hover)` 内；触摸端必须有可见或显式可触发的动作入口。存量 hover 规则尚未全部包裹在媒体查询内，当前由守卫基线和评审冻结；新增或修改的 hover 必须使用媒体查询，不能扩大存量模式。
 - `:focus-visible` 至少 2px 对比度达标的 outline，offset 不低于 0；不得以 `outline: none` 换取干净外观。
 - 菜单关闭后把焦点归还触发器；禁用使用 `aria-disabled` 加不可触发，而不只是变灰。
 - 动效必须有 reduced-motion 降级，并且不阻塞输入、焦点或关闭动作。
