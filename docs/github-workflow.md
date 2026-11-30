@@ -429,16 +429,11 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 
 人工合并后，`main` 得到一个 merge commit，来源分支自动删除。`Policy Base` 会在 main push 时使其他 PR 的旧派生 gate 失效；`pre-merge` 负责重新验证当前 main 的临时合并结果。合并后仍没有单独的自动测试或审查 workflow，因此合并后的真实结果不等于 PR 阶段的临时合并结果。
 
-合并到 `main` 不等于发布。当前仓库没有发布 tag、GitHub Release 或 npm 发布 workflow；`package.json` 是 `private: true`，README 只承诺 tarball 安装。需要构建 tarball 时，按 [README.md](../README.md) 执行：
-
-```sh
-npm run build
-npm pack
-```
+合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生。
 
 发布前还需要当前版本的 keyless E2E 证据：`tests/e2e/evidence/<version>.json` 必须由 `npm run test:e2e -- --record` 在干净工作区生成，并通过 `npm run check`。`test:e2e:live` 的真实模型结果和 `test:e2e:bash` 的 host-bash 结果只作观测，不作为发布证据。
 
-发布流程若以后加入 GitHub Actions，应单独说明触发条件、版本来源和回滚方式，不应默认认为合并后就会自动发布。
+手工复现 tarball 时按 [README.md](../README.md) 执行 `npm run build` 和 `npm pack`。
 
 ## 8. 失败后从哪里继续
 
@@ -520,7 +515,7 @@ stateDiagram-v2
 | 没有合并后自动测试或审查 | `main` 上的 merge commit 没有对应的自动测试、审查或证据记录 | 依赖 `pre-merge`、required gate 和人工合并；需要更强保证时新增合并后或者定时测试 |
 | docs-only 判断错误 | 混合改动若被误判为 docs-only，会跳过 coverage | 分类器对空 diff 和非 `docs/**`/`README.md` 路径返回 false；混合改动走完整 lane |
 | 规则集不在仓库文件里 | GitHub 设置和本文可能发生偏差，`npm run check` 无法发现远端规则变化 | 改规则集前先备份；定期在 GitHub Settings → Rules → `main-pr-gate` 核对，并同步本文 |
-| 没有自动发布 | 合并到 `main` 不产生 tag、GitHub Release 或 npm 包 | 把发布保持为独立人工步骤；需要时按 README 构建和发布 tarball |
+| 没有自动发布 | 合并到 `main` 不产生 tag 或 Release | 由匹配版本的 `v*` tag 触发 `release.yml`；发版仍是人工步骤 |
 
 ## 11. 如何核对和维护
 

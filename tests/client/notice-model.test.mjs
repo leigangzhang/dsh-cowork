@@ -27,7 +27,7 @@ const TOPIC = { audience: 'topic' }
 function notice(overrides = {}) {
   return {
     noticeId: 'event-1',
-    pluginId: '@dsh-external/dsh-cowork',
+    pluginId: 'dsh-project-cowork',
     topicId: 'topic-1',
     kind: 'report',
     title: '初版完成',

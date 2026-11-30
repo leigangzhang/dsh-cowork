@@ -28,7 +28,7 @@ import { MARKDOWN_READ_CSS } from './reading-styles.ts'
 import { RAIL_CSS } from './rail-styles.ts'
 import { ATTACHMENT_CSS } from './attachment-styles.ts'
 
-export const WORK_ITEM_STYLE_ID = '@dsh-external/dsh-cowork/work-item'
+export const WORK_ITEM_STYLE_ID = 'dsh-project-cowork/work-item'
 
 /** The work-item stylesheet text. */
 export const WORK_ITEM_CSS = CWK_CSS + `

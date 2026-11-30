@@ -1,6 +1,6 @@
 {
-  "name": "@dsh-external/dsh-cowork",
-  "version": "0.2.0",
+  "name": "dsh-project-cowork",
+  "version": "0.2.1",
   "description": "DSH 项目式主从协作插件：master 主会话 + 主题会话 + 项目记忆 + 工作项 + 评审请求 + 活动流",
   "type": "module",
   "engines": {

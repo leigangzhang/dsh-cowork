@@ -37,8 +37,8 @@ test('profilePatch quotes the repo path and enables only the dev smoke surface',
 
 test('hostChecks accepts the expected health shape and rejects each mismatch', () => {
   const expected = {
-    expectedPlugin: '@dsh-external/dsh-cowork',
-    expectedVersion: '0.2.0',
+    expectedPlugin: 'dsh-project-cowork',
+    expectedVersion: '0.2.1',
     expectedRepoPath: '/tmp/repo',
   }
   const health = {

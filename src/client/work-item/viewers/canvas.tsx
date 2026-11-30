@@ -24,7 +24,7 @@ import excalidrawCssText from '@excalidraw/excalidraw/index.css'
 import { parseCanvasScene } from './document.ts'
 
 /** Same-origin base for Excalidraw fonts; the asset route serves only images. */
-const EXCALIDRAW_ASSET_PATH = '/plugins/@dsh-external/dsh-cowork/assets/'
+const EXCALIDRAW_ASSET_PATH = '/plugins/dsh-project-cowork/assets/'
 
 /** Props of the canvas surface. */
 export interface CanvasSurfaceProps {

@@ -1,5 +1,5 @@
 /**
- * @dsh-external/dsh-cowork host plugin entry point.
+ * dsh-project-cowork host plugin entry point.
  *
  * The package entry is a re-export barrel only. The assembly lives in
  * `src/app/apply.ts`, the validated configuration surface in

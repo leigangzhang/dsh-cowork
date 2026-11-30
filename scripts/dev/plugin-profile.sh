@@ -13,7 +13,7 @@ if [ -n "${DSH_PROFILE:-}" ]; then
 else
   PROFILE_DIR="${DSH_PROFILE_DIR:-$HOME/.dsh/profiles/$PROFILE_NAME}"
 fi
-PKG_NAME="@dsh-external/dsh-cowork"
+PKG_NAME="dsh-project-cowork"
 LINK_SPEC="link:$ROOT"
 
 now() { python3 -c 'import time;print(time.time())'; }

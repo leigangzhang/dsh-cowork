@@ -60,6 +60,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" ./dsh-external-dsh-cowork-*.tgz \
+          gh release create "$GITHUB_REF_NAME" ./dsh-project-cowork-*.tgz \
             --title "$GITHUB_REF_NAME" \
-            --notes "dsh-cowork $GITHUB_REF_NAME"
+            --notes "dsh-project-cowork $GITHUB_REF_NAME"

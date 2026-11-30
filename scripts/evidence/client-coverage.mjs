@@ -86,14 +86,14 @@ export function clientSourceFile(
   options = {},
 ) {
   if (typeof source !== 'string') return null
-  const qualified = /\/plugins\/@dsh-external\/dsh-cowork\/(src\/client\/[^?#]+)/.exec(source)
+  const qualified = /\/plugins\/dsh-project-cowork\/(src\/client\/[^?#]+)/.exec(source)
   if (qualified !== null) {
     return sourceExists(resolve(repoRoot, qualified[1])) ? qualified[1] : null
   }
   if (options.allowUnqualifiedPackage === true) {
-    // The host relocates this plugin's authored map under @dsh-external/ and
-    // drops the package segment. A combo section index, not the path, binds it.
-    const unqualified = /\/plugins\/@dsh-external\/(src\/client\/[^?#]+)/.exec(source)
+    // The host can relocate this plugin's authored map under /plugins/ and
+    // drop the package segment. A combo section index, not the path, binds it.
+    const unqualified = /\/plugins\/(src\/client\/[^?#]+)/.exec(source)
     if (unqualified !== null) {
       return sourceExists(resolve(repoRoot, unqualified[1])) ? unqualified[1] : null
     }
@@ -109,7 +109,7 @@ export function comboSectionIndex(entryUrl) {
   const combo = entryUrl.split('/??')[1]
   if (typeof combo !== 'string' || combo === '') return null
   const packages = combo.split(',').map(part => decodeURIComponent(part.split('/client.js', 1)[0]))
-  const index = packages.indexOf('@dsh-external/dsh-cowork')
+  const index = packages.indexOf('dsh-project-cowork')
   return index < 0 ? null : index
 }
 
@@ -117,8 +117,8 @@ export function comboSectionIndex(entryUrl) {
  * Flatten regular and indexed source-map sources.
  *
  * When `sectionIndex` is supplied, only that combo section is returned. The
- * browser lane uses this to bind relocated `@dsh-external/src/client` paths to
- * the package entry that produced them instead of trusting the path alone.
+ * browser lane uses this to bind relocated `/plugins/src/client` paths to the
+ * package entry that produced them instead of trusting the path alone.
  */
 export function flattenSourceMapSources(payload, sectionIndex = null) {
   const sources = []
@@ -495,7 +495,7 @@ export function pluginBundleEntries(entries) {
   return entries.filter(entry => {
     const source = entry.source ?? entry.text ?? ''
     return source.includes('window.__ModuleLoader__.load')
-      && source.includes('@dsh-external/dsh-cowork')
+      && source.includes('dsh-project-cowork')
   })
 }
 

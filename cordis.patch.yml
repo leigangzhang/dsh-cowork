@@ -3,4 +3,4 @@
 # node_modules and shares one instance with the presets, tools, and client.
 - insert:
     - id: dsh-cowork
-      name: '@dsh-external/dsh-cowork'
+      name: 'dsh-project-cowork'

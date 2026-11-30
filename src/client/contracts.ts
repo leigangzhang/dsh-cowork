@@ -19,7 +19,7 @@ import { useSyncExternalStore } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 
 /** Tab implementation identity; also the key its body and title register under. */
-export const COWORK_TAB_ID = '@dsh-external/dsh-cowork/panel'
+export const COWORK_TAB_ID = 'dsh-project-cowork/panel'
 
 /** Tab type discriminator; what `sidebarRight.openTab` names. */
 export const COWORK_TAB_KIND = 'cowork'

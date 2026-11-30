@@ -5,7 +5,7 @@ import '../support/ts-hook.mjs'
 const { PANEL_CSS, ensurePanelStyles } = await import('../../src/client/styles.ts')
 
 /** The host-facing stylesheet key the mounted tag is deduplicated by. */
-const STYLE_KEY = '@dsh-external/dsh-cowork/panel'
+const STYLE_KEY = 'dsh-project-cowork/panel'
 
 /**
  * The smallest document `ensurePanelStyles` touches: `head.querySelector`,
