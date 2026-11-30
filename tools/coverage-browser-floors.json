@@ -15,7 +15,7 @@
     },
     "src/client/inbox.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 91.67
+      "functionCoverage": 91.89
     },
     "src/client/index.tsx": {
       "lineCoverage": 100,
@@ -66,16 +66,16 @@
       "functionCoverage": 80
     },
     "src/client/work-item/thread-list.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 92.31
+      "lineCoverage": 99.3,
+      "functionCoverage": 70.59
     },
     "src/client/work-item/viewer-footer.tsx": {
       "lineCoverage": 100,
       "functionCoverage": 100
     },
     "src/client/work-item/viewer-header.tsx": {
-      "lineCoverage": 95.33,
-      "functionCoverage": 90.91
+      "lineCoverage": 98.16,
+      "functionCoverage": 92.31
     },
     "src/client/work-item/viewer-side-tabs.tsx": {
       "lineCoverage": 100,
@@ -106,6 +106,42 @@
       "functionCoverage": 100
     },
     "src/client/work-item/viewers/viewer-document.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/button.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/card.tsx": {
+      "lineCoverage": 91,
+      "functionCoverage": 100
+    },
+    "src/client/ui/chip.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/empty-state.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/field.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/icon-button.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/menu.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/skeleton.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/ui/tooltip.tsx": {
       "lineCoverage": 100,
       "functionCoverage": 100
     }

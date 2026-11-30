@@ -682,16 +682,18 @@ async function refreshViewer(page) {
  * A Session is blank until its first prompt, and the host renders no
  * conversation view (and no view tabs) for a blank Session. The work-item tab
  * therefore needs a started conversation, exactly like a real user switching
- * away from the hero composer. The scripted provider echoes the prompt, so the
- * wait names the turn that completed instead of sleeping.
+ * away from the hero composer. The wait names the reply turn that completed
+ * instead of sleeping; the default matches the lanes whose scripted provider
+ * echoes the prompt, and a caller with a fixed reply passes it as
+ * `expectedReply`.
  */
-export async function engageSession(page, message) {
+export async function engageSession(page, message, expectedReply = `收到：${message}`) {
   const input = page.locator('[data-composer-input][contenteditable="true"]').first()
   await input.waitFor({ timeout: 30_000 })
   await input.click()
   await page.keyboard.type(message)
   await page.keyboard.press('Enter')
-  await page.getByText(`收到：${message}`, { exact: false }).first().waitFor({ timeout: 60_000 })
+  await page.getByText(expectedReply, { exact: false }).first().waitFor({ timeout: 60_000 })
 }
 
 /** Wait for a Session creation triggered by `button` and return its host id. */

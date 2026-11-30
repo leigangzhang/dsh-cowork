@@ -8,14 +8,22 @@
  * comment, question paging/answers, plan revise box) and renders it.
  *
  * The panel owns the wire read, the resolve write, the in-flight set and the
- * receipts; every card action is a `<button>` and every input has a `<label>`,
- * and the `data-testid` names below are the contract the GUI verification
- * drives, so they must not be renamed.
+ * receipts. The controls come from `src/client/ui`: `Button` for every action,
+ * `Card` for the thread and card shells, `Chip` for a read-only marker,
+ * `Field`/`Input` for the labelled controls, and `EmptyState` for the
+ * loading/empty/error surfaces. Classes, `data-*` and the `data-testid` names
+ * below stay the ones the panel stylesheet and the browser lane address, because
+ * those names are the contract the GUI verification drives.
  */
 import { useId, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import type { InboxAnswerInput, RequestAction } from '../panel/inbox-contract.ts'
 import type { PanelErrorInfo } from './contracts.ts'
+import { Button } from './ui/button.tsx'
+import { Card } from './ui/card.tsx'
+import { Chip } from './ui/chip.tsx'
+import { EmptyState } from './ui/empty-state.tsx'
+import { Field, Input } from './ui/field.tsx'
 import {
   INBOX_ALL_TOPICS_LABEL,
   INBOX_EMPTY_LABEL,
@@ -83,39 +91,28 @@ export function InboxPanel({
         <span className="cw-inbox-heading">
           {INBOX_TITLE} · {view?.filterTopicTitle ?? INBOX_ALL_TOPICS_LABEL}
           {' '}
-          <span className="cw-inbox-count" data-testid="cw-inbox-title-count">
+          <Chip className="cw-inbox-count" testId="cw-inbox-title-count" tone="neutral">
             {view === null ? 0 : view.titleCount}
-          </span>
+          </Chip>
         </span>
         {view !== null && view.filterTopicTitle !== null ? (
-          <button
-            type="button"
+          <Button
             className="cw-inbox-filter-clear"
-            data-testid="cw-inbox-filter-clear"
+            testId="cw-inbox-filter-clear"
             onClick={onClearFilter}
             title="清除主题筛选"
-            aria-label="清除主题筛选"
+            ariaLabel="清除主题筛选"
           >
             只看「{view.filterTopicTitle}」×
-          </button>
+          </Button>
         ) : null}
         <span className="cw-inbox-hint">按时间从新到旧</span>
       </header>
 
-      {error === null ? null : (
-        <div className="cw-inbox-error" data-testid="cw-inbox-error" role="status" aria-live="polite">
-          <p className="cw-inbox-error-text">读取收件箱失败：{error.message}</p>
-          <button type="button" className="cw-button" onClick={onRetry}>重试</button>
-        </div>
-      )}
+      {error === null ? null : <InboxErrorRelay error={error} onRetry={onRetry} />}
 
       <div className="cw-inbox-list">
-        {view === null && phase === 'loading' ? (
-          <p className="cw-inbox-loading" role="status">{INBOX_LOADING_LABEL}</p>
-        ) : null}
-        {view !== null && view.items.length === 0 ? (
-          <p className="cw-inbox-empty" data-testid="cw-inbox-empty">{INBOX_EMPTY_LABEL}</p>
-        ) : null}
+        <InboxPlaceholder view={view} phase={phase} />
         {view === null ? null : view.items.map((item) => item.kind === 'request' ? (
           <RequestThread
             key={`request:${item.requestId}`}
@@ -142,6 +139,39 @@ export function InboxPanel({
   )
 }
 
+/** The failed inbox read: message plus the retry action, above the list. */
+function InboxErrorRelay({ error, onRetry }: { readonly error: PanelErrorInfo; readonly onRetry: () => void }): ReactElement {
+  return (
+    <EmptyState
+      className="cw-inbox-error"
+      testId="cw-inbox-error"
+      role="status"
+      actionLabel="重试"
+      actionClassName="cw-button"
+      onAction={onRetry}
+    >
+      <p className="cw-inbox-error-text">读取收件箱失败：{error.message}</p>
+    </EmptyState>
+  )
+}
+
+/** The list's first-load and empty labels; a ready list renders its rows instead. */
+function InboxPlaceholder({
+  view,
+  phase,
+}: {
+  readonly view: InboxViewModel | null
+  readonly phase: InboxPanelProps['phase']
+}): ReactElement | null {
+  if (view === null && phase === 'loading') {
+    return <EmptyState className="cw-inbox-loading" role="status">{INBOX_LOADING_LABEL}</EmptyState>
+  }
+  if (view !== null && view.items.length === 0) {
+    return <EmptyState className="cw-inbox-empty" testId="cw-inbox-empty">{INBOX_EMPTY_LABEL}</EmptyState>
+  }
+  return null
+}
+
 interface RequestThreadProps {
   readonly item: InboxRequestView
   readonly pending: boolean
@@ -159,25 +189,27 @@ export function RequestThread({
   onOpen,
 }: RequestThreadProps): ReactElement {
   return (
-    <article
+    <Card
+      as="article"
       className="cw-thread"
-      data-testid="cw-inbox-item"
-      data-item-kind="request"
-      data-request-id={item.requestId}
-      data-request-kind={item.requestKind}
-      data-status={item.status}
-      data-pending={item.pending ? 'true' : 'false'}
-      data-topic-id={item.topicId}
+      testId="cw-inbox-item"
+      data={{
+        'data-item-kind': 'request',
+        'data-request-id': item.requestId,
+        'data-request-kind': item.requestKind,
+        'data-status': item.status,
+        'data-pending': item.pending ? 'true' : 'false',
+        'data-topic-id': item.topicId,
+      }}
     >
       <div className="cw-thread-msg cw-thread-msg-in">
         <span className="cw-thread-avatar" aria-hidden="true">题</span>
         <p className="cw-thread-bubble" data-testid="cw-inbox-request-message">{item.requestMessage}</p>
       </div>
-      <div
+      <Card
         className="cw-req-card"
-        data-testid="cw-inbox-request-card"
-        data-request-kind={item.requestKind}
-        data-status={item.status}
+        testId="cw-inbox-request-card"
+        data={{ 'data-request-kind': item.requestKind, 'data-status': item.status }}
       >
         <RequestCard
           item={item}
@@ -196,14 +228,14 @@ export function RequestThread({
             {receipt.text}
           </p>
         )}
-      </div>
+      </Card>
       {item.showsResolution ? (
         <div className="cw-thread-msg cw-thread-msg-out">
           <p className="cw-thread-bubble" data-testid="cw-inbox-resolution">{item.resolutionMessage}</p>
           <span className="cw-thread-avatar cw-thread-avatar-user" aria-hidden="true">你</span>
         </div>
       ) : null}
-    </article>
+    </Card>
   )
 }
 
@@ -256,17 +288,16 @@ function ActionButtons({ actions, pending, isDisabled, onAction }: ActionButtons
   return (
     <div className="cw-req-actions">
       {actions.map(action => (
-        <button
+        <Button
           key={action}
-          type="button"
           className="cw-req-action"
-          data-testid="cw-inbox-action"
-          data-action={action}
+          testId="cw-inbox-action"
+          data={{ 'data-action': action }}
           disabled={pending || (isDisabled?.(action) ?? false)}
           onClick={() => { onAction(action) }}
         >
           {REQUEST_ACTION_LABELS[action]}
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -307,7 +338,13 @@ function UserReviewCard({ item, pending, onResolve }: ReviewCardProps): ReactEle
               {verification.map(row => (
                 <li key={`${row.command}:${row.exitCode}`}>
                   <code>{row.command}</code>
-                  <span className="cw-req-exit" data-exit={row.exitCode === 0 ? 'ok' : 'failed'}>exit {row.exitCode}</span>
+                  <Chip
+                    className="cw-req-exit"
+                    tone={row.exitCode === 0 ? 'ok' : 'danger'}
+                    data={{ 'data-exit': row.exitCode === 0 ? 'ok' : 'failed' }}
+                  >
+                    exit {row.exitCode}
+                  </Chip>
                   {row.evidence.trim() === '' ? null : <span className="cw-req-evidence">{row.evidence}</span>}
                 </li>
               ))}
@@ -317,7 +354,7 @@ function UserReviewCard({ item, pending, onResolve }: ReviewCardProps): ReactEle
       </div>
       {item.actions.length === 0 ? null : (
         <div className="cw-req-actions-block">
-          <label className="cw-req-field" htmlFor={commentId}>
+          <Field as="label" className="cw-req-field">
             <span className="cw-req-label">退回评论（可选）</span>
             <textarea
               id={commentId}
@@ -328,7 +365,7 @@ function UserReviewCard({ item, pending, onResolve }: ReviewCardProps): ReactEle
               disabled={pending}
               onChange={(event) => { setComment(event.target.value) }}
             />
-          </label>
+          </Field>
           <ActionButtons
             actions={item.actions}
             pending={pending}
@@ -384,7 +421,6 @@ interface QuestionCardProps {
 function QuestionCard({ item, pending, onResolve }: QuestionCardProps): ReactElement {
   const [page, setPage] = useState(0)
   const [answers, setAnswers] = useState<Readonly<Record<string, QuestionAnswers>>>({})
-  const answerId = useId()
   const questions = item.payload.questions
   const index = questions.length === 0 ? 0 : Math.min(page, questions.length - 1)
   const current = questions[index]
@@ -457,7 +493,9 @@ function QuestionCard({ item, pending, onResolve }: QuestionCardProps): ReactEle
                     />
                     <span className="cw-inbox-option-body">
                       <span className="cw-inbox-option-label">{option.label}</span>
-                      {option.recommended === true ? <span className="cw-inbox-option-tag">推荐</span> : null}
+                      {option.recommended === true ? (
+                        <Chip className="cw-inbox-option-tag" tone="accent">推荐</Chip>
+                      ) : null}
                       {option.description === undefined ? null : (
                         <span className="cw-inbox-option-desc">{option.description}</span>
                       )}
@@ -468,39 +506,36 @@ function QuestionCard({ item, pending, onResolve }: QuestionCardProps): ReactEle
             </div>
           )}
           {current.allowText === true ? (
-            <label className="cw-req-field" htmlFor={answerId}>
+            <Field as="label" className="cw-req-field">
               <span className="cw-req-label">输入你的答案</span>
-              <input
-                id={answerId}
-                type="text"
+              <Input
+                label="输入你的答案"
                 className="cw-req-input"
-                data-testid="cw-inbox-answer"
+                testId="cw-inbox-answer"
                 value={answerOf(current.id).text}
+                onValue={value => { updateAnswer(current.id, { text: value }) }}
                 disabled={pending}
-                onChange={(event) => { updateAnswer(current.id, { text: event.target.value }) }}
               />
-            </label>
+            </Field>
           ) : null}
           <div className="cw-inbox-pager">
-            <button
-              type="button"
+            <Button
               className="cw-inbox-pager-button"
-              aria-label="上一题"
+              ariaLabel="上一题"
               disabled={index === 0 || pending}
               onClick={() => { setPage(Math.max(0, index - 1)) }}
             >
               ‹
-            </button>
+            </Button>
             <span className="cw-inbox-pager-label">{questions.length === 0 ? 0 : index + 1}/{questions.length}</span>
-            <button
-              type="button"
+            <Button
               className="cw-inbox-pager-button"
-              aria-label="下一题"
+              ariaLabel="下一题"
               disabled={index >= questions.length - 1 || pending}
               onClick={() => { setPage(Math.min(questions.length - 1, index + 1)) }}
             >
               ›
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -543,20 +578,18 @@ interface PlanCardProps {
 function PlanCard({ item, pending, onResolve, onOpen }: PlanCardProps): ReactElement {
   const [revising, setRevising] = useState(false)
   const [comment, setComment] = useState('')
-  const commentId = useId()
   const canOpen = item.payload.planPath.trim() !== ''
   return (
     <>
       <CardHead statusText={item.statusText} tone={item.pending ? 'warn' : 'done'}>
         {canOpen ? (
-          <button
-            type="button"
+          <Button
             className="cw-req-open"
-            data-testid="cw-inbox-open"
+            testId="cw-inbox-open"
             onClick={() => { onOpen(item) }}
           >
             查看全文 ›
-          </button>
+          </Button>
         ) : null}
       </CardHead>
       <div className="cw-req-body">
@@ -567,39 +600,36 @@ function PlanCard({ item, pending, onResolve, onOpen }: PlanCardProps): ReactEle
       </div>
       {revising && item.pending ? (
         <div className="cw-req-revise">
-          <label className="cw-req-field" htmlFor={commentId}>
+          <Field as="label" className="cw-req-field">
             <span className="cw-req-label">修改要求</span>
-            <input
-              id={commentId}
-              type="text"
+            <Input
+              label="修改要求"
               className="cw-req-input"
-              data-testid="cw-inbox-comment"
+              testId="cw-inbox-comment"
               value={comment}
+              onValue={setComment}
               disabled={pending}
-              onChange={(event) => { setComment(event.target.value) }}
             />
-          </label>
+          </Field>
           <div className="cw-req-actions">
-            <button
-              type="button"
+            <Button
               className="cw-req-action"
-              data-testid="cw-inbox-action"
-              data-action="cancel-revise"
+              testId="cw-inbox-action"
+              data={{ 'data-action': 'cancel-revise' }}
               disabled={pending}
               onClick={() => { setRevising(false); setComment('') }}
             >
               取消
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               className="cw-req-action"
-              data-testid="cw-inbox-action"
-              data-action="revise"
+              testId="cw-inbox-action"
+              data={{ 'data-action': 'revise' }}
               disabled={pending || comment.trim() === ''}
               onClick={() => { onResolve(item, 'revise', { comment }) }}
             >
               提交
-            </button>
+            </Button>
           </div>
         </div>
       ) : item.actions.length === 0 ? null : (
@@ -630,26 +660,27 @@ interface InboxNoteProps {
 function InboxNote({ item, pending, receipt, onOpen }: InboxNoteProps): ReactElement {
   const showOpen = item.canOpen && item.proposalPath !== null
   return (
-    <div
+    <Card
       className="cw-inbox-item-note"
-      data-testid="cw-inbox-item"
-      data-item-kind="notification"
-      data-notice-id={item.noticeId}
-      data-topic-id={item.topicId}
+      testId="cw-inbox-item"
+      data={{
+        'data-item-kind': 'notification',
+        'data-notice-id': item.noticeId,
+        'data-topic-id': item.topicId,
+      }}
     >
       <div className="cw-inbox-note" data-testid="cw-inbox-note" data-notice-kind={item.noticeKind}>
         <span className="cw-inbox-note-label">{item.noteLabel} · {item.topicTitle}</span>
         <span className="cw-inbox-note-summary">{item.summary}</span>
         {showOpen ? (
-          <button
-            type="button"
+          <Button
             className="cw-inbox-note-link"
-            data-testid="cw-inbox-open"
+            testId="cw-inbox-open"
             disabled={pending}
             onClick={() => { onOpen(item) }}
           >
             查看提案
-          </button>
+          </Button>
         ) : null}
         <span className="cw-inbox-note-time">{item.timeLabel}</span>
       </div>
@@ -664,6 +695,6 @@ function InboxNote({ item, pending, receipt, onOpen }: InboxNoteProps): ReactEle
           {receipt.text}
         </p>
       )}
-    </div>
+    </Card>
   )
 }

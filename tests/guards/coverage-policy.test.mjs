@@ -38,6 +38,15 @@ const BROWSER_SOURCES = [
   'src/client/list.tsx',
   'src/client/notice.tsx',
   'src/client/panel.tsx',
+  'src/client/ui/button.tsx',
+  'src/client/ui/card.tsx',
+  'src/client/ui/chip.tsx',
+  'src/client/ui/empty-state.tsx',
+  'src/client/ui/field.tsx',
+  'src/client/ui/icon-button.tsx',
+  'src/client/ui/menu.tsx',
+  'src/client/ui/skeleton.tsx',
+  'src/client/ui/tooltip.tsx',
   'src/client/work-item/annotation-pop.tsx',
   'src/client/work-item/attachment-preview.tsx',
   'src/client/work-item/comment-composer.tsx',
@@ -216,10 +225,10 @@ test('the owner map classifies every source file exactly once', () => {
   const map = JSON.parse(read('tools/coverage-map.json'))
   const result = validateOwnershipMap(map, sources)
   assert.deepEqual(result.failures, [])
-  assert.equal(sources.length, 130)
+  assert.equal(sources.length, 141)
   const byLane = { unit: 0, browser: 0, dev: 0 }
   for (const entry of map.files) byLane[entry.lane] += 1
-  assert.deepEqual(byLane, { unit: 102, browser: 28, dev: 0 })
+  assert.deepEqual(byLane, { unit: 104, browser: 37, dev: 0 })
   assert.deepEqual(
     map.files.filter((entry) => entry.lane === 'dev').map((entry) => entry.path).sort(),
     DEV_DRIVERS,

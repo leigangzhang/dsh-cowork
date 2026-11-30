@@ -23,6 +23,7 @@
  * into this one mounted sheet; keeping it separate holds both files under the
  * single-file read budget.
  */
+import { CWK_CSS } from '../ui/styles.ts'
 import { MARKDOWN_READ_CSS } from './reading-styles.ts'
 import { RAIL_CSS } from './rail-styles.ts'
 import { ATTACHMENT_CSS } from './attachment-styles.ts'
@@ -30,73 +31,46 @@ import { ATTACHMENT_CSS } from './attachment-styles.ts'
 export const WORK_ITEM_STYLE_ID = '@dsh-external/dsh-cowork/work-item'
 
 /** The work-item stylesheet text. */
-export const WORK_ITEM_CSS = `
+export const WORK_ITEM_CSS = CWK_CSS + `
 .cwi-viewer,
 .cwi-list {
-  /* Light theme follows the interaction reference's palette. The dark theme
-     overrides the whole group with host alias tokens below. */
-  --cwi-ink: #101828;
-  --cwi-muted: #475467;
-  --cwi-soft: #98a2b3;
-  --cwi-border: #e4e7ec;
-  --cwi-border-soft: #eef0f3;
-  --cwi-surface: #fff;
-  --cwi-surface-muted: #f2f4f7;
-  --cwi-page: #eef1f5;
-  --cwi-accent: #175cd3;
-  --cwi-accent-soft: #eff8ff;
-  --cwi-success: #067647;
-  --cwi-success-soft: #ecfdf3;
-  --cwi-warn: #b54708;
-  --cwi-warn-soft: #fffaeb;
-  --cwi-danger: #b42318;
-  --cwi-danger-soft: #fef3f2;
-  --cwi-model: #6941c6;
-  --cwi-model-soft: #f4f3ff;
-  --cwi-model-border: #e9e4ff;
-  --cwi-gutter: #fbfcfd;
-  --cwi-gutter-line: #f1f3f6;
-  --cwi-selected-border: #b2ddff;
-  --cwi-quote-bg: #f9fbfe;
-  --cwi-quote-border: #d1e9ff;
-  --cwi-radius: 12px;
-  --cwi-radius-sm: 8px;
-  --cwi-radius-xs: 4px;
-  --cwi-shadow: 0 1px 2px #10182808, 0 1px 1px #10182805;
+  /* Every role resolves through the shared --cwk-* layer (theme.ts), which
+     names one host alias per role and carries the design value only as a
+     fallback. The dark theme needs no block here: the alias resolves per theme. */
+  --cwi-ink: var(--cwk-ink);
+  --cwi-muted: var(--cwk-muted);
+  --cwi-soft: var(--cwk-soft);
+  --cwi-border: var(--cwk-border);
+  --cwi-border-soft: var(--cwk-borderSoft);
+  --cwi-surface: var(--cwk-surface);
+  --cwi-surface-muted: var(--cwk-surfaceMuted);
+  --cwi-page: var(--cwk-page);
+  --cwi-accent: var(--cwk-accent);
+  --cwi-accent-soft: var(--cwk-accentSoft);
+  --cwi-success: var(--cwk-success);
+  --cwi-success-soft: var(--cwk-successSoft);
+  --cwi-warn: var(--cwk-warn);
+  --cwi-warn-soft: var(--cwk-warnSoft);
+  --cwi-danger: var(--cwk-danger);
+  --cwi-danger-soft: var(--cwk-dangerSoft);
+  --cwi-model: var(--cwk-model);
+  --cwi-model-soft: var(--cwk-modelSoft);
+  --cwi-model-border: var(--cwk-borderSoft);
+  --cwi-gutter: var(--cwk-surface);
+  --cwi-gutter-line: var(--cwk-borderSoft);
+  --cwi-selected-border: color-mix(in srgb, var(--cwk-accent) 34%, var(--cwk-surface));
+  --cwi-quote-bg: var(--cwk-surface);
+  --cwi-quote-border: color-mix(in srgb, var(--cwk-accent) 24%, var(--cwk-surface));
+  --cwi-radius: var(--cwk-radius-md);
+  --cwi-radius-sm: var(--cwk-radius-sm);
+  --cwi-radius-xs: var(--cwk-radius-xs);
+  --cwi-shadow: 0 1px 2px color-mix(in srgb, var(--cwk-ink) 5%, transparent), 0 1px 1px color-mix(in srgb, var(--cwk-ink) 3%, transparent);
   --cwi-mono: var(--ds-font-family-code, ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace);
   --cwi-leading: 24px;
   color: var(--cwi-ink);
   font-family: inherit;
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: 1.5;
-}
-body[data-ds-dark-theme] .cwi-viewer,
-body[data-ds-dark-theme] .cwi-list {
-  --cwi-ink: var(--dsw-alias-label-primary, #e8eaed);
-  --cwi-muted: var(--dsw-alias-label-secondary, #b6bcc6);
-  --cwi-soft: var(--dsw-alias-label-tertiary, #8b93a1);
-  --cwi-border: var(--dsw-alias-border-l2, #2a2f39);
-  --cwi-border-soft: var(--dsw-alias-border-l1, #22262e);
-  --cwi-surface: var(--dsw-alias-bg-layer-1, #171a20);
-  --cwi-surface-muted: var(--dsw-alias-interactive-bg-hover, #1e222a);
-  --cwi-page: var(--dsw-alias-bg-document-preview, #12151a);
-  --cwi-accent: var(--dsw-alias-state-business-primary, #7aaaff);
-  --cwi-accent-soft: var(--dsw-alias-state-business-tertiary, #1b2a44);
-  --cwi-success: var(--dsw-alias-state-success-primary, #4ade80);
-  --cwi-success-soft: var(--dsw-alias-state-success-tertiary, #14261b);
-  --cwi-warn: var(--dsw-alias-state-warn-primary, #fbbf24);
-  --cwi-warn-soft: var(--dsw-alias-state-warn-tertiary, #2a2110);
-  --cwi-danger: var(--dsw-alias-state-error-primary, #f87171);
-  --cwi-danger-soft: var(--dsw-alias-state-error-tertiary, #2a1618);
-  --cwi-model: var(--dsw-alias-state-business-primary, #7aaaff);
-  --cwi-model-soft: var(--dsw-alias-state-business-tertiary, #1b2a44);
-  --cwi-model-border: var(--dsw-alias-border-l2, #2a2f39);
-  --cwi-gutter: var(--dsw-alias-bg-layer-1, #171a20);
-  --cwi-gutter-line: var(--dsw-alias-border-l1, #22262e);
-  --cwi-selected-border: var(--dsw-alias-state-business-primary, #7aaaff);
-  --cwi-quote-bg: var(--dsw-alias-bg-layer-2, #1b1f26);
-  --cwi-quote-border: var(--dsw-alias-border-l2, #2a2f39);
-  --cwi-shadow: 0 1px 2px #00000040, 0 1px 1px #00000026;
 }
 .cwi-viewer *, .cwi-list * { box-sizing: border-box; }
 
@@ -174,10 +148,9 @@ body[data-ds-dark-theme] .cwi-list {
 .cwi-cross-error > span { flex: 1; min-width: 0; }
 .cwi-more-wrap { position: relative; flex: none; }
 .cwi-more-button { min-width: 28px; padding: 4px 8px; font-weight: 700; }
-.cwi-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 132px; padding: 4px; border: 1px solid var(--cwi-border); border-radius: var(--cwi-radius-sm); background: var(--cwi-surface); box-shadow: 0 8px 24px #1018281f; display: flex; flex-direction: column; }
-.cwi-menu-item { text-align: left; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--cwi-ink); font: inherit; font-size: 11px; cursor: pointer; }
-.cwi-menu-item:hover { background: var(--cwi-surface-muted); }
-.cwi-menu-item:focus-visible { outline: 2px solid var(--cwi-accent); outline-offset: -2px; }
+/* Only the anchor offset stays local; the surface, elevation and item rules are
+   owned by the shared .cwk-menu / .cwk-menu-item layer. */
+.cwi-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; }
 .cwi-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .cwi-title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 26px; font-weight: 700; letter-spacing: -.015em; color: var(--cwi-ink); }
 .cwi-title-spacer { flex: 1; min-width: 8px; }

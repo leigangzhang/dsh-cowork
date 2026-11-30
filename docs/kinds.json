@@ -48,7 +48,9 @@
         "docs/decision-and-handoff.md",
         "docs/github-workflow.md",
         "docs/heavy-runner.md",
-        "docs/development.md"
+        "docs/development.md",
+        "docs/deepseek-harness-ui.md",
+        "docs/ui.md"
       ]
     },
     {

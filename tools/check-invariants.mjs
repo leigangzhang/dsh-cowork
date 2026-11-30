@@ -30,6 +30,13 @@ import {
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
 import { collectSurfaceKeys, e2eEvidenceProblems, e2eManifestProblems } from './e2e-coverage.mjs'
+import {
+  baselineProblems,
+  componentViolations,
+  describeScope,
+  moduleViolations,
+  styleGuardProblems,
+} from './check-ui-style.mjs'
 import { catalogSha256 } from '../tests/e2e/support/catalog.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -679,6 +686,153 @@ function e2eSelfTestCases() {
   ]
 }
 
+/** Violations for one synthetic style module. */
+function styleFixture(rule, css) {
+  return moduleViolations(`src/client/${rule}-styles.ts`, `export const CSS = \`\n${css}\n\`\n`)
+}
+
+/** A baseline that freezes exactly the given violations, so only a mismatch is red. */
+function fixtureBaseline(violations, overrides = {}) {
+  const keys = [...new Set(violations.map((violation) => `${violation.file}|${violation.rule}`))]
+  return {
+    entries: keys.map((key) => {
+      const [file, rule] = key.split('|')
+      const group = violations.filter((violation) => violation.file === file && violation.rule === rule)
+      const selectors = {}
+      for (const violation of group) selectors[violation.selector] = (selectors[violation.selector] ?? 0) + 1
+      return {
+        file,
+        rule,
+        count: group.length,
+        selectors,
+        reason: 'fixture',
+        owner: 'fixture',
+        retireWhen: 'fixture',
+        ...overrides,
+      }
+    }),
+  }
+}
+
+/** Self-test control: a heavy weight is red and 500 is green. */
+function weightSelfTestFails() {
+  return styleFixture('weight', '.a { font-weight: 650; }').some((violation) => violation.rule === 'font-weight')
+    && styleFixture('weight-ok', '.a { font-weight: 500; }').every((violation) => violation.rule !== 'font-weight')
+}
+
+/** Self-test control: `!important` and a self-made `--dsw-*` are red, a `--cwk-*` alias is green. */
+function tokenSelfTestFails() {
+  return styleFixture('important', '.a { color: var(--a) !important; }').some((violation) => violation.rule === 'important')
+    && styleFixture('dsw', '.a { --dsw-alias-new: var(--b); }').some((violation) => violation.rule === 'dsw-token')
+    && styleFixture('cwk', '.a { --cwk-ink: var(--dsw-alias-label-primary, #101828); }')
+      .every((violation) => violation.rule !== 'dsw-token')
+}
+
+/** Self-test control: the weight and token rules above. */
+function styleWeightAndTokenRulesFail() {
+  return weightSelfTestFails() && tokenSelfTestFails()
+}
+
+/** Negative and positive controls for the UI style guard's five rules and its ratchet. */
+function uiStyleSelfTestCases() {
+  const radiusRatio = styleFixture('radius', '.a { border-radius: 6px; }')
+  const hoverBare = styleFixture('hover', '.a:hover { color: red }')
+  const hoverPaired = styleFixture('paired', '.a:hover { color: red }\n.a:focus-visible { outline: 2px solid red }')
+  const hoverShared = styleFixture('shared', '.root :focus-visible { outline: 2px solid red }\n.a:hover { color: red }')
+  const motionBare = styleFixture('motion', '.a { transition: color 120ms ease; }')
+  const motionGuarded = styleFixture(
+    'motion-ok',
+    '.a { transition: color 120ms ease; }\n@media (prefers-reduced-motion: reduce) { .a { transition: none } }',
+  )
+  return [
+    {
+      name: 'ui style guard: a raw hex outside a token file is red with file, line and rule',
+      fail: () => {
+        const violations = styleFixture('hex', '.a { color: #101828; }')
+        const problems = baselineProblems({ entries: [] }, violations)
+        return problems.length === 1
+          && problems[0].includes('src/client/hex-styles.ts:2 · raw-color')
+          && problems[0].includes('#101828')
+      },
+    },
+    {
+      name: 'ui style guard: a token fallback and a token file are green',
+      fail: () => styleFixture('fallback', '.a { color: var(--dsw-alias-label-primary, #101828); }').length === 0
+        && moduleViolations('src/client/tokens.ts', 'export const CSS = `\n.a { color: #101828; }\n`').length === 0,
+    },
+    {
+      name: 'ui style guard: a literal radius is red and a token radius is green',
+      fail: () => radiusRatio.length === 1
+        && radiusRatio[0].rule === 'radius'
+        && styleFixture('radius-ok', '.a { border-radius: var(--dsw-radius-sm) 0 0 var(--dsw-radius-sm); }').length === 0,
+    },
+    {
+      name: 'ui style guard: a bare hover is red while a paired or shared focus ring is green',
+      fail: () => hoverBare.some((violation) => violation.rule === 'bare-hover')
+        && hoverPaired.every((violation) => violation.rule !== 'bare-hover')
+        && hoverShared.every((violation) => violation.rule !== 'bare-hover'),
+    },
+    {
+      name: 'ui style guard: motion without a reduced-motion block is red and with one is green',
+      fail: () => motionBare.some((violation) => violation.rule === 'reduced-motion')
+        && motionGuarded.every((violation) => violation.rule !== 'reduced-motion'),
+    },
+    {
+      name: 'ui style guard: an interactive component without focus-visible is red, with one is green',
+      fail: () => componentViolations('src/client/ui/button.tsx', 'export const B = () => <button onClick={go}>x</button>\n')
+        .some((violation) => violation.rule === 'focus-visible')
+        && componentViolations(
+          'src/client/ui/button.tsx',
+          'const S = `.cwk-btn:focus-visible { outline: 2px solid var(--a) }`\n'
+            + 'export const B = () => <button className="cwk-btn" onClick={go}>x</button>\n',
+        ).length === 0
+        && componentViolations(
+          'src/client/ui/button.tsx',
+          '// the caller owns :focus-visible\nexport const B = () => <button onClick={go}>x</button>\n',
+        ).some((violation) => violation.rule === 'focus-visible')
+        && componentViolations('src/client/ui/card.tsx', 'export const C = () => <div className="card" />\n').length === 0,
+    },
+    {
+      name: 'ui style guard: a heavy weight, !important, or a self-made --dsw-* name is red',
+      fail: styleWeightAndTokenRulesFail,
+    },
+    {
+      name: 'ui style guard: a violation that is not in the baseline is red, and a frozen one is green',
+      fail: () => {
+        const frozen = styleFixture('frozen', '.a { border-radius: 6px; }\n.b { border-radius: 8px; }')
+        const baseline = fixtureBaseline(frozen)
+        if (baselineProblems(baseline, frozen).length !== 0) return false
+        const extra = styleFixture('frozen', '.a { border-radius: 6px; }\n.b { border-radius: 8px; }\n.c { border-radius: 9px; }')
+        return baselineProblems(baseline, extra).some((problem) => problem.includes('new violation'))
+      },
+    },
+    {
+      name: 'ui style guard: a baseline count above the tree is red, and a missing entry is red',
+      fail: () => {
+        const frozen = styleFixture('stale', '.a { border-radius: 6px; }\n.b { border-radius: 8px; }')
+        const baseline = fixtureBaseline(frozen)
+        const shrunk = styleFixture('stale', '.a { border-radius: 6px; }')
+        const removed = styleFixture('gone', '.a { border-radius: 6px; }')
+        return baselineProblems(baseline, shrunk).some((problem) => problem.includes('lower the count'))
+          && baselineProblems(baseline, removed).some((problem) => problem.includes('matches nothing'))
+      },
+    },
+    {
+      name: 'ui style guard: a wildcard file or a missing reason is red',
+      fail: () => {
+        const baseline = {
+          entries: [{ file: '*', rule: 'radius', count: 1, selectors: { '*': 1 }, reason: 'r', owner: 'o', retireWhen: 'w' }],
+        }
+        const noReason = { entries: [{ file: 'src/client/a-styles.ts', rule: 'radius', count: 1, selectors: { '.a': 1 } }] }
+        const violations = styleFixture('a', '.a { border-radius: 6px; }')
+        return baselineProblems(baseline, violations).some((problem) => problem.includes('wildcards'))
+          && baselineProblems(noReason, violations).some((problem) => problem.includes('reason is required'))
+          && baselineProblems(noReason, violations).some((problem) => problem.includes('retireWhen is required'))
+      },
+    },
+  ]
+}
+
 function projectSelfTest() {
   const cases = [
     ...e2eSelfTestCases(),
@@ -806,6 +960,7 @@ function projectSelfTest() {
       name: 'stale name: an explicit removal note is green',
       fail: () => staleNameErrors([['README.md', '- `cowork-thread` 已删除，改用 `cowork-topic`。\n']]).length === 0,
     },
+    ...uiStyleSelfTestCases(),
   ]
   let failed = 0
   for (const testCase of cases) {
@@ -927,6 +1082,15 @@ for (const [id, problems] of runChecks(root, checks)) {
   console.log(`FAIL ${id}`)
   for (const problem of problems) console.log(`  ${problem}`)
   violations += problems.length
+}
+
+const styleGuard = styleGuardProblems(root)
+if (styleGuard.problems.length > 0) {
+  console.log('FAIL client-style-guard')
+  for (const problem of styleGuard.problems) console.log(`  ${problem}`)
+  violations += styleGuard.problems.length
+} else {
+  console.log(`PASS client-style-guard (${describeScope(styleGuard.report)}; baseline ${styleGuard.baseline?.entries?.length ?? 0} entries)`)
 }
 
 const hygiene = hygieneErrors()

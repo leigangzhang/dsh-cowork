@@ -1,0 +1,454 @@
+{
+  "version": 1,
+  "why": "Frozen existing UI-style violations. This is a ratchet, not a waiver: a new violation is red at its own line, and a violation that disappears must lower its count in the same commit or the guard is red too. Each entry freezes a file+rule total and, inside it, a per-selector count, so a colour added to a rule that never had one is red at that line instead of hiding behind an already-frozen neighbour. Entries are grouped per file+rule because the per-line list would be a wall of hundreds of entries would be a wall nobody reviews; the per-selector map keeps the precision and style-guard.md section 6 permits aggregation above 150 entries. Counts are wider than that section: radius covers every non-token literal (including 999px, 50% and values at or below 4px), so 99 is larger than its 64, while raw-color already excludes var(--token, #hex) fallbacks and the light --cwi-* palette now lives in theme.ts, so 15 is far smaller than its pre-migration grep upper bound of 164; font-weight is the plan C3 count of 70, and important (C5) and dsw-token (C6) are zero, so they hold no entries. Samples are the first three violations in each file+rule so a reviewer can check the reason against the tree.",
+  "entries": [
+    {
+      "file": "src/client/annotation-styles.ts",
+      "rule": "radius",
+      "count": 4,
+      "selectors": {
+        ".cw-annotation-trigger": 1,
+        ".cw-annotation-body": 1,
+        ".cw-user-fallback": 1,
+        ".cw-user-action": 1
+      },
+      "samples": [
+        "L45 .cw-annotation-trigger · border-radius: 6px",
+        "L110 .cw-annotation-body · border-radius: 6px",
+        "L145 .cw-user-fallback · border-radius: 12px 2px 12px 12px"
+      ],
+      "reason": "Legacy: the annotation trigger, bubble and user avatar use literal radii (6px / 12px 2px 12px 12px / 4px); the host radius scale is unverified (T3), M1 replaces them.",
+      "owner": "ui-replication",
+      "retireWhen": "M1 confirms the --dsw-radius-* scale and converts this file, then the count goes to zero"
+    },
+    {
+      "file": "src/client/styles.ts",
+      "rule": "font-weight",
+      "count": 14,
+      "selectors": {
+        ".cw-needs-you-title": 1,
+        ".cw-group-head": 1,
+        ".cw-card-title": 1,
+        ".cw-notice-title": 1,
+        ".cw-notice-card-title": 1,
+        ".cw-inbox-heading": 1,
+        ".cw-thread-avatar": 1,
+        ".cw-req-head": 1,
+        ".cw-req-question": 1,
+        ".cw-req-plan-title": 1,
+        ".cw-inbox-option-label": 1,
+        ".cw-inbox-option-tag": 1,
+        ".cw-inbox-note-label": 1,
+        ".cw-card-filter[data-active=\"true\"]": 1
+      },
+      "samples": [
+        "L180 .cw-needs-you-title · font-weight: 650",
+        "L230 .cw-group-head · font-weight: 600",
+        "L328 .cw-card-title · font-weight: 650"
+      ],
+      "reason": "Legacy: fourteen panel weights above 500 (600/650/700/750/800) on card titles, group heads, inbox and request headings, and avatars; weight is currently the emphasis channel token-mapping.md §4 removes.",
+      "owner": "ui-replication",
+      "retireWhen": "M2 primitive/typography pass moves these to 500 with colour or size carrying emphasis, then the count goes to zero"
+    },
+    {
+      "file": "src/client/styles.ts",
+      "rule": "radius",
+      "count": 26,
+      "selectors": {
+        ".cw-needs-you": 1,
+        ".cw-card": 1,
+        ".cw-card-marker": 1,
+        ".cw-card-more": 1,
+        ".cw-notice-hint": 1,
+        ".cw-code": 1,
+        ".cw-notice-card": 1,
+        ".cw-skeleton-bar": 1,
+        ".cw-footer-button": 1,
+        ".cw-footer-button[data-wide='false']": 1,
+        ".cw-inbox": 1,
+        ".cw-inbox-count": 1,
+        ".cw-inbox-filter-clear": 1,
+        ".cw-inbox-error": 1,
+        ".cw-thread-avatar": 1,
+        ".cw-thread-bubble": 1,
+        ".cw-req-card": 1,
+        ".cw-req-head[data-tone=\"warn\"] .cw-req-status::before": 1,
+        ".cw-req-command": 1,
+        ".cw-req-action": 1,
+        ".cw-req-input": 1,
+        ".cw-inbox-option": 1,
+        ".cw-inbox-option-tag": 1,
+        ".cw-inbox-pager-button": 1,
+        ".cw-inbox-receipt": 1,
+        ".cw-card-filter": 1
+      },
+      "samples": [
+        "L166 .cw-needs-you · border-radius: 10px",
+        "L271 .cw-card · border-radius: 11px",
+        "L339 .cw-card-marker · border-radius: 999px"
+      ],
+      "reason": "Legacy: panel cards, menu and buttons use literal radii (5px, 10px, 11px and 999px pills). The host radius scale is unverified (T3).",
+      "owner": "ui-replication",
+      "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/attachment-styles.ts",
+      "rule": "font-weight",
+      "count": 5,
+      "selectors": {
+        ".cwi-attachment-file": 1,
+        ".cwi-attachment-model": 1,
+        ".cwi-preview-title": 1,
+        ".cwi-preview-missing-mark": 1,
+        ".cwi-preview-tool": 1
+      },
+      "samples": [
+        "L17 .cwi-attachment-file · font-weight: 700",
+        "L21 .cwi-attachment-model · font-weight: 700",
+        "L32 .cwi-preview-title · font-weight: 650"
+      ],
+      "reason": "Legacy: five attachment weights above 500 (700/650) on file rows, the model badge and the preview title.",
+      "owner": "ui-replication",
+      "retireWhen": "M2 typography pass lowers them to 500, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/attachment-styles.ts",
+      "rule": "radius",
+      "count": 9,
+      "selectors": {
+        ".cwi-attachment-row": 1,
+        ".cwi-attachment-open": 1,
+        ".cwi-attachment-file": 1,
+        ".cwi-attachment-model": 1,
+        ".cwi-preview": 1,
+        ".cwi-preview-close": 1,
+        ".cwi-preview-missing": 1,
+        ".cwi-preview-missing-mark": 1,
+        ".cwi-preview-tool": 1
+      },
+      "samples": [
+        "L12 .cwi-attachment-row · border-radius: 10px",
+        "L13 .cwi-attachment-open · border-radius: 6px",
+        "L17 .cwi-attachment-file · border-radius: 6px"
+      ],
+      "reason": "Legacy: attachment overlay and file rows use literal radii (5-10px). The var(--cwi-radius-sm) usages in the same file are already the target shape; the rest wait for M1.",
+      "owner": "ui-replication",
+      "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/attachment-styles.ts",
+      "rule": "raw-color",
+      "count": 2,
+      "selectors": {
+        ".cwi-preview-backdrop": 1,
+        ".cwi-preview": 1
+      },
+      "samples": [
+        "L27 .cwi-preview-backdrop · background: rgba(",
+        "L28 .cwi-preview · box-shadow: rgba("
+      ],
+      "reason": "Legacy: the preview backdrop is a literal rgba() and the overlay is a literal rgba() shadow; the first needs a scrim token, the second waits for T2 (elevation).",
+      "owner": "ui-replication",
+      "retireWhen": "T2 lands and the backdrop moves to a token, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/rail-styles.ts",
+      "rule": "font-weight",
+      "count": 15,
+      "selectors": {
+        ".cwi-rail-title": 1,
+        ".cwi-count-pill": 1,
+        ".cwi-resolved-dot": 1,
+        ".cwi-rail-back": 1,
+        ".cwi-thread-author": 1,
+        ".cwi-anchor-chip": 1,
+        ".cwi-comment-author": 1,
+        ".cwi-reply-mark": 1,
+        ".cwi-avatar": 1,
+        ".cwi-resolved-mark": 1,
+        ".cwi-tstate-retry": 1,
+        ".cwi-thread-action": 1,
+        ".cwi-annotate-range": 1,
+        ".cwi-annotate-button": 1,
+        ".cwi-line-annotate": 1
+      },
+      "samples": [
+        "L18 .cwi-rail-title · font-weight: 700",
+        "L20 .cwi-count-pill · font-weight: 700",
+        "L34 .cwi-resolved-dot · font-weight: 800"
+      ],
+      "reason": "Legacy: fifteen rail weights above 500 (650/700/800) on the rail title, count pill, resolved dot, switch label and thread authors.",
+      "owner": "ui-replication",
+      "retireWhen": "M2 typography pass lowers them to 500, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/rail-styles.ts",
+      "rule": "radius",
+      "count": 18,
+      "selectors": {
+        ".cwi-count-pill": 1,
+        ".cwi-switch-track": 1,
+        ".cwi-switch-thumb": 1,
+        ".cwi-select": 1,
+        ".cwi-resolved-line": 1,
+        ".cwi-resolved-dot": 1,
+        ".cwi-activity": 1,
+        ".cwi-activity-dot": 1,
+        ".cwi-thread": 1,
+        ".cwi-avatar": 1,
+        ".cwi-thread-reply": 1,
+        ".cwi-quote": 1,
+        ".cwi-tstate": 1,
+        ".cwi-tstate-icon": 1,
+        ".cwi-composer": 1,
+        ".cwi-annotate-pop": 1,
+        ".cwi-annotate-button": 1,
+        ".cwi-line-annotate": 1
+      },
+      "samples": [
+        "L20 .cwi-count-pill · border-radius: 999px",
+        "L24 .cwi-switch-track · border-radius: 999px",
+        "L25 .cwi-switch-thumb · border-radius: 50%"
+      ],
+      "reason": "Legacy: rail pills (999px), the switch thumb (50%) and cards (6-9px) use literal radii; pills and full circles are geometry, so M1 either converts or registers them as a gap.",
+      "owner": "ui-replication",
+      "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/rail-styles.ts",
+      "rule": "raw-color",
+      "count": 3,
+      "selectors": {
+        ".cwi-switch-thumb": 1,
+        ".cwi-composer": 1,
+        ".cwi-annotate-pop": 1
+      },
+      "samples": [
+        "L25 .cwi-switch-thumb · background: #fff",
+        "L96 .cwi-composer · box-shadow: #1018280a",
+        "L105 .cwi-annotate-pop · box-shadow: #10182829"
+      ],
+      "reason": "Legacy: the switch thumb is #fff and two shadows are literal (#1018280a composer, #10182829 popover); the thumb moves with --cwi-surface, the shadows wait for T2.",
+      "owner": "ui-replication",
+      "retireWhen": "M2 replaces the thumb colour with a token and T2 lands the shadows, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/rail-styles.ts",
+      "rule": "reduced-motion",
+      "count": 1,
+      "selectors": {
+        ".cwi-rail-grip": 1
+      },
+      "samples": [
+        "L11 .cwi-rail-grip · transition: background-color 120ms ease"
+      ],
+      "reason": "Legacy: the rail transitions (.cwi-rail-grip 120ms, cwi-pulse animation) have no @media (prefers-reduced-motion: reduce) branch; the other four modules with motion already carry one.",
+      "owner": "ui-replication",
+      "retireWhen": "rail-styles.ts gains a prefers-reduced-motion block, then the entry is deleted"
+    },
+    {
+      "file": "src/client/work-item/reading-styles.ts",
+      "rule": "bare-hover",
+      "count": 1,
+      "selectors": {
+        ".cwi-md-link:hover": 1
+      },
+      "samples": [
+        "L36 .cwi-md-link:hover · no :focus-visible / :focus-within counterpart"
+      ],
+      "reason": "Legacy: .cwi-md-link:hover only adds an underline and has no :focus-visible counterpart, so links fall back to the browser focus ring instead of the project ring.",
+      "owner": "ui-replication",
+      "retireWhen": "a .cwi-md-link:focus-visible rule with the host accent ring is added, then the entry is deleted"
+    },
+    {
+      "file": "src/client/work-item/reading-styles.ts",
+      "rule": "font-weight",
+      "count": 8,
+      "selectors": {
+        ".cwi-md-read h1": 1,
+        ".cwi-md-read h2": 1,
+        ".cwi-md-read h3": 1,
+        ".cwi-md-read h4, .cwi-md-read h5, .cwi-md-read h6": 1,
+        ".cwi-md-read strong": 1,
+        ".cwi-md-table th": 1,
+        ".cwi-md-pin": 1,
+        ".cwi-md-pin-tip": 1
+      },
+      "samples": [
+        "L28 .cwi-md-read h1 · font-weight: 700",
+        "L29 .cwi-md-read h2 · font-weight: 600",
+        "L30 .cwi-md-read h3 · font-weight: 600"
+      ],
+      "reason": "Legacy: eight Markdown reading weights above 500 (600/700) on h1-h4, table heads and strong text; reading typography is the largest weight cluster by design intent.",
+      "owner": "ui-replication",
+      "retireWhen": "M2 reading-typography pass decides a host-token weight scale, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/reading-styles.ts",
+      "rule": "radius",
+      "count": 10,
+      "selectors": {
+        ".cwi-md-read code": 1,
+        ".cwi-md-pre": 1,
+        ".cwi-md-table-wrap": 1,
+        ".cwi-md-image": 1,
+        ".cwi-md-image-fallback": 1,
+        ".cwi-md-task-box": 1,
+        ".cwi-md-frontmatter": 1,
+        ".cwi-md-frontmatter-body": 1,
+        ".cwi-md-pin": 1,
+        ".cwi-md-pin-tip": 1
+      },
+      "samples": [
+        "L39 .cwi-md-read code · border-radius: 4px",
+        "L40 .cwi-md-pre · border-radius: 6px",
+        "L51 .cwi-md-table-wrap · border-radius: 6px"
+      ],
+      "reason": "Legacy: reading typography uses literal radii (inline code 4px, code block and table 6px, image 8px); reading styles have not taken a radius token (T3).",
+      "owner": "ui-replication",
+      "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/reading-styles.ts",
+      "rule": "raw-color",
+      "count": 3,
+      "selectors": {
+        ".cwi-md-read ::selection": 1,
+        ".cwi-md-pin": 2
+      },
+      "samples": [
+        "L25 .cwi-md-read ::selection · background: #b2ddff",
+        "L66 .cwi-md-pin · color: #fff",
+        "L66 .cwi-md-pin · box-shadow: #1018282e"
+      ],
+      "reason": "Legacy: ::selection is #b2ddff, and the pin is #fff with a #1018282e shadow; the first two wait for a host selection/token decision, the shadow for T2.",
+      "owner": "ui-replication",
+      "retireWhen": "selection and pin colours become tokens and T2 lands, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/styles.ts",
+      "rule": "bare-hover",
+      "count": 2,
+      "selectors": {
+        ".cwi-mode:hover .cwi-mode-option[data-active=\"false\"]": 1,
+        ".cwi-line:hover": 1
+      },
+      "samples": [
+        "L191 .cwi-mode:hover .cwi-mode-option[data-active=\"false\"] · no :focus-visible / :focus-within counterpart",
+        "L239 .cwi-line:hover · no :focus-visible / :focus-within counterpart"
+      ],
+      "reason": "Legacy: .cwi-mode:hover only recolours its children and has no :focus-within counterpart (a real gap). .cwi-line:hover is decorative line highlighting whose keyboard focus is owned by .cwi-lines:focus-visible.",
+      "owner": "ui-replication",
+      "retireWhen": "a :focus-within counterpart for .cwi-mode lands (count 1), the decorative line highlight is either registered or reworked, then the entry is deleted"
+    },
+    {
+      "file": "src/client/work-item/styles.ts",
+      "rule": "font-weight",
+      "count": 28,
+      "selectors": {
+        ".cwi-search-toggle": 1,
+        ".cwi-filter[data-active=\"true\"]": 1,
+        ".cwi-group-title": 1,
+        ".cwi-group-title > span:last-child": 1,
+        ".cwi-kind": 1,
+        ".cwi-card-status": 1,
+        ".cwi-card-title": 1,
+        ".cwi-group-summary": 1,
+        ".cwi-group-check": 1,
+        ".cwi-more-button": 1,
+        ".cwi-title": 1,
+        ".cwi-live": 1,
+        ".cwi-chip": 1,
+        ".cwi-type-chip": 1,
+        ".cwi-status": 1,
+        ".cwi-view-tab": 1,
+        ".cwi-mode-option": 1,
+        ".cwi-rail-toggle": 1,
+        ".cwi-primary, .cwi-secondary": 1,
+        ".cwi-file-icon": 1,
+        ".cwi-line-pin": 1,
+        ".cwi-inline-strong": 1,
+        ".cwi-diagram-error-title": 1,
+        ".cwi-panel-title": 1,
+        ".cwi-rebind-title": 1,
+        ".cwi-rebind-error": 1,
+        ".cwi-older": 1,
+        ".cwi-rail-close": 1
+      },
+      "samples": [
+        "L83 .cwi-search-toggle · font-weight: 600",
+        "L93 .cwi-filter[data-active=\"true\"] · font-weight: 600",
+        "L96 .cwi-group-title · font-weight: 650"
+      ],
+      "reason": "Legacy: twenty-eight viewer weights above 500 (600/650/700/750) on search, filters, group titles, chips, menu items and buttons.",
+      "owner": "ui-replication",
+      "retireWhen": "M2 control-primitive pass lowers them to 500, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/styles.ts",
+      "rule": "radius",
+      "count": 31,
+      "selectors": {
+        ".cwi-search-toggle, .cwi-search-input": 1,
+        ".cwi-search-clear": 1,
+        ".cwi-filter": 1,
+        ".cwi-group-title > span:last-child": 1,
+        ".cwi-card": 1,
+        ".cwi-card-status": 1,
+        ".cwi-group-summary": 1,
+        ".cwi-group-check": 1,
+        ".cwi-skeleton-card": 1,
+        ".cwi-skeleton": 1,
+        ".cwi-back": 1,
+        ".cwi-dot": 1,
+        ".cwi-live": 1,
+        ".cwi-live-dot": 1,
+        ".cwi-chip": 1,
+        ".cwi-status": 1,
+        ".cwi-view-tab[data-active=\"true\"]::after": 1,
+        ".cwi-mode": 1,
+        ".cwi-mode-option": 1,
+        ".cwi-save-dot": 1,
+        ".cwi-rail-toggle": 1,
+        ".cwi-primary, .cwi-secondary": 1,
+        ".cwi-file-icon": 1,
+        ".cwi-attach-chip": 1,
+        ".cwi-attach-dot": 1,
+        ".cwi-line-pin": 1,
+        ".cwi-rebind-input": 1,
+        ".cwi-older": 1,
+        ".cwi-rail-close": 1,
+        ".cwi-foot-dot": 1,
+        "@media (max-width: 900px) .cwi-rail": 1
+      },
+      "samples": [
+        "L82 .cwi-search-toggle, .cwi-search-input · border-radius: 7px",
+        "L87 .cwi-search-clear · border-radius: 6px",
+        "L91 .cwi-filter · border-radius: 999px"
+      ],
+      "reason": "Legacy: the viewer uses literal radii (4-12px and 999px pills). The file already defines --cwi-radius/-sm/-xs aliases and still writes literals on top of them.",
+      "owner": "ui-replication",
+      "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
+    },
+    {
+      "file": "src/client/work-item/styles.ts",
+      "rule": "raw-color",
+      "count": 6,
+      "selectors": {
+        ".cwi-mode-option[data-active=\"true\"]": 1,
+        ".cwi-line-pin": 2,
+        ".cwi-html-frame": 1,
+        "@media (max-width: 900px) .cwi-rail": 1,
+        "@media (max-width: 900px) .cwi-rail-backdrop": 1
+      },
+      "samples": [
+        "L191 .cwi-mode-option[data-active=\"true\"] · box-shadow: #00000014",
+        "L244 .cwi-line-pin · color: #fff",
+        "L244 .cwi-line-pin · box-shadow: #1018282e"
+      ],
+      "reason": "Legacy: six literal shadows remain in the work-item sheet (active tab #00000014, pin #fff + #1018282e, html frame #fff, 900px rail #1018282e and backdrop #10182866). The viewer menu now takes the host elevation token, and the light --cwi-* palette resolves through --cwk-* (theme.ts); what is left is the scrim and small local shadows that have no host alias.",
+      "owner": "ui-replication",
+      "retireWhen": "T2 resolves an elevation token and the 900px scrim gets a token, then the count goes to zero"
+    }
+  ]
+}

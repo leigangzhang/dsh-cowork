@@ -6,6 +6,9 @@ What the documents are, and what each one answers. This page only routes: the ru
 |---|---|
 | 这个插件是什么、怎么安装和卸载 | [README.md](../README.md) |
 | 怎么从新环境搭建开发环境、构建、本地 link 安装 | [development.md](development.md) |
+| 另一个仓库 DeepSeek Harness 的 agent coding UI 怎么设计、实现与实操 | [deepseek-harness-ui.md](deepseek-harness-ui.md) |
+| Cowork 面板现在有哪些界面、样式落在哪、改 UI 该看哪份规则、怎么验 | [ui.md](ui.md)；执行步骤见 [ui](../.agents/skills/ui/SKILL.md) |
+| UI 复刻的设计源地图、as-is 基线、缺口与四个子计划（token/组件/守卫/评审） | [design/ui-replication/design-baseline.md](design/ui-replication/design-baseline.md) |
 | 产品范围、架构、里程碑、验收（V0.1，M0–M4） | [PLAN.md](PLAN.md) |
 | 主题会话模型重构的阶段计划（V0.2，M6–M12） | [PLAN-V0.2.md](PLAN-V0.2.md) |
 | 文档怎么写、放哪里、预算、发布 | [AGENTS.md](AGENTS.md)；执行步骤见 [write-docs](../.agents/skills/write-docs/SKILL.md) |
@@ -42,6 +45,8 @@ What the documents are, and what each one answers. This page only routes: the ru
 | `docs/PLAN-V0.2.md` | plan | V0.2 主题会话模型重构：M6–M12 阶段、架构与验收 |
 | `docs/testing.md` | guide | 测试分层、证据、flake 政策 |
 | `docs/development.md` | guide | 开发者环境搭建、构建与本地 link 安装 |
+| `docs/deepseek-harness-ui.md` | guide | DeepSeek Harness Web UI 的生命周期、架构、设计系统、实现契约与实操步骤 |
+| `docs/ui.md` | guide | Cowork 面板与工作项查看器的当前 UI 事实：界面、代码入口、样式落点、token 现状与验证命令 |
 | `docs/github-workflow.md` | guide | 从分支到 `main` 的 GitHub 测试、审查、证据校验和人工合并流程 |
 | `docs/heavy-runner.md` | guide | heavy runner 的自动/手动触发、head-bound 结果核对与派生 gate 消费规则 |
 | `docs/AGENTS.md` | guide | 文档种类、命名、目录架构、单一事实源、预算、发布开关与防劣质清单 |
@@ -56,6 +61,8 @@ What the documents are, and what each one answers. This page only routes: the ru
 | `docs/handoff/README.md` | index | 所有 handoff、result、recon 记录的入口 |
 | `docs/design/README.md` | index | 按功能划分的设计文档与当前模板资产入口 |
 | `docs/design/<feature>/` | records | 当前设计文档及其直接引用的模板资产 |
+| `docs/design/ui-replication/` | records | UI 复刻的设计源地图、as-is 基线、缺口清单与 M1–M4 子计划 |
+| `.agents/skills/ui/SKILL.md` | skill | 改 Cowork UI 的取事实顺序、规则 owner、证据与判红口径 |
 | `docs/publish.json` | switch | 唯一发布开关 |
 | `docs/kinds.json` | switch | 每个 Markdown 的唯一 kind 与 skeleton 检查映射 |
 | `tools/workflow.json` | machinery | surface、check 配置与证据命令 |

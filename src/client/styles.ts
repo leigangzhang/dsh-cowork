@@ -27,8 +27,9 @@ export const PANEL_STYLE_ID = '@dsh-external/dsh-cowork/panel'
 const MONO_FONT = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace"
 
 import { INBOX_COLUMN_GAP_PX, INBOX_COLUMN_MIN_PX, TOPIC_COLUMN_WIDTH_PX } from './inbox-layout.ts'
+import { CWK_CSS } from './ui/styles.ts'
 
-export const PANEL_CSS = `
+export const PANEL_CSS = CWK_CSS + `
 .cw-root {
   /*
    * Raised neutral fill for chips, bubbles and code blocks. bg-layer-2 is
@@ -393,49 +394,44 @@ export const PANEL_CSS = `
 
 .cw-card-more:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* Fixed coordinates: the menu is never clipped by the sidebar scroller. */
-.cw-card-menu {
+/*
+ * The card menu surface (border, fill, radius, shadow, padding, item padding and
+ * type) comes from .cwk-menu/.cwk-menu-item. Only the panel's own geometry stays
+ * here: fixed viewport coordinates (the sidebar scroller must not clip it) and a
+ * higher stacking order than the shared default.
+ *
+ * The selector names both classes on purpose. The shared sheet is inlined into
+ * the panel sheet and again into the work-item sheet, and the work-item tag is
+ * mounted after the panel tag, so a bare .cw-card-menu rule would lose to
+ * .cwk-menu for position/z-index/min-width on the same element. Matching both
+ * classes keeps the panel's geometry authoritative without !important.
+ */
+.cw-card-menu.cwk-menu {
   position: fixed;
   z-index: 50;
-  display: flex;
-  flex-direction: column;
   min-width: 104px;
-  padding: 3px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base, #ffffff);
-  box-shadow: 0 10px 26px rgba(16, 24, 40, 0.15);
 }
 
-.cw-card-menu-item {
-  display: block;
-  width: 100%;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
+/* One action per state, coloured by what it does; the shared item owns hover,
+   padding, type and the disabled look is the only state this menu adds.
+   The archive red is mixed toward the ink role: the host's bare error alias
+   lands at 4.49:1 on the white menu at 11.5px, and ink is dark on the light
+   theme and light on the dark one, so the mix darkens (resp. lightens) the
+   label and clears 4.5:1 in both themes without a literal colour. */
+.cw-card-menu .cwk-menu-item[data-action="archive"] {
+  color: color-mix(in srgb, var(--cwk-danger) 88%, var(--cwk-ink));
 }
 
-.cw-card-menu-item:hover {
-  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+/* The restore green needs the same treatment for a worse reason: the host's
+   state-success alias is #22c55e, which lands at 2.28:1 on the white menu at
+   11.5px. Ink is dark on the light theme and light on the dark one, so one mix
+   clears 4.5:1 in both; the 62 % share keeps the label visibly green while the
+   light ratio lands near 5:1 and the dark one near 9:1. */
+.cw-card-menu .cwk-menu-item[data-action="restore"] {
+  color: color-mix(in srgb, var(--cwk-success) 62%, var(--cwk-ink));
 }
 
-.cw-card-menu-item[data-action="archive"] {
-  color: var(--dsw-alias-state-error-primary, #b42318);
-}
-
-.cw-card-menu-item[data-action="restore"] {
-  color: var(--dsw-alias-state-success-primary, #067647);
-}
-
-.cw-card-menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.cw-card-menu .cwk-menu-item[data-action]:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .cw-notice {
   display: flex;

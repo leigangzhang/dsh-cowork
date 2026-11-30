@@ -26,8 +26,14 @@ import {
   pluginBundleEntries,
 } from './client-coverage.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
-import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 import { failurePayload, redactUrl } from './browser-evidence.mjs'
+import {
+  handleStartDialog,
+  openHostPage,
+  runCli,
+  watchPage,
+  writePageDiagnostics,
+} from './ui-capture-support.mjs'
 import { seedBrowserProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
 import { engageSession, runBrowserScenarios, runReloadScenarios } from '../../tests/browser/scenarios.mjs'
 import { startScriptedModel, text } from '../../tests/e2e/support/scripted-model.mjs'
@@ -103,25 +109,6 @@ async function createWorkspaceSession(host, repoPath) {
   }
 }
 
-/** Dismiss the first preview notice; the locator handler owns the start dialog. */
-async function dismissFirstRun(page) {
-  const preview = page.getByRole('dialog', { name: '预览版说明' })
-  if ((await preview.count()) > 0) {
-    await preview.getByText('继续', { exact: true }).click()
-    await preview.waitFor({ state: 'hidden' })
-  }
-}
-
-async function openPanel(page) {
-  const panel = page.getByTestId('cw-panel')
-  if (!(await panel.isVisible().catch(() => false))) {
-    const footer = page.getByRole('button', { name: '打开 Cowork 面板' })
-    await footer.waitFor({ timeout: 15_000 })
-    await footer.click()
-  }
-  await panel.waitFor({ timeout: 15_000 })
-}
-
 /** The scripted provider model ids the host patch exposes. */
 const SCRIPTED_MODELS = Object.freeze([
   '    models:',
@@ -138,12 +125,7 @@ async function writeFailureArtifacts({ page, error, pageErrors, consoleMessages,
   const runId = `browser-${randomUUID()}`
   const target = resolve(root, '.dsh-cowork', 'browser', runId)
   mkdirSync(target, { recursive: true })
-  if (page !== undefined) {
-    await page.screenshot({ path: join(target, 'screenshot.png'), fullPage: true }).catch(() => {})
-    await page.content()
-      .then(html => writeFileSync(join(target, 'page.html'), sanitizeEvidenceText(html), 'utf8'))
-      .catch(() => {})
-  }
+  if (page !== undefined) await writePageDiagnostics(page, target, true)
   const payload = failurePayload({ error, pageErrors, consoleMessages, network, coverage, hostLogs })
   writeFileSync(join(target, 'failure.json'), `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
   return target
@@ -194,15 +176,10 @@ async function openBrowserPage(chromium, host, state) {
   const page = await context.newPage()
   // The host opens a keyless "开始使用" dialog on several first-use surfaces.
   // Playwright runs this handler whenever that dialog blocks another action.
-  await page.addLocatorHandler(page.getByRole('dialog', { name: '开始使用' }), async (dialog) => {
-    const close = dialog.getByRole('button', { name: '关闭' })
-    if ((await close.count()) > 0) await close.click()
-  })
-  page.on('pageerror', error => { pushBounded(state.pageErrors, error.message, MAX_PAGE_ERRORS) })
-  page.on('console', (message) => {
-    if (message.type() === 'error' || message.type() === 'warning') {
-      pushBounded(state.consoleMessages, { type: message.type(), text: message.text() }, MAX_CONSOLE_MESSAGES)
-    }
+  await handleStartDialog(page)
+  watchPage(page, {
+    onPageError: (message) => { pushBounded(state.pageErrors, message, MAX_PAGE_ERRORS) },
+    onConsole: (type, text) => { pushBounded(state.consoleMessages, { type, text }, MAX_CONSOLE_MESSAGES) },
   })
   page.on('response', (response) => {
     pushBounded(state.network, {
@@ -212,11 +189,7 @@ async function openBrowserPage(chromium, host, state) {
     }, MAX_NETWORK_ROWS)
   })
   await page.coverage.startJSCoverage(COVERAGE_OPTIONS)
-  await page.goto(host.authenticatedUrl, { waitUntil: 'domcontentloaded' })
-  await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 30_000 })
-  await dismissFirstRun(page)
-  await openPanel(page)
-  return page
+  return openHostPage(page, host, 15_000)
 }
 
 /** The plugin's bundle entries, section index, and served map URL. */
@@ -453,9 +426,4 @@ async function main() {
   await runBrowserLane({ chromium, probe })
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL browser-panel: ${errorText(error)}`)
-    process.exitCode = 1
-  })
-}
+runCli(import.meta.url, main, 'browser-panel')

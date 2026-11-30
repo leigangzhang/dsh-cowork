@@ -429,7 +429,11 @@ test('the topic page header offers no inbox hint and keeps the refresh control o
   assert.equal(panelSource.includes('cw-inbox-chip'), false, 'the header no longer renders the v1 chip')
   assert.equal(panelSource.includes('待处理'), false, 'no v1 "待处理 N" copy remains in the page shell')
   assert.match(panelSource, /className="cw-icon-button"[\s\S]*?刷新/, 'the refresh control stays a labelled button')
-  assert.match(panelSource, /aria-label="刷新 Cowork 项目"/, 'the refresh control stays keyboard reachable')
+  // The accessible name moved to the shared Button's `ariaLabel`; Button renders
+  // it as `aria-label`, so the reachable name is unchanged in the DOM.
+  assert.match(panelSource, /ariaLabel="刷新 Cowork 项目"/, 'the refresh control stays keyboard reachable')
+  const buttonSource = await readFile(new URL('ui/button.tsx', clientUrl), 'utf8')
+  assert.match(buttonSource, /aria-label=\{ariaLabel\}/, 'Button renders the accessible name')
 
   const stylesSource = await readFile(new URL('styles.ts', clientUrl), 'utf8')
   assert.equal(stylesSource.includes('.cw-inbox-chip'), false, 'the inbox chip style is gone')
@@ -701,8 +705,11 @@ test('the panel measures its own width, renders two independent columns and a na
   assert.match(panelSource, /className="cw-topic-column"/)
   assert.match(panelSource, /className="cw-inbox-column"/)
   assert.match(panelSource, /data-testid="cw-inbox-focus"/)
-  assert.match(panelSource, /data-testid="cw-inbox-back"/)
-  assert.match(panelSource, /data-testid="cw-needs-you-banner"/)
+  // Both hooks are `Button` testId props now; Button renders `data-testid`.
+  assert.match(panelSource, /testId="cw-inbox-back"/)
+  assert.match(panelSource, /testId="cw-needs-you-banner"/)
+  const buttonSource = await readFile(new URL('ui/button.tsx', clientUrl), 'utf8')
+  assert.match(buttonSource, /data-testid=\{testId\}/, 'Button renders the test hook')
   assert.match(panelSource, /loadInbox\(/)
   assert.match(panelSource, /resolveInboxRequest\(/)
   assert.match(panelSource, /openInboxTarget\(/)
@@ -749,19 +756,35 @@ test('the client sources carry no detail/list-split or review vocabulary', async
   assert.equal(/<\/[a-z]/.test(modelSource), false, 'model.ts carries no JSX closing tags')
 
   const listSource = sources.get('list.tsx')
-  assert.match(listSource, /<article/, 'a card is an article')
+  // The list is assembled from the shared primitives now: the card shell is
+  // `Card` in its article surface, every control is `Button`, the marker is
+  // `Chip`, the popup is `Menu`/`MenuItem` and the states are `EmptyState`/
+  // `Skeleton`. The assertions keep pinning the same contract (article card,
+  // module-owned states, menu popup with open state and focus return, fixed
+  // positioning in the stylesheet) against the new spelling.
+  assert.match(listSource, /<Card\s+as="article"\s+className="cw-card"/, 'a card is an article through the shared Card')
   assert.match(listSource, /export function TopicStates/, 'loading/empty/error states live in the list module')
-  assert.match(listSource, /aria-haspopup="menu"/)
-  assert.match(listSource, /aria-expanded=\{menuOpen\}/)
-  assert.match(listSource, /event\.key !== 'Escape'/)
+  assert.match(listSource, /<EmptyState\s+className="cw-notice"/, 'the empty/error surfaces are the shared EmptyState')
+  assert.match(listSource, /<Skeleton count=\{3\} rowClassName="cw-skeleton-bar" \/>/, 'the loading rows are the shared Skeleton')
+  assert.match(listSource, /<Button\s+className="cw-card-open"/, 'the open control is the shared Button')
+  assert.match(listSource, /<Button\s+className="cw-card-filter"/, 'the filter control is the shared Button')
+  assert.match(listSource, /<Button\s+buttonRef=\{moreRef\}/, 'the ⋯ trigger is the shared Button, ref kept for placement and focus')
+  assert.match(listSource, /ariaHaspopup="menu"/)
+  assert.match(listSource, /ariaExpanded=\{menuOpen\}/)
+  assert.match(listSource, /onClose=\{\(\) => \{ closeMenu\(true\) \}\}/, 'the menu close contract restores focus')
   assert.match(listSource, /pointerdown/)
-  assert.match(listSource, /cw-card-menu/)
+  assert.match(listSource, /<Menu\s+open/, 'the popup is the shared Menu')
+  assert.match(listSource, /className="cw-card-menu"/)
+  assert.match(listSource, /<MenuItem\s+className="cw-card-menu-item"/, 'the item is the shared MenuItem')
   assert.equal(listSource.includes('position: fixed'), false, 'positioning lives in the stylesheet')
 
   const panelSource = sources.get('panel.tsx')
   assert.match(panelSource, /buildTopicViewModel/)
   assert.match(panelSource, /openSession/)
-  assert.match(panelSource, /data-testid="cw-needs-you-banner"/)
+  assert.match(panelSource, /testId="cw-needs-you-banner"/)
+  assert.match(panelSource, /key=\{tab\.id\}\s+role="tab"/, 'the tab row is the shared Button in its tab role')
+  assert.match(panelSource, /ariaSelected=\{activeTab === tab\.id\}/, 'the tab keeps aria-selected')
+  assert.match(panelSource, /data=\{\{ 'data-tab': tab\.id, 'data-active'/, 'the tab keeps its data markers')
   assert.match(panelSource, /archiveTopic/)
   assert.match(panelSource, /restoreTopic/)
   assert.equal(panelSource.includes('loadTopic'), false)
@@ -781,7 +804,9 @@ test('the client sources carry no detail/list-split or review vocabulary', async
   assert.match(stylesSource, /\.cw-card\[data-group="running"\] \{[\s\S]*?state-success-primary/)
   assert.match(stylesSource, /\.cw-card\[data-group="idle"\] \{[\s\S]*?label-primary/)
   assert.match(stylesSource, /\.cw-card\[data-group="resolved"\] \{[\s\S]*?border-l2/)
-  assert.match(stylesSource, /\.cw-card-menu \{[\s\S]*?position: fixed/)
+  // The selector names both classes so the panel's fixed positioning beats the
+  // shared .cwk-menu copy that the later-mounted work-item sheet also carries.
+  assert.match(stylesSource, /\.cw-card-menu\.cwk-menu \{[\s\S]*?position: fixed/)
   assert.match(stylesSource, /\.cw-footer-slot \{[\s\S]*?width: calc\(100% \+ 4px\)[\s\S]*?margin: 4px -2px/)
   assert.match(stylesSource, /\.cw-footer-button \{[\s\S]*?height: 42px/)
   assert.match(stylesSource, /data-wide='false'[\s\S]*?width: 36px/)

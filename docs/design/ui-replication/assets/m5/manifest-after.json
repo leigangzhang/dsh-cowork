@@ -1,0 +1,235 @@
+{
+  "formatVersion": 1,
+  "phase": "after",
+  "command": "node scripts/evidence/ui-capture.mjs --phase after --out docs/design/ui-replication/assets/m5",
+  "generatedAt": "2026-11-29T11:15:46.766Z",
+  "head": "6491fec616ed28f9a7ce2a9c1ee5a2703f884a4a",
+  "porcelain": [],
+  "srcClientDirty": [],
+  "pluginVersion": "0.2.0",
+  "dshVersion": "0.2.1-rc.2",
+  "nodeVersion": "v22.22.1",
+  "playwrightVersion": "1.65.1",
+  "locale": "zh-CN",
+  "timezone": "Asia/Shanghai",
+  "deviceScaleFactor": 2,
+  "reducedMotion": "reduce",
+  "images": [
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1280-light-after.png",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "7be66a97c0f115a751d8e0fbf3a18a1a7b93f5d2014de9caad8cf7d43dd93d93",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1024-light-after.png",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "6ee98ed43c7ee526af9d35a8f57078ef4cc726eee92a29fc911e2f3866c46dfb",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-768-light-after.png",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "d5c5cf4d503adc2c81ddf0a199c13869e7c5f23e4a2d930436ca7e315ffbdf07",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-390-light-after.png",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "state": "default",
+      "sha256": "aa98a5fab8ffa401676a3345e30c1fd2d5c956a0c9c5c68f4e7d1082c5d91add",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1280-light-menu-open-after.png",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "menu-open",
+      "sha256": "1d6bf8bb83193c8ad3ee8758da85dfd331d38741866fecdd657bd2b0d68b4616",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1280-light-filter-active-after.png",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "filter-active",
+      "sha256": "59580ba74fb8676f09d7d2fd578c7a9f7ef8ce70bf75c8c6f1ce115230259bc7",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1280-light-resolved-expanded-after.png",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "resolved-expanded",
+      "sha256": "e1eb2873014acc0b3f6d615beed172970c5dfb1778071d1b94a48b5d0e579feb",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1280-light-tab-focus-after.png",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "light",
+      "state": "tab-focus",
+      "sha256": "1efd79cf9c231fec289c5cd28fbe5fdcf9d88748bcb45e2226db138f8e28e632",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1280-dark-after.png",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "4b805e9e0fe32e32392818212fd57cf69c2788672e4f534f70fe7146ff7ad18b",
+      "logicalSize": {
+        "width": 1280,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2560,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-1024-dark-after.png",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "b56c2a638775c52fa4f0dedb9b12f8c90fd9c79a726548da8fac032b26bfa0f3",
+      "logicalSize": {
+        "width": 1024,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 2048,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-768-dark-after.png",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "4930ae76ee5afa01908b93d46347c1a4b0637193fd00fc819aaeef0786632d53",
+      "logicalSize": {
+        "width": 768,
+        "height": 900
+      },
+      "pixelSize": {
+        "width": 1536,
+        "height": 1800
+      }
+    },
+    {
+      "file": "docs/design/ui-replication/assets/m5/panel-390-dark-after.png",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "state": "default",
+      "sha256": "496b6ea3ec214b8387b6a8a4d70ca18fa2abe51ceb20c55899c6c3bf8309b398",
+      "logicalSize": {
+        "width": 390,
+        "height": 844
+      },
+      "pixelSize": {
+        "width": 780,
+        "height": 1688
+      }
+    }
+  ]
+}

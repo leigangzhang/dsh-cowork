@@ -219,18 +219,22 @@ export async function seedBrowserProject(repoPath, masterSessionId) {
   await mkdir(join(repoPath, 'docs'), { recursive: true })
   await writeFile(join(repoPath, 'docs', 'browser-plan.md'), '# Browser lane plan\n\nFixture only.\n', 'utf8')
   await seedArtifact(repoPath, masterSessionId)
+  // The two notifications must not tie with the request rows on `now`: their
+  // event ids are random UUIDs, so a same-timestamp tie makes the note order
+  // differ between runs. One second below and above the request rows pins the
+  // verdict note last and the proposal first, so a screenshot is reproducible.
   await store.appendActivity(buildActivityEvent({
     type: 'review-verdict',
     topicId: BROWSER_TOPICS.inbox,
     summary: '自动评审通过',
     details: { requestId: 'req-browser-auto', verdict: 'pass' },
-  }, now))
+  }, new Date(now.getTime() - 1_000)))
   await store.appendActivity(decisionProposedActivity(inboxTopic, {
     proposalId: 'prob-browser-1',
     proposalPath: 'docs/browser-plan.md',
     title: '浏览器提案',
     summary: '提案：把浏览器 lane 的场景补齐到 floors 可评审',
-  }, now))
+  }, new Date(now.getTime() + 1_000)))
   return {
     repoPath,
     masterSessionId,
