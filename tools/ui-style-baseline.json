@@ -18,7 +18,7 @@
         "L145 .cw-user-fallback · border-radius: 12px 2px 12px 12px"
       ],
       "reason": "Legacy: the annotation trigger, bubble and user avatar use literal radii (6px / 12px 2px 12px 12px / 4px); the host radius scale is unverified (T3), M1 replaces them.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M1 confirms the --dsw-radius-* scale and converts this file, then the count goes to zero"
     },
     {
@@ -46,8 +46,8 @@
         "L230 .cw-group-head · font-weight: 600",
         "L328 .cw-card-title · font-weight: 650"
       ],
-      "reason": "Legacy: fourteen panel weights above 500 (600/650/700/750/800) on card titles, group heads, inbox and request headings, and avatars; weight is currently the emphasis channel token-mapping.md §4 removes.",
-      "owner": "ui-replication",
+      "reason": "Legacy: fourteen panel weights above 500 (600/650/700/750/800) on card titles, group heads, inbox and request headings, and avatars; weight is currently the emphasis channel docs/ui/styling.md removes.",
+      "owner": "ui-system",
       "retireWhen": "M2 primitive/typography pass moves these to 500 with colour or size carrying emphasis, then the count goes to zero"
     },
     {
@@ -88,7 +88,7 @@
         "L339 .cw-card-marker · border-radius: 999px"
       ],
       "reason": "Legacy: panel cards, menu and buttons use literal radii (5px, 10px, 11px and 999px pills). The host radius scale is unverified (T3).",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
     },
     {
@@ -108,7 +108,7 @@
         "L32 .cwi-preview-title · font-weight: 650"
       ],
       "reason": "Legacy: five attachment weights above 500 (700/650) on file rows, the model badge and the preview title.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M2 typography pass lowers them to 500, then the count goes to zero"
     },
     {
@@ -132,7 +132,7 @@
         "L17 .cwi-attachment-file · border-radius: 6px"
       ],
       "reason": "Legacy: attachment overlay and file rows use literal radii (5-10px). The var(--cwi-radius-sm) usages in the same file are already the target shape; the rest wait for M1.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
     },
     {
@@ -148,7 +148,7 @@
         "L28 .cwi-preview · box-shadow: rgba("
       ],
       "reason": "Legacy: the preview backdrop is a literal rgba() and the overlay is a literal rgba() shadow; the first needs a scrim token, the second waits for T2 (elevation).",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "T2 lands and the backdrop moves to a token, then the count goes to zero"
     },
     {
@@ -178,7 +178,7 @@
         "L34 .cwi-resolved-dot · font-weight: 800"
       ],
       "reason": "Legacy: fifteen rail weights above 500 (650/700/800) on the rail title, count pill, resolved dot, switch label and thread authors.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M2 typography pass lowers them to 500, then the count goes to zero"
     },
     {
@@ -211,7 +211,7 @@
         "L25 .cwi-switch-thumb · border-radius: 50%"
       ],
       "reason": "Legacy: rail pills (999px), the switch thumb (50%) and cards (6-9px) use literal radii; pills and full circles are geometry, so M1 either converts or registers them as a gap.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
     },
     {
@@ -229,7 +229,7 @@
         "L105 .cwi-annotate-pop · box-shadow: #10182829"
       ],
       "reason": "Legacy: the switch thumb is #fff and two shadows are literal (#1018280a composer, #10182829 popover); the thumb moves with --cwi-surface, the shadows wait for T2.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M2 replaces the thumb colour with a token and T2 lands the shadows, then the count goes to zero"
     },
     {
@@ -243,7 +243,7 @@
         "L11 .cwi-rail-grip · transition: background-color 120ms ease"
       ],
       "reason": "Legacy: the rail transitions (.cwi-rail-grip 120ms, cwi-pulse animation) have no @media (prefers-reduced-motion: reduce) branch; the other four modules with motion already carry one.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "rail-styles.ts gains a prefers-reduced-motion block, then the entry is deleted"
     },
     {
@@ -257,7 +257,7 @@
         "L36 .cwi-md-link:hover · no :focus-visible / :focus-within counterpart"
       ],
       "reason": "Legacy: .cwi-md-link:hover only adds an underline and has no :focus-visible counterpart, so links fall back to the browser focus ring instead of the project ring.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "a .cwi-md-link:focus-visible rule with the host accent ring is added, then the entry is deleted"
     },
     {
@@ -280,7 +280,7 @@
         "L30 .cwi-md-read h3 · font-weight: 600"
       ],
       "reason": "Legacy: eight Markdown reading weights above 500 (600/700) on h1-h4, table heads and strong text; reading typography is the largest weight cluster by design intent.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M2 reading-typography pass decides a host-token weight scale, then the count goes to zero"
     },
     {
@@ -305,7 +305,7 @@
         "L51 .cwi-md-table-wrap · border-radius: 6px"
       ],
       "reason": "Legacy: reading typography uses literal radii (inline code 4px, code block and table 6px, image 8px); reading styles have not taken a radius token (T3).",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
     },
     {
@@ -322,7 +322,7 @@
         "L66 .cwi-md-pin · box-shadow: #1018282e"
       ],
       "reason": "Legacy: ::selection is #b2ddff, and the pin is #fff with a #1018282e shadow; the first two wait for a host selection/token decision, the shadow for T2.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "selection and pin colours become tokens and T2 lands, then the count goes to zero"
     },
     {
@@ -338,7 +338,7 @@
         "L239 .cwi-line:hover · no :focus-visible / :focus-within counterpart"
       ],
       "reason": "Legacy: .cwi-mode:hover only recolours its children and has no :focus-within counterpart (a real gap). .cwi-line:hover is decorative line highlighting whose keyboard focus is owned by .cwi-lines:focus-visible.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "a :focus-within counterpart for .cwi-mode lands (count 1), the decorative line highlight is either registered or reworked, then the entry is deleted"
     },
     {
@@ -381,7 +381,7 @@
         "L96 .cwi-group-title · font-weight: 650"
       ],
       "reason": "Legacy: twenty-eight viewer weights above 500 (600/650/700/750) on search, filters, group titles, chips, menu items and buttons.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M2 control-primitive pass lowers them to 500, then the count goes to zero"
     },
     {
@@ -427,7 +427,7 @@
         "L91 .cwi-filter · border-radius: 999px"
       ],
       "reason": "Legacy: the viewer uses literal radii (4-12px and 999px pills). The file already defines --cwi-radius/-sm/-xs aliases and still writes literals on top of them.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "M1 lands the radius scale and converts this file, then the count goes to zero"
     },
     {
@@ -447,7 +447,7 @@
         "L244 .cwi-line-pin · box-shadow: #1018282e"
       ],
       "reason": "Legacy: six literal shadows remain in the work-item sheet (active tab #00000014, pin #fff + #1018282e, html frame #fff, 900px rail #1018282e and backdrop #10182866). The viewer menu now takes the host elevation token, and the light --cwi-* palette resolves through --cwk-* (theme.ts); what is left is the scrim and small local shadows that have no host alias.",
-      "owner": "ui-replication",
+      "owner": "ui-system",
       "retireWhen": "T2 resolves an elevation token and the 900px scrim gets a token, then the count goes to zero"
     }
   ]

@@ -2,7 +2,7 @@
  * Cowork theme layer: the one place that names the host tokens every surface
  * consumes.
  *
- * Design source: [docs/design/ui-replication/token-mapping.md] — a feature
+ * Design source: [docs/ui/styling.md] — a feature
  * style consumes `--dsw-alias-*` (or `--dsw-specific-*`) and keeps the design
  * value only as a `var()` fallback. `--cwk-*` is this repository's thin alias
  * layer: each role names exactly one host alias, so a host that renames or
@@ -97,9 +97,9 @@ export const COWORK_DARK_OVERRIDES: Readonly<Record<CoworkColorRole, string>> = 
 /**
  * The radii the component layer may use, one host step per role.
  *
- * The host publishes the R4/R8/R12/R16/R20/R28 scale as `--dsw-radius-xs` …
- * `--dsw-radius-panel`; the measured values are in
- * [token-mapping.md](../../docs/design/ui-replication/token-mapping.md) §5. A
+ * The runtime publishes the R4/R8/R12/R16/R20/R28 scale as `--dsw-radius-xs` …
+ * `--dsw-radius-panel`; the role rules are in
+ * [docs/ui/geometry.md](../../docs/ui/geometry.md). A
  * full-round pill is not one of those steps, so no role maps to it: a control
  * that needs one carries a reviewed literal instead of silently compressing to
  * the nearest step.

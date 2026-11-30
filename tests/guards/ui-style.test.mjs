@@ -381,7 +381,7 @@ test('committed baseline: every entry names a rule, a file, an owner and a retir
     assert.ok(RULE_IDS.includes(entry.rule), entry.rule)
     assert.ok(entry.file.startsWith('src/client/'), entry.file)
     assert.ok(!entry.file.includes('*'))
-    assert.equal(entry.owner, 'ui-replication')
+    assert.equal(entry.owner, 'ui-system')
     assert.ok(entry.reason.length > 40, `${entry.file}|${entry.rule} needs a concrete reason`)
     assert.ok(entry.retireWhen.length > 20, `${entry.file}|${entry.rule} needs a retirement trigger`)
     assert.ok(entry.samples.length > 0 && entry.samples.length <= 3)

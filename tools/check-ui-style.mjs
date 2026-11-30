@@ -2,14 +2,14 @@
 /**
  * dsh-cowork UI style guard.
  *
- * Turns the rules owned by `docs/design/ui-replication/style-guard.md` and
- * `token-mapping.md` into a check that runs inside `npm run check`. It reads the
+ * Turns the rules owned by `docs/ui/styling.md` into a check that runs inside
+ * `npm run check`. It reads the
  * CSS template literals in `src/client/**` as text (no browser, no renderer), so
  * a violation is reported at `file:line` with a rule id, the offending
  * declaration, and the fix.
  *
- * The rules this guard owns, with the plan ids they implement
- * (`docs/design/ui-replication/style-guard.md` §3):
+ * The rules this guard owns, with the plan id they implement in
+ * `docs/ui/styling.md`:
  *
  * | id              | plan id | rejects                                                       |
  * |-----------------|---------|---------------------------------------------------------------|
@@ -74,14 +74,14 @@ const TOKEN_FILE = /(?:^|\/)(?:tokens|theme)\.(?:ts|tsx|css)$/
 
 /** Rule ids with their fix text; the fix is printed so a failure is actionable. */
 export const RULES = Object.freeze({
-  'raw-color': 'use a host token (var(--dsw-alias-..., <design fallback>)); register a token gap when none exists (token-mapping.md §5)',
-  radius: 'use a host radius step (--dsw-radius-*); register an unverified step as T3 instead of writing a new literal',
-  'bare-hover': 'pair the selector with :focus-visible (or the container with :focus-within); hover is only an enhancement (components.md states)',
+  'raw-color': 'use a runtime semantic token (var(--dsw-alias-..., <design fallback>)); register a token gap when none exists (docs/ui/styling.md)',
+  radius: 'use a runtime radius step (--dsw-radius-*); register an unverified step instead of writing a new literal (docs/ui/geometry.md)',
+  'bare-hover': 'pair the selector with :focus-visible (or the container with :focus-within); hover is only an enhancement (docs/ui/styling.md)',
   'reduced-motion': 'add a @media (prefers-reduced-motion: reduce) block that drops transition/animation to none',
-  'focus-visible': 'a focusable component must render the focus-visible ring (components.md states)',
-  'font-weight': 'keep weight at 500 or below; emphasis comes from colour and size, not weight (token-mapping.md §4)',
+  'focus-visible': 'a focusable component must render the focus-visible ring (docs/ui/components.md)',
+  'font-weight': 'keep weight at 500 or below; emphasis comes from colour and size, not weight (docs/ui/styling.md)',
   important: 'raise selector specificity instead of !important; the plan baseline is zero',
-  'dsw-token': 'define only --cw-*/--cwi-*/--cwk-* thin aliases; --dsw-* is the host namespace (token-mapping.md §1)',
+  'dsw-token': 'define only --cw-*/--cwi-*/--cwk-* thin aliases; --dsw-* is the runtime namespace (docs/ui/styling.md)',
 })
 
 const RULE_IDS = Object.keys(RULES)

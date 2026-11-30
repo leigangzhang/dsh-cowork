@@ -49,8 +49,8 @@
         "docs/github-workflow.md",
         "docs/heavy-runner.md",
         "docs/development.md",
-        "docs/deepseek-harness-ui.md",
-        "docs/ui.md"
+        "docs/cowork-ui.md",
+        "docs/ui/review.md"
       ]
     },
     {
@@ -59,6 +59,7 @@
         "docs/README.md",
         "docs/handoff/README.md",
         "docs/design/README.md",
+        "docs/ui/README.md",
         ".agents/skills/README.md"
       ]
     },
@@ -87,7 +88,12 @@
       "kind": "reference",
       "patterns": [
         "docs/KNOWN_ISSUES.md",
-        ".agents/skills/prose-standard/references/examples.md"
+        "docs/ui/styling.md",
+        "docs/ui/components.md",
+        "docs/ui/geometry.md",
+        "docs/ui/review-cases.md",
+        ".agents/skills/prose-standard/references/examples.md",
+        ".agents/skills/client-ui-ux/references/*.md"
       ]
     },
     {
