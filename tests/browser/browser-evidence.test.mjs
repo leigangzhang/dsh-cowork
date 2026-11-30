@@ -10,7 +10,7 @@ import {
 test('coverage evidence keeps size and range counts without the bundle source', () => {
   const source = 'x'.repeat(4096)
   const evidence = coverageEntryEvidence({
-    url: 'http://127.0.0.1/plugins/@dsh-external/dsh-cowork/client.js?token=secret',
+    url: 'http://127.0.0.1/plugins/dsh-project-cowork/client.js?token=secret',
     source,
     functions: [
       { functionName: 'a', ranges: [{ count: 1 }, { count: 0 }] },
@@ -50,7 +50,7 @@ test('failure payload redacts credentials and omits raw source', () => {
     consoleMessages: [{ type: 'error', text: 'console cookie=dsh-secret' }],
     network: [{ method: 'GET', url: 'http://127.0.0.1/api?token=secret', status: 500 }],
     coverage: [{
-      url: 'http://127.0.0.1/plugins/@dsh-external/dsh-cowork/client.js?token=secret',
+      url: 'http://127.0.0.1/plugins/dsh-project-cowork/client.js?token=secret',
       source: 'raw bundle source',
       functions: [{ ranges: [{ count: 1 }] }],
     }],

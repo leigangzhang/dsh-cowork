@@ -29,7 +29,7 @@ const { apply, createOpenWorkspacePathPort, OPEN_WORKSPACE_PATH_TIMEOUT_MS } = a
 const contract = await import('../../src/panel/api-contract.ts')
 const { CONFIG_DEFAULTS } = await import('../../src/app/config.ts')
 
-const PLUGIN = '@dsh-external/dsh-cowork'
+const PLUGIN = 'dsh-project-cowork'
 const HOST = '127.0.0.1:3080'
 const OVERVIEW_PATH = contract.OVERVIEW_PATH
 const REOPEN_PATH = contract.REOPEN_PATH

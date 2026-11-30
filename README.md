@@ -2,6 +2,8 @@
 
 > 给 DSH 加一层项目协作：主会话负责分派与决策，主题会话持续推进，独立评审人复核，插件管理收件箱、隔离工作项和合并链路。
 
+> **内部测试版**：当前 `v0.2.0` 仅供受控试用，不建议作为生产依赖。
+
 一个仓库一个项目。主题、工作项、评审、记忆、活动和通知记录都保存在仓库内的 `.dsh-cowork/`，换会话后还能接着看。
 
 **主要功能** · **一次需求的流转** · **快速安装** · **第一次使用** · **更多文档**
@@ -32,9 +34,9 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 自动评审结果只是会话记录，不混进“需要你处理”的计数。
 - 宽侧栏显示主题列表和收件箱；窄侧栏改为面板内全宽收件箱。
 
-<img src="docs/assets/readme/inbox-request-card.png" alt="收件箱中的一条待审核请求，带有退回和通过按钮" width="760">
+<img src="docs/design/inbox/assets/topic-reminder-demo.png" alt="主题列表右侧的请求收件箱，包含待审核、待审批、待确认请求和对应行动按钮" width="760">
 
-*图 2：收件箱设计演示。请求在收件箱内直接处理，不需要回到多个会话里找上下文。*
+*图 2：收件箱设计演示。待处理请求和主题上下文放在同一屏，减少切换。*
 
 ### 3. 工作项隔离执行，评审通过才合并
 
@@ -57,7 +59,32 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 
 *图 3：工作项查看器设计演示。正文、批注、附件和版本信息在同一个工作区里。*
 
-### 5. 项目数据留在仓库里，上下文可以接着用
+### 5. 活动记录（待实现）
+
+活动记录页尚未实现，当前活动事件会先写入项目本地数据，界面仍是占位。设计中的活动记录是一条只追加、只读的时间线，用来回答“什么时候发生了什么”。
+
+- 计划按天分组，并支持按事件类别筛选。
+- 事件关联主题、工作项或评审请求，可以回到来源。
+- 已发生的事件不编辑、不删除，作为项目审计链保留。
+
+<img src="docs/design/artifact-studio/assets/activity-demo.png" alt="活动记录设计演示，展示按天分组的只读事件时间线和资料库" width="760">
+
+*图 4：活动记录设计演示（待实现）。计划用只读时间线保留项目事件和来源。*
+
+### 6. 项目记忆（待实现）
+
+项目记忆页尚未实现，当前记忆通过工具写入项目本地文件。设计中的项目记忆会把项目里需要长期保留的偏好、上下文、规则和技能集中起来。
+
+- 用户记忆：偏好、反复要求和约束。
+- 项目记忆：项目上下文和关键决策摘要。
+- 规则与技能：项目规则、会话规则、内置技能和用户上传技能。
+- 决策全文仍由资料库承载，记忆页只保留摘要和链接。
+
+<img src="docs/design/memory/assets/memory-demo.png" alt="项目记忆设计演示，展示用户记忆、项目记忆、规则和技能的汇总与详情" width="760">
+
+*图 5：项目记忆设计演示（待实现）。计划把长期上下文和项目规则集中到一个页面。*
+
+### 7. 项目数据留在仓库里，上下文可以接着用
 
 主题、工作项、评审请求、记忆、活动和通知记录保存在仓库内的 `.dsh-cowork/`，一个仓库一份。
 
@@ -78,14 +105,18 @@ flowchart TD
   F --> G{reviewer verdict}
   G -->|需要修改| E
   G -->|通过| H[master 决定合并]
-  H --> I[handoff / 归档]
+  H --> I[主题 handoff / 决策记录]
+  I --> J{还有后续需求?}
+  J -->|同一主题继续迭代| C
+  J -->|收口| K[归档 / 进入下一个需求]
+  K --> A
 ```
 
-插件负责范围校验、评审请求、隔离目录和合并链路；用户保留方向决定和最终合入决定。
+handoff 会把摘要、决策和验证证据交给下一轮；同一主题继续推进时回到主题会话，收口时归档并把下一个需求交回 master。这样复杂项目可以按主题持续迭代，而不是每次从零开始。
 
 ## 快速安装
 
-当前版本通过 GitHub Release 发布。发布包已经包含构建好的 host/client 产物，安装时不需要 `npm install` 或 `npm run build`。
+当前版本是 `v0.2.0` 内部测试版，通过 GitHub Release 提供 tarball，尚未发布到 npm。发布包已经包含构建好的 host/client 产物，安装时不需要 `npm install` 或 `npm run build`。
 
 ### 前置条件
 
@@ -95,11 +126,11 @@ flowchart TD
 
 ### 安装
 
-1. 打开 [Release v0.2.0](https://github.com/leigangzhang/dsh-cowork/releases/tag/v0.2.0)，下载 `dsh-external-dsh-cowork-0.2.0.tgz`。
+1. 打开 [Release v0.2.0（内部测试版）](https://github.com/leigangzhang/dsh-cowork/releases/tag/v0.2.0)，下载 `dsh-project-cowork-0.2.0.tgz`。
 2. 安装到 profile：
 
    ```bash
-   dsh plugin --profile web add ./dsh-external-dsh-cowork-0.2.0.tgz
+   dsh plugin --profile web add ./dsh-project-cowork-0.2.0.tgz
    ```
 
 3. 确认配置中出现 `dsh-cowork` 层：
@@ -120,11 +151,11 @@ flowchart TD
 
 ```bash
 # 更新：先移除旧版本，再安装新 tarball
-dsh plugin --profile web remove @dsh-external/dsh-cowork
-dsh plugin --profile web add ./dsh-external-dsh-cowork-<new-version>.tgz
+dsh plugin --profile web remove dsh-project-cowork
+dsh plugin --profile web add ./dsh-project-cowork-<new-version>.tgz
 
 # 卸载
-dsh plugin --profile web remove @dsh-external/dsh-cowork
+dsh plugin --profile web remove dsh-project-cowork
 ```
 
 卸载不会删除仓库内的 `.dsh-cowork/`。

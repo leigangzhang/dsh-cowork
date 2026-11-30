@@ -16,7 +16,7 @@
  */
 
 /** Style-tag identity; also the `data-plugin-css` value looked up before mounting. */
-const ANNOTATION_STYLE_ID = '@dsh-external/dsh-cowork/annotation'
+const ANNOTATION_STYLE_ID = 'dsh-project-cowork/annotation'
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace"
 

@@ -281,8 +281,7 @@ function installHostPackage({ layout, hostEnv, dsh }) {
     'profiles',
     layout.profileName,
     'node_modules',
-    '@dsh-external',
-    'dsh-cowork',
+    'dsh-project-cowork',
     'lib',
     'client.js.map',
   )

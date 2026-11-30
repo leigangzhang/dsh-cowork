@@ -26,7 +26,7 @@ import { ACTIVITY_MAX_EVENTS } from '../../store/schema.js'
 import type { ActivityEvent, ProjectIndexV2, ReadActivityResult } from '../../store/schema.js'
 
 /** Default plugin id stamped on every notice. */
-export const DEFAULT_NOTICE_PLUGIN_ID = '@dsh-external/dsh-cowork'
+export const DEFAULT_NOTICE_PLUGIN_ID = 'dsh-project-cowork'
 
 /** Every target a notice can be addressed to. */
 export const NOTICE_TARGETS = ['master', 'topic'] as const

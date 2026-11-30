@@ -1,5 +1,5 @@
 /**
- * @dsh-external/dsh-cowork host plugin entry point.
+ * dsh-project-cowork host plugin entry point.
  *
  * This module assembles the business surface — the panel API, the twenty-six
  * cowork tools, the three presets, and the project-memory and annotation prompt

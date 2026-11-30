@@ -19,7 +19,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const ENTRY = join(ROOT, 'src', 'client', 'index.tsx')
 const OUTFILE = join(ROOT, 'lib', 'client.js')
 const ESBUILD_BIN = join(ROOT, 'node_modules', 'esbuild', 'bin', 'esbuild')
-const PACKAGE_NAME = '@dsh-external/dsh-cowork'
+const PACKAGE_NAME = 'dsh-project-cowork'
 
 const BANNER = `window.__ModuleLoader__.load({ id: ${JSON.stringify(PACKAGE_NAME)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;`
 const FOOTER = '\n    return module.exports;\n  }\n});'
@@ -72,7 +72,7 @@ const output = readFileSync(OUTFILE, 'utf8')
 const firstLine = output.split('\n', 1)[0] ?? ''
 const problems = []
 if (!firstLine.includes(`window.__ModuleLoader__.load({ id: ${JSON.stringify(PACKAGE_NAME)}`)) {
-  problems.push('首行不是 window.__ModuleLoader__.load({ id: "@dsh-external/dsh-cowork" … 的加载器形态')
+  problems.push('首行不是 window.__ModuleLoader__.load({ id: "dsh-project-cowork" … 的加载器形态')
 }
 // Bundled dependencies may also export a binding named `inject`, so esbuild
 // can rename ours (for example to `inject2`). The entry is the only module

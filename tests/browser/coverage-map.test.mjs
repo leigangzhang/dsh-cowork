@@ -230,19 +230,19 @@ test('browser TSX expectation matches the directory and carries the KI-40 trigge
   assert.match(issues, /sessionNotices/)
 })
 
-test('combo source paths stay scoped to this plugin and indexed maps expose their sections', () => {
+test('combo source paths stay bound to this plugin and indexed maps expose their sections', () => {
   assert.equal(
-    clientSourceFile('/plugins/@dsh-external/dsh-cowork/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
+    clientSourceFile('/plugins/dsh-project-cowork/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
     'src/client/panel.tsx',
   )
   assert.equal(
-    clientSourceFile('/plugins/@dsh-external/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
+    clientSourceFile('/plugins/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
     null,
-    'an unqualified @dsh-external path is only accepted from a bound combo section',
+    'an unqualified /plugins/src/client path is only accepted from a bound combo section',
   )
   assert.equal(
     clientSourceFile(
-      '/plugins/@dsh-external/src/client/panel.tsx',
+      '/plugins/src/client/panel.tsx',
       '/repo',
       '/repo/lib',
       () => true,
@@ -251,9 +251,9 @@ test('combo source paths stay scoped to this plugin and indexed maps expose thei
     'src/client/panel.tsx',
   )
   assert.equal(
-    clientSourceFile('/plugins/@dsh-external/other/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
+    clientSourceFile('/plugins/@scope/other/src/client/panel.tsx', '/repo', '/repo/lib', () => true),
     null,
-    'a same-named file from another @dsh-external package must not be attributed here',
+    'a same-named file from another package must not be attributed here',
   )
   assert.equal(
     clientSourceFile('/plugins/@deepseek-ai/dsh-client-ui-chat/src/client/chat.tsx', '/repo', '/repo/lib', () => true),
@@ -281,7 +281,7 @@ test('combo source paths stay scoped to this plugin and indexed maps expose thei
   )
   assert.deepEqual(comboGeneratedRange(indexed, 1), { start: 2, end: Number.POSITIVE_INFINITY })
   assert.equal(comboSectionIndex(
-    'http://127.0.0.1/plugins/??@scope/one/client.js,@dsh-external/dsh-cowork/client.js&rev=r',
+    'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js&rev=r',
   ), 1)
   assert.equal(comboSectionIndex('http://127.0.0.1/plugins/??@scope/one/client.js'), null)
 })
@@ -305,7 +305,7 @@ test('one combo section is mapped end to end without leaking the adjacent sectio
   const secondStart = text.indexOf('function Second')
   const report = clientCoverageFromEntry({
     entry: {
-      url: 'http://127.0.0.1/plugins/??@scope/one/client.js,@dsh-external/dsh-cowork/client.js',
+      url: 'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js',
       source: text,
       functions: [
         { functionName: 'first', ranges: [{ startOffset: 0, endOffset: secondStart, count: 1 }] },
@@ -330,10 +330,10 @@ test('the bundle selector accepts the combo containing this plugin and rejects h
   assert.equal(pluginBundleEntry([
     { url: 'http://127.0.0.1/assets/app.js', source: 'host app' },
     {
-      url: 'http://127.0.0.1/plugins/??@scope/one/client.js,@dsh-external/dsh-cowork/client.js&rev=r',
-      source: 'window.__ModuleLoader__.load({ id: "@dsh-external/dsh-cowork" })',
+      url: 'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js&rev=r',
+      source: 'window.__ModuleLoader__.load({ id: "dsh-project-cowork" })',
     },
-  ])?.url, 'http://127.0.0.1/plugins/??@scope/one/client.js,@dsh-external/dsh-cowork/client.js&rev=r')
+  ])?.url, 'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js&rev=r')
   assert.equal(pluginBundleEntry([{ url: 'http://127.0.0.1/loader.js', source: 'host' }]), null)
 })
 

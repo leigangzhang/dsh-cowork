@@ -22,7 +22,7 @@
  * not clip it), and single-line ellipsis for both lines at 378px. The list has
  * no detail pane, no review badges and no work-item counters by design.
  */
-export const PANEL_STYLE_ID = '@dsh-external/dsh-cowork/panel'
+export const PANEL_STYLE_ID = 'dsh-project-cowork/panel'
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace"
 
