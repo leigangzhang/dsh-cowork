@@ -1,0 +1,672 @@
+{
+  "formatVersion": 1,
+  "pluginVersion": "0.2.1",
+  "dshVersion": "0.2.1-rc.2",
+  "catalogSha256": "2466ff818337b2b916672ca5899b173b528edc8cb3df124dfed385646b4bb48f",
+  "nodeVersion": "v22.22.1",
+  "command": "npm run test:e2e -- --record",
+  "recordedAt": "2026-11-30T09:12:02.156Z",
+  "result": "pass",
+  "artifact": {
+    "head": "b6009ead78375dac8b2f7713a02feb0d14ee3dd0",
+    "dirty": false,
+    "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tarballSha256": "952363a04492c91ab2b9467065fbe509cd0ddf1cdf2f5ddc86a4a52a0f9f32ab"
+  },
+  "scenarios": [
+    {
+      "id": "master-chain",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "a real master session mounted cowork-master",
+          "passed": true
+        },
+        {
+          "name": "the project index names the created master",
+          "passed": true
+        },
+        {
+          "name": "the index starts with no topics",
+          "passed": true
+        },
+        {
+          "name": "memory_write appended the fact file",
+          "passed": true
+        },
+        {
+          "name": "memory_search returned the entry",
+          "passed": true
+        },
+        {
+          "name": "topic_create returned the new topic",
+          "passed": true
+        },
+        {
+          "name": "thread_create (deprecated alias) returned a distinct topic",
+          "passed": true
+        },
+        {
+          "name": "two topics exist before routing",
+          "passed": true
+        },
+        {
+          "name": "route created a new topic",
+          "passed": true
+        },
+        {
+          "name": "the routed topic is a real session id",
+          "passed": true
+        },
+        {
+          "name": "the routed topic starts live",
+          "passed": true
+        },
+        {
+          "name": "the route was prompted into the topic session",
+          "passed": true
+        },
+        {
+          "name": "session session-945d04a7-f… runs in the fixture",
+          "passed": true
+        },
+        {
+          "name": "session session-945d04a7-f… is not running",
+          "passed": true
+        },
+        {
+          "name": "session session-7f3a528a-7… runs in the fixture",
+          "passed": true
+        },
+        {
+          "name": "session session-7f3a528a-7… is not running",
+          "passed": true
+        },
+        {
+          "name": "session session-44b3f354-6… runs in the fixture",
+          "passed": true
+        },
+        {
+          "name": "session session-44b3f354-6… is not running",
+          "passed": true
+        },
+        {
+          "name": "session session-1465d558-2… runs in the fixture",
+          "passed": true
+        },
+        {
+          "name": "session session-1465d558-2… is not running",
+          "passed": true
+        },
+        {
+          "name": "topic session-7f3a528a-7… is a real session",
+          "passed": true
+        },
+        {
+          "name": "topic session-7f3a528a-7… mounted cowork-topic",
+          "passed": true
+        },
+        {
+          "name": "topic session-44b3f354-6… is a real session",
+          "passed": true
+        },
+        {
+          "name": "topic session-44b3f354-6… mounted cowork-topic",
+          "passed": true
+        },
+        {
+          "name": "topic session-1465d558-2… is a real session",
+          "passed": true
+        },
+        {
+          "name": "topic session-1465d558-2… mounted cowork-topic",
+          "passed": true
+        },
+        {
+          "name": "project_status lists the three topics",
+          "passed": true
+        },
+        {
+          "name": "notices is an ok read",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "topic-panel",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "route created the scenario topic",
+          "passed": true
+        },
+        {
+          "name": "a second topic exists for route.move",
+          "passed": true
+        },
+        {
+          "name": "work_item_create returned an id",
+          "passed": true
+        },
+        {
+          "name": "the work item is active in the index",
+          "passed": true
+        },
+        {
+          "name": "the work item branch is cowork/<id>",
+          "passed": true
+        },
+        {
+          "name": "the work item clone exists",
+          "passed": true
+        },
+        {
+          "name": "topic_report updated the topic digest",
+          "passed": true
+        },
+        {
+          "name": "decision_propose returned a proposal id",
+          "passed": true
+        },
+        {
+          "name": "the proposal file exists",
+          "passed": true
+        },
+        {
+          "name": "authorization_request returned a request id",
+          "passed": true
+        },
+        {
+          "name": "the topic is blocked by the authorization",
+          "passed": true
+        },
+        {
+          "name": "overview reports the pending authorization",
+          "passed": true
+        },
+        {
+          "name": "POST authorization.resolve returns 200",
+          "passed": true
+        },
+        {
+          "name": "the authorization decision is recorded",
+          "passed": true
+        },
+        {
+          "name": "the topic is unblocked after allow",
+          "passed": true
+        },
+        {
+          "name": "request_question returned a request id",
+          "passed": true
+        },
+        {
+          "name": "the inbox lists the pending question",
+          "passed": true
+        },
+        {
+          "name": "POST inbox.resolve skips the question",
+          "passed": true
+        },
+        {
+          "name": "request_plan returned a request id",
+          "passed": true
+        },
+        {
+          "name": "POST inbox.resolve approves the plan",
+          "passed": true
+        },
+        {
+          "name": "user_review_request returned a request id",
+          "passed": true
+        },
+        {
+          "name": "POST inbox.resolve passes the user review",
+          "passed": true
+        },
+        {
+          "name": "GET cowork.activity returns 200",
+          "passed": true
+        },
+        {
+          "name": "GET cowork.topic returns 200",
+          "passed": true
+        },
+        {
+          "name": "GET cowork.topic names the scenario topic",
+          "passed": true
+        },
+        {
+          "name": "POST route.move returns 200",
+          "passed": true
+        },
+        {
+          "name": "route.move appended the intent tokens to the target aliases",
+          "passed": true
+        },
+        {
+          "name": "POST topic.resolve archives the topic",
+          "passed": true
+        },
+        {
+          "name": "the overview counts the resolved topic",
+          "passed": true
+        },
+        {
+          "name": "POST topic.reopen restores the topic",
+          "passed": true
+        },
+        {
+          "name": "cowork_topic_resolve archives the topic",
+          "passed": true
+        },
+        {
+          "name": "the index records the tool resolution",
+          "passed": true
+        },
+        {
+          "name": "a resolved target reports resolved_match",
+          "passed": true
+        },
+        {
+          "name": "resolved_match names the old topic",
+          "passed": true
+        },
+        {
+          "name": "the follow-up created a replacement topic",
+          "passed": true
+        },
+        {
+          "name": "the replacement topic starts live",
+          "passed": true
+        },
+        {
+          "name": "the resolved topic received no follow-up turn",
+          "passed": true
+        },
+        {
+          "name": "project_status reports a live idle topic",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "review-merge",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "route created the review topic",
+          "passed": true
+        },
+        {
+          "name": "work_item_create returned a clone path",
+          "passed": true
+        },
+        {
+          "name": "the clone starts at the fixture HEAD",
+          "passed": true
+        },
+        {
+          "name": "the commit advanced the clone beyond its base",
+          "passed": true
+        },
+        {
+          "name": "the committed file exists in the clone",
+          "passed": true
+        },
+        {
+          "name": "review_request returned a pending request",
+          "passed": true
+        },
+        {
+          "name": "review_request created a reviewer session",
+          "passed": true
+        },
+        {
+          "name": "the reviewer mounted cowork-reviewer",
+          "passed": true
+        },
+        {
+          "name": "the review file records the request range",
+          "passed": true
+        },
+        {
+          "name": "the pass verdict records the review summary",
+          "passed": true
+        },
+        {
+          "name": "the work item is reviewing after the pass",
+          "passed": true
+        },
+        {
+          "name": "the merge-needed row names the work item",
+          "passed": true
+        },
+        {
+          "name": "the merge-needed message names the work item",
+          "passed": true
+        },
+        {
+          "name": "the handoff confirms the delivery",
+          "passed": true
+        },
+        {
+          "name": "the handoff file records the summary",
+          "passed": true
+        },
+        {
+          "name": "the work item is merged",
+          "passed": true
+        },
+        {
+          "name": "the merged clone was removed",
+          "passed": true
+        },
+        {
+          "name": "the merged file is on the integration branch",
+          "passed": true
+        },
+        {
+          "name": "main did not move",
+          "passed": true
+        },
+        {
+          "name": "the integration branch moved",
+          "passed": true
+        },
+        {
+          "name": "activity records review-requested",
+          "passed": true
+        },
+        {
+          "name": "activity records review-verdict",
+          "passed": true
+        },
+        {
+          "name": "activity records work-item-merged",
+          "passed": true
+        },
+        {
+          "name": "project_status reports the reviewed topic",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "review-revision",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "route created the revision topic",
+          "passed": true
+        },
+        {
+          "name": "work_item_create returned a clone path",
+          "passed": true
+        },
+        {
+          "name": "the first review request is pending",
+          "passed": true
+        },
+        {
+          "name": "the review file records needs_revision",
+          "passed": true
+        },
+        {
+          "name": "the topic records needs_revision",
+          "passed": true
+        },
+        {
+          "name": "the work item returns to active after needs_revision",
+          "passed": true
+        },
+        {
+          "name": "the revision verdict was delivered to the topic",
+          "passed": true
+        },
+        {
+          "name": "the re-review request is pending",
+          "passed": true
+        },
+        {
+          "name": "the re-review names the previous request",
+          "passed": true
+        },
+        {
+          "name": "the reject verdict records the finding",
+          "passed": true
+        },
+        {
+          "name": "the topic records reject and is blocked",
+          "passed": true
+        },
+        {
+          "name": "the rejection inbox record names the rejected topic",
+          "passed": true
+        },
+        {
+          "name": "the rejected clone keeps the revised file",
+          "passed": true
+        },
+        {
+          "name": "the clone head is the second reviewed commit",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "artifact-chain",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "artifact_create returned an id",
+          "passed": true
+        },
+        {
+          "name": "the rail lists the new work item",
+          "passed": true
+        },
+        {
+          "name": "detail serves the record",
+          "passed": true
+        },
+        {
+          "name": "the file route serves the text",
+          "passed": true
+        },
+        {
+          "name": "first view moves the status to pending-confirm",
+          "passed": true
+        },
+        {
+          "name": "presence reports its TTL",
+          "passed": true
+        },
+        {
+          "name": "the SSE route answers text/event-stream",
+          "passed": true
+        },
+        {
+          "name": "the session accepts a model and effort selection",
+          "passed": true
+        },
+        {
+          "name": "the comment is queued for delivery",
+          "passed": true
+        },
+        {
+          "name": "the model reply closed the dispatch",
+          "passed": true
+        },
+        {
+          "name": "the delivery prompt carries the annotation marker",
+          "passed": true
+        },
+        {
+          "name": "the delivery prompt carries the structured annotation context",
+          "passed": true
+        },
+        {
+          "name": "the scripted model parsed the delivery ids",
+          "passed": true
+        },
+        {
+          "name": "the dispatched reply inherits the session model",
+          "passed": true
+        },
+        {
+          "name": "the dispatched reply inherits the session reasoning effort",
+          "passed": true
+        },
+        {
+          "name": "the reply landed in the thread",
+          "passed": true
+        },
+        {
+          "name": "the comments tool sees the thread",
+          "passed": true
+        },
+        {
+          "name": "resolve toggles the thread",
+          "passed": true
+        },
+        {
+          "name": "the save appends a revision",
+          "passed": true
+        },
+        {
+          "name": "the save reached the file",
+          "passed": true
+        },
+        {
+          "name": "a non-overlapping stale save merges",
+          "passed": true
+        },
+        {
+          "name": "the merged file keeps both edits",
+          "passed": true
+        },
+        {
+          "name": "the replay serves persisted events",
+          "passed": true
+        },
+        {
+          "name": "upload returns an attachment ref",
+          "passed": true
+        },
+        {
+          "name": "storing bytes publishes nothing",
+          "passed": true
+        },
+        {
+          "name": "the browser attach route publishes the upload as a user attachment",
+          "passed": true
+        },
+        {
+          "name": "publishing the same upload again is idempotent",
+          "passed": true
+        },
+        {
+          "name": "the attachment is referenced by a comment and still counted once",
+          "passed": true
+        },
+        {
+          "name": "the attachment route serves the bytes",
+          "passed": true
+        },
+        {
+          "name": "cowork_artifact_attach publishes a model attachment",
+          "passed": true
+        },
+        {
+          "name": "detail lists both published attachments with their source",
+          "passed": true
+        },
+        {
+          "name": "presence is again active for the guard",
+          "passed": true
+        },
+        {
+          "name": "the guard denied the overlapping model edit",
+          "passed": true
+        },
+        {
+          "name": "the denied edit left the file unchanged",
+          "passed": true
+        },
+        {
+          "name": "rebind re-points the moved file",
+          "passed": true
+        },
+        {
+          "name": "rebind is idempotent for the same path",
+          "passed": true
+        },
+        {
+          "name": "the rail lists the rebound path",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "artifact-recovery",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "the recovery project has an index",
+          "passed": true
+        },
+        {
+          "name": "the seeded work items list",
+          "passed": true
+        },
+        {
+          "name": "recovery turned the in-flight batch stale",
+          "passed": true
+        },
+        {
+          "name": "recovery rescheduled the queued batch to replied",
+          "passed": true
+        },
+        {
+          "name": "the rescheduled batch has a model reply",
+          "passed": true
+        },
+        {
+          "name": "the failed batch still has its comment",
+          "passed": true
+        },
+        {
+          "name": "the failed batch is accepted for retry",
+          "passed": true
+        },
+        {
+          "name": "the retried batch reached replied",
+          "passed": true
+        },
+        {
+          "name": "every recovery delivery carries the annotation marker and context",
+          "passed": true
+        },
+        {
+          "name": "each recovery delivery names its own work item and comment block",
+          "passed": true
+        },
+        {
+          "name": "the stale batch prompted no new turn",
+          "passed": true
+        },
+        {
+          "name": "the queued batch prompted exactly once",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}
