@@ -15,7 +15,7 @@
 | P2 `workspace-write` 下的写入边界 | **有条件** | 边界是「会话工作区 + `/tmp` + `os.tmpdir()`」，不是 checkout 语义；bash 在嵌套沙箱里不可用，边界用同一根列表的 fs fence 验证 |
 | P3 client 端按需加载额外脚本 | **是** | 页面无 CSP；`import()` 与第二条 `<script>` + 第二个 loader id 都成功，`react` 是同一实例 |
 | P4 真实项目上的 clone 成本 | **不需要 worktree / `--shared`** | 中位数：本仓库 207 ms / 80 MB、github_homepage 62 ms / 1.9 MB；对象库硬链接 |
-| P5 文件锁语义 | **跨进程互斥、可接管、轮询等待** | 持锁进程被 kill 后 83 ms 接管；等待是 20→200 ms 轮询；锁记录只有 pid |
+| P5 文件锁语义 | **跨进程互斥、可接管、轮询等待** | 持锁进程被 kill 后 90 ms 接管；等待是 20→200 ms 轮询；锁记录只有 pid |
 | P6 E2E 能否在一个场景中重启宿主 | **能，需改 4 个文件** | runner 已有全部启动参数，缺的是「保留 `DSH_HOME` 重新 spawn + 重新取 origin/cookie」 |
 | P7 能否撤回排队中的 prompt | **能** | `session/updateQueue` 的 `remove` 生效；被撤回的消息没有进入模型调用，重复撤回返回 `session/queue-item-not-found` |
 
@@ -119,7 +119,7 @@ securityViolations=[] consoleErrors=[] secureContext=true
 
 **结论：跨进程互斥；持锁进程退出后可被接管；等待是轮询。** 锁记录只有一个 pid，没有主机名和开始时间；「过期」只表示**记录的进程已不存在**（`kill(pid, 0)` 返回 `ESRCH`），不是「等得太久」。
 
-**方法。** 读 `node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js`，并用两个 Node 子进程竞争同一个锁文件：一个持锁 2.5 s，第二个在 0.3 s 后启动；另做「`SIGKILL` 持锁者后接管」与「等待 250 ms 超时」两组；最后 grep 宿主安装与仓库里的锁文件归属。
+**方法。** 读 `node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js`，并用两个 Node 子进程竞争同一个锁文件：A 持锁 2.5 s，脚本在确认 A 已获得锁后才启动 B（B 的 start 比 A 晚约 44 ms）；另做「`SIGKILL` 持锁者后接管」与「等待 250 ms 超时」两组；最后 grep 宿主安装与仓库里的锁文件归属。
 
 **观察到的输出。**
 
@@ -187,5 +187,5 @@ node .dsh-cowork/probe/r0/p4-clone-cost.mjs  # P4 clone 成本
 node .dsh-cowork/probe/r0/p5-lock.mjs        # P5 锁竞争
 ```
 
-  这些脚本默认写 `out/`，运行结束会删除自己创建的临时根。宿主无法在嵌套沙箱里启动 bash 时，P2 的 bash 部分会按 fail-closed 失败，属于预期环境行为（见下条）。
+  `p1p2p7.mjs`、`p1-sidebar.mjs`、`p3-client-load.mjs` 把报告/截图写到 `out/`；`p4-clone-cost.mjs` 与 `p5-lock.mjs` 只把结果打印到 stdout（上文的 `run-*.log` 是运行时用 `tee` 重定向保存的）。运行结束都会删除自己创建的临时根。宿主无法在嵌套沙箱里启动 bash 时，P2 的 bash 部分会按 fail-closed 失败，属于预期环境行为（见下条）。
 - 一处环境限制值得写进后续交接：**在已被 DSH 文件沙箱包住的 agent 会话里再启动一个宿主，内层 bash 沙箱无法创建（`sandbox_apply: Operation not permitted`），会按 fail-closed 拒绝执行**。R1 的 heavy/E2E 车道应在普通终端运行；P2 的 bash 结论因此用外层更宽的一次运行 + 同根列表的 fs fence 交叉验证。

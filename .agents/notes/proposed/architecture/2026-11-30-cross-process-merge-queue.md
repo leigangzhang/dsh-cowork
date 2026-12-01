@@ -29,7 +29,7 @@ Class: architecture
    - 等待超时时返回稳定错误码 `checkout/merge-busy`，details 中带上当前持锁者的 pid。`withFileLock` 的锁记录只有 `<pid>\n`，超时错误也不携带持锁者信息，实现要自己读 `<锁文件>.lock` 补出 pid（R0 P5）。
    - 持锁者进程已经不存在时，锁被接管；「过期」只按进程是否存在判定（`kill(pid, 0)` 返回 `ESRCH`），不按持锁时长判定：活着的进程即使持锁很久，等待方也只会等到超时。PID 只在同一主机、同一 PID 命名空间内有效。
    - 第一版没有主机名和开始时间：需要展示开始时间时，要么自己写一个 sidecar，要么直接使用 R3 的自有锁实现，不能只靠 `withFileLock`。
-4. **锁原语的来源。** 本提案先用 `@deepseek-ai/dsh-atomic-write` 的 `withFileLock`，以不同的锁文件实现；R0 P5 用两个子进程验证了互斥、`SIGKILL` 后接管（83 ms）与超时，等待方式是 20→200 ms 指数退避轮询。R3 落地后换成核心层自有的 `fs-port`，语义不变。
+4. **锁原语的来源。** 本提案先用 `@deepseek-ai/dsh-atomic-write` 的 `withFileLock`，以不同的锁文件实现；R0 P5 用两个子进程验证了互斥、`SIGKILL` 后接管（90 ms）与超时，等待方式是 20→200 ms 指数退避轮询。R3 落地后换成核心层自有的 `fs-port`，语义不变。
 5. **隔离成本不在本提案范围内。** `createCheckout` 已经使用 `git clone --local`，对象库通过硬链接共享。R0 P4 实测本仓库 5 次 clone 的中位数是 207 ms、clone 体积 80.3 MB（`.git` 59.0 MB 为硬链接，增量主要是 checkout 的约 21 MB）；`github_homepage` 中位数 62 ms、1.9 MB。因此不引入 `--shared`、`--reference` 或 worktree。
 
 ## Alternatives considered
