@@ -87,11 +87,7 @@ flowchart LR
 - **主会话加子代理。** 开发、独立评审、CI 跟进都由主会话和它的子代理完成。非必要不使用 AgentTeams：它换来更严格的审查，但 token 消耗成倍增加。
 - **时间窗口。** 优先在 DeepSeek 计费的非峰值时段启动新的步骤。峰值时段是北京时间工作日 09:00–12:00 和 14:00–18:00；周末全天都是非峰值。峰值时段不启动新的步骤；已经在运行的步骤，跑到它最近的停点后再暂停。
 - **Git。** 每一步从最新的 `main` 建 `agent/redesign-<步骤>-<slug>` 分支，提交、push，并按 [pr-description](../../.agents/skills/pr-description/SKILL.md) 开 PR。
-- **合并。** 满足以下全部条件，并且不属于高敏感改动时，自动合并；否则停下来等用户审核：
-  - `pr-gate` 和 `gate-artifact` 为绿；
-  - 独立评审结论为通过，且没有未关闭的发现。
-
-  本工作流的合并由用户 2026-11-30 明确授权，属于 [AGENTS.md](../../AGENTS.md)「Manual merge」的受权例外，不引入 auto-merge 机制；其他改动仍手动合并。产品自身的主题分支合并行为不变（见「目标」）。
+- **合并。** 按 [AGENTS.md](../../AGENTS.md)「Manual merge」记载的受权例外执行；不符合例外的情况停下来等用户审核。例外不引入 auto-merge 机制，产品自身的主题分支合并行为不变（见「目标」）。
 - **高敏感改动。** 满足以下任一条即属于高敏感：
   1. 改变存储格式或迁移（`src/store/schema.ts`、`src/store/migration.ts`、事件日志格式）；
   2. 改变合并、分支或对 `main` 的写入（`src/domains/isolation/**`、`src/tools/isolation.ts`）；
