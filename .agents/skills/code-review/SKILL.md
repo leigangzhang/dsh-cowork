@@ -22,6 +22,14 @@ Use before approving or rejecting a change, before opening or updating a PR, bef
 6. **Keep review independent.** The implementer must not be the final reviewer of their own change. Review/requirements tasks pass only with `verdict=pass`; `needs_revision` and `reject` carry findings. Batch low-risk findings into one repair, and restart the owning gate if a repair changes behavior.
 7. **Post the verdict at the reviewed head.** Only after `pr-gate` is green, submit a review comment with `gh pr review <n> --comment --body-file <file>`. Compute the reviewed identity from the live refs: `base=$(git merge-base origin/main HEAD)`, `diffSha=$(git -c diff.algorithm=myers diff --binary --no-ext-diff --no-textconv "$base"..HEAD | shasum -a 256 | awk '{print $1}')`. The body must contain `<!-- review-verdict:v2 head=<40-char head> base=<40-char base> diffSha=<64-char sha256> verdict=pass reviewer=agentteam model=<model> -->`; use `reviewer=human` for a human verdict. Do not use `--approve`: a single-account repository cannot approve its own PR, and the derived gate is the enforcing check. A base advance does not require re-review when the head and reviewed paths are unchanged; conflict resolution or a new head does. If the derived gate reports reviewed-path overlap, merge current main into the PR branch and review the new head; recheck alone cannot clear that gate.
 
+### Invariant checklist
+
+Run this in the priority pass for any behavior change. Product promises live in [tests/acceptance/invariants.json](../../../tests/acceptance/invariants.json); the framework rules are in [the invariant-first verification record](../../../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md).
+
+- **Which invariants does this change affect?** Look for ids in the proposal's `## 涉及的不变量`, the PR description, and the acceptance criteria. An id the catalog does not declare is a finding: `npm run check` rejects unknown ids in proposal records everywhere and, in CI, in the pull-request title and body; a local run reads proposals only, so a green local check does not clear the PR text.
+- **Do their checks run in the `default` environment?** Each check names its `env`; a promise proved only in a deviating environment is not proved for a first-time user, so a `default`-environment check must remain for every promise the change touches.
+- **Is a test still guarding a design this change overturns?** When that design caused the bug, rewriting or deleting the old test is part of the change, not a follow-up. Name the test that still asserts the old policy.
+
 ### Code health checklist
 
 Run this after the priority pass, before passing the change. A finding here is as real as a correctness finding when it names a concrete path or a missing control.
@@ -40,6 +48,7 @@ Run this after the priority pass, before passing the change. A finding here is a
 ## Verification
 
 - Run `npm run change-scope -- --base <verified-base>` and confirm all four path groups are accounted for.
+- For a change that adds or changes a user-facing promise, confirm the proposal and PR name only declared invariant ids and that the catalog has a `default`-environment check for each promise the change touches.
 - Run `npm run check`; for a skill or workflow change also run `npm run check:self-test`.
 - For a code change with `.fallowrc.jsonc` present, run `npm run fallow:audit -- --base <verified-base>` and confirm no introduced or worsened clone group or complexity finding; confirm `npm run fallow:health` reports zero new findings. The CLI version is pinned by `package.json`'s `devDependencies.fallow`; name it in the report.
 - Select the narrowest tests from `tools/workflow.json`. For a behavior change, run `npm run test:coverage`, `npm run build`, and `npm run test:host-smoke`; for delivery or a browser change add `npm run test:coverage:layered -- --base <verified-base>`. For a docs-only change, run `npm run check`.
@@ -51,6 +60,7 @@ Run this after the priority pass, before passing the change. A finding here is a
 ## Anti-patterns
 
 - Reviewing from memory or reading the diff before the owning requirements.
+- Reviewing a behavior change without naming the invariants it affects, or accepting an id the catalog does not declare.
 - Reporting only style nits while missing a lifecycle, cleanup, security, or compatibility defect.
 - Trusting an agent's summary instead of re-reading the file, state, or command output.
 - Ignoring untracked or unstaged paths because the PR branch is clean.

@@ -15,7 +15,8 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -190,6 +191,117 @@ async function e2eErrors() {
       evidenceHeadAncestor,
       changedPathsSinceEvidenceHead,
     }),
+  ]
+}
+
+/**
+ * Product invariants have one home: `tests/acceptance/invariants.json`. A
+ * proposal that names an id which is not in that catalog points the reader at
+ * a promise that does not exist, so the reference is red. The same rule covers
+ * a pull request description: it is not a file in the checkout, but GitHub
+ * Actions exposes the pull-request event payload through `GITHUB_EVENT_PATH`,
+ * and the payload carries the title and body. Locally the payload is absent
+ * and only proposal records are read.
+ */
+const INVARIANT_CATALOG_PATH = 'tests/acceptance/invariants.json'
+const INVARIANT_ID = /(?<![A-Za-z0-9_-])INV-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-\d+(?![A-Za-z0-9_-])/g
+const PR_EVENT_ENV = 'GITHUB_EVENT_PATH'
+
+/** Whether a parsed JSON value is a non-empty string. */
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+/** Read the invariant catalog file, or report why the gate cannot read it. */
+function readInvariantCatalog(rootDir) {
+  try {
+    return { text: readFileSync(resolve(rootDir, INVARIANT_CATALOG_PATH), 'utf8') }
+  } catch (error) {
+    return { error: `${INVARIANT_CATALOG_PATH}: cannot read the invariant catalog: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/** Parse the catalog text, or report why the gate cannot parse it. */
+function parseInvariantCatalog(text) {
+  try {
+    return { catalog: JSON.parse(text) }
+  } catch (error) {
+    return { error: `${INVARIANT_CATALOG_PATH}: cannot parse the invariant catalog: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/** Invariant ids declared by the parsed catalog, or the reason it declares none. */
+function declaredInvariantIds(catalog) {
+  const invariants = catalog?.invariants
+  if (!Array.isArray(invariants)) return { error: `${INVARIANT_CATALOG_PATH}: invariants must be an array` }
+  const ids = invariants.map((invariant) => invariant?.id).filter(isNonEmptyString)
+  if (ids.length === 0) return { error: `${INVARIANT_CATALOG_PATH}: the catalog declares no invariant ids` }
+  return { ids: new Set(ids) }
+}
+
+/** Invariant ids declared by the catalog, or the reason it cannot be read. */
+function invariantCatalog(rootDir) {
+  const read = readInvariantCatalog(rootDir)
+  if (read.error !== undefined) return read
+  const parsed = parseInvariantCatalog(read.text)
+  if (parsed.error !== undefined) return parsed
+  return declaredInvariantIds(parsed.catalog)
+}
+
+/**
+ * Unknown invariant ids in one document.
+ *
+ * @param {string} label Repository-relative path or description used in messages.
+ * @param {string} text Document text to scan.
+ * @param {Set<string>} ids Ids declared by the catalog.
+ * @returns {string[]} One message per unknown id.
+ */
+function invariantReferenceProblems(label, text, ids) {
+  const unknown = [...new Set(text.match(INVARIANT_ID) ?? [])].filter((id) => !ids.has(id))
+  return unknown.map(
+    (id) => `${label}: unknown invariant id ${id}; add it to ${INVARIANT_CATALOG_PATH} or fix the reference`,
+  )
+}
+
+/** Unknown invariant ids in a pull-request event payload; other events have none. */
+function pullRequestReferenceProblems(payload, ids) {
+  const pullRequest = payload?.pull_request
+  if (typeof pullRequest !== 'object' || pullRequest === null) return []
+  const text = [pullRequest.title, pullRequest.body].filter(isNonEmptyString).join('\n')
+  return invariantReferenceProblems('pull request', text, ids)
+}
+
+/** Unknown invariant ids in the proposal records under `.agents/notes/proposed/`. */
+function proposalReferenceProblems(rootDir, ids) {
+  return iterFiles(rootDir, ['.agents/notes/*'])
+    .filter(([rel]) => rel.startsWith('.agents/notes/proposed/') && !rel.endsWith('/TEMPLATE.md'))
+    .flatMap(([rel, text]) => invariantReferenceProblems(rel, text, ids))
+}
+
+/** Read the pull-request event payload, or report why the gate cannot read it. */
+function readPullRequestEvent(eventPath) {
+  try {
+    return { payload: JSON.parse(readFileSync(eventPath, 'utf8')) }
+  } catch (error) {
+    return { error: `${PR_EVENT_ENV}: cannot read the pull-request event payload: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/** Unknown invariant ids from the PR description when CI exposes one; other runs have none. */
+function pullRequestEventProblems(eventPath, ids) {
+  if (eventPath === undefined || eventPath.trim() === '') return []
+  const event = readPullRequestEvent(eventPath)
+  if (event.error !== undefined) return [event.error]
+  return pullRequestReferenceProblems(event.payload, ids)
+}
+
+/** Unknown invariant ids in proposal records, and in the PR description when CI exposes one. */
+function invariantReferenceErrors(rootDir, env = process.env) {
+  const catalog = invariantCatalog(rootDir)
+  if (catalog.error !== undefined) return [catalog.error]
+  return [
+    ...proposalReferenceProblems(rootDir, catalog.ids),
+    ...pullRequestEventProblems(env[PR_EVENT_ENV], catalog.ids),
   ]
 }
 
@@ -833,9 +945,58 @@ function uiStyleSelfTestCases() {
   ]
 }
 
+/** Negative and positive controls for the invariant-reference gate. */
+function invariantSelfTestCases() {
+  return [
+    {
+      name: 'invariant references: an unknown id in a proposal is red',
+      fail: () => invariantReferenceProblems('proposal', 'affects `INV-ROUTE-9`.', new Set(['INV-ROUTE-1']))
+        .some((problem) => problem.includes('INV-ROUTE-9')),
+    },
+    {
+      name: 'invariant references: a catalog id and a non-id token are green',
+      fail: () => invariantReferenceProblems(
+        'proposal',
+        'affects `INV-ROUTE-1`; ids look like `INV-<domain>-<n>`.',
+        new Set(['INV-ROUTE-1']),
+      ).length === 0,
+    },
+    {
+      name: 'invariant references: a PR body citing an unknown id is red',
+      fail: () => pullRequestReferenceProblems(
+        { pull_request: { title: 'x', body: 'affects INV-FLOW-9' } },
+        new Set(['INV-FLOW-1']),
+      ).some((problem) => problem.includes('INV-FLOW-9')),
+    },
+    {
+      name: 'invariant references: a non-PR event payload is green',
+      fail: () => pullRequestReferenceProblems({ ref: 'refs/tags/v0.2.1' }, new Set()).length === 0,
+    },
+    {
+      name: 'invariant references: the pull-request event payload is read from GITHUB_EVENT_PATH',
+      fail: () => {
+        const dir = mkdtempSync(join(tmpdir(), 'invariants-self-'))
+        try {
+          mkdirSync(join(dir, 'tests/acceptance'), { recursive: true })
+          writeFileSync(
+            join(dir, 'tests/acceptance/invariants.json'),
+            JSON.stringify({ invariants: [{ id: 'INV-ROUTE-1' }] }),
+          )
+          const eventPath = join(dir, 'event.json')
+          writeFileSync(eventPath, JSON.stringify({ pull_request: { title: 'x', body: 'affects INV-ROUTE-9' } }))
+          return invariantReferenceErrors(dir, { GITHUB_EVENT_PATH: eventPath })
+            .some((problem) => problem.includes('INV-ROUTE-9'))
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      },
+    },
+  ]
+}
+
 function projectSelfTest() {
   const cases = [
-    ...e2eSelfTestCases(),
+    ...e2eSelfTestCases(), ...invariantSelfTestCases(),
     {
       name: 'coverage contract: a browser-owned TSX without a reviewed floor is red',
       fail: () => browserFloorFileProblems(
@@ -1126,6 +1287,14 @@ if (!args.changed) {
     violations += coverageContractErrors.length
   } else {
     console.log('PASS coverage-contract')
+  }
+  const invariantErrors = invariantReferenceErrors(root)
+  if (invariantErrors.length > 0) {
+    console.log('FAIL invariant-references')
+    for (const error of invariantErrors) console.log(`  ${error}`)
+    violations += invariantErrors.length
+  } else {
+    console.log('PASS invariant-references')
   }
 }
 

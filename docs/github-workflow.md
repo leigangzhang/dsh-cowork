@@ -427,13 +427,18 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 
 ## 7. 合并之后与发布
 
-合并后，`main` 得到一个 merge commit，来源分支自动删除。`Policy Base` 会在 main push 时使其他 PR 的旧派生 gate 失效；`pre-merge` 负责重新验证当前 main 的临时合并结果。合并后仍没有单独的自动测试或审查 workflow，因此合并后的真实结果不等于 PR 阶段的临时合并结果。
+合并后 `main` 得到一个 merge commit，来源分支自动删除；`Policy Base` 使旧派生 gate 失效，`pre-merge` 重新验证当前 main 的临时合并结果。合并后无单独的测试或审查 workflow，因此结果不等于 PR 阶段的结果。
 
-合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生。
+合并不等于发布：与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml) 发布 npm 包并附 GitHub Release tarball。
 
-发布前还需要当前版本的 keyless E2E 证据：`tests/e2e/evidence/<version>.json` 必须由 `npm run test:e2e -- --record` 在干净工作区生成，并通过 `npm run check`。`test:e2e:live` 的真实模型结果和 `test:e2e:bash` 的 host-bash 结果只作观测，不作为发布证据。
+### 7.1 发布清单
 
-手工复现 tarball 时按 [README.md](../README.md) 执行 `npm run build` 和 `npm pack`。
+发布前逐项确认，结果写进 GitHub Release 说明：
+
+- [ ] 当前版本 keyless E2E 证据由 `npm run test:e2e -- --record` 在干净工作区生成并通过 `npm run check`；`test:e2e:live` 与 `test:e2e:bash` 只作观测。
+- [ ] 不变量状态报告：按[不变量目录](../tests/acceptance/invariants.json)列出每条不变量的 `status` 和检查结果；`violated` 条目逐个列出并注明负责的提案或 KI。
+- [ ] live 回放记录：按不变量记下 live 场景结果，未运行就写明原因。
+- [ ] 手工复现 tarball 时按 [README.md](../README.md) 执行 `npm run build` 和 `npm pack`。
 
 ## 8. 失败后从哪里继续
 
