@@ -63,13 +63,13 @@ npm run plugin:status       # 检查 link、bundle 列表与构建产物
 npm run plugin:uninstall    # 移除 link 安装
 ```
 
-客户端 sourcemap 默认生成，供浏览器覆盖率使用；发布包通过 `files` 白名单排除。需要更小的本地构建时关闭：
+客户端构建产物经过压缩，`lib/client.js` 是宿主加载的单个闭包。sourcemap 默认不生成；需要定位构建产物时显式开启：
 
 ```sh
-DSH_COWORK_SOURCEMAP=0 npm run build
+DSH_COWORK_SOURCEMAP=1 npm run build
 ```
 
-sourcemap 只留在本地，不提交。
+浏览器覆盖率 lane 读取 `lib/client.js.map`，本地运行分层覆盖率时也要带上这个变量：`DSH_COWORK_SOURCEMAP=1 npm run test:coverage:layered -- --base <ref>`。sourcemap 只留在本地，不提交；发布包通过 `files` 白名单排除。
 
 ## 检查命令
 
