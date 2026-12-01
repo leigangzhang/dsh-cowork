@@ -43,7 +43,7 @@ Class: architecture
 - [A3] 投递幂等：模拟「prompt 成功、`delivered` 事件写入前崩溃」，重放后同一事件对同一会话最多投递两次，且第二次会被记录为重复 — `tests`
 - [A4] v3 迁移演练：在 v2 夹具上运行迁移，视图与迁移前的 `index.json` 等价，旧文件保留，迁移报告可以从事件读出 — `drill`
 - [A5] 活动 tab 从事件读取，keyless E2E 断言 `topic-panel` 场景后时间线里有对应事件 — `e2e`
-- [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-STATE-1`、`INV-FLOW-3` 由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
+- [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-STATE-1` 与 `INV-FLOW-3` 的 L5 部分由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
 
 ## Risks
 

@@ -86,5 +86,5 @@ flowchart LR
 
 ## 开放问题（需要用户决定）
 
-- **范围的归宿。** 按 AGENTS.md 规则，产品范围和里程碑由 PLAN 承载。本次重构不新增产品范围，所以暂时以本交接和七条提案作为依据。如果需要新的 PLAN（例如 `docs/PLAN-V0.3.md`），要同步更新 [publish.json](../publish.json) 和 [kinds.json](../kinds.json)，并在 R1 开始前完成。
+- **范围的归宿。** 按 AGENTS.md 规则，产品范围和里程碑由 PLAN 承载。本次重构不新增产品范围，所以暂时以本交接和十四条提案作为依据。如果需要新的 PLAN（例如 `docs/PLAN-V0.3.md`），要同步更新 [publish.json](../publish.json) 和 [kinds.json](../kinds.json)，并在 R1 开始前完成。
 - **个人主页项目的观察记录。** 从数据和日志中能看到的部分，已经整理在 [REDESIGN_R1_HOMEPAGE_RECON.md](REDESIGN_R1_HOMEPAGE_RECON.md)。界面、交互和性能方面的问题，等真实宿主测试后再补充到同一份记录中。

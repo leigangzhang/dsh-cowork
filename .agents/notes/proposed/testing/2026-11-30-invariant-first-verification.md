@@ -93,7 +93,7 @@ R1 提案中的「核心闭环验收矩阵」并入这个目录：矩阵的每�
 
 ### 7. 真实使用的回流
 
-- 每份侦察记录中的每个发现编号（H*、L* 等），都必须出现在某条不变量的 `sources` 中，或者出现在 [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 的某一行中。守卫解析 `docs/handoff/*_RECON.md` 的发现表来校验这一点。
+- 每份侦察记录中的每个发现编号（H*、L* 等），都必须出现在某条不变量的 `sources` 中，或者出现在 [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 的某一行中。守卫解析 `docs/handoff/*_RECON.md` 的发现表来校验这一点。`正常`、`宿主` 类发现，以及本记录中已明确转给提案、登记为 KI，或已列入「对验收矩阵的输入」「新增的矩阵输入」表的观察，只保留在侦察记录中，不要求进入 `sources`；发版报告引用它们。
 - 每次发版前在 `cowork-livetest` 上复测已修复的发现，结果写进发版记录。
 
 ### 8. 与现有门禁的关系
@@ -116,7 +116,7 @@ R1 提案中的「核心闭环验收矩阵」并入这个目录：矩阵的每�
 - [A1] `tests/acceptance/invariants.json` 存在，至少包含 Proposal 第 1 点表格中的 14 条不变量；每条 `violated` 的不变量都引用了发现编号，并指定了负责的提案或 KI — `tests`
 - [A2] 守卫校验：每项检查引用的测试存在；每条不变量至少有一项检查在 `default` 环境中运行（或者状态为 `unverified`）；`seam` 检查的生产方和消费方路径存在。每条规则都有一个合成反例证明守卫会失败 — `tests`
 - [A3] E2E fixture 声明所属环境；`tests/acceptance/environments.json` 中存在 `default` 环境，并且没有未登记的环境 — `e2e`
-- [A4] 守卫校验所有 `*_RECON.md` 中的发现编号，都出现在不变量的 `sources` 或 KNOWN_ISSUES 中 — `plan-docs`
+- [A4] 守卫校验所有 `*_RECON.md` 中的发现编号，都出现在不变量的 `sources` 或 KNOWN_ISSUES 中（`正常`、`宿主`、已转给提案或已列入矩阵输入的观察除外） — `plan-docs`
 - [A5] 提案模板和 code-review 技能加入了不变量相关的要求；`npm run check` 对提案中的不变量引用做存在性校验 — `decisions`
 - [A6] 发版清单（[github-workflow.md](../../../../docs/github-workflow.md) §7）要求附上不变量状态报告和 live 回放记录 — `plan-docs`
 
