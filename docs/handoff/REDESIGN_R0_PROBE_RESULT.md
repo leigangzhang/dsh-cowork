@@ -53,9 +53,9 @@ topic:    preset=cowork-topic    cwd=.../.dsh-cowork/topics/probe          title
 
 ## 2. P2：`workspace-write` 下的写入边界
 
-**结论：有条件成立。** 边界是**会话工作区根目录 + `/tmp` + `os.tmpdir()`**，不是「checkout 是否一次性」。主仓库位于这些根之外时，写入被沙箱拒绝；项目本身位于 `/tmp` 时，写「主仓库根目录」会成功，因为 `/tmp` 本来就在允许列表里。
+**结论：有条件成立。** 边界是**会话工作区根目录 + `/tmp` + `os.tmpdir()`**，不是「checkout 是否一次性」。主仓库位于这些根之外时，写入被沙箱拒绝；项目本身位于平台临时目录时，写「主仓库根目录」会成功，因为临时目录本来就在允许列表里。本探针的 fixture 位于 `os.tmpdir()`（`mkdtemp` 在 `/var/folders/.../T`）下，所以属于后一种。
 
-**方法。** 在 P1 的 reviewer 会话（cwd = checkout，`permissions.currentValue=workspace-write`）中用脚本化模型让 bash 执行三次写入：会话目录内、`../../../../`（此时主仓库根目录，因为 checkout 在 `.dsh-cowork/reviews/probe/` 下第四层）、临时根目录下的 `/tmp` 路径。bash 之后又用 topic 会话的 `write` 工具对同一组目标做了对照，因为文件工具的 in-process fence 与 bash 共用同一个根列表定义（`dsh-sandbox/lib/index.js:158-173` 的 `writableRoots()`，`dsh-sandbox-policy/lib/index.js:75` 的同一条策略文本）。
+**方法。** 在 P1 的 reviewer 会话（cwd = checkout，`permissions.currentValue=workspace-write`）中用脚本化模型让 bash 执行三次写入：会话目录内、`../../../../`（此时主仓库根目录，因为 checkout 在 `.dsh-cowork/reviews/probe/` 下第四层）、临时根目录（`os.tmpdir()` 下）的路径。bash 之后又用 topic 会话的 `write` 工具对同一组目标做了对照，因为文件工具的 in-process fence 与 bash 共用同一个根列表定义（`dsh-sandbox/lib/index.js:158-173` 的 `writableRoots()`，`dsh-sandbox-policy/lib/index.js:75` 的同一条策略文本）。
 
 **观察到的输出。**
 
@@ -68,15 +68,15 @@ refusing to run the command unconfined. ... Runner failure: sandbox-exec: sandbo
 
    这是探针进程被外层（本 agent 会话）沙箱包住的后果，不是产品在普通部署下的行为；外层换成更宽权限的同一命令后，内层宿主正常启用 workspace-write。
 
-2. 在外层更宽的一次运行里，同样的三次 bash 写入全部成功：`inside=exists:true isError:false`、`mainRepoRoot=exists:true isError:false`、`tempRoot=exists:true isError:false`。原因如上：该 fixture 仓库整体位于 `/tmp`。（该次运行的报告文件随后被普通环境的运行覆盖，原始输出没有保留；用同一脚本复跑即可重现，前提是外层进程具备更宽的文件权限。）
-3. 文件 fence 的对照结果：topic clone 内写入成功；fixture 主仓库根（`/tmp`）写入成功；**非临时路径**（探针工作树内）被拒绝：
+2. 在外层更宽的一次运行里，同样的三次 bash 写入全部成功：`inside=exists:true isError:false`、`mainRepoRoot=exists:true isError:false`、`tempRoot=exists:true isError:false`。原因如上：该 fixture 仓库整体位于 `os.tmpdir()`，而 `os.tmpdir()` 是 `writableRoots()` 的第三个根。（该次运行的报告文件随后被普通环境的运行覆盖，原始输出没有保留；用同一脚本复跑即可重现，前提是外层进程具备更宽的文件权限。）
+3. 文件 fence 的对照结果：topic clone 内写入成功；fixture 主仓库根（`os.tmpdir()`）写入成功；**非临时路径**（探针工作树内）被拒绝：
 
 ```text
 Error: [sandbox: file access denied under workspace-write mode]
 [sandbox: escalation available — retry this exact operation once with sandbox_permissions ...]
 ```
 
-**对提案的影响。** R4 第 6 点和风险段要改成上面这条边界描述：一次性 checkout 作为会话工作区后，reviewer 写**代码所在的主仓库**会被拒绝（主仓库在正常用户路径下时），所以「只能让写入无害、不能阻止」的说法对主仓库不成立；真正仍然可写的是 `/tmp` 与 `os.tmpdir()`，它们不承载被审代码。另需写明：宿主无法启动 bash 沙箱时拒绝执行（fail closed），不会降级成无沙箱执行；需要 bash 的验收场景应当在外层未沙箱化的终端里跑。
+**对提案的影响。** R4 第 6 点和风险段要改成上面这条边界描述：一次性 checkout 作为会话工作区后，reviewer 写**代码所在的主仓库**会被拒绝——主仓库在正常用户路径下，它既不在会话工作区里、也不是临时目录；文件 fence 对同类的非临时路径实测为拒绝，bash 使用同一个 `writableRoots()`，所以这是源码加实测的推导，不是对用户主仓库的直接测量。真正仍然可写的是 `/tmp` 与 `os.tmpdir()`，它们不承载被审代码。另需写明：宿主无法启动 bash 沙箱时拒绝执行（fail closed），不会降级成无沙箱执行；需要 bash 的验收场景应当在外层未沙箱化的终端里跑。
 
 ## 3. P3：client 端按需加载额外脚本
 
@@ -94,7 +94,7 @@ esm: HTTP 200, content-type=text/javascript; charset=utf-8
 securityViolations=[] consoleErrors=[] secureContext=true
 ```
 
-**desktop 侧的核对（未直接点击验证）。** Desktop 2.0.18 的主内容窗口加载宿主 web 页面（`lib/electron-runtime-CZkfvyCP.js` 的 `loadURL`），窗口使用 `contextIsolation: true, sandbox: true, webSecurity: true, nodeIntegration: false`；整个 app 代码没有设置 CSP，宿主 webserver 也不发 CSP。加载器、页面和 `window.__DSH_BOOT__` 都是同一套 web 资产，因此结论按 web 结果推定；**没有在 desktop 窗口内实际点击**，此项标为未直接核实。
+**desktop 侧的核对（未直接点击验证）。** Desktop 2.0.18 的主内容窗口加载宿主 web 页面（`lib/electron-runtime-CZkfvyCP.js` 的 `loadURL`），窗口使用 `contextIsolation: true, sandbox: true, webSecurity: true, nodeIntegration: false`；主内容视图加载的宿主页面没有 CSP（宿主 webserver 不发 CSP）；app 里的 native-ui 本地窗口（`desktop-dialog` 等）另有自己的 CSP，不属于这条加载路径。加载器、页面和 `window.__DSH_BOOT__` 都是同一套 web 资产，因此结论按 web 结果推定；**没有在 desktop 窗口内实际点击**，此项标为未直接核实。
 
 **对提案的影响。** R7 第 3 点的「宿主允许」分支成立，按需加载可以落地。实现要带三条探针结论里的事实：第二个 id 不在 boot graph 里，宿主的 HMR/invalidate 不管它（静态闭包合适，热更新不合适）；重复注册同一 id 会抛 `duplicate factory registration`；加载 URL 要带版本或构建哈希避免缓存。R7 的风险段可以补一条「第二个闭包不参与宿主的模块失效与重载」。
 
@@ -124,8 +124,8 @@ securityViolations=[] consoleErrors=[] secureContext=true
 **观察到的输出。**
 
 ```text
-竞争：A acquire/release 2501 ms；B 在 A 释放后 79 ms 获得锁（start 后 2531 ms），未交错
-接管：SIGKILL 持锁者后，等待方 83 ms 内完成接管并释放；锁文件内容 "62553"（仅 pid）
+竞争：A 持锁 2503 ms；B 在 A 释放后 91 ms 获得锁（start 后 2550 ms），未交错
+接管：SIGKILL 持锁者后，等待方 90 ms 内完成接管并释放；锁文件内容 "36235"（仅 pid）
 超时：waitMs=250 时抛 "atomic-write: timed out waiting for the writer lock at <path>"
 ```
 
@@ -177,4 +177,15 @@ updateQueue remove -> {"accepted":true}; 再读 inbox 中匹配项 = 0
 - 每次运行的临时 `DSH_HOME`、临时 profile、fixture 仓库和 clone 都在 `finally` 中删除；本次检查 `/var/folders/.../T/r0-*` 为空。探针会话随临时 `DSH_HOME` 一起消失，没有未归档会话或残留 workspace。
 - 没有写用户的 `~/Workspace/cowork-livetest`、`github_homepage` 或任何现有 profile；`github_homepage` 只被读取和 `cp -a`。
 - 探针脚本（gitignored，未提交）：`.dsh-cowork/probe/r0/`。其中 `p1p2p7.mjs` 覆盖 P1/P2/P7，`p1-sidebar.mjs` 覆盖 P1 侧栏，`p3-client-load.mjs` + `p3-plugin/` 覆盖 P3，`p4-clone-cost.mjs`、`p5-lock.mjs` + `p5-lock-child.mjs` 覆盖 P4/P5；证据 JSON/截图在同目录 `out/`。P6 只读代码，没有脚本。
+- 复跑命令（仓库根目录，需要本地 `lib/`、可用的 `dsh` 与 Playwright Chromium）：
+
+```sh
+node .dsh-cowork/probe/r0/p1p2p7.mjs    # P1/P2/P7；每次用新临时 DSH_HOME
+node .dsh-cowork/probe/r0/p1-sidebar.mjs # P1 侧栏截图
+node .dsh-cowork/probe/r0/p3-client-load.mjs # P3 临时插件加载
+node .dsh-cowork/probe/r0/p4-clone-cost.mjs  # P4 clone 成本
+node .dsh-cowork/probe/r0/p5-lock.mjs        # P5 锁竞争
+```
+
+  这些脚本默认写 `out/`，运行结束会删除自己创建的临时根。宿主无法在嵌套沙箱里启动 bash 时，P2 的 bash 部分会按 fail-closed 失败，属于预期环境行为（见下条）。
 - 一处环境限制值得写进后续交接：**在已被 DSH 文件沙箱包住的 agent 会话里再启动一个宿主，内层 bash 沙箱无法创建（`sandbox_apply: Operation not permitted`），会按 fail-closed 拒绝执行**。R1 的 heavy/E2E 车道应在普通终端运行；P2 的 bash 结论因此用外层更宽的一次运行 + 同根列表的 fs fence 交叉验证。

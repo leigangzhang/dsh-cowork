@@ -42,7 +42,7 @@ Class: architecture
    - 检查结果不会自动改变请求状态。没有配置检查时跳过这一步。
 6. **手动 AI 复核（决定 B）。**
    - 入口有两个：收件箱卡片上的「让 AI 复核」按钮（新增面板路由 `POST /api/cowork.review.assist`）；或者用户在主题中明确提出要求，由主题调用新工具 `cowork_review_assist`。主题的预设禁止它在用户没有要求时调用这个工具。
-   - 每次触发时，插件新建一个 `cowork-reviewer` 会话，工作区是上述一次性 checkout（R0 P1/P2 已确认可行：宿主接受 `.dsh-cowork/` 子目录作为工作区，写入边界是「会话工作区 + 平台临时目录」）。会话归档后要显式删除 checkout 的 workspace 登记，宿主不会自动清理空 workspace。
+   - 每次触发时，插件新建一个 `cowork-reviewer` 会话，工作区是一次性 checkout（R0 P1/P2 已确认可行：宿主接受 `.dsh-cowork/` 子目录作为工作区，写入边界是「会话工作区 + 平台临时目录」）。第 5 点的检查 checkout 在检查后已经删除，复核不能复用它；复核用 `.dsh-cowork/reviews/<requestId>/assist-checkout`，从请求的 `headCommit` 重新 `clone --local`，reviewer 会话归档后删除该目录和它的 workspace 登记（宿主不会自动清理空 workspace）。
    - reviewer 仍然调用 `cowork_review_verdict`，但它的结论只写入请求文件的 `advice` 数组（`verdict`、`summary`、`findings`、`sessionId`），不改变 `status`。卡片上把这条意见展示给用户参考。
    - reviewer 会话结束后，或者被中止后，都会被归档。被中止时，`advice` 记为 `aborted`，请求照常等待用户（关闭 H2）。
 7. **预设。**
