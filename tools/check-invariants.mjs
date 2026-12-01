@@ -945,9 +945,9 @@ function uiStyleSelfTestCases() {
   ]
 }
 
-function projectSelfTest() {
-  const cases = [
-    ...e2eSelfTestCases(),
+/** Negative and positive controls for the invariant-reference gate. */
+function invariantSelfTestCases() {
+  return [
     {
       name: 'invariant references: an unknown id in a proposal is red',
       fail: () => invariantReferenceProblems('proposal', 'affects `INV-ROUTE-9`.', new Set(['INV-ROUTE-1']))
@@ -991,6 +991,12 @@ function projectSelfTest() {
         }
       },
     },
+  ]
+}
+
+function projectSelfTest() {
+  const cases = [
+    ...e2eSelfTestCases(), ...invariantSelfTestCases(),
     {
       name: 'coverage contract: a browser-owned TSX without a reviewed floor is red',
       fail: () => browserFloorFileProblems(
