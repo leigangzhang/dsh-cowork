@@ -87,6 +87,7 @@ test('a queued batch becomes sent, then follows turn and tool events', async () 
     assert.ok(dispatcher)
     const dispatch = await dispatcher.enqueue({ record, commentIds: ['comment-1'], comments: [comment(1)] })
     assert.equal(dispatch.state, 'queued')
+    assert.deepEqual(dispatch.threadIds, ['comment-1'])
     await waitUntil(() => calls.length === 1, 'prompt called')
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'sent')
     await dispatcher.onTurnStart('session-1')
@@ -131,11 +132,41 @@ test('two batches inside the merge window become one prompt', async () => {
     const second = await slow.enqueue({ record, commentIds: ['comment-2'], comments: [comment(2)] })
     assert.equal(second.dispatchId, first.dispatchId)
     assert.deepEqual(second.commentIds, ['comment-1', 'comment-2'])
+    assert.deepEqual(second.threadIds, ['comment-1', 'comment-2'])
     await waitUntil(() => calls.length === 1, 'one merged prompt')
     assert.match(calls[0].content[0].text, /annotation comment-1/)
     assert.match(calls[0].content[0].text, /annotation comment-2/)
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'merged batch sent')
     slow.dispose()
+  })
+})
+
+test('a reply inside an existing thread records the thread root next to its trigger id', async () => {
+  await withRuntime(async ({ runtime, record }) => {
+    const dispatcher = new ArtifactDispatcher({
+      runtime,
+      prompt: { async prompt() { return { accepted: true } } },
+      windowMs: 60_000,
+      retryDelaysMs: [],
+      recoverOnCreate: false,
+    })
+    const reply = (index) => makeComment({
+      eventId: `comment-event-reply-${index}`,
+      commentId: `comment-reply-${index}`,
+      threadId: 'comment-1',
+      type: 'reply',
+      body: `reply ${index}`,
+    })
+    const first = await dispatcher.enqueue({ record, commentIds: ['comment-reply-1'], comments: [reply(1)] })
+    assert.deepEqual(first.commentIds, ['comment-reply-1'])
+    assert.deepEqual(first.threadIds, ['comment-1'])
+    // A second reply in the same thread extends the batch without duplicating
+    // the thread root it already names.
+    const second = await dispatcher.enqueue({ record, commentIds: ['comment-reply-2'], comments: [reply(2)] })
+    assert.equal(second.dispatchId, first.dispatchId)
+    assert.deepEqual(second.commentIds, ['comment-reply-1', 'comment-reply-2'])
+    assert.deepEqual(second.threadIds, ['comment-1'])
+    dispatcher.dispose()
   })
 })
 
@@ -241,6 +272,9 @@ test('recovery turns an in-flight batch stale and reschedules a queued one', asy
     assert.equal(await second.recover(), 1)
     await waitUntil(() => calls.length === 1, 'queued batch rescheduled', 2_000)
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'rescheduled batch sent', 2_000)
+    // The queued log row predates batch thread ids; recovery derives them from
+    // the persisted comment events so the recovered batch can still be replied to.
+    assert.deepEqual(second.inFlightFor(ARTIFACT)?.threadIds, ['comment-2'])
     recovered.dispose()
     second.dispose()
   })
