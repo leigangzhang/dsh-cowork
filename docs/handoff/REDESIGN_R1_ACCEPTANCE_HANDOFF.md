@@ -11,16 +11,16 @@
 
 ## 阶段 1：矩阵与守卫
 
-### 1.1 矩阵文件
+### 1.1 矩阵行
 
-> 本步以 [不变量验证框架](../../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md) 的第 1、2 阶段为准：下面的行作为 `checks` 挂在对应不变量之下，写入 `tests/acceptance/invariants.json`；单独的 `core-loop-matrix.json` 不再建立。下文保留的 JSON 示例只说明字段含义。本步只登记现状、编写会失败的检查，不修复任何行为。
+> 本步以 [不变量验证框架](../../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md) 的第 1、2 阶段为准：下面的行作为 `checks` 挂在对应不变量之下，写入 `tests/acceptance/invariants.json`；单独的 `core-loop-matrix.json` 不再建立。下面的 JSON 示例只说明矩阵行的字段含义，不代表 `invariants.json` 的完整结构。本步只登记现状、编写会失败的检查，不修复任何行为。
 
-新增 `tests/acceptance/core-loop-matrix.json`：
+字段示例（矩阵行写入 `tests/acceptance/invariants.json` 中对应不变量的 `checks`）：
 
 ```json
 {
   "formatVersion": 1,
-  "rows": [
+  "checks": [
     {
       "id": "route-resolved-match",
       "branch": "唯一命中已解决主题：不投递旧主题，新建主题并返回 resolvedMatch",

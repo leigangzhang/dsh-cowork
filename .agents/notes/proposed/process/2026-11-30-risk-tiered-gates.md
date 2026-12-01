@@ -6,7 +6,7 @@ Class: process
 
 ## Problem
 
-2026-11-04 到 11-30 的 579 次提交中，`docs` 占 246 次，`feat` 只有 53 次；约 124 次提交的说明提到 evidence 或重新录制。流程开销集中在两处：
+2026-11-04 到 11-30 的提交（含 merge commit，共 1015 次）中，`docs` 前缀占 291 次，`feat` 只有 98 次；97 次提交的说明提到 evidence 或录制。流程开销集中在两处：
 
 - **E2E 证据与插件版本号绑定。** 证据文件路径是 `tests/e2e/evidence/<pluginVersion>.json`（[scripts/evidence/e2e.mjs](../../../../scripts/evidence/e2e.mjs)）。`npm run check` 要求 manifest 的 `pluginVersion` 与 `package.json` 一致，并且当前版本的证据文件存在（[docs/github-workflow.md](../../../../docs/github-workflow.md) §3.1）。所以只要升版本，就要在干净工作区重新录制一次：`0.2.0.json` 和 `0.2.1.json` 都是 17614 字节，v0.2.1 的发布分支上录了两次。
 - **所有非文档 PR 都需要 heavy。** block mode 下，非 docs PR 的 `gate-artifact` 必须消费同一 head 的 `heavy-gate`（typecheck、build、host smoke、分层覆盖率、keyless E2E、host-bash）。heavy 跑在一台自托管的本机 runner 上。只改 `src/domains/` 纯函数的 PR，和改 `src/app/apply.ts` 宿主接线的 PR，要付出同样的等待；runner 一离线，所有非 docs PR 都会被阻塞（github-workflow.md §10）。

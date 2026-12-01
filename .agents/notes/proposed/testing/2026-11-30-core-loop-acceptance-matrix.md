@@ -20,7 +20,7 @@ R2–R7 会改动存储、模块边界、评审和合并。没有一张按分支
 
 > 2026-11-30 补充：矩阵的存放形式以 [不变量验证框架](2026-11-30-invariant-first-verification.md) 为准。矩阵的每一行是 `tests/acceptance/invariants.json` 中某条不变量下的一项 `check`，不再单独建立 `core-loop-matrix.json`。下文的字段（`branch`、`evidence`、`level`、`source`）对应 `check` 的字段；守卫规则由框架提案统一规定。
 
-1. **新增矩阵文件** `tests/acceptance/core-loop-matrix.json`。每行一个闭环分支，字段包括：
+1. **新增矩阵行**：每行一个闭环分支，作为 `tests/acceptance/invariants.json` 中对应不变量下的一项 `check`，字段包括：
    - `id`
    - `branch`：一句话描述
    - `evidence`：能证明它的测试，写成文件 + 用例名，或 E2E 场景 id
@@ -53,10 +53,10 @@ R2–R7 会改动存储、模块边界、评审和合并。没有一张按分支
 
 ## Acceptance criteria
 
-- [A1] `tests/acceptance/core-loop-matrix.json` 存在，包含 Proposal 第 2 点列出的全部分支，每行都有 `evidence` 或带 `ki` 的 `level: none` — `tests`
-- [A2] 守卫测试拒绝引用了不存在的测试文件或场景 id 的矩阵，也拒绝缺少 `ki` 的 `level: none` 行，并有一个反例证明它会失败 — `tests`
+- [A1] `tests/acceptance/invariants.json` 中的 `checks` 包含 Proposal 第 2 点列出的全部分支，每项都有 `evidence` 或带 `ki` 的 `level: none` — `tests`
+- [A2] 守卫测试拒绝引用了不存在的测试文件或场景 id 的检查，也拒绝缺少 `ki` 的 `level: none` 行，并有一个反例证明它会失败 — `tests`
 - [A3] `route-resolved-match`、`merge-conflict`、`restart-recovery` 三个场景已登记进 manifest 和场景注册表，并在 `npm run test:e2e` 中通过 — `e2e`
-- [A4] 个人主页项目的每条观察都在矩阵中有一行 `source: homepage` — `tests`
+- [A4] 个人主页项目的每条观察都在 `invariants.json` 中有一项 `source: homepage` 的 `check` — `tests`
 
 ## Risks
 
