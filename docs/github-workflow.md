@@ -66,7 +66,7 @@ flowchart TD
   M -- 否 --> C
   M -- 是 --> N{"main 规则集要求满足？"}
   N -- 否 --> C
-  N -- 是 --> O["维护者核对后人工 merge commit"]
+  N -- 是 --> O["默认人工 merge commit"]
   O --> R["main 增加合并提交，来源分支自动删除"]
 
   F -. 同仓库 agent/* PR 自动触发 .-> X["Heavy / heavy-gate<br/>发布 head-bound 结果；非 docs 的 gate-artifact 消费它"]
@@ -135,6 +135,8 @@ sequenceDiagram
   M->>G: 核对测试证据、审查结果和规则后人工 merge commit
 ```
 
+注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。
+
 ### 3.3 测试和审查的分工
 
 测试和审查回答不同问题：
@@ -179,6 +181,8 @@ flowchart LR
   F --> H
   H --> I["维护者核对后人工合并"]
 ```
+
+注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。
 
 | 环节 | 测试行为 | 审查行为 | 记录位置 | 当前是否自动强制 |
 |---|---|---|---|---|
@@ -371,11 +375,11 @@ publisher 在评估前先把 `gate-artifact` 写成 `pending`，再用 `success`
 | 允许更新分支 | 开启 |
 | 要求线性历史 | 否 |
 
-批准数为 0 表示 GitHub 不会用第二个账号的 `Approve` 来强制独立审查；独立审查由 `review-verdict` 和派生 gate 共同记录。默认维护者手动合并，不使用 auto-merge、merge queue 或 merge train；`agent/redesign-*` 例外见 [AGENTS.md](../AGENTS.md)。
+批准数为 0 表示 GitHub 不会用第二个账号的 `Approve` 来强制独立审查；独立审查由 `review-verdict` 和派生 gate 共同记录。默认维护者手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
 
 pre-merge 模型、required context 与 base 失效的处理见 §4.5.1 和 §4.7；`gate-artifact-v2` 不能被列为 required。
 
-规则集不能判断测试覆盖和审查质量；审查者仍需按 §4.6 阅读 `## Testing`、`Not run`、review 内容和 heavy 结果（默认由维护者复核，受权例外由独立评审覆盖）。
+规则集不能判断测试覆盖和审查质量；审查者仍需按 §4.6 阅读 `## Testing`、`Not run`、review 内容和 heavy 结果。
 
 
 ## 5. Heavy 本机测试
@@ -419,7 +423,7 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 - [ ] `pre-merge` 的 base 等于当前 main；ruleset 不再要求分支包含 `origin/main`。
 - [ ] heavy 检查已在该提交上运行，或在 `Not run` 中写明原因。
 - [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/e2e/evidence/<version>.json` 对应当前版本和提交；录制后只有 `docs/**` 或 `README.md` 变化时不需要重录；`test:e2e:live` 和 host-bash 未当作发布证据。
-- [ ] 默认由维护者核对后手动合并，不使用 auto-merge、merge queue 或 merge train；`agent/redesign-*` 的受权例外按 [AGENTS.md](../AGENTS.md)。
+- [ ] 默认由维护者核对后手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
 
 ## 7. 合并之后与发布
 

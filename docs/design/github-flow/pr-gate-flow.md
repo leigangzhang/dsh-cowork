@@ -6,12 +6,12 @@ Status: implemented（2026-11-19；block mode active；required `gate-artifact` 
 
 ## 目标与边界
 
-目标：把本地检查、GitHub Actions、独立 review、当前 main 的合并结果检查和人工 merge 串成一条可回退的流程。review 绑定作者 HEAD，集成测试绑定临时 merge result，两者不再要求同一个 SHA。
+目标：把本地检查、GitHub Actions、独立 review、当前 main 的合并结果检查和 merge（默认人工，授权例外见 [AGENTS.md](../../../AGENTS.md)「Manual merge」）串成一条可回退的流程。review 绑定作者 HEAD，集成测试绑定临时 merge result，两者不再要求同一个 SHA。
 
 边界：
 
 - 不引入第二个 GitHub 账号，不配置 required approvals；review 是程序性约束，不是 GitHub 强制审批。
-- 不引入 auto-merge、merge queue 或 merge train；合并保持人工。
+- 不引入 auto-merge、merge queue 或 merge train；合并默认人工，授权例外见 [AGENTS.md](../../../AGENTS.md)「Manual merge」。
 - 不改变单工作流分支、Conventional Commits 和现有 PR 描述技能的所有权。
 - 不把 Codex 或 DSH Desktop 作为第二意见兜底；第二意见只使用当前 DSH web 会话可路由的非 DeepSeek 模型。模型选定为 `kimi-k2.7-code` high；本机需要在 subagent model allow-list 中加入 `kimi` provider 并设置 `KIMI_API_KEY`，不可路由时记录 `not run`。
 - Issue 策略 v1 不强制引用 Issue；只校验 PR 标题和正文结构。
@@ -44,7 +44,7 @@ flowchart LR
   P -- 否 --> B
   P -- 是 --> Q{"ruleset<br/>pr-gate + gate-artifact<br/>对话已解决"}
   Q -- 否 --> B
-  Q -- 是 --> R["人工 merge commit"]
+  Q -- 是 --> R["merge commit（默认人工）"]
   R --> S["main + 自动删分支"]
 ```
 
@@ -60,7 +60,7 @@ flowchart LR
 | 派生 gate | 唯一 publisher 写 required `gate-artifact` commit status；report 用 legacy 校验，block 用 review v2、pr-gate、pre-merge、metadata 和 reviewed paths。`gate-artifact-v2` 是非 required 的展示 check |
 | Base stale | `Policy Base` 在 main push 后把旧 gate 写成 `pending`，并把展示 check 标成 `action_required`；加 `recheck` 标签重跑 pre-merge |
 | 强制层 | repository ruleset 要求 `pr-gate` + gate；对话解决；strict up-to-date 已移除（由 `pre-merge` 测试当前 main） |
-| 合并 | 人工 merge commit；关闭 auto-merge、merge queue 和 merge train；合并后自动删分支 |
+| 合并 | merge commit，默认人工（授权例外见 [AGENTS.md](../../../AGENTS.md)「Manual merge」）；关闭 auto-merge、merge queue 和 merge train；合并后自动删分支 |
 
 ## 1. 本地阶段
 
@@ -122,7 +122,7 @@ npm run change-scope -- --base <verified-base>
 
 ### GitHub 侧
 
-单人账号不配置 required approvals；GitHub 原生 approval 不是硬门禁。review 的独立性由 AgentTeams 的 fresh context、独立 reviewer 和 `review-verdict` 保证，属于程序性约束。最终人工 merge 仍由人负责。
+单人账号不配置 required approvals；GitHub 原生 approval 不是硬门禁。review 的独立性由 AgentTeams 的 fresh context、独立 reviewer 和 `review-verdict` 保证，属于程序性约束。merge 默认由人负责，授权例外见 [AGENTS.md](../../../AGENTS.md)「Manual merge」。
 
 ## 4. Derived gate
 
