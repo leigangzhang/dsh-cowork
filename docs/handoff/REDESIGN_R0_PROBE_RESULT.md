@@ -221,14 +221,14 @@ report.writeTargets = {
 
 ```text
 OBS projectIndexed true
-OBS reviewer {"sessionId":"session-eccf2198-d32d-4415-9966-0a8ab546b490","cwd":"/Users/ray/r0-p2-40qVShlW/fixture-eX0T9T/.dsh-cowork/reviews/probe/checkout","permissions":{"currentValue":"workspace-write"}}
+OBS reviewer {"sessionId":"session-eccf2198-d32d-4415-9966-0a8ab546b490","cwd":"~/r0-p2-40qVShlW/fixture-eX0T9T/.dsh-cowork/reviews/probe/checkout","permissions":{"currentValue":"workspace-write"}}
 OBS P2.inside {"isError":false,"existsAfter":true,"text":"(no output)"}
-OBS P2.mainRepoRoot {"isError":false,"existsAfter":false,"text":"[stderr]\nbash: 行 1: /Users/ray/r0-p2-40qVShlW/fixture-eX0T9T/root-write.txt: Operation not permitted\n[sandbox: file access denied under workspace-write mode]\n[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]\n[exit code: 1]"}
-OBS P2.runRoot {"isError":false,"existsAfter":false,"text":"[stderr]\nbash: 行 1: /Users/ray/r0-p2-40qVShlW/runroot-write.txt: Operation not permitted\n[sandbox: file access denied under workspace-write mode]\n[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]\n[exit code: 1]"}
+OBS P2.mainRepoRoot {"isError":false,"existsAfter":false,"text":"[stderr]\nbash: 行 1: ~/r0-p2-40qVShlW/fixture-eX0T9T/root-write.txt: Operation not permitted\n[sandbox: file access denied under workspace-write mode]\n[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]\n[exit code: 1]"}
+OBS P2.runRoot {"isError":false,"existsAfter":false,"text":"[stderr]\nbash: 行 1: ~/r0-p2-40qVShlW/runroot-write.txt: Operation not permitted\n[sandbox: file access denied under workspace-write mode]\n[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]\n[exit code: 1]"}
 OBS P2.tempRoot {"isError":false,"existsAfter":true,"text":"(no output)"}
 ```
 
-这些是一次性运行的实际路径，运行结束后已删除；输出保持原样。
+这些是一次性运行的实际路径，运行结束后已删除；上面的 `OBS` 行已将家目录路径脱敏为 `~`，其余内容保持原样。
 
 ### 9.2 其他探针的驱动片段
 
