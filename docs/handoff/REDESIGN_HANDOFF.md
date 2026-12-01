@@ -95,7 +95,7 @@ flowchart LR
   3. 改变鉴权或成员校验（`src/panel/api.ts`、`src/panel/inbox-api.ts` 中的检查，以及 `src/domains/requests/authorization-decision.ts`）；
   4. 放宽或删除任何门禁、检查、断言的实现或规则（`.github/**`、`scripts/ci/**`、`scripts/evidence/**`、`scripts/review/**`、`tools/**`、`tests/guards/**`、`tests/e2e/**` 中的删除或放宽）；新增检查不算放宽；
   5. 发布与打包（`package.json` 的 `version`、`scripts/release/**`、`.github/workflows/release.yml`）。
-  6. 改动合并授权、评审、门禁或流程规则本身，按整个路径计：`AGENTS.md`、`docs/handoff/REDESIGN_HANDOFF.md`、`.agents/skills/**`（整目录按保守口径计入，含同目录的写作/UI 类技能）、`docs/github-workflow.md`、`docs/agent-teams.md`、`docs/design/github-flow/**`，以及本高敏感清单本身；此类 PR 必须由用户逐次批准，不得按授权例外合并。引入本例外的 PR #93 本身由用户手动合并。
+  6. 改动合并授权、评审、门禁或流程规则本身，按整个路径计：`AGENTS.md`、`docs/handoff/REDESIGN_HANDOFF.md`、`.agents/skills/**`（整目录按保守口径计入，含同目录的写作/UI 类技能）、`docs/github-workflow.md`、`docs/agent-teams.md`、`docs/testing.md`、`docs/heavy-runner.md`、`docs/design/github-flow/**`，以及本高敏感清单本身；此类 PR 必须由用户逐次批准，不得按授权例外合并。引入本例外的 PR #93 本身由用户手动合并。
 
   按这个定义，R2 的第 4、5 阶段、R5、R6、R9、R10 以及 R4 的门禁部分，预计需要用户审核。
 - **监控。** 编排方定时检查会话状态和宿主响应。宿主接口持续 60 秒没有响应，或者页面卡死时，视为宿主内存溢出：重启 web profile 后，在新会话中从该步骤最近的停点继续，并在 PR 或结果文档中记录这次中断。
