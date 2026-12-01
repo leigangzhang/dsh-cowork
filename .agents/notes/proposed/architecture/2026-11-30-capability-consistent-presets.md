@@ -21,7 +21,7 @@ Class: architecture
    - `noticeChannel`：宿主能否主动通知会话；
    - `mergeToMain`：R9 之后为真；
    - `modelReviewer`：`"manual"`；
-   - `queuedPromptCancel`：R0 P7 的结论。
+   - `queuedPromptCancel`：`true`（R0 P7 实测 `session/updateQueue` 的 `remove` 可撤回尚未开始处理的消息）。
    
    清单是这些事实的唯一归宿，预设、工具描述和面板文案都从它读取。
 2. **预设按清单生成。**
