@@ -238,19 +238,20 @@
           "lane": "unit",
           "env": "default",
           "state": "missing",
-          "description": "reviewer 中止或失败后，请求可以被取消或重新发起，主题状态一致（H2）。对应的 KI 尚未登记。",
+          "description": "reviewer 中止或失败后，请求可以被取消或重新发起，主题状态一致（H2）。",
           "evidence": [],
-          "source": "homepage"
+          "source": "homepage",
+          "ki": "KI-75"
         },
         {
           "id": "restart-review-pending",
           "lane": "keyless-e2e",
           "env": "default",
           "state": "missing",
-          "description": "评审 pending 时宿主重启，verdict 仍能落盘。对应的 KI 尚未登记（R1 交接 1.2 要求新增）。",
+          "description": "评审 pending 时宿主重启，verdict 仍能落盘。",
           "evidence": [],
           "source": "plan",
-          "ki": null
+          "ki": "KI-74"
         },
         {
           "id": "inbox-redelivery",
@@ -493,6 +494,7 @@
           "description": "小项目上 overview 和 inbox 接口在设定时限内返回（L12）。baselineMs 是 2026-11-30 在空项目上的实测值，作为「不得变差」的基线；targetMs 由负责的提案确定，目前没有。",
           "evidence": [],
           "source": "livetest",
+          "ki": "KI-76",
           "baselineMs": {
             "overview": 850,
             "inbox": 1200
