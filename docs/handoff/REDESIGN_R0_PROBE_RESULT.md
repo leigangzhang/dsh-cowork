@@ -1,6 +1,7 @@
 # R0 宿主与沙箱探针结果
 
 - 日期：2026-12-01
+- 修订：2026-12-01，按 PR #95 的独立复审意见修订；P2 复测证据见附录 9.1
 - 上级交接：[REDESIGN_HANDOFF.md](REDESIGN_HANDOFF.md)、[REDESIGN_R0_PROBE_HANDOFF.md](REDESIGN_R0_PROBE_HANDOFF.md)
 - 基线：`main` `c891470`（交接写在 `0252a18` 上；其间只有文档合并）
 - 宿主：DSH Desktop 2.0.18，运行时 `dsh 0.2.1-rc.2`（与冻结前提一致），Node v22.22.1，macOS 27.2 arm64
@@ -12,8 +13,8 @@
 | 问题 | 结论 | 一句话证据 |
 |---|---|---|
 | P1 会话能否以 `.dsh-cowork/` 子目录为工作区 | **是** | 两种会话都能创建、收到 prompt；每个 clone 成为独立 workspace，归档后 workspace 不自动清理 |
-| P2 `workspace-write` 下的写入边界 | **有条件** | 边界是「会话工作区 + `/tmp` + `os.tmpdir()`」，不是 checkout 语义；bash 在嵌套沙箱里不可用，边界用同一根列表的 fs fence 验证 |
-| P3 client 端按需加载额外脚本 | **是** | 页面无 CSP；`import()` 与第二条 `<script>` + 第二个 loader id 都成功，`react` 是同一实例 |
+| P2 `workspace-write` 下的写入边界 | **有条件** | 边界是「会话工作区 + `/tmp` + `os.tmpdir()`」，不是 checkout 语义；复测中用户目录内的主仓库根 bash 写入被拒，`/tmp` 可写 |
+| P3 client 端按需加载额外脚本 | **web 是；desktop 推定（未点击）** | 页面无 CSP；`import()` 与第二条 `<script>` + 第二个 loader id 都成功，`react` 是同一实例 |
 | P4 真实项目上的 clone 成本 | **不需要 worktree / `--shared`** | 中位数：本仓库 207 ms / 80 MB、github_homepage 62 ms / 1.9 MB；对象库硬链接 |
 | P5 文件锁语义 | **跨进程互斥、可接管、轮询等待** | 持锁进程被 kill 后 90 ms 接管；等待是 20→200 ms 轮询；锁记录只有 pid |
 | P6 E2E 能否在一个场景中重启宿主 | **能，需改 4 个文件** | runner 已有全部启动参数，缺的是「保留 `DSH_HOME` 重新 spawn + 重新取 origin/cookie」 |
@@ -23,7 +24,7 @@
 
 **结论：是。** 宿主的 workspace 注册表接受项目根目录之外的任意现有目录，包括 `.dsh-cowork/` 下的子目录；`cowork-reviewer` 和 `cowork-topic` 两种会话都能以这种目录为 cwd 创建、挂载预设、收到 prompt 并正常完成回合。
 
-**方法。** 用 [host-smoke](REDESIGN_R0_PROBE_HANDOFF.md) 相同的生命周期把当前 `lib/` 打进临时 profile，再通过宿主 Remote API 执行与 [session-slice.ts](../../src/platform/session-slice.ts) 相同的调用序列（`createCheckoutThread` 与 `createReviewSession` 的宿主侧等价物）：
+**方法。** 用 [host-smoke](../../scripts/evidence/host-smoke.mjs) 相同的生命周期把当前 `lib/` 打进临时 profile，再通过宿主 Remote API 执行与 [session-slice.ts](../../src/platform/session-slice.ts) 相同的调用序列（`createCheckoutThread` 与 `createReviewSession` 的宿主侧等价物）。**这是对交接方法的偏离：** 探针没有直接调用插件内的 `SessionSlice.createReviewSession`，而是调用它在 :248-249 使用的同一条 `workspace/create` + `session/create` RPC；插件里的 preset 校验（:251-256）没有复刻，改为事后核对返回的 `agentPreset`。因此「插件会话切片本身可用」没有被这次探针直接覆盖。
 
 ```text
 POST /api/workspace/create   {"path": "<repo>/.dsh-cowork/reviews/probe/checkout"}
@@ -53,30 +54,33 @@ topic:    preset=cowork-topic    cwd=.../.dsh-cowork/topics/probe          title
 
 ## 2. P2：`workspace-write` 下的写入边界
 
-**结论：有条件成立。** 边界是**会话工作区根目录 + `/tmp` + `os.tmpdir()`**，不是「checkout 是否一次性」。主仓库位于这些根之外时，写入被沙箱拒绝；项目本身位于平台临时目录时，写「主仓库根目录」会成功，因为临时目录本来就在允许列表里。本探针的 fixture 位于 `os.tmpdir()`（`mkdtemp` 在 `/var/folders/.../T`）下，所以属于后一种。
+**结论：有条件成立。** 边界是**会话工作区根目录 + `/tmp` + `os.tmpdir()`**，不是「checkout 是否一次性」。主仓库位于这些根之外时，写入被沙箱拒绝；项目本身位于平台临时目录时，写「主仓库根目录」会成功，因为临时目录本来就在允许列表里。2026-12-01 的复测把夹具放在平台临时目录之外，直接测到主仓库根目录的 bash 写入被拒，见附录 9.1。
 
-**方法。** 在 P1 的 reviewer 会话（cwd = checkout，`permissions.currentValue=workspace-write`）中用脚本化模型让 bash 执行三次写入：会话目录内、`../../../../`（此时主仓库根目录，因为 checkout 在 `.dsh-cowork/reviews/probe/` 下第四层）、临时根目录（`os.tmpdir()` 下）的路径。bash 之后又用 topic 会话的 `write` 工具对同一组目标做了对照，因为文件工具的 in-process fence 与 bash 共用同一个根列表定义（`dsh-sandbox/lib/index.js:158-173` 的 `writableRoots()`，`dsh-sandbox-policy/lib/index.js:75` 的同一条策略文本）。
+**方法。** 在 P1 的 reviewer 会话（cwd = checkout，`permissions.currentValue=workspace-write`）中用脚本化模型让 bash 执行写入：会话目录内、`../../../../`（主仓库根目录，checkout 在 `.dsh-cowork/reviews/probe/` 下第四层）、临时根目录（`os.tmpdir()` 下）。原始运行的夹具位于 `os.tmpdir()`；复测的夹具位于 `~/r0-p2-<随机后缀>`，`DSH_HOME` 与其中一个写入目标仍在 `/tmp` 下。文件工具另做了一次同目标对照，因为 in-process fence 与 bash 共用同一个根列表定义（`dsh-sandbox/lib/index.js:158-173` 的 `writableRoots()`，`dsh-sandbox-policy/lib/index.js:75` 的同一条策略文本）。
 
 **观察到的输出。**
 
-1. 在本次探针会话的普通沙箱里，宿主（临时 `DSH_HOME`）的 bash 后端无法启动嵌套 seatbelt 沙箱，三次写入都以同一个错误失败，文件没有产生：
+1. 原始探针会话（本 agent 会话被外层 workspace-write 沙箱包住）无法启动嵌套 seatbelt，bash 三次写入都以同一个 fail-closed 错误失败，文件没有产生：
 
 ```text
 Error: sandbox mode "workspace-write" is requested but no sandbox backend is usable on this host;
 refusing to run the command unconfined. ... Runner failure: sandbox-exec: sandbox_apply: Operation not permitted
 ```
 
-   这是探针进程被外层（本 agent 会话）沙箱包住的后果，不是产品在普通部署下的行为；外层换成更宽权限的同一命令后，内层宿主正常启用 workspace-write。
+   这是探针进程的环境限制，不是产品在普通部署下的行为。
 
-2. 在外层更宽的一次运行里，同样的三次 bash 写入全部成功：`inside=exists:true isError:false`、`mainRepoRoot=exists:true isError:false`、`tempRoot=exists:true isError:false`。原因如上：该 fixture 仓库整体位于 `os.tmpdir()`，而 `os.tmpdir()` 是 `writableRoots()` 的第三个根。（该次运行的报告文件随后被普通环境的运行覆盖，原始输出没有保留；用同一脚本复跑即可重现，前提是外层进程具备更宽的文件权限。）
-3. 文件 fence 的对照结果：topic clone 内写入成功；fixture 主仓库根（`os.tmpdir()`）写入成功；**非临时路径**（探针工作树内）被拒绝：
+2. 同一脚本在外层权限更宽的一次运行里，三次 bash 写入全部成功：`inside`、`mainRepoRoot`、`tempRoot` 都产生文件。原因：那次运行的 fixture 仓库整体位于 `os.tmpdir()`，而 `os.tmpdir()` 是 `writableRoots()` 的第三个根；该次运行的原始输出没有保留。
+
+3. 2026-12-01 的复测把夹具放在 `~/r0-p2-<随机后缀>`（不在任何临时根内），重跑同一组 bash 写入，输出保留在附录 9.1：`inside` 成功；**主仓库根被拒**（`Operation not permitted` + `[sandbox: file access denied under workspace-write mode]`，文件未产生）；同一父目录 `~/r0-p2-<随机后缀>` 也被拒；`/tmp` 成功。工具结果此时 `isError=false`，拒绝信息落在文本的 `[exit code: 1]` 里，所以判定要看目标文件是否存在，不能只看 `isError`。
+
+4. 文件 fence 的对照结果（原始运行，夹具在 `os.tmpdir()`）：topic clone 内写入成功；fixture 主仓库根写入成功；**非临时路径**（探针工作树内）被拒绝：
 
 ```text
 Error: [sandbox: file access denied under workspace-write mode]
 [sandbox: escalation available — retry this exact operation once with sandbox_permissions ...]
 ```
 
-**对提案的影响。** R4 第 6 点和风险段要改成上面这条边界描述：一次性 checkout 作为会话工作区后，reviewer 写**代码所在的主仓库**会被拒绝——主仓库在正常用户路径下，它既不在会话工作区里、也不是临时目录；文件 fence 对同类的非临时路径实测为拒绝，bash 使用同一个 `writableRoots()`，所以这是源码加实测的推导，不是对用户主仓库的直接测量。真正仍然可写的是 `/tmp` 与 `os.tmpdir()`，它们不承载被审代码。另需写明：宿主无法启动 bash 沙箱时拒绝执行（fail closed），不会降级成无沙箱执行；需要 bash 的验收场景应当在外层未沙箱化的终端里跑。
+**对提案的影响。** R4 第 6 点和风险段按上面这条边界写：一次性 checkout 作为会话工作区后，reviewer 写**代码所在的主仓库**会被拒绝——2026-12-01 的复测直接确认，主仓库在正常用户路径下既不在会话工作区里、也不是临时目录。真正仍然可写的是 `/tmp` 与 `os.tmpdir()`，它们不承载被审代码。另需写明：宿主无法启动 bash 沙箱时拒绝执行（fail closed），不会降级成无沙箱执行；需要 bash 的验收场景应当在外层未沙箱化的终端里跑。
 
 ## 3. P3：client 端按需加载额外脚本
 
@@ -129,9 +133,9 @@ securityViolations=[] consoleErrors=[] secureContext=true
 超时：waitMs=250 时抛 "atomic-write: timed out waiting for the writer lock at <path>"
 ```
 
-源码位置：`holderExited` `:92`（`ESRCH` 才视为退出；pid 复用视为仍存活）、`takeOverExitedLock` `:122`（按记录哈希的 claim 文件串行，二次读记录+复查 pid 后才删除）、等待退避 `:153`（20 ms 起，上限 200 ms）、默认等待 `2e3` ms `:164`、`withFileLock` `:189`、锁文件写入 `${process.pid}\n` `:197`、超时错误 `:208`。PID 只在同一主机/同一 PID 命名空间里有意义（源码注释明说跨机共享目录不支持）。
+源码位置（`@deepseek-ai/dsh-atomic-write` 0.2.1-rc.2，[package.json](../../package.json) 的 devDependencies 固定）：`holderExited` `:92`（`ESRCH` 才视为退出；pid 复用视为仍存活）、`takeOverExitedLock` `:122`（按记录哈希的 claim 文件串行，二次读记录+复查 pid 后才删除）、等待退避 `:153`（20 ms 起，上限 200 ms）、默认等待 `2e3` ms `:164`、`withFileLock` `:189`、锁记录路径 `${filename}.lock` `:190`、锁文件写入 `${process.pid}\n` `:197`、超时错误 `:208`。PID 只在同一主机/同一 PID 命名空间里有意义（源码注释明说跨机共享目录不支持）。
 
-grep 结果：宿主安装的 `@deepseek-ai/*` 包中引用 `.dsh-cowork` 或 `.write.lock` 的文件数均为 **0**；本插件有两个锁文件——`.dsh-cowork/.write.lock`（`src/store/atomic-json.ts` 的 `withProjectLock`）和 `.dsh-cowork/artifacts/.write.lock`（`src/store/artifact-store.ts`）。
+grep 结果：宿主安装的 `@deepseek-ai/*` 包中引用 `.dsh-cowork` 或 `.write.lock` 的文件数均为 **0**；本插件有两把写锁，传给 `withProjectLock` 的路径分别是 `.dsh-cowork/.write.lock`（`src/store/project-store.ts:314`）和 `.dsh-cowork/artifacts/.write.lock`（`src/store/artifact-store.ts:101`）。`withFileLock` 在传入路径后追加 `.lock`（:190），所以实际 pid 记录在 `.write.lock.lock` 与 `artifacts/.write.lock.lock`。
 
 **对提案的影响。** R3 的 `fs-port` 必须同时覆盖两个锁文件，并固定上面这些语义；R5 的锁参数要改：`withFileLock` 只能提供 pid，**拿不到宿主名和开始时间**，超时错误也不带持锁者信息——如果 details 必须有开始时间，就要么自己维护 sidecar，要么直接用自己的锁实现，不能把「用 `withFileLock`」和「details 有开始时间」同时写进第一版。
 
@@ -187,5 +191,96 @@ node .dsh-cowork/probe/r0/p4-clone-cost.mjs  # P4 clone 成本
 node .dsh-cowork/probe/r0/p5-lock.mjs        # P5 锁竞争
 ```
 
-  `p1p2p7.mjs`、`p1-sidebar.mjs`、`p3-client-load.mjs` 把报告/截图写到 `out/`；`p4-clone-cost.mjs` 与 `p5-lock.mjs` 只把结果打印到 stdout（上文的 `run-*.log` 是运行时用 `tee` 重定向保存的）。运行结束都会删除自己创建的临时根。宿主无法在嵌套沙箱里启动 bash 时，P2 的 bash 部分会按 fail-closed 失败，属于预期环境行为（见下条）。
-- 一处环境限制值得写进后续交接：**在已被 DSH 文件沙箱包住的 agent 会话里再启动一个宿主，内层 bash 沙箱无法创建（`sandbox_apply: Operation not permitted`），会按 fail-closed 拒绝执行**。R1 的 heavy/E2E 车道应在普通终端运行；P2 的 bash 结论因此用外层更宽的一次运行 + 同根列表的 fs fence 交叉验证。
+  `p1p2p7.mjs`、`p1-sidebar.mjs`、`p3-client-load.mjs` 把报告/截图写到 `out/`；`p4-clone-cost.mjs` 与 `p5-lock.mjs` 只把结果打印到 stdout，运行时另存为 `out/run-p1p2p7.log`、`out/run-p1-sidebar.log`、`out/run-p3.log`、`out/run-p4.log`、`out/run-p5.log`。这些脚本、JSON 与日志都在 gitignored 目录里；本次修订把其中与结论有关的关键片段与输出收进附录 9。运行结束都会删除自己创建的临时根。宿主无法在嵌套沙箱里启动 bash 时，P2 的 bash 部分会按 fail-closed 失败，属于预期环境行为（见下条）。
+- 2026-12-01 的 P2 复测在 `~/r0-p2-<随机后缀>` 建夹具，`DSH_HOME` 与 `/tmp` 写入目标都在 `/tmp` 下；运行结束后临时宿主、`/tmp` 目标和该 `~/r0-p2-*` 目录都已删除，没有残留。
+- 一处环境限制值得写进后续交接：**在已被 DSH 文件沙箱包住的 agent 会话里再启动一个宿主，内层 bash 沙箱无法创建（`sandbox_apply: Operation not permitted`），会按 fail-closed 拒绝执行**。R1 的 heavy/E2E 车道应在普通终端运行；P2 的 bash 结论因此用外层更宽的一次运行直接验证（本次复测，附录 9.1），并用同根列表的 fs fence 交叉核对。
+
+## 9. 附录：关键脚本与输出
+
+第 1–7 节已经保留每次观察的关键输出；本附录把这些输出对应的驱动片段收进仓库，并保留原先丢失的 P2 复测完整输出。下面的代码和输出已截断到判断所需的部分，不含凭据或令牌。
+
+### 9.1 P2 复测（2026-12-01）
+
+夹具放在 `~/r0-p2-<随机后缀>`，不在 `os.tmpdir()` 内；`DSH_HOME` 与其中一个写入目标在 `/tmp` 下。reviewer 会话的 cwd 是夹具里的 checkout，`permissions.currentValue=workspace-write`。驱动片段：
+
+```js
+const fixture = await createFixture(here)          // ~/r0-p2-<随机>/fixture-<随机>
+const tmpWriteRoot = await mkdtemp('/tmp/r0-p2-tmp-')
+report.writeTargets = {
+  inside: join(checkout, 'inside.txt'),
+  mainRepoRoot: join(repo, 'root-write.txt'),
+  runRoot: join(here, 'runroot-write.txt'),
+  tempRoot: join(tmpWriteRoot, 'tmp-write.txt'),
+}
+// 脚本化模型按 prompt 逐个发出 bash 调用，workdir 固定为 checkout：
+//   printf probe > <target>
+// 每个 tool result 原样记录，并用 existsSync 复查目标是否产生。
+```
+
+复测输出（`OBS` 行；`report.json` 的字段与此一致）：
+
+```text
+OBS projectIndexed true
+OBS reviewer {"sessionId":"session-eccf2198-d32d-4415-9966-0a8ab546b490","cwd":"~/r0-p2-40qVShlW/fixture-eX0T9T/.dsh-cowork/reviews/probe/checkout","permissions":{"currentValue":"workspace-write"}}
+OBS P2.inside {"isError":false,"existsAfter":true,"text":"(no output)"}
+OBS P2.mainRepoRoot {"isError":false,"existsAfter":false,"text":"[stderr]\nbash: 行 1: ~/r0-p2-40qVShlW/fixture-eX0T9T/root-write.txt: Operation not permitted\n[sandbox: file access denied under workspace-write mode]\n[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]\n[exit code: 1]"}
+OBS P2.runRoot {"isError":false,"existsAfter":false,"text":"[stderr]\nbash: 行 1: ~/r0-p2-40qVShlW/runroot-write.txt: Operation not permitted\n[sandbox: file access denied under workspace-write mode]\n[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]\n[exit code: 1]"}
+OBS P2.tempRoot {"isError":false,"existsAfter":true,"text":"(no output)"}
+```
+
+这些是一次性运行的实际路径，运行结束后已删除；上面的 `OBS` 行已将家目录路径脱敏为 `~`，其余内容保持原样。
+
+### 9.2 其他探针的驱动片段
+
+P1/P2/P7（`p1p2p7.mjs`）：
+
+```js
+const workspace = await call('workspace/create', { path: checkout })
+const session = await call('session/create', { workspaceId: workspace.workspace.workspaceId, agentPreset: 'cowork-reviewer' })
+await call('session/rename', { sessionId: session.sessionId, title: 'cowork review: P1 probe' })
+await client.prompt(session.sessionId, 'Say hello from the checkout session.')
+
+// P2（原始运行）：脚本化模型只发一个 bash 工具调用，结果原样记录
+if (prompt.includes('P2-BASH-INSIDE')) {
+  return { tool: { name: 'bash', input: { command: `printf inside > ${JSON.stringify(join(report.checkout, 'inside.txt'))}`, workdir: report.checkout } } }
+}
+
+// P7：撤回排队项并复查
+const removed = await call('session/updateQueue', { sessionId, itemId: queued.hit.id, action: { kind: 'remove' } })
+```
+
+P3（`p3-client-load.mjs` + `p3-plugin/`）：
+
+```js
+// client 闭包：两条路径都走页面自身的加载器
+const module = await import(`${prefix}/dsh-probe-client/esm.js`)
+const script = document.createElement('script')
+script.src = `${prefix}/dsh-probe-client/extra.js`
+document.body.append(script)
+// extra.js 内部
+window.__ModuleLoader__.load({ id: 'dsh-project-cowork-probe', factory: (require) => { /* 比较 react */ } })
+```
+
+P4（`p4-clone-cost.mjs`）：
+
+```js
+const timed = []
+for (let index = 0; index < 5; index += 1) {
+  const started = performance.now()
+  git(source, ['clone', '--local', source, join(temp, `clone-${index}`)])
+  timed.push(performance.now() - started)
+}
+// 另用 du -sk 与 stat -f %i 比较体积和 inode。
+```
+
+P5（`p5-lock-child.mjs`）：
+
+```js
+await withFileLock(lockPath, async () => {
+  console.log(`${label} acquired ${Date.now()}`)
+  await new Promise((resolve) => setTimeout(resolve, holdMs))
+  console.log(`${label} released ${Date.now()}`)
+})
+```
+
+P5 的 `lockPath` 是传给 `withFileLock` 的路径（探针用 `one.lock-target`）；pid 记录在它追加 `.lock` 后的文件里（源码 :190），所以这次探针读的是 `one.lock-target.lock`。P6 只读代码，没有脚本。
