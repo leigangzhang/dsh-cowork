@@ -1,13 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   collectSurfaceKeys,
+  CURRENT_EVIDENCE_PATH,
   e2eEvidenceProblems,
   e2eManifestProblems,
   isEvidenceNeutralPath,
+  preferredEvidencePath,
   WORK_ITEM_STORE_ONLY_STATUSES,
 } from '../../tools/e2e-coverage.mjs'
 import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
@@ -35,11 +37,16 @@ const manifestDir = resolve(root, 'tests/e2e')
 const manifest = JSON.parse(readFileSync(resolve(manifestDir, 'manifest.json'), 'utf8'))
 const debt = JSON.parse(readFileSync(resolve(manifestDir, 'coverage-debt.json'), 'utf8'))
 const packageVersion = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version
-const evidence = JSON.parse(readFileSync(resolve(manifestDir, 'evidence', `${packageVersion}.json`), 'utf8'))
+const evidencePaths = readdirSync(resolve(manifestDir, 'evidence'))
+  .filter((name) => name.endsWith('.json'))
+  .map((name) => `tests/e2e/evidence/${name}`)
+const evidencePath = preferredEvidencePath(evidencePaths)
+assert.ok(evidencePath !== null, 'tests/e2e/evidence has a committed recording')
+const evidence = JSON.parse(readFileSync(resolve(root, evidencePath), 'utf8'))
 const keylessIds = new Set(manifest.scenarios.filter((scenario) => scenario.mode === 'keyless').map((scenario) => scenario.id))
 const catalog = await catalogSha256(manifestDir)
 const EVIDENCE_INPUT = {
-  packageVersion,
+  evidencePath,
   evidence,
   keylessScenarioIds: keylessIds,
   catalogSha256: catalog,
@@ -158,7 +165,7 @@ test('the live scenarios declare their own per-turn budget', () => {
   assert.equal(SCENARIOS.get('artifact-chain').timeoutMs, undefined, 'a keyless scenario keeps the flat budget')
 })
 
-test('the committed evidence matches the current version and every keyless scenario', () => {
+test('the committed evidence matches the current content and every keyless scenario', () => {
   assert.deepEqual(e2eEvidenceProblems(EVIDENCE_INPUT), [])
 })
 
@@ -184,6 +191,61 @@ test('the evidence checker binds the catalog, host, and recorded head', () => {
     .some((problem) => problem.includes('is not an ancestor of HEAD')))
   assert.ok(e2eEvidenceProblems({ ...EVIDENCE_INPUT, headSha: 'd'.repeat(40), changedPathsSinceEvidenceHead: ['tests/e2e/manifest.json'] })
     .some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')))
+})
+
+test('evidence selection prefers the stable file and falls back to the newest version-named recording', () => {
+  assert.equal(CURRENT_EVIDENCE_PATH, 'tests/e2e/evidence/current.json')
+  assert.equal(
+    preferredEvidencePath([CURRENT_EVIDENCE_PATH, 'tests/e2e/evidence/0.2.1.json']),
+    CURRENT_EVIDENCE_PATH,
+  )
+  assert.equal(
+    preferredEvidencePath(['tests/e2e/evidence/0.2.0.json', 'tests/e2e/evidence/0.2.1.json']),
+    'tests/e2e/evidence/0.2.1.json',
+  )
+  assert.equal(
+    preferredEvidencePath(['tests/e2e/evidence/0.2.9.json', 'tests/e2e/evidence/0.2.10.json']),
+    'tests/e2e/evidence/0.2.10.json',
+  )
+  assert.equal(preferredEvidencePath(['tests/e2e/evidence/notes.json']), null)
+  assert.equal(preferredEvidencePath([]), null)
+})
+
+test('the package version is not part of the evidence binding', () => {
+  const rebranded = structuredClone(evidence)
+  rebranded.pluginVersion = '0.0.0-not-the-package-version'
+  assert.deepEqual(e2eEvidenceProblems({ ...EVIDENCE_INPUT, evidence: rebranded }), [])
+
+  const base = { ...EVIDENCE_INPUT, headSha: 'd'.repeat(40), changedPathsSinceEvidenceHead: ['package.json'] }
+  const versionOnly = {
+    before: { name: 'dsh-cowork', version: '1.0.0' },
+    after: { name: 'dsh-cowork', version: '1.0.1' },
+  }
+  assert.deepEqual(e2eEvidenceProblems({ ...base, packageJsonChange: versionOnly }), [])
+
+  const dependency = {
+    before: { name: 'dsh-cowork', version: '1.0.0', dependencies: {} },
+    after: { name: 'dsh-cowork', version: '1.0.1', dependencies: { x: '1.0.0' } },
+  }
+  assert.ok(e2eEvidenceProblems({ ...base, packageJsonChange: dependency })
+    .some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')))
+  assert.ok(e2eEvidenceProblems(base)
+    .some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')))
+})
+
+test('a catalog or runtime change still requires a fresh recording', () => {
+  assert.ok(e2eEvidenceProblems({ ...EVIDENCE_INPUT, catalogSha256: 'd'.repeat(64) })
+    .some((problem) => problem.includes('does not match the current tests/e2e catalog')))
+  assert.ok(e2eEvidenceProblems({
+    ...EVIDENCE_INPUT,
+    headSha: 'd'.repeat(40),
+    changedPathsSinceEvidenceHead: ['tests/e2e/scenarios/basic-session.mjs'],
+  }).some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')))
+  assert.ok(e2eEvidenceProblems({
+    ...EVIDENCE_INPUT,
+    headSha: 'd'.repeat(40),
+    changedPathsSinceEvidenceHead: ['src/app/apply.ts'],
+  }).some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')))
 })
 
 test('documentation changes do not invalidate a committed E2E evidence recording', () => {
