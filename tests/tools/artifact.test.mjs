@@ -473,7 +473,7 @@ test('the reply tool closes the in-flight dispatch', async () => {
         async appendCommentUnlocked(event) { replies.push(event) },
       },
       dispatch: {
-        inFlightFor() { return { dispatchId: 'dispatch-1', commentIds: ['comment-1'] } },
+        inFlightFor() { return { dispatchId: 'dispatch-1', commentIds: ['comment-1'], threadIds: ['comment-1'] } },
         async markReplied() { return true },
       },
     })
@@ -604,6 +604,52 @@ test('the reply tool canonicalizes attachments and enforces the comment limit', 
   })
 })
 
+test('the reply tool resolves any id inside a thread to its root', async () => {
+  await withRepo(async (repoPath) => {
+    const seeded = await seedProject(repoPath, [topic()])
+    const projectId = (await seeded.readIndex()).projectId
+    const replies = []
+    const runtime = fakeRuntime({
+      store: {
+        ...fakeRuntime().store,
+        async readRecord() { return makeRecord({ artifactId: 'artifact-1', ownerSessionId: MASTER, projectId }) },
+        async readComments() {
+          return [
+            makeComment({ artifactId: 'artifact-1', eventId: 'event-1', commentId: 'comment-1', threadId: 'comment-1' }),
+            makeComment({
+              artifactId: 'artifact-1', eventId: 'event-2', commentId: 'comment-2', threadId: 'comment-1', type: 'reply', body: 'a reply',
+            }),
+          ]
+        },
+        async appendCommentUnlocked(event) { replies.push(event) },
+      },
+      dispatch: {
+        inFlightFor() { return { dispatchId: 'dispatch-1', commentIds: ['comment-2'], threadIds: ['comment-1'] } },
+        async markReplied() { return true },
+      },
+    })
+    const { deps } = baseDeps({ runtimeFor: () => runtime })
+    const host = fakeHost()
+    registerArtifactTools(host, deps)
+    const reply = host.registry.get('cowork_artifact_reply')
+    const byTrigger = await reply.execute(
+      { artifactId: 'artifact-1', commentIds: ['comment-2'], body: 'first answer' },
+      fakeExec(MASTER, repoPath),
+    )
+    assert.equal(byTrigger.ok, true)
+    assert.equal(byTrigger.replied, 1)
+    assert.equal(replies[0].threadId, 'comment-1')
+    // The root and the trigger id name the same thread: one reply, not two.
+    const byBoth = await reply.execute(
+      { artifactId: 'artifact-1', commentIds: ['comment-1', 'comment-2'], body: 'second answer' },
+      fakeExec(MASTER, repoPath),
+    )
+    assert.equal(byBoth.ok, true)
+    assert.equal(byBoth.replied, 1)
+    assert.equal(replies[1].threadId, 'comment-1')
+  })
+})
+
 test('the reply tool rejects a comment outside the in-flight batch', async () => {
   await withRepo(async (repoPath) => {
     const seeded = await seedProject(repoPath, [topic()])
@@ -614,7 +660,7 @@ test('the reply tool rejects a comment outside the in-flight batch', async () =>
         async readRecord() { return makeRecord({ artifactId: 'artifact-1', ownerSessionId: MASTER, projectId }) },
         async readComments() { return [makeComment({ artifactId: 'artifact-1', commentId: 'comment-1', threadId: 'comment-1' })] },
       },
-      dispatch: { inFlightFor() { return { dispatchId: 'dispatch-1', commentIds: ['comment-other'] } } },
+      dispatch: { inFlightFor() { return { dispatchId: 'dispatch-1', commentIds: ['comment-other'], threadIds: ['comment-other'] } } },
     })
     const { deps } = baseDeps({ runtimeFor: () => runtime })
     const host = fakeHost()

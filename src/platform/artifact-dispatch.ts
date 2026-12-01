@@ -93,15 +93,40 @@ export interface ArtifactDispatcherOptions {
   readonly maxSettled?: number
 }
 
+/**
+ * One dispatch batch plus the root thread ids of the comments it carries.
+ *
+ * `commentIds` names the trigger comments (they may be replies inside an
+ * existing thread); `threadIds` names the threads those comments belong to, so
+ * the reply tool accepts any id inside a thread and still validates it against
+ * this batch. A record read back from a log written before the field existed
+ * has no `threadIds` until recovery derives them from the comment events.
+ */
+interface DispatchBatch extends DispatchRecordV1 {
+  readonly threadIds?: readonly string[]
+}
+
 /** One queued batch plus the record and comments it carries. */
 interface QueueEntry {
-  dispatch: DispatchRecordV1
+  dispatch: DispatchBatch
   record: ArtifactRecordV1
   comments: CommentEventV1[]
 }
 
 /** The total decoded image bytes one prompt may carry. */
 const MAX_DISPATCH_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024
+
+/** The distinct root thread ids of one batch's comment events, in first-seen order. */
+function threadIdsOf(comments: readonly CommentEventV1[]): string[] {
+  const ids = new Set<string>()
+  for (const comment of comments) ids.add(comment.threadId)
+  return [...ids]
+}
+
+/** Merge two thread-id lists, keeping first-seen order and dropping duplicates. */
+function unionThreadIds(first: readonly string[], second: readonly string[]): string[] {
+  return [...new Set([...first, ...second])]
+}
 
 /** A tiny counting semaphore for cross-session prompt concurrency. */
 class Semaphore {
@@ -142,7 +167,7 @@ export class ArtifactDispatcher {
   private readonly maxSettled: number
   private readonly semaphore: Semaphore
   private readonly queues = new Map<string, QueueEntry[]>()
-  private readonly active = new Map<string, DispatchRecordV1>()
+  private readonly active = new Map<string, DispatchBatch>()
   /** Terminal batches and their last record; later events cannot revive them. */
   private readonly settled = new Map<string, DispatchRecordV1>()
   private readonly timers = new Map<string, () => void>()
@@ -192,7 +217,7 @@ export class ArtifactDispatcher {
     readonly record: ArtifactRecordV1
     readonly commentIds: readonly string[]
     readonly comments: readonly CommentEventV1[]
-  }): Promise<DispatchRecordV1> {
+  }): Promise<DispatchBatch> {
     // A lazy first-use recovery must finish before this batch is appended;
     // otherwise the scan can mistake the fresh record for a restart leftover.
     if (this.recoverPromise !== null) {
@@ -222,9 +247,10 @@ export class ArtifactDispatcher {
         ids.push(commentId)
       }
       const byId = new Map([...newest.comments, ...input.comments].map((comment) => [comment.commentId, comment]))
-      const merged: DispatchRecordV1 = {
+      const merged: DispatchBatch = {
         ...newest.dispatch,
         commentIds: ids,
+        threadIds: unionThreadIds(newest.dispatch.threadIds ?? [], threadIdsOf(input.comments)),
         updatedAt: this.now().toISOString(),
       }
       newest.dispatch = merged
@@ -240,12 +266,13 @@ export class ArtifactDispatcher {
       throw new ArtifactDomainError('artifact/dispatch-queue-full', `project queue holds ${String(projectCount)} batches`)
     }
     const now = this.now()
-    const dispatch: DispatchRecordV1 = {
+    const dispatch: DispatchBatch = {
       version: 1,
       dispatchId: `dispatch-${randomUUID()}`,
       artifactId: input.record.artifactId,
       sessionId,
       commentIds: [...input.commentIds],
+      threadIds: threadIdsOf(input.comments),
       state: 'queued',
       attempts: 0,
       promptRequestId: `dispatch-${randomUUID()}`,
@@ -268,7 +295,7 @@ export class ArtifactDispatcher {
    * A replied or still-running batch is not retryable: retrying it would
    * duplicate model work and could race the turn that is already running.
    */
-  async retry(record: ArtifactRecordV1, dispatchId: string): Promise<DispatchRecordV1> {
+  async retry(record: ArtifactRecordV1, dispatchId: string): Promise<DispatchBatch> {
     const batches = await this.runtime.store.readDispatches(record.artifactId)
     const batch = batches.find((entry) => entry.dispatchId === dispatchId)
     if (batch === undefined) {
@@ -384,9 +411,12 @@ export class ArtifactDispatcher {
     return true
   }
 
-  /** The dispatch a reply for one artifact should close (newest in flight). */
-  inFlightFor(artifactId: string): DispatchRecordV1 | null {
-    let found: DispatchRecordV1 | null = null
+  /**
+   * The dispatch a reply for one artifact should close (newest in flight),
+   * including the root thread ids of the comments it carries.
+   */
+  inFlightFor(artifactId: string): DispatchBatch | null {
+    let found: DispatchBatch | null = null
     for (const dispatch of this.active.values()) {
       if (dispatch.artifactId !== artifactId) continue
       if (dispatch.state !== 'sent' && dispatch.state !== 'thinking' && dispatch.state !== 'working') continue
@@ -426,10 +456,13 @@ export class ArtifactDispatcher {
         } else if (dispatch.state === 'queued') {
           comments ??= await this.runtime.store.readComments(record.artifactId)
           const selected = comments.filter((comment) => dispatch.commentIds.includes(comment.commentId))
+          // A log written before batches recorded their roots still yields a
+          // complete batch: the persisted comment events name every thread.
+          const recovered: DispatchBatch = { ...dispatch, threadIds: threadIdsOf(selected) }
           this.queues.set(dispatch.sessionId, [...(this.queues.get(dispatch.sessionId) ?? []), {
-            dispatch, record, comments: selected,
+            dispatch: recovered, record, comments: selected,
           }])
-          this.active.set(dispatch.dispatchId, dispatch)
+          this.active.set(recovered.dispatchId, recovered)
           changed += 1
         }
       }
