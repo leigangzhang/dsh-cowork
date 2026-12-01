@@ -29,7 +29,7 @@ import {
   selfTest as engineSelfTest,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
-import { collectSurfaceKeys, e2eEvidenceProblems, e2eManifestProblems } from './e2e-coverage.mjs'
+import { collectSurfaceKeys, e2eEvidenceProblems, e2eManifestProblems, preferredEvidencePath } from './e2e-coverage.mjs'
 import {
   baselineProblems,
   componentViolations,
@@ -129,9 +129,10 @@ function noteErrors(rel, doc, declaredSurfaces, { template = false } = {}) {
 }
 
 /**
- * The versioned E2E catalog is a project rule, not a document check: it reads
- * the live public surface from source and compares it with one manifest and one
- * reviewed debt file.
+ * The content-bound E2E catalog is a project rule, not a document check: it
+ * reads the live public surface from source, compares it with one manifest and
+ * one reviewed debt file, and checks the committed keyless evidence against the
+ * current catalog and the paths changed since the recorded head.
  *
  * @returns {Promise<string[]>} One message per catalog violation.
  */
@@ -150,7 +151,13 @@ async function e2eErrors() {
   const packageJson = readJson('package.json')
   if (packageJson.error !== undefined) return [packageJson.error]
   const surfaceKeys = await collectSurfaceKeys()
-  const evidencePath = `tests/e2e/evidence/${packageJson.value.version}.json`
+  const evidenceDir = 'tests/e2e/evidence'
+  const evidenceCandidates = exists(evidenceDir)
+    ? readdirSync(resolve(root, evidenceDir))
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => `${evidenceDir}/${name}`)
+    : []
+  const evidencePath = preferredEvidencePath(evidenceCandidates) ?? 'tests/e2e/evidence/current.json'
   const evidence = exists(evidencePath) ? readJson(evidencePath) : { value: null }
   if (evidence.error !== undefined) return [evidence.error]
   const keylessScenarioIds = new Set(
@@ -164,6 +171,7 @@ async function e2eErrors() {
   const artifactHead = typeof evidence.value?.artifact?.head === 'string' ? evidence.value.artifact.head : ''
   let evidenceHeadAncestor = false
   let changedPathsSinceEvidenceHead = []
+  let packageJsonChange = null
   if (artifactHead !== '' && headSha !== '') {
     if (artifactHead === headSha) {
       evidenceHeadAncestor = true
@@ -171,6 +179,11 @@ async function e2eErrors() {
       evidenceHeadAncestor = spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', artifactHead, headSha]).status === 0
       const diff = spawnSync('git', ['-C', root, 'diff', '--name-only', `${artifactHead}..${headSha}`], { encoding: 'utf8' })
       if (diff.status === 0) changedPathsSinceEvidenceHead = diff.stdout.split('\n').filter(Boolean)
+      if (evidenceHeadAncestor && changedPathsSinceEvidenceHead.includes('package.json')) {
+        const before = packageJsonAt(artifactHead)
+        const after = packageJsonAt(headSha)
+        if (before !== null && after !== null) packageJsonChange = { before, after }
+      }
     }
   }
   return [
@@ -181,7 +194,7 @@ async function e2eErrors() {
       surfaceKeys,
     }),
     ...e2eEvidenceProblems({
-      packageVersion: packageJson.value.version,
+      evidencePath,
       evidence: evidence.value,
       keylessScenarioIds,
       testedHosts: Array.isArray(manifest.value.host?.tested) ? manifest.value.host.tested : [],
@@ -189,8 +202,26 @@ async function e2eErrors() {
       headSha,
       evidenceHeadAncestor,
       changedPathsSinceEvidenceHead,
+      packageJsonChange,
     }),
   ]
+}
+
+/**
+ * Read one committed `package.json`; null when the revision has no readable file.
+ * The evidence check treats a missing side as a relevant change, not as neutral.
+ *
+ * @param {string} revision Full git revision.
+ * @returns {object|null} Parsed manifest, or null.
+ */
+function packageJsonAt(revision) {
+  const show = spawnSync('git', ['-C', root, 'show', `${revision}:package.json`], { encoding: 'utf8' })
+  if (show.status !== 0) return null
+  try {
+    return JSON.parse(show.stdout)
+  } catch {
+    return null
+  }
 }
 
 function projectRuleErrors(config) {
@@ -587,7 +618,6 @@ const E2E_MANIFEST = {
 const E2E_DEBT = { entries: [] }
 const E2E_EVIDENCE = {
   formatVersion: 1,
-  pluginVersion: '1.0.0',
   dshVersion: '1.0.0',
   catalogSha256: 'c'.repeat(64),
   result: 'pass',
@@ -595,7 +625,7 @@ const E2E_EVIDENCE = {
   scenarios: [{ id: 's1', mode: 'keyless', passed: true, checks: [{ name: 'c', passed: true }] }],
 }
 const E2E_EVIDENCE_INPUT = {
-  packageVersion: '1.0.0',
+  evidencePath: 'tests/e2e/evidence/current.json',
   evidence: E2E_EVIDENCE,
   keylessScenarioIds: new Set(['s1']),
   testedHosts: ['1.0.0'],
@@ -682,6 +712,32 @@ function e2eSelfTestCases() {
     name: 'e2e evidence: a later non-evidence change is red',
     fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, headSha: 'd'.repeat(40), changedPathsSinceEvidenceHead: ['tests/e2e/manifest.json'] })
       .some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')),
+  },
+  {
+    name: 'e2e evidence: a different recorded pluginVersion is not a version binding',
+    fail: () => e2eEvidenceProblems({
+      ...E2E_EVIDENCE_INPUT,
+      evidence: { ...E2E_EVIDENCE, pluginVersion: '9.9.9' },
+    }).length === 0,
+  },
+  {
+    name: 'e2e evidence: a version-only package.json change is neutral while a dependency change is red',
+    fail: () => {
+      const base = { ...E2E_EVIDENCE_INPUT, headSha: 'd'.repeat(40), changedPathsSinceEvidenceHead: ['package.json'] }
+      const versionOnly = {
+        ...base,
+        packageJsonChange: { before: { name: 'x', version: '1.0.0' }, after: { name: 'x', version: '1.0.1' } },
+      }
+      const dependency = {
+        ...base,
+        packageJsonChange: {
+          before: { name: 'x', version: '1.0.0', dependencies: {} },
+          after: { name: 'x', version: '1.0.1', dependencies: { y: '1.0.0' } },
+        },
+      }
+      return e2eEvidenceProblems(versionOnly).length === 0
+        && e2eEvidenceProblems(dependency).some((problem) => problem.includes('runtime files outside tests/e2e/evidence/'))
+    },
   },
   ]
 }

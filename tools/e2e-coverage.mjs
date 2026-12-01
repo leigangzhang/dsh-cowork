@@ -1,5 +1,5 @@
 /**
- * Versioned E2E catalog checker.
+ * E2E catalog and evidence checker.
  *
  * One fact owns one place: the tools and routes come from the suite's public
  * surface snapshot, the presets and lifecycle states from their source
@@ -7,20 +7,26 @@
  * module only checks those homes agree: the manifest version must equal the
  * package version, every scenario file must exist, every public surface key must
  * be covered by a keyless scenario or recorded in `tests/e2e/coverage-debt.json`,
- * and a debt entry that has become covered (or names a removed surface) is stale
- * and red.
+ * a debt entry that has become covered (or names a removed surface) is stale and
+ * red, and the committed keyless evidence must describe the current catalog from
+ * a head that is still fresh for the changed paths.
  *
  * The matrix proves a key was named by a scenario; it does not prove a scenario
  * asserted everything that key can do. Boundaries still belong to unit and
  * contract tests.
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import { BUSINESS_TOOLS, PANEL_ROUTES } from '../tests/support/public-surface.mjs'
 
 const SCENARIO_MODES = new Set(['keyless', 'live-model', 'host-bash'])
 const HOST_LINE = /^\d+\.\d+$/
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
+const LEGACY_EVIDENCE_PATH = /^tests\/e2e\/evidence\/\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\.json$/
+
+/** Stable evidence home: a version bump overwrites nothing and orphans nothing. */
+export const CURRENT_EVIDENCE_PATH = 'tests/e2e/evidence/current.json'
 
 /**
  * Work-item states the store accepts but no shipped tool or route writes.
@@ -66,7 +72,8 @@ export async function collectSurfaceKeys() {
  *
  * Documentation, decision records, and the repository README do not change the
  * shipped runtime tree. Evidence files themselves are also allowed to move
- * after recording; the checker already binds them to the catalog and version.
+ * after recording; the checker binds them to the catalog content and the
+ * recorded head.
  *
  * @param {string} path Repository-relative path.
  * @returns {boolean} True when the path is evidence-neutral.
@@ -79,26 +86,69 @@ export function isEvidenceNeutralPath(path) {
 }
 
 /**
- * Check one release evidence summary.
+ * Choose the evidence file a check reads.
  *
- * The file proves a green keyless run happened for this package version from a
+ * `current.json` is the content-bound recording, so the package version cannot
+ * orphan it. Version-named files are the pre-refactor recordings; their names
+ * are release labels, not a binding, so the newest version order is the
+ * fallback until the repository records `current.json`.
+ *
+ * @param {string[]} candidatePaths Repository-relative JSON paths under `tests/e2e/evidence/`.
+ * @returns {string|null} The path to read, or null when no recording exists.
+ */
+export function preferredEvidencePath(candidatePaths) {
+  if (candidatePaths.includes(CURRENT_EVIDENCE_PATH)) return CURRENT_EVIDENCE_PATH
+  const legacy = candidatePaths.filter((path) => LEGACY_EVIDENCE_PATH.test(path))
+  if (legacy.length === 0) return null
+  return legacy.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))[legacy.length - 1]
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Return whether two parsed package manifests differ only in the `version`.
+ *
+ * The version is a release label and cannot change what the keyless lane
+ * executes. Every other field can (dependencies, engines, files, scripts), so a
+ * change there still requires a re-recording.
+ *
+ * @param {object} before Parsed `package.json` at the recorded head.
+ * @param {object} after Parsed `package.json` at HEAD.
+ * @returns {boolean} True when only the top-level `version` value differs.
+ */
+function isVersionOnlyPackageJsonChange(before, after) {
+  if (!isPlainObject(before) || !isPlainObject(after)) return false
+  const withoutVersion = (value) => Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'version'))
+  return isDeepStrictEqual(withoutVersion(before), withoutVersion(after))
+}
+
+/**
+ * Check one committed keyless evidence summary.
+ *
+ * The file proves a green keyless run happened for this catalog content from a
  * clean worktree and that every keyless scenario in the manifest was present.
- * It does not prove the run happened on this machine or at this HEAD; the
- * summary carries that identity for review.
+ * It does not prove the run happened on this machine. It is bound to the catalog
+ * digest and to the recorded head, not to the package version: a version-only
+ * change cannot alter behavior, while a runtime, test, script, catalog, or
+ * packaging change after the recorded head still requires a re-recording.
  *
  * @param {object} input
- * @param {string} input.packageVersion Version from `package.json`.
- * @param {object|null} input.evidence Parsed `tests/e2e/evidence/<version>.json`, or null when absent.
+ * @param {string} input.evidencePath Repository-relative evidence path being checked.
+ * @param {object|null} input.evidence Parsed evidence summary, or null when absent.
  * @param {Set<string>} input.keylessScenarioIds Scenario ids the manifest declares keyless.
  * @param {string} input.catalogSha256 Current content digest of `tests/e2e/`.
  * @param {string[]} input.testedHosts DSH versions the manifest declares tested.
  * @param {string} input.headSha Current HEAD.
  * @param {boolean} input.evidenceHeadAncestor Whether the recorded head is an ancestor of HEAD.
  * @param {string[]} input.changedPathsSinceEvidenceHead Paths changed between the recorded head and HEAD.
+ * @param {{before: object, after: object}|null} [input.packageJsonChange] Parsed `package.json`
+ *   at the recorded head and at HEAD, supplied when `package.json` changed.
  * @returns {string[]} One message per violation.
  */
 export function e2eEvidenceProblems({
-  packageVersion,
+  evidencePath,
   evidence,
   keylessScenarioIds,
   catalogSha256,
@@ -106,14 +156,14 @@ export function e2eEvidenceProblems({
   headSha,
   evidenceHeadAncestor,
   changedPathsSinceEvidenceHead,
+  packageJsonChange = null,
 }) {
-  const label = `tests/e2e/evidence/${packageVersion}.json`
+  const label = evidencePath
   if (evidence === null || typeof evidence !== 'object' || Array.isArray(evidence)) {
     return [`${label} is missing; run the keyless lane with --record from a clean worktree before release`]
   }
   const problems = []
   if (evidence.formatVersion !== 1) problems.push(`${label}: formatVersion must be 1`)
-  if (evidence.pluginVersion !== packageVersion) problems.push(`${label}: pluginVersion must be ${packageVersion}`)
   if (evidence.result !== 'pass') problems.push(`${label}: result must be pass`)
   if (!isNonEmptyString(evidence.catalogSha256) || !SHA256.test(evidence.catalogSha256)) {
     problems.push(`${label}: catalogSha256 must be a SHA-256 of the current tests/e2e catalog`)
@@ -131,8 +181,14 @@ export function e2eEvidenceProblems({
     if (headSha !== '' && artifact.head !== headSha) {
       if (!evidenceHeadAncestor) {
         problems.push(`${label}: artifact.head is not an ancestor of HEAD`)
-      } else if (changedPathsSinceEvidenceHead.some((path) => !isEvidenceNeutralPath(path))) {
-        problems.push(`${label}: runtime files outside tests/e2e/evidence/, docs/, and README.md changed after artifact.head; re-record the lane`)
+      } else {
+        const versionOnly = packageJsonChange !== null
+          && isVersionOnlyPackageJsonChange(packageJsonChange.before, packageJsonChange.after)
+        const relevant = changedPathsSinceEvidenceHead.filter((path) =>
+          path === 'package.json' && versionOnly ? false : !isEvidenceNeutralPath(path))
+        if (relevant.length > 0) {
+          problems.push(`${label}: runtime files outside tests/e2e/evidence/, docs/, and README.md changed after artifact.head; re-record the lane`)
+        }
       }
     }
     if (artifact.dirty !== false) problems.push(`${label}: artifact.dirty must be false (record from a clean worktree)`)

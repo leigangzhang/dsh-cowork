@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Versioned E2E lane.
+ * Keyless E2E lane.
  *
  * Packs the current `lib/`, boots one throwaway DSH host in a temporary
  * `DSH_HOME`, points the real DeepSeek adapter at a local scripted Messages
@@ -20,7 +20,8 @@
  *
  * A failed scenario does not stop the remaining scenarios; the process exits 1
  * after writing the local evidence. `--record` writes the sanitized release
- * summary to `tests/e2e/evidence/<pluginVersion>.json` and refuses a red run.
+ * summary to `tests/e2e/evidence/current.json` and refuses a red run; the file is
+ * content-bound and is not named after the package version.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -346,7 +347,6 @@ async function main() {
     if (!passed) throw new Error('refusing to record release evidence for a red run')
     const record = {
       formatVersion: 1,
-      pluginVersion: summary.pluginVersion,
       dshVersion: summary.dshVersion,
       catalogSha256: await catalogSha256(join(root, 'tests/e2e')),
       nodeVersion: summary.nodeVersion,
@@ -362,9 +362,9 @@ async function main() {
       })),
     }
     mkdirSync(join(root, 'tests/e2e/evidence'), { recursive: true })
-    const recordPath = join(root, 'tests/e2e/evidence', `${summary.pluginVersion}.json`)
+    const recordPath = join(root, 'tests/e2e/evidence', 'current.json')
     writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
-    console.log(`RECORDED tests/e2e/evidence/${summary.pluginVersion}.json`)
+    console.log('RECORDED tests/e2e/evidence/current.json')
   }
 
   const checkCount = results.reduce((total, result) => total + result.checks.length, 0)
