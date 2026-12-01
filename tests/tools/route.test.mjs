@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
- * M9.3b contract tests for `cowork_route`: the three layers wired to the
- * canonical v2 index, the read point, the model fallback, the bounded payload
- * and activity rows, and the correction write path M11 will call.
+ * Contract tests for `cowork_route`: explicit routing, structured scoring with
+ * the focus bonus, and the model fallback wired to the canonical v2 index, the
+ * read point, the bounded payload and activity rows, and the correction write
+ * path M11 calls.
  *
  * The host ports and the LLM port are deterministic fakes; the project store is
  * the real one under `os.tmpdir()`. The structured router itself is covered by
@@ -123,23 +124,25 @@ function routeTool(deps) {
 
 const promptText = (call) => call.content[0].text
 
-test('layer 1 reuses the focus topic and never calls the model', async () => {
+test('focus adds one point to a structured candidate and never calls the model', async () => {
   await withRepo(async (repoPath) => {
     const port = llmPort(() => '{"topicId":null,"confidence":0.1}')
-    await seedProject(repoPath, [topic({ topicId: 'session-focus', title: 'focus topic' })], {
+    await seedProject(repoPath, [topic({ topicId: 'session-focus', title: '修复路由' })], {
       overrides: { masterFocusTopicId: 'session-focus' },
     })
     const deps = fakeDeps({ llmRoutingPort: port })
-    const result = await routeTool(deps).execute({ intent: '继续' }, fakeExec('session-master', repoPath))
+    const result = await routeTool(deps).execute({ intent: '修复路由' }, fakeExec('session-master', repoPath))
 
     assert.equal(result.ok, true)
     assert.equal(result.action, 'reuse')
     assert.equal(result.topicId, 'session-focus')
-    assert.equal(result.modelUsed, false)
-    assert.equal(port.calls.length, 0, 'the first layer must not touch the model')
+    assert.equal(result.reason, 'layer2:top-candidate(score=7,margin=7)')
+    assert.equal(result.candidates[0].score, 7)
+    assert.ok(result.candidates[0].reasons.includes('focus'))
+    assert.equal(port.calls.length, 0, 'the focus bonus must not touch the model')
     assert.equal(deps.promptCalls.length, 1)
     assert.equal(deps.promptCalls[0].sessionId, 'session-focus')
-    assert.equal(promptText(deps.promptCalls[0]), '继续')
+    assert.equal(promptText(deps.promptCalls[0]), '修复路由')
 
     const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
     const document = await store.readIndexDocument()
@@ -154,18 +157,46 @@ test('layer 1 reuses the focus topic and never calls the model', async () => {
   })
 })
 
-test('layer 1 falls back to the last route target and appends a brief to the prompt', async () => {
+test('an unrelated intent is not reused to the previous route target', async () => {
   await withRepo(async (repoPath) => {
     const port = llmPort(() => '{"topicId":null,"confidence":0.1}')
-    await seedProject(repoPath, [topic({ topicId: 'session-last', title: 'last topic' })], {
-      overrides: { lastRouteTopicId: 'session-last' },
-    })
+    await seedProject(repoPath, [topic({ topicId: 'session-last', title: '静态主页', scope: '静态主页' })])
     const deps = fakeDeps({ llmRoutingPort: port })
-    const result = await routeTool(deps).execute({ intent: '继续', brief: '加个边界测试' }, fakeExec('session-master', repoPath))
+    const route = routeTool(deps)
+
+    const first = await route.execute(
+      { intent: '继续静态主页', topicId: 'session-last' },
+      fakeExec('session-master', repoPath),
+    )
+    assert.equal(first.action, 'reuse')
+
+    const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
+    const before = await store.readIndexDocument()
+    assert.equal(before.lastRouteTopicId, 'session-last', 'the first route records the previous route target')
+
+    const second = await route.execute(
+      { intent: '给 tools/wordcount.py 加一个字数统计' },
+      fakeExec('session-master', repoPath),
+    )
+    assert.equal(second.action, 'create', 'an unrelated intent must not reuse the previous route target')
+    assert.notEqual(second.topicId, 'session-last')
+    assert.equal(deps.promptCalls.length, 2)
+    assert.notEqual(deps.promptCalls[1].sessionId, 'session-last')
+    assert.equal(deps.promptCalls[1].sessionId, second.topicId)
+  })
+})
+
+test('an explicit topic appends the brief to the prompt', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'whatever' })])
+    const deps = fakeDeps()
+    const result = await routeTool(deps).execute(
+      { intent: '继续', topicId: 'session-a', brief: '加个边界测试' },
+      fakeExec('session-master', repoPath),
+    )
 
     assert.equal(result.action, 'reuse')
-    assert.equal(result.topicId, 'session-last')
-    assert.equal(port.calls.length, 0)
+    assert.equal(result.topicId, 'session-a')
     assert.equal(promptText(deps.promptCalls[0]), '继续\n\n加个边界测试')
   })
 })
@@ -405,7 +436,7 @@ test('an explicit missing topic, an over-long brief, and forceCreate+topicId fai
 
 test('route activity details are bounded and never contain the intent', async () => {
   await withRepo(async (repoPath) => {
-    const secretIntent = 'very secret intent that must not be stored'
+    const secretIntent = 'very secret work intent that must not be stored'
     await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'secret work' })], {
       overrides: { masterFocusTopicId: 'session-a' },
     })
@@ -425,7 +456,7 @@ test('route activity details are bounded and never contain the intent', async ()
   })
 })
 
-test('forceCreate skips the locality layers', async () => {
+test('forceCreate skips the routing layers', async () => {
   await withRepo(async (repoPath) => {
     await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'alpha beta' })], {
       overrides: { masterFocusTopicId: 'session-a' },
@@ -490,7 +521,7 @@ test('cowork_route settles a >24h silent focus topic to idle before reuse (A5 re
     ], { overrides: { masterFocusTopicId: 'session-idle' } })
     const deps = fakeDeps()
 
-    const result = await routeTool(deps).execute({ intent: '继续这个主题' }, fakeExec('session-master', repoPath))
+    const result = await routeTool(deps).execute({ intent: 'idle focus topic 继续' }, fakeExec('session-master', repoPath))
 
     assert.equal(result.ok, true)
     assert.equal(result.action, 'reuse')

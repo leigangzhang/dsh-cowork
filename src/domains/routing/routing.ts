@@ -1,18 +1,18 @@
 /**
- * Pure three-layer routing core (PLAN-V0.2 §5.3, M9.1).
+ * Pure routing core (PLAN-V0.2 §5.3).
  *
  * This module replaced the keyword-only router. It owns the decision rules,
  * not the side effects: no I/O, no clock read and no randomness. The caller
  * injects `context.nowMs`, so a decision is reproducible from its inputs alone.
  *
- * The three layers:
+ * The decision layers:
  *
- * 1. Locality: an explicit `topicId` is handled by {@link decideExplicitRoute};
- *    otherwise `focusTopicId`, then `lastRouteTopicId`, is reused directly when
- *    it is still `active`/`idle` and the intent carries no new-topic signal.
+ * 1. Explicit target: an explicit `topicId` is handled by
+ *    {@link decideExplicitRoute} and bypasses scoring.
  * 2. Structured match: every non-`resolved` topic is scored against the
  *    intent's title/scope/ownedPaths/aliases/digest tokens; each candidate
- *    carries the reasons that produced its score.
+ *    carries the reasons that produced its score. The open focus topic earns
+ *    one extra point when it is already a candidate; it never routes alone.
  * 3. Model fallback (M9.2) only receives the 1–3 candidates that layer 2 could
  *    not separate; this module never calls a model itself.
  *
@@ -37,8 +37,8 @@ export const ALIAS_MAX_ITEMS = 50
 export const ALIAS_MAX_LENGTH = 32
 
 /**
- * Intents that ask for a new topic. The first layer never reuses a focus or a
- * previous route when one of these phrases is present (PLAN §5.3).
+ * Phrases that ask for a new topic. The automatic layers score the intent like
+ * any other text; these phrases never bypass scoring or decide a route.
  */
 export const ROUTE_NEW_TOPIC_SIGNALS = [
   '新开一个',
@@ -66,10 +66,8 @@ export interface RouteCandidate {
 export interface RouteContext {
   /** Injected clock, in epoch milliseconds; only recency reads it. */
   nowMs: number
-  /** Topic the user currently has open, or null (PLAN §5.3 layer 1). */
+  /** Topic the user currently has open, or null; gains one point as a candidate. */
   focusTopicId: string | null
-  /** Topic the previous route picked, or null (PLAN §5.3 layer 1). */
-  lastRouteTopicId: string | null
 }
 
 /** The outcome of one routing decision. */
@@ -100,6 +98,8 @@ const ALIAS_WEIGHT = 3
 const TITLE_WEIGHT = 2
 const SCOPE_WEIGHT = 2
 const DIGEST_WEIGHT = 1
+/** An already-matched candidate that is the open focus topic gains this much. */
+const FOCUS_BONUS = 1
 /** A recently touched topic wins ties; this is the only clock-dependent term. */
 const RECENCY_BONUS = 0.5
 /** How long "recent" lasts, in milliseconds (7 days). */
@@ -180,12 +180,6 @@ export function tokenize(text: string): string[] {
   return tokens
 }
 
-/** Whether the intent explicitly asks for a new topic. */
-function hasNewTopicSignal(intent: string): boolean {
-  const lowered = intent.toLowerCase()
-  return ROUTE_NEW_TOPIC_SIGNALS.some((signal) => lowered.includes(signal))
-}
-
 /** Normalize a path for containment checks; intent text uses either slash. */
 function normalizePath(value: string): string {
   return value.toLowerCase().replaceAll('\\', '/').replace(/^\.\//, '')
@@ -251,12 +245,15 @@ function scoreTopic(
 /**
  * Score every non-`resolved` topic and rank it: highest score first, then
  * topicId ascending so equal scores never reorder between calls. Topics with no
- * match reason are omitted — recency alone is not a routing signal.
+ * match reason are omitted — recency and the focus bonus are not match reasons.
+ * The focus bonus is added only after a topic has matched, so focus alone never
+ * creates a candidate.
  */
 function rankCandidates(
   intent: string,
   topics: readonly TopicRecordV2[],
   nowMs: number,
+  focusTopicId: string | null,
 ): RouteCandidate[] {
   const intentText = normalizePath(intent)
   const intentTokens = new Set(tokenize(intent))
@@ -264,7 +261,11 @@ function rankCandidates(
   for (const topic of topics) {
     if (topic.status === 'resolved') continue
     const candidate = scoreTopic(topic, intentText, intentTokens, nowMs)
-    if (candidate.reasons.some((reason) => reason !== 'recency')) scored.push(candidate)
+    if (!candidate.reasons.some((reason) => reason !== 'recency')) continue
+    const focused = focusTopicId !== null && topic.topicId === focusTopicId
+    scored.push(focused
+      ? { ...candidate, score: candidate.score + FOCUS_BONUS, reasons: [...candidate.reasons, 'focus'] }
+      : candidate)
   }
   scored.sort((left, right) => {
     if (right.score !== left.score) return right.score - left.score
@@ -272,17 +273,6 @@ function rankCandidates(
     return left.topicId < right.topicId ? -1 : 1
   })
   return scored
-}
-
-/** The topic a locality id may reuse: present, not `resolved`, and not stale. */
-function reuseTargetOf(
-  topicId: string | null,
-  topics: readonly TopicRecordV2[],
-): TopicRecordV2 | null {
-  if (topicId === null) return null
-  const topic = topics.find((entry) => entry.topicId === topicId)
-  if (topic === undefined) return null
-  return topic.status === 'active' || topic.status === 'idle' ? topic : null
 }
 
 /** A route decision that continues `topic` without scoring anything. */
@@ -293,26 +283,18 @@ function reuseDecision(topic: TopicRecordV2, reason: string): RouteDecision {
 /**
  * Route one intent onto an existing or new topic.
  *
- * Layer 1 reuses the focus topic, then the previous route target, unless the
- * intent asks for a new topic; a `resolved` or unknown target is skipped and
- * layer 2 decides. Layer 2 ranks the remaining topics; a clear winner is
- * reused, a score below {@link ROUTE_THRESHOLD} creates a new topic, and
- * anything in between asks the model layer with at most
- * {@link ROUTE_MAX_CANDIDATES} candidates.
+ * Layer 2 ranks the remaining topics; a clear winner is reused, a score below
+ * {@link ROUTE_THRESHOLD} creates a new topic, and anything in between asks the
+ * model layer with at most {@link ROUTE_MAX_CANDIDATES} candidates. The focus
+ * topic adds one point to its own candidate score only; it never decides a
+ * route on its own.
  */
 export function decideRoute(
   intent: string,
   topics: readonly TopicRecordV2[],
   context: RouteContext,
 ): RouteDecision {
-  if (!hasNewTopicSignal(intent)) {
-    const focus = reuseTargetOf(context.focusTopicId, topics)
-    if (focus !== null) return reuseDecision(focus, 'layer1:focus-topic')
-    const lastRoute = reuseTargetOf(context.lastRouteTopicId, topics)
-    if (lastRoute !== null) return reuseDecision(lastRoute, 'layer1:last-route')
-  }
-
-  const ranked = rankCandidates(intent, topics, context.nowMs)
+  const ranked = rankCandidates(intent, topics, context.nowMs, context.focusTopicId)
   const top = ranked[0]
   if (top === undefined) {
     return { action: 'create', reason: 'layer2:no-candidates', candidates: [] }

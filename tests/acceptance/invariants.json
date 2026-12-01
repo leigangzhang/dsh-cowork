@@ -19,9 +19,9 @@
           "lane": "unit",
           "env": "unit-store",
           "state": "passing",
-          "description": "会话局部性命中焦点主题，不调用模型。种子行，记录 2026-11-30 的现有行为；R8 交付时改写（焦点改为第 2 层加分项）。",
+          "description": "焦点主题出现在结构化候选中时加 1 分；焦点本身不决定复用。",
           "evidence": [
-            "tests/tools/route.test.mjs#layer 1 reuses the focus topic and never calls the model"
+            "tests/tools/route.test.mjs#focus adds one point to a structured candidate and never calls the model"
           ],
           "source": "plan"
         },
@@ -81,23 +81,14 @@
           "source": "plan"
         },
         {
-          "id": "route-last-route-fallback",
-          "lane": "unit",
-          "env": "unit-store",
-          "state": "failing-expected",
-          "description": "说明性检查：该用例断言第 1 层复用最近一次路由的目标，当前守护的是将被 R8 推翻的设计（L1 误投的成因）。R8 交付时删除或改写该用例，本行随之更新。",
-          "evidence": [
-            "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
-          ],
-          "source": "plan"
-        },
-        {
           "id": "route-last-route-misroute",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
-          "description": "第 1 层复用必须与需求内容相关；不相关的需求不能投给最近一次路由的主题（L1）。",
-          "evidence": [],
+          "state": "passing",
+          "description": "上一次路由到主题 X 后，一条与 X 画像无关的需求不会被复用到 X（L1）。",
+          "evidence": [
+            "tests/tools/route.test.mjs#an unrelated intent is not reused to the previous route target"
+          ],
           "source": "livetest"
         }
       ]

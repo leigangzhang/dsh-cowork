@@ -3,12 +3,14 @@
  * to the canonical v2 index, the project lock, and the topic sessions.
  *
  * Responsibilities kept here: the read-point lifecycle evaluation, explicit
- * `topicId` handling, the three decision layers, the v2 writes
- * (`lastRouteTopicId`, new topic, activity), the bounded payload, and the
- * correction write path M11 will call from the panel. The pure rules stay in
- * `src/domains/routing/routing.ts`, the single LLM call in `src/domains/routing/router-model.ts`, and the host
- * `llm` service is injected through `src/app/apply.ts`; a missing or failing model
- * degrades to the structured candidates and never throws.
+ * `topicId` handling, the structured decision layers with the focus bonus, the
+ * v2 writes (`lastRouteTopicId`, new topic, activity), the bounded payload, and
+ * the correction write path M11 calls from the panel. `lastRouteTopicId` is
+ * still recorded as the document's previous-route marker; no routing decision
+ * reads it. The pure rules stay in `src/domains/routing/routing.ts`, the single
+ * LLM call in `src/domains/routing/router-model.ts`, and the host `llm` service
+ * is injected through `src/app/apply.ts`; a missing or failing model degrades to
+ * the structured candidates and never throws.
  *
  * `resolved` topics are never prompted: an explicit resolved `topicId` returns
  * `resolved_match`, creates a new topic, and sends the intent to the new one.
@@ -255,7 +257,6 @@ async function route(
       decision = decideRoute(intent, document.topics, {
         nowMs: now.getTime(),
         focusTopicId: document.masterFocusTopicId ?? null,
-        lastRouteTopicId: document.lastRouteTopicId ?? null,
       })
     }
 
@@ -446,7 +447,7 @@ export function registerRouteTools(ctx: unknown, deps: CoworkToolDeps): Array<()
   disposers.push(host.tools.register(defineTool({
     name: 'cowork_route',
     description:
-      'Route a user intent to an existing topic, or create a new topic when nothing matches. Applies the three-layer router (focus/last route, structured match, bounded model fallback), never asks the user to choose, and never messages a resolved topic. Master only.',
+      'Route an intent to an existing topic, or create one when nothing matches. Applies the router (explicit topic, structured scoring with a focus bonus, bounded model fallback), never asks the user to choose, and never messages a resolved topic. Master only.',
     parameters: {
       intent: { type: 'string', required: true, description: 'What the user wants, verbatim.' },
       topicId: { type: 'string', description: 'Explicit target topic. A resolved target creates a new topic and reports resolvedMatch.' },

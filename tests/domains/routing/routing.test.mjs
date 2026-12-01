@@ -20,12 +20,16 @@ import {
 } from '../../../src/domains/routing/routing.ts'
 
 /**
- * Contract tests for the pure M9.1 routing core (`src/domains/routing/routing.ts`).
+ * Contract tests for the routing core (`src/domains/routing/routing.ts`).
  *
  * Every fixture is an in-memory v2 topic; nothing here touches `.dsh-cowork/`.
- * The scores and reasons are pinned exactly: the third layer and the panel will
+ * The scores and reasons are pinned exactly: the model layer and the panel
  * explain decisions from these values, so a silent weight change must turn a
  * test red.
+ *
+ * The open focus topic is only a bonus on an already-matched candidate; the
+ * previous route target is not an input, so a stale locality hint cannot route
+ * an unrelated intent.
  *
  * The final block loads `src/app/apply.ts` (Config defaults / `normalizeConfig`)
  * through the same transform hook `tests/guards/dev-gate.test.mjs` uses: the plugin
@@ -45,11 +49,10 @@ const topic = makeTopicFixture({
   lastActiveAt: iso(NOW_MS - 30 * DAY_MS),
 })
 
-/** A route context with no locality hints. */
+/** A route context with no focus topic. */
 const context = (overrides = {}) => ({
   nowMs: NOW_MS,
   focusTopicId: null,
-  lastRouteTopicId: null,
   ...overrides,
 })
 
@@ -87,57 +90,74 @@ test('tokenize turns CJK runs into bigrams and keeps lone characters', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Layer 1: locality
+// Focus bonus
 // ---------------------------------------------------------------------------
 
-test('layer 1 reuses the focus topic without scoring it', () => {
+test('focus adds one point to a topic that is already a structured candidate', () => {
   const topics = [topic({ topicId: 'focus', title: '修复路由' })]
-  const decision = decideRoute('继续', topics, context({ focusTopicId: 'focus' }))
+  const decision = decideRoute('修复路由', topics, context({ focusTopicId: 'focus' }))
   assert.equal(decision.action, 'reuse')
   assert.equal(decision.topicId, 'focus')
-  assert.equal(decision.reason, 'layer1:focus-topic')
-  assert.deepEqual(decision.candidates, [], 'the first layer does not score')
+  assert.equal(decision.reason, 'layer2:top-candidate(score=7,margin=7)')
+  assert.deepEqual(decision.candidates[0].reasons, [
+    'title-overlap:修复',
+    'title-overlap:复路',
+    'title-overlap:路由',
+    'focus',
+  ])
 })
 
-test('layer 1 reuses an idle focus topic', () => {
-  const topics = [topic({ topicId: 'focus', status: 'idle' })]
-  const decision = decideRoute('继续', topics, context({ focusTopicId: 'focus' }))
+test('focus breaks a tie without replacing the structured score', () => {
+  const topics = [
+    topic({ topicId: 'topic-b', title: 'alpha beta' }),
+    topic({ topicId: 'topic-a', title: 'alpha beta' }),
+  ]
+  const decision = decideRoute('alpha beta', topics, context({ focusTopicId: 'topic-b' }))
   assert.equal(decision.action, 'reuse')
-  assert.equal(decision.reason, 'layer1:focus-topic')
+  assert.equal(decision.topicId, 'topic-b')
+  assert.equal(decision.reason, 'layer2:top-candidate(score=5,margin=1)')
+  assert.deepEqual(decision.candidates.map((candidate) => candidate.score), [5, 4])
 })
 
-test('layer 1 reuses the last route target when there is no focus', () => {
-  const topics = [topic({ topicId: 'last', status: 'idle' })]
-  const decision = decideRoute('继续', topics, context({ lastRouteTopicId: 'last' }))
-  assert.equal(decision.action, 'reuse')
-  assert.equal(decision.topicId, 'last')
-  assert.equal(decision.reason, 'layer1:last-route')
-})
-
-test('a resolved focus topic is never continued', () => {
-  const topics = [topic({ topicId: 'focus', status: 'resolved' })]
-  const decision = decideRoute('继续', topics, context({ focusTopicId: 'focus' }))
+test('focus alone never creates a candidate or a reuse', () => {
+  const topics = [topic({
+    topicId: 'focus',
+    title: '修复路由',
+    updatedAt: iso(NOW_MS - 1 * DAY_MS),
+  })]
+  const decision = decideRoute('完全无关', topics, context({ focusTopicId: 'focus' }))
   assert.equal(decision.action, 'create')
   assert.equal(decision.reason, 'layer2:no-candidates')
+  assert.deepEqual(decision.candidates, [], 'recency and focus are not match reasons')
+})
+
+test('a resolved focus topic never earns the bonus', () => {
+  const topics = [topic({ topicId: 'focus', title: '修复路由', status: 'resolved' })]
+  const decision = decideRoute('修复路由', topics, context({ focusTopicId: 'focus' }))
+  assert.equal(decision.action, 'create')
   assert.deepEqual(decision.candidates, [])
 })
 
-test('an unknown or null locality id falls through to layer 2', () => {
+test('an unknown focus id changes nothing', () => {
   const topics = [topic({ topicId: 'topic-a', title: '修复路由' })]
-  const decision = decideRoute('修复路由', topics, context({ focusTopicId: 'missing', lastRouteTopicId: null }))
+  const decision = decideRoute('修复路由', topics, context({ focusTopicId: 'missing' }))
   assert.equal(decision.action, 'reuse')
-  assert.equal(decision.topicId, 'topic-a')
-  assert.match(decision.reason, /^layer2:/)
+  assert.equal(decision.reason, 'layer2:top-candidate(score=6,margin=6)')
+  assert.deepEqual(decision.candidates[0].reasons, [
+    'title-overlap:修复',
+    'title-overlap:复路',
+    'title-overlap:路由',
+  ])
 })
 
-for (const signal of ['新开一个', '新建', '换个主题', '换个模块', '另一个主题']) {
-  test(`the new-topic signal "${signal}" bypasses layer 1`, () => {
+test('a new-topic phrase only reaches the normal structured scoring', () => {
+  for (const signal of ROUTE_NEW_TOPIC_SIGNALS) {
     const topics = [topic({ topicId: 'focus', title: '修复路由' })]
     const decision = decideRoute(`${signal} 修复路由`, topics, context({ focusTopicId: 'focus' }))
-    assert.match(decision.reason, /^layer2:/, 'layer 1 must not claim a new-topic intent')
-    assert.ok(ROUTE_NEW_TOPIC_SIGNALS.includes(signal))
-  })
-}
+    assert.equal(decision.action, 'reuse')
+    assert.equal(decision.candidates[0].score, 7, 'the focus bonus applies regardless of the phrase')
+  }
+})
 
 // ---------------------------------------------------------------------------
 // Layer 2: structured scoring
