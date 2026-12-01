@@ -1,6 +1,6 @@
 # GitHub 协作流程
 
-本文说明一次代码改动如何从本地分支进入 `main`，以及测试、审查、证据检查和人工合并在什么时候发生、由谁执行、覆盖什么范围。PR（Pull Request，拉取请求）是这里的合并入口。内容以 2026-11-17 的 `origin/main` 和仓库当前 GitHub 设置为准。
+本文说明一次代码改动如何从本地分支进入 `main`，以及测试、审查、证据检查和合并在什么时候发生、由谁执行、覆盖什么范围；默认人工路径，`agent/redesign-*` 例外见 [AGENTS.md](../AGENTS.md)。PR（Pull Request，拉取请求）是这里的合并入口。内容以 2026-11-17 的 `origin/main` 和仓库当前 GitHub 设置为准。
 
 本文只讲代码如何通过 GitHub 进入 `main`。插件内部的 topic、work item 与 review request 如何协作，见 [routing.md](routing.md)；测试命令和证据选择见 [testing.md](testing.md)；审查方法见 [code-review](../.agents/skills/code-review/SKILL.md)。
 
@@ -24,7 +24,7 @@
 | 仓库 | `leigangzhang/dsh-cowork` |
 | 默认分支 | `main` |
 | 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；GitHub 不强制分支名 |
-| 合并方式 | 人工合并提交（merge commit）；不使用 merge queue |
+| 合并方式 | 默认人工合并提交（merge commit）；例外见 [AGENTS.md](../AGENTS.md)；不使用 merge queue |
 | 合并前必需检查 | 当前 `main` ruleset 要求 `pr-gate`（check run）和 `gate-artifact`（commit status，GitHub Actions 来源）。`gate-artifact` 只由 `Policy V2` 发布；block mode 用 v2 + `pre-merge` + 非 docs 的 `heavy-gate` 身份校验。`gate-artifact-v2` 是非 required 的展示 check |
 | GitHub 自动测试 | `pr-gate` 的 docs lane 运行 `check`；非 docs 改动再运行 `test:coverage`。`npm test` 不再在 `pr-gate` 中重复执行 |
 | 合并结果测试 | `Pre-Merge` 在 `pull_request_target` 中把当前 `main` 合到 PR HEAD，运行路径相关检查，并发布 `pre-merge` 检查 |
@@ -40,7 +40,7 @@
 
 ## 3. 总流程概览
 
-图 1 从作者建立分支开始，到维护者人工合并为止。失败时通常回到提交，而不是直接改 `main`。
+图 1 从作者建立分支开始，到合并为止；图中只画默认人工路径，`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。失败时通常回到提交，而不是直接改 `main`。
 
 ```mermaid
 flowchart TD
@@ -66,7 +66,7 @@ flowchart TD
   M -- 否 --> C
   M -- 是 --> N{"main 规则集要求满足？"}
   N -- 否 --> C
-  N -- 是 --> O["维护者核对后人工 merge commit"]
+  N -- 是 --> O["默认人工 merge commit"]
   O --> R["main 增加合并提交，来源分支自动删除"]
 
   F -. 同仓库 agent/* PR 自动触发 .-> X["Heavy / heavy-gate<br/>发布 head-bound 结果；非 docs 的 gate-artifact 消费它"]
@@ -132,8 +132,10 @@ sequenceDiagram
   G->>P: PR/review/CI/pre-merge/heavy 事件触发
   P->>P: 校验 review、pr-gate、pre-merge、heavy 身份、metadata 和 reviewed paths
   P-->>G: required gate-artifact 结果
-  M->>G: 核对测试证据、审查结果和规则后人工 merge commit
+  M->>G: 核对测试证据、审查结果和规则后默认人工 merge commit
 ```
+
+注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。
 
 ### 3.3 测试和审查的分工
 
@@ -177,8 +179,10 @@ flowchart LR
   C --> H
   PM --> H
   F --> H
-  H --> I["维护者核对后人工合并"]
+  H --> I["默认由维护者核对后合并"]
 ```
+
+注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。
 
 | 环节 | 测试行为 | 审查行为 | 记录位置 | 当前是否自动强制 |
 |---|---|---|---|---|
@@ -351,7 +355,7 @@ publisher 在评估前先把 `gate-artifact` 写成 `pending`，再用 `success`
 
 实现细节见 [gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[base-recheck.yml](../.github/workflows/base-recheck.yml)。required context 只能有一个 success/decision writer；`base-recheck` 只写 `pending` 和 `action_required`，不写 success。
 
-### 4.8 `main` 规则集与人工合并
+### 4.8 `main` 规则集与合并
 
 `main` 使用名为 `main-pr-gate` 的 GitHub 分支保护规则集（ruleset）。当前设置如下：
 
@@ -371,16 +375,12 @@ publisher 在评估前先把 `gate-artifact` 写成 `pending`，再用 `success`
 | 允许更新分支 | 开启 |
 | 要求线性历史 | 否 |
 
-批准数为 0 表示 GitHub 不会用第二个账号的 `Approve` 来强制独立审查；独立审查由 `review-verdict` 和派生 gate 共同记录。维护者仍然手动合并，不使用 auto-merge、merge queue 或 merge train。
+批准数为 0 表示 GitHub 不会用第二个账号的 `Approve` 来强制独立审查；独立审查由 `review-verdict` 和派生 gate 共同记录。默认维护者手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
 
-已迁移到 pre-merge 模型：不再要求分支包含最新 `main`，改由 `pre-merge` 证明当前 main 的合并结果；`Policy Base` 负责让旧 gate 在 main 前进后失效。required context 始终是 `gate-artifact` commit status，由唯一 publisher 在 report/block 两种 mode 下写 success/failure；`base-recheck` 只写 pending 和展示 check 的 action_required；`gate-artifact-v2` 永远不能被列为 required。
+pre-merge 模型、required context 与 base 失效的处理见 §4.5.1 和 §4.7；`gate-artifact-v2` 不能被列为 required。
 
-规则集能强制 `pr-gate` 和派生 gate 通过，但不能判断测试是否覆盖了目标行为，也不能判断审查者是否认真检查了测试。下面这些内容仍要由审查者和维护者阅读：
+规则集不能判断测试覆盖和审查质量；审查者仍需按 §4.6 阅读 `## Testing`、`Not run`、review 内容和 heavy 结果。
 
-- `## Testing` 中的测试设计和实际命令；
-- `Not run` 中未运行项及原因；
-- review 是否指出测试缺失、断言不足或证据不一致；
-- heavy 本机测试是否在目标提交上运行。
 
 ## 5. Heavy 本机测试
 
@@ -423,11 +423,11 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 - [ ] `pre-merge` 的 base 等于当前 main；ruleset 不再要求分支包含 `origin/main`。
 - [ ] heavy 检查已在该提交上运行，或在 `Not run` 中写明原因。
 - [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/e2e/evidence/<version>.json` 对应当前版本和提交；录制后只有 `docs/**` 或 `README.md` 变化时不需要重录；`test:e2e:live` 和 host-bash 未当作发布证据。
-- [ ] 维护者核对了测试证据和审查结果，然后手动合并，不使用 auto-merge、merge queue 或 merge train。
+- [ ] 默认由维护者核对后手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
 
 ## 7. 合并之后与发布
 
-人工合并后，`main` 得到一个 merge commit，来源分支自动删除。`Policy Base` 会在 main push 时使其他 PR 的旧派生 gate 失效；`pre-merge` 负责重新验证当前 main 的临时合并结果。合并后仍没有单独的自动测试或审查 workflow，因此合并后的真实结果不等于 PR 阶段的临时合并结果。
+合并后，`main` 得到一个 merge commit，来源分支自动删除。`Policy Base` 会在 main push 时使其他 PR 的旧派生 gate 失效；`pre-merge` 负责重新验证当前 main 的临时合并结果。合并后仍没有单独的自动测试或审查 workflow，因此合并后的真实结果不等于 PR 阶段的临时合并结果。
 
 合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生。
 
@@ -437,7 +437,7 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 
 ## 8. 失败后从哪里继续
 
-图 4 展示常见状态和返回位置。
+图 4 展示常见状态和返回位置；图中只画默认人工路径，授权例外见 [AGENTS.md](../AGENTS.md)。
 
 ```mermaid
 stateDiagram-v2
@@ -461,7 +461,7 @@ stateDiagram-v2
   Gate --> Local: 新提交或 review 失效
   Gate --> Ready: gate-artifact 通过
   Ready --> Local: main 前进，旧 pre-merge 过期
-  Ready --> Merged: 人工 merge
+  Ready --> Merged: 默认人工 merge
   Merged --> [*]
 ```
 
@@ -490,12 +490,14 @@ stateDiagram-v2
 3. **审查范围包含测试本身。** 审查者不只看实现，还检查测试设计、断言、失败场景测试和 `Not run`，因此可以发现“代码能跑但测试没有验证目标行为”的问题。
 4. **`main` 不靠人工记忆保护。** 直接推送、强制推送、删除分支、未通过测试、未解决对话和旧 base gate 都会被规则集或派生 gate 阻止。
 5. **GitHub 上的基础测试可重复。** Node 版本来自 `.node-version`，依赖使用 `npm ci`，GitHub Actions 固定到具体版本，`pr-gate` 只读仓库内容且不使用 secret。
-6. **人工合并保留最终决定权。** 没有自动合并、merge queue 或 merge train，维护者可以检查测试证据和审查内容。
+6. **合并决定权与授权例外。** 默认由维护者核对测试证据后合并，GitHub 自动合并、merge queue 和 merge train 仍然关闭；`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。
 7. **文档改动有单独测试范围。** docs-only 只跑 `npm run check`，不再重复执行全部测试；review 仍然存在。
 8. **E2E 证据绑定版本和运行时变更。** `npm run check` 会拒绝版本不符、场景缺失或录制后运行时文件变化的证据；`docs/**` 和 `README.md` 不触发重录。
 9. **合并后自动清理来源分支。** 减少遗留分支，规则集同时阻止删除 `main`。
 
 ## 10. 可能存在的挑战
+
+下表只列默认人工路径的挑战；`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。
 
 | 挑战 | 当前影响 | 可以做的处理 |
 |---|---|---|
@@ -512,7 +514,7 @@ stateDiagram-v2
 | PR 描述中的测试证据会过期 | 任何编辑、暂存或未跟踪文件都会改变工作区状态；旧的 `Testing`、`change-scope` 和 `gate-artifact` 输出不能继续使用 | 最后一次修改后重新运行并更新 PR；审查者对照当前提交检查命令和结果 |
 | report/block mode 切换 | required context 始终是 `gate-artifact` commit status，只有一个 publisher；`gate-artifact-v2` 是非 required 展示 check | block mode 已激活；回滚先恢复 strict up-to-date，再切回 report |
 | base-recheck 是异步的 | main 前进到旧 gate 被标 stale 之间有短暂窗口 | strict up-to-date 已移除；给 PR 加 `recheck` 重跑 `pre-merge`；长期用 merge queue 才能消除该窗口 |
-| 没有合并后自动测试或审查 | `main` 上的 merge commit 没有对应的自动测试、审查或证据记录 | 依赖 `pre-merge`、required gate 和人工合并；需要更强保证时新增合并后或者定时测试 |
+| 没有合并后自动测试或审查 | `main` 上的 merge commit 没有对应的自动测试、审查或证据记录 | 依赖 `pre-merge`、required gate 和默认人工合并；需要更强保证时新增合并后或者定时测试 |
 | docs-only 判断错误 | 混合改动若被误判为 docs-only，会跳过 coverage | 分类器对空 diff 和非 `docs/**`/`README.md` 路径返回 false；混合改动走完整 lane |
 | 规则集不在仓库文件里 | GitHub 设置和本文可能发生偏差，`npm run check` 无法发现远端规则变化 | 改规则集前先备份；定期在 GitHub Settings → Rules → `main-pr-gate` 核对，并同步本文 |
 | 没有自动发布 | 合并到 `main` 不产生 tag 或 Release | 由匹配版本的 `v*` tag 触发 `release.yml`；发版仍是人工步骤 |

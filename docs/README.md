@@ -47,7 +47,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | `docs/development.md` | guide | 开发者环境搭建、构建与本地 link 安装 |
 | `docs/ui/` | guide / reference | 可复用的 UI 设计系统：样式、组件、几何、评审和案例 |
 | `docs/cowork-ui.md` | guide | Cowork 面板与工作项查看器的当前 UI 事实：界面、代码入口、样式落点、运行时 token 绑定与验证命令 |
-| `docs/github-workflow.md` | guide | 从分支到 `main` 的 GitHub 测试、审查、证据校验和人工合并流程 |
+| `docs/github-workflow.md` | guide | 从分支到 `main` 的 GitHub 测试、审查、证据校验和合并流程 |
 | `docs/heavy-runner.md` | guide | heavy runner 的自动/手动触发、head-bound 结果核对与派生 gate 消费规则 |
 | `docs/AGENTS.md` | guide | 文档种类、命名、目录架构、单一事实源、预算、发布开关与防劣质清单 |
 | `docs/agent-teams.md` | guide | 项目级 AgentTeams DAG、影响扫描、门禁、worktree、审查与交付规则 |
