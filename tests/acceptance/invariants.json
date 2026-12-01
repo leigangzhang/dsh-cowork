@@ -70,13 +70,25 @@
           "source": "plan"
         },
         {
-          "id": "route-resolved-match",
-          "lane": "unit",
-          "env": "unit-store",
+          "id": "route-new-default",
+          "lane": "keyless-e2e",
+          "env": "default",
           "state": "passing",
-          "description": "唯一命中已解决主题时不投递旧主题，新建主题并返回 resolvedMatch。真实宿主上的观察见 L13。",
+          "description": "没有命中时在真实默认环境（只有 main）中新建并简报主题。",
           "evidence": [
-            "tests/tools/route.test.mjs#an explicit resolved topic returns resolved_match and never prompts the old topic"
+            "e2e:default-baseline"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-resolved-match",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "passing",
+          "description": "显式命中已解决主题时不投递旧主题，新建主题并返回 resolvedMatch（真实默认环境）。",
+          "evidence": [
+            "tests/tools/route.test.mjs#an explicit resolved topic returns resolved_match and never prompts the old topic",
+            "e2e:route-resolved-match"
           ],
           "source": "plan"
         },
@@ -564,12 +576,13 @@
         },
         {
           "id": "merge-conflict",
-          "lane": "unit",
-          "env": "unit-integration",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
           "state": "passing",
-          "description": "冲突时保留 clone，报告冲突文件，主仓库不停在合并中途。",
+          "description": "冲突时返回 checkout/merge-conflict，保留 clone，报告冲突文件，集成分支与 main 不动，主仓库不停在合并中途（真实宿主证据）。",
           "evidence": [
-            "tests/domains/isolation/work-item-merge.test.mjs#a conflicting merge keeps the clone and reports the conflict files"
+            "tests/domains/isolation/work-item-merge.test.mjs#a conflicting merge keeps the clone and reports the conflict files",
+            "e2e:merge-conflict"
           ],
           "source": "plan"
         },
