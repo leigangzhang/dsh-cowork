@@ -10,6 +10,15 @@
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](WORK_ITEM_RESULT.md) |
 
+## 核心重构（R0–R13，2026-11-30）
+
+| 范围 | 记录 |
+|---|---|
+| 总交接：顺序、依赖、通用规则与停点 | [REDESIGN_HANDOFF.md](REDESIGN_HANDOFF.md) |
+| R0 宿主与沙箱探针 | [REDESIGN_R0_PROBE_HANDOFF.md](REDESIGN_R0_PROBE_HANDOFF.md) |
+| R1 核心闭环验收矩阵 | [REDESIGN_R1_ACCEPTANCE_HANDOFF.md](REDESIGN_R1_ACCEPTANCE_HANDOFF.md) |
+| R1 输入：个人主页项目真实使用侦察 | [REDESIGN_R1_HOMEPAGE_RECON.md](REDESIGN_R1_HOMEPAGE_RECON.md) |
+
 ## UI 复刻历史（M0–M6，非当前规则）
 
 `ui-replication/` 保存 UI 复刻的来源研究、旧规范快照、阶段结果和清理后的证据索引。这里的正文只用于追溯，不是当前 UI 规则，也不进入未来改动的验收依据。当前设计系统从 [docs/ui/](../ui/README.md) 进入，产品 UI 事实见 [docs/cowork-ui.md](../cowork-ui.md)。
