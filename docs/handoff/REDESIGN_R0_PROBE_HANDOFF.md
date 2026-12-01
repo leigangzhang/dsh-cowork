@@ -4,7 +4,7 @@
 - 上级交接：[REDESIGN_HANDOFF.md](REDESIGN_HANDOFF.md)
 - 分支：`agent/redesign-r0-probe`
 - 基线：`main` `0252a18`
-- 产出：`docs/handoff/REDESIGN_R0_PROBE_RESULT.md`；R4、R7、R8、R9 提案在需要时的修改
+- 产出：`docs/handoff/REDESIGN_R0_PROBE_RESULT.md`；R1、R3、R4、R5、R7、R8、R9 提案在需要时的修改
 
 R0 不改产品代码，只回答后续提案依赖的七个宿主和环境问题。探针代码放在 gitignored 的 `.dsh-cowork/probe/` 下，不进入 `src/`、`tests/` 或 `lib/`；结果文档必须写明每一个结论是如何观察到的，让别人可以复跑。
 
@@ -97,7 +97,7 @@ R0 不改产品代码，只回答后续提案依赖的七个宿主和环境问�
 ## 验收
 
 - 七个问题都有结论和可复跑的方法。
-- R4、R7、R8 或 R9 的前提被推翻时，在同一个 PR 中修改了对应的提案（仍然留在 `proposed/` 中），并在 PR 描述中说明。
+- R1、R3、R4、R5、R7、R8 或 R9 的前提被推翻时，在同一个 PR 中修改了对应的提案（仍然留在 `proposed/` 中），并在 PR 描述中说明。
 - PR 只包含 `docs/handoff/` 下的文件、需要修改的提案、[docs/handoff/README.md](README.md) 的登记。本地运行 `npm run check`。注意：只要修改了 `.agents/notes/` 下的提案，CI 的 classifier 就不会把这个 PR 判为 docs-only，会走完整 lane。
 
 ## 停点

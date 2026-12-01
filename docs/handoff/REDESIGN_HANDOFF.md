@@ -15,7 +15,7 @@
 
 | 步骤 | 内容 | 依据 | 详细交接 |
 |---|---|---|---|
-| R0 | 宿主与沙箱探针 | 无决策记录；结论写进结果文档，并按需修改 R4、R7、R8、R9 提案 | [REDESIGN_R0_PROBE_HANDOFF.md](REDESIGN_R0_PROBE_HANDOFF.md) |
+| R0 | 宿主与沙箱探针 | 无决策记录；结论写进结果文档，并按需修改 R1、R3、R4、R5、R7、R8、R9 提案 | [REDESIGN_R0_PROBE_HANDOFF.md](REDESIGN_R0_PROBE_HANDOFF.md) |
 | F | 以产品不变量为先的验证框架：不变量目录、真实默认环境、接缝检查、live 回放、发现回流 | [testing 提案](../../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md) | R0 完成后编写；R1 是它的第 1、2 阶段 |
 | R1 | 核心闭环验收矩阵 | [testing 提案](../../.agents/notes/proposed/testing/2026-11-30-core-loop-acceptance-matrix.md) | [REDESIGN_R1_ACCEPTANCE_HANDOFF.md](REDESIGN_R1_ACCEPTANCE_HANDOFF.md) |
 | R2 | 事件日志作为事实来源 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md) | R1 完成后编写 |
