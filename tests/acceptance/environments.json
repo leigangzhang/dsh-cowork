@@ -1,0 +1,35 @@
+{
+  "formatVersion": 1,
+  "environments": [
+    {
+      "id": "default",
+      "description": "与真实首次使用一致：项目是一个只有 main 分支的 git 仓库，主仓库检出 main。R9 落地之前这就是现状。",
+      "reason": null,
+      "sources": [".agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md"]
+    },
+    {
+      "id": "default-uninitialized",
+      "description": "default 的变体：一个尚未执行 git init 的空目录，例如真实宿主测试开始时的 cowork-livetest。",
+      "reason": "真实首次使用也可能从空目录开始（见侦察记录的真实宿主测试一节）；与 default 一样代表真实默认，不是测试便利造成的偏离。",
+      "sources": ["docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md"]
+    },
+    {
+      "id": "e2e-work",
+      "description": "现有 keyless E2E fixture：创建 main 并提交后，检出非受保护分支 e2e-work，main 只作为祖先引用。",
+      "reason": "合并工具拒绝把工作项合并进 main 或 detached HEAD，fixture 为了让 review-merge 等场景走通而切到 e2e-work。真实仓库停在 main 上，所以这里绿色的合并路径在 default 中不可用（L2）。fixture 本身在框架第 2 阶段改为声明所属环境并补 default 场景。",
+      "sources": ["tests/e2e/support/fixture.mjs"]
+    },
+    {
+      "id": "unit-integration",
+      "description": "合并单元测试的临时仓库：main 上一个提交，然后检出 integration 分支作为合并目标。",
+      "reason": "与 e2e-work 同因：main 是受保护的合并目标，合并路径只能在非 main 分支上运行。",
+      "sources": ["tests/domains/isolation/work-item-merge.test.mjs"]
+    },
+    {
+      "id": "unit-store",
+      "description": "单元测试自建的临时项目目录与存储；被断言的行为不依赖 git 分支状态。",
+      "reason": "这类检查只证明存储与工具层的行为，不覆盖真实仓库的分支形态；需要 default 证据的不变量另有 default 检查。",
+      "sources": ["tests/tools/route.test.mjs"]
+    }
+  ]
+}
