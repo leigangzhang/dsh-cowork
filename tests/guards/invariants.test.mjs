@@ -33,10 +33,12 @@ const OWNER = /^(R\d+|KI)$/
 const FINDING = /^[A-Z]\d+$/
 const KI_ID = /^KI-\d+$/
 const DEFAULT_ENV = 'default'
+const SEAM_SIDES = ['producer', 'consumer']
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== ''
 const isStringArray = (value) => Array.isArray(value) && value.every(isNonEmptyString)
+const isPositiveNumber = (value) => Number.isFinite(value) && value > 0
 
 /**
  * Whether `text` registers a test whose name is exactly `name` as a string
@@ -51,6 +53,44 @@ function registersTest(text, name) {
 }
 
 /**
+ * Problems in one environment record.
+ *
+ * @param {string} label Position label for messages.
+ * @param {unknown} env The environment record.
+ * @param {Set<string>} ids Registered environment ids, updated in place.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentRecordProblems(label, env, ids, fileExists) {
+  if (!isObject(env) || !isNonEmptyString(env.id)) return [`${label}: id must be a non-empty string`]
+  const problems = []
+  if (ids.has(env.id)) problems.push(`environment ${env.id}: duplicate id`)
+  ids.add(env.id)
+  if (!isNonEmptyString(env.description)) problems.push(`environment ${env.id}: description is required`)
+  if (env.id !== DEFAULT_ENV && !isNonEmptyString(env.reason)) {
+    problems.push(`environment ${env.id}: a non-default environment must state its reason`)
+  }
+  problems.push(...environmentSourceProblems(env, fileExists))
+  return problems
+}
+
+/**
+ * Problems in one environment record's source list.
+ *
+ * @param {object} env The environment record.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentSourceProblems(env, fileExists) {
+  if (!isStringArray(env.sources) || env.sources.length === 0) {
+    return [`environment ${env.id}: sources must be a non-empty array of paths`]
+  }
+  return env.sources
+    .filter((path) => !fileExists(path))
+    .map((path) => `environment ${env.id}: source ${path} does not exist`)
+}
+
+/**
  * Problems in the environment registry.
  *
  * @param {unknown} registry Parsed `environments.json`.
@@ -58,30 +98,13 @@ function registersTest(text, name) {
  * @returns {{ problems: string[], ids: Set<string> }} Violations and the registered ids.
  */
 function environmentProblems(registry, fileExists) {
+  if (!isObject(registry) || registry.formatVersion !== 1 || !Array.isArray(registry.environments)) {
+    return { problems: ['environments: formatVersion must be 1 and environments an array'], ids: new Set() }
+  }
   const problems = []
   const ids = new Set()
-  if (!isObject(registry) || registry.formatVersion !== 1 || !Array.isArray(registry.environments)) {
-    return { problems: ['environments: formatVersion must be 1 and environments an array'], ids }
-  }
   for (const [index, env] of registry.environments.entries()) {
-    const label = `environments[${index}]`
-    if (!isObject(env) || !isNonEmptyString(env.id)) {
-      problems.push(`${label}: id must be a non-empty string`)
-      continue
-    }
-    if (ids.has(env.id)) problems.push(`environment ${env.id}: duplicate id`)
-    ids.add(env.id)
-    if (!isNonEmptyString(env.description)) problems.push(`environment ${env.id}: description is required`)
-    if (env.id !== DEFAULT_ENV && !isNonEmptyString(env.reason)) {
-      problems.push(`environment ${env.id}: a non-default environment must state its reason`)
-    }
-    if (!isStringArray(env.sources) || env.sources.length === 0) {
-      problems.push(`environment ${env.id}: sources must be a non-empty array of paths`)
-    } else {
-      for (const path of env.sources) {
-        if (!fileExists(path)) problems.push(`environment ${env.id}: source ${path} does not exist`)
-      }
-    }
+    problems.push(...environmentRecordProblems(`environments[${index}]`, env, ids, fileExists))
   }
   if (!ids.has(DEFAULT_ENV)) problems.push(`environments: the ${DEFAULT_ENV} environment is not registered`)
   return { problems, ids }
@@ -109,6 +132,88 @@ function evidenceProblems(label, ref, { fileExists, readText, keylessIds }) {
 }
 
 /**
+ * Problems in one check's fixed field set (lane, state, description, source, ki).
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @returns {string[]} Violations.
+ */
+function checkFieldProblems(label, check) {
+  const problems = []
+  if (!LANES.has(check.lane)) problems.push(`${label}: lane ${String(check.lane)} is not allowed`)
+  if (!STATES.has(check.state)) problems.push(`${label}: state ${String(check.state)} is not allowed`)
+  if (!isNonEmptyString(check.description)) problems.push(`${label}: description is required`)
+  if (check.source !== undefined && !CHECK_SOURCES.has(check.source)) problems.push(`${label}: source ${String(check.source)} is not allowed`)
+  if (check.ki !== undefined && check.ki !== null && !KI_ID.test(String(check.ki))) problems.push(`${label}: ki must be KI-<n> or null`)
+  return problems
+}
+
+/**
+ * Problems in one check's evidence list and its state/evidence agreement.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @param {object} ctx Probes and the manifest's keyless ids.
+ * @returns {string[]} Violations.
+ */
+function checkEvidenceProblems(label, check, ctx) {
+  if (!isStringArray(check.evidence)) return [`${label}: evidence must be an array of references`]
+  const problems = []
+  if (check.state === 'missing' && check.evidence.length > 0) problems.push(`${label}: a missing check cites no evidence`)
+  if (check.state !== 'missing' && check.evidence.length === 0) problems.push(`${label}: a ${check.state} check needs evidence`)
+  for (const ref of check.evidence) problems.push(...evidenceProblems(label, ref, ctx))
+  return problems
+}
+
+/**
+ * Problems in one side of a seam check.
+ *
+ * @param {string} label Check label for messages.
+ * @param {string} side `producer` or `consumer`.
+ * @param {unknown} path Declared module path.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function seamSideProblems(label, side, path, fileExists) {
+  if (!isNonEmptyString(path)) return [`${label}: a seam check needs a ${side} module path`]
+  return fileExists(path) ? [] : [`${label}: ${side} ${path} does not exist`]
+}
+
+/**
+ * Problems in a seam check's producer and consumer modules.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function checkSeamProblems(label, check, fileExists) {
+  if (check.lane !== 'seam') return []
+  return SEAM_SIDES.flatMap((side) => seamSideProblems(label, side, check[side], fileExists))
+}
+
+/**
+ * Problems in a budget check's measured baseline and target.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @returns {string[]} Violations.
+ */
+function checkBudgetProblems(label, check) {
+  if (check.lane !== 'budget') return []
+  const problems = []
+  const baseline = check.baselineMs
+  if (!isObject(baseline) || Object.keys(baseline).length === 0
+    || !Object.values(baseline).every(isPositiveNumber)) {
+    problems.push(`${label}: a budget check needs baselineMs with positive measured values`)
+  }
+  if (check.targetMs !== null && !isPositiveNumber(check.targetMs)) {
+    problems.push(`${label}: targetMs must be null or a positive number`)
+  }
+  return problems
+}
+
+/**
  * Problems in one check.
  *
  * @param {string} label `INV-x/check-id` for messages.
@@ -117,36 +222,142 @@ function evidenceProblems(label, ref, { fileExists, readText, keylessIds }) {
  * @returns {string[]} Violations.
  */
 function checkProblems(label, check, ctx) {
+  return [
+    ...checkFieldProblems(label, check),
+    ...(ctx.envIds.has(check.env) ? [] : [`${label}: env ${String(check.env)} is not registered in environments.json`]),
+    ...checkEvidenceProblems(label, check, ctx),
+    ...checkSeamProblems(label, check, ctx.fileExists),
+    ...checkBudgetProblems(label, check),
+  ]
+}
+
+/**
+ * Read a string array, recording one problem when the value is not one.
+ *
+ * @param {unknown} value Candidate array.
+ * @param {string} problem Message for a wrong shape.
+ * @param {string[]} problems Problem accumulator.
+ * @returns {string[] | null} The array, or null when malformed.
+ */
+function stringArrayOrNull(value, problem, problems) {
+  if (isStringArray(value)) return value
+  problems.push(problem)
+  return null
+}
+
+/**
+ * Problems in the `sources` references of one invariant.
+ *
+ * @param {string} id Invariant id for messages.
+ * @param {string[] | null} sources Declared sources.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function invariantSourceProblems(id, sources, fileExists) {
+  return (sources ?? [])
+    .filter((source) => !FINDING.test(source) && !fileExists(source))
+    .map((source) => `${id}: source ${source} is neither a finding id nor an existing file`)
+}
+
+/**
+ * Problems in the `owner` values of one invariant.
+ *
+ * @param {string} id Invariant id for messages.
+ * @param {string[] | null} owner Declared owners.
+ * @returns {string[]} Violations.
+ */
+function invariantOwnerProblems(id, owner) {
+  return (owner ?? [])
+    .filter((name) => !OWNER.test(name))
+    .map((name) => `${id}: owner ${name} must be R<n> or KI`)
+}
+
+/**
+ * Problems a `violated` invariant owes its reader.
+ *
+ * @param {string} id Invariant id for messages.
+ * @param {object} invariant The invariant record.
+ * @param {string[] | null} sources Declared sources.
+ * @param {string[] | null} owner Declared owners.
+ * @returns {string[]} Violations.
+ */
+function invariantStatusProblems(id, invariant, sources, owner) {
+  if (invariant.status !== 'violated') return []
   const problems = []
-  if (!LANES.has(check.lane)) problems.push(`${label}: lane ${String(check.lane)} is not allowed`)
-  if (!STATES.has(check.state)) problems.push(`${label}: state ${String(check.state)} is not allowed`)
-  if (!isNonEmptyString(check.description)) problems.push(`${label}: description is required`)
-  if (check.source !== undefined && !CHECK_SOURCES.has(check.source)) problems.push(`${label}: source ${String(check.source)} is not allowed`)
-  if (check.ki !== undefined && check.ki !== null && !KI_ID.test(String(check.ki))) problems.push(`${label}: ki must be KI-<n> or null`)
-  if (!ctx.envIds.has(check.env)) problems.push(`${label}: env ${String(check.env)} is not registered in environments.json`)
-  if (!isStringArray(check.evidence)) {
-    problems.push(`${label}: evidence must be an array of references`)
-  } else {
-    if (check.state === 'missing' && check.evidence.length > 0) problems.push(`${label}: a missing check cites no evidence`)
-    if (check.state !== 'missing' && check.evidence.length === 0) problems.push(`${label}: a ${check.state} check needs evidence`)
-    for (const ref of check.evidence) problems.push(...evidenceProblems(label, ref, ctx))
-  }
-  if (check.lane === 'seam') {
-    for (const side of ['producer', 'consumer']) {
-      if (!isNonEmptyString(check[side])) problems.push(`${label}: a seam check needs a ${side} module path`)
-      else if (!ctx.fileExists(check[side])) problems.push(`${label}: ${side} ${check[side]} does not exist`)
+  if ((sources ?? []).length === 0) problems.push(`${id}: a violated invariant must cite its finding sources`)
+  if ((owner ?? []).length === 0) problems.push(`${id}: a violated invariant must name its owner`)
+  return problems
+}
+
+/**
+ * Problems in one invariant's checks, including check id uniqueness.
+ *
+ * @param {string} id Invariant id for messages.
+ * @param {unknown} checks Declared checks.
+ * @param {Set<string>} checkIds Check ids seen across the catalog, updated in place.
+ * @param {object} ctx Probes, registered environments, and keyless ids.
+ * @returns {string[]} Violations.
+ */
+function invariantChecksProblems(id, checks, checkIds, ctx) {
+  if (!Array.isArray(checks)) return [`${id}: checks must be an array`]
+  const problems = []
+  for (const [index, check] of checks.entries()) {
+    if (!isObject(check) || !isNonEmptyString(check.id)) {
+      problems.push(`${id}: checks[${index}] id must be a non-empty string`)
+      continue
     }
+    if (checkIds.has(check.id)) problems.push(`${id}/${check.id}: duplicate check id`)
+    checkIds.add(check.id)
+    problems.push(...checkProblems(`${id}/${check.id}`, check, ctx))
   }
-  if (check.lane === 'budget') {
-    const baseline = check.baselineMs
-    if (!isObject(baseline) || Object.keys(baseline).length === 0
-      || !Object.values(baseline).every((ms) => Number.isFinite(ms) && ms > 0)) {
-      problems.push(`${label}: a budget check needs baselineMs with positive measured values`)
-    }
-    if (check.targetMs !== null && !(Number.isFinite(check.targetMs) && check.targetMs > 0)) {
-      problems.push(`${label}: targetMs must be null or a positive number`)
-    }
+  return problems
+}
+
+/**
+ * Problems in one invariant's default-environment coverage.
+ *
+ * @param {string} id Invariant id for messages.
+ * @param {object} invariant The invariant record.
+ * @returns {string[]} Violations.
+ */
+function invariantDefaultProblems(id, invariant) {
+  const checks = Array.isArray(invariant.checks) ? invariant.checks : []
+  const inDefault = checks.filter((check) => isObject(check) && check.env === DEFAULT_ENV)
+  const problems = []
+  if (invariant.status === 'holds' && !inDefault.some((check) => check.state === 'passing')) {
+    problems.push(`${id}: a holds invariant needs a passing check in the ${DEFAULT_ENV} environment`)
   }
+  if (invariant.status !== 'unverified' && inDefault.length === 0) {
+    problems.push(`${id}: no check runs in the ${DEFAULT_ENV} environment`)
+  }
+  return problems
+}
+
+/**
+ * Problems in one invariant.
+ *
+ * @param {string} label Position label for messages.
+ * @param {unknown} invariant The invariant record.
+ * @param {{ invariants: Set<string>, checks: Set<string> }} ids Ids seen across the catalog.
+ * @param {object} ctx Probes and registered environment ids.
+ * @returns {string[]} Violations.
+ */
+function invariantProblems(label, invariant, ids, ctx) {
+  if (!isObject(invariant) || !isNonEmptyString(invariant.id)) return [`${label}: id must be a non-empty string`]
+  const id = invariant.id
+  const problems = []
+  if (ids.invariants.has(id)) problems.push(`${id}: duplicate invariant id`)
+  ids.invariants.add(id)
+  if (!isNonEmptyString(invariant.statement)) problems.push(`${id}: statement is required`)
+  if (!isNonEmptyString(invariant.rationale)) problems.push(`${id}: rationale is required`)
+  if (!STATUSES.has(invariant.status)) problems.push(`${id}: status ${String(invariant.status)} is not allowed`)
+  const sources = stringArrayOrNull(invariant.sources, `${id}: sources must be an array of strings`, problems)
+  const owner = stringArrayOrNull(invariant.owner, `${id}: owner must be an array of R<n> or KI`, problems)
+  problems.push(...invariantSourceProblems(id, sources, ctx.fileExists))
+  problems.push(...invariantOwnerProblems(id, owner))
+  problems.push(...invariantStatusProblems(id, invariant, sources, owner))
+  problems.push(...invariantChecksProblems(id, invariant.checks, ids.checks, ctx))
+  problems.push(...invariantDefaultProblems(id, invariant))
   return problems
 }
 
@@ -167,57 +378,13 @@ function invariantCatalogProblems({ catalog, environments, manifest, fileExists,
   const keylessIds = new Set((manifest?.scenarios ?? [])
     .filter((scenario) => scenario.mode === 'keyless')
     .map((scenario) => scenario.id))
-  const ctx = { fileExists, readText, keylessIds, envIds: env.ids }
   if (!isObject(catalog) || catalog.formatVersion !== 1 || !Array.isArray(catalog.invariants)) {
     return [...problems, 'invariants: formatVersion must be 1 and invariants an array']
   }
-  const invariantIds = new Set()
-  const checkIds = new Set()
+  const ctx = { fileExists, readText, keylessIds, envIds: env.ids }
+  const ids = { invariants: new Set(), checks: new Set() }
   for (const [index, invariant] of catalog.invariants.entries()) {
-    if (!isObject(invariant) || !isNonEmptyString(invariant.id)) {
-      problems.push(`invariants[${index}]: id must be a non-empty string`)
-      continue
-    }
-    const id = invariant.id
-    if (invariantIds.has(id)) problems.push(`${id}: duplicate invariant id`)
-    invariantIds.add(id)
-    if (!isNonEmptyString(invariant.statement)) problems.push(`${id}: statement is required`)
-    if (!isNonEmptyString(invariant.rationale)) problems.push(`${id}: rationale is required`)
-    if (!STATUSES.has(invariant.status)) problems.push(`${id}: status ${String(invariant.status)} is not allowed`)
-    const sources = isStringArray(invariant.sources) ? invariant.sources : null
-    if (sources === null) problems.push(`${id}: sources must be an array of strings`)
-    for (const source of sources ?? []) {
-      if (!FINDING.test(source) && !fileExists(source)) problems.push(`${id}: source ${source} is neither a finding id nor an existing file`)
-    }
-    const owner = isStringArray(invariant.owner) ? invariant.owner : null
-    if (owner === null) problems.push(`${id}: owner must be an array of R<n> or KI`)
-    for (const name of owner ?? []) {
-      if (!OWNER.test(name)) problems.push(`${id}: owner ${name} must be R<n> or KI`)
-    }
-    if (invariant.status === 'violated') {
-      if ((sources ?? []).length === 0) problems.push(`${id}: a violated invariant must cite its finding sources`)
-      if ((owner ?? []).length === 0) problems.push(`${id}: a violated invariant must name its owner`)
-    }
-    if (!Array.isArray(invariant.checks)) {
-      problems.push(`${id}: checks must be an array`)
-      continue
-    }
-    for (const [checkIndex, check] of invariant.checks.entries()) {
-      if (!isObject(check) || !isNonEmptyString(check.id)) {
-        problems.push(`${id}: checks[${checkIndex}] id must be a non-empty string`)
-        continue
-      }
-      if (checkIds.has(check.id)) problems.push(`${id}/${check.id}: duplicate check id`)
-      checkIds.add(check.id)
-      problems.push(...checkProblems(`${id}/${check.id}`, check, ctx))
-    }
-    const inDefault = invariant.checks.filter((check) => isObject(check) && check.env === DEFAULT_ENV)
-    if (invariant.status === 'holds' && !inDefault.some((check) => check.state === 'passing')) {
-      problems.push(`${id}: a holds invariant needs a passing check in the ${DEFAULT_ENV} environment`)
-    }
-    if (invariant.status !== 'unverified' && inDefault.length === 0) {
-      problems.push(`${id}: no check runs in the ${DEFAULT_ENV} environment`)
-    }
+    problems.push(...invariantProblems(`invariants[${index}]`, invariant, ids, ctx))
   }
   return problems
 }
