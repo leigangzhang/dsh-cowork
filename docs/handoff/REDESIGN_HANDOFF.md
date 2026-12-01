@@ -2,7 +2,7 @@
 
 - 日期：2026-11-30
 - 基线：`main` `0252a18`（v0.2.1 内部测试版发布准备合并后）
-- 执行方式：在 DSH 中逐步执行，每步一个工作流、一个 `agent/redesign-r<N>-<slug>` 分支、一个 PR；每步结束后停下，等用户确认后再进入下一步
+- 执行方式：在 DSH 中逐步执行，每步一个工作流、一个 `agent/redesign-<步骤>-<slug>` 分支、一个 PR；每步结束后停下，等用户确认后再进入下一步
 - 相关规则：[AGENTS.md](../../AGENTS.md)、[决策记录规则](../../.agents/notes/README.md)、[testing.md](../testing.md)、[tools/workflow.json](../../tools/workflow.json)
 
 本文件只规定顺序、依赖、通用执行规则和停点。每一步要做什么、怎样才算完成，以对应的决策记录提案为准；不要在这里复述它们的内容。
@@ -78,7 +78,7 @@ flowchart LR
 
 ## 自动执行规则（2026-11-30 用户授权）
 
-本节规定由编排方（Claude，经宿主 web profile 驱动）自动推进各步骤时的规则。
+本节规定由编排方（Claude，经宿主 web profile 驱动）自动执行每一步时的规则；每一步结束仍按本文档的停点等待用户确认。
 
 - **一步一个会话。** 每一步（以及一步内的每个交付阶段）在 dsh-cowork 工作区新建一个会话，不复用旧会话，避免超长上下文。
   - 预设：`cordis`（创造模式）。
@@ -92,8 +92,9 @@ flowchart LR
   1. 改变存储格式或迁移（`src/store/schema.ts`、`src/store/migration.ts`、事件日志格式）；
   2. 改变合并、分支或对 `main` 的写入（`src/domains/isolation/**`、`src/tools/isolation.ts`）；
   3. 改变鉴权或成员校验（`src/panel/api.ts`、`src/panel/inbox-api.ts` 中的检查，以及 `src/domains/requests/authorization-decision.ts`）；
-  4. 放宽或删除任何门禁、检查、断言（`.github/**`、`tools/**`、`tests/guards/**` 中的删除或放宽）；新增检查不算放宽；
+  4. 放宽或删除任何门禁、检查、断言的实现或规则（`.github/**`、`scripts/ci/**`、`scripts/evidence/**`、`tools/**`、`tests/guards/**`、`tests/e2e/**` 中的删除或放宽）；新增检查不算放宽；
   5. 发布与打包（`package.json` 的 `version`、`scripts/release/**`、`.github/workflows/release.yml`）。
+  6. 改变合并授权或门禁规则本身（`AGENTS.md` 的「Manual merge」、本节合并与高敏感定义、`docs/github-workflow.md` 与 `docs/agent-teams.md` 的合并/门禁说明）；此类 PR 必须由用户逐次批准，不得按受权例外合并。
 
   按这个定义，R2 的第 4、5 阶段、R5、R6、R9、R10 以及 R4 的门禁部分，预计需要用户审核。
 - **监控。** 编排方定时检查会话状态和宿主响应。宿主接口持续 60 秒没有响应，或者页面卡死时，视为宿主内存溢出：重启 web profile 后，在新会话中从该步骤最近的停点继续，并在 PR 或结果文档中记录这次中断。

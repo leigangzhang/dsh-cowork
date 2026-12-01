@@ -1,6 +1,6 @@
 # GitHub 协作流程
 
-本文说明一次代码改动如何从本地分支进入 `main`，以及测试、审查、证据检查和人工合并在什么时候发生、由谁执行、覆盖什么范围。PR（Pull Request，拉取请求）是这里的合并入口。内容以 2026-11-17 的 `origin/main` 和仓库当前 GitHub 设置为准。
+本文说明一次代码改动如何从本地分支进入 `main`，以及测试、审查、证据检查和合并在什么时候发生、由谁执行、覆盖什么范围；默认人工路径，`agent/redesign-*` 例外见 [AGENTS.md](../AGENTS.md)。PR（Pull Request，拉取请求）是这里的合并入口。内容以 2026-11-17 的 `origin/main` 和仓库当前 GitHub 设置为准。
 
 本文只讲代码如何通过 GitHub 进入 `main`。插件内部的 topic、work item 与 review request 如何协作，见 [routing.md](routing.md)；测试命令和证据选择见 [testing.md](testing.md)；审查方法见 [code-review](../.agents/skills/code-review/SKILL.md)。
 
@@ -351,7 +351,7 @@ publisher 在评估前先把 `gate-artifact` 写成 `pending`，再用 `success`
 
 实现细节见 [gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[base-recheck.yml](../.github/workflows/base-recheck.yml)。required context 只能有一个 success/decision writer；`base-recheck` 只写 `pending` 和 `action_required`，不写 success。
 
-### 4.8 `main` 规则集与人工合并
+### 4.8 `main` 规则集与合并
 
 `main` 使用名为 `main-pr-gate` 的 GitHub 分支保护规则集（ruleset）。当前设置如下：
 
@@ -371,11 +371,11 @@ publisher 在评估前先把 `gate-artifact` 写成 `pending`，再用 `success`
 | 允许更新分支 | 开启 |
 | 要求线性历史 | 否 |
 
-批准数为 0 表示 GitHub 不会用第二个账号的 `Approve` 来强制独立审查；独立审查由 `review-verdict` 和派生 gate 共同记录。默认由维护者手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
+批准数为 0 表示 GitHub 不会用第二个账号的 `Approve` 来强制独立审查；独立审查由 `review-verdict` 和派生 gate 共同记录。默认维护者手动合并，不使用 auto-merge、merge queue 或 merge train。
 
-已迁移到 pre-merge 模型：不再要求分支包含最新 `main`，改由 `pre-merge` 证明当前 main 的合并结果；`Policy Base` 让旧 gate 在 main 前进后失效。required context 始终是 `gate-artifact` commit status，发布见 §4.7；`base-recheck` 只写 pending 和展示 check 的 action_required；`gate-artifact-v2` 不能被列为 required。
+已迁移到 pre-merge 模型：不再要求分支包含最新 `main`，改由 `pre-merge` 证明当前 main 的合并结果，`Policy Base` 让旧 gate 在 main 前进后失效；required context 始终是 `gate-artifact`，发布见 §4.7；`base-recheck` 只写 pending 和展示 check 的 action_required；`gate-artifact-v2` 不能被列为 required。
 
-规则集能强制 `pr-gate` 和派生 gate 通过，但不能判断测试是否覆盖了目标行为，也不能判断审查者是否认真检查了测试。下面这些内容仍要由审查者和维护者阅读：
+规则集能强制 `pr-gate` 和派生 gate 通过，但不能判断测试覆盖和审查质量；下列内容仍要人工阅读：
 
 - `## Testing` 中的测试设计和实际命令；
 - `Not run` 中未运行项及原因；
@@ -423,7 +423,7 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 - [ ] `pre-merge` 的 base 等于当前 main；ruleset 不再要求分支包含 `origin/main`。
 - [ ] heavy 检查已在该提交上运行，或在 `Not run` 中写明原因。
 - [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/e2e/evidence/<version>.json` 对应当前版本和提交；录制后只有 `docs/**` 或 `README.md` 变化时不需要重录；`test:e2e:live` 和 host-bash 未当作发布证据。
-- [ ] 维护者核对了测试证据和审查结果，然后手动合并，不使用 auto-merge、merge queue 或 merge train。
+- [ ] 默认由维护者核对后手动合并，不使用 auto-merge、merge queue 或 merge train；`agent/redesign-*` 的受权例外按 [AGENTS.md](../AGENTS.md)。
 
 ## 7. 合并之后与发布
 
@@ -490,7 +490,7 @@ stateDiagram-v2
 3. **审查范围包含测试本身。** 审查者不只看实现，还检查测试设计、断言、失败场景测试和 `Not run`，因此可以发现“代码能跑但测试没有验证目标行为”的问题。
 4. **`main` 不靠人工记忆保护。** 直接推送、强制推送、删除分支、未通过测试、未解决对话和旧 base gate 都会被规则集或派生 gate 阻止。
 5. **GitHub 上的基础测试可重复。** Node 版本来自 `.node-version`，依赖使用 `npm ci`，GitHub Actions 固定到具体版本，`pr-gate` 只读仓库内容且不使用 secret。
-6. **人工合并保留最终决定权。** GitHub 自动合并、merge queue 和 merge train 仍然关闭，维护者仍可检查测试证据；例外见 [AGENTS.md](../AGENTS.md)。
+6. **合并决定权与受权例外。** 默认由维护者核对测试证据后合并，GitHub 自动合并、merge queue 和 merge train 仍然关闭；`agent/redesign-*` 的受权例外见 [AGENTS.md](../AGENTS.md)。
 7. **文档改动有单独测试范围。** docs-only 只跑 `npm run check`，不再重复执行全部测试；review 仍然存在。
 8. **E2E 证据绑定版本和运行时变更。** `npm run check` 会拒绝版本不符、场景缺失或录制后运行时文件变化的证据；`docs/**` 和 `README.md` 不触发重录。
 9. **合并后自动清理来源分支。** 减少遗留分支，规则集同时阻止删除 `main`。
