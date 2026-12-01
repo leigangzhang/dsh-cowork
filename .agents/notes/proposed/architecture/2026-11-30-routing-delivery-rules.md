@@ -37,7 +37,7 @@ Class: architecture
    
    第 3 层模型兜底保持不变，只在 1–3 个候选分不出高下时使用，其结果仍需满足上述阈值才能直接投递。
 5. **主题内的需求漂移（H7）。** topic 预设增加一条：用户在主题里提出与本主题 `scope` 明显无关的新工作时，先建议用户回到 master 发起，或者由主题调用 `cowork_topic_create` 新建；不要默默承接。
-6. **误投的补救。** 面板已有的改投路由 `/api/cowork.route.move` 在目标主题尚未开始处理该消息时，撤回原投递，再投到新主题。是否能撤回，取决于宿主是否支持取消排队中的 prompt，由 R0 补充探针确认；如果不支持，改投时在原主题中追加一条「该需求已改投，请忽略」的说明。
+6. **误投的补救。** 面板已有的改投路由 `/api/cowork.route.move` 在目标主题尚未开始处理该消息时，撤回原投递，再投到新主题。R0 P7 已确认宿主提供 `session/updateQueue`（`action.kind = "remove"`）：插件投递时自己生成的 `requestId` 就是排队消息的 `source.rpcId`，从 `session/projections` 或 `session/list` 的 `values.inbox.next-turn` 按它找到 `id` 后即可撤回；被撤回的消息不会进入模型调用。只有已经离开 pending 的消息撤不回来（`session/queue-item-not-found`），这种情况才在原主题中追加一条「该需求已改投，请忽略」的说明。
 
 ## Alternatives considered
 
@@ -55,6 +55,7 @@ Class: architecture
 - [A4] 主题交接后，改动路径的公共前缀被合并进 `ownedPaths`；下一条涉及这些路径的需求在第 2 层命中该主题 — `tests`
 - [A5] keyless E2E 新增 `route-unrelated-intent`：连续两条无关需求产生两个主题，第一个主题不会收到第二条需求 — `e2e`
 - [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-ROUTE-1`、`INV-ROUTE-2` 由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
+- [A7] 改投在目标主题尚未处理该消息时撤回原投递（按 `requestId` 定位排队项，`session/updateQueue` 的 `remove`），被撤回的消息没有进入模型调用；消息已被领走时撤回失败，改为在原主题追加说明 — `tests`
 
 ## Risks
 
@@ -67,4 +68,4 @@ Class: architecture
 1. 删除 `last-route` 分支、焦点改为加分项，并完成迁移。
 2. 新建主题时必须带画像，画像随交接更新。
 3. 先判断后投递，以及 master 预设的配套措辞。
-4. 主题内需求漂移的预设措辞；改投时的撤回或补充说明（取决于探针结论）。
+4. 主题内需求漂移的预设措辞；改投时用 `session/updateQueue` 撤回，撤回失败时追加说明。

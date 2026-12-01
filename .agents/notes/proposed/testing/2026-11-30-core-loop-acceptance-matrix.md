@@ -60,7 +60,7 @@ R2–R7 会改动存储、模块边界、评审和合并。没有一张按分支
 
 ## Risks
 
-- `restart-recovery` 需要在 E2E 中重启宿主进程。如果 E2E 框架只能在一个宿主实例内运行，这个场景要先扩展 `tests/e2e/support/`，成本会高于其他两个。届时可以把它拆成后续交付，矩阵里先标 `level: none`。
+- `restart-recovery` 需要在 E2E 中重启宿主进程。R0 P6 已确认改动清单：`scripts/evidence/dsh-host-session.mjs`（保留 `tempRoot` 与已安装的插件，重新 spawn 并重新取 origin/cookie）、`tests/e2e/support/host-client.mjs`（重启后端口与 token 会变，客户端要重新绑定）、`tests/e2e/support/context.mjs`（暴露 `restartHost()`）、`scripts/evidence/e2e.mjs`（重启纳入场景失败与清理路径）。fixture 与临时 `DSH_HOME` 都保留，脚本化模型连接不需要重建；不需要重写 runner 的启动/停止约定。
 - 只要场景依赖 keyless 脚本化模型，就仍然证明不了真实模型的路由质量（KI-36）。矩阵只记录确定性路径。
 - 当矩阵行数超过 40 行，或 R3 让矩阵可以脱离宿主运行时，重新评估矩阵的形态。
 
@@ -69,4 +69,4 @@ R2–R7 会改动存储、模块边界、评审和合并。没有一张按分支
 1. 建矩阵和守卫，只引用现有证据，空缺标 `none`。
 2. 写入个人主页项目的观察。
 3. 补 `route-resolved-match` 和 `merge-conflict`。
-4. 补 `restart-recovery`；如果框架不支持重启，就把这一行保留为 `none` 并登记 KI。
+4. 补 `restart-recovery`（按 R0 P6 的改动清单扩展 `tests/e2e/support/` 与 runner）。
