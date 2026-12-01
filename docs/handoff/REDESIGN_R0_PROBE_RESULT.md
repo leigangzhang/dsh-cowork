@@ -68,7 +68,7 @@ refusing to run the command unconfined. ... Runner failure: sandbox-exec: sandbo
 
    这是探针进程被外层（本 agent 会话）沙箱包住的后果，不是产品在普通部署下的行为；外层换成更宽权限的同一命令后，内层宿主正常启用 workspace-write。
 
-2. 在外层更宽的一次运行里，同样的三次 bash 写入全部成功：`inside=exists:true isError:false`、`mainRepoRoot=exists:true isError:false`、`tempRoot=exists:true isError:false`。原因如上：该 fixture 仓库整体位于 `/tmp`。
+2. 在外层更宽的一次运行里，同样的三次 bash 写入全部成功：`inside=exists:true isError:false`、`mainRepoRoot=exists:true isError:false`、`tempRoot=exists:true isError:false`。原因如上：该 fixture 仓库整体位于 `/tmp`。（该次运行的报告文件随后被普通环境的运行覆盖，原始输出没有保留；用同一脚本复跑即可重现，前提是外层进程具备更宽的文件权限。）
 3. 文件 fence 的对照结果：topic clone 内写入成功；fixture 主仓库根（`/tmp`）写入成功；**非临时路径**（探针工作树内）被拒绝：
 
 ```text
