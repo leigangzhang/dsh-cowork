@@ -1,0 +1,90 @@
+# 核心重构（R0–R13 与验证框架）总交接
+
+- 日期：2026-11-30
+- 基线：`main` `0252a18`（v0.2.1 内部测试版发布准备合并后）
+- 执行方式：在 DSH 中逐步执行，每步一个工作流、一个 `agent/redesign-r<N>-<slug>` 分支、一个 PR；每步结束后停下，等用户确认后再进入下一步
+- 相关规则：[AGENTS.md](../../AGENTS.md)、[决策记录规则](../../.agents/notes/README.md)、[testing.md](../testing.md)、[tools/workflow.json](../../tools/workflow.json)
+
+本文件只规定顺序、依赖、通用执行规则和停点。每一步要做什么、怎样才算完成，以对应的决策记录提案为准；不要在这里复述它们的内容。
+
+## 目标
+
+把「需求 → 主题 → 隔离执行 → 评审 → 合并决定」这条闭环，变成一个可以脱离宿主验证、能经受重启和并发的核心，同时降低每次改动的流程成本。产品范围基本不变，只有一处有意的原则调整：按用户 2026-11-30 的决定，插件在用户验收通过并明确发起后，可以把主题分支合并到 `main`（R9）；合并仍不是自动的，冲突时中止合并、保持 `main` 不变。「数据留在仓库内」不变。
+
+## 步骤与依据
+
+| 步骤 | 内容 | 依据 | 详细交接 |
+|---|---|---|---|
+| R0 | 宿主与沙箱探针 | 无决策记录；结论写进结果文档，并按需修改 R4、R7、R8、R9 提案 | [REDESIGN_R0_PROBE_HANDOFF.md](REDESIGN_R0_PROBE_HANDOFF.md) |
+| F | 以产品不变量为先的验证框架：不变量目录、真实默认环境、接缝检查、live 回放、发现回流 | [testing 提案](../../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md) | R0 完成后编写；R1 是它的第 1、2 阶段 |
+| R1 | 核心闭环验收矩阵 | [testing 提案](../../.agents/notes/proposed/testing/2026-11-30-core-loop-acceptance-matrix.md) | [REDESIGN_R1_ACCEPTANCE_HANDOFF.md](REDESIGN_R1_ACCEPTANCE_HANDOFF.md) |
+| R2 | 事件日志作为事实来源 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md) | R1 完成后编写 |
+| R3 | 宿主无关核心、宿主端口、CLI | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-host-free-core-and-cli.md) | R2 第 2 阶段后编写 |
+| R4 | 用户验收门禁与手动 AI 复核 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md) | R0、R1 完成后编写 |
+| R5 | 跨进程合并锁 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-cross-process-merge-queue.md) | R1 完成后编写 |
+| R6 | 证据与版本号解绑、heavy 按宿主集成面收窄 | [process 提案](../../.agents/notes/proposed/process/2026-11-30-risk-tiered-gates.md) | R1 完成后编写 |
+| R7 | client bundle 压缩与按需加载 | [simplification 提案](../../.agents/notes/proposed/simplification/2026-11-30-client-bundle-slimming.md) | R0 完成后编写 |
+| R8 | 路由先判断后投递，去掉「最近一次路由」 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md) | R1 完成后编写 |
+| R9 | 每个主题一个独立分支，验收后合并到 main | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md) | R0、R1 完成后编写 |
+| R10 | 面板操作以用户身份执行 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-inbox-user-actor.md) | F 完成后编写 |
+| R11 | 面板的主题和收件箱自动更新 | [feature 提案](../../.agents/notes/proposed/feature/2026-11-30-panel-live-updates.md) | F 完成后编写 |
+| R12 | 预设由能力清单生成，master 每轮看到权威状态 | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md) | R9 完成后编写 |
+| R13 | 用户输入的投递契约（含讨论串回复修复） | [architecture 提案](../../.agents/notes/proposed/architecture/2026-11-30-user-input-delivery-contract.md) | F 完成后编写 |
+
+## 顺序与依赖
+
+```mermaid
+flowchart LR
+  R0[R0 探针] --> F[F 验证框架]
+  F --> R1[R1 验收矩阵]
+  R1 --> R6[R6 门禁]
+  R1 --> R8[R8 路由]
+  R0 --> R9[R9 主题分支]
+  R1 --> R9
+  R9 --> R4[R4 用户验收]
+  R5[R5 合并锁] --> R9
+  R1 --> R2[R2 事件日志]
+  R2 --> R3[R3 核心与 CLI]
+  R0 --> R7[R7 bundle]
+  F --> R10[R10 面板身份]
+  F --> R13[R13 投递契约]
+  F --> R11[R11 面板更新]
+  R9 --> R12[R12 能力一致的预设]
+  R2 -. 事件来源 .-> R11
+```
+
+建议的执行顺序：R0 → F（含 R1）→ R6 → R8 → R13 → R10 → R5 → R9 → R4 → R12 → R11 → R2 → R3 → R7。
+
+- **F 放在所有修复之前**：先把「系统对用户承诺了什么」登记成不变量，并如实标出哪些已被违反；之后每个修复步骤都以让对应不变量转为 `holds` 作为验收。F 只建立框架和检查，不修复行为。
+- **R6 紧随其后**：后面每一步都要付流程成本，先降下来。
+- **R8、R9、R4 是用户能直接感受到的闭环问题**（误投、无法合并、评审挂起），排在基础设施之前。
+- **R13、R10 紧跟 R8**：用户消息被吞（讨论串回复）和卡片无法处理是最直接的体验缺陷，改动也最局部。
+- **R12 跟在 R9、R4 之后**：预设要描述的合并和验收规则，在这两步之后才稳定；能力清单可以先建，句子最后定稿。
+- **R11 可以先用 store 写入作为事件来源**，R2 落地后再切换到事件日志。
+- **R5 先于 R9**：R9 开始由插件合并到 `main`，合并必须在跨进程锁内进行。
+- **R4 跟在 R9 之后**：验收的对象是主题分支，R4 第 1 阶段（门禁改为用户结论）也可以与 R9 并行。R4 的检查附件和手动复核（第 3、4 阶段）可以等 R3 的 `fs-port`。
+- **R2 先于 R3**：CLI 读的是事件视图，不需要先读 `index.json`、后面再改。
+- **R7 与其他步骤没有代码耦合**，可以在任何两步之间插入。
+
+## 每一步的通用规则
+
+1. **开工前**：读这一步的决策记录提案和详细交接；确认 `main` 的最新提交，按 [pre-push-checks](../../.agents/skills/pre-push-checks/SKILL.md) 的要求运行 `npm run change-scope -- --base <verified-base>`。
+2. **提案是可以修改的。** 执行中发现提案里的事实不成立（例如探针推翻了某个假设），就在同一个 PR 中修改提案，并在 PR 描述里说明修改了什么、依据是什么。提案落地之后就不能再改。
+3. **落地即改写。** 交付这一步的 PR 同时把提案移到 `.agents/notes/implemented/<class>/`，并按 [决策记录规则](../../.agents/notes/README.md) 第 4 条改写（`## Proposal` → `## Decision`，验收条目 id 保留在 `## Testing` 中）。
+4. **结果文档。** 每一步交付时写 `docs/handoff/REDESIGN_R<N>_RESULT.md`（探针等带主题后缀的步骤按该步交接写明的文件名）：实际做了什么、哪些验收条目由哪条命令证明、哪些没有运行以及原因、对后续步骤有什么影响。同时在 [docs/handoff/README.md](README.md) 中登记。
+5. **已知问题同步。** 一步交付后，被关闭的 KI 从 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) 中删除，证据写进结果文档；部分缓解的 KI 更新状态列。
+6. **检查。** 按 [AGENTS.md](../../AGENTS.md)「Run relevant checks locally」中改动面对应的命令运行，只报告真正运行过的命令。PR 打开后启动独立评审；有新提交，就需要新的评审结论。
+7. **停点。** PR 合并后停下，向用户汇报结果文档的链接和下一步的建议，等待确认。
+
+## 何时整体停止
+
+出现以下任一情况，停止当前步骤，并向用户说明原因，不要自行调整方向：
+
+- 某个门禁在如实的证据下无法通过（按 AGENTS.md「Closing the gate」处理）。
+- R0 的结论推翻了某个提案的核心前提，并且无法通过修改提案来挽回。例如宿主既不允许子目录作为工作区，也不限制 bash 的写入范围，R4 第 6 点（手动复核在一次性 checkout 中运行）就无法实现。
+- 一步的实际改动范围明显超出提案的 `## Delivery stages`（例如 R3 需要移动目录才能成立）。
+
+## 开放问题（需要用户决定）
+
+- **范围的归宿。** 按 AGENTS.md 规则，产品范围和里程碑由 PLAN 承载。本次重构不新增产品范围，所以暂时以本交接和七条提案作为依据。如果需要新的 PLAN（例如 `docs/PLAN-V0.3.md`），要同步更新 [publish.json](../publish.json) 和 [kinds.json](../kinds.json)，并在 R1 开始前完成。
+- **个人主页项目的观察记录。** 从数据和日志中能看到的部分，已经整理在 [REDESIGN_R1_HOMEPAGE_RECON.md](REDESIGN_R1_HOMEPAGE_RECON.md)。界面、交互和性能方面的问题，等真实宿主测试后再补充到同一份记录中。
