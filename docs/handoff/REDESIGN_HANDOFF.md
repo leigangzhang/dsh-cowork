@@ -78,7 +78,7 @@ flowchart LR
 
 ## 自动执行规则（2026-11-30 用户授权）
 
-本节规定由编排方（Claude，经宿主 web profile 驱动）自动推进各步骤时的规则。人工执行时同样适用。
+本节规定由编排方（Claude，经宿主 web profile 驱动）自动推进各步骤时的规则。
 
 - **一步一个会话。** 每一步（以及一步内的每个交付阶段）在 dsh-cowork 工作区新建一个会话，不复用旧会话，避免超长上下文。
   - 预设：`cordis`（创造模式）。
@@ -90,13 +90,15 @@ flowchart LR
 - **合并。** 满足以下全部条件，并且不属于高敏感改动时，自动合并；否则停下来等用户审核：
   - `pr-gate` 和 `gate-artifact` 为绿；
   - 独立评审结论为通过，且没有未关闭的发现。
+
+  本工作流的合并由用户 2026-11-30 明确授权，属于 [AGENTS.md](../../AGENTS.md)「Manual merge」的受权例外，不引入 auto-merge 机制；其他改动仍手动合并。产品自身的主题分支合并行为不变（见「目标」）。
 - **高敏感改动。** 满足以下任一条即属于高敏感：
   1. 改变存储格式或迁移（`src/store/schema.ts`、`src/store/migration.ts`、事件日志格式）；
   2. 改变合并、分支或对 `main` 的写入（`src/domains/isolation/**`、`src/tools/isolation.ts`）；
-  3. 改变鉴权或成员校验（`src/panel/*auth*`、`src/panel/inbox-api.ts` 中的校验）；
+  3. 改变鉴权或成员校验（`src/panel/api.ts`、`src/panel/inbox-api.ts` 中的检查，以及 `src/domains/requests/authorization-decision.ts`）；
   4. 放宽或删除任何门禁、检查、断言（`.github/**`、`tools/**`、`tests/guards/**` 中的删除或放宽）；新增检查不算放宽；
   5. 发布与打包（`package.json` 的 `version`、`scripts/release/**`、`.github/workflows/release.yml`）。
-  
+
   按这个定义，R2 的第 4、5 阶段、R5、R6、R9、R10 以及 R4 的门禁部分，预计需要用户审核。
 - **监控。** 编排方定时检查会话状态和宿主响应。宿主接口持续 60 秒没有响应，或者页面卡死时，视为宿主内存溢出：重启 web profile 后，在新会话中从该步骤最近的停点继续，并在 PR 或结果文档中记录这次中断。
 - **汇报。** 发现问题及时汇报。遇到阻塞性问题（门禁无法如实通过、探针推翻了某个提案的核心前提、高敏感改动等待审核）时停下，等待用户审核。
