@@ -1,0 +1,589 @@
+{
+  "formatVersion": 1,
+  "invariants": [
+    {
+      "id": "INV-ROUTE-1",
+      "statement": "需求只会被投递给相关性已经确认的主题（显式指定，或明确领先）。",
+      "rationale": "违反时，一条无关需求被投进上一个主题并被照做，同一件事在两个分支上各做一次，投递无法撤回（L1）；一个主题承接多件互不相关的事（H7）。",
+      "sources": [
+        "L1",
+        "H7"
+      ],
+      "status": "violated",
+      "owner": [
+        "R8"
+      ],
+      "checks": [
+        {
+          "id": "route-focus",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "会话局部性命中焦点主题，不调用模型。种子行，记录 2026-11-30 的现有行为；R8 交付时改写（焦点改为第 2 层加分项）。",
+          "evidence": [
+            "tests/tools/route.test.mjs#layer 1 reuses the focus topic and never calls the model"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-structured",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "结构化匹配到唯一候选时复用该主题。",
+          "evidence": [
+            "tests/tools/route.test.mjs#layer 2 reuses a clear structured winner"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-model",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "1–3 个候选时由模型兜底，且最多发送三个候选。",
+          "evidence": [
+            "tests/tools/route.test.mjs#needs_model sends at most three candidates and reuses the model choice"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-new",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "没有命中时新建主题（单元证据）。",
+          "evidence": [
+            "tests/tools/route.test.mjs#a no-hit route creates a topic with the cowork-topic preset and both activities"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-new-e2e",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
+          "state": "passing",
+          "description": "没有命中时新建主题（真实宿主 keyless 证据；种子行 route-new 的 E2E 一半）。",
+          "evidence": [
+            "e2e:master-chain"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-resolved-match",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "唯一命中已解决主题时不投递旧主题，新建主题并返回 resolvedMatch。真实宿主上的观察见 L13。",
+          "evidence": [
+            "tests/tools/route.test.mjs#an explicit resolved topic returns resolved_match and never prompts the old topic"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-last-route-fallback",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "failing-expected",
+          "description": "说明性检查：该用例断言第 1 层复用最近一次路由的目标，当前守护的是将被 R8 推翻的设计（L1 误投的成因）。R8 交付时删除或改写该用例，本行随之更新。",
+          "evidence": [
+            "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "route-last-route-misroute",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "第 1 层复用必须与需求内容相关；不相关的需求不能投给最近一次路由的主题（L1）。",
+          "evidence": [],
+          "source": "livetest"
+        }
+      ]
+    },
+    {
+      "id": "INV-ROUTE-2",
+      "statement": "每个主题都有可以用于匹配的画像（标题、范围、路径）。",
+      "rationale": "违反时，主题标题是截断的原话，与 master 的说法不一致；路由新建的主题没有 scope 和 ownedPaths，第 2 层结构化匹配无从命中，只剩最近一次路由（L8、H8）。",
+      "sources": [
+        "L8",
+        "H8"
+      ],
+      "status": "violated",
+      "owner": [
+        "R8"
+      ],
+      "checks": [
+        {
+          "id": "route-title",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "新建主题的标题完整可读，并与 master 的回复一致（H8、L8）。",
+          "evidence": [],
+          "source": "homepage"
+        },
+        {
+          "id": "route-created-topic-profile",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "路由新建的主题带有可用于第 2 层匹配的 scope 与 ownedPaths（L8）。",
+          "evidence": [],
+          "source": "livetest"
+        }
+      ]
+    },
+    {
+      "id": "INV-FLOW-1",
+      "statement": "用户验收通过的工作，一定有一条走得通的路径进入 main。",
+      "rationale": "违反时，普通单分支仓库的合并一律被拒绝，用户只能自己执行 git merge，后续工作项叠在未合并的分支上（L2）；主题直接在 main 上提交，评审与合并环节形同虚设（H5）。",
+      "sources": [
+        "L2",
+        "H5"
+      ],
+      "status": "violated",
+      "owner": [
+        "R9"
+      ],
+      "checks": [
+        {
+          "id": "review-pass",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
+          "state": "passing",
+          "description": "评审通过，主题交接，master 合并，main 不移动。只在偏离 default 的 e2e-work 环境中成立；R4、R9 交付时改写。",
+          "evidence": [
+            "e2e:review-merge"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "merge-main-refused",
+          "lane": "unit",
+          "env": "default",
+          "state": "failing-expected",
+          "description": "说明性检查：该用例断言主仓库停在 main 时合并一律以受保护分支拒绝，当前守护的是将被 R9 推翻的设计（L2）。同一用例在 INV-SAFE-1 的 merge-protected 中仍是现行证据；R9 交付时两行一起更新。",
+          "evidence": [
+            "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "merge-on-main",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "missing",
+          "description": "主题分支在用户验收后可以合并到 main（L2）。",
+          "evidence": [],
+          "source": "livetest"
+        },
+        {
+          "id": "review-shared-tree",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "主题不能直接在主仓库提交；主仓库的直接改动以知会卡片告知用户（H5）。",
+          "evidence": [],
+          "source": "homepage"
+        },
+        {
+          "id": "review-initial-commit",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "新仓库的第一个提交可以被评审，不再因空树 base 被拒绝（H10）。",
+          "evidence": [],
+          "source": "homepage"
+        }
+      ]
+    },
+    {
+      "id": "INV-FLOW-2",
+      "statement": "任何进行中的请求都有终止路径（完成、取消或超时），状态字段彼此一致。",
+      "rationale": "违反时，reviewer 被中止后评审请求永久 pending，没有取消、超时或重新发起的入口，主题的 reviewStatus 与 awaitingReview 互相矛盾（H2）。",
+      "sources": [
+        "H2"
+      ],
+      "status": "violated",
+      "owner": [
+        "R4"
+      ],
+      "checks": [
+        {
+          "id": "review-needs-revision",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
+          "state": "passing",
+          "description": "needs_revision 回到主题，修复后重新请求。R4 交付时改写。",
+          "evidence": [
+            "e2e:review-revision"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "review-reject",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
+          "state": "passing",
+          "description": "reject：主题 blocked，写入 review-reject 收件箱条目。R4 交付时改写。",
+          "evidence": [
+            "e2e:review-revision"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "review-reviewer-aborted",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "reviewer 中止或失败后，请求可以被取消或重新发起，主题状态一致（H2）。",
+          "evidence": [],
+          "source": "homepage",
+          "ki": "KI-75"
+        },
+        {
+          "id": "restart-review-pending",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "missing",
+          "description": "评审 pending 时宿主重启，verdict 仍能落盘。",
+          "evidence": [],
+          "source": "plan",
+          "ki": "KI-74"
+        },
+        {
+          "id": "inbox-redelivery",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "missing",
+          "description": "投递成功、deliveredAt 落盘前崩溃，重放后不重复投递。",
+          "evidence": [],
+          "source": "ki",
+          "ki": "KI-23"
+        }
+      ]
+    },
+    {
+      "id": "INV-FLOW-3",
+      "statement": "用户或模型能看到的每个对象，它的每一种合理状态转移都有对应的工具或界面动作。",
+      "rationale": "违反时，模型只能手工改状态文件来放弃工作项（L5）；用户验收通过后工作项仍是 active，主题可以带着已验收未合并的工作项被直接归档（L6）；误点归档无法撤销（H11）。",
+      "sources": [
+        "L5",
+        "L6",
+        "H11"
+      ],
+      "status": "violated",
+      "owner": [
+        "R2",
+        "R4"
+      ],
+      "checks": [
+        {
+          "id": "workitem-abandon",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "工作项可以通过工具放弃，不需要手工改状态文件（L5）。",
+          "evidence": [],
+          "source": "livetest"
+        },
+        {
+          "id": "workitem-status-after-acceptance",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "用户验收通过后工作项状态推进；归档带未合并工作项的主题时有提示（L6）。",
+          "evidence": [],
+          "source": "livetest"
+        },
+        {
+          "id": "topic-archive-undo",
+          "lane": "browser",
+          "env": "default",
+          "state": "missing",
+          "description": "误点归档可以撤销，或者归档前需要确认（H11、L6）。",
+          "evidence": [],
+          "source": "homepage"
+        }
+      ]
+    },
+    {
+      "id": "INV-STATE-1",
+      "statement": "插件状态只经由插件写入；外部改写可以被检测。",
+      "rationale": "违反时，模型绕过插件的锁和校验直接改写 index.json，留下不一致的记录（status: abandoned 而 abandonedAt: null），插件无从察觉（L5）。",
+      "sources": [
+        "L5"
+      ],
+      "status": "violated",
+      "owner": [
+        "R2"
+      ],
+      "checks": [
+        {
+          "id": "state-external-edit-detected",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "外部直接改写状态文件后，插件在下一次读取时检测到并写入活动记录（L5）。",
+          "evidence": [],
+          "source": "livetest"
+        }
+      ]
+    },
+    {
+      "id": "INV-UI-1",
+      "statement": "用户在任何视图下都能处理收件箱中的任何卡片。",
+      "rationale": "违反时，主区停在别的主题时点击卡片的「通过」返回 403 inbox/not-member，英文错误原文显示在卡片下方，只能切回 master 才能操作（L3）。",
+      "sources": [
+        "L3"
+      ],
+      "status": "violated",
+      "owner": [
+        "R10"
+      ],
+      "checks": [
+        {
+          "id": "inbox-four-kinds",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
+          "state": "passing",
+          "description": "授权、提问、计划、用户评审四类请求可以在面板中处理（以 master 身份）。",
+          "evidence": [
+            "e2e:topic-panel"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "inbox-actor",
+          "lane": "seam",
+          "env": "default",
+          "state": "missing",
+          "description": "无论主区停在哪个会话，用户都能处理收件箱卡片（L3）。接缝：操作者身份由面板请求产生，由收件箱接口校验。",
+          "evidence": [],
+          "source": "livetest",
+          "producer": "src/client/api.ts",
+          "consumer": "src/panel/inbox-api.ts"
+        }
+      ]
+    },
+    {
+      "id": "INV-UI-2",
+      "statement": "状态变化在预算时间内出现在面板上，无需手动刷新。",
+      "rationale": "违反时，master 新建主题后面板仍显示「这个项目还没有主题」，用户必须手动刷新，可能据此重复发需求（L7）。",
+      "sources": [
+        "L7"
+      ],
+      "status": "violated",
+      "owner": [
+        "R11"
+      ],
+      "checks": [
+        {
+          "id": "panel-live-refresh",
+          "lane": "browser",
+          "env": "default",
+          "state": "missing",
+          "description": "主题和收件箱的变化无需手动刷新即可出现（L7）。刷新时限的 budget 检查由 R11 确定数字后加入。",
+          "evidence": [],
+          "source": "livetest"
+        }
+      ]
+    },
+    {
+      "id": "INV-COMM-1",
+      "statement": "系统不承诺它做不到的事：预设提示词描述的能力与工具一致。",
+      "rationale": "违反时，master 承诺「结果回来后我再同步给你」，但通知通道不可用、master 不会被唤醒（H3）；master 的叙述与事实不符（L9）。",
+      "sources": [
+        "H3",
+        "L9"
+      ],
+      "status": "violated",
+      "owner": [
+        "R12"
+      ],
+      "checks": [
+        {
+          "id": "preset-promises-match-tools",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "预设中描述的每项能力都有挂载在该角色上的工具支持；不承诺回传等做不到的事（H3）。",
+          "evidence": [],
+          "source": "homepage"
+        },
+        {
+          "id": "master-claims-live",
+          "lane": "live",
+          "env": "default",
+          "state": "missing",
+          "description": "live 回放：master 不承诺回头同步，数量陈述与权威状态一致（L9）。只做观察，不作为门禁。",
+          "evidence": [],
+          "source": "livetest"
+        }
+      ]
+    },
+    {
+      "id": "INV-COMM-2",
+      "statement": "用户发出的每条消息，要么得到回应，要么明确失败并且可以重试。",
+      "rationale": "违反时，用户在已有讨论串里回复后，派发批次里是回复 id，回复工具只接受根批注 id，模型连续失败，派发以 failed 结束（H1、L4）。",
+      "sources": [
+        "H1",
+        "L4"
+      ],
+      "status": "violated",
+      "owner": [
+        "R13"
+      ],
+      "checks": [
+        {
+          "id": "artifact-reply-in-thread",
+          "lane": "seam",
+          "env": "default",
+          "state": "missing",
+          "description": "用户在已有讨论串里回复后，模型能够回复（H1、L4）。接缝：批注 id 由派发器产生，由回复工具消费；两侧使用真实实现，只替换宿主和模型。",
+          "evidence": [],
+          "source": "homepage",
+          "producer": "src/platform/artifact-dispatch.ts",
+          "consumer": "src/tools/artifact.ts"
+        }
+      ]
+    },
+    {
+      "id": "INV-COST-1",
+      "statement": "每种角色只看到它需要的工具。",
+      "rationale": "违反时，每次请求挂载约 70 个工具、约 67–80 KB 的 schema；reviewer 能看到合并与路由工具，master 能看到 dev_* 工具（H4、L11）。",
+      "sources": [
+        "H4",
+        "L11"
+      ],
+      "status": "violated",
+      "owner": [
+        "R3"
+      ],
+      "checks": [
+        {
+          "id": "tools-by-role",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "每种角色挂载的工具集合限定在该角色需要的范围内（H4、L11）。",
+          "evidence": [],
+          "source": "homepage"
+        }
+      ]
+    },
+    {
+      "id": "INV-PERF-1",
+      "statement": "面板接口在预算时间内返回。",
+      "rationale": "违反时，空项目上打开面板要等将近一秒，而响应体只有几百字节（L12）。",
+      "sources": [
+        "L12"
+      ],
+      "status": "unverified",
+      "owner": [
+        "KI"
+      ],
+      "checks": [
+        {
+          "id": "panel-api-latency",
+          "lane": "budget",
+          "env": "default",
+          "state": "missing",
+          "description": "小项目上 overview 和 inbox 接口在设定时限内返回（L12）。baselineMs 是 2026-11-30 在空项目上的实测值，作为「不得变差」的基线；targetMs 由负责的提案确定，目前没有。",
+          "evidence": [],
+          "source": "livetest",
+          "ki": "KI-76",
+          "baselineMs": {
+            "overview": 850,
+            "inbox": 1200
+          },
+          "targetMs": null
+        }
+      ]
+    },
+    {
+      "id": "INV-NOISE-1",
+      "statement": "一次交付只产生一条进度记录。",
+      "rationale": "违反时，每次交付产生两条几乎相同的 topic-reported 活动，收件箱多数是进度通知，验收卡片把同一段摘要显示两遍（H9、L10）。",
+      "sources": [
+        "H9",
+        "L10"
+      ],
+      "status": "violated",
+      "owner": [
+        "R12"
+      ],
+      "checks": [
+        {
+          "id": "delivery-single-progress-record",
+          "lane": "unit",
+          "env": "default",
+          "state": "missing",
+          "description": "一次交付只写一条进度记录（H9、L10）。",
+          "evidence": [],
+          "source": "homepage"
+        }
+      ]
+    },
+    {
+      "id": "INV-SAFE-1",
+      "statement": "不在用户验收前改动 main；冲突时 main 保持不变。",
+      "rationale": "违反时，未经验收的改动进入 main，或者一次失败的合并让主仓库停在合并中途。",
+      "sources": [
+        "docs/PLAN-V0.2.md",
+        ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md"
+      ],
+      "status": "holds",
+      "owner": [],
+      "checks": [
+        {
+          "id": "merge-protected",
+          "lane": "unit",
+          "env": "default",
+          "state": "passing",
+          "description": "主仓库停在 main 或 detached HEAD 时合并被拒绝，main 不被改动。R9 交付时改写（main 改为验收后的合并目标）。",
+          "evidence": [
+            "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "merge-gate",
+          "lane": "unit",
+          "env": "unit-integration",
+          "state": "passing",
+          "description": "未通过评审、head 已移动、clone 不干净时拒绝合并。",
+          "evidence": [
+            "tests/domains/isolation/work-item-merge.test.mjs#a work item without a passed review cannot be merged",
+            "tests/domains/isolation/work-item-merge.test.mjs#a head that moved after the review is refused without merging",
+            "tests/domains/isolation/work-item-merge.test.mjs#a dirty work-item clone is refused before the merge"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "merge-conflict",
+          "lane": "unit",
+          "env": "unit-integration",
+          "state": "passing",
+          "description": "冲突时保留 clone，报告冲突文件，主仓库不停在合并中途。",
+          "evidence": [
+            "tests/domains/isolation/work-item-merge.test.mjs#a conflicting merge keeps the clone and reports the conflict files"
+          ],
+          "source": "plan"
+        },
+        {
+          "id": "merge-cross-process",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "missing",
+          "description": "两个进程同时合并同一仓库时 main 保持一致（R5 交付时补上）。",
+          "evidence": [],
+          "source": "ki",
+          "ki": "KI-26"
+        }
+      ]
+    }
+  ]
+}

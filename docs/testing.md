@@ -19,6 +19,8 @@ One home for how dsh-cowork decides that something is verified.
 
 A same-process value is not evidence for a cross-process claim: session waking, workspace attach, and worktree merge need a real DSH run; host smoke proves loading, not transactions.
 
+User-facing promises live in the [invariant catalog](../tests/acceptance/invariants.json) with its [environments](../tests/acceptance/environments.json); [invariants.test.mjs](../tests/guards/invariants.test.mjs) enforces the [framework](../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md) rules.
+
 ## Coverage contract
 
 Coverage discovery is mechanical: contract, gap report, heavy gate, review. `npm run check` requires every non-blocked browser-owned TSX to have a reviewed floor in [tools/coverage-browser-floors.json](../tools/coverage-browser-floors.json), and every live public surface to have a keyless E2E scenario or reviewed debt entry.
@@ -49,7 +51,7 @@ npm run gate-artifact -- --base <verified-base>  # record HEAD, binary diff SHA-
 
 `npm test` and `test:coverage` share recursive `tests/**/*.test.mjs` discovery from [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped on either lane.
 
-`test:coverage` runs every test file in its own process and merges the LCOV reports by union; the aggregate `node --test` report intermittently dropped a file. The gate is [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) with `tools/coverage-map.json` plus `tools/coverage-debt.json`.
+`test:coverage` runs every test file in its own process and merges the LCOV reports by union. The gate is [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) with `tools/coverage-map.json` plus `tools/coverage-debt.json`.
 
 Each source file has exactly one owner: `unit`, `browser`, or `dev`; no file uses `dev` now. `notice.tsx` stays blocked until `ctx.sessionNotices` exists (KI-40). Type-only files need no report; a runtime file no test loads fails.
 
@@ -71,7 +73,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` TypeScrip
 
 - No fixed waits (`setTimeout`, `sleep`) for readiness. Wait on state or a bounded retry loop with a deadline. The host smoke waits for the printed URL and the server's response; the browser lane waits for selectors or responses.
 - Tests allocate temporary files under `os.tmpdir()` and remove them. Package tests pass their own `npm_config_cache`; the host smoke and browser lane pass their own `DSH_HOME` and npm cache. Never write into `~/.dsh` or a real profile.
-- The unit coverage collector isolates every test file and merges by set union, so the result does not depend on process order or scheduling. The guard test runs a two-file collection twice and requires identical merged LCOV.
+- Coverage merging is a set union, so the result does not depend on process order. The guard test runs a two-file collection twice and requires identical merged LCOV.
 - Line attribution is proven, not assumed: the loader is strip-only, every `src` TypeScript file is checked for strip compatibility, and a fixture with one executed and one unexecuted line must stay exact. The same fixture through a transform-only hook must misattribute the unexecuted line.
 - Every guard must have a negative control: `npm run check:self-test` must show synthetic violations go red; the coverage tests feed the checker unlisted gaps, regressions, stale improvements, missing lanes, and mismatched identities, and each must fail; the browser coverage mapper includes a synthetic unexecuted line that must fail its gate.
 - Structural guards carry their negative controls in the owning test: [architecture](../tests/guards/architecture.test.mjs) feeds a synthetic bad graph, [typecheck-policy](../tests/guards/typecheck-policy.test.mjs) makes the compiler reject an unused local and parameter, and [source-budget](../tests/guards/source-budget.test.mjs) computes violations from synthetic entries.
