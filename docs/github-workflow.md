@@ -40,7 +40,7 @@
 
 ## 3. 总流程概览
 
-图 1 从作者建立分支开始，到合并为止；图中只画默认人工路径，`agent/redesign-*` 的受权例外见 [AGENTS.md](../AGENTS.md)。失败时通常回到提交，而不是直接改 `main`。
+图 1 从作者建立分支开始，到合并为止；图中只画默认人工路径，`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。失败时通常回到提交，而不是直接改 `main`。
 
 ```mermaid
 flowchart TD
@@ -437,7 +437,7 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 
 ## 8. 失败后从哪里继续
 
-图 4 展示常见状态和返回位置；图中只画默认人工路径，受权例外见 [AGENTS.md](../AGENTS.md)。
+图 4 展示常见状态和返回位置；图中只画默认人工路径，授权例外见 [AGENTS.md](../AGENTS.md)。
 
 ```mermaid
 stateDiagram-v2
@@ -490,14 +490,14 @@ stateDiagram-v2
 3. **审查范围包含测试本身。** 审查者不只看实现，还检查测试设计、断言、失败场景测试和 `Not run`，因此可以发现“代码能跑但测试没有验证目标行为”的问题。
 4. **`main` 不靠人工记忆保护。** 直接推送、强制推送、删除分支、未通过测试、未解决对话和旧 base gate 都会被规则集或派生 gate 阻止。
 5. **GitHub 上的基础测试可重复。** Node 版本来自 `.node-version`，依赖使用 `npm ci`，GitHub Actions 固定到具体版本，`pr-gate` 只读仓库内容且不使用 secret。
-6. **合并决定权与受权例外。** 默认由维护者核对测试证据后合并，GitHub 自动合并、merge queue 和 merge train 仍然关闭；`agent/redesign-*` 的受权例外见 [AGENTS.md](../AGENTS.md)。
+6. **合并决定权与授权例外。** 默认由维护者核对测试证据后合并，GitHub 自动合并、merge queue 和 merge train 仍然关闭；`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。
 7. **文档改动有单独测试范围。** docs-only 只跑 `npm run check`，不再重复执行全部测试；review 仍然存在。
 8. **E2E 证据绑定版本和运行时变更。** `npm run check` 会拒绝版本不符、场景缺失或录制后运行时文件变化的证据；`docs/**` 和 `README.md` 不触发重录。
 9. **合并后自动清理来源分支。** 减少遗留分支，规则集同时阻止删除 `main`。
 
 ## 10. 可能存在的挑战
 
-下表只列默认人工路径的挑战；`agent/redesign-*` 的受权例外见 [AGENTS.md](../AGENTS.md)。
+下表只列默认人工路径的挑战；`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。
 
 | 挑战 | 当前影响 | 可以做的处理 |
 |---|---|---|

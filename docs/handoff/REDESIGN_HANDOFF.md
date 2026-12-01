@@ -2,7 +2,7 @@
 
 - 日期：2026-11-30
 - 基线：`main` `0252a18`（v0.2.1 内部测试版发布准备合并后）
-- 执行方式：在 DSH 中逐步执行，每步一个工作流、一个 `agent/redesign-<步骤>-<slug>` 分支、一个 PR；低敏感步骤按受权例外合并后直接进入下一步，高敏感改动、阻塞问题或无法如实通过的门禁停下等用户（见「自动执行规则」）
+- 执行方式：在 DSH 中逐步执行，每步一个工作流、一个 `agent/redesign-<步骤>-<slug>` 分支、一个 PR；低敏感步骤按授权例外合并后直接进入下一步，高敏感改动、阻塞问题或无法如实通过的门禁停下等用户（见「自动执行规则」）
 - 相关规则：[AGENTS.md](../../AGENTS.md)、[决策记录规则](../../.agents/notes/README.md)、[testing.md](../testing.md)、[tools/workflow.json](../../tools/workflow.json)
 
 本文件只规定顺序、依赖、通用执行规则和停点。每一步要做什么、怎样才算完成，以对应的决策记录提案为准；不要在这里复述它们的内容。
@@ -74,11 +74,11 @@ flowchart LR
 4. **结果文档。** 每一步交付时写 `docs/handoff/REDESIGN_R<N>_RESULT.md`（探针等带主题后缀的步骤按该步交接写明的文件名）：实际做了什么、哪些验收条目由哪条命令证明、哪些没有运行以及原因、对后续步骤有什么影响。同时在 [docs/handoff/README.md](README.md) 中登记。
 5. **已知问题同步。** 一步交付后，被关闭的 KI 从 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) 中删除，证据写进结果文档；部分缓解的 KI 更新状态列。
 6. **检查。** 按 [AGENTS.md](../../AGENTS.md)「Run relevant checks locally」中改动面对应的命令运行，只报告真正运行过的命令。PR 打开后启动独立评审；有新提交，就需要新的评审结论。
-7. **停点。** 低敏感步骤的 PR 按受权例外合并后，在 PR 或结果文档中记录结果文档链接和下一步建议，直接进入下一步，不等待确认。高敏感改动、阻塞性问题、门禁无法如实通过时停下，向用户汇报并等待。
+7. **停点。** 低敏感步骤的 PR 按授权例外合并后，在 PR 或结果文档中记录结果文档链接和下一步建议，直接进入下一步，不等待确认。高敏感改动、阻塞性问题、门禁无法如实通过时停下，向用户汇报并等待。
 
 ## 自动执行规则（2026-11-30 用户授权）
 
-本节规定由编排方（Claude，经宿主 web profile 驱动）自动执行每一步时的规则。停点按「执行规则」第 7 条：低敏感步骤合并后直接进入下一步；高敏感改动、阻塞性问题、门禁无法如实通过时停下等用户。
+本节规定由编排方（Claude，经宿主 web profile 驱动）自动执行每一步时的规则。停点按「每一步的通用规则」第 7 条：低敏感步骤合并后直接进入下一步；高敏感改动、阻塞性问题、门禁无法如实通过时停下等用户。
 
 - **一步一个会话。** 每一步（以及一步内的每个交付阶段）在 dsh-cowork 工作区新建一个会话，不复用旧会话，避免超长上下文。
   - 预设：`cordis`（创造模式）。
@@ -88,14 +88,14 @@ flowchart LR
 - **主会话加子代理。** 开发、独立评审、CI 跟进都由主会话和它的子代理完成。非必要不使用 AgentTeams：它换来更严格的审查，但 token 消耗成倍增加。
 - **时间窗口。** 优先在 DeepSeek 计费的非峰值时段启动新的步骤。峰值时段是北京时间工作日 09:00–12:00 和 14:00–18:00；周末全天都是非峰值。峰值时段不启动新的步骤；已经在运行的步骤，跑到它最近的停点后再暂停。
 - **Git。** 每一步从最新的 `main` 建 `agent/redesign-<步骤>-<slug>` 分支，提交、push，并按 [pr-description](../../.agents/skills/pr-description/SKILL.md) 开 PR。
-- **合并。** 按 [AGENTS.md](../../AGENTS.md)「Manual merge」记载的受权例外执行；不符合例外的情况停下来等用户审核。例外不引入 auto-merge 机制，产品自身的主题分支合并行为不变（见「目标」）。
+- **合并。** 按 [AGENTS.md](../../AGENTS.md)「Manual merge」记载的授权例外执行；不符合例外的情况停下来等用户审核。例外不引入 auto-merge 机制，产品自身的主题分支合并行为不变（见「目标」）。
 - **高敏感改动。** 满足以下任一条即属于高敏感：
   1. 改变存储格式或迁移（`src/store/schema.ts`、`src/store/migration.ts`、事件日志格式）；
   2. 改变合并、分支或对 `main` 的写入（`src/domains/isolation/**`、`src/tools/isolation.ts`）；
   3. 改变鉴权或成员校验（`src/panel/api.ts`、`src/panel/inbox-api.ts` 中的检查，以及 `src/domains/requests/authorization-decision.ts`）；
   4. 放宽或删除任何门禁、检查、断言的实现或规则（`.github/**`、`scripts/ci/**`、`scripts/evidence/**`、`tools/**`、`tests/guards/**`、`tests/e2e/**` 中的删除或放宽）；新增检查不算放宽；
   5. 发布与打包（`package.json` 的 `version`、`scripts/release/**`、`.github/workflows/release.yml`）。
-  6. 改变合并授权、门禁或流程规则本身（`AGENTS.md` 的「Manual merge」、本节的合并、高敏感定义、停点与评审规则、`.agents/skills/` 中承载流程/门禁/评审规则的技能（如 `pre-push-checks`、`code-review`、`pr-description`）、`docs/design/github-flow/**`、`docs/github-workflow.md` 与 `docs/agent-teams.md` 的合并/门禁说明）；此类 PR 必须由用户逐次批准，不得按受权例外合并。引入本例外的 PR #93 本身由用户手动合并。
+  6. 改变合并授权、门禁或流程规则本身（`AGENTS.md` 的「Manual merge」、本节的合并、高敏感定义、停点与评审规则、`.agents/skills/` 中承载流程/门禁/评审规则的技能（如 `pre-push-checks`、`code-review`、`pr-description`）、`docs/design/github-flow/**`、`docs/github-workflow.md` 与 `docs/agent-teams.md` 的合并/门禁说明）；此类 PR 必须由用户逐次批准，不得按授权例外合并。引入本例外的 PR #93 本身由用户手动合并。
 
   按这个定义，R2 的第 4、5 阶段、R5、R6、R9、R10 以及 R4 的门禁部分，预计需要用户审核。
 - **监控。** 编排方定时检查会话状态和宿主响应。宿主接口持续 60 秒没有响应，或者页面卡死时，视为宿主内存溢出：重启 web profile 后，在新会话中从该步骤最近的停点继续，并在 PR 或结果文档中记录这次中断。
