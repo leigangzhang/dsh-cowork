@@ -12,6 +12,10 @@ Class: feature | bug-fix | simplification | architecture | process | testing
 
 <The intended change, in the future tense. Plans, migration steps, and open questions belong here while the work is unbuilt. Name the exact files, keys, interfaces, or commands it will add or change.>
 
+## 涉及的不变量
+
+<List every product invariant this proposal adds, changes, or depends on, by id from the [invariant catalog](../../../tests/acceptance/invariants.json), and say in one sentence why it is affected. Each id must already exist in the catalog; add a new invariant there in the same change. When no product promise is affected, write "none" and say why.>
+
 ## Alternatives considered
 
 <Mandatory, and it may not be empty. One bold-led paragraph per real alternative and why it lost. Recorded, never invented: if an alternative was genuinely never on the table, say so and say why not.>
