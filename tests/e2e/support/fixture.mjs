@@ -1,16 +1,31 @@
 /**
  * Throwaway git fixture for one E2E scenario.
  *
- * The fixture is a real repository on a non-protected branch (`e2e-work`), the
- * same invariant the work-item/merge tools require; `main` is only an ancestor
- * ref. It carries the three files the scenarios touch: README, PLAN for the
- * plan request, and a `.gitignore` that keeps `.dsh-cowork/` out of git.
+ * The fixture starts as a real repository on a non-protected branch
+ * (`e2e-work`), the same invariant the work-item/merge tools require; `main` is
+ * only an ancestor ref. A scenario that must run in the real first-use shape
+ * calls {@link useDefaultEnvironment} before it initializes the project, which
+ * leaves the repository on its only branch, `main`. Every fixture declares the
+ * environment it represents; both ids are registered in
+ * `tests/acceptance/environments.json` and the invariant guard rejects a
+ * declaration that is missing there.
+ *
+ * It carries the three files the scenarios touch: README, PLAN for the plan
+ * request, and a `.gitignore` that keeps `.dsh-cowork/` out of git.
  */
 
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+/** Environment ids a fixture can declare; both are registered in environments.json. */
+export const E2E_ENVIRONMENTS = Object.freeze({
+  /** The real first-use shape: a repository checked out on its only branch, `main`. */
+  default: 'default',
+  /** The existing lane fixture: a non-protected branch the merge tools accept. */
+  work: 'e2e-work',
+})
 
 function git(cwd, args) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 60_000 })
@@ -23,7 +38,13 @@ function git(cwd, args) {
 
 /**
  * @param {string} parent Directory the fixture is created under.
- * @returns {Promise<{path: string, branch: string, mainRef: string, head: string}>}
+ * @returns {Promise<{
+ *   path: string,
+ *   branch: string,
+ *   mainRef: string,
+ *   head: string,
+ *   environment: string,
+ * }>}
  */
 export async function createFixture(parent) {
   const path = await mkdtemp(join(parent, 'fixture-'))
@@ -37,7 +58,34 @@ export async function createFixture(parent) {
   git(path, ['commit', '-m', 'init'])
   const mainRef = git(path, ['rev-parse', 'refs/heads/main'])
   git(path, ['checkout', '-b', 'e2e-work'])
-  return { path, branch: 'e2e-work', mainRef, head: git(path, ['rev-parse', 'HEAD']) }
+  return {
+    path,
+    branch: E2E_ENVIRONMENTS.work,
+    mainRef,
+    head: git(path, ['rev-parse', 'HEAD']),
+    environment: E2E_ENVIRONMENTS.work,
+  }
+}
+
+/**
+ * Move a fresh fixture to the real default environment: check out `main` and
+ * delete the non-protected branch, so the repository has exactly the shape a
+ * real first use has. Must run before the project is initialized; the scenario
+ * that calls it asserts the declared environment instead of trusting this.
+ *
+ * @param {Awaited<ReturnType<typeof createFixture>>} fixture The fresh fixture.
+ * @returns {Promise<typeof fixture>} The same fixture, now declaring `default`.
+ */
+export async function useDefaultEnvironment(fixture) {
+  if (fixture.environment !== E2E_ENVIRONMENTS.work) {
+    throw new Error(`useDefaultEnvironment needs a fresh fixture, got ${String(fixture.environment)}`)
+  }
+  git(fixture.path, ['checkout', 'main'])
+  git(fixture.path, ['branch', '-D', E2E_ENVIRONMENTS.work])
+  fixture.branch = 'main'
+  fixture.head = git(fixture.path, ['rev-parse', 'HEAD'])
+  fixture.environment = E2E_ENVIRONMENTS.default
+  return fixture
 }
 
 /** Remove the fixture tree; safe when it was already removed. */
@@ -99,6 +147,33 @@ export async function commitFile(repositoryPath, fileName, content, message) {
 /** Resolve one commit in a real repository, e.g. the clone HEAD after a commit. */
 export function readGitHead(repositoryPath, ref = 'HEAD') {
   return git(repositoryPath, ['rev-parse', ref])
+}
+
+/** The checked-out branch of a real repository, or an empty string when detached. */
+export function readGitBranch(repositoryPath) {
+  return git(repositoryPath, ['branch', '--show-current'])
+}
+
+/** Every local branch name of a real repository. */
+export function readGitBranches(repositoryPath) {
+  const output = git(repositoryPath, ['branch', '--format=%(refname:short)'])
+  return output === '' ? [] : output.split('\n')
+}
+
+/** The porcelain status of a real repository; empty means clean. */
+export function readGitStatus(repositoryPath) {
+  return git(repositoryPath, ['status', '--porcelain'])
+}
+
+/** Whether a ref (for example `MERGE_HEAD`) exists in a real repository. */
+export function gitRefExists(repositoryPath, ref) {
+  const result = spawnSync('git', ['rev-parse', '--verify', '-q', ref], {
+    cwd: repositoryPath,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  if (result.error !== undefined) throw result.error
+  return result.status === 0
 }
 
 /** Parse the activity JSONL, skipping invalid lines the store would skip too. */

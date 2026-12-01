@@ -11,6 +11,7 @@
     {
       "id": "master-chain",
       "mode": "keyless",
+      "environment": "e2e-work",
       "summary": "A real master session initializes the project, writes and searches memory, creates topics through both canonical and alias tools, routes an intent into a briefed topic session, then reads the bounded status and notice ledger.",
       "covers": [
         "tool:cowork_project_init",
@@ -31,6 +32,7 @@
     {
       "id": "topic-panel",
       "mode": "keyless",
+      "environment": "e2e-work",
       "summary": "A routed topic creates an isolated work item, reports progress, proposes a decision, requests authorization, asks a question, submits a plan, and requests a user review; the panel routes authorize, answer, approve, pass, move, archive, and reopen the topic.",
       "covers": [
         "tool:cowork_work_item_create",
@@ -60,6 +62,7 @@
     {
       "id": "review-merge",
       "mode": "keyless",
+      "environment": "e2e-work",
       "summary": "A topic commits an isolated work item, requests an independent review, the reviewer session runs its own check and passes it, the topic hands off, and the master merges the reviewed range without moving main.",
       "covers": [
         "tool:cowork_handoff",
@@ -76,6 +79,7 @@
     {
       "id": "review-revision",
       "mode": "keyless",
+      "environment": "e2e-work",
       "summary": "A reviewer returns needs_revision with a finding, the topic commits a fix and re-requests the review, and the next reviewer rejects the range, blocks the topic, and writes the review-reject inbox record.",
       "covers": [
         "review-status:needs_revision",
@@ -83,8 +87,58 @@
       ]
     },
     {
+      "id": "route-resolved-match",
+      "mode": "keyless",
+      "environment": "default",
+      "summary": "A master archives a topic through the panel, then routes the follow-up at that topic id: the route reports resolved_match, creates a replacement topic, and never prompts the archived session. Runs in the default environment (only main).",
+      "covers": [
+        "tool:cowork_project_init",
+        "tool:cowork_project_status",
+        "tool:cowork_route",
+        "route:/api/cowork.topic.resolve POST",
+        "preset:cowork-master",
+        "preset:cowork-topic",
+        "topic-status:resolved",
+        "topic-status:active"
+      ]
+    },
+    {
+      "id": "merge-conflict",
+      "mode": "keyless",
+      "environment": "e2e-work",
+      "summary": "A work item's reviewed commit and the integration branch change the same line; the master's merge reports checkout/merge-conflict, keeps the clone, and leaves the branch, main, and the working tree untouched.",
+      "covers": [
+        "tool:cowork_handoff",
+        "tool:cowork_review_request",
+        "tool:cowork_review_verdict",
+        "tool:cowork_checkout_merge",
+        "preset:cowork-master",
+        "preset:cowork-topic",
+        "preset:cowork-reviewer",
+        "review-status:pass",
+        "work-item-status:reviewing"
+      ]
+    },
+    {
+      "id": "default-baseline",
+      "mode": "keyless",
+      "environment": "default",
+      "summary": "A master initializes a repository that is checked out on its only branch, main, routes one topic, and creates a work item from main without moving it. The default-environment baseline for the core loop.",
+      "covers": [
+        "tool:cowork_project_init",
+        "tool:cowork_project_status",
+        "tool:cowork_route",
+        "tool:cowork_work_item_create",
+        "preset:cowork-master",
+        "preset:cowork-topic",
+        "topic-status:active",
+        "work-item-status:active"
+      ]
+    },
+    {
       "id": "live-master-chain",
       "mode": "live-model",
+      "environment": "e2e-work",
       "summary": "The real provider initializes the project and routes one topic; the index and panel state are the observation. Requires DEEPSEEK_API_KEY and --mode live.",
       "covers": [
         "tool:cowork_project_init",
@@ -95,6 +149,7 @@
     {
       "id": "topic-bash",
       "mode": "host-bash",
+      "environment": "e2e-work",
       "summary": "The scripted model drives a real topic session to commit through the host bash tool; it requires a usable bash sandbox backend and is observational, not keyless evidence.",
       "covers": [
         "tool:cowork_work_item_create",
@@ -104,6 +159,7 @@
     {
       "id": "artifact-chain",
       "mode": "keyless",
+      "environment": "e2e-work",
       "summary": "A master session registers README.md as a work item; the panel routes list, read, annotate, save, report presence, upload bytes and publish them through artifact.attach, serve the published attachment, consume the live SSE stream, and rebind the record after the file moves; the scripted model attaches a project PNG as a model-sourced attachment and replies to the dispatched annotation, and detail reports both published attachments with their source and count.",
       "covers": [
         "tool:cowork_artifact_create",
@@ -130,6 +186,7 @@
     {
       "id": "live-artifact-chain",
       "mode": "live-model",
+      "environment": "e2e-work",
       "summary": "The real provider registers a work item from the master and another from a routed topic, answers an annotation carrying a solid-red image (the colour word proves the image prompt), and honours cowork_artifact_reply for both dispatches so two sessions are in flight together. Requires DEEPSEEK_API_KEY and --mode live.",
       "covers": [
         "tool:cowork_artifact_create",
@@ -144,6 +201,7 @@
     {
       "id": "artifact-recovery",
       "mode": "keyless",
+      "environment": "e2e-work",
       "summary": "A project already holds a previous run's dispatch logs (one in-flight and one queued) before the work-item runtime exists; the first artifact read runs recovery, which marks the in-flight batch stale without a new prompt and reschedules the queued batch until the scripted model replies.",
       "covers": [
         "tool:cowork_artifact_reply",

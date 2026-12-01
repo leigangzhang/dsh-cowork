@@ -3,9 +3,12 @@
   "environments": [
     {
       "id": "default",
-      "description": "与真实首次使用一致：项目是一个只有 main 分支的 git 仓库，主仓库检出 main。R9 落地之前这就是现状。",
+      "description": "与真实首次使用一致：项目是一个只有 main 分支的 git 仓库，主仓库检出 main。R9 落地之前这就是现状。keyless E2E 由 fixture 的 useDefaultEnvironment 建立该形态，default-baseline 与 route-resolved-match 在其中运行。",
       "reason": null,
-      "sources": [".agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md"]
+      "sources": [
+        ".agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md",
+        "tests/e2e/support/fixture.mjs"
+      ]
     },
     {
       "id": "default-uninitialized",
@@ -15,8 +18,8 @@
     },
     {
       "id": "e2e-work",
-      "description": "现有 keyless E2E fixture：创建 main 并提交后，检出非受保护分支 e2e-work，main 只作为祖先引用。",
-      "reason": "合并工具拒绝把工作项合并进 main 或 detached HEAD，fixture 为了让 review-merge 等场景走通而切到 e2e-work。真实仓库停在 main 上，所以这里绿色的合并路径在 default 中不可用（L2）。fixture 本身在框架第 2 阶段改为声明所属环境并补 default 场景。",
+      "description": "keyless E2E 默认 fixture：创建 main 并提交后，检出非受保护分支 e2e-work，main 只作为祖先引用。fixture 在 createFixture 中声明该环境，merge-conflict 等合并路径场景在其中运行。",
+      "reason": "合并工具拒绝把工作项合并进 main 或 detached HEAD，fixture 为了让 review-merge 等场景走通而切到 e2e-work。真实仓库停在 main 上，所以这里绿色的合并路径在 default 中不可用（L2）。",
       "sources": ["tests/e2e/support/fixture.mjs"]
     },
     {

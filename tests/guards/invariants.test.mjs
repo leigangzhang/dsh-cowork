@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { E2E_ENVIRONMENTS } from '../e2e/support/fixture.mjs'
 
 /**
  * The product-invariant catalog and its environment registry, as executable
@@ -13,11 +14,12 @@ import { fileURLToPath } from 'node:url'
  * it, and `tests/acceptance/environments.json` registers the environments those
  * checks run in. This guard proves the real catalog is well formed, that every
  * evidence reference resolves to a literally registered `test(...)` or a
- * keyless scenario in `tests/e2e/manifest.json`, that every check names a
- * registered environment, that `violated` and `holds` carry what their status
- * claims, and that a `seam` check names an existing producer and consumer
- * module. Each rule is proven to reject a synthetic counterexample. The rules
- * come from the framework proposal
+ * keyless scenario in `tests/e2e/manifest.json`, that every check and every
+ * scenario declares a registered environment, that the fixture's own
+ * environment ids are registered too, that `violated` and `holds` carry what
+ * their status claims, and that a `seam` check names an existing producer and
+ * consumer module. Each rule is proven to reject a synthetic counterexample.
+ * The rules come from the framework proposal
  * (`.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md`).
  */
 const here = dirname(fileURLToPath(import.meta.url))
@@ -108,6 +110,53 @@ function environmentProblems(registry, fileExists) {
   }
   if (!ids.has(DEFAULT_ENV)) problems.push(`environments: the ${DEFAULT_ENV} environment is not registered`)
   return { problems, ids }
+}
+
+/**
+ * Problems in the environment each E2E scenario declares.
+ *
+ * The manifest owns the scenario-to-environment declaration; a scenario that
+ * names no environment cannot be checked against the registry and one that
+ * names an unregistered id would run in an undeclared shape.
+ *
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @param {Set<string>} envIds Registered environment ids.
+ * @returns {string[]} Violations.
+ */
+function scenarioEnvironmentProblems(manifest, envIds) {
+  const scenarios = isObject(manifest) && Array.isArray(manifest.scenarios) ? manifest.scenarios : null
+  if (scenarios === null || scenarios.length === 0) {
+    return ['tests/e2e/manifest.json must declare a non-empty scenarios array']
+  }
+  return scenarios.flatMap((scenario, index) => {
+    const where = `manifest.scenarios[${index}]`
+    if (!isObject(scenario) || !isNonEmptyString(scenario.environment)) {
+      return [`${where}: environment is required`]
+    }
+    return envIds.has(scenario.environment)
+      ? []
+      : [`${where}: environment ${scenario.environment} is not registered in environments.json`]
+  })
+}
+
+/**
+ * Problems in the environment ids the E2E fixture can declare.
+ *
+ * The fixture and the invariant catalog must agree on the registry: a fixture
+ * environment that `environments.json` does not register is an undeclared test
+ * environment even when no check names it yet.
+ *
+ * @param {unknown} fixtureEnvironments Environment ids the fixture declares.
+ * @param {Set<string>} envIds Registered environment ids.
+ * @returns {string[]} Violations.
+ */
+function fixtureEnvironmentProblems(fixtureEnvironments, envIds) {
+  if (!isStringArray(fixtureEnvironments) || fixtureEnvironments.length === 0) {
+    return ['fixture environments must be a non-empty array of environment ids']
+  }
+  return fixtureEnvironments
+    .filter((id) => !envIds.has(id))
+    .map((id) => `fixture environment ${id} is not registered in environments.json`)
 }
 
 /**
@@ -368,13 +417,18 @@ function invariantProblems(label, invariant, ids, ctx) {
  * @param {unknown} input.catalog Parsed `invariants.json`.
  * @param {unknown} input.environments Parsed `environments.json`.
  * @param {unknown} input.manifest Parsed `tests/e2e/manifest.json`.
+ * @param {unknown} input.fixtureEnvironments Environment ids the E2E fixture declares.
  * @param {(path: string) => boolean} input.fileExists Repo-relative file probe.
  * @param {(path: string) => string} input.readText Repo-relative file reader.
  * @returns {string[]} One message per violation; empty when the catalog is green.
  */
-function invariantCatalogProblems({ catalog, environments, manifest, fileExists, readText }) {
+function invariantCatalogProblems({ catalog, environments, manifest, fixtureEnvironments, fileExists, readText }) {
   const env = environmentProblems(environments, fileExists)
-  const problems = [...env.problems]
+  const problems = [
+    ...env.problems,
+    ...scenarioEnvironmentProblems(manifest, env.ids),
+    ...fixtureEnvironmentProblems(fixtureEnvironments, env.ids),
+  ]
   const keylessIds = new Set((manifest?.scenarios ?? [])
     .filter((scenario) => scenario.mode === 'keyless')
     .map((scenario) => scenario.id))
@@ -405,6 +459,7 @@ test('the repository invariant catalog is green', () => {
     catalog: readJson('tests/acceptance/invariants.json'),
     environments: readJson('tests/acceptance/environments.json'),
     manifest: readJson('tests/e2e/manifest.json'),
+    fixtureEnvironments: Object.values(E2E_ENVIRONMENTS),
     fileExists: repoFileExists,
     readText: (path) => readFileSync(resolve(root, path), 'utf8'),
   }), [])
@@ -421,7 +476,13 @@ const FILES = new Map([
   ['docs/PLAN.md', ''],
   ['tests/fixture.mjs', ''],
 ])
-const MANIFEST = { scenarios: [{ id: 'chain', mode: 'keyless' }, { id: 'live-chain', mode: 'live-model' }] }
+const MANIFEST = {
+  scenarios: [
+    { id: 'chain', mode: 'keyless', environment: 'work' },
+    { id: 'live-chain', mode: 'live-model', environment: 'work' },
+  ],
+}
+const FIXTURE_ENVIRONMENTS = ['default', 'work']
 const ENVIRONMENTS = {
   formatVersion: 1,
   environments: [
@@ -471,8 +532,14 @@ const CATALOG = {
 }
 
 /** Evaluate a mutated copy of the synthetic catalog against the synthetic files. */
-function synthetic(mutate = () => {}) {
-  const input = { catalog: structuredClone(CATALOG), environments: structuredClone(ENVIRONMENTS), manifest: structuredClone(MANIFEST) }
+function synthetic(mutate = () => {}, overrides = {}) {
+  const input = {
+    catalog: structuredClone(CATALOG),
+    environments: structuredClone(ENVIRONMENTS),
+    manifest: structuredClone(MANIFEST),
+    fixtureEnvironments: [...FIXTURE_ENVIRONMENTS],
+    ...overrides,
+  }
   mutate(input)
   return invariantCatalogProblems({
     ...input,
@@ -539,4 +606,14 @@ test('rule e: a seam check names an existing producer and consumer', () => {
   assertRed((input) => { delete checkOf(input, 0, 2).producer }, /a seam check needs a producer module path/)
   assertRed((input) => { delete checkOf(input, 0, 2).consumer }, /a seam check needs a consumer module path/)
   assertRed((input) => { checkOf(input, 0, 2).consumer = 'src/gone.ts' }, /consumer src\/gone\.ts does not exist/)
+})
+
+test('rule f: every scenario and fixture environment is registered', () => {
+  assertRed((input) => { input.manifest.scenarios[0].environment = 'e2e-elsewhere' }, /environment e2e-elsewhere is not registered/)
+  assertRed((input) => { delete input.manifest.scenarios[0].environment }, /environment is required/)
+  const problems = synthetic(() => {}, { fixtureEnvironments: ['e2e-elsewhere'] })
+  assert.ok(
+    problems.some((problem) => /fixture environment e2e-elsewhere is not registered/.test(problem)),
+    JSON.stringify(problems),
+  )
 })
