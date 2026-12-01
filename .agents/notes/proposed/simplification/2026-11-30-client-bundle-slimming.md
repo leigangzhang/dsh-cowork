@@ -20,9 +20,10 @@ Class: simplification
    - 产物检查改为不依赖源码中的符号名：现有检查通过 `__export(index_exports` 和字面量 slot 名定位入口导出，压缩后可能失效。
    - 改为构建后在 Node 中用一个模拟的 `__ModuleLoader__` 加载产物，断言导出的 `inject` 包含 `slots`、存在 `apply`、包含两个 slot 名。
 2. **修正 sourcemap 开关**：改为只有 `DSH_COWORK_SOURCEMAP=1` 时才生成，与注释一致。
-3. **按需加载**，取决于 R0 探针的结论：
-   - **宿主允许插件注入额外的 `<script>`，或者支持 `import()` 一个由插件 HTTP 路由提供的 URL**：Excalidraw 与 CodeMirror 各自构建成一个独立闭包 `lib/client-canvas.js`、`lib/client-editor.js`，经插件路由提供，查看器首次打开时加载。主闭包只保留一个加载桩和加载失败时的降级界面（只读源码视图）。
-   - **宿主不允许**：只做第 1、2 点。在 [docs/KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 登记「重型查看器随面板加载」，并写明重估条件。
+3. **按需加载**（R0 P3 已确认可行）：在真实 Chromium 页面里，页面没有 CSP，`import()` 插件路由提供的 ES 模块成功；`<script src>` 注入的脚本调用 `window.__ModuleLoader__.load({ id, factory })` 注册第二个 id 成功，主闭包能用 `require(id)` 取到它；第二个闭包 `require('react')` 与主闭包是同一实例。desktop 的主内容视图加载同一页面与同一加载器；该宿主页面同样没有 CSP（native-ui 的本地窗口另有 CSP，不属于这条加载路径）。此项为静态核对，未在 desktop 窗口内直接点击。
+   - Excalidraw 与 CodeMirror 各自构建成一个独立闭包 `lib/client-canvas.js`、`lib/client-editor.js`，经插件路由提供，查看器首次打开时加载。主闭包只保留一个加载桩和加载失败时的降级界面（只读源码视图）。
+   - 第二个 id 不在 boot graph 里：宿主的 HMR/invalidate 不管理它，静态闭包合适；重复注册同一 id 会抛 `duplicate factory registration`；URL 必须带插件版本或构建哈希。
+   - 如果落地时发现上面任一条件在目标宿主版本不成立，退回只做第 1、2 点，并在 [docs/KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 登记「重型查看器随面板加载」和重估条件。
 4. **记录体积。** 构建输出主闭包和各个懒加载闭包的字节数。`npm run pack:check` 对主闭包设一个上限：取落地时的实测值加 10%。
 
 ## Alternatives considered

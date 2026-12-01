@@ -18,7 +18,9 @@ Class: architecture
    - 在架构守卫中新增一条规则：核心层不得出现任何 `@deepseek-ai/*` 的 import。
    - 不移动目录，只用守卫定义边界，避免一次性的大规模改名。
 2. **文件原子写和文件锁改为核心层自有实现。** 新增 `src/store/fs-port.ts`，基于 Node `fs` 实现「临时文件 + rename + 目录 fsync」和排他锁文件（`open(..., 'wx')` + 过期判定）。
-   - 语义必须与现有的 `withFileLock` 等价：等待上限仍是 `LOCK_WAIT_MS`，文件模式 0600，目录模式 0700。
+   - 语义必须与现有的 `withFileLock` 等价：等待上限仍是 `LOCK_WAIT_MS`，文件模式 0600，目录模式 0700；锁记录是持有者 pid 一行，等待用 20→200 ms 指数退避，只有记录中的进程已不存在（`ESRCH`）才接管（R0 P5 实测）。
+   - 覆盖本插件的两个锁文件：`.dsh-cowork/.write.lock`（`withProjectLock`）和 `.dsh-cowork/artifacts/.write.lock`（`ArtifactStore`）。
+   - 当前锁记录只有 pid，没有主机名和开始时间；自有实现如果要多带信息，属于格式变更，需要自己定义并兼容旧锁。
    - `@deepseek-ai/dsh-atomic-write` 改为只由适配层使用，或者完全移除。
 3. **单一宿主端口。** 新增 `src/platform/host-port.ts`，声明插件需要的全部宿主能力：创建/投递/归档会话、读取会话元信息、准备 LLM 调用、注册工具/路由/预设/面板。
    - `app/apply.ts` 是唯一把真实宿主对象适配成这个端口的地方。
@@ -49,7 +51,7 @@ Class: architecture
 
 ## Risks
 
-- **自有锁实现与宿主锁共存。** 如果宿主侧还有其他组件使用 `dsh-atomic-write` 锁同一个文件，两套实现必须互斥。切换前要确认 `.dsh-cowork/.write.lock` 只被本插件使用。
+- **自有锁实现与宿主锁共存。** 如果宿主侧还有其他组件使用 `dsh-atomic-write` 锁同一个文件，两套实现必须互斥。R0 P5 已确认宿主安装的 `@deepseek-ai/*` 包不引用 `.dsh-cowork` 或 `.write.lock`；本插件自己的两个锁文件都需要随 `fs-port` 切换。
 - **公开面扩大。** CLI 一旦发布，命令名和 `--json` 输出就是公开契约，需要登记到 `tests/support/public-surface.mjs`。
 - **端口契约测试只能覆盖已安装的宿主版本。** 兼容矩阵之外的版本仍然只能靠用户反馈。宿主发布 0.3 时重新评估端口。
 

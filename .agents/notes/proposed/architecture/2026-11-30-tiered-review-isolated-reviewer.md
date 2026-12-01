@@ -42,7 +42,7 @@ Class: architecture
    - 检查结果不会自动改变请求状态。没有配置检查时跳过这一步。
 6. **手动 AI 复核（决定 B）。**
    - 入口有两个：收件箱卡片上的「让 AI 复核」按钮（新增面板路由 `POST /api/cowork.review.assist`）；或者用户在主题中明确提出要求，由主题调用新工具 `cowork_review_assist`。主题的预设禁止它在用户没有要求时调用这个工具。
-   - 每次触发时，插件新建一个 `cowork-reviewer` 会话，工作区是上述一次性 checkout（取决于 R0 的 P1、P2 结论；如果不成立，就退回为主题的 clone（见 R9），并在卡片上标注）。
+   - 每次触发时，插件新建一个 `cowork-reviewer` 会话，工作区是一次性 checkout（R0 P1/P2 已确认可行：宿主接受 `.dsh-cowork/` 子目录作为工作区，写入边界是「会话工作区 + 平台临时目录」）。第 5 点的检查 checkout 在检查后已经删除，复核不能复用它；复核用 `.dsh-cowork/reviews/<requestId>/assist-checkout`，从请求的 `headCommit` 重新 `clone --local`，reviewer 会话归档后删除该目录和它的 workspace 登记（宿主不会自动清理空 workspace）。
    - reviewer 仍然调用 `cowork_review_verdict`，但它的结论只写入请求文件的 `advice` 数组（`verdict`、`summary`、`findings`、`sessionId`），不改变 `status`。卡片上把这条意见展示给用户参考。
    - reviewer 会话结束后，或者被中止后，都会被归档。被中止时，`advice` 记为 `aborted`，请求照常等待用户（关闭 H2）。
 7. **预设。**
@@ -79,7 +79,7 @@ Class: architecture
 
 - **用户成为合并的必经环节。** 用户长时间不处理收件箱，工作项就会积压。收件箱需要显示等待时长；这是有意的取舍，不加自动通过。
 - **知会卡片可能被忽略**，主仓库上的直接改动因此没人看过。卡片会保留到用户点「已查看」为止。
-- **手动复核的工作区隔离依赖 R0 P1/P2。** 如果宿主不能以子目录作为会话工作区，reviewer 仍在工作项 clone 中运行，KI-15 在手动复核时依然存在。
+- **手动复核的工作区隔离依赖 R0 P1/P2。** R0 P1 已确认子目录工作区可用；R0 P2 的写入边界是会话工作区根目录加 `/tmp` 与 `os.tmpdir()`，不是「一次性 checkout」本身：主仓库在正常用户路径下时，reviewer 写主仓库被拒；项目本身位于 `/tmp` 时写主仓库根会成功（临时目录本来就可写）。reviewer 仍可以写 `/tmp`，但那里不承载被审代码。宿主无法启动 bash 沙箱时会按 fail-closed 拒绝执行，不会降级为无沙箱。
 - 当用户反馈验收负担过重时，重新评估「低风险改动免验收」一类的选项。
 
 ## Delivery stages
