@@ -132,7 +132,7 @@ sequenceDiagram
   G->>P: PR/review/CI/pre-merge/heavy 事件触发
   P->>P: 校验 review、pr-gate、pre-merge、heavy 身份、metadata 和 reviewed paths
   P-->>G: required gate-artifact 结果
-  M->>G: 核对测试证据、审查结果和规则后人工 merge commit
+  M->>G: 核对测试证据、审查结果和规则后默认人工 merge commit
 ```
 
 注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。
@@ -179,7 +179,7 @@ flowchart LR
   C --> H
   PM --> H
   F --> H
-  H --> I["维护者核对后人工合并"]
+  H --> I["默认由维护者核对后合并"]
 ```
 
 注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。
