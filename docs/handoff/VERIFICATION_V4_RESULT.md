@@ -5,7 +5,7 @@
 - 执行交接：[VERIFICATION_V4_HANDOFF.md](VERIFICATION_V4_HANDOFF.md)
 - 分支：`agent/verification-v4-seams`
 - 基线：`main` `619cbfb`（PR #106 合并后）；V4 脚手架提交 `a1b98bb`
-- 代码 HEAD：`<RECORDED_HEAD>`
+- 代码 HEAD：见 [release.json](../tests/acceptance/evidence/release.json) 的 `headSha`（最终记录；其后只接受 evidence-only 路径的提交）
 - 依赖：[PLAN-V0.3](../PLAN-V0.3.md)
 
 本文件只记录实际改动、实际运行的命令和结果，以及未运行项。契约内容以决策记录为准。
@@ -73,10 +73,10 @@
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
-| `npm run change-scope -- --base 619cbfb` | 0 | 51 个路径（4 committed、34 unstaged、17 untracked）；没有 `src/**` |
+| `npm run change-scope -- --base 619cbfb` | 0 | 51 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
 | `npm run check` | 0 | conventions、project-rules、e2e-catalog、release-evidence、coverage-contract、invariant-catalog 全绿 |
 | `npm run check:self-test` | 0 | 文档检查反例、`project-rules` 45 条、`invariant-rules` 99 条 |
-| `npm test` | 0 | 1956 tests，0 fail |
+| `npm test` | 0 | 1943 tests，0 fail |
 | `npm run test:coverage` | 0 | 159 个测试文件；owner 映射行覆盖 100% |
 | `npm run check:clean` | 0 | 无本地运行时数据的副本中约定脚本通过 |
 | `npm run verify:negative` | 0 | 18 条负控（13 mutation + 5 e2e fault） |
@@ -88,7 +88,7 @@
 | `npm run typecheck` | 0 | 无 `src/**` 改动，类型检查通过 |
 | `npm run build` | 0 | host + client 构建通过 |
 | `npm run test:host-smoke` | 0 | 5/5 checks，plugin 0.2.1 |
-| `npm run fallow:health` | 0 | 0 个新增发现；163 条超过阈值的既有/新基线外条目与 baseline 匹配 |
+| `npm run fallow:health` | 0 | 0 个新增发现；其余超过阈值的条目与 baseline 匹配 |
 | `npm run fallow:audit -- --base 619cbfb` | 0 | 49 个改动文件；introduced/worsened complexity 均为 0（test 文件只警告） |
 
 ## 负向控制与 reproduction 覆盖

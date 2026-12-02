@@ -65,7 +65,7 @@ test('prompt and tool drift is reported per preset', () => {
 
 test('a snapshot missing its decision invariant is rejected', () => {
   const invalid = structuredClone(SNAPSHOT)
-  invalid.decision = 'docs/testing.md'
+  invalid.decision = 'docs/glossary.md'
   assert.ok(snapshotProblems(invalid, { fileExists, readText: read })
     .some((problem) => problem.includes('must cite one of INV-COST-1, INV-COMM-1')))
 })
