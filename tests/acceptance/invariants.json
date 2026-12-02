@@ -368,6 +368,20 @@
           "evidence": [
             "tests/acceptance/properties/review-request.test.mjs#the empty tree hash is refused as a review base"
           ]
+        },
+        {
+          "id": "review-initial-commit-e2e",
+          "lane": "keyless-e2e",
+          "env": "default-uninitialized",
+          "description": "真实宿主在未初始化目录完成首次使用并建立第一个提交后，主题克隆该提交并以空树 baseCommit 请求评审；工具返回 review/request-invalid、baseFound:false，且不创建 reviewer（H10）。R9 接受空树 base 后删除本行并把同名检查恢复为 passing。同一缺陷的 unit 证据见 review-initial-commit。",
+          "expectedFailure": "baseFound:false",
+          "owner": [
+            "R9"
+          ],
+          "source": "homepage",
+          "evidence": [
+            "e2e:first-use#the first commit cannot be reviewed from the empty tree base"
+          ]
         }
       ]
     },
@@ -430,21 +444,11 @@
           "source": "plan"
         },
         {
-          "id": "restart-review-pending",
-          "lane": "keyless-e2e",
-          "env": "default",
-          "state": "missing",
-          "description": "评审 pending 时宿主重启，verdict 仍能落盘。",
-          "evidence": [],
-          "source": "plan",
-          "ki": "KI-74"
-        },
-        {
           "id": "inbox-redelivery",
           "lane": "keyless-e2e",
           "env": "default",
-          "state": "missing",
-          "description": "投递成功、deliveredAt 落盘前崩溃，重放后不重复投递。",
+          "state": "blocked",
+          "description": "投递成功、deliveredAt 落盘前崩溃或写入失败，重放会再次投递（at-least-once，KI-23）。真实宿主无法在不改产品的前提下稳定构造这一窗口：enqueue 与 deliveredAt 标记在同一工具调用内完成，中间只有一次 prompt 入队，没有可注入的崩溃/写失败点，固定 sleep 或日志匹配不能作为证据。退出条件：产品提供跨重启投递的幂等键或已投递标记，或宿主提供可在投递与标记之间注入崩溃/写失败的测试接缝；届时新增 keyless-e2e reproduction 或 passing 检查。当前窗口由 unit 证据固定：tests/store/inbox.test.mjs#a persistent deliveredAt write failure throws InboxMarkError and keeps the items 与 tests/platform/tool-runtime.test.mjs#deliverInbox reports a delivery whose deliveredAt mark never commits。",
           "evidence": [],
           "source": "ki",
           "ki": "KI-23"
@@ -483,6 +487,21 @@
         }
       ],
       "reproductions": [
+        {
+          "id": "restart-review-pending",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "description": "评审请求 pending 时宿主重启（reviewer 回合仍在运行）：重启后请求文件仍是 pending、主题 reviewStatus 仍是 pending、没有 verdict、reviewer 会话不再运行，产品没有恢复或终止这条请求的路径（KI-74）。R4 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "still pending",
+          "owner": [
+            "R4"
+          ],
+          "source": "plan",
+          "ki": "KI-74",
+          "evidence": [
+            "e2e:restart-review-pending#the review request is still pending after the host restart"
+          ]
+        },
         {
           "id": "review-reviewer-aborted",
           "lane": "keyless-e2e",
@@ -1067,7 +1086,7 @@
         "cross-process"
       ],
       "status": "unverified",
-      "nextAction": "R5 按 PLAN-V0.3 重新基线化后为 merge-cross-process 补跨进程检查（KI-26）；merge-protected、merge-gate、merge-conflict 仍证明单进程保护。",
+      "nextAction": "V6 已在 e2e-work 变体上补出冲突保留现场的真实宿主检查（merge-conflict-e2e）；merge-cross-process 依赖 R5 的跨进程合并队列或宿主级项目锁（KI-26），merge-protected、merge-gate 与 merge-conflict 仍证明单进程保护。",
       "checks": [
         {
           "id": "merge-protected",
@@ -1120,11 +1139,28 @@
           "source": "plan"
         },
         {
+          "id": "merge-conflict-e2e",
+          "lane": "keyless-e2e",
+          "env": "e2e-work",
+          "state": "passing",
+          "description": "真实宿主在 e2e-work 变体上产生同一行的冲突：评审通过的合并返回 checkout/merge-conflict，clone 与冲突文件保留，main 与集成分支 HEAD 不变，仓库不停在合并中途，工作项仍 reviewing。",
+          "evidence": [
+            "e2e:merge-conflict#the conflicting merge is refused"
+          ],
+          "negativeControl": {
+            "kind": "fault",
+            "fault": "merge-conflict-e2e",
+            "description": "fixture 跳过集成分支上的冲突编辑，合并因此成功；拒绝断言必须失败。",
+            "expectedFailure": "the conflicting merge is refused"
+          },
+          "source": "plan"
+        },
+        {
           "id": "merge-cross-process",
           "lane": "keyless-e2e",
           "env": "default",
-          "state": "missing",
-          "description": "两个进程同时合并同一仓库时 main 保持一致（R5 交付时补上）。",
+          "state": "blocked",
+          "description": "两个进程同时合并同一仓库时 main 保持一致（KI-26）。V6 无法在不改产品的前提下稳定构造：项目索引只记录一个 masterSessionId，第二个真实宿主的会话必须先 takeOver 才能通过 master 门禁，而 takeOver 会让第一个宿主失去合并权限；两个并发宿主也不能共享同一 DSH_HOME。退出条件：R5 提供跨进程合并队列或宿主级项目锁，并让两个真实宿主可同时作为合并方；届时新增 keyless-e2e 检查并删除本行。",
           "evidence": [],
           "source": "ki",
           "ki": "KI-26"
