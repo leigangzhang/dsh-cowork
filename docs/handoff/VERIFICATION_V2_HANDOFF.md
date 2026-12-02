@@ -2,18 +2,18 @@
 
 - 日期：2026-12-01
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-01-real-environments-and-restart](../../.agents/notes/proposed/testing/2026-12-01-real-environments-and-restart.md)
+- 决策记录：[2026-12-01-real-environments-and-restart](../../.agents/notes/implemented/testing/2026-12-01-real-environments-and-restart.md)
 - 上一阶段：[V1 结果](VERIFICATION_V1_RESULT.md) · [V1 决策](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)
 - 分支：`agent/verification-v2-environment`
 - 基线：`main` `3821f6a`（PR #104 合并后）
 - 产出：V2 代码与文档改动、`docs/handoff/VERIFICATION_V2_RESULT.md`、迁移到 `implemented/testing/` 的 V2 决策记录
 
-本文件只拥有 V2 的执行顺序、文件边界、停点和检查；承诺与验收以[决策提案](../../.agents/notes/proposed/testing/2026-12-01-real-environments-and-restart.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V2 为准。
+本文件只拥有 V2 的执行顺序、文件边界、停点和检查；承诺与验收以[决策记录](../../.agents/notes/implemented/testing/2026-12-01-real-environments-and-restart.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V2 为准。
 
 ## 开始前
 
 1. 确认当前分支是 `agent/verification-v2-environment`，工作区干净；如果不在该分支，从 `main` 最新的 V1 合并提交创建工作分支，不要回到旧分支重做。
-2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) V2、[V2 提案](../../.agents/notes/proposed/testing/2026-12-01-real-environments-and-restart.md)、[V1 结果](VERIFICATION_V1_RESULT.md)、[V1 决策](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)、[当前环境登记](../../tests/acceptance/environments.json)、[fixture](../../tests/e2e/support/fixture.mjs)、[manifest](../../tests/e2e/manifest.json)、[E2E runner](../../scripts/evidence/e2e.mjs)、[宿主生命周期](../../scripts/evidence/dsh-host-session.mjs)、[heavy lane](../../.github/workflows/heavy.yml)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md)。
+2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) V2、[V2 决策](../../.agents/notes/implemented/testing/2026-12-01-real-environments-and-restart.md)、[V1 结果](VERIFICATION_V1_RESULT.md)、[V1 决策](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)、[当前环境登记](../../tests/acceptance/environments.json)、[fixture](../../tests/e2e/support/fixture.mjs)、[manifest](../../tests/e2e/manifest.json)、[E2E runner](../../scripts/evidence/e2e.mjs)、[宿主生命周期](../../scripts/evidence/dsh-host-session.mjs)、[heavy lane](../../.github/workflows/heavy.yml)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md)。
 3. 运行 `npm run change-scope -- --base <verified-base>`，确认脚手架提交只在文档、决策记录和索引内。
 4. 本步骤不修改 `src/**` 产品行为；发现必须改产品代码才能完成某项检查时，停下并记录 reproduction 或 KI，不要顺手修复。
 5. 本步骤会新增 keyless 场景并改变 `tests/e2e` 目录哈希，最终必须重录 `tests/e2e/evidence/0.2.1.json`。
@@ -48,7 +48,7 @@
 - `docs/handoff/VERIFICATION_V2_RESULT.md`
 - `docs/handoff/README.md`
 - `docs/README.md`
-- `.agents/notes/proposed/testing/2026-12-01-real-environments-and-restart.md`（落地时改写并移入 implemented）
+- `.agents/notes/implemented/testing/2026-12-01-real-environments-and-restart.md`（由提案改写后移入）
 
 ### outOfScope
 
