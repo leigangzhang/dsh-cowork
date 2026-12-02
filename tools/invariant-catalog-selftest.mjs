@@ -26,10 +26,24 @@ const SELF_TEST_FILES = new Map([
 const SELF_TEST_SOURCE_FILES = ['src/client/panel.tsx', 'src/consumer.ts', 'src/feature/app.ts', 'src/producer.ts']
 
 const SELF_TEST_ENVIRONMENTS = {
-  formatVersion: 1,
+  formatVersion: 2,
   environments: [
-    { id: 'default', description: 'only main', reason: null, sources: ['docs/PLAN.md'] },
-    { id: 'work', description: 'work branch', reason: 'merge needs a non-protected branch', sources: ['tests/fixture.mjs'] },
+    {
+      id: 'default',
+      fidelity: 'default',
+      description: 'only main',
+      reason: null,
+      fixture: 'tests/fixture.mjs#createDefaultFixture',
+      sources: ['docs/PLAN.md'],
+    },
+    {
+      id: 'work',
+      fidelity: 'variant',
+      description: 'work branch',
+      reason: 'merge needs a non-protected branch',
+      fixture: 'tests/fixture.mjs#createWorkBranchFixture',
+      sources: ['tests/fixture.mjs'],
+    },
   ],
 }
 
@@ -179,9 +193,15 @@ export function invariantSelfTestCases() {
     { name: 'catalog: a v1 formatVersion is red', pattern: /formatVersion must be 2/, mutate: (input) => { input.catalog.formatVersion = 1 } },
     { name: 'catalog: a failing-expected state is red', pattern: /failing-expected is no longer a check state/, mutate: (input) => { input.rawTexts = ['"state": "failing-expected"'] } },
     { name: 'journeys: a v1 formatVersion is red', pattern: /journeys: formatVersion must be 2/, mutate: (input) => { input.journeys.formatVersion = 1 } },
+    { name: 'environments: a v1 formatVersion is red', pattern: /formatVersion must be 2/, mutate: (input) => { input.environments.formatVersion = 1 } },
+    { name: 'environments: a bad fidelity is red', pattern: /fidelity pure must be one of default\|variant\|test-only/, mutate: (input) => { input.environments.environments[1].fidelity = 'pure' } },
+    { name: 'environments: the default environment must be default fidelity', pattern: /the default environment must declare fidelity default/, mutate: (input) => { input.environments.environments[0].fidelity = 'variant' } },
     { name: 'environments: a missing default is red', pattern: /the default environment is not registered/, mutate: (input) => { input.environments.environments[0].id = 'fresh' } },
     { name: 'environments: a duplicate id is red', pattern: /environment work: duplicate id/, mutate: (input) => { input.environments.environments.push(structuredClone(input.environments.environments[1])) } },
-    { name: 'environments: a non-default environment needs its reason', pattern: /environment work: a non-default environment must state its reason/, mutate: (input) => { input.environments.environments[1].reason = null } },
+    { name: 'environments: a variant environment needs its reason', pattern: /environment work: a variant or test-only environment must state its reason/, mutate: (input) => { input.environments.environments[1].reason = null } },
+    { name: 'environments: a null fixture needs its reason', pattern: /environment work: a null fixture needs a reason naming the step that adds it/, mutate: (input) => { input.environments.environments[1].fixture = null; input.environments.environments[1].reason = null } },
+    { name: 'environments: a missing fixture file is red', pattern: /environment work: fixture tests\/gone\.mjs does not exist/, mutate: (input) => { input.environments.environments[1].fixture = 'tests/gone.mjs#createFixture' } },
+    { name: 'environments: a malformed fixture is red', pattern: /environment work: fixture must be a file path or null/, mutate: (input) => { input.environments.environments[1].fixture = 42 } },
     { name: 'environments: a missing source file is red', pattern: /source tests\/gone\.mjs does not exist/, mutate: (input) => { input.environments.environments[1].sources = ['tests/gone.mjs'] } },
     { name: 'invariant: a duplicate invariant id is red', pattern: /duplicate invariant id/, mutate: (input) => { input.catalog.invariants[1].id = 'INV-A-1' } },
     { name: 'invariant: a malformed id is red', pattern: /id must match INV-/, mutate: (input) => { input.catalog.invariants[0].id = 'INVX' } },
@@ -222,7 +242,8 @@ export function invariantSelfTestCases() {
     { name: 'status: a violated invariant needs an owner', pattern: /must name its owner/, mutate: (input) => { input.catalog.invariants[0].owner = [] } },
     { name: 'status: an unverified invariant needs a nextAction', pattern: /unverified invariant needs a nextAction/, mutate: (input) => { delete input.catalog.invariants[2].nextAction } },
     { name: 'status: an unverified invariant needs an unproven check', pattern: /must name at least one missing or blocked check/, mutate: (input) => { input.catalog.invariants[2].checks = [structuredClone(input.catalog.invariants[1].checks[0])] } },
-    { name: 'status: a check must run in the default environment', pattern: /no check runs in the default environment/, mutate: (input) => { for (const entry of input.catalog.invariants[0].checks) entry.env = 'work' } },
+    { name: 'status: a check must run in a default fidelity environment', pattern: /no check runs in a default fidelity environment/, mutate: (input) => { for (const entry of input.catalog.invariants[0].checks) entry.env = 'work' } },
+    { name: 'status: holds needs proof from a default fidelity environment', pattern: /holds needs a passing check in a default fidelity environment/, mutate: (input) => { check(input, 1, 0).env = 'work' } },
     { name: 'reproduction: a bad lane is red', pattern: /reproduction:r1: lane smoke is not allowed/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'smoke', env: 'default', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
     { name: 'reproduction: a missing expectedFailure is red', pattern: /expectedFailure is required/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'unit', env: 'default', description: 'd', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
     { name: 'reproduction: an unknown env is red', pattern: /env nowhere is not registered/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'unit', env: 'nowhere', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },

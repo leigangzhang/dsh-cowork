@@ -8,8 +8,12 @@
 
 /** Catalog format owned by PLAN-V0.3 V1. */
 export const FORMAT_VERSION = 2
-/** Environment registry format is still the V1-era format; V2 upgrades it. */
-export const ENVIRONMENT_FORMAT_VERSION = 1
+/** Environment registry format owned by PLAN-V0.3 V2. */
+export const ENVIRONMENT_FORMAT_VERSION = 2
+/** How closely one environment matches a real user's repository; only `default` counts as proof on its own. */
+export const FIDELITIES = ['default', 'variant', 'test-only']
+/** The `fidelity` value whose passing checks can support a `holds` claim. */
+export const DEFAULT_FIDELITY = 'default'
 
 export const STATUSES = ['holds', 'violated', 'unverified']
 export const SEVERITIES = ['critical', 'high', 'medium', 'low']
