@@ -5,7 +5,7 @@
 - 执行交接：[VERIFICATION_V3_HANDOFF.md](VERIFICATION_V3_HANDOFF.md)
 - 分支：`agent/verification-v3-evidence`
 - 基线：`main` `f3b6bd2`（PR #105 合并后）；V3 脚手架提交 `38364ab`
-- 代码 HEAD：`fc394dd`；其后只接受 evidence-only 路径的提交
+- 代码 HEAD：`f0c8479`；其后只接受 evidence-only 路径的提交
 - 依赖：[PLAN-V0.3](../PLAN-V0.3.md)
 
 本文件只记录实际改动、实际运行的命令和结果，以及未运行项。契约内容以决策记录为准。
@@ -35,8 +35,8 @@
 ### release 证据与 freshness
 
 - `tools/invariant-evidence.mjs`：pure 规则，校验身份、命令、passing check 行、负向控制、reproduction 行、`live`/`budgets` 为 `null` + `notRun` 原因、summary 重算；full 模式追加 HEAD 祖先、diff/catalog/tarball 绑定、evidence-only 路径与干净工作树。
-- `scripts/evidence/verification-report.mjs`：`--record` 在干净工作树先以 `DSH_COWORK_SOURCEMAP=0` 重建 `lib/`（与 release workflow 同一构建模式），再运行 unit evidence、完整 keyless E2E、负向控制与 reproduction，生成 `tests/acceptance/evidence/release.json`；`--verify` 执行 full 规则。`npm run check` 只跑结构部分。
-- `tests/acceptance/evidence/release.json`：在代码 HEAD `fc394dd` 生成；13 个 check 行、3 个 reproduction 行；summary 为 holds 0 / violated 2 / unverified 12。
+- `scripts/evidence/verification-report.mjs`：`--record` 在干净工作树先以 `DSH_COWORK_SOURCEMAP=0` 重建 `lib/`（与 release workflow 同一构建模式；实测同模式重建后 tarball 哈希不变），再运行 unit evidence、完整 keyless E2E、负向控制与 reproduction，生成 `tests/acceptance/evidence/release.json`；`--verify` 执行 full 规则。`npm run check` 只跑结构部分。
+- `tests/acceptance/evidence/release.json`：在代码 HEAD `f0c8479` 生成（先以 `DSH_COWORK_SOURCEMAP=0` 重建 `lib/`）；13 个 check 行、3 个 reproduction 行；summary 为 holds 0 / violated 2 / unverified 12。
 - `.github/workflows/release.yml`：`fetch-depth: 0`；在 `npm pack`/`npm publish` 前运行 `npm run verify:evidence`。
 - 删除 `tests/e2e/evidence/0.2.0.json`、`0.2.1.json` 与 `tools/e2e-coverage.mjs` 的重复证据规则；`scripts/evidence/e2e.mjs` 的 `--record` 退休，`--out` 只写运行摘要。
 
@@ -64,19 +64,19 @@
 
 ## 检查证据
 
-在代码 HEAD `fc394dd` 生成证据；最终工作树是在其上补 release.json 的 evidence-only 提交。
+在代码 HEAD `f0c8479` 生成证据；最终工作树是在其上补 release.json 的 evidence-only 提交。
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
 | `npm run change-scope -- --base f3b6bd2` | 0 | 52 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
 | `npm run check` | 0 | conventions、`project-rules`、`e2e-catalog`、`release-evidence`、`coverage-contract`、`invariant-catalog` 全绿 |
 | `npm run check:self-test` | 0 | 文档检查反例、`project-rules` 45 条、`invariant-rules` 90 条 |
-| `npm test` | 0 | 1915 tests，0 fail |
+| `npm test` | 0 | 1917 tests，0 fail |
 | `npm run test:coverage` | 0 | 147 个测试文件；owner 映射 102 个文件行覆盖 100%（37356/37356） |
 | `npm run check:clean` | 0 | 649 个文件的无运行时数据副本中两个约定脚本通过 |
 | `npm run verify:negative` | 0 | 13 条负向控制通过（8 unit + 5 e2e fault） |
 | `npm run reproduce` | 0 | 3 条 active reproduction 通过 |
-| `npm run evidence:record` | 0 | 在最终代码 HEAD 运行 unit evidence、keyless E2E、negative controls 与 reproductions，写入 release.json |
+| `npm run evidence:record` | 0 | 在最终代码 HEAD 以 `DSH_COWORK_SOURCEMAP=0` 重建 `lib/`，运行 unit evidence、keyless E2E、negative controls 与 reproductions，写入 release.json（6 条命令） |
 | `npm run verify:evidence` | 0 | release 证据绑定当前 HEAD、catalog 与 tarball |
 | `npm run test:e2e` | 0 | 8 个 keyless 场景、171 checks、plugin 0.2.1 / DSH 0.2.1-rc.2 |
 | `npm run typecheck` | 0 | 无 `src/**` 改动，类型检查通过 |

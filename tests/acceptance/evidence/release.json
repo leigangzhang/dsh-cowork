@@ -1,46 +1,52 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-02T06:50:01.278Z",
+  "generatedAt": "2026-12-02T07:17:54.495Z",
   "command": "npm run evidence:record",
-  "headSha": "fc394dd919600b933f141492d526a089e2693d9a",
+  "headSha": "f0c84798185509613785ef5ed016dff28e43b783",
   "baseSha": "f3b6bd205afbabd448131868caa2ae375e532dcb",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
-  "artifactSha256": "d45e793816198db071c4dd342995f232a30770b4b9760d070d2807dbef995ab7",
-  "catalogSha256": "149da594e61fdb637c24f2407cc127c379cde18c8b4e638385edc9dfef70edd3",
+  "artifactSha256": "1f0facd18039c9c3985ab7249458b73e02c7013023c90e27c1ef473b6dda8a56",
+  "catalogSha256": "0a22ccf7a78ccf5c757f577f5d366a169a4d422eb40dfe398ebc7f36451eab20",
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
   "nodeVersion": "v22.22.1",
   "commands": [
     {
+      "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
+      "exitCode": 0,
+      "startedAt": "2026-12-02T07:16:23.400Z",
+      "finishedAt": "2026-12-02T07:16:34.895Z"
+    },
+    {
       "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T06:48:38.790Z",
-      "finishedAt": "2026-12-02T06:48:39.579Z"
+      "startedAt": "2026-12-02T07:16:36.086Z",
+      "finishedAt": "2026-12-02T07:16:36.934Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T06:48:39.579Z",
-      "finishedAt": "2026-12-02T06:48:51.979Z"
+      "startedAt": "2026-12-02T07:16:36.934Z",
+      "finishedAt": "2026-12-02T07:16:49.998Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-k1jzOh/run.json",
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-HX4plm/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T06:48:51.979Z",
-      "finishedAt": "2026-12-02T06:49:17.926Z"
+      "startedAt": "2026-12-02T07:16:49.999Z",
+      "finishedAt": "2026-12-02T07:17:16.037Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-0pTn3b/negative.json",
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-4Y265d/negative.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T06:49:17.928Z",
-      "finishedAt": "2026-12-02T06:49:53.368Z"
+      "startedAt": "2026-12-02T07:17:16.039Z",
+      "finishedAt": "2026-12-02T07:17:48.319Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-udTLRs/reproduce.json",
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-egoA9J/reproduce.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T06:49:53.370Z",
-      "finishedAt": "2026-12-02T06:50:01.277Z"
+      "startedAt": "2026-12-02T07:17:48.320Z",
+      "finishedAt": "2026-12-02T07:17:54.494Z"
     }
   ],
   "checks": [
@@ -153,7 +159,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/f272f643-6b90-4319-92c7-2c4ccd89a8da conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/f272f643-6b90-4319-92c7-2c4ccd89a8da\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/f272f643-6b90-4319-92c7-2c4ccd89a8da -m cowork: merge f272f643-6b90-4319-92c7-2c4ccd89a8da\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"f272f643-6b90-4319-92c7-2c4ccd89a8da\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/f1ede4fe-94a3-4928-b699-79153a70c52a conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/f1ede4fe-94a3-4928-b699-79153a70c52a\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/f1ede4fe-94a3-4928-b699-79153a70c52a -m cowork: merge f1ede4fe-94a3-4928-b699-79153a70c52a\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"f1ede4fe-94a3-4928-b699-79153a70c52a\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
