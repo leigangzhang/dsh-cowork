@@ -30,7 +30,7 @@
 | 合并结果测试 | `Pre-Merge` 在 `pull_request_target` 中把当前 `main` 合到 PR HEAD，运行路径相关检查，并发布 `pre-merge` 检查 |
 | Base 前进 | 不更新 PR 分支；`Policy Base` 把旧 `gate-artifact` 写成 `pending`，并把 `gate-artifact-v2` 标成 `action_required`，维护者给 PR 加 `recheck` 标签后重新运行 pre-merge |
 | 本机扩展测试 | 同仓库 `agent/*` PR 在 CI 成功后自动运行，维护者也可加 `heavy` label 或手动 dispatch；docs-only head 在安装依赖前结束，其他 head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash，并从可信 main 树发布 `heavy-gate` 身份和 `heavy-result.json` |
-| 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`npm run verify:evidence` 校验 freshness；`docs/**`、`.agents/notes/**` 和 `README.md` 的后续改动不会使证据失效；`test:e2e:live` 和 `test:e2e:bash` 只做观测 |
+| 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`npm run verify:evidence` 校验 freshness；`docs/**` 和 `.agents/notes/**` 的后续改动不会使证据失效；`test:e2e:live` 和 `test:e2e:bash` 只做观测 |
 | 代码审查 | 独立 review 给出 `review-verdict:v2`；required `gate-artifact` 在 report mode 校验 legacy 身份，在 block mode 校验 v2 + pre-merge |
 | 自动发布 | 无；详见第 7 节 |
 
@@ -195,7 +195,7 @@ flowchart LR
 | `gate-artifact` | 不运行测试 | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 review v2、`pr-gate`、当前 base 的 `pre-merge`、非 docs 的 heavy 身份、PR metadata 和 reviewed paths | GitHub commit status | 是 |
 | `gate-artifact-v2` | 不运行测试 | 镜像 required 决策；report mode 同时给出 v2 advisory 结果 | GitHub check run | 否，永不 required |
 
-测试范围由改动路径决定：文档改动运行 `npm run check`；源码、测试、客户端、打包和覆盖率策略改动要按 [tools/workflow.json](../tools/workflow.json) 与 [testing.md](testing.md) 选择对应测试。E2E 范围变化还要运行 `npm run test:e2e`，发布前在干净树用 `npm run evidence:record` 重录。heavy 会运行 keyless E2E、负向控制与 reproduction，但不负责写发布证据；正式证据仍要单独录制。证据绑定录制时的提交；`tests/acceptance/evidence/`、`docs/`、`.agents/notes/` 和 `README.md` 的后续改动不再使证据失效，其他文件变化仍会要求重新录制。不要把“本地测试通过”写成 `pr-gate` 通过，也不要把 `pr-gate` 通过写成行为全覆盖。
+测试范围由改动路径决定：文档改动运行 `npm run check`；源码、测试、客户端、打包和覆盖率策略改动要按 [tools/workflow.json](../tools/workflow.json) 与 [testing.md](testing.md) 选择对应测试。E2E 范围变化还要运行 `npm run test:e2e`，发布前在干净树用 `npm run evidence:record` 重录。heavy 运行 keyless E2E 与 browser/layered，不写发布证据；负向控制与 reproduction 在 `npm run evidence:record` 中运行。证据绑定录制时的提交；`tests/acceptance/evidence/`、`docs/`、`.agents/notes/` 的后续改动不再使证据失效，其他文件变化（含 README）仍会要求重新录制。不要把“本地测试通过”写成 `pr-gate` 通过，也不要把 `pr-gate` 通过写成行为全覆盖。
 
 审查者不需要不加选择地重跑所有 CI 命令，而要按改动范围选择针对性验证。重点是确认测试是否覆盖了 PR 声称的行为、断言是否验证外部结果、`Not run` 是否写明，以及测试结果是否属于当前提交。`review-verdict` 只记录提交、结论、审查者和模型，不记录测试命令；测试行为仍要看 PR 描述、review 内容和运行日志。
 
@@ -492,7 +492,7 @@ stateDiagram-v2
 5. **GitHub 上的基础测试可重复。** Node 版本来自 `.node-version`，依赖使用 `npm ci`，GitHub Actions 固定到具体版本，`pr-gate` 只读仓库内容且不使用 secret。
 6. **合并决定权与授权例外。** 默认由维护者核对测试证据后合并，GitHub 自动合并、merge queue 和 merge train 仍然关闭；`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。
 7. **文档改动有单独测试范围。** docs-only 只跑 `npm run check`，不再重复执行全部测试；review 仍然存在。
-8. **E2E 证据绑定版本和运行时变更。** `npm run check` 会拒绝版本不符、场景缺失或录制后运行时文件变化的证据；`docs/**` 和 `README.md` 不触发重录。
+8. **E2E 证据绑定版本和运行时变更。** `npm run verify:evidence` 会拒绝版本不符、场景缺失或录制后运行时文件变化的证据；`docs/**` 不触发重录。
 9. **合并后自动清理来源分支。** 减少遗留分支，规则集同时阻止删除 `main`。
 
 ## 10. 可能存在的挑战

@@ -6,8 +6,9 @@
  * `tests/acceptance/evidence/release.json`: the identity, commands, every
  * passing check's measured row and negative control, every reproduction's
  * result, and the summary recomputed from those rows. It requires a clean
- * worktree, a built `lib/`, a working `dsh`, and a green keyless lane; it never
- * records a red lane.
+ * worktree and a working `dsh`, rebuilds `lib/` in the release build mode
+ * (`DSH_COWORK_SOURCEMAP=0`) so the recorded tarball digest is the one the
+ * release workflow reproduces, and never records a red lane.
  *
  * `--verify` applies the full contract in `tools/invariant-evidence.mjs`:
  * structure and exact references, then freshness (recorded HEAD is an ancestor
@@ -59,8 +60,8 @@ function sha256(bytes) {
  * @param {string} label What the command proves.
  * @returns {{ command: string, exitCode: number, startedAt: string, finishedAt: string }} Command record.
  */
-function runOrFail(command, args, label) {
-  const outcome = run(command, args, { timeoutMs: 900_000, maxBuffer: 128 * 1024 * 1024 })
+function runOrFail(command, args, label, options = {}) {
+  const outcome = run(command, args, { timeoutMs: 900_000, maxBuffer: 128 * 1024 * 1024, ...options })
   if (outcome.exitCode !== 0) {
     throw new Error(`${label} failed (exit ${String(outcome.exitCode)}):\n${outcome.output.slice(-4000)}`)
   }
@@ -471,6 +472,10 @@ async function record(outPath) {
   const passing = catalog.invariants.flatMap((invariant) => invariant.checks
     .filter((check) => check.state === 'passing')
     .map((check) => ({ invariant, check })))
+  // The release workflow builds with the same mode; recording from another
+  // build would produce an artifact digest that verify:evidence can never see
+  // again on the tag.
+  const build = runOrFail('npm', ['run', 'build'], 'the release build', { env: { DSH_COWORK_SOURCEMAP: '0' } })
   const head = headSha()
   const identity = {
     headSha: head,
@@ -485,6 +490,7 @@ async function record(outPath) {
   const negative = negativeEvidence()
   const reproduction = reproductionEvidence()
   const commands = [
+    build,
     ...unit.commands,
     ...e2e.commands,
     ...negative.commands,

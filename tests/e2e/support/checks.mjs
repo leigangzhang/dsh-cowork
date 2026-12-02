@@ -20,6 +20,18 @@ const CHECK_CALL = /ctx\.check\(/g
 const CHECK_LITERAL = /ctx\.check\(\s*(['"])([^'"]+)\1/g
 
 /**
+ * Remove comments before scanning, so a commented-out assertion is not a
+ * declared check. Full-line `//` comments and every `/* … *\/` block are
+ * removed; a `//` inside a string is left alone because it is not at line start.
+ *
+ * @param {string} source Scenario module source.
+ * @returns {string} Source without comments.
+ */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+}
+
+/**
  * Occurrence counts of the literal check names.
  *
  * @param {RegExpMatchArray[]} matches Literal call matches.
@@ -62,8 +74,9 @@ function duplicateNameProblems(names) {
  * @returns {{ names: Map<string, number>, problems: string[] }} Names with their occurrence count, and every dynamic or duplicated name.
  */
 export function scenarioCheckNames(source) {
-  const calls = source.match(CHECK_CALL)?.length ?? 0
-  const matches = [...source.matchAll(CHECK_LITERAL)]
+  const code = stripComments(source)
+  const calls = code.match(CHECK_CALL)?.length ?? 0
+  const matches = [...code.matchAll(CHECK_LITERAL)]
   const names = countCheckNames(matches)
   return {
     names,

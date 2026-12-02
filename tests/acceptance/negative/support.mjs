@@ -86,12 +86,17 @@ const MUTATIONS = {
     }],
   },
   'merge-gate': {
-    description: 'Both dirty-worktree gates are disabled, so an uncommitted clone is merged.',
+    description: 'The review, head, and dirty-worktree gates are bypassed, so every refusal test sees a merge that should not happen.',
     sites: [
       {
         file: 'src/tools/isolation.ts',
         from: '  if (inspected.dirty) {',
         to: '  if (false) {',
+      },
+      {
+        file: 'src/tools/isolation.ts',
+        from: '  if (sameHead === null) {',
+        to: '  if (sameHead === null && false) {',
       },
       {
         file: 'src/domains/review/review-request.ts',
@@ -175,6 +180,21 @@ async function applyMutations(directory, sites) {
 }
 
 /**
+ * Whether one named top-level test has its own `not ok` TAP row.
+ *
+ * A global `not ok` anywhere in the output is not enough: a sibling test
+ * failing must not make a passing evidence test look covered.
+ *
+ * @param {string} output TAP output.
+ * @param {string} name Exact test name.
+ * @returns {boolean} True when that test's own result is `not ok`.
+ */
+export function tapTestFailed(output, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`^not ok \\d+ - ${escaped}$`, 'm').test(output)
+}
+
+/**
  * Run the evidence tests in the mutated copy and require every one to fail.
  *
  * @param {string} directory Copied repository root.
@@ -213,7 +233,7 @@ export async function unitMutationControl(checkId) {
     if (status === 0) {
       throw new Error(`${checkId}: the mutated copy passed; the evidence test does not detect: ${mutation.description}`)
     }
-    const failed = testNames.filter((name) => output.includes(`not ok`) && output.includes(name))
+    const failed = testNames.filter((name) => tapTestFailed(output, name))
     if (failed.length !== testNames.length) {
       throw new Error(`${checkId}: ${testNames.length - failed.length} evidence test(s) did not go red under the mutation: ${output.slice(-3000)}`)
     }

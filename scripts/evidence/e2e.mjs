@@ -321,9 +321,13 @@ function assertLedger(id, ledger) {
  * @param {object[]} checks Recorded checks.
  * @returns {string | null} The error, or null when every name is readable.
  */
-function ledgerNameError(ledger, checks) {
-  const undeclared = checks.map((check) => check.name).filter((name) => !ledger.names.has(name))
-  return undeclared.length === 0 ? null : `check(s) not readable by the static ledger: ${undeclared.join(', ')}`
+function ledgerNameError(ledger, checks, requireAll) {
+  const recorded = new Set(checks.map((check) => check.name))
+  const undeclared = [...recorded].filter((name) => !ledger.names.has(name))
+  if (undeclared.length > 0) return `check(s) not readable by the static ledger: ${undeclared.join(', ')}`
+  if (!requireAll) return null
+  const missing = [...ledger.names.keys()].filter((name) => !recorded.has(name))
+  return missing.length === 0 ? null : `check(s) declared but not executed: ${missing.join(', ')}`
 }
 
 /**
@@ -499,7 +503,7 @@ async function main() {
         ? `${String(turnStats.failed)} live turn(s) failed`
         : null
       if (error === null && turnFailure === null) {
-        error = ledgerNameError(ledgers.get(entry.id), context.checks)
+        error = ledgerNameError(ledgers.get(entry.id), context.checks, entry.mode === 'keyless')
       }
       const faulted = faultError(activeFault, error)
       if (faulted !== null) {

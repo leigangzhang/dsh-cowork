@@ -543,6 +543,7 @@ function invariantsProblems(invariants, ids) {
  * @param {(path: string) => string} input.readText Repo-relative file reader.
  * @param {Map<string, { names: Map<string, number>, problems: string[] }>} input.scenarioChecks Static check ledger by keyless scenario id.
  * @param {Map<string, { scenario: string, check: string }>} input.faults Registered keyless E2E faults.
+ * @param {string[]} [input.scenarioLedgerProblems] Dynamic or duplicated check names found while scanning scenario sources.
  * @param {object|null} input.evidence Parsed `tests/acceptance/evidence/release.json`, or null when absent.
  * @param {string[]} [input.rawTexts] Texts whose `failing-expected` mentions are red.
  * @returns {string[]} One message per violation.
@@ -558,12 +559,13 @@ export function invariantCatalogProblems({
   fileExists,
   readText,
   scenarioChecks,
+  scenarioLedgerProblems = [],
   faults,
   evidence,
   rawTexts = [],
 }) {
   const env = environmentProblems(environments, fileExists, readText)
-  const problems = addProblems([...env.problems], rawTextProblems(rawTexts))
+  const problems = addProblems([...env.problems], [...scenarioLedgerProblems, ...rawTextProblems(rawTexts)])
   if (!catalogShape(catalog)) {
     return addProblems(problems, [`invariants: formatVersion must be ${FORMAT_VERSION} and invariants an array`])
   }

@@ -11,7 +11,9 @@ import {
   isEvidenceOnlyPath,
   releaseEvidenceProblems,
 } from '../../tools/invariant-evidence.mjs'
+import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
+import { tapTestFailed } from '../acceptance/negative/support.mjs'
 
 /**
  * The release evidence contract.
@@ -189,7 +191,8 @@ test('structure rejects every malformed identity and row shape', () => {
 test('freshness rejects a moved tree, a changed catalog, and a changed artifact', () => {
   assert.ok(fullProblems({ headSha: 'e'.repeat(40), headAncestor: false }).some((problem) => problem.includes('is not an ancestor of HEAD')))
   assert.ok(fullProblems({ headSha: 'e'.repeat(40), changedPathsSinceHead: ['src/app/apply.ts'] }).some((problem) => problem.includes('runtime files changed after the recorded head')))
-  assert.deepEqual(fullProblems({ headSha: 'e'.repeat(40), changedPathsSinceHead: ['docs/testing.md', 'tests/acceptance/evidence/release.json', 'README.md'] }), [])
+  assert.deepEqual(fullProblems({ headSha: 'e'.repeat(40), changedPathsSinceHead: ['docs/testing.md', 'tests/acceptance/evidence/release.json'] }), [])
+  assert.ok(fullProblems({ headSha: 'e'.repeat(40), changedPathsSinceHead: ['README.md'] }).some((problem) => problem.includes('runtime files changed after the recorded head')))
   assert.ok(fullProblems({ catalogSha256: 'e'.repeat(64) }).some((problem) => problem.includes('catalogSha256 does not match')))
   assert.ok(fullProblems({ currentDiffSha256: 'e'.repeat(64) }).some((problem) => problem.includes('diffSha256 does not match')))
   assert.ok(fullProblems({ currentArtifactSha256: 'e'.repeat(64) }).some((problem) => problem.includes('artifactSha256 does not match')))
@@ -198,11 +201,11 @@ test('freshness rejects a moved tree, a changed catalog, and a changed artifact'
 
 test('the evidence-only path predicate names the neutral homes', () => {
   assert.equal(isEvidenceOnlyPath('docs/testing.md'), true)
-  assert.equal(isEvidenceOnlyPath('README.md'), true)
   assert.equal(isEvidenceOnlyPath('tests/acceptance/evidence/release.json'), true)
   assert.equal(isEvidenceOnlyPath('.agents/notes/implemented/testing/x.md'), true)
   assert.equal(isEvidenceOnlyPath('tests/e2e/manifest.json'), false)
   assert.equal(isEvidenceOnlyPath('.agents/skills/code-review/SKILL.md'), false)
+  assert.equal(isEvidenceOnlyPath('README.md'), false)
   assert.equal(isEvidenceOnlyPath('src/app/apply.ts'), false)
 })
 
@@ -220,4 +223,20 @@ test('the catalog digest covers every e2e file except the evidence directory', a
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('a check name must be a live string literal, not a comment or a template', () => {
+  const commented = scenarioCheckNames("// ctx.check('gone', true)\nctx.check('kept', true)\n")
+  assert.deepEqual([...commented.names.keys()], ['kept'])
+  assert.deepEqual(commented.problems, [])
+  const dynamic = scenarioCheckNames('ctx.check(`dynamic-${x}`, true)\n')
+  assert.ok(dynamic.problems.some((problem) => problem.includes('quoted literal')))
+  const duplicate = scenarioCheckNames("ctx.check('a', true)\nctx.check('a', true)\n")
+  assert.ok(duplicate.problems.some((problem) => problem.includes('2 times')))
+})
+
+test('a unit negative control counts only the named test as failed', () => {
+  assert.equal(tapTestFailed('not ok 1 - target\nok 2 - sibling', 'target'), true)
+  assert.equal(tapTestFailed('ok 1 - target\nnot ok 2 - sibling', 'target'), false)
+  assert.equal(tapTestFailed('not ok 1 - target two', 'target'), false)
 })

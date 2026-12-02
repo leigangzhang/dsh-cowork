@@ -43,7 +43,7 @@ v2 的 5 条场景级引用迁移为精确 check：`master-chain#route created a
 
 ### 4. release 证据
 
-`tests/acceptance/evidence/release.json` 由 `scripts/evidence/verification-report.mjs --record` 生成，是唯一证据事实源：`headSha`/`baseSha`/`diffSha256`/`porcelain`、`artifactSha256`/`catalogSha256`、`pluginVersion`/`dshVersion`/`nodeVersion`、`commands[]`、`checks[]`（lane/env/status/evidence/负向控制）、`reproductions[]`、`live`/`budgets`（V8 前 `null` + `notRun` 原因）、`summary`。生成要求干净工作树、已构建 `lib/`、可用 `dsh`，并顺序运行 unit evidence、完整 keyless E2E、负向控制、reproduction；任一红即拒绝记录。
+`tests/acceptance/evidence/release.json` 由 `scripts/evidence/verification-report.mjs --record` 生成，是唯一证据事实源：`headSha`/`baseSha`/`diffSha256`/`porcelain`、`artifactSha256`/`catalogSha256`、`pluginVersion`/`dshVersion`/`nodeVersion`、`commands[]`、`checks[]`（lane/env/status/evidence/负向控制）、`reproductions[]`、`live`/`budgets`（V8 前 `null` + `notRun` 原因）、`summary`。生成要求干净工作树与可用 `dsh`，先以 `DSH_COWORK_SOURCEMAP=0` 重建 `lib/`（与 release workflow 同一构建模式，否则 tarball 哈希永远不会在 tag 上复现），再顺序运行 unit evidence、完整 keyless E2E、负向控制、reproduction；任一红即拒绝记录。
 
 `npm run verify:evidence` 用 `tools/invariant-evidence.mjs` 校验结构、精确引用、负向控制与 reproduction 结果，再绑定 HEAD/diff/catalog/tarball：录制 HEAD 必须是当前 HEAD 或其祖先，之后只允许 evidence-only 路径（`tests/acceptance/evidence/`、`docs/`、`.agents/notes/`、`README.md`）变化；`porcelain` 必须为空，diff/catalog/tarball 哈希必须一致。`npm run check` 只跑结构部分。`.github/workflows/release.yml` 用 `fetch-depth: 0` 检出历史，并在 `npm pack`/`npm publish` 前运行 `npm run verify:evidence`；证据缺失或过期让发布失败。
 
@@ -86,6 +86,8 @@ v2 的 5 条场景级引用迁移为精确 check：`master-chain#route created a
 - unit 变异测试按检查复制 `src/` 与 `tests/`，使用 symlink 共享依赖；`npm test` 与 `test:coverage` 的运行时间增加约 3–5 秒，不进入父 coverage。
 - 5 条 e2e fault 各启动一次真实宿主；`npm run verify:negative` 与 `npm run evidence:record` 是重 lane，按发布/最终 HEAD 运行，不在普通 PR 的重路径重复。
 - `release.json` 生成顺序固定：先提交代码，再在干净树录制，最后只提交证据与文档；之后任何非 evidence-only 改动都要求重录，`npm run verify:evidence` 会拒绝。
+- evidence-only 路径是 `tests/acceptance/evidence/`、`docs/`、`.agents/notes/`；`README.md` 进入 npm tarball，改动它必须重录。
+- `verify:evidence` 证明的是“当前树与报告身份一致、summary 与重算状态一致”，不是“报告一定由录制器生成”：手改报告并重算全部哈希在本地不可区分，发布仍以人工审查和 release lane 为边界。
 - 状态由证据产生；`violated` 不再是可以手写的标签，没有 reproduction 的已知缺陷以 `unverified` + `nextAction` 保留 owner。
 - `browser`/`live`/`budget` 的 fault 契约已落地，但 V7/V8 之前没有 passing 检查，所以 `verify:negative` 不会执行这三条 lane 的实例。
 - 本决策不触碰 `src/**`，没有产品行为或发布面变化。

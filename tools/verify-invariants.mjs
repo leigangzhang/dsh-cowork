@@ -105,7 +105,7 @@ function productSourceFiles() {
  */
 function scenarioLedger(manifest) {
   const scenarioIds = (manifest.scenarios ?? []).map((scenario) => scenario.id)
-  return scenarioCheckLedger({ scenarioIds, readText: read }).ledger
+  return scenarioCheckLedger({ scenarioIds, readText: read })
 }
 
 /** The recorded release evidence, or null when the file is absent. */
@@ -120,6 +120,7 @@ function readEvidence() {
 /** Run the repository contract check and return its problems. */
 function contractProblems() {
   const manifest = readJson(MANIFEST)
+  const ledger = scenarioLedger(manifest)
   const input = {
     catalog: readJson(CATALOG),
     journeys: readJson(JOURNEYS),
@@ -130,7 +131,8 @@ function contractProblems() {
     sourceFiles: productSourceFiles(),
     fileExists,
     readText: read,
-    scenarioChecks: scenarioLedger(manifest),
+    scenarioChecks: ledger.ledger,
+    scenarioLedgerProblems: ledger.problems,
     faults: FAULTS,
     evidence: readEvidence(),
     rawTexts: [read(CATALOG), read(JOURNEYS)],

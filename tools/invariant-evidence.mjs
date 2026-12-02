@@ -22,12 +22,9 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low']
 /** Paths that may change after the recorded HEAD without invalidating the evidence. */
 const EVIDENCE_ONLY_PREFIXES = [
   'tests/acceptance/evidence/',
-  'tests/e2e/evidence/',
   'docs/',
   '.agents/notes/',
 ]
-/** Single evidence-neutral files. */
-const EVIDENCE_ONLY_FILES = ['README.md']
 
 /**
  * Whether a path is evidence-only: it cannot change the shipped runtime or the
@@ -37,7 +34,7 @@ const EVIDENCE_ONLY_FILES = ['README.md']
  * @returns {boolean} True when a later change to this path keeps the evidence current.
  */
 export function isEvidenceOnlyPath(path) {
-  return EVIDENCE_ONLY_FILES.includes(path) || EVIDENCE_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix))
+  return EVIDENCE_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix))
 }
 
 /**

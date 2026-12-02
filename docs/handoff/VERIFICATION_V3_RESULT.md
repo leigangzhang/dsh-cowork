@@ -35,7 +35,7 @@
 ### release 证据与 freshness
 
 - `tools/invariant-evidence.mjs`：pure 规则，校验身份、命令、passing check 行、负向控制、reproduction 行、`live`/`budgets` 为 `null` + `notRun` 原因、summary 重算；full 模式追加 HEAD 祖先、diff/catalog/tarball 绑定、evidence-only 路径与干净工作树。
-- `scripts/evidence/verification-report.mjs`：`--record` 在干净工作树运行 unit evidence、完整 keyless E2E、负向控制与 reproduction，生成 `tests/acceptance/evidence/release.json`；`--verify` 执行 full 规则。`npm run check` 只跑结构部分。
+- `scripts/evidence/verification-report.mjs`：`--record` 在干净工作树先以 `DSH_COWORK_SOURCEMAP=0` 重建 `lib/`（与 release workflow 同一构建模式），再运行 unit evidence、完整 keyless E2E、负向控制与 reproduction，生成 `tests/acceptance/evidence/release.json`；`--verify` 执行 full 规则。`npm run check` 只跑结构部分。
 - `tests/acceptance/evidence/release.json`：在代码 HEAD `fc394dd` 生成；13 个 check 行、3 个 reproduction 行；summary 为 holds 0 / violated 2 / unverified 12。
 - `.github/workflows/release.yml`：`fetch-depth: 0`；在 `npm pack`/`npm publish` 前运行 `npm run verify:evidence`。
 - 删除 `tests/e2e/evidence/0.2.0.json`、`0.2.1.json` 与 `tools/e2e-coverage.mjs` 的重复证据规则；`scripts/evidence/e2e.mjs` 的 `--record` 退休，`--out` 只写运行摘要。
@@ -102,12 +102,14 @@
 - 4 条场景级 `e2e:<scenario>` 引用清零；`verify-invariants` 不再打印迁移清单。
 - 13 条 `passing` 检查全部有负向控制；此前为 0。
 - `tests/e2e/evidence/*.json` 删除；`release.json` 成为唯一证据事实源。
+- README 不再算 evidence-only：它进入 npm tarball，改动会改变 `artifactSha256`，必须重录。
 
 ## 未运行项
 
 - `npm run test:browser`、`npm run test:coverage:layered -- --base f3b6bd2`：本 PR 没有 `src/client/**` 或浏览器 lane 改动；PR 的 heavy lane 运行。
 - `npm run test:e2e:live`、`npm run test:e2e:bash`、`npm run test:budget`：live/bash 是 observational 或需要 `DEEPSEEK_API_KEY`/bash sandbox；budget 属于 V8。
-- release freshness 的 tag 路径：本地只验证了 `npm run verify:evidence`；真实 tag 发布只能在 release lane 验证，未声称已验证发布路径。
+- release freshness 的 tag 路径：本地只验证了 `npm run verify:evidence`，并用与 release 相同的 `DSH_COWORK_SOURCEMAP=0` 构建模式重录；真实 tag 发布仍只能在 release lane 验证，未声称已验证发布路径。
+- `verify:evidence` 只能证明树身份、哈希绑定与 summary 自洽，不能证明 JSON 一定由录制器生成；手改报告并重算全部哈希无法在本地区分，发布仍依赖人工审查与 release lane。
 
 ## 与提案的偏差
 

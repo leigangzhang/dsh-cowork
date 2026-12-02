@@ -44,7 +44,7 @@ export function parseAcceptanceArgs() {
  *
  * @param {string} command Executable.
  * @param {string[]} args Arguments.
- * @param {{ timeoutMs?: number, maxBuffer?: number }} [options] Bound overrides.
+ * @param {{ timeoutMs?: number, maxBuffer?: number, env?: Record<string, string> }} [options] Bound and environment overrides.
  * @returns {{ command: string, exitCode: number, startedAt: string, finishedAt: string, output: string }} Exit status, timing, and combined output.
  */
 export function run(command, args, options = {}) {
@@ -54,9 +54,10 @@ export function run(command, args, options = {}) {
     encoding: 'utf8',
     timeout: options.timeoutMs ?? 600_000,
     maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024,
+    env: { ...process.env, ...(options.env ?? {}) },
   })
   return {
-    command: commandLineOf(command, args),
+    command: commandLineOf(command, args, options.env),
     exitCode: exitStatusOf(result),
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -65,14 +66,18 @@ export function run(command, args, options = {}) {
 }
 
 /**
- * The recorded command line, with machine-specific temp paths normalized.
+ * The recorded command line, with environment overrides and machine-specific
+ * temp paths made reproducible.
  *
  * @param {string} command Executable.
  * @param {string[]} args Arguments.
+ * @param {Record<string, string>} [env] Explicit environment overrides.
  * @returns {string} Reproducible command text.
  */
-export function commandLineOf(command, args) {
-  return [command, ...args].join(' ').split(tmpdir()).join('<tmp>')
+export function commandLineOf(command, args, env = {}) {
+  const prefix = Object.entries(env).map(([key, value]) => `${key}=${value}`).join(' ')
+  const line = [command, ...args].join(' ').split(tmpdir()).join('<tmp>')
+  return prefix === '' ? line : `${prefix} ${line}`
 }
 
 /**
