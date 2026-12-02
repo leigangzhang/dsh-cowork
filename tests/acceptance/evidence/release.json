@@ -1,13 +1,13 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-02T12:08:03.521Z",
+  "generatedAt": "2026-12-02T13:16:58.711Z",
   "command": "npm run evidence:record",
-  "headSha": "d712fb272353d0707b8d9ff2a014e95fcd31d9eb",
-  "baseSha": "619cbfb599ad150b3a3baaec4fcaa96c50c665f4",
+  "headSha": "fd52a921e60ce13d4312acf1c1a588a479895eaf",
+  "baseSha": "f911b936dee8c051ba59fdaa55e56672ba3fd7c4",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
   "artifactSha256": "ee1debc34a4e6ead4fda3ade7d6f940c9b73d64f02ea331ea92a61edd76db69f",
-  "catalogSha256": "2dcc4f6956527cb876d356f2fe513a917e9c0250f14ee9630943f5b6c7340b39",
+  "catalogSha256": "0e92da44dc5caf547eefb82b99e832963595483d44a6954010bf946d5e0c8d6b",
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
   "nodeVersion": "v22.22.1",
@@ -15,56 +15,56 @@
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:28.076Z",
-      "finishedAt": "2026-12-02T12:01:34.931Z"
+      "startedAt": "2026-12-02T13:05:48.554Z",
+      "finishedAt": "2026-12-02T13:05:52.993Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:36.124Z",
-      "finishedAt": "2026-12-02T12:01:37.020Z"
+      "startedAt": "2026-12-02T13:05:56.493Z",
+      "finishedAt": "2026-12-02T13:05:57.270Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/review.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:37.020Z",
-      "finishedAt": "2026-12-02T12:01:37.301Z"
+      "startedAt": "2026-12-02T13:05:57.270Z",
+      "finishedAt": "2026-12-02T13:05:57.480Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/topic-workitem.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:37.301Z",
-      "finishedAt": "2026-12-02T12:01:37.576Z"
+      "startedAt": "2026-12-02T13:05:57.481Z",
+      "finishedAt": "2026-12-02T13:05:57.693Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:37.576Z",
-      "finishedAt": "2026-12-02T12:01:37.858Z"
+      "startedAt": "2026-12-02T13:05:57.693Z",
+      "finishedAt": "2026-12-02T13:05:57.918Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:37.858Z",
-      "finishedAt": "2026-12-02T12:01:53.292Z"
+      "startedAt": "2026-12-02T13:05:57.918Z",
+      "finishedAt": "2026-12-02T13:06:07.550Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-fCMM2X/run.json",
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-9tXiC8/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:01:53.292Z",
-      "finishedAt": "2026-12-02T12:03:01.243Z"
+      "startedAt": "2026-12-02T13:06:07.550Z",
+      "finishedAt": "2026-12-02T13:07:18.980Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-bUfiTI/negative.json",
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-gg7q3v/negative.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:03:01.245Z",
-      "finishedAt": "2026-12-02T12:06:37.068Z"
+      "startedAt": "2026-12-02T13:07:18.983Z",
+      "finishedAt": "2026-12-02T13:12:26.048Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-HQuVc3/reproduce.json",
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-aPDRUH/reproduce.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T12:06:37.069Z",
-      "finishedAt": "2026-12-02T12:08:03.520Z"
+      "startedAt": "2026-12-02T13:12:26.049Z",
+      "finishedAt": "2026-12-02T13:16:58.708Z"
     }
   ],
   "checks": [
@@ -165,6 +165,38 @@
       }
     },
     {
+      "id": "route-related-reuse",
+      "invariant": "INV-ROUTE-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:route-delivery#route related reuse stays in the structured layer"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route related reuse stays in the structured layer",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route related reuse stays in the structured layer (action=create reason=layer2:no-candidates) (exit 1)"
+      }
+    },
+    {
+      "id": "route-resolved-match-e2e",
+      "invariant": "INV-ROUTE-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:route-delivery#route resolved match creates a new topic instead of messaging the archived one"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-442f7065-55b1-4f41-bc19-21dbb1cffa5e) (exit 1)"
+      }
+    },
+    {
       "id": "review-pass",
       "invariant": "INV-FLOW-1",
       "lane": "keyless-e2e",
@@ -177,7 +209,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/1fb9c73e-c439-452b-8e32-0022edf1f2a6 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/1fb9c73e-c439-452b-8e32-0022edf1f2a6\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/1fb9c73e-c439-452b-8e32-0022edf1f2a6 -m cowork: merge 1fb9c73e-c439-452b-8e32-0022edf1f2a6\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"1fb9c73e-c439-452b-8e32-0022edf1f2a6\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/f4af3d8f-cd6b-4f1c-a9de-41687599f375 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/f4af3d8f-cd6b-4f1c-a9de-41687599f375\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/f4af3d8f-cd6b-4f1c-a9de-41687599f375 -m cowork: merge f4af3d8f-cd6b-4f1c-a9de-41687599f375\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"f4af3d8f-cd6b-4f1c-a9de-41687599f375\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
@@ -374,6 +406,45 @@
       "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
     },
     {
+      "id": "route-last-route-misroute",
+      "invariant": "INV-ROUTE-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "evidence": [
+        "e2e:route-delivery#an unrelated intent reuses the last route target"
+      ],
+      "expectedFailure": "last-route",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
+    },
+    {
+      "id": "route-title",
+      "invariant": "INV-ROUTE-2",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "evidence": [
+        "e2e:route-delivery#route automatic title is truncated to 24 code points"
+      ],
+      "expectedFailure": "truncated",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
+    },
+    {
+      "id": "route-created-topic-profile",
+      "invariant": "INV-ROUTE-2",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "evidence": [
+        "e2e:route-delivery#route created topic has an empty profile"
+      ],
+      "expectedFailure": "empty profile",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
+    },
+    {
       "id": "merge-main-refused",
       "invariant": "INV-FLOW-1",
       "lane": "unit",
@@ -400,6 +471,45 @@
       "detail": "the scenario passes and the cited check captured the failure fragment"
     },
     {
+      "id": "review-shared-tree",
+      "invariant": "INV-FLOW-1",
+      "lane": "unit",
+      "env": "default",
+      "evidence": [
+        "tests/acceptance/properties/review-request.test.mjs#the review request tool accepts a shared work tree without a work item"
+      ],
+      "expectedFailure": "shared work tree",
+      "passed": true,
+      "matched": true,
+      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
+    },
+    {
+      "id": "review-initial-commit",
+      "invariant": "INV-FLOW-1",
+      "lane": "unit",
+      "env": "default",
+      "evidence": [
+        "tests/acceptance/properties/review-request.test.mjs#the empty tree hash is refused as a review base"
+      ],
+      "expectedFailure": "baseFound:false",
+      "passed": true,
+      "matched": true,
+      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
+    },
+    {
+      "id": "review-reviewer-aborted",
+      "invariant": "INV-FLOW-2",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "evidence": [
+        "e2e:review-abort#the topic awaitingReview is false while the review is still pending"
+      ],
+      "expectedFailure": "awaitingReview false",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
+    },
+    {
       "id": "workitem-abandon-missing",
       "invariant": "INV-FLOW-3",
       "lane": "unit",
@@ -421,6 +531,19 @@
         "tests/acceptance/properties/topic-workitem.test.mjs#a review pass leaves the work item reviewing and the topic still archives"
       ],
       "expectedFailure": "acceptance does not advance it to merged",
+      "passed": true,
+      "matched": true,
+      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
+    },
+    {
+      "id": "topic-archive-undo",
+      "invariant": "INV-FLOW-3",
+      "lane": "seam",
+      "env": "default",
+      "evidence": [
+        "tests/acceptance/seams/archive-no-confirmation.test.mjs#archiving a topic with an unmerged work item takes effect in one request with no confirmation or undo"
+      ],
+      "expectedFailure": "no confirmation",
       "passed": true,
       "matched": true,
       "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
@@ -506,8 +629,8 @@
   "summary": {
     "invariants": {
       "holds": 0,
-      "violated": 8,
-      "unverified": 6
+      "violated": 10,
+      "unverified": 4
     },
     "bySeverity": {
       "critical": {
@@ -517,13 +640,13 @@
       },
       "high": {
         "holds": 0,
-        "violated": 6,
-        "unverified": 1
+        "violated": 7,
+        "unverified": 0
       },
       "medium": {
         "holds": 0,
-        "violated": 0,
-        "unverified": 2
+        "violated": 1,
+        "unverified": 1
       },
       "low": {
         "holds": 0,
