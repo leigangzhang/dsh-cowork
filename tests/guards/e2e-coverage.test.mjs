@@ -102,6 +102,21 @@ test('every manifest scenario id resolves to the same static module', () => {
   for (const id of SCENARIOS.keys()) assert.ok(manifestIds.has(id), `${id} is declared in the manifest`)
 })
 
+test('the V5 journey scenarios are keyless default evidence for their journeys', () => {
+  const expected = new Map([
+    ['route-delivery', ['J-ROUTE']],
+    ['review-abort', ['J-WORK-ITEM']],
+  ])
+  for (const [id, journeys] of expected) {
+    const scenario = manifest.scenarios.find((entry) => entry.id === id)
+    assert.ok(scenario !== undefined, `${id} is declared in the manifest`)
+    assert.equal(scenario.mode, 'keyless', `${id} runs keyless`)
+    assert.equal(scenario.env, 'default', `${id} runs in the default environment`)
+    assert.deepEqual(scenario.journeys, journeys, `${id} names its journey`)
+    assert.ok(scenario.covers.length > 0, `${id} covers a public surface key`)
+  }
+})
+
 test('a live scenario budget grows with its model turns', () => {
   assert.equal(
     liveScenarioTimeout(2),

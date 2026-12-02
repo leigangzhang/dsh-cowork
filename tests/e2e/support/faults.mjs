@@ -33,6 +33,24 @@ export const FAULTS = new Map([
     },
   ],
   [
+    'route-related-reuse',
+    {
+      id: 'route-related-reuse',
+      scenario: 'route-delivery',
+      check: 'route related reuse stays in the structured layer',
+      description: 'The fixture marks the profiled topic resolved before the route, so the structured layer cannot reuse it and the route creates a new topic instead.',
+    },
+  ],
+  [
+    'route-resolved-match-e2e',
+    {
+      id: 'route-resolved-match-e2e',
+      scenario: 'route-delivery',
+      check: 'route resolved match creates a new topic instead of messaging the archived one',
+      description: 'The fixture makes the archived topic active again before the explicit route, so the route reuses it instead of reporting a resolved match.',
+    },
+  ],
+  [
     'review-pass',
     {
       id: 'review-pass',

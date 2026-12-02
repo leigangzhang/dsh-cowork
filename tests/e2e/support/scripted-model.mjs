@@ -122,6 +122,11 @@ export async function startScriptedModel() {
   const toolNames = new Map()
   let handler = null
   let closed = false
+  // A scenario can hold one matching request open. The reviewer-abort scenario
+  // needs a real in-flight turn it can cancel through the host; the hold is the
+  // harness boundary, not product behaviour.
+  let holdPredicate = null
+  const heldReplies = []
 
   const server = createServer((request, response) => {
     let body = ''
@@ -194,21 +199,30 @@ export async function startScriptedModel() {
         reply = toolResults.length > 0 ? text('Done.') : text('Acknowledged.')
       }
 
-      response.writeHead(200, {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-      })
-      if (reply.tool !== undefined) {
-        const id = `toolu_${randomUUID()}`
-        toolNames.set(id, reply.tool.name)
-        requestRecord.reply = { tool: reply.tool.name, input: reply.tool.input }
-        response.end(toolEvents(id, reply.tool.name, reply.tool.input))
+      const finish = () => {
+        if (response.destroyed || response.writableEnded) return
+        response.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+        })
+        if (reply.tool !== undefined) {
+          const id = `toolu_${randomUUID()}`
+          toolNames.set(id, reply.tool.name)
+          requestRecord.reply = { tool: reply.tool.name, input: reply.tool.input }
+          response.end(toolEvents(id, reply.tool.name, reply.tool.input))
+          return
+        }
+        requestRecord.reply = { text: String(reply.text ?? '') }
+        response.end(textEvents(String(reply.text ?? '')))
+      }
+      if (holdPredicate !== null && holdPredicate(requestRecord)) {
+        heldReplies.push(finish)
         return
       }
-      requestRecord.reply = { text: String(reply.text ?? '') }
-      response.end(textEvents(String(reply.text ?? '')))
+      finish()
     })
+    response.on('error', () => {})
   })
 
   await new Promise((resolveListen, rejectListen) => {
@@ -218,6 +232,13 @@ export async function startScriptedModel() {
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('scripted model did not get a TCP address')
 
+  /** Answer every held request; a scenario calls this after cancelling. */
+  function releaseHold() {
+    holdPredicate = null
+    const pending = heldReplies.splice(0)
+    for (const finish of pending) finish()
+  }
+
   return {
     origin: `http://127.0.0.1:${address.port}`,
     calls,
@@ -225,7 +246,18 @@ export async function startScriptedModel() {
     setHandler(next) {
       handler = next
     },
+    /**
+     * Hold every request the predicate matches until the returned release
+     * function runs. The request stays recorded with `reply: null`, which lets
+     * a scenario observe a real turn that is still in flight.
+     */
+    hold(predicate = () => true) {
+      holdPredicate = predicate
+      return releaseHold
+    },
+    releaseHold,
     reset() {
+      releaseHold()
       handler = null
       calls.length = 0
       errors.length = 0
@@ -234,7 +266,10 @@ export async function startScriptedModel() {
     close() {
       if (closed) return Promise.resolve()
       closed = true
-      return new Promise((resolveClose) => server.close(() => resolveClose()))
+      releaseHold()
+      const finished = new Promise((resolveClose) => server.close(() => resolveClose()))
+      server.closeAllConnections?.()
+      return finished
     },
   }
 }

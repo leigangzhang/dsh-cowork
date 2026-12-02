@@ -2,7 +2,7 @@
 
 - 日期：2026-12-02
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-02-core-product-journeys](../../.agents/notes/proposed/testing/2026-12-02-core-product-journeys.md)
+- 决策记录：[2026-12-02-core-product-journeys](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md)
 - 上一阶段：[V4 结果](VERIFICATION_V4_RESULT.md) · [V4 决策](../../.agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md)
 - 分支：`agent/verification-v5-journeys`
 - 基线：`main` `f911b93`（PR #107 合并后）；V5 脚手架提交见 `git log`
