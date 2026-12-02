@@ -44,11 +44,18 @@
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
+| `npm run change-scope -- --base a687cda` | 0 | 18 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
+| `npm run check` | 0 | conventions、e2e-catalog、release-evidence、invariant-catalog 全绿 |
 | `npm run check:self-test` | 0 | 文档检查反例、`project-rules` 45 条、`invariant-rules` 105 条 |
+| `npm test` | 0 | 1947 tests，0 fail |
+| `npm run test:coverage` | 0 | 161 个测试文件；owner 映射行覆盖 100% |
+| `npm run check:clean` | 0 | 无本地运行时数据的副本中约定脚本通过（686 个文件） |
 | `npm run verify:negative` | 0 | 21 条负控（13 mutation + 8 e2e fault） |
 | `npm run reproduce` | 0 | 19 条 active reproduction |
 | `npm run test:e2e` | 0 | 13 个 keyless 场景、235 checks、plugin 0.2.1 / DSH 0.2.1-rc.2 |
 | `npm run transcripts:check` | 0 | 3 个预设与快照一致 |
+| `npm run evidence:record` | 0 | 干净 HEAD 重录 `release.json`；21 checks / 19 reproductions；summary 0 holds / 10 violated / 4 unverified |
+| `npm run verify:evidence` | 0 | 证据绑定最终 HEAD、catalog 与 tarball |
 | `npm run typecheck` | 0 | 无 `src/**` 改动，类型检查通过 |
 | `npm run build` | 0 | host + client 构建通过 |
 | `npm run test:host-smoke` | 0 | 5/5 checks，plugin dsh-project-cowork@0.2.1 |
