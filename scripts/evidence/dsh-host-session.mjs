@@ -319,6 +319,14 @@ async function authenticateHost({ output }) {
 /**
  * Start one throwaway DSH host from the current package artifact.
  *
+ * The returned object is also the restart handle: `restart()` stops the child,
+ * keeps `DSH_HOME`, the profile, the installed package, and `tempRoot`, then
+ * boots again in the same tree on a fresh loopback port and exchanges the new
+ * printed URL for a new cookie. `origin` and `cookie` are replaced in place, so
+ * a client must be created again after a restart; `logTail()` keeps the output
+ * of every process this session started. `stop()` is the final teardown and
+ * still removes the whole temporary tree.
+ *
  * @param {object} [options]
  * @param {string} [options.patchRepoPath] Repository path written into the plugin patch.
  * @param {string} [options.cwd] Host process working directory.
@@ -327,7 +335,7 @@ async function authenticateHost({ output }) {
  * @param {boolean} [options.keep] Keep the temporary tree after stop.
  * @param {string} [options.prefix] mkdtemp prefix.
  * @param {object} [options.patchOptions] Optional `profilePatch` fields (idle threshold and extra entries).
- * @returns {Promise<{packageJson: object, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess, logTail: () => string, stop: () => Promise<void>}>}
+ * @returns {Promise<{packageJson: object, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
  */
 export async function startDshHost(options = {}) {
   const root = options.packageRoot ?? packageRoot
@@ -337,30 +345,68 @@ export async function startDshHost(options = {}) {
   const dsh = hostEnv.DSH_BIN ?? 'dsh'
   let stopped = false
   let connection = null
+  let retainedLog = ''
+
+  /** Move the current child's bounded tail into the retained buffer. */
+  const retainLog = () => {
+    retainedLog = `${retainedLog}${connection?.output?.tail() ?? ''}`.slice(-HOST_LOG_TAIL_CHARS)
+  }
+
+  /** Spawn one host process and authenticate it, replacing the live fields. */
+  const startHost = async () => {
+    connection = spawnHostProcess({ layout, hostEnv, dsh })
+    host.child = connection.child
+    const auth = await authenticateHost(connection)
+    host.origin = auth.origin
+    host.authenticatedUrl = auth.authenticatedUrl
+    host.cookie = auth.cookie
+  }
+
   const stop = async () => {
     if (stopped) return
     stopped = true
+    retainLog()
     await stopConnection(connection)
+    connection = null
+    host.child = null
     removeTempRoot(layout.tempRoot, options.keep)
+  }
+
+  const restart = async () => {
+    if (stopped) throw new Error('the host session was already stopped; a stopped session cannot restart')
+    retainLog()
+    await stopConnection(connection)
+    connection = null
+    host.child = null
+    try {
+      await startHost()
+    } catch (error) {
+      throw new Error(`host restart in ${layout.tempRoot} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return host
+  }
+
+  const host = {
+    packageJson: null,
+    tarball: '',
+    tempRoot: layout.tempRoot,
+    dshHome: layout.dshHome,
+    npmCache: layout.npmCache,
+    origin: '',
+    authenticatedUrl: '',
+    cookie: '',
+    child: null,
+    logTail: () => `${retainedLog}${connection?.output?.tail() ?? ''}`.slice(-HOST_LOG_TAIL_CHARS),
+    restart,
+    stop,
   }
   try {
     const { manifest, tarball } = installHostPackage({ layout, hostEnv, dsh })
     writeFileSync(layout.patchPath, profilePatch(layout.patchRepoPath, options.patchOptions), 'utf8')
-    connection = spawnHostProcess({ layout, hostEnv, dsh })
-    const auth = await authenticateHost(connection)
-    return {
-      packageJson: manifest,
-      tarball,
-      tempRoot: layout.tempRoot,
-      dshHome: layout.dshHome,
-      npmCache: layout.npmCache,
-      origin: auth.origin,
-      authenticatedUrl: auth.authenticatedUrl,
-      cookie: auth.cookie,
-      child: connection.child,
-      logTail: () => connection?.output?.tail() ?? '',
-      stop,
-    }
+    host.packageJson = manifest
+    host.tarball = tarball
+    await startHost()
+    return host
   } catch (error) {
     await stop()
     throw error

@@ -37,7 +37,7 @@ import { startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 import { createHostClient } from '../../tests/e2e/support/host-client.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
-import { createFixture, removeFixture } from '../../tests/e2e/support/fixture.mjs'
+import { fixtureFactoryFor, removeFixture } from '../../tests/e2e/support/fixture.mjs'
 import { startScriptedModel } from '../../tests/e2e/support/scripted-model.mjs'
 import { scenarioTimeoutOf } from '../../tests/e2e/support/lane-timeouts.mjs'
 import { hostSupport } from '../../tests/e2e/support/versions.mjs'
@@ -45,6 +45,7 @@ import { hostSupport } from '../../tests/e2e/support/versions.mjs'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const manifestPath = join(root, 'tests/e2e/manifest.json')
+const environmentsPath = join(root, 'tests/acceptance/environments.json')
 const STRICT = process.env.DSH_E2E_STRICT === '1'
 /** Flat budget for a scenario that does not declare a per-turn one. */
 const SCENARIO_TIMEOUT_MS = 300_000
@@ -94,6 +95,51 @@ function strictSkip(message) {
   console.log(`SKIP e2e: ${message} (set DSH_E2E_STRICT=1 to make this fatal)`)
 }
 
+/**
+ * The env id a scenario declares.
+ *
+ * @param {{id: string, env: string}} entry Manifest scenario.
+ * @returns {string} The declared environment id.
+ */
+function declaredEnv(entry) {
+  if (typeof entry.env !== 'string' || entry.env.trim() === '') {
+    throw new Error(`scenario ${entry.id} declares no env; every manifest scenario must name a registered environment`)
+  }
+  return entry.env
+}
+
+/**
+ * The environment records a parsed registry declares.
+ *
+ * @param {object} environments Parsed `tests/acceptance/environments.json`.
+ * @returns {object[]} Environment records.
+ */
+function registeredEnvironments(environments) {
+  return (environments.environments ?? []).filter((candidate) => candidate !== null && typeof candidate === 'object')
+}
+
+/**
+ * The environment a scenario declares.
+ *
+ * The manifest's `env` is the only way a scenario gets a repository shape; an
+ * unknown id fails here, before any host boots, so a renamed or missing
+ * environment never silently falls back to another fixture.
+ *
+ * @param {{id: string, env: string}} entry Manifest scenario.
+ * @param {object} environments Parsed `tests/acceptance/environments.json`.
+ * @returns {object} The registered environment record.
+ */
+function environmentOf(entry, environments) {
+  const envId = declaredEnv(entry)
+  const registered = registeredEnvironments(environments)
+  const environment = registered.find((candidate) => candidate.id === envId)
+  if (environment === undefined) {
+    const known = registered.map((candidate) => String(candidate.id)).join(', ')
+    throw new Error(`scenario ${entry.id} declares env ${envId}, but tests/acceptance/environments.json registers only ${known}`)
+  }
+  return environment
+}
+
 function loadScenario(entry) {
   const module = SCENARIOS.get(entry.id)
   if (module === undefined) throw new Error(`scenario ${entry.id} has no module in tests/e2e/scenarios/index.mjs`)
@@ -139,6 +185,7 @@ async function main() {
   }
 
   const manifest = readJson(manifestPath, 'the E2E manifest')
+  const environments = readJson(environmentsPath, 'the environment registry')
   const mode = values.mode
   const MODE_FILTER = { keyless: 'keyless', live: 'live-model', bash: 'host-bash' }
   if (!Object.hasOwn(MODE_FILTER, mode)) throw new Error(`--mode must be keyless, live, or bash, got ${JSON.stringify(mode)}`)
@@ -166,7 +213,13 @@ async function main() {
     strictSkip('live-model scenarios need DEEPSEEK_API_KEY; none is set')
     return
   }
-  for (const entry of selected) loadScenario(entry)
+  // Resolve every scenario's fixture factory before the host boots: an unknown
+  // env or fixture anchor is a manifest error, not a mid-run failure.
+  const fixtures = new Map()
+  for (const entry of selected) {
+    loadScenario(entry)
+    fixtures.set(entry.id, fixtureFactoryFor(environmentOf(entry, environments)))
+  }
 
   const dsh = process.env.DSH_BIN ?? 'dsh'
   const versionResult = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 15_000 })
@@ -248,16 +301,18 @@ async function main() {
     if (values.record && artifact.dirty) {
       throw new Error('refusing to record release evidence from a dirty worktree; commit the tested tree first')
     }
-    const client = createHostClient(host)
-
     for (const entry of selected) {
       const scenario = loadScenario(entry)
       // A live scenario budgets one timeout per model turn; a keyless one keeps
       // the flat lane budget. Validate before the fixture and host work.
       const scenarioTimeoutMs = scenarioTimeoutOf(scenario, SCENARIO_TIMEOUT_MS)
-      const fixture = await createFixture(runRoot)
+      const fixture = await fixtures.get(entry.id)(runRoot)
       model.reset()
-      const context = createScenarioContext({ scenarioId: entry.id, fixture, client, model })
+      // A client is bound to one host process; a scenario that restarts the
+      // host gets the new client from `restartHost()`, and the next scenario
+      // builds a fresh one from the same (mutated) host object.
+      const client = createHostClient(host)
+      const context = createScenarioContext({ scenarioId: entry.id, fixture, client, host, model })
       const scenarioStartedAt = new Date().toISOString()
       const scenarioStartMs = Date.now()
       let error = null

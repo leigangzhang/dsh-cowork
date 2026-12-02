@@ -176,6 +176,7 @@ export function e2eEvidenceProblems({
  * @param {object} input.manifest Parsed `tests/e2e/manifest.json`.
  * @param {object} input.debt Parsed `tests/e2e/coverage-debt.json`.
  * @param {string[]} input.surfaceKeys Output of {@link collectSurfaceKeys}.
+ * @param {object} input.environments Parsed `tests/acceptance/environments.json`.
  * @returns {string[]} One message per violation.
  */
 export function e2eManifestProblems({
@@ -183,6 +184,7 @@ export function e2eManifestProblems({
   manifest,
   debt,
   surfaceKeys,
+  environments,
 }) {
   const problems = []
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) return ['tests/e2e/manifest.json must be a JSON object']
@@ -206,6 +208,10 @@ export function e2eManifestProblems({
   }
 
   const known = new Set(surfaceKeys)
+  const knownEnvs = new Set((Array.isArray(environments?.environments) ? environments.environments : [])
+    .filter((environment) => environment !== null && typeof environment === 'object')
+    .map((environment) => environment.id)
+    .filter(isNonEmptyString))
   const scenarios = Array.isArray(manifest.scenarios) ? manifest.scenarios : null
   if (scenarios === null || scenarios.length === 0) problems.push('manifest.scenarios must be a non-empty array')
   const ids = new Set()
@@ -221,6 +227,10 @@ export function e2eManifestProblems({
     else if (ids.has(scenario.id)) problems.push(`${where}.id repeats ${scenario.id}`)
     else ids.add(scenario.id)
     if (!SCENARIO_MODES.has(scenario.mode)) problems.push(`${where}.mode must be keyless or live-model`)
+    if (!isNonEmptyString(scenario.env)) problems.push(`${where}.env must name a registered environment`)
+    else if (!knownEnvs.has(scenario.env)) {
+      problems.push(`${where}.env ${scenario.env} is not registered in tests/acceptance/environments.json`)
+    }
     if (!isNonEmptyString(scenario.summary)) problems.push(`${where}.summary must be a non-empty string`)
     if (!Array.isArray(scenario.covers) || scenario.covers.length === 0) {
       problems.push(`${where}.covers must be a non-empty array`)
