@@ -5,7 +5,7 @@
 - 执行交接：[VERIFICATION_V4_HANDOFF.md](VERIFICATION_V4_HANDOFF.md)
 - 分支：`agent/verification-v4-seams`
 - 基线：`main` `619cbfb`（PR #106 合并后）；V4 脚手架提交 `a1b98bb`
-- 代码 HEAD：见 [release.json](../tests/acceptance/evidence/release.json) 的 `headSha`（最终记录；其后只接受 evidence-only 路径的提交）
+- 代码 HEAD：见 [release.json](../../tests/acceptance/evidence/release.json) 的 `headSha`（最终记录；其后只接受 evidence-only 路径的提交）
 - 依赖：[PLAN-V0.3](../PLAN-V0.3.md)
 
 本文件只记录实际改动、实际运行的命令和结果，以及未运行项。契约内容以决策记录为准。
@@ -62,6 +62,7 @@
 
 ### 范围增量（相对交接的 inScope）
 
+- `tests/platform/artifact-dispatch.test.mjs`：V4 新增 17 个测试文件后，`npm test` 的并行负载让该文件原有的收尾竞态变得可复现：dedicated dispatcher 的交付在测试结束后仍会写 store，repo 被删除后变成未处理的 `artifact/not-found`。改动只做测试侧同步：专用 dispatcher 不再与 manager dispatcher 抢同一批次、等待 artifact record 与 dispatch log 都到达 `sent`、把 repo 删除延后到文件结束。`npm test` 连续 4 次全绿。
 - `scripts/ci/heavy-contract.mjs`、`.github/workflows/heavy.yml`：交接允许 heavy workflow 接入 transcript 检查，但 heavy 发布器只接受 `HEAVY_COMMANDS` 中登记的命令；没有这个登记，新 step 会被发布器判成 unknown command。新增一条阻塞命令 `transcripts`。
 - `tests/e2e/support/scripted-model.mjs`：真实宿主捕获需要 system prompt 与工具定义；以 `captureRequests` 选项限定，E2E 调用不变。
 - `tests/acceptance/transcripts/snapshot.mjs`：把快照纯规则从宿主脚本拆出，`npm run check` 与真实捕获共用同一份规则，避免 check 引入 fixture/TypeScript hook。
@@ -73,10 +74,10 @@
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
-| `npm run change-scope -- --base 619cbfb` | 0 | 51 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
+| `npm run change-scope -- --base 619cbfb` | 0 | 52 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
 | `npm run check` | 0 | conventions、project-rules、e2e-catalog、release-evidence、coverage-contract、invariant-catalog 全绿 |
 | `npm run check:self-test` | 0 | 文档检查反例、`project-rules` 45 条、`invariant-rules` 99 条 |
-| `npm test` | 0 | 1943 tests，0 fail |
+| `npm test` | 0 | 1943 tests，0 fail（并行负载下连续 4 次） |
 | `npm run test:coverage` | 0 | 159 个测试文件；owner 映射行覆盖 100% |
 | `npm run check:clean` | 0 | 无本地运行时数据的副本中约定脚本通过 |
 | `npm run verify:negative` | 0 | 18 条负控（13 mutation + 5 e2e fault） |

@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import '../support/ts-hook.mjs'
 import {
@@ -19,6 +19,23 @@ import {
 const { ArtifactDispatcher } = await import('../../src/platform/artifact-dispatch.ts')
 const { ANNOTATION_MARKER } = await import('../../src/platform/annotation-prompt.ts')
 const ARTIFACT = 'artifact-11111111-1111-4111-8111-111111111111'
+
+/** Repositories whose removal is deferred until every test in this file ends. */
+const pendingRemovals = []
+
+/**
+ * Remove every deferred repository once no test can still be writing.
+ *
+ * A dispatcher can accept a prompt or start a retry just before a test ends;
+ * `dispose()` cancels timers but cannot cancel a write that already reached the
+ * store lock. Removing the repository inside the test then turns that late
+ * write into an unhandled `artifact/not-found`. Keeping the tree until the file
+ * finishes lets the write land, and the failure mode (a leaked temporary
+ * directory) is harmless.
+ */
+after(async () => {
+  for (const repo of pendingRemovals) await repo.remove()
+})
 
 /** Poll until `predicate` holds or the deadline passes. */
 async function waitUntil(predicate, label, timeoutMs = 10_000) {
@@ -60,14 +77,7 @@ async function withRuntime(operation, options = {}) {
   } finally {
     manager.dispose()
     await new Promise((resolve) => setTimeout(resolve, 30))
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        await repo.remove()
-        break
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 30))
-      }
-    }
+    pendingRemovals.push(repo)
   }
 }
 
@@ -135,6 +145,7 @@ test('two batches inside the merge window become one prompt', async () => {
     assert.match(calls[0].content[0].text, /annotation comment-1/)
     assert.match(calls[0].content[0].text, /annotation comment-2/)
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'merged batch sent')
+    await waitUntil(async () => (await runtime.store.readRecord(ARTIFACT))?.activeDispatch?.state === 'sent', 'record reflects sent')
     slow.dispose()
   })
 })
@@ -145,6 +156,12 @@ test('a rejected prompt retries with backoff and then succeeds', async () => {
     await waitUntil(() => calls.length === 1, 'first attempt')
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.attempts >= 1, 'attempt recorded')
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'eventually sent', 3_000)
+    // The dispatch log is written before the artifact record; wait for the
+    // second write too, so the cleanup cannot remove the repo mid-transition.
+    await waitUntil(async () => (await runtime.store.readRecord(ARTIFACT))?.activeDispatch?.state === 'sent', 'record reflects sent')
+    // The timeout timer is scheduled right after the transition resolves; one
+    // macrotask lets it land so the cleanup's dispose() can cancel it.
+    await new Promise((resolve) => setImmediate(resolve))
     assert.ok(calls.length >= 2)
     assert.equal(dispatch.dispatchId, (await runtime.store.readLatestDispatch(ARTIFACT)).dispatchId)
   }, { rejectTimes: 1 })
