@@ -33,17 +33,18 @@ export function parseToolPayload(resultText) {
  * @param {object} input
  * @param {string} input.scenarioId
  * @param {{path: string}} input.fixture
- * @param {object} input.client `createHostClient` result for the current host process.
- * @param {object} input.host The `startDshHost` result, for `restartHost`.
+ * @param {object} [input.client] Already bound client; defaults to one created for `host`.
+ * @param {object} input.host The `startDshHost` result; also the restart handle.
  * @param {object} input.model `startScriptedModel` result.
  * @returns {object} Helpers used by scenario modules.
  */
 export function createScenarioContext({ scenarioId, fixture, client, host, model }) {
   const checks = []
   const turns = createTurnLedger()
-  // A restart replaces the host process, its origin, and its cookie; every
-  // helper reads the client bound to the current process, never a stale one.
-  let currentClient = client
+  // A client is bound to one host process, so the context owns that binding: a
+  // restart replaces the process, its origin, and its cookie, and every helper
+  // reads the client for the current process, never a stale one.
+  let currentClient = client ?? createHostClient(host)
   const context = {
     scenarioId,
     fixture,

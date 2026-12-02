@@ -169,6 +169,34 @@ export function e2eEvidenceProblems({
 }
 
 /**
+ * The environment ids a parsed registry declares.
+ *
+ * @param {object} environments Parsed `tests/acceptance/environments.json`.
+ * @returns {Set<string>} Registered ids.
+ */
+function registeredEnvironmentIds(environments) {
+  const records = Array.isArray(environments?.environments) ? environments.environments : []
+  return new Set(records
+    .filter((environment) => environment !== null && typeof environment === 'object')
+    .map((environment) => environment.id)
+    .filter(isNonEmptyString))
+}
+
+/**
+ * Problems in one scenario's declared environment.
+ *
+ * @param {string} where Location label for messages.
+ * @param {object} scenario The manifest scenario.
+ * @param {Set<string>} knownEnvs Registered environment ids.
+ * @returns {string[]} One message per violation.
+ */
+function scenarioEnvProblems(where, scenario, knownEnvs) {
+  if (!isNonEmptyString(scenario.env)) return [`${where}.env must name a registered environment`]
+  if (knownEnvs.has(scenario.env)) return []
+  return [`${where}.env ${scenario.env} is not registered in tests/acceptance/environments.json`]
+}
+
+/**
  * Check one manifest + debt pair against the live public surface.
  *
  * @param {object} input
@@ -208,10 +236,7 @@ export function e2eManifestProblems({
   }
 
   const known = new Set(surfaceKeys)
-  const knownEnvs = new Set((Array.isArray(environments?.environments) ? environments.environments : [])
-    .filter((environment) => environment !== null && typeof environment === 'object')
-    .map((environment) => environment.id)
-    .filter(isNonEmptyString))
+  const knownEnvs = registeredEnvironmentIds(environments)
   const scenarios = Array.isArray(manifest.scenarios) ? manifest.scenarios : null
   if (scenarios === null || scenarios.length === 0) problems.push('manifest.scenarios must be a non-empty array')
   const ids = new Set()
@@ -227,10 +252,7 @@ export function e2eManifestProblems({
     else if (ids.has(scenario.id)) problems.push(`${where}.id repeats ${scenario.id}`)
     else ids.add(scenario.id)
     if (!SCENARIO_MODES.has(scenario.mode)) problems.push(`${where}.mode must be keyless or live-model`)
-    if (!isNonEmptyString(scenario.env)) problems.push(`${where}.env must name a registered environment`)
-    else if (!knownEnvs.has(scenario.env)) {
-      problems.push(`${where}.env ${scenario.env} is not registered in tests/acceptance/environments.json`)
-    }
+    problems.push(...scenarioEnvProblems(where, scenario, knownEnvs))
     if (!isNonEmptyString(scenario.summary)) problems.push(`${where}.summary must be a non-empty string`)
     if (!Array.isArray(scenario.covers) || scenario.covers.length === 0) {
       problems.push(`${where}.covers must be a non-empty array`)

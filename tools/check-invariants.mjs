@@ -129,34 +129,53 @@ function noteErrors(rel, doc, declaredSurfaces, { template = false } = {}) {
 }
 
 /**
+ * Read one JSON catalog, reporting a missing or invalid file as a message
+ * instead of throwing.
+ *
+ * @param {string} rel Repository-relative path.
+ * @returns {{ value: unknown } | { error: string }} The parsed value or the failure message.
+ */
+function readJsonCatalog(rel) {
+  try {
+    return { value: JSON.parse(read(rel)) }
+  } catch (error) {
+    return { error: `${rel} is missing or invalid: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/**
+ * The four catalogs the E2E checks compare, or the first read failure.
+ *
+ * @returns {{ manifest: object, environments: object, debt: object, packageJson: object } | { error: string }}
+ */
+function e2eCatalogs() {
+  const paths = ['tests/e2e/manifest.json', 'tests/acceptance/environments.json', 'tests/e2e/coverage-debt.json', 'package.json']
+  const values = []
+  for (const rel of paths) {
+    const catalog = readJsonCatalog(rel)
+    if (catalog.error !== undefined) return { error: catalog.error }
+    values.push(catalog.value)
+  }
+  const [manifest, environments, debt, packageJson] = values
+  return { manifest, environments, debt, packageJson }
+}
+
+/**
  * The versioned E2E catalog is a project rule, not a document check: it reads
- * the live public surface from source and compares it with one manifest and one
- * reviewed debt file.
+ * the live public surface from source and compares it with one manifest, the
+ * environment registry, and one reviewed debt file.
  *
  * @returns {Promise<string[]>} One message per catalog violation.
  */
 async function e2eErrors() {
-  const readJson = (rel) => {
-    try {
-      return { value: JSON.parse(read(rel)) }
-    } catch (error) {
-      return { error: `${rel} is missing or invalid: ${error instanceof Error ? error.message : String(error)}` }
-    }
-  }
-  const manifest = readJson('tests/e2e/manifest.json')
-  if (manifest.error !== undefined) return [manifest.error]
-  const environments = readJson('tests/acceptance/environments.json')
-  if (environments.error !== undefined) return [environments.error]
-  const debt = readJson('tests/e2e/coverage-debt.json')
-  if (debt.error !== undefined) return [debt.error]
-  const packageJson = readJson('package.json')
-  if (packageJson.error !== undefined) return [packageJson.error]
+  const catalogs = e2eCatalogs()
+  if (catalogs.error !== undefined) return [catalogs.error]
   const surfaceKeys = await collectSurfaceKeys()
-  const evidencePath = `tests/e2e/evidence/${packageJson.value.version}.json`
-  const evidence = exists(evidencePath) ? readJson(evidencePath) : { value: null }
+  const evidencePath = `tests/e2e/evidence/${catalogs.packageJson.version}.json`
+  const evidence = exists(evidencePath) ? readJsonCatalog(evidencePath) : { value: null }
   if (evidence.error !== undefined) return [evidence.error]
   const keylessScenarioIds = new Set(
-    (manifest.value.scenarios ?? [])
+    (catalogs.manifest.scenarios ?? [])
       .filter((scenario) => scenario?.mode === 'keyless')
       .map((scenario) => scenario.id)
       .filter((id) => typeof id === 'string'),
@@ -177,17 +196,17 @@ async function e2eErrors() {
   }
   return [
     ...e2eManifestProblems({
-      packageVersion: packageJson.value.version,
-      manifest: manifest.value,
-      debt: debt.value,
+      packageVersion: catalogs.packageJson.version,
+      manifest: catalogs.manifest,
+      debt: catalogs.debt,
       surfaceKeys,
-      environments: environments.value,
+      environments: catalogs.environments,
     }),
     ...e2eEvidenceProblems({
-      packageVersion: packageJson.value.version,
+      packageVersion: catalogs.packageJson.version,
       evidence: evidence.value,
       keylessScenarioIds,
-      testedHosts: Array.isArray(manifest.value.host?.tested) ? manifest.value.host.tested : [],
+      testedHosts: Array.isArray(catalogs.manifest.host?.tested) ? catalogs.manifest.host.tested : [],
       catalogSha256: await catalogSha256(resolve(root, 'tests/e2e')),
       headSha,
       evidenceHeadAncestor,

@@ -35,7 +35,6 @@ import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
 import { startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
-import { createHostClient } from '../../tests/e2e/support/host-client.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
 import { fixtureFactoryFor, removeFixture } from '../../tests/e2e/support/fixture.mjs'
 import { startScriptedModel } from '../../tests/e2e/support/scripted-model.mjs'
@@ -140,6 +139,23 @@ function environmentOf(entry, environments) {
   return environment
 }
 
+/**
+ * Resolve every selected scenario's fixture factory before the host boots: an
+ * unknown env or fixture anchor is a manifest error, not a mid-run failure.
+ *
+ * @param {Array<{id: string, env: string}>} selected Manifest scenarios to run.
+ * @returns {Map<string, (parent: string) => Promise<object>>} Fixture factories by scenario id.
+ */
+function scenarioFixtures(selected) {
+  const environments = readJson(environmentsPath, 'the environment registry')
+  const fixtures = new Map()
+  for (const entry of selected) {
+    loadScenario(entry)
+    fixtures.set(entry.id, fixtureFactoryFor(environmentOf(entry, environments)))
+  }
+  return fixtures
+}
+
 function loadScenario(entry) {
   const module = SCENARIOS.get(entry.id)
   if (module === undefined) throw new Error(`scenario ${entry.id} has no module in tests/e2e/scenarios/index.mjs`)
@@ -185,7 +201,6 @@ async function main() {
   }
 
   const manifest = readJson(manifestPath, 'the E2E manifest')
-  const environments = readJson(environmentsPath, 'the environment registry')
   const mode = values.mode
   const MODE_FILTER = { keyless: 'keyless', live: 'live-model', bash: 'host-bash' }
   if (!Object.hasOwn(MODE_FILTER, mode)) throw new Error(`--mode must be keyless, live, or bash, got ${JSON.stringify(mode)}`)
@@ -213,13 +228,7 @@ async function main() {
     strictSkip('live-model scenarios need DEEPSEEK_API_KEY; none is set')
     return
   }
-  // Resolve every scenario's fixture factory before the host boots: an unknown
-  // env or fixture anchor is a manifest error, not a mid-run failure.
-  const fixtures = new Map()
-  for (const entry of selected) {
-    loadScenario(entry)
-    fixtures.set(entry.id, fixtureFactoryFor(environmentOf(entry, environments)))
-  }
+  const fixtures = scenarioFixtures(selected)
 
   const dsh = process.env.DSH_BIN ?? 'dsh'
   const versionResult = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 15_000 })
@@ -308,11 +317,7 @@ async function main() {
       const scenarioTimeoutMs = scenarioTimeoutOf(scenario, SCENARIO_TIMEOUT_MS)
       const fixture = await fixtures.get(entry.id)(runRoot)
       model.reset()
-      // A client is bound to one host process; a scenario that restarts the
-      // host gets the new client from `restartHost()`, and the next scenario
-      // builds a fresh one from the same (mutated) host object.
-      const client = createHostClient(host)
-      const context = createScenarioContext({ scenarioId: entry.id, fixture, client, host, model })
+      const context = createScenarioContext({ scenarioId: entry.id, fixture, host, model })
       const scenarioStartedAt = new Date().toISOString()
       const scenarioStartMs = Date.now()
       let error = null
