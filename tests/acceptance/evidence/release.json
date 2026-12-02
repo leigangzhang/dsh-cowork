@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-02T17:23:13.865Z",
+  "generatedAt": "2026-12-02T17:54:50.181Z",
   "command": "npm run evidence:record",
-  "headSha": "7f0f85ea86f394c01d36e92719f5bb14b9738d43",
+  "headSha": "d6e4a0c074be0886d2862e447422b4b9d14d5de5",
   "baseSha": "d66534fc56091e423c16eb86f64caec525d7a6ab",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
@@ -15,68 +15,68 @@
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:05.713Z",
-      "finishedAt": "2026-12-02T17:12:12.553Z"
+      "startedAt": "2026-12-02T17:48:31.917Z",
+      "finishedAt": "2026-12-02T17:48:36.190Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:13.985Z",
-      "finishedAt": "2026-12-02T17:12:14.974Z"
+      "startedAt": "2026-12-02T17:48:37.206Z",
+      "finishedAt": "2026-12-02T17:48:38.080Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/review.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:14.974Z",
-      "finishedAt": "2026-12-02T17:12:15.385Z"
+      "startedAt": "2026-12-02T17:48:38.080Z",
+      "finishedAt": "2026-12-02T17:48:38.300Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/topic-workitem.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:15.385Z",
-      "finishedAt": "2026-12-02T17:12:15.659Z"
+      "startedAt": "2026-12-02T17:48:38.300Z",
+      "finishedAt": "2026-12-02T17:48:38.520Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:15.659Z",
-      "finishedAt": "2026-12-02T17:12:15.962Z"
+      "startedAt": "2026-12-02T17:48:38.520Z",
+      "finishedAt": "2026-12-02T17:48:38.790Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:15.962Z",
-      "finishedAt": "2026-12-02T17:12:30.155Z"
+      "startedAt": "2026-12-02T17:48:38.790Z",
+      "finishedAt": "2026-12-02T17:48:49.662Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-eKJUoU/run.json",
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-kozL7B/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:12:30.155Z",
-      "finishedAt": "2026-12-02T17:13:13.948Z"
+      "startedAt": "2026-12-02T17:48:49.662Z",
+      "finishedAt": "2026-12-02T17:49:27.795Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --mode live --out <tmp>/cowork-evidence-live-QEUXVl/live.json",
+      "command": "node scripts/evidence/e2e.mjs --mode live --out <tmp>/cowork-evidence-live-pfYWZV/live.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:13:13.949Z",
-      "finishedAt": "2026-12-02T17:16:22.564Z"
+      "startedAt": "2026-12-02T17:49:27.797Z",
+      "finishedAt": "2026-12-02T17:51:57.486Z"
     },
     {
-      "command": "node scripts/evidence/budget.mjs --json <tmp>/cowork-evidence-budget-cfuo6t/budget.json",
+      "command": "node scripts/evidence/budget.mjs --json <tmp>/cowork-evidence-budget-NnpudI/budget.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:16:22.566Z",
-      "finishedAt": "2026-12-02T17:16:56.309Z"
+      "startedAt": "2026-12-02T17:51:57.487Z",
+      "finishedAt": "2026-12-02T17:52:10.622Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-rjgDY9/negative.json",
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-25wXfA/negative.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:16:56.310Z",
-      "finishedAt": "2026-12-02T17:21:36.036Z"
+      "startedAt": "2026-12-02T17:52:10.623Z",
+      "finishedAt": "2026-12-02T17:53:53.893Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-jkXotB/reproduce.json",
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-CtRasa/reproduce.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:21:36.037Z",
-      "finishedAt": "2026-12-02T17:23:13.864Z"
+      "startedAt": "2026-12-02T17:53:53.894Z",
+      "finishedAt": "2026-12-02T17:54:50.180Z"
     }
   ],
   "checks": [
@@ -205,7 +205,7 @@
         "kind": "fault",
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-269546ad-b08a-4084-9cf4-16bad377b2d5) (exit 1)"
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-a70a4424-c747-4ae9-85e8-88232c1ca2f5) (exit 1)"
       }
     },
     {
@@ -237,7 +237,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/25c72c5e-3834-49e4-a3e8-1ac9a1353114 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/25c72c5e-3834-49e4-a3e8-1ac9a1353114\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/25c72c5e-3834-49e4-a3e8-1ac9a1353114 -m cowork: merge 25c72c5e-3834-49e4-a3e8-1ac9a1353114\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"25c72c5e-3834-49e4-a3e8-1ac9a1353114\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/e3c4832e-9605-4398-99d5-3fc0a45cb8cf conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/e3c4832e-9605-4398-99d5-3fc0a45cb8cf\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/e3c4832e-9605-4398-99d5-3fc0a45cb8cf -m cowork: merge e3c4832e-9605-4398-99d5-3fc0a45cb8cf\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"e3c4832e-9605-4398-99d5-3fc0a45cb8cf\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
@@ -413,7 +413,7 @@
         "kind": "budget-fixture",
         "expectedFailure": "panel-api-latency",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 1011.0ms / inbox 1003.3ms over target {\"overview\":1000,\"inbox\":1500} (exit 1)"
+        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 1004.3ms / inbox 1003.4ms over target {\"overview\":1000,\"inbox\":1500} (exit 1)"
       }
     },
     {
@@ -750,7 +750,7 @@
   ],
   "live": {
     "command": "npm run test:e2e:live",
-    "generatedAt": "2026-12-02T17:16:22.559Z",
+    "generatedAt": "2026-12-02T17:51:57.482Z",
     "model": {
       "provider": "deepseek-official",
       "model": "deepseek-flash",
@@ -769,16 +769,16 @@
     "passedTrials": 9,
     "passRate": 1,
     "tokens": {
-      "uncachedInputTokens": 17542,
-      "outputTokens": 13849,
-      "cacheReadTokens": 773120,
+      "uncachedInputTokens": 18606,
+      "outputTokens": 11510,
+      "cacheReadTokens": 809344,
       "cacheWriteTokens": 0
     },
     "latencyMs": {
-      "llmMs": 153311,
-      "ttftMs": 73543
+      "llmMs": 132865,
+      "ttftMs": 75426
     },
-    "costUsd": 0.01326,
+    "costUsd": 0.012125,
     "pricing": {
       "source": "https://api-docs.deepseek.com/quick_start/pricing",
       "checkedAt": "2026-12-02",
@@ -821,7 +821,7 @@
   "budgets": {
     "formatVersion": 1,
     "command": "npm run test:budget",
-    "generatedAt": "2026-12-02T17:16:56.304Z",
+    "generatedAt": "2026-12-02T17:52:10.619Z",
     "env": "budget",
     "warmup": 3,
     "samples": 20,
@@ -834,12 +834,12 @@
           "inbox": 20
         },
         "p50Ms": {
-          "overview": 3.658041000000594,
-          "inbox": 2.9715000000014697
+          "overview": 3.683708000000479,
+          "inbox": 2.0127919999995356
         },
         "p95Ms": {
-          "overview": 4.500374999999622,
-          "inbox": 4.091916999999739
+          "overview": 14.160082999999759,
+          "inbox": 2.4785420000007434
         },
         "baselineMs": {
           "overview": 10,
@@ -851,48 +851,48 @@
         },
         "rawMs": {
           "overview": [
-            4.492,
-            3.653,
-            4.579,
-            3.148,
-            3.995,
-            3.557,
-            4.5,
-            3.093,
-            3.968,
-            2.639,
-            4.343,
-            3.216,
-            3.814,
-            4.412,
-            3.658,
-            3.72,
-            3.674,
-            3.31,
-            3.125,
-            2.911
+            3.569,
+            3.512,
+            4.178,
+            14.16,
+            14.342,
+            5.891,
+            5.041,
+            3.684,
+            3.21,
+            2.791,
+            2.891,
+            3.446,
+            2.334,
+            2.835,
+            2.655,
+            4.956,
+            7.211,
+            4.076,
+            4.561,
+            4.153
           ],
           "inbox": [
-            2.869,
-            3.52,
-            2.598,
-            4.729,
-            3.288,
-            3.985,
-            3.621,
-            2.972,
-            2.586,
-            3.713,
-            2.339,
-            3.527,
-            2.663,
-            4.092,
-            2.686,
-            2.937,
-            3.539,
-            2.82,
-            3.577,
-            2.61
+            2.003,
+            1.82,
+            1.867,
+            2.634,
+            2.189,
+            2.27,
+            2.118,
+            1.931,
+            2.156,
+            2.479,
+            1.963,
+            2.013,
+            1.976,
+            1.951,
+            1.972,
+            2.083,
+            2.164,
+            2.266,
+            2.011,
+            2.178
           ]
         },
         "passed": true
@@ -912,7 +912,7 @@
         "target": 1,
         "baseline": 2,
         "passed": false,
-        "topicId": "session-77a55969-5309-4edc-81a1-c4cb7b799f1c"
+        "topicId": "session-98d51160-8056-4ced-b2f8-8ecf5715fab1"
       },
       "tool-schema-bytes": {
         "metric": "bytes",

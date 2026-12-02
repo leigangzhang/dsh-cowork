@@ -5,7 +5,7 @@
 - 决策：[2026-12-02-live-model-and-budgets](../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md)
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md) V8
 - 分支：`agent/verification-v8-live-budget`（从 `agent/verification-v6-v8-scaffold` `bb2fe31` 创建；评审前 rebase 到 `main` `d66534f`，即 V6 的 PR #109 合并后）
-- 证据 HEAD：`7f0f85e`（`release.json` 记录 HEAD；之后只允许证据类路径变化）
+- 证据 HEAD：`d6e4a0c`（`release.json` 记录 HEAD；之后只允许证据类路径变化）
 
 ## 实际改动
 
@@ -21,7 +21,7 @@
 
 ## 命令与结果
 
-最终 HEAD `7f0f85e`（rebase + 重录后）：
+最终 HEAD `d6e4a0c`（rebase + 重录后）：
 
 | 命令 | 结果 |
 |---|---|
@@ -31,11 +31,11 @@
 | `npm run test:coverage` | pass（102 个 owner 文件，行覆盖 37356/37356 = 100%） |
 | `npm run test:e2e` | pass（14 个 keyless 场景、238 个 checks） |
 | `npm run test:e2e:live` | pass：3 场景 × 3 trials = 9/9，模型 `deepseek-flash`/`high` |
-| `npm run test:budget` | pass：overview p95 4.5 ms、inbox p95 4.1 ms、tool schema 19308/19308 B；progress 2 行（missing，target 1）；refresh blocked |
+| `npm run test:budget` | pass：overview p95 14.2 ms、inbox p95 2.5 ms、tool schema 19308/19308 B；progress 2 行（missing，target 1）；refresh blocked |
 | `npm run verify:negative` | pass（`evidence:record` 内执行；含 3 个 live keyless 控制与 2 个 budget-fixture 控制） |
 | `npm run reproduce` | pass（19 条 reproduction，`evidence:record` 内执行） |
 | `npm run transcripts:check` | pass（3 presets 与快照一致） |
-| `npm run evidence:record` | pass：`release.json` head `7f0f85e`，26 checks / 19 reproductions |
+| `npm run evidence:record` | pass：`release.json` head `d6e4a0c`，26 checks / 19 reproductions |
 | `npm run verify:evidence` | pass（提交证据后） |
 | `npm run typecheck` | pass |
 | `npm run build` | pass（`DSH_COWORK_SOURCEMAP=0`，`evidence:record` 内执行） |
@@ -49,14 +49,14 @@
 
 - 模型/effort：`deepseek-official/deepseek-flash`，`reasoningEffort: high`（来自 gitignored `.env` 的 `DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`；runner 只读取环境，不读取文件）。
 - 3 个场景 × 3 trials，通过率 100%（9/9）；`live-route-unrelated`、`live-master-claims`、`live-artifact-reply` 各 3/3 满足各自断言。
-- token：input 17,542（uncached）、cache read 773,120、output 13,849；延迟 `llmMs` 153,311、`ttftMs` 73,543；估算成本 $0.01326（2026-12-02 官方峰谷价，本轮 off-peak）。
+- token：input 18,606（uncached）、cache read 809,344、output 11,510；延迟 `llmMs` 132,865、`ttftMs` 75,426；估算成本 $0.012125（2026-12-02 官方峰谷价，本轮 off-peak）。
 - **诚实说明**：`live-artifact-reply` 的 3 个 trial 都通过“批次以 `failed` 结束且可重试”这一允许路径，不是 `replied` 成功路径；这正对应 H1/L4 的现状 —— 模型在讨论串回复里拿不到可用 id，批次失败但恢复路径存在。`INV-COMM-2` 仍由 seam reproduction `artifact-reply-in-thread` 判为 violated，live 行不改变结论。
 - 失败轨迹：本轮 9/9 通过，`live.failures` 为空；此前 830d124 的 record 中 3 个 artifact trial 失败，轨迹保留在对应 run 的 `.dsh-cowork/e2e/`（gitignored）。
 
 ## 预算
 
 - 环境：`budget`（default fidelity，`tests/e2e/support/fixture.mjs#createDefaultFixture`），真实宿主，warmup 3 + 20 samples。
-- `INV-PERF-1` `panel-api-latency`：overview p50 3.7 ms / p95 4.5 ms（target 1000），inbox p50 3.0 ms / p95 4.1 ms（target 1500）；baseline `{overview:10, inbox:5}` 取 2026-12-02 一次 20 样本运行的实测 p95（9.8/4.9 向上取整），每次运行自己的 p95 见 `release.json`（本次 4.5/4.1），baseline 不随运行漂移；target 是 L12 之上的明确余量。
+- `INV-PERF-1` `panel-api-latency`：overview p50 3.7 ms / p95 14.2 ms（target 1000），inbox p50 2.0 ms / p95 2.5 ms（target 1500）；本轮 overview p95 受同机并行 heavy 任务影响，仍远低于 target。baseline `{overview:10, inbox:5}` 取 2026-12-02 一次 20 样本运行的实测 p95（9.8/4.9 向上取整），每次运行自己的 p95 见 `release.json`（本次 14.2/2.5），baseline 不随运行漂移；target 是 L12 之上的明确余量。
 - `INV-COST-1` `tool-schema-bytes`：19308 B / 19308 B，数字由 `tests/guards/tool-schema-budget.test.mjs` 拥有；budget runner 拒绝目录与守卫不一致。
 - `INV-NOISE-1` `progress-rows-per-delivery`：真实宿主上一次 report→handoff 写 2 条 `topic-reported`，target 1；check 保持 `missing`，修复归 R12。
 - `INV-UI-2` `panel-refresh-budget`：target p95 ≤ 2000 ms，样本必须来自 V7 的 `refreshMs`；V7 未合并，保持 `blocked` + KI-77，不用 API 延迟冒充。
