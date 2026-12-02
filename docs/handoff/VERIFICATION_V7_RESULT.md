@@ -15,7 +15,7 @@
 
 - 新增 `tests/browser/support/checks.mjs`：`check`、`beginCheckRun`/`finishCheckRun`、`recordTiming`、`mergedTimings`、`scenarioCheckNames`、`scenarioCheckLedger`、`browserManifestProblems`、`checkNameProblems`。只认字符串字面量；动态名、同模块重名、静态声明未执行、执行记录未声明都红。
 - 新增 `tests/browser/support/checks.test.mjs`：7 条 unit 断言覆盖扫描、manifest 校验、静态/执行比对、运行记录、错误路径。
-- 新增 `tests/browser/manifest.json`：8 个场景（`panel-topic`、`panel-layout`、`panel-inbox`、`panel-refresh`、`topic-archive`、`work-item`、`panel-filter` 为 reload 前，`panel-recovery` 为 reload 后），各声明 `module`/`phase`/`env: browser`/`journeys`/`summary`/`covers`。
+- 新增 `tests/browser/manifest.json`：11 个场景（`panel-topic`、`panel-layout`、`panel-inbox`、`panel-refresh`、`topic-archive`、`work-item-session`、`work-item-core`、`work-item-edit`、`work-item-viewer`、`panel-filter` 为 reload 前，`panel-recovery` 为 reload 后），各声明 `module`/`phase`/`env: browser`/`journeys`/`summary`/`covers`。
 - `tests/browser/scenarios.mjs` 从 4254 行的单文件改为静态注册表（manifest id → runner）；场景代码拆到 `tests/browser/scenarios/{shared,panel-topic,panel-layout,panel-inbox,panel-refresh,topic-archive,work-item-support,work-item-session,work-item-core,work-item-edit,work-item-viewer,panel-filter,panel-recovery}.mjs`。既有场景函数的顺序由四个 work-item 模块与 `panel-recovery` 的原始顺序保持。
 - `scripts/evidence/browser-panel.mjs`：`--list`/`--scenario`/`--fault`/`--json`；每次运行写 `.dsh-cowork/browser/browser-<run>.json`（场景、命名 check、页面错误、网络 4xx/5xx、耗时样本、身份）；targeted/fault 运行不写覆盖产物；after-reload 场景拒绝单独 `--scenario`。
 - 新增 `tests/browser/faults.mjs`：`browser-inbox-resolve-500`、`browser-topic-reopen-500`；`--fault` 只跑注册场景，命名 check 失败时打印 `EXPECTED-FAILURE <scenario>:` 并非零退出。
@@ -32,7 +32,7 @@
 
 - `tools/invariant-checks.mjs`：`browser:<scenario>#<check>` 解析、browser env 对齐、browser fault 注册表、`ui` reach 至少一条 `browser:` 证据。
 - `tools/invariant-catalog.mjs` / `tools/verify-invariants.mjs`：browser manifest、静态 ledger、browser fault 输入；`npm run check` 校验 manifest 结构而不启动宿主。
-- `tools/invariant-catalog-selftest.mjs`：新增 6 条 browser/ui 反例（合成反例 105 → 111）。
+- `tools/invariant-catalog-selftest.mjs`：新增 7 条 browser/ui/旅程反例（合成反例 105 → 112）。
 - `tests/acceptance/reproductions/index.mjs`：browser runner；`--browser-run <path>` 复用一次全量 run；`tests/acceptance/support/cli.mjs` 增加该选项。
 - `scripts/evidence/negative-controls.mjs`：browser fault runner（`EXPECTED-FAILURE` marker）。
 - `scripts/evidence/verification-report.mjs`：记录时跑一次 browser lane，写入 browser passing 行与 reproduction 行；先以保留 sourcemap 的构建测量，再以 release 模式重建打包，`artifactSha256` 保持可复现。
@@ -41,27 +41,27 @@
 
 ## 检查证据
 
-在最终代码 HEAD 生成证据；`release.json` 为唯一证据事实源。
+在最终代码 HEAD 生成证据；`release.json` 为唯一证据事实源。V6 合并后本分支 rebase 到 `d66534f`，重跑了受影响的 lane 并在 `ec14a93` 重录。
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
-| `npm run change-scope -- --base a687cda` | 待记录 | |
-| `npm run check` | 待记录 | |
+| `npm run change-scope -- --base a687cda` | 0 | 40 个提交路径 + 本分支新增文件；staged/unstaged 为空；没有 `src/**`（见 `gate-artifact` 同一身份） |
+| `npm run check` | 0 | conventions、project-rules、e2e-catalog、release-evidence、invariant-catalog 全绿 |
 | `npm run check:self-test` | 0 | 112 条 invariant 反例；project-rules 45；document kinds 全绿 |
-| `npm test` | 待记录 | |
-| `npm run test:coverage` | 待记录 | |
-| `npm run test:browser` | 0 | 11 个场景、38 条 naming check、页面错误 0；覆盖 63 个 client 文件 |
-| `npm run test:coverage:layered -- --base a687cda` | 待记录 | |
-| `npm run check:clean` | 待记录 | |
-| `npm run verify:negative` | 待记录 | |
-| `npm run reproduce` | 待记录 | |
-| `npm run test:e2e` | 待记录 | |
-| `npm run transcripts:check` | 待记录 | |
-| `npm run evidence:record` | 待记录 | |
-| `npm run verify:evidence` | 待记录 | |
-| `npm run typecheck` | 待记录 | |
-| `npm run build` | 待记录 | |
-| `npm run test:host-smoke` | 待记录 | |
+| `npm test` | 0 | 1957 tests，0 fail |
+| `npm run test:coverage` | 0 | 163 个测试文件；owner 映射 102 文件，行覆盖 100.00%（37356/37356） |
+| `npm run test:browser` | 0 | 11 个场景、38 条命名检查、页面错误 0；63 个 client 文件计入覆盖 |
+| `npm run test:coverage:layered -- --base a687cda` | 0 | 163 个测试文件、140 个计数文件、行覆盖 99.71%（43882/44011），browser floors 全绿 |
+| `npm run check:clean` | 0 | 无本地运行时数据的副本中约定脚本通过 |
+| `npm run verify:negative` | 0 | 23 条负控 = 13 mutation + 8 keyless e2e fault + 2 browser fault |
+| `npm run reproduce` | 0 | 22 条 active reproduction，含 3 条 browser reproduction |
+| `npm run test:e2e` | 0 | 13 个 keyless 场景、235 checks |
+| `npm run transcripts:check` | 0 | 3 个预设与快照一致（同一次记录中运行） |
+| `npm run evidence:record` | 0 | 干净 HEAD 重录 `release.json`；23 checks / 22 reproductions；summary 0 holds / 11 violated / 3 unverified |
+| `npm run verify:evidence` | 0 | 证据绑定当前 HEAD、catalog 与 tarball（`7cccd32`） |
+| `npm run typecheck` | 0 | 无 `src/**` 改动，类型检查通过 |
+| `npm run build` | 0 | 测量构建保留 sourcemap；记录末尾以 `DSH_COWORK_SOURCEMAP=0` 重建并打包 |
+| `npm run test:host-smoke` | 0 | 5/5 checks，plugin dsh-project-cowork@0.2.1 |
 | `npm run fallow:health` | 0 | 与 baseline 相比 0 条新发现 |
 | `npm run fallow:audit -- --base a687cda` | 0 | 0 introduced / 0 worsened complexity；dead code 0 |
 
@@ -71,7 +71,7 @@
 - passing browser 检查与负控：`inbox-four-kinds-browser` → `browser-inbox-resolve-500`；`topic-archive-restore-browser` → `browser-topic-reopen-500`。
 - browser reproduction：`inbox-actor-browser`（`inbox/not-member`）、`panel-live-refresh-browser`（`no auto refresh`）、`topic-archive-undo-browser`（`no confirmation`）。
 - 页面错误：0（全量运行在 `DSH_BROWSER_STRICT=1` 下断言）；网络 4xx/5xx 70 行来自场景自带的错误注入与 fault，不是 lane 失败。
-- 耗时样本：`overviewMs` [4,3,3]、`inboxMs` [3,3,3]（单次本地运行的 3 个样本）；`refreshMs` 未观察到，因 L7 仍成立。
+- 耗时样本：`overviewMs` [4,4,5]、`inboxMs` [5,4,5]（rebase 后严格运行的 3 个样本）；`refreshMs` 未观察到，因 L7 仍成立。
 
 ## 与提案/交接的偏差
 
