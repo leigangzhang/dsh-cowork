@@ -45,7 +45,7 @@
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
-| `npm run change-scope -- --base a687cda` | 0 | 40 个提交路径 + 本分支新增文件；staged/unstaged 为空；没有 `src/**`（见 `gate-artifact` 同一身份） |
+| `npm run change-scope -- --base a687cda` | 0 | 52 个提交路径（相对 `a687cda`；相对当前 main 的 PR diff 为 40 个文件）；staged/unstaged/untracked 为空；没有 `src/**` |
 | `npm run check` | 0 | conventions、project-rules、e2e-catalog、release-evidence、invariant-catalog 全绿 |
 | `npm run check:self-test` | 0 | 112 条 invariant 反例；project-rules 45；document kinds 全绿 |
 | `npm test` | 0 | 1957 tests，0 fail |
@@ -58,7 +58,7 @@
 | `npm run test:e2e` | 0 | 13 个 keyless 场景、235 checks |
 | `npm run transcripts:check` | 0 | 3 个预设与快照一致（同一次记录中运行） |
 | `npm run evidence:record` | 0 | 干净 HEAD 重录 `release.json`；23 checks / 22 reproductions；summary 0 holds / 11 violated / 3 unverified |
-| `npm run verify:evidence` | 0 | 证据绑定当前 HEAD、catalog 与 tarball（`7cccd32`） |
+| `npm run verify:evidence` | 0 | 证据绑定当前 HEAD、catalog 与 tarball（`50d90f5`） |
 | `npm run typecheck` | 0 | 无 `src/**` 改动，类型检查通过 |
 | `npm run build` | 0 | 测量构建保留 sourcemap；记录末尾以 `DSH_COWORK_SOURCEMAP=0` 重建并打包 |
 | `npm run test:host-smoke` | 0 | 5/5 checks，plugin dsh-project-cowork@0.2.1 |
