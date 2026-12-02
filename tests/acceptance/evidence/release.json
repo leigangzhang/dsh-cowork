@@ -1,13 +1,13 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-02T14:38:26.797Z",
+  "generatedAt": "2026-12-02T16:09:03.362Z",
   "command": "npm run evidence:record",
-  "headSha": "e29048009f8bb495d409714e323812e7dbacc066",
-  "baseSha": "f911b936dee8c051ba59fdaa55e56672ba3fd7c4",
+  "headSha": "9fe7a63bbbf3914fd4dac705e0f1940bd04210ec",
+  "baseSha": "a687cda9c248a62ec81ca3da13341bc96b9d752c",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
-  "artifactSha256": "ee1debc34a4e6ead4fda3ade7d6f940c9b73d64f02ea331ea92a61edd76db69f",
-  "catalogSha256": "2c4046814188ee0d0e7ec7dd87664b682e5290a28100216f53ef301fe4f42fdb",
+  "artifactSha256": "4a4a3d207f9afc57a2582f9228fb857b4124dad5ab4a24aa4de2821c3a80e17f",
+  "catalogSha256": "7525de48fbacce97092bce2d98e6560ffc61dbe4e8e0493a73ed4044c33b3996",
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
   "nodeVersion": "v22.22.1",
@@ -15,56 +15,56 @@
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:28:53.473Z",
-      "finishedAt": "2026-12-02T14:28:57.546Z"
+      "startedAt": "2026-12-02T15:57:42.187Z",
+      "finishedAt": "2026-12-02T15:57:50.141Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:28:58.678Z",
-      "finishedAt": "2026-12-02T14:28:59.343Z"
+      "startedAt": "2026-12-02T15:57:51.642Z",
+      "finishedAt": "2026-12-02T15:57:52.556Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/review.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:28:59.343Z",
-      "finishedAt": "2026-12-02T14:28:59.559Z"
+      "startedAt": "2026-12-02T15:57:52.557Z",
+      "finishedAt": "2026-12-02T15:57:52.826Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/topic-workitem.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:28:59.559Z",
-      "finishedAt": "2026-12-02T14:28:59.894Z"
+      "startedAt": "2026-12-02T15:57:52.826Z",
+      "finishedAt": "2026-12-02T15:57:53.141Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:28:59.894Z",
-      "finishedAt": "2026-12-02T14:29:00.111Z"
+      "startedAt": "2026-12-02T15:57:53.141Z",
+      "finishedAt": "2026-12-02T15:57:53.487Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:29:00.111Z",
-      "finishedAt": "2026-12-02T14:29:09.778Z"
+      "startedAt": "2026-12-02T15:57:53.487Z",
+      "finishedAt": "2026-12-02T15:58:06.447Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-32qRqM/run.json",
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-0k8FLB/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:29:09.778Z",
-      "finishedAt": "2026-12-02T14:30:05.834Z"
+      "startedAt": "2026-12-02T15:58:06.447Z",
+      "finishedAt": "2026-12-02T15:59:15.439Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-vY16qQ/negative.json",
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-B9WKVu/negative.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:30:05.835Z",
-      "finishedAt": "2026-12-02T14:34:30.565Z"
+      "startedAt": "2026-12-02T15:59:15.441Z",
+      "finishedAt": "2026-12-02T16:04:03.671Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-kNl6Th/reproduce.json",
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-JVHPhV/reproduce.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T14:34:30.566Z",
-      "finishedAt": "2026-12-02T14:38:26.796Z"
+      "startedAt": "2026-12-02T16:04:03.672Z",
+      "finishedAt": "2026-12-02T16:09:03.361Z"
     }
   ],
   "checks": [
@@ -193,7 +193,7 @@
         "kind": "fault",
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-c02f0ec1-a331-4092-8d60-f03e31fda414) (exit 1)"
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-46c179ea-28ae-4fa3-938b-525a91aea266) (exit 1)"
       }
     },
     {
@@ -209,7 +209,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/ab30331d-cbe8-447d-b9c3-6d1a05398e5e conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/ab30331d-cbe8-447d-b9c3-6d1a05398e5e\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/ab30331d-cbe8-447d-b9c3-6d1a05398e5e -m cowork: merge ab30331d-cbe8-447d-b9c3-6d1a05398e5e\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"ab30331d-cbe8-447d-b9c3-6d1a05398e5e\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/6827983b-417c-44dc-a8d2-b5d3910b0b2f conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/6827983b-417c-44dc-a8d2-b5d3910b0b2f\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/6827983b-417c-44dc-a8d2-b5d3910b0b2f -m cowork: merge 6827983b-417c-44dc-a8d2-b5d3910b0b2f\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"6827983b-417c-44dc-a8d2-b5d3910b0b2f\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
@@ -389,6 +389,22 @@
         "passed": true,
         "evidence": "tests/acceptance/negative/merge-conflict.test.mjs exited 0 and printed the fragment"
       }
+    },
+    {
+      "id": "merge-conflict-e2e",
+      "invariant": "INV-SAFE-1",
+      "lane": "keyless-e2e",
+      "env": "e2e-work",
+      "status": "passing",
+      "evidence": [
+        "e2e:merge-conflict#the conflicting merge is refused"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "the conflicting merge is refused",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE merge-conflict: merge-conflict: the conflicting merge is refused (true) (exit 1)"
+      }
     }
   ],
   "reproductions": [
@@ -495,6 +511,32 @@
       "passed": true,
       "matched": true,
       "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
+    },
+    {
+      "id": "review-initial-commit-e2e",
+      "invariant": "INV-FLOW-1",
+      "lane": "keyless-e2e",
+      "env": "default-uninitialized",
+      "evidence": [
+        "e2e:first-use#the first commit cannot be reviewed from the empty tree base"
+      ],
+      "expectedFailure": "baseFound:false",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
+    },
+    {
+      "id": "restart-review-pending",
+      "invariant": "INV-FLOW-2",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "evidence": [
+        "e2e:restart-review-pending#the review request is still pending after the host restart"
+      ],
+      "expectedFailure": "still pending",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
     },
     {
       "id": "review-reviewer-aborted",
