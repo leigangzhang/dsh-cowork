@@ -12,8 +12,10 @@ import { artifactChainId, runArtifactChain } from './artifact-chain.mjs'
 import { artifactRecoveryId, runArtifactRecovery } from './artifact-recovery.mjs'
 import { firstUseId, runFirstUse } from './first-use.mjs'
 import { hostRestartId, runHostRestart } from './host-restart.mjs'
-import { liveArtifactChainId, runLiveArtifactChain, timeoutMs as liveArtifactChainTimeoutMs } from './live-artifact-chain.mjs'
-import { liveMasterChainId, runLiveMasterChain, timeoutMs as liveMasterChainTimeoutMs } from './live-master-chain.mjs'
+import { liveArtifactReplyId, runLiveArtifactReply, timeoutMs as liveArtifactReplyTimeoutMs } from './live-artifact-reply.mjs'
+import { liveEvalControlFaults, liveEvalControlsId, runLiveEvalControls } from './live-eval-controls.mjs'
+import { liveMasterClaimsId, runLiveMasterClaims, timeoutMs as liveMasterClaimsTimeoutMs } from './live-master-claims.mjs'
+import { liveRouteUnrelatedId, runLiveRouteUnrelated, timeoutMs as liveRouteUnrelatedTimeoutMs } from './live-route-unrelated.mjs'
 import { masterChainFaults, masterChainId, runMasterChain } from './master-chain.mjs'
 import { mergeConflictFaults, mergeConflictId, runMergeConflict } from './merge-conflict.mjs'
 import { mergeOnMainId, runMergeOnMain } from './merge-on-main.mjs'
@@ -36,8 +38,10 @@ export const SCENARIOS = new Map([
   [artifactRecoveryId, { id: artifactRecoveryId, run: runArtifactRecovery }],
   [firstUseId, { id: firstUseId, run: runFirstUse }],
   [hostRestartId, { id: hostRestartId, run: runHostRestart }],
-  [liveArtifactChainId, { id: liveArtifactChainId, run: runLiveArtifactChain, timeoutMs: liveArtifactChainTimeoutMs }],
-  [liveMasterChainId, { id: liveMasterChainId, run: runLiveMasterChain, timeoutMs: liveMasterChainTimeoutMs }],
+  [liveArtifactReplyId, { id: liveArtifactReplyId, run: runLiveArtifactReply, timeoutMs: liveArtifactReplyTimeoutMs }],
+  [liveEvalControlsId, { id: liveEvalControlsId, run: runLiveEvalControls, faults: liveEvalControlFaults }],
+  [liveMasterClaimsId, { id: liveMasterClaimsId, run: runLiveMasterClaims, timeoutMs: liveMasterClaimsTimeoutMs }],
+  [liveRouteUnrelatedId, { id: liveRouteUnrelatedId, run: runLiveRouteUnrelated, timeoutMs: liveRouteUnrelatedTimeoutMs }],
   [masterChainId, { id: masterChainId, run: runMasterChain, faults: masterChainFaults }],
   [mergeConflictId, { id: mergeConflictId, run: runMergeConflict, faults: mergeConflictFaults }],
   [mergeOnMainId, { id: mergeOnMainId, run: runMergeOnMain }],

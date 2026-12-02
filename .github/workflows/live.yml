@@ -1,0 +1,63 @@
+name: Live evaluation
+
+# The real-model lane needs a provider secret and real spend, so it never runs
+# on ordinary pull request events. It is trusted-event only: manual dispatch,
+# the nightly schedule, and a pull request explicitly labeled `live-eval` in
+# this repository. Missing secrets fail the preflight; the lane never skips its
+# way to green. Results are evidence for the release workflow, not a PR gate.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-eval-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: live-eval
+    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'live-eval' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      DEEPSEEK_MODE: ${{ secrets.DEEPSEEK_MODE }}
+      DEEPSEEK_MODE_LEVEL: ${{ secrets.DEEPSEEK_MODE_LEVEL }}
+    steps:
+      - name: Checkout evaluated ref
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Preflight the live provider identity
+        run: |
+          for name in DEEPSEEK_API_KEY DEEPSEEK_MODE DEEPSEEK_MODE_LEVEL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::live evaluation needs $name; configure the repository secrets"
+              exit 1
+            fi
+          done
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the artifact under test
+        run: npm run build
+
+      - name: Run the live evaluation
+        run: npm run test:e2e:live

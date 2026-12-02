@@ -103,9 +103,32 @@ const REPORT = {
       detail: 'reproduced',
     },
   ],
-  live: null,
-  budgets: null,
-  notRun: [{ lane: 'live', reason: 'V8' }, { lane: 'budgets', reason: 'V8' }],
+  live: {
+    command: 'npm run test:e2e:live',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    model: { provider: 'deepseek-official', model: 'deepseek-flash', effort: 'high' },
+    promptVersion: { source: 'tests/acceptance/transcripts/snapshots.json', preset: 'cowork-master', sha256: 'e'.repeat(64) },
+    toolVersion: { source: 'tests/guards/tool-schema-budget.test.mjs', schemaBudgetBytes: 19308 },
+    trials: 1,
+    passedTrials: 1,
+    passRate: 1,
+    tokens: { uncachedInputTokens: 100, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    latencyMs: { llmMs: 100, ttftMs: 50 },
+    costUsd: 0.001,
+    pricing: { source: 'https://api-docs.deepseek.com/quick_start/pricing', checkedAt: '2026-12-02', peak: true, currency: 'USD', perMillionTokens: { cacheHit: 0.006, cacheMiss: 0.3, output: 1.2 } },
+    checks: [{ scenario: 'live-x', check: 'x', ran: 1, passedTrials: 1, attempted: 1, met: true }],
+    failures: [],
+  },
+  budgets: {
+    command: 'npm run test:budget',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    env: 'budget',
+    warmup: 3,
+    samples: 20,
+    result: 'pass',
+    metrics: {},
+  },
+  notRun: [],
   summary: {
     invariants: { holds: 1, violated: 1, unverified: 0 },
     bySeverity: {
@@ -182,8 +205,11 @@ test('structure rejects every malformed identity and row shape', () => {
   assert.ok(structureProblems((report) => { report.checks[0].status = 'missing' }).some((problem) => problem.includes('status must be passing')))
   assert.ok(structureProblems((report) => { report.checks[0].negativeControl.passed = false }).some((problem) => problem.includes('negative control must pass')))
   assert.ok(structureProblems((report) => { report.reproductions[0].matched = false }).some((problem) => problem.includes('captured failure must contain expectedFailure')))
-  assert.ok(structureProblems((report) => { report.live = {} }).some((problem) => problem.includes('live must be null')))
-  assert.ok(structureProblems((report) => { report.notRun = [] }).some((problem) => problem.includes('notRun must name a reason for live')))
+  assert.ok(structureProblems((report) => { report.live = null }).some((problem) => problem.includes('live must be an object')))
+  assert.ok(structureProblems((report) => { report.budgets = null }).some((problem) => problem.includes('budgets must be an object')))
+  assert.ok(structureProblems((report) => { report.live.model = {} }).some((problem) => problem.includes('model.provider is required')))
+  assert.ok(structureProblems((report) => { report.notRun = [{ lane: 'live', reason: 'x' }] }).some((problem) => problem.includes('live is measured in V8')))
+  assert.ok(structureProblems((report) => { report.budgets.metrics.ghost = {} }).some((problem) => problem.includes('does not match a budget check')))
   assert.ok(structureProblems((report) => { report.summary.invariants.holds = 0 }).some((problem) => problem.includes('summary must equal')))
   assert.ok(structureProblems((report) => { report.checks.push({ ...report.checks[0], id: 'ghost', invariant: 'INV-A-1' }) }).some((problem) => problem.includes('does not match a passing check')))
 })

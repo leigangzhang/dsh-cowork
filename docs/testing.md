@@ -11,7 +11,8 @@ One home for how dsh-cowork decides that something is verified.
 | Layered coverage | `npm run test:coverage:layered -- --base <verified-base>` | Both lanes against one artifact identity; owner map satisfied and every non-blocked browser-owned file meets its floor | Before delivery or merge |
 | Browser | `npm run test:browser` | The packed plugin boots in a temporary profile; one Chromium context drives the real sidebar; DOM/ARIA/HTTP, TSX coverage, and the expected TSX set are asserted | Every `src/client/**/*.tsx`, `tests/browser/**`, or browser-lane script change; after build |
 | Built artifact | `npm run test:host-smoke` | The packed `lib/` installs into a temporary profile, boots, serves health, and refuses an unauthenticated panel API call | Package, bundle-patch, build, or registration changes; after build |
-| Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, and panel routes; a scripted endpoint replaces the provider; `test:e2e:live` is observational | `tests/e2e/**`, `scripts/evidence/e2e.mjs`, `tools/e2e-coverage.mjs`, and every version change |
+| Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, and panel routes; a scripted endpoint replaces the provider | `tests/e2e/**`, `scripts/evidence/e2e.mjs`, `tools/e2e-coverage.mjs`, and every version change |
+| Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95 budgets; identity missing fails preflight | Before release evidence |
 | Seam | `npm test` | Real producer and consumer modules; only host, model, network, and clock are replaced | `tests/acceptance/seams/**` and every seam check |
 | Transcript | `npm run transcripts:check` | A real host's preset prompts and mounted tool schemas match the decision-bound snapshot; claims cover role isolation and prompt promises | `tests/acceptance/transcripts/**`, `scripts/evidence/transcripts.mjs` |
 | PR gate | GitHub Actions `pr-gate` | Documentation conventions on every PR; the coverage lane additionally runs for non-docs changes | Every PR to `main` |
@@ -23,11 +24,11 @@ A same-process value cannot prove a cross-process claim: session waking, workspa
 
 ## Verification contract
 
-Promises live in the [invariant catalog](../tests/acceptance/invariants.json): severity, owner, decisions, journeys, `reach`, checks, and reproductions. [journeys.json](../tests/acceptance/journeys.json) maps each user path to the source globs it covers; every `src/**` file belongs to one. Every e2e scenario declares the journeys it executes. A `core: true` journey names `default` and owns a check or reproduction whose scenario is keyless, in a default-fidelity environment, and lists it. `reach` names the lanes a promise needs. [verify-invariants.mjs](../tools/verify-invariants.mjs), run by `npm run check`, applies [invariant-catalog.mjs](../tools/invariant-catalog.mjs): two-way journey links, unique ids, source coverage, evidence-computed status, decision references, and `## Invariant impact`; `npm run check:self-test` proves a counterexample per rule. A promise `holds` only when every check passes with a passed negative control; `violated` needs a reproduction that still reproduces. `unit` and `seam` controls are `mutation` meta-tests; other lanes use lane-owned `fault`s. A `transcript:<suite>#<claim>` reference resolves only to [suites.mjs](../tests/acceptance/transcripts/suites.mjs); a snapshot change needs a decision record citing INV-COST-1 or INV-COMM-1.
+Promises live in the [invariant catalog](../tests/acceptance/invariants.json): severity, owner, decisions, journeys, `reach`, checks, reproductions. [journeys.json](../tests/acceptance/journeys.json) maps each user path to its source globs; every `src/**` file belongs to one, every e2e scenario declares its journeys, and a `core: true` journey needs keyless `default` evidence. [verify-invariants.mjs](../tools/verify-invariants.mjs), run by `npm run check`, applies [invariant-catalog.mjs](../tools/invariant-catalog.mjs): two-way links, unique ids, source coverage, evidence-computed status, decisions, and `## Invariant impact`; `npm run check:self-test` proves a counterexample per rule. `holds` needs every check passing with a passed control; `violated` needs a live reproduction. Controls: `mutation` for unit/seam, lane `fault` for keyless/browser/live, `budget-fixture` for budget. A `transcript:<suite>#<claim>` resolves only to [suites.mjs](../tests/acceptance/transcripts/suites.mjs); a snapshot change needs a decision record citing INV-COST-1 or INV-COMM-1.
 
 [environments.json](../tests/acceptance/environments.json) registers each environment: `fidelity` (`default`, `variant`, `test-only`), a `reason` unless default with a fixture, and its fixture factory. `holds` needs a passing check in a default-fidelity environment; variant or test-only evidence cannot carry a promise alone.
 
-[release.json](../tests/acceptance/evidence/release.json) is the only release evidence source. `npm run evidence:record` rebuilds `lib/` in the release build mode from a clean worktree; `npm run verify:evidence` binds it to HEAD, the diff, the `tests/e2e` catalog, and the tarball, rejecting later changes outside evidence-only paths (`docs/`, `.agents/notes/`, `tests/acceptance/evidence/`). It proves tree identity, not recorder execution. `npm run check` validates structure; a code PR may carry stale evidence, the release lane cannot. Transcript capture is not release evidence of its own: it feeds claims and the snapshot drift check.
+[release.json](../tests/acceptance/evidence/release.json) is the only release evidence source. `npm run evidence:record` rebuilds `lib/` in release mode from a clean worktree; `npm run verify:evidence` binds it to HEAD, the diff, the `tests/e2e` catalog, and the tarball, rejecting later changes outside evidence-only paths (`docs/`, `.agents/notes/`, `tests/acceptance/evidence/`). It proves tree identity, not recorder execution. `npm run check` validates structure; a code PR may carry stale evidence, the release lane cannot. Transcript capture feeds claims and drift checks, not release evidence.
 
 ## Coverage contract
 
@@ -48,6 +49,8 @@ npm run test:coverage:layered -- --base <ref>  # both lanes, one identity
 npm run coverage:check     # re-check existing reports without running tests
 npm run coverage:gaps -- --base <ref>  # changed uncovered lines + missing covers
 npm run test:e2e           # keyless real-host E2E
+npm run test:e2e:live      # real-provider evaluation set (needs DEEPSEEK_API_KEY/DEEPSEEK_MODE/DEEPSEEK_MODE_LEVEL)
+npm run test:budget        # real-host budget lane (latency, progress rows, tool schema)
 npm run transcripts:check  # real-host preset prompt and tool snapshot
 npm run transcripts:record # update the snapshot with --decision and --reason
 npm run verify:negative    # run every declared negative control
@@ -79,7 +82,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 `test:host-smoke` uses a temporary `DSH_HOME`, npm cache, and port. Missing `dsh` skips; `DSH_HOST_SMOKE_STRICT=1` is fatal.
 
-`test:e2e` packs `lib/`, boots a temporary host, and points the real adapter at a local scripted endpoint; scenarios create their environment's fixture and drive real sessions, tools, and panel routes. Temporary paths are removed in `finally`; `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal); an out-of-range minor fails. A scenario's check names are a static ledger: the runner rejects a name it cannot read. `--fault <id>` expects the named check to fail; `npm run verify:negative` runs that and every mutation control. `--mode live` needs `DEEPSEEK_API_KEY`, is observational, and skips dependants on failure. `npm run test:e2e:bash` is observational.
+`test:e2e` packs `lib/`, boots a temporary host against a scripted provider, and drives real sessions, tools, and panel routes; temporary paths are removed in `finally`, and `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are a static ledger; `--fault <id>` expects the named check to fail, and `verify:negative` runs every control. `--mode live` needs `DEEPSEEK_API_KEY`, `DEEPSEEK_MODE`, and `DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three real-provider trials; the ledger records model/effort, tokens, latency, cost, and external state, and a below-threshold scenario fails. Live controls replay the same assertion keyless. `npm run test:e2e:bash` is observational.
 
 `transcripts:check` boots one throwaway host, creates a session per preset, and compares captured prompt hash/length, tool names, and schema hashes with [snapshots.json](../tests/acceptance/transcripts/snapshots.json); drift fails until `transcripts:record --decision <path> --reason <text>` accepts it. Captures normalize the temporary repository path and wall-clock timestamps; everything else is compared byte for byte. A missing `dsh` fails the command.
 
@@ -97,7 +100,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 ## Blocking and observational lanes
 
 - Blocking: `npm test`, `test:coverage`, `typecheck`, `build`, `test:host-smoke` for package/bundle changes, and `transcripts:check` in the heavy lane. `test:coverage:layered` blocks delivery and merge: a missing lane, incomplete surface, or file below its floor is red.
-- Release-blocking: keyless and transcript committed evidence. Observational: `test:e2e:live`, `test:e2e:bash`, standalone browser; none decides delivery or is release evidence.
+- Release-blocking: committed keyless/transcript evidence plus recorded `live`/`budgets`. Live runs in a secret workflow, not a PR check. Observational: `test:e2e:bash`, standalone browser.
 
 ## Flake policy
 
@@ -111,7 +114,7 @@ First run `npm run change-scope -- --base <verified-base>` and record the identi
 - `tools/coverage-map.json`, `tools/coverage-debt.json`, `tools/coverage-browser-floors.json` → `test:coverage` + `coverage:check` + layered + `check`.
 - `src/client/**/*.tsx`, `tests/browser/**`, browser-lane scripts → build + `test:browser`; keep the page-error and mapping controls green; add layered for delivery.
 - `tests/*` → `npm test` + `test:coverage`; watch the new test fail for the regression it pins.
-- `tests/e2e/**`, `scripts/evidence/e2e.mjs`, `tools/e2e-coverage.mjs` → `npm run test:e2e` + `npm run check` + `npm test` + `npm run verify:negative` + `npm run reproduce`.
+- `tests/e2e/**`, `scripts/evidence/{e2e,budget}.mjs`, `tools/e2e-coverage.mjs` → `test:e2e` + `check` + `test` + `verify:negative` + `reproduce`; live/budget changes run their lanes too.
 - `tests/acceptance/**` (seams, transcripts, properties), `scripts/evidence/{negative-controls,transcripts,verification-report}.mjs`, `tools/invariant-evidence.mjs` → `npm run check` + `npm run check:self-test` + `npm run verify:negative` + `npm run reproduce` + `npm run transcripts:check` + `npm run evidence:record` + `npm run verify:evidence`.
 - `package.json`, `cordis.patch.yml`, build config → `check` + typecheck + test + build + host smoke.
 - `tools/workflow.json`, `tools/check-invariants.mjs`, `tools/invariant-*.mjs`, `tools/verify-invariants.mjs`, `.gitignore` → `check` + `check:self-test`.

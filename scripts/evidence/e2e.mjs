@@ -348,6 +348,352 @@ function faultError(activeFault, error) {
   return { error, expected: true }
 }
 
+/**
+ * The live evaluation metadata one manifest scenario must declare.
+ *
+ * @param {object} entry Manifest scenario.
+ * @returns {object} Validated evaluation block.
+ */
+function liveEvaluationOf(entry) {
+  const evaluation = entry.evaluation
+  if (evaluation === null || typeof evaluation !== 'object' || Array.isArray(evaluation)) {
+    throw new Error(`live scenario ${entry.id} needs an evaluation block with trials, modelEnv, effortEnv, turnBudgetMs, promptVersion, and toolVersion`)
+  }
+  const trials = evaluation.trials
+  if (!Number.isSafeInteger(trials) || trials < 1) {
+    throw new Error(`live scenario ${entry.id} evaluation.trials must be a positive integer`)
+  }
+  if (typeof evaluation.minPassRate !== 'number' || evaluation.minPassRate <= 0 || evaluation.minPassRate > 1) {
+    throw new Error(`live scenario ${entry.id} evaluation.minPassRate must be in (0, 1]`)
+  }
+  for (const field of ['modelEnv', 'effortEnv']) {
+    if (typeof evaluation[field] !== 'string' || evaluation[field].trim() === '') {
+      throw new Error(`live scenario ${entry.id} evaluation.${field} must name an environment variable`)
+    }
+  }
+  if (!Number.isSafeInteger(evaluation.turnBudgetMs) || evaluation.turnBudgetMs < 1) {
+    throw new Error(`live scenario ${entry.id} evaluation.turnBudgetMs must be a positive integer`)
+  }
+  for (const field of ['promptVersion', 'toolVersion']) {
+    const version = evaluation[field]
+    if (version === null || typeof version !== 'object' || Array.isArray(version)) {
+      throw new Error(`live scenario ${entry.id} evaluation.${field} must describe the version source`)
+    }
+  }
+  return evaluation
+}
+
+/**
+ * The live provider identity the operator exported. The file is gitignored and
+ * the runner never reads it: the command that starts the lane sources it.
+ *
+ * @returns {{model: string, effort: string, provider: string}} Declared identity.
+ */
+function liveEnvironment() {
+  const read = (name) => (process.env[name] ?? '').trim()
+  const key = read('DEEPSEEK_API_KEY')
+  const model = read('DEEPSEEK_MODE')
+  const effort = read('DEEPSEEK_MODE_LEVEL')
+  if (key === '') {
+    throw new Error('live-model scenarios need DEEPSEEK_API_KEY; source the gitignored .env before running --mode live')
+  }
+  if (model === '' || effort === '') {
+    throw new Error('live-model scenarios need DEEPSEEK_MODE and DEEPSEEK_MODE_LEVEL; source the gitignored .env before running --mode live')
+  }
+  return { provider: 'deepseek-official', model, effort }
+}
+
+/**
+ * The live host's model selection and disabled title model.
+ *
+ * @param {{model: string, effort: string}} live Declared identity.
+ * @returns {string[]} Patch lines appended after the plugin entry.
+ */
+function livePatchEntries(live) {
+  return [
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: deepseek-official',
+    `    model: ${live.model}`,
+    `    reasoningEffort: ${live.effort}`,
+    '- id: session-title-llm',
+    '  disabled: true',
+  ]
+}
+
+/** Provider prices per 1M tokens: [peak, off-peak], published 2026-12-02. */
+const PRICE_TABLE = {
+  'deepseek-flash': {
+    cacheHit: [0.006, 0.003],
+    cacheMiss: [0.3, 0.15],
+    output: [1.2, 0.6],
+  },
+  'deepseek-v4-pro': {
+    cacheHit: [0.044, 0.022],
+    cacheMiss: [1.32, 0.66],
+    output: [3.96, 1.98],
+  },
+}
+
+/** The published price source and the date the table was checked. */
+const PRICE_SOURCE = 'https://api-docs.deepseek.com/quick_start/pricing'
+const PRICE_CHECKED_AT = '2026-12-02'
+
+/**
+ * Whether the request falls in DeepSeek's peak window: 01:00-04:00 and
+ * 06:00-10:00 UTC, Monday through Friday. Chinese public holidays are not
+ * modeled, so a holiday request is priced as peak; that is an upper bound.
+ *
+ * @param {Date} at Request time.
+ * @returns {boolean} True during a published peak window.
+ */
+function peakWindowOf(at) {
+  const day = at.getUTCDay()
+  if (day === 0 || day === 6) return false
+  const hour = at.getUTCHours()
+  return (hour >= 1 && hour < 4) || (hour >= 6 && hour < 10)
+}
+
+/**
+ * The price basis for one run, or null when the model is not in the table.
+ *
+ * @param {string} model Wire model id.
+ * @param {Date} at Run time.
+ * @returns {object | null} Price basis.
+ */
+function priceBasisOf(model, at) {
+  const rates = PRICE_TABLE[model]
+  if (rates === undefined) return null
+  const peak = peakWindowOf(at)
+  const choose = (pair) => (peak ? pair[0] : pair[1])
+  return {
+    source: PRICE_SOURCE,
+    checkedAt: PRICE_CHECKED_AT,
+    peak,
+    currency: 'USD',
+    perMillionTokens: {
+      cacheHit: choose(rates.cacheHit),
+      cacheMiss: choose(rates.cacheMiss),
+      output: choose(rates.output),
+    },
+  }
+}
+
+/**
+ * Estimate one trial's cost from provider-reported tokens and the price basis.
+ *
+ * @param {{uncachedInputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number}} tokens Token usage.
+ * @param {object | null} basis Price basis.
+ * @returns {number | null} Estimated USD, or null when unpriced.
+ */
+function costOf(tokens, basis) {
+  if (basis === null) return null
+  const rates = basis.perMillionTokens
+  const miss = tokens.uncachedInputTokens + tokens.cacheWriteTokens
+  return (tokens.cacheReadTokens * rates.cacheHit + miss * rates.cacheMiss + tokens.outputTokens * rates.output) / 1_000_000
+}
+
+/**
+ * The prompt and tool version identity a live evaluation declares.
+ *
+ * @param {object} entry Live manifest scenario.
+ * @returns {{promptSha256: string, promptSource: string, toolSchemaBudgetBytes: number, toolSource: string}} Version facts.
+ */
+function liveVersionEvidence(entry) {
+  const evaluation = liveEvaluationOf(entry)
+  const promptVersion = evaluation.promptVersion
+  const snapshots = readJson(join(root, 'tests/acceptance/transcripts/snapshots.json'), 'the transcript snapshot')
+  const promptSha256 = snapshots.presets?.[promptVersion.preset]?.[promptVersion.field]
+  if (typeof promptSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(promptSha256)) {
+    throw new Error(`live scenario ${entry.id}: ${String(promptVersion.preset)} has no ${String(promptVersion.field)} in the transcript snapshot`)
+  }
+  const toolVersion = evaluation.toolVersion
+  const source = readFileSync(join(root, toolVersion.source), 'utf8')
+  const match = new RegExp(`const\\s+${String(toolVersion.constant)}\\s*=\\s*([\\d_]+)`).exec(source)
+  if (match === null) throw new Error(`live scenario ${entry.id}: ${String(toolVersion.source)} declares no ${String(toolVersion.constant)}`)
+  const bytes = Number(match[1].replaceAll('_', ''))
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error(`live scenario ${entry.id}: tool version constant is not a positive integer`)
+  return {
+    promptSha256,
+    promptSource: String(promptVersion.source),
+    toolSchemaBudgetBytes: bytes,
+    toolSource: String(toolVersion.source),
+  }
+}
+
+/**
+ * Aggregate one live check across trials.
+ *
+ * @param {Map<string, number>} ledger Static check ledger.
+ * @param {object[]} trials Trial rows.
+ * @returns {object[]} One row per declared check.
+ */
+function aggregateLiveChecks(ledger, trials, minPassRate) {
+  return [...ledger.names.keys()].map((name) => {
+    const rows = trials.map((trial) => trial.checks.find((check) => check.name === name))
+    const ran = rows.filter((row) => row !== undefined)
+    const passedTrials = ran.filter((row) => row.passed).length
+    const threshold = Math.max(1, Math.ceil(trials.length * minPassRate))
+    return {
+      name,
+      ran: ran.length,
+      passedTrials,
+      attempted: trials.length,
+      threshold,
+      met: passedTrials >= threshold,
+      details: ran.filter((row) => !row.passed).map((row) => String(row?.detail ?? '')).slice(0, 3),
+    }
+  })
+}
+
+/**
+ * Run every trial of one live scenario. A failed trial stays in the ledger; it
+ * is never retried or dropped, and the scenario passes only when the observed
+ * pass rate reaches its declared threshold.
+ *
+ * @param {object} input Trial inputs.
+ * @returns {Promise<object>} Scenario result with the trial ledger.
+ */
+async function runLiveScenario({ entry, scenario, runRoot, host, fixture, model, ledger, live, priceBasis, keep }) {
+  const evaluation = liveEvaluationOf(entry)
+  const trials = []
+  const scenarioStartedAt = new Date().toISOString()
+  const scenarioStartMs = Date.now()
+  for (let index = 1; index <= evaluation.trials; index += 1) {
+    const trialFixture = await fixture(runRoot)
+    const context = createScenarioContext({ scenarioId: entry.id, fixture: trialFixture, host, model })
+    const trialStartedAt = Date.now()
+    let error = null
+    let timedOut = false
+    try {
+      const timeoutMs = scenarioTimeoutOf(scenario, SCENARIO_TIMEOUT_MS)
+      const outcome = await withTimeout(scenario.run(context), timeoutMs, `${entry.id} trial ${index}`)
+      if (outcome !== undefined && outcome?.__timeout !== undefined) {
+        timedOut = true
+        error = `trial ${String(index)} exceeded its ${String(timeoutMs)}ms budget`
+      }
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : String(caught)
+    }
+    let usage
+    try {
+      usage = await context.usage()
+    } catch (caught) {
+      usage = { tokens: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, llmMs: 0, ttftMs: 0, turns: 0, sessions: 0, models: [], responses: [], trackedSessions: [] }
+      if (error === null) error = `trial ${String(index)} could not read provider usage: ${caught instanceof Error ? caught.message : String(caught)}`
+    }
+    const ledgerError = error === null ? ledgerNameError(ledger, context.checks, false) : null
+    if (error === null && ledgerError !== null) error = ledgerError
+    const turnStats = context.turns.stats()
+    if (error === null && turnStats.failed > 0) error = `${String(turnStats.failed)} live turn(s) failed`
+    const declared = usage.models.find((selected) => selected.model === live.model && selected.reasoningEffort === live.effort)
+    if (error === null && usage.models.length > 0 && declared === undefined) {
+      error = `the host resolved ${JSON.stringify(usage.models[0])}, not the declared ${live.model}/${live.effort}`
+    }
+    const costUsd = costOf(usage.tokens, priceBasis)
+    trials.push({
+      trial: index,
+      passed: error === null,
+      error,
+      checks: context.checks,
+      turns: turnStats.turns,
+      usage: { ...usage, responses: usage.responses.slice(0, 12) },
+      notes: context.trialNotes(),
+      costUsd,
+      startedAt: new Date(trialStartedAt).toISOString(),
+      durationMs: Date.now() - trialStartedAt,
+    })
+    if (keep !== true && !timedOut) await removeFixture(trialFixture.path)
+  }
+  const passedTrials = trials.filter((trial) => trial.passed).length
+  const rate = trials.length === 0 ? 0 : passedTrials / trials.length
+  const threshold = evaluation.minPassRate
+  const passed = rate >= threshold
+  const checks = aggregateLiveChecks(ledger, trials, evaluation.minPassRate)
+  const error = passed ? null : `${String(passedTrials)}/${String(trials.length)} trials passed (rate ${(rate * 100).toFixed(1)}%, minimum ${(threshold * 100).toFixed(1)}%): ${trials.find((trial) => !trial.passed)?.error ?? 'no trial detail'}`
+  const turnTotals = trials.reduce((totals, trial) => ({
+    attempted: totals.attempted + trial.turns.filter((turn) => turn.status !== 'skipped').length,
+    passed: totals.passed + trial.turns.filter((turn) => turn.status === 'passed').length,
+    failed: totals.failed + trial.turns.filter((turn) => turn.status === 'failed').length,
+    skipped: totals.skipped + trial.turns.filter((turn) => turn.status === 'skipped').length,
+  }), { attempted: 0, passed: 0, failed: 0, skipped: 0 })
+  return {
+    id: entry.id,
+    mode: entry.mode,
+    summary: entry.summary,
+    passed,
+    error,
+    checks,
+    turns: { ...turnTotals, rate: turnTotals.attempted === 0 ? null : turnTotals.passed / turnTotals.attempted, turns: [] },
+    trials,
+    startedAt: scenarioStartedAt,
+    durationMs: Date.now() - scenarioStartMs,
+    modelCalls: [],
+  }
+}
+
+/**
+ * The live section of the run summary: identity, version facts, token/latency/
+ * cost totals, per-check pass counts, and every failed trial trajectory.
+ *
+ * @param {object[]} results Scenario results.
+ * @param {{provider: string, model: string, effort: string} | null} live Declared identity.
+ * @param {object[]} selected Selected manifest scenarios.
+ * @param {object | null} priceBasis Price basis.
+ * @returns {object | null} The live section.
+ */
+function liveSummaryOf(results, live, selected, priceBasis) {
+  if (live === null) return null
+  const liveResults = results.filter((result) => result.mode === 'live-model')
+  const entries = selected.filter((entry) => entry.mode === 'live-model')
+  const version = liveVersionEvidence(entries[0])
+  const trials = liveResults.flatMap((result) => result.trials)
+  const tokens = trials.reduce((total, trial) => ({
+    uncachedInputTokens: total.uncachedInputTokens + trial.usage.tokens.uncachedInputTokens,
+    outputTokens: total.outputTokens + trial.usage.tokens.outputTokens,
+    cacheReadTokens: total.cacheReadTokens + trial.usage.tokens.cacheReadTokens,
+    cacheWriteTokens: total.cacheWriteTokens + trial.usage.tokens.cacheWriteTokens,
+  }), { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
+  const latencyMs = trials.reduce((total, trial) => ({
+    llmMs: total.llmMs + trial.usage.llmMs,
+    ttftMs: total.ttftMs + trial.usage.ttftMs,
+  }), { llmMs: 0, ttftMs: 0 })
+  const costUsd = trials.reduce((total, trial) => total + (trial.costUsd ?? 0), 0)
+  const unpriced = trials.some((trial) => trial.costUsd === null)
+  const passedTrials = trials.filter((trial) => trial.passed).length
+  return {
+    command: 'npm run test:e2e:live',
+    generatedAt: new Date().toISOString(),
+    model: live,
+    promptVersion: { source: version.promptSource, preset: entries[0].evaluation.promptVersion.preset, sha256: version.promptSha256 },
+    toolVersion: { source: version.toolSource, schemaBudgetBytes: version.toolSchemaBudgetBytes },
+    trials: trials.length,
+    passedTrials,
+    passRate: trials.length === 0 ? 0 : passedTrials / trials.length,
+    tokens,
+    latencyMs,
+    costUsd: unpriced ? null : Number(costUsd.toFixed(6)),
+    pricing: priceBasis,
+    checks: liveResults.flatMap((result) => result.checks.map((check) => ({
+      scenario: result.id,
+      check: check.name,
+      ran: check.ran,
+      passedTrials: check.passedTrials,
+      attempted: check.attempted,
+      met: check.met,
+    }))),
+    failures: liveResults.flatMap((result) => result.trials
+      .filter((trial) => !trial.passed)
+      .map((trial) => ({
+        scenario: result.id,
+        trial: trial.trial,
+        error: trial.error,
+        checks: trial.checks.filter((check) => !check.passed),
+        responses: trial.usage.responses,
+      }))),
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -363,7 +709,7 @@ async function main() {
     strict: true,
   })
   if (values.help) {
-    console.log('usage: node scripts/evidence/e2e.mjs [--mode keyless|live] [--scenario <id>]... [--fault <id>] [--out <path>] [--keep] [--list] [--allow-untested-host]')
+    console.log('usage: node scripts/evidence/e2e.mjs [--mode keyless|live|bash] [--scenario <id>]... [--fault <id>] [--out <path>] [--keep] [--list] [--allow-untested-host]')
     return
   }
 
@@ -377,9 +723,15 @@ async function main() {
   }
   const { activeFault, selected } = selectScenarios(values, manifest, mode, MODE_FILTER)
   const hasLive = selected.some((scenario) => scenario.mode === 'live-model')
-  if (hasLive && (process.env.DEEPSEEK_API_KEY ?? '').trim() === '') {
-    strictSkip('live-model scenarios need DEEPSEEK_API_KEY; none is set')
-    return
+  // A missing key, model, or effort is a preflight failure in every mode; the
+  // live lane must never turn "not run" into a green observation.
+  const live = hasLive ? liveEnvironment() : null
+  const priceBasis = live === null ? null : priceBasisOf(live.model, new Date())
+  if (hasLive) {
+    for (const entry of selected.filter((scenario) => scenario.mode === 'live-model')) {
+      liveEvaluationOf(entry)
+      liveVersionEvidence(entry)
+    }
   }
   const fixtures = scenarioFixtures(selected)
   const ledgers = new Map(selected.map((entry) => [entry.id, scenarioLedgerOf(entry.id)]))
@@ -388,6 +740,7 @@ async function main() {
   const dsh = process.env.DSH_BIN ?? 'dsh'
   const versionResult = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 15_000 })
   if (versionResult.error !== undefined || versionResult.status !== 0) {
+    if (hasLive) throw new Error(`live-model scenarios need '${dsh} --version'; the live lane never skips`)
     strictSkip(`'${dsh} --version' is unavailable`)
     return
   }
@@ -413,11 +766,7 @@ async function main() {
   let runDir = null
 
   try {
-    if (hasLive) {
-      model = { calls: [], errors: [], setHandler() {}, reset() {}, close() {} }
-    } else {
-      model = await startScriptedModel()
-    }
+    model = hasLive ? { calls: [], errors: [], setHandler() {}, reset() {}, close() {} } : await startScriptedModel()
     mkdirSync(join(root, '.dsh-cowork/e2e'), { recursive: true })
     runDir = join(root, '.dsh-cowork/e2e', startedAt.replace(/[:.]/gu, '-'))
     mkdirSync(runDir, { recursive: true })
@@ -429,20 +778,10 @@ async function main() {
       env: hasLive ? {} : { DEEPSEEK_API_KEY: 'e2e-scripted-key' },
       patchOptions: {
         enableDevRoutes: false,
-        routing: false,
+        routing: hasLive,
         idleAfterMs: 1,
         extraEntries: hasLive
-          ? [
-              // The live lane is a latency-bounded smoke. Reasoning effort stays
-              // off so one thinking turn cannot starve the later turns of the
-              // same scenario; the keyless lane covers reasoning-free behavior.
-              '- id: llm-deepseek',
-              '  config:',
-              '    thinking: disabled',
-              '    reasoningEffort: off',
-              '- id: session-title-llm',
-              '  disabled: true',
-            ]
+          ? livePatchEntries(live)
           : [
               '- id: llm-deepseek',
               '  config:',
@@ -462,73 +801,85 @@ async function main() {
     artifact = artifactIdentity(host.tarball)
     for (const entry of selected) {
       const scenario = loadScenario(entry)
-      // A live scenario budgets one timeout per model turn; a keyless one keeps
-      // the flat lane budget. Validate before the fixture and host work.
-      const scenarioTimeoutMs = scenarioTimeoutOf(scenario, SCENARIO_TIMEOUT_MS)
-      const fixture = await fixtures.get(entry.id)(runRoot)
-      model.reset()
-      const context = createScenarioContext({
-        scenarioId: entry.id,
-        fixture,
-        host,
-        model,
-        faultId: activeFault?.fault.id ?? null,
-        fault: activeFault?.fault ?? null,
-      })
-      const scenarioStartedAt = new Date().toISOString()
-      const scenarioStartMs = Date.now()
-      let error = null
-      let timedOut = false
-      try {
-        const outcome = await withTimeout(scenario.run(context), scenarioTimeoutMs, entry.id)
-        if (outcome !== undefined && outcome?.__timeout !== undefined) {
-          timedOut = true
-          error = `scenario ${entry.id} exceeded its ${String(scenarioTimeoutMs)}ms budget; the run stops here and never lets a stray scenario share the next fixture`
+      let result
+      if (entry.mode === 'live-model') {
+        result = await runLiveScenario({
+          entry,
+          scenario,
+          runRoot,
+          host,
+          fixture: fixtures.get(entry.id),
+          model,
+          ledger: ledgers.get(entry.id),
+          live,
+          priceBasis,
+          keep: values.keep,
+        })
+      } else {
+        const scenarioTimeoutMs = scenarioTimeoutOf(scenario, SCENARIO_TIMEOUT_MS)
+        const fixture = await fixtures.get(entry.id)(runRoot)
+        model.reset()
+        const context = createScenarioContext({
+          scenarioId: entry.id,
+          fixture,
+          host,
+          model,
+          faultId: activeFault?.fault.id ?? null,
+          fault: activeFault?.fault ?? null,
+        })
+        const scenarioStartedAt = new Date().toISOString()
+        const scenarioStartMs = Date.now()
+        let error = null
+        let timedOut = false
+        try {
+          const outcome = await withTimeout(scenario.run(context), scenarioTimeoutMs, entry.id)
+          if (outcome !== undefined && outcome?.__timeout !== undefined) {
+            timedOut = true
+            error = `scenario ${entry.id} exceeded its ${String(scenarioTimeoutMs)}ms budget; the run stops here and never lets a stray scenario share the next fixture`
+          }
+        } catch (caught) {
+          error = caught instanceof Error ? caught.message : String(caught)
+        } finally {
+          if (timedOut) {
+            // keep the fixture for the outer teardown
+          } else if (values.keep) console.log(`kept fixture ${fixture.path}`)
+          else await removeFixture(fixture.path)
         }
-      } catch (caught) {
-        error = caught instanceof Error ? caught.message : String(caught)
-      } finally {
-        // A timed-out scenario is still running. Its fixture and the shared host
-        // are torn down below before the run root is removed; never let the next
-        // scenario reuse the host or the scripted handler.
+        const turnStats = context.turns.stats()
+        const turnFailure = error === null && turnStats.failed > 0 ? `${String(turnStats.failed)} live turn(s) failed` : null
+        if (error === null && turnFailure === null) {
+          error = ledgerNameError(ledgers.get(entry.id), context.checks, entry.mode === 'keyless')
+        }
+        const faulted = faultError(activeFault, error)
+        if (faulted !== null) {
+          error = faulted.error
+          if (faulted.expected) console.log(`EXPECTED-FAILURE ${activeFault.fault.scenario}: ${error}`)
+        }
+        result = {
+          id: entry.id,
+          mode: entry.mode,
+          summary: entry.summary,
+          passed: error === null && turnStats.failed === 0,
+          error: error ?? turnFailure,
+          checks: context.checks,
+          ...(turnStats.turns.length === 0 ? {} : { turns: turnStats }),
+          startedAt: scenarioStartedAt,
+          durationMs: Date.now() - scenarioStartMs,
+          modelCalls: model.calls.slice(-40).map((call) => ({
+            index: call.index,
+            role: call.role,
+            sessionId: call.sessionId,
+            prompt: call.prompt,
+            toolResults: call.toolResults,
+            reply: call.reply,
+            error: call.error,
+          })),
+        }
         if (timedOut) {
-          // keep the fixture for the outer teardown
-        } else if (values.keep) console.log(`kept fixture ${fixture.path}`)
-        else await removeFixture(fixture.path)
-      }
-      // Live scenarios observe each real-model turn separately; a failed turn
-      // fails the scenario, but the remaining independent turns already ran.
-      const turnStats = context.turns.stats()
-      const turnFailure = error === null && turnStats.failed > 0
-        ? `${String(turnStats.failed)} live turn(s) failed`
-        : null
-      if (error === null && turnFailure === null) {
-        error = ledgerNameError(ledgers.get(entry.id), context.checks, entry.mode === 'keyless')
-      }
-      const faulted = faultError(activeFault, error)
-      if (faulted !== null) {
-        error = faulted.error
-        if (faulted.expected) console.log(`EXPECTED-FAILURE ${activeFault.fault.scenario}: ${error}`)
-      }
-      const result = {
-        id: entry.id,
-        mode: entry.mode,
-        summary: entry.summary,
-        passed: error === null && turnStats.failed === 0,
-        error: error ?? turnFailure,
-        checks: context.checks,
-        ...(turnStats.turns.length === 0 ? {} : { turns: turnStats }),
-        startedAt: scenarioStartedAt,
-        durationMs: Date.now() - scenarioStartMs,
-        modelCalls: model.calls.slice(-40).map((call) => ({
-          index: call.index,
-          role: call.role,
-          sessionId: call.sessionId,
-          prompt: call.prompt,
-          toolResults: call.toolResults,
-          reply: call.reply,
-          error: call.error,
-        })),
+          results.push(result)
+          writeFileSync(join(runDir, `${entry.id}.json`), `${JSON.stringify({ ...result, evidence: sanitizeEvidenceText(result) }, null, 2)}\n`, 'utf8')
+          break
+        }
       }
       results.push(result)
       writeFileSync(
@@ -536,12 +887,14 @@ async function main() {
         `${JSON.stringify({ ...result, evidence: sanitizeEvidenceText(result) }, null, 2)}\n`,
         'utf8',
       )
-      const turnNote = turnStats.turns.length === 0
+      const turnNote = result.turns === undefined
         ? ''
-        : `, turns ${String(turnStats.passed)}/${String(turnStats.attempted)}${turnStats.skipped === 0 ? '' : ` (+${String(turnStats.skipped)} skipped)`}${turnStats.rate === null ? '' : `, rate ${(turnStats.rate * 100).toFixed(1)}%`}`
-      if (result.passed) console.log(`PASS ${entry.id}: ${result.checks.length} checks${turnNote}`)
-      else console.log(`FAIL ${entry.id}: ${result.error}${turnNote}`)
-      if (timedOut) break
+        : `, turns ${String(result.turns.passed)}/${String(result.turns.attempted)}${result.turns.skipped === 0 ? '' : ` (+${String(result.turns.skipped)} skipped)`}${result.turns.rate === null ? '' : `, rate ${(result.turns.rate * 100).toFixed(1)}%`}`
+      const trialNote = result.trials === undefined
+        ? ''
+        : `, trials ${result.trials.filter((trial) => trial.passed).length}/${result.trials.length}`
+      if (result.passed) console.log(`PASS ${entry.id}: ${result.checks.length} checks${turnNote}${trialNote}`)
+      else console.log(`FAIL ${entry.id}: ${result.error}${turnNote}${trialNote}`)
     }
   } finally {
     if (host !== null) await host.stop()
@@ -551,6 +904,7 @@ async function main() {
   }
 
   const passed = results.every((result) => result.passed)
+  const liveSection = liveSummaryOf(results, live, selected, priceBasis)
   const summary = {
     formatVersion: 1,
     mode,
@@ -563,6 +917,7 @@ async function main() {
     finishedAt: new Date().toISOString(),
     result: passed ? 'pass' : 'fail',
     artifact,
+    live: liveSection,
     scenarios: results,
   }
   if (runDir !== null) writeFileSync(join(runDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8')
@@ -580,7 +935,7 @@ async function main() {
     const reason = activeFault !== null ? ` (expected for fault ${activeFault.fault.id})` : ''
     throw new Error(`e2e failed: ${failed.join(', ')}${reason}`)
   }
-  const lane = mode === 'keyless' ? 'e2e' : `${mode} e2e (observational)`
+  const lane = mode === 'keyless' ? 'e2e' : `${mode} e2e`
   const withTurns = results.filter((result) => result.turns !== undefined)
   const turnTotals = withTurns.reduce((totals, result) => ({
     attempted: totals.attempted + result.turns.attempted,
@@ -591,7 +946,10 @@ async function main() {
   const turnSummary = withTurns.length === 0
     ? ''
     : `, turns ${String(turnTotals.passed)}/${String(turnTotals.attempted)} (failed ${String(turnTotals.failed)}, skipped ${String(turnTotals.skipped)})`
-  console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${turnSummary}, plugin ${packageJson.version} on DSH ${dshVersion}`)
+  const liveNote = liveSection === null
+    ? ''
+    : `, trials ${String(liveSection.passedTrials)}/${String(liveSection.trials)} (rate ${(liveSection.passRate * 100).toFixed(1)}%), model ${liveSection.model.model}/${liveSection.model.effort}, ${String(liveSection.tokens.uncachedInputTokens + liveSection.tokens.cacheReadTokens + liveSection.tokens.outputTokens)} tokens, ${liveSection.costUsd === null ? 'unpriced' : `$${liveSection.costUsd.toFixed(6)}`}`
+  console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${turnSummary}${liveNote}, plugin ${packageJson.version} on DSH ${dshVersion}`)
 }
 
 main().catch((error) => {

@@ -23,6 +23,8 @@ export const CHECK_STATES = ['passing', 'missing', 'blocked']
 export const CHECK_SOURCES = ['plan', 'homepage', 'livetest', 'ki']
 /** How a check's negative control is executed. */
 export const CONTROL_KINDS = ['mutation', 'fault', 'budget-fixture']
+/** The metrics a budget check may declare. */
+export const BUDGET_METRICS = ['latency-ms', 'count', 'bytes']
 /** The negative-control kind each lane's runner implements. */
 export const CONTROL_KIND_BY_LANE = {
   unit: 'mutation',

@@ -7,6 +7,7 @@ import { invariantCatalogProblems } from '../../tools/invariant-catalog.mjs'
 import { registersTest } from '../../tools/invariant-rules.mjs'
 import { scenarioCheckLedger } from '../e2e/support/checks.mjs'
 import { FAULTS } from '../e2e/support/faults.mjs'
+import { BUDGET_FAULTS } from '../../scripts/evidence/budget.mjs'
 import { TRANSCRIPT_FAULTS } from '../acceptance/transcripts/faults.mjs'
 import { transcriptClaimCounts, transcriptClaimRegistry } from '../acceptance/transcripts/suites.mjs'
 import {
@@ -81,6 +82,7 @@ function repositoryInput() {
     manifest,
     scenarioChecks: scenarioCheckLedger({ scenarioIds: manifest.scenarios.map((scenario) => scenario.id), readText: read }).ledger,
     faults: FAULTS,
+    budgetFaults: BUDGET_FAULTS,
     transcriptClaims: transcriptClaimCounts(),
     transcriptFaults: TRANSCRIPT_FAULTS,
     evidence,

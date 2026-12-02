@@ -303,18 +303,230 @@ function identityProblems(report, packageVersion) {
 }
 
 /**
- * Problems in the not-run lanes; V8/V9 fill `live` and `budgets`.
+ * Whether a value is an array of non-negative integers.
+ *
+ * @param {unknown} value Candidate.
+ * @returns {boolean} True when every entry is a non-negative integer.
+ */
+function nonNegativeIntegers(value) {
+  return Array.isArray(value) && value.every((entry) => Number.isSafeInteger(entry) && entry >= 0)
+}
+
+/**
+ * Problems in the live section's identity: model, prompt/tool version, and
+ * trial counts. A live section without these cannot say which model produced
+ * the result.
+ *
+ * @param {object} live Live section.
+ * @returns {string[]} Violations.
+ */
+function liveIdentityProblems(live) {
+  const label = 'release.json: live'
+  const problems = ruleProblems(label, [
+    rule(live.command === 'npm run test:e2e:live', 'command must be npm run test:e2e:live'),
+    rule(typeof live.model?.provider === 'string' && live.model.provider.trim() !== '', 'model.provider is required'),
+    rule(typeof live.model?.model === 'string' && live.model.model.trim() !== '', 'model.model is required'),
+    rule(typeof live.model?.effort === 'string' && live.model.effort.trim() !== '', 'model.effort is required'),
+    rule(/^[0-9a-f]{64}$/u.test(String(live.promptVersion?.sha256 ?? '')), 'promptVersion.sha256 must be a SHA-256'),
+    rule(Number.isSafeInteger(live.toolVersion?.schemaBudgetBytes) && live.toolVersion.schemaBudgetBytes > 0, 'toolVersion.schemaBudgetBytes must be a positive integer'),
+    rule(Number.isSafeInteger(live.trials) && live.trials > 0, 'trials must be a positive integer'),
+    rule(Number.isSafeInteger(live.passedTrials) && live.passedTrials >= 0 && live.passedTrials <= live.trials, 'passedTrials must be between zero and trials'),
+    rule(typeof live.passRate === 'number' && live.passRate >= 0 && live.passRate <= 1, 'passRate must be in [0, 1]'),
+    rule(Array.isArray(live.checks) && live.checks.length > 0, 'checks must be a non-empty array'),
+    rule(Array.isArray(live.failures), 'failures must be an array'),
+  ])
+  if (problems.length > 0) return problems
+  const tokens = live.tokens ?? {}
+  for (const field of ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']) {
+    if (!Number.isSafeInteger(tokens[field]) || tokens[field] < 0) problems.push(`${label}: tokens.${field} must be a non-negative integer`)
+  }
+  for (const field of ['llmMs', 'ttftMs']) {
+    if (typeof live.latencyMs?.[field] !== 'number' || live.latencyMs[field] < 0) problems.push(`${label}: latencyMs.${field} must be a non-negative number`)
+  }
+  if (typeof live.costUsd !== 'number' || live.costUsd < 0) problems.push(`${label}: costUsd must be a non-negative number`)
+  if (live.pricing === null || typeof live.pricing !== 'object' || Array.isArray(live.pricing)) {
+    problems.push(`${label}: pricing must record the price basis`)
+  }
+  if (Math.abs(live.passRate - live.passedTrials / live.trials) > 1e-9) problems.push(`${label}: passRate must equal passedTrials / trials`)
+  return problems
+}
+
+/**
+ * Problems in one live check row.
+ *
+ * @param {object} row Reported check row.
+ * @param {string} label Row label.
+ * @returns {string[]} Violations.
+ */
+function liveCheckRowProblems(row, label) {
+  return ruleProblems(label, [
+    rule(typeof row.scenario === 'string' && row.scenario.trim() !== '', 'scenario is required'),
+    rule(typeof row.check === 'string' && row.check.trim() !== '', 'check is required'),
+    rule(Number.isSafeInteger(row.ran) && row.ran >= 1, 'ran must be a positive integer'),
+    rule(Number.isSafeInteger(row.attempted) && row.attempted >= row.ran, 'attempted must be at least ran'),
+    rule(Number.isSafeInteger(row.passedTrials) && row.passedTrials >= 0 && row.passedTrials <= row.ran, 'passedTrials must be between zero and ran'),
+    rule(typeof row.met === 'boolean', 'met must be a boolean'),
+  ])
+}
+
+/**
+ * Problems in the live section's check rows and their coverage of the catalog.
+ *
+ * @param {object} live Live section.
+ * @param {object} catalog Parsed invariant catalog.
+ * @returns {string[]} Violations.
+ */
+function liveRowsProblems(live, catalog) {
+  const problems = []
+  const expected = catalog.invariants.flatMap((invariant) => (invariant.checks ?? [])
+    .filter((check) => check.lane === 'live')
+    .map((check) => ({ invariant, check })))
+  for (const [index, row] of live.checks.entries()) {
+    problems.push(...liveCheckRowProblems(row, `release.json: live.checks[${index}]`))
+  }
+  for (const { check } of expected) {
+    const ref = (check.evidence ?? []).find((entry) => typeof entry === 'string' && entry.startsWith('live:'))
+    const parsed = /^live:([^#]+)#(.+)$/u.exec(String(ref ?? ''))
+    if (parsed === null) {
+      problems.push(`release.json: live check ${check.id} cites no live:<scenario>#<check> reference`)
+      continue
+    }
+    const row = live.checks.find((candidate) => candidate.scenario === parsed[1] && candidate.check === parsed[2])
+    if (row === undefined) {
+      problems.push(`release.json: live check ${check.id} has no measured row for ${String(ref)}`)
+    } else if (check.state === 'passing' && row.met !== true) {
+      problems.push(`release.json: live check ${check.id} is passing in the catalog but ${String(row.passedTrials)}/${String(row.ran)} trials met the assertion`)
+    }
+  }
+  const failed = live.trials - live.passedTrials
+  if (live.failures.length !== failed) {
+    problems.push(`release.json: live.failures must contain one row per failed trial (${String(failed)})`)
+  }
+  return problems
+}
+
+/**
+ * Problems in the live section.
+ *
+ * @param {object} report Parsed release evidence.
+ * @param {object} catalog Parsed invariant catalog.
+ * @returns {string[]} Violations.
+ */
+function liveProblems(report, catalog) {
+  const live = report.live
+  if (live === null || typeof live !== 'object' || Array.isArray(live)) {
+    return ['release.json: live must be an object recorded by the live lane; it is not optional in V8']
+  }
+  const problems = liveIdentityProblems(live)
+  if (problems.length > 0) return problems
+  return liveRowsProblems(live, catalog)
+}
+
+/**
+ * Problems in one budget metric row's shape for its catalog check.
+ *
+ * @param {object} row Reported metric row.
+ * @param {object} check Catalog budget check.
+ * @returns {string[]} Violations.
+ */
+function budgetMetricProblems(row, check) {
+  const label = `release.json: budgets.metrics.${check.id}`
+  const problems = []
+  if (row.metric !== check.metric) problems.push(`${label}: metric must be ${String(check.metric)}`)
+  if (check.state === 'blocked') return problems
+  if (check.metric === 'latency-ms') {
+    const targets = check.targetMs
+    for (const key of Object.keys(targets ?? {})) {
+      if (typeof row.p95Ms?.[key] !== 'number' || row.p95Ms[key] < 0) problems.push(`${label}: p95Ms.${key} must be a non-negative number`)
+      if (typeof row.p50Ms?.[key] !== 'number' || row.p50Ms[key] < 0) problems.push(`${label}: p50Ms.${key} must be a non-negative number`)
+      if (row.targetMs?.[key] !== targets[key]) problems.push(`${label}: targetMs.${key} must equal the catalog's ${String(targets[key])}`)
+    }
+    if (JSON.stringify(row.baselineMs) !== JSON.stringify(check.baselineMs)) problems.push(`${label}: baselineMs must equal the catalog's declared baseline`)
+    if (row.samples?.overview !== row.samples?.inbox) problems.push(`${label}: both routes must use the same sample count`)
+  } else {
+    if (row.value !== undefined && (typeof row.value !== 'number' || row.value < 0)) problems.push(`${label}: value must be a non-negative number`)
+    if (row.target !== check.target) problems.push(`${label}: target must equal the catalog's ${String(check.target)}`)
+    if (row.baseline !== check.baseline) problems.push(`${label}: baseline must equal the catalog's ${String(check.baseline)}`)
+  }
+  return problems
+}
+
+/**
+ * Problems in one catalog budget check's row and verdict.
+ *
+ * @param {object} row Reported metric row.
+ * @param {object} check Catalog budget check.
+ * @returns {string[]} Violations.
+ */
+function budgetRowProblems(row, check) {
+  const problems = budgetMetricProblems(row, check)
+  const label = `release.json: budgets.metrics.${check.id}`
+  if (check.state === 'passing') {
+    if (row.passed !== true) problems.push(`${label}: a passing budget check must record passed true`)
+    if (check.metric === 'latency-ms') {
+      for (const [key, target] of Object.entries(check.targetMs)) {
+        if (row.p95Ms?.[key] > target) problems.push(`${label}: p95 ${key} exceeds its target`)
+      }
+    } else if (row.value > check.target) {
+      problems.push(`${label}: measured value exceeds its target`)
+    }
+  } else {
+    if (row.passed === true) problems.push(`${label}: a ${String(check.state)} budget check cannot record passed true`)
+    if (check.state === 'blocked' && (typeof row.reason !== 'string' || row.reason.trim() === '')) problems.push(`${label}: a blocked budget check needs its exit-condition reason`)
+  }
+  return problems
+}
+
+/**
+ * Problems in the budget section and its coverage of the catalog.
+ *
+ * @param {object} report Parsed release evidence.
+ * @param {object} catalog Parsed invariant catalog.
+ * @returns {string[]} Violations.
+ */
+function budgetProblems(report, catalog) {
+  const budgets = report.budgets
+  if (budgets === null || typeof budgets !== 'object' || Array.isArray(budgets)) {
+    return ['release.json: budgets must be an object recorded by the budget lane; it is not optional in V8']
+  }
+  const problems = ruleProblems('release.json: budgets', [
+    rule(budgets.command === 'npm run test:budget', 'command must be npm run test:budget'),
+    rule(budgets.env === 'budget', 'env must be budget'),
+    rule(Number.isSafeInteger(budgets.warmup) && budgets.warmup >= 0, 'warmup must be a non-negative integer'),
+    rule(Number.isSafeInteger(budgets.samples) && budgets.samples > 0, 'samples must be a positive integer'),
+    rule(budgets.result === 'pass', 'result must record the lane verdict'),
+    rule(budgets.metrics !== null && typeof budgets.metrics === 'object' && !Array.isArray(budgets.metrics), 'metrics must be an object'),
+  ])
+  if (problems.length > 0) return problems
+  const expected = catalog.invariants.flatMap((invariant) => (invariant.checks ?? []).filter((check) => check.lane === 'budget'))
+  for (const check of expected) {
+    const row = budgets.metrics[check.id]
+    if (row === undefined) problems.push(`release.json: budget check ${check.id} has no measured row`)
+    else problems.push(...budgetRowProblems(row, check))
+  }
+  for (const id of Object.keys(budgets.metrics)) {
+    if (!expected.some((check) => check.id === id)) problems.push(`release.json: budgets row ${id} does not match a budget check in the catalog`)
+  }
+  return problems
+}
+
+/**
+ * Problems in the not-run list. `live` and `budgets` are measured in V8, so
+ * listing either as not run is a contradiction; any other lane must explain
+ * itself.
  *
  * @param {object} report Parsed release evidence.
  * @returns {string[]} Violations.
  */
 function notRunProblems(report) {
+  if (!Array.isArray(report.notRun)) return ['release.json: notRun must be an array']
   const problems = []
-  if (report.live !== null) problems.push('release.json: live must be null until V8 records a live evaluation')
-  if (report.budgets !== null) problems.push('release.json: budgets must be null until V8 records budget samples')
-  if (!Array.isArray(report.notRun)) return [...problems, 'release.json: notRun must name every lane that did not run']
-  for (const lane of ['live', 'budgets']) {
-    if (!notRunReason(report.notRun, lane)) problems.push(`release.json: notRun must name a reason for ${lane}`)
+  for (const row of report.notRun) {
+    if (typeof row?.lane !== 'string' || typeof row?.reason !== 'string' || row.reason.trim() === '') {
+      problems.push('release.json: every notRun row needs a lane and a non-empty reason')
+    } else if (row.lane === 'live' || row.lane === 'budgets') {
+      problems.push(`release.json: ${row.lane} is measured in V8 and cannot be listed in notRun`)
+    }
   }
   return problems
 }
@@ -416,7 +628,7 @@ function structureProblems({ report, catalog, packageVersion }) {
   }
   const problems = identityProblems(report, packageVersion)
   if (!Array.isArray(catalog?.invariants)) return [...problems, 'cannot judge release evidence without tests/acceptance/invariants.json']
-  problems.push(...rowsProblems(report, catalog), ...notRunProblems(report))
+  problems.push(...liveProblems(report, catalog), ...budgetProblems(report, catalog), ...rowsProblems(report, catalog), ...notRunProblems(report))
   const expected = evidenceSummary(catalog, report)
   if (JSON.stringify(report.summary) !== JSON.stringify(expected)) {
     problems.push('release.json: summary must equal the status counts recomputed from the evidence rows')

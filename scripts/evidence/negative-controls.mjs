@@ -21,6 +21,7 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { BUDGET_FAULTS } from './budget.mjs'
 import { FAULTS } from '../../tests/e2e/support/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
 import { ACCEPTANCE_ROOT, parseAcceptanceArgs, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
@@ -141,6 +142,35 @@ function transcriptFaultControl(row) {
 }
 
 /**
+ * Execute one budget-fixture control: the budget lane runs the same metric with
+ * a controlled over-budget acquisition and must exit non-zero, naming the
+ * metric the check asserts.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function budgetFixtureControl(row) {
+  const checkId = row.check.id
+  const faultId = row.check.negativeControl.fault
+  const fault = BUDGET_FAULTS.get(faultId)
+  if (fault === undefined) throw new Error(`${checkId}: budget fault ${faultId} is not registered in scripts/evidence/budget.mjs`)
+  const expectedFailure = row.check.negativeControl.expectedFailure
+  const { exitCode, output } = run('node', ['scripts/evidence/budget.mjs', '--fault', faultId], { timeoutMs: 900_000 })
+  const marker = `EXPECTED-FAILURE ${fault.metric}:`
+  const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
+  const matched = faultMatched(exitCode, markerLine, expectedFailure)
+  return {
+    id: checkId,
+    lane: row.check.lane,
+    passed: matched,
+    expectedFailure,
+    evidence: matched
+      ? `${markerLine.trim()} (exit ${String(exitCode)})`
+      : `exit=${String(exitCode)}; expected a non-zero run with ${JSON.stringify(marker)} and ${JSON.stringify(expectedFailure)}; output tail: ${output.slice(-1500)}`,
+  }
+}
+
+/**
  * Whether a faulted lane run is a valid expected failure.
  *
  * @param {number | null} status Child exit status.
@@ -158,10 +188,11 @@ function faultMatched(status, markerLine, expectedFailure) {
  * @param {{ invariant: string, check: object }} row Passing check row.
  * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
  */
-/** Control runners by declared kind; `budget-fixture` is a V8 contract only. */
+/** Control runners by declared kind. */
 const CONTROL_RUNNERS = {
   mutation: unitControl,
   fault: faultControl,
+  'budget-fixture': budgetFixtureControl,
 }
 
 /**
@@ -171,16 +202,12 @@ const CONTROL_RUNNERS = {
  * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
  */
 function unsupportedControl(row) {
-  const kind = row.check.negativeControl?.kind
-  const budget = kind === 'budget-fixture'
   return {
     id: row.check.id,
     lane: String(row.check.lane),
     passed: false,
     expectedFailure: String(row.check.negativeControl?.expectedFailure),
-    evidence: budget
-      ? 'the budget negative-control runner is owned by V8; V3 has no passing budget check'
-      : `unknown negative-control kind ${String(kind)}`,
+    evidence: `unknown negative-control kind ${String(row.check.negativeControl?.kind)}`,
   }
 }
 

@@ -525,6 +525,31 @@ function scenarioEnvironments(manifest) {
 }
 
 /**
+ * The manifest's live-model scenario ids.
+ *
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @returns {Set<string>} Live-model scenario ids.
+ */
+function liveScenarioIds(manifest) {
+  return new Set((manifest?.scenarios ?? [])
+    .filter((scenario) => scenario?.mode === 'live-model')
+    .map((scenario) => scenario.id))
+}
+
+/**
+ * Every catalog budget check by id.
+ *
+ * @param {unknown} catalog Parsed invariants catalog.
+ * @returns {Map<string, object>} Budget checks by id.
+ */
+function budgetChecks(catalog) {
+  return new Map((catalog?.invariants ?? [])
+    .flatMap((invariant) => invariant?.checks ?? [])
+    .filter((check) => check?.lane === 'budget')
+    .map((check) => [check.id, check]))
+}
+
+/**
  * Problems in every invariant, collected with shared id sets.
  *
  * @param {object[]} invariants Catalog invariants.
@@ -550,6 +575,7 @@ function invariantsProblems(invariants, ids) {
  * @param {(path: string) => string} input.readText Repo-relative file reader.
  * @param {Map<string, { names: Map<string, number>, problems: string[] }>} input.scenarioChecks Static check ledger by keyless scenario id.
  * @param {Map<string, { scenario: string, check: string }>} input.faults Registered keyless E2E faults.
+ * @param {Map<string, { metric: string }>} [input.budgetFaults] Registered over-budget faults.
  * @param {Map<string, number>} [input.transcriptClaims] Transcript claim counts by `suite#claim`.
  * @param {Map<string, { suite: string, claim: string, description: string }>} [input.transcriptFaults] Registered transcript faults.
  * @param {string[]} [input.scenarioLedgerProblems] Dynamic or duplicated check names found while scanning scenario sources.
@@ -570,6 +596,7 @@ export function invariantCatalogProblems({
   scenarioChecks,
   scenarioLedgerProblems = [],
   faults,
+  budgetFaults = new Map(),
   transcriptClaims = new Map(),
   transcriptFaults = new Map(),
   evidence,
@@ -585,9 +612,12 @@ export function invariantCatalogProblems({
   addProblems(problems, manifestJourneyProblems(manifest, new Set(journeyById.keys())))
   const ctx = {
     keylessIds: keylessScenarioIds(manifest),
+    liveIds: liveScenarioIds(manifest),
     scenarioEnvs: scenarioEnvironments(manifest),
     scenarioChecks,
+    budgetChecks: budgetChecks(catalog),
     faults,
+    budgetFaults,
     transcriptClaims,
     transcriptFaults,
     evidence,

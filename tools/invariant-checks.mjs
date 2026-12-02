@@ -10,6 +10,7 @@
  */
 
 import {
+  BUDGET_METRICS,
   CHECK_SOURCES,
   CHECK_STATES,
   CONTROL_KIND_BY_LANE,
@@ -111,13 +112,14 @@ function namedReference(ref) {
 function namedEvidenceProblems(label, ref, ctx) {
   const parsed = namedReference(ref)
   if (parsed === null) {
-    return [`${label}: evidence ${ref} must be e2e:<scenario>#<check>; the scenario-level form is retired`]
+    return [`${label}: evidence ${ref} must be e2e:<scenario>#<check> or live:<scenario>#<check>; the scenario-level form is retired`]
   }
-  if (parsed.lane !== 'e2e') {
-    return [`${label}: evidence ${ref} uses the ${parsed.lane} lane, which has no registered runner yet`]
+  if (parsed.lane === 'browser') {
+    return [`${label}: evidence ${ref} uses the browser lane, which has no registered runner here`]
   }
-  if (!ctx.keylessIds.has(parsed.id)) {
-    return [`${label}: evidence ${ref} is not a keyless scenario in tests/e2e/manifest.json`]
+  const known = parsed.lane === 'e2e' ? ctx.keylessIds : ctx.liveIds
+  if (!known.has(parsed.id)) {
+    return [`${label}: evidence ${ref} is not a ${parsed.lane === 'e2e' ? 'keyless' : 'live-model'} scenario in tests/e2e/manifest.json`]
   }
   const ledger = ctx.scenarioChecks.get(parsed.id)
   if (ledger === undefined) {
@@ -127,6 +129,26 @@ function namedEvidenceProblems(label, ref, ctx) {
   if (count !== 1) {
     return [`${label}: scenario ${parsed.id} declares check ${JSON.stringify(parsed.check)} ${count} times, but a passing check needs exactly one stable name`]
   }
+  return []
+}
+
+/**
+ * Problems in one `budget:<check-id>` reference.
+ *
+ * The reference must name a passing budget check in the same catalog; the
+ * budget lane's runner and release rows then have one identity to match.
+ *
+ * @param {string} label Check label for messages.
+ * @param {string} ref `budget:<check-id>` reference.
+ * @param {object} ctx Budget checks by id.
+ * @returns {string[]} Violations.
+ */
+function budgetEvidenceProblems(label, ref, ctx) {
+  const match = /^budget:([^#]+)$/u.exec(ref)
+  if (match === null) return [`${label}: evidence ${ref} must be budget:<check-id>`]
+  const check = ctx.budgetChecks.get(match[1])
+  if (check === undefined) return [`${label}: evidence ${ref} is not a budget check in tests/acceptance/invariants.json`]
+  if (check.state !== 'passing') return [`${label}: evidence ${ref} must cite a passing budget check, not ${String(check.state)}`]
   return []
 }
 
@@ -144,7 +166,7 @@ function envAlignmentProblems(label, record, ctx) {
   const problems = []
   for (const ref of record.evidence) {
     const parsed = namedReference(ref)
-    if (parsed === null || parsed.lane !== 'e2e') continue
+    if (parsed === null || (parsed.lane !== 'e2e' && parsed.lane !== 'live')) continue
     const scenarioEnv = ctx.scenarioEnvs.get(parsed.id)
     if (scenarioEnv !== undefined && record.env !== scenarioEnv) {
       problems.push(`${label}: env ${String(record.env)} must equal the ${parsed.id} scenario env ${scenarioEnv}`)
@@ -163,6 +185,7 @@ function envAlignmentProblems(label, record, ctx) {
  */
 function evidenceProblems(label, ref, ctx) {
   if (!isNonEmptyString(ref)) return [`${label}: evidence must be a non-empty string`]
+  if (ref.startsWith('budget:')) return budgetEvidenceProblems(label, ref, ctx)
   if (/^(?:e2e|browser|live):/.test(ref)) return namedEvidenceProblems(label, ref, ctx)
   if (ref.startsWith('transcript:')) return transcriptEvidenceProblems(label, ref, ctx)
   return testEvidenceProblems(label, ref, ctx)
@@ -257,7 +280,13 @@ function faultScenarioProblems(label, control, check, fault, ctx) {
     problems.push(`${label}: fault ${control.fault} names unregistered scenario ${fault.scenario}`)
   }
   const scenarios = check.evidence.map((ref) => namedReference(ref)?.id).filter((id) => id !== undefined)
-  if (!scenarios.includes(fault.scenario)) {
+  if (check.lane === 'live') {
+    // A live check's control must not need a provider: verify:negative runs
+    // without a key. It replays the assertion in a keyless scenario instead.
+    if (!ctx.keylessIds.has(fault.scenario)) {
+      problems.push(`${label}: a live check's fault must run in a keyless control scenario, not ${fault.scenario}`)
+    }
+  } else if (!scenarios.includes(fault.scenario)) {
     problems.push(`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || 'no E2E scenario'}`)
   }
   const count = ctx.scenarioChecks.get(fault.scenario)?.names.get(fault.check) ?? 0
@@ -295,6 +324,32 @@ function transcriptFaultProblems(label, control, check, ctx) {
   }
   if ((ctx.transcriptClaims.get(key) ?? 0) !== 1) {
     problems.push(`${label}: fault claim ${key} is not registered exactly once in tests/acceptance/transcripts/suites.mjs`)
+  }
+  return problems
+}
+
+/**
+ * Problems in a budget-fixture control.
+ *
+ * The fault must be registered by the budget lane and must measure the same
+ * metric as the check; the fragment the faulted run prints is the metric id.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx Budget fault registry.
+ * @returns {string[]} Violations.
+ */
+function budgetFixtureControlProblems(label, control, check, ctx) {
+  if (!isNonEmptyString(control.fault)) return [`${label}: a budget-fixture control needs a registered fault id`]
+  const fault = ctx.budgetFaults?.get(control.fault)
+  if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in scripts/evidence/budget.mjs`]
+  const problems = []
+  if (fault.metric !== check.id) {
+    problems.push(`${label}: budget fault ${control.fault} measures ${fault.metric}, not ${check.id}`)
+  }
+  if (control.expectedFailure !== check.id) {
+    problems.push(`${label}: a budget-fixture expectedFailure must equal the metric id ${JSON.stringify(check.id)}`)
   }
   return problems
 }
@@ -344,6 +399,7 @@ function declaredControlProblems(label, control, check, ctx, expectedKind) {
   }
   if (expectedKind === 'fault') addProblems(problems, faultControlProblems(label, control, check, ctx))
   if (expectedKind === 'mutation') addProblems(problems, mutationControlProblems(label, control, check, ctx))
+  if (expectedKind === 'budget-fixture') addProblems(problems, budgetFixtureControlProblems(label, control, check, ctx))
   return problems
 }
 
@@ -505,18 +561,56 @@ function hasMeasuredBaseline(check) {
   return isObject(check.baselineMs) && Object.keys(check.baselineMs).length > 0 && Object.values(check.baselineMs).every(isPositiveNumber)
 }
 
+/** A positive number, or an object whose every value is a positive number. */
+function positiveOrPositiveMap(value) {
+  if (isPositiveNumber(value)) return true
+  return isObject(value) && Object.keys(value).length > 0 && Object.values(value).every(isPositiveNumber)
+}
+
 /**
- * Problems in a budget check's baseline and target.
+ * Problems in a budget check's metric, baseline, and target.
+ *
+ * A latency check uses `baselineMs`/`targetMs` (one number or one object with
+ * matching keys); a count/bytes check uses `baseline`/`target` numbers. A
+ * blocked check may omit its baseline: it has no honest measurement yet, and
+ * inventing one would be the promotion the rule exists to prevent.
  *
  * @param {string} label Check label for messages.
  * @param {object} check The check record.
  * @returns {string[]} Violations.
  */
 function budgetProblems(label, check) {
-  return ruleProblems(label, [
-    rule(hasMeasuredBaseline(check), 'a budget check needs baselineMs with positive measured values'),
-    rule(check.targetMs === null || isPositiveNumber(check.targetMs), `targetMs must be null or a positive number, not ${JSON.stringify(check.targetMs)}`),
-  ])
+  const problems = []
+  if (!oneOf(check.metric, BUDGET_METRICS)) {
+    problems.push(`${label}: a budget check needs metric from ${BUDGET_METRICS.join('|')}`)
+    return problems
+  }
+  if (check.metric === 'latency-ms') {
+    problems.push(...ruleProblems(label, [
+      rule(check.state === 'blocked' || hasMeasuredBaseline(check), 'a latency budget check needs baselineMs with positive measured values'),
+      rule(check.state === 'passing' || check.targetMs === null || positiveOrPositiveMap(check.targetMs), `targetMs must be a positive number, a positive map, or null for a non-passing check, not ${JSON.stringify(check.targetMs)}`),
+      rule(isObject(check.targetMs) ? sameBudgetKeys(check.baselineMs, check.targetMs) : true, 'targetMs keys must match baselineMs keys'),
+    ]))
+    return problems
+  }
+  problems.push(...ruleProblems(label, [
+    rule(check.state === 'blocked' || isPositiveNumber(check.baseline), 'a count/bytes budget check needs a positive measured baseline'),
+    rule(isPositiveNumber(check.target), `target must be a positive number, not ${JSON.stringify(check.target)}`),
+    rule(check.targetMs === undefined || check.targetMs === null, 'a count/bytes budget check must not declare targetMs'),
+  ]))
+  return problems
+}
+
+/**
+ * Whether two budget maps name the same keys.
+ *
+ * @param {object} baseline Baseline map.
+ * @param {object} target Target map.
+ * @returns {boolean} True when the key sets agree.
+ */
+function sameBudgetKeys(baseline, target) {
+  if (!isObject(baseline) || !isObject(target)) return false
+  return JSON.stringify(Object.keys(baseline).sort()) === JSON.stringify(Object.keys(target).sort())
 }
 
 /**

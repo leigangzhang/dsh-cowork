@@ -17,6 +17,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from './invariant-catalog.mjs'
+import { BUDGET_FAULTS } from '../scripts/evidence/budget.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
 import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
 import { FAULTS } from '../tests/e2e/support/faults.mjs'
@@ -136,6 +137,7 @@ function contractProblems() {
     scenarioChecks: ledger.ledger,
     scenarioLedgerProblems: ledger.problems,
     faults: FAULTS,
+    budgetFaults: BUDGET_FAULTS,
     transcriptClaims: transcriptClaimCounts(),
     transcriptFaults: TRANSCRIPT_FAULTS,
     evidence: readEvidence(),
