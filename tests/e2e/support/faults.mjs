@@ -78,6 +78,15 @@ export const FAULTS = new Map([
     },
   ],
   [
+    'merge-conflict-e2e',
+    {
+      id: 'merge-conflict-e2e',
+      scenario: 'merge-conflict',
+      check: 'the conflicting merge is refused',
+      description: 'The fixture skips the conflicting integration-branch edit, so the reviewed work item merges cleanly; the refusal assertion must see a success and fail.',
+    },
+  ],
+  [
     'inbox-four-kinds',
     {
       id: 'inbox-four-kinds',

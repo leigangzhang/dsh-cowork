@@ -244,6 +244,72 @@
       ]
     },
     {
+      "id": "restart-review-pending",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-WORK-ITEM"
+      ],
+      "summary": "A topic creates an isolated work item and requests a review while the scripted model holds the reviewer turn open; the host stops and restarts on the same DSH_HOME. The restarted host reads the same request file and index: the request and the topic stay pending, no verdict exists, and the reviewer session is not running.",
+      "covers": [
+        "tool:cowork_project_init",
+        "tool:cowork_route",
+        "tool:cowork_work_item_create",
+        "tool:cowork_review_request",
+        "preset:cowork-master",
+        "preset:cowork-topic",
+        "preset:cowork-reviewer",
+        "review-status:pending"
+      ]
+    },
+    {
+      "id": "merge-conflict",
+      "mode": "keyless",
+      "env": "e2e-work",
+      "journeys": [
+        "J-WORK-ITEM"
+      ],
+      "summary": "In the work-branch variant a topic commits an isolated work item that edits the same README line as the integration branch; the review passes and the master's merge reports checkout/merge-conflict. The clone is kept, main and the integration branch keep their heads, the repository is clean, and the work item stays reviewing.",
+      "covers": [
+        "tool:cowork_project_init",
+        "tool:cowork_route",
+        "tool:cowork_work_item_create",
+        "tool:cowork_review_request",
+        "tool:cowork_review_verdict",
+        "tool:cowork_handoff",
+        "tool:cowork_checkout_merge",
+        "preset:cowork-master",
+        "preset:cowork-topic",
+        "preset:cowork-reviewer",
+        "review-status:pending",
+        "review-status:pass",
+        "work-item-status:reviewing"
+      ]
+    },
+    {
+      "id": "first-use",
+      "mode": "keyless",
+      "env": "default-uninitialized",
+      "journeys": [
+        "J-HOST",
+        "J-ROUTE",
+        "J-WORK-ITEM"
+      ],
+      "summary": "A master initializes a project in a directory with no git repository, the panel overview and project status read it, and the user then makes the first commit. A routed topic clones that commit and requests a review from the empty tree base; the tool refuses the range with baseFound:false and creates no reviewer.",
+      "covers": [
+        "tool:cowork_project_init",
+        "tool:cowork_project_status",
+        "tool:cowork_route",
+        "tool:cowork_work_item_create",
+        "tool:cowork_review_request",
+        "route:/api/cowork.overview GET",
+        "preset:cowork-master",
+        "preset:cowork-topic",
+        "topic-status:active",
+        "work-item-status:active"
+      ]
+    },
+    {
       "id": "merge-on-main",
       "mode": "keyless",
       "env": "default",

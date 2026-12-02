@@ -34,6 +34,25 @@ function git(cwd, args) {
 }
 
 /**
+ * Make an existing directory a `main` repository with one commit of BASE_FILES.
+ *
+ * A first-use scenario starts in a directory that is not a repository yet and
+ * initializes git only after `cowork_project_init`, so the git step is separate
+ * from creating the directory.
+ *
+ * @param {string} path Existing directory.
+ * @returns {Promise<void>}
+ */
+export async function initializeRepository(path) {
+  git(path, ['init', '-b', 'main'])
+  git(path, ['config', 'user.email', 'e2e@dsh-cowork.invalid'])
+  git(path, ['config', 'user.name', 'dsh-cowork e2e'])
+  for (const [name, content] of BASE_FILES) await writeFile(join(path, name), content)
+  git(path, ['add', ...BASE_FILES.keys()])
+  git(path, ['commit', '-m', 'init'])
+}
+
+/**
  * Create the shared repository shape: `main` with one commit of BASE_FILES.
  *
  * @param {string} parent Directory the fixture is created under.
@@ -41,12 +60,7 @@ function git(cwd, args) {
  */
 async function createRepository(parent) {
   const path = await mkdtemp(join(parent, 'fixture-'))
-  git(path, ['init', '-b', 'main'])
-  git(path, ['config', 'user.email', 'e2e@dsh-cowork.invalid'])
-  git(path, ['config', 'user.name', 'dsh-cowork e2e'])
-  for (const [name, content] of BASE_FILES) await writeFile(join(path, name), content)
-  git(path, ['add', ...BASE_FILES.keys()])
-  git(path, ['commit', '-m', 'init'])
+  await initializeRepository(path)
   return path
 }
 
@@ -210,6 +224,22 @@ export async function commitFile(repositoryPath, fileName, content, message) {
 /** Resolve one commit in a real repository, e.g. the clone HEAD after a commit. */
 export function readGitHead(repositoryPath, ref = 'HEAD') {
   return git(repositoryPath, ['rev-parse', ref])
+}
+
+/** The porcelain working-tree status; empty means the repository is clean. */
+export function readGitStatus(repositoryPath) {
+  return git(repositoryPath, ['status', '--porcelain'])
+}
+
+/** Whether one git ref exists in a real repository. */
+export function gitRefExists(repositoryPath, ref) {
+  const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], {
+    cwd: repositoryPath,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  if (result.error !== undefined) throw result.error
+  return result.status === 0
 }
 
 /** Parse the activity JSONL, skipping invalid lines the store would skip too. */

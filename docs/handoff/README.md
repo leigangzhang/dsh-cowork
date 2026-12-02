@@ -22,7 +22,7 @@
 | V3 证据生命周期与失败证明 | [VERIFICATION_V3_HANDOFF.md](VERIFICATION_V3_HANDOFF.md) · [结果](VERIFICATION_V3_RESULT.md) · [决策](../../.agents/notes/implemented/testing/2026-12-01-evidence-lifecycle-and-failure-proof.md) |
 | V4 接缝、transcript 与状态模型 | [VERIFICATION_V4_HANDOFF.md](VERIFICATION_V4_HANDOFF.md) · [VERIFICATION_V4_RESULT.md](VERIFICATION_V4_RESULT.md) · [决策记录](../../.agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md) |
 | V5 核心产品旅程 | [VERIFICATION_V5_HANDOFF.md](VERIFICATION_V5_HANDOFF.md) · [VERIFICATION_V5_RESULT.md](VERIFICATION_V5_RESULT.md) · [决策](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md) |
-| V6 恢复与并发旅程 | [VERIFICATION_V6_HANDOFF.md](VERIFICATION_V6_HANDOFF.md) · [决策提案](../../.agents/notes/proposed/testing/2026-12-02-recovery-and-concurrency-journeys.md) |
+| V6 恢复与并发旅程 | [VERIFICATION_V6_HANDOFF.md](VERIFICATION_V6_HANDOFF.md) · [VERIFICATION_V6_RESULT.md](VERIFICATION_V6_RESULT.md) · [决策](../../.agents/notes/implemented/testing/2026-12-02-recovery-and-concurrency-journeys.md) |
 | V7 浏览器产品旅程 | [VERIFICATION_V7_HANDOFF.md](VERIFICATION_V7_HANDOFF.md) · [决策提案](../../.agents/notes/proposed/testing/2026-12-02-browser-product-journeys.md) |
 | V8 live 模型与预算 | [VERIFICATION_V8_HANDOFF.md](VERIFICATION_V8_HANDOFF.md) · [决策提案](../../.agents/notes/proposed/testing/2026-12-02-live-model-and-budgets.md) |
 

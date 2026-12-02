@@ -2,19 +2,19 @@
 
 - 日期：2026-12-02
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-02-recovery-and-concurrency-journeys](../../.agents/notes/proposed/testing/2026-12-02-recovery-and-concurrency-journeys.md)
+- 决策记录：[2026-12-02-recovery-and-concurrency-journeys](../../.agents/notes/implemented/testing/2026-12-02-recovery-and-concurrency-journeys.md)
 - 上一阶段：[V5 结果](VERIFICATION_V5_RESULT.md) · [V5 决策](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md)
 - 起始分支：`agent/verification-v6-v8-scaffold`（含本交接与 V6/V7/V8 提案）；执行时从它创建 `agent/verification-v6-recovery`
 - 基线：`main` `a687cda`（PR #108 合并后的最新 main）；scaffold 提交见 `git log`
 - 产出：V6 代码与文档改动、`docs/handoff/VERIFICATION_V6_RESULT.md`、迁移到 `implemented/testing/` 的 V6 决策记录
 - 并行关系：V6 与 [V7](VERIFICATION_V7_HANDOFF.md)、[V8](VERIFICATION_V8_HANDOFF.md) 可并行实现；三者串行审查与合并
 
-本文件只拥有 V6 的执行顺序、文件边界、停点和检查；承诺与验收以[决策提案](../../.agents/notes/proposed/testing/2026-12-02-recovery-and-concurrency-journeys.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V6 为准。
+本文件只拥有 V6 的执行顺序、文件边界、停点和检查；承诺与验收以[决策记录](../../.agents/notes/implemented/testing/2026-12-02-recovery-and-concurrency-journeys.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V6 为准。
 
 ## 开始前
 
 1. 拿到本分支后，确认提案与交接提交是当前 HEAD 的祖先；在它之上创建 `agent/verification-v6-recovery`，不要从 V5 的旧分支重做。
-2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V6、§4（契约设计）、[V6 提案](../../.agents/notes/proposed/testing/2026-12-02-recovery-and-concurrency-journeys.md)、[V5 结果](VERIFICATION_V5_RESULT.md)、[V5 决策](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[旅程目录](../../tests/acceptance/journeys.json)、[环境登记](../../tests/acceptance/environments.json)、[E2E manifest](../../tests/e2e/manifest.json)、[场景上下文](../../tests/e2e/support/context.mjs)、[fixture](../../tests/e2e/support/fixture.mjs)、[宿主会话](../../scripts/evidence/dsh-host-session.mjs)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md) 中 KI-23/KI-26/KI-74/KI-75。
+2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V6、§4（契约设计）、[V6 决策记录](../../.agents/notes/implemented/testing/2026-12-02-recovery-and-concurrency-journeys.md)、[V5 结果](VERIFICATION_V5_RESULT.md)、[V5 决策](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[旅程目录](../../tests/acceptance/journeys.json)、[环境登记](../../tests/acceptance/environments.json)、[E2E manifest](../../tests/e2e/manifest.json)、[场景上下文](../../tests/e2e/support/context.mjs)、[fixture](../../tests/e2e/support/fixture.mjs)、[宿主会话](../../scripts/evidence/dsh-host-session.mjs)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md) 中 KI-23/KI-26/KI-74/KI-75。
 3. 运行 `npm run change-scope -- --base a687cda` 与 `npm run gate-artifact -- --base a687cda`，确认起始分支只多了 V6/V7/V8 的提案与交接。
 4. 运行 `npm test`、`npm run check`、`npm run test:e2e` 建立本地基线；`test:e2e` 需要 `dsh`，缺失时按 blocked 报告，不 skip 冒充通过。
 5. 本步骤不修改 `src/**` 产品行为；必须改产品才能完成的检查按停点处理，登记 reproduction 或 KI，不顺手修复。
