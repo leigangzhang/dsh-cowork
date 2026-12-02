@@ -157,6 +157,9 @@
         "tools/ui-style-baseline.json",
         "tools/invariant-catalog.mjs",
         "tools/invariant-catalog-selftest.mjs",
+        "tools/invariant-checks.mjs",
+        "tools/invariant-journeys.mjs",
+        "tools/invariant-rules.mjs",
         "tools/verify-invariants.mjs"
       ],
       "evidence": [

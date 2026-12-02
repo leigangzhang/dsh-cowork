@@ -51,15 +51,19 @@ function fileExists(rel) {
  * @returns {Array<{ path: string, text: string }>} Records that may reference invariants.
  */
 function noteRecords() {
-  const records = []
-  for (const lifecycle of ['proposed', 'implemented', 'rejected']) {
-    const base = join(root, '.agents/notes', lifecycle)
-    for (const rel of walk(base)) {
-      if (rel.endsWith('/TEMPLATE.md') || !rel.endsWith('.md')) continue
-      records.push({ path: rel, text: read(rel) })
-    }
-  }
-  return records
+  return ['proposed', 'implemented', 'rejected'].flatMap((lifecycle) => noteRecordsOf(lifecycle))
+}
+
+/**
+ * Records inside one lifecycle directory, excluding its template.
+ *
+ * @param {string} lifecycle `proposed`, `implemented`, or `rejected`.
+ * @returns {Array<{ path: string, text: string }>} Records that may reference invariants.
+ */
+function noteRecordsOf(lifecycle) {
+  return walk(join(root, '.agents/notes', lifecycle))
+    .filter((rel) => rel.endsWith('.md') && !rel.endsWith('/TEMPLATE.md'))
+    .map((rel) => ({ path: rel, text: read(rel) }))
 }
 
 /**
@@ -104,7 +108,34 @@ function contractProblems() {
   return invariantCatalogProblems(input)
 }
 
-/** Check the repository contract, or prove the rules can fail. */
+/** Prove every contract rule rejects its synthetic counterexample. */
+function selfTestMode() {
+  const failures = invariantSelfTestFailures()
+  if (failures.length === 0) {
+    console.log(`PASS invariant-rules: ${invariantSelfTestCases().length + 1} synthetic counterexamples`)
+    return
+  }
+  console.error('FAIL invariant-rules')
+  for (const name of failures) console.error(`  negative control did not go red: ${name}`)
+  process.exit(1)
+}
+
+/** Check the repository contract and print its migration list. */
+function contractMode() {
+  const { problems, legacy } = contractProblems()
+  for (const ref of legacy) console.log(`NOTE legacy-evidence (V3 migration): ${ref}`)
+  if (problems.length === 0) {
+    console.log('PASS invariant-catalog')
+    console.log('verify-invariants: ok')
+    return
+  }
+  console.log('FAIL invariant-catalog')
+  for (const problem of problems) console.log(`  ${problem}`)
+  console.error(`verify-invariants: ${problems.length} violation(s)`)
+  process.exit(1)
+}
+
+/** Dispatch the CLI mode. */
 function main() {
   const args = process.argv.slice(2)
   if (args.length > 0 && args[0] !== '--self-test') {
@@ -112,28 +143,8 @@ function main() {
     console.error('usage: node tools/verify-invariants.mjs [--self-test]')
     process.exit(2)
   }
-  if (args[0] === '--self-test') {
-    const failures = invariantSelfTestFailures()
-    if (failures.length > 0) {
-      console.error('FAIL invariant-rules')
-      for (const name of failures) console.error(`  negative control did not go red: ${name}`)
-      process.exit(1)
-    }
-    console.log(`PASS invariant-rules: ${invariantSelfTestCases().length + 1} synthetic counterexamples`)
-    return
-  }
-  const { problems, legacy } = contractProblems()
-  for (const ref of legacy) {
-    console.log(`NOTE legacy-evidence (V3 migration): ${ref}`)
-  }
-  if (problems.length > 0) {
-    console.log('FAIL invariant-catalog')
-    for (const problem of problems) console.log(`  ${problem}`)
-    console.error(`verify-invariants: ${problems.length} violation(s)`)
-    process.exit(1)
-  }
-  console.log('PASS invariant-catalog')
-  console.log('verify-invariants: ok')
+  if (args[0] === '--self-test') selfTestMode()
+  else contractMode()
 }
 
 main()

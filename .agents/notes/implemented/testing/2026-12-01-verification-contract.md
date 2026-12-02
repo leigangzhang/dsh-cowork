@@ -37,7 +37,7 @@ Class: testing
 
 ### 3. 静态守卫
 
-[tools/invariant-catalog.mjs](../../../../tools/invariant-catalog.mjs) 保存纯校验规则；[tools/verify-invariants.mjs](../../../../tools/verify-invariants.mjs) 负责读文件、打印 `PASS`/`FAIL`/`NOTE legacy-evidence` 和退出码。`npm run check` 在文档规则之后运行它；`npm run check:self-test` 为每条规则提供一个合成反例。旧的 `tests/guards/invariants.test.mjs` 改为测试这些纯函数，并对真实目录跑一次绿灯。
+[tools/invariant-catalog.mjs](../../../../tools/invariant-catalog.mjs) 保存入口和不变量/状态/记录规则；[tools/invariant-checks.mjs](../../../../tools/invariant-checks.mjs)、[tools/invariant-journeys.mjs](../../../../tools/invariant-journeys.mjs)、[tools/invariant-rules.mjs](../../../../tools/invariant-rules.mjs) 保存证据、旅程与共享纯规则，拆分使每个文件保持在单次读取上限内。[tools/verify-invariants.mjs](../../../../tools/verify-invariants.mjs) 负责读文件、打印 `PASS`/`FAIL`/`NOTE legacy-evidence` 和退出码。`npm run check` 在文档规则之后运行它；`npm run check:self-test` 为每条规则提供一个合成反例。旧的 `tests/guards/invariants.test.mjs` 改为测试这些纯函数，并对真实目录跑一次绿灯。
 
 ### 4. 决策记录接入
 

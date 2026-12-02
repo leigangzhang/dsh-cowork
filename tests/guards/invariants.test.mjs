@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { invariantCatalogProblems, registersTest } from '../../tools/invariant-catalog.mjs'
+import { invariantCatalogProblems } from '../../tools/invariant-catalog.mjs'
+import { registersTest } from '../../tools/invariant-rules.mjs'
 import {
   invariantSelfTestCases,
   syntheticInvariantContract,

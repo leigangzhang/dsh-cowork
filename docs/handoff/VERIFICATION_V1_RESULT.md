@@ -19,12 +19,13 @@
 
 ### 守卫与命令
 
-- 新增 `tools/invariant-catalog.mjs`：纯校验规则，无 IO；输入为已解析的目录、旅程、环境、manifest、决策记录、模板和源文件列表。
-- 新增 `tools/invariant-catalog-selftest.mjs`：一个绿色合成契约和每条规则一个反例；拆开是因为规则模块超过 30 KB 警戒线，两个文件都在单次读取上限内。
+- 新增 `tools/invariant-catalog.mjs`：入口、不变量/状态/记录规则和编排；输入为已解析的目录、旅程、环境、manifest、决策记录、模板和源文件列表。
+- 新增 `tools/invariant-checks.mjs`、`tools/invariant-journeys.mjs`、`tools/invariant-rules.mjs`：证据/检查、环境/旅程/覆盖、共享原语。拆分原因是规则总集超过单文件读取上限，且 `npm run fallow:health` 要求新函数低于已复核的复杂度基线。
+- 新增 `tools/invariant-catalog-selftest.mjs`：一个绿色合成契约和每条规则一个反例。
 - 新增 `tools/verify-invariants.mjs`：读仓库文件、调用纯规则、打印 `PASS`/`FAIL`/`NOTE legacy-evidence` 和退出码；`--self-test` 运行每条规则的合成反例。
 - `package.json`：`check` 改为 `node tools/check-invariants.mjs && node tools/verify-invariants.mjs`；`check:self-test` 同样追加 `verify-invariants --self-test`。
 - `scripts/evidence/clean-check.mjs`：干净副本现在同时运行两个约定脚本，否则 `check:clean` 的证据不覆盖新守卫。
-- `tools/workflow.json`：`workflow` surface 登记三个新工具。
+- `tools/workflow.json`：`workflow` surface 登记六个新工具。
 - `tests/guards/invariants.test.mjs`：改为测试纯函数，对真实目录跑绿灯，并逐一执行全部合成反例。
 
 ### 文档与决策
@@ -41,7 +42,7 @@
 
 - `package.json`：A4 要求 `npm run check` 运行新守卫，脚本入口在这里。
 - `scripts/evidence/clean-check.mjs`：`check:clean` 的证据需要覆盖新守卫。
-- `tools/invariant-catalog-selftest.mjs`：新增文件，承接合成反例，避免规则模块超过单文件读取上限。
+- `tools/invariant-catalog-selftest.mjs`、`tools/invariant-checks.mjs`、`tools/invariant-journeys.mjs`、`tools/invariant-rules.mjs`：新增文件，分别承接合成反例和拆分后的规则模块；不拆会同时超过单文件读取上限与 fallow 复杂度基线。
 - `docs/handoff/VERIFICATION_V1_HANDOFF.md`：决策记录移动后，旧链接会变成坏链。
 - `tests/e2e/evidence/0.2.1.json`：`tests/**` 与 `tools/**` 改动使旧 keyless 证据过期，必须在同一 PR 重录；只重录，不新增场景。
 
