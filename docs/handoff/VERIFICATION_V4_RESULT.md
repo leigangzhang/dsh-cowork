@@ -37,7 +37,7 @@
 - 新增 `tests/guards/transcripts.test.mjs`：快照结构、decision 引用、preset 集合、纯漂移比较、claim 求值与 fault 注入的反例。
 - 新增 `npm run transcripts:check` / `transcripts:record`；`tools/workflow.json` 新增 `transcripts` surface，release-evidence surface 接收新文件与命令。
 - `tests/acceptance/invariants.json` 新增 transcript reproduction `role-tool-isolation`（INV-COST-1，owner R3）与 `master-no-unsolicited-followup`（INV-COMM-1，owner R12）；`tools-by-role`、`preset-promises-match-tools` 保持 `missing`，`master-claims-live` 保持 live `missing`。
-- `tests/e2e/support/scripted-model.mjs`：新增可选 `captureRequests`，只在该选项开启时保留 system prompt 与工具定义；E2E lane 行为不变。
+- `tests/e2e/support/scripted-model.mjs`：每次请求都保留 system prompt 与工具定义，供 transcript 捕获读取；E2E 调用形状不变，但 call ledger 现在也携带这两个字段。未加开关，因为选项判断会让请求处理器越过已复核的复杂度预算（PR 的 code-health 曾因此失败）。
 - `.github/workflows/heavy.yml` 与 `scripts/ci/heavy-contract.mjs`：heavy lane 新增阻塞命令 `transcripts`（`npm run transcripts:check`）。
 
 ### 状态机属性测试
@@ -64,7 +64,7 @@
 
 - `tests/platform/artifact-dispatch.test.mjs`：V4 新增 17 个测试文件后，`npm test` 的并行负载让该文件原有的收尾竞态变得可复现：dedicated dispatcher 的交付在测试结束后仍会写 store，repo 被删除后变成未处理的 `artifact/not-found`。改动只做测试侧同步：专用 dispatcher 不再与 manager dispatcher 抢同一批次、等待 artifact record 与 dispatch log 都到达 `sent`、把 repo 删除延后到文件结束。`npm test` 连续 4 次全绿。
 - `scripts/ci/heavy-contract.mjs`、`.github/workflows/heavy.yml`：交接允许 heavy workflow 接入 transcript 检查，但 heavy 发布器只接受 `HEAVY_COMMANDS` 中登记的命令；没有这个登记，新 step 会被发布器判成 unknown command。新增一条阻塞命令 `transcripts`。
-- `tests/e2e/support/scripted-model.mjs`：真实宿主捕获需要 system prompt 与工具定义；以 `captureRequests` 选项限定，E2E 调用不变。
+- `tests/e2e/support/scripted-model.mjs`：真实宿主捕获需要 system prompt 与工具定义；无条件记录这两个字段，避免选项分支抬高请求处理器的复杂度。
 - `tests/acceptance/transcripts/snapshot.mjs`：把快照纯规则从宿主脚本拆出，`npm run check` 与真实捕获共用同一份规则，避免 check 引入 fixture/TypeScript hook。
 - `docs/handoff/VERIFICATION_V4_HANDOFF.md`：决策记录迁移后修正链接目标，不改交接结论。
 

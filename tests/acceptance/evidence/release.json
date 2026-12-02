@@ -1,13 +1,13 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-02T11:50:33.850Z",
+  "generatedAt": "2026-12-02T12:08:03.521Z",
   "command": "npm run evidence:record",
-  "headSha": "5c3b616a17ac3aba28350c32b6c61152ef307420",
+  "headSha": "d712fb272353d0707b8d9ff2a014e95fcd31d9eb",
   "baseSha": "619cbfb599ad150b3a3baaec4fcaa96c50c665f4",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
   "artifactSha256": "ee1debc34a4e6ead4fda3ade7d6f940c9b73d64f02ea331ea92a61edd76db69f",
-  "catalogSha256": "b2104f3625f3a1d15a76e054af4ed7a586b08968acdc8cdc5972f2d3da020489",
+  "catalogSha256": "2dcc4f6956527cb876d356f2fe513a917e9c0250f14ee9630943f5b6c7340b39",
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
   "nodeVersion": "v22.22.1",
@@ -15,56 +15,56 @@
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:44:38.585Z",
-      "finishedAt": "2026-12-02T11:44:49.579Z"
+      "startedAt": "2026-12-02T12:01:28.076Z",
+      "finishedAt": "2026-12-02T12:01:34.931Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:44:51.226Z",
-      "finishedAt": "2026-12-02T11:44:52.168Z"
+      "startedAt": "2026-12-02T12:01:36.124Z",
+      "finishedAt": "2026-12-02T12:01:37.020Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/review.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:44:52.169Z",
-      "finishedAt": "2026-12-02T11:44:52.502Z"
+      "startedAt": "2026-12-02T12:01:37.020Z",
+      "finishedAt": "2026-12-02T12:01:37.301Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/topic-workitem.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:44:52.502Z",
-      "finishedAt": "2026-12-02T11:44:53.014Z"
+      "startedAt": "2026-12-02T12:01:37.301Z",
+      "finishedAt": "2026-12-02T12:01:37.576Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:44:53.014Z",
-      "finishedAt": "2026-12-02T11:44:53.299Z"
+      "startedAt": "2026-12-02T12:01:37.576Z",
+      "finishedAt": "2026-12-02T12:01:37.858Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:44:53.299Z",
-      "finishedAt": "2026-12-02T11:45:08.707Z"
+      "startedAt": "2026-12-02T12:01:37.858Z",
+      "finishedAt": "2026-12-02T12:01:53.292Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-pkOw0N/run.json",
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-fCMM2X/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:45:08.707Z",
-      "finishedAt": "2026-12-02T11:46:04.643Z"
+      "startedAt": "2026-12-02T12:01:53.292Z",
+      "finishedAt": "2026-12-02T12:03:01.243Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-ue723J/negative.json",
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-bUfiTI/negative.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:46:04.644Z",
-      "finishedAt": "2026-12-02T11:49:11.248Z"
+      "startedAt": "2026-12-02T12:03:01.245Z",
+      "finishedAt": "2026-12-02T12:06:37.068Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-L4xO0Y/reproduce.json",
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-HQuVc3/reproduce.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T11:49:11.249Z",
-      "finishedAt": "2026-12-02T11:50:33.849Z"
+      "startedAt": "2026-12-02T12:06:37.069Z",
+      "finishedAt": "2026-12-02T12:08:03.520Z"
     }
   ],
   "checks": [
@@ -177,7 +177,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/9e0206f1-3e1e-42d4-9333-ebfd1355bc34 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/9e0206f1-3e1e-42d4-9333-ebfd1355bc34\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/9e0206f1-3e1e-42d4-9333-ebfd1355bc34 -m cowork: merge 9e0206f1-3e1e-42d4-9333-ebfd1355bc34\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"9e0206f1-3e1e-42d4-9333-ebfd1355bc34\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/1fb9c73e-c439-452b-8e32-0022edf1f2a6 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/1fb9c73e-c439-452b-8e32-0022edf1f2a6\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/1fb9c73e-c439-452b-8e32-0022edf1f2a6 -m cowork: merge 1fb9c73e-c439-452b-8e32-0022edf1f2a6\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"1fb9c73e-c439-452b-8e32-0022edf1f2a6\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
