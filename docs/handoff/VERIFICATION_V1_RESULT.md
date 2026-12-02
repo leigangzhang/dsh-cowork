@@ -38,13 +38,15 @@
 
 ### 范围增量（相对交接的 inScope）
 
-以下四处不在交接 inScope 内，但被验收条目或门禁直接要求，单独列出：
+以下增量不在交接 inScope 内，但被验收条目或门禁直接要求，单独列出：
 
 - `package.json`：A4 要求 `npm run check` 运行新守卫，脚本入口在这里。
 - `scripts/evidence/clean-check.mjs`：`check:clean` 的证据需要覆盖新守卫。
 - `tools/invariant-catalog-selftest.mjs`、`tools/invariant-checks.mjs`、`tools/invariant-journeys.mjs`、`tools/invariant-rules.mjs`：新增文件，分别承接合成反例和拆分后的规则模块；不拆会同时超过单文件读取上限与 fallow 复杂度基线。
 - `docs/handoff/VERIFICATION_V1_HANDOFF.md`：决策记录移动后，旧链接会变成坏链。
 - `tests/e2e/evidence/0.2.1.json`：`tests/**` 与 `tools/**` 改动使旧 keyless 证据过期，必须在同一 PR 重录；只重录，不新增场景。
+
+另外，分支基线之上的脚手架提交 `f92a661` 改了 10 个路径（根 `AGENTS.md` +1 行、`docs/PLAN-V0.3.md` +463 行，以及 `docs/` 索引、`docs/kinds.json`、`docs/publish.json`、`docs/handoff/` 与 V1 提案）。那是 V1 的前置文档提交，不是本次实现的增量；完整路径以 `npm run change-scope -- --base dd5eb4f` 为准。
 
 ## 检查证据
 
