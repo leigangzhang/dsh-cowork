@@ -124,13 +124,34 @@
           "source": "plan"
         },
         {
-          "id": "route-last-route-misroute",
-          "lane": "unit",
+          "id": "route-related-reuse",
+          "lane": "keyless-e2e",
           "env": "default",
-          "state": "missing",
-          "description": "第 1 层复用必须与需求内容相关；不相关的需求不能投给最近一次路由的主题（L1）。",
-          "evidence": [],
-          "source": "livetest"
+          "state": "passing",
+          "description": "相关需求在结构化层命中带 scope/ownedPaths 的主题并复用（真实宿主 keyless 证据）。",
+          "evidence": ["e2e:route-delivery#route related reuse stays in the structured layer"],
+          "negativeControl": {
+            "kind": "fault",
+            "fault": "route-related-reuse",
+            "description": "fixture 在路由前把候选主题标成 resolved，结构化层不再命中，路由改为新建。",
+            "expectedFailure": "route related reuse stays in the structured layer"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "route-resolved-match-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "passing",
+          "description": "唯一命中已解决主题时报告 resolved_match 并新建主题，不向已解决主题投递（真实宿主 keyless 证据，L13 的 default 版本）。",
+          "evidence": ["e2e:route-delivery#route resolved match creates a new topic instead of messaging the archived one"],
+          "negativeControl": {
+            "kind": "fault",
+            "fault": "route-resolved-match-e2e",
+            "description": "fixture 在显式路由前把已解决主题改回 active，真实路由因此复用而不是报告 resolved_match。",
+            "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one"
+          },
+          "source": "plan"
         }
       ],
       "reproductions": [
@@ -146,6 +167,20 @@
           "source": "plan",
           "evidence": [
             "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
+          ]
+        },
+        {
+          "id": "route-last-route-misroute",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "description": "上一次路由之后，一条与主题无关、也没有新主题信号的需求仍被投给最近一次路由的目标，投递无法撤回（L1）。R8 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "last-route",
+          "owner": [
+            "R8"
+          ],
+          "source": "livetest",
+          "evidence": [
+            "e2e:route-delivery#an unrelated intent reuses the last route target"
           ]
         }
       ]
@@ -172,8 +207,7 @@
         "state",
         "user-flow"
       ],
-      "status": "unverified",
-      "nextAction": "R8 交付时为 route-title、route-created-topic-profile 补可执行检查（H8、L8）；在此之前不把该承诺算作已证明。",
+      "status": "violated",
       "checks": [
         {
           "id": "route-title",
@@ -194,7 +228,36 @@
           "source": "livetest"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "route-title",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "description": "路由新建主题的标题被截断为 24 个码点，与 master 的完整说法不一致（H8）。R8 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "truncated",
+          "owner": [
+            "R8"
+          ],
+          "source": "homepage",
+          "evidence": [
+            "e2e:route-delivery#route automatic title is truncated to 24 code points"
+          ]
+        },
+        {
+          "id": "route-created-topic-profile",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "description": "路由新建的主题 scope 与 ownedPaths 都为空，第 2 层结构化匹配无从命中（L8）。R8 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "empty profile",
+          "owner": [
+            "R8"
+          ],
+          "source": "livetest",
+          "evidence": [
+            "e2e:route-delivery#route created topic has an empty profile"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-FLOW-1",
@@ -247,24 +310,6 @@
           "description": "主题分支在用户验收后可以合并到 main（L2）。",
           "evidence": [],
           "source": "livetest"
-        },
-        {
-          "id": "review-shared-tree",
-          "lane": "unit",
-          "env": "default",
-          "state": "missing",
-          "description": "主题不能直接在主仓库提交；主仓库的直接改动以知会卡片告知用户（H5）。",
-          "evidence": [],
-          "source": "homepage"
-        },
-        {
-          "id": "review-initial-commit",
-          "lane": "unit",
-          "env": "default",
-          "state": "missing",
-          "description": "新仓库的第一个提交可以被评审，不再因空树 base 被拒绝（H10）。",
-          "evidence": [],
-          "source": "homepage"
         }
       ],
       "reproductions": [
@@ -295,6 +340,34 @@
           "evidence": [
             "e2e:merge-on-main#merge into main is refused and main does not move"
           ]
+        },
+        {
+          "id": "review-shared-tree",
+          "lane": "unit",
+          "env": "default",
+          "description": "主题直接在主仓库工作树上提交，共享树评审以 workItemId:null 被接受，评审通过后没有可合并的工作项（H5）。R9 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "shared work tree",
+          "owner": [
+            "R9"
+          ],
+          "source": "homepage",
+          "evidence": [
+            "tests/acceptance/properties/review-request.test.mjs#the review request tool accepts a shared work tree without a work item"
+          ]
+        },
+        {
+          "id": "review-initial-commit",
+          "lane": "unit",
+          "env": "default",
+          "description": "新仓库的第一个提交以空树哈希 4b825dc… 作为 baseCommit 请求评审，工具返回 review/request-invalid 且 baseFound:false（H10）。R9 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "baseFound:false",
+          "owner": [
+            "R9"
+          ],
+          "source": "homepage",
+          "evidence": [
+            "tests/acceptance/properties/review-request.test.mjs#the empty tree hash is refused as a review base"
+          ]
         }
       ]
     },
@@ -320,8 +393,7 @@
         "state",
         "user-flow"
       ],
-      "status": "unverified",
-      "nextAction": "R4 交付时为 reviewer 中止、重启后 pending verdict、收件箱重投递补可执行检查（H2、KI-74、KI-75、KI-23）。",
+      "status": "violated",
       "checks": [
         {
           "id": "review-needs-revision",
@@ -356,16 +428,6 @@
             "expectedFailure": "the topic records reject and is blocked"
           },
           "source": "plan"
-        },
-        {
-          "id": "review-reviewer-aborted",
-          "lane": "unit",
-          "env": "default",
-          "state": "missing",
-          "description": "reviewer 中止或失败后，请求可以被取消或重新发起，主题状态一致（H2）。",
-          "evidence": [],
-          "source": "homepage",
-          "ki": "KI-75"
         },
         {
           "id": "restart-review-pending",
@@ -420,7 +482,23 @@
           "source": "plan"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "review-reviewer-aborted",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "description": "reviewer 回合被用户取消后，评审请求永久 pending；主题 reviewStatus 仍是 pending 而 awaitingReview 已是 false，reviewer 会话未归档，也没有取消、超时或重新发起入口（H2、KI-75）。R4 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "awaitingReview false",
+          "owner": [
+            "R4"
+          ],
+          "source": "homepage",
+          "ki": "KI-75",
+          "evidence": [
+            "e2e:review-abort#the topic awaitingReview is false while the review is still pending"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-FLOW-3",
@@ -470,15 +548,6 @@
           "description": "用户验收通过后工作项状态推进；归档带未合并工作项的主题时有提示（L6）。",
           "evidence": [],
           "source": "livetest"
-        },
-        {
-          "id": "topic-archive-undo",
-          "lane": "browser",
-          "env": "default",
-          "state": "missing",
-          "description": "误点归档可以撤销，或者归档前需要确认（H11、L6）。",
-          "evidence": [],
-          "source": "homepage"
         },
         {
           "id": "topic-state-enumeration",
@@ -541,6 +610,21 @@
           "source": "plan",
           "evidence": [
             "tests/acceptance/properties/topic-workitem.test.mjs#a review pass leaves the work item reviewing and the topic still archives"
+          ]
+        },
+        {
+          "id": "topic-archive-undo",
+          "lane": "seam",
+          "env": "default",
+          "description": "通过真实面板客户端与真实 resolve 路由归档一个带未合并工作项的主题：一次请求直接生效，响应没有确认或撤销字段，工作项仍停在 reviewing（H11、L6）。浏览器层的视觉确认由 V7 的 topic-archive-undo browser check 负责；V7 或 R4 补上确认/撤销后删除本行。",
+          "expectedFailure": "no confirmation",
+          "owner": [
+            "R2",
+            "R4"
+          ],
+          "source": "homepage",
+          "evidence": [
+            "tests/acceptance/seams/archive-no-confirmation.test.mjs#archiving a topic with an unmerged work item takes effect in one request with no confirmation or undo"
           ]
         }
       ]

@@ -321,6 +321,30 @@ function journeyFieldProblems(id, journey) {
 }
 
 /**
+ * Problems in a journey's optional `core` marker.
+ *
+ * `core` marks a journey the current verification program must deliver. It is
+ * optional and must be a boolean when present; a core journey also has to name
+ * the `default` environment, because its evidence must stand on its own rather
+ * than on a variant repository.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {object} journey The journey record.
+ * @returns {string[]} Violations.
+ */
+function journeyCoreProblems(id, journey) {
+  if (journey.core === undefined) return []
+  return ruleProblems(id, [
+    rule(typeof journey.core === 'boolean', 'core must be a boolean when present'),
+    rule(
+      journey.core !== true
+        || (isNonEmptyStringArray(journey.requiredEnvs) && journey.requiredEnvs.includes(DEFAULT_ENV)),
+      `a core journey's requiredEnvs must include ${DEFAULT_ENV}`,
+    ),
+  ])
+}
+
+/**
  * Problems in one journey's links, paths, environment, and source.
  *
  * @param {string} id Journey id for messages.
@@ -330,6 +354,7 @@ function journeyFieldProblems(id, journey) {
  */
 function journeyBodyProblems(id, journey, ctx) {
   const problems = journeyFieldProblems(id, journey)
+  addProblems(problems, journeyCoreProblems(id, journey))
   addProblems(problems, journeyPathProblems(id, journey.paths, ctx.sourceFiles))
   addProblems(problems, journeyEnvProblems(id, journey.requiredEnvs, ctx.envIds))
   const source = journeySourceProblem(id, journey.source, ctx.ctx.fileExists)
@@ -364,6 +389,155 @@ function journeyProblems(index, journey, ctx) {
   if (!isObject(journey) || !isNonEmptyString(journey.id)) return [`journeys[${index}]: id must be a non-empty string`]
   const problems = journeyIdProblems(journey.id, ctx.seen)
   return addProblems(problems, journeyBodyProblems(journey.id, journey, ctx))
+}
+
+// ---------------------------------------------------------------------------
+// journeys bound to manifest scenarios
+// ---------------------------------------------------------------------------
+
+/**
+ * The scenarios a manifest declares, keyed by id.
+ *
+ * A malformed row is skipped here: the E2E catalog checker owns the manifest
+ * shape, so this module only reads what a valid row carries.
+ *
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @returns {Map<string, { mode: unknown, env: unknown, journeys: string[] }>} Scenario facts by id.
+ */
+function scenarioFacts(manifest) {
+  const facts = new Map()
+  for (const scenario of Array.isArray(manifest?.scenarios) ? manifest.scenarios : []) {
+    if (!isObject(scenario) || !isNonEmptyString(scenario.id)) continue
+    facts.set(scenario.id, {
+      mode: scenario.mode,
+      env: scenario.env,
+      journeys: isNonEmptyStringArray(scenario.journeys) ? scenario.journeys : [],
+    })
+  }
+  return facts
+}
+
+/**
+ * Problems in one manifest scenario's `journeys` declaration.
+ *
+ * Every scenario names the journeys it executes, and each id resolves to the
+ * journey catalog; without that binding a deleted or stopped scenario cannot
+ * make a journey's evidence disappear.
+ *
+ * @param {number} index Position for messages.
+ * @param {unknown} scenario The manifest scenario.
+ * @param {Set<string>} knownJourneys Journey ids declared by the catalog.
+ * @returns {string[]} Violations.
+ */
+function scenarioJourneyProblems(index, scenario, knownJourneys) {
+  const where = `manifest.scenarios[${index}]`
+  if (!isObject(scenario) || !isNonEmptyString(scenario.id)) return []
+  if (!isNonEmptyStringArray(scenario.journeys)) {
+    return [`${where} (${scenario.id}): journeys must be a non-empty array of journey ids`]
+  }
+  return scenario.journeys
+    .filter((journeyId) => !knownJourneys.has(journeyId))
+    .map((journeyId) => `manifest scenario ${scenario.id}: journey ${journeyId} is not in tests/acceptance/journeys.json`)
+}
+
+/**
+ * Problems in every manifest scenario's journey binding.
+ *
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @param {Set<string>} knownJourneys Journey ids declared by the catalog.
+ * @returns {string[]} Violations.
+ */
+function manifestJourneyProblems(manifest, knownJourneys) {
+  const scenarios = Array.isArray(manifest?.scenarios) ? manifest.scenarios : []
+  return scenarios.flatMap((scenario, index) => scenarioJourneyProblems(index, scenario, knownJourneys))
+}
+
+/**
+ * The scenario an `e2e:<scenario>#<check>` evidence reference selects.
+ *
+ * @param {string} ref Evidence reference.
+ * @returns {string | null} The scenario id, or null for another reference form.
+ */
+function e2eScenarioOf(ref) {
+  const match = /^e2e:([^#]+)#[^#]+$/.exec(ref)
+  return match === null ? null : match[1]
+}
+
+/** Every evidence reference the catalog's checks and reproductions declare. */
+function catalogEvidenceRefs(invariants) {
+  return invariants.flatMap((invariant) => [...(invariant.checks ?? []), ...(invariant.reproductions ?? [])]
+    .flatMap((row) => (Array.isArray(row?.evidence) ? row.evidence : [])))
+}
+
+/** Add one count for each journey a scenario lists. */
+function addJourneyCounts(counts, journeyIds) {
+  for (const journeyId of journeyIds) counts.set(journeyId, (counts.get(journeyId) ?? 0) + 1)
+}
+
+/**
+ * The scenario facts one evidence reference selects.
+ *
+ * @param {string} ref Evidence reference.
+ * @param {Map<string, { mode: unknown, env: unknown, journeys: string[] }>} facts Scenario facts.
+ * @returns {{ mode: unknown, env: unknown, journeys: string[] } | undefined} The scenario, or undefined.
+ */
+function evidenceScenario(ref, facts) {
+  const scenarioId = e2eScenarioOf(ref)
+  return scenarioId === null ? undefined : facts.get(scenarioId)
+}
+
+/**
+ * Count the catalog's E2E evidence references by journey, once overall and once
+ * restricted to the binding a core journey needs: a keyless scenario in the
+ * `default` environment whose `journeys` lists that journey.
+ *
+ * @param {object[]} invariants Catalog invariants.
+ * @param {Map<string, { mode: unknown, env: unknown, journeys: string[] }>} facts Scenario facts.
+ * @returns {{ any: Map<string, number>, qualified: Map<string, number> }} Counts.
+ */
+function evidenceCountsByJourney(invariants, facts) {
+  const any = new Map()
+  const qualified = new Map()
+  for (const ref of catalogEvidenceRefs(invariants)) {
+    const scenario = evidenceScenario(ref, facts)
+    if (scenario === undefined) continue
+    addJourneyCounts(any, scenario.journeys)
+    if (scenario.mode === 'keyless' && scenario.env === DEFAULT_ENV) addJourneyCounts(qualified, scenario.journeys)
+  }
+  return { any, qualified }
+}
+
+/**
+ * Problems where one core journey lacks executable E2E evidence.
+ *
+ * A core journey is what V0.3 must deliver, so it needs a real-host keyless
+ * scenario in the `default` environment that names the journey. A scenario whose
+ * binding was removed leaves the first message; a variant-only or unbound
+ * scenario leaves the second.
+ *
+ * @param {object} journey The journey record.
+ * @param {{ any: Map<string, number>, qualified: Map<string, number> }} counts Evidence counts.
+ * @returns {string[]} Violations.
+ */
+function coreJourneyProblems(journey, counts) {
+  if (!counts.any.has(journey.id)) return [`core journey ${journey.id} has no E2E evidence`]
+  if (counts.qualified.has(journey.id)) return []
+  return [`core journey ${journey.id} has no keyless default E2E evidence from a scenario that declares it`]
+}
+
+/**
+ * Problems in the E2E evidence every core journey owes.
+ *
+ * @param {object[]} journeys Declared journeys.
+ * @param {object[]} invariants Catalog invariants.
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @returns {string[]} Violations.
+ */
+function coreJourneyEvidenceProblems(journeys, invariants, manifest) {
+  const counts = evidenceCountsByJourney(invariants, scenarioFacts(manifest))
+  return journeys
+    .filter((journey) => isObject(journey) && journey.core === true && isNonEmptyString(journey.id))
+    .flatMap((journey) => coreJourneyProblems(journey, counts))
 }
 
 // ---------------------------------------------------------------------------
@@ -477,4 +651,4 @@ function journeyList(journeys) {
   return journeyShape(journeys) ? journeys.journeys : []
 }
 
-export { coverageProblems, environmentProblems, journeyList, journeysProblems }
+export { coreJourneyEvidenceProblems, coverageProblems, environmentProblems, journeyList, journeysProblems, manifestJourneyProblems }

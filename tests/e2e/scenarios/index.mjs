@@ -15,8 +15,10 @@ import { liveArtifactChainId, runLiveArtifactChain, timeoutMs as liveArtifactCha
 import { liveMasterChainId, runLiveMasterChain, timeoutMs as liveMasterChainTimeoutMs } from './live-master-chain.mjs'
 import { masterChainFaults, masterChainId, runMasterChain } from './master-chain.mjs'
 import { mergeOnMainId, runMergeOnMain } from './merge-on-main.mjs'
+import { reviewAbortFaults, reviewAbortId, runReviewAbort } from './review-abort.mjs'
 import { reviewMergeFaults, reviewMergeId, runReviewMerge } from './review-merge.mjs'
 import { reviewRevisionFaults, reviewRevisionId, runReviewRevision } from './review-revision.mjs'
+import { routeDeliveryFaults, routeDeliveryId, runRouteDelivery } from './route-delivery.mjs'
 import { topicBashId, runTopicBash } from './topic-bash.mjs'
 import { topicPanelFaults, topicPanelId, runTopicPanel } from './topic-panel.mjs'
 
@@ -34,8 +36,10 @@ export const SCENARIOS = new Map([
   [liveMasterChainId, { id: liveMasterChainId, run: runLiveMasterChain, timeoutMs: liveMasterChainTimeoutMs }],
   [masterChainId, { id: masterChainId, run: runMasterChain, faults: masterChainFaults }],
   [mergeOnMainId, { id: mergeOnMainId, run: runMergeOnMain }],
+  [reviewAbortId, { id: reviewAbortId, run: runReviewAbort, faults: reviewAbortFaults }],
   [reviewMergeId, { id: reviewMergeId, run: runReviewMerge, faults: reviewMergeFaults }],
   [reviewRevisionId, { id: reviewRevisionId, run: runReviewRevision, faults: reviewRevisionFaults }],
+  [routeDeliveryId, { id: routeDeliveryId, run: runRouteDelivery, faults: routeDeliveryFaults }],
   [topicBashId, { id: topicBashId, run: runTopicBash }],
   [topicPanelId, { id: topicPanelId, run: runTopicPanel, faults: topicPanelFaults }],
 ])

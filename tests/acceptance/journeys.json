@@ -4,6 +4,7 @@
     {
       "id": "J-ROUTE",
       "title": "需求投递到相关主题",
+      "core": true,
       "actors": ["用户", "master 会话", "主题会话"],
       "preconditions": ["项目已初始化，至少存在一个主题", "用户在主区提交一条需求"],
       "steps": [
@@ -24,17 +25,20 @@
     {
       "id": "J-TOPIC",
       "title": "主题会话、项目记忆与交接",
+      "core": true,
       "actors": ["master 会话", "主题会话", "用户"],
       "preconditions": ["存在活动主题", "主题会话已启动"],
       "steps": [
         "用户或 master 向主题投递工作",
         "主题读取共享项目记忆与 handoff",
-        "主题把决策与结果写回项目记忆并交接给 master"
+        "主题把决策与结果写回项目记忆并交接给 master",
+        "工作项通过验收后推进状态，主题归档后可恢复"
       ],
       "outcomes": [
         "主题看到的是共享项目上下文",
         "决策记录与结果留在项目内",
-        "交接完成后 master 能汇报结果"
+        "交接完成后 master 能汇报结果",
+        "归档或恢复不会丢失未合并的工作项状态"
       ],
       "invariants": ["INV-FLOW-3"],
       "paths": [
@@ -50,6 +54,7 @@
     {
       "id": "J-WORK-ITEM",
       "title": "工作项、评审请求与合并",
+      "core": true,
       "actors": ["用户", "主题会话", "reviewer 会话"],
       "preconditions": ["主题在独立分支上产生工作项", "用户要求评审或合并"],
       "steps": [
@@ -71,6 +76,7 @@
     {
       "id": "J-INBOX",
       "title": "收件箱请求的处理",
+      "core": true,
       "actors": ["用户", "master 会话"],
       "preconditions": ["项目活动产生了授权、提问、计划或用户评审请求"],
       "steps": [

@@ -38,7 +38,14 @@ import {
 } from './invariant-rules.mjs'
 import { rowsProblems } from './invariant-checks.mjs'
 import { computedInvariantStatus } from './invariant-evidence.mjs'
-import { coverageProblems, environmentProblems, journeyList, journeysProblems } from './invariant-journeys.mjs'
+import {
+  coreJourneyEvidenceProblems,
+  coverageProblems,
+  environmentProblems,
+  journeyList,
+  journeysProblems,
+  manifestJourneyProblems,
+} from './invariant-journeys.mjs'
 
 // ---------------------------------------------------------------------------
 // status agreement
@@ -575,6 +582,7 @@ export function invariantCatalogProblems({
   }
   const invariantById = byId(catalog.invariants)
   const journeyById = byId(journeyList(journeys))
+  addProblems(problems, manifestJourneyProblems(manifest, new Set(journeyById.keys())))
   const ctx = {
     keylessIds: keylessScenarioIds(manifest),
     scenarioEnvs: scenarioEnvironments(manifest),
@@ -590,6 +598,7 @@ export function invariantCatalogProblems({
   }
   const ids = { invariants: new Set(), knownJourneys: new Set(journeyById.keys()), checkIds: new Set(), reproductionIds: new Set(), ctx }
   addProblems(problems, invariantsProblems(catalog.invariants, ids))
+  addProblems(problems, coreJourneyEvidenceProblems(journeyList(journeys), catalog.invariants, manifest))
   const journeyState = { seen: new Set(), knownInvariants: invariantById, envIds: env.ids, sourceFiles, ctx }
   addProblems(problems, journeysProblems(journeys, journeyState))
   addProblems(problems, coverageProblems({ invariantById, journeyById, sourceFiles }))

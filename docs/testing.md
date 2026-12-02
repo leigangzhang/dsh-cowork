@@ -19,13 +19,13 @@ One home for how dsh-cowork decides that something is verified.
 | Local build gate | Heavy lane | `typecheck`, `build`, host smoke, browser, keyless E2E, transcript snapshot, and observational host-bash | Every affected same-repo PR after CI; non-docs PRs need it for `gate-artifact` |
 | Derived gate | GitHub Actions `gate-artifact` status (required) | Review, `pr-gate`, current-main identity; `gate-artifact-v2` is display-only | Report mode uses legacy; block uses v2 + pre-merge. |
 
-A same-process value is not evidence for a cross-process claim: session waking, workspace attach, and worktree merge need a real DSH run; host smoke proves loading.
+A same-process value cannot prove a cross-process claim: session waking, workspace attach, and worktree merge need a real DSH run; host smoke only proves loading.
 
 ## Verification contract
 
-Promises live in the [invariant catalog](../tests/acceptance/invariants.json): severity, owner, decisions, journeys, `reach`, checks, and reproductions. [journeys.json](../tests/acceptance/journeys.json) maps each user path to the source globs it covers; every `src/**` file belongs to one. `reach` names the lanes a promise needs. [verify-invariants.mjs](../tools/verify-invariants.mjs), run by `npm run check`, applies [invariant-catalog.mjs](../tools/invariant-catalog.mjs): two-way journey links, unique ids, source coverage, evidence-computed status, decision references, and the `## Invariant impact` section. `npm run check:self-test` proves a counterexample per rule. A promise `holds` only when every check passes with a passed negative control; `violated` needs a reproduction that still reproduces. `unit` and `seam` controls are `mutation` meta-tests; other lanes use lane-owned `fault`s. A `transcript:<suite>#<claim>` reference resolves only to [suites.mjs](../tests/acceptance/transcripts/suites.mjs), and snapshot changes need a decision record citing INV-COST-1 or INV-COMM-1.
+Promises live in the [invariant catalog](../tests/acceptance/invariants.json): severity, owner, decisions, journeys, `reach`, checks, and reproductions. [journeys.json](../tests/acceptance/journeys.json) maps each user path to the source globs it covers; every `src/**` file belongs to one. Every e2e scenario declares the journeys it executes. A `core: true` journey names `default` and owns a check or reproduction whose scenario is keyless, in a default-fidelity environment, and lists it. `reach` names the lanes a promise needs. [verify-invariants.mjs](../tools/verify-invariants.mjs), run by `npm run check`, applies [invariant-catalog.mjs](../tools/invariant-catalog.mjs): two-way journey links, unique ids, source coverage, evidence-computed status, decision references, and `## Invariant impact`; `npm run check:self-test` proves a counterexample per rule. A promise `holds` only when every check passes with a passed negative control; `violated` needs a reproduction that still reproduces. `unit` and `seam` controls are `mutation` meta-tests; other lanes use lane-owned `fault`s. A `transcript:<suite>#<claim>` reference resolves only to [suites.mjs](../tests/acceptance/transcripts/suites.mjs); a snapshot change needs a decision record citing INV-COST-1 or INV-COMM-1.
 
-[environments.json](../tests/acceptance/environments.json) registers each environment: `fidelity` (`default`, `variant`, or `test-only`), a `reason` for anything not default or without a fixture, and its fixture factory. `holds` needs passing checks in a `default`-fidelity environment, so variant or test-only evidence cannot carry a promise alone.
+[environments.json](../tests/acceptance/environments.json) registers each environment: `fidelity` (`default`, `variant`, `test-only`), a `reason` unless default with a fixture, and its fixture factory. `holds` needs a passing check in a default-fidelity environment; variant or test-only evidence cannot carry a promise alone.
 
 [release.json](../tests/acceptance/evidence/release.json) is the only release evidence source. `npm run evidence:record` rebuilds `lib/` in the release build mode from a clean worktree; `npm run verify:evidence` binds it to HEAD, the diff, the `tests/e2e` catalog, and the tarball, rejecting later changes outside evidence-only paths (`docs/`, `.agents/notes/`, `tests/acceptance/evidence/`). It proves tree identity, not recorder execution. `npm run check` validates structure; a code PR may carry stale evidence, the release lane cannot. Transcript capture is not release evidence of its own: it feeds claims and the snapshot drift check.
 
@@ -35,7 +35,7 @@ Coverage discovery is mechanical: `npm run check` requires a reviewed floor for 
 
 `npm run coverage:gaps -- --base <verified-base>` reuses reports whose gate-artifact identity matches, otherwise runs the layered lane, then prints changed uncovered lines and public keys absent from scenario `covers`. It writes only gitignored data; heavy posts the bounded report observationally ([runbook](heavy-runner.md)).
 
-A new interactive surface names its browser scenario in the owning test or review evidence. Review judges assertion meaning, negative controls, mocks, and unrun lanes. Docs-only changes are exempt; every other PR needs a head-bound `heavy-gate`.
+A new interactive surface names its browser scenario in the owning test or review evidence. Review judges meaning, controls, mocks, and unrun lanes. Docs-only changes are exempt; every other PR needs a head-bound `heavy-gate`.
 
 ## Commands
 
@@ -65,7 +65,7 @@ npm run gate-artifact -- --base <verified-base>  # record gate identity
 
 Both commands discover `tests/**/*.test.mjs` through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 
-`test:coverage` runs each file in its own process and merges LCOV by union; [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt list.
+`test:coverage` runs each file in its own process and merges LCOV by union; [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt.
 
 Each source file has one owner: `unit`, `browser`, or `dev`. `notice.tsx` stays blocked until `ctx.sessionNotices` exists (KI-40); type-only files need no report; a runtime file no test loads fails.
 
@@ -75,7 +75,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 `test:coverage:layered` rebuilds `lib/`, binds both lanes to one `gate-artifact`, and rejects missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation. Standalone `test:browser` is diagnostic.
 
-`lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; a stale build is not detected by a source hash.
+`lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; no source hash detects a stale build.
 
 `test:host-smoke` uses a temporary `DSH_HOME`, npm cache, and port. Missing `dsh` skips; `DSH_HOST_SMOKE_STRICT=1` is fatal.
 
@@ -96,12 +96,12 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 ## Blocking and observational lanes
 
-- Blocking: `npm test`, `npm run test:coverage`, `npm run typecheck`, `npm run build`, `npm run test:host-smoke` for package/bundle changes, and `npm run transcripts:check` in the heavy lane. `npm run test:coverage:layered` blocks delivery and merge: a missing lane, incomplete surface, or file below its floor is red.
-- Release-blocking: the keyless and transcript lanes' committed evidence. Observational: `test:e2e:live`, `test:e2e:bash`, and standalone browser; they never decide delivery or constitute release evidence.
+- Blocking: `npm test`, `test:coverage`, `typecheck`, `build`, `test:host-smoke` for package/bundle changes, and `transcripts:check` in the heavy lane. `test:coverage:layered` blocks delivery and merge: a missing lane, incomplete surface, or file below its floor is red.
+- Release-blocking: keyless and transcript committed evidence. Observational: `test:e2e:live`, `test:e2e:bash`, standalone browser; none decides delivery or is release evidence.
 
 ## Flake policy
 
-A flaky test is not fixed by a longer timeout, a retry, or a weaker assertion: find the state dependency and synchronize on it. Only a transient external-provider failure may be retried at that boundary.
+A flaky test is not fixed by a longer timeout, retry, or weaker assertion: find the state dependency and synchronize on it. Only a transient provider failure may be retried there.
 
 ## Evidence per change
 
@@ -118,4 +118,4 @@ First run `npm run change-scope -- --base <verified-base>` and record the identi
 - `tools/fallow-health-baseline.json`, `.fallowrc.jsonc` → `fallow:health` (zero new findings) and `fallow:audit -- --base <verified-base>` (zero introduced or worsened); the PR `code-health` job asserts both counters with [scripts/ci/fallow-gate.mjs](../scripts/ci/fallow-gate.mjs). Refresh the baseline only in a dedicated maintenance PR naming the CLI version and HEAD.
 - `AGENTS.md`, `docs/*` → `npm run check` and read the changed section as its reader.
 
-A delivery is not verified unless the report names the commands that ran and what did not run.
+A delivery is unverified unless the report names the commands that ran and those that did not.

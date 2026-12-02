@@ -101,6 +101,124 @@ function toolEvents(id, name, input) {
 const ROUTING_REPLY = '{"topicId":null,"confidence":0.4}'
 
 /**
+ * The tool results the latest request message carried.
+ *
+ * @param {object} last Latest message, if any.
+ * @param {Map<string, string>} toolNames Tool-use id to tool name.
+ * @returns {object[]} Recorded tool results.
+ */
+function recordedToolResults(last, toolNames) {
+  return (last?.content ?? [])
+    .filter((block) => block?.type === 'tool_result')
+    .map((block) => ({
+      toolName: toolNames.get(block.tool_use_id) ?? 'unknown',
+      toolUseId: block.tool_use_id,
+      isError: block.is_error === true,
+      text: flattenContent(block.content),
+    }))
+}
+
+/**
+ * The wire reasoning effort the agent loop resolved.
+ *
+ * @param {object} payload Parsed Messages request body.
+ * @returns {string} The effort value, empty when the request carries none.
+ */
+function recordedEffort(payload) {
+  if (typeof payload.output_config?.effort === 'string') return payload.output_config.effort
+  return payload.thinking?.type === 'disabled' ? 'off' : ''
+}
+
+/**
+ * Build the ledger record for one scripted request.
+ *
+ * @param {object} payload Parsed Messages request body.
+ * @param {import('node:http').IncomingMessage} request The provider request.
+ * @param {{ index: number, toolNames: Map<string, string>, prompt: string }} context Ledger position, tool-name map, and latest user text.
+ * @returns {object} The record retained in `calls`.
+ */
+function requestRecordOf(payload, request, context) {
+  const system = typeof payload.system === 'string' ? payload.system : ''
+  const last = (payload.messages ?? []).at(-1)
+  return {
+    index: context.index,
+    sessionId: String(request.headers['x-deepseek-harness-session-id'] ?? ''),
+    role: requestRole(system),
+    // The wire model and effort prove which selection the agent loop resolved;
+    // a scenario can assert inheritance from the Session.
+    model: typeof payload.model === 'string' ? payload.model : '',
+    effort: recordedEffort(payload),
+    compact: request.headers['x-deepseek-harness-compact'] === '1',
+    prompt: context.prompt.slice(0, 500),
+    toolResults: recordedToolResults(last, context.toolNames),
+    tools: (payload.tools ?? []).map((definition) => definition.name),
+    reply: null,
+    error: null,
+    system,
+    toolDefinitions: payload.tools,
+  }
+}
+
+/**
+ * Resolve the reply for one recorded request.
+ *
+ * The routing fallback is a plugin-internal call with no preset persona; it is
+ * answered before a scenario handler can shadow the JSON.
+ *
+ * @param {{ handler: object | null, errors: Error[], record: object, prompt: string }} context Handler, failure sink, record, and full prompt.
+ * @returns {{ tool?: { name: string, input: object }, text?: string }} The scripted reply.
+ */
+function scriptedReply(context) {
+  const { record } = context
+  let reply = null
+  try {
+    if (record.system.includes('routing fallback of a cowork master session')) reply = text(ROUTING_REPLY)
+    else if (context.handler !== null) {
+      reply = context.handler({
+        role: record.role,
+        sessionId: record.sessionId,
+        prompt: context.prompt,
+        toolResults: record.toolResults,
+        tools: record.tools,
+        index: record.index,
+      })
+    }
+  } catch (error) {
+    record.error = error instanceof Error ? error.message : String(error)
+    context.errors.push(error instanceof Error ? error : new Error(String(error)))
+  }
+  if (reply === null || reply === undefined) reply = record.toolResults.length > 0 ? text('Done.') : text('Acknowledged.')
+  return reply
+}
+
+/**
+ * Write one scripted reply unless the client already closed the response.
+ *
+ * @param {import('node:http').ServerResponse} response Response to the provider.
+ * @param {object} record The retained record, updated with the reply.
+ * @param {{ tool?: { name: string, input: object }, text?: string }} reply The reply.
+ * @param {Map<string, string>} toolNames Tool-use id to tool name.
+ * @returns {void}
+ */
+function writeScriptedReply(response, record, reply, toolNames) {
+  if (response.destroyed || response.writableEnded) return
+  response.writeHead(200, {
+    'content-type': 'text/event-stream',
+    'cache-control': 'no-cache',
+    connection: 'keep-alive',
+  })
+  if (reply.tool === undefined) {
+    record.reply = { text: String(reply.text ?? '') }
+    response.end(textEvents(String(reply.text ?? '')))
+    return
+  }
+  const id = `toolu_${randomUUID()}`
+  toolNames.set(id, reply.tool.name)
+  record.reply = { tool: reply.tool.name, input: reply.tool.input }
+  response.end(toolEvents(id, reply.tool.name, reply.tool.input))
+}
+
+/**
  * Start one scripted provider on a random loopback port.
  *
  * Every recorded call also keeps the raw system prompt and tool definitions: the
@@ -122,6 +240,11 @@ export async function startScriptedModel() {
   const toolNames = new Map()
   let handler = null
   let closed = false
+  // A scenario can hold one matching request open. The reviewer-abort scenario
+  // needs a real in-flight turn it can cancel through the host; the hold is the
+  // harness boundary, not product behaviour.
+  let holdPredicate = null
+  const heldReplies = []
 
   const server = createServer((request, response) => {
     let body = ''
@@ -136,79 +259,18 @@ export async function startScriptedModel() {
       } catch {
         payload = {}
       }
-      const sessionId = String(request.headers['x-deepseek-harness-session-id'] ?? '')
-      const system = typeof payload.system === 'string' ? payload.system : ''
-      const role = requestRole(system)
       const prompt = latestUserText(payload.messages)
-      const last = (payload.messages ?? []).at(-1)
-      const toolResults = (last?.content ?? [])
-        .filter((block) => block?.type === 'tool_result')
-        .map((block) => ({
-          toolName: toolNames.get(block.tool_use_id) ?? 'unknown',
-          toolUseId: block.tool_use_id,
-          isError: block.is_error === true,
-          text: flattenContent(block.content),
-        }))
-      const requestRecord = {
-        index: calls.length,
-        sessionId,
-        role,
-        // The wire model and reasoning effort prove which selection the agent
-        // loop resolved; a scenario can assert inheritance from the Session.
-        model: typeof payload.model === 'string' ? payload.model : '',
-        effort: typeof payload.output_config?.effort === 'string'
-          ? payload.output_config.effort
-          : (payload.thinking?.type === 'disabled' ? 'off' : ''),
-        compact: request.headers['x-deepseek-harness-compact'] === '1',
-        prompt: prompt.slice(0, 500),
-        toolResults,
-        tools: (payload.tools ?? []).map((definition) => definition.name),
-        reply: null,
-        error: null,
-        system,
-        toolDefinitions: payload.tools,
-      }
-      calls.push(requestRecord)
-
-      let reply = null
-      try {
-        // The routing fallback is a plugin-internal call with no preset
-        // persona; answer it before a scenario handler can shadow the JSON.
-        if (system.includes('routing fallback of a cowork master session')) {
-          reply = text(ROUTING_REPLY)
-        } else if (handler !== null) {
-          reply = handler({
-            role,
-            sessionId,
-            prompt,
-            toolResults,
-            tools: requestRecord.tools,
-            index: requestRecord.index,
-          })
-        }
-      } catch (error) {
-        requestRecord.error = error instanceof Error ? error.message : String(error)
-        errors.push(error instanceof Error ? error : new Error(String(error)))
-      }
-      if (reply === null || reply === undefined) {
-        reply = toolResults.length > 0 ? text('Done.') : text('Acknowledged.')
-      }
-
-      response.writeHead(200, {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-      })
-      if (reply.tool !== undefined) {
-        const id = `toolu_${randomUUID()}`
-        toolNames.set(id, reply.tool.name)
-        requestRecord.reply = { tool: reply.tool.name, input: reply.tool.input }
-        response.end(toolEvents(id, reply.tool.name, reply.tool.input))
+      const record = requestRecordOf(payload, request, { index: calls.length, toolNames, prompt })
+      calls.push(record)
+      const reply = scriptedReply({ handler, errors, record, prompt })
+      const finish = () => writeScriptedReply(response, record, reply, toolNames)
+      if (holdPredicate !== null && holdPredicate(record)) {
+        heldReplies.push(finish)
         return
       }
-      requestRecord.reply = { text: String(reply.text ?? '') }
-      response.end(textEvents(String(reply.text ?? '')))
+      finish()
     })
+    response.on('error', () => {})
   })
 
   await new Promise((resolveListen, rejectListen) => {
@@ -218,6 +280,13 @@ export async function startScriptedModel() {
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('scripted model did not get a TCP address')
 
+  /** Answer every held request; a scenario calls this after cancelling. */
+  function releaseHold() {
+    holdPredicate = null
+    const pending = heldReplies.splice(0)
+    for (const finish of pending) finish()
+  }
+
   return {
     origin: `http://127.0.0.1:${address.port}`,
     calls,
@@ -225,7 +294,18 @@ export async function startScriptedModel() {
     setHandler(next) {
       handler = next
     },
+    /**
+     * Hold every request the predicate matches until the returned release
+     * function runs. The request stays recorded with `reply: null`, which lets
+     * a scenario observe a real turn that is still in flight.
+     */
+    hold(predicate = () => true) {
+      holdPredicate = predicate
+      return releaseHold
+    },
+    releaseHold,
     reset() {
+      releaseHold()
       handler = null
       calls.length = 0
       errors.length = 0
@@ -234,7 +314,10 @@ export async function startScriptedModel() {
     close() {
       if (closed) return Promise.resolve()
       closed = true
-      return new Promise((resolveClose) => server.close(() => resolveClose()))
+      releaseHold()
+      const finished = new Promise((resolveClose) => server.close(() => resolveClose()))
+      server.closeAllConnections?.()
+      return finished
     },
   }
 }
