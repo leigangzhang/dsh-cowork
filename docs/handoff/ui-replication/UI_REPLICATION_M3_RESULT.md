@@ -26,7 +26,7 @@ Status: result（2026-11-28；M3 实施记录。规则本体见 [review-acceptan
 | 命令 | `npm run test:e2e -- --record` |
 | 结果 | `PASS e2e: 6 scenarios, 153 checks, plugin 0.2.0 on DSH 0.2.1-rc.2` |
 | 记录头 | `artifact.head = 77f4ffa`，`dirty = false`（录制时工作区干净） |
-| 提交 | [tests/e2e/evidence/0.2.0.json](../../../tests/e2e/evidence/0.2.0.json) |
+| 提交 | `tests/e2e/evidence/0.2.0.json`（V3 已删除该旧证据文件） |
 
 ## 3 验证
 

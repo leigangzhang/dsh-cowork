@@ -5,6 +5,8 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from '../../tools/invariant-catalog.mjs'
 import { registersTest } from '../../tools/invariant-rules.mjs'
+import { scenarioCheckLedger } from '../e2e/support/checks.mjs'
+import { FAULTS } from '../e2e/support/faults.mjs'
 import {
   invariantSelfTestCases,
   syntheticInvariantContract,
@@ -62,11 +64,22 @@ function noteRecords() {
 
 /** The real repository contract, assembled the same way the CLI assembles it. */
 function repositoryInput() {
+  const manifest = JSON.parse(read('tests/e2e/manifest.json'))
+  let evidence = null
+  try {
+    evidence = JSON.parse(read('tests/acceptance/evidence/release.json'))
+  } catch {
+    // The evidence contract reports the missing file; this test still proves
+    // the rest of the catalog rules.
+  }
   return {
     catalog: JSON.parse(read('tests/acceptance/invariants.json')),
     journeys: JSON.parse(read('tests/acceptance/journeys.json')),
     environments: JSON.parse(read('tests/acceptance/environments.json')),
-    manifest: JSON.parse(read('tests/e2e/manifest.json')),
+    manifest,
+    scenarioChecks: scenarioCheckLedger({ scenarioIds: manifest.scenarios.map((scenario) => scenario.id), readText: read }).ledger,
+    faults: FAULTS,
+    evidence,
     notes: noteRecords(),
     templates: ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md']
       .map((path) => ({ path, text: read(path) })),
@@ -78,26 +91,18 @@ function repositoryInput() {
 }
 
 test('the repository verification contract is green', () => {
-  const { problems, legacy } = invariantCatalogProblems(repositoryInput())
-  assert.deepEqual(problems, [])
-  assert.deepEqual(legacy, [
-    'e2e:master-chain',
-    'e2e:review-merge',
-    'e2e:review-revision',
-    'e2e:topic-panel',
-  ])
+  assert.deepEqual(invariantCatalogProblems(repositoryInput()), [])
 })
 
 test('the unmutated synthetic contract is green', () => {
-  const { problems } = invariantCatalogProblems(syntheticInvariantContract())
-  assert.deepEqual(problems, [])
+  assert.deepEqual(invariantCatalogProblems(syntheticInvariantContract()), [])
 })
 
 test('every contract rule rejects its synthetic counterexample', () => {
   const cases = invariantSelfTestCases()
   assert.ok(cases.length >= 60, `expected a negative control per rule, found ${cases.length}`)
   for (const testCase of cases) {
-    const { problems } = invariantCatalogProblems(syntheticInvariantContract(testCase.mutate))
+    const problems = invariantCatalogProblems(syntheticInvariantContract(testCase.mutate))
     assert.ok(
       problems.some((problem) => testCase.pattern.test(problem)),
       `${testCase.name} did not go red: ${JSON.stringify(problems)}`,

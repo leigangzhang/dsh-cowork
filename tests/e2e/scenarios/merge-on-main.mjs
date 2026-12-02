@@ -19,8 +19,6 @@ const FILE_NAME = 'e2e-merge-on-main.txt'
 const FILE_CONTENT = 'reviewed by the keyless E2E lane, still unmergeable'
 const REVIEW_SUMMARY = 'The reviewed commit adds the expected E2E file.'
 const INTENT = 'Prove accepted work cannot reach main'
-/** The refusal check's name; the invariant reproduction cites it as evidence. */
-export const MERGE_REFUSED_CHECK = 'merge into main is refused and main does not move'
 
 /** State the scripted turns share; filled by the steps below. */
 function initialScriptState() {
@@ -194,7 +192,11 @@ async function refuseMerge(ctx, masterId, state) {
     { expectOk: false, acceptError: true },
   )
   const refusal = mergeAttempt.payload?.error
-  ctx.check(MERGE_REFUSED_CHECK, mergeAttempt.payload?.ok === false, String(mergeAttempt.payload?.ok))
+  ctx.check(
+    'merge into main is refused and main does not move',
+    mergeAttempt.payload?.ok === false,
+    `${String(refusal?.code)}: ${String(refusal?.message)}`,
+  )
   ctx.check('the refusal is the protected-branch rule', refusal?.code === 'checkout/protected-branch', String(refusal?.code))
   ctx.check('the refusal names main', /protected branch main/.test(String(refusal?.message)), String(refusal?.message))
 }

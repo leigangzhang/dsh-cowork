@@ -13,10 +13,62 @@ import { text, tool } from '../support/scripted-model.mjs'
 
 export const topicPanelId = 'topic-panel'
 
+/** Faults this scenario can inject at the panel-network boundary. */
+export const topicPanelFaults = ['inbox-four-kinds']
+
 const TOPIC_INTENT = 'Build the panel E2E topic'
 const TOPIC_BRIEF = 'Panel E2E brief.'
 const REPORT_SUMMARY = 'Progress from the keyless E2E topic'
 const MOVE_INTENT = 'move the routed panel intent'
+
+/**
+ * Move the scenario topic onto the target topic and assert the aliases.
+ *
+ * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {string} masterId Master session id.
+ * @param {string} topicId Source topic id.
+ * @param {string} targetTopicId Target topic id.
+ * @param {string} intent Intent to move.
+ * @returns {Promise<void>}
+ */
+async function moveScenarioTopic(ctx, masterId, topicId, targetTopicId, intent) {
+  const moved = await ctx.panelPost('/api/cowork.route.move', {
+    sessionId: masterId,
+    fromTopicId: topicId,
+    toTopicId: targetTopicId,
+    intent,
+  })
+  ctx.check('POST route.move returns 200', moved.status === 200, String(moved.status))
+  const movedTarget = (await ctx.index())?.topics.find((topic) => topic.topicId === targetTopicId)
+  ctx.check(
+    'route.move appended the intent tokens to the target aliases',
+    ['routed', 'panel', 'intent'].every((token) => movedTarget?.aliases?.includes(token)),
+    JSON.stringify(movedTarget?.aliases),
+  )
+}
+
+/**
+ * The four inbox-kind checks, with the aggregate first so a faulted kind fails
+ * at the named composite check rather than at a per-kind assertion.
+ *
+ * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {object} results Panel responses and handled flags.
+ * @returns {void}
+ */
+function inboxKindChecks(ctx, results) {
+  const handled = {
+    authorization: results.handledAuthorization,
+    question: results.handledQuestion,
+    plan: results.handledPlan,
+    review: results.handledReview,
+  }
+  ctx.check('the panel handled all four inbox kinds', Object.values(handled).every(Boolean), JSON.stringify(handled))
+  ctx.check('POST authorization.resolve returns 200', results.allow.status === 200, String(results.allow.status))
+  ctx.check('the authorization decision is recorded', results.handledAuthorization, JSON.stringify(results.allow.body).slice(0, 300))
+  ctx.check('POST inbox.resolve skips the question', results.handledQuestion, JSON.stringify(results.skipped.body?.item?.status))
+  ctx.check('POST inbox.resolve approves the plan', results.handledPlan, JSON.stringify(results.approved.body?.item?.status))
+  ctx.check('POST inbox.resolve passes the user review', results.handledReview, JSON.stringify(results.passed.body?.item?.status))
+}
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runTopicPanel(ctx) {
@@ -154,8 +206,7 @@ export async function runTopicPanel(ctx) {
     requestId: authorizationId,
     decision: 'allow',
   })
-  ctx.check('POST authorization.resolve returns 200', allow.status === 200, String(allow.status))
-  ctx.check('the authorization decision is recorded', allow.body?.ok === true && allow.body?.decision === 'allow', JSON.stringify(allow.body).slice(0, 300))
+  const handledAuthorization = allow.status === 200 && allow.body?.decision === 'allow'
   const unblocked = await ctx.waitUntil('the topic to unblock', async () => {
     const topic = (await ctx.index())?.topics.find((entry) => entry.topicId === topicId)
     return topic?.blocked === false ? topic : undefined
@@ -174,7 +225,7 @@ export async function runTopicPanel(ctx) {
   ctx.check('the inbox lists the pending question', inboxQuestion.status === 200
     && inboxQuestion.body?.items?.some((item) => item.requestId === questionId && item.requestKind === 'question' && item.status === 'pending'), String(inboxQuestion.status))
   const skipped = await ctx.panelPost('/api/cowork.inbox.resolve', { sessionId: masterId, requestId: questionId, action: 'skip' })
-  ctx.check('POST inbox.resolve skips the question', skipped.status === 200 && skipped.body?.item?.status === 'skipped', JSON.stringify(skipped.body?.item?.status))
+  const handledQuestion = skipped.status === 200 && skipped.body?.item?.status === 'skipped'
   await ctx.client.waitIdle(topicId, {})
 
   const plan = await ctx.promptForTool(
@@ -185,7 +236,7 @@ export async function runTopicPanel(ctx) {
   const planId = plan.payload?.requestId
   ctx.check('request_plan returned a request id', typeof planId === 'string', String(planId))
   const approved = await ctx.panelPost('/api/cowork.inbox.resolve', { sessionId: masterId, requestId: planId, action: 'approve' })
-  ctx.check('POST inbox.resolve approves the plan', approved.status === 200 && approved.body?.item?.status === 'approved', JSON.stringify(approved.body?.item?.status))
+  const handledPlan = approved.status === 200 && approved.body?.item?.status === 'approved'
   await ctx.client.waitIdle(topicId, {})
 
   const userReview = await ctx.promptForTool(
@@ -196,7 +247,7 @@ export async function runTopicPanel(ctx) {
   const userReviewId = userReview.payload?.requestId
   ctx.check('user_review_request returned a request id', typeof userReviewId === 'string', String(userReviewId))
   const passed = await ctx.panelPost('/api/cowork.inbox.resolve', { sessionId: masterId, requestId: userReviewId, action: 'pass' })
-  ctx.check('POST inbox.resolve passes the user review', passed.status === 200 && passed.body?.item?.status === 'passed', JSON.stringify(passed.body?.item?.status))
+  const handledReview = passed.status === 200 && passed.body?.item?.status === 'passed'
   await ctx.client.waitIdle(topicId, {})
 
   const activity = await ctx.panelGet(`/api/cowork.activity?sessionId=${encodeURIComponent(masterId)}`)
@@ -205,19 +256,7 @@ export async function runTopicPanel(ctx) {
   ctx.check('GET cowork.topic returns 200', topicRead.status === 200 && topicRead.body?.ok === true, String(topicRead.status))
   ctx.check('GET cowork.topic names the scenario topic', topicRead.body?.topic?.topicId === topicId, String(topicRead.body?.topic?.topicId))
 
-  const moved = await ctx.panelPost('/api/cowork.route.move', {
-    sessionId: masterId,
-    fromTopicId: topicId,
-    toTopicId: targetTopicId,
-    intent: MOVE_INTENT,
-  })
-  ctx.check('POST route.move returns 200', moved.status === 200, String(moved.status))
-  const movedTarget = (await ctx.index())?.topics.find((topic) => topic.topicId === targetTopicId)
-  ctx.check(
-    'route.move appended the intent tokens to the target aliases',
-    ['routed', 'panel', 'intent'].every((token) => movedTarget?.aliases?.includes(token)),
-    JSON.stringify(movedTarget?.aliases),
-  )
+  await moveScenarioTopic(ctx, masterId, topicId, targetTopicId, MOVE_INTENT)
 
   const archived = await ctx.panelPost('/api/cowork.topic.resolve', { sessionId: masterId, topicId })
   ctx.check('POST topic.resolve archives the topic', archived.status === 200 && archived.body?.topic?.status === 'resolved', String(archived.body?.topic?.status))
@@ -258,6 +297,17 @@ export async function runTopicPanel(ctx) {
   await ctx.waitUntil('the replacement topic brief', () =>
     ctx.model.calls.slice(marker).find((call) => call.sessionId === replacementId && call.role === 'topic'))
   await ctx.client.waitIdle(replacementId, {})
+
+  inboxKindChecks(ctx, {
+    allow,
+    skipped,
+    approved,
+    passed,
+    handledAuthorization,
+    handledQuestion,
+    handledPlan,
+    handledReview,
+  })
 
   const status = await ctx.promptForTool(masterId, 'Call cowork_project_status exactly once with no arguments.', 'cowork_project_status')
   const statuses = (status.payload?.topics ?? []).map((topic) => topic.status)

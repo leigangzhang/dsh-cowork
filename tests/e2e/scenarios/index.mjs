@@ -13,12 +13,12 @@ import { artifactRecoveryId, runArtifactRecovery } from './artifact-recovery.mjs
 import { hostRestartId, runHostRestart } from './host-restart.mjs'
 import { liveArtifactChainId, runLiveArtifactChain, timeoutMs as liveArtifactChainTimeoutMs } from './live-artifact-chain.mjs'
 import { liveMasterChainId, runLiveMasterChain, timeoutMs as liveMasterChainTimeoutMs } from './live-master-chain.mjs'
-import { masterChainId, runMasterChain } from './master-chain.mjs'
+import { masterChainFaults, masterChainId, runMasterChain } from './master-chain.mjs'
 import { mergeOnMainId, runMergeOnMain } from './merge-on-main.mjs'
-import { reviewMergeId, runReviewMerge } from './review-merge.mjs'
-import { reviewRevisionId, runReviewRevision } from './review-revision.mjs'
+import { reviewMergeFaults, reviewMergeId, runReviewMerge } from './review-merge.mjs'
+import { reviewRevisionFaults, reviewRevisionId, runReviewRevision } from './review-revision.mjs'
 import { topicBashId, runTopicBash } from './topic-bash.mjs'
-import { topicPanelId, runTopicPanel } from './topic-panel.mjs'
+import { topicPanelFaults, topicPanelId, runTopicPanel } from './topic-panel.mjs'
 
 /**
  * Every scenario module, keyed by the id the manifest declares.
@@ -32,10 +32,10 @@ export const SCENARIOS = new Map([
   [hostRestartId, { id: hostRestartId, run: runHostRestart }],
   [liveArtifactChainId, { id: liveArtifactChainId, run: runLiveArtifactChain, timeoutMs: liveArtifactChainTimeoutMs }],
   [liveMasterChainId, { id: liveMasterChainId, run: runLiveMasterChain, timeoutMs: liveMasterChainTimeoutMs }],
-  [masterChainId, { id: masterChainId, run: runMasterChain }],
+  [masterChainId, { id: masterChainId, run: runMasterChain, faults: masterChainFaults }],
   [mergeOnMainId, { id: mergeOnMainId, run: runMergeOnMain }],
-  [reviewMergeId, { id: reviewMergeId, run: runReviewMerge }],
-  [reviewRevisionId, { id: reviewRevisionId, run: runReviewRevision }],
+  [reviewMergeId, { id: reviewMergeId, run: runReviewMerge, faults: reviewMergeFaults }],
+  [reviewRevisionId, { id: reviewRevisionId, run: runReviewRevision, faults: reviewRevisionFaults }],
   [topicBashId, { id: topicBashId, run: runTopicBash }],
-  [topicPanelId, { id: topicPanelId, run: runTopicPanel }],
+  [topicPanelId, { id: topicPanelId, run: runTopicPanel, faults: topicPanelFaults }],
 ])

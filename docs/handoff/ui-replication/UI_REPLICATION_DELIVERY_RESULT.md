@@ -24,7 +24,7 @@ Status: delivery result（2026-11-28；本工作流的交付证据清单。阶�
 | M2 样式守卫与基线 | `fb9d71e`、`524ffd5`、`0600d53`、`0c3ef81` | [M2 结果](UI_REPLICATION_M2_RESULT.md) | [check-ui-style.mjs](../../../tools/check-ui-style.mjs)、[ui-style-baseline.json](../../../tools/ui-style-baseline.json)、`tests/guards/ui-style.test.mjs`、`client-style-guard` 接入 |
 | M3 评审与验收流程 | `77f4ffa` | [M3 结果](UI_REPLICATION_M3_RESULT.md) | ui skill 重写、code-review / pr-description / [agent-teams](../../agent-teams.md) 的 UI evidence 要求、review-acceptance 的矩阵与判红 |
 | M4 试点收口 | `1ff65bd` | [M4 结果](UI_REPLICATION_M4_RESULT.md) · [M4 交接](UI_REPLICATION_M4_HANDOFF.md) | design-baseline 回写、KI-65…KI-71、下一批 backlog B1–B5 |
-| E2E 证据重录 | `859b234`、`666ec23`、`60aabae`、`ed7fe2d` | 各阶段结果 §2/§验证 | [tests/e2e/evidence/0.2.0.json](../../../tests/e2e/evidence/0.2.0.json)（每次改 `.agents/skills/**` 或 `tools/**` 后的门禁必需项） |
+| E2E 证据重录 | `859b234`、`666ec23`、`60aabae`、`ed7fe2d` | 各阶段结果 §2/§验证 | `tests/e2e/evidence/0.2.0.json`（V3 已删除该旧证据文件）（每次改 `.agents/skills/**` 或 `tools/**` 后的门禁必需项） |
 
 ## 3 关键命令结果
 

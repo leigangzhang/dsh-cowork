@@ -14,7 +14,6 @@
  *   node tools/check-invariants.mjs --changed BASE  run only checks reading changed paths
  */
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +28,8 @@ import {
   selfTest as engineSelfTest,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
-import { collectSurfaceKeys, e2eEvidenceProblems, e2eManifestProblems } from './e2e-coverage.mjs'
+import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
+import { releaseEvidenceProblems } from './invariant-evidence.mjs'
 import {
   baselineProblems,
   componentViolations,
@@ -37,7 +37,6 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { catalogSha256 } from '../tests/e2e/support/catalog.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -171,48 +170,34 @@ async function e2eErrors() {
   const catalogs = e2eCatalogs()
   if (catalogs.error !== undefined) return [catalogs.error]
   const surfaceKeys = await collectSurfaceKeys()
-  const evidencePath = `tests/e2e/evidence/${catalogs.packageJson.version}.json`
-  const evidence = exists(evidencePath) ? readJsonCatalog(evidencePath) : { value: null }
-  if (evidence.error !== undefined) return [evidence.error]
-  const keylessScenarioIds = new Set(
-    (catalogs.manifest.scenarios ?? [])
-      .filter((scenario) => scenario?.mode === 'keyless')
-      .map((scenario) => scenario.id)
-      .filter((id) => typeof id === 'string'),
-  )
-  const head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
-  const headSha = head.status === 0 ? head.stdout.trim() : ''
-  const artifactHead = typeof evidence.value?.artifact?.head === 'string' ? evidence.value.artifact.head : ''
-  let evidenceHeadAncestor = false
-  let changedPathsSinceEvidenceHead = []
-  if (artifactHead !== '' && headSha !== '') {
-    if (artifactHead === headSha) {
-      evidenceHeadAncestor = true
-    } else {
-      evidenceHeadAncestor = spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', artifactHead, headSha]).status === 0
-      const diff = spawnSync('git', ['-C', root, 'diff', '--name-only', `${artifactHead}..${headSha}`], { encoding: 'utf8' })
-      if (diff.status === 0) changedPathsSinceEvidenceHead = diff.stdout.split('\n').filter(Boolean)
-    }
-  }
-  return [
-    ...e2eManifestProblems({
-      packageVersion: catalogs.packageJson.version,
-      manifest: catalogs.manifest,
-      debt: catalogs.debt,
-      surfaceKeys,
-      environments: catalogs.environments,
-    }),
-    ...e2eEvidenceProblems({
-      packageVersion: catalogs.packageJson.version,
-      evidence: evidence.value,
-      keylessScenarioIds,
-      testedHosts: Array.isArray(catalogs.manifest.host?.tested) ? catalogs.manifest.host.tested : [],
-      catalogSha256: await catalogSha256(resolve(root, 'tests/e2e')),
-      headSha,
-      evidenceHeadAncestor,
-      changedPathsSinceEvidenceHead,
-    }),
-  ]
+  return e2eManifestProblems({
+    packageVersion: catalogs.packageJson.version,
+    manifest: catalogs.manifest,
+    debt: catalogs.debt,
+    surfaceKeys,
+    environments: catalogs.environments,
+  })
+}
+
+/**
+ * The release evidence structure, bound to the catalog and package version.
+ *
+ * Freshness is `npm run verify:evidence`, not this check: a PR may legitimately
+ * carry stale evidence while it changes code, but a missing or malformed report
+ * is always a convention violation.
+ *
+ * @param {object} packageJson Parsed `package.json`.
+ * @returns {string[]} One message per violation.
+ */
+function evidenceErrors(packageJson) {
+  const report = readJsonCatalog('tests/acceptance/evidence/release.json')
+  const catalog = readJsonCatalog('tests/acceptance/invariants.json')
+  if (catalog.error !== undefined) return [catalog.error]
+  return releaseEvidenceProblems({
+    report: report.error === undefined ? report.value : null,
+    catalog: catalog.value,
+    packageVersion: packageJson.version,
+  })
 }
 
 function projectRuleErrors(config) {
@@ -614,24 +599,89 @@ const E2E_MANIFEST = {
   scenarios: [E2E_SCENARIO],
 }
 const E2E_DEBT = { entries: [] }
-const E2E_EVIDENCE = {
+const EVIDENCE_CHECK = {
+  id: 'a-unit',
+  lane: 'unit',
+  env: 'default',
+  state: 'passing',
+  description: 'd',
+  evidence: ['tests/a.test.mjs#a works'],
+  negativeControl: { kind: 'unit-mutation', description: 'd', expectedFailure: 'a works' },
+}
+const EVIDENCE_CATALOG = {
+  invariants: [{ id: 'INV-A-1', severity: 'high', status: 'holds', checks: [EVIDENCE_CHECK], reproductions: [] }],
+}
+const EVIDENCE_REPORT = {
   formatVersion: 1,
+  generatedAt: '2026-01-01T00:00:00.000Z',
+  command: 'npm run evidence:record',
+  headSha: 'a'.repeat(40),
+  baseSha: null,
+  diffSha256: 'b'.repeat(64),
+  porcelain: [],
+  artifactSha256: 'c'.repeat(64),
+  catalogSha256: 'd'.repeat(64),
   pluginVersion: '1.0.0',
   dshVersion: '1.0.0',
-  catalogSha256: 'c'.repeat(64),
-  result: 'pass',
-  artifact: { head: 'a'.repeat(40), dirty: false, tarballSha256: 'b'.repeat(64) },
-  scenarios: [{ id: 's1', mode: 'keyless', passed: true, checks: [{ name: 'c', passed: true }] }],
+  nodeVersion: 'v22.0.0',
+  commands: [{ command: 'npm test', exitCode: 0, startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z' }],
+  checks: [{
+    id: 'a-unit',
+    invariant: 'INV-A-1',
+    lane: 'unit',
+    env: 'default',
+    status: 'passing',
+    evidence: ['tests/a.test.mjs#a works'],
+    negativeControl: { kind: 'unit-mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
+  }],
+  reproductions: [],
+  live: null,
+  budgets: null,
+  notRun: [{ lane: 'live', reason: 'V8' }, { lane: 'budgets', reason: 'V8' }],
+  summary: {
+    invariants: { holds: 1, violated: 0, unverified: 0 },
+    bySeverity: {
+      critical: { holds: 0, violated: 0, unverified: 0 },
+      high: { holds: 1, violated: 0, unverified: 0 },
+      medium: { holds: 0, violated: 0, unverified: 0 },
+      low: { holds: 0, violated: 0, unverified: 0 },
+    },
+  },
 }
-const E2E_EVIDENCE_INPUT = {
-  packageVersion: '1.0.0',
-  evidence: E2E_EVIDENCE,
-  keylessScenarioIds: new Set(['s1']),
-  testedHosts: ['1.0.0'],
-  catalogSha256: 'c'.repeat(64),
-  headSha: 'a'.repeat(40),
-  evidenceHeadAncestor: true,
-  changedPathsSinceEvidenceHead: [],
+
+/** Release-evidence structure negative controls. */
+function releaseEvidenceSelfTestCases() {
+  const evaluate = (mutate) => {
+    const report = structuredClone(EVIDENCE_REPORT)
+    mutate(report)
+    return releaseEvidenceProblems({ report, catalog: EVIDENCE_CATALOG, packageVersion: '1.0.0' })
+  }
+  return [
+    {
+      name: 'release evidence: a missing report is red',
+      fail: () => releaseEvidenceProblems({ report: null, catalog: EVIDENCE_CATALOG, packageVersion: '1.0.0' })
+        .some((problem) => problem.includes('is missing')),
+    },
+    {
+      name: 'release evidence: a missing passing-check row is red',
+      fail: () => evaluate((report) => { report.checks = [] }).some((problem) => problem.includes('has no measured row')),
+    },
+    {
+      name: 'release evidence: a failed negative control is red',
+      fail: () => evaluate((report) => { report.checks[0].negativeControl.passed = false })
+        .some((problem) => problem.includes('negative control must pass')),
+    },
+    {
+      name: 'release evidence: a stale summary is red',
+      fail: () => evaluate((report) => { report.summary.invariants.holds = 0 })
+        .some((problem) => problem.includes('summary must equal')),
+    },
+    {
+      name: 'release evidence: a version mismatch is red',
+      fail: () => releaseEvidenceProblems({ report: EVIDENCE_REPORT, catalog: EVIDENCE_CATALOG, packageVersion: '2.0.0' })
+        .some((problem) => problem.includes('pluginVersion must be 2.0.0')),
+    },
+  ]
 }
 
 /** Evaluate one synthetic catalog; every file exists. */
@@ -671,23 +721,6 @@ function e2eSelfTestCases() {
       .some((problem) => problem.includes('tool:new')),
   },
   {
-    name: 'e2e evidence: a missing summary is red',
-    fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, evidence: null })
-      .some((problem) => problem.includes('is missing')),
-  },
-  {
-    name: 'e2e evidence: a failed scenario is red',
-    fail: () => e2eEvidenceProblems({
-      ...E2E_EVIDENCE_INPUT,
-      evidence: { ...E2E_EVIDENCE, scenarios: [{ ...E2E_EVIDENCE.scenarios[0], passed: false }] },
-    }).some((problem) => problem.includes('passed must be true')),
-  },
-  {
-    name: 'e2e evidence: a missing keyless scenario is red',
-    fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, keylessScenarioIds: new Set(['s1', 's2']) })
-      .some((problem) => problem.includes('has no recorded result')),
-  },
-  {
     name: 'e2e catalog: an unregistered scenario env is red',
     fail: () => e2eProblems({
       manifest: { ...E2E_MANIFEST, scenarios: [{ ...E2E_SCENARIO, env: 'elsewhere' }] },
@@ -707,26 +740,6 @@ function e2eSelfTestCases() {
     fail: () => e2eProblems({
       manifest: { ...E2E_MANIFEST, scenarios: [E2E_SCENARIO, { ...E2E_SCENARIO }] },
     }).some((problem) => problem.includes('repeats s1')),
-  },
-  {
-    name: 'e2e evidence: a changed catalog is red',
-    fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, catalogSha256: 'd'.repeat(64) })
-      .some((problem) => problem.includes('does not match the current tests/e2e catalog')),
-  },
-  {
-    name: 'e2e evidence: an untested host is red',
-    fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, testedHosts: ['2.0.0'] })
-      .some((problem) => problem.includes('is not in manifest.host.tested')),
-  },
-  {
-    name: 'e2e evidence: a non-ancestor head is red',
-    fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, headSha: 'd'.repeat(40), evidenceHeadAncestor: false })
-      .some((problem) => problem.includes('is not an ancestor of HEAD')),
-  },
-  {
-    name: 'e2e evidence: a later non-evidence change is red',
-    fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, headSha: 'd'.repeat(40), changedPathsSinceEvidenceHead: ['tests/e2e/manifest.json'] })
-      .some((problem) => problem.includes('runtime files outside tests/e2e/evidence/')),
   },
   ]
 }
@@ -881,6 +894,7 @@ function uiStyleSelfTestCases() {
 function projectSelfTest() {
   const cases = [
     ...e2eSelfTestCases(),
+    ...releaseEvidenceSelfTestCases(),
     {
       name: 'coverage contract: a browser-owned TSX without a reviewed floor is red',
       fail: () => browserFloorFileProblems(
@@ -1163,6 +1177,14 @@ if (!args.changed) {
     violations += catalogErrors.length
   } else {
     console.log('PASS e2e-catalog')
+  }
+  const evidenceContract = evidenceErrors(JSON.parse(read('package.json')))
+  if (evidenceContract.length > 0) {
+    console.log('FAIL release-evidence')
+    for (const error of evidenceContract) console.log(`  ${error}`)
+    violations += evidenceContract.length
+  } else {
+    console.log('PASS release-evidence')
   }
   const coverageContractErrors = coverageContractProblems(root)
   if (coverageContractErrors.length > 0) {

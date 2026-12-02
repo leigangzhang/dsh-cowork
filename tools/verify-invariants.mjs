@@ -18,12 +18,15 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from './invariant-catalog.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
+import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
+import { FAULTS } from '../tests/e2e/support/faults.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CATALOG = 'tests/acceptance/invariants.json'
 const JOURNEYS = 'tests/acceptance/journeys.json'
 const ENVIRONMENTS = 'tests/acceptance/environments.json'
 const MANIFEST = 'tests/e2e/manifest.json'
+const EVIDENCE = 'tests/acceptance/evidence/release.json'
 const NOTE_TEMPLATES = ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md']
 
 /** Read and parse one JSON file, throwing a path-bearing error. */
@@ -91,18 +94,45 @@ function productSourceFiles() {
   return walk(join(root, 'src'))
 }
 
+/**
+ * The static check ledger of every manifest scenario.
+ *
+ * A scenario module is `tests/e2e/scenarios/<id>.mjs`; a dynamic check name is
+ * a problem, not a silently missing entry.
+ *
+ * @param {object} manifest Parsed `tests/e2e/manifest.json`.
+ * @returns {Map<string, { names: Map<string, number>, problems: string[] }>} Ledger by scenario id.
+ */
+function scenarioLedger(manifest) {
+  const scenarioIds = (manifest.scenarios ?? []).map((scenario) => scenario.id)
+  return scenarioCheckLedger({ scenarioIds, readText: read }).ledger
+}
+
+/** The recorded release evidence, or null when the file is absent. */
+function readEvidence() {
+  try {
+    return readJson(EVIDENCE)
+  } catch {
+    return null
+  }
+}
+
 /** Run the repository contract check and return its problems. */
 function contractProblems() {
+  const manifest = readJson(MANIFEST)
   const input = {
     catalog: readJson(CATALOG),
     journeys: readJson(JOURNEYS),
     environments: readJson(ENVIRONMENTS),
-    manifest: readJson(MANIFEST),
+    manifest,
     notes: noteRecords(),
     templates: NOTE_TEMPLATES.map((path) => ({ path, text: read(path) })),
     sourceFiles: productSourceFiles(),
     fileExists,
     readText: read,
+    scenarioChecks: scenarioLedger(manifest),
+    faults: FAULTS,
+    evidence: readEvidence(),
     rawTexts: [read(CATALOG), read(JOURNEYS)],
   }
   return invariantCatalogProblems(input)
@@ -120,10 +150,9 @@ function selfTestMode() {
   process.exit(1)
 }
 
-/** Check the repository contract and print its migration list. */
+/** Check the repository contract. */
 function contractMode() {
-  const { problems, legacy } = contractProblems()
-  for (const ref of legacy) console.log(`NOTE legacy-evidence (V3 migration): ${ref}`)
+  const problems = contractProblems()
   if (problems.length === 0) {
     console.log('PASS invariant-catalog')
     console.log('verify-invariants: ok')

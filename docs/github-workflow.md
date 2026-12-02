@@ -30,7 +30,7 @@
 | 合并结果测试 | `Pre-Merge` 在 `pull_request_target` 中把当前 `main` 合到 PR HEAD，运行路径相关检查，并发布 `pre-merge` 检查 |
 | Base 前进 | 不更新 PR 分支；`Policy Base` 把旧 `gate-artifact` 写成 `pending`，并把 `gate-artifact-v2` 标成 `action_required`，维护者给 PR 加 `recheck` 标签后重新运行 pre-merge |
 | 本机扩展测试 | 同仓库 `agent/*` PR 在 CI 成功后自动运行，维护者也可加 `heavy` label 或手动 dispatch；docs-only head 在安装依赖前结束，其他 head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash，并从可信 main 树发布 `heavy-gate` 身份和 `heavy-result.json` |
-| E2E 证据 | `npm run test:e2e -- --record` 在干净工作区录制；`docs/**` 和 `README.md` 的后续改动不会使证据失效；`test:e2e:live` 和 `test:e2e:bash` 只做观测 |
+| 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`npm run verify:evidence` 校验 freshness；`docs/**`、`.agents/notes/**` 和 `README.md` 的后续改动不会使证据失效；`test:e2e:live` 和 `test:e2e:bash` 只做观测 |
 | 代码审查 | 独立 review 给出 `review-verdict:v2`；required `gate-artifact` 在 report mode 校验 legacy 身份，在 block mode 校验 v2 + pre-merge |
 | 自动发布 | 无；详见第 7 节 |
 
@@ -89,7 +89,7 @@ flowchart TD
 
 `pr-gate` 变绿只表示它选中的 hosted 命令在当前提交上运行成功，不表示所有行为都已被测试覆盖。测试是否覆盖了目标行为、断言是否验证外部结果，仍要由审查者检查。
 
-`npm run check` 会校验 `tests/e2e/manifest.json`、公开面覆盖和当前版本的 `tests/e2e/evidence/<version>.json`，但它不会运行 E2E 场景。E2E 由 heavy 本机测试运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bash`；版本或 E2E 范围变化时，作者还要在干净工作区运行 `npm run test:e2e -- --record` 更新证据。`test:e2e:live` 需要 `DEEPSEEK_API_KEY`，只作为观测结果。
+`npm run check` 校验 manifest、公开面覆盖、`release.json` 的结构与精确引用，但不运行 E2E 场景。heavy 本机测试运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bash`；发布前在最终 HEAD 运行 `npm run evidence:record` 重录证据，`npm run verify:evidence` 验证它与 HEAD、catalog、tarball 绑定。`test:e2e:live` 需要 `DEEPSEEK_API_KEY`，只作为观测结果。
 
 ### 3.2 一次改动的时序
 
@@ -123,7 +123,7 @@ sequenceDiagram
     H-->>G: head-bound heavy-gate 结果
   end
   opt 版本或 E2E 范围变化
-    A->>E: npm run test:e2e -- --record
+    A->>E: npm run evidence:record
     E-->>A: 场景结果和当前版本证据
   end
   A->>R: 请求审查，并提供测试证据
@@ -163,7 +163,7 @@ flowchart LR
   end
   subgraph LOCAL[本机扩展检查]
     G["heavy<br/>typecheck、build、host smoke、分层覆盖率、keyless E2E、host-bash"]
-    L["E2E 证据<br/>npm run test:e2e -- --record"]
+    L["发布证据<br/>npm run evidence:record"]
   end
   subgraph GATE[派生检查]
     H["gate-artifact<br/>report: legacy；block: v2 + pre-merge"]
@@ -191,11 +191,11 @@ flowchart LR
 | `pre-merge` | 把当前 `main` merge 到 PR HEAD，运行路径选择的测试 | 不审查代码 | `pre-merge` 检查的 JSON summary | report mode 否；block mode 供 gate 使用 |
 | 独立审查 | 审查者读测试设计，核对断言和证据，并按改动范围复跑针对性检查 | 给出审查意见或 pass 结论；实现者不能做最终审查 | PR review 评论和 `review-verdict:v2` | review 标记和对话解决是；测试是否实际复跑不是 |
 | `heavy-gate` | 同仓库 `agent/*` PR 在 CI 后自动运行；label 或手动 dispatch 可补跑 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash；host-bash 只作观测 | 不审查代码 | 目标 head 上的 `heavy-gate` commit status、`heavy-gate-result` display check、`heavy-result.json`、workflow 日志；PR 的 `Not run` | 间接：非 docs 的 `gate-artifact` 消费它 |
-| 本机 E2E | heavy 运行 keyless E2E；版本或 E2E 范围变化时，作者另外用 `--record` 录制证据；host-bash 只作观测 | 审查者核对场景清单和证据 | `tests/e2e/evidence/<version>.json`；PR 的 `Testing`、`Not run` | 否；`npm run check` 校验清单和证据 |
+| 本机 E2E | heavy 运行 keyless E2E；发布前用 `npm run evidence:record` 录制证据；host-bash 只作观测 | 审查者核对场景清单和证据 | `tests/acceptance/evidence/release.json`；PR 的 `Testing`、`Not run` | 否；`npm run check` 校验结构，`npm run verify:evidence` 校验 freshness |
 | `gate-artifact` | 不运行测试 | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 review v2、`pr-gate`、当前 base 的 `pre-merge`、非 docs 的 heavy 身份、PR metadata 和 reviewed paths | GitHub commit status | 是 |
 | `gate-artifact-v2` | 不运行测试 | 镜像 required 决策；report mode 同时给出 v2 advisory 结果 | GitHub check run | 否，永不 required |
 
-测试范围由改动路径决定。文档改动运行 `npm run check`；源码、测试、客户端、打包和覆盖率策略改动要按 [tools/workflow.json](../tools/workflow.json) 与 [testing.md](testing.md) 选择对应测试。版本或 E2E 范围变化还要运行 `npm run test:e2e`，并在干净工作区用 `--record` 更新当前版本的证据。heavy 会运行 keyless E2E 和 host-bash，但不负责写版本证据；正式证据仍要单独录制。E2E 证据绑定录制时的提交；`docs/**` 和 `README.md` 的后续改动不再使证据失效，其他文件变化仍会要求重新录制。不要把“本地测试通过”写成 `pr-gate` 通过，也不要把 `pr-gate` 通过写成“测试范围内所有行为都已覆盖”。
+测试范围由改动路径决定：文档改动运行 `npm run check`；源码、测试、客户端、打包和覆盖率策略改动要按 [tools/workflow.json](../tools/workflow.json) 与 [testing.md](testing.md) 选择对应测试。E2E 范围变化还要运行 `npm run test:e2e`，发布前在干净树用 `npm run evidence:record` 重录。heavy 会运行 keyless E2E、负向控制与 reproduction，但不负责写发布证据；正式证据仍要单独录制。证据绑定录制时的提交；`tests/acceptance/evidence/`、`docs/`、`.agents/notes/` 和 `README.md` 的后续改动不再使证据失效，其他文件变化仍会要求重新录制。不要把“本地测试通过”写成 `pr-gate` 通过，也不要把 `pr-gate` 通过写成行为全覆盖。
 
 审查者不需要不加选择地重跑所有 CI 命令，而要按改动范围选择针对性验证。重点是确认测试是否覆盖了 PR 声称的行为、断言是否验证外部结果、`Not run` 是否写明，以及测试结果是否属于当前提交。`review-verdict` 只记录提交、结论、审查者和模型，不记录测试命令；测试行为仍要看 PR 描述、review 内容和运行日志。
 
@@ -308,7 +308,7 @@ publisher job 的 display name 是 `pre-merge-publish`，不能与它发布的 `
 > - **先读需求和验收，再读代码差异、调用方和测试；**
 > - **检查测试是否覆盖了 PR 声称的行为，断言是否验证外部结果，以及测试是否会在修复前失败；**
 > - **核对 PR 的 `Testing`、实际测试命令、结果和 `Not run` 是否一致；**
-> - **E2E 范围或版本变化时，核对 `tests/e2e/evidence/<version>.json` 与当前版本、提交和测试清单；`test:e2e:live` 和 `test:e2e:bash` 结果不能当作发布证据；**
+> - **E2E 范围或版本变化时，核对 `tests/acceptance/evidence/release.json` 与当前 HEAD、catalog 和测试清单；`test:e2e:live` 和 `test:e2e:bash` 结果不能当作发布证据；**
 > - **对必要的行为变更在隔离副本中运行针对性测试；不能运行时说明这是静态审查，不能把别人的运行结果写成自己运行；**
 > - **检查失败场景的测试、资源清理，以及涉及打包或加载时是否走真实启动路径；**
 > - **给出 `路径:行号`、影响和修复要求；**
@@ -407,7 +407,7 @@ workflow 从 `repo_path` 指向的本地仓库 clone 目标 `HEAD_SHA`；先从�
 
 `heavy-gate` 覆盖 `typecheck`、构建、host smoke、分层覆盖率、keyless E2E 和主机 bash；`coverage:gaps` 作为观测项只记录报告，不参与判定。它不运行 `pr-gate`，不审查代码，也不判断测试断言是否有效。需要本机 DSH、Chromium 或 bash sandbox 才能发现的问题，只能由 heavy 或等价真实环境提供证据。
 
-E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bash`；版本或 E2E 范围变化时，作者还要在干净工作区用 `npm run test:e2e -- --record` 录制当前版本的证据。keyless E2E 的当前版本证据由 `npm run check` 校验；`test:e2e:live` 和 host-bash 只作观测。审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
+heavy 运行 `npm run test:e2e` 与观测性的 `npm run test:e2e:bash`；发布前在干净树用 `npm run evidence:record` 重录，并用 `npm run verify:evidence` 校验 freshness。`npm run check` 只校验结构与精确引用；live 与 host-bash 只作观测。审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
 
 ## 6. 合并前检查清单
 
@@ -422,7 +422,7 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 - [ ] 所有 review 对话（conversation）已解决。
 - [ ] `pre-merge` 的 base 等于当前 main；ruleset 不再要求分支包含 `origin/main`。
 - [ ] heavy 检查已在该提交上运行，或在 `Not run` 中写明原因。
-- [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/e2e/evidence/<version>.json` 对应当前版本和提交；录制后只有 `docs/**` 或 `README.md` 变化时不需要重录；`test:e2e:live` 和 host-bash 未当作发布证据。
+- [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/acceptance/evidence/release.json` 对应当前提交；录制后只有 evidence-only 路径变化时不需要重录；`test:e2e:live` 和 host-bash 未当作发布证据。
 - [ ] 默认由维护者核对后手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
 
 ## 7. 合并之后与发布
@@ -431,7 +431,7 @@ E2E 在 heavy 中运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bas
 
 合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生。
 
-发布前还需要当前版本的 keyless E2E 证据：`tests/e2e/evidence/<version>.json` 必须由 `npm run test:e2e -- --record` 在干净工作区生成，并通过 `npm run check`。`test:e2e:live` 的真实模型结果和 `test:e2e:bash` 的 host-bash 结果只作观测，不作为发布证据。
+发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`：由 `npm run evidence:record` 在干净工作区生成，`npm run verify:evidence` 校验，release 在 publish 前执行；live 与 host-bash 只作观测。
 
 手工复现 tarball 时按 [README.md](../README.md) 执行 `npm run build` 和 `npm pack`。
 
@@ -480,7 +480,7 @@ stateDiagram-v2
 | heavy 没运行 | 没有本机测试证据 | 在需要的提交上运行，或在 PR 写 `Not run` |
 | `npm run test:e2e` 失败 | E2E 范围没有通过 | 修复后重新运行；从干净工作区重新录制证据 |
 | `npm run test:e2e:bash` 失败 | host-bash 观测没有通过，但不等于 keyless E2E 没有通过 | 记录为观测结果；修复环境或代码后重跑；不要把它当成 keyless E2E 证据 |
-| E2E 证据与当前版本、清单或提交不一致 | `npm run check` 失败，`pr-gate` 也会失败 | 重新运行 `npm run test:e2e -- --record`，确认证据对应当前版本和干净提交 |
+| 发布证据与当前清单或提交不一致 | `npm run check` 校验结构，`npm run verify:evidence` 校验 freshness | 在最终 HEAD 重新运行 `npm run evidence:record`，确认证据对应干净提交 |
 | 直接推送、强制推送或删除 `main` | 规则集拒绝 | 改用 PR 流程 |
 
 ## 9. 当前流程的优点
@@ -507,8 +507,8 @@ stateDiagram-v2
 | `review-verdict` 没有测试记录字段 | 审查标记只记录提交、base、diff、结论、审查者和模型，派生 gate 无法判断审查者是否运行过测试 | 审查者在 review 正文写实际运行命令和结论；维护者阅读 review；高风险改动使用 AgentTeams 独立验证；需要更强保证时再增加机器可校验的测试证据 |
 | PR 正文校验只检查四个一级标题 | `Testing` 和 `Evidence` 可能内容缺失或与当前提交不一致，派生 gate 不会判断文字是否真实 | 审查者对照实际命令和日志检查；维护者合并前阅读 PR；需要更强保证时增加可执行的内容校验 |
 | `heavy-gate` 不是 ruleset required context | 它是 `gate-artifact` 的输入，而不是第二个 required check；runner 离线或结果缺失会让非 docs PR blocked | 同仓库 agent PR 自动触发并核对 head-bound 身份；需要时手动 dispatch；不要把 `heavy-gate` 加进 ruleset |
-| E2E 不在 GitHub 托管运行 | `pr-gate` 只读取 E2E 清单和证据，不重新运行场景；heavy 在本机运行并作为非 docs gate 输入；本地录制环境和 DSH 版本仍可能和审查者预期不同 | heavy 自动运行 keyless E2E；版本或 E2E 范围变化时在目标提交上运行 `npm run test:e2e -- --record` 并更新证据；审查者核对证据；`test:e2e:live` 和 host-bash 只作观测 |
-| E2E 证据绑定运行时变更 | 在证据提交之后修改运行时文件，`npm run check` 会失败并要求重新录制；`docs/**` 和 `README.md` 不触发重录 | 把 E2E 录制放在最后；运行时改动后重新运行 `npm run test:e2e -- --record`；不要手工修改证据头部来绕过检查 |
+| E2E 不在 GitHub 托管运行 | `pr-gate` 只读取 E2E 清单和证据结构，不重新运行场景；heavy 在本机运行并作为非 docs gate 输入；本地录制环境和 DSH 版本仍可能和审查者预期不同 | heavy 自动运行 keyless E2E；发布前在目标提交上运行 `npm run evidence:record` 并更新证据；审查者核对证据；`test:e2e:live` 和 host-bash 只作观测 |
+| 发布证据绑定运行时变更 | 在证据提交之后修改运行时文件，`npm run verify:evidence` 会失败并要求重新录制；evidence-only 路径不触发重录 | 把证据录制放在最后；运行时改动后重新运行 `npm run evidence:record`；不要手工修改证据头部来绕过检查 |
 | host-bash 依赖本机 bash sandbox | 环境不可用时不能产生结果，而且它只作观测，不能替代 keyless E2E 证据 | 在 PR 里写明观测结果或 `Not run`；不要用 host-bash 替代 keyless E2E 证据 |
 | 本地测试和 CI 测试的环境不同 | 本地通过可能在 GitHub 托管环境中失败，或者 CI 通过但本机打包和浏览器路径没有运行 | 以 `pr-gate` 作为 GitHub 环境的测试结果；需要真实 host 或浏览器的行为用 heavy 本机测试补证据；不要互相替代 |
 | PR 描述中的测试证据会过期 | 任何编辑、暂存或未跟踪文件都会改变工作区状态；旧的 `Testing`、`change-scope` 和 `gate-artifact` 输出不能继续使用 | 最后一次修改后重新运行并更新 PR；审查者对照当前提交检查命令和结果 |
@@ -526,7 +526,7 @@ stateDiagram-v2
 1. workflow 和命令：`.github/workflows/`、[tools/workflow.json](../tools/workflow.json)；
 2. review 和 PR 校验：`.github/workflows/gate-artifact-v2.yml`、`.github/workflows/pre-merge.yml`、`.github/workflows/base-recheck.yml`、[review-verdict.mjs](../scripts/ci/review-verdict.mjs)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)；
 3. heavy 本机测试：`.github/workflows/heavy.yml`、[heavy-runner.md](heavy-runner.md)；
-4. E2E 和 host-bash：`tests/e2e/manifest.json`、`tests/e2e/scenarios/topic-bash.mjs`、`tests/e2e/evidence/<version>.json`、[package.json](../package.json)、[testing.md](testing.md)；
+4. E2E 和 host-bash：`tests/e2e/manifest.json`、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md)；
 5. GitHub 远端设置：仓库 Settings → Rules → `main-pr-gate`；
 6. 测试策略和审查规则：[testing.md](testing.md)、[agent-teams.md](agent-teams.md)、[code-review](../.agents/skills/code-review/SKILL.md)。
 
@@ -543,7 +543,7 @@ workflow、脚本或 ruleset 改动后，同步更新本文，并按 [tools/work
 | 本地证据记录 | [gate-artifact.mjs](../scripts/review/gate-artifact.mjs)、[change-scope.mjs](../scripts/review/change-scope.mjs) |
 | heavy 本机测试 | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[heavy-runner.md](heavy-runner.md) |
 | heavy 审计评论 | [.github/workflows/heavy-comment.yml](../.github/workflows/heavy-comment.yml)、[resolve-heavy-pr.mjs](../scripts/ci/resolve-heavy-pr.mjs)、[publish-heavy-comment.mjs](../scripts/ci/publish-heavy-comment.mjs)、[heavy-runner.md](heavy-runner.md) |
-| 版本化 E2E 和 host-bash | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[tests/e2e/manifest.json](../tests/e2e/manifest.json)、`tests/e2e/scenarios/topic-bash.mjs`、`tests/e2e/evidence/<version>.json`、[package.json](../package.json)、[testing.md](testing.md) |
+| 版本化 E2E 和 host-bash | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[tests/e2e/manifest.json](../tests/e2e/manifest.json)、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md) |
 | 测试分层和命令 | [testing.md](testing.md) |
 | 审查流程和独立审查 | [agent-teams.md](agent-teams.md)、[code-review](../.agents/skills/code-review/SKILL.md) |
 | 分支到合并的设计背景 | [pr-gate-flow.md](design/github-flow/pr-gate-flow.md) |

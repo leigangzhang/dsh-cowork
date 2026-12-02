@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Freshness binds the release evidence to a recorded ancestor, so the
+          # job needs the history between the tag and that commit.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -37,6 +41,9 @@ jobs:
 
       - name: Check repository conventions
         run: npm run check
+
+      - name: Verify release evidence
+        run: npm run verify:evidence
 
       - name: Check publish artifact
         run: npm run pack:check

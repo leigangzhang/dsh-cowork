@@ -37,6 +37,7 @@ import {
   ruleProblems,
 } from './invariant-rules.mjs'
 import { rowsProblems } from './invariant-checks.mjs'
+import { computedInvariantStatus } from './invariant-evidence.mjs'
 import { coverageProblems, environmentProblems, journeyList, journeysProblems } from './invariant-journeys.mjs'
 
 // ---------------------------------------------------------------------------
@@ -44,55 +45,23 @@ import { coverageProblems, environmentProblems, journeyList, journeysProblems } 
 // ---------------------------------------------------------------------------
 
 /**
- * Problems in a `holds` claim.
+ * Problems where the declared status disagrees with the status the release
+ * evidence supports.
  *
- * Every check must pass, no reproduction may be active, and at least one
- * passing check must run in a default-fidelity environment: proof that comes
- * only from a variant or test-only environment cannot support a user promise.
- *
- * @param {string} id Invariant id for messages.
- * @param {object[]} checks The invariant's checks.
- * @param {object[]} reproductions The invariant's reproductions.
- * @param {Set<string>} defaultEnvIds Registered environments whose fidelity is `default`.
- * @returns {string[]} Violations.
- */
-function holdsProblems(id, checks, reproductions, defaultEnvIds) {
-  const problems = []
-  const notPassing = checks.find((check) => check.state !== 'passing')
-  if (notPassing !== undefined) problems.push(`${id}: holds requires every check passing; ${notPassing.id} is ${notPassing.state}`)
-  if (reproductions.length > 0) problems.push(`${id}: holds must not carry a reproduction`)
-  const defaultProof = checks.some((check) => check.state === 'passing' && defaultEnvIds.has(check.env))
-  if (!defaultProof) problems.push(`${id}: holds needs a passing check in a ${DEFAULT_FIDELITY} fidelity environment`)
-  return problems
-}
-
-/**
- * Problems where every check passes and no reproduction is active, so the only
- * truthful status is `holds`.
+ * `holds` needs every check passing, every passing row measured with a passed
+ * negative control, and no active reproduction; `violated` needs its
+ * reproductions to still reproduce; everything else is `unverified`. A status
+ * is a conclusion from evidence, not a hand-written label.
  *
  * @param {string} id Invariant id for messages.
  * @param {object} invariant The invariant record.
- * @param {object[]} checks The invariant's checks.
- * @param {object[]} reproductions The invariant's reproductions.
+ * @param {object|null} evidence Parsed release evidence.
  * @returns {string[]} Violations.
  */
-function expectedHoldsProblems(id, invariant, checks, reproductions) {
-  const allPassing = checks.length > 0 && checks.every((check) => check.state === 'passing')
-  if (!allPassing || reproductions.length > 0 || invariant.status === 'holds') return []
-  return [`${id}: every check passes and no reproduction is active, so status must be holds`]
-}
-
-/**
- * Problems where an active reproduction contradicts the declared status.
- *
- * @param {string} id Invariant id for messages.
- * @param {object} invariant The invariant record.
- * @param {object[]} reproductions The invariant's reproductions.
- * @returns {string[]} Violations.
- */
-function reproductionStatusProblems(id, invariant, reproductions) {
+function statusMatchProblems(id, invariant, evidence) {
+  const computed = computedInvariantStatus(invariant, evidence)
   return ruleProblems(id, [
-    rule(reproductions.length === 0 || invariant.status === 'violated', 'a reproduction requires status violated'),
+    rule(computed === invariant.status, `declared status ${String(invariant.status)} does not match the evidence-computed ${computed}`),
   ])
 }
 
@@ -145,29 +114,20 @@ function defaultEnvProblems(id, invariant, checks, defaultEnvIds) {
 }
 
 /**
- * Problems in one invariant's declared status, given its checks and
- * reproductions.
- *
- * The V1 rule is directional so hand-written violation evidence stays honest:
- * `holds` must be mechanically true, a reproduction forces `violated`, and
- * `unverified` must name what is still unproven. Recomputing `violated` from a
- * reproduction runner is V3 work. The V2 rule adds that a `holds` claim needs
- * at least one passing check in a default-fidelity environment.
+ * Problems in one invariant's declared status, given its checks, reproductions,
+ * and the release evidence.
  *
  * @param {string} id Invariant id for messages.
  * @param {object} invariant The invariant record.
  * @param {string[]} sources Declared sources.
  * @param {string[]} owner Declared owners.
  * @param {Set<string>} defaultEnvIds Registered environments whose fidelity is `default`.
+ * @param {object|null} evidence Parsed release evidence.
  * @returns {string[]} Violations.
  */
-function statusProblems(id, invariant, sources, owner, defaultEnvIds) {
+function statusProblems(id, invariant, sources, owner, defaultEnvIds, evidence) {
   const checks = Array.isArray(invariant.checks) ? invariant.checks : []
-  const reproductions = Array.isArray(invariant.reproductions) ? invariant.reproductions : []
-  const problems = []
-  if (invariant.status === 'holds') addProblems(problems, holdsProblems(id, checks, reproductions, defaultEnvIds))
-  addProblems(problems, expectedHoldsProblems(id, invariant, checks, reproductions))
-  addProblems(problems, reproductionStatusProblems(id, invariant, reproductions))
+  const problems = statusMatchProblems(id, invariant, evidence)
   if (invariant.status === 'violated') addProblems(problems, violatedProblems(id, sources, owner))
   if (invariant.status === 'unverified') addProblems(problems, unverifiedProblems(id, invariant, checks))
   addProblems(problems, defaultEnvProblems(id, invariant, checks, defaultEnvIds))
@@ -363,7 +323,7 @@ function checksShapeProblems(invariant) {
  *
  * @param {object} invariant The invariant record.
  * @param {object} ids Shared id sets, known journeys, and probes.
- * @returns {{ problems: string[], legacy: string[] }} Violations and legacy evidence refs.
+ * @returns {string[]} Violations.
  */
 function invariantBodyProblems(invariant, ids) {
   const problems = ruleProblems(invariant.id, [
@@ -378,13 +338,12 @@ function invariantBodyProblems(invariant, ids) {
     statusRule(invariant),
   ])
   addProblems(problems, checksShapeProblems(invariant))
-  const rows = rowsProblems(invariant.id, invariant, ids)
-  addProblems(problems, rows.problems)
+  addProblems(problems, rowsProblems(invariant.id, invariant, ids))
   addProblems(problems, invariantReferenceProblems(invariant, ids))
   const sources = isStringArray(invariant.sources) ? invariant.sources : []
   const owner = isStringArray(invariant.owner) ? invariant.owner : []
-  addProblems(problems, statusProblems(invariant.id, invariant, sources, owner, ids.ctx.defaultEnvIds))
-  return { problems, legacy: rows.legacy }
+  addProblems(problems, statusProblems(invariant.id, invariant, sources, owner, ids.ctx.defaultEnvIds, ids.ctx.evidence))
+  return problems
 }
 
 /**
@@ -393,15 +352,14 @@ function invariantBodyProblems(invariant, ids) {
  * @param {number} index Position label for messages.
  * @param {unknown} invariant The invariant record.
  * @param {object} ids Shared id sets, known journeys, and probes.
- * @returns {{ problems: string[], legacy: string[] }} Violations and legacy evidence refs.
+ * @returns {string[]} Violations.
  */
 function invariantProblems(index, invariant, ids) {
   if (!isObject(invariant) || !isNonEmptyString(invariant.id)) {
-    return { problems: [`invariants[${index}]: id must be a non-empty string`], legacy: [] }
+    return [`invariants[${index}]: id must be a non-empty string`]
   }
   const idProblems = invariantIdProblems(invariant.id, ids.invariants)
-  const body = invariantBodyProblems(invariant, ids)
-  return { problems: addProblems(idProblems, body.problems), legacy: body.legacy }
+  return addProblems(idProblems, invariantBodyProblems(invariant, ids))
 }
 
 // ---------------------------------------------------------------------------
@@ -548,15 +506,26 @@ function keylessScenarioIds(manifest) {
 }
 
 /**
+ * The environment each manifest scenario declares.
+ *
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @returns {Map<string, string>} Scenario id to environment id.
+ */
+function scenarioEnvironments(manifest) {
+  return new Map((manifest?.scenarios ?? [])
+    .filter((scenario) => scenario?.id !== undefined && scenario?.env !== undefined)
+    .map((scenario) => [scenario.id, scenario.env]))
+}
+
+/**
  * Problems in every invariant, collected with shared id sets.
  *
  * @param {object[]} invariants Catalog invariants.
  * @param {object} ids Shared id sets, known journeys, and probes.
- * @returns {{ problems: string[], legacy: string[] }} Violations and legacy evidence refs.
+ * @returns {string[]} Violations.
  */
 function invariantsProblems(invariants, ids) {
-  const results = invariants.map((invariant, index) => invariantProblems(index, invariant, ids))
-  return { problems: results.flatMap((result) => result.problems), legacy: results.flatMap((result) => result.legacy) }
+  return invariants.flatMap((invariant, index) => invariantProblems(index, invariant, ids))
 }
 
 /**
@@ -572,8 +541,11 @@ function invariantsProblems(invariants, ids) {
  * @param {string[]} input.sourceFiles Repo-relative product source files under `src/`.
  * @param {(path: string) => boolean} input.fileExists Repo-relative file probe.
  * @param {(path: string) => string} input.readText Repo-relative file reader.
+ * @param {Map<string, { names: Map<string, number>, problems: string[] }>} input.scenarioChecks Static check ledger by keyless scenario id.
+ * @param {Map<string, { scenario: string, check: string }>} input.faults Registered keyless E2E faults.
+ * @param {object|null} input.evidence Parsed `tests/acceptance/evidence/release.json`, or null when absent.
  * @param {string[]} [input.rawTexts] Texts whose `failing-expected` mentions are red.
- * @returns {{ problems: string[], legacy: string[] }} One message per violation and the scenario-level evidence refs awaiting V3 migration.
+ * @returns {string[]} One message per violation.
  */
 export function invariantCatalogProblems({
   catalog,
@@ -585,29 +557,35 @@ export function invariantCatalogProblems({
   sourceFiles,
   fileExists,
   readText,
+  scenarioChecks,
+  faults,
+  evidence,
   rawTexts = [],
 }) {
-  const env = environmentProblems(environments, fileExists)
+  const env = environmentProblems(environments, fileExists, readText)
   const problems = addProblems([...env.problems], rawTextProblems(rawTexts))
   if (!catalogShape(catalog)) {
-    return { problems: addProblems(problems, [`invariants: formatVersion must be ${FORMAT_VERSION} and invariants an array`]), legacy: [] }
+    return addProblems(problems, [`invariants: formatVersion must be ${FORMAT_VERSION} and invariants an array`])
   }
   const invariantById = byId(catalog.invariants)
   const journeyById = byId(journeyList(journeys))
   const ctx = {
     keylessIds: keylessScenarioIds(manifest),
+    scenarioEnvs: scenarioEnvironments(manifest),
+    scenarioChecks,
+    faults,
+    evidence,
     envIds: env.ids,
     defaultEnvIds: env.defaultIds,
     fileExists,
     readText,
   }
   const ids = { invariants: new Set(), knownJourneys: new Set(journeyById.keys()), checkIds: new Set(), reproductionIds: new Set(), ctx }
-  const invariants = invariantsProblems(catalog.invariants, ids)
-  addProblems(problems, invariants.problems)
+  addProblems(problems, invariantsProblems(catalog.invariants, ids))
   const journeyState = { seen: new Set(), knownInvariants: invariantById, envIds: env.ids, sourceFiles, ctx }
   addProblems(problems, journeysProblems(journeys, journeyState))
   addProblems(problems, coverageProblems({ invariantById, journeyById, sourceFiles }))
   addProblems(problems, notes.flatMap((note) => noteProblems(note, ids.invariants)))
   addProblems(problems, templateProblems(templates))
-  return { problems, legacy: [...new Set(invariants.legacy)].sort() }
+  return problems
 }
