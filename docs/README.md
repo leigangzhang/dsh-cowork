@@ -11,7 +11,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | UI 复刻的历史记录、来源研究和旧规范快照 | [handoff/README.md](handoff/README.md) |
 | 产品范围、架构、里程碑、验收（V0.1，M0–M4） | [PLAN.md](PLAN.md) |
 | 主题会话模型重构的阶段计划（V0.2，M6–M12） | [PLAN-V0.2.md](PLAN-V0.2.md) |
-| 不变量优先验证框架的目标、阶段与完成标准（V0.3，V1–V9） | [PLAN-V0.3.md](PLAN-V0.3.md)；执行入口见 [V1 交接](handoff/VERIFICATION_V1_HANDOFF.md)、[V2 交接](handoff/VERIFICATION_V2_HANDOFF.md)、[V2 结果](handoff/VERIFICATION_V2_RESULT.md)、[V3 交接](handoff/VERIFICATION_V3_HANDOFF.md)、[V3 结果](handoff/VERIFICATION_V3_RESULT.md) 与 [V4 交接](handoff/VERIFICATION_V4_HANDOFF.md) |
+| 不变量优先验证框架的目标、阶段与完成标准（V0.3，V1–V9） | [PLAN-V0.3.md](PLAN-V0.3.md)；执行入口见 [V1 交接](handoff/VERIFICATION_V1_HANDOFF.md)、[V2 交接](handoff/VERIFICATION_V2_HANDOFF.md)、[V2 结果](handoff/VERIFICATION_V2_RESULT.md)、[V3 交接](handoff/VERIFICATION_V3_HANDOFF.md)、[V3 结果](handoff/VERIFICATION_V3_RESULT.md) 与 [V4 交接](handoff/VERIFICATION_V4_HANDOFF.md)、[V4 结果](handoff/VERIFICATION_V4_RESULT.md) |
 | 文档怎么写、放哪里、预算、发布 | [AGENTS.md](AGENTS.md)；执行步骤见 [write-docs](../.agents/skills/write-docs/SKILL.md) |
 | 行文里哪些契约/覆盖要保留，哪些叙述该删 | [prose-standard](../.agents/skills/prose-standard/SKILL.md) |
 | 怎么删掉行文里的 CoT/会话残留、变更叙述 | [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) |

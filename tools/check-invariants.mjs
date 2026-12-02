@@ -30,6 +30,7 @@ import {
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
 import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
 import { releaseEvidenceProblems } from './invariant-evidence.mjs'
+import { snapshotProblems } from '../tests/acceptance/transcripts/snapshot.mjs'
 import {
   baselineProblems,
   componentViolations,
@@ -200,8 +201,21 @@ function evidenceErrors(packageJson) {
   })
 }
 
+/**
+ * The committed transcript snapshot's structure, decision reference, and preset
+ * set. The real-host capture is `npm run transcripts:check`; this is the half
+ * that must run on every change without starting a host.
+ *
+ * @returns {string[]} One message per violation.
+ */
+function transcriptSnapshotErrors() {
+  const snapshot = readJsonCatalog('tests/acceptance/transcripts/snapshots.json')
+  if (snapshot.error !== undefined) return [snapshot.error]
+  return snapshotProblems(snapshot.value, { fileExists: exists, readText: read })
+}
+
 function projectRuleErrors(config) {
-  const errors = []
+  const errors = transcriptSnapshotErrors()
   const agents = read('AGENTS.md')
   for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
     if (!agents.includes(token)) errors.push(`AGENTS.md is missing pointer: ${token}`)
@@ -606,7 +620,7 @@ const EVIDENCE_CHECK = {
   state: 'passing',
   description: 'd',
   evidence: ['tests/a.test.mjs#a works'],
-  negativeControl: { kind: 'unit-mutation', description: 'd', expectedFailure: 'a works' },
+  negativeControl: { kind: 'mutation', description: 'd', expectedFailure: 'a works' },
 }
 const EVIDENCE_CATALOG = {
   invariants: [{ id: 'INV-A-1', severity: 'high', status: 'holds', checks: [EVIDENCE_CHECK], reproductions: [] }],
@@ -632,7 +646,7 @@ const EVIDENCE_REPORT = {
     env: 'default',
     status: 'passing',
     evidence: ['tests/a.test.mjs#a works'],
-    negativeControl: { kind: 'unit-mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
+    negativeControl: { kind: 'mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
   }],
   reproductions: [],
   live: null,

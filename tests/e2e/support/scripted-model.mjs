@@ -103,6 +103,11 @@ const ROUTING_REPLY = '{"topicId":null,"confidence":0.4}'
 /**
  * Start one scripted provider on a random loopback port.
  *
+ * `captureRequests` retains the raw system prompt and tool definitions on every
+ * recorded call, which the transcript lane needs to hash a preset's mounted
+ * tools. The E2E lane leaves it off so its call ledger stays small.
+ *
+ * @param {{captureRequests?: boolean}} [options]
  * @returns {Promise<{
  *   origin: string,
  *   calls: object[],
@@ -112,7 +117,8 @@ const ROUTING_REPLY = '{"topicId":null,"confidence":0.4}'
  *   close: () => Promise<void>,
  * }>}
  */
-export async function startScriptedModel() {
+export async function startScriptedModel(options = {}) {
+  const captureRequests = options.captureRequests === true
   const calls = []
   const errors = []
   const toolNames = new Map()
@@ -161,6 +167,7 @@ export async function startScriptedModel() {
         tools: (payload.tools ?? []).map((definition) => definition.name),
         reply: null,
         error: null,
+        ...(captureRequests ? { system, toolDefinitions: payload.tools ?? [] } : {}),
       }
       calls.push(requestRecord)
 

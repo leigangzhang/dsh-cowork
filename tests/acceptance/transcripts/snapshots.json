@@ -1,0 +1,427 @@
+{
+  "formatVersion": 1,
+  "decision": ".agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md",
+  "reason": "V4 落地：快照更新绑定已实现的 V4 决策记录（H3/H4/L9/L11）。",
+  "updatedAt": "2026-12-02T10:36:41.058Z",
+  "dshVersion": "0.2.1-rc.2",
+  "pluginVersion": "0.2.1",
+  "presets": {
+    "cowork-master": {
+      "role": "master",
+      "promptSha256": "e752b2b514588d4feb467d4524ef64caff01d48ebc0a0bcbb85e0899b93f0f6c",
+      "promptLength": 4316,
+      "tools": [
+        {
+          "name": "ask_user_question",
+          "schemaSha256": "58adb302897a1b16a7e4d88d63edd4726ba151499741a4c4ab16fa170cb462a5"
+        },
+        {
+          "name": "cowork_artifact_attach",
+          "schemaSha256": "18f01033a35e01db79da596067bf3de2a607db44be316d1b725b704ce69f95ce"
+        },
+        {
+          "name": "cowork_artifact_comments",
+          "schemaSha256": "5974202c83307bfd2d27afdc69571fa0c5f3dde9893e4b30317b455226d9f39b"
+        },
+        {
+          "name": "cowork_artifact_create",
+          "schemaSha256": "1ef8479d8162a89db27ba30e7fca3c80bd0ef49cd66828cc08727e0336b64008"
+        },
+        {
+          "name": "cowork_artifact_reply",
+          "schemaSha256": "d3542c2b09f3a2db6de1203e0c08a1c7d2608a394ea825259c30eea7aeb8d411"
+        },
+        {
+          "name": "cowork_authorization_request",
+          "schemaSha256": "772ded4a1a7dc6e37c7134949e463db1a9d9d6faf1b95a6e55f97831d2000f70"
+        },
+        {
+          "name": "cowork_checkout_merge",
+          "schemaSha256": "f2735a3c8541f3d99f033404d9e98a44bd86acb89f8d6410c81729b118ff07c7"
+        },
+        {
+          "name": "cowork_decision_propose",
+          "schemaSha256": "ace55c67fcf999a67533a96976220a38cc273bf8636b50e512f46261faee5cc9"
+        },
+        {
+          "name": "cowork_handoff",
+          "schemaSha256": "08e87155bf09baac1da89c94bc13fadf39f267ae0932c955be96c7969ec145d3"
+        },
+        {
+          "name": "cowork_memory_search",
+          "schemaSha256": "ac45b46594d359ce89e75eba43fc05c7397a69cb0c6a9865aeaa210bdae1d7f8"
+        },
+        {
+          "name": "cowork_memory_write",
+          "schemaSha256": "f95616ab7d662f2e653d537a78d546916454b4ee633f3bb5d677b2aac492699a"
+        },
+        {
+          "name": "cowork_notices",
+          "schemaSha256": "ff531d2f995ab60a89a5ae7c1da1bee599c78918c85441410e266fa9c4d7d2fe"
+        },
+        {
+          "name": "cowork_project_init",
+          "schemaSha256": "51a8b4db3841ba5abb9d51fa277fc9b56079b6941a2b2732bfc518cfc3192593"
+        },
+        {
+          "name": "cowork_project_status",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_request_plan",
+          "schemaSha256": "9da3a58b7083ab05092978ef84333a7b4a553d1c7a73dcaa49aba8502574be87"
+        },
+        {
+          "name": "cowork_request_question",
+          "schemaSha256": "5a4b91a8c5d9ccdd8ea7f6cdb20f57b52b7c99b3a05b3b8b55446ca4083cd7aa"
+        },
+        {
+          "name": "cowork_review_request",
+          "schemaSha256": "c7f0e8b5ee45d3243419d33a7c39bc5e54c1d3686554cf87ee852dc93fa1a7e0"
+        },
+        {
+          "name": "cowork_review_verdict",
+          "schemaSha256": "9d79615e5c12a9fa252cbb53cef03498aaa7f730eb8fa5c83cd8f3a27878e5e5"
+        },
+        {
+          "name": "cowork_route",
+          "schemaSha256": "cf09b0dc8179aae1d75016135c78986bf201bfd98fa6a2df233dcba6e07eafa8"
+        },
+        {
+          "name": "cowork_thread_create",
+          "schemaSha256": "afe8d016f8a1a30832453fd89c877a36b501c2b93d27239b558c19d6eb14c42c"
+        },
+        {
+          "name": "cowork_thread_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_topic_create",
+          "schemaSha256": "afe8d016f8a1a30832453fd89c877a36b501c2b93d27239b558c19d6eb14c42c"
+        },
+        {
+          "name": "cowork_topic_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_topic_report",
+          "schemaSha256": "607a49b2215e2a77fa78ff2fb3011163c46eda2625f894fffb4e98546d768a67"
+        },
+        {
+          "name": "cowork_topic_resolve",
+          "schemaSha256": "a218e63cb90bffb225b0e1d0e1df20df829f72903b9ae7120edc11290c14ab38"
+        },
+        {
+          "name": "cowork_user_review_request",
+          "schemaSha256": "472b96122a47638b7147c05a68aa33345438ec4da627ff7c02ab927b199abd3c"
+        },
+        {
+          "name": "cowork_work_item_create",
+          "schemaSha256": "7b5233541ed80d38cd87353bfd483390c79f9c72b9cd5512ee9392266f6350da"
+        },
+        {
+          "name": "todo_write",
+          "schemaSha256": "50fd402335241ae84b6e6157ddc30659c10b4bb9d51070181adb61f28fe29cb7"
+        },
+        {
+          "name": "working_directory",
+          "schemaSha256": "bfb2212c3367692f21b3202e211894b159b6abc9c22a79ac01b868f7b04a1c13"
+        }
+      ]
+    },
+    "cowork-topic": {
+      "role": "topic",
+      "promptSha256": "76fbbb474de3d9eb55ec1893ee47fb2b6a2c53028bb05559f57755e6c51700cb",
+      "promptLength": 6142,
+      "tools": [
+        {
+          "name": "ask_user_question",
+          "schemaSha256": "58adb302897a1b16a7e4d88d63edd4726ba151499741a4c4ab16fa170cb462a5"
+        },
+        {
+          "name": "bash",
+          "schemaSha256": "1007875978ab22a475f9e80fd339ca7b2bb7364938f727fa9f3ec862b5bec29e"
+        },
+        {
+          "name": "cowork_artifact_attach",
+          "schemaSha256": "18f01033a35e01db79da596067bf3de2a607db44be316d1b725b704ce69f95ce"
+        },
+        {
+          "name": "cowork_artifact_comments",
+          "schemaSha256": "5974202c83307bfd2d27afdc69571fa0c5f3dde9893e4b30317b455226d9f39b"
+        },
+        {
+          "name": "cowork_artifact_create",
+          "schemaSha256": "1ef8479d8162a89db27ba30e7fca3c80bd0ef49cd66828cc08727e0336b64008"
+        },
+        {
+          "name": "cowork_artifact_reply",
+          "schemaSha256": "d3542c2b09f3a2db6de1203e0c08a1c7d2608a394ea825259c30eea7aeb8d411"
+        },
+        {
+          "name": "cowork_authorization_request",
+          "schemaSha256": "772ded4a1a7dc6e37c7134949e463db1a9d9d6faf1b95a6e55f97831d2000f70"
+        },
+        {
+          "name": "cowork_checkout_merge",
+          "schemaSha256": "f2735a3c8541f3d99f033404d9e98a44bd86acb89f8d6410c81729b118ff07c7"
+        },
+        {
+          "name": "cowork_decision_propose",
+          "schemaSha256": "ace55c67fcf999a67533a96976220a38cc273bf8636b50e512f46261faee5cc9"
+        },
+        {
+          "name": "cowork_handoff",
+          "schemaSha256": "08e87155bf09baac1da89c94bc13fadf39f267ae0932c955be96c7969ec145d3"
+        },
+        {
+          "name": "cowork_memory_search",
+          "schemaSha256": "ac45b46594d359ce89e75eba43fc05c7397a69cb0c6a9865aeaa210bdae1d7f8"
+        },
+        {
+          "name": "cowork_memory_write",
+          "schemaSha256": "f95616ab7d662f2e653d537a78d546916454b4ee633f3bb5d677b2aac492699a"
+        },
+        {
+          "name": "cowork_notices",
+          "schemaSha256": "ff531d2f995ab60a89a5ae7c1da1bee599c78918c85441410e266fa9c4d7d2fe"
+        },
+        {
+          "name": "cowork_project_init",
+          "schemaSha256": "51a8b4db3841ba5abb9d51fa277fc9b56079b6941a2b2732bfc518cfc3192593"
+        },
+        {
+          "name": "cowork_project_status",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_request_plan",
+          "schemaSha256": "9da3a58b7083ab05092978ef84333a7b4a553d1c7a73dcaa49aba8502574be87"
+        },
+        {
+          "name": "cowork_request_question",
+          "schemaSha256": "5a4b91a8c5d9ccdd8ea7f6cdb20f57b52b7c99b3a05b3b8b55446ca4083cd7aa"
+        },
+        {
+          "name": "cowork_review_request",
+          "schemaSha256": "c7f0e8b5ee45d3243419d33a7c39bc5e54c1d3686554cf87ee852dc93fa1a7e0"
+        },
+        {
+          "name": "cowork_review_verdict",
+          "schemaSha256": "9d79615e5c12a9fa252cbb53cef03498aaa7f730eb8fa5c83cd8f3a27878e5e5"
+        },
+        {
+          "name": "cowork_route",
+          "schemaSha256": "cf09b0dc8179aae1d75016135c78986bf201bfd98fa6a2df233dcba6e07eafa8"
+        },
+        {
+          "name": "cowork_thread_create",
+          "schemaSha256": "afe8d016f8a1a30832453fd89c877a36b501c2b93d27239b558c19d6eb14c42c"
+        },
+        {
+          "name": "cowork_thread_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_topic_create",
+          "schemaSha256": "afe8d016f8a1a30832453fd89c877a36b501c2b93d27239b558c19d6eb14c42c"
+        },
+        {
+          "name": "cowork_topic_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_topic_report",
+          "schemaSha256": "607a49b2215e2a77fa78ff2fb3011163c46eda2625f894fffb4e98546d768a67"
+        },
+        {
+          "name": "cowork_topic_resolve",
+          "schemaSha256": "a218e63cb90bffb225b0e1d0e1df20df829f72903b9ae7120edc11290c14ab38"
+        },
+        {
+          "name": "cowork_user_review_request",
+          "schemaSha256": "472b96122a47638b7147c05a68aa33345438ec4da627ff7c02ab927b199abd3c"
+        },
+        {
+          "name": "cowork_work_item_create",
+          "schemaSha256": "7b5233541ed80d38cd87353bfd483390c79f9c72b9cd5512ee9392266f6350da"
+        },
+        {
+          "name": "edit",
+          "schemaSha256": "f39d7a16ceb66453d639b747170f6fbdc65dddd2248f19f48ea9ecf6b2edb94e"
+        },
+        {
+          "name": "glob",
+          "schemaSha256": "d9a178cb82d2943ebcdd5ba3a034b09002994018add24139fee80a4aac1f14d3"
+        },
+        {
+          "name": "grep",
+          "schemaSha256": "2923f36d932ac82bffa39e87b9fbb0e85a50f272e8f9e9ef140244f4b4c8afe8"
+        },
+        {
+          "name": "job_kill",
+          "schemaSha256": "c8a5f3f4ffc184b4fc334b22e1a373ec3fbadf27fc99937dada6782c6cc3d3bb"
+        },
+        {
+          "name": "job_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "job_output",
+          "schemaSha256": "a42dc383f0beecd1cb66796226b08a2662ae1102eba94db8ac6becb0ef842b68"
+        },
+        {
+          "name": "present",
+          "schemaSha256": "cfdc6e66c963ccb7f4deb501028e94428f3c4de177dc3fcd6d2b4c818f18bab7"
+        },
+        {
+          "name": "read",
+          "schemaSha256": "ed1928bd4ff43fd006ad05b8d4e2a7dc184cc87648acf23ece650c5a4bfb6665"
+        },
+        {
+          "name": "read_image",
+          "schemaSha256": "c075c09b1a30464c22b418d7de5208de400cb283fb4e22fbbc0625c8d55356f1"
+        },
+        {
+          "name": "todo_write",
+          "schemaSha256": "50fd402335241ae84b6e6157ddc30659c10b4bb9d51070181adb61f28fe29cb7"
+        },
+        {
+          "name": "working_directory",
+          "schemaSha256": "bfb2212c3367692f21b3202e211894b159b6abc9c22a79ac01b868f7b04a1c13"
+        },
+        {
+          "name": "write",
+          "schemaSha256": "720b7ef326684e4e4ab669ba978f3967f357c3034128e7a24974201e863105f0"
+        }
+      ]
+    },
+    "cowork-reviewer": {
+      "role": "reviewer",
+      "promptSha256": "fbc8ca5383b8aeae11c298f4d62127e156ca1e2772d0241009593c2ca7f1d597",
+      "promptLength": 3761,
+      "tools": [
+        {
+          "name": "bash",
+          "schemaSha256": "1007875978ab22a475f9e80fd339ca7b2bb7364938f727fa9f3ec862b5bec29e"
+        },
+        {
+          "name": "cowork_artifact_attach",
+          "schemaSha256": "18f01033a35e01db79da596067bf3de2a607db44be316d1b725b704ce69f95ce"
+        },
+        {
+          "name": "cowork_artifact_comments",
+          "schemaSha256": "5974202c83307bfd2d27afdc69571fa0c5f3dde9893e4b30317b455226d9f39b"
+        },
+        {
+          "name": "cowork_artifact_create",
+          "schemaSha256": "1ef8479d8162a89db27ba30e7fca3c80bd0ef49cd66828cc08727e0336b64008"
+        },
+        {
+          "name": "cowork_artifact_reply",
+          "schemaSha256": "d3542c2b09f3a2db6de1203e0c08a1c7d2608a394ea825259c30eea7aeb8d411"
+        },
+        {
+          "name": "cowork_authorization_request",
+          "schemaSha256": "772ded4a1a7dc6e37c7134949e463db1a9d9d6faf1b95a6e55f97831d2000f70"
+        },
+        {
+          "name": "cowork_checkout_merge",
+          "schemaSha256": "f2735a3c8541f3d99f033404d9e98a44bd86acb89f8d6410c81729b118ff07c7"
+        },
+        {
+          "name": "cowork_decision_propose",
+          "schemaSha256": "ace55c67fcf999a67533a96976220a38cc273bf8636b50e512f46261faee5cc9"
+        },
+        {
+          "name": "cowork_handoff",
+          "schemaSha256": "08e87155bf09baac1da89c94bc13fadf39f267ae0932c955be96c7969ec145d3"
+        },
+        {
+          "name": "cowork_memory_search",
+          "schemaSha256": "ac45b46594d359ce89e75eba43fc05c7397a69cb0c6a9865aeaa210bdae1d7f8"
+        },
+        {
+          "name": "cowork_memory_write",
+          "schemaSha256": "f95616ab7d662f2e653d537a78d546916454b4ee633f3bb5d677b2aac492699a"
+        },
+        {
+          "name": "cowork_notices",
+          "schemaSha256": "ff531d2f995ab60a89a5ae7c1da1bee599c78918c85441410e266fa9c4d7d2fe"
+        },
+        {
+          "name": "cowork_project_init",
+          "schemaSha256": "51a8b4db3841ba5abb9d51fa277fc9b56079b6941a2b2732bfc518cfc3192593"
+        },
+        {
+          "name": "cowork_project_status",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_request_plan",
+          "schemaSha256": "9da3a58b7083ab05092978ef84333a7b4a553d1c7a73dcaa49aba8502574be87"
+        },
+        {
+          "name": "cowork_request_question",
+          "schemaSha256": "5a4b91a8c5d9ccdd8ea7f6cdb20f57b52b7c99b3a05b3b8b55446ca4083cd7aa"
+        },
+        {
+          "name": "cowork_review_request",
+          "schemaSha256": "c7f0e8b5ee45d3243419d33a7c39bc5e54c1d3686554cf87ee852dc93fa1a7e0"
+        },
+        {
+          "name": "cowork_review_verdict",
+          "schemaSha256": "9d79615e5c12a9fa252cbb53cef03498aaa7f730eb8fa5c83cd8f3a27878e5e5"
+        },
+        {
+          "name": "cowork_route",
+          "schemaSha256": "cf09b0dc8179aae1d75016135c78986bf201bfd98fa6a2df233dcba6e07eafa8"
+        },
+        {
+          "name": "cowork_thread_create",
+          "schemaSha256": "afe8d016f8a1a30832453fd89c877a36b501c2b93d27239b558c19d6eb14c42c"
+        },
+        {
+          "name": "cowork_thread_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_topic_create",
+          "schemaSha256": "afe8d016f8a1a30832453fd89c877a36b501c2b93d27239b558c19d6eb14c42c"
+        },
+        {
+          "name": "cowork_topic_list",
+          "schemaSha256": "8243f0af367f188a376f2c17b5eabe872a2f7a979813e0d4e2be6d594c2aa259"
+        },
+        {
+          "name": "cowork_topic_report",
+          "schemaSha256": "607a49b2215e2a77fa78ff2fb3011163c46eda2625f894fffb4e98546d768a67"
+        },
+        {
+          "name": "cowork_topic_resolve",
+          "schemaSha256": "a218e63cb90bffb225b0e1d0e1df20df829f72903b9ae7120edc11290c14ab38"
+        },
+        {
+          "name": "cowork_user_review_request",
+          "schemaSha256": "472b96122a47638b7147c05a68aa33345438ec4da627ff7c02ab927b199abd3c"
+        },
+        {
+          "name": "cowork_work_item_create",
+          "schemaSha256": "7b5233541ed80d38cd87353bfd483390c79f9c72b9cd5512ee9392266f6350da"
+        },
+        {
+          "name": "glob",
+          "schemaSha256": "d9a178cb82d2943ebcdd5ba3a034b09002994018add24139fee80a4aac1f14d3"
+        },
+        {
+          "name": "grep",
+          "schemaSha256": "2923f36d932ac82bffa39e87b9fbb0e85a50f272e8f9e9ef140244f4b4c8afe8"
+        },
+        {
+          "name": "working_directory",
+          "schemaSha256": "bfb2212c3367692f21b3202e211894b159b6abc9c22a79ac01b868f7b04a1c13"
+        }
+      ]
+    }
+  }
+}

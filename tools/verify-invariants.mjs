@@ -20,6 +20,8 @@ import { invariantCatalogProblems } from './invariant-catalog.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
 import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
 import { FAULTS } from '../tests/e2e/support/faults.mjs'
+import { TRANSCRIPT_FAULTS } from '../tests/acceptance/transcripts/faults.mjs'
+import { transcriptClaimCounts, transcriptClaimRegistry } from '../tests/acceptance/transcripts/suites.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CATALOG = 'tests/acceptance/invariants.json'
@@ -134,10 +136,12 @@ function contractProblems() {
     scenarioChecks: ledger.ledger,
     scenarioLedgerProblems: ledger.problems,
     faults: FAULTS,
+    transcriptClaims: transcriptClaimCounts(),
+    transcriptFaults: TRANSCRIPT_FAULTS,
     evidence: readEvidence(),
     rawTexts: [read(CATALOG), read(JOURNEYS)],
   }
-  return invariantCatalogProblems(input)
+  return [...transcriptClaimRegistry().problems, ...invariantCatalogProblems(input)]
 }
 
 /** Prove every contract rule rejects its synthetic counterexample. */

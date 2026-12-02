@@ -12,6 +12,7 @@
 import {
   CHECK_SOURCES,
   CHECK_STATES,
+  CONTROL_KIND_BY_LANE,
   CONTROL_KINDS,
   KI_ID,
   LANES,
@@ -28,15 +29,39 @@ import {
   ruleProblems,
 } from './invariant-rules.mjs'
 
-/** Evidence lanes whose check names are read from a scenario source scan. */
-const NAMED_LANES = ['keyless-e2e', 'browser', 'live']
-/** The negative-control kind each lane's runner implements. */
-const CONTROL_KIND_BY_LANE = {
-  unit: 'unit-mutation',
-  'keyless-e2e': 'fault',
-  browser: 'fault',
-  live: 'fault',
-  budget: 'budget-fixture',
+/**
+ * The transcript evidence reference: one claim in the static suite registry.
+ *
+ * @param {string} ref `transcript:<suite>#<claim>`.
+ * @returns {{ suite: string, claim: string } | null} Its parts, or null when malformed.
+ */
+function transcriptReference(ref) {
+  const match = /^transcript:([^#]+)#([^#]+)$/.exec(ref)
+  if (match === null) return null
+  return { suite: match[1], claim: match[2] }
+}
+
+/**
+ * Problems in one transcript claim reference.
+ *
+ * The suite and claim must appear exactly once in
+ * `tests/acceptance/transcripts/suites.mjs`; the registry is supplied by the
+ * caller so this module stays pure.
+ *
+ * @param {string} label Check or reproduction label.
+ * @param {string} ref Evidence reference.
+ * @param {object} ctx Transcript claim counts by `suite#claim`.
+ * @returns {string[]} Violations.
+ */
+function transcriptEvidenceProblems(label, ref, ctx) {
+  const parsed = transcriptReference(ref)
+  if (parsed === null) return [`${label}: evidence ${ref} must be transcript:<suite>#<claim>`]
+  const key = `${parsed.suite}#${parsed.claim}`
+  const count = ctx.transcriptClaims.get(key) ?? 0
+  if (count !== 1) {
+    return [`${label}: transcript evidence ${ref} must name exactly one claim in tests/acceptance/transcripts/suites.mjs (found ${count})`]
+  }
+  return []
 }
 
 /**
@@ -139,6 +164,7 @@ function envAlignmentProblems(label, record, ctx) {
 function evidenceProblems(label, ref, ctx) {
   if (!isNonEmptyString(ref)) return [`${label}: evidence must be a non-empty string`]
   if (/^(?:e2e|browser|live):/.test(ref)) return namedEvidenceProblems(label, ref, ctx)
+  if (ref.startsWith('transcript:')) return transcriptEvidenceProblems(label, ref, ctx)
   return testEvidenceProblems(label, ref, ctx)
 }
 
@@ -178,12 +204,55 @@ function controlBodyProblems(label, control) {
  */
 function faultControlProblems(label, control, check, ctx) {
   if (!isNonEmptyString(control.fault)) return [`${label}: a fault negative control needs a registered fault id`]
+  return check.lane === 'transcript'
+    ? transcriptFaultProblems(label, control, check, ctx)
+    : e2eFaultProblems(label, control, check, ctx)
+}
+
+/**
+ * Problems in a keyless E2E fault control.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx Fault registry, scenario environments, and scenario ledgers.
+ * @returns {string[]} Violations.
+ */
+function e2eFaultProblems(label, control, check, ctx) {
   const fault = ctx.faults.get(control.fault)
   if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in tests/e2e/support/faults.mjs`]
+  return [
+    ...faultNameProblems(label, control, fault),
+    ...faultScenarioProblems(label, control, check, fault, ctx),
+  ]
+}
+
+/**
+ * Problems where a fault's check name and the declared fragment disagree.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} fault Registered fault.
+ * @returns {string[]} Violations.
+ */
+function faultNameProblems(label, control, fault) {
+  if (fault.check === control.expectedFailure) return []
+  return [`${label}: negativeControl.expectedFailure must equal the fault's check name ${JSON.stringify(fault.check)}`]
+}
+
+/**
+ * Problems where a fault's scenario, the citing check, and the scenario ledger
+ * disagree.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} fault Registered fault.
+ * @param {object} ctx Scenario environments and ledgers.
+ * @returns {string[]} Violations.
+ */
+function faultScenarioProblems(label, control, check, fault, ctx) {
   const problems = []
-  if (fault.check !== control.expectedFailure) {
-    problems.push(`${label}: negativeControl.expectedFailure must equal the fault's check name ${JSON.stringify(fault.check)}`)
-  }
   if (!ctx.scenarioEnvs.has(fault.scenario)) {
     problems.push(`${label}: fault ${control.fault} names unregistered scenario ${fault.scenario}`)
   }
@@ -191,8 +260,7 @@ function faultControlProblems(label, control, check, ctx) {
   if (!scenarios.includes(fault.scenario)) {
     problems.push(`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || 'no E2E scenario'}`)
   }
-  const reported = ctx.scenarioChecks.get(fault.scenario)
-  const count = reported?.names.get(fault.check) ?? 0
+  const count = ctx.scenarioChecks.get(fault.scenario)?.names.get(fault.check) ?? 0
   if (count !== 1) {
     problems.push(`${label}: fault check ${JSON.stringify(fault.check)} is not declared exactly once by ${fault.scenario}`)
   }
@@ -200,7 +268,39 @@ function faultControlProblems(label, control, check, ctx) {
 }
 
 /**
- * Problems in a unit-mutation control.
+ * Problems in a transcript fault control.
+ *
+ * The fault must be registered in the transcript registry (not the E2E one),
+ * must break the claim the check cites, and its `claim` key is the fragment the
+ * faulted capture must report.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx Transcript fault registry and claim counts.
+ * @returns {string[]} Violations.
+ */
+function transcriptFaultProblems(label, control, check, ctx) {
+  const fault = ctx.transcriptFaults.get(control.fault)
+  if (fault === undefined) {
+    return [`${label}: negativeControl.fault ${control.fault} is not registered in tests/acceptance/transcripts/faults.mjs`]
+  }
+  const problems = []
+  const key = `${fault.suite}#${fault.claim}`
+  if (control.expectedFailure !== key) {
+    problems.push(`${label}: a transcript fault's expectedFailure must equal its claim key ${JSON.stringify(key)}`)
+  }
+  if (!check.evidence.includes(`transcript:${key}`)) {
+    problems.push(`${label}: fault ${control.fault} breaks ${key}, but the check does not cite transcript:${key}`)
+  }
+  if ((ctx.transcriptClaims.get(key) ?? 0) !== 1) {
+    problems.push(`${label}: fault claim ${key} is not registered exactly once in tests/acceptance/transcripts/suites.mjs`)
+  }
+  return problems
+}
+
+/**
+ * Problems in a mutation control.
  *
  * @param {string} label Check label for messages.
  * @param {object} control Declared negative control.
@@ -208,10 +308,10 @@ function faultControlProblems(label, control, check, ctx) {
  * @param {object} ctx File probe.
  * @returns {string[]} Violations.
  */
-function unitControlProblems(label, control, check, ctx) {
+function mutationControlProblems(label, control, check, ctx) {
   const path = `tests/acceptance/negative/${check.id}.test.mjs`
   return ruleProblems(label, [
-    rule(ctx.fileExists(path), `a unit-mutation negative control needs ${path}`),
+    rule(ctx.fileExists(path), `a mutation negative control needs ${path}`),
   ])
 }
 
@@ -243,7 +343,7 @@ function declaredControlProblems(label, control, check, ctx, expectedKind) {
     problems.push(`${label}: a ${check.lane} check needs negativeControl.kind ${expectedKind}, not ${String(control.kind)}`)
   }
   if (expectedKind === 'fault') addProblems(problems, faultControlProblems(label, control, check, ctx))
-  if (expectedKind === 'unit-mutation') addProblems(problems, unitControlProblems(label, control, check, ctx))
+  if (expectedKind === 'mutation') addProblems(problems, mutationControlProblems(label, control, check, ctx))
   return problems
 }
 

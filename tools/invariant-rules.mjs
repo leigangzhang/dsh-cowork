@@ -18,11 +18,21 @@ export const DEFAULT_FIDELITY = 'default'
 export const STATUSES = ['holds', 'violated', 'unverified']
 export const SEVERITIES = ['critical', 'high', 'medium', 'low']
 export const REACH = ['state', 'external-boundary', 'user-flow', 'cross-process', 'ui', 'model', 'nonfunctional']
-export const LANES = ['unit', 'seam', 'keyless-e2e', 'browser', 'live', 'budget']
+export const LANES = ['unit', 'seam', 'keyless-e2e', 'browser', 'live', 'budget', 'transcript']
 export const CHECK_STATES = ['passing', 'missing', 'blocked']
 export const CHECK_SOURCES = ['plan', 'homepage', 'livetest', 'ki']
 /** How a check's negative control is executed. */
-export const CONTROL_KINDS = ['unit-mutation', 'fault', 'budget-fixture']
+export const CONTROL_KINDS = ['mutation', 'fault', 'budget-fixture']
+/** The negative-control kind each lane's runner implements. */
+export const CONTROL_KIND_BY_LANE = {
+  unit: 'mutation',
+  seam: 'mutation',
+  'keyless-e2e': 'fault',
+  browser: 'fault',
+  live: 'fault',
+  transcript: 'fault',
+  budget: 'budget-fixture',
+}
 
 /** A responsible proposal step, e.g. `R8` or `V8`. */
 export const OWNER = /^(?:R\d+|V\d+)$/

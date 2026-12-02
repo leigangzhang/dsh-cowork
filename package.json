@@ -85,6 +85,8 @@
     "test:e2e:bash": "node scripts/evidence/e2e.mjs --mode bash",
     "verify:negative": "node scripts/evidence/negative-controls.mjs",
     "reproduce": "node tests/acceptance/reproductions/index.mjs",
+    "transcripts:check": "node scripts/evidence/transcripts.mjs --check",
+    "transcripts:record": "node scripts/evidence/transcripts.mjs --record",
     "evidence:record": "node scripts/evidence/verification-report.mjs --record",
     "verify:evidence": "node scripts/evidence/verification-report.mjs --verify",
     "plugin:status": "bash scripts/dev/plugin-profile.sh status",

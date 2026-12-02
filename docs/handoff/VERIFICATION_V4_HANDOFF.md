@@ -2,18 +2,18 @@
 
 - 日期：2026-12-01
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-01-seams-transcripts-state-models](../../.agents/notes/proposed/testing/2026-12-01-seams-transcripts-state-models.md)
+- 决策记录：[2026-12-01-seams-transcripts-state-models](../../.agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md)
 - 上一阶段：[V3 结果](VERIFICATION_V3_RESULT.md) · [V3 决策](../../.agents/notes/implemented/testing/2026-12-01-evidence-lifecycle-and-failure-proof.md)
 - 分支：`agent/verification-v4-seams`
 - 基线：`main` `619cbfb`（PR #106 合并后）
 - 产出：V4 代码与文档改动、`docs/handoff/VERIFICATION_V4_RESULT.md`、迁移到 `implemented/testing/` 的 V4 决策记录
 
-本文件只拥有 V4 的执行顺序、文件边界、停点和检查；承诺与验收以[决策提案](../../.agents/notes/proposed/testing/2026-12-01-seams-transcripts-state-models.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V4 为准。
+本文件只拥有 V4 的执行顺序、文件边界、停点和检查；承诺与验收以[决策记录](../../.agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V4 为准。
 
 ## 开始前
 
 1. 确认当前分支是 `agent/verification-v4-seams`，工作区干净；如果不在该分支，从 `main` 最新的 V3 合并提交创建工作分支，不要回到旧分支重做。
-2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V4 与 §4（契约设计）、[V4 提案](../../.agents/notes/proposed/testing/2026-12-01-seams-transcripts-state-models.md)、[V3 结果](VERIFICATION_V3_RESULT.md)、[V3 决策](../../.agents/notes/implemented/testing/2026-12-01-evidence-lifecycle-and-failure-proof.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[旅程目录](../../tests/acceptance/journeys.json)、[环境登记](../../tests/acceptance/environments.json)、[证据规则](../../tools/invariant-checks.mjs)、[目录编排](../../tools/invariant-catalog.mjs)、[release 证据规则](../../tools/invariant-evidence.mjs)、[契约入口](../../tools/verify-invariants.mjs)、[约定检查](../../tools/check-invariants.mjs)、[E2E runner](../../scripts/evidence/e2e.mjs)、[negative controls](../../scripts/evidence/negative-controls.mjs)、[verification report](../../scripts/evidence/verification-report.mjs)、[E2E 场景上下文](../../tests/e2e/support/context.mjs)、[宿主管线](../../scripts/evidence/dsh-host-session.mjs)、[发布 workflow](../../.github/workflows/release.yml)、[package.json](../../package.json)、[workflow surfaces](../../tools/workflow.json)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md)。
+2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V4 与 §4（契约设计）、[V4 决策](../../.agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md)、[V3 结果](VERIFICATION_V3_RESULT.md)、[V3 决策](../../.agents/notes/implemented/testing/2026-12-01-evidence-lifecycle-and-failure-proof.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[旅程目录](../../tests/acceptance/journeys.json)、[环境登记](../../tests/acceptance/environments.json)、[证据规则](../../tools/invariant-checks.mjs)、[目录编排](../../tools/invariant-catalog.mjs)、[release 证据规则](../../tools/invariant-evidence.mjs)、[契约入口](../../tools/verify-invariants.mjs)、[约定检查](../../tools/check-invariants.mjs)、[E2E runner](../../scripts/evidence/e2e.mjs)、[negative controls](../../scripts/evidence/negative-controls.mjs)、[verification report](../../scripts/evidence/verification-report.mjs)、[E2E 场景上下文](../../tests/e2e/support/context.mjs)、[宿主管线](../../scripts/evidence/dsh-host-session.mjs)、[发布 workflow](../../.github/workflows/release.yml)、[package.json](../../package.json)、[workflow surfaces](../../tools/workflow.json)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md)。
 3. 运行 `npm run change-scope -- --base 619cbfb`，确认脚手架提交只在文档、决策记录和索引内。
 4. 本步骤不修改 `src/**` 产品行为；发现必须改产品代码才能完成某项检查时，停下并记录 reproduction 或 KI，不要顺手修复。
 5. 本步骤会改动 `tests/acceptance/**`、`tests/e2e/support/**`（仅 reproduction/证据辅助）、`scripts/evidence/**`、`tools/invariant-*.mjs`、`package.json`、`tools/workflow.json`、`docs/**`；`tests/e2e/evidence` 已不存在，release 证据必须在最终代码 HEAD 重录。
@@ -37,7 +37,7 @@
 - `package.json`（`transcripts:check`、`transcripts:record`）
 - `.github/workflows/heavy.yml` 或 `release.yml`（仅在需要接入 transcript 检查时）
 - `docs/testing.md`、`docs/handoff/VERIFICATION_V4_RESULT.md`、`docs/handoff/README.md`、`docs/README.md`
-- `.agents/notes/proposed/testing/2026-12-01-seams-transcripts-state-models.md`（落地时改写并移入 implemented）
+- `.agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md`（落地时改写并移入 implemented）
 
 ### outOfScope
 
