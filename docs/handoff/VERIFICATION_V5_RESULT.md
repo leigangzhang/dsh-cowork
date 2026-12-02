@@ -76,7 +76,7 @@
 | `npm run build` | 0 | host + client 构建通过（release 模式 `DSH_COWORK_SOURCEMAP=0` 供证据使用） |
 | `npm run test:host-smoke` | 0 | 5/5 checks，plugin dsh-project-cowork@0.2.1 |
 | `npm run fallow:health` | 0 | 0 个新增发现；152 条既有超阈值条目与 baseline 匹配 |
-| `npm run fallow:audit -- --base f911b93` | 0 | 402 个分析文件；introduced/worsened complexity 均为 0（`scripted-model.mjs` 行数增长只作为 test-file 警告） |
+| `npm run fallow:audit -- --base f911b93` | 0 | 402 个分析文件；introduced/worsened complexity 均为 0；CI 的 `fallow-gate` 计数器同样为 0 |
 
 ## 负向控制与 reproduction 覆盖
 
@@ -95,7 +95,7 @@
 2. **H5/H10 证据放在新 properties 文件。** 交接允许“可替换为同层的新文件”；`review-verdict.test.mjs` 与 `review-request-gate.test.mjs` 不在冻结 inScope 内，两个旧用例保留为低层 characterization，不进入目录。
 3. **H2 场景在取消后增加一次正常 handoff。** 现场 KI-75 的状态就是“请求永久 pending + 主题继续交接”后 `awaitingReview` 变 false；不伪造取消本身清除该字段。取消时机由脚本模型 hold 与 `model.calls.reply === null` 同步，不用固定 sleep。
 4. **`scripted-model.mjs` 的 hold 通道。** 新增 `hold`/`releaseHold` 并把响应写入抽成局部 `finish`；`close()` 会释放被 hold 的请求并 `closeAllConnections()`，失败路径不会挂住宿主。请求处理器仍是同步回调，未引入新的异步竞态。
-5. **复杂度拆分。** `fallow:health` 首次把 `evidenceCountsByJourney` 与 `review-abort` 的 `scriptedTurn` 判为新增超阈值项，随后拆成 `catalogEvidenceRefs`/`addJourneyCounts`/`evidenceScenario` 与 `topicTurn`/`masterTurn`；没有刷新 baseline 或放宽门禁。
+5. **复杂度拆分。** `fallow:health` 首次把 `evidenceCountsByJourney` 与 `review-abort` 的 `scriptedTurn` 判为新增超阈值项，随后拆成 `catalogEvidenceRefs`/`addJourneyCounts`/`evidenceScenario` 与 `topicTurn`/`masterTurn`；没有刷新 baseline 或放宽门禁。CI 的 `code-health` 首轮还因 `scripted-model.mjs` 的请求回调从 80 行涨到 88 行、新记录构造器 CRAP 超阈值而红：本地 `fallow:audit` 只把它当 test-file 警告，但 `fallow-gate` 断言的是 `complexity_worsened`/`complexity_introduced` 计数器。最终把请求记录、工具结果、effort、回复与响应写入拆成小函数，回调缩到 15 行，两个计数器归零。
 6. **`docs/testing.md` 预算。** 新增规则使词数超过 1900，按“压缩既有措辞”处理，没有提高预算。
 7. **`tools/workflow.json` 未改。** 新文件路径被既有 surface 模式覆盖；交接允许但不要求新增 surface。
 
