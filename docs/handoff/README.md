@@ -17,6 +17,7 @@
 | 不变量优先验证框架的目标、阶段与完成标准 | [PLAN-V0.3.md](../PLAN-V0.3.md) |
 | V1 验证契约与旧计划退场 | [VERIFICATION_V1_HANDOFF.md](VERIFICATION_V1_HANDOFF.md) · [结果](VERIFICATION_V1_RESULT.md) |
 | V1 决策：可执行的不变量验证契约 | [2026-12-01-verification-contract](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md) |
+| V2 真实环境与可重启宿主 | [VERIFICATION_V2_HANDOFF.md](VERIFICATION_V2_HANDOFF.md) · [决策提案](../../.agents/notes/proposed/testing/2026-12-01-real-environments-and-restart.md) |
 
 ## 核心重构（R0–R13，2026-11-30）
 
