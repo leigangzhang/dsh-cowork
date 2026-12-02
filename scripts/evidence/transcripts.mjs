@@ -87,7 +87,7 @@ async function captureLive(options = {}) {
   const runRoot = mkdtempSync(join(tmpdir(), 'cowork-transcripts-run-'))
   const fixture = await createDefaultFixture(runRoot)
   let host = null
-  const model = await startScriptedModel({ captureRequests: true })
+  const model = await startScriptedModel()
   try {
     host = await startDshHost({
       patchRepoPath: fixture.path,
