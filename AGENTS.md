@@ -5,6 +5,7 @@ Standing orders for anyone — human or agent — changing this repository. Ever
 ## Read first
 
 - Current product scope, architecture, and milestones: [docs/PLAN-V0.2.md](docs/PLAN-V0.2.md). [docs/PLAN.md](docs/PLAN.md) is the V0.1 history, not current behavior.
+- Current verification program: [docs/PLAN-V0.3.md](docs/PLAN-V0.3.md); V1 starts at [VERIFICATION_V1_HANDOFF.md](docs/handoff/VERIFICATION_V1_HANDOFF.md).
 - Decision-record rules: [.agents/notes/README.md](.agents/notes/README.md). Records are opt-in; do not create one for every edit.
 - Documentation rules: [docs/AGENTS.md](docs/AGENTS.md). It owns kinds, one home per fact, budgets, and publication.
 - Test strategy, commands, and evidence map: [docs/testing.md](docs/testing.md) and [tools/workflow.json](tools/workflow.json).

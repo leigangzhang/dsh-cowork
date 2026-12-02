@@ -11,6 +11,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | UI 复刻的历史记录、来源研究和旧规范快照 | [handoff/README.md](handoff/README.md) |
 | 产品范围、架构、里程碑、验收（V0.1，M0–M4） | [PLAN.md](PLAN.md) |
 | 主题会话模型重构的阶段计划（V0.2，M6–M12） | [PLAN-V0.2.md](PLAN-V0.2.md) |
+| 不变量优先验证框架的目标、阶段与完成标准（V0.3，V1–V9） | [PLAN-V0.3.md](PLAN-V0.3.md)；V1 执行入口见 [VERIFICATION_V1_HANDOFF.md](handoff/VERIFICATION_V1_HANDOFF.md) |
 | 文档怎么写、放哪里、预算、发布 | [AGENTS.md](AGENTS.md)；执行步骤见 [write-docs](../.agents/skills/write-docs/SKILL.md) |
 | 行文里哪些契约/覆盖要保留，哪些叙述该删 | [prose-standard](../.agents/skills/prose-standard/SKILL.md) |
 | 怎么删掉行文里的 CoT/会话残留、变更叙述 | [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) |
@@ -43,6 +44,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | `AGENTS.md` | standing rules | 常驻工程规则与命令入口 |
 | `docs/PLAN.md` | plan | V0.1 产品范围、架构、M0–M4 完成记录 |
 | `docs/PLAN-V0.2.md` | plan | V0.2 主题会话模型重构：M6–M12 阶段、架构与验收 |
+| `docs/PLAN-V0.3.md` | plan | V0.3 不变量优先验证框架：V1–V9 阶段、契约与完成标准 |
 | `docs/testing.md` | guide | 测试分层、证据、flake 政策 |
 | `docs/development.md` | guide | 开发者环境搭建、构建与本地 link 安装 |
 | `docs/ui/` | guide / reference | 可复用的 UI 设计系统：样式、组件、几何、评审和案例 |

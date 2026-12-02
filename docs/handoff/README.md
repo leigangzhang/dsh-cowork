@@ -10,6 +10,13 @@
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](WORK_ITEM_RESULT.md) |
 
+## 验证框架（V0.3，2026-12-01）
+
+| 范围 | 记录 |
+|---|---|
+| 不变量优先验证框架的目标、阶段与完成标准 | [PLAN-V0.3.md](../PLAN-V0.3.md) |
+| V1 验证契约与旧计划退场 | [VERIFICATION_V1_HANDOFF.md](VERIFICATION_V1_HANDOFF.md) |
+
 ## 核心重构（R0–R13，2026-11-30）
 
 | 范围 | 记录 |
