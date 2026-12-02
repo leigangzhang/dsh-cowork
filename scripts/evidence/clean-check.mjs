@@ -23,6 +23,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const MAX_BUFFER = 64 * 1024 * 1024
 
 /** Directory prefixes that must never be part of the clean copy. */
+/** The convention runners `npm run check` chains; both must run in the copy. */
+const CHECK_SCRIPTS = ['tools/check-invariants.mjs', 'tools/verify-invariants.mjs']
+
 export const LOCAL_ONLY_PREFIXES = [
   '.dsh-cowork/',
   'lib/',
@@ -103,7 +106,9 @@ function assertCleanTree(directory) {
     const local = join(directory, prefix.slice(0, -1))
     if (existsSync(local)) problems.push(`local-only path present: ${prefix.slice(0, -1)}/`)
   }
-  if (!existsSync(join(directory, 'tools/check-invariants.mjs'))) problems.push('tools/check-invariants.mjs is missing')
+  for (const script of CHECK_SCRIPTS) {
+    if (!existsSync(join(directory, script))) problems.push(`${script} is missing`)
+  }
   return problems
 }
 
@@ -124,15 +129,17 @@ function main() {
       process.exitCode = 1
       return
     }
-    const result = spawnSync(process.execPath, ['tools/check-invariants.mjs'], {
-      cwd: directory,
-      stdio: 'inherit',
-    })
-    if (result.error !== undefined) throw result.error
-    if (result.status !== 0) {
-      console.error(`FAIL check:clean: npm run check failed in the clean tree (exit ${String(result.status)})`)
-      process.exitCode = 1
-      return
+    for (const script of CHECK_SCRIPTS) {
+      const result = spawnSync(process.execPath, [script], {
+        cwd: directory,
+        stdio: 'inherit',
+      })
+      if (result.error !== undefined) throw result.error
+      if (result.status !== 0) {
+        console.error(`FAIL check:clean: ${script} failed in the clean tree (exit ${String(result.status)})`)
+        process.exitCode = 1
+        return
+      }
     }
     console.log(`PASS check:clean: ${count} files${values.ref === undefined ? ' from the worktree' : ` from ${values.ref}`} without .dsh-cowork/ or lib/`)
   } finally {

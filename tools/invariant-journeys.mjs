@@ -1,0 +1,362 @@
+/**
+ * Environment, user-journey, and source-coverage rules for the verification
+ * contract.
+ *
+ * Every product source file under `src/` must belong to a user journey, every
+ * journey must name an invariant and vice versa, and every check must run in a
+ * registered environment. Every function is small enough for the reviewed
+ * complexity baseline.
+ */
+
+import { patternMatches } from './doc-gate-engine.mjs'
+import {
+  CATCH_ALL_PATH,
+  DEFAULT_ENV,
+  ENVIRONMENT_FORMAT_VERSION,
+  FORMAT_VERSION,
+  JOURNEY_ID,
+  addProblems,
+  isNonEmptyString,
+  isNonEmptyStringArray,
+  isObject,
+  isString,
+  rule,
+  ruleProblems,
+} from './invariant-rules.mjs'
+
+// ---------------------------------------------------------------------------
+// environment registry
+// ---------------------------------------------------------------------------
+
+/**
+ * Problems in one environment's source list.
+ *
+ * @param {object} env The environment record.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentSourceProblems(env, fileExists) {
+  if (!isNonEmptyStringArray(env.sources)) return [`environment ${env.id}: sources must be a non-empty array of paths`]
+  return env.sources
+    .filter((path) => !fileExists(path))
+    .map((path) => `environment ${env.id}: source ${path} does not exist`)
+}
+
+/**
+ * Problems in one environment's descriptive fields.
+ *
+ * @param {object} env The environment record.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentFieldProblems(env, fileExists) {
+  const problems = ruleProblems(`environment ${env.id}`, [
+    rule(isNonEmptyString(env.description), 'description is required'),
+    rule(env.id === DEFAULT_ENV || isNonEmptyString(env.reason), 'a non-default environment must state its reason'),
+  ])
+  return addProblems(problems, environmentSourceProblems(env, fileExists))
+}
+
+/**
+ * Problems in one environment record.
+ *
+ * @param {number} index Position for messages.
+ * @param {unknown} env The environment record.
+ * @param {Set<string>} ids Registered ids, updated in place.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentRecordProblems(index, env, ids, fileExists) {
+  if (!isObject(env) || !isNonEmptyString(env.id)) return [`environments[${index}]: id must be a non-empty string`]
+  if (ids.has(env.id)) return [`environment ${env.id}: duplicate id`]
+  ids.add(env.id)
+  return environmentFieldProblems(env, fileExists)
+}
+
+/**
+ * Problems with the required `default` environment.
+ *
+ * @param {Set<string>} ids Registered environment ids.
+ * @returns {string[]} Violations.
+ */
+function defaultEnvironmentProblems(ids) {
+  return ids.has(DEFAULT_ENV) ? [] : [`environments: the ${DEFAULT_ENV} environment is not registered`]
+}
+
+/**
+ * Whether the registry has the supported shape.
+ *
+ * @param {unknown} registry Parsed `tests/acceptance/environments.json`.
+ * @returns {boolean} True when the shape is usable.
+ */
+function environmentShape(registry) {
+  return isObject(registry) && registry.formatVersion === ENVIRONMENT_FORMAT_VERSION && Array.isArray(registry.environments)
+}
+
+/**
+ * Problems in the environment registry.
+ *
+ * @param {unknown} registry Parsed `tests/acceptance/environments.json`.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {{ problems: string[], ids: Set<string> }} Violations and registered ids.
+ */
+function environmentProblems(registry, fileExists) {
+  if (!environmentShape(registry)) {
+    return { problems: [`environments: formatVersion must be ${ENVIRONMENT_FORMAT_VERSION} and environments an array`], ids: new Set() }
+  }
+  const ids = new Set()
+  const problems = registry.environments.flatMap((env, index) => environmentRecordProblems(index, env, ids, fileExists))
+  return { problems: addProblems(problems, defaultEnvironmentProblems(ids)), ids }
+}
+
+// ---------------------------------------------------------------------------
+// user journeys
+// ---------------------------------------------------------------------------
+
+/**
+ * Problems in one journey path glob.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {string} pattern Declared glob.
+ * @param {string[]} sourceFiles Repo-relative product source files.
+ * @returns {string | null} A problem, or null when the glob is usable.
+ */
+function journeyPathProblem(id, pattern, sourceFiles) {
+  if (!pattern.startsWith('src/')) return `${id}: path ${pattern} must be under src/`
+  if (CATCH_ALL_PATH.test(pattern)) return `${id}: path ${pattern} is the catch-all glob; name the product area instead`
+  if (sourceFiles.some((file) => patternMatches(pattern, file))) return null
+  return `${id}: path ${pattern} matches no product source file`
+}
+
+/**
+ * Problems in one journey's declared path globs.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {string[]} paths Declared globs.
+ * @param {string[]} sourceFiles Repo-relative product source files.
+ * @returns {string[]} Violations.
+ */
+function journeyPathProblems(id, paths, sourceFiles) {
+  if (!isNonEmptyStringArray(paths)) return [`${id}: paths must be a non-empty array of src globs`]
+  return paths.map((pattern) => journeyPathProblem(id, pattern, sourceFiles)).filter((problem) => problem !== null)
+}
+
+/**
+ * Problems in one journey's required environment list.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {unknown} requiredEnvs Declared environment ids.
+ * @param {Set<string>} envIds Registered environment ids.
+ * @returns {string[]} Violations.
+ */
+function journeyEnvProblems(id, requiredEnvs, envIds) {
+  if (!isNonEmptyStringArray(requiredEnvs)) return [`${id}: requiredEnvs must be a non-empty array of registered environment ids`]
+  return requiredEnvs
+    .filter((env) => !envIds.has(env))
+    .map((env) => `${id}: required env ${env} is not registered in environments.json`)
+}
+
+/**
+ * Problems in one journey's source reference.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {unknown} source Declared source path, optionally with an anchor.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string | null} A problem, or null when the source exists.
+ */
+function journeySourceProblem(id, source, fileExists) {
+  const path = isString(source) ? source.split('#')[0] : ''
+  if (isNonEmptyString(path) && fileExists(path)) return null
+  return `${id}: source ${String(source)} does not exist`
+}
+
+/**
+ * Problems in one journey's invariant references.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {unknown} invariants Declared invariant ids.
+ * @param {Map<string, object>} knownInvariants Catalog invariants by id.
+ * @returns {string[]} Violations.
+ */
+function journeyInvariantProblems(id, invariants, knownInvariants) {
+  if (!isNonEmptyStringArray(invariants)) return [`${id}: invariants must be a non-empty array of invariant ids`]
+  return invariants
+    .filter((invariantId) => !knownInvariants.has(invariantId))
+    .map((invariantId) => `${id}: invariant ${invariantId} is not in tests/acceptance/invariants.json`)
+}
+
+/**
+ * Problems in a journey's title, actor, and step lists.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {object} journey The journey record.
+ * @returns {string[]} Violations.
+ */
+function journeyFieldProblems(id, journey) {
+  return ruleProblems(id, [
+    rule(isNonEmptyString(journey.title), 'title is required'),
+    rule(isNonEmptyStringArray(journey.actors), 'actors must be a non-empty array of strings'),
+    rule(isNonEmptyStringArray(journey.preconditions), 'preconditions must be a non-empty array of strings'),
+    rule(isNonEmptyStringArray(journey.steps), 'steps must be a non-empty array of strings'),
+    rule(isNonEmptyStringArray(journey.outcomes), 'outcomes must be a non-empty array of strings'),
+  ])
+}
+
+/**
+ * Problems in one journey's links, paths, environment, and source.
+ *
+ * @param {string} id Journey id for messages.
+ * @param {object} journey The journey record.
+ * @param {object} ctx Shared journey state.
+ * @returns {string[]} Violations.
+ */
+function journeyBodyProblems(id, journey, ctx) {
+  const problems = journeyFieldProblems(id, journey)
+  addProblems(problems, journeyPathProblems(id, journey.paths, ctx.sourceFiles))
+  addProblems(problems, journeyEnvProblems(id, journey.requiredEnvs, ctx.envIds))
+  const source = journeySourceProblem(id, journey.source, ctx.ctx.fileExists)
+  if (source !== null) problems.push(source)
+  addProblems(problems, journeyInvariantProblems(id, journey.invariants, ctx.knownInvariants))
+  return problems
+}
+
+/**
+ * Problems in one journey's identity fields.
+ *
+ * @param {string} id Journey id.
+ * @param {Set<string>} seen Journey ids seen so far, updated in place.
+ * @returns {string[]} Violations.
+ */
+function journeyIdProblems(id, seen) {
+  const duplicate = rule(!seen.has(id), 'duplicate journey id')
+  seen.add(id)
+  const problems = duplicate === null ? [] : [`${id}: ${duplicate}`]
+  return addProblems(problems, [rule(JOURNEY_ID.test(id), 'id must match J-<AREA>')].filter((problem) => problem !== null).map((problem) => `${id}: ${problem}`))
+}
+
+/**
+ * Problems in one journey.
+ *
+ * @param {number} index Position label for messages.
+ * @param {unknown} journey The journey record.
+ * @param {object} ctx Shared journey state.
+ * @returns {string[]} Violations.
+ */
+function journeyProblems(index, journey, ctx) {
+  if (!isObject(journey) || !isNonEmptyString(journey.id)) return [`journeys[${index}]: id must be a non-empty string`]
+  const problems = journeyIdProblems(journey.id, ctx.seen)
+  return addProblems(problems, journeyBodyProblems(journey.id, journey, ctx))
+}
+
+// ---------------------------------------------------------------------------
+// two-way links and source coverage
+// ---------------------------------------------------------------------------
+
+/**
+ * Problems where an invariant names a journey that does not name it back.
+ *
+ * @param {string} invariantId Invariant id for messages.
+ * @param {object} invariant The invariant record.
+ * @param {Map<string, object>} journeyById Journeys by id.
+ * @returns {string[]} Violations.
+ */
+function invariantBackLinkProblems(invariantId, invariant, journeyById) {
+  return (invariant.journeys ?? [])
+    .map((journeyId) => journeyById.get(journeyId))
+    .filter((journey) => isObject(journey) && !(journey.invariants ?? []).includes(invariantId))
+    .map((journey) => `${invariantId}: journey ${journey.id} does not list this invariant back`)
+}
+
+/**
+ * Problems where a journey names an invariant that does not name it back.
+ *
+ * @param {string} journeyId Journey id for messages.
+ * @param {object} journey The journey record.
+ * @param {Map<string, object>} invariantById Invariants by id.
+ * @returns {string[]} Violations.
+ */
+function journeyBackLinkProblems(journeyId, journey, invariantById) {
+  return (journey.invariants ?? [])
+    .map((invariantId) => invariantById.get(invariantId))
+    .filter((invariant) => isObject(invariant) && !(invariant.journeys ?? []).includes(journeyId))
+    .map((invariant) => `${journeyId}: invariant ${invariant.id} does not list this journey back`)
+}
+
+/**
+ * Problems from the two-way link between journeys and invariants.
+ *
+ * @param {Map<string, object>} invariantById Invariants by id.
+ * @param {Map<string, object>} journeyById Journeys by id.
+ * @returns {string[]} Violations.
+ */
+function backLinkProblems(invariantById, journeyById) {
+  const problems = []
+  for (const [invariantId, invariant] of invariantById) {
+    addProblems(problems, invariantBackLinkProblems(invariantId, invariant, journeyById))
+  }
+  for (const [journeyId, journey] of journeyById) {
+    addProblems(problems, journeyBackLinkProblems(journeyId, journey, invariantById))
+  }
+  return problems
+}
+
+/**
+ * Problems from product source files no journey claims.
+ *
+ * @param {Map<string, object>} journeyById Journeys by id.
+ * @param {string[]} sourceFiles Repo-relative product source files.
+ * @returns {string[]} Violations.
+ */
+function uncoveredSourceProblems(journeyById, sourceFiles) {
+  const patterns = [...journeyById.values()].flatMap((journey) => journey.paths ?? [])
+  return sourceFiles
+    .filter((file) => !patterns.some((pattern) => patternMatches(pattern, file)))
+    .map((file) => `${file}: no journey path covers this product source file`)
+}
+
+/**
+ * Problems from the journey/invariant links and from source coverage.
+ *
+ * @param {{ invariantById: Map<string, object>, journeyById: Map<string, object>, sourceFiles: string[] }} input Catalog maps and source files.
+ * @returns {string[]} Violations.
+ */
+function coverageProblems({ invariantById, journeyById, sourceFiles }) {
+  return [
+    ...backLinkProblems(invariantById, journeyById),
+    ...uncoveredSourceProblems(journeyById, sourceFiles),
+  ]
+}
+
+/**
+ * Whether the journey catalog has the V2 shape.
+ *
+ * @param {unknown} journeys Parsed `tests/acceptance/journeys.json`.
+ * @returns {boolean} True when the shape is usable.
+ */
+function journeyShape(journeys) {
+  return isObject(journeys) && journeys.formatVersion === FORMAT_VERSION && Array.isArray(journeys.journeys)
+}
+
+/**
+ * Problems in the journey catalog, collected with shared state.
+ *
+ * @param {unknown} journeys Parsed `tests/acceptance/journeys.json`.
+ * @param {object} ctx Shared journey state.
+ * @returns {string[]} Violations.
+ */
+function journeysProblems(journeys, ctx) {
+  if (!journeyShape(journeys)) return [`journeys: formatVersion must be ${FORMAT_VERSION} and journeys an array`]
+  return journeys.journeys.flatMap((journey, index) => journeyProblems(index, journey, ctx))
+}
+
+/**
+ * The journey list, empty when the catalog shape is wrong.
+ *
+ * @param {unknown} journeys Parsed `tests/acceptance/journeys.json`.
+ * @returns {object[]} Declared journeys.
+ */
+function journeyList(journeys) {
+  return journeyShape(journeys) ? journeys.journeys : []
+}
+
+export { coverageProblems, environmentProblems, journeyList, journeysProblems }

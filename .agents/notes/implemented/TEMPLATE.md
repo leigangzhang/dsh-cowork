@@ -12,6 +12,10 @@ Class: feature | bug-fix | simplification | architecture | process | testing
 
 <What is now true, in the present tense. Name the exact files, keys, defaults, events, or commands that carry the decision, so a reader can check every sentence against the code. Keep this record current with what actually shipped: when a path, symbol, or default changes, update it here.>
 
+## Invariant impact
+
+<Which product invariants in `tests/acceptance/invariants.json` the landed change added, changed, or removed, and why. When it moved none, state that the change does not alter a product invariant and give the reason.>
+
 ## Alternatives considered
 
 <Mandatory, and it may not be empty. Kept from the proposal, with what was learned since. One bold-led paragraph per real alternative and why it lost.>

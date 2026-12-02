@@ -154,14 +154,20 @@
         "scripts/evidence/clean-check.mjs",
         ".gitignore",
         "tools/check-ui-style.mjs",
-        "tools/ui-style-baseline.json"
+        "tools/ui-style-baseline.json",
+        "tools/invariant-catalog.mjs",
+        "tools/invariant-catalog-selftest.mjs",
+        "tools/invariant-checks.mjs",
+        "tools/invariant-journeys.mjs",
+        "tools/invariant-rules.mjs",
+        "tools/verify-invariants.mjs"
       ],
       "evidence": [
         "npm run check",
         "npm run check:self-test",
         "npm run check:clean"
       ],
-      "why": "A guard is only real if a violation makes it red and it still runs without local runtime data; the workflow surface proves both. The UI style guard and the baseline it ratchets against live here for the same reason: a style rule that cannot go red is an article."
+      "why": "A guard is only real if a violation makes it red and it still runs without local runtime data; the workflow surface proves both. The UI style guard and the baseline it ratchets against live here for the same reason: a style rule that cannot go red is an article. The invariant contract rules are the same shape: tools/verify-invariants.mjs runs them, and the self-test proves a counterexample per rule."
     },
     {
       "name": "ci-workflow",

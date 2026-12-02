@@ -1,0 +1,268 @@
+/**
+ * Synthetic contract fixtures and negative controls for the verification rules.
+ *
+ * The rules live in tools/invariant-catalog.mjs; this file owns one green
+ * synthetic contract and one mutation per rule, so `npm run check:self-test`
+ * and tests/guards/invariants.test.mjs can prove every rule rejects its own
+ * counterexample without a second copy of the rule set.
+ */
+
+import { invariantCatalogProblems } from './invariant-catalog.mjs'
+
+// ---------------------------------------------------------------------------
+// synthetic contract: one green baseline plus a negative control per rule
+// ---------------------------------------------------------------------------
+
+const SELF_TEST_FILES = new Map([
+  ['tests/a.test.mjs', "test('a works', async () => {})\n"],
+  ['src/producer.ts', ''],
+  ['src/consumer.ts', ''],
+  ['src/feature/app.ts', ''],
+  ['src/client/panel.tsx', ''],
+  ['docs/PLAN.md', ''],
+  ['tests/fixture.mjs', ''],
+])
+
+const SELF_TEST_SOURCE_FILES = ['src/client/panel.tsx', 'src/consumer.ts', 'src/feature/app.ts', 'src/producer.ts']
+
+const SELF_TEST_ENVIRONMENTS = {
+  formatVersion: 1,
+  environments: [
+    { id: 'default', description: 'only main', reason: null, sources: ['docs/PLAN.md'] },
+    { id: 'work', description: 'work branch', reason: 'merge needs a non-protected branch', sources: ['tests/fixture.mjs'] },
+  ],
+}
+
+const SELF_TEST_MANIFEST = {
+  scenarios: [
+    { id: 'chain', mode: 'keyless' },
+    { id: 'live-chain', mode: 'live-model' },
+  ],
+}
+
+const SELF_TEST_CATALOG = {
+  formatVersion: 2,
+  invariants: [
+    {
+      id: 'INV-A-1',
+      statement: 's',
+      rationale: 'r',
+      severity: 'high',
+      owner: ['R8'],
+      decisions: ['docs/PLAN.md'],
+      sources: ['L1'],
+      journeys: ['J-A'],
+      reach: ['state', 'user-flow'],
+      status: 'violated',
+      checks: [
+        { id: 'a-missing', lane: 'unit', env: 'default', state: 'missing', description: 'd', evidence: [] },
+        { id: 'a-e2e', lane: 'keyless-e2e', env: 'work', state: 'passing', description: 'd', evidence: ['e2e:chain'] },
+        { id: 'a-seam', lane: 'seam', env: 'default', state: 'missing', description: 'd', evidence: [], producer: 'src/producer.ts', consumer: 'src/consumer.ts' },
+      ],
+      reproductions: [],
+    },
+    {
+      id: 'INV-B-1',
+      statement: 's',
+      rationale: 'r',
+      severity: 'critical',
+      owner: ['V8'],
+      decisions: [],
+      sources: ['docs/PLAN.md'],
+      journeys: ['J-A'],
+      reach: ['nonfunctional'],
+      status: 'holds',
+      checks: [
+        {
+          id: 'b-unit',
+          lane: 'unit',
+          env: 'default',
+          state: 'passing',
+          description: 'd',
+          evidence: ['tests/a.test.mjs#a works'],
+          negativeControl: { description: 'break the assertion', expectedFailure: 'a works' },
+        },
+      ],
+      reproductions: [],
+    },
+    {
+      id: 'INV-C-1',
+      statement: 's',
+      rationale: 'r',
+      severity: 'low',
+      owner: ['V8'],
+      decisions: ['docs/PLAN.md'],
+      sources: ['L12', 'KI-76'],
+      journeys: ['J-A'],
+      reach: ['nonfunctional'],
+      status: 'unverified',
+      nextAction: 'V8 sets the target',
+      checks: [
+        { id: 'c-budget', lane: 'budget', env: 'work', state: 'missing', description: 'd', evidence: [], baselineMs: { overview: 850 }, targetMs: null },
+      ],
+      reproductions: [],
+    },
+  ],
+}
+
+const SELF_TEST_JOURNEYS = {
+  formatVersion: 2,
+  journeys: [
+    {
+      id: 'J-A',
+      title: 'the only journey',
+      actors: ['user'],
+      preconditions: ['a project exists'],
+      steps: ['the user acts'],
+      outcomes: ['the promise holds'],
+      invariants: ['INV-A-1', 'INV-B-1', 'INV-C-1'],
+      paths: ['src/producer.ts', 'src/consumer.ts', 'src/feature/**', 'src/client/**'],
+      requiredEnvs: ['default', 'work'],
+      source: 'docs/PLAN.md',
+    },
+  ],
+}
+
+const SELF_TEST_NOTES = [
+  {
+    path: '.agents/notes/proposed/testing/2026-01-01-example.md',
+    text: '# Proposal: example\n\n## Problem\n\np\n\n## Proposal\n\nd\n\n## Invariant impact\n\nChanges INV-A-1; does not change INV-B-1.\n\n## Alternatives considered\n\na\n\n## Acceptance criteria\n\n- [A1] x — `tests`\n',
+  },
+]
+
+const SELF_TEST_TEMPLATES = [
+  {
+    path: '.agents/notes/proposed/TEMPLATE.md',
+    text: '# Proposal: x\n\n## Problem\n\np\n\n## Proposal\n\nd\n\n## Invariant impact\n\n<impact>\n\n## Alternatives considered\n\na\n',
+  },
+  {
+    path: '.agents/notes/implemented/TEMPLATE.md',
+    text: '# Decision: x\n\n## Problem\n\np\n\n## Decision\n\nd\n\n## Invariant impact\n\n<impact>\n\n## Alternatives considered\n\na\n',
+  },
+]
+
+/**
+ * A deep-cloned synthetic contract input for one negative-control case.
+ *
+ * @param {(input: object) => void} [mutate] Mutation applied to the clone.
+ * @returns {object} Arguments accepted by {@link invariantCatalogProblems}.
+ */
+export function syntheticInvariantContract(mutate = () => {}) {
+  const input = {
+    catalog: structuredClone(SELF_TEST_CATALOG),
+    journeys: structuredClone(SELF_TEST_JOURNEYS),
+    environments: structuredClone(SELF_TEST_ENVIRONMENTS),
+    manifest: structuredClone(SELF_TEST_MANIFEST),
+    notes: structuredClone(SELF_TEST_NOTES),
+    templates: structuredClone(SELF_TEST_TEMPLATES),
+    sourceFiles: [...SELF_TEST_SOURCE_FILES],
+    rawTexts: [],
+  }
+  mutate(input)
+  return {
+    ...input,
+    fileExists: (path) => SELF_TEST_FILES.has(path),
+    readText: (path) => SELF_TEST_FILES.get(path),
+  }
+}
+
+/**
+ * One negative control per rule. Each mutation must produce a message matching
+ * its pattern; the green baseline itself must produce none.
+ *
+ * @returns {Array<{ name: string, mutate: (input: object) => void, pattern: RegExp }>} Self-test cases.
+ */
+export function invariantSelfTestCases() {
+  const check = (input, invariant, index) => input.catalog.invariants[invariant].checks[index]
+  const journey = (input) => input.journeys.journeys[0]
+  return [
+    { name: 'catalog: a v1 formatVersion is red', pattern: /formatVersion must be 2/, mutate: (input) => { input.catalog.formatVersion = 1 } },
+    { name: 'catalog: a failing-expected state is red', pattern: /failing-expected is no longer a check state/, mutate: (input) => { input.rawTexts = ['"state": "failing-expected"'] } },
+    { name: 'journeys: a v1 formatVersion is red', pattern: /journeys: formatVersion must be 2/, mutate: (input) => { input.journeys.formatVersion = 1 } },
+    { name: 'environments: a missing default is red', pattern: /the default environment is not registered/, mutate: (input) => { input.environments.environments[0].id = 'fresh' } },
+    { name: 'environments: a duplicate id is red', pattern: /environment work: duplicate id/, mutate: (input) => { input.environments.environments.push(structuredClone(input.environments.environments[1])) } },
+    { name: 'environments: a non-default environment needs its reason', pattern: /environment work: a non-default environment must state its reason/, mutate: (input) => { input.environments.environments[1].reason = null } },
+    { name: 'environments: a missing source file is red', pattern: /source tests\/gone\.mjs does not exist/, mutate: (input) => { input.environments.environments[1].sources = ['tests/gone.mjs'] } },
+    { name: 'invariant: a duplicate invariant id is red', pattern: /duplicate invariant id/, mutate: (input) => { input.catalog.invariants[1].id = 'INV-A-1' } },
+    { name: 'invariant: a malformed id is red', pattern: /id must match INV-/, mutate: (input) => { input.catalog.invariants[0].id = 'INVX' } },
+    { name: 'invariant: a missing statement is red', pattern: /statement is required/, mutate: (input) => { input.catalog.invariants[0].statement = '' } },
+    { name: 'invariant: a bad severity is red', pattern: /severity .* must be one of/, mutate: (input) => { input.catalog.invariants[0].severity = 'urgent' } },
+    { name: 'invariant: a KI owner is red', pattern: /owner must be a non-empty array of R<n> or V<n>/, mutate: (input) => { input.catalog.invariants[2].owner = ['KI'] } },
+    { name: 'invariant: an empty owner is red', pattern: /owner must be a non-empty array/, mutate: (input) => { input.catalog.invariants[0].owner = [] } },
+    { name: 'invariant: a missing decision record is red', pattern: /decision record docs\/gone\.md does not exist/, mutate: (input) => { input.catalog.invariants[0].decisions = ['docs/gone.md'] } },
+    { name: 'invariant: a bad source is red', pattern: /source docs\/gone\.md is neither a finding id, a KI id, nor an existing file/, mutate: (input) => { input.catalog.invariants[1].sources = ['docs/gone.md'] } },
+    { name: 'invariant: an unknown journey is red', pattern: /journey J-GONE is not in tests\/acceptance\/journeys\.json/, mutate: (input) => { input.catalog.invariants[0].journeys = ['J-GONE'] } },
+    { name: 'invariant: a bad reach value is red', pattern: /reach must be a non-empty array from/, mutate: (input) => { input.catalog.invariants[0].reach = ['telepathy'] } },
+    { name: 'invariant: a bad status is red', pattern: /status broken is not allowed/, mutate: (input) => { input.catalog.invariants[0].status = 'broken' } },
+    { name: 'invariant: empty checks are red', pattern: /checks must not be empty/, mutate: (input) => { input.catalog.invariants[0].checks = [] } },
+    { name: 'check: a duplicate check id is red', pattern: /duplicate check id/, mutate: (input) => { check(input, 1, 0).id = 'a-missing' } },
+    { name: 'check: a bad lane is red', pattern: /lane smoke is not allowed/, mutate: (input) => { check(input, 0, 0).lane = 'smoke' } },
+    { name: 'check: an unregistered env is red', pattern: /env e2e-elsewhere is not registered/, mutate: (input) => { check(input, 0, 1).env = 'e2e-elsewhere' } },
+    { name: 'check: a bad state is red', pattern: /state green is not allowed/, mutate: (input) => { check(input, 0, 0).state = 'green' } },
+    { name: 'check: a missing description is red', pattern: /description is required/, mutate: (input) => { check(input, 0, 0).description = '' } },
+    { name: 'check: a bad source is red', pattern: /source wishful is not allowed/, mutate: (input) => { check(input, 0, 0).source = 'wishful' } },
+    { name: 'check: a bad ki is red', pattern: /ki must be KI-<n> or null/, mutate: (input) => { check(input, 0, 0).ki = 'KI-x' } },
+    { name: 'check: a missing check citing evidence is red', pattern: /a missing check cites no evidence/, mutate: (input) => { check(input, 0, 0).evidence = ['tests/a.test.mjs#a works'] } },
+    { name: 'check: a passing check without evidence is red', pattern: /a passing check needs evidence/, mutate: (input) => { check(input, 1, 0).evidence = [] } },
+    { name: 'check: a missing evidence file is red', pattern: /evidence file tests\/gone\.test\.mjs does not exist/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/gone.test.mjs#a works'] } },
+    { name: 'check: a test name nobody registers is red', pattern: /registers no test named "a work"/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/a.test.mjs#a work'] } },
+    { name: 'check: a malformed evidence ref is red', pattern: /must be <test file>#<test name> or e2e:/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/a.test.mjs'] } },
+    { name: 'check: an unknown keyless scenario is red', pattern: /e2e:unknown is not a keyless scenario/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:unknown'] } },
+    { name: 'check: a live scenario cannot be keyless evidence', pattern: /e2e:live-chain is not a keyless scenario/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:live-chain'] } },
+    { name: 'check: a seam check needs both sides', pattern: /a seam check needs a producer module path/, mutate: (input) => { delete check(input, 0, 2).producer } },
+    { name: 'check: a missing seam consumer is red', pattern: /consumer src\/gone\.ts does not exist/, mutate: (input) => { check(input, 0, 2).consumer = 'src/gone.ts' } },
+    { name: 'check: a budget check needs its baseline', pattern: /needs baselineMs/, mutate: (input) => { check(input, 2, 0).baselineMs = {} } },
+    { name: 'check: a zero budget target is red', pattern: /targetMs must be null or a positive number/, mutate: (input) => { check(input, 2, 0).targetMs = 0 } },
+    { name: 'check: a negative control needs its failure fragment', pattern: /negativeControl needs an expectedFailure fragment/, mutate: (input) => { check(input, 1, 0).negativeControl = { description: 'x' } } },
+    { name: 'status: holds with a missing check is red', pattern: /holds requires every check passing/, mutate: (input) => { input.catalog.invariants[1].checks[0].state = 'missing'; input.catalog.invariants[1].checks[0].evidence = [] } },
+    { name: 'status: holds with a reproduction is red', pattern: /holds must not carry a reproduction/, mutate: (input) => { input.catalog.invariants[1].reproductions = [{ id: 'r1', lane: 'unit', env: 'default', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
+    { name: 'status: a passing invariant declared unverified is red', pattern: /every check passes and no reproduction is active, so status must be holds/, mutate: (input) => { input.catalog.invariants[1].status = 'unverified' } },
+    { name: 'status: a reproduction on an unverified invariant is red', pattern: /a reproduction requires status violated/, mutate: (input) => { input.catalog.invariants[2].reproductions = [{ id: 'r2', lane: 'unit', env: 'default', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
+    { name: 'status: a violated invariant needs a finding or KI', pattern: /must cite at least one finding or KI/, mutate: (input) => { input.catalog.invariants[0].sources = ['docs/PLAN.md'] } },
+    { name: 'status: a violated invariant needs an owner', pattern: /must name its owner/, mutate: (input) => { input.catalog.invariants[0].owner = [] } },
+    { name: 'status: an unverified invariant needs a nextAction', pattern: /unverified invariant needs a nextAction/, mutate: (input) => { delete input.catalog.invariants[2].nextAction } },
+    { name: 'status: an unverified invariant needs an unproven check', pattern: /must name at least one missing or blocked check/, mutate: (input) => { input.catalog.invariants[2].checks = [structuredClone(input.catalog.invariants[1].checks[0])] } },
+    { name: 'status: a check must run in the default environment', pattern: /no check runs in the default environment/, mutate: (input) => { for (const entry of input.catalog.invariants[0].checks) entry.env = 'work' } },
+    { name: 'reproduction: a bad lane is red', pattern: /reproduction:r1: lane smoke is not allowed/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'smoke', env: 'default', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
+    { name: 'reproduction: a missing expectedFailure is red', pattern: /expectedFailure is required/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'unit', env: 'default', description: 'd', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
+    { name: 'reproduction: an unknown env is red', pattern: /env nowhere is not registered/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'unit', env: 'nowhere', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
+    { name: 'journey: a duplicate id is red', pattern: /duplicate journey id/, mutate: (input) => { input.journeys.journeys.push(structuredClone(journey(input))) } },
+    { name: 'journey: a malformed id is red', pattern: /id must match J-/, mutate: (input) => { journey(input).id = 'A'; input.catalog.invariants.forEach((entry) => { entry.journeys = ['A'] }) } },
+    { name: 'journey: a missing title is red', pattern: /title is required/, mutate: (input) => { journey(input).title = '' } },
+    { name: 'journey: empty steps are red', pattern: /steps must be a non-empty array/, mutate: (input) => { journey(input).steps = [] } },
+    { name: 'journey: a path outside src is red', pattern: /path docs\/PLAN\.md must be under src\//, mutate: (input) => { journey(input).paths = ['docs/PLAN.md'] } },
+    { name: 'journey: the catch-all path is red', pattern: /is the catch-all glob/, mutate: (input) => { journey(input).paths = ['src/**'] } },
+    { name: 'journey: a path matching nothing is red', pattern: /path src\/gone\/\*\* matches no product source file/, mutate: (input) => { journey(input).paths = [...journey(input).paths, 'src/gone/**'] } },
+    { name: 'journey: an unregistered required env is red', pattern: /required env browser is not registered/, mutate: (input) => { journey(input).requiredEnvs = ['browser'] } },
+    { name: 'journey: a missing source is red', pattern: /source docs\/gone\.md does not exist/, mutate: (input) => { journey(input).source = 'docs/gone.md' } },
+    { name: 'journey: an unknown invariant is red', pattern: /invariant INV-GONE-1 is not in tests\/acceptance\/invariants\.json/, mutate: (input) => { journey(input).invariants = ['INV-GONE-1'] } },
+    { name: 'journey: the back-link must exist on both sides', pattern: /does not list this invariant back/, mutate: (input) => { journey(input).invariants = journey(input).invariants.filter((id) => id !== 'INV-B-1') } },
+    { name: 'coverage: an unclaimed source file is red', pattern: /src\/orphan\.ts: no journey path covers this product source file/, mutate: (input) => { input.sourceFiles = [...input.sourceFiles, 'src/orphan.ts'] } },
+    { name: 'notes: an unknown invariant reference is red', pattern: /unknown invariant id INV-GONE-1/, mutate: (input) => { input.notes = [{ path: '.agents/notes/proposed/testing/2026-01-01-x.md', text: 'INV-GONE-1\n' }] } },
+    { name: 'notes: an empty invariant impact is red', pattern: /## Invariant impact is empty/, mutate: (input) => { input.notes = [{ path: '.agents/notes/proposed/testing/2026-01-01-x.md', text: '## Invariant impact\n\n## Alternatives considered\n' }] } },
+    { name: 'notes: an impact section must list ids or state none', pattern: /must list invariant ids or state that the change does not alter a product invariant/, mutate: (input) => { input.notes = [{ path: '.agents/notes/proposed/testing/2026-01-01-x.md', text: '## Invariant impact\n\nThings change.\n\n## Alternatives considered\n' }] } },
+    { name: 'templates: a missing impact section is red', pattern: /missing ## Invariant impact/, mutate: (input) => { input.templates = [input.templates[0]]; input.templates[0].text = input.templates[0].text.replace('## Invariant impact', '## Something else') } },
+    { name: 'templates: the impact section must sit between proposal and alternatives', pattern: /must sit between ## Proposal and ## Alternatives considered/, mutate: (input) => { input.templates[0].text = input.templates[0].text.replace('## Invariant impact\n\n<impact>\n\n', '').replace('## Problem', '## Invariant impact\n\n<impact>\n\n## Problem') } },
+  ]
+}
+
+/**
+ * Names of self-test cases that did not go red.
+ *
+ * The unmutated synthetic contract must be green first; a rule that fails the
+ * baseline cannot prove that it detects its own counterexample.
+ *
+ * @returns {string[]} Failed case names; empty when every control went red.
+ */
+export function invariantSelfTestFailures() {
+  const failures = []
+  const baseline = invariantCatalogProblems(syntheticInvariantContract())
+  if (baseline.problems.length > 0) {
+    baseline.problems.forEach((problem) => failures.push(`green baseline: ${problem}`))
+  }
+  for (const testCase of invariantSelfTestCases()) {
+    const { problems } = invariantCatalogProblems(syntheticInvariantContract(testCase.mutate))
+    if (!problems.some((problem) => testCase.pattern.test(problem))) failures.push(testCase.name)
+  }
+  return failures
+}
