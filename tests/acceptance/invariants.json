@@ -1,18 +1,30 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "invariants": [
     {
       "id": "INV-ROUTE-1",
       "statement": "需求只会被投递给相关性已经确认的主题（显式指定，或明确领先）。",
       "rationale": "违反时，一条无关需求被投进上一个主题并被照做，同一件事在两个分支上各做一次，投递无法撤回（L1）；一个主题承接多件互不相关的事（H7）。",
+      "severity": "high",
+      "owner": [
+        "R8"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md"
+      ],
       "sources": [
         "L1",
         "H7"
       ],
-      "status": "violated",
-      "owner": [
-        "R8"
+      "journeys": [
+        "J-ROUTE"
       ],
+      "reach": [
+        "state",
+        "user-flow",
+        "model"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "route-focus",
@@ -81,17 +93,6 @@
           "source": "plan"
         },
         {
-          "id": "route-last-route-fallback",
-          "lane": "unit",
-          "env": "unit-store",
-          "state": "failing-expected",
-          "description": "说明性检查：该用例断言第 1 层复用最近一次路由的目标，当前守护的是将被 R8 推翻的设计（L1 误投的成因）。R8 交付时删除或改写该用例，本行随之更新。",
-          "evidence": [
-            "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
-          ],
-          "source": "plan"
-        },
-        {
           "id": "route-last-route-misroute",
           "lane": "unit",
           "env": "default",
@@ -100,20 +101,47 @@
           "evidence": [],
           "source": "livetest"
         }
+      ],
+      "reproductions": [
+        {
+          "id": "route-last-route-fallback",
+          "lane": "unit",
+          "env": "unit-store",
+          "description": "第 1 层复用最近一次路由的目标；该用例断言的正是 L1 误投的成因。R8 交付时删除或改写。",
+          "expectedFailure": "the current layer-1 rule reuses the last route target, so an unrelated requirement is delivered to it (L1)",
+          "owner": [
+            "R8"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
+          ]
+        }
       ]
     },
     {
       "id": "INV-ROUTE-2",
       "statement": "每个主题都有可以用于匹配的画像（标题、范围、路径）。",
       "rationale": "违反时，主题标题是截断的原话，与 master 的说法不一致；路由新建的主题没有 scope 和 ownedPaths，第 2 层结构化匹配无从命中，只剩最近一次路由（L8、H8）。",
+      "severity": "medium",
+      "owner": [
+        "R8"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md"
+      ],
       "sources": [
         "L8",
         "H8"
       ],
-      "status": "violated",
-      "owner": [
-        "R8"
+      "journeys": [
+        "J-ROUTE"
       ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "route-title",
@@ -133,20 +161,34 @@
           "evidence": [],
           "source": "livetest"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-FLOW-1",
       "statement": "用户验收通过的工作，一定有一条走得通的路径进入 main。",
       "rationale": "违反时，普通单分支仓库的合并一律被拒绝，用户只能自己执行 git merge，后续工作项叠在未合并的分支上（L2）；主题直接在 main 上提交，评审与合并环节形同虚设（H5）。",
+      "severity": "critical",
+      "owner": [
+        "R9"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md",
+        ".agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+      ],
       "sources": [
         "L2",
         "H5"
       ],
-      "status": "violated",
-      "owner": [
-        "R9"
+      "journeys": [
+        "J-WORK-ITEM"
       ],
+      "reach": [
+        "state",
+        "user-flow",
+        "cross-process"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "review-pass",
@@ -156,17 +198,6 @@
           "description": "评审通过，主题交接，master 合并，main 不移动。只在偏离 default 的 e2e-work 环境中成立；R4、R9 交付时改写。",
           "evidence": [
             "e2e:review-merge"
-          ],
-          "source": "plan"
-        },
-        {
-          "id": "merge-main-refused",
-          "lane": "unit",
-          "env": "default",
-          "state": "failing-expected",
-          "description": "说明性检查：该用例断言主仓库停在 main 时合并一律以受保护分支拒绝，当前守护的是将被 R9 推翻的设计（L2）。同一用例在 INV-SAFE-1 的 merge-protected 中仍是现行证据；R9 交付时两行一起更新。",
-          "evidence": [
-            "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
           ],
           "source": "plan"
         },
@@ -197,19 +228,47 @@
           "evidence": [],
           "source": "homepage"
         }
+      ],
+      "reproductions": [
+        {
+          "id": "merge-main-refused",
+          "lane": "unit",
+          "env": "default",
+          "description": "主仓库停在 main 时合并一律以受保护分支拒绝；该用例守护的是将被 R9 推翻的设计（L2）。同一用例在 INV-SAFE-1 的 merge-protected 中仍是现行证据；R9 交付时两行一起更新。",
+          "expectedFailure": "the merge tool refuses to merge into main, so accepted work has no path into main (L2)",
+          "owner": [
+            "R9"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+          ]
+        }
       ]
     },
     {
       "id": "INV-FLOW-2",
       "statement": "任何进行中的请求都有终止路径（完成、取消或超时），状态字段彼此一致。",
       "rationale": "违反时，reviewer 被中止后评审请求永久 pending，没有取消、超时或重新发起的入口，主题的 reviewStatus 与 awaitingReview 互相矛盾（H2）。",
-      "sources": [
-        "H2"
-      ],
-      "status": "violated",
+      "severity": "high",
       "owner": [
         "R4"
       ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+      ],
+      "sources": [
+        "H2"
+      ],
+      "journeys": [
+        "J-WORK-ITEM",
+        "J-INBOX"
+      ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "review-needs-revision",
@@ -263,22 +322,39 @@
           "source": "ki",
           "ki": "KI-23"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-FLOW-3",
       "statement": "用户或模型能看到的每个对象，它的每一种合理状态转移都有对应的工具或界面动作。",
       "rationale": "违反时，模型只能手工改状态文件来放弃工作项（L5）；用户验收通过后工作项仍是 active，主题可以带着已验收未合并的工作项被直接归档（L6）；误点归档无法撤销（H11）。",
+      "severity": "high",
+      "owner": [
+        "R2",
+        "R4"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md",
+        ".agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+      ],
       "sources": [
         "L5",
         "L6",
         "H11"
       ],
-      "status": "violated",
-      "owner": [
-        "R2",
-        "R4"
+      "journeys": [
+        "J-TOPIC",
+        "J-WORK-ITEM",
+        "J-INBOX",
+        "J-STORE"
       ],
+      "reach": [
+        "state",
+        "user-flow",
+        "ui"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "workitem-abandon",
@@ -307,19 +383,31 @@
           "evidence": [],
           "source": "homepage"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-STATE-1",
       "statement": "插件状态只经由插件写入；外部改写可以被检测。",
       "rationale": "违反时，模型绕过插件的锁和校验直接改写 index.json，留下不一致的记录（status: abandoned 而 abandonedAt: null），插件无从察觉（L5）。",
-      "sources": [
-        "L5"
-      ],
-      "status": "violated",
+      "severity": "high",
       "owner": [
         "R2"
       ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md"
+      ],
+      "sources": [
+        "L5"
+      ],
+      "journeys": [
+        "J-STORE"
+      ],
+      "reach": [
+        "state",
+        "external-boundary"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "state-external-edit-detected",
@@ -330,19 +418,33 @@
           "evidence": [],
           "source": "livetest"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-UI-1",
       "statement": "用户在任何视图下都能处理收件箱中的任何卡片。",
       "rationale": "违反时，主区停在别的主题时点击卡片的「通过」返回 403 inbox/not-member，英文错误原文显示在卡片下方，只能切回 master 才能操作（L3）。",
-      "sources": [
-        "L3"
-      ],
-      "status": "violated",
+      "severity": "high",
       "owner": [
         "R10"
       ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-inbox-user-actor.md"
+      ],
+      "sources": [
+        "L3"
+      ],
+      "journeys": [
+        "J-INBOX",
+        "J-PANEL"
+      ],
+      "reach": [
+        "ui",
+        "user-flow",
+        "cross-process"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "inbox-four-kinds",
@@ -366,19 +468,31 @@
           "producer": "src/client/api.ts",
           "consumer": "src/panel/inbox-api.ts"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-UI-2",
       "statement": "状态变化在预算时间内出现在面板上，无需手动刷新。",
       "rationale": "违反时，master 新建主题后面板仍显示「这个项目还没有主题」，用户必须手动刷新，可能据此重复发需求（L7）。",
-      "sources": [
-        "L7"
-      ],
-      "status": "violated",
+      "severity": "medium",
       "owner": [
         "R11"
       ],
+      "decisions": [
+        ".agents/notes/proposed/feature/2026-11-30-panel-live-updates.md"
+      ],
+      "sources": [
+        "L7"
+      ],
+      "journeys": [
+        "J-PANEL"
+      ],
+      "reach": [
+        "ui",
+        "nonfunctional"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "panel-live-refresh",
@@ -389,20 +503,32 @@
           "evidence": [],
           "source": "livetest"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-COMM-1",
       "statement": "系统不承诺它做不到的事：预设提示词描述的能力与工具一致。",
       "rationale": "违反时，master 承诺「结果回来后我再同步给你」，但通知通道不可用、master 不会被唤醒（H3）；master 的叙述与事实不符（L9）。",
+      "severity": "high",
+      "owner": [
+        "R12"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md"
+      ],
       "sources": [
         "H3",
         "L9"
       ],
-      "status": "violated",
-      "owner": [
-        "R12"
+      "journeys": [
+        "J-HOST"
       ],
+      "reach": [
+        "model",
+        "state"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "preset-promises-match-tools",
@@ -422,20 +548,32 @@
           "evidence": [],
           "source": "livetest"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-COMM-2",
       "statement": "用户发出的每条消息，要么得到回应，要么明确失败并且可以重试。",
       "rationale": "违反时，用户在已有讨论串里回复后，派发批次里是回复 id，回复工具只接受根批注 id，模型连续失败，派发以 failed 结束（H1、L4）。",
+      "severity": "high",
+      "owner": [
+        "R13"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-user-input-delivery-contract.md"
+      ],
       "sources": [
         "H1",
         "L4"
       ],
-      "status": "violated",
-      "owner": [
-        "R13"
+      "journeys": [
+        "J-ARTIFACT"
       ],
+      "reach": [
+        "user-flow",
+        "cross-process"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "artifact-reply-in-thread",
@@ -448,20 +586,33 @@
           "producer": "src/platform/artifact-dispatch.ts",
           "consumer": "src/tools/artifact.ts"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-COST-1",
       "statement": "每种角色只看到它需要的工具。",
       "rationale": "违反时，每次请求挂载约 70 个工具、约 67–80 KB 的 schema；reviewer 能看到合并与路由工具，master 能看到 dev_* 工具（H4、L11）。",
+      "severity": "low",
+      "owner": [
+        "R3"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-host-free-core-and-cli.md",
+        ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md"
+      ],
       "sources": [
         "H4",
         "L11"
       ],
-      "status": "violated",
-      "owner": [
-        "R3"
+      "journeys": [
+        "J-HOST"
       ],
+      "reach": [
+        "nonfunctional",
+        "model"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "tools-by-role",
@@ -472,19 +623,29 @@
           "evidence": [],
           "source": "homepage"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-PERF-1",
       "statement": "面板接口在预算时间内返回。",
       "rationale": "违反时，空项目上打开面板要等将近一秒，而响应体只有几百字节（L12）。",
+      "severity": "low",
+      "owner": [
+        "V8"
+      ],
+      "decisions": [],
       "sources": [
         "L12"
       ],
-      "status": "unverified",
-      "owner": [
-        "KI"
+      "journeys": [
+        "J-PANEL"
       ],
+      "reach": [
+        "nonfunctional"
+      ],
+      "status": "unverified",
+      "nextAction": "V8 确定 overview/inbox 的 p50/p95 目标值，并把 budget lane 证据补进 panel-api-latency（KI-76）。",
       "checks": [
         {
           "id": "panel-api-latency",
@@ -501,20 +662,32 @@
           },
           "targetMs": null
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-NOISE-1",
       "statement": "一次交付只产生一条进度记录。",
       "rationale": "违反时，每次交付产生两条几乎相同的 topic-reported 活动，收件箱多数是进度通知，验收卡片把同一段摘要显示两遍（H9、L10）。",
+      "severity": "low",
+      "owner": [
+        "R12"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md"
+      ],
       "sources": [
         "H9",
         "L10"
       ],
-      "status": "violated",
-      "owner": [
-        "R12"
+      "journeys": [
+        "J-INBOX"
       ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "violated",
       "checks": [
         {
           "id": "delivery-single-progress-record",
@@ -525,18 +698,34 @@
           "evidence": [],
           "source": "homepage"
         }
-      ]
+      ],
+      "reproductions": []
     },
     {
       "id": "INV-SAFE-1",
       "statement": "不在用户验收前改动 main；冲突时 main 保持不变。",
       "rationale": "违反时，未经验收的改动进入 main，或者一次失败的合并让主仓库停在合并中途。",
-      "sources": [
-        "docs/PLAN-V0.2.md",
-        ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md"
+      "severity": "critical",
+      "owner": [
+        "R5",
+        "R9"
       ],
-      "status": "holds",
-      "owner": [],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md",
+        ".agents/notes/proposed/architecture/2026-11-30-cross-process-merge-queue.md"
+      ],
+      "sources": [
+        "docs/PLAN-V0.2.md"
+      ],
+      "journeys": [
+        "J-WORK-ITEM"
+      ],
+      "reach": [
+        "state",
+        "cross-process"
+      ],
+      "status": "unverified",
+      "nextAction": "R5 按 PLAN-V0.3 重新基线化后为 merge-cross-process 补跨进程检查（KI-26）；merge-protected、merge-gate、merge-conflict 仍证明单进程保护。",
       "checks": [
         {
           "id": "merge-protected",
@@ -583,7 +772,8 @@
           "source": "ki",
           "ki": "KI-26"
         }
-      ]
+      ],
+      "reproductions": []
     }
   ]
 }

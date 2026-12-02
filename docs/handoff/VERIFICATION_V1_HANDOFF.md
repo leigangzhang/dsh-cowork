@@ -2,17 +2,17 @@
 
 - 日期：2026-12-01
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-01-verification-contract](../../.agents/notes/proposed/testing/2026-12-01-verification-contract.md)
+- 决策记录：[2026-12-01-verification-contract](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)
 - 分支：`agent/verification-v1-contract`
 - 基线：`main` `dd5eb4f`
 - 产出：V1 代码与文档改动、`docs/handoff/VERIFICATION_V1_RESULT.md`、迁移到 `implemented/testing/` 的 V1 决策记录
 
-本文件只拥有 V1 的执行顺序、文件边界、停点和检查；承诺与验收以 [提案](../../.agents/notes/proposed/testing/2026-12-01-verification-contract.md) 为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) 为准。
+本文件只拥有 V1 的执行顺序、文件边界、停点和检查；承诺与验收以 [决策记录](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md) 为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) 为准。
 
 ## 开始前
 
 1. 确认当前分支是 `agent/verification-v1-contract`，工作区干净；如果不在该分支，从已提交的 V1 脚手架提交创建工作分支，不要回到 `main` 重做。
-2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md)、[V1 提案](../../.agents/notes/proposed/testing/2026-12-01-verification-contract.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[当前守卫](../../tests/guards/invariants.test.mjs)、[testing.md](../testing.md)、[REDESIGN_HANDOFF.md](REDESIGN_HANDOFF.md) 和 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md)。
+2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md)、[V1 决策记录](../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[当前守卫](../../tests/guards/invariants.test.mjs)、[testing.md](../testing.md)、[REDESIGN_HANDOFF.md](REDESIGN_HANDOFF.md) 和 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md)。
 3. 运行 `npm run change-scope -- --base <verified-base>`，确认脚手架提交只在文档、决策记录和目录元数据内。
 4. 本步骤不修改 `src/` 产品行为；发现需要改产品代码才能让某项检查通过时，登记 reproduction 或 KI，不要顺手修复。
 
@@ -28,7 +28,7 @@
 - `tests/guards/invariants.test.mjs`
 - `.agents/notes/proposed/TEMPLATE.md`
 - `.agents/notes/implemented/TEMPLATE.md`
-- `.agents/notes/proposed/testing/2026-12-01-verification-contract.md`（落地时改写并移动）
+- `.agents/notes/implemented/testing/2026-12-01-verification-contract.md`（由提案改写后移入）
 - `docs/testing.md`
 - `docs/README.md`
 - `docs/AGENTS.md`

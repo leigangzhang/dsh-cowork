@@ -12,6 +12,10 @@ Class: feature | bug-fix | simplification | architecture | process | testing
 
 <The intended change, in the future tense. Plans, migration steps, and open questions belong here while the work is unbuilt. Name the exact files, keys, interfaces, or commands it will add or change.>
 
+## Invariant impact
+
+<Which product invariants in `tests/acceptance/invariants.json` this change adds, changes, or removes, and why. When it moves none, state that the change does not alter a product invariant and give the reason.>
+
 ## Alternatives considered
 
 <Mandatory, and it may not be empty. One bold-led paragraph per real alternative and why it lost. Recorded, never invented: if an alternative was genuinely never on the table, say so and say why not.>

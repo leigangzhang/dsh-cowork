@@ -1,0 +1,202 @@
+{
+  "formatVersion": 2,
+  "journeys": [
+    {
+      "id": "J-ROUTE",
+      "title": "需求投递到相关主题",
+      "actors": ["用户", "master 会话", "主题会话"],
+      "preconditions": ["项目已初始化，至少存在一个主题", "用户在主区提交一条需求"],
+      "steps": [
+        "master 收到需求并做相关性判断",
+        "命中焦点或结构化匹配时复用主题；候选在 1–3 个时由模型兜底",
+        "没有命中时新建主题，并写入标题、范围与路径"
+      ],
+      "outcomes": [
+        "相关需求进入已有主题",
+        "无关需求不会进入上一个主题，而是新建主题",
+        "新建主题带有可用于后续匹配的画像"
+      ],
+      "invariants": ["INV-ROUTE-1", "INV-ROUTE-2"],
+      "paths": ["src/domains/routing/**", "src/tools/route.ts"],
+      "requiredEnvs": ["default"],
+      "source": "docs/PLAN-V0.2.md"
+    },
+    {
+      "id": "J-TOPIC",
+      "title": "主题会话、项目记忆与交接",
+      "actors": ["master 会话", "主题会话", "用户"],
+      "preconditions": ["存在活动主题", "主题会话已启动"],
+      "steps": [
+        "用户或 master 向主题投递工作",
+        "主题读取共享项目记忆与 handoff",
+        "主题把决策与结果写回项目记忆并交接给 master"
+      ],
+      "outcomes": [
+        "主题看到的是共享项目上下文",
+        "决策记录与结果留在项目内",
+        "交接完成后 master 能汇报结果"
+      ],
+      "invariants": ["INV-FLOW-3"],
+      "paths": [
+        "src/domains/topic/**",
+        "src/domains/memory/**",
+        "src/platform/memory-prompt.ts",
+        "src/tools/topic.ts",
+        "src/tools/memory.ts"
+      ],
+      "requiredEnvs": ["default"],
+      "source": "docs/PLAN-V0.2.md"
+    },
+    {
+      "id": "J-WORK-ITEM",
+      "title": "工作项、评审请求与合并",
+      "actors": ["用户", "主题会话", "reviewer 会话"],
+      "preconditions": ["主题在独立分支上产生工作项", "用户要求评审或合并"],
+      "steps": [
+        "主题提交工作项并发起评审请求",
+        "reviewer 写入 verdict，主题按 verdict 推进",
+        "用户验收后把分支合并到 main",
+        "冲突或门禁失败时保留现场，main 不变"
+      ],
+      "outcomes": [
+        "通过验收的工作项有一条走得通的路径进入 main",
+        "未验收的改动不会进入 main",
+        "进行中的请求有终止路径，状态字段一致"
+      ],
+      "invariants": ["INV-FLOW-1", "INV-FLOW-2", "INV-FLOW-3", "INV-SAFE-1"],
+      "paths": ["src/domains/review/**", "src/domains/isolation/**", "src/tools/isolation.ts", "src/tools/review.ts"],
+      "requiredEnvs": ["default"],
+      "source": ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md"
+    },
+    {
+      "id": "J-INBOX",
+      "title": "收件箱请求的处理",
+      "actors": ["用户", "master 会话"],
+      "preconditions": ["项目活动产生了授权、提问、计划或用户评审请求"],
+      "steps": [
+        "收件箱列出待处理请求卡片",
+        "用户在当前主区视图处理卡片",
+        "处理结果写回请求与主题状态"
+      ],
+      "outcomes": [
+        "四类请求都能被处理",
+        "每次交付只产生一条进度记录",
+        "进行中的请求可以完成、取消或失败重试"
+      ],
+      "invariants": ["INV-FLOW-2", "INV-FLOW-3", "INV-UI-1", "INV-NOISE-1"],
+      "paths": [
+        "src/domains/requests/**",
+        "src/domains/notices/**",
+        "src/panel/inbox-api.ts",
+        "src/panel/inbox-contract.ts",
+        "src/panel/notice-contract.ts",
+        "src/store/inbox.ts",
+        "src/store/request-store.ts",
+        "src/store/notice-store.ts",
+        "src/tools/request.ts"
+      ],
+      "requiredEnvs": ["default"],
+      "source": "docs/PLAN-V0.2.md"
+    },
+    {
+      "id": "J-PANEL",
+      "title": "面板加载与状态刷新",
+      "actors": ["用户", "浏览器客户端", "宿主面板 API"],
+      "preconditions": ["DSH Web GUI 已加载 Cowork 面板", "项目已有主题与收件箱数据"],
+      "steps": [
+        "面板请求 overview、inbox 与主题页数据",
+        "用户在主区切换主题、打开主题页或工作项页",
+        "状态变化无需手动刷新即可出现在面板"
+      ],
+      "outcomes": [
+        "面板数据在预算时间内返回",
+        "状态变化自动出现",
+        "任意主区视图下都能处理收件箱卡片"
+      ],
+      "invariants": ["INV-UI-1", "INV-UI-2", "INV-PERF-1"],
+      "paths": ["src/client/**"],
+      "requiredEnvs": ["default"],
+      "source": "docs/PLAN-V0.2.md"
+    },
+    {
+      "id": "J-ARTIFACT",
+      "title": "附件、批注与讨论串回复",
+      "actors": ["用户", "主题会话", "批注派发器"],
+      "preconditions": ["主题产出了交付物附件", "用户在讨论串里追加回复"],
+      "steps": [
+        "附件挂到工作项与批注线程",
+        "派发器把批注与回复 id 交给模型",
+        "模型用回复工具回写讨论串"
+      ],
+      "outcomes": [
+        "附件可以预览与定位",
+        "用户在讨论串里的回复得到回应，或明确失败并且可以重试"
+      ],
+      "invariants": ["INV-COMM-2"],
+      "paths": [
+        "src/domains/artifact/**",
+        "src/platform/artifact-*.ts",
+        "src/platform/annotation-prompt.ts",
+        "src/panel/artifact-*.ts",
+        "src/store/artifact-*.ts",
+        "src/tools/artifact.ts"
+      ],
+      "requiredEnvs": ["default"],
+      "source": "docs/PLAN-V0.2.md"
+    },
+    {
+      "id": "J-HOST",
+      "title": "宿主装配、预设与工具可见性",
+      "actors": ["DSH 宿主", "master 会话", "reviewer 会话"],
+      "preconditions": ["插件被安装到 DSH profile"],
+      "steps": [
+        "插件注册工具、面板路由与预设",
+        "按角色挂载工具集",
+        "生成预设提示词，且只描述工具有能力做到的事"
+      ],
+      "outcomes": [
+        "插件在临时 profile 中启动并健康",
+        "每种角色只看到需要的工具",
+        "预设描述的能力都有对应工具支持"
+      ],
+      "invariants": ["INV-COMM-1", "INV-COST-1"],
+      "paths": [
+        "src/app/**",
+        "src/index.ts",
+        "src/platform/llm-port.ts",
+        "src/platform/preset-visibility.ts",
+        "src/platform/presets.ts",
+        "src/platform/session-*.ts",
+        "src/platform/tool-*.ts",
+        "src/platform/topic-events.ts",
+        "src/platform/workspace-repair.ts",
+        "src/panel/api*.ts",
+        "src/panel/probe-model.ts",
+        "src/dev/panel-probe.ts",
+        "src/tools/project.ts"
+      ],
+      "requiredEnvs": ["default"],
+      "source": "docs/PLAN-V0.2.md"
+    },
+    {
+      "id": "J-STORE",
+      "title": "项目存储、迁移与外部改写检测",
+      "actors": ["插件存储层", "用户", "模型"],
+      "preconditions": ["项目目录内已有 .dsh-cowork/index.json"],
+      "steps": [
+        "插件读取并原子写入项目状态",
+        "旧格式数据经迁移升级",
+        "非插件写入在下一次读取时被检测并记录"
+      ],
+      "outcomes": [
+        "状态只经插件写入",
+        "迁移可重复且可回滚",
+        "外部改写留下活动记录而不是静默生效"
+      ],
+      "invariants": ["INV-FLOW-3", "INV-STATE-1"],
+      "paths": ["src/store/**"],
+      "requiredEnvs": ["default"],
+      "source": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md"
+    }
+  ]
+}
