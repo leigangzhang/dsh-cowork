@@ -1,0 +1,340 @@
+{
+  "formatVersion": 1,
+  "generatedAt": "2026-12-02T06:50:01.278Z",
+  "command": "npm run evidence:record",
+  "headSha": "fc394dd919600b933f141492d526a089e2693d9a",
+  "baseSha": "f3b6bd205afbabd448131868caa2ae375e532dcb",
+  "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "porcelain": [],
+  "artifactSha256": "d45e793816198db071c4dd342995f232a30770b4b9760d070d2807dbef995ab7",
+  "catalogSha256": "149da594e61fdb637c24f2407cc127c379cde18c8b4e638385edc9dfef70edd3",
+  "pluginVersion": "0.2.1",
+  "dshVersion": "0.2.1-rc.2",
+  "nodeVersion": "v22.22.1",
+  "commands": [
+    {
+      "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-02T06:48:38.790Z",
+      "finishedAt": "2026-12-02T06:48:39.579Z"
+    },
+    {
+      "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-02T06:48:39.579Z",
+      "finishedAt": "2026-12-02T06:48:51.979Z"
+    },
+    {
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-k1jzOh/run.json",
+      "exitCode": 0,
+      "startedAt": "2026-12-02T06:48:51.979Z",
+      "finishedAt": "2026-12-02T06:49:17.926Z"
+    },
+    {
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-0pTn3b/negative.json",
+      "exitCode": 0,
+      "startedAt": "2026-12-02T06:49:17.928Z",
+      "finishedAt": "2026-12-02T06:49:53.368Z"
+    },
+    {
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-udTLRs/reproduce.json",
+      "exitCode": 0,
+      "startedAt": "2026-12-02T06:49:53.370Z",
+      "finishedAt": "2026-12-02T06:50:01.277Z"
+    }
+  ],
+  "checks": [
+    {
+      "id": "route-focus",
+      "invariant": "INV-ROUTE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/route.test.mjs#layer 1 reuses the focus topic and never calls the model"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "'create' !== 'reuse'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-focus.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "route-structured",
+      "invariant": "INV-ROUTE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/route.test.mjs#layer 2 reuses a clear structured winner"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "'create' !== 'reuse'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-structured.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "route-model",
+      "invariant": "INV-ROUTE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/route.test.mjs#needs_model sends at most three candidates and reuses the model choice"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "2 !== 3",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-model.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "route-new",
+      "invariant": "INV-ROUTE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/route.test.mjs#a no-hit route creates a topic with the cowork-topic preset and both activities"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "+ 'cowork-master'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-new.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "route-new-e2e",
+      "invariant": "INV-ROUTE-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:master-chain#route created a new topic"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route created a new topic",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE master-chain: master-chain: route created a new topic (reuse) (exit 1)"
+      }
+    },
+    {
+      "id": "route-resolved-match",
+      "invariant": "INV-ROUTE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/route.test.mjs#an explicit resolved topic returns resolved_match and never prompts the old topic"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "+ 'reuse'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-resolved-match.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "review-pass",
+      "invariant": "INV-FLOW-1",
+      "lane": "keyless-e2e",
+      "env": "e2e-work",
+      "status": "passing",
+      "evidence": [
+        "e2e:review-merge#the reviewed range merged"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "the reviewed range merged",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/f272f643-6b90-4319-92c7-2c4ccd89a8da conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/f272f643-6b90-4319-92c7-2c4ccd89a8da\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/f272f643-6b90-4319-92c7-2c4ccd89a8da -m cowork: merge f272f643-6b90-4319-92c7-2c4ccd89a8da\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"f272f643-6b90-4319-92c7-2c4ccd89a8da\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+      }
+    },
+    {
+      "id": "review-needs-revision",
+      "invariant": "INV-FLOW-2",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:review-revision#the review file records needs_revision"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "the review file records needs_revision",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE review-revision: review-revision: the review file records needs_revision (pass) (exit 1)"
+      }
+    },
+    {
+      "id": "review-reject",
+      "invariant": "INV-FLOW-2",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:review-revision#the topic records reject and is blocked"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "the topic records reject and is blocked",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE review-revision: review-revision: the topic records reject and is blocked (needs_revision blocked=false) (exit 1)"
+      }
+    },
+    {
+      "id": "inbox-four-kinds",
+      "invariant": "INV-UI-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:topic-panel#the panel handled all four inbox kinds"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "the panel handled all four inbox kinds",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE topic-panel: topic-panel: the panel handled all four inbox kinds ({\"authorization\":true,\"question\":false,\"plan\":true,\"review\":true}) (exit 1)"
+      }
+    },
+    {
+      "id": "merge-protected",
+      "invariant": "INV-SAFE-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "checkout -q main",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/merge-protected.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "merge-gate",
+      "invariant": "INV-SAFE-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/isolation/work-item-merge.test.mjs#a work item without a passed review cannot be merged",
+        "tests/domains/isolation/work-item-merge.test.mjs#a head that moved after the review is refused without merging",
+        "tests/domains/isolation/work-item-merge.test.mjs#a dirty work-item clone is refused before the merge"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "+ 'checkout/dirty'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/merge-gate.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "merge-conflict",
+      "invariant": "INV-SAFE-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/isolation/work-item-merge.test.mjs#a conflicting merge keeps the clone and reports the conflict files"
+      ],
+      "negativeControl": {
+        "kind": "unit-mutation",
+        "expectedFailure": "+ 'checkout/merge-failed'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/merge-conflict.test.mjs exited 0 and printed the fragment"
+      }
+    }
+  ],
+  "reproductions": [
+    {
+      "id": "route-last-route-fallback",
+      "invariant": "INV-ROUTE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "evidence": [
+        "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
+      ],
+      "expectedFailure": "加个边界测试",
+      "passed": true,
+      "matched": true,
+      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
+    },
+    {
+      "id": "merge-main-refused",
+      "invariant": "INV-FLOW-1",
+      "lane": "unit",
+      "env": "default",
+      "evidence": [
+        "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+      ],
+      "expectedFailure": "checkout/protected-branch",
+      "passed": true,
+      "matched": true,
+      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
+    },
+    {
+      "id": "merge-on-main",
+      "invariant": "INV-FLOW-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "evidence": [
+        "e2e:merge-on-main#merge into main is refused and main does not move"
+      ],
+      "expectedFailure": "checkout/protected-branch",
+      "passed": true,
+      "matched": true,
+      "detail": "the scenario passes and the cited check captured the failure fragment"
+    }
+  ],
+  "live": null,
+  "budgets": null,
+  "notRun": [
+    {
+      "lane": "live",
+      "reason": "V8 owns the real-model evaluation lane; no live measurement exists in V3"
+    },
+    {
+      "lane": "budgets",
+      "reason": "V8 owns the budget lane; INV-PERF-1 has no target yet"
+    }
+  ],
+  "summary": {
+    "invariants": {
+      "holds": 0,
+      "violated": 2,
+      "unverified": 12
+    },
+    "bySeverity": {
+      "critical": {
+        "holds": 0,
+        "violated": 1,
+        "unverified": 1
+      },
+      "high": {
+        "holds": 0,
+        "violated": 1,
+        "unverified": 6
+      },
+      "medium": {
+        "holds": 0,
+        "violated": 0,
+        "unverified": 2
+      },
+      "low": {
+        "holds": 0,
+        "violated": 0,
+        "unverified": 3
+      }
+    }
+  }
+}
