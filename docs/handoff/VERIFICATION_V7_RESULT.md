@@ -24,7 +24,7 @@
 
 - `tests/browser/fixtures.mjs`：新增 `archive`、`refresh`、`actor` 三个主题与 `req-browser-refresh`、`req-browser-actor`，归档主题在 index 中保留一个 `reviewing` 工作项；refresh/actor 各自独占一个 topic 的 authorization 指针，避免 one-pending-authorization 规则互相覆盖。
 - `panel-inbox`：四类请求正向检查、失败读取回滚、note open、以及 L3 的 `inbox/not-member` browser reproduction。
-- `panel-refresh`：另一个活动会话写入收件箱状态、当前主区在 3 秒观察窗内仍显示旧状态；记录 `overviewMs`/`inboxMs` 各 3 个样本。
+- `panel-refresh`：另一个活动会话写入收件箱状态、当前主区在 3 秒观察窗内仍显示旧状态；在 browser run 文件中记录 `overviewMs`/`inboxMs` 各 3 个样本。
 - `topic-archive`：H11 无确认归档一个带未合并工作项的主题（`no confirmation`），以及恢复入口的 passing 检查。
 - `panel-layout`、四个 work-item 模块、`panel-recovery` 提供布局/键盘/错误/重载恢复的命名检查。
 
@@ -89,7 +89,7 @@
 
 ## 对 V8/V9 的影响
 
-- V8：`overviewMs`/`inboxMs` 样本已在 browser run 与 `release.json` 中；`refreshMs` 为空，R11 修复后才能定义刷新预算。`panel-live-refresh` 的 reproduction 是 V8 blocked 预算的退出条件。
+- V8：`overviewMs`/`inboxMs` 样本只在 browser run 文件（gitignored）与记录时的临时 run 中，**没有**写进 `release.json`（`budgets` 仍为 null）；V8 需要时应在自己的 budget lane 重测。`refreshMs` 为空，R11 修复后才能定义刷新预算。`panel-live-refresh` 的 reproduction 是 V8 blocked 预算的退出条件。
 - V9：`ui` reach 规则与 browser 证据解析已进入 `tools/invariant-checks.mjs`，发布报告可直接复用同一 named check 与 fault。
 
 ## 回滚

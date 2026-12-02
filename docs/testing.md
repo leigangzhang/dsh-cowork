@@ -79,18 +79,18 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips, `DSH_HOST_SMOKE_STRICT=1` is fatal.
 
-`test:e2e` packs `lib/`, boots a temporary host, points the real adapter at a local scripted endpoint, and drives real sessions, tools, and panel routes; each scenario creates its environment's fixture. Temporary paths are removed in `finally`; a missing `dsh` skips (`DSH_E2E_STRICT=1` fatal) and an out-of-range minor fails. A scenario's check names are a static ledger; the runner rejects a name it cannot read. `--fault <id>` expects the named check to fail; `verify:negative` also runs every mutation control. `--mode live` needs `DEEPSEEK_API_KEY`, is observational, and skips dependants on failure. `npm run test:e2e:bash` is observational.
+`test:e2e` packs `lib/`, boots a temporary host, points the real adapter at a local scripted endpoint, and drives real sessions, tools, and panel routes; each scenario creates its environment's fixture. Temporary paths are removed in `finally`; missing `dsh` skips (`DSH_E2E_STRICT=1` fatal), an out-of-range minor fails. A scenario's check names are a static ledger; the runner rejects a name it cannot read. `--fault <id>` expects the named check to fail; `verify:negative` also runs every mutation control. `--mode live` needs `DEEPSEEK_API_KEY`, is observational, and skips dependants on failure. `npm run test:e2e:bash` is observational.
 
 `transcripts:check` boots a host, creates a session per preset, and compares prompt hash/length, tool names, and schema hashes with [snapshots.json](../tests/acceptance/transcripts/snapshots.json); drift fails until `transcripts:record --decision <path> --reason <text>` accepts it. Captures normalize the temporary repository path and wall-clock timestamps; everything else is compared byte for byte. A missing `dsh` fails the command.
 
-`test:browser` packs the same artifact and drives the real right sidebar in one Chromium context and cleans up in `finally`. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` makes either fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, `reproduce` matches browser reproductions, and `evidence:record` writes browser rows and `overviewMs`/`inboxMs` samples into release.json.
+`test:browser` packs the same artifact and drives the real right sidebar in one Chromium context and cleans up in `finally`. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` makes either fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, `reproduce` matches browser reproductions, and `evidence:record` writes the browser rows into release.json; timing samples stay in the browser run file.
 
 ## Determinism
 
 - No fixed waits (`setTimeout`, `sleep`) for readiness: wait on state or a bounded retry. Host smoke and the browser lane wait on printed URLs, selectors, or responses.
 - Tests use temporary paths and remove them, and pass their own cache and `DSH_HOME`. Never write into `~/.dsh` or a real profile.
-- Coverage merging is a set union; the guard requires identical LCOV from two files.
-- Line attribution is exact: the loader is strip-only and a fixture with one executed and one unexecuted line proves it.
+- Coverage merging is a set union; the guard requires identical LCOV.
+- Line attribution is exact: the loader is strip-only and a two-line fixture proves it.
 - Every guard needs a negative control: `check:self-test` must show synthetic violations go red, including coverage gaps, regressions, stale improvements, lanes, identities, and the browser mapper's unexecuted line. Every `passing` check declares one that `verify:negative` executes.
 - Structural guards carry theirs in the owning test: [architecture](../tests/guards/architecture.test.mjs) feeds a bad graph, [typecheck-policy](../tests/guards/typecheck-policy.test.mjs) rejects an unused local and parameter, and [source-budget](../tests/guards/source-budget.test.mjs) computes violations from synthetic entries.
 

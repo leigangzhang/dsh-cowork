@@ -40,7 +40,7 @@ V7 把浏览器旅程变成命名检查与可复核证据，不修复产品行�
 - 每次运行都写 `.dsh-cowork/browser/browser-<run>.json`：场景 id/phase、每条 check 的 name/passed/detail、页面错误、网络 4xx/5xx 行、耗时样本、真实宿主/Plugins 版本与 git 状态。失败仍保留 `browser-<run>/` 诊断目录。
 - 命名检查在静态 ledger 或执行记录中缺一即红；页面错误使 lane 红；缺 `dsh`/Chromium 在 `DSH_BROWSER_STRICT=1` 下直接失败，绝不 skip 算绿。
 - 全量运行的覆盖采集保持两阶段：reload 前场景跑完停一次覆盖、reload 后场景再收集；`coverage/client.json`、`coverage/browser.lcov` 与 layered gate 的身份绑定不变。targeted/fault 运行不写覆盖产物，避免覆盖证据被单场景运行覆盖。
-- 耗时样本由 `panel-refresh` 场景写入 `overviewMs`/`inboxMs`（真实宿主上 3 次 HTTP 读）；`refreshMs` 只在观察到自动刷新时记录。当前产品不自动刷新，因此报告只有前两个指标，`panel-live-refresh` 以 reproduction 固定 L7，V8 的数字预算等 R11 落地后再定义。
+- 耗时样本由 `panel-refresh` 场景写入 browser run 证据的 `overviewMs`/`inboxMs`（真实宿主上 3 次 HTTP 读）；`refreshMs` 只在观察到自动刷新时记录。当前产品不自动刷新，因此报告只有前两个指标，`panel-live-refresh` 以 reproduction 固定 L7，V8 的数字预算等 R11 落地后再定义。
 
 ### 3. 命名旅程
 
@@ -57,7 +57,7 @@ V7 把浏览器旅程变成命名检查与可复核证据，不修复产品行�
 
 - `tools/invariant-checks.mjs` 把 `browser:<scenario>#<check>` 解析到 browser manifest 与静态 ledger；browser 证据的 `env` 必须等于该场景声明的 `browser`；browser fault 走自己的注册表；reproduction 支持 `lane: browser`。新增 `ui` reach 规则：每个 `ui` 不变量至少要有一条 `browser:` check 或 reproduction。
 - `tests/acceptance/reproductions/index.mjs` 新增 browser runner：读取一次 browser run 的 named check，细节必须包含 `expectedFailure`；`--browser-run <path>` 让 `evidence:record` 复用已经跑过的全量 run，避免第二次启动宿主与 Chromium。
-- `scripts/evidence/verification-report.mjs` 在记录时跑一次 browser lane，把 browser passing 行与 `overviewMs`/`inboxMs` 写进 `release.json`；测量构建保留 sourcemap（浏览器覆盖映射需要），最后再以 `DSH_COWORK_SOURCEMAP=0` 重建打包产物，使 `artifactSha256` 仍是发布工作流可复现的那个。
+- `scripts/evidence/verification-report.mjs` 在记录时跑一次 browser lane，把 browser passing 行写进 `release.json`；耗时样本只留在 browser run 证据（gitignored）与记录时的临时 run 中，不写进 `release.json`；测量构建保留 sourcemap（浏览器覆盖映射需要），最后再以 `DSH_COWORK_SOURCEMAP=0` 重建打包产物，使 `artifactSha256` 仍是发布工作流可复现的那个。
 - `tests/acceptance/evidence/release.json` 在最终代码 HEAD 重录；状态由证据重算。
 
 ## Invariant impact
