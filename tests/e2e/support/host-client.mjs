@@ -61,10 +61,14 @@ function remoteRequest(method, request) {
  * @returns {object} Session, panel, and polling helpers.
  */
 export function createHostClient(host) {
+  // The client is bound to the host it was created for: a restart replaces the
+  // live origin and cookie, so an old client must never carry them into a new
+  // host process. A caller that restarts the host creates a new client.
+  const origin = host.origin
   const headers = { cookie: host.cookie }
 
   async function remote(method, request) {
-    const response = await fetch(`${host.origin}/api/${method}`, {
+    const response = await fetch(`${origin}/api/${method}`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify(remoteRequest(method, request)),
@@ -117,11 +121,11 @@ export function createHostClient(host) {
   }
 
   async function panelJson(path, init = {}) {
-    const response = await fetch(`${host.origin}${path}`, {
+    const response = await fetch(`${origin}${path}`, {
       ...init,
       headers: {
         ...headers,
-        origin: host.origin,
+        origin,
         ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(init.headers ?? {}),
       },
@@ -132,11 +136,11 @@ export function createHostClient(host) {
 
   /** Raw panel fetch: streaming bodies, uploads, and attachment bytes. */
   async function panelFetch(path, init = {}) {
-    return fetch(`${host.origin}${path}`, {
+    return fetch(`${origin}${path}`, {
       ...init,
       headers: {
         ...headers,
-        origin: host.origin,
+        origin,
         ...(init.headers ?? {}),
       },
     })

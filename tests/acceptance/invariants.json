@@ -243,6 +243,20 @@
           "evidence": [
             "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
           ]
+        },
+        {
+          "id": "merge-on-main",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "description": "在只有 main 的默认仓库中，评审通过并交接的工作项合并被拒绝：main 是受保护目标，工作项停在 reviewing、main 不动。这是当前行为的 reproduction，不是 passing 承诺；R9 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "in a main-only repository the accepted work item cannot merge into main: the protected-branch rule refuses and main does not move (L2)",
+          "owner": [
+            "R9"
+          ],
+          "source": "plan",
+          "evidence": [
+            "e2e:merge-on-main#merge into main is refused and main does not move"
+          ]
         }
       ]
     },

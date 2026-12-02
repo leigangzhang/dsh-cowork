@@ -35,6 +35,7 @@ const manifestDir = resolve(root, 'tests/e2e')
 const manifest = JSON.parse(readFileSync(resolve(manifestDir, 'manifest.json'), 'utf8'))
 const debt = JSON.parse(readFileSync(resolve(manifestDir, 'coverage-debt.json'), 'utf8'))
 const packageVersion = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version
+const environments = JSON.parse(readFileSync(resolve(root, 'tests/acceptance/environments.json'), 'utf8'))
 const evidence = JSON.parse(readFileSync(resolve(manifestDir, 'evidence', `${packageVersion}.json`), 'utf8'))
 const keylessIds = new Set(manifest.scenarios.filter((scenario) => scenario.mode === 'keyless').map((scenario) => scenario.id))
 const catalog = await catalogSha256(manifestDir)
@@ -50,9 +51,11 @@ const EVIDENCE_INPUT = {
 }
 
 const SURFACE_KEYS = ['preset:p', 'route:/x GET', 'tool:a', 'topic-status:active']
+const SYNTHETIC_ENVIRONMENTS = { environments: [{ id: 'default', fidelity: 'default' }] }
 const SCENARIO = {
   id: 's1',
   mode: 'keyless',
+  env: 'default',
   summary: 'fixture',
   covers: [...SURFACE_KEYS],
 }
@@ -70,6 +73,7 @@ function problems(overrides = {}) {
     manifest: BASE_MANIFEST,
     debt: { entries: [] },
     surfaceKeys: SURFACE_KEYS,
+    environments: SYNTHETIC_ENVIRONMENTS,
     ...overrides,
   })
 }
@@ -97,7 +101,7 @@ test('the live repository catalog is green against the derived public surface', 
       manifest,
       debt,
       surfaceKeys,
-      manifestDir,
+      environments,
     }),
     [],
   )
@@ -247,6 +251,15 @@ test('a covered or unknown debt entry is stale', () => {
   assert.ok(covered.some((problem) => problem.includes('already covered')))
   const unknown = problems({ debt: { entries: [{ key: 'tool:gone', reason: 'r', exitCondition: 'e' }] } })
   assert.ok(unknown.some((problem) => problem.includes('no live public surface')))
+})
+
+test('an unregistered scenario env is red', () => {
+  const unregistered = problems({ manifest: { ...BASE_MANIFEST, scenarios: [{ ...SCENARIO, env: 'elsewhere' }] } })
+  assert.ok(unregistered.some((problem) => problem.includes('env elsewhere is not registered')))
+  const missing = { ...SCENARIO }
+  delete missing.env
+  assert.ok(problems({ manifest: { ...BASE_MANIFEST, scenarios: [missing] } })
+    .some((problem) => problem.includes('.env must name a registered environment')))
 })
 
 test('an unknown cover is red', () => {

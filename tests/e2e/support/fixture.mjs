@@ -1,16 +1,28 @@
 /**
- * Throwaway git fixture for one E2E scenario.
+ * Throwaway git fixtures for the keyless E2E lane.
  *
- * The fixture is a real repository on a non-protected branch (`e2e-work`), the
- * same invariant the work-item/merge tools require; `main` is only an ancestor
- * ref. It carries the three files the scenarios touch: README, PLAN for the
+ * Each environment registered in `tests/acceptance/environments.json` names one
+ * factory here, and the runner picks it from that entry: a scenario cannot
+ * choose its own repository shape to hide a failure in the default one. The
+ * default shape is a real first-use repository — one `main` branch with the
+ * first commit, checked out on `main`. `createWorkBranchFixture` is the one
+ * deliberate deviation, kept for the merge scenario that needs a non-protected
+ * integration target until R9 lands.
+ *
+ * The tree carries the three files the scenarios touch: README, PLAN for the
  * plan request, and a `.gitignore` that keeps `.dsh-cowork/` out of git.
  */
 
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+/** Files every fixture starts with, in the order they are committed. */
+const BASE_FILES = new Map([
+  ['README.md', '# dsh-cowork E2E fixture\n'],
+  ['.gitignore', '.dsh-cowork/\n'],
+  ['PLAN.md', '# Fixture plan\n\n1. Keep the fixture deterministic.\n'],
+])
 
 function git(cwd, args) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 60_000 })
@@ -22,22 +34,121 @@ function git(cwd, args) {
 }
 
 /**
+ * Create the shared repository shape: `main` with one commit of BASE_FILES.
+ *
  * @param {string} parent Directory the fixture is created under.
- * @returns {Promise<{path: string, branch: string, mainRef: string, head: string}>}
+ * @returns {Promise<string>} The repository path, still checked out on `main`.
  */
-export async function createFixture(parent) {
+async function createRepository(parent) {
   const path = await mkdtemp(join(parent, 'fixture-'))
   git(path, ['init', '-b', 'main'])
   git(path, ['config', 'user.email', 'e2e@dsh-cowork.invalid'])
   git(path, ['config', 'user.name', 'dsh-cowork e2e'])
-  await writeFile(join(path, 'README.md'), '# dsh-cowork E2E fixture\n')
-  await writeFile(join(path, '.gitignore'), '.dsh-cowork/\n')
-  await writeFile(join(path, 'PLAN.md'), '# Fixture plan\n\n1. Keep the fixture deterministic.\n')
-  git(path, ['add', 'README.md', '.gitignore', 'PLAN.md'])
+  for (const [name, content] of BASE_FILES) await writeFile(join(path, name), content)
+  git(path, ['add', ...BASE_FILES.keys()])
   git(path, ['commit', '-m', 'init'])
+  return path
+}
+
+/**
+ * The real first-use fixture: one `main` branch, checked out on `main`.
+ *
+ * @param {string} parent Directory the fixture is created under.
+ * @returns {Promise<{path: string, branch: string, mainRef: string, head: string}>}
+ */
+export async function createDefaultFixture(parent) {
+  const path = await createRepository(parent)
+  return {
+    path,
+    branch: 'main',
+    mainRef: git(path, ['rev-parse', 'refs/heads/main']),
+    head: git(path, ['rev-parse', 'HEAD']),
+  }
+}
+
+/**
+ * A real first-use directory that is not a repository yet.
+ *
+ * @param {string} parent Directory the fixture is created under.
+ * @returns {Promise<{path: string, branch: null, mainRef: null, head: null}>}
+ */
+export async function createUninitializedFixture(parent) {
+  const path = await mkdtemp(join(parent, 'fixture-'))
+  return { path, branch: null, mainRef: null, head: null }
+}
+
+/**
+ * The default shape plus one uncommitted change to the committed README.
+ *
+ * @param {string} parent Directory the fixture is created under.
+ * @returns {Promise<{path: string, branch: string, mainRef: string, head: string, dirtyPath: string}>}
+ */
+export async function createDirtyFixture(parent) {
+  const fixture = await createDefaultFixture(parent)
+  await writeFile(join(fixture.path, 'README.md'), '# dsh-cowork E2E fixture\n\nuncommitted draft\n')
+  return { ...fixture, dirtyPath: 'README.md' }
+}
+
+/**
+ * `main` and a `conflict` branch that both edited the same README line.
+ *
+ * @param {string} parent Directory the fixture is created under.
+ * @returns {Promise<{path: string, branch: string, mainRef: string, head: string, conflictBranch: string}>}
+ */
+export async function createConflictFixture(parent) {
+  const path = await createRepository(parent)
+  git(path, ['checkout', '-b', 'conflict'])
+  await commitFile(path, 'README.md', '# dsh-cowork E2E fixture from the topic', 'topic: rewrite the README')
+  git(path, ['checkout', 'main'])
+  const head = await commitFile(path, 'README.md', '# dsh-cowork E2E fixture from main', 'main: rewrite the README')
+  return { path, branch: 'main', mainRef: head, head, conflictBranch: 'conflict' }
+}
+
+/**
+ * The historical e2e-work shape: `main` plus a checked-out non-protected
+ * branch. Only the merge scenario registers this environment.
+ *
+ * @param {string} parent Directory the fixture is created under.
+ * @returns {Promise<{path: string, branch: string, mainRef: string, head: string}>}
+ */
+export async function createWorkBranchFixture(parent) {
+  const path = await createRepository(parent)
   const mainRef = git(path, ['rev-parse', 'refs/heads/main'])
   git(path, ['checkout', '-b', 'e2e-work'])
   return { path, branch: 'e2e-work', mainRef, head: git(path, ['rev-parse', 'HEAD']) }
+}
+
+/**
+ * Every factory an environment may name after `fixture.mjs#`.
+ *
+ * @type {Map<string, (parent: string) => Promise<object>>}
+ */
+export const FIXTURE_FACTORIES = new Map([
+  ['createDefaultFixture', createDefaultFixture],
+  ['createDirtyFixture', createDirtyFixture],
+  ['createConflictFixture', createConflictFixture],
+  ['createUninitializedFixture', createUninitializedFixture],
+  ['createWorkBranchFixture', createWorkBranchFixture],
+])
+
+/**
+ * The factory an environment's `fixture` entry names.
+ *
+ * @param {{id: string, fixture: string | null, reason: string | null}} environment Registered environment.
+ * @returns {(parent: string) => Promise<object>} The factory the runner calls.
+ */
+export function fixtureFactoryFor(environment) {
+  if (environment.fixture === null) {
+    throw new Error(`environment ${environment.id} has no executable fixture: ${String(environment.reason)}`)
+  }
+  const [path, name] = environment.fixture.split('#')
+  if (name === undefined) throw new Error(`environment ${environment.id}: fixture ${path} names no factory after #`)
+  const factory = FIXTURE_FACTORIES.get(name)
+  if (factory === undefined) {
+    const known = [...FIXTURE_FACTORIES.keys()].join(', ')
+    throw new Error(`environment ${environment.id}: fixture ${environment.fixture} resolves to no fixture factory (known: ${known})`)
+  }
+  return factory
 }
 
 /** Remove the fixture tree; safe when it was already removed. */

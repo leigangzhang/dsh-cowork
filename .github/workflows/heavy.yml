@@ -207,6 +207,11 @@ jobs:
       - name: Browser and layered coverage
         if: steps.classify.outputs.docs_only != 'true'
         continue-on-error: true
+        env:
+          # The layered runner already sets this for its browser child; declaring
+          # it here keeps the blocking lane's strictness visible in the workflow,
+          # so a missing Chromium fails instead of printing a named skip.
+          DSH_BROWSER_STRICT: "1"
         run: |
           set +e
           npm run test:coverage:layered -- --base "${{ steps.base.outputs.sha }}"
@@ -228,6 +233,10 @@ jobs:
       - name: Versioned keyless E2E
         if: steps.classify.outputs.docs_only != 'true'
         continue-on-error: true
+        env:
+          # A missing dsh must fail this blocking lane, not print a named skip
+          # that later reads as green evidence.
+          DSH_E2E_STRICT: "1"
         run: |
           set +e
           npm run test:e2e

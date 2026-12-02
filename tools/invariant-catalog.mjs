@@ -14,7 +14,7 @@
  */
 
 import {
-  DEFAULT_ENV,
+  DEFAULT_FIDELITY,
   FAILING_EXPECTED,
   FINDING,
   FORMAT_VERSION,
@@ -46,16 +46,23 @@ import { coverageProblems, environmentProblems, journeyList, journeysProblems } 
 /**
  * Problems in a `holds` claim.
  *
+ * Every check must pass, no reproduction may be active, and at least one
+ * passing check must run in a default-fidelity environment: proof that comes
+ * only from a variant or test-only environment cannot support a user promise.
+ *
  * @param {string} id Invariant id for messages.
  * @param {object[]} checks The invariant's checks.
  * @param {object[]} reproductions The invariant's reproductions.
+ * @param {Set<string>} defaultEnvIds Registered environments whose fidelity is `default`.
  * @returns {string[]} Violations.
  */
-function holdsProblems(id, checks, reproductions) {
+function holdsProblems(id, checks, reproductions, defaultEnvIds) {
   const problems = []
   const notPassing = checks.find((check) => check.state !== 'passing')
   if (notPassing !== undefined) problems.push(`${id}: holds requires every check passing; ${notPassing.id} is ${notPassing.state}`)
   if (reproductions.length > 0) problems.push(`${id}: holds must not carry a reproduction`)
+  const defaultProof = checks.some((check) => check.state === 'passing' && defaultEnvIds.has(check.env))
+  if (!defaultProof) problems.push(`${id}: holds needs a passing check in a ${DEFAULT_FIDELITY} fidelity environment`)
   return problems
 }
 
@@ -120,18 +127,19 @@ function unverifiedProblems(id, invariant, checks) {
 }
 
 /**
- * Problems in the default-environment coverage a non-unverified claim owes.
+ * Problems in the default-fidelity coverage a non-unverified claim owes.
  *
  * @param {string} id Invariant id for messages.
  * @param {object} invariant The invariant record.
  * @param {object[]} checks The invariant's checks.
+ * @param {Set<string>} defaultEnvIds Registered environments whose fidelity is `default`.
  * @returns {string[]} Violations.
  */
-function defaultEnvProblems(id, invariant, checks) {
+function defaultEnvProblems(id, invariant, checks, defaultEnvIds) {
   return ruleProblems(id, [
     rule(
-      invariant.status === 'unverified' || checks.some((check) => check.env === DEFAULT_ENV),
-      `no check runs in the ${DEFAULT_ENV} environment`,
+      invariant.status === 'unverified' || checks.some((check) => defaultEnvIds.has(check.env)),
+      `no check runs in a ${DEFAULT_FIDELITY} fidelity environment`,
     ),
   ])
 }
@@ -143,24 +151,26 @@ function defaultEnvProblems(id, invariant, checks) {
  * The V1 rule is directional so hand-written violation evidence stays honest:
  * `holds` must be mechanically true, a reproduction forces `violated`, and
  * `unverified` must name what is still unproven. Recomputing `violated` from a
- * reproduction runner is V3 work.
+ * reproduction runner is V3 work. The V2 rule adds that a `holds` claim needs
+ * at least one passing check in a default-fidelity environment.
  *
  * @param {string} id Invariant id for messages.
  * @param {object} invariant The invariant record.
  * @param {string[]} sources Declared sources.
  * @param {string[]} owner Declared owners.
+ * @param {Set<string>} defaultEnvIds Registered environments whose fidelity is `default`.
  * @returns {string[]} Violations.
  */
-function statusProblems(id, invariant, sources, owner) {
+function statusProblems(id, invariant, sources, owner, defaultEnvIds) {
   const checks = Array.isArray(invariant.checks) ? invariant.checks : []
   const reproductions = Array.isArray(invariant.reproductions) ? invariant.reproductions : []
   const problems = []
-  if (invariant.status === 'holds') addProblems(problems, holdsProblems(id, checks, reproductions))
+  if (invariant.status === 'holds') addProblems(problems, holdsProblems(id, checks, reproductions, defaultEnvIds))
   addProblems(problems, expectedHoldsProblems(id, invariant, checks, reproductions))
   addProblems(problems, reproductionStatusProblems(id, invariant, reproductions))
   if (invariant.status === 'violated') addProblems(problems, violatedProblems(id, sources, owner))
   if (invariant.status === 'unverified') addProblems(problems, unverifiedProblems(id, invariant, checks))
-  addProblems(problems, defaultEnvProblems(id, invariant, checks))
+  addProblems(problems, defaultEnvProblems(id, invariant, checks, defaultEnvIds))
   return problems
 }
 
@@ -373,7 +383,7 @@ function invariantBodyProblems(invariant, ids) {
   addProblems(problems, invariantReferenceProblems(invariant, ids))
   const sources = isStringArray(invariant.sources) ? invariant.sources : []
   const owner = isStringArray(invariant.owner) ? invariant.owner : []
-  addProblems(problems, statusProblems(invariant.id, invariant, sources, owner))
+  addProblems(problems, statusProblems(invariant.id, invariant, sources, owner, ids.ctx.defaultEnvIds))
   return { problems, legacy: rows.legacy }
 }
 
@@ -584,7 +594,13 @@ export function invariantCatalogProblems({
   }
   const invariantById = byId(catalog.invariants)
   const journeyById = byId(journeyList(journeys))
-  const ctx = { keylessIds: keylessScenarioIds(manifest), envIds: env.ids, fileExists, readText }
+  const ctx = {
+    keylessIds: keylessScenarioIds(manifest),
+    envIds: env.ids,
+    defaultEnvIds: env.defaultIds,
+    fileExists,
+    readText,
+  }
   const ids = { invariants: new Set(), knownJourneys: new Set(journeyById.keys()), checkIds: new Set(), reproductionIds: new Set(), ctx }
   const invariants = invariantsProblems(catalog.invariants, ids)
   addProblems(problems, invariants.problems)

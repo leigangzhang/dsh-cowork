@@ -129,32 +129,53 @@ function noteErrors(rel, doc, declaredSurfaces, { template = false } = {}) {
 }
 
 /**
+ * Read one JSON catalog, reporting a missing or invalid file as a message
+ * instead of throwing.
+ *
+ * @param {string} rel Repository-relative path.
+ * @returns {{ value: unknown } | { error: string }} The parsed value or the failure message.
+ */
+function readJsonCatalog(rel) {
+  try {
+    return { value: JSON.parse(read(rel)) }
+  } catch (error) {
+    return { error: `${rel} is missing or invalid: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/**
+ * The four catalogs the E2E checks compare, or the first read failure.
+ *
+ * @returns {{ manifest: object, environments: object, debt: object, packageJson: object } | { error: string }}
+ */
+function e2eCatalogs() {
+  const paths = ['tests/e2e/manifest.json', 'tests/acceptance/environments.json', 'tests/e2e/coverage-debt.json', 'package.json']
+  const values = []
+  for (const rel of paths) {
+    const catalog = readJsonCatalog(rel)
+    if (catalog.error !== undefined) return { error: catalog.error }
+    values.push(catalog.value)
+  }
+  const [manifest, environments, debt, packageJson] = values
+  return { manifest, environments, debt, packageJson }
+}
+
+/**
  * The versioned E2E catalog is a project rule, not a document check: it reads
- * the live public surface from source and compares it with one manifest and one
- * reviewed debt file.
+ * the live public surface from source and compares it with one manifest, the
+ * environment registry, and one reviewed debt file.
  *
  * @returns {Promise<string[]>} One message per catalog violation.
  */
 async function e2eErrors() {
-  const readJson = (rel) => {
-    try {
-      return { value: JSON.parse(read(rel)) }
-    } catch (error) {
-      return { error: `${rel} is missing or invalid: ${error instanceof Error ? error.message : String(error)}` }
-    }
-  }
-  const manifest = readJson('tests/e2e/manifest.json')
-  if (manifest.error !== undefined) return [manifest.error]
-  const debt = readJson('tests/e2e/coverage-debt.json')
-  if (debt.error !== undefined) return [debt.error]
-  const packageJson = readJson('package.json')
-  if (packageJson.error !== undefined) return [packageJson.error]
+  const catalogs = e2eCatalogs()
+  if (catalogs.error !== undefined) return [catalogs.error]
   const surfaceKeys = await collectSurfaceKeys()
-  const evidencePath = `tests/e2e/evidence/${packageJson.value.version}.json`
-  const evidence = exists(evidencePath) ? readJson(evidencePath) : { value: null }
+  const evidencePath = `tests/e2e/evidence/${catalogs.packageJson.version}.json`
+  const evidence = exists(evidencePath) ? readJsonCatalog(evidencePath) : { value: null }
   if (evidence.error !== undefined) return [evidence.error]
   const keylessScenarioIds = new Set(
-    (manifest.value.scenarios ?? [])
+    (catalogs.manifest.scenarios ?? [])
       .filter((scenario) => scenario?.mode === 'keyless')
       .map((scenario) => scenario.id)
       .filter((id) => typeof id === 'string'),
@@ -175,16 +196,17 @@ async function e2eErrors() {
   }
   return [
     ...e2eManifestProblems({
-      packageVersion: packageJson.value.version,
-      manifest: manifest.value,
-      debt: debt.value,
+      packageVersion: catalogs.packageJson.version,
+      manifest: catalogs.manifest,
+      debt: catalogs.debt,
       surfaceKeys,
+      environments: catalogs.environments,
     }),
     ...e2eEvidenceProblems({
-      packageVersion: packageJson.value.version,
+      packageVersion: catalogs.packageJson.version,
       evidence: evidence.value,
       keylessScenarioIds,
-      testedHosts: Array.isArray(manifest.value.host?.tested) ? manifest.value.host.tested : [],
+      testedHosts: Array.isArray(catalogs.manifest.host?.tested) ? catalogs.manifest.host.tested : [],
       catalogSha256: await catalogSha256(resolve(root, 'tests/e2e')),
       headSha,
       evidenceHeadAncestor,
@@ -572,9 +594,16 @@ function staleNameErrors(files) {
 }
 
 const E2E_SURFACE_KEYS = ['preset:p', 'route:/x GET', 'tool:a', 'topic-status:active']
+const E2E_ENVIRONMENTS = {
+  environments: [
+    { id: 'default', fidelity: 'default' },
+    { id: 'work', fidelity: 'variant' },
+  ],
+}
 const E2E_SCENARIO = {
   id: 's1',
   mode: 'keyless',
+  env: 'default',
   summary: 'fixture',
   covers: ['tool:a', 'route:/x GET', 'preset:p', 'topic-status:active'],
 }
@@ -612,6 +641,7 @@ function e2eProblems(overrides = {}) {
     manifest: E2E_MANIFEST,
     debt: E2E_DEBT,
     surfaceKeys: E2E_SURFACE_KEYS,
+    environments: E2E_ENVIRONMENTS,
     ...overrides,
   })
 }
@@ -656,6 +686,21 @@ function e2eSelfTestCases() {
     name: 'e2e evidence: a missing keyless scenario is red',
     fail: () => e2eEvidenceProblems({ ...E2E_EVIDENCE_INPUT, keylessScenarioIds: new Set(['s1', 's2']) })
       .some((problem) => problem.includes('has no recorded result')),
+  },
+  {
+    name: 'e2e catalog: an unregistered scenario env is red',
+    fail: () => e2eProblems({
+      manifest: { ...E2E_MANIFEST, scenarios: [{ ...E2E_SCENARIO, env: 'elsewhere' }] },
+    }).some((problem) => problem.includes('env elsewhere is not registered in tests/acceptance/environments.json')),
+  },
+  {
+    name: 'e2e catalog: a scenario without an env is red',
+    fail: () => {
+      const scenario = { ...E2E_SCENARIO }
+      delete scenario.env
+      return e2eProblems({ manifest: { ...E2E_MANIFEST, scenarios: [scenario] } })
+        .some((problem) => problem.includes('.env must name a registered environment'))
+    },
   },
   {
     name: 'e2e catalog: a duplicate scenario id is red',

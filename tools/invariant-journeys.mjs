@@ -12,7 +12,9 @@ import { patternMatches } from './doc-gate-engine.mjs'
 import {
   CATCH_ALL_PATH,
   DEFAULT_ENV,
+  DEFAULT_FIDELITY,
   ENVIRONMENT_FORMAT_VERSION,
+  FIDELITIES,
   FORMAT_VERSION,
   JOURNEY_ID,
   addProblems,
@@ -20,6 +22,7 @@ import {
   isNonEmptyStringArray,
   isObject,
   isString,
+  oneOf,
   rule,
   ruleProblems,
 } from './invariant-rules.mjs'
@@ -43,7 +46,51 @@ function environmentSourceProblems(env, fileExists) {
 }
 
 /**
- * Problems in one environment's descriptive fields.
+ * Problems in one environment's fixture entry.
+ *
+ * The fixture is the executable entry that creates the environment's
+ * repository, so a scenario cannot invent its own shape. It must be an existing
+ * file (optionally with a `#export` anchor); `null` is allowed only with a
+ * reason naming the step that adds the entry.
+ *
+ * @param {object} env The environment record.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentFixtureProblems(env, fileExists) {
+  if (env.fixture === null) {
+    return ruleProblems(`environment ${env.id}`, [
+      rule(isNonEmptyString(env.reason), 'a null fixture needs a reason naming the step that adds it'),
+    ])
+  }
+  if (!isString(env.fixture) || env.fixture.trim() === '') {
+    return [`environment ${env.id}: fixture must be a file path or null`]
+  }
+  const path = env.fixture.split('#')[0]
+  return ruleProblems(`environment ${env.id}`, [
+    rule(isNonEmptyString(path), 'fixture must name a file before the # anchor'),
+    rule(isNonEmptyString(path) && fileExists(path), `fixture ${path} does not exist`),
+  ])
+}
+
+/**
+ * Problems in one environment's fidelity and fixture choice.
+ *
+ * @param {object} env The environment record.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function environmentFidelityProblems(env, fileExists) {
+  const problems = ruleProblems(`environment ${env.id}`, [
+    rule(oneOf(env.fidelity, FIDELITIES), `fidelity ${String(env.fidelity)} must be one of ${FIDELITIES.join('|')}`),
+    rule(env.fidelity === DEFAULT_FIDELITY || isNonEmptyString(env.reason), 'a variant or test-only environment must state its reason'),
+    rule(env.id !== DEFAULT_ENV || env.fidelity === DEFAULT_FIDELITY, `the ${DEFAULT_ENV} environment must declare fidelity ${DEFAULT_FIDELITY}`),
+  ])
+  return addProblems(problems, environmentFixtureProblems(env, fileExists))
+}
+
+/**
+ * Problems in one environment's descriptive and environmental fields.
  *
  * @param {object} env The environment record.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
@@ -52,8 +99,8 @@ function environmentSourceProblems(env, fileExists) {
 function environmentFieldProblems(env, fileExists) {
   const problems = ruleProblems(`environment ${env.id}`, [
     rule(isNonEmptyString(env.description), 'description is required'),
-    rule(env.id === DEFAULT_ENV || isNonEmptyString(env.reason), 'a non-default environment must state its reason'),
   ])
+  addProblems(problems, environmentFidelityProblems(env, fileExists))
   return addProblems(problems, environmentSourceProblems(env, fileExists))
 }
 
@@ -98,15 +145,22 @@ function environmentShape(registry) {
  *
  * @param {unknown} registry Parsed `tests/acceptance/environments.json`.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
- * @returns {{ problems: string[], ids: Set<string> }} Violations and registered ids.
+ * @returns {{ problems: string[], ids: Set<string>, defaultIds: Set<string> }} Violations, registered ids, and the ids whose fidelity is `default`.
  */
 function environmentProblems(registry, fileExists) {
   if (!environmentShape(registry)) {
-    return { problems: [`environments: formatVersion must be ${ENVIRONMENT_FORMAT_VERSION} and environments an array`], ids: new Set() }
+    return {
+      problems: [`environments: formatVersion must be ${ENVIRONMENT_FORMAT_VERSION} and environments an array`],
+      ids: new Set(),
+      defaultIds: new Set(),
+    }
   }
   const ids = new Set()
   const problems = registry.environments.flatMap((env, index) => environmentRecordProblems(index, env, ids, fileExists))
-  return { problems: addProblems(problems, defaultEnvironmentProblems(ids)), ids }
+  const defaultIds = new Set(registry.environments
+    .filter((env) => isObject(env) && isNonEmptyString(env.id) && env.fidelity === DEFAULT_FIDELITY)
+    .map((env) => env.id))
+  return { problems: addProblems(problems, defaultEnvironmentProblems(ids)), ids, defaultIds }
 }
 
 // ---------------------------------------------------------------------------

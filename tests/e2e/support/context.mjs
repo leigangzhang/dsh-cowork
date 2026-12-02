@@ -8,7 +8,7 @@
  * trace as the only artifact.
  */
 
-import { waitUntil } from './host-client.mjs'
+import { createHostClient, waitUntil } from './host-client.mjs'
 import { readActivity, readIndex, readInbox, readJsonDirectory, readText } from './fixture.mjs'
 import { createTurnLedger } from './turns.mjs'
 
@@ -33,17 +33,25 @@ export function parseToolPayload(resultText) {
  * @param {object} input
  * @param {string} input.scenarioId
  * @param {{path: string}} input.fixture
- * @param {object} input.client `createHostClient` result.
+ * @param {object} [input.client] Already bound client; defaults to one created for `host`.
+ * @param {object} input.host The `startDshHost` result; also the restart handle.
  * @param {object} input.model `startScriptedModel` result.
  * @returns {object} Helpers used by scenario modules.
  */
-export function createScenarioContext({ scenarioId, fixture, client, model }) {
+export function createScenarioContext({ scenarioId, fixture, client, host, model }) {
   const checks = []
   const turns = createTurnLedger()
+  // A client is bound to one host process, so the context owns that binding: a
+  // restart replaces the process, its origin, and its cookie, and every helper
+  // reads the client for the current process, never a stale one.
+  let currentClient = client ?? createHostClient(host)
   const context = {
     scenarioId,
     fixture,
-    client,
+    host,
+    get client() {
+      return currentClient
+    },
     model,
     checks,
     turns,
@@ -103,26 +111,26 @@ export function createScenarioContext({ scenarioId, fixture, client, model }) {
     /** Prompt one session, wait for the named tool result, then wait for idle. */
     async promptForTool(sessionId, instruction, toolName, options = {}) {
       const sinceIndex = model.calls.length
-      const before = await client.sessionState(sessionId)
-      await client.prompt(sessionId, instruction)
+      const before = await currentClient.sessionState(sessionId)
+      await currentClient.prompt(sessionId, instruction)
       const result = await context.waitToolResult(sessionId, toolName, {
         sinceIndex,
         expectOk: options.expectOk ?? true,
         acceptError: options.acceptError === true,
         timeoutMs: options.timeoutMs,
       })
-      await client.waitIdle(sessionId, { afterUpdatedAt: before?.updatedAt })
+      await currentClient.waitIdle(sessionId, { afterUpdatedAt: before?.updatedAt })
       return result
     },
 
     /** Prompt one session whose turn makes no tool call (an acknowledgement). */
     async promptForText(sessionId, instruction) {
       const sinceIndex = model.calls.length
-      const before = await client.sessionState(sessionId)
-      await client.prompt(sessionId, instruction)
+      const before = await currentClient.sessionState(sessionId)
+      await currentClient.prompt(sessionId, instruction)
       const call = await waitUntil(`${scenarioId}: a model turn for ${sessionId}`, () =>
         model.calls.slice(sinceIndex).find((entry) => entry.sessionId === sessionId))
-      await client.waitIdle(sessionId, { afterUpdatedAt: before?.updatedAt })
+      await currentClient.waitIdle(sessionId, { afterUpdatedAt: before?.updatedAt })
       return call
     },
 
@@ -131,7 +139,7 @@ export function createScenarioContext({ scenarioId, fixture, client, model }) {
       const call = await waitUntil(`${scenarioId}: a ${role} session turn`, () =>
         model.calls.find((entry) => entry.role === role && entry.sessionId !== '')
           ?? undefined, options)
-      await client.waitIdle(call.sessionId, {})
+      await currentClient.waitIdle(call.sessionId, {})
       return call.sessionId
     },
 
@@ -164,11 +172,26 @@ export function createScenarioContext({ scenarioId, fixture, client, model }) {
     },
 
     panelGet(path) {
-      return client.panelGet(path)
+      return currentClient.panelGet(path)
     },
 
     panelPost(path, body) {
-      return client.panelPost(path, body)
+      return currentClient.panelPost(path, body)
+    },
+
+    /**
+     * Stop the host, start it again on the same `DSH_HOME`, and rebind the
+     * context to a client created for the new origin and cookie.
+     *
+     * The previous client is returned with the new one so a scenario can assert
+     * that it was not reused; it keeps the origin and cookie it was built with.
+     */
+    async restartHost() {
+      const previousOrigin = host.origin
+      const previousClient = currentClient
+      await host.restart()
+      currentClient = createHostClient(host)
+      return { client: currentClient, previousClient, previousOrigin, origin: host.origin }
     },
   }
   return context

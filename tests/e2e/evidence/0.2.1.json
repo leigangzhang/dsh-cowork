@@ -2,13 +2,13 @@
   "formatVersion": 1,
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
-  "catalogSha256": "2466ff818337b2b916672ca5899b173b528edc8cb3df124dfed385646b4bb48f",
+  "catalogSha256": "61a822a7913cfa979fcaa286f518af6b58bc7f9743d2cfd5ab3d6b14240b1f8c",
   "nodeVersion": "v22.22.1",
   "command": "npm run test:e2e -- --record",
-  "recordedAt": "2026-12-02T03:46:42.054Z",
+  "recordedAt": "2026-12-02T05:04:49.500Z",
   "result": "pass",
   "artifact": {
-    "head": "dfd5e90511ba9a679a4a3a1647f1f69678fb07fb",
+    "head": "00a938947d1d9177a2e00d7c6805dc7eed6b5496",
     "dirty": false,
     "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tarballSha256": "aef02e4fcd3ee0aeef7f9c439b0ed49fc4556e89b2e5ea8cbcaafe891c91f4de"
@@ -68,59 +68,59 @@
           "passed": true
         },
         {
-          "name": "session session-30eefecb-f… runs in the fixture",
+          "name": "session session-2f63bbd0-0… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-30eefecb-f… is not running",
+          "name": "session session-2f63bbd0-0… is not running",
           "passed": true
         },
         {
-          "name": "session session-bdcf7b76-e… runs in the fixture",
+          "name": "session session-0f171a31-3… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-bdcf7b76-e… is not running",
+          "name": "session session-0f171a31-3… is not running",
           "passed": true
         },
         {
-          "name": "session session-17d9c8a2-5… runs in the fixture",
+          "name": "session session-fd9162e1-0… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-17d9c8a2-5… is not running",
+          "name": "session session-fd9162e1-0… is not running",
           "passed": true
         },
         {
-          "name": "session session-a4af567f-c… runs in the fixture",
+          "name": "session session-2953a1b4-7… runs in the fixture",
           "passed": true
         },
         {
-          "name": "session session-a4af567f-c… is not running",
+          "name": "session session-2953a1b4-7… is not running",
           "passed": true
         },
         {
-          "name": "topic session-bdcf7b76-e… is a real session",
+          "name": "topic session-0f171a31-3… is a real session",
           "passed": true
         },
         {
-          "name": "topic session-bdcf7b76-e… mounted cowork-topic",
+          "name": "topic session-0f171a31-3… mounted cowork-topic",
           "passed": true
         },
         {
-          "name": "topic session-17d9c8a2-5… is a real session",
+          "name": "topic session-fd9162e1-0… is a real session",
           "passed": true
         },
         {
-          "name": "topic session-17d9c8a2-5… mounted cowork-topic",
+          "name": "topic session-fd9162e1-0… mounted cowork-topic",
           "passed": true
         },
         {
-          "name": "topic session-a4af567f-c… is a real session",
+          "name": "topic session-2953a1b4-7… is a real session",
           "passed": true
         },
         {
-          "name": "topic session-a4af567f-c… mounted cowork-topic",
+          "name": "topic session-2953a1b4-7… mounted cowork-topic",
           "passed": true
         },
         {
@@ -664,6 +664,124 @@
         },
         {
           "name": "the queued batch prompted exactly once",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "host-restart",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "route created the restart topic",
+          "passed": true
+        },
+        {
+          "name": "the digest is stored before the restart",
+          "passed": true
+        },
+        {
+          "name": "the panel overview lists the topic before the restart",
+          "passed": true
+        },
+        {
+          "name": "the restart printed a different origin",
+          "passed": true
+        },
+        {
+          "name": "the restart hands back a new client",
+          "passed": true
+        },
+        {
+          "name": "the panel overview still lists the topic after the restart",
+          "passed": true
+        },
+        {
+          "name": "the panel overview keeps the digest after the restart",
+          "passed": true
+        },
+        {
+          "name": "the project index keeps the topic after the restart",
+          "passed": true
+        },
+        {
+          "name": "the project index names the same master after the restart",
+          "passed": true
+        },
+        {
+          "name": "the restarted host lists the master session",
+          "passed": true
+        },
+        {
+          "name": "the restored master session still runs a turn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "merge-on-main",
+      "mode": "keyless",
+      "passed": true,
+      "checks": [
+        {
+          "name": "route created the merge topic",
+          "passed": true
+        },
+        {
+          "name": "the work item clone starts at the main commit",
+          "passed": true
+        },
+        {
+          "name": "the reviewed commit advanced the clone",
+          "passed": true
+        },
+        {
+          "name": "the review request is pending",
+          "passed": true
+        },
+        {
+          "name": "the review request created a reviewer session",
+          "passed": true
+        },
+        {
+          "name": "the topic records a passed review before the merge",
+          "passed": true
+        },
+        {
+          "name": "merge into main is refused and main does not move",
+          "passed": true
+        },
+        {
+          "name": "the refusal is the protected-branch rule",
+          "passed": true
+        },
+        {
+          "name": "the refusal names main",
+          "passed": true
+        },
+        {
+          "name": "main still points at its original commit",
+          "passed": true
+        },
+        {
+          "name": "the repository is still checked out on main",
+          "passed": true
+        },
+        {
+          "name": "the reviewed file never reached main",
+          "passed": true
+        },
+        {
+          "name": "the work item is not merged",
+          "passed": true
+        },
+        {
+          "name": "the refused merge keeps the reviewed clone",
+          "passed": true
+        },
+        {
+          "name": "no merge was recorded",
           "passed": true
         }
       ]

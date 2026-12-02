@@ -8,28 +8,30 @@ One home for how dsh-cowork decides that something is verified.
 |---|---|---|---|
 | Unit | `npm test` | Edges, error paths, event order, real git/store behavior under temporary paths | Every pure module and contract change |
 | Coverage | `npm run test:coverage` | Every owner-mapped unit module is at line 100; the merged report is reproducible | Every `src/**/*.ts` change |
-| Layered coverage | `npm run test:coverage:layered -- --base <verified-base>` | Both lanes ran against one artifact identity; the owner map is satisfied and every non-blocked browser-owned file meets its floor | Before delivery or merge |
+| Layered coverage | `npm run test:coverage:layered -- --base <verified-base>` | Both lanes against one artifact identity; owner map satisfied and every non-blocked browser-owned file meets its floor | Before delivery or merge |
 | Browser | `npm run test:browser` | The packed plugin boots in a temporary DSH web profile; one Chromium context drives the real sidebar and panel; DOM/ARIA/HTTP requests, client TSX coverage, and the expected TSX set are asserted | Every `src/client/**/*.tsx`, `tests/browser/**`, or browser-lane script change; after `npm run build` |
 | Built artifact | `npm run test:host-smoke` | The packed `lib/` installs into a temporary DSH profile, boots the host, serves its loopback health route, and proves the panel API rejects an unauthenticated request | Package, bundle-patch, build, or registration changes; after `npm run build` |
 | Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, and panel routes from the manifest; a local scripted endpoint replaces the provider; `test:e2e:live` is the observational model lane | `tests/e2e/**`, `scripts/evidence/e2e.mjs`, `tools/e2e-coverage.mjs`, and every version change (the committed evidence is checked) |
-| PR gate | GitHub Actions `pr-gate` | Documentation conventions on every PR; the source coverage lane additionally runs for non-docs changes | Every PR to `main` |
+| PR gate | GitHub Actions `pr-gate` | Documentation conventions on every PR; the coverage lane additionally runs for non-docs changes | Every PR to `main` |
 | Pre-merge | GitHub Actions `pre-merge` | A temporary merge of the current `main` and PR head passes the path-selected tests | Every PR before merge; rerun after `main` advances |
-| Local build gate | Heavy lane | `typecheck`, `build`, host smoke, browser, keyless E2E, and observational host-bash where DSH or Chromium exists | Every affected same-repo PR after CI; non-docs PRs need the head-bound result for `gate-artifact` |
+| Local build gate | Heavy lane | `typecheck`, `build`, host smoke, browser, keyless E2E, and observational host-bash where DSH or Chromium exists | Every affected same-repo PR after CI; non-docs PRs need it for `gate-artifact` |
 | Derived gate | GitHub Actions `gate-artifact` status (required) | Review, `pr-gate`, current-main identity; `gate-artifact-v2` is display-only | Report mode uses legacy; block uses v2 + pre-merge. |
 
 A same-process value is not evidence for a cross-process claim: session waking, workspace attach, and worktree merge need a real DSH run; host smoke proves loading, not transactions.
 
 ## Verification contract
 
-Promises live in the [invariant catalog](../tests/acceptance/invariants.json): each invariant names severity, owner, decisions, journeys, `reach`, checks, and reproductions. [journeys.json](../tests/acceptance/journeys.json) maps each user path to the product source globs it covers; every `src/**` file belongs to one. `reach` names the lanes a promise needs; V1 stores it and later steps derive those lanes. [verify-invariants.mjs](../tools/verify-invariants.mjs), run by `npm run check`, applies [invariant-catalog.mjs](../tools/invariant-catalog.mjs): two-way journey links, unique ids, source coverage, status agreement with checks and reproductions, decision-record id references, and the `## Invariant impact` template section. `npm run check:self-test` proves a counterexample per rule. V1 makes the contract executable, not every promise proven: `violated`/`unverified` rows keep an owner and next action; exact evidence belongs to V3.
+Promises live in the [invariant catalog](../tests/acceptance/invariants.json): each invariant names severity, owner, decisions, journeys, `reach`, checks, and reproductions. [journeys.json](../tests/acceptance/journeys.json) maps each user path to the product source globs it covers; every `src/**` file belongs to one. `reach` names the lanes a promise needs; later steps derive them. [verify-invariants.mjs](../tools/verify-invariants.mjs), run by `npm run check`, applies [invariant-catalog.mjs](../tools/invariant-catalog.mjs): two-way journey links, unique ids, source coverage, status agreement with checks and reproductions, decision-record id references, and the `## Invariant impact` template section. `npm run check:self-test` proves a counterexample per rule. V1 makes the contract executable, not every promise proven: `violated`/`unverified` rows keep an owner and next action; exact evidence belongs to V3.
+
+[environments.json](../tests/acceptance/environments.json) registers the environments checks run in: `fidelity` (`default`, `variant`, or `test-only`), a `reason` for anything not default or without a fixture, and the `fixture` factory that creates it. `holds` needs passing checks in a `default`-fidelity environment, so variant or test-only evidence cannot carry a promise alone.
 
 ## Coverage contract
 
-Coverage discovery is mechanical: contract, gap report, heavy gate, review. `npm run check` requires every non-blocked browser-owned TSX to have a reviewed floor in [tools/coverage-browser-floors.json](../tools/coverage-browser-floors.json), and every live public surface to have a keyless scenario or reviewed debt entry.
+Coverage discovery is mechanical: contract, gaps, heavy gate, review. `npm run check` requires a reviewed floor for every non-blocked browser-owned TSX in [coverage-browser-floors.json](../tools/coverage-browser-floors.json) and a keyless scenario or reviewed debt entry for every live public surface.
 
-`npm run coverage:gaps -- --base <verified-base>` reuses reports whose gate-artifact identity matches HEAD/base/diff/porcelain, otherwise runs the layered lane, then prints changed uncovered lines and public keys absent from scenario `covers` in [the E2E manifest](../tests/e2e/manifest.json). It writes only gitignored coverage data. Heavy runs it observationally and posts the bounded report on the PR; that comment never changes `heavy-gate` ([runbook](heavy-runner.md)).
+`npm run coverage:gaps -- --base <verified-base>` reuses reports whose gate-artifact identity matches HEAD/base/diff/porcelain, otherwise runs the layered lane, then prints changed uncovered lines and public keys absent from scenario `covers` in [the E2E manifest](../tests/e2e/manifest.json). It writes only gitignored coverage data. Heavy posts the bounded report on the PR observationally; that comment never changes `heavy-gate` ([runbook](heavy-runner.md)).
 
-A new interactive surface names its browser scenario in the owning test or review evidence. Review judges assertion meaning, negative controls, mocks, and unrun lanes, not coverage discovery. Docs-only changes are exempt; every other PR needs a head-bound `heavy-gate` success, while `gate-artifact` stays the only required context.
+A new interactive surface names its browser scenario in the owning test or review evidence. Review judges assertion meaning, negative controls, mocks, and unrun lanes, not coverage discovery. Docs-only changes are exempt; every other PR needs a head-bound `heavy-gate`, while `gate-artifact` stays the only required context.
 
 ## Commands
 
@@ -48,14 +50,14 @@ npx playwright install chromium  # install the browser used by test:browser
 npm run typecheck          # TypeScript, when dependencies are installed
 npm run build              # host build (types from a DSH source checkout, runtime from the installed app; no DSH_CHECKOUT needed)
 npm run check:clean        # run the conventions in a copy without local runtime data
-npm run gate-artifact -- --base <verified-base>  # record HEAD, binary diff SHA-256, porcelain, and scope groups
+npm run gate-artifact -- --base <verified-base>  # record HEAD, diff SHA-256, porcelain, scope groups
 ```
 
 Both `npm test` and `test:coverage` discover `tests/**/*.test.mjs` through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 
 `test:coverage` runs each test file in its own process and merges LCOV by union; the gate is [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) with `tools/coverage-map.json` and `tools/coverage-debt.json`.
 
-Each source file has exactly one owner: `unit`, `browser`, or `dev`. `notice.tsx` stays blocked until `ctx.sessionNotices` exists (KI-40); type-only files need no report, and a runtime file no test loads fails.
+Each source file has exactly one owner: `unit`, `browser`, or `dev`. `notice.tsx` stays blocked until `ctx.sessionNotices` exists (KI-40); type-only files need no report; a runtime file no test loads fails.
 
 Every owner-mapped unit module must be at 100% line coverage. `tools/coverage-debt.json` is the reviewed exception list and is empty; `--update-debt` refuses new uncovered lines without an explicit `--accept-regression`; a stale report is red.
 
@@ -65,18 +67,18 @@ The unit loader strips TypeScript in line-preserving mode; every `src` TypeScrip
 
 `lib/` is gitignored build output. After changing `src/`, run `npm run build` before packaging, `test:browser`, or `test:host-smoke`; those read the current `lib/`, and a stale build is not detected by a source hash.
 
-`test:host-smoke` uses a temporary `DSH_HOME`, npm cache, and port; it never touches the real profile or a model. Missing `dsh` prints a skip; `DSH_HOST_SMOKE_STRICT=1` is fatal.
+`test:host-smoke` uses a temporary `DSH_HOME`, npm cache, and port; it never touches the real profile or a model. Missing `dsh` skips; `DSH_HOST_SMOKE_STRICT=1` is fatal.
 
-`test:e2e` packs `lib/`, boots a temporary host, and points the real adapter at a local scripted endpoint via `baseURL`; scenarios create a fixture, drive sessions and prompts through the host Remote API, and call panel routes. It needs no provider connection; temporary host/profile/fixtures are removed in `finally`, and the gitignored `.dsh-cowork/e2e/` evidence is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal); an out-of-range DSH major.minor fails; `--record` requires a tested host and writes a sanitized summary for a green run from a clean worktree, and `npm run check` requires it per version and keyless scenario. Docs, decision records, and README are evidence-neutral; runtime, test, script, catalog, or packaging changes require re-recording. `--mode live` needs `DEEPSEEK_API_KEY`, is observational, and is never keyless evidence; live scenarios run reasoning-off with a per-turn budget, report a turn pass rate, and skip dependants on failure. `npm run test:e2e:bash` is the observational host-bash check; heavy runs it.
+`test:e2e` packs `lib/`, boots a temporary host, and points the real adapter at a local scripted endpoint via `baseURL`; each scenario creates its environment's fixture, drives sessions through the host Remote API, and calls panel routes. It needs no provider connection; temporary host/profile/fixtures are removed in `finally`; the gitignored `.dsh-cowork/e2e/` evidence is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal); an out-of-range DSH major.minor fails. `--record` requires a tested host and clean worktree, writes a sanitized summary, and `npm run check` requires it per version and keyless scenario; docs, decision records, and README are evidence-neutral; runtime, test, script, catalog, or packaging changes require re-recording. `--mode live` needs `DEEPSEEK_API_KEY`, is observational, never keyless evidence, runs reasoning-off with a per-turn budget, reports a pass rate, and skips dependants on failure. `npm run test:e2e:bash` is the observational host-bash check.
 
-`test:browser` packs the same artifact, creates temporary workspaces and `.dsh-cowork` fixtures, opens the real right sidebar in one Chromium context, and removes host, profile, cache, and fixture paths in `finally`. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` makes either fatal. A standalone strict run needs a clean worktree (the layered command binds the dirty tree); page errors fail the run.
+`test:browser` packs the same artifact, creates temporary workspaces and fixtures, opens the real right sidebar in one Chromium context, and removes host, profile, cache, and fixture paths in `finally`. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` makes either fatal. A standalone strict run needs a clean worktree (the layered command binds the dirty tree); page errors fail the run.
 
 ## Determinism
 
 - No fixed waits (`setTimeout`, `sleep`) for readiness: wait on state or a bounded retry with a deadline. Host smoke waits for the printed URL and the response; the browser lane waits for selectors or responses.
-- Tests allocate temporary files under `os.tmpdir()` and remove them; package tests pass their own `npm_config_cache`, and host smoke and browser pass their own `DSH_HOME` and npm cache. Never write into `~/.dsh` or a real profile.
-- Coverage merging is a set union, so the result does not depend on process order. The guard test runs a two-file collection twice and requires identical merged LCOV.
-- Line attribution is proven, not assumed: the loader is strip-only, every `src` TypeScript file is checked for strip compatibility, and a fixture with one executed and one unexecuted line stays exact; through a transform-only hook the same fixture must misattribute it.
+- Tests allocate temporary files under `os.tmpdir()` and remove them; package tests pass their own `npm_config_cache`, and host smoke and browser their own `DSH_HOME` and npm cache. Never write into `~/.dsh` or a real profile.
+- Coverage merging is a set union, so the result does not depend on process order; the guard test requires identical merged LCOV from a two-file collection.
+- Line attribution is proven, not assumed: the loader is strip-only, every `src` TypeScript file is checked for strip compatibility, and a fixture with one executed and one unexecuted line stays exact; a transform-only hook must misattribute it.
 - Every guard must have a negative control: `npm run check:self-test` must show synthetic violations go red, including the coverage checker's unlisted gaps, regressions, stale improvements, missing lanes, and mismatched identities, and the browser mapper's synthetic unexecuted line.
 - Structural guards carry theirs in the owning test: [architecture](../tests/guards/architecture.test.mjs) feeds a synthetic bad graph, [typecheck-policy](../tests/guards/typecheck-policy.test.mjs) makes the compiler reject an unused local and parameter, and [source-budget](../tests/guards/source-budget.test.mjs) computes violations from synthetic entries.
 
@@ -91,15 +93,15 @@ A flaky test is not fixed by a longer timeout, a retry, or a weaker assertion: f
 
 ## Evidence per change
 
-First run `npm run change-scope -- --base <verified-base>` and record the identity with `npm run gate-artifact -- --base <verified-base>`; account for committed, staged, unstaged, and untracked paths. [docs/agent-teams.md](agent-teams.md) owns artifact reuse and scope reconciliation. Then pick the owning surface from `tools/workflow.json`:
+First run `npm run change-scope -- --base <verified-base>` and record the identity with `npm run gate-artifact -- --base <verified-base>`, accounting for committed, staged, unstaged, and untracked paths. [docs/agent-teams.md](agent-teams.md) owns artifact reuse and scope reconciliation. Then pick the owning surface from `tools/workflow.json`:
 
-- `src/**`, `scripts/**` → `npm run test:coverage` + typecheck + build + host smoke; add the layered command for delivery.
+- `src/**`, `scripts/**` → `npm run test:coverage` + typecheck + build + host smoke; add layered for delivery.
 - `tools/coverage-map.json`, `tools/coverage-debt.json`, `tools/coverage-browser-floors.json` → `npm run test:coverage` + `npm run coverage:check` + `npm run test:coverage:layered -- --base <verified-base>` + `npm run check`.
 - `src/client/**/*.tsx`, `tests/browser/**`, browser-lane scripts → `npm run build` + `npm run test:browser`; keep the page-error and mapping negative controls green; add the layered command for delivery.
 - `tests/*` → `npm test` + `npm run test:coverage`, and watch the new test fail for the regression it pins.
 - `tests/e2e/**`, `scripts/evidence/e2e.mjs`, `tools/e2e-coverage.mjs` → `npm run test:e2e` + `npm run check` + `npm test`; re-record the evidence whenever the keyless manifest changes.
 - `package.json`, `cordis.patch.yml`, build config → `npm run check` + typecheck + `npm test` + build + host smoke.
-- `tools/workflow.json`, `tools/check-invariants.mjs`, `tools/invariant-catalog.mjs`, `tools/verify-invariants.mjs`, `.gitignore` → `npm run check` + `npm run check:self-test`.
+- `tools/workflow.json`, `tools/check-invariants.mjs`, `tools/invariant-*.mjs`, `tools/verify-invariants.mjs`, `.gitignore` → `npm run check` + `npm run check:self-test`.
 - `tools/fallow-health-baseline.json`, `.fallowrc.jsonc` → `npm run fallow:health` (zero new findings) and `npm run fallow:audit -- --base <verified-base>` (zero introduced and zero worsened complexity findings); the PR `code-health` job also asserts both counters with [scripts/ci/fallow-gate.mjs](../scripts/ci/fallow-gate.mjs). Refresh the baseline only in a dedicated maintenance PR naming the pinned CLI version and HEAD.
 - `AGENTS.md`, `docs/*` → `npm run check` and read the changed section as its reader.
 
