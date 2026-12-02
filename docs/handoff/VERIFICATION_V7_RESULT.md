@@ -4,7 +4,7 @@
 - 决策记录：[2026-12-02-browser-product-journeys](../../.agents/notes/implemented/testing/2026-12-02-browser-product-journeys.md)
 - 执行交接：[VERIFICATION_V7_HANDOFF.md](VERIFICATION_V7_HANDOFF.md)
 - 分支：`agent/verification-v7-browser`
-- 基线：`main` `a687cda`；V6/V7/V8 脚手架 `bb2fe31`
+- 基线：`main` `a687cda`；V6/V7/V8 脚手架 `bb2fe31`；V6（PR #109）先合并到 `d66534f`，本分支 rebase 后重跑受影响 lane 并重录证据
 - 代码 HEAD：见 [release.json](../../tests/acceptance/evidence/release.json) 的 `headSha`（最终记录；其后只接受 evidence-only 路径的提交）
 
 本文件只记录实际改动、实际运行的命令和结果，以及未运行项。契约内容以决策记录为准。
