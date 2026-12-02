@@ -48,7 +48,7 @@
 
 ## 检查证据
 
-在改动提交 `a6fb69f`（`tests/e2e/evidence/0.2.1.json` 记录的就是这个 HEAD）上运行：
+在代码 HEAD `dfd5e90`（`tests/e2e/evidence/0.2.1.json` 记录的就是这个提交）上运行：
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
@@ -56,11 +56,13 @@
 | `npm run check:self-test` | 0 | 10 类文档检查反例、`project-rules` 45 条、`invariant-rules` 68 条合成反例 |
 | `npm test` | 0 | 1903 tests，0 fail |
 | `npm run test:coverage` | 0 | 102 个 owner 映射文件行覆盖 100%（37356/37356）；报告 `coverage/unit.lcov` |
-| `npm run check:clean` | 0 | 622 个文件，无 `.dsh-cowork/`、`lib/`；两个约定脚本都在干净副本中运行 |
+| `npm run check:clean` | 0 | 625 个文件，无 `.dsh-cowork/`、`lib/`；两个约定脚本都在干净副本中运行 |
 | `npm run test:e2e -- --record` | 0 | 6 个 keyless 场景、153 checks、plugin 0.2.1 / DSH 0.2.1-rc.2；写入 `tests/e2e/evidence/0.2.1.json` |
-| `npm run change-scope -- --base dd5eb4f` | 0 | committed 24 个路径（脚手架提交 + V1），staged/untracked 为空；运行时的未暂存项只有本结果文档；没有 `src/**` |
+| `npm run fallow:health` | 0 | 0 个新增复杂度发现（基线 154 条不变） |
+| `npm run fallow:audit -- --base dd5eb4f` | 0 | `0 introduced, 0 worsened complexity findings`；dead code 0 introduced |
+| `npm run change-scope -- --base dd5eb4f` | 0 | 脚手架提交 + V1 实现 + 重录证据 + 文档；没有 `src/**`，没有 staged/untracked |
 
-证据文件记录的 `artifact.head` 是 `a6fb69f`，`dirty: false`，`tarballSha256` 为 `aef02e4fcd3ee0aeef7f9c439b0ed49fc4556e89b2e5ea8cbcaafe891c91f4de`。之后只有 `tests/e2e/evidence/` 与 `docs/` 改动，属于证据中性路径。
+证据文件记录的 `artifact.head` 是 `dfd5e90511ba9a679a4a3a1647f1f69678fb07fb`，`dirty: false`，`tarballSha256` 为 `aef02e4fcd3ee0aeef7f9c439b0ed49fc4556e89b2e5ea8cbcaafe891c91f4de`。之后只有 `tests/e2e/evidence/` 与 `docs/` 改动，属于证据中性路径。
 
 ## 未运行项
 
