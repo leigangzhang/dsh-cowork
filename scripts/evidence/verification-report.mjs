@@ -406,6 +406,16 @@ function liveRowsForCheck(checkId, refs, live) {
   })
 }
 
+/** The measured results map for every passing live check. */
+function liveResultsMap(passing, live) {
+  const results = new Map()
+  const rows = passing.filter((entry) => entry.check.lane === 'live')
+  for (const row of rows) {
+    for (const { id, row: measured } of liveRowsForCheck(row.check.id, row.check.evidence, live)) results.set(id, measured)
+  }
+  return results
+}
+
 /**
  * The live evaluation lane and its section for the release report.
  *
@@ -419,14 +429,36 @@ async function liveEvidence(passing) {
     const command = runOrFail('node', ['scripts/evidence/e2e.mjs', '--mode', 'live', '--out', outPath], 'the live evaluation lane')
     const summary = JSON.parse(readFileSync(outPath, 'utf8'))
     if (summary.live === null || typeof summary.live !== 'object') throw new Error('the live lane wrote no live section')
-    const results = new Map()
-    for (const row of passing.filter((entry) => entry.check.lane === 'live')) {
-      for (const { id, row: measured } of liveRowsForCheck(row.check.id, row.check.evidence, summary.live)) results.set(id, measured)
-    }
-    return { results, live: summary.live, commands: [command] }
+    return { results: liveResultsMap(passing, summary.live), live: summary.live, commands: [command] }
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+}
+
+/** Fail when a passing budget check has no passing metric row. */
+function assertBudgetMeasured(measured, checkId) {
+  if (measured === undefined) throw new Error(`${checkId}: the budget lane reported no metric row`)
+  if (measured.passed !== true) throw new Error(`${checkId}: the budget lane did not pass the metric`)
+}
+
+/** The sample count one budget row reports, or n/a. */
+function budgetSamplesOf(measured) {
+  return measured.samples?.overview ?? measured.samples ?? 'n/a'
+}
+
+/** The measured row of one passing budget check, or a hard failure. */
+function budgetRowOf(measured, checkId) {
+  assertBudgetMeasured(measured, checkId)
+  const samples = budgetSamplesOf(measured)
+  return { passed: true, evidence: `budget:${checkId} passed in the measured budget lane (${String(samples)} samples)` }
+}
+
+/** The measured results map for every passing budget check. */
+function budgetResultsMap(passing, report) {
+  const results = new Map()
+  const rows = passing.filter((entry) => entry.check.lane === 'budget')
+  for (const row of rows) results.set(row.check.id, budgetRowOf(report.metrics[row.check.id], row.check.id))
+  return results
 }
 
 /**
@@ -441,17 +473,7 @@ async function budgetEvidence(passing) {
     const outPath = join(directory, 'budget.json')
     const command = runOrFail('node', ['scripts/evidence/budget.mjs', '--json', outPath], 'the budget lane')
     const report = JSON.parse(readFileSync(outPath, 'utf8'))
-    const results = new Map()
-    for (const row of passing.filter((entry) => entry.check.lane === 'budget')) {
-      const measured = report.metrics[row.check.id]
-      if (measured === undefined) throw new Error(`${row.check.id}: the budget lane reported no metric row`)
-      if (measured.passed !== true) throw new Error(`${row.check.id}: the budget lane did not pass the metric`)
-      results.set(row.check.id, {
-        passed: true,
-        evidence: `budget:${row.check.id} passed in the measured budget lane (${String(measured.samples?.overview ?? measured.samples ?? 'n/a')} samples)`,
-      })
-    }
-    return { results, budgets: report, commands: [command] }
+    return { results: budgetResultsMap(passing, report), budgets: report, commands: [command] }
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

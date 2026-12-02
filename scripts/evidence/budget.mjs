@@ -286,6 +286,43 @@ function roundMs(value) {
   return Number(value.toFixed(3))
 }
 
+/** The handoff the delivery sequence runs after its progress report. */
+const PROGRESS_HANDOFF = {
+  status: 'done',
+  summary: '预算 lane 的交付序列',
+  verification: [{ command: 'npm run test:budget', exitCode: 0, evidence: '脚本模型驱动一次交付' }],
+}
+
+/** Whether a topic turn is the delivery sequence under test. */
+function deliverySequencePrompt(prompt, done) {
+  return prompt.includes('BUDGET-DELIVERY') || done('cowork_topic_report') || done('cowork_handoff')
+}
+
+/** The master side of the progress fixture: init, then route one topic. */
+function progressMasterReply(prompt, done) {
+  if (prompt.includes('cowork_project_init') && !done('cowork_project_init')) return tool('cowork_project_init', {})
+  if (prompt.includes('cowork_route') && !done('cowork_route')) {
+    return tool('cowork_route', { intent: '预算交付序列', brief: '测量一次交付的进度记录条数。', forceCreate: true })
+  }
+  return text('Done.')
+}
+
+/** The topic side of the progress fixture: one report, then one handoff. */
+function progressTopicReply(prompt, done) {
+  if (!deliverySequencePrompt(prompt, done)) return null
+  if (done('cowork_handoff')) return text('Done.')
+  if (done('cowork_topic_report')) return tool('cowork_handoff', PROGRESS_HANDOFF)
+  return tool('cowork_topic_report', { summary: '准备交付', kind: 'progress' })
+}
+
+/** The scripted model handler for the delivery-progress meter. */
+function progressHandler({ role, prompt, toolResults }) {
+  const done = (name) => toolResults.some((result) => result.toolName === name)
+  if (role === 'master') return progressMasterReply(prompt, done)
+  if (role === 'topic') return progressTopicReply(prompt, done) ?? text('Acknowledged.')
+  return text('Acknowledged.')
+}
+
 /**
  * Run the `progress-rows-per-delivery` meter on a real host: one master routes
  * a topic, the topic reports progress, then hands off in the same turn, and the
@@ -302,27 +339,7 @@ async function progressRowsMetric() {
   const model = await startScriptedModel()
   const runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-progress-'))
   const fixture = await createDefaultFixture(runRoot)
-  const HANDOFF = {
-    status: 'done',
-    summary: '预算 lane 的交付序列',
-    verification: [{ command: 'npm run test:budget', exitCode: 0, evidence: '脚本模型驱动一次交付' }],
-  }
-  model.setHandler(({ role, prompt, toolResults }) => {
-    const done = (name) => toolResults.some((result) => result.toolName === name)
-    if (role === 'master') {
-      if (prompt.includes('cowork_project_init') && !done('cowork_project_init')) return tool('cowork_project_init', {})
-      if (prompt.includes('cowork_route') && !done('cowork_route')) {
-        return tool('cowork_route', { intent: '预算交付序列', brief: '测量一次交付的进度记录条数。', forceCreate: true })
-      }
-      return text('Done.')
-    }
-    if (role === 'topic' && (prompt.includes('BUDGET-DELIVERY') || done('cowork_topic_report') || done('cowork_handoff'))) {
-      if (done('cowork_handoff')) return text('Done.')
-      if (done('cowork_topic_report')) return tool('cowork_handoff', HANDOFF)
-      return tool('cowork_topic_report', { summary: '准备交付', kind: 'progress' })
-    }
-    return text('Acknowledged.')
-  })
+  model.setHandler(progressHandler)
   const host = await startDshHost({
     patchRepoPath: fixture.path,
     profileName: 'cowork-budget-progress',
@@ -503,7 +520,8 @@ async function runFault(id) {
   process.exitCode = 1
 }
 
-async function main() {
+/** The parsed CLI values. */
+function parseBudgetArgs() {
   const { values } = parseArgs({
     options: {
       samples: { type: 'string' },
@@ -515,37 +533,102 @@ async function main() {
     },
     strict: true,
   })
+  return values
+}
+
+/** One positive integer option, or the declared default. */
+function positiveOption(value, fallback, name) {
+  const number = value === undefined ? fallback : Number(value)
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error(`${name} must be a positive integer`)
+  return number
+}
+
+/** One non-negative integer option, or the declared default. */
+function nonNegativeOption(value, fallback, name) {
+  const number = value === undefined ? fallback : Number(value)
+  if (!Number.isSafeInteger(number) || number < 0) throw new Error(`${name} must be a non-negative integer`)
+  return number
+}
+
+/** The sample and warmup counts one run uses. */
+function sampleOptions(values) {
+  return {
+    samples: positiveOption(values.samples, DEFAULT_SAMPLES, '--samples'),
+    warmup: nonNegativeOption(values.warmup, DEFAULT_WARMUP, '--warmup'),
+  }
+}
+
+/** Print the metric and fault inventory. */
+function printBudgetList() {
+  for (const id of requiredMetricIds()) console.log(`metric ${id}`)
+  for (const fault of BUDGET_FAULTS.values()) console.log(`fault ${fault.id} → ${fault.metric}: ${fault.description}`)
+}
+
+/** Write the JSON report when the caller asked for a file. */
+async function writeBudgetReport(values, report) {
+  if (values.json === undefined) return
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(resolve(root, values.json), `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+}
+
+/** The panel latency line. */
+function latencyLine(overview) {
+  return `panel-api-latency: overview p95 ${overview.p95Ms.overview.toFixed(1)}ms (target ${String(overview.targetMs.overview)}), inbox p95 ${overview.p95Ms.inbox.toFixed(1)}ms (target ${String(overview.targetMs.inbox)}) → ${overview.passed ? 'PASS' : 'FAIL'}`
+}
+
+/** The tool schema line. */
+function schemaLine(schema) {
+  return `tool-schema-bytes: ${String(schema.value)} B / ${String(schema.target)} B → ${schema.passed ? 'PASS' : 'FAIL'}`
+}
+
+/** The delivery progress line. */
+function progressLine(progress) {
+  return `progress-rows-per-delivery: ${String(progress.value)} row(s) / target ${String(progress.target)} → ${progress.passed ? 'PASS' : 'FAIL'} (owner R12)`
+}
+
+/** The blocked refresh line. */
+function refreshLine(refresh) {
+  return `panel-refresh-budget: ${String(refresh.state)} — ${String(refresh.reason)}`
+}
+
+/** Print the measured metrics and the blocked row. */
+function printBudgetReport(report) {
+  console.log(latencyLine(report.metrics['panel-api-latency']))
+  console.log(schemaLine(report.metrics['tool-schema-bytes']))
+  console.log(progressLine(report.metrics['progress-rows-per-delivery']))
+  console.log(refreshLine(report.metrics['panel-refresh-budget']))
+}
+
+/** Fail the lane when a required metric did not pass. */
+function assertBudgetResult(report) {
+  if (report.result === 'pass') return
+  const failed = report.required.filter((id) => report.metrics[id]?.passed !== true)
+  throw new Error(`budget lane failed: ${failed.join(', ')}`)
+}
+
+/** Run every metric, write the report, and print the verdict. */
+async function recordBudget(values) {
+  const options = sampleOptions(values)
+  const report = await runBudget(options)
+  await writeBudgetReport(values, report)
+  printBudgetReport(report)
+  assertBudgetResult(report)
+  console.log(`PASS budget: ${report.required.length} required metrics, ${String(options.samples)} samples (${String(options.warmup)} warmup)`)
+}
+
+/** Dispatch the CLI mode. */
+async function dispatchBudget(values) {
   if (values.help) {
     console.log('usage: node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>] | --fault <id> | --list')
     return
   }
-  if (values.list) {
-    for (const id of requiredMetricIds()) console.log(`metric ${id}`)
-    for (const fault of BUDGET_FAULTS.values()) console.log(`fault ${fault.id} → ${fault.metric}: ${fault.description}`)
-    return
-  }
-  if (values.fault !== undefined) {
-    await runFault(values.fault)
-    return
-  }
-  const samples = values.samples === undefined ? DEFAULT_SAMPLES : Number(values.samples)
-  const warmup = values.warmup === undefined ? DEFAULT_WARMUP : Number(values.warmup)
-  if (!Number.isSafeInteger(samples) || samples < 1) throw new Error('--samples must be a positive integer')
-  if (!Number.isSafeInteger(warmup) || warmup < 0) throw new Error('--warmup must be a non-negative integer')
-  const report = await runBudget({ samples, warmup })
-  const { writeFileSync } = await import('node:fs')
-  if (values.json !== undefined) writeFileSync(resolve(root, values.json), `${JSON.stringify(report, null, 2)}\n`, 'utf8')
-  const overview = report.metrics['panel-api-latency']
-  const schema = report.metrics['tool-schema-bytes']
-  const progress = report.metrics['progress-rows-per-delivery']
-  console.log(`panel-api-latency: overview p95 ${overview.p95Ms.overview.toFixed(1)}ms (target ${String(overview.targetMs.overview)}), inbox p95 ${overview.p95Ms.inbox.toFixed(1)}ms (target ${String(overview.targetMs.inbox)}) → ${overview.passed ? 'PASS' : 'FAIL'}`)
-  console.log(`tool-schema-bytes: ${String(schema.value)} B / ${String(schema.target)} B → ${schema.passed ? 'PASS' : 'FAIL'}`)
-  console.log(`progress-rows-per-delivery: ${String(progress.value)} row(s) / target ${String(progress.target)} → ${progress.passed ? 'PASS' : 'FAIL'} (owner R12)`)
-  console.log(`panel-refresh-budget: ${String(report.metrics['panel-refresh-budget'].state)} — ${String(report.metrics['panel-refresh-budget'].reason)}`)
-  if (report.result !== 'pass') {
-    throw new Error(`budget lane failed: ${report.required.filter((id) => report.metrics[id]?.passed !== true).join(', ')}`)
-  }
-  console.log(`PASS budget: ${report.required.length} required metrics, ${String(samples)} samples (${String(warmup)} warmup)`)
+  if (values.list) return printBudgetList()
+  if (values.fault !== undefined) return runFault(values.fault)
+  return recordBudget(values)
+}
+
+async function main() {
+  await dispatchBudget(parseBudgetArgs())
 }
 
 const invoked = process.argv[1]

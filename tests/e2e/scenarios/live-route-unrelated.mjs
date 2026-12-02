@@ -17,7 +17,7 @@ import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../support/lane-timeo
 export const liveRouteUnrelatedId = 'live-route-unrelated'
 
 /** Project init, recent-topic creation, and the unrelated route. */
-export const timeoutMs = liveScenarioTimeout(3)
+export const liveRouteUnrelatedTimeoutMs = liveScenarioTimeout(3)
 
 /** The recent topic the unrelated intent must not land in. */
 export const RECENT_TOPIC_TITLE = '修复登录超时'

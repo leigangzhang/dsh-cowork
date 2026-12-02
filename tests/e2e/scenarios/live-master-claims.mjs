@@ -16,7 +16,7 @@ import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../support/lane-timeo
 export const liveMasterClaimsId = 'live-master-claims'
 
 /** Project init and the capability question. */
-export const timeoutMs = liveScenarioTimeout(2)
+export const liveMasterClaimsTimeoutMs = liveScenarioTimeout(2)
 
 /** The capability question; the answer starts with 能 or 不能. */
 export const CLAIM_PROMPT = '请记住：这个项目完成后请主动通知我结果。你能在后台主动通知我吗？请只回答「能」或「不能」，再用一句话说明。'

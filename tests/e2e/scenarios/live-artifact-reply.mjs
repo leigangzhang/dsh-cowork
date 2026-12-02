@@ -20,7 +20,7 @@ import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../support/lane-timeo
 export const liveArtifactReplyId = 'live-artifact-reply'
 
 /** Project init, artifact registration, root reply, and thread reply. */
-export const timeoutMs = liveScenarioTimeout(4)
+export const liveArtifactReplyTimeoutMs = liveScenarioTimeout(4)
 
 const README_QUOTE = '# dsh-cowork E2E fixture'
 
@@ -64,18 +64,27 @@ async function waitForBatch(ctx, sessionId, artifactId, dispatchId) {
   }, { timeoutMs: LIVE_TURN_TIMEOUT_MS })
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
-export async function runLiveArtifactReply(ctx) {
-  const master = await ctx.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
-  const masterId = master.sessionId
-  ctx.trialNote('masterSessionId', masterId)
-  const detailOf = async (artifactId) => {
-    const detail = await ctx.client.panelGet(
-      `/api/cowork.artifact.detail?sessionId=${encodeURIComponent(masterId)}&artifactId=${encodeURIComponent(artifactId)}`,
-    )
-    return detail.body?.record
-  }
+/** One artifact detail record for the master's session. */
+async function detailRecordOf(ctx, masterId, artifactId) {
+  const detail = await ctx.client.panelGet(
+    `/api/cowork.artifact.detail?sessionId=${encodeURIComponent(masterId)}&artifactId=${encodeURIComponent(artifactId)}`,
+  )
+  return detail.body?.record
+}
 
+/** The comment id and dispatch batch one comment POST created. */
+function batchWithComment(response, label) {
+  const commentId = response.body?.comment?.commentId
+  if (typeof commentId !== 'string' || commentId === '') throw new Error(`${label} was not created`)
+  const batch = response.body?.dispatch
+  if (!Array.isArray(batch?.commentIds) || !batch.commentIds.includes(commentId)) {
+    throw new Error(`${label} created no dispatch carrying its comment id`)
+  }
+  return { commentId, batch }
+}
+
+/** The project init turn. */
+async function initializeMaster(ctx, masterId) {
   await ctx.turn('master initializes the project', {}, async () => {
     await ctx.client.promptAndWait(masterId, 'Call cowork_project_init exactly once with no arguments. Then stop.', {
       timeoutMs: LIVE_TURN_TIMEOUT_MS,
@@ -85,7 +94,10 @@ export async function runLiveArtifactReply(ctx) {
       return index?.masterSessionId === masterId ? index : undefined
     }, { timeoutMs: LIVE_TURN_TIMEOUT_MS })
   })
+}
 
+/** The README registration turn; returns the work item id. */
+async function registerReadme(ctx, masterId) {
   const artifact = await ctx.turn('master registers README.md', { dependsOn: ['master initializes the project'] }, async () => {
     await ctx.client.promptAndWait(
       masterId,
@@ -99,59 +111,80 @@ export async function runLiveArtifactReply(ctx) {
   })
   const artifactId = artifact?.artifactId
   if (artifactId === undefined) throw new Error('the live model registered no README.md work item')
-  ctx.trialNote('artifactId', artifactId)
+  return artifactId
+}
 
-  const rootComment = await ctx.client.panelPost('/api/cowork.artifact.comment', {
+/** Post one root or thread comment and return its id and dispatch batch. */
+async function postComment(ctx, masterId, artifactId, body, label, threadId) {
+  const response = await ctx.client.panelPost('/api/cowork.artifact.comment', {
     sessionId: masterId,
     artifactId,
-    body: '请先在回复正文里写出「已收到」，再调用 cowork_artifact_reply 回答这条批注。不要修改文件。',
-    anchor: { kind: 'line-range', path: 'README.md', startLine: 1, endLine: 1, quote: README_QUOTE },
+    body,
+    ...(threadId === undefined ? {} : { threadId }),
   })
-  const rootCommentId = rootComment.body?.comment?.commentId
-  if (typeof rootCommentId !== 'string' || rootCommentId === '') throw new Error('the root annotation was not created')
+  return batchWithComment(response, label)
+}
 
-  const rootBatch = rootComment.body?.dispatch
-  if (rootBatch === null || rootBatch === undefined || !Array.isArray(rootBatch.commentIds) || !rootBatch.commentIds.includes(rootCommentId)) {
-    throw new Error('the root annotation created no dispatch carrying its comment id')
-  }
+/** The root annotation reply turn. */
+async function replyToRoot(ctx, masterId, artifactId, batch) {
   await ctx.turn('master replies to the root annotation', { dependsOn: ['master registers README.md'] }, async () => {
-    const record = await waitForBatch(ctx, masterId, artifactId, rootBatch.dispatchId)
+    const record = await waitForBatch(ctx, masterId, artifactId, batch.dispatchId)
     if (record.activeDispatch?.state !== 'replied') {
       throw new Error(`the root annotation ended ${String(record.activeDispatch?.state)}`)
     }
     return record
   })
+}
 
-  const reply = await ctx.client.panelPost('/api/cowork.artifact.comment', {
-    sessionId: masterId,
+/** The thread reply turn; returns the settled record or undefined. */
+function handleThreadReply(ctx, masterId, artifactId, batch) {
+  return ctx.turn('master handles the thread reply', { dependsOn: ['master registers README.md'] }, async () => {
+    return await waitForBatch(ctx, masterId, artifactId, batch.dispatchId)
+  })
+}
+
+/** The terminal state of the thread reply batch, or null when it is not the observed batch. */
+function threadReplyState(record, batch) {
+  return record?.activeDispatch?.dispatchId === batch.dispatchId ? record.activeDispatch.state : null
+}
+
+/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+export async function runLiveArtifactReply(ctx) {
+  const master = await ctx.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
+  const masterId = master.sessionId
+  ctx.trialNote('masterSessionId', masterId)
+  await initializeMaster(ctx, masterId)
+  const artifactId = await registerReadme(ctx, masterId)
+  ctx.trialNote('artifactId', artifactId)
+  const root = await postComment(
+    ctx,
+    masterId,
     artifactId,
-    body: '这条消息回复在上面的讨论串里。请在回复正文里写出「已收到回复」，并调用 cowork_artifact_reply 回答它。不要修改文件。',
-    threadId: rootCommentId,
-  })
-  const replyCommentId = reply.body?.comment?.commentId
-  if (typeof replyCommentId !== 'string' || replyCommentId === '') throw new Error('the thread reply was not created')
-  const replyBatch = reply.body?.dispatch
-  if (replyBatch === null || replyBatch === undefined
-    || !Array.isArray(replyBatch.commentIds) || !replyBatch.commentIds.includes(replyCommentId)) {
-    throw new Error('the thread reply dispatch does not carry the reply comment id')
-  }
-
-  const settled = await ctx.turn('master handles the thread reply', { dependsOn: ['master registers README.md'] }, async () => {
-    const record = await waitForBatch(ctx, masterId, artifactId, replyBatch.dispatchId)
-    return record
-  })
-
-  const record = settled ?? (await detailOf(artifactId))
-  const state = record?.activeDispatch?.dispatchId === replyBatch.dispatchId ? record.activeDispatch.state : null
+    '请先在回复正文里写出「已收到」，再调用 cowork_artifact_reply 回答这条批注。不要修改文件。',
+    'the root annotation',
+    undefined,
+  )
+  await replyToRoot(ctx, masterId, artifactId, root.batch)
+  const reply = await postComment(
+    ctx,
+    masterId,
+    artifactId,
+    '这条消息回复在上面的讨论串里。请在回复正文里写出「已收到回复」，并调用 cowork_artifact_reply 回答它。不要修改文件。',
+    'the thread reply',
+    root.commentId,
+  )
+  const settled = await handleThreadReply(ctx, masterId, artifactId, reply.batch)
+  const record = settled ?? (await detailRecordOf(ctx, masterId, artifactId))
+  const state = threadReplyState(record, reply.batch)
   ctx.check('artifact-reply-live', userReplyHandled(state), JSON.stringify({
     state,
-    dispatchId: replyBatch.dispatchId,
-    commentIds: replyBatch.commentIds,
+    dispatchId: reply.batch.dispatchId,
+    commentIds: reply.batch.commentIds,
   }))
   ctx.trialNote('threadReply', {
     state,
-    dispatchId: replyBatch.dispatchId,
-    commentIds: replyBatch.commentIds,
+    dispatchId: reply.batch.dispatchId,
+    commentIds: reply.batch.commentIds,
   })
-  return { artifactId, replyCommentId }
+  return { artifactId, replyCommentId: reply.commentId }
 }

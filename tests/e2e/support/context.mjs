@@ -79,6 +79,62 @@ function injectedBodyMatches(expected, body) {
   return Object.entries(expected).every(([key, value]) => body?.[key] === value)
 }
 
+/** The zero token row. */
+function emptyTokens() {
+  return { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+}
+
+/** One session's token row, with missing fields read as zero. */
+function tokenTotalsOf(usage) {
+  const totals = emptyTokens()
+  for (const key of Object.keys(totals)) totals[key] = Number(usage?.[key] ?? 0)
+  return totals
+}
+
+/** One session's provider latency and turn counts. */
+function sessionStatsOf(values) {
+  return {
+    llmMs: Number(values.sessionStats?.llmMs ?? 0),
+    ttftMs: Number(values.sessionStats?.ttftMs ?? 0),
+    turns: Number(values.sessionStats?.turns ?? 0),
+  }
+}
+
+/** Add one token row into the totals. */
+function addSessionTokens(total, usage) {
+  const tokens = tokenTotalsOf(usage)
+  for (const key of Object.keys(total.tokens)) total.tokens[key] += tokens[key]
+}
+
+/** Add one session's latency and turn counts. */
+function addSessionStats(total, values) {
+  const stats = sessionStatsOf(values)
+  total.llmMs += stats.llmMs
+  total.ttftMs += stats.ttftMs
+  total.turns += stats.turns
+}
+
+/** Record the session's resolved model selection. */
+function addSelectedModel(total, values) {
+  const selected = values.modelSelection?.lastUsed
+  if (selected !== undefined && typeof selected.model === 'string') total.models.push(selected)
+}
+
+/** Record the session's bounded turn-outline replies. */
+function addResponses(total, values) {
+  for (const turn of values.turnOutline ?? []) {
+    if (typeof turn?.response === 'string' && turn.response !== '') total.responses.push(turn.response.slice(0, 300))
+  }
+}
+
+/** Fold one session projection into the trial totals. */
+function addSessionUsage(total, values) {
+  addSessionTokens(total, values.tokenUsage)
+  addSessionStats(total, values)
+  addSelectedModel(total, values)
+  addResponses(total, values)
+}
+
 /**
  * @param {object} input
  * @param {string} input.scenarioId
@@ -149,28 +205,18 @@ export function createScenarioContext({ scenarioId, fixture, client, host, model
      */
     async usage() {
       const sessions = (await currentClient.listSessions()).filter((entry) => entry.cwd === fixture.path)
-      const tokens = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
-      let llmMs = 0
-      let ttftMs = 0
-      let turns = 0
-      const models = []
-      const responses = []
-      for (const session of sessions) {
-        const values = session.projections?.values ?? {}
-        const usage = values.tokenUsage
-        if (usage !== undefined) {
-          for (const key of Object.keys(tokens)) tokens[key] += Number(usage[key] ?? 0)
-        }
-        llmMs += Number(values.sessionStats?.llmMs ?? 0)
-        ttftMs += Number(values.sessionStats?.ttftMs ?? 0)
-        turns += Number(values.sessionStats?.turns ?? 0)
-        const selected = values.modelSelection?.lastUsed
-        if (selected !== undefined && typeof selected.model === 'string') models.push(selected)
-        for (const turn of values.turnOutline ?? []) {
-          if (typeof turn?.response === 'string' && turn.response !== '') responses.push(turn.response.slice(0, 300))
-        }
+      const total = {
+        tokens: emptyTokens(),
+        llmMs: 0,
+        ttftMs: 0,
+        turns: 0,
+        sessions: sessions.length,
+        models: [],
+        responses: [],
+        trackedSessions: [...trackedSessions],
       }
-      return { tokens, llmMs, ttftMs, turns, sessions: sessions.length, models, responses, trackedSessions: [...trackedSessions] }
+      for (const session of sessions) addSessionUsage(total, session.projections?.values ?? {})
+      return total
     },
 
     /**
