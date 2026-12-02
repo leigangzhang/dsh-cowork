@@ -463,6 +463,29 @@ function e2eScenarioOf(ref) {
   return match === null ? null : match[1]
 }
 
+/** Every evidence reference the catalog's checks and reproductions declare. */
+function catalogEvidenceRefs(invariants) {
+  return invariants.flatMap((invariant) => [...(invariant.checks ?? []), ...(invariant.reproductions ?? [])]
+    .flatMap((row) => (Array.isArray(row?.evidence) ? row.evidence : [])))
+}
+
+/** Add one count for each journey a scenario lists. */
+function addJourneyCounts(counts, journeyIds) {
+  for (const journeyId of journeyIds) counts.set(journeyId, (counts.get(journeyId) ?? 0) + 1)
+}
+
+/**
+ * The scenario facts one evidence reference selects.
+ *
+ * @param {string} ref Evidence reference.
+ * @param {Map<string, { mode: unknown, env: unknown, journeys: string[] }>} facts Scenario facts.
+ * @returns {{ mode: unknown, env: unknown, journeys: string[] } | undefined} The scenario, or undefined.
+ */
+function evidenceScenario(ref, facts) {
+  const scenarioId = e2eScenarioOf(ref)
+  return scenarioId === null ? undefined : facts.get(scenarioId)
+}
+
 /**
  * Count the catalog's E2E evidence references by journey, once overall and once
  * restricted to the binding a core journey needs: a keyless scenario in the
@@ -475,20 +498,11 @@ function e2eScenarioOf(ref) {
 function evidenceCountsByJourney(invariants, facts) {
   const any = new Map()
   const qualified = new Map()
-  for (const invariant of invariants) {
-    for (const row of [...(invariant.checks ?? []), ...(invariant.reproductions ?? [])]) {
-      for (const ref of Array.isArray(row?.evidence) ? row.evidence : []) {
-        const scenarioId = e2eScenarioOf(ref)
-        if (scenarioId === null) continue
-        const scenario = facts.get(scenarioId)
-        if (scenario === undefined) continue
-        const keylessDefault = scenario.mode === 'keyless' && scenario.env === DEFAULT_ENV
-        for (const journeyId of scenario.journeys) {
-          any.set(journeyId, (any.get(journeyId) ?? 0) + 1)
-          if (keylessDefault) qualified.set(journeyId, (qualified.get(journeyId) ?? 0) + 1)
-        }
-      }
-    }
+  for (const ref of catalogEvidenceRefs(invariants)) {
+    const scenario = evidenceScenario(ref, facts)
+    if (scenario === undefined) continue
+    addJourneyCounts(any, scenario.journeys)
+    if (scenario.mode === 'keyless' && scenario.env === DEFAULT_ENV) addJourneyCounts(qualified, scenario.journeys)
   }
   return { any, qualified }
 }

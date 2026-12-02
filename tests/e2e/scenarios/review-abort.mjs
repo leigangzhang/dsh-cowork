@@ -61,6 +61,39 @@ function handoffTool() {
 }
 
 /**
+ * The topic's scripted turn: create the work item, request the review, then
+ * hand off after the abort.
+ *
+ * @param {object} state Shared work-item facts.
+ * @param {string} prompt Latest user text.
+ * @param {object[]} toolResults Tool results the agent loop returned.
+ * @returns {object} Scripted reply.
+ */
+function topicTurn(state, prompt, toolResults) {
+  if (toolResults.length > 0) return text('Step complete.')
+  if (prompt.includes('cowork_work_item_create')) return tool('cowork_work_item_create', {})
+  if (prompt.includes('cowork_review_request')) return reviewRequestToolCall(state)
+  if (prompt.includes('cowork_handoff')) return handoffTool()
+  return text('Topic brief acknowledged.')
+}
+
+/**
+ * The master's scripted turn: initialize the project, then route the topic.
+ *
+ * @param {string} prompt Latest user text.
+ * @param {object[]} toolResults Tool results the agent loop returned.
+ * @returns {object} Scripted reply.
+ */
+function masterTurn(prompt, toolResults) {
+  if (toolResults.length > 0) return text('Step complete.')
+  if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
+  if (prompt.includes('cowork_route')) {
+    return tool('cowork_route', { intent: INTENT, brief: BRIEF, forceCreate: true })
+  }
+  return text('No scripted step matched this prompt.')
+}
+
+/**
  * The scripted turn for each persona.
  *
  * @param {object} state Shared work-item facts.
@@ -71,19 +104,7 @@ function handoffTool() {
  */
 function scriptedTurn(state, role, prompt, toolResults) {
   if (role === 'reviewer') return text('The reviewer turn is held open by the harness.')
-  if (role === 'topic') {
-    if (toolResults.length > 0) return text('Step complete.')
-    if (prompt.includes('cowork_work_item_create')) return tool('cowork_work_item_create', {})
-    if (prompt.includes('cowork_review_request')) return reviewRequestToolCall(state)
-    if (prompt.includes('cowork_handoff')) return handoffTool()
-    return text('Topic brief acknowledged.')
-  }
-  if (toolResults.length > 0) return text('Step complete.')
-  if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
-  if (prompt.includes('cowork_route')) {
-    return tool('cowork_route', { intent: INTENT, brief: BRIEF, forceCreate: true })
-  }
-  return text('No scripted step matched this prompt.')
+  return role === 'topic' ? topicTurn(state, prompt, toolResults) : masterTurn(prompt, toolResults)
 }
 
 /**
