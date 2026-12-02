@@ -17,7 +17,7 @@ Status: result（2026-11-28 补齐；M0 交付记录。规则本体见 [design-b
 | 当前 UI 事实页 | [docs/ui.md](../../cowork-ui.md) |
 | 改 UI 的执行流程 | [ui SKILL.md](../../../.agents/skills/client-ui-ux/SKILL.md) |
 | 注册 | [docs/README.md](../../design/README.md) · [docs/kinds.json](../../kinds.json) · [docs/publish.json](../../publish.json) · [.agents/skills/README.md](../../../.agents/skills/README.md) · [docs/handoff/README.md](../README.md) · [docs/design/README.md](../../design/README.md) |
-| 该提交引入的 E2E 证据重录 | [tests/e2e/evidence/0.2.0.json](../../../tests/e2e/evidence/0.2.0.json) |
+| 该提交引入的 E2E 证据重录 | `tests/e2e/evidence/0.2.0.json`（V3 已删除该旧证据文件） |
 
 M0 把权威顺序钉成规则（代码 > feature 设计记录 > 宿主参考 > PLAN-V0.2 仅历史），并把可度量基线交给后续守卫：hex 164（grep 上界）、字重 > 500 共 70、圆角 `4 < r < 99` 共 64、`rgba()` 5、`!important` 0。
 

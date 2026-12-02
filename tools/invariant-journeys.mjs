@@ -46,31 +46,91 @@ function environmentSourceProblems(env, fileExists) {
 }
 
 /**
+ * The fixture factory names a module's `FIXTURE_FACTORIES` map declares.
+ *
+ * The map is the module's executable entry table; an anchor outside it names no
+ * factory even when the file exists.
+ *
+ * @param {string} source Fixture module source.
+ * @returns {Set<string>} Declared factory names.
+ */
+function fixtureFactoryNames(source) {
+  const block = /FIXTURE_FACTORIES\s*=\s*new Map\(\[([\s\S]*?)\]\)/.exec(source)
+  if (block === null) return new Set()
+  const names = new Set()
+  for (const match of block[1].matchAll(/\[\s*['"]([^'"]+)['"]\s*,/g)) names.add(match[1])
+  return names
+}
+
+/**
  * Problems in one environment's fixture entry.
  *
  * The fixture is the executable entry that creates the environment's
  * repository, so a scenario cannot invent its own shape. It must be an existing
- * file (optionally with a `#export` anchor); `null` is allowed only with a
- * reason naming the step that adds the entry.
+ * file; an anchor must name an entry of that module's `FIXTURE_FACTORIES` map.
+ * A `null` fixture is allowed only with a reason naming the step that adds it.
  *
  * @param {object} env The environment record.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @param {(path: string) => string} readText Repo-relative file reader.
  * @returns {string[]} Violations.
  */
-function environmentFixtureProblems(env, fileExists) {
-  if (env.fixture === null) {
-    return ruleProblems(`environment ${env.id}`, [
-      rule(isNonEmptyString(env.reason), 'a null fixture needs a reason naming the step that adds it'),
-    ])
-  }
-  if (!isString(env.fixture) || env.fixture.trim() === '') {
-    return [`environment ${env.id}: fixture must be a file path or null`]
-  }
-  const path = env.fixture.split('#')[0]
+function environmentFixtureProblems(env, fileExists, readText) {
+  if (env.fixture === null) return nullFixtureProblems(env)
+  if (!isString(env.fixture) || env.fixture.trim() === '') return [`environment ${env.id}: fixture must be a file path or null`]
+  const [path, anchor, extra] = env.fixture.split('#')
+  const problems = fixturePathProblems(env, path, extra, fileExists)
+  if (anchor === undefined || !isNonEmptyString(path) || !fileExists(path)) return problems
+  return addProblems(problems, fixtureAnchorProblems(env, path, anchor, readText))
+}
+
+/**
+ * Problems in a null fixture: it needs the step that will add the entry.
+ *
+ * @param {object} env The environment record.
+ * @returns {string[]} Violations.
+ */
+function nullFixtureProblems(env) {
+  return ruleProblems(`environment ${env.id}`, [
+    rule(isNonEmptyString(env.reason), 'a null fixture needs a reason naming the step that adds it'),
+  ])
+}
+
+/**
+ * Problems in a fixture path and its anchor count.
+ *
+ * @param {object} env The environment record.
+ * @param {string} path Declared file path.
+ * @param {string | undefined} extra A second anchor, when present.
+ * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @returns {string[]} Violations.
+ */
+function fixturePathProblems(env, path, extra, fileExists) {
   return ruleProblems(`environment ${env.id}`, [
     rule(isNonEmptyString(path), 'fixture must name a file before the # anchor'),
     rule(isNonEmptyString(path) && fileExists(path), `fixture ${path} does not exist`),
+    rule(extra === undefined, 'fixture may contain at most one # anchor'),
   ])
+}
+
+/**
+ * Problems in an existing fixture anchor, which must name a declared factory.
+ *
+ * @param {object} env The environment record.
+ * @param {string} path Existing fixture file.
+ * @param {string} anchor Declared factory name.
+ * @param {(path: string) => string} readText Repo-relative file reader.
+ * @returns {string[]} Violations.
+ */
+function fixtureAnchorProblems(env, path, anchor, readText) {
+  const source = readText(path)
+  if (!source.includes('FIXTURE_FACTORIES')) {
+    return [`environment ${env.id}: fixture ${path} does not own FIXTURE_FACTORIES, so anchor ${anchor} resolves to nothing`]
+  }
+  if (!fixtureFactoryNames(source).has(anchor)) {
+    return [`environment ${env.id}: fixture ${path} has no FIXTURE_FACTORIES entry named ${anchor}`]
+  }
+  return []
 }
 
 /**
@@ -78,15 +138,16 @@ function environmentFixtureProblems(env, fileExists) {
  *
  * @param {object} env The environment record.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @param {(path: string) => string} readText Repo-relative file reader.
  * @returns {string[]} Violations.
  */
-function environmentFidelityProblems(env, fileExists) {
+function environmentFidelityProblems(env, fileExists, readText) {
   const problems = ruleProblems(`environment ${env.id}`, [
     rule(oneOf(env.fidelity, FIDELITIES), `fidelity ${String(env.fidelity)} must be one of ${FIDELITIES.join('|')}`),
     rule(env.fidelity === DEFAULT_FIDELITY || isNonEmptyString(env.reason), 'a variant or test-only environment must state its reason'),
     rule(env.id !== DEFAULT_ENV || env.fidelity === DEFAULT_FIDELITY, `the ${DEFAULT_ENV} environment must declare fidelity ${DEFAULT_FIDELITY}`),
   ])
-  return addProblems(problems, environmentFixtureProblems(env, fileExists))
+  return addProblems(problems, environmentFixtureProblems(env, fileExists, readText))
 }
 
 /**
@@ -94,13 +155,14 @@ function environmentFidelityProblems(env, fileExists) {
  *
  * @param {object} env The environment record.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @param {(path: string) => string} readText Repo-relative file reader.
  * @returns {string[]} Violations.
  */
-function environmentFieldProblems(env, fileExists) {
+function environmentFieldProblems(env, fileExists, readText) {
   const problems = ruleProblems(`environment ${env.id}`, [
     rule(isNonEmptyString(env.description), 'description is required'),
   ])
-  addProblems(problems, environmentFidelityProblems(env, fileExists))
+  addProblems(problems, environmentFidelityProblems(env, fileExists, readText))
   return addProblems(problems, environmentSourceProblems(env, fileExists))
 }
 
@@ -111,13 +173,14 @@ function environmentFieldProblems(env, fileExists) {
  * @param {unknown} env The environment record.
  * @param {Set<string>} ids Registered ids, updated in place.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @param {(path: string) => string} readText Repo-relative file reader.
  * @returns {string[]} Violations.
  */
-function environmentRecordProblems(index, env, ids, fileExists) {
+function environmentRecordProblems(index, env, ids, fileExists, readText) {
   if (!isObject(env) || !isNonEmptyString(env.id)) return [`environments[${index}]: id must be a non-empty string`]
   if (ids.has(env.id)) return [`environment ${env.id}: duplicate id`]
   ids.add(env.id)
-  return environmentFieldProblems(env, fileExists)
+  return environmentFieldProblems(env, fileExists, readText)
 }
 
 /**
@@ -145,9 +208,10 @@ function environmentShape(registry) {
  *
  * @param {unknown} registry Parsed `tests/acceptance/environments.json`.
  * @param {(path: string) => boolean} fileExists Repo-relative file probe.
+ * @param {(path: string) => string} readText Repo-relative file reader.
  * @returns {{ problems: string[], ids: Set<string>, defaultIds: Set<string> }} Violations, registered ids, and the ids whose fidelity is `default`.
  */
-function environmentProblems(registry, fileExists) {
+function environmentProblems(registry, fileExists, readText) {
   if (!environmentShape(registry)) {
     return {
       problems: [`environments: formatVersion must be ${ENVIRONMENT_FORMAT_VERSION} and environments an array`],
@@ -156,7 +220,7 @@ function environmentProblems(registry, fileExists) {
     }
   }
   const ids = new Set()
-  const problems = registry.environments.flatMap((env, index) => environmentRecordProblems(index, env, ids, fileExists))
+  const problems = registry.environments.flatMap((env, index) => environmentRecordProblems(index, env, ids, fileExists, readText))
   const defaultIds = new Set(registry.environments
     .filter((env) => isObject(env) && isNonEmptyString(env.id) && env.fidelity === DEFAULT_FIDELITY)
     .map((env) => env.id))

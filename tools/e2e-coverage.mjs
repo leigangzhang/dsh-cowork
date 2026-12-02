@@ -12,15 +12,15 @@
  *
  * The matrix proves a key was named by a scenario; it does not prove a scenario
  * asserted everything that key can do. Boundaries still belong to unit and
- * contract tests.
+ * contract tests. Release evidence lives in
+ * `tests/acceptance/evidence/release.json` and is judged by
+ * `tools/invariant-evidence.mjs`, not here.
  */
 
 import { BUSINESS_TOOLS, PANEL_ROUTES } from '../tests/support/public-surface.mjs'
 
 const SCENARIO_MODES = new Set(['keyless', 'live-model', 'host-bash'])
 const HOST_LINE = /^\d+\.\d+$/
-const COMMIT_SHA = /^[0-9a-f]{40}$/
-const SHA256 = /^[0-9a-f]{64}$/
 
 /**
  * Work-item states the store accepts but no shipped tool or route writes.
@@ -59,113 +59,6 @@ export async function collectSurfaceKeys() {
       .map((status) => `work-item-status:${status}`),
   ]
   return [...new Set(keys)].sort()
-}
-
-/**
- * Return whether a changed path cannot invalidate a keyless E2E recording.
- *
- * Documentation, decision records, and the repository README do not change the
- * shipped runtime tree. Evidence files themselves are also allowed to move
- * after recording; the checker already binds them to the catalog and version.
- *
- * @param {string} path Repository-relative path.
- * @returns {boolean} True when the path is evidence-neutral.
- */
-export function isEvidenceNeutralPath(path) {
-  return path.startsWith('tests/e2e/evidence/')
-    || path === 'README.md'
-    || path.startsWith('docs/')
-    || path.startsWith('.agents/notes/')
-}
-
-/**
- * Check one release evidence summary.
- *
- * The file proves a green keyless run happened for this package version from a
- * clean worktree and that every keyless scenario in the manifest was present.
- * It does not prove the run happened on this machine or at this HEAD; the
- * summary carries that identity for review.
- *
- * @param {object} input
- * @param {string} input.packageVersion Version from `package.json`.
- * @param {object|null} input.evidence Parsed `tests/e2e/evidence/<version>.json`, or null when absent.
- * @param {Set<string>} input.keylessScenarioIds Scenario ids the manifest declares keyless.
- * @param {string} input.catalogSha256 Current content digest of `tests/e2e/`.
- * @param {string[]} input.testedHosts DSH versions the manifest declares tested.
- * @param {string} input.headSha Current HEAD.
- * @param {boolean} input.evidenceHeadAncestor Whether the recorded head is an ancestor of HEAD.
- * @param {string[]} input.changedPathsSinceEvidenceHead Paths changed between the recorded head and HEAD.
- * @returns {string[]} One message per violation.
- */
-export function e2eEvidenceProblems({
-  packageVersion,
-  evidence,
-  keylessScenarioIds,
-  catalogSha256,
-  testedHosts,
-  headSha,
-  evidenceHeadAncestor,
-  changedPathsSinceEvidenceHead,
-}) {
-  const label = `tests/e2e/evidence/${packageVersion}.json`
-  if (evidence === null || typeof evidence !== 'object' || Array.isArray(evidence)) {
-    return [`${label} is missing; run the keyless lane with --record from a clean worktree before release`]
-  }
-  const problems = []
-  if (evidence.formatVersion !== 1) problems.push(`${label}: formatVersion must be 1`)
-  if (evidence.pluginVersion !== packageVersion) problems.push(`${label}: pluginVersion must be ${packageVersion}`)
-  if (evidence.result !== 'pass') problems.push(`${label}: result must be pass`)
-  if (!isNonEmptyString(evidence.catalogSha256) || !SHA256.test(evidence.catalogSha256)) {
-    problems.push(`${label}: catalogSha256 must be a SHA-256 of the current tests/e2e catalog`)
-  } else if (evidence.catalogSha256 !== catalogSha256) {
-    problems.push(`${label}: catalogSha256 does not match the current tests/e2e catalog; re-record the lane`)
-  }
-  if (!testedHosts.includes(String(evidence.dshVersion ?? ''))) {
-    problems.push(`${label}: dshVersion ${String(evidence.dshVersion)} is not in manifest.host.tested`)
-  }
-  const artifact = evidence.artifact
-  if (artifact === null || typeof artifact !== 'object' || Array.isArray(artifact)) {
-    problems.push(`${label}: artifact must be an object`)
-  } else {
-    if (!COMMIT_SHA.test(String(artifact.head ?? ''))) problems.push(`${label}: artifact.head must be a full commit SHA`)
-    if (headSha !== '' && artifact.head !== headSha) {
-      if (!evidenceHeadAncestor) {
-        problems.push(`${label}: artifact.head is not an ancestor of HEAD`)
-      } else if (changedPathsSinceEvidenceHead.some((path) => !isEvidenceNeutralPath(path))) {
-        problems.push(`${label}: runtime files outside tests/e2e/evidence/, docs/, and README.md changed after artifact.head; re-record the lane`)
-      }
-    }
-    if (artifact.dirty !== false) problems.push(`${label}: artifact.dirty must be false (record from a clean worktree)`)
-    if (!SHA256.test(String(artifact.tarballSha256 ?? ''))) problems.push(`${label}: artifact.tarballSha256 must be a SHA-256`)
-  }
-  const rows = Array.isArray(evidence.scenarios) ? evidence.scenarios : null
-  if (rows === null || rows.length === 0) {
-    problems.push(`${label}: scenarios must be a non-empty array`)
-  } else {
-    const seen = new Set()
-    for (const [index, row] of rows.entries()) {
-      const where = `${label}: scenarios[${index}]`
-      if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-        problems.push(`${where} must be an object`)
-        continue
-      }
-      if (!isNonEmptyString(row.id)) problems.push(`${where}.id must be a non-empty string`)
-      else if (seen.has(row.id)) problems.push(`${where}.id repeats ${row.id}`)
-      else seen.add(row.id)
-      if (row.mode !== 'keyless') problems.push(`${where}.mode must be keyless`)
-      if (row.passed !== true) problems.push(`${where}.passed must be true`)
-      if (!Array.isArray(row.checks) || row.checks.length === 0 || row.checks.some((check) => check?.passed !== true)) {
-        problems.push(`${where}.checks must be a non-empty all-passed array`)
-      }
-    }
-    for (const id of keylessScenarioIds) {
-      if (!seen.has(id)) problems.push(`${label}: keyless scenario ${id} has no recorded result; re-record the full lane`)
-    }
-    for (const id of seen) {
-      if (!keylessScenarioIds.has(id)) problems.push(`${label}: scenario ${id} is not a keyless manifest scenario`)
-    }
-  }
-  return problems
 }
 
 /**

@@ -21,6 +21,8 @@ export const REACH = ['state', 'external-boundary', 'user-flow', 'cross-process'
 export const LANES = ['unit', 'seam', 'keyless-e2e', 'browser', 'live', 'budget']
 export const CHECK_STATES = ['passing', 'missing', 'blocked']
 export const CHECK_SOURCES = ['plan', 'homepage', 'livetest', 'ki']
+/** How a check's negative control is executed. */
+export const CONTROL_KINDS = ['unit-mutation', 'fault', 'budget-fixture']
 
 /** A responsible proposal step, e.g. `R8` or `V8`. */
 export const OWNER = /^(?:R\d+|V\d+)$/

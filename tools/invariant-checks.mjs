@@ -2,13 +2,17 @@
  * Evidence, check, and reproduction rules for the verification contract.
  *
  * One check's evidence must resolve to a literal test registration or a named
- * E2E check; a reproduction is current wrong behaviour, not proof. Every
- * function is small enough for the reviewed complexity baseline.
+ * E2E check in a keyless scenario's own ledger; a reproduction is current wrong
+ * behaviour, not proof. Every `passing` check declares a negative control whose
+ * shape matches its lane, so a check that cannot be made to fail is visible in
+ * the contract rather than assumed. Every function is small enough for the
+ * reviewed complexity baseline.
  */
 
 import {
   CHECK_SOURCES,
   CHECK_STATES,
+  CONTROL_KINDS,
   KI_ID,
   LANES,
   SEAM_SIDES,
@@ -23,6 +27,17 @@ import {
   rule,
   ruleProblems,
 } from './invariant-rules.mjs'
+
+/** Evidence lanes whose check names are read from a scenario source scan. */
+const NAMED_LANES = ['keyless-e2e', 'browser', 'live']
+/** The negative-control kind each lane's runner implements. */
+const CONTROL_KIND_BY_LANE = {
+  unit: 'unit-mutation',
+  'keyless-e2e': 'fault',
+  browser: 'fault',
+  live: 'fault',
+  budget: 'budget-fixture',
+}
 
 /**
  * Problems in one `<file>#<test>` reference.
@@ -45,42 +60,96 @@ function testEvidenceProblems(label, ref, ctx) {
 }
 
 /**
- * Problems in a scenario-level E2E reference.
+ * The scenario a named-lane evidence reference selects.
+ *
+ * @param {string} ref `e2e:<scenario>#<check>` or a `browser:`/`live:` form.
+ * @returns {{ lane: string, id: string, check: string } | null} The parsed reference, or null when malformed.
+ */
+function namedReference(ref) {
+  const match = /^(e2e|browser|live):([^#]+)#([^#]+)$/.exec(ref)
+  if (match === null) return null
+  return { lane: match[1], id: match[2], check: match[3] }
+}
+
+/**
+ * Problems in one named-lane E2E check reference.
+ *
+ * The scenario must be a keyless manifest scenario and the check name must
+ * appear exactly once in the scenario module's static ledger. A scenario-level
+ * `e2e:<scenario>` reference is the retired V1/V2 form and is red.
  *
  * @param {string} label Check or reproduction label.
- * @param {string} ref `e2e:<scenario>` or `e2e:<scenario>#<check>`.
- * @param {Set<string>} keylessIds Manifest keyless scenario ids.
+ * @param {string} ref Evidence reference.
+ * @param {object} ctx Probes, ledger, environment, and scenario sets.
  * @returns {string[]} Violations.
  */
-function scenarioEvidenceProblems(label, ref, keylessIds) {
-  const [id, checkName] = ref.slice('e2e:'.length).split('#')
-  if (!keylessIds.has(id)) return [`${label}: evidence ${ref} is not a keyless scenario in tests/e2e/manifest.json`]
-  if (checkName === '') return [`${label}: evidence ${ref} names no check after #`]
+function namedEvidenceProblems(label, ref, ctx) {
+  const parsed = namedReference(ref)
+  if (parsed === null) {
+    return [`${label}: evidence ${ref} must be e2e:<scenario>#<check>; the scenario-level form is retired`]
+  }
+  if (parsed.lane !== 'e2e') {
+    return [`${label}: evidence ${ref} uses the ${parsed.lane} lane, which has no registered runner yet`]
+  }
+  if (!ctx.keylessIds.has(parsed.id)) {
+    return [`${label}: evidence ${ref} is not a keyless scenario in tests/e2e/manifest.json`]
+  }
+  const ledger = ctx.scenarioChecks.get(parsed.id)
+  if (ledger === undefined) {
+    return [`${label}: scenario ${parsed.id} has no check ledger`]
+  }
+  const count = ledger.names.get(parsed.check) ?? 0
+  if (count !== 1) {
+    return [`${label}: scenario ${parsed.id} declares check ${JSON.stringify(parsed.check)} ${count} times, but a passing check needs exactly one stable name`]
+  }
   return []
 }
 
 /**
- * The V1 legacy form of a scenario reference, or an empty string.
+ * Problems where a check's declared environment disagrees with the scenario it
+ * cites. Environment is part of the evidence identity, so a scenario moving to
+ * another environment cannot leave a stale row behind.
  *
- * @param {string} ref Evidence reference.
- * @returns {string} The ref when it names a scenario but no check.
+ * @param {string} label Check or reproduction label.
+ * @param {object} record Check or reproduction record.
+ * @param {object} ctx Scenario environment map and the parsed named references.
+ * @returns {string[]} Violations.
  */
-function scenarioLegacy(ref) {
-  return ref.includes('#') ? '' : ref
+function envAlignmentProblems(label, record, ctx) {
+  const problems = []
+  for (const ref of record.evidence) {
+    const parsed = namedReference(ref)
+    if (parsed === null || parsed.lane !== 'e2e') continue
+    const scenarioEnv = ctx.scenarioEnvs.get(parsed.id)
+    if (scenarioEnv !== undefined && record.env !== scenarioEnv) {
+      problems.push(`${label}: env ${String(record.env)} must equal the ${parsed.id} scenario env ${scenarioEnv}`)
+    }
+  }
+  return problems
 }
 
 /**
- * Problems in one evidence reference plus its V1 legacy form.
+ * Problems in one evidence reference plus its environment agreement.
  *
  * @param {string} label Check or reproduction label.
  * @param {string} ref Evidence reference.
- * @param {{ fileExists: (path: string) => boolean, readText: (path: string) => string, keylessIds: Set<string> }} ctx Probes and keyless scenario ids.
- * @returns {{ problems: string[], legacy: string }} Violations and the legacy form, if any.
+ * @param {object} ctx Probes and scenario ledgers.
+ * @returns {string[]} Violations.
  */
 function evidenceProblems(label, ref, ctx) {
-  if (!isNonEmptyString(ref)) return { problems: [`${label}: evidence must be a non-empty string`], legacy: '' }
-  if (!ref.startsWith('e2e:')) return { problems: testEvidenceProblems(label, ref, ctx), legacy: '' }
-  return { problems: scenarioEvidenceProblems(label, ref, ctx.keylessIds), legacy: scenarioLegacy(ref) }
+  if (!isNonEmptyString(ref)) return [`${label}: evidence must be a non-empty string`]
+  if (/^(?:e2e|browser|live):/.test(ref)) return namedEvidenceProblems(label, ref, ctx)
+  return testEvidenceProblems(label, ref, ctx)
+}
+
+/**
+ * The negative-control kind a lane requires.
+ *
+ * @param {string} lane Check lane.
+ * @returns {string | null} The kind, or null when the lane has no runner shape.
+ */
+function controlKindForLane(lane) {
+  return CONTROL_KIND_BY_LANE[lane] ?? null
 }
 
 /**
@@ -92,22 +161,122 @@ function evidenceProblems(label, ref, ctx) {
  */
 function controlBodyProblems(label, control) {
   return ruleProblems(label, [
+    rule(oneOf(control.kind, CONTROL_KINDS), `negativeControl.kind ${String(control.kind)} must be one of ${CONTROL_KINDS.join('|')}`),
     rule(isNonEmptyString(control.description), 'negativeControl needs a description'),
     rule(isNonEmptyString(control.expectedFailure), 'negativeControl needs an expectedFailure fragment'),
   ])
 }
 
 /**
- * Problems in a check's optional negative control.
+ * Problems in an E2E fault control.
  *
  * @param {string} label Check label for messages.
- * @param {unknown} control Declared negative control.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx Fault registry, scenario environments, and scenario modes.
  * @returns {string[]} Violations.
  */
-function negativeControlProblems(label, control) {
-  if (control === undefined || control === null) return []
+function faultControlProblems(label, control, check, ctx) {
+  if (!isNonEmptyString(control.fault)) return [`${label}: a fault negative control needs a registered fault id`]
+  const fault = ctx.faults.get(control.fault)
+  if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in tests/e2e/support/faults.mjs`]
+  const problems = []
+  if (fault.check !== control.expectedFailure) {
+    problems.push(`${label}: negativeControl.expectedFailure must equal the fault's check name ${JSON.stringify(fault.check)}`)
+  }
+  if (!ctx.scenarioEnvs.has(fault.scenario)) {
+    problems.push(`${label}: fault ${control.fault} names unregistered scenario ${fault.scenario}`)
+  }
+  const scenarios = check.evidence.map((ref) => namedReference(ref)?.id).filter((id) => id !== undefined)
+  if (!scenarios.includes(fault.scenario)) {
+    problems.push(`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || 'no E2E scenario'}`)
+  }
+  const reported = ctx.scenarioChecks.get(fault.scenario)
+  const count = reported?.names.get(fault.check) ?? 0
+  if (count !== 1) {
+    problems.push(`${label}: fault check ${JSON.stringify(fault.check)} is not declared exactly once by ${fault.scenario}`)
+  }
+  return problems
+}
+
+/**
+ * Problems in a unit-mutation control.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx File probe.
+ * @returns {string[]} Violations.
+ */
+function unitControlProblems(label, control, check, ctx) {
+  const path = `tests/acceptance/negative/${check.id}.test.mjs`
+  return ruleProblems(label, [
+    rule(ctx.fileExists(path), `a unit-mutation negative control needs ${path}`),
+  ])
+}
+
+/**
+ * Problems in a negative control declared by a check that does not pass.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @returns {string[]} Violations.
+ */
+function nonPassingControlProblems(label, check) {
+  if (check.negativeControl === undefined || check.negativeControl === null) return []
+  return [`${label}: only a passing check may declare a negativeControl`]
+}
+
+/**
+ * Problems in a declared control's kind and lane-specific body.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx Fault registry and file probe.
+ * @param {string} expectedKind The kind this lane requires.
+ * @returns {string[]} Violations.
+ */
+function declaredControlProblems(label, control, check, ctx, expectedKind) {
+  const problems = controlBodyProblems(label, control)
+  if (control.kind !== expectedKind) {
+    problems.push(`${label}: a ${check.lane} check needs negativeControl.kind ${expectedKind}, not ${String(control.kind)}`)
+  }
+  if (expectedKind === 'fault') addProblems(problems, faultControlProblems(label, control, check, ctx))
+  if (expectedKind === 'unit-mutation') addProblems(problems, unitControlProblems(label, control, check, ctx))
+  return problems
+}
+
+/**
+ * Problems in a passing check's negative control.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @param {object} ctx Fault registry and file probe.
+ * @returns {string[]} Violations.
+ */
+function passingControlProblems(label, check, ctx) {
+  const expectedKind = controlKindForLane(check.lane)
+  if (expectedKind === null) return [`${label}: lane ${String(check.lane)} has no negative-control runner yet`]
+  const control = check.negativeControl
+  if (control === undefined || control === null) return [`${label}: a passing check must declare a ${expectedKind} negativeControl`]
   if (!isObject(control)) return [`${label}: negativeControl must be an object or null`]
-  return controlBodyProblems(label, control)
+  return declaredControlProblems(label, control, check, ctx, expectedKind)
+}
+
+/**
+ * Problems in a check's negative control: required on a passing check, absent
+ * from a missing or blocked one.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @param {object} ctx Fault registry and file probe.
+ * @returns {string[]} Violations.
+ */
+function negativeControlProblems(label, check, ctx) {
+  return check.state === 'passing'
+    ? passingControlProblems(label, check, ctx)
+    : nonPassingControlProblems(label, check)
 }
 
 /**
@@ -182,30 +351,19 @@ function evidenceStateProblems(label, check) {
 }
 
 /**
- * The first legacy scenario reference in an evidence result list.
- *
- * @param {Array<{ legacy: string }>} results Evidence results.
- * @returns {string} The legacy reference, or an empty string.
- */
-function firstLegacy(results) {
-  const found = results.find((result) => result.legacy !== '')
-  return found === undefined ? '' : found.legacy
-}
-
-/**
  * Problems in a check's evidence list and its state/evidence agreement.
  *
  * @param {string} label Check label for messages.
  * @param {object} check The check record.
- * @param {object} ctx Probes and keyless scenario ids.
- * @returns {{ problems: string[], legacy: string }} Violations and legacy evidence.
+ * @param {object} ctx Probes and scenario ledgers.
+ * @returns {string[]} Violations.
  */
 function checkEvidenceProblems(label, check, ctx) {
-  if (!isStringArray(check.evidence)) return { problems: [`${label}: evidence must be an array of references`], legacy: '' }
-  const results = check.evidence.map((ref) => evidenceProblems(label, ref, ctx))
+  if (!isStringArray(check.evidence)) return [`${label}: evidence must be an array of references`]
   const problems = evidenceStateProblems(label, check)
-  for (const result of results) addProblems(problems, result.problems)
-  return { problems, legacy: firstLegacy(results) }
+  for (const ref of check.evidence) addProblems(problems, evidenceProblems(label, ref, ctx))
+  addProblems(problems, envAlignmentProblems(label, check, ctx))
+  return problems
 }
 
 /**
@@ -266,19 +424,18 @@ function budgetProblems(label, check) {
  *
  * @param {string} label Check label for messages.
  * @param {object} check The check record.
- * @param {object} ctx Probes, registered environments, and keyless scenario ids.
- * @returns {{ problems: string[], legacy: string }} Violations and legacy evidence.
+ * @param {object} ctx Probes, registered environments, scenario ledgers, and faults.
+ * @returns {string[]} Violations.
  */
 function checkProblems(label, check, ctx) {
-  const evidence = checkEvidenceProblems(label, check, ctx)
   const problems = []
   addProblems(problems, checkFieldProblems(label, check))
-  addProblems(problems, evidence.problems)
+  addProblems(problems, checkEvidenceProblems(label, check, ctx))
   if (!ctx.envIds.has(check.env)) problems.push(`${label}: env ${String(check.env)} is not registered in environments.json`)
   addProblems(problems, seamProblems(label, check, ctx.fileExists))
   if (check.lane === 'budget') addProblems(problems, budgetProblems(label, check))
-  addProblems(problems, negativeControlProblems(label, check.negativeControl))
-  return { problems, legacy: evidence.legacy }
+  addProblems(problems, negativeControlProblems(label, check, ctx))
+  return problems
 }
 
 // ---------------------------------------------------------------------------
@@ -310,14 +467,17 @@ function reproductionKiRule(reproduction) {
  *
  * @param {string} label Reproduction label for messages.
  * @param {object} reproduction The reproduction record.
- * @param {object} ctx Probes and keyless scenario ids.
+ * @param {object} ctx Probes and scenario ledgers.
  * @returns {string[]} Violations.
  */
 function reproductionEvidenceProblems(label, reproduction, ctx) {
   if (!isStringArray(reproduction.evidence) || reproduction.evidence.length === 0) {
     return [`${label}: evidence must be a non-empty array`]
   }
-  return reproduction.evidence.flatMap((ref) => evidenceProblems(label, ref, ctx).problems)
+  const problems = []
+  for (const ref of reproduction.evidence) addProblems(problems, evidenceProblems(label, ref, ctx))
+  addProblems(problems, envAlignmentProblems(label, reproduction, ctx))
+  return problems
 }
 
 /**
@@ -325,7 +485,7 @@ function reproductionEvidenceProblems(label, reproduction, ctx) {
  *
  * @param {string} label Reproduction label for messages.
  * @param {object} reproduction The reproduction record.
- * @param {object} ctx Probes, registered environments, and keyless scenario ids.
+ * @param {object} ctx Probes, registered environments, and scenario ledgers.
  * @returns {string[]} Violations.
  */
 function reproductionProblems(label, reproduction, ctx) {
@@ -350,13 +510,13 @@ function reproductionProblems(label, reproduction, ctx) {
  * @param {string} label Check label.
  * @param {object} check The check record.
  * @param {{ checkIds: Set<string>, ctx: object }} ids Shared check ids and probes.
- * @returns {{ problems: string[], legacy: string }} Violations and legacy evidence.
+ * @returns {string[]} Violations.
  */
 function namedCheckProblems(label, check, ids) {
   const duplicate = rule(!ids.checkIds.has(check.id), 'duplicate check id')
   ids.checkIds.add(check.id)
-  const result = checkProblems(label, check, ids.ctx)
-  return { problems: addProblems(duplicate === null ? [] : [`${label}: ${duplicate}`], result.problems), legacy: result.legacy }
+  const problems = duplicate === null ? [] : [`${label}: ${duplicate}`]
+  return addProblems(problems, checkProblems(label, check, ids.ctx))
 }
 
 /**
@@ -366,26 +526,11 @@ function namedCheckProblems(label, check, ids) {
  * @param {unknown} check The declared check.
  * @param {number} index Position for malformed rows.
  * @param {{ checkIds: Set<string>, ctx: object }} ids Shared check ids and probes.
- * @returns {{ problems: string[], legacy: string }} Violations and legacy evidence.
+ * @returns {string[]} Violations.
  */
-function checkRowResult(id, check, index, ids) {
-  if (!isObject(check) || !isNonEmptyString(check.id)) {
-    return { problems: [`${id}: checks[${index}] id must be a non-empty string`], legacy: '' }
-  }
+function checkRowProblems(id, check, index, ids) {
+  if (!isObject(check) || !isNonEmptyString(check.id)) return [`${id}: checks[${index}] id must be a non-empty string`]
   return namedCheckProblems(`${id}/${check.id}`, check, ids)
-}
-
-/**
- * Combine per-row results into one problem list and legacy list.
- *
- * @param {Array<{ problems: string[], legacy: string }>} results Row results.
- * @returns {{ problems: string[], legacy: string[] }} Combined results.
- */
-function combineRowResults(results) {
-  return {
-    problems: results.flatMap((result) => result.problems),
-    legacy: results.map((result) => result.legacy).filter((ref) => ref !== ''),
-  }
 }
 
 /**
@@ -394,11 +539,11 @@ function combineRowResults(results) {
  * @param {string} id Invariant id for messages.
  * @param {unknown} checks Declared checks.
  * @param {{ checkIds: Set<string>, ctx: object }} ids Shared check ids and probes.
- * @returns {{ problems: string[], legacy: string[] }} Violations and legacy evidence refs.
+ * @returns {string[]} Violations.
  */
 function checksProblems(id, checks, ids) {
-  if (!Array.isArray(checks)) return { problems: [`${id}: checks must be an array`], legacy: [] }
-  return combineRowResults(checks.map((check, index) => checkRowResult(id, check, index, ids)))
+  if (!Array.isArray(checks)) return [`${id}: checks must be an array`]
+  return checks.flatMap((check, index) => checkRowProblems(id, check, index, ids))
 }
 
 /**
@@ -441,12 +586,11 @@ function reproductionsProblems(id, reproductions, ids) {
  * @param {string} id Invariant id for messages.
  * @param {object} invariant The invariant record.
  * @param {{ checkIds: Set<string>, reproductionIds: Set<string>, ctx: object }} ids Shared ids and probes.
- * @returns {{ problems: string[], legacy: string[] }} Violations and legacy evidence refs.
+ * @returns {string[]} Violations.
  */
 function rowsProblems(id, invariant, ids) {
   const checks = checksProblems(id, invariant.checks, ids)
-  const problems = addProblems(checks.problems, reproductionsProblems(id, invariant.reproductions, ids))
-  return { problems, legacy: checks.legacy }
+  return addProblems(checks, reproductionsProblems(id, invariant.reproductions, ids))
 }
 
 export { rowsProblems }

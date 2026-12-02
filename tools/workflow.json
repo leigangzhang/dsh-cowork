@@ -160,7 +160,8 @@
         "tools/invariant-checks.mjs",
         "tools/invariant-journeys.mjs",
         "tools/invariant-rules.mjs",
-        "tools/verify-invariants.mjs"
+        "tools/verify-invariants.mjs",
+        "tools/invariant-evidence.mjs"
       ],
       "evidence": [
         "npm run check",
@@ -205,9 +206,34 @@
       "evidence": [
         "npm run test:e2e",
         "npm run check",
-        "npm test"
+        "npm test",
+        "npm run verify:negative",
+        "npm run reproduce"
       ],
       "why": "The versioned E2E lane is the only evidence for cross-process session wake, tool execution, store writes and panel routes; its manifest must match the built artifact and the live public surface."
+    },
+    {
+      "name": "release-evidence",
+      "patterns": [
+        "tests/acceptance/invariants.json",
+        "tests/acceptance/negative/**",
+        "tests/acceptance/reproductions/**",
+        "tests/acceptance/evidence/**",
+        "tests/e2e/support/checks.mjs",
+        "tests/e2e/support/faults.mjs",
+        "scripts/evidence/negative-controls.mjs",
+        "scripts/evidence/verification-report.mjs",
+        "tools/invariant-evidence.mjs"
+      ],
+      "evidence": [
+        "npm run check",
+        "npm run check:self-test",
+        "npm test",
+        "npm run verify:negative",
+        "npm run reproduce",
+        "npm run verify:evidence"
+      ],
+      "why": "Every passing check needs a named evidence ID, an executed negative control, and a current release report; a passing check whose proof cannot fail, whose reproduction stopped reproducing, or whose report is stale must be red rather than assumed."
     }
   ],
   "checks": [

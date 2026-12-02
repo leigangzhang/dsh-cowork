@@ -1,0 +1,239 @@
+#!/usr/bin/env node
+/**
+ * The negative-control runner.
+ *
+ * Every `passing` check in `tests/acceptance/invariants.json` declares how to
+ * make it fail. This module executes each control and requires the documented
+ * failure fragment:
+ *
+ * - `unit-mutation`: the meta-test at `tests/acceptance/negative/<id>.test.mjs`
+ *   copies the tree, injects the documented mutation, and fails when the
+ *   check's own evidence test stays green. The meta-test is the command, so a
+ *   broken mutation makes it non-zero.
+ * - `fault`: `scripts/evidence/e2e.mjs --fault <id>` injects the registered
+ *   boundary fault; the lane exits non-zero and prints an `EXPECTED-FAILURE`
+ *   line naming the check. The marker is required, because a control that
+ *   failed at a different check proves nothing about this one.
+ *
+ * Usage:
+ *   node scripts/evidence/negative-controls.mjs [--check <id>]... [--list] [--json <path>]
+ */
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { FAULTS } from '../../tests/e2e/support/faults.mjs'
+import { ACCEPTANCE_ROOT, parseAcceptanceArgs, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
+
+/**
+ * Read one repository JSON file.
+ *
+ * @param {string} rel Repo-relative path.
+ * @returns {unknown} Parsed JSON.
+ */
+function readJson(rel) {
+  return JSON.parse(readFileSync(join(ACCEPTANCE_ROOT, rel), 'utf8'))
+}
+
+/**
+ * Every passing check with its invariant and negative control.
+ *
+ * @returns {Array<{ invariant: string, check: object }>} Passing checks.
+ */
+function passingChecks() {
+  return readJson('tests/acceptance/invariants.json').invariants
+    .flatMap((invariant) => invariant.checks
+      .filter((check) => check.state === 'passing')
+      .map((check) => ({ invariant: invariant.id, check })))
+}
+
+/**
+ * Execute one unit mutation control.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function unitControl(row) {
+  const checkId = row.check.id
+  const expectedFailure = row.check.negativeControl.expectedFailure
+  const path = `tests/acceptance/negative/${checkId}.test.mjs`
+  const { exitCode, output } = run('node', ['--test', path])
+  const marker = `NEGATIVE-CONTROL ${checkId}:`
+  const matched = exitCode === 0 && output.includes(marker) && output.includes(expectedFailure)
+  return {
+    id: checkId,
+    lane: row.check.lane,
+    passed: matched,
+    expectedFailure,
+    evidence: matched
+      ? `${path} exited 0 and printed the fragment`
+      : `exit=${String(exitCode)}; expected ${JSON.stringify(expectedFailure)} after ${marker}; output tail: ${output.slice(-1500)}`,
+  }
+}
+
+/**
+ * Execute one keyless E2E fault control.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function faultControl(row) {
+  const checkId = row.check.id
+  const faultId = row.check.negativeControl.fault
+  const fault = FAULTS.get(faultId)
+  if (fault === undefined) throw new Error(`${checkId}: fault ${faultId} is not registered`)
+  const expectedFailure = row.check.negativeControl.expectedFailure
+  const { exitCode, output } = run('node', ['scripts/evidence/e2e.mjs', '--fault', faultId])
+  const marker = `EXPECTED-FAILURE ${fault.scenario}:`
+  const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
+  const matched = faultMatched(exitCode, markerLine, expectedFailure)
+  return {
+    id: checkId,
+    lane: row.check.lane,
+    passed: matched,
+    expectedFailure,
+    evidence: matched
+      ? `${markerLine.trim()} (exit ${String(exitCode)})`
+      : `exit=${String(exitCode)}; expected a non-zero run with ${JSON.stringify(marker)} and ${JSON.stringify(expectedFailure)}; output tail: ${output.slice(-1500)}`,
+  }
+}
+
+/**
+ * Whether a faulted lane run is a valid expected failure.
+ *
+ * @param {number | null} status Child exit status.
+ * @param {string} markerLine The `EXPECTED-FAILURE` line, or an empty string.
+ * @param {string} expectedFailure Declared failure fragment.
+ * @returns {boolean} True when the run failed and named the fragment.
+ */
+function faultMatched(status, markerLine, expectedFailure) {
+  return status !== 0 && markerLine.includes(expectedFailure)
+}
+
+/**
+ * Execute one control by its declared kind.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+/** Control runners by declared kind; `budget-fixture` is a V8 contract only. */
+const CONTROL_RUNNERS = {
+  'unit-mutation': unitControl,
+  fault: faultControl,
+}
+
+/**
+ * A declared control whose lane has no runner yet.
+ *
+ * @param {{ check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function unsupportedControl(row) {
+  const kind = row.check.negativeControl?.kind
+  const budget = kind === 'budget-fixture'
+  return {
+    id: row.check.id,
+    lane: String(row.check.lane),
+    passed: false,
+    expectedFailure: String(row.check.negativeControl?.expectedFailure),
+    evidence: budget
+      ? 'the budget negative-control runner is owned by V8; V3 has no passing budget check'
+      : `unknown negative-control kind ${String(kind)}`,
+  }
+}
+
+/**
+ * Execute one control by its declared kind.
+ *
+ * @param {{ check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function runControl(row) {
+  const runner = CONTROL_RUNNERS[row.check.negativeControl?.kind]
+  return runner === undefined ? unsupportedControl(row) : runner(row)
+}
+
+/**
+ * The controls one invocation selected.
+ *
+ * @param {Array<{ check: object }>} all Every passing check.
+ * @param {string[]} requested Explicit ids.
+ * @returns {Array<{ check: object }>} Selected rows.
+ */
+function selectedControls(all, requested) {
+  if (requested.length === 0) return all
+  const selected = all.filter((row) => requested.includes(row.check.id))
+  if (selected.length === requested.length) return selected
+  const known = new Set(selected.map((row) => row.check.id))
+  throw new Error(`unknown passing check id(s): ${requested.filter((id) => !known.has(id)).join(', ')}`)
+}
+
+/**
+ * Print every control result and write the optional JSON summary.
+ *
+ * @param {object[]} results Control results.
+ * @param {string | undefined} jsonPath Optional JSON destination.
+ * @returns {void}
+ */
+function reportControls(results, jsonPath) {
+  for (const result of results) {
+    console.log(`${result.passed ? 'PASS' : 'FAIL'} negative-control ${result.id}: ${result.evidence}`)
+  }
+  writeControlJson(jsonPath, results)
+  const failed = results.filter((result) => !result.passed)
+  if (failed.length > 0) {
+    throw new Error(`${String(failed.length)} of ${String(results.length)} negative control(s) failed: ${failed.map((result) => result.id).join(', ')}`)
+  }
+  console.log(`PASS verify:negative: ${String(results.length)} controls`)
+}
+
+/**
+ * Write the control results when `--json` asked for them.
+ *
+ * @param {string | undefined} jsonPath Destination path, or undefined.
+ * @param {object[]} results Control results.
+ * @returns {void}
+ */
+function writeControlJson(jsonPath, results) {
+  if (jsonPath === undefined) return
+  writeJsonFile(jsonPath, {
+    formatVersion: 1,
+    command: 'npm run verify:negative',
+    generatedAt: new Date().toISOString(),
+    result: results.every((result) => result.passed) ? 'pass' : 'fail',
+    controls: results,
+  })
+}
+
+/**
+ * List every passing check and its declared control kind.
+ *
+ * @param {Array<{ check: object }>} rows Passing check rows.
+ * @returns {void}
+ */
+function listControls(rows) {
+  for (const row of rows) {
+    console.log(`${row.check.negativeControl?.kind ?? 'none'} ${row.check.id} (${row.invariant})`)
+  }
+}
+
+function main() {
+  const values = parseAcceptanceArgs()
+  if (values.help) {
+    console.log('usage: node scripts/evidence/negative-controls.mjs [--check <id>]... [--list] [--json <path>]')
+    return
+  }
+  const all = passingChecks()
+  if (values.list) {
+    listControls(all)
+    return
+  }
+  const selected = selectedControls(all, values.check ?? [])
+  reportControls(selected.map(runControl), values.json)
+}
+
+try {
+  main()
+} catch (error) {
+  console.error(`FAIL verify:negative: ${error instanceof Error ? error.message : String(error)}`)
+  process.exitCode = 1
+}

@@ -13,9 +13,74 @@ import { text, tool } from '../support/scripted-model.mjs'
 
 export const reviewMergeId = 'review-merge'
 
+/** Faults this scenario can inject at the fixture-repository boundary. */
+export const reviewMergeFaults = ['review-pass']
+
 const FILE_NAME = 'e2e-review.txt'
 const FILE_CONTENT = 'reviewed by the keyless E2E lane'
 const REVIEW_SUMMARY = 'The reviewed commit adds the expected E2E file.'
+
+/**
+ * Wait for the pass verdict to reach the review file, the topic, and the work
+ * item, then assert the review summary.
+ *
+ * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {string} reviewRequestId Review request id.
+ * @param {string} topicId Topic id.
+ * @param {{ workItemId: string }} workItem Created work item.
+ * @returns {Promise<{ review: object, topic: object, item: object }>} The settled pass.
+ */
+async function waitForPass(ctx, reviewRequestId, topicId, workItem) {
+  const passed = await ctx.waitUntil('the pass verdict in the request and index', async () => {
+    const [reviews, index] = await Promise.all([ctx.reviews(), ctx.index()])
+    const review = reviews.find((entry) => entry.value.requestId === reviewRequestId)
+    const topic = index?.topics.find((entry) => entry.topicId === topicId)
+    const item = index?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
+    return review?.value.status === 'pass' && topic?.reviewStatus === 'pass' && item?.status === 'reviewing'
+      ? { review, topic, item }
+      : undefined
+  })
+  ctx.check('the pass verdict records the review summary', passed.review.value.summary === REVIEW_SUMMARY, String(passed.review.value.summary))
+  ctx.check('the work item is reviewing after the pass', passed.item.status === 'reviewing', String(passed.item.status))
+  return passed
+}
+
+/**
+ * Merge the reviewed range and assert the merged work item, the untouched main
+ * ref, and the moved integration branch. The negative-control fault lands a
+ * conflicting commit on the merge target first.
+ *
+ * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {string} masterId Master session id.
+ * @param {{ workItemId: string, path: string }} workItem Created work item.
+ * @returns {Promise<void>}
+ */
+async function mergeReviewedRange(ctx, masterId, workItem) {
+  if (ctx.fault('review-pass')) {
+    await commitFile(ctx.fixture.path, FILE_NAME, 'concurrent merge target change', 'fault: a concurrent change lands on the merge target')
+  }
+  const mergeAttempt = await ctx.promptForTool(
+    masterId,
+    `Call cowork_checkout_merge exactly once with these arguments (JSON): ${JSON.stringify({ workItemId: workItem.workItemId })}`,
+    'cowork_checkout_merge',
+    { expectOk: false, acceptError: true },
+  )
+  ctx.check(
+    'the reviewed range merged',
+    mergeAttempt.payload?.ok === true,
+    JSON.stringify(mergeAttempt.payload?.error ?? mergeAttempt.payload?.ok),
+  )
+  const merged = await ctx.waitUntil('the merged work item', async () => {
+    const index = await ctx.index()
+    const item = index?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
+    return item?.status === 'merged' ? item : undefined
+  })
+  ctx.check('the work item is merged', merged.status === 'merged', String(merged.status))
+  ctx.check('the merged clone was removed', !(await readText(`${workItem.path}/README.md`)), 'clone still present')
+  ctx.check('the merged file is on the integration branch', (await ctx.readText(FILE_NAME))?.trim() === FILE_CONTENT, 'missing')
+  ctx.check('main did not move', readGitHead(ctx.fixture.path, 'refs/heads/main') === ctx.fixture.mainRef, 'main moved')
+  ctx.check('the integration branch moved', readGitHead(ctx.fixture.path) !== ctx.fixture.head, 'branch did not move')
+}
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runReviewMerge(ctx) {
@@ -158,17 +223,7 @@ export async function runReviewMerge(ctx) {
 
   await ctx.waitUntil('the reviewer read-only grep', () =>
     ctx.model.calls.find((call) => call.role === 'reviewer' && call.toolResults.some((row) => row.toolName === 'grep' && row.isError === false)))
-  const passed = await ctx.waitUntil('the pass verdict in the request and index', async () => {
-    const [reviews, index] = await Promise.all([ctx.reviews(), ctx.index()])
-    const review = reviews.find((entry) => entry.value.requestId === reviewRequestId)
-    const topic = index?.topics.find((entry) => entry.topicId === topicId)
-    const item = index?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
-    return review?.value.status === 'pass' && topic?.reviewStatus === 'pass' && item?.status === 'reviewing'
-      ? { review, topic, item }
-      : undefined
-  })
-  ctx.check('the pass verdict records the review summary', passed.review.value.summary === REVIEW_SUMMARY, String(passed.review.value.summary))
-  ctx.check('the work item is reviewing after the pass', passed.item.status === 'reviewing', String(passed.item.status))
+  await waitForPass(ctx, reviewRequestId, topicId, workItem)
   const mergeNotice = await ctx.waitUntil('the merge-needed delivery to the master', async () => {
     const rows = await ctx.inbox()
     return Array.isArray(rows)
@@ -198,25 +253,11 @@ export async function runReviewMerge(ctx) {
   })
   ctx.check('the handoff file records the summary', handoffFile.value.summary.includes('ready to merge'), String(handoffFile.value.summary))
 
-  await ctx.promptForTool(
-    masterId,
-    `Call cowork_checkout_merge exactly once with these arguments (JSON): ${JSON.stringify({ workItemId: workItem.workItemId })}`,
-    'cowork_checkout_merge',
-  )
-  const merged = await ctx.waitUntil('the merged work item', async () => {
-    const index = await ctx.index()
-    const item = index?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
-    return item?.status === 'merged' ? item : undefined
-  })
-  ctx.check('the work item is merged', merged.status === 'merged', String(merged.status))
-  ctx.check('the merged clone was removed', !(await readText(`${workItem.path}/README.md`)), 'clone still present')
-  ctx.check('the merged file is on the integration branch', (await ctx.readText(FILE_NAME))?.trim() === FILE_CONTENT, 'missing')
-  ctx.check('main did not move', readGitHead(ctx.fixture.path, 'refs/heads/main') === ctx.fixture.mainRef, 'main moved')
-  ctx.check('the integration branch moved', readGitHead(ctx.fixture.path) !== ctx.fixture.head, 'branch did not move')
+  await mergeReviewedRange(ctx, masterId, workItem)
   const activityTypes = new Set((await ctx.activity()).map((event) => event.type))
-  for (const type of ['review-requested', 'review-verdict', 'work-item-merged']) {
-    ctx.check(`activity records ${type}`, activityTypes.has(type), [...activityTypes].join(','))
-  }
+  ctx.check('activity records review-requested', activityTypes.has('review-requested'), [...activityTypes].join(','))
+  ctx.check('activity records review-verdict', activityTypes.has('review-verdict'), [...activityTypes].join(','))
+  ctx.check('activity records work-item-merged', activityTypes.has('work-item-merged'), [...activityTypes].join(','))
 
   const status = await ctx.promptForTool(masterId, 'Call cowork_project_status exactly once with no arguments.', 'cowork_project_status')
   ctx.check(

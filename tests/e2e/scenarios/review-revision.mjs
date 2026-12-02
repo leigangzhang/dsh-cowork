@@ -13,9 +13,76 @@ import { text, tool } from '../support/scripted-model.mjs'
 
 export const reviewRevisionId = 'review-revision'
 
+/** Faults this scenario can inject at its scripted-model boundary. */
+export const reviewRevisionFaults = ['review-needs-revision', 'review-reject']
+
 const FILE_NAME = 'e2e-review.txt'
 const FIRST_CONTENT = 'first E2E review attempt'
 const FIXED_CONTENT = 'second E2E review attempt'
+
+/**
+ * The reviewer's verdict under the active fault: pass instead of
+ * needs_revision, or needs_revision instead of reject.
+ *
+ * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {string} expectedVerdict The verdict the scenario expects.
+ * @returns {string} The verdict to send.
+ */
+function faultedVerdict(ctx, expectedVerdict) {
+  if (ctx.fault('review-needs-revision') && expectedVerdict === 'needs_revision') return 'pass'
+  if (ctx.fault('review-reject') && expectedVerdict === 'reject') return 'needs_revision'
+  return expectedVerdict
+}
+
+/**
+ * The reviewer's one verdict tool call.
+ *
+ * @param {string} requestId The delivered review request id.
+ * @param {string} verdict The verdict to send.
+ * @returns {object} Scripted model response.
+ */
+function verdictToolCall(requestId, verdict) {
+  return tool('cowork_review_verdict', {
+    requestId,
+    verdict,
+    summary: verdict === 'reject'
+      ? 'The revision still does not satisfy the request.'
+      : verdict === 'pass'
+        ? 'The request passes this round.'
+        : 'The request needs a revision before it can pass.',
+    findings: [{
+      id: 'F1',
+      severity: 'medium',
+      problem: 'The reviewed file does not yet satisfy the request purpose.',
+      requiredFix: 'Commit the requested correction and request the next review.',
+    }],
+    verification: [{
+      command: `test -f ${FILE_NAME}`,
+      exitCode: 0,
+      evidence: `${FILE_NAME} exists in the reviewed clone`,
+    }],
+  })
+}
+
+/**
+ * Wait for one verdict and the topic projection that must agree with it.
+ *
+ * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {string} label Wait label.
+ * @param {string} requestId Review request id.
+ * @param {string} topicId Topic id.
+ * @returns {Promise<{ review: object, topic: object | undefined }>} The settled verdict.
+ */
+async function settledVerdict(ctx, label, requestId, topicId) {
+  return ctx.waitUntil(label, async () => {
+    const [reviews, index] = await Promise.all([ctx.reviews(), ctx.index()])
+    const review = reviews.find((entry) => entry.value.requestId === requestId)
+    const topic = index?.topics.find((entry) => entry.topicId === topicId)
+    if (review === undefined || review.value.status === 'pending') return undefined
+    if (topic?.reviewStatus !== review.value.status) return undefined
+    return { review, topic }
+  })
+}
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runReviewRevision(ctx) {
@@ -35,24 +102,7 @@ export async function runReviewRevision(ctx) {
       if (toolResults.some((row) => row.toolName === 'cowork_review_verdict')) return text('Review complete.')
       if (toolResults.some((row) => row.toolName === 'grep')) {
         if (typeof requestId !== 'string') return text('No review request id was delivered.')
-        return tool('cowork_review_verdict', {
-          requestId,
-          verdict: expectedVerdict,
-          summary: expectedVerdict === 'reject'
-            ? 'The revision still does not satisfy the request.'
-            : 'The request needs a revision before it can pass.',
-          findings: [{
-            id: 'F1',
-            severity: 'medium',
-            problem: 'The reviewed file does not yet satisfy the request purpose.',
-            requiredFix: 'Commit the requested correction and request the next review.',
-          }],
-          verification: [{
-            command: `test -f ${FILE_NAME}`,
-            exitCode: 0,
-            evidence: `${FILE_NAME} exists in the reviewed clone`,
-          }],
-        })
+        return verdictToolCall(requestId, faultedVerdict(ctx, expectedVerdict))
       }
       return tool('grep', { pattern: 'E2E review attempt', path: workItem.path })
     }
@@ -97,7 +147,7 @@ export async function runReviewRevision(ctx) {
     'Call cowork_route exactly once with these arguments (JSON): {"intent":"Prove the review revision and rejection branch","brief":"Revise the work item when the review asks for it.","forceCreate":true}',
     'cowork_route',
   )
-  const topicId = routed.payload?.topicId
+  const topicId = routed.payload.topicId
   ctx.check('route created the revision topic', typeof topicId === 'string' && topicId !== '', String(topicId))
   await ctx.waitUntil('the topic brief turn', () =>
     ctx.model.calls.find((call) => call.sessionId === topicId && call.role === 'topic'))
@@ -105,9 +155,9 @@ export async function runReviewRevision(ctx) {
 
   const created = await ctx.promptForTool(topicId, 'Call cowork_work_item_create exactly once with no arguments.', 'cowork_work_item_create')
   workItem = {
-    workItemId: created.payload?.workItemId,
-    path: created.payload?.path,
-    baseCommit: created.payload?.baseCommit,
+    workItemId: created.payload.workItemId,
+    path: created.payload.path,
+    baseCommit: created.payload.baseCommit,
   }
   ctx.check('work_item_create returned a clone path', typeof workItem.path === 'string' && workItem.path !== '', String(workItem.path))
   reviewedHead = await commitFile(workItem.path, FILE_NAME, FIRST_CONTENT, 'feat: add the reviewed file')
@@ -125,20 +175,14 @@ export async function runReviewRevision(ctx) {
     })}`,
     'cowork_review_request',
   )
-  previousRequestId = first.payload?.requestId
-  ctx.check('the first review request is pending', first.payload?.status === 'pending', String(first.payload?.status))
+  previousRequestId = first.payload.requestId
+  ctx.check('the first review request is pending', first.payload.status === 'pending', String(first.payload?.status))
 
-  const needsRevision = await ctx.waitUntil('the needs_revision verdict', async () => {
-    const [reviews, index] = await Promise.all([ctx.reviews(), ctx.index()])
-    const review = reviews.find((entry) => entry.value.requestId === previousRequestId)
-    const topic = index?.topics.find((entry) => entry.topicId === topicId)
-    const item = index?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
-    if (review?.value.status !== 'needs_revision' || topic?.reviewStatus !== 'needs_revision') return undefined
-    return { review, topic, item }
-  })
+  const needsRevision = await settledVerdict(ctx, 'the first verdict', previousRequestId, topicId)
+  const item = (await ctx.index())?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
   ctx.check('the review file records needs_revision', needsRevision.review.value.status === 'needs_revision', String(needsRevision.review.value.status))
   ctx.check('the topic records needs_revision', needsRevision.topic.reviewStatus === 'needs_revision', String(needsRevision.topic.reviewStatus))
-  ctx.check('the work item returns to active after needs_revision', needsRevision.item?.status === 'active', String(needsRevision.item?.status))
+  ctx.check('the work item returns to active after needs_revision', item?.status === 'active', String(item?.status))
   const revisionPrompt = await ctx.waitUntil('the revision message to the topic', () =>
     ctx.model.calls.find((call) => call.sessionId === topicId && call.prompt.includes('needs_revision')))
   ctx.check('the revision verdict was delivered to the topic', revisionPrompt.role === 'topic', revisionPrompt.role)
@@ -159,18 +203,12 @@ export async function runReviewRevision(ctx) {
     })}`,
     'cowork_review_request',
   )
-  ctx.check('the re-review request is pending', second.payload?.status === 'pending', String(second.payload?.status))
-  ctx.check('the re-review names the previous request', second.payload?.requestId !== previousRequestId, String(second.payload?.requestId))
+  ctx.check('the re-review request is pending', second.payload.status === 'pending', String(second.payload?.status))
+  ctx.check('the re-review names the previous request', second.payload.requestId !== previousRequestId, String(second.payload?.requestId))
 
-  const rejected = await ctx.waitUntil('the reject verdict', async () => {
-    const [reviews, index] = await Promise.all([ctx.reviews(), ctx.index()])
-    const review = reviews.find((entry) => entry.value.requestId === second.payload?.requestId)
-    const topic = index?.topics.find((entry) => entry.topicId === topicId)
-    if (review?.value.status !== 'reject' || topic?.reviewStatus !== 'reject') return undefined
-    return { review, topic }
-  })
-  ctx.check('the reject verdict records the finding', rejected.review.value.findings.length === 1, String(rejected.review.value.findings.length))
+  const rejected = await settledVerdict(ctx, 'the second verdict', second.payload.requestId, topicId)
   ctx.check('the topic records reject and is blocked', rejected.topic.reviewStatus === 'reject' && rejected.topic.blocked === true, `${String(rejected.topic.reviewStatus)} blocked=${String(rejected.topic.blocked)}`)
+  ctx.check('the reject verdict records the finding', rejected.review.value.findings.length === 1, String(rejected.review.value.findings.length))
   const inbox = await ctx.waitUntil('the review-reject inbox record', async () => {
     const rows = await ctx.inbox()
     return Array.isArray(rows) ? rows.find((entry) => entry.topicId === topicId && entry.kind === 'review-reject') : undefined

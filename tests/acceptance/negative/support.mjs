@@ -1,0 +1,247 @@
+/**
+ * The unit-mutation negative-control harness.
+ *
+ * A `passing` unit check proves its evidence test passes. Its negative control
+ * proves that test can fail: copy the source tree, inject one documented
+ * implementation mutation, run the check's own evidence tests in the copy, and
+ * require every one of them to go red with the declared failure fragment.
+ *
+ * The copy shares `node_modules` through a symlink and strips the coverage
+ * environment, so `npm test` and `npm run test:coverage` run the same meta-test
+ * green without polluting the parent coverage run. The child test process is
+ * what actually goes non-zero; the meta-test fails when that does not happen.
+ */
+
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { symlink, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '../../..')
+
+/**
+ * @typedef {object} MutationSite
+ * @property {string} file Repo-relative source file to mutate.
+ * @property {string} from Exact text to replace; it must occur exactly once.
+ * @property {string} to Replacement text.
+ */
+
+/**
+ * @typedef {object} UnitMutation
+ * @property {string} description What implementation contract the mutation breaks.
+ * @property {MutationSite[]} sites The documented mutations.
+ */
+
+/** @type {Record<string, UnitMutation>} */
+const MUTATIONS = {
+  'route-focus': {
+    description: 'Layer 1 stops reusing the focus topic, so a non-new-topic intent falls through to scoring and creates a topic.',
+    sites: [{
+      file: 'src/domains/routing/routing.ts',
+      from: "    if (focus !== null) return reuseDecision(focus, 'layer1:focus-topic')",
+      to: '    if (focus !== null) { void focus /* mutation: layer 1 focus reuse disabled */ }',
+    }],
+  },
+  'route-structured': {
+    description: 'Layer 2 only reuses when a runner-up exists, so a single clear structured winner falls through to the model layer.',
+    sites: [{
+      file: 'src/domains/routing/routing.ts',
+      from: '  if (runnerUp === undefined || margin >= ROUTE_MARGIN) {',
+      to: '  if (runnerUp !== undefined && margin >= ROUTE_MARGIN) {',
+    }],
+  },
+  'route-model': {
+    description: 'The model layer is bounded to two candidates instead of three.',
+    sites: [{
+      file: 'src/domains/routing/routing.ts',
+      from: 'export const ROUTE_MAX_CANDIDATES = 3',
+      to: 'export const ROUTE_MAX_CANDIDATES = 2',
+    }],
+  },
+  'route-new': {
+    description: 'A routed topic is created with the master preset instead of the cowork-topic preset.',
+    sites: [{
+      file: 'src/platform/presets.ts',
+      from: "export const TOPIC_PRESET_ID = 'cowork-topic'",
+      to: "export const TOPIC_PRESET_ID = 'cowork-master'",
+    }],
+  },
+  'route-resolved-match': {
+    description: 'An explicit resolved topic is reused instead of reported as resolved_match.',
+    sites: [{
+      file: 'src/domains/routing/routing.ts',
+      from: "  if (topic.status === 'resolved') {",
+      to: '  if (false) {',
+    }],
+  },
+  'merge-protected': {
+    description: 'The protected-branch rule is disabled, so the plugin merges into main.',
+    sites: [{
+      file: 'src/tools/isolation.ts',
+      from: '        if (probe.branch === null || PROTECTED_BRANCHES.includes(probe.branch)) {',
+      to: '        if (false) {',
+    }],
+  },
+  'merge-gate': {
+    description: 'The review, head, and dirty-worktree gates are bypassed, so every refusal test sees a merge that should not happen.',
+    sites: [
+      {
+        file: 'src/tools/isolation.ts',
+        from: '  if (inspected.dirty) {',
+        to: '  if (false) {',
+      },
+      {
+        file: 'src/tools/isolation.ts',
+        from: '  if (sameHead === null) {',
+        to: '  if (sameHead === null && false) {',
+      },
+      {
+        file: 'src/domains/review/review-request.ts',
+        from: '  if (!input.workTreeClean) {',
+        to: '  if (false) {',
+      },
+    ],
+  },
+  'merge-conflict': {
+    description: 'A conflicting merge is reported as a generic merge failure instead of checkout/merge-conflict.',
+    sites: [{
+      file: 'src/domains/isolation/checkout.ts',
+      from: '      code: CHECKOUT_ERROR.mergeConflict,',
+      to: '      code: CHECKOUT_ERROR.mergeFailed,',
+    }],
+  },
+}
+
+/** The catalog as JSON. */
+function catalog() {
+  return JSON.parse(readFileSync(join(root, 'tests/acceptance/invariants.json'), 'utf8'))
+}
+
+/**
+ * The declared check and its unit evidence test names.
+ *
+ * @param {string} checkId Check id.
+ * @returns {{ check: object, testFile: string, testNames: string[] }} The check and its evidence.
+ */
+function checkAndEvidence(checkId) {
+  for (const invariant of catalog().invariants) {
+    for (const check of invariant.checks) {
+      if (check.id !== checkId) continue
+      const refs = check.evidence.map((ref) => {
+        const hash = ref.indexOf('#')
+        return { file: ref.slice(0, hash), name: ref.slice(hash + 1) }
+      })
+      const files = new Set(refs.map((ref) => ref.file))
+      if (files.size !== 1) throw new Error(`${checkId}: the unit mutation control expects one evidence file, found ${[...files].join(', ')}`)
+      return { check, testFile: [...files][0], testNames: refs.map((ref) => ref.name) }
+    }
+  }
+  throw new Error(`${checkId}: no check with that id in tests/acceptance/invariants.json`)
+}
+
+/** Environment for a child test process: no inherited test context or coverage sink. */
+function childEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(
+    ([key]) => !key.startsWith('NODE_TEST_') && key !== 'NODE_V8_COVERAGE',
+  ))
+}
+
+/** Copy the source and test trees into a fresh directory and share node_modules. */
+async function copyTree() {
+  const directory = join(await mkdtemp(join(tmpdir(), 'cowork-negative-')), 'repo')
+  for (const entry of ['src', 'tests']) {
+    await cp(join(root, entry), join(directory, entry), { recursive: true })
+  }
+  await cp(join(root, 'package.json'), join(directory, 'package.json'))
+  await symlink(join(root, 'node_modules'), join(directory, 'node_modules'), 'dir')
+  return directory
+}
+
+/**
+ * Apply every mutation site, requiring each anchor text exactly once.
+ *
+ * @param {string} directory Copied repository root.
+ * @param {MutationSite[]} sites Mutation sites.
+ * @returns {Promise<void>}
+ */
+async function applyMutations(directory, sites) {
+  for (const site of sites) {
+    const path = join(directory, site.file)
+    const source = await readFile(path, 'utf8')
+    const count = source.split(site.from).length - 1
+    if (count !== 1) {
+      throw new Error(`${site.file}: the mutation anchor occurs ${count} times, not once; update the mutation or the source`)
+    }
+    await writeFile(path, source.replace(site.from, site.to))
+  }
+}
+
+/**
+ * Whether one named top-level test has its own `not ok` TAP row.
+ *
+ * A global `not ok` anywhere in the output is not enough: a sibling test
+ * failing must not make a passing evidence test look covered.
+ *
+ * @param {string} output TAP output.
+ * @param {string} name Exact test name.
+ * @returns {boolean} True when that test's own result is `not ok`.
+ */
+export function tapTestFailed(output, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`^not ok \\d+ - ${escaped}$`, 'm').test(output)
+}
+
+/**
+ * Run the evidence tests in the mutated copy and require every one to fail.
+ *
+ * @param {string} directory Copied repository root.
+ * @param {{ testFile: string, testNames: string[] }} evidence Evidence tests.
+ * @returns {{ status: number | null, output: string }} Child result.
+ */
+function runMutatedTests(directory, evidence) {
+  const pattern = evidence.testNames.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const result = spawnSync('node', [
+    '--test',
+    '--test-reporter=tap',
+    `--test-name-pattern=${pattern}`,
+    evidence.testFile,
+  ], { cwd: directory, encoding: 'utf8', env: childEnvironment(), timeout: 180_000 })
+  return { status: result.status, output: `${result.stdout ?? ''}\n${result.stderr ?? ''}` }
+}
+
+/**
+ * Prove one unit check's evidence test can fail under its documented mutation.
+ *
+ * @param {string} checkId Check id whose negative control is being executed.
+ * @returns {Promise<{ expectedFailure: string, detail: string }>} The matched fragment and the captured failure.
+ */
+export async function unitMutationControl(checkId) {
+  const { check, testFile, testNames } = checkAndEvidence(checkId)
+  const control = check.negativeControl
+  if (control?.kind !== 'unit-mutation') {
+    throw new Error(`${checkId}: negativeControl.kind must be unit-mutation`)
+  }
+  const mutation = MUTATIONS[checkId]
+  if (mutation === undefined) throw new Error(`${checkId}: no documented mutation in tests/acceptance/negative/support.mjs`)
+  const directory = await copyTree()
+  try {
+    await applyMutations(directory, mutation.sites)
+    const { status, output } = runMutatedTests(directory, { testFile, testNames })
+    if (status === 0) {
+      throw new Error(`${checkId}: the mutated copy passed; the evidence test does not detect: ${mutation.description}`)
+    }
+    const failed = testNames.filter((name) => tapTestFailed(output, name))
+    if (failed.length !== testNames.length) {
+      throw new Error(`${checkId}: ${testNames.length - failed.length} evidence test(s) did not go red under the mutation: ${output.slice(-3000)}`)
+    }
+    if (!output.includes(control.expectedFailure)) {
+      throw new Error(`${checkId}: the failure does not contain the declared fragment ${JSON.stringify(control.expectedFailure)}: ${output.slice(-3000)}`)
+    }
+    return { expectedFailure: control.expectedFailure, detail: mutation.description }
+  } finally {
+    await rm(dirname(directory), { recursive: true, force: true })
+  }
+}

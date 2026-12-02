@@ -30,15 +30,67 @@ export function parseToolPayload(resultText) {
 }
 
 /**
+ * The synthetic panel response an active fault injects, if any.
+ *
+ * The failure is answered at the harness's network edge, so a scenario sees the
+ * same non-2xx body it would see from a real failing host route.
+ *
+ * @param {object | null} fault Active fault descriptor.
+ * @param {string} method `GET` or `POST`.
+ * @param {string} path Panel route path.
+ * @param {object} [body] Request body.
+ * @returns {{ status: number, body: object } | undefined} The injected response, or undefined.
+ */
+function faultedPanelResponse(fault, method, path, body) {
+  const failure = fault?.panelFailure
+  if (!panelFailureMatches(failure, method, path, body)) return undefined
+  return {
+    status: failure.status,
+    body: {
+      ok: false,
+      error: { code: 'fault/injected', message: `injected ${failure.status} for ${path}` },
+    },
+  }
+}
+
+/**
+ * Whether a fault's panel-failure descriptor applies to this request.
+ *
+ * @param {{ path: string, body?: Record<string, unknown> } | undefined} failure Descriptor.
+ * @param {string} method Request method.
+ * @param {string} path Request path.
+ * @param {object} [body] Request body.
+ * @returns {boolean} True when the injected response replaces the real call.
+ */
+function panelFailureMatches(failure, method, path, body) {
+  if (failure === undefined || method !== 'POST' || failure.path !== path) return false
+  return injectedBodyMatches(failure.body, body)
+}
+
+/**
+ * Whether the request body carries every field the fault matches on.
+ *
+ * @param {Record<string, unknown> | undefined} expected Declared fields.
+ * @param {object} [body] Request body.
+ * @returns {boolean} True when no field is declared or every declared field equals the body value.
+ */
+function injectedBodyMatches(expected, body) {
+  if (expected === undefined) return true
+  return Object.entries(expected).every(([key, value]) => body?.[key] === value)
+}
+
+/**
  * @param {object} input
  * @param {string} input.scenarioId
  * @param {{path: string}} input.fixture
  * @param {object} [input.client] Already bound client; defaults to one created for `host`.
  * @param {object} input.host The `startDshHost` result; also the restart handle.
  * @param {object} input.model `startScriptedModel` result.
+ * @param {string | null} [input.faultId] Active negative-control fault id.
+ * @param {object | null} [input.fault] Active fault descriptor from `tests/e2e/support/faults.mjs`.
  * @returns {object} Helpers used by scenario modules.
  */
-export function createScenarioContext({ scenarioId, fixture, client, host, model }) {
+export function createScenarioContext({ scenarioId, fixture, client, host, model, faultId = null, fault = null }) {
   const checks = []
   const turns = createTurnLedger()
   // A client is bound to one host process, so the context owns that binding: a
@@ -64,8 +116,26 @@ export function createScenarioContext({ scenarioId, fixture, client, host, model
       return turns.run(name, options, operation)
     },
 
-    /** Record one passing check; a false claim fails the scenario. */
+    /** The active fault id, or null during a normal run. */
+    faultId,
+
+    /**
+     * Whether `id` is the fault the runner injected. A scenario uses this only
+     * at its documented injection point; the runner still verifies that the
+     * named check, and not another one, failed.
+     */
+    fault(id) {
+      return faultId === id
+    },
+
+    /**
+     * Record one named check. A check name is a stable evidence id, so a
+     * duplicate is a contract error rather than a second ledger row.
+     */
     check(name, condition, detail = '') {
+      if (checks.some((entry) => entry.name === name)) {
+        throw new Error(`${scenarioId}: duplicate check name ${JSON.stringify(name)}; a check name is a unique evidence id`)
+      }
       if (condition) {
         checks.push({ name, passed: true, detail })
         return
@@ -172,11 +242,11 @@ export function createScenarioContext({ scenarioId, fixture, client, host, model
     },
 
     panelGet(path) {
-      return currentClient.panelGet(path)
+      return faultedPanelResponse(fault, 'GET', path) ?? currentClient.panelGet(path)
     },
 
     panelPost(path, body) {
-      return currentClient.panelPost(path, body)
+      return faultedPanelResponse(fault, 'POST', path, body) ?? currentClient.panelPost(path, body)
     },
 
     /**
