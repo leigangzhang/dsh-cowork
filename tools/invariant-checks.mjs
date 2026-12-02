@@ -111,8 +111,9 @@ function namedReference(ref) {
 function namedEvidenceProblems(label, ref, ctx) {
   const parsed = namedReference(ref)
   if (parsed === null) {
-    return [`${label}: evidence ${ref} must be e2e:<scenario>#<check>; the scenario-level form is retired`]
+    return [`${label}: evidence ${ref} must be e2e:<scenario>#<check> or browser:<scenario>#<check>; the scenario-level form is retired`]
   }
+  if (parsed.lane === 'browser') return browserEvidenceProblems(label, ref, parsed, ctx)
   if (parsed.lane !== 'e2e') {
     return [`${label}: evidence ${ref} uses the ${parsed.lane} lane, which has no registered runner yet`]
   }
@@ -131,6 +132,33 @@ function namedEvidenceProblems(label, ref, ctx) {
 }
 
 /**
+ * Problems in one browser evidence reference.
+ *
+ * The scenario must be registered in `tests/browser/manifest.json`, and the
+ * named check must appear exactly once in that scenario's module source.
+ *
+ * @param {string} label Check or reproduction label.
+ * @param {string} ref Evidence reference.
+ * @param {{ id: string, check: string }} parsed Its parts.
+ * @param {object} ctx Browser scenario ids, environments, and static ledgers.
+ * @returns {string[]} Violations.
+ */
+function browserEvidenceProblems(label, ref, parsed, ctx) {
+  if (!ctx.browserIds.has(parsed.id)) {
+    return [`${label}: evidence ${ref} is not a scenario in tests/browser/manifest.json`]
+  }
+  const ledger = ctx.browserChecks.get(parsed.id)
+  if (ledger === undefined) {
+    return [`${label}: browser scenario ${parsed.id} has no check ledger`]
+  }
+  const count = ledger.names.get(parsed.check) ?? 0
+  if (count !== 1) {
+    return [`${label}: browser scenario ${parsed.id} declares check ${JSON.stringify(parsed.check)} ${count} times, but a passing check needs exactly one stable name`]
+  }
+  return []
+}
+
+/**
  * Problems where a check's declared environment disagrees with the scenario it
  * cites. Environment is part of the evidence identity, so a scenario moving to
  * another environment cannot leave a stale row behind.
@@ -144,8 +172,8 @@ function envAlignmentProblems(label, record, ctx) {
   const problems = []
   for (const ref of record.evidence) {
     const parsed = namedReference(ref)
-    if (parsed === null || parsed.lane !== 'e2e') continue
-    const scenarioEnv = ctx.scenarioEnvs.get(parsed.id)
+    if (parsed === null || (parsed.lane !== 'e2e' && parsed.lane !== 'browser')) continue
+    const scenarioEnv = (parsed.lane === 'browser' ? ctx.browserEnvs : ctx.scenarioEnvs).get(parsed.id)
     if (scenarioEnv !== undefined && record.env !== scenarioEnv) {
       problems.push(`${label}: env ${String(record.env)} must equal the ${parsed.id} scenario env ${scenarioEnv}`)
     }
@@ -204,9 +232,9 @@ function controlBodyProblems(label, control) {
  */
 function faultControlProblems(label, control, check, ctx) {
   if (!isNonEmptyString(control.fault)) return [`${label}: a fault negative control needs a registered fault id`]
-  return check.lane === 'transcript'
-    ? transcriptFaultProblems(label, control, check, ctx)
-    : e2eFaultProblems(label, control, check, ctx)
+  if (check.lane === 'transcript') return transcriptFaultProblems(label, control, check, ctx)
+  if (check.lane === 'browser') return browserFaultProblems(label, control, check, ctx)
+  return e2eFaultProblems(label, control, check, ctx)
 }
 
 /**
@@ -223,7 +251,29 @@ function e2eFaultProblems(label, control, check, ctx) {
   if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in tests/e2e/support/faults.mjs`]
   return [
     ...faultNameProblems(label, control, fault),
-    ...faultScenarioProblems(label, control, check, fault, ctx),
+    ...faultScenarioProblems(label, control, check, fault, ctx, 'e2e'),
+  ]
+}
+
+/**
+ * Problems in a browser fault control.
+ *
+ * The fault must be registered in `tests/browser/faults.mjs`, its scenario must
+ * be a manifest browser scenario the check cites, and its named check must be
+ * declared exactly once by that scenario's module.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} ctx Browser scenario ids, ledgers, and faults.
+ * @returns {string[]} Violations.
+ */
+function browserFaultProblems(label, control, check, ctx) {
+  const fault = ctx.browserFaults.get(control.fault)
+  if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in tests/browser/faults.mjs`]
+  return [
+    ...faultNameProblems(label, control, fault),
+    ...faultScenarioProblems(label, control, check, fault, ctx, 'browser'),
   ]
 }
 
@@ -251,16 +301,21 @@ function faultNameProblems(label, control, fault) {
  * @param {object} ctx Scenario environments and ledgers.
  * @returns {string[]} Violations.
  */
-function faultScenarioProblems(label, control, check, fault, ctx) {
+function faultScenarioProblems(label, control, check, fault, ctx, lane) {
+  const ledgerMap = lane === 'browser' ? ctx.browserChecks : ctx.scenarioChecks
+  const envMap = lane === 'browser' ? ctx.browserEnvs : ctx.scenarioEnvs
   const problems = []
-  if (!ctx.scenarioEnvs.has(fault.scenario)) {
+  if (!envMap.has(fault.scenario)) {
     problems.push(`${label}: fault ${control.fault} names unregistered scenario ${fault.scenario}`)
   }
-  const scenarios = check.evidence.map((ref) => namedReference(ref)?.id).filter((id) => id !== undefined)
+  const scenarios = check.evidence
+    .map((ref) => namedReference(ref))
+    .filter((parsed) => parsed !== null && parsed.lane === lane)
+    .map((parsed) => parsed.id)
   if (!scenarios.includes(fault.scenario)) {
-    problems.push(`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || 'no E2E scenario'}`)
+    problems.push(`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || `no ${lane} scenario`}`)
   }
-  const count = ctx.scenarioChecks.get(fault.scenario)?.names.get(fault.check) ?? 0
+  const count = ledgerMap.get(fault.scenario)?.names.get(fault.check) ?? 0
   if (count !== 1) {
     problems.push(`${label}: fault check ${JSON.stringify(fault.check)} is not declared exactly once by ${fault.scenario}`)
   }
@@ -691,6 +746,29 @@ function reproductionsProblems(id, reproductions, ids) {
 function rowsProblems(id, invariant, ids) {
   const checks = checksProblems(id, invariant.checks, ids)
   return addProblems(checks, reproductionsProblems(id, invariant.reproductions, ids))
+}
+
+// ---------------------------------------------------------------------------
+// lane coverage
+// ---------------------------------------------------------------------------
+
+/**
+ * Problems where a `ui` invariant has no browser-layer evidence.
+ *
+ * A `ui` promise is only proven in the real installed client; a unit, seam, or
+ * E2E reference never drives the rendered panel. Every such invariant therefore
+ * needs at least one `browser:` check or reproduction.
+ *
+ * @param {string} label Invariant label for messages.
+ * @param {object} invariant The invariant record.
+ * @returns {string[]} Violations.
+ */
+export function uiBrowserEvidenceProblems(label, invariant) {
+  if (!Array.isArray(invariant.reach) || !invariant.reach.includes('ui')) return []
+  const rows = [...(Array.isArray(invariant.checks) ? invariant.checks : []), ...(Array.isArray(invariant.reproductions) ? invariant.reproductions : [])]
+  const refs = rows.flatMap((row) => (Array.isArray(row?.evidence) ? row.evidence : []))
+  if (refs.some((ref) => typeof ref === 'string' && ref.startsWith('browser:'))) return []
+  return [`${label}: a ui invariant needs at least one browser: check or reproduction`]
 }
 
 export { rowsProblems }

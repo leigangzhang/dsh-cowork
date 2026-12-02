@@ -101,7 +101,9 @@
         "scripts/evidence/client-coverage.mjs",
         "scripts/evidence/dsh-host-session.mjs",
         "scripts/evidence/evidence-sanitize.mjs",
-        "tools/coverage-gaps.mjs"
+        "tools/coverage-gaps.mjs",
+        "tools/invariant-checks.mjs",
+        "tools/verify-invariants.mjs"
       ],
       "evidence": [
         "npm run build",
@@ -244,12 +246,14 @@
         "tests/acceptance/seams/**",
         "tests/acceptance/transcripts/**",
         "tests/acceptance/properties/**",
-        "scripts/evidence/transcripts.mjs"
+        "scripts/evidence/transcripts.mjs",
+        "tests/browser/**"
       ],
       "evidence": [
         "npm run check",
         "npm run check:self-test",
         "npm test",
+        "npm run test:browser",
         "npm run verify:negative",
         "npm run reproduce",
         "npm run transcripts:check",
@@ -510,8 +514,8 @@
         "data-ds-dark-theme",
         "ui-replication",
         "docs/handoff",
-        "\u590d\u523b",
-        "\u5bbf\u4e3b",
+        "复刻",
+        "宿主",
         "\\b[Hh]ost\\b",
         "\\bDSH\\b",
         "dsh-client"

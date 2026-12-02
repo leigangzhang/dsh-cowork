@@ -31,6 +31,8 @@ const SELF_TEST_FILES = new Map([
   ['src/client/panel.tsx', ''],
   ['docs/PLAN.md', ''],
   ['tests/fixture.mjs', `${SELF_TEST_FIXTURE_SOURCE}\n`],
+  ['tests/browser/fixtures.mjs', ''],
+  ['tests/browser/scenarios/panel.mjs', "check('the panel check', true)\n"],
 ])
 
 const SELF_TEST_SOURCE_FILES = ['src/client/panel.tsx', 'src/consumer.ts', 'src/feature/app.ts', 'src/producer.ts']
@@ -45,6 +47,14 @@ const SELF_TEST_ENVIRONMENTS = {
       reason: null,
       fixture: 'tests/fixture.mjs#createDefaultFixture',
       sources: ['docs/PLAN.md'],
+    },
+    {
+      id: 'browser',
+      fidelity: 'default',
+      description: 'real Chromium',
+      reason: null,
+      fixture: 'tests/fixture.mjs#createDefaultFixture',
+      sources: ['tests/browser/fixtures.mjs'],
     },
     {
       id: 'work',
@@ -71,6 +81,22 @@ const SELF_TEST_SCENARIO_CHECKS = new Map([
 
 const SELF_TEST_FAULTS = new Map([
   ['chain-fault', { id: 'chain-fault', scenario: 'chain', check: 'the chain check', description: 'the chain boundary is broken' }],
+])
+
+const SELF_TEST_BROWSER_MANIFEST = {
+  formatVersion: 1,
+  env: 'browser',
+  scenarios: [
+    { id: 'panel', module: 'tests/browser/scenarios/panel.mjs', phase: 'before-reload', env: 'browser', journeys: ['J-A'] },
+  ],
+}
+
+const SELF_TEST_BROWSER_CHECKS = new Map([
+  ['panel', { names: new Map([['the panel check', 1]]), problems: [] }],
+])
+
+const SELF_TEST_BROWSER_FAULTS = new Map([
+  ['panel-fault', { id: 'panel-fault', scenario: 'panel', check: 'the panel check', description: 'break the panel' }],
 ])
 
 const SELF_TEST_TRANSCRIPT_CLAIMS = new Map([['presets#role-tool-isolation', 1]])
@@ -152,9 +178,18 @@ const SELF_TEST_CATALOG = {
       decisions: [],
       sources: ['docs/PLAN.md'],
       journeys: ['J-A'],
-      reach: ['nonfunctional'],
+      reach: ['ui', 'nonfunctional'],
       status: 'holds',
       checks: [
+        {
+          id: 'b-browser',
+          lane: 'browser',
+          env: 'browser',
+          state: 'passing',
+          description: 'd',
+          evidence: ['browser:panel#the panel check'],
+          negativeControl: { kind: 'fault', fault: 'panel-fault', description: 'break the panel', expectedFailure: 'the panel check' },
+        },
         {
           id: 'b-unit',
           lane: 'unit',
@@ -210,6 +245,15 @@ const SELF_TEST_REPORT = {
       status: 'passing',
       evidence: ['e2e:chain#the chain check'],
       negativeControl: { kind: 'fault', fault: 'chain-fault', expectedFailure: 'the chain check', passed: true, evidence: 'the faulted run named the check' },
+    },
+    {
+      id: 'b-browser',
+      invariant: 'INV-B-1',
+      lane: 'browser',
+      env: 'browser',
+      status: 'passing',
+      evidence: ['browser:panel#the panel check'],
+      negativeControl: { kind: 'fault', fault: 'panel-fault', expectedFailure: 'the panel check', passed: true, evidence: 'the faulted browser run named the check' },
     },
     {
       id: 'b-unit',
@@ -305,6 +349,10 @@ export function syntheticInvariantContract(mutate = () => {}) {
     sourceFiles: [...SELF_TEST_SOURCE_FILES],
     scenarioChecks: new Map([...SELF_TEST_SCENARIO_CHECKS].map(([id, ledger]) => [id, structuredClone(ledger)])),
     faults: new Map([...SELF_TEST_FAULTS].map(([id, fault]) => [id, { ...fault }])),
+    browserManifest: structuredClone(SELF_TEST_BROWSER_MANIFEST),
+    browserChecks: new Map([...SELF_TEST_BROWSER_CHECKS].map(([id, ledger]) => [id, structuredClone(ledger)])),
+    browserLedgerProblems: [],
+    browserFaults: new Map([...SELF_TEST_BROWSER_FAULTS].map(([id, fault]) => [id, { ...fault }])),
     transcriptClaims: new Map(SELF_TEST_TRANSCRIPT_CLAIMS),
     transcriptFaults: new Map([...SELF_TEST_TRANSCRIPT_FAULTS].map(([id, fault]) => [id, { ...fault }])),
     evidence: structuredClone(SELF_TEST_REPORT),
@@ -326,6 +374,7 @@ export function syntheticInvariantContract(mutate = () => {}) {
  */
 export function invariantSelfTestCases() {
   const check = (input, invariant, index) => input.catalog.invariants[invariant].checks[index]
+  const workEnv = (input) => input.environments.environments.find((env) => env.id === 'work')
   const journey = (input) => input.journeys.journeys[0]
   const ledger = (input) => input.scenarioChecks.get('chain')
   return [
@@ -336,14 +385,14 @@ export function invariantSelfTestCases() {
     { name: 'environments: a bad fidelity is red', pattern: /fidelity pure must be one of default\|variant\|test-only/, mutate: (input) => { input.environments.environments[1].fidelity = 'pure' } },
     { name: 'environments: the default environment must be default fidelity', pattern: /the default environment must declare fidelity default/, mutate: (input) => { input.environments.environments[0].fidelity = 'variant' } },
     { name: 'environments: a missing default is red', pattern: /the default environment is not registered/, mutate: (input) => { input.environments.environments[0].id = 'fresh' } },
-    { name: 'environments: a duplicate id is red', pattern: /environment work: duplicate id/, mutate: (input) => { input.environments.environments.push(structuredClone(input.environments.environments[1])) } },
-    { name: 'environments: a variant environment needs its reason', pattern: /environment work: a variant or test-only environment must state its reason/, mutate: (input) => { input.environments.environments[1].reason = null } },
-    { name: 'environments: a null fixture needs its reason', pattern: /environment work: a null fixture needs a reason naming the step that adds it/, mutate: (input) => { input.environments.environments[1].fixture = null; input.environments.environments[1].reason = null } },
-    { name: 'environments: a missing fixture file is red', pattern: /environment work: fixture tests\/gone\.mjs does not exist/, mutate: (input) => { input.environments.environments[1].fixture = 'tests/gone.mjs#createFixture' } },
+    { name: 'environments: a duplicate id is red', pattern: /environment work: duplicate id/, mutate: (input) => { input.environments.environments.push(structuredClone(workEnv(input))) } },
+    { name: 'environments: a variant environment needs its reason', pattern: /environment work: a variant or test-only environment must state its reason/, mutate: (input) => { workEnv(input).reason = null } },
+    { name: 'environments: a null fixture needs its reason', pattern: /environment work: a null fixture needs a reason naming the step that adds it/, mutate: (input) => { workEnv(input).fixture = null; workEnv(input).reason = null } },
+    { name: 'environments: a missing fixture file is red', pattern: /environment work: fixture tests\/gone\.mjs does not exist/, mutate: (input) => { workEnv(input).fixture = 'tests/gone.mjs#createFixture' } },
     { name: 'environments: a fixture anchor must resolve to a FIXTURE_FACTORIES entry', pattern: /has no FIXTURE_FACTORIES entry named createGone/, mutate: (input) => { input.environments.environments[1].fixture = 'tests/fixture.mjs#createGone' } },
     { name: 'environments: a fixture path must own FIXTURE_FACTORIES', pattern: /does not own FIXTURE_FACTORIES/, mutate: (input) => { input.environments.environments[1].fixture = 'src/producer.ts#createWorkBranchFixture' } },
     { name: 'environments: a fixture may name only one anchor', pattern: /at most one # anchor/, mutate: (input) => { input.environments.environments[1].fixture = 'tests/fixture.mjs#createWorkBranchFixture#again' } },
-    { name: 'environments: a malformed fixture is red', pattern: /environment work: fixture must be a file path or null/, mutate: (input) => { input.environments.environments[1].fixture = 42 } },
+    { name: 'environments: a malformed fixture is red', pattern: /environment work: fixture must be a file path or null/, mutate: (input) => { workEnv(input).fixture = 42 } },
     { name: 'environments: a missing source file is red', pattern: /source tests\/gone\.mjs does not exist/, mutate: (input) => { input.environments.environments[1].sources = ['tests/gone.mjs'] } },
     { name: 'invariant: a duplicate invariant id is red', pattern: /duplicate invariant id/, mutate: (input) => { input.catalog.invariants[1].id = 'INV-A-1' } },
     { name: 'invariant: a malformed id is red', pattern: /id must match INV-/, mutate: (input) => { input.catalog.invariants[0].id = 'INVX' } },
@@ -369,7 +418,7 @@ export function invariantSelfTestCases() {
     { name: 'check: a missing evidence file is red', pattern: /evidence file tests\/gone\.test\.mjs does not exist/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/gone.test.mjs#a works'] } },
     { name: 'check: a test name nobody registers is red', pattern: /registers no test named "a work"/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/a.test.mjs#a work'] } },
     { name: 'check: a malformed evidence ref is red', pattern: /must be <test file>#<test name> or e2e:/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/a.test.mjs'] } },
-    { name: 'check: the scenario-level e2e form is retired', pattern: /must be e2e:<scenario>#<check>; the scenario-level form is retired/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:chain'] } },
+    { name: 'check: the scenario-level e2e form is retired', pattern: /must be e2e:<scenario>#<check> or browser:<scenario>#<check>; the scenario-level form is retired/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:chain'] } },
     { name: 'check: an unknown keyless scenario is red', pattern: /e2e:unknown#the chain check is not a keyless scenario/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:unknown#the chain check'] } },
     { name: 'check: a live scenario cannot be keyless evidence', pattern: /e2e:live-chain#the live check is not a keyless scenario/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:live-chain#the live check'] } },
     { name: 'check: a cited check must exist in the scenario ledger', pattern: /declares check "missing check" 0 times/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:chain#missing check'] } },
@@ -378,12 +427,19 @@ export function invariantSelfTestCases() {
     { name: 'check: a seam check needs both sides', pattern: /a seam check needs a producer module path/, mutate: (input) => { delete check(input, 0, 2).producer } },
     { name: 'check: a missing seam consumer is red', pattern: /consumer src\/gone\.ts does not exist/, mutate: (input) => { check(input, 0, 2).consumer = 'src/gone.ts' } },
     { name: 'check: a budget check needs its baseline', pattern: /needs baselineMs/, mutate: (input) => { check(input, 2, 0).baselineMs = {} } },
+    { name: 'browser: an unknown scenario is red', pattern: /browser:unknown#the panel check is not a scenario in tests\/browser\/manifest\.json/, mutate: (input) => { check(input, 1, 0).evidence = ['browser:unknown#the panel check'] } },
+    { name: 'browser: a missing browser check is red', pattern: /declares check "missing panel check" 0 times/, mutate: (input) => { check(input, 1, 0).evidence = ['browser:panel#missing panel check'] } },
+    { name: 'browser: env must equal the browser scenario env', pattern: /env default must equal the panel scenario env browser/, mutate: (input) => { check(input, 1, 0).env = 'default' } },
+    { name: 'browser: an unregistered browser fault is red', pattern: /not registered in tests\/browser\/faults\.mjs/, mutate: (input) => { input.browserFaults = new Map() } },
+    { name: 'browser: a ui invariant without browser evidence is red', pattern: /a ui invariant needs at least one browser: check or reproduction/, mutate: (input) => { input.catalog.invariants[1].checks = input.catalog.invariants[1].checks.filter((entry) => entry.lane !== 'browser') } },
+    { name: 'browser: a duplicated browser check name is red', pattern: /browser scenario panel/, mutate: (input) => { input.browserLedgerProblems = ['browser scenario panel: the module declares check name "x" 2 times'] } },
+    { name: 'browser: an unknown journey is red', pattern: /browser scenario panel: journey J-GONE is not in tests\/acceptance\/journeys\.json/, mutate: (input) => { input.browserManifest.scenarios[0].journeys = ['J-GONE'] } },
     { name: 'check: a zero budget target is red', pattern: /targetMs must be null or a positive number/, mutate: (input) => { check(input, 2, 0).targetMs = 0 } },
     { name: 'check: a passing check needs a negative control', pattern: /a passing check must declare a fault negativeControl/, mutate: (input) => { delete check(input, 0, 1).negativeControl } },
     { name: 'check: a missing check cannot carry a negative control', pattern: /only a passing check may declare a negativeControl/, mutate: (input) => { check(input, 0, 0).negativeControl = { kind: 'mutation', description: 'x', expectedFailure: 'y' } } },
     { name: 'check: a negative control needs its failure fragment', pattern: /negativeControl needs an expectedFailure fragment/, mutate: (input) => { check(input, 1, 0).negativeControl = { kind: 'mutation', description: 'x' } } },
-    { name: 'check: a negative control kind must match its lane', pattern: /a unit check needs negativeControl.kind mutation/, mutate: (input) => { check(input, 1, 0).negativeControl.kind = 'fault' } },
-    { name: 'check: a unit negative control needs its mutation test', pattern: /a mutation negative control needs tests\/acceptance\/negative\/b-gone\.test\.mjs/, mutate: (input) => { check(input, 1, 0).id = 'b-gone' } },
+    { name: 'check: a negative control kind must match its lane', pattern: /a unit check needs negativeControl.kind mutation/, mutate: (input) => { check(input, 1, 1).negativeControl.kind = 'fault' } },
+    { name: 'check: a unit negative control needs its mutation test', pattern: /a mutation negative control needs tests\/acceptance\/negative\/b-gone\.test\.mjs/, mutate: (input) => { check(input, 1, 1).id = 'b-gone' } },
     { name: 'check: a seam passing check needs a mutation control', pattern: /a seam check needs negativeControl.kind mutation/, mutate: (input) => { check(input, 0, 3).negativeControl.kind = 'fault' } },
     { name: 'check: a seam passing check without any control is red', pattern: /a passing check must declare a mutation negativeControl/, mutate: (input) => { delete check(input, 0, 3).negativeControl } },
     { name: 'check: a mutation control needs its meta test', pattern: /a mutation negative control needs tests\/acceptance\/negative\/a-seam-gone\.test\.mjs/, mutate: (input) => { check(input, 0, 3).id = 'a-seam-gone' } },
@@ -406,7 +462,7 @@ export function invariantSelfTestCases() {
     { name: 'status: an unverified invariant needs a nextAction', pattern: /unverified invariant needs a nextAction/, mutate: (input) => { delete input.catalog.invariants[2].nextAction } },
     { name: 'status: an unverified invariant needs an unproven check', pattern: /must name at least one missing or blocked check/, mutate: (input) => { input.catalog.invariants[2].checks = [structuredClone(input.catalog.invariants[1].checks[0])] } },
     { name: 'status: a check must run in a default fidelity environment', pattern: /no check runs in a default fidelity environment/, mutate: (input) => { for (const entry of input.catalog.invariants[0].checks) entry.env = 'work' } },
-    { name: 'status: holds needs proof from a default fidelity environment', pattern: /no check runs in a default fidelity environment/, mutate: (input) => { check(input, 1, 0).env = 'work' } },
+    { name: 'status: holds needs proof from a default fidelity environment', pattern: /no check runs in a default fidelity environment/, mutate: (input) => { check(input, 1, 1).env = 'work'; check(input, 1, 0).env = 'work' } },
     { name: 'reproduction: a bad lane is red', pattern: /reproduction:r1: lane smoke is not allowed/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'smoke', env: 'default', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
     { name: 'reproduction: a missing expectedFailure is red', pattern: /expectedFailure is required/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'unit', env: 'default', description: 'd', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
     { name: 'reproduction: an unknown env is red', pattern: /env nowhere is not registered/, mutate: (input) => { input.catalog.invariants[0].reproductions = [{ id: 'r1', lane: 'unit', env: 'nowhere', description: 'd', expectedFailure: 'f', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] }] } },
@@ -417,7 +473,7 @@ export function invariantSelfTestCases() {
     { name: 'journey: a path outside src is red', pattern: /path docs\/PLAN\.md must be under src\//, mutate: (input) => { journey(input).paths = ['docs/PLAN.md'] } },
     { name: 'journey: the catch-all path is red', pattern: /is the catch-all glob/, mutate: (input) => { journey(input).paths = ['src/**'] } },
     { name: 'journey: a path matching nothing is red', pattern: /path src\/gone\/\*\* matches no product source file/, mutate: (input) => { journey(input).paths = [...journey(input).paths, 'src/gone/**'] } },
-    { name: 'journey: an unregistered required env is red', pattern: /required env browser is not registered/, mutate: (input) => { journey(input).requiredEnvs = ['browser'] } },
+    { name: 'journey: an unregistered required env is red', pattern: /required env unregistered-env is not registered/, mutate: (input) => { journey(input).requiredEnvs = ['unregistered-env'] } },
     { name: 'journey: a missing source is red', pattern: /source docs\/gone\.md does not exist/, mutate: (input) => { journey(input).source = 'docs/gone.md' } },
     { name: 'journey: an unknown invariant is red', pattern: /invariant INV-GONE-1 is not in tests\/acceptance\/invariants\.json/, mutate: (input) => { journey(input).invariants = ['INV-GONE-1'] } },
     { name: 'journey: the back-link must exist on both sides', pattern: /does not list this invariant back/, mutate: (input) => { journey(input).invariants = journey(input).invariants.filter((id) => id !== 'INV-B-1') } },

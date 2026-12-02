@@ -651,4 +651,34 @@ function journeyList(journeys) {
   return journeyShape(journeys) ? journeys.journeys : []
 }
 
-export { coreJourneyEvidenceProblems, coverageProblems, environmentProblems, journeyList, journeysProblems, manifestJourneyProblems }
+/**
+ * Problems where a browser manifest scenario names an unknown journey.
+ *
+ * Browser scenarios are journey evidence, so an id that is not in
+ * `tests/acceptance/journeys.json` cannot be counted for any journey.
+ *
+ * @param {object} manifest Parsed `tests/browser/manifest.json`.
+ * @param {Set<string>} knownJourneys Journey ids declared by the journey catalog.
+ * @returns {string[]} Violations.
+ */
+export function browserJourneyProblems(manifest, knownJourneys) {
+  const problems = []
+  for (const scenario of manifest?.scenarios ?? []) {
+    if (scenario?.id === undefined || !Array.isArray(scenario.journeys)) continue
+    for (const journey of scenario.journeys) {
+      if (!knownJourneys.has(journey)) {
+        problems.push(`browser scenario ${scenario.id}: journey ${String(journey)} is not in tests/acceptance/journeys.json`)
+      }
+    }
+  }
+  return problems
+}
+
+export {
+  coreJourneyEvidenceProblems,
+  coverageProblems,
+  environmentProblems,
+  journeyList,
+  journeysProblems,
+  manifestJourneyProblems,
+}

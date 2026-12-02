@@ -11,6 +11,9 @@
  *   runtime failure because the test asserts it).
  * - e2e: the scenario passes and the fragment appears in the cited check's
  *   captured detail, which is the tool failure the scenario observes.
+ * - browser: one Chromium scenario run reports the cited named check as passing
+ *   with the fragment in its detail. A release recording passes its full-lane
+ *   run file through `COWORK_BROWSER_RUN_JSON`, so the browser lane runs once.
  * - transcript: the real-host capture ran and the cited claim failed with a
  *   detail that contains the declared fragment. One capture serves every
  *   transcript reproduction in the run.
@@ -21,6 +24,10 @@
  *
  * Usage:
  *   node tests/acceptance/reproductions/index.mjs [--check <id>]... [--list] [--json <path>] [--out-dir <dir>]
+ *
+ * A browser reproduction also honours `COWORK_BROWSER_RUN_JSON`: when the
+ * release recorder already ran the browser lane, that run file is reused
+ * instead of booting a second host and Chromium.
  */
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -160,6 +167,150 @@ function reproductionCheckMatches(scenario, ref, expectedFailure) {
   return String(check.detail).includes(expectedFailure)
 }
 
+/** One browser run file per scenario; a shared release run serves every citation. */
+const browserRunCache = new Map()
+
+/**
+ * Split one browser evidence reference.
+ *
+ * @param {string} ref `browser:<scenario>#<check>` reference.
+ * @returns {{ scenario: string, name: string } | null} Its parts, or null when malformed.
+ */
+function browserRefParts(ref) {
+  const parsed = /^browser:([^#]+)#(.+)$/.exec(ref)
+  if (parsed === null) return null
+  return { scenario: parsed[1], name: parsed[2] }
+}
+
+/**
+ * The run file that measured one browser scenario.
+ *
+ * The release recorder writes the full-lane run file and passes its path in
+ * `COWORK_BROWSER_RUN_JSON`; a standalone reproduction run boots one targeted
+ * scenario instead. Either way the parsed summary is cached by scenario id.
+ *
+ * @param {string} scenarioId Browser manifest scenario id.
+ * @returns {{ summary: object } | { error: string }} The parsed run or a failure.
+ */
+function browserRunFor(scenarioId) {
+  const cached = browserRunCache.get(scenarioId)
+  if (cached !== undefined) return cached
+  const shared = process.env.COWORK_BROWSER_RUN_JSON
+  const outcome = shared === undefined ? targetedBrowserOutcome(scenarioId) : sharedBrowserOutcome(shared)
+  browserRunCache.set(scenarioId, outcome)
+  return outcome
+}
+
+/**
+ * Load the full-lane run file the release recorder passed through.
+ *
+ * @param {string} path Run file path.
+ * @returns {{ summary: object } | { error: string }} The parsed run or a failure.
+ */
+function sharedBrowserOutcome(path) {
+  try {
+    return { summary: JSON.parse(readFileSync(path, 'utf8')) }
+  } catch (error) {
+    return { error: `the shared browser run file ${path} is unreadable: ${String(error)}` }
+  }
+}
+
+/**
+ * Boot one targeted browser scenario for a standalone reproduction run.
+ *
+ * @param {string} scenarioId Browser manifest scenario id.
+ * @returns {{ summary: object } | { error: string }} The parsed run or a failure.
+ */
+function targetedBrowserOutcome(scenarioId) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-repro-browser-'))
+  const outPath = join(directory, 'run.json')
+  try {
+    const { exitCode, output } = run('node', ['scripts/evidence/browser-panel.mjs', '--scenario', scenarioId, '--json', outPath])
+    if (exitCode !== 0) return { error: `the browser evidence scenario no longer passes: ${output.slice(-1500)}` }
+    return { summary: JSON.parse(readFileSync(outPath, 'utf8')) }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/** A reproduction result that did not reproduce the wrong behaviour. */
+function browserFailure(evidence) {
+  return { passed: false, matched: false, evidence }
+}
+
+/**
+ * The single browser scenario and its cited refs.
+ *
+ * @param {object} reproduction Reproduction record.
+ * @returns {{ error: string } | { refs: object[], scenario: string }} Parsed refs or a refusal.
+ */
+function parsedBrowserRefs(reproduction) {
+  const refs = reproduction.evidence.map(browserRefParts)
+  if (refs.some((ref) => ref === null)) return { error: 'browser evidence must be browser:<scenario>#<check>' }
+  const scenarios = [...new Set(refs.map((ref) => ref.scenario))]
+  if (scenarios.length !== 1) return { error: `one reproduction must cite one browser scenario, found ${scenarios.join(', ')}` }
+  return { refs, scenario: scenarios[0] }
+}
+
+/**
+ * The recorded scenario, or a refusal when the run did not cover it.
+ *
+ * @returns {{ error: string } | { scenario: object }} The scenario record.
+ */
+function browserScenarioOf(summary, scenarioId) {
+  const scenario = (summary.scenarios ?? []).find((entry) => entry.id === scenarioId)
+  if (scenario === undefined) return { error: `the browser run reported no scenario ${scenarioId}` }
+  return { scenario }
+}
+
+/**
+ * The scenario's own failure, or a refusal.
+ *
+ * @returns {{ error: string } | { scenario: object }} The clean scenario.
+ */
+function browserScenarioChecks(scenario) {
+  const failed = scenario.checks.find((check) => check.passed !== true)
+  if (failed === undefined) return { scenario }
+  return { error: `the browser scenario failed check ${JSON.stringify(failed.name)}: ${failed.detail}` }
+}
+
+/**
+ * Whether every cited check passed with the expected fragment.
+ *
+ * @returns {{ passed: boolean, matched: boolean, evidence: string }} The reproduction result.
+ */
+function browserCheckVerdict(scenario, parsed, expectedFailure) {
+  const mismatch = parsed.refs.find((ref) => !reproductionCheckMatches(scenario, { name: ref.name }, expectedFailure))
+  if (mismatch !== undefined) {
+    return { passed: true, matched: false, evidence: `browser check ${JSON.stringify(mismatch.name)} does not pass with the fragment ${JSON.stringify(expectedFailure)}` }
+  }
+  return { passed: true, matched: true, evidence: 'the browser scenario passes and the named check captured the failure fragment' }
+}
+
+/** Judge one parsed browser reproduction against its run. */
+function browserRunOutcome(parsed, expectedFailure) {
+  const run = browserRunFor(parsed.scenario)
+  if (run.error !== undefined) return browserFailure(run.error)
+  const found = browserScenarioOf(run.summary, parsed.scenario)
+  if (found.error !== undefined) return browserFailure(found.error)
+  const clean = browserScenarioChecks(found.scenario)
+  if (clean.error !== undefined) return browserFailure(clean.error)
+  return browserCheckVerdict(clean.scenario, parsed, expectedFailure)
+}
+
+/**
+ * Execute one browser reproduction.
+ *
+ * @param {object} reproduction Reproduction record.
+ * @returns {{ passed: boolean, matched: boolean, evidence: string }} Result.
+ */
+function browserReproduction(reproduction) {
+  const parsed = parsedBrowserRefs(reproduction)
+  return parsed.error === undefined
+    ? browserRunOutcome(parsed, reproduction.expectedFailure)
+    : browserFailure(parsed.error)
+}
+
 /** The one transcript capture this run reuses, or undefined before it runs. */
 let transcriptCache
 
@@ -240,6 +391,7 @@ const REPRODUCTION_RUNNERS = {
   unit: unitReproduction,
   seam: unitReproduction,
   'keyless-e2e': e2eReproduction,
+  browser: browserReproduction,
   transcript: transcriptReproduction,
 }
 
@@ -334,6 +486,7 @@ function listReproductions(rows) {
 
 function main() {
   const values = parseAcceptanceArgs()
+  if (values.browserRun !== undefined) process.env.COWORK_BROWSER_RUN_JSON = values.browserRun
   if (usageOrList(values)) return
   runSelected(values)
 }
@@ -346,7 +499,7 @@ function main() {
  */
 function usageOrList(values) {
   if (values.help) {
-    console.log('usage: node tests/acceptance/reproductions/index.mjs [--check <id>]... [--list] [--json <path>]')
+    console.log('usage: node tests/acceptance/reproductions/index.mjs [--check <id>]... [--list] [--json <path>] [--browser-run <path>]')
     return true
   }
   if (values.list) {

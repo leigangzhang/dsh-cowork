@@ -22,9 +22,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 export const ACCEPTANCE_ROOT = resolve(here, '../../..')
 
 /**
- * The shared `--check`, `--list`, `--json`, and `--help` option surface.
+ * The shared `--check`, `--list`, `--json`, `--browser-run`, and `--help`
+ * option surface. Only the reproduction runner reads `--browser-run`; the other
+ * commands accept it so the release recorder can pass one run file through.
  *
- * @returns {{ check?: string[], list: boolean, json?: string, help: boolean }} Parsed values.
+ * @returns {{ check?: string[], list: boolean, json?: string, browserRun?: string, help: boolean }} Parsed values.
  */
 export function parseAcceptanceArgs() {
   const { values } = parseArgs({
@@ -32,6 +34,7 @@ export function parseAcceptanceArgs() {
       check: { type: 'string', multiple: true },
       list: { type: 'boolean', default: false },
       json: { type: 'string' },
+      'browser-run': { type: 'string' },
       help: { type: 'boolean', default: false },
     },
     strict: true,

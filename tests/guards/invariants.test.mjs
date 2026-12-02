@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from '../../tools/invariant-catalog.mjs'
 import { registersTest } from '../../tools/invariant-rules.mjs'
 import { scenarioCheckLedger } from '../e2e/support/checks.mjs'
+import { scenarioCheckLedger as browserCheckLedger } from '../browser/support/checks.mjs'
 import { FAULTS } from '../e2e/support/faults.mjs'
+import { BROWSER_FAULTS } from '../browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../acceptance/transcripts/faults.mjs'
 import { transcriptClaimCounts, transcriptClaimRegistry } from '../acceptance/transcripts/suites.mjs'
 import {
@@ -67,6 +69,8 @@ function noteRecords() {
 /** The real repository contract, assembled the same way the CLI assembles it. */
 function repositoryInput() {
   const manifest = JSON.parse(read('tests/e2e/manifest.json'))
+  const browserManifest = JSON.parse(read('tests/browser/manifest.json'))
+  const browser = browserCheckLedger({ scenarios: browserManifest.scenarios, readText: read })
   let evidence = null
   try {
     evidence = JSON.parse(read('tests/acceptance/evidence/release.json'))
@@ -81,6 +85,10 @@ function repositoryInput() {
     manifest,
     scenarioChecks: scenarioCheckLedger({ scenarioIds: manifest.scenarios.map((scenario) => scenario.id), readText: read }).ledger,
     faults: FAULTS,
+    browserManifest,
+    browserChecks: browser.ledger,
+    browserLedgerProblems: browser.problems,
+    browserFaults: BROWSER_FAULTS,
     transcriptClaims: transcriptClaimCounts(),
     transcriptFaults: TRANSCRIPT_FAULTS,
     evidence,

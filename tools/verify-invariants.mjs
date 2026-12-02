@@ -19,7 +19,9 @@ import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from './invariant-catalog.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
 import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
+import { browserManifestProblems, scenarioCheckLedger as browserCheckLedger } from '../tests/browser/support/checks.mjs'
 import { FAULTS } from '../tests/e2e/support/faults.mjs'
+import { BROWSER_FAULTS } from '../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../tests/acceptance/transcripts/faults.mjs'
 import { transcriptClaimCounts, transcriptClaimRegistry } from '../tests/acceptance/transcripts/suites.mjs'
 
@@ -28,6 +30,7 @@ const CATALOG = 'tests/acceptance/invariants.json'
 const JOURNEYS = 'tests/acceptance/journeys.json'
 const ENVIRONMENTS = 'tests/acceptance/environments.json'
 const MANIFEST = 'tests/e2e/manifest.json'
+const BROWSER_MANIFEST = 'tests/browser/manifest.json'
 const EVIDENCE = 'tests/acceptance/evidence/release.json'
 const NOTE_TEMPLATES = ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md']
 
@@ -110,6 +113,19 @@ function scenarioLedger(manifest) {
   return scenarioCheckLedger({ scenarioIds, readText: read })
 }
 
+/**
+ * The static check ledger of every browser manifest scenario.
+ *
+ * A browser scenario module path lives in the manifest; a dynamic check name is
+ * a problem, not a silently missing entry.
+ *
+ * @param {object} manifest Parsed `tests/browser/manifest.json`.
+ * @returns {{ ledger: Map<string, { names: Map<string, number>, problems: string[] }>, problems: string[] }} Ledger by scenario id.
+ */
+function browserLedger(manifest) {
+  return browserCheckLedger({ scenarios: manifest.scenarios ?? [], readText: read })
+}
+
 /** The recorded release evidence, or null when the file is absent. */
 function readEvidence() {
   try {
@@ -123,6 +139,8 @@ function readEvidence() {
 function contractProblems() {
   const manifest = readJson(MANIFEST)
   const ledger = scenarioLedger(manifest)
+  const browserManifest = readJson(BROWSER_MANIFEST)
+  const browser = browserLedger(browserManifest)
   const input = {
     catalog: readJson(CATALOG),
     journeys: readJson(JOURNEYS),
@@ -136,6 +154,10 @@ function contractProblems() {
     scenarioChecks: ledger.ledger,
     scenarioLedgerProblems: ledger.problems,
     faults: FAULTS,
+    browserManifest,
+    browserChecks: browser.ledger,
+    browserLedgerProblems: [...browser.problems, ...browserManifestProblems(browserManifest, browser.ledger)],
+    browserFaults: BROWSER_FAULTS,
     transcriptClaims: transcriptClaimCounts(),
     transcriptFaults: TRANSCRIPT_FAULTS,
     evidence: readEvidence(),

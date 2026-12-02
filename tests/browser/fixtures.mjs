@@ -16,6 +16,9 @@ export const BROWSER_TOPICS = Object.freeze({
   inbox: 'session-browser-inbox',
   authDeny: 'session-browser-auth-deny',
   authAllow: 'session-browser-auth-allow',
+  archive: 'session-browser-archive',
+  refresh: 'session-browser-refresh',
+  actor: 'session-browser-actor',
 })
 
 /** The seeded work item the browser scenarios open by stable id. */
@@ -45,6 +48,8 @@ export const BROWSER_REQUESTS = Object.freeze({
   planRevise: 'req-browser-plan-revise',
   planApprove: 'req-browser-plan-approve',
   error: 'req-browser-error',
+  refresh: 'req-browser-refresh',
+  actor: 'req-browser-actor',
 })
 
 const REVIEW_PAYLOAD = {
@@ -180,6 +185,48 @@ export async function seedBrowserProject(repoPath, masterSessionId) {
       lastActiveAt: recent,
     }),
     makeTopic({
+      topicId: BROWSER_TOPICS.refresh,
+      title: '浏览器刷新主题',
+      status: 'active',
+      blocked: true,
+      blockedReason: 'authorization',
+      blockedFromStatus: 'active',
+      blockedAt: recent,
+      authorization: {
+        requestId: BROWSER_REQUESTS.refresh,
+        summary: AUTH_PAYLOAD.summary,
+        requestedAt: recent,
+      },
+      digest: '等待用户处理刷新请求',
+      updatedAt: recent,
+      lastActiveAt: recent,
+    }),
+    makeTopic({
+      topicId: BROWSER_TOPICS.actor,
+      title: '浏览器操作者主题',
+      status: 'active',
+      blocked: true,
+      blockedReason: 'authorization',
+      blockedFromStatus: 'active',
+      blockedAt: recent,
+      authorization: {
+        requestId: BROWSER_REQUESTS.actor,
+        summary: AUTH_PAYLOAD.summary,
+        requestedAt: recent,
+      },
+      digest: '等待用户处理操作者请求',
+      updatedAt: recent,
+      lastActiveAt: recent,
+    }),
+    makeTopic({
+      topicId: BROWSER_TOPICS.archive,
+      title: '浏览器归档主题',
+      status: 'active',
+      digest: '带回滚前未合并的工作项',
+      updatedAt: recent,
+      lastActiveAt: recent,
+    }),
+    makeTopic({
       topicId: BROWSER_TOPICS.resolved,
       title: '浏览器已解决主题',
       status: 'resolved',
@@ -192,7 +239,21 @@ export async function seedBrowserProject(repoPath, masterSessionId) {
   ]
   const byId = new Map(topics.map(entry => [entry.topicId, entry]))
   const seed = makeSeedProject({ clock: () => now })
-  const store = await seed(repoPath, topics, { master: masterSessionId })
+  // The archive journey needs a topic that still owns a reviewing work item;
+  // the panel resolves it without a confirmation (H11). The record stays in the
+  // index so the seam test and this fixture describe the same state.
+  const reviewingWorkItem = {
+    workItemId: 'wi-browser-archive',
+    topicId: BROWSER_TOPICS.archive,
+    path: join(repoPath, '.dsh-cowork', 'workitems', 'wi-browser-archive'),
+    branch: 'cowork/wi-browser-archive',
+    baseCommit: null,
+    headCommit: null,
+    status: 'reviewing',
+    createdAt: recent,
+    updatedAt: recent,
+  }
+  const store = await seed(repoPath, topics, { master: masterSessionId, workItems: [reviewingWorkItem] })
   const inboxTopic = byId.get(BROWSER_TOPICS.inbox) ?? topics[1]
   const seedRequest = makeSeedRequest({ now, topic: inboxTopic, projectId: 'browser-fixture' })
   const requestSpecs = [
@@ -206,6 +267,8 @@ export async function seedBrowserProject(repoPath, masterSessionId) {
     { id: BROWSER_REQUESTS.planRevise, kind: 'plan', payload: PLAN_PAYLOAD, topicId: BROWSER_TOPICS.inbox },
     { id: BROWSER_REQUESTS.planApprove, kind: 'plan', payload: PLAN_PAYLOAD, topicId: BROWSER_TOPICS.inbox },
     { id: BROWSER_REQUESTS.error, kind: 'authorization', payload: AUTH_PAYLOAD, topicId: BROWSER_TOPICS.inbox },
+    { id: BROWSER_REQUESTS.refresh, kind: 'authorization', payload: AUTH_PAYLOAD, topicId: BROWSER_TOPICS.refresh },
+    { id: BROWSER_REQUESTS.actor, kind: 'authorization', payload: AUTH_PAYLOAD, topicId: BROWSER_TOPICS.actor },
   ]
   for (const spec of requestSpecs) {
     await seedRequest(repoPath, store, {

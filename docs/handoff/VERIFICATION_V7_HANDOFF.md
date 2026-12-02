@@ -2,19 +2,19 @@
 
 - 日期：2026-12-02
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-02-browser-product-journeys](../../.agents/notes/proposed/testing/2026-12-02-browser-product-journeys.md)
+- 决策记录：[2026-12-02-browser-product-journeys](../../.agents/notes/implemented/testing/2026-12-02-browser-product-journeys.md)
 - 上一阶段：[V5 结果](VERIFICATION_V5_RESULT.md) · [V5 决策](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md)
 - 起始分支：`agent/verification-v6-v8-scaffold`（含本交接与 V6/V7/V8 提案）；执行时从它创建 `agent/verification-v7-browser`
 - 基线：`main` `a687cda`（PR #108 合并后的最新 main）
 - 产出：V7 代码与文档改动、`docs/handoff/VERIFICATION_V7_RESULT.md`、迁移到 `implemented/testing/` 的 V7 决策记录
 - 并行关系：V7 与 [V6](VERIFICATION_V6_HANDOFF.md)、[V8](VERIFICATION_V8_HANDOFF.md) 可并行实现；三者串行审查与合并
 
-本文件只拥有 V7 的执行顺序、文件边界、停点和检查；承诺与验收以[决策提案](../../.agents/notes/proposed/testing/2026-12-02-browser-product-journeys.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V7 为准。
+本文件只拥有 V7 的执行顺序、文件边界、停点和检查；承诺与验收以[决策记录](../../.agents/notes/implemented/testing/2026-12-02-browser-product-journeys.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V7 为准。
 
 ## 开始前
 
 1. 拿到本分支后，确认提案与交接提交是当前 HEAD 的祖先；在它之上创建 `agent/verification-v7-browser`。
-2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V7、V3（证据与负控）、[V7 提案](../../.agents/notes/proposed/testing/2026-12-02-browser-product-journeys.md)、[V5 结果](VERIFICATION_V5_RESULT.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[旅程目录](../../tests/acceptance/journeys.json)、[环境登记](../../tests/acceptance/environments.json)、[browser lane](../../scripts/evidence/browser-panel.mjs)、[浏览器场景](../../tests/browser/scenarios.mjs)、[浏览器 fixture](../../tests/browser/fixtures.mjs)、[browser 证据](../../scripts/evidence/browser-evidence.mjs)、[client 覆盖](../../scripts/evidence/client-coverage.mjs)、[layered coverage](../../scripts/evidence/coverage-layered.mjs)、[证据规则](../../tools/invariant-evidence.mjs)、[testing.md](../testing.md)、[UI 评审规则](../ui/review.md)、[client-ui-ux skill](../../.agents/skills/client-ui-ux/SKILL.md)。
+2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V7、V3（证据与负控）、[V7 决策](../../.agents/notes/implemented/testing/2026-12-02-browser-product-journeys.md)、[V5 结果](VERIFICATION_V5_RESULT.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[旅程目录](../../tests/acceptance/journeys.json)、[环境登记](../../tests/acceptance/environments.json)、[browser lane](../../scripts/evidence/browser-panel.mjs)、[浏览器场景](../../tests/browser/scenarios.mjs)、[浏览器 fixture](../../tests/browser/fixtures.mjs)、[browser 证据](../../scripts/evidence/browser-evidence.mjs)、[client 覆盖](../../scripts/evidence/client-coverage.mjs)、[layered coverage](../../scripts/evidence/coverage-layered.mjs)、[证据规则](../../tools/invariant-evidence.mjs)、[testing.md](../testing.md)、[UI 评审规则](../ui/review.md)、[client-ui-ux skill](../../.agents/skills/client-ui-ux/SKILL.md)。
 3. 运行 `npm run change-scope -- --base a687cda` 与 `npm run gate-artifact -- --base a687cda`，确认起始分支只多了 V6/V7/V8 的提案与交接。
 4. 确认本机有 `dsh` 与 Chromium：`node_modules/.bin/playwright install chromium` 只在确实缺浏览器时执行；缺任一依赖时按 blocked 报告，不以 skip 算绿。
 5. 建立基线：`npm run build`、`npm run test:browser`、`npm run test:coverage:layered -- --base a687cda`；记录当前页面错误、场景数与覆盖摘要。
