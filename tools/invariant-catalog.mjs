@@ -543,6 +543,8 @@ function invariantsProblems(invariants, ids) {
  * @param {(path: string) => string} input.readText Repo-relative file reader.
  * @param {Map<string, { names: Map<string, number>, problems: string[] }>} input.scenarioChecks Static check ledger by keyless scenario id.
  * @param {Map<string, { scenario: string, check: string }>} input.faults Registered keyless E2E faults.
+ * @param {Map<string, number>} [input.transcriptClaims] Transcript claim counts by `suite#claim`.
+ * @param {Map<string, { suite: string, claim: string, description: string }>} [input.transcriptFaults] Registered transcript faults.
  * @param {string[]} [input.scenarioLedgerProblems] Dynamic or duplicated check names found while scanning scenario sources.
  * @param {object|null} input.evidence Parsed `tests/acceptance/evidence/release.json`, or null when absent.
  * @param {string[]} [input.rawTexts] Texts whose `failing-expected` mentions are red.
@@ -561,6 +563,8 @@ export function invariantCatalogProblems({
   scenarioChecks,
   scenarioLedgerProblems = [],
   faults,
+  transcriptClaims = new Map(),
+  transcriptFaults = new Map(),
   evidence,
   rawTexts = [],
 }) {
@@ -576,6 +580,8 @@ export function invariantCatalogProblems({
     scenarioEnvs: scenarioEnvironments(manifest),
     scenarioChecks,
     faults,
+    transcriptClaims,
+    transcriptFaults,
     evidence,
     envIds: env.ids,
     defaultEnvIds: env.defaultIds,

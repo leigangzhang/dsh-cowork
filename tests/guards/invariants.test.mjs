@@ -7,6 +7,8 @@ import { invariantCatalogProblems } from '../../tools/invariant-catalog.mjs'
 import { registersTest } from '../../tools/invariant-rules.mjs'
 import { scenarioCheckLedger } from '../e2e/support/checks.mjs'
 import { FAULTS } from '../e2e/support/faults.mjs'
+import { TRANSCRIPT_FAULTS } from '../acceptance/transcripts/faults.mjs'
+import { transcriptClaimCounts, transcriptClaimRegistry } from '../acceptance/transcripts/suites.mjs'
 import {
   invariantSelfTestCases,
   syntheticInvariantContract,
@@ -79,6 +81,8 @@ function repositoryInput() {
     manifest,
     scenarioChecks: scenarioCheckLedger({ scenarioIds: manifest.scenarios.map((scenario) => scenario.id), readText: read }).ledger,
     faults: FAULTS,
+    transcriptClaims: transcriptClaimCounts(),
+    transcriptFaults: TRANSCRIPT_FAULTS,
     evidence,
     notes: noteRecords(),
     templates: ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md']
@@ -91,7 +95,7 @@ function repositoryInput() {
 }
 
 test('the repository verification contract is green', () => {
-  assert.deepEqual(invariantCatalogProblems(repositoryInput()), [])
+  assert.deepEqual([...transcriptClaimRegistry().problems, ...invariantCatalogProblems(repositoryInput())], [])
 })
 
 test('the unmutated synthetic contract is green', () => {

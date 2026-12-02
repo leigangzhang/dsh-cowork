@@ -36,7 +36,7 @@ const CHECK = {
   state: 'passing',
   description: 'd',
   evidence: ['tests/a.test.mjs#a works'],
-  negativeControl: { kind: 'unit-mutation', description: 'd', expectedFailure: 'a works' },
+  negativeControl: { kind: 'mutation', description: 'd', expectedFailure: 'a works' },
 }
 const SYNTHETIC_CATALOG = {
   invariants: [
@@ -78,7 +78,7 @@ const REPORT = {
       env: 'default',
       status: 'passing',
       evidence: ['tests/a.test.mjs#a works'],
-      negativeControl: { kind: 'unit-mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
+      negativeControl: { kind: 'mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
     },
     {
       id: 'b-unit',
@@ -87,7 +87,7 @@ const REPORT = {
       env: 'default',
       status: 'passing',
       evidence: ['tests/a.test.mjs#a works'],
-      negativeControl: { kind: 'unit-mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
+      negativeControl: { kind: 'mutation', expectedFailure: 'a works', passed: true, evidence: 'ran' },
     },
   ],
   reproductions: [

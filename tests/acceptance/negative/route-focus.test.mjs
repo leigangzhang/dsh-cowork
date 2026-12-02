@@ -1,6 +1,6 @@
 import test from 'node:test'
 
-import { unitMutationControl } from './support.mjs'
+import { mutationControl } from './support.mjs'
 
 /**
  * Negative control for `route-focus`.
@@ -10,6 +10,6 @@ import { unitMutationControl } from './support.mjs'
  * mutation goes stale or no longer reproduces.
  */
 test('route-focus mutation makes the check fail', async () => {
-  const result = await unitMutationControl('route-focus')
+  const result = await mutationControl('route-focus')
   console.log(`NEGATIVE-CONTROL route-focus: ${result.expectedFailure}`)
 })

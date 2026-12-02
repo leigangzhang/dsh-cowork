@@ -6,7 +6,7 @@
  * make it fail. This module executes each control and requires the documented
  * failure fragment:
  *
- * - `unit-mutation`: the meta-test at `tests/acceptance/negative/<id>.test.mjs`
+ * - `mutation`: the meta-test at `tests/acceptance/negative/<id>.test.mjs`
  *   copies the tree, injects the documented mutation, and fails when the
  *   check's own evidence test stays green. The meta-test is the command, so a
  *   broken mutation makes it non-zero.
@@ -22,6 +22,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FAULTS } from '../../tests/e2e/support/faults.mjs'
+import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
 import { ACCEPTANCE_ROOT, parseAcceptanceArgs, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
 
 /**
@@ -77,6 +78,17 @@ function unitControl(row) {
  * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
  */
 function faultControl(row) {
+  const runner = row.check.lane === 'transcript' ? transcriptFaultControl : e2eFaultControl
+  return runner(row)
+}
+
+/**
+ * Execute one keyless E2E fault control.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function e2eFaultControl(row) {
   const checkId = row.check.id
   const faultId = row.check.negativeControl.fault
   const fault = FAULTS.get(faultId)
@@ -84,6 +96,37 @@ function faultControl(row) {
   const expectedFailure = row.check.negativeControl.expectedFailure
   const { exitCode, output } = run('node', ['scripts/evidence/e2e.mjs', '--fault', faultId])
   const marker = `EXPECTED-FAILURE ${fault.scenario}:`
+  const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
+  const matched = faultMatched(exitCode, markerLine, expectedFailure)
+  return {
+    id: checkId,
+    lane: row.check.lane,
+    passed: matched,
+    expectedFailure,
+    evidence: matched
+      ? `${markerLine.trim()} (exit ${String(exitCode)})`
+      : `exit=${String(exitCode)}; expected a non-zero run with ${JSON.stringify(marker)} and ${JSON.stringify(expectedFailure)}; output tail: ${output.slice(-1500)}`,
+  }
+}
+
+/**
+ * Execute one transcript capture fault control.
+ *
+ * The faulted capture must exit non-zero and print the named claim's failure,
+ * exactly like the E2E fault marker; a run that failed for another claim proves
+ * nothing about this check.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function transcriptFaultControl(row) {
+  const checkId = row.check.id
+  const faultId = row.check.negativeControl.fault
+  const fault = TRANSCRIPT_FAULTS.get(faultId)
+  if (fault === undefined) throw new Error(`${checkId}: transcript fault ${faultId} is not registered`)
+  const expectedFailure = row.check.negativeControl.expectedFailure
+  const { exitCode, output } = run('node', ['scripts/evidence/transcripts.mjs', '--fault', faultId])
+  const marker = `EXPECTED-FAILURE ${fault.suite}#${fault.claim}:`
   const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
   const matched = faultMatched(exitCode, markerLine, expectedFailure)
   return {
@@ -117,7 +160,7 @@ function faultMatched(status, markerLine, expectedFailure) {
  */
 /** Control runners by declared kind; `budget-fixture` is a V8 contract only. */
 const CONTROL_RUNNERS = {
-  'unit-mutation': unitControl,
+  mutation: unitControl,
   fault: faultControl,
 }
 

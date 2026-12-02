@@ -19,5 +19,6 @@ export const HEAVY_COMMANDS = Object.freeze([
   Object.freeze({ name: 'coverage-layered', command: 'npm run test:coverage:layered -- --base <base>', blocking: true }),
   Object.freeze({ name: 'coverage-gaps', command: 'npm run coverage:gaps -- --base <base>', blocking: false }),
   Object.freeze({ name: 'e2e-keyless', command: 'npm run test:e2e', blocking: true }),
+  Object.freeze({ name: 'transcripts', command: 'npm run transcripts:check', blocking: true }),
   Object.freeze({ name: 'e2e-bash', command: 'npm run test:e2e:bash', blocking: false }),
 ])

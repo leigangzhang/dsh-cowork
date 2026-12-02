@@ -244,6 +244,17 @@ jobs:
           printf '{"name":"e2e-keyless","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
           exit "$code"
 
+      - name: Transcript snapshot (real host)
+        if: steps.classify.outputs.docs_only != 'true'
+        continue-on-error: true
+        run: |
+          # The capture fails when `dsh` is unavailable; there is no named skip.
+          set +e
+          npm run transcripts:check
+          code=$?
+          printf '{"name":"transcripts","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
+          exit "$code"
+
       - name: Versioned host-bash E2E (observational)
         if: steps.classify.outputs.docs_only != 'true'
         continue-on-error: true

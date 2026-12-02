@@ -6,11 +6,14 @@
  * not proof of the promise. This runner executes every active reproduction and
  * requires it to reproduce:
  *
- * - unit: the evidence test passes and the declared failure fragment appears in
- *   that test's assertion text (the pinned wrong behaviour has no runtime failure
- *   because the test asserts it).
+ * - unit/seam: the evidence test passes and the declared failure fragment
+ *   appears in that test's assertion text (the pinned wrong behaviour has no
+ *   runtime failure because the test asserts it).
  * - e2e: the scenario passes and the fragment appears in the cited check's
  *   captured detail, which is the tool failure the scenario observes.
+ * - transcript: the real-host capture ran and the cited claim failed with a
+ *   detail that contains the declared fragment. One capture serves every
+ *   transcript reproduction in the run.
  *
  * When the evidence starts failing — the defect was fixed or the
  * characterization drifted — the runner is red and says to delete the
@@ -157,6 +160,89 @@ function reproductionCheckMatches(scenario, ref, expectedFailure) {
   return String(check.detail).includes(expectedFailure)
 }
 
+/** The one transcript capture this run reuses, or undefined before it runs. */
+let transcriptCache
+
+/**
+ * Capture the real-host transcript claims once.
+ *
+ * @returns {{ rows: Map<string, object> | null, error: string | null }} Claims by id.
+ */
+function transcriptClaims() {
+  if (transcriptCache !== undefined) return transcriptCache
+  const outDirectory = mkdtempSync(join(tmpdir(), 'cowork-repro-transcripts-'))
+  const outPath = join(outDirectory, 'transcripts.json')
+  try {
+    const { exitCode, output } = run('node', ['scripts/evidence/transcripts.mjs', '--json', outPath])
+    if (exitCode !== 0) {
+      transcriptCache = { rows: null, error: `the transcript capture failed: ${output.slice(-1500)}` }
+      return transcriptCache
+    }
+    const report = JSON.parse(readFileSync(outPath, 'utf8'))
+    transcriptCache = { rows: new Map(report.claims.map((claim) => [claim.id, claim])), error: null }
+    return transcriptCache
+  } finally {
+    rmSync(outDirectory, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Execute one transcript reproduction.
+ *
+ * @param {object} reproduction Reproduction record.
+ * @returns {{ passed: boolean, matched: boolean, evidence: string }} Result.
+ */
+function transcriptReproduction(reproduction) {
+  const claimId = transcriptClaimId(reproduction)
+  if (typeof claimId !== 'string') return claimId
+  const capture = transcriptClaims()
+  if (capture.error !== null) return { passed: false, matched: false, evidence: capture.error }
+  const row = capture.rows.get(claimId)
+  if (row === undefined) {
+    return { passed: false, matched: false, evidence: `the transcript capture reported no claim ${claimId}` }
+  }
+  return transcriptClaimOutcome(claimId, row, reproduction.expectedFailure)
+}
+
+/**
+ * The `suite#claim` id one transcript reproduction cites, or the refusal row.
+ *
+ * @param {object} reproduction Reproduction record.
+ * @returns {string | { passed: boolean, matched: boolean, evidence: string }} Claim id or refusal.
+ */
+function transcriptClaimId(reproduction) {
+  const refs = reproduction.evidence.map(splitRef)
+  if (refs.length === 1 && refs[0].file.startsWith('transcript:')) {
+    return `${refs[0].file.slice('transcript:'.length)}#${refs[0].name}`
+  }
+  return { passed: false, matched: false, evidence: 'one transcript reproduction must cite one transcript:<suite>#<claim> reference' }
+}
+
+/**
+ * Whether a captured claim still reproduces the declared wrong behaviour.
+ *
+ * @param {string} claimId `suite#claim`.
+ * @param {object} row Captured claim result.
+ * @param {string} expectedFailure Declared fragment.
+ * @returns {{ passed: boolean, matched: boolean, evidence: string }} Result.
+ */
+function transcriptClaimOutcome(claimId, row, expectedFailure) {
+  if (row.passed) return { passed: true, matched: false, evidence: `claim ${claimId} now holds: ${row.detail}` }
+  return {
+    passed: true,
+    matched: String(row.detail).includes(expectedFailure),
+    evidence: String(row.detail),
+  }
+}
+
+/** The runner implemented by each reproduction lane. */
+const REPRODUCTION_RUNNERS = {
+  unit: unitReproduction,
+  seam: unitReproduction,
+  'keyless-e2e': e2eReproduction,
+  transcript: transcriptReproduction,
+}
+
 /**
  * Execute one reproduction by lane.
  *
@@ -165,11 +251,10 @@ function reproductionCheckMatches(scenario, ref, expectedFailure) {
  */
 function runReproduction(row) {
   const { reproduction } = row
-  const outcome = reproduction.lane === 'unit'
-    ? unitReproduction(reproduction)
-    : reproduction.lane === 'keyless-e2e'
-      ? e2eReproduction(reproduction)
-      : { passed: false, matched: false, evidence: `lane ${String(reproduction.lane)} has no reproduction runner` }
+  const runner = REPRODUCTION_RUNNERS[reproduction.lane]
+  const outcome = runner === undefined
+    ? { passed: false, matched: false, evidence: `lane ${String(reproduction.lane)} has no reproduction runner` }
+    : runner(reproduction)
   return {
     result: {
       id: reproduction.id,

@@ -1,6 +1,6 @@
 import test from 'node:test'
 
-import { unitMutationControl } from './support.mjs'
+import { mutationControl } from './support.mjs'
 
 /**
  * Negative control for `merge-conflict`.
@@ -10,6 +10,6 @@ import { unitMutationControl } from './support.mjs'
  * mutation goes stale or no longer reproduces.
  */
 test('merge-conflict mutation makes the check fail', async () => {
-  const result = await unitMutationControl('merge-conflict')
+  const result = await mutationControl('merge-conflict')
   console.log(`NEGATIVE-CONTROL merge-conflict: ${result.expectedFailure}`)
 })

@@ -195,19 +195,20 @@ function unitRefParts(ref) {
 }
 
 /**
- * The unit evidence references grouped by test file.
+ * The node:test evidence references grouped by test file; the unit and seam
+ * lanes run the same way, so they share one measured run per file.
  *
  * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
- * @returns {Map<string, Array<{ id: string, name: string }>>} Entries by file.
+ * @returns {Map<string, Array<{ id: string, name: string, lane: string }>>} Entries by file.
  */
 function unitRefsByFile(passing) {
   const byFile = new Map()
-  const rows = passing.filter((row) => row.check.lane === 'unit')
+  const rows = passing.filter((row) => row.check.lane === 'unit' || row.check.lane === 'seam')
   for (const row of rows) {
     for (const ref of row.check.evidence) {
       const { file, name } = unitRefParts(ref)
       if (!byFile.has(file)) byFile.set(file, [])
-      byFile.get(file).push({ id: row.check.id, name })
+      byFile.get(file).push({ id: row.check.id, name, lane: row.check.lane })
     }
   }
   return byFile
@@ -232,20 +233,20 @@ function tapStatuses(output) {
  * Run one unit evidence file and map its cited tests.
  *
  * @param {string} file Test file.
- * @param {Array<{ id: string, name: string }>} entries Cited tests.
+ * @param {Array<{ id: string, name: string, lane: string }>} entries Cited tests.
  * @returns {{ command: object, rows: Array<{ id: string, row: object }> }} Command record and measured rows.
  */
 function runUnitFile(file, entries) {
   const outcome = run('node', ['--test', '--test-reporter=tap', file])
   if (outcome.exitCode !== 0) {
-    throw new Error(`unit evidence ${file} failed (exit ${String(outcome.exitCode)}):
+    throw new Error(`test evidence ${file} failed (exit ${String(outcome.exitCode)}):
 ${outcome.output.slice(-4000)}`)
   }
   const status = tapStatuses(outcome.output)
   const rows = entries.map((entry) => {
     const passed = status.get(entry.name)
-    if (passed === undefined) throw new Error(`unit evidence ${file} did not run ${JSON.stringify(entry.name)}`)
-    return { id: entry.id, row: { passed, evidence: `${file}#${entry.name} ran in the measured unit lane` } }
+    if (passed === undefined) throw new Error(`test evidence ${file} did not run ${JSON.stringify(entry.name)}`)
+    return { id: entry.id, row: { passed, evidence: `${file}#${entry.name} ran in the measured ${entry.lane} lane` } }
   })
   return {
     command: { command: outcome.command, exitCode: outcome.exitCode, startedAt: outcome.startedAt, finishedAt: outcome.finishedAt },
@@ -331,6 +332,49 @@ function e2eEvidence(passing) {
 }
 
 /**
+ * The transcript capture that measured the passing transcript checks.
+ *
+ * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
+ * @returns {{ results: Map<string, { passed: boolean, evidence: string }>, commands: object[] }} Results and commands.
+ */
+function transcriptEvidence(passing) {
+  const rows = passing.filter((row) => row.check.lane === 'transcript')
+  if (rows.length === 0) return { results: new Map(), commands: [] }
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-evidence-transcripts-'))
+  const outPath = join(directory, 'transcripts.json')
+  try {
+    const command = runOrFail('node', ['scripts/evidence/transcripts.mjs', '--json', outPath], 'the transcript capture')
+    const byId = new Map(JSON.parse(readFileSync(outPath, 'utf8')).claims.map((claim) => [claim.id, claim]))
+    const results = new Map()
+    for (const row of rows) {
+      for (const ref of row.check.evidence) results.set(row.check.id, transcriptClaimRow(row.check, ref, byId))
+    }
+    return { results, commands: [command] }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The measured row one transcript evidence reference selects.
+ *
+ * @param {object} check Owning catalog check.
+ * @param {string} ref `transcript:<suite>#<claim>` reference.
+ * @param {Map<string, object>} byId Captured claims by id.
+ * @returns {{ passed: boolean, evidence: string }} The measured row.
+ */
+function transcriptClaimRow(check, ref, byId) {
+  const parsed = /^transcript:([^#]+)#(.+)$/.exec(ref)
+  if (parsed === null) throw new Error(`${check.id}: evidence ${ref} is not an exact transcript reference`)
+  const claim = byId.get(`${parsed[1]}#${parsed[2]}`)
+  if (claim === undefined) throw new Error(`${check.id}: the transcript capture reported no claim ${parsed[1]}#${parsed[2]}`)
+  return {
+    passed: claim.passed,
+    evidence: `transcript:${claim.id} ${claim.passed ? 'holds' : 'failed'}: ${claim.detail}`,
+  }
+}
+
+/**
  * The negative-control run.
  *
  * @returns {{ results: Map<string, object>, commands: object[] }} Results by check id.
@@ -371,21 +415,19 @@ function reproductionEvidence() {
  *
  * @param {object} invariant The owning invariant.
  * @param {object} check The catalog check.
- * @param {Map<string, object>} units Unit evidence results.
- * @param {Map<string, object>} e2e Keyless E2E evidence results.
- * @param {Map<string, object>} controls Negative-control results.
+ * @param {{ units: Map<string, object>, e2e: Map<string, object>, transcripts: Map<string, object>, controls: Map<string, object> }} measured Measured rows.
  * @returns {object} The report row.
  */
-function composeCheckRow(invariant, check, units, e2e, controls) {
-  const measured = check.lane === 'unit' ? units.get(check.id) : e2e.get(check.id)
-  if (measured === undefined) throw new Error(`${check.id}: lane ${check.lane} produced no measured evidence`)
-  const control = assertedControl(controls, check.id)
+function composeCheckRow(invariant, check, measured) {
+  const measuredResult = measuredRowFor(check, measured)
+  if (measuredResult === undefined) throw new Error(`${check.id}: lane ${check.lane} produced no measured evidence`)
+  const control = assertedControl(measured.controls, check.id)
   return {
     id: check.id,
     invariant: invariant.id,
     lane: check.lane,
     env: check.env,
-    status: measured.passed ? 'passing' : 'failing',
+    status: measuredResult.passed ? 'passing' : 'failing',
     evidence: check.evidence,
     negativeControl: {
       kind: check.negativeControl.kind,
@@ -394,6 +436,26 @@ function composeCheckRow(invariant, check, units, e2e, controls) {
       evidence: control.evidence,
     },
   }
+}
+
+/**
+ * The measured row for one check's lane, or a hard failure when the lane has no
+ * runner.
+ *
+ * @param {object} check Catalog check.
+ * @param {{ units: Map<string, object>, e2e: Map<string, object>, transcripts: Map<string, object> }} measured Measured rows.
+ * @returns {{ passed: boolean, evidence: string }} The measured result.
+ */
+/** Which measured map owns each lane's passing rows. */
+const MEASURED_LANE = {
+  unit: 'units',
+  seam: 'units',
+  'keyless-e2e': 'e2e',
+  transcript: 'transcripts',
+}
+
+function measuredRowFor(check, measured) {
+  return measured[MEASURED_LANE[check.lane]]?.get(check.id)
 }
 
 /**
@@ -419,14 +481,15 @@ function assertedControl(controls, checkId) {
  * @param {object[]} input.commands Command records.
  * @param {Map<string, object>} input.units Unit evidence results.
  * @param {Map<string, object>} input.e2e Keyless E2E evidence results.
+ * @param {Map<string, object>} input.transcripts Transcript claim results.
  * @param {Map<string, object>} input.controls Negative-control results.
  * @param {Map<string, object>} input.reproductions Reproduction results.
  * @returns {object} The release report.
  */
-function composeReport({ catalog, identity, commands, units, e2e, controls, reproductions }) {
+function composeReport({ catalog, identity, commands, units, e2e, transcripts, controls, reproductions }) {
   const checks = catalog.invariants.flatMap((invariant) => invariant.checks
     .filter((check) => check.state === 'passing')
-    .map((check) => composeCheckRow(invariant, check, units, e2e, controls)))
+    .map((check) => composeCheckRow(invariant, check, { units, e2e, transcripts, controls })))
   const reproductionsRows = catalog.invariants.flatMap((invariant) => (invariant.reproductions ?? []).map((reproduction) => {
     const measured = reproductions.get(reproduction.id)
     if (measured === undefined) throw new Error(`${reproduction.id}: no reproduction result was measured`)
@@ -487,12 +550,14 @@ async function record(outPath) {
   }
   const unit = unitEvidence(passing)
   const e2e = e2eEvidence(passing)
+  const transcripts = transcriptEvidence(passing)
   const negative = negativeEvidence()
   const reproduction = reproductionEvidence()
   const commands = [
     build,
     ...unit.commands,
     ...e2e.commands,
+    ...transcripts.commands,
     ...negative.commands,
     ...reproduction.commands,
   ]
@@ -502,6 +567,7 @@ async function record(outPath) {
     commands,
     units: unit.results,
     e2e: e2e.results,
+    transcripts: transcripts.results,
     controls: negative.results,
     reproductions: reproduction.results,
   })

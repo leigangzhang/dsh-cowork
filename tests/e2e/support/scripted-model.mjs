@@ -103,6 +103,10 @@ const ROUTING_REPLY = '{"topicId":null,"confidence":0.4}'
 /**
  * Start one scripted provider on a random loopback port.
  *
+ * Every recorded call also keeps the raw system prompt and tool definitions: the
+ * transcript lane hashes them, and one bounded prompt per call is cheap next to
+ * the recorded prompt and tool-result text the lane already retains.
+ *
  * @returns {Promise<{
  *   origin: string,
  *   calls: object[],
@@ -161,6 +165,8 @@ export async function startScriptedModel() {
         tools: (payload.tools ?? []).map((definition) => definition.name),
         reply: null,
         error: null,
+        system,
+        toolDefinitions: payload.tools,
       }
       calls.push(requestRecord)
 

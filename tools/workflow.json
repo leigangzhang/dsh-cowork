@@ -213,6 +213,23 @@
       "why": "The versioned E2E lane is the only evidence for cross-process session wake, tool execution, store writes and panel routes; its manifest must match the built artifact and the live public surface."
     },
     {
+      "name": "transcripts",
+      "patterns": [
+        "tests/acceptance/seams/**",
+        "tests/acceptance/transcripts/**",
+        "tests/acceptance/properties/**",
+        "scripts/evidence/transcripts.mjs",
+        "tests/guards/transcripts.test.mjs"
+      ],
+      "evidence": [
+        "npm run check",
+        "npm run check:self-test",
+        "npm run transcripts:check",
+        "npm test"
+      ],
+      "why": "Seam, property, and transcript checks are evidence only when their producer/consumer modules are real, their claims resolve to a static registry, and a snapshot change is accepted by a decision record. The snapshot half is structural in `npm run check`; the real-host half is `transcripts:check` in the heavy and release lanes."
+    },
+    {
       "name": "release-evidence",
       "patterns": [
         "tests/acceptance/invariants.json",
@@ -223,7 +240,11 @@
         "tests/e2e/support/faults.mjs",
         "scripts/evidence/negative-controls.mjs",
         "scripts/evidence/verification-report.mjs",
-        "tools/invariant-evidence.mjs"
+        "tools/invariant-evidence.mjs",
+        "tests/acceptance/seams/**",
+        "tests/acceptance/transcripts/**",
+        "tests/acceptance/properties/**",
+        "scripts/evidence/transcripts.mjs"
       ],
       "evidence": [
         "npm run check",
@@ -231,6 +252,7 @@
         "npm test",
         "npm run verify:negative",
         "npm run reproduce",
+        "npm run transcripts:check",
         "npm run verify:evidence"
       ],
       "why": "Every passing check needs a named evidence ID, an executed negative control, and a current release report; a passing check whose proof cannot fail, whose reproduction stopped reproducing, or whose report is stale must be red rather than assumed."
@@ -469,7 +491,7 @@
         "tools/*.md"
       ],
       "regex": [
-        "散文"
+        "\u6563\u6587"
       ],
       "why": "A retronym list: each entry is a spelling this repository has stopped using, and a ban is added only after the corpus is clean."
     },
@@ -488,8 +510,8 @@
         "data-ds-dark-theme",
         "ui-replication",
         "docs/handoff",
-        "复刻",
-        "宿主",
+        "\u590d\u523b",
+        "\u5bbf\u4e3b",
         "\\b[Hh]ost\\b",
         "\\bDSH\\b",
         "dsh-client"

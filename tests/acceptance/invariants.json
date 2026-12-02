@@ -36,7 +36,7 @@
             "tests/tools/route.test.mjs#layer 1 reuses the focus topic and never calls the model"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "层 1 不再复用焦点主题，测试必须看到 create 而不是 reuse。",
             "expectedFailure": "'create' !== 'reuse'"
           },
@@ -52,7 +52,7 @@
             "tests/tools/route.test.mjs#layer 2 reuses a clear structured winner"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "层 2 在只有一个明确胜出者时不再复用，测试必须看到 create 而不是 reuse。",
             "expectedFailure": "'create' !== 'reuse'"
           },
@@ -68,7 +68,7 @@
             "tests/tools/route.test.mjs#needs_model sends at most three candidates and reuses the model choice"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "模型兜底的候选上限从 3 降到 2，测试必须看到 2 与 3 的差异。",
             "expectedFailure": "2 !== 3"
           },
@@ -84,7 +84,7 @@
             "tests/tools/route.test.mjs#a no-hit route creates a topic with the cowork-topic preset and both activities"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "路由新建主题改用 master 预设，测试必须看到预设不一致。",
             "expectedFailure": "+ 'cowork-master'"
           },
@@ -117,7 +117,7 @@
             "tests/tools/route.test.mjs#an explicit resolved topic returns resolved_match and never prompts the old topic"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "显式指向已解决主题时直接复用，测试必须看到 reuse 而不是 resolved_match。",
             "expectedFailure": "+ 'reuse'"
           },
@@ -386,6 +386,38 @@
           "evidence": [],
           "source": "ki",
           "ki": "KI-23"
+        },
+        {
+          "id": "review-verdict-projection",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "pass/needs_revision/reject 投影到 reviewStatus、blocked、awaitingReview、收件箱 kind 与合并需求。",
+          "evidence": [
+            "tests/acceptance/properties/review.test.mjs#every verdict has one declared projection"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "reject 被投影成 needs_revision，测试必须看到 reviewStatus 与 blocked 不一致。",
+            "expectedFailure": "the reject verdict must block the topic and wake the master"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "review-duplicate-verdict-refused",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "同一评审请求只接受一次 verdict；重复 verdict 被拒绝，首个 verdict 的主题投影与工作项状态保持不变。",
+          "evidence": [
+            "tests/acceptance/properties/review.test.mjs#a second verdict is refused and leaves the first projection in place"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "已评审保护被停用，第二个 verdict 覆盖第一个。",
+            "expectedFailure": "a second verdict must be refused"
+          },
+          "source": "plan"
         }
       ],
       "reproductions": []
@@ -419,8 +451,7 @@
         "user-flow",
         "ui"
       ],
-      "status": "unverified",
-      "nextAction": "R2/R4 交付时为放弃工作项、验收后状态推进、归档撤销补可执行检查（L5、L6、H11）。",
+      "status": "violated",
       "checks": [
         {
           "id": "workitem-abandon",
@@ -448,9 +479,71 @@
           "description": "误点归档可以撤销，或者归档前需要确认（H11、L6）。",
           "evidence": [],
           "source": "homepage"
+        },
+        {
+          "id": "topic-state-enumeration",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "topic 的 active/idle/resolved 合法转换可枚举：非法转换不可达，resolve/reopen 幂等，block/unblock 还原中断前的状态。",
+          "evidence": [
+            "tests/acceptance/properties/topic-workitem.test.mjs#the topic lifecycle enumerates only the legal transitions"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "已解决主题被报成 idle，测试必须看到 none 之外的变化。",
+            "expectedFailure": "a resolved topic must never fall idle"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "workitem-status-consistency",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "work-item 状态词表与在途/可合并判定一致：active 与 reviewing 都计入在途，只有 reviewing 可合并，未知状态被拒绝。",
+          "evidence": [
+            "tests/acceptance/properties/topic-workitem.test.mjs#work-item status consistency follows the declared vocabulary"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "reviewing 不再计入在途，测试必须看到计数差一。",
+            "expectedFailure": "a reviewing work item still counts as in flight"
+          },
+          "source": "plan"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "workitem-abandon-missing",
+          "lane": "unit",
+          "env": "unit-store",
+          "description": "工作项只能通过外部改写文件进入 abandoned：词表接受该状态，但没有任何工具或面板动作产生它（L5）。R2 交付后删除本行并补放弃动作的 passing 检查。",
+          "expectedFailure": "no public producer sets a work item to abandoned",
+          "owner": [
+            "R2"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/acceptance/properties/topic-workitem.test.mjs#no public producer sets a work item to abandoned"
+          ]
+        },
+        {
+          "id": "acceptance-does-not-advance-workitem",
+          "lane": "unit",
+          "env": "unit-store",
+          "description": "评审通过后工作项停在 reviewing，用户验收不把它推进到 merged，主题仍可带着未合并工作项归档（L6）。R2/R4 交付后删除本行并把 workitem-status-after-acceptance 恢复为 passing。",
+          "expectedFailure": "acceptance does not advance it to merged",
+          "owner": [
+            "R2",
+            "R4"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/acceptance/properties/topic-workitem.test.mjs#a review pass leaves the work item reviewing and the topic still archives"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-STATE-1",
@@ -473,8 +566,7 @@
         "state",
         "external-boundary"
       ],
-      "status": "unverified",
-      "nextAction": "R2 交付时为外部直接改写状态文件的检测补可执行检查（L5）。",
+      "status": "violated",
       "checks": [
         {
           "id": "state-external-edit-detected",
@@ -486,7 +578,22 @@
           "source": "livetest"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "external-edit-undetected",
+          "lane": "unit",
+          "env": "unit-store",
+          "description": "外部直接改写 index.json 后，插件读回不一致记录且不写检测事件（L5）。R2 交付后删除本行并把 state-external-edit-detected 恢复为 passing。",
+          "expectedFailure": "undetected",
+          "owner": [
+            "R2"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/acceptance/properties/store.test.mjs#a direct index rewrite is read back without a detection event"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-UI-1",
@@ -511,8 +618,7 @@
         "user-flow",
         "cross-process"
       ],
-      "status": "unverified",
-      "nextAction": "R10 交付时补 inbox-actor 接缝检查（L3）；inbox-four-kinds 的 keyless 证据已绑定真实宿主。",
+      "status": "violated",
       "checks": [
         {
           "id": "inbox-four-kinds",
@@ -543,7 +649,22 @@
           "consumer": "src/panel/inbox-api.ts"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "inbox-actor",
+          "lane": "seam",
+          "env": "unit-store",
+          "description": "主区停在别的主题时，收件箱卡片以主区会话身份提交，收件箱接口返回 403 inbox/not-member（L3）。R10 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "inbox/not-member",
+          "owner": [
+            "R10"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/acceptance/seams/inbox-actor.test.mjs#a card resolved from another topic is refused with 403 inbox/not-member"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-UI-2",
@@ -603,8 +724,7 @@
         "model",
         "state"
       ],
-      "status": "unverified",
-      "nextAction": "R12 交付时补预设能力与工具一致性的单元检查（H3、L9）。",
+      "status": "violated",
       "checks": [
         {
           "id": "preset-promises-match-tools",
@@ -625,7 +745,22 @@
           "source": "livetest"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "master-no-unsolicited-followup",
+          "lane": "transcript",
+          "env": "default",
+          "description": "master 预设提示词承诺「Review verdicts still arrive as messages」，但当前宿主没有该通知通道（H3、L9）。R12 交付后删除本行并把 preset-promises-match-tools 恢复为 passing。",
+          "expectedFailure": "verdicts still arrive as messages",
+          "owner": [
+            "R12"
+          ],
+          "source": "plan",
+          "evidence": [
+            "transcript:presets#master-no-unsolicited-followup"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-COMM-2",
@@ -649,8 +784,7 @@
         "user-flow",
         "cross-process"
       ],
-      "status": "unverified",
-      "nextAction": "R13 交付时补讨论串回复的接缝检查（H1、L4）。",
+      "status": "violated",
       "checks": [
         {
           "id": "artifact-reply-in-thread",
@@ -664,7 +798,22 @@
           "consumer": "src/tools/artifact.ts"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "artifact-reply-in-thread",
+          "lane": "seam",
+          "env": "unit-store",
+          "description": "用户在已有讨论串里回复后，派发批次只带回复 id；回复工具只接受根线程 id，模型没有可用的 id，回合结束后批次以 artifact/reply-missing 失败（H1、L4）。R13 交付后删除本行并把同名检查恢复为 passing。",
+          "expectedFailure": "artifact/reply-missing",
+          "owner": [
+            "R13"
+          ],
+          "source": "plan",
+          "evidence": [
+            "tests/acceptance/seams/artifact-reply.test.mjs#a reply inside a thread is dispatched under an id the reply tool refuses, and the batch fails"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-COST-1",
@@ -689,8 +838,7 @@
         "nonfunctional",
         "model"
       ],
-      "status": "unverified",
-      "nextAction": "R3 交付时补按角色工具集合的检查（H4、L11）。",
+      "status": "violated",
       "checks": [
         {
           "id": "tools-by-role",
@@ -702,7 +850,22 @@
           "source": "homepage"
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "role-tool-isolation",
+          "lane": "transcript",
+          "env": "default",
+          "description": "reviewer 会话仍能看到合并与路由工具（H4、L11）。transcript 以真实宿主的工具集为证据；R3 交付后删除本行并把 tools-by-role 恢复为 passing。",
+          "expectedFailure": "cowork_checkout_merge",
+          "owner": [
+            "R3"
+          ],
+          "source": "plan",
+          "evidence": [
+            "transcript:presets#role-tool-isolation"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-PERF-1",
@@ -776,6 +939,22 @@
           "description": "一次交付只写一条进度记录（H9、L10）。",
           "evidence": [],
           "source": "homepage"
+        },
+        {
+          "id": "inbox-resolve-idempotent",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "同一 resolve 动作重放不产生第二条记录或第二条活动行；不同动作在已解决请求上被拒绝。",
+          "evidence": [
+            "tests/acceptance/properties/inbox.test.mjs#resolving a request twice changes it once and appends one activity row"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "锁内重放保护被停用，第二次 resolve 再次写入终态与活动行。",
+            "expectedFailure": "a replay must not append a second activity row"
+          },
+          "source": "plan"
         }
       ],
       "reproductions": []
@@ -816,7 +995,7 @@
             "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "受保护分支检查被停用，测试必须看到合并被接受而不是拒绝。",
             "expectedFailure": "checkout -q main"
           },
@@ -834,7 +1013,7 @@
             "tests/domains/isolation/work-item-merge.test.mjs#a dirty work-item clone is refused before the merge"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "脏工作树的两道门被同时停用后，仍由 checkout 自身的干净检查拒绝；测试必须看到错误码从 review/dirty-worktree 变成 checkout/dirty。",
             "expectedFailure": "+ 'checkout/dirty'"
           },
@@ -850,7 +1029,7 @@
             "tests/domains/isolation/work-item-merge.test.mjs#a conflicting merge keeps the clone and reports the conflict files"
           ],
           "negativeControl": {
-            "kind": "unit-mutation",
+            "kind": "mutation",
             "description": "冲突合并被报成通用失败，测试必须看到合并失败而不是冲突。",
             "expectedFailure": "+ 'checkout/merge-failed'"
           },

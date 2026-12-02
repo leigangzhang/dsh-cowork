@@ -1,5 +1,5 @@
 /**
- * The unit-mutation negative-control harness.
+ * The mutation negative-control harness for unit and seam lanes.
  *
  * A `passing` unit check proves its evidence test passes. Its negative control
  * proves that test can fail: copy the source tree, inject one documented
@@ -113,6 +113,58 @@ const MUTATIONS = {
       to: '      code: CHECKOUT_ERROR.mergeFailed,',
     }],
   },
+  'topic-state-enumeration': {
+    description: 'A resolved topic is reported as idle instead of "no change", so the test that enumerates the legal transitions sees a transition the module promises never happens.',
+    sites: [{
+      file: 'src/domains/topic/topic.ts',
+      from: "  if (topic.status === 'resolved') return { kind: 'none' }",
+      to: "  if (topic.status === 'resolved') return { kind: 'idle', topic }",
+    }],
+  },
+  'workitem-status-consistency': {
+    description: 'A reviewing work item stops counting as in flight, so the status-consistency test sees a topic that looks idle while a review is outstanding.',
+    sites: [{
+      file: 'src/domains/isolation/work-item.ts',
+      from: "export const ACTIVE_WORK_ITEM_STATUSES = ['active', 'reviewing'] as const",
+      to: "export const ACTIVE_WORK_ITEM_STATUSES = ['active'] as const",
+    }],
+  },
+  'review-verdict-projection': {
+    description: 'The reject verdict is projected as needs_revision, so the topic is not blocked and the master is not woken.',
+    sites: [{
+      file: 'src/domains/review/review-request.ts',
+      from: "      reviewStatus: 'reject',",
+      to: "      reviewStatus: 'needs_revision',",
+    }],
+  },
+  'review-duplicate-verdict-refused': {
+    description: 'The already-reviewed guard is disabled, so a second verdict overwrites the first one.',
+    sites: [{
+      file: 'src/tools/review.ts',
+      from: "        if (request.status !== 'pending') {",
+      to: '        if (false) {',
+    }],
+  },
+  'inbox-resolve-idempotent': {
+    description: 'The early replay return, the locked replay guard, and the terminal guard of the resolution record are all disabled, so a second identical resolve writes another terminal state and appends a second activity row.',
+    sites: [
+      {
+        file: 'src/domains/requests/request-lifecycle.ts',
+        from: '  if (isTerminalStatus(record.status)) {',
+        to: '  if (false) {',
+      },
+      {
+        file: 'src/domains/requests/request-lifecycle.ts',
+        from: "    if (current.status !== 'pending') return null",
+        to: '    if (false) return null',
+      },
+      {
+        file: 'src/domains/requests/request-schema.ts',
+        from: '  if (isTerminalStatus(record.status)) {',
+        to: '  if (false) {',
+      },
+    ],
+  },
 }
 
 /** The catalog as JSON. */
@@ -135,7 +187,7 @@ function checkAndEvidence(checkId) {
         return { file: ref.slice(0, hash), name: ref.slice(hash + 1) }
       })
       const files = new Set(refs.map((ref) => ref.file))
-      if (files.size !== 1) throw new Error(`${checkId}: the unit mutation control expects one evidence file, found ${[...files].join(', ')}`)
+      if (files.size !== 1) throw new Error(`${checkId}: the mutation control expects one evidence file, found ${[...files].join(', ')}`)
       return { check, testFile: [...files][0], testNames: refs.map((ref) => ref.name) }
     }
   }
@@ -213,16 +265,17 @@ function runMutatedTests(directory, evidence) {
 }
 
 /**
- * Prove one unit check's evidence test can fail under its documented mutation.
+ * Prove one unit or seam check's evidence test can fail under its documented
+ * mutation.
  *
  * @param {string} checkId Check id whose negative control is being executed.
  * @returns {Promise<{ expectedFailure: string, detail: string }>} The matched fragment and the captured failure.
  */
-export async function unitMutationControl(checkId) {
+export async function mutationControl(checkId) {
   const { check, testFile, testNames } = checkAndEvidence(checkId)
   const control = check.negativeControl
-  if (control?.kind !== 'unit-mutation') {
-    throw new Error(`${checkId}: negativeControl.kind must be unit-mutation`)
+  if (control?.kind !== 'mutation') {
+    throw new Error(`${checkId}: negativeControl.kind must be mutation`)
   }
   const mutation = MUTATIONS[checkId]
   if (mutation === undefined) throw new Error(`${checkId}: no documented mutation in tests/acceptance/negative/support.mjs`)

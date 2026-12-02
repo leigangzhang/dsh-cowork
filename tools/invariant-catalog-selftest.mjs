@@ -23,6 +23,8 @@ const SELF_TEST_FIXTURE_SOURCE = [
 const SELF_TEST_FILES = new Map([
   ['tests/a.test.mjs', "test('a works', async () => {})\n"],
   ['tests/acceptance/negative/b-unit.test.mjs', ''],
+  ['tests/acceptance/negative/a-seam-pass.test.mjs', ''],
+  ['tests/acceptance/negative/a-transcript.test.mjs', ''],
   ['src/producer.ts', ''],
   ['src/consumer.ts', ''],
   ['src/feature/app.ts', ''],
@@ -71,6 +73,25 @@ const SELF_TEST_FAULTS = new Map([
   ['chain-fault', { id: 'chain-fault', scenario: 'chain', check: 'the chain check', description: 'the chain boundary is broken' }],
 ])
 
+const SELF_TEST_TRANSCRIPT_CLAIMS = new Map([['presets#role-tool-isolation', 1]])
+
+const SELF_TEST_TRANSCRIPT_FAULTS = new Map([
+  ['presets-reviewer-extra-tool', {
+    id: 'presets-reviewer-extra-tool',
+    suite: 'presets',
+    claim: 'role-tool-isolation',
+    preset: 'cowork-reviewer',
+    description: 'publish a merge tool to the reviewer capture',
+  }],
+  ['presets-master-followup-promise', {
+    id: 'presets-master-followup-promise',
+    suite: 'presets',
+    claim: 'master-no-unsolicited-followup',
+    preset: 'cowork-master',
+    description: 'append a follow-up promise to the master prompt',
+  }],
+])
+
 const SELF_TEST_CATALOG = {
   formatVersion: 2,
   invariants: [
@@ -97,6 +118,26 @@ const SELF_TEST_CATALOG = {
           negativeControl: { kind: 'fault', fault: 'chain-fault', description: 'break the chain', expectedFailure: 'the chain check' },
         },
         { id: 'a-seam', lane: 'seam', env: 'default', state: 'missing', description: 'd', evidence: [], producer: 'src/producer.ts', consumer: 'src/consumer.ts' },
+        {
+          id: 'a-seam-pass',
+          lane: 'seam',
+          env: 'default',
+          state: 'passing',
+          description: 'd',
+          evidence: ['tests/a.test.mjs#a works'],
+          producer: 'src/producer.ts',
+          consumer: 'src/consumer.ts',
+          negativeControl: { kind: 'mutation', description: 'break the seam', expectedFailure: 'a works' },
+        },
+        {
+          id: 'a-transcript',
+          lane: 'transcript',
+          env: 'default',
+          state: 'passing',
+          description: 'd',
+          evidence: ['transcript:presets#role-tool-isolation'],
+          negativeControl: { kind: 'fault', fault: 'presets-reviewer-extra-tool', description: 'publish a tool', expectedFailure: 'presets#role-tool-isolation' },
+        },
       ],
       reproductions: [
         { id: 'a-repro', lane: 'unit', env: 'default', description: 'd', expectedFailure: 'a works', owner: ['R8'], evidence: ['tests/a.test.mjs#a works'] },
@@ -121,7 +162,7 @@ const SELF_TEST_CATALOG = {
           state: 'passing',
           description: 'd',
           evidence: ['tests/a.test.mjs#a works'],
-          negativeControl: { kind: 'unit-mutation', description: 'break the assertion', expectedFailure: 'a works' },
+          negativeControl: { kind: 'mutation', description: 'break the assertion', expectedFailure: 'a works' },
         },
       ],
       reproductions: [],
@@ -177,7 +218,7 @@ const SELF_TEST_REPORT = {
       env: 'default',
       status: 'passing',
       evidence: ['tests/a.test.mjs#a works'],
-      negativeControl: { kind: 'unit-mutation', expectedFailure: 'a works', passed: true, evidence: 'the mutated copy made the test fail' },
+      negativeControl: { kind: 'mutation', expectedFailure: 'a works', passed: true, evidence: 'the mutated copy made the test fail' },
     },
   ],
   reproductions: [
@@ -263,6 +304,8 @@ export function syntheticInvariantContract(mutate = () => {}) {
     sourceFiles: [...SELF_TEST_SOURCE_FILES],
     scenarioChecks: new Map([...SELF_TEST_SCENARIO_CHECKS].map(([id, ledger]) => [id, structuredClone(ledger)])),
     faults: new Map([...SELF_TEST_FAULTS].map(([id, fault]) => [id, { ...fault }])),
+    transcriptClaims: new Map(SELF_TEST_TRANSCRIPT_CLAIMS),
+    transcriptFaults: new Map([...SELF_TEST_TRANSCRIPT_FAULTS].map(([id, fault]) => [id, { ...fault }])),
     evidence: structuredClone(SELF_TEST_REPORT),
     rawTexts: [],
   }
@@ -336,10 +379,19 @@ export function invariantSelfTestCases() {
     { name: 'check: a budget check needs its baseline', pattern: /needs baselineMs/, mutate: (input) => { check(input, 2, 0).baselineMs = {} } },
     { name: 'check: a zero budget target is red', pattern: /targetMs must be null or a positive number/, mutate: (input) => { check(input, 2, 0).targetMs = 0 } },
     { name: 'check: a passing check needs a negative control', pattern: /a passing check must declare a fault negativeControl/, mutate: (input) => { delete check(input, 0, 1).negativeControl } },
-    { name: 'check: a missing check cannot carry a negative control', pattern: /only a passing check may declare a negativeControl/, mutate: (input) => { check(input, 0, 0).negativeControl = { kind: 'unit-mutation', description: 'x', expectedFailure: 'y' } } },
-    { name: 'check: a negative control needs its failure fragment', pattern: /negativeControl needs an expectedFailure fragment/, mutate: (input) => { check(input, 1, 0).negativeControl = { kind: 'unit-mutation', description: 'x' } } },
-    { name: 'check: a negative control kind must match its lane', pattern: /a unit check needs negativeControl.kind unit-mutation/, mutate: (input) => { check(input, 1, 0).negativeControl.kind = 'fault' } },
-    { name: 'check: a unit negative control needs its mutation test', pattern: /a unit-mutation negative control needs tests\/acceptance\/negative\/b-gone\.test\.mjs/, mutate: (input) => { check(input, 1, 0).id = 'b-gone' } },
+    { name: 'check: a missing check cannot carry a negative control', pattern: /only a passing check may declare a negativeControl/, mutate: (input) => { check(input, 0, 0).negativeControl = { kind: 'mutation', description: 'x', expectedFailure: 'y' } } },
+    { name: 'check: a negative control needs its failure fragment', pattern: /negativeControl needs an expectedFailure fragment/, mutate: (input) => { check(input, 1, 0).negativeControl = { kind: 'mutation', description: 'x' } } },
+    { name: 'check: a negative control kind must match its lane', pattern: /a unit check needs negativeControl.kind mutation/, mutate: (input) => { check(input, 1, 0).negativeControl.kind = 'fault' } },
+    { name: 'check: a unit negative control needs its mutation test', pattern: /a mutation negative control needs tests\/acceptance\/negative\/b-gone\.test\.mjs/, mutate: (input) => { check(input, 1, 0).id = 'b-gone' } },
+    { name: 'check: a seam passing check needs a mutation control', pattern: /a seam check needs negativeControl.kind mutation/, mutate: (input) => { check(input, 0, 3).negativeControl.kind = 'fault' } },
+    { name: 'check: a seam passing check without any control is red', pattern: /a passing check must declare a mutation negativeControl/, mutate: (input) => { delete check(input, 0, 3).negativeControl } },
+    { name: 'check: a mutation control needs its meta test', pattern: /a mutation negative control needs tests\/acceptance\/negative\/a-seam-gone\.test\.mjs/, mutate: (input) => { check(input, 0, 3).id = 'a-seam-gone' } },
+    { name: 'check: a transcript claim must be registered', pattern: /transcript evidence transcript:presets#gone must name exactly one claim/, mutate: (input) => { check(input, 0, 4).evidence = ['transcript:presets#gone'] } },
+    { name: 'check: a malformed transcript reference is red', pattern: /must be transcript:<suite>#<claim>/, mutate: (input) => { check(input, 0, 4).evidence = ['transcript:presets'] } },
+    { name: 'check: a transcript fault must come from the transcript registry', pattern: /not registered in tests\/acceptance\/transcripts\/faults\.mjs/, mutate: (input) => { check(input, 0, 4).negativeControl.fault = 'chain-fault' } },
+    { name: 'check: a keyless fault must come from the E2E registry', pattern: /not registered in tests\/e2e\/support\/faults\.mjs/, mutate: (input) => { check(input, 0, 1).negativeControl.fault = 'presets-reviewer-extra-tool' } },
+    { name: 'check: a transcript fault must break the cited claim', pattern: /breaks presets#master-no-unsolicited-followup, but the check does not cite/, mutate: (input) => { check(input, 0, 4).negativeControl.fault = 'presets-master-followup-promise' } },
+    { name: 'check: a transcript fault expectedFailure must equal its claim key', pattern: /expectedFailure must equal its claim key/, mutate: (input) => { check(input, 0, 4).negativeControl.expectedFailure = 'something else' } },
     { name: 'check: a fault control needs a registered fault', pattern: /negativeControl.fault gone is not registered/, mutate: (input) => { check(input, 0, 1).negativeControl.fault = 'gone' } },
     { name: 'check: a fault expectedFailure must name the fault check', pattern: /expectedFailure must equal the fault's check name/, mutate: (input) => { check(input, 0, 1).negativeControl.expectedFailure = 'something else' } },
     { name: 'check: a fault must run in the cited scenario', pattern: /runs in live-chain, but the check cites chain/, mutate: (input) => { input.faults.set('chain-fault', { ...input.faults.get('chain-fault'), scenario: 'live-chain', check: 'the live check' }); check(input, 0, 1).negativeControl.expectedFailure = 'the live check' } },

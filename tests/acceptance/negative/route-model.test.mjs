@@ -1,6 +1,6 @@
 import test from 'node:test'
 
-import { unitMutationControl } from './support.mjs'
+import { mutationControl } from './support.mjs'
 
 /**
  * Negative control for `route-model`.
@@ -10,6 +10,6 @@ import { unitMutationControl } from './support.mjs'
  * mutation goes stale or no longer reproduces.
  */
 test('route-model mutation makes the check fail', async () => {
-  const result = await unitMutationControl('route-model')
+  const result = await mutationControl('route-model')
   console.log(`NEGATIVE-CONTROL route-model: ${result.expectedFailure}`)
 })
