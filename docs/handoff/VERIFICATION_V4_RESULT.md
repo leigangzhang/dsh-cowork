@@ -74,7 +74,7 @@
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
-| `npm run change-scope -- --base 619cbfb` | 0 | 52 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
+| `npm run change-scope -- --base 619cbfb` | 0 | 51 个 committed 路径；staged/unstaged/untracked 为空；没有 `src/**` |
 | `npm run check` | 0 | conventions、project-rules、e2e-catalog、release-evidence、coverage-contract、invariant-catalog 全绿 |
 | `npm run check:self-test` | 0 | 文档检查反例、`project-rules` 45 条、`invariant-rules` 99 条 |
 | `npm test` | 0 | 1943 tests，0 fail（并行负载下连续 4 次） |
@@ -90,7 +90,7 @@
 | `npm run build` | 0 | host + client 构建通过 |
 | `npm run test:host-smoke` | 0 | 5/5 checks，plugin 0.2.1 |
 | `npm run fallow:health` | 0 | 0 个新增发现；其余超过阈值的条目与 baseline 匹配 |
-| `npm run fallow:audit -- --base 619cbfb` | 0 | 49 个改动文件；introduced/worsened complexity 均为 0（test 文件只警告） |
+| `npm run fallow:audit -- --base 619cbfb` | 0 | 51 个改动文件；introduced/worsened complexity 均为 0（test 文件只警告） |
 
 ## 负向控制与 reproduction 覆盖
 
