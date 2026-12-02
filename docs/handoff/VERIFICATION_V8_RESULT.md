@@ -56,7 +56,7 @@
 ## 预算
 
 - 环境：`budget`（default fidelity，`tests/e2e/support/fixture.mjs#createDefaultFixture`），真实宿主，warmup 3 + 20 samples。
-- `INV-PERF-1` `panel-api-latency`：overview p50 3.7 ms / p95 4.5 ms（target 1000），inbox p50 3.0 ms / p95 4.1 ms（target 1500）；baseline `{overview:10, inbox:5}` 是 V8 实测 p95，target 是 L12 之上的明确余量。
+- `INV-PERF-1` `panel-api-latency`：overview p50 3.7 ms / p95 4.5 ms（target 1000），inbox p50 3.0 ms / p95 4.1 ms（target 1500）；baseline `{overview:10, inbox:5}` 取 2026-12-02 一次 20 样本运行的实测 p95（9.8/4.9 向上取整），每次运行自己的 p95 见 `release.json`（本次 4.5/4.1），baseline 不随运行漂移；target 是 L12 之上的明确余量。
 - `INV-COST-1` `tool-schema-bytes`：19308 B / 19308 B，数字由 `tests/guards/tool-schema-budget.test.mjs` 拥有；budget runner 拒绝目录与守卫不一致。
 - `INV-NOISE-1` `progress-rows-per-delivery`：真实宿主上一次 report→handoff 写 2 条 `topic-reported`，target 1；check 保持 `missing`，修复归 R12。
 - `INV-UI-2` `panel-refresh-budget`：target p95 ≤ 2000 ms，样本必须来自 V7 的 `refreshMs`；V7 未合并，保持 `blocked` + KI-77，不用 API 延迟冒充。

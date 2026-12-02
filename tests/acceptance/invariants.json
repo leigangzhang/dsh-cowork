@@ -1080,7 +1080,7 @@
           "lane": "budget",
           "env": "budget",
           "state": "passing",
-          "description": "三主题 fixture 上 overview p95 ≤ 1000 ms、inbox p95 ≤ 1500 ms；warmup 3、样本 20，任一 p95 超 target 即红（L12、KI-76）。baselineMs 是 2026-12-02 在本机预热后实测的 p95，target 是 L12 观测值之上的明确余量，不是由单次运行漂移出来的。",
+          "description": "三主题 fixture 上 overview p95 ≤ 1000 ms、inbox p95 ≤ 1500 ms；warmup 3、样本 20，任一 p95 超 target 即红（L12、KI-76）。baselineMs 取 2026-12-02 一次 20 样本运行的实测 p95（overview 9.8→10、inbox 4.9→5，向上取整）；每次运行自己的 p95 记录在 release.json，baseline 不随运行漂移。target 是 L12 观测值之上的明确余量。",
           "evidence": [
             "budget:panel-api-latency"
           ],
