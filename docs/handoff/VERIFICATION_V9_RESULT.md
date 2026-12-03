@@ -5,7 +5,7 @@
 - 决策：[2026-12-02-release-report-and-enforcement](../../.agents/notes/implemented/process/2026-12-02-release-report-and-enforcement.md)
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md) V9
 - 分支：`agent/verify-v9-release-gate`（从 `main` `f991f38` 创建，即 V7 的 PR #111 合并后）
-- 证据 HEAD：`0ec7579`（见 [release.json](../../tests/acceptance/evidence/release.json) 的 `headSha`；其后只允许 evidence-only 路径变化）
+- 证据 HEAD：`306a17d`（见 [release.json](../../tests/acceptance/evidence/release.json) 的 `headSha`；其后只允许 evidence-only 路径变化）
 
 本文件只记录实际改动、实际运行的命令和结果，以及未运行项；承诺与验收以决策记录为准。
 
@@ -38,19 +38,19 @@
 |---|---|
 | `npm run check` | pass（conventions、project-rules、release-evidence、invariant-catalog） |
 | `npm run check:self-test` | pass（invariant 124 + recon 16 + release-gate 8 条合成反例） |
-| `npm test` | pass（1993 tests） |
+| `npm test` | pass（1995 tests） |
 | `npm run test:coverage` | pass（owner map 102 文件，行覆盖 37356/37356 = 100%；160/170 test files reported） |
 | `npm run test:host-smoke` | pass（5/5） |
 | `npm run test:e2e` | pass（14 个 keyless 场景、238 checks） |
-| `npm run test:e2e:live` | pass（3 场景 × 3 trials = 9/9；`deepseek-official/deepseek-flash`，effort high；token 输入 20,642 / 输出 22,568 / cache read 994,432；成本 $0.039241） |
+| `npm run test:e2e:live` | pass（3 场景 × 3 trials = 9/9；`deepseek-official/deepseek-flash`，effort high；token 输入 18,409 / 输出 17,765 / cache read 833,280；成本 $0.031840） |
 | `npm run test:budget` | pass（overview p50 2.1/p95 2.7 ms，inbox p50 2.0/p95 2.3 ms；tool schema 19308/19308 B；progress 2 行 missing、refresh blocked） |
 | `npm run verify:negative` | pass（28 条负控） |
 | `npm run reproduce` | pass（22 条 reproduction） |
 | `npm run transcripts:check` | pass（3 presets） |
 | `npm run typecheck` | pass |
 | `npm run build` | pass（`DSH_COWORK_SOURCEMAP=0`，`evidence:record` 内执行） |
-| `npm run evidence:record` | pass：`release.json` head `0ec7579`，28 checks / 22 reproductions，summary `{holds:1, violated:11, unverified:2}` |
-| `npm run verify:evidence` | pass（证据提交后，HEAD `719ea5e` 仍 current，`docs/`/`.agents/notes/`/evidence-only 改动不失效） |
+| `npm run evidence:record` | pass：`release.json` head `306a17d`，28 checks / 22 reproductions，summary `{holds:1, violated:11, unverified:2}` |
+| `npm run verify:evidence` | pass（证据提交后，HEAD `ead0bd3` 仍 current；review 修复后重录到 `306a17d`） |
 | `npm run verify:release` | 预期红：9 个 blocker（`INV-FLOW-1`/`INV-SAFE-1` critical、7 条 high），8 条 blocking lane 全部记录且 exit 0；medium/low 4 行进报告 |
 | `npm run test:browser`（`DSH_BROWSER_STRICT=1`） | pass（measurement build 含 sourcemap；63 counted client files / 64 reported；standalone 在 release build 后需先重建，见回滚/未运行说明） |
 | `npm run test:coverage:layered -- --base f991f38` | pass（170 个测试文件、140 计数文件，line 99.71% = 43882/44011；floors 全绿） |
@@ -66,6 +66,12 @@
 ## 一次录制失败与重跑
 
 首次 `evidence:record` 在 `merge-conflict-e2e` 负控失败：E2E host 的 `npm pack --ignore-scripts` 以 exit null 结束（`dsh-host-session.mjs` 的 180 s 命令超时），aggregator 在负控阶段中止，没有写出 `release.json`。单独重跑 `npm run verify:negative`（28/28）与第二次 `evidence:record` 均通过，未修改任何断言、超时或重试。已登记 KI-79，下一次录制若复现则诊断 pack 阶段而不是放宽断言。
+
+## 独立评审与修复
+
+- 首轮评审 `deepseek-v4-pro`/effort high 在 head `ead0bd3` 给出 `needs_revision`（无 blocker）：medium 1 条（`invariant-delta` 的 lane 限定证据按目录放行）、low 3 条（heavy publisher 过渡描述、决策记录多列 transcript、RESULT change-scope 计数）。
+- 修复 `306a17d`：lane 限定引用改为绑定 owning module（e2e/live 用场景模块，browser 通过 manifest 模块，transcript/budget 用注册表），补两条负控（同目录无关改动仍红、owning module 变更放行）；同时修正三处文档/计数。
+- 修复触发全量证据重录（`306a17d`）；delta 评审待新 head。
 
 ## 未运行项
 
