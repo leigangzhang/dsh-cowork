@@ -43,7 +43,14 @@ total tokens=326684476 steps=1165 avgContextTokens=280416 missing=0
 
 - 与 §2.2 的 326.7M 对照：差额 15,524 tokens，约 0.005%，在 1% 内。
 - 最高成员平均每步上下文：398,176（E3 implementer-c），仍高于 §2.1 的 200k 目标；E13 的轮换规则是后续控制该项的入口，不声称本步已降低 W1 历史值。
-- 本次 E13/E14 会话的 token、步数与平均上下文在最终测量后补入本节的交付报告；测量命令为 `npm run session:cost -- --session "$DSH_SESSION_ID"`。
+- 本次 E13/E14 单会话的成本（最终测量）：
+
+```text
+session=session-3e4b2dcc-7580-4114-b4c1-51881957530f tokens=75076065 steps=229 avgContextTokens=327843 contextPressureTokens=492699
+total tokens=75076065 steps=229 avgContextTokens=327843 missing=0
+```
+
+该会话同时承担 E13、E14、profile 同步、Heavy 验证和 PR 交付，平均每步上下文高于 §2.1 的 200k 目标；这是单会话执行两个步骤的可观测成本，不能当作轮换后的成员成本。
 
 ## 未运行项
 
