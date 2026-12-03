@@ -28,7 +28,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectChangeScope } from '../../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
@@ -506,6 +506,8 @@ function killGroup(pid, signal) {
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
  * @param {number} [options.killGraceMs] Time between SIGTERM and SIGKILL.
  * @param {import('node:child_process').StdioOptions} [options.stdio] Gate stdio.
+ * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
+ *   rows in aggregate order after each run (the heavy workflow's publisher input).
  * @param {(line: string) => void} [options.log] Progress sink.
  * @returns {Promise<{ledger: object, ledgerPath: string, exitCode: number}>} Ledger and verdict.
  */
@@ -563,6 +565,22 @@ export async function runGates(options) {
   // budget gate writes its --json report there and the lane preparation reads it.
   const recordRunDirectory = mode === 'record' ? join(ledgerDir, runId) : null
   if (recordRunDirectory !== null) mkdirSync(recordRunDirectory, { recursive: true })
+
+  // `--commands-file` is the heavy workflow's publisher input: one
+  // `{name, exitCode}` row per gate that actually ran, in aggregate order.
+  // Rewriting the whole file on every completion keeps a retried gate to one
+  // row, which the publisher rejects as a duplicate otherwise.
+  const commandsPath = options.commandsFile == null ? null : resolve(cwd, options.commandsFile)
+  const commandResults = new Map()
+  const writeCommandResults = () => {
+    if (commandsPath === null) return
+    mkdirSync(dirname(commandsPath), { recursive: true })
+    const rows = modeGateIds
+      .filter((id) => commandResults.has(id))
+      .map((id) => JSON.stringify({ name: id, exitCode: commandResults.get(id) }))
+    writeFileSync(commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
+  }
+  if (commandsPath !== null) writeCommandResults()
 
   for (const id of selection.notSelected) records.get(id).state = 'not-selected'
   for (const id of skippedByUser) {
@@ -663,6 +681,10 @@ export async function runGates(options) {
       startedAt: record.startedAt,
       finishedAt: record.finishedAt,
     })
+    if (!entry.interrupted) {
+      commandResults.set(entry.gate.id, entry.result.code)
+      writeCommandResults()
+    }
     if (entry.interrupted) {
       record.state = 'skipped'
       record.skipReason = 'fail-fast'

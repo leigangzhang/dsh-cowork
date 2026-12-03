@@ -17,16 +17,15 @@ test('pre-merge runs from trusted base code and only on PR updates or recheck', 
   assert.match(workflow, /git fetch --no-tags origin main/)
 })
 
-test('pre-merge tests the temporary merge result, not the PR head alone', () => {
+test('pre-merge tests the temporary merge result with one aggregate, not the PR head alone', () => {
   const merge = workflow.indexOf('git merge --no-ff --no-edit')
   const install = workflow.indexOf('run: npm ci')
-  const check = workflow.indexOf('run: npm run check')
-  const coverage = workflow.indexOf('run: npm run test:coverage')
+  const aggregate = workflow.indexOf('run: npm run gates -- pre-merge')
   assert.ok(merge > 0, 'pre-merge must merge current main')
   assert.ok(install > merge, 'dependencies must be installed after the merge')
-  assert.ok(check > install, 'conventions must run on the merged tree')
-  assert.ok(coverage > check, 'coverage must run after conventions')
-  assert.match(workflow, /steps\.classify\.outputs\.docs_only != 'true'/)
+  assert.ok(aggregate > install, 'the pre-merge aggregate must run on the merged tree')
+  assert.doesNotMatch(workflow, /run: npm run check$/)
+  assert.doesNotMatch(workflow, /run: npm run test:coverage$/)
   assert.match(workflow, /node scripts\/ci\/classify-change\.mjs/)
   assert.match(workflow, /git diff --name-only --diff-filter=U/)
 })

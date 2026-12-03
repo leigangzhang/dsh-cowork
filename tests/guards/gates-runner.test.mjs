@@ -354,6 +354,60 @@ process.exit(attempts === 0 ? 1 : 0)
   await rm(dir, { recursive: true, force: true })
 })
 
+test('--commands-file writes one name/exit row per completed gate and none for skips', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-commands-'))
+  const commandsPath = join(dir, 'heavy-commands.jsonl')
+  try {
+    const graph = graphOf([
+      gate('first'),
+      gate('second'),
+      gate('observational', { allowFailure: true, args: ['-e', 'process.exit(7)'] }),
+      gate('blocked', { args: ['-e', 'process.exit(4)'] }),
+      gate('skipped', { needs: ['blocked'] }),
+    ], { quick: ['first', 'second', 'observational', 'blocked', 'skipped'] })
+    const result = await run(graph, 'quick', { commandsFile: commandsPath, failFast: false })
+    assert.equal(result.exitCode, 1)
+    const rows = (await readFile(commandsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+    assert.deepEqual(rows, [
+      { name: 'first', exitCode: 0 },
+      { name: 'second', exitCode: 0 },
+      { name: 'observational', exitCode: 7 },
+      { name: 'blocked', exitCode: 4 },
+    ])
+    assert.equal(rows.some((row) => row.name === 'skipped'), false, 'a skipped gate has no exit code to record')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('--commands-file keeps one row for a retried gate', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-commands-retry-'))
+  const counter = join(dir, 'attempts.json')
+  const commandsPath = join(dir, 'heavy-commands.jsonl')
+  const flaky = `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+const path = process.env.FIXTURE_COUNTER
+const attempts = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : 0
+writeFileSync(path, JSON.stringify(attempts + 1))
+process.exit(attempts === 0 ? 1 : 0)
+`
+  try {
+    const graph = graphOf([
+      gate('flaky', {
+        args: [await fixture('flaky-commands.mjs', flaky)],
+        retries: 1,
+        retryReason: 'one transient remote download failure is retried once',
+        env: { FIXTURE_COUNTER: counter },
+      }),
+    ], { quick: ['flaky'] })
+    const result = await run(graph, 'quick', { commandsFile: commandsPath, env: cleanEnv({ FIXTURE_COUNTER: counter }) })
+    assert.equal(result.exitCode, 0)
+    assert.equal((await readFile(commandsPath, 'utf8')).trim(), '{"name":"flaky","exitCode":0}')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('a command that cannot start is recorded as failed with its reason', async () => {
   const graph = graphOf([
     gate('missing', { command: resolve(fixtures, 'no-such-binary'), args: [] }),

@@ -72,12 +72,11 @@ jobs:
       - name: Install dependencies on the merged tree
         run: npm ci
 
-      - name: Run conventions
-        run: npm run check
-
-      - name: Run coverage gate unless docs-only
-        if: ${{ steps.classify.outputs.docs_only != 'true' }}
-        run: npm run test:coverage
+      # One aggregate owns the commands: conventions plus the unit coverage
+      # gate, from tools/gates/graph.mjs. `docs_only` still reaches the
+      # publisher, but the merge result is tested the same way for every PR.
+      - name: Run the pre-merge aggregate
+        run: npm run gates -- pre-merge
 
   publish:
     name: pre-merge-publish

@@ -25,6 +25,7 @@ V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一
 | W2 E2 评审标记生成与诊断 | [交接](ENGINEERING_E2_HANDOFF.md) · [结果](ENGINEERING_E2_RESULT.md) |
 | W2 E4 门禁图与调度器 | [交接](ENGINEERING_E4_HANDOFF.md) · [结果](ENGINEERING_E4_RESULT.md) |
 | W3 E15 W2 复盘修订 | [交接](ENGINEERING_E15_HANDOFF.md) · [结果](ENGINEERING_E15_RESULT.md) |
+| W3 E5 收拢清单 | [交接](ENGINEERING_E5_HANDOFF.md) · [结果](ENGINEERING_E5_RESULT.md) |
 
 ## 验证框架（V0.3，2026-12-01）
 

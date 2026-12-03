@@ -43,35 +43,18 @@ A new interactive surface names its browser scenario in the owning test or revie
 
 ## Commands
 
-```sh
-npm run check              # executable conventions
-npm run check:self-test    # prove the guards can fail
-npm test                   # node:test contract and behavior tests
-npm run test:coverage      # per-file unit coverage (bounded worker pool)
-npm run test:coverage:layered -- --base <ref>  # run both lanes, then merge
-npm run coverage:merge     # merge existing lane reports
-npm run coverage:check     # re-check existing reports
-npm run coverage:gaps -- --base <ref>  # gaps + missing covers
-npm run test:e2e         
-npm run test:e2e:live      # real-provider set (needs key/mode)
-npm run test:budget      
-npm run transcripts:check  # preset prompt/tool snapshot
-npm run transcripts:record # update with --decision/--reason
-npm run verify:negative    # run declared controls
-npm run reproduce        
-npm run evidence:record    # run lanes, write release evidence
-npm run evidence:compose -- --run <runId>  # rebuild release.json from lane results
-npm run verify:evidence    # bind to HEAD/artifact
-npm run verify:release     # severity/lane gate
-npm run invariant-delta -- --base <ref>  # catalog delta
-npm run test:browser     
-npm run test:host-smoke    # boot a temporary profile
-npx playwright install chromium
-npm run typecheck        
-npm run build            
-npm run check:clean        # conventions in a clean copy
-npm run gate-artifact -- --base <verified-base>  # gate identity
-```
+`npm run gates -- <mode>` schedules the graph in [tools/gates/graph.mjs](../tools/gates/graph.mjs). `npm run check` rejects an aggregate or a `gates:<mode>` marker that names something the graph does not declare, so no workflow or document needs a copied command list.
+
+| Aggregate | Command | Runs | When |
+|---|---|---|---|
+| `quick` | `npm run gates -- quick --affected` | Static gates plus the affected test gates | Inner loop and the pre-push hook |
+| `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, unit coverage, build, host channels, layered merge | Before opening or updating a PR |
+| `ci-unit` | `npm run gates -- ci-unit --base <merge-base>` | Static gates and unit coverage; uploads `coverage/unit.lcov` and the run identity | Hosted `unit` job |
+| `pre-merge` | `npm run gates -- pre-merge` | Conventions and unit coverage on the temporary merge | Every PR before merge |
+| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the local heavy runner; merges the CI unit lane | Same-repository `agent/*` PRs after CI |
+| `record` | `npm run gates -- record` | `pr` plus live, budget, negative controls, reproductions, release build, and compose | Once after review, on the final HEAD |
+
+`npm run gates -- report --since <ref>` summarises the ledgers. A blocking gate that fails fails its aggregate; `coverage-gaps` and `e2e-bash` stay observational.
 
 Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs); a moved test cannot be skipped.
 
@@ -83,7 +66,7 @@ Every owner-mapped unit module must reach 100% lines; debt is empty and a stale 
 
 The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible ([coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins it).
 
-`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing `coverage/unit.*` and `coverage/browser.*` reports without rerunning a lane or rebuilding `lib/`.
+`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing `coverage/unit.*` and `coverage/browser.*` reports without rerunning a lane or rebuilding `lib/`. The heavy aggregate sets `DSH_COVERAGE_MERGE_ONLY=1`, so its layered gate merges the `browser` gate and the CI unit lane instead of rerunning either.
 
 `lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; no hash detects a stale build.
 
@@ -108,8 +91,8 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 ## Blocking and observational lanes
 
-- Blocking: `npm test`, `test:coverage`, `typecheck`, `build`, `test:host-smoke` for package/bundle changes, `transcripts:check` in heavy, and `invariant-delta` in `pr-gate`/heavy.
-- Release-blocking: `verify:release` over committed evidence plus recorded `live`/`budgets`; critical/high must hold. Live runs in a secret workflow, not a PR check. Observational: `test:e2e:bash`, standalone browser.
+- Blocking: every blocking gate of the `pr`, `ci-unit`, `pre-merge`, and `heavy` aggregates; `transcripts` and `invariant-delta` block wherever their aggregate includes them.
+- Release-blocking: `verify:release` over committed evidence plus recorded `live`/`budgets`; critical/high must hold. Live runs in a secret workflow, not a PR check. Observational: `coverage-gaps`, `e2e-bash`, standalone `test:browser`.
 
 ## Flake policy
 
@@ -117,18 +100,6 @@ A flaky test is not fixed by a longer timeout, retry, or weaker assertion: find 
 
 ## Evidence per change
 
-Run `npm run change-scope -- --base <verified-base>` and record the identity with `npm run gate-artifact -- --base <verified-base>`; [docs/agent-teams.md](agent-teams.md) owns artifact reuse and scope reconciliation. Pick the owning surface from [tools/workflow.json](../tools/workflow.json):
-
-- `src/**`, `scripts/**` → `test:coverage` + typecheck + build + host smoke; layered for delivery.
-- coverage policy data → `test:coverage` + `coverage:check` + layered + `check`.
-- `src/client/**/*.tsx`, `tests/browser/**`, browser-lane scripts → build + `test:browser`; keep the page-error and mapping controls green; layered for delivery.
-- `tests/*` → `npm test` + `test:coverage`; watch the new test fail for the regression it pins.
-- `tests/e2e/**`, `scripts/evidence/{e2e,budget}.mjs`, `tools/e2e-coverage.mjs` → `test:e2e` + `check` + `test` + `verify:negative` + `reproduce`; live/budget changes run their lanes too.
-- `tests/acceptance/**`, evidence scripts, `tools/invariant-evidence.mjs`, `tools/release-gate.mjs` → `check` + `check:self-test` + `verify:negative` + `reproduce` + `transcripts:check` + `evidence:record` + `verify:evidence` + `verify:release`.
-- recon/KI and delta guard data → `check` + `check:self-test` + `test`; `invariant-delta -- --base <ref>` when the catalog changes.
-- `package.json`, `cordis.patch.yml`, build config → `check` + typecheck + test + build + host smoke.
-- `tools/workflow.json`, `tools/check-invariants.mjs`, `tools/invariant-*.mjs`, `tools/verify-invariants.mjs`, `.gitignore` → `check` + `check:self-test`.
-- code-health baseline/config → `fallow:health` (zero new findings) and `fallow:audit -- --base <verified-base>` (zero introduced/worsened), asserted by the PR `code-health` job ([fallow-gate.mjs](../scripts/ci/fallow-gate.mjs)); refresh a baseline only in its own PR.
-- `AGENTS.md`, `docs/*` → `npm run check` and read the changed section as its reader.
+Run `npm run change-scope -- --base <verified-base>` and record the identity with `npm run gate-artifact -- --base <verified-base>`; [docs/agent-teams.md](agent-teams.md) owns artifact reuse and scope reconciliation. [tools/workflow.json](../tools/workflow.json) maps each changed path to an evidence marker: `gates:<mode>` means run that aggregate, and `gates:<mode>/<gate>` means the named gate inside it. A marker is a promise about the graph, so it never restates a command list; prose notes beside a marker name the part a gate cannot judge.
 
 A delivery is unverified until the report names both run and unrun commands.

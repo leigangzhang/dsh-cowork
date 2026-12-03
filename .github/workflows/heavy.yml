@@ -24,6 +24,7 @@ permissions:
   contents: read
   statuses: write
   checks: write
+  actions: read
 
 concurrency:
   group: heavy-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.sha }}
@@ -142,6 +143,55 @@ jobs:
           --head "$HEAD_SHA"
           > "$RUNNER_TEMP/heavy-artifact.before.json"
 
+      # Fixed action SHA: the heavy workflow is the only job that reads another
+      # run's artifact, and it reads the CI run that triggered it.
+      - name: Download the CI unit coverage
+        if: ${{ github.event_name == 'workflow_run' && steps.classify.outputs.docs_only != 'true' }}
+        id: ci-unit
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ci-unit-coverage
+          path: ${{ runner.temp }}/ci-unit
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # The unit lane is only reused when the CI ledger's head/base/diff and its
+      # clean worktree match this job's pre-run identity; otherwise the fallback
+      # step below runs the lane locally and the reason reaches the heavy ledger.
+      - name: Validate the CI unit coverage identity
+        id: unit
+        if: steps.classify.outputs.docs_only != 'true'
+        env:
+          UNIT_DIR: ${{ runner.temp }}/ci-unit
+          BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
+        run: |
+          reason="not triggered by a CI run"
+          reuse=false
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            ledger="$(find "$UNIT_DIR" -type f -path '*/.dsh-cowork/gates/*.json' -print -quit 2>/dev/null || true)"
+            if [ -z "$ledger" ]; then
+              reason="the CI run published no ci-unit-coverage ledger"
+            else
+              decision="$(node scripts/ci/heavy-contract.mjs check-unit --ledger "$ledger" --artifact "$BEFORE_ARTIFACT" --unit-dir "$UNIT_DIR" --github-output)"
+              reuse="$(printf '%s\n' "$decision" | sed -n 's/^reuse=//p')"
+              reason="$(printf '%s\n' "$decision" | sed -n 's/^reason=//p')"
+            fi
+          fi
+          if [ "$reuse" = "true" ]; then
+            mkdir -p coverage
+            cp "$UNIT_DIR/coverage/unit.lcov" coverage/unit.lcov
+            cp "$UNIT_DIR/coverage/unit.json" coverage/unit.json
+            echo "reusing the CI unit coverage from run ${{ github.event.workflow_run.id }}"
+            echo "HEAVY_UNIT_COVERAGE_SOURCE=ci-run" >> "$GITHUB_ENV"
+            echo "HEAVY_UNIT_COVERAGE_RUN_ID=${{ github.event.workflow_run.id }}" >> "$GITHUB_ENV"
+            echo "HEAVY_UNIT_COVERAGE_REASON=$reason" >> "$GITHUB_ENV"
+          else
+            echo "::warning::CI unit coverage cannot be reused: $reason; running unit-coverage locally"
+            echo "HEAVY_UNIT_COVERAGE_SOURCE=local" >> "$GITHUB_ENV"
+            echo "HEAVY_UNIT_COVERAGE_REASON=$reason" >> "$GITHUB_ENV"
+          fi
+
       - name: Configure npm cache
         if: steps.classify.outputs.docs_only != 'true'
         run: |
@@ -173,108 +223,30 @@ jobs:
         continue-on-error: true
         run: npx playwright install chromium
 
-      - name: Typecheck
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        run: |
-          set +e
-          npm run typecheck
-          code=$?
-          printf '{"name":"typecheck","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
+      # Fallback required by PLAN-V0.4 §7 E5: a missing or mismatched CI unit
+      # artifact must run the unit lane here and name the reason, never skip it.
+      - name: Run unit coverage when the CI lane cannot be reused
+        if: steps.classify.outputs.docs_only != 'true' && steps.unit.outputs.reuse != 'true'
+        run: npm run test:coverage
 
-      - name: Build
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        run: |
-          set +e
-          npm run build
-          code=$?
-          printf '{"name":"build","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
-
-      - name: Host smoke
+      # One aggregate now owns every heavy command; the runner records
+      # {name, exitCode} rows for the publisher and fail-fast reports skips.
+      - name: Run the heavy aggregate
         if: steps.classify.outputs.docs_only != 'true'
         continue-on-error: true
         env:
           DSH_HOST_SMOKE_STRICT: "1"
-        run: |
-          set +e
-          npm run test:host-smoke
-          code=$?
-          printf '{"name":"host-smoke","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
-
-      - name: Browser and layered coverage
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        env:
-          # The layered runner already sets this for its browser child; declaring
-          # it here keeps the blocking lane's strictness visible in the workflow,
-          # so a missing Chromium fails instead of printing a named skip.
-          DSH_BROWSER_STRICT: "1"
-        run: |
-          set +e
-          npm run test:coverage:layered -- --base "${{ steps.base.outputs.sha }}"
-          code=$?
-          printf '{"name":"coverage-layered","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
-
-      - name: Coverage gap report (observational)
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        run: |
-          set +e
-          npm run coverage:gaps -- --base "${{ steps.base.outputs.sha }}" > "$RUNNER_TEMP/coverage-gaps.txt" 2>&1
-          code=$?
-          printf '{"name":"coverage-gaps","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          cat "$RUNNER_TEMP/coverage-gaps.txt" || true
-          exit "$code"
-
-      - name: Versioned keyless E2E
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        env:
-          # A missing dsh must fail this blocking lane, not print a named skip
-          # that later reads as green evidence.
           DSH_E2E_STRICT: "1"
-        run: |
-          set +e
-          npm run test:e2e
-          code=$?
-          printf '{"name":"e2e-keyless","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
-
-      - name: Invariant delta against the merge base
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        run: |
-          set +e
-          npm run invariant-delta -- --base "${{ steps.base.outputs.sha }}"
-          code=$?
-          printf '{"name":"invariant-delta","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
-
-      - name: Transcript snapshot (real host)
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        run: |
-          # The capture fails when `dsh` is unavailable; there is no named skip.
-          set +e
-          npm run transcripts:check
-          code=$?
-          printf '{"name":"transcripts","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
-
-      - name: Versioned host-bash E2E (observational)
-        if: steps.classify.outputs.docs_only != 'true'
-        continue-on-error: true
-        run: |
-          set +e
-          npm run test:e2e:bash
-          code=$?
-          printf '{"name":"e2e-bash","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
-          exit "$code"
+          # The browser gate runs as its own step; declaring strictness here
+          # keeps a missing Chromium a failure instead of a named skip.
+          DSH_BROWSER_STRICT: "1"
+          # `browser` and the unit lane are separate gates in this aggregate, so
+          # the layered gate merges the pair instead of rerunning either lane.
+          DSH_COVERAGE_MERGE_ONLY: "1"
+        run: >-
+          npm run gates -- heavy
+          --base "${{ steps.base.outputs.sha }}"
+          --commands-file "$RUNNER_TEMP/heavy-commands.jsonl"
 
       - name: Publish heavy result
         if: ${{ always() && steps.classify.outputs.docs_only != 'true' }}

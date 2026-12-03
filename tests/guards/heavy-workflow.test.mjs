@@ -40,7 +40,7 @@ test('heavy workflow runs automatically for same-repository PR heads and support
   assert.match(workflow, /HEAD_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
   assert.match(workflow, /git checkout --detach "\$HEAD_SHA"/)
   assert.match(workflow, /LOCAL_REPO: \$\{\{ inputs\.repo_path \|\| '\/Users\/ray\/Workspace\/dsh-cowork' \}\}/)
-  assert.match(workflow, /^permissions:\n  contents: read\n  statuses: write\n  checks: write$/m)
+  assert.match(workflow, /^permissions:\n  contents: read\n  statuses: write\n  checks: write\n  actions: read$/m)
   assert.match(workflow, /^    runs-on: \[self-hosted, heavy\]$/m)
   assert.match(workflow, /^  heavy-gate:\n    name: heavy-gate$/m)
   assert.match(workflow, /name: Refresh source branch refs/)
@@ -71,23 +71,18 @@ test('heavy workflow resolves one fixed base SHA for the identity, coverage, and
   assert.match(workflow, /id: base/)
   assert.match(workflow, /steps\.base\.outputs\.sha/)
   assert.match(workflow, /--base "\$\{\{ steps\.base\.outputs\.sha \}\}"\n          --head "\$HEAD_SHA"/)
-  assert.match(workflow, /npm run test:coverage:layered -- --base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
-  assert.match(workflow, /npm run coverage:gaps -- --base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
+  assert.match(workflow, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
+  assert.match(workflow, /--commands-file "\$RUNNER_TEMP\/heavy-commands\.jsonl"/)
   assert.match(workflow, /HEAVY_BASE_REF: \$\{\{ steps\.base\.outputs\.sha \}\}/)
 })
 
-test('heavy workflow runs its prerequisites in order', () => {
+test('heavy workflow runs its prerequisites in order and ends at one aggregate', () => {
   const commands = [
     'test "$(node --version)" = "v$(cat .node-version)"',
-    'npm ci',
+    'npm ci --prefer-offline --no-audit --no-fund',
     'npx playwright install chromium',
-    'npm run typecheck',
-    'npm run build',
-    'npm run test:host-smoke',
-    'npm run test:coverage:layered -- --base',
-    'npm run coverage:gaps -- --base',
-    'npm run test:e2e',
-    'npm run test:e2e:bash',
+    'npm run test:coverage',
+    '- name: Run the heavy aggregate',
     'node "$RUNNER_TEMP/heavy-trusted/scripts/ci/publish-heavy.mjs"',
   ]
   let previous = -1
@@ -96,12 +91,16 @@ test('heavy workflow runs its prerequisites in order', () => {
     assert.ok(index > previous, `heavy workflow is missing or out of order: ${command}`)
     previous = index
   }
-  const gapReport = stepBlock(workflow, 'Coverage gap report (observational)')
-  assert.match(gapReport, /continue-on-error: true/)
-  assert.match(gapReport, /set \+e/)
-  assert.match(gapReport, /npm run coverage:gaps -- --base/)
-  assert.match(gapReport, /"name":"coverage-gaps"/)
-  assert.match(workflow, /DSH_HOST_SMOKE_STRICT: "1"/)
+  const aggregate = stepBlock(workflow, 'Run the heavy aggregate')
+  assert.match(aggregate, /continue-on-error: true/)
+  for (const strict of ['DSH_HOST_SMOKE_STRICT: "1"', 'DSH_E2E_STRICT: "1"', 'DSH_BROWSER_STRICT: "1"', 'DSH_COVERAGE_MERGE_ONLY: "1"']) {
+    assert.ok(aggregate.includes(strict), `the heavy aggregate env is missing ${strict}`)
+  }
+  assert.match(aggregate, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
+  assert.match(aggregate, /--commands-file "\$RUNNER_TEMP\/heavy-commands\.jsonl"/)
+  // Every lane command now lives in the graph, not in the workflow.
+  assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
+  assert.match(workflow, /name: Run unit coverage when the CI lane cannot be reused\n        if: steps\.classify\.outputs\.docs_only != 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
   assert.match(workflow, /coverage\/layered\.json/)
   assert.match(workflow, /HEAVY_BEFORE_ARTIFACT/)
   assert.match(workflow, /HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt/)
@@ -109,6 +108,31 @@ test('heavy workflow runs its prerequisites in order', () => {
   assert.match(workflow, /if: \$\{\{ always\(\) && steps\.classify\.outputs\.docs_only != 'true' \}\}/)
   assert.match(workflow, /if: steps\.classify\.outputs\.docs_only != 'true'/)
   assert.match(workflow, /node "\$RUNNER_TEMP\/heavy-trusted\/scripts\/review\/gate-artifact\.mjs"/)
+})
+
+test('heavy workflow downloads the triggering CI unit artifact at a pinned SHA', () => {
+  const uses = [...workflow.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
+  assert.deepEqual(uses, ['actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093'])
+  const download = stepBlock(workflow, 'Download the CI unit coverage')
+  assert.match(download, /continue-on-error: true/)
+  assert.match(download, /name: ci-unit-coverage/)
+  assert.match(download, /path: \$\{\{ runner\.temp \}\}\/ci-unit/)
+  assert.match(download, /run-id: \$\{\{ github\.event\.workflow_run\.id \}\}/)
+  assert.match(download, /github-token: \$\{\{ github\.token \}\}/)
+})
+
+test('a missing or mismatched CI unit artifact runs unit coverage locally and names the reason', () => {
+  const validate = stepBlock(workflow, 'Validate the CI unit coverage identity')
+  assert.match(validate, /node scripts\/ci\/heavy-contract\.mjs check-unit --ledger "\$ledger" --artifact "\$BEFORE_ARTIFACT" --unit-dir "\$UNIT_DIR" --github-output/)
+  assert.match(validate, /HEAVY_UNIT_COVERAGE_SOURCE=ci-run/)
+  assert.match(validate, /HEAVY_UNIT_COVERAGE_RUN_ID=\$\{\{ github\.event\.workflow_run\.id \}\}/)
+  assert.match(validate, /HEAVY_UNIT_COVERAGE_SOURCE=local/)
+  assert.match(validate, /HEAVY_UNIT_COVERAGE_REASON=\$reason/)
+  assert.match(validate, /::warning::CI unit coverage cannot be reused: \$reason; running unit-coverage locally/)
+  assert.match(validate, /cp "\$UNIT_DIR\/coverage\/unit\.lcov" coverage\/unit\.lcov/)
+  const fallback = stepBlock(workflow, 'Run unit coverage when the CI lane cannot be reused')
+  assert.match(fallback, /steps\.unit\.outputs\.reuse != 'true'/)
+  assert.match(fallback, /npm run test:coverage/)
 })
 
 test('heavy workflow uses a persistent npm cache and the official registry', () => {
@@ -181,9 +205,9 @@ test('heavy workflow npm guard rejects commented or misplaced configuration', ()
   assert.match(stepBlock(loosenedVerify, 'Verify npm configuration'), /set \+e/)
 })
 
-test('heavy workflow downloads no actions and carries no secrets', () => {
-  const uses = [...workflow.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
-  assert.deepEqual(uses, [])
-  assert.doesNotMatch(workflow, /^\s+uses:\s+actions\//m)
+test('heavy workflow carries no secrets and no unpinned action', () => {
   assert.doesNotMatch(workflow, /secrets\./)
+  for (const match of workflow.matchAll(/^\s+uses:\s+(\S+)/gm)) {
+    assert.match(match[1], /@[0-9a-f]{40}$/u, `heavy action is not pinned to a commit SHA: ${match[1]}`)
+  }
 })

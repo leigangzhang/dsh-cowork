@@ -20,6 +20,7 @@
  * the guard tests, and `--self-test` judge the same rules.
  */
 
+import { RELEASE_LANES as GRAPH_RELEASE_LANES } from './gates/graph.mjs'
 import { computedInvariantStatus, evidenceSummary } from './invariant-evidence.mjs'
 import { isNonEmptyString } from './invariant-rules.mjs'
 
@@ -30,19 +31,32 @@ export const RELEASE_GATE_FORMAT_VERSION = 1
 const KI_ID = /^KI-\d+$/u
 
 /**
- * One blocking lane: its id and what the recorded command looks like. A
- * release needs every one of them, so none can be skipped silently.
+ * What a recorded command looks like for each blocking lane the graph declares.
+ * The lane ids are derived from `RELEASE_LANES` in `tools/gates/graph.mjs`, so a
+ * lane the graph removes can never be required here alone; a lane the graph adds
+ * without a matcher fails closed at import instead of passing unverified.
  */
-const RELEASE_LANES = [
-  { id: 'build', match: (command) => command.includes('npm run build') && !command.includes('build:client') },
-  { id: 'unit', match: (command) => command.includes('node --test') },
-  { id: 'keyless-e2e', match: (command) => command.includes('scripts/evidence/e2e.mjs') && !command.includes('--mode live') },
-  { id: 'browser', match: (command) => command.includes('scripts/evidence/browser-panel.mjs') },
-  { id: 'live', match: (command) => command.includes('scripts/evidence/e2e.mjs') && command.includes('--mode live') },
-  { id: 'budget', match: (command) => command.includes('scripts/evidence/budget.mjs') },
-  { id: 'negative', match: (command) => command.includes('scripts/evidence/negative-controls.mjs') },
-  { id: 'reproduction', match: (command) => command.includes('tests/acceptance/reproductions/index.mjs') },
-]
+const LANE_MATCHERS = Object.freeze({
+  build: (command) => command.includes('npm run build') && !command.includes('build:client'),
+  unit: (command) => command.includes('node --test'),
+  'keyless-e2e': (command) => command.includes('scripts/evidence/e2e.mjs') && !command.includes('--mode live'),
+  browser: (command) => command.includes('scripts/evidence/browser-panel.mjs'),
+  live: (command) => command.includes('scripts/evidence/e2e.mjs') && command.includes('--mode live'),
+  budget: (command) => command.includes('scripts/evidence/budget.mjs'),
+  negative: (command) => command.includes('scripts/evidence/negative-controls.mjs'),
+  reproduction: (command) => command.includes('tests/acceptance/reproductions/index.mjs'),
+})
+
+/**
+ * One blocking lane: its id and what the recorded command looks like. A
+ * release needs every lane the gate graph declares, so none can be skipped
+ * silently.
+ */
+export const RELEASE_LANES = Object.freeze(GRAPH_RELEASE_LANES.map((id) => {
+  const match = LANE_MATCHERS[id]
+  if (typeof match !== 'function') throw new Error(`release gate: blocking lane ${id} has no command matcher`)
+  return Object.freeze({ id, match })
+}))
 
 /**
  * The recorded command rows that satisfy each release lane.

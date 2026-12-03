@@ -5,6 +5,7 @@
  * Usage:
  *   npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]
  *                          [--max <n>] [--skip <id,...>] [--dry-run]
+ *                          [--commands-file <path>]
  *   npm run gates -- report --since <ref>
  *
  * The graph is validated before anything runs, so an invalid graph costs no
@@ -25,6 +26,7 @@ const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const USAGE = [
   'usage: npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]',
   '                         [--max <n>] [--skip <id,...>] [--dry-run]',
+  '                         [--commands-file <path>]',
   '       npm run gates -- report --since <ref>',
 ].join('\n')
 
@@ -32,7 +34,7 @@ const USAGE = [
  * Parse the command line into a report request or a mode run.
  *
  * @param {string[]} argv Arguments after the script path.
- * @returns {{command: string, mode?: string, base?: string, affected?: boolean, failFast?: boolean, max?: number, skip?: string[], dryRun?: boolean, since?: string, help?: boolean}} Parsed request.
+ * @returns {{command: string, mode?: string, base?: string, affected?: boolean, failFast?: boolean, max?: number, skip?: string[], dryRun?: boolean, commandsFile?: string, since?: string, help?: boolean}} Parsed request.
  * @throws {Error} On an unknown flag, a missing mode, or a bad number.
  */
 export function parseGatesArgs(argv) {
@@ -46,6 +48,7 @@ export function parseGatesArgs(argv) {
       max: { type: 'string' },
       skip: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
+      'commands-file': { type: 'string' },
       since: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -60,6 +63,7 @@ export function parseGatesArgs(argv) {
     if (values.base !== undefined) throw new Error('report does not take --base')
     if (values.max !== undefined) throw new Error('report does not take --max')
     if (values.skip !== undefined) throw new Error('report does not take --skip')
+    if (values['commands-file'] !== undefined) throw new Error('report does not take --commands-file')
     if (values.affected || values['dry-run'] || values['no-fail-fast']) throw new Error('report takes no run flags')
     return { command: 'report', since: values.since }
   }
@@ -82,6 +86,7 @@ export function parseGatesArgs(argv) {
     max,
     skip,
     dryRun: values['dry-run'],
+    commandsFile: values['commands-file'],
   }
 }
 
@@ -221,6 +226,7 @@ export async function main(argv, options = {}) {
       failFast: parsed.failFast,
       affected,
       skip: parsed.skip,
+      commandsFile: parsed.commandsFile,
       argv,
       env: options.env,
       log: stdout,
