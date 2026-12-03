@@ -539,6 +539,31 @@ function browserScenarioEnvironments(manifest) {
 }
 
 /**
+ * The manifest's live-model scenario ids.
+ *
+ * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
+ * @returns {Set<string>} Live-model scenario ids.
+ */
+function liveScenarioIds(manifest) {
+  return new Set((manifest?.scenarios ?? [])
+    .filter((scenario) => scenario?.mode === 'live-model')
+    .map((scenario) => scenario.id))
+}
+
+/**
+ * Every catalog budget check by id.
+ *
+ * @param {unknown} catalog Parsed invariants catalog.
+ * @returns {Map<string, object>} Budget checks by id.
+ */
+function budgetChecks(catalog) {
+  return new Map((catalog?.invariants ?? [])
+    .flatMap((invariant) => invariant?.checks ?? [])
+    .filter((check) => check?.lane === 'budget')
+    .map((check) => [check.id, check]))
+}
+
+/**
  * Problems in every invariant, collected with shared id sets.
  *
  * @param {object[]} invariants Catalog invariants.
@@ -568,6 +593,7 @@ function invariantsProblems(invariants, ids) {
  * @param {Map<string, { names: Map<string, number>, problems: string[] }>} [input.browserChecks] Browser scenario static ledgers.
  * @param {string[]} [input.browserLedgerProblems] Problems found while scanning browser scenario modules.
  * @param {Map<string, { scenario: string, check: string }>} [input.browserFaults] Registered browser faults.
+ * @param {Map<string, { metric: string }>} [input.budgetFaults] Registered over-budget faults.
  * @param {Map<string, number>} [input.transcriptClaims] Transcript claim counts by `suite#claim`.
  * @param {Map<string, { suite: string, claim: string, description: string }>} [input.transcriptFaults] Registered transcript faults.
  * @param {string[]} [input.scenarioLedgerProblems] Dynamic or duplicated check names found while scanning scenario sources.
@@ -592,6 +618,7 @@ export function invariantCatalogProblems({
   browserChecks = new Map(),
   browserLedgerProblems = [],
   browserFaults = new Map(),
+  budgetFaults = new Map(),
   transcriptClaims = new Map(),
   transcriptFaults = new Map(),
   evidence,
@@ -608,13 +635,16 @@ export function invariantCatalogProblems({
   addProblems(problems, browserJourneyProblems(browserManifest, new Set(journeyById.keys())))
   const ctx = {
     keylessIds: keylessScenarioIds(manifest),
+    liveIds: liveScenarioIds(manifest),
     scenarioEnvs: scenarioEnvironments(manifest),
     scenarioChecks,
+    budgetChecks: budgetChecks(catalog),
     faults,
     browserIds: new Set((browserManifest?.scenarios ?? []).map((scenario) => scenario.id)),
     browserEnvs: browserScenarioEnvironments(browserManifest),
     browserChecks,
     browserFaults,
+    budgetFaults,
     transcriptClaims,
     transcriptFaults,
     evidence,

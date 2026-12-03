@@ -153,7 +153,7 @@ test('a skipped turn is never counted as passed', () => {
 })
 
 test('the live scenarios declare their own per-turn budget', () => {
-  for (const id of ['live-master-chain', 'live-artifact-chain']) {
+  for (const id of ['live-route-unrelated', 'live-master-claims', 'live-artifact-reply']) {
     const scenario = SCENARIOS.get(id)
     assert.ok(scenario !== undefined, `${id} is registered`)
     assert.ok(Number.isSafeInteger(scenario.timeoutMs) && scenario.timeoutMs > 0, `${id} declares timeoutMs`)

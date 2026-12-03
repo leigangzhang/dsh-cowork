@@ -79,6 +79,62 @@ function injectedBodyMatches(expected, body) {
   return Object.entries(expected).every(([key, value]) => body?.[key] === value)
 }
 
+/** The zero token row. */
+function emptyTokens() {
+  return { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+}
+
+/** One session's token row, with missing fields read as zero. */
+function tokenTotalsOf(usage) {
+  const totals = emptyTokens()
+  for (const key of Object.keys(totals)) totals[key] = Number(usage?.[key] ?? 0)
+  return totals
+}
+
+/** One session's provider latency and turn counts. */
+function sessionStatsOf(values) {
+  return {
+    llmMs: Number(values.sessionStats?.llmMs ?? 0),
+    ttftMs: Number(values.sessionStats?.ttftMs ?? 0),
+    turns: Number(values.sessionStats?.turns ?? 0),
+  }
+}
+
+/** Add one token row into the totals. */
+function addSessionTokens(total, usage) {
+  const tokens = tokenTotalsOf(usage)
+  for (const key of Object.keys(total.tokens)) total.tokens[key] += tokens[key]
+}
+
+/** Add one session's latency and turn counts. */
+function addSessionStats(total, values) {
+  const stats = sessionStatsOf(values)
+  total.llmMs += stats.llmMs
+  total.ttftMs += stats.ttftMs
+  total.turns += stats.turns
+}
+
+/** Record the session's resolved model selection. */
+function addSelectedModel(total, values) {
+  const selected = values.modelSelection?.lastUsed
+  if (selected !== undefined && typeof selected.model === 'string') total.models.push(selected)
+}
+
+/** Record the session's bounded turn-outline replies. */
+function addResponses(total, values) {
+  for (const turn of values.turnOutline ?? []) {
+    if (typeof turn?.response === 'string' && turn.response !== '') total.responses.push(turn.response.slice(0, 300))
+  }
+}
+
+/** Fold one session projection into the trial totals. */
+function addSessionUsage(total, values) {
+  addSessionTokens(total, values.tokenUsage)
+  addSessionStats(total, values)
+  addSelectedModel(total, values)
+  addResponses(total, values)
+}
+
 /**
  * @param {object} input
  * @param {string} input.scenarioId
@@ -93,6 +149,8 @@ function injectedBodyMatches(expected, body) {
 export function createScenarioContext({ scenarioId, fixture, client, host, model, faultId = null, fault = null }) {
   const checks = []
   const turns = createTurnLedger()
+  const notes = {}
+  const trackedSessions = []
   // A client is bound to one host process, so the context owns that binding: a
   // restart replaces the process, its origin, and its cookie, and every helper
   // reads the client for the current process, never a stale one.
@@ -107,6 +165,59 @@ export function createScenarioContext({ scenarioId, fixture, client, host, model
     model,
     checks,
     turns,
+
+    /** Create a session through the context and keep it for the trial ledger. */
+    async createSession(request) {
+      const created = await currentClient.createSession(request)
+      trackedSessions.push(created.sessionId)
+      return created
+    },
+
+    /** Record one trial-level observation the runner writes into the ledger. */
+    trialNote(key, value) {
+      notes[key] = value
+    },
+
+    /** The trial-level observations recorded so far. */
+    trialNotes() {
+      return { ...notes }
+    },
+
+    /**
+     * The session projection values the host folded for one session.
+     *
+     * @param {string} sessionId Session id.
+     * @returns {Promise<object | undefined>} Projection values.
+     */
+    projectionOf(sessionId) {
+      return currentClient.projectionOf(sessionId)
+    },
+
+    /**
+     * The provider-reported usage of every session rooted at this trial's
+     * fixture: token totals, model latency, the resolved model selection, and
+     * the bounded turn-outline replies. A live trial uses this as its ledger;
+     * it never approximates tokens from prompt length.
+     *
+     * @returns {Promise<{tokens: {uncachedInputTokens: number, outputTokens: number,
+     *   cacheReadTokens: number, cacheWriteTokens: number}, llmMs: number, ttftMs: number,
+     *   turns: number, sessions: number, models: object[], responses: string[]}>}
+     */
+    async usage() {
+      const sessions = (await currentClient.listSessions()).filter((entry) => entry.cwd === fixture.path)
+      const total = {
+        tokens: emptyTokens(),
+        llmMs: 0,
+        ttftMs: 0,
+        turns: 0,
+        sessions: sessions.length,
+        models: [],
+        responses: [],
+        trackedSessions: [...trackedSessions],
+      }
+      for (const session of sessions) addSessionUsage(total, session.projections?.values ?? {})
+      return total
+    },
 
     /**
      * Observe one real-model turn; a failed turn is recorded and its dependants

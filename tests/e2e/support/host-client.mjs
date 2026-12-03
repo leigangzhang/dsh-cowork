@@ -89,6 +89,19 @@ export function createHostClient(host) {
     return (await listSessions()).find((item) => item.sessionId === sessionId)
   }
 
+  /**
+   * The provider-validated projection values of one session, if the host has
+   * folded them. A live trial reads token usage, turn outline, and the resolved
+   * model selection from here instead of scraping provider bytes.
+   *
+   * @param {string} sessionId Session id.
+   * @returns {Promise<object | undefined>} Projection values, or undefined.
+   */
+  async function projectionOf(sessionId) {
+    const state = await sessionState(sessionId)
+    return state?.projections?.values
+  }
+
   async function waitIdle(sessionId, options = {}) {
     const afterUpdatedAt = options.afterUpdatedAt
     return waitUntil(`session ${sessionId} to finish its turn`, async () => {
@@ -158,6 +171,7 @@ export function createHostClient(host) {
     rpc: remote,
     listSessions,
     sessionState,
+    projectionOf,
     waitIdle,
     createSession,
     prompt,

@@ -7,6 +7,7 @@ coverage/
 .dsh-cowork/
 heavy-result.json
 .DS_Store
+.env
 
 .agent-teams/
 .marklingo/

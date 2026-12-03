@@ -163,7 +163,8 @@
         "tools/invariant-journeys.mjs",
         "tools/invariant-rules.mjs",
         "tools/verify-invariants.mjs",
-        "tools/invariant-evidence.mjs"
+        "tools/invariant-evidence.mjs",
+        "scripts/evidence/budget.mjs"
       ],
       "evidence": [
         "npm run check",
@@ -203,16 +204,20 @@
         "scripts/evidence/e2e.mjs",
         "scripts/evidence/dsh-host-session.mjs",
         "tools/e2e-coverage.mjs",
-        "tests/guards/e2e-coverage.test.mjs"
+        "tests/guards/e2e-coverage.test.mjs",
+        "scripts/evidence/budget.mjs",
+        "tests/acceptance/environments.json"
       ],
       "evidence": [
         "npm run test:e2e",
         "npm run check",
         "npm test",
         "npm run verify:negative",
-        "npm run reproduce"
+        "npm run reproduce",
+        "npm run test:e2e:live",
+        "npm run test:budget"
       ],
-      "why": "The versioned E2E lane is the only evidence for cross-process session wake, tool execution, store writes and panel routes; its manifest must match the built artifact and the live public surface."
+      "why": "The versioned E2E lane is the only evidence for cross-process session wake, tool execution, store writes and panel routes; its manifest must match the built artifact and the live public surface. The live evaluation and the budget lane measure the real provider and the non-functional targets without becoming PR-blocking."
     },
     {
       "name": "transcripts",
@@ -247,7 +252,9 @@
         "tests/acceptance/transcripts/**",
         "tests/acceptance/properties/**",
         "scripts/evidence/transcripts.mjs",
-        "tests/browser/**"
+        "tests/browser/**",
+        "scripts/evidence/budget.mjs",
+        "tests/e2e/scenarios/live-*.mjs"
       ],
       "evidence": [
         "npm run check",
@@ -257,7 +264,9 @@
         "npm run verify:negative",
         "npm run reproduce",
         "npm run transcripts:check",
-        "npm run verify:evidence"
+        "npm run verify:evidence",
+        "npm run test:e2e:live",
+        "npm run test:budget"
       ],
       "why": "Every passing check needs a named evidence ID, an executed negative control, and a current release report; a passing check whose proof cannot fail, whose reproduction stopped reproducing, or whose report is stale must be red rather than assumed."
     }
@@ -495,7 +504,7 @@
         "tools/*.md"
       ],
       "regex": [
-        "\u6563\u6587"
+        "散文"
       ],
       "why": "A retronym list: each entry is a spelling this repository has stopped using, and a ban is added only after the corpus is clean."
     },

@@ -2,19 +2,19 @@
 
 - 日期：2026-12-02
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md)
-- 决策提案：[2026-12-02-live-model-and-budgets](../../.agents/notes/proposed/testing/2026-12-02-live-model-and-budgets.md)
+- 决策记录：[2026-12-02-live-model-and-budgets](../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md)
 - 上一阶段：[V5 结果](VERIFICATION_V5_RESULT.md) · [V5 决策](../../.agents/notes/implemented/testing/2026-12-02-core-product-journeys.md)
 - 起始分支：`agent/verification-v6-v8-scaffold`（含本交接与 V6/V7/V8 提案）；执行时从它创建 `agent/verification-v8-live-budget`
 - 基线：`main` `a687cda`（PR #108 合并后的最新 main）
 - 产出：V8 代码与文档改动、`docs/handoff/VERIFICATION_V8_RESULT.md`、迁移到 `implemented/testing/` 的 V8 决策记录
 - 并行关系：V8 与 [V6](VERIFICATION_V6_HANDOFF.md)、[V7](VERIFICATION_V7_HANDOFF.md) 可并行实现；三者串行审查与合并
 
-本文件只拥有 V8 的执行顺序、文件边界、停点和检查；承诺与验收以[决策提案](../../.agents/notes/proposed/testing/2026-12-02-live-model-and-budgets.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V8 为准。
+本文件只拥有 V8 的执行顺序、文件边界、停点和检查；承诺与验收以[决策记录](../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md)为准，程序目标以 [PLAN-V0.3](../PLAN-V0.3.md) V8 为准。
 
 ## 开始前
 
 1. 拿到本分支后，确认提案与交接提交是当前 HEAD 的祖先；在它之上创建 `agent/verification-v8-live-budget`。
-2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V8、V3（证据生命周期）、§4（契约设计）、[V8 提案](../../.agents/notes/proposed/testing/2026-12-02-live-model-and-budgets.md)、[V5 结果](VERIFICATION_V5_RESULT.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[环境登记](../../tests/acceptance/environments.json)、[E2E manifest](../../tests/e2e/manifest.json)、[live 场景](../../tests/e2e/scenarios/live-master-chain.mjs)、[lane 预算](../../tests/e2e/support/lane-timeouts.mjs)、[e2e runner](../../scripts/evidence/e2e.mjs)、[证据生成器](../../scripts/evidence/verification-report.mjs)、[证据规则](../../tools/invariant-evidence.mjs)、[heavy 命令表](../../scripts/ci/heavy-contract.mjs)、[release workflow](../../.github/workflows/release.yml)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md)（KI-36/KI-49/KI-76）。
+2. 阅读 [PLAN-V0.3](../PLAN-V0.3.md) 的 V8、V3（证据生命周期）、§4（契约设计）、[V8 决策记录](../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md)、[V5 结果](VERIFICATION_V5_RESULT.md)、[当前不变量目录](../../tests/acceptance/invariants.json)、[环境登记](../../tests/acceptance/environments.json)、[E2E manifest](../../tests/e2e/manifest.json)、[live 场景](../../tests/e2e/scenarios/live-route-unrelated.mjs)、[lane 预算](../../tests/e2e/support/lane-timeouts.mjs)、[e2e runner](../../scripts/evidence/e2e.mjs)、[证据生成器](../../scripts/evidence/verification-report.mjs)、[证据规则](../../tools/invariant-evidence.mjs)、[heavy 命令表](../../scripts/ci/heavy-contract.mjs)、[release workflow](../../.github/workflows/release.yml)、[testing.md](../testing.md)、[KNOWN_ISSUES.md](../KNOWN_ISSUES.md)（KI-36/KI-49/KI-76）。
 3. 运行 `npm run change-scope -- --base a687cda` 与 `npm run gate-artifact -- --base a687cda`，确认起始分支只多了 V6/V7/V8 的提案与交接。
 4. **先做 preflight**：确认 `dsh --version` 可用、`DEEPSEEK_API_KEY` 存在（真实 provider 与可用额度）；缺任何一个时 V8 无法产生 live 证据，按停点登记 blocked + KI，绝不把 skip 当绿。
 5. 建立基线：`npm run test:e2e:live`（记录当前通过率/延迟/失败轨迹）、`npm run test:coverage`、`npm run test:e2e`；记录 `release.json` 当前 `live: null`、`budgets: null` 与 `notRun` 两条理由。

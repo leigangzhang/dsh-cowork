@@ -77,10 +77,23 @@ const SELF_TEST_MANIFEST = {
 const SELF_TEST_SCENARIO_CHECKS = new Map([
   ['chain', { names: new Map([['the chain check', 1]]), problems: [] }],
   ['live-chain', { names: new Map([['the live check', 1]]), problems: [] }],
+  ['live-controls', { names: new Map([['the live check', 1]]), problems: [] }],
 ])
+
+const SELF_TEST_BUDGET_FAULTS = new Map([
+  ['c-budget-over', { id: 'c-budget-over', metric: 'c-budget', description: 'inflate the latency sample' }],
+])
+
+const SELF_TEST_LIVE_CONTROL_FAULT = {
+  id: 'live-check-control',
+  scenario: 'live-controls',
+  check: 'the live check',
+  description: 'corrupt the live assertion state',
+}
 
 const SELF_TEST_FAULTS = new Map([
   ['chain-fault', { id: 'chain-fault', scenario: 'chain', check: 'the chain check', description: 'the chain boundary is broken' }],
+  ['live-check-control', SELF_TEST_LIVE_CONTROL_FAULT],
 ])
 
 const SELF_TEST_BROWSER_MANIFEST = {
@@ -156,6 +169,14 @@ const SELF_TEST_CATALOG = {
           negativeControl: { kind: 'mutation', description: 'break the seam', expectedFailure: 'a works' },
         },
         {
+          id: 'a-live',
+          lane: 'live',
+          env: 'default',
+          state: 'missing',
+          description: 'd',
+          evidence: [],
+        },
+        {
           id: 'a-transcript',
           lane: 'transcript',
           env: 'default',
@@ -215,7 +236,8 @@ const SELF_TEST_CATALOG = {
       status: 'unverified',
       nextAction: 'V8 sets the target',
       checks: [
-        { id: 'c-budget', lane: 'budget', env: 'work', state: 'missing', description: 'd', evidence: [], baselineMs: { overview: 850 }, targetMs: null },
+        { id: 'c-budget', lane: 'budget', env: 'work', state: 'missing', description: 'd', evidence: [], metric: 'latency-ms', baselineMs: { overview: 850 }, targetMs: null },
+        { id: 'c-budget-pass', lane: 'budget', env: 'work', state: 'missing', description: 'd', evidence: [], metric: 'latency-ms', baselineMs: { overview: 850 }, targetMs: { overview: 1000 } },
       ],
       reproductions: [],
     },
@@ -353,6 +375,7 @@ export function syntheticInvariantContract(mutate = () => {}) {
     browserChecks: new Map([...SELF_TEST_BROWSER_CHECKS].map(([id, ledger]) => [id, structuredClone(ledger)])),
     browserLedgerProblems: [],
     browserFaults: new Map([...SELF_TEST_BROWSER_FAULTS].map(([id, fault]) => [id, { ...fault }])),
+    budgetFaults: new Map([...SELF_TEST_BUDGET_FAULTS].map(([id, fault]) => [id, { ...fault }])),
     transcriptClaims: new Map(SELF_TEST_TRANSCRIPT_CLAIMS),
     transcriptFaults: new Map([...SELF_TEST_TRANSCRIPT_FAULTS].map(([id, fault]) => [id, { ...fault }])),
     evidence: structuredClone(SELF_TEST_REPORT),
@@ -418,7 +441,7 @@ export function invariantSelfTestCases() {
     { name: 'check: a missing evidence file is red', pattern: /evidence file tests\/gone\.test\.mjs does not exist/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/gone.test.mjs#a works'] } },
     { name: 'check: a test name nobody registers is red', pattern: /registers no test named "a work"/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/a.test.mjs#a work'] } },
     { name: 'check: a malformed evidence ref is red', pattern: /must be <test file>#<test name> or e2e:/, mutate: (input) => { check(input, 1, 0).evidence = ['tests/a.test.mjs'] } },
-    { name: 'check: the scenario-level e2e form is retired', pattern: /must be e2e:<scenario>#<check> or browser:<scenario>#<check>; the scenario-level form is retired/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:chain'] } },
+    { name: 'check: the scenario-level e2e form is retired', pattern: /scenario-level form is retired/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:chain'] } },
     { name: 'check: an unknown keyless scenario is red', pattern: /e2e:unknown#the chain check is not a keyless scenario/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:unknown#the chain check'] } },
     { name: 'check: a live scenario cannot be keyless evidence', pattern: /e2e:live-chain#the live check is not a keyless scenario/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:live-chain#the live check'] } },
     { name: 'check: a cited check must exist in the scenario ledger', pattern: /declares check "missing check" 0 times/, mutate: (input) => { check(input, 0, 1).evidence = ['e2e:chain#missing check'] } },
@@ -434,7 +457,18 @@ export function invariantSelfTestCases() {
     { name: 'browser: a ui invariant without browser evidence is red', pattern: /a ui invariant needs at least one browser: check or reproduction/, mutate: (input) => { input.catalog.invariants[1].checks = input.catalog.invariants[1].checks.filter((entry) => entry.lane !== 'browser') } },
     { name: 'browser: a duplicated browser check name is red', pattern: /browser scenario panel/, mutate: (input) => { input.browserLedgerProblems = ['browser scenario panel: the module declares check name "x" 2 times'] } },
     { name: 'browser: an unknown journey is red', pattern: /browser scenario panel: journey J-GONE is not in tests\/acceptance\/journeys\.json/, mutate: (input) => { input.browserManifest.scenarios[0].journeys = ['J-GONE'] } },
-    { name: 'check: a zero budget target is red', pattern: /targetMs must be null or a positive number/, mutate: (input) => { check(input, 2, 0).targetMs = 0 } },
+    { name: 'check: a zero budget target is red', pattern: /targetMs must be a positive number/, mutate: (input) => { check(input, 2, 0).targetMs = 0 } },
+    { name: 'check: a budget check needs a metric', pattern: /needs metric from latency-ms\|count\|bytes/, mutate: (input) => { delete check(input, 2, 0).metric } },
+    { name: 'check: a latency target map must match the baseline keys', pattern: /targetMs keys must match baselineMs keys/, mutate: (input) => { check(input, 2, 1).targetMs = { inbox: 1000 } } },
+    { name: 'check: a count budget check needs a numeric baseline and target', pattern: /needs a positive measured baseline/, mutate: (input) => { check(input, 2, 1).metric = 'count'; delete check(input, 2, 1).baseline; check(input, 2, 1).target = 1 } },
+    { name: 'check: a count budget check must not declare targetMs', pattern: /must not declare targetMs/, mutate: (input) => { check(input, 2, 1).metric = 'count'; check(input, 2, 1).baseline = 2; check(input, 2, 1).target = 1 } },
+    { name: 'check: a live evidence ref must name a live scenario', pattern: /is not a live-model scenario/, mutate: (input) => { check(input, 0, 4).state = 'passing'; check(input, 0, 4).evidence = ['live:chain#the chain check'] } },
+    { name: 'check: a live evidence ref must name a declared check', pattern: /declares check "gone" 0 times/, mutate: (input) => { check(input, 0, 4).state = 'passing'; check(input, 0, 4).evidence = ['live:live-chain#gone'] } },
+    { name: 'check: a live control must run in a keyless scenario', pattern: /must run in a keyless control scenario/, mutate: (input) => { check(input, 0, 4).state = 'passing'; check(input, 0, 4).evidence = ['live:live-chain#the live check']; check(input, 0, 4).negativeControl = { kind: 'fault', fault: 'live-check-control', description: 'x', expectedFailure: 'the live check' }; input.faults.set('live-check-control', { ...input.faults.get('live-check-control'), scenario: 'live-chain' }) } },
+    { name: 'check: a budget evidence ref must name a budget check', pattern: /is not a budget check/, mutate: (input) => { check(input, 2, 1).state = 'passing'; check(input, 2, 1).evidence = ['budget:gone'] } },
+    { name: 'check: a budget-fixture fault must be registered', pattern: /not registered in scripts\/evidence\/budget.mjs/, mutate: (input) => { check(input, 2, 1).state = 'passing'; check(input, 2, 1).evidence = ['budget:c-budget-pass']; check(input, 2, 1).negativeControl = { kind: 'budget-fixture', fault: 'gone', description: 'x', expectedFailure: 'c-budget-pass' } } },
+    { name: 'check: a budget-fixture fault must measure the check', pattern: /measures c-budget, not c-budget-pass/, mutate: (input) => { check(input, 2, 1).state = 'passing'; check(input, 2, 1).evidence = ['budget:c-budget-pass']; check(input, 2, 1).negativeControl = { kind: 'budget-fixture', fault: 'c-budget-over', description: 'x', expectedFailure: 'c-budget-pass' } } },
+    { name: 'check: a budget-fixture expectedFailure is the metric id', pattern: /expectedFailure must equal the metric id/, mutate: (input) => { check(input, 2, 1).state = 'passing'; check(input, 2, 1).evidence = ['budget:c-budget-pass']; check(input, 2, 1).negativeControl = { kind: 'budget-fixture', fault: 'c-budget-pass-over', description: 'x', expectedFailure: 'other' }; input.budgetFaults.set('c-budget-pass-over', { id: 'c-budget-pass-over', metric: 'c-budget-pass', description: 'x' }) } },
     { name: 'check: a passing check needs a negative control', pattern: /a passing check must declare a fault negativeControl/, mutate: (input) => { delete check(input, 0, 1).negativeControl } },
     { name: 'check: a missing check cannot carry a negative control', pattern: /only a passing check may declare a negativeControl/, mutate: (input) => { check(input, 0, 0).negativeControl = { kind: 'mutation', description: 'x', expectedFailure: 'y' } } },
     { name: 'check: a negative control needs its failure fragment', pattern: /negativeControl needs an expectedFailure fragment/, mutate: (input) => { check(input, 1, 0).negativeControl = { kind: 'mutation', description: 'x' } } },
@@ -443,12 +477,12 @@ export function invariantSelfTestCases() {
     { name: 'check: a seam passing check needs a mutation control', pattern: /a seam check needs negativeControl.kind mutation/, mutate: (input) => { check(input, 0, 3).negativeControl.kind = 'fault' } },
     { name: 'check: a seam passing check without any control is red', pattern: /a passing check must declare a mutation negativeControl/, mutate: (input) => { delete check(input, 0, 3).negativeControl } },
     { name: 'check: a mutation control needs its meta test', pattern: /a mutation negative control needs tests\/acceptance\/negative\/a-seam-gone\.test\.mjs/, mutate: (input) => { check(input, 0, 3).id = 'a-seam-gone' } },
-    { name: 'check: a transcript claim must be registered', pattern: /transcript evidence transcript:presets#gone must name exactly one claim/, mutate: (input) => { check(input, 0, 4).evidence = ['transcript:presets#gone'] } },
-    { name: 'check: a malformed transcript reference is red', pattern: /must be transcript:<suite>#<claim>/, mutate: (input) => { check(input, 0, 4).evidence = ['transcript:presets'] } },
-    { name: 'check: a transcript fault must come from the transcript registry', pattern: /not registered in tests\/acceptance\/transcripts\/faults\.mjs/, mutate: (input) => { check(input, 0, 4).negativeControl.fault = 'chain-fault' } },
+    { name: 'check: a transcript claim must be registered', pattern: /transcript evidence transcript:presets#gone must name exactly one claim/, mutate: (input) => { check(input, 0, 5).evidence = ['transcript:presets#gone'] } },
+    { name: 'check: a malformed transcript reference is red', pattern: /must be transcript:<suite>#<claim>/, mutate: (input) => { check(input, 0, 5).evidence = ['transcript:presets'] } },
+    { name: 'check: a transcript fault must come from the transcript registry', pattern: /not registered in tests\/acceptance\/transcripts\/faults\.mjs/, mutate: (input) => { check(input, 0, 5).negativeControl.fault = 'chain-fault' } },
     { name: 'check: a keyless fault must come from the E2E registry', pattern: /not registered in tests\/e2e\/support\/faults\.mjs/, mutate: (input) => { check(input, 0, 1).negativeControl.fault = 'presets-reviewer-extra-tool' } },
-    { name: 'check: a transcript fault must break the cited claim', pattern: /breaks presets#master-no-unsolicited-followup, but the check does not cite/, mutate: (input) => { check(input, 0, 4).negativeControl.fault = 'presets-master-followup-promise' } },
-    { name: 'check: a transcript fault expectedFailure must equal its claim key', pattern: /expectedFailure must equal its claim key/, mutate: (input) => { check(input, 0, 4).negativeControl.expectedFailure = 'something else' } },
+    { name: 'check: a transcript fault must break the cited claim', pattern: /breaks presets#master-no-unsolicited-followup, but the check does not cite/, mutate: (input) => { check(input, 0, 5).negativeControl.fault = 'presets-master-followup-promise' } },
+    { name: 'check: a transcript fault expectedFailure must equal its claim key', pattern: /expectedFailure must equal its claim key/, mutate: (input) => { check(input, 0, 5).negativeControl.expectedFailure = 'something else' } },
     { name: 'check: a fault control needs a registered fault', pattern: /negativeControl.fault gone is not registered/, mutate: (input) => { check(input, 0, 1).negativeControl.fault = 'gone' } },
     { name: 'check: a fault expectedFailure must name the fault check', pattern: /expectedFailure must equal the fault's check name/, mutate: (input) => { check(input, 0, 1).negativeControl.expectedFailure = 'something else' } },
     { name: 'check: a fault must run in the cited scenario', pattern: /runs in live-chain, but the check cites chain/, mutate: (input) => { input.faults.set('chain-fault', { ...input.faults.get('chain-fault'), scenario: 'live-chain', check: 'the live check' }); check(input, 0, 1).negativeControl.expectedFailure = 'the live check' } },

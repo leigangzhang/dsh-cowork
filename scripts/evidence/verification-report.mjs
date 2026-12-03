@@ -4,8 +4,9 @@
  *
  * `--record` runs the evidence lanes and writes
  * `tests/acceptance/evidence/release.json`: the identity, commands, every
- * passing check's measured row and negative control, every reproduction's
- * result, and the summary recomputed from those rows. It requires a clean
+ * passing check's measured row and negative control, the live evaluation and
+ * budget sections, every reproduction's result, and the summary recomputed from
+ * those rows. It requires a clean
  * worktree and a working `dsh`, rebuilds `lib/` in the release build mode
  * (`DSH_COWORK_SOURCEMAP=0`) so the recorded tarball digest is the one the
  * release workflow reproduces, and never records a red lane.
@@ -458,6 +459,110 @@ function transcriptClaimRow(check, ref, byId) {
 }
 
 /**
+ * Split one `live:<scenario>#<check>` reference.
+ *
+ * @param {string} checkId Owning check id for messages.
+ * @param {string} ref Live evidence reference.
+ * @returns {{ scenario: string, check: string }} Its parts.
+ */
+function liveRefParts(checkId, ref) {
+  const parsed = /^live:([^#]+)#(.+)$/u.exec(ref)
+  if (parsed === null) throw new Error(`${checkId}: evidence ${ref} is not an exact live reference`)
+  return { scenario: parsed[1], check: parsed[2] }
+}
+
+/**
+ * The measured rows of one live check's cited trial ledger.
+ *
+ * @param {string} checkId Owning check id.
+ * @param {string[]} refs Reported evidence refs.
+ * @param {object} live Live section of the run summary.
+ * @returns {Array<{ id: string, row: object }>} Measured rows.
+ */
+function liveRowsForCheck(checkId, refs, live) {
+  return refs.map((ref) => {
+    const { scenario, check } = liveRefParts(checkId, ref)
+    const row = (live.checks ?? []).find((entry) => entry.scenario === scenario && entry.check === check)
+    if (row === undefined) throw new Error(`${checkId}: the live run reported no row for ${ref}`)
+    if (row.met !== true) throw new Error(`${checkId}: live check ${ref} did not meet its declared pass threshold`)
+    return { id: checkId, row: { passed: true, evidence: `${ref} met ${String(row.passedTrials)}/${String(row.attempted)} trials` } }
+  })
+}
+
+/** The measured results map for every passing live check. */
+function liveResultsMap(passing, live) {
+  const results = new Map()
+  const rows = passing.filter((entry) => entry.check.lane === 'live')
+  for (const row of rows) {
+    for (const { id, row: measured } of liveRowsForCheck(row.check.id, row.check.evidence, live)) results.set(id, measured)
+  }
+  return results
+}
+
+/**
+ * The live evaluation lane and its section for the release report.
+ *
+ * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
+ * @returns {Promise<{ results: Map<string, object>, live: object, commands: object[] }>} Results, section, and command.
+ */
+async function liveEvidence(passing) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-evidence-live-'))
+  try {
+    const outPath = join(directory, 'live.json')
+    const command = runOrFail('node', ['scripts/evidence/e2e.mjs', '--mode', 'live', '--out', outPath], 'the live evaluation lane')
+    const summary = JSON.parse(readFileSync(outPath, 'utf8'))
+    if (summary.live === null || typeof summary.live !== 'object') throw new Error('the live lane wrote no live section')
+    return { results: liveResultsMap(passing, summary.live), live: summary.live, commands: [command] }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/** Fail when a passing budget check has no passing metric row. */
+function assertBudgetMeasured(measured, checkId) {
+  if (measured === undefined) throw new Error(`${checkId}: the budget lane reported no metric row`)
+  if (measured.passed !== true) throw new Error(`${checkId}: the budget lane did not pass the metric`)
+}
+
+/** The sample count one budget row reports, or n/a. */
+function budgetSamplesOf(measured) {
+  return measured.samples?.overview ?? measured.samples ?? 'n/a'
+}
+
+/** The measured row of one passing budget check, or a hard failure. */
+function budgetRowOf(measured, checkId) {
+  assertBudgetMeasured(measured, checkId)
+  const samples = budgetSamplesOf(measured)
+  return { passed: true, evidence: `budget:${checkId} passed in the measured budget lane (${String(samples)} samples)` }
+}
+
+/** The measured results map for every passing budget check. */
+function budgetResultsMap(passing, report) {
+  const results = new Map()
+  const rows = passing.filter((entry) => entry.check.lane === 'budget')
+  for (const row of rows) results.set(row.check.id, budgetRowOf(report.metrics[row.check.id], row.check.id))
+  return results
+}
+
+/**
+ * The budget lane and its section for the release report.
+ *
+ * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
+ * @returns {Promise<{ results: Map<string, object>, budgets: object, commands: object[] }>} Results, section, and command.
+ */
+async function budgetEvidence(passing) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-evidence-budget-'))
+  try {
+    const outPath = join(directory, 'budget.json')
+    const command = runOrFail('node', ['scripts/evidence/budget.mjs', '--json', outPath], 'the budget lane')
+    const report = JSON.parse(readFileSync(outPath, 'utf8'))
+    return { results: budgetResultsMap(passing, report), budgets: report, commands: [command] }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/**
  * The negative-control run.
  *
  * @returns {{ results: Map<string, object>, commands: object[] }} Results by check id.
@@ -538,6 +643,8 @@ const MEASURED_LANE = {
   'keyless-e2e': 'e2e',
   browser: 'browser',
   transcript: 'transcripts',
+  live: 'live',
+  budget: 'budgets',
 }
 
 function measuredRowFor(check, measured) {
@@ -569,14 +676,18 @@ function assertedControl(controls, checkId) {
  * @param {Map<string, object>} input.e2e Keyless E2E evidence results.
  * @param {Map<string, object>} input.browser Browser-lane evidence results.
  * @param {Map<string, object>} input.transcripts Transcript claim results.
+ * @param {Map<string, object>} input.live Live trial results.
+ * @param {Map<string, object>} input.budgets Budget metric results.
  * @param {Map<string, object>} input.controls Negative-control results.
  * @param {Map<string, object>} input.reproductions Reproduction results.
+ * @param {object} input.liveSection Live section written by the live lane.
+ * @param {object} input.budgetSection Budget section written by the budget lane.
  * @returns {object} The release report.
  */
-function composeReport({ catalog, identity, commands, units, e2e, browser, transcripts, controls, reproductions }) {
+function composeReport({ catalog, identity, commands, units, e2e, browser, transcripts, live, budgets, controls, reproductions, liveSection, budgetSection }) {
   const checks = catalog.invariants.flatMap((invariant) => invariant.checks
     .filter((check) => check.state === 'passing')
-    .map((check) => composeCheckRow(invariant, check, { units, e2e, browser, transcripts, controls })))
+    .map((check) => composeCheckRow(invariant, check, { units, e2e, browser, transcripts, live, budgets, controls })))
   const reproductionsRows = catalog.invariants.flatMap((invariant) => (invariant.reproductions ?? []).map((reproduction) => {
     const measured = reproductions.get(reproduction.id)
     if (measured === undefined) throw new Error(`${reproduction.id}: no reproduction result was measured`)
@@ -603,12 +714,9 @@ function composeReport({ catalog, identity, commands, units, e2e, browser, trans
     commands,
     checks,
     reproductions: reproductionsRows,
-    live: null,
-    budgets: null,
-    notRun: [
-      { lane: 'live', reason: 'V8 owns the real-model evaluation lane; no live measurement exists in V3' },
-      { lane: 'budgets', reason: 'V8 owns the budget lane; INV-PERF-1 has no target yet' },
-    ],
+    live: liveSection,
+    budgets: budgetSection,
+    notRun: [],
   }
   return { ...draft, summary: evidenceSummary(catalog, draft) }
 }
@@ -630,6 +738,8 @@ async function record(outPath) {
   const e2e = e2eEvidence(passing)
   const transcripts = transcriptEvidence(passing)
   const browserLane = browserEvidence(passing)
+  const live = await liveEvidence(passing)
+  const budget = await budgetEvidence(passing)
   const negative = negativeEvidence()
   const reproduction = reproductionEvidence(browserLane.runPath)
   const releaseBuild = runOrFail('npm', ['run', 'build'], 'the release build', { env: { DSH_COWORK_SOURCEMAP: '0' } })
@@ -648,6 +758,8 @@ async function record(outPath) {
     ...e2e.commands,
     ...transcripts.commands,
     ...browserLane.commands,
+    ...live.commands,
+    ...budget.commands,
     ...negative.commands,
     ...reproduction.commands,
     releaseBuild,
@@ -661,8 +773,12 @@ async function record(outPath) {
       e2e: e2e.results,
       browser: browserLane.results,
       transcripts: transcripts.results,
+      live: live.results,
+      budgets: budget.results,
       controls: negative.results,
       reproductions: reproduction.results,
+      liveSection: live.live,
+      budgetSection: budget.budgets,
     })
     const problems = releaseEvidenceProblems({
       report,

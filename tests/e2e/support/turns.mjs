@@ -23,6 +23,23 @@ export function summarizeTurns(rows) {
   return { passed, failed, skipped, attempted, rate: attempted === 0 ? null : passed / attempted }
 }
 
+/** Throw when a turn name is empty or reused inside one ledger. */
+function assertNewTurn(name, byName) {
+  if (typeof name !== 'string' || name === '') throw new Error('live turn name must be a non-empty string')
+  if (byName.has(name)) throw new Error(`live turn "${name}" is declared twice`)
+}
+
+/** The first declared dependency that did not pass, or null. */
+function blockingDependency(dependsOn, byName) {
+  const blocked = dependsOn.find((dependency) => byName.get(dependency)?.status !== 'passed')
+  return blocked === undefined ? null : { name: blocked, status: byName.get(blocked)?.status ?? 'missing' }
+}
+
+/** One error's message, never a stack trace as the turn reason. */
+function reasonOf(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /** One turn ledger; scenarios wrap each real-model turn in `run`. */
 export function createTurnLedger() {
   const rows = []
@@ -35,7 +52,9 @@ export function createTurnLedger() {
 
   return {
     /**
-     * Run one turn, or skip it when a declared dependency did not pass.
+     * Run one turn, or skip it when a declared dependency did not pass. The row
+     * keeps wall-clock bounds so a live trial can report per-turn latency
+     * without a second timer around the same work.
      *
      * @param {string} name Unique turn name.
      * @param {{dependsOn?: readonly string[]}} [options] Turn prerequisites.
@@ -43,21 +62,20 @@ export function createTurnLedger() {
      * @returns {Promise<any>} The operation value, or undefined after a skip/failure.
      */
     async run(name, options, operation) {
-      if (typeof name !== 'string' || name === '') throw new Error('live turn name must be a non-empty string')
-      if (byName.has(name)) throw new Error(`live turn "${name}" is declared twice`)
+      assertNewTurn(name, byName)
       const dependsOn = options?.dependsOn ?? []
-      const blocked = dependsOn.find((dependency) => byName.get(dependency)?.status !== 'passed')
-      if (blocked !== undefined) {
-        const status = byName.get(blocked)?.status ?? 'missing'
-        record(name, { status: 'skipped', dependsOn, reason: `${status} dependency "${blocked}"` })
+      const blocked = blockingDependency(dependsOn, byName)
+      if (blocked !== null) {
+        record(name, { status: 'skipped', dependsOn, reason: `${blocked.status} dependency "${blocked.name}"`, durationMs: 0 })
         return undefined
       }
+      const startedAt = Date.now()
       try {
         const value = await operation()
-        record(name, { status: 'passed', dependsOn })
+        record(name, { status: 'passed', dependsOn, durationMs: Date.now() - startedAt })
         return value
       } catch (error) {
-        record(name, { status: 'failed', dependsOn, reason: error instanceof Error ? error.message : String(error) })
+        record(name, { status: 'failed', dependsOn, durationMs: Date.now() - startedAt, reason: reasonOf(error) })
         return undefined
       }
     },
