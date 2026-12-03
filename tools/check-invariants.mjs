@@ -907,10 +907,16 @@ function uiStyleSelfTestCases() {
   ]
 }
 
-function projectSelfTest() {
-  const cases = [
-    ...e2eSelfTestCases(),
-    ...releaseEvidenceSelfTestCases(),
+/**
+ * The coverage floor contract and debt negative controls.
+ *
+ * Kept out of `projectSelfTest` so its length stays within the reviewed
+ * baseline; every case remains in the same list and keeps its order.
+ *
+ * @returns {Array<{ name: string, fail: () => boolean }>} Self-test cases.
+ */
+function coverageFloorSelfTestCases() {
+  return [
     {
       name: 'coverage contract: a browser-owned TSX without a reviewed floor is red',
       fail: () => browserFloorFileProblems(
@@ -943,6 +949,14 @@ function projectSelfTest() {
           && noReason.some((problem) => problem.includes('reason must be a non-empty string'))
       },
     },
+  ]
+}
+
+function projectSelfTest() {
+  const cases = [
+    ...e2eSelfTestCases(),
+    ...releaseEvidenceSelfTestCases(),
+    ...coverageFloorSelfTestCases(),
     {
       name: 'implemented record without alternatives',
       fail: () => noteErrors(

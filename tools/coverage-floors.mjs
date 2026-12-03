@@ -64,6 +64,59 @@ function readJson(path) {
 }
 
 /**
+ * The shape problem of one parsed floor file, or null when its envelope is
+ * valid.
+ *
+ * @param {unknown} parsed Parsed floor file.
+ * @param {string} path Label used in messages.
+ * @returns {string | null} A problem, or null.
+ */
+function floorFileShapeProblem(parsed, path) {
+  if (isObject(parsed) && parsed.version === 1 && isObject(parsed.files)) return null
+  return `${path} must be an object with version 1 and a files map`
+}
+
+/**
+ * Whether one declared value is a coverage percentage.
+ *
+ * @param {unknown} value Declared floor value.
+ * @returns {boolean} True when the value is a number in 0..100.
+ */
+function isFloorValue(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+}
+
+/**
+ * The problem in one floor key/value pair, or null when accepted.
+ *
+ * @param {string} path Label used in messages.
+ * @param {string} file Source file.
+ * @param {string} key Floor key.
+ * @param {unknown} value Declared value.
+ * @returns {string | null} A problem, or null.
+ */
+function floorKeyValueProblem(path, file, key, value) {
+  if (!FLOOR_KEYS.includes(key)) return `${path}: floor for ${file} has unknown key ${key}`
+  if (isFloorValue(value)) return null
+  return `${path}: floor ${file}.${key} must be a number in 0..100`
+}
+
+/**
+ * Problems in one file's floor record.
+ *
+ * @param {string} path Label used in messages.
+ * @param {string} file Source file.
+ * @param {unknown} floor Declared floor record.
+ * @returns {string[]} Violations.
+ */
+function floorRecordProblems(path, file, floor) {
+  if (!isObject(floor)) return [`${path}: floor for ${file} must be an object`]
+  return Object.entries(floor)
+    .map(([key, value]) => floorKeyValueProblem(path, file, key, value))
+    .filter((problem) => problem !== null)
+}
+
+/**
  * Validate one floor file's shape and values.
  *
  * The live percentages are applied by the browser checker; this is only the
@@ -74,28 +127,59 @@ function readJson(path) {
  * @returns {{ files: Record<string, Record<string, number>> | null, problems: string[] }} Files map and violations.
  */
 function floorMapProblems(parsed, path) {
-  if (!isObject(parsed) || parsed.version !== 1 || !isObject(parsed.files)) {
-    return { files: null, problems: [`${path} must be an object with version 1 and a files map`] }
-  }
-  const problems = []
-  for (const [file, floor] of Object.entries(parsed.files)) {
-    if (!isObject(floor)) {
-      problems.push(`${path}: floor for ${file} must be an object`)
-      continue
-    }
-    for (const [key, value] of Object.entries(floor)) {
-      if (!FLOOR_KEYS.includes(key)) problems.push(`${path}: floor for ${file} has unknown key ${key}`)
-      else if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
-        problems.push(`${path}: floor ${file}.${key} must be a number in 0..100`)
-      }
-    }
-  }
+  const shape = floorFileShapeProblem(parsed, path)
+  if (shape !== null) return { files: null, problems: [shape] }
+  const problems = Object.entries(parsed.files).flatMap(([file, floor]) => floorRecordProblems(path, file, floor))
   return { files: parsed.files, problems }
 }
 
 /** The debt entries of a parsed debt file, or [] when the shape is wrong. */
 function debtEntries(debt) {
   return isObject(debt) && Array.isArray(debt.entries) ? debt.entries : []
+}
+
+/** The explanation fields every debt entry must carry. */
+const ENTRY_TEXT_FIELDS = ['scope', 'reason', 'exitWhen']
+
+/**
+ * Problems in one debt entry's scalar fields.
+ *
+ * @param {object} entry Entry record.
+ * @param {string} label Entry label used in messages.
+ * @returns {string[]} Violations.
+ */
+function entryScalarProblems(entry, label) {
+  const problems = []
+  if (!isNonEmptyString(entry.file)) problems.push(`${label}: file must be a non-empty string`)
+  if (!FLOOR_KEYS.includes(entry.key)) problems.push(`${label}: key must be one of ${FLOOR_KEYS.join('|')}`)
+  if (!isFloorValue(entry.floor)) problems.push(`${label}: floor must be a number in 0..100`)
+  if (!DEBT_KINDS.includes(entry.kind)) problems.push(`${label}: kind must be one of ${DEBT_KINDS.join('|')}`)
+  return problems
+}
+
+/**
+ * Problems in one debt entry's explanation fields.
+ *
+ * @param {object} entry Entry record.
+ * @param {string} label Entry label used in messages.
+ * @returns {string[]} Violations.
+ */
+function entryTextProblems(entry, label) {
+  return ENTRY_TEXT_FIELDS
+    .filter((field) => !isNonEmptyString(entry[field]))
+    .map((field) => `${label}: ${field} must be a non-empty string`)
+}
+
+/**
+ * The entry label with the `file.key` suffix when both fields are present.
+ *
+ * @param {object} entry Entry record.
+ * @param {string} label Bare entry label.
+ * @returns {string} The message label.
+ */
+function entryLabel(entry, label) {
+  if (!isNonEmptyString(entry.file) || !isNonEmptyString(entry.key)) return label
+  return `${label} (${entry.file}.${entry.key})`
 }
 
 /**
@@ -109,17 +193,10 @@ function debtEntries(debt) {
 function entryFieldProblems(entry, index, path) {
   const label = `${path}: entries[${index}]`
   if (!isObject(entry)) return { label, problems: [`${label} must be an object`] }
-  const problems = []
-  if (!isNonEmptyString(entry.file)) problems.push(`${label}: file must be a non-empty string`)
-  if (!FLOOR_KEYS.includes(entry.key)) problems.push(`${label}: key must be one of ${FLOOR_KEYS.join('|')}`)
-  if (typeof entry.floor !== 'number' || !Number.isFinite(entry.floor) || entry.floor < 0 || entry.floor > 100) {
-    problems.push(`${label}: floor must be a number in 0..100`)
+  return {
+    label: entryLabel(entry, label),
+    problems: [...entryScalarProblems(entry, label), ...entryTextProblems(entry, label)],
   }
-  if (!DEBT_KINDS.includes(entry.kind)) problems.push(`${label}: kind must be one of ${DEBT_KINDS.join('|')}`)
-  for (const field of ['scope', 'reason', 'exitWhen']) {
-    if (!isNonEmptyString(entry[field])) problems.push(`${label}: ${field} must be a non-empty string`)
-  }
-  return { label: isNonEmptyString(entry.file) && isNonEmptyString(entry.key) ? `${label} (${entry.file}.${entry.key})` : label, problems }
 }
 
 /**
