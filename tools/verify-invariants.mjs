@@ -20,6 +20,7 @@ import { invariantCatalogProblems } from './invariant-catalog.mjs'
 import { BUDGET_FAULTS } from '../scripts/evidence/budget.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
 import { reconDispositionProblems, reconSelfTestCases, reconSelfTestFailures } from './recon-guard.mjs'
+import { graphSelfTestCases, graphSelfTestFailures } from './gates/self-test.mjs'
 import { releaseGateSelfTestCases, releaseGateSelfTestFailures } from './release-gate.mjs'
 import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
 import { browserManifestProblems, scenarioCheckLedger as browserCheckLedger } from '../tests/browser/support/checks.mjs'
@@ -194,12 +195,14 @@ function reconProblems(catalog) {
   })
 }
 
-/** The three self-test suites and their negative-control outcomes. */
+/** The self-test suites and their negative-control outcomes. */
 function selfTestSuites() {
+  const graphCases = graphSelfTestCases()
   return [
     { label: 'invariant-rules', cases: invariantSelfTestCases(), failures: invariantSelfTestFailures() },
     { label: 'recon-dispositions', cases: reconSelfTestCases(), failures: reconSelfTestFailures() },
     { label: 'release-gate-rules', cases: releaseGateSelfTestCases(), failures: releaseGateSelfTestFailures() },
+    { label: 'gate-graph', cases: graphCases, failures: graphSelfTestFailures(), detail: graphCases.map((testCase) => testCase.name) },
   ]
 }
 
@@ -214,7 +217,8 @@ function reportSelfTestFailures(suites) {
 /** Print the pass line of every suite that went red on its counterexamples. */
 function reportSelfTestPasses(suites) {
   for (const suite of suites) {
-    console.log(`PASS ${suite.label}: ${String(suite.cases.length + 1)} synthetic counterexamples`)
+    const detail = suite.detail === undefined ? '' : ` (${suite.detail.join('; ')})`
+    console.log(`PASS ${suite.label}: ${String(suite.cases.length + 1)} synthetic counterexamples${detail}`)
   }
 }
 
