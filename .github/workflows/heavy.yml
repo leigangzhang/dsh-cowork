@@ -244,6 +244,16 @@ jobs:
           printf '{"name":"e2e-keyless","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
           exit "$code"
 
+      - name: Invariant delta against the merge base
+        if: steps.classify.outputs.docs_only != 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          npm run invariant-delta -- --base "${{ steps.base.outputs.sha }}"
+          code=$?
+          printf '{"name":"invariant-delta","exitCode":%d}\n' "$code" >> "$RUNNER_TEMP/heavy-commands.jsonl"
+          exit "$code"
+
       - name: Transcript snapshot (real host)
         if: steps.classify.outputs.docs_only != 'true'
         continue-on-error: true

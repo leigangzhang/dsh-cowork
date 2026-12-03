@@ -217,6 +217,11 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Compare affected invariants with the merge base
+        run: |
+          base="$(git merge-base "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}")"
+          npm run invariant-delta -- --base "$base"
+
       # typecheck/build require a DSH source checkout and the installed app's
       # runtime packages; they run in the local heavy lane, not on a hosted runner.
       - name: Write review context

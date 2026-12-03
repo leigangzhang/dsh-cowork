@@ -19,6 +19,8 @@ import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from './invariant-catalog.mjs'
 import { BUDGET_FAULTS } from '../scripts/evidence/budget.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
+import { reconDispositionProblems, reconSelfTestCases, reconSelfTestFailures } from './recon-guard.mjs'
+import { releaseGateSelfTestCases, releaseGateSelfTestFailures } from './release-gate.mjs'
 import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
 import { browserManifestProblems, scenarioCheckLedger as browserCheckLedger } from '../tests/browser/support/checks.mjs'
 import { FAULTS } from '../tests/e2e/support/faults.mjs'
@@ -33,11 +35,22 @@ const ENVIRONMENTS = 'tests/acceptance/environments.json'
 const MANIFEST = 'tests/e2e/manifest.json'
 const BROWSER_MANIFEST = 'tests/browser/manifest.json'
 const EVIDENCE = 'tests/acceptance/evidence/release.json'
+const DISPOSITIONS = 'tests/acceptance/dispositions.json'
+const KNOWN_ISSUES = 'docs/KNOWN_ISSUES.md'
 const NOTE_TEMPLATES = ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md']
 
 /** Read and parse one JSON file, throwing a path-bearing error. */
 function readJson(rel) {
   return JSON.parse(readFileSync(resolve(root, rel), 'utf8'))
+}
+
+/** Read and parse one JSON file, returning null when it is absent. */
+function readJsonOrNull(rel) {
+  try {
+    return readJson(rel)
+  } catch {
+    return null
+  }
 }
 
 /** Read one text file relative to the repository root. */
@@ -165,18 +178,54 @@ function contractProblems() {
     evidence: readEvidence(),
     rawTexts: [read(CATALOG), read(JOURNEYS)],
   }
-  return [...transcriptClaimRegistry().problems, ...invariantCatalogProblems(input)]
+  return [...transcriptClaimRegistry().problems, ...invariantCatalogProblems(input), ...reconProblems(input.catalog)]
+}
+
+/** Run the recon-finding disposition contract against the real corpus. */
+function reconProblems(catalog) {
+  const reconDocs = walk(join(root, 'docs/handoff'))
+    .filter((rel) => rel.endsWith('_RECON.md'))
+    .map((rel) => ({ path: rel, text: read(rel) }))
+  return reconDispositionProblems({
+    reconDocs,
+    knownIssuesText: read(KNOWN_ISSUES),
+    dispositions: readJsonOrNull(DISPOSITIONS),
+    catalog,
+  })
+}
+
+/** The three self-test suites and their negative-control outcomes. */
+function selfTestSuites() {
+  return [
+    { label: 'invariant-rules', cases: invariantSelfTestCases(), failures: invariantSelfTestFailures() },
+    { label: 'recon-dispositions', cases: reconSelfTestCases(), failures: reconSelfTestFailures() },
+    { label: 'release-gate-rules', cases: releaseGateSelfTestCases(), failures: releaseGateSelfTestFailures() },
+  ]
+}
+
+/** Print the failed negative controls of every suite that did not go red. */
+function reportSelfTestFailures(suites) {
+  for (const suite of suites.filter((entry) => entry.failures.length > 0)) {
+    console.error(`FAIL ${suite.label}`)
+    for (const name of suite.failures) console.error(`  negative control did not go red: ${name}`)
+  }
+}
+
+/** Print the pass line of every suite that went red on its counterexamples. */
+function reportSelfTestPasses(suites) {
+  for (const suite of suites) {
+    console.log(`PASS ${suite.label}: ${String(suite.cases.length + 1)} synthetic counterexamples`)
+  }
 }
 
 /** Prove every contract rule rejects its synthetic counterexample. */
 function selfTestMode() {
-  const failures = invariantSelfTestFailures()
-  if (failures.length === 0) {
-    console.log(`PASS invariant-rules: ${invariantSelfTestCases().length + 1} synthetic counterexamples`)
+  const suites = selfTestSuites()
+  if (suites.every((suite) => suite.failures.length === 0)) {
+    reportSelfTestPasses(suites)
     return
   }
-  console.error('FAIL invariant-rules')
-  for (const name of failures) console.error(`  negative control did not go red: ${name}`)
+  reportSelfTestFailures(suites)
   process.exit(1)
 }
 

@@ -32,6 +32,10 @@ Use this exact skeleton in this order. Do not replace the headings with a prose 
 
 <!-- User-, model-, developer-, or system-visible behavior. State only what the diff and tests guarantee. Write None when there are none. -->
 
+### Invariant impact
+
+<!-- Affected invariant ids and journeys from tests/acceptance/invariants.json, the lanes their reach requires, and the negative controls. When none move, say that the change does not alter a product promise and why. -->
+
 ### Review focus
 
 <!-- Name the riskiest seam or decision a reviewer should inspect first. -->
@@ -56,8 +60,8 @@ Use this exact skeleton in this order. Do not replace the headings with a prose 
 ```
 
 1. **Fill the title and Motivation.** State the problem in one sentence and reference the same-repository issue with `Fixes/Closes/Resolves #N` or `Refs #N`. A PR number is not an issue reference.
-2. **Changes.** Separate interface changes (commands, scripts, config keys, exports, bundle/preset or persisted formats) from observable behavior changes (defaults, output, timing, errors, model-visible text). Write `None` where there are none; add a short review focus naming the riskiest seam.
-3. **Testing.** Start with test design: behavior matrix for behavior changes, before/after values for performance, byte/snapshot comparison for refactors, and link/content checks for docs. Then list only tests actually run, with command and result; state every relevant check that did not run. **A rendered `src/client/**` range owes UI evidence:** the `npm run test:browser` entry (command, exit code, scenario count) plus the affected runtime states selected by [review.md](../../../docs/ui/review.md). A local copy change does not owe a fixed screenshot matrix; a shared control or layout change does owe its affected consumers and states. A missing required check or uninspected scene is a finding, not a note.
+2. **Changes.** Separate interface changes (commands, scripts, config keys, exports, bundle/preset or persisted formats) from observable behavior changes (defaults, output, timing, errors, model-visible text). Write `None` where there are none. `### Invariant impact` names the affected invariant ids and journeys (or states that no product promise moves and why) and the lanes their `reach` requires. Add a short review focus naming the riskiest seam.
+3. **Testing.** Start with test design: behavior matrix for behavior changes, before/after values for performance, byte/snapshot comparison for refactors, and link/content checks for docs. Then list only tests actually run, with command and result; state every relevant check that did not run. A release claim includes the `npm run verify:release` result and the blocking rows it reports; never imply a gate passed from a different head. **A rendered `src/client/**` range owes UI evidence:** the `npm run test:browser` entry (command, exit code, scenario count) plus the affected runtime states selected by [review.md](../../../docs/ui/review.md). A local copy change does not owe a fixed screenshot matrix; a shared control or layout change does owe its affected consumers and states. A missing required check or uninspected scene is a finding, not a note.
 4. **Evidence.** Run `npm run change-scope -- --base <verified-base>` for the scope groups and `npm run gate-artifact -- --base <verified-base>` for HEAD, binary diff SHA-256, porcelain, and the same groups. Put that identity in the `## Evidence` section when the base or head changed, with test counts, hashes, screenshots, or external state. Link durable UI evidence as tracked repository paths only when it is intentionally retained; temporary captures stay in the local review directory. State which required scenes were not checked and why. [docs/agent-teams.md](../../../docs/agent-teams.md) owns identity reuse and scope reconciliation. Long output belongs in a collapsible block or an uploaded artifact, not as a wall of text.
 5. **Update instead of appending.** When the PR changes, rewrite affected sections so they describe the current diff and current evidence; do not keep a chronological “round 1, round 2” history. Preserve media or text authored by a human.
 
@@ -67,6 +71,7 @@ Use this exact skeleton in this order. Do not replace the headings with a prose 
 - Run the listed commands or confirm their recorded results; mark an unrun command in `Not run` rather than implying it passed.
 - For a UI change, confirm the `test:browser` entry and the required runtime checks from [review.md](../../../docs/ui/review.md) are present and reviewed; for a packaging change, include the owning lane's evidence.
 - For a `src/client/**` change, confirm the description does not present PLAN-V0.2's interface paragraphs as the current requirement or acceptance source.
+- Confirm `### Invariant impact` names the affected invariants/journeys or states that no product promise moves, and that a release claim reports the current `verify:release` result.
 - Confirm the description does not contain secrets, tokens, machine-specific absolute paths, or unverified claims.
 
 ## Anti-patterns
@@ -74,6 +79,7 @@ Use this exact skeleton in this order. Do not replace the headings with a prose 
 - “This PR improves X” without a behavior, test, or evidence entry.
 - Listing tests that were not run or implying local results are CI results.
 - Opening a rendered `src/client/**` PR ready-for-review with no `test:browser` entry, or claiming visual coverage without checking the affected runtime states in [review.md](../../../docs/ui/review.md).
+- Omitting `### Invariant impact`, or claiming a release without the current `verify:release` result.
 - Turning the description into a diff walkthrough or a review-session transcript.
 - Updating only the “latest changes” append and leaving earlier sections stale.
 - Replacing a required heading with free-form prose, or creating a separate template file that duplicates this structure.

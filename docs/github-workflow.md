@@ -26,11 +26,11 @@
 | 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；GitHub 不强制分支名 |
 | 合并方式 | 默认人工合并提交（merge commit）；例外见 [AGENTS.md](../AGENTS.md)；不使用 merge queue |
 | 合并前必需检查 | 当前 `main` ruleset 要求 `pr-gate`（check run）和 `gate-artifact`（commit status，GitHub Actions 来源）。`gate-artifact` 只由 `Policy V2` 发布；block mode 用 v2 + `pre-merge` + 非 docs 的 `heavy-gate` 身份校验。`gate-artifact-v2` 是非 required 的展示 check |
-| GitHub 自动测试 | `pr-gate` 的 docs lane 运行 `check`；非 docs 改动再运行 `test:coverage`。`npm test` 不再在 `pr-gate` 中重复执行 |
+| GitHub 自动测试 | `pr-gate` 的 docs lane 运行 `check`；非 docs 改动再运行 `test:coverage`。`pr-gate` 另用 merge-base 运行 `invariant-delta`。`npm test` 不再在 `pr-gate` 中重复执行 |
 | 合并结果测试 | `Pre-Merge` 在 `pull_request_target` 中把当前 `main` 合到 PR HEAD，运行路径相关检查，并发布 `pre-merge` 检查 |
 | Base 前进 | 不更新 PR 分支；`Policy Base` 把旧 `gate-artifact` 写成 `pending`，并把 `gate-artifact-v2` 标成 `action_required`，维护者给 PR 加 `recheck` 标签后重新运行 pre-merge |
-| 本机扩展测试 | 同仓库 `agent/*` PR 在 CI 成功后自动运行，维护者也可加 `heavy` label 或手动 dispatch；docs-only head 在安装依赖前结束，其他 head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash，并从可信 main 树发布 `heavy-gate` 身份和 `heavy-result.json` |
-| 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`npm run verify:evidence` 校验 freshness；`docs/**` 和 `.agents/notes/**` 的后续改动不会使证据失效；`test:e2e:live` 和 `test:e2e:bash` 只做观测 |
+| 本机扩展测试 | 同仓库 `agent/*` PR 在 CI 成功后自动运行，维护者也可加 `heavy` label 或手动 dispatch；docs-only head 在安装依赖前结束，其他 head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E、`invariant-delta` 和 host-bash，并从可信 main 树发布 `heavy-gate` 身份和 `heavy-result.json` |
+| 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`npm run verify:evidence` 校验 freshness；`verify:release` 在 publish 前按 severity 与 lane 判定；`docs/**` 和 `.agents/notes/**` 的后续改动不会使证据失效；`test:e2e:live` 是固定评测，`test:e2e:bash` 只做观测 |
 | 代码审查 | 独立 review 给出 `review-verdict:v2`；required `gate-artifact` 在 report mode 校验 legacy 身份，在 block mode 校验 v2 + pre-merge |
 | 自动发布 | 无；详见第 7 节 |
 
@@ -78,18 +78,18 @@ flowchart TD
 
 | 检查 | 触发方式 | 运行位置 | 是否阻止合并 | 测试和审查范围 |
 |---|---|---|---|---|
-| `CI / pr-gate` | PR 创建或更新，目标为 `main` | GitHub 提供的 Ubuntu 运行器 | 是 | `docs-check` 始终运行 `npm run check`；非 docs 改动再运行 `npm run test:coverage`。不运行 `npm test`、`typecheck`、`build`、host smoke、browser 或分层覆盖率 |
+| `CI / pr-gate` | PR 创建或更新，目标为 `main` | GitHub 提供的 Ubuntu 运行器 | 是 | `docs-check` 始终运行 `npm run check`；非 docs 改动再运行 `npm run test:coverage`；`invariant-delta` 比较 merge-base。不运行 `npm test`、`typecheck`、`build`、host smoke、browser 或分层覆盖率 |
 | `Pre-Merge / pre-merge` | PR 创建、更新、ready 或 `recheck` 标签 | GitHub 提供的 Ubuntu 运行器；`pull_request_target` | 否，供派生 gate 使用 | 把当前 `main` merge 到 PR HEAD，在临时合并结果上运行 `check` 和按路径选择的 coverage |
 | `Policy V2 / policy-gate` | PR 更新、review 事件、CI/Pre-Merge 完成、`Heavy Comment` 的 `workflow_dispatch` | GitHub 提供的 Ubuntu 运行器；从受信任的 `main` 执行脚本 | 是；由它发布唯一 required `gate-artifact` commit status | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 v2 review、`pre-merge`、非 docs 的 heavy 身份、metadata 和 reviewed paths；docs-only 豁免 heavy |
 | `gate-artifact-v2`（display check） | 同一 Policy V2 运行 | 同上 | 否，永不加入 required checks | 镜像 required 决策；report mode 同时记录 v2 would-fail 原因 |
-| `Heavy / heavy-gate` | 同仓库 `agent/*` PR 的 CI 成功后自动触发；`heavy` label 或 `workflow_dispatch` 也可触发 | 标记为 `self-hosted, heavy` 的本机运行器；fork PR 跳过；docs-only head 只做分类 | 仅作为 `gate-artifact` 的输入；非 docs PR 缺少有效 heavy 会 blocked | 非 docs head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash；从可信 main 树发布 head-bound `heavy-gate` 状态和 `heavy-result.json`；不审查代码 |
+| `Heavy / heavy-gate` | 同仓库 `agent/*` PR 的 CI 成功后自动触发；`heavy` label 或 `workflow_dispatch` 也可触发 | 标记为 `self-hosted, heavy` 的本机运行器；fork PR 跳过；docs-only head 只做分类 | 仅作为 `gate-artifact` 的输入；非 docs PR 缺少有效 heavy 会 blocked | 非 docs head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E、`invariant-delta` 和 host-bash；从可信 main 树发布 head-bound `heavy-gate` 状态和 `heavy-result.json`；不审查代码 |
 | `Heavy Comment / heavy-comment` | `Heavy` 完成后由 `workflow_run` 触发 | GitHub 提供的 Ubuntu 运行器；checkout 受信任的 `main`，不执行 PR 代码 | 否 | 解析本次 run 的 open PR 和测试 head，读取已发布的 heavy status/check，创建或更新摘要和 coverage gap 评论；无 PR 或 docs-only 无结果时跳过；失败运行也写摘要；最后用 `workflow_dispatch` 触发 `Policy V2` 重算 |
 
 `gate-artifact-v2` 只做展示，永不加入 required checks。required context 始终是 `gate-artifact`，由 commit status 承载：report mode 用 legacy 校验，block mode 用 v2 + pre-merge + 非 docs 的 heavy 身份校验。commit status 按 context 原地覆盖，因此重复运行不会在同一 head 上留下多个同名 required check。切换到 block mode 前，必须先验证 `pre-merge` 能稳定发布当前 base，且 base-recheck 能把旧绿色 gate 标成 stale。
 
 `pr-gate` 变绿只表示它选中的 hosted 命令在当前提交上运行成功，不表示所有行为都已被测试覆盖。测试是否覆盖了目标行为、断言是否验证外部结果，仍要由审查者检查。
 
-`npm run check` 校验 manifest、公开面覆盖、`release.json` 的结构与精确引用，但不运行 E2E 场景。heavy 本机测试运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bash`；发布前在最终 HEAD 运行 `npm run evidence:record` 重录证据，`npm run verify:evidence` 验证它与 HEAD、catalog、tarball 绑定。`test:e2e:live` 需要 `DEEPSEEK_API_KEY`，只作为观测结果。
+`npm run check` 校验 manifest、公开面覆盖、`release.json` 的结构与精确引用，但不运行 E2E 场景。heavy 运行 `npm run test:e2e`、`invariant-delta` 和观测性的 `npm run test:e2e:bash`；发布前在最终 HEAD 用 `npm run evidence:record` 重录，`npm run verify:evidence` 绑定 HEAD/catalog/tarball，`npm run verify:release` 按 severity 与 lane 判定。`test:e2e:live` 是固定评测，需要 `DEEPSEEK_API_KEY`。
 
 ### 3.2 一次改动的时序
 
@@ -187,11 +187,11 @@ flowchart LR
 | 环节 | 测试行为 | 审查行为 | 记录位置 | 当前是否自动强制 |
 |---|---|---|---|---|
 | 本地 | 作者按改动范围运行测试，失败先修复 | 作者自查，不是独立审查 | PR 的 `Testing`、`Evidence`、`Not run` | 否 |
-| `pr-gate` | docs 改动运行 `check`；非 docs 改动再运行 `test:coverage` | 不审查代码和测试质量 | GitHub check 结果和运行日志 | 是 |
+| `pr-gate` | docs 改动运行 `check`；非 docs 改动再运行 `test:coverage`；`invariant-delta` 比较 merge-base | 不审查代码和测试质量 | GitHub check 结果和运行日志 | 是 |
 | `pre-merge` | 把当前 `main` merge 到 PR HEAD，运行路径选择的测试 | 不审查代码 | `pre-merge` 检查的 JSON summary | report mode 否；block mode 供 gate 使用 |
 | 独立审查 | 审查者读测试设计，核对断言和证据，并按改动范围复跑针对性检查 | 给出审查意见或 pass 结论；实现者不能做最终审查 | PR review 评论和 `review-verdict:v2` | review 标记和对话解决是；测试是否实际复跑不是 |
 | `heavy-gate` | 同仓库 `agent/*` PR 在 CI 后自动运行；label 或手动 dispatch 可补跑 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash；host-bash 只作观测 | 不审查代码 | 目标 head 上的 `heavy-gate` commit status、`heavy-gate-result` display check、`heavy-result.json`、workflow 日志；PR 的 `Not run` | 间接：非 docs 的 `gate-artifact` 消费它 |
-| 本机 E2E | heavy 运行 keyless E2E；发布前用 `npm run evidence:record` 录制证据；host-bash 只作观测 | 审查者核对场景清单和证据 | `tests/acceptance/evidence/release.json`；PR 的 `Testing`、`Not run` | 否；`npm run check` 校验结构，`npm run verify:evidence` 校验 freshness |
+| 本机 E2E | heavy 运行 keyless E2E 与 `invariant-delta`；发布前 `evidence:record` 录制、`verify:release` 判定；host-bash 只作观测 | 审查者核对场景清单和证据 | `tests/acceptance/evidence/release.json`；PR 的 `Testing`、`Not run` | 否；`check` 校验结构，`verify:evidence` 校验 freshness，`verify:release` 阻塞发布 |
 | `gate-artifact` | 不运行测试 | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 review v2、`pr-gate`、当前 base 的 `pre-merge`、非 docs 的 heavy 身份、PR metadata 和 reviewed paths | GitHub commit status | 是 |
 | `gate-artifact-v2` | 不运行测试 | 镜像 required 决策；report mode 同时给出 v2 advisory 结果 | GitHub check run | 否，永不 required |
 
@@ -237,7 +237,7 @@ npm run change-scope -- --base origin/main
 > - **源码和测试改动按 [testing.md](testing.md) 选择单元测试、覆盖率和相关检查；**
 > - **客户端、打包、构建或 host 相关改动还要在具备环境时运行 browser、host smoke 或分层覆盖率；**
 > - **版本或 E2E 范围变化要按 [testing.md](testing.md) 运行 `npm run test:e2e`，并在干净工作区更新当前版本的证据；**
-> - **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：同仓库 `agent/*` PR 自动触发，其他同仓库 PR 用 `heavy` label 或手动 dispatch；其中 host-bash 和 `test:e2e:live` 只作观测，不能替代 keyless E2E 证据。**
+> - **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：同仓库 `agent/*` PR 自动触发，其他同仓库 PR 用 `heavy` label 或手动 dispatch；其中 host-bash 只作观测；live 是固定评测，在专用 secret workflow 运行。**
 
 **测试失败时先修复或补测试，不要通过放宽断言、跳过测试或删除覆盖来变绿。无法运行时，要在 PR 里写明原因，不能写成通过。**
 
@@ -271,7 +271,8 @@ PR 创建或更新后，`.github/workflows/ci.yml` 触发 `CI` workflow。`pr-ga
 1. `classify`：运行 `scripts/ci/classify-change.mjs`，判断是否只有 `docs/**` 和 `README.md`；
 2. `docs-check`：始终执行 `npm run check`；
 3. `unit`：非 docs 改动才执行 `npm run test:coverage`；
-4. `pr-gate`：聚合上述结果，生成 `review-context.json` 并上传。
+4. `invariant-delta`：以 merge-base 拒绝受影响不变量丢失 passing 证据、`holds` 降级或删除不变量，未受影响的既有红色只进报告；
+5. `pr-gate`：聚合上述结果，生成 `review-context.json` 并上传。
 
 `npm test` 不再在 `pr-gate` 中重复执行；`test:coverage` 已经逐文件运行全部测试。`typecheck`、`build`、host smoke、browser 和分层覆盖率仍留在 heavy lane。
 
@@ -308,7 +309,7 @@ publisher job 的 display name 是 `pre-merge-publish`，不能与它发布的 `
 > - **先读需求和验收，再读代码差异、调用方和测试；**
 > - **检查测试是否覆盖了 PR 声称的行为，断言是否验证外部结果，以及测试是否会在修复前失败；**
 > - **核对 PR 的 `Testing`、实际测试命令、结果和 `Not run` 是否一致；**
-> - **E2E 范围或版本变化时，核对 `tests/acceptance/evidence/release.json` 与当前 HEAD、catalog 和测试清单；`test:e2e:live` 和 `test:e2e:bash` 结果不能当作发布证据；**
+> - **E2E 范围或版本变化时，核对 `tests/acceptance/evidence/release.json` 与当前 HEAD、catalog 和测试清单；`test:e2e:live` 的 trials 与失败轨迹进入 `release.json` 的 `live` 段，`test:e2e:bash` 不能当作发布证据；**
 > - **对必要的行为变更在隔离副本中运行针对性测试；不能运行时说明这是静态审查，不能把别人的运行结果写成自己运行；**
 > - **检查失败场景的测试、资源清理，以及涉及打包或加载时是否走真实启动路径；**
 > - **给出 `路径:行号`、影响和修复要求；**
@@ -405,9 +406,9 @@ workflow 从 `repo_path` 指向的本地仓库 clone 目标 `HEAD_SHA`；先从�
 
 `Heavy Comment` 是独立 workflow，在 `Heavy` 完成后从受信任的 `main` checkout 运行 `scripts/ci/resolve-heavy-pr.mjs` 和 `scripts/ci/publish-heavy-comment.mjs`，只持有 `pull-requests: write` 和 `actions: write`，不执行 PR 代码。自动 Heavy 的 run 记录挂在默认分支上，`workflow_run.head_sha` 不是 PR head；解析得到的测试 head 和 PR 号同时用于读取 heavy status/check 和触发 `Policy V2`。发布步骤用 `<!-- heavy-gate-summary -->` 和 `<!-- coverage-gap-report -->` 维护摘要与 gap 评论；后者需已发布 heavy 结果。无 open PR、docs-only 成功但无结果时跳过，测试失败也写摘要。两条评论只做审计，不参与 gate；格式和边界规则见 [heavy-runner.md](heavy-runner.md)。
 
-`heavy-gate` 覆盖 `typecheck`、构建、host smoke、分层覆盖率、keyless E2E 和主机 bash；`coverage:gaps` 作为观测项只记录报告，不参与判定。它不运行 `pr-gate`，不审查代码，也不判断测试断言是否有效。需要本机 DSH、Chromium 或 bash sandbox 才能发现的问题，只能由 heavy 或等价真实环境提供证据。
+`heavy-gate` 覆盖 `typecheck`、构建、host smoke、分层覆盖率、keyless E2E、`invariant-delta` 和主机 bash；`coverage:gaps` 作为观测项只记录报告，不参与判定。它不运行 `pr-gate`，不审查代码，也不判断测试断言是否有效。需要本机 DSH、Chromium 或 bash sandbox 才能发现的问题，只能由 heavy 或等价真实环境提供证据。
 
-heavy 运行 `npm run test:e2e` 与观测性的 `npm run test:e2e:bash`；发布前在干净树用 `npm run evidence:record` 重录，并用 `npm run verify:evidence` 校验 freshness。`npm run check` 只校验结构与精确引用；live 与 host-bash 只作观测。审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
+heavy 运行 `npm run test:e2e`、`invariant-delta` 与观测性的 `test:e2e:bash`；发布前干净树用 `evidence:record` 重录，`verify:evidence` 校验 freshness，`verify:release` 判定。`check` 只校验结构与精确引用。审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
 
 ## 6. 合并前检查清单
 
@@ -422,7 +423,7 @@ heavy 运行 `npm run test:e2e` 与观测性的 `npm run test:e2e:bash`；发布
 - [ ] 所有 review 对话（conversation）已解决。
 - [ ] `pre-merge` 的 base 等于当前 main；ruleset 不再要求分支包含 `origin/main`。
 - [ ] heavy 检查已在该提交上运行，或在 `Not run` 中写明原因。
-- [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/acceptance/evidence/release.json` 对应当前提交；录制后只有 evidence-only 路径变化时不需要重录；`test:e2e:live` 和 host-bash 未当作发布证据。
+- [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/acceptance/evidence/release.json` 对应当前提交；录制后只有 evidence-only 路径变化时不需要重录；`test:e2e:live` 是固定评测，host-bash 未当作发布证据；`npm run verify:release` 的 blocker 已逐条解释。
 - [ ] 默认由维护者核对后手动合并，不使用 auto-merge、merge queue 或 merge train；例外见 [AGENTS.md](../AGENTS.md)。
 
 ## 7. 合并之后与发布
@@ -431,7 +432,7 @@ heavy 运行 `npm run test:e2e` 与观测性的 `npm run test:e2e:bash`；发布
 
 合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生。
 
-发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`：由 `npm run evidence:record` 在干净工作区生成，`npm run verify:evidence` 校验，release 在 publish 前执行；live 与 host-bash 只作观测。
+发布前需要当前 HEAD 的 `release.json`：`evidence:record` 在干净工作区生成，`verify:evidence` 校验 freshness，`verify:release` 在 publish 前按 severity 与 lane 判定。
 
 手工复现 tarball 时按 [README.md](../README.md) 执行 `npm run build` 和 `npm pack`。
 
@@ -501,23 +502,17 @@ stateDiagram-v2
 
 | 挑战 | 当前影响 | 可以做的处理 |
 |---|---|---|
-| 批准数为 0，独立审查是程序性要求 | GitHub 不会强制第二个账号批准；派生 gate 只校验 marker、提交、diff 和检查状态，不能证明审查者确实独立，也不能证明审查者运行了测试 | 坚持实现者不担任最终审查者；审查使用新上下文和只读方式；维护者合并前读 review 内容；对高风险改动增加独立验证 |
-| `pr-gate` 只运行 docs check 或 coverage lane | 类型检查、构建、host smoke、browser 和分层覆盖率由 heavy 补充；runner 离线时非 docs gate 会等 heavy | 同仓库 agent PR 自动触发，必要时加 `heavy` label 或手动 dispatch；核对目标 head 的 status 和 identity；PR 的 `Not run` 写清原因 |
-| 测试通过不等于行为被覆盖 | 逐文件行覆盖率可以通过，但断言可能只检查实现细节，或者没有覆盖用户可见结果 | 审查者检查测试是否会在修复前失败、是否验证外部结果；维护者不要把覆盖率当成行为覆盖率的替代品 |
-| `review-verdict` 没有测试记录字段 | 审查标记只记录提交、base、diff、结论、审查者和模型，派生 gate 无法判断审查者是否运行过测试 | 审查者在 review 正文写实际运行命令和结论；维护者阅读 review；高风险改动使用 AgentTeams 独立验证；需要更强保证时再增加机器可校验的测试证据 |
-| PR 正文校验只检查四个一级标题 | `Testing` 和 `Evidence` 可能内容缺失或与当前提交不一致，派生 gate 不会判断文字是否真实 | 审查者对照实际命令和日志检查；维护者合并前阅读 PR；需要更强保证时增加可执行的内容校验 |
-| `heavy-gate` 不是 ruleset required context | 它是 `gate-artifact` 的输入，而不是第二个 required check；runner 离线或结果缺失会让非 docs PR blocked | 同仓库 agent PR 自动触发并核对 head-bound 身份；需要时手动 dispatch；不要把 `heavy-gate` 加进 ruleset |
-| E2E 不在 GitHub 托管运行 | `pr-gate` 只读取 E2E 清单和证据结构，不重新运行场景；heavy 在本机运行并作为非 docs gate 输入；本地录制环境和 DSH 版本仍可能和审查者预期不同 | heavy 自动运行 keyless E2E；发布前在目标提交上运行 `npm run evidence:record` 并更新证据；审查者核对证据；`test:e2e:live` 和 host-bash 只作观测 |
-| 发布证据绑定运行时变更 | 在证据提交之后修改运行时文件，`npm run verify:evidence` 会失败并要求重新录制；evidence-only 路径不触发重录 | 把证据录制放在最后；运行时改动后重新运行 `npm run evidence:record`；不要手工修改证据头部来绕过检查 |
-| host-bash 依赖本机 bash sandbox | 环境不可用时不能产生结果，而且它只作观测，不能替代 keyless E2E 证据 | 在 PR 里写明观测结果或 `Not run`；不要用 host-bash 替代 keyless E2E 证据 |
-| 本地测试和 CI 测试的环境不同 | 本地通过可能在 GitHub 托管环境中失败，或者 CI 通过但本机打包和浏览器路径没有运行 | 以 `pr-gate` 作为 GitHub 环境的测试结果；需要真实 host 或浏览器的行为用 heavy 本机测试补证据；不要互相替代 |
-| PR 描述中的测试证据会过期 | 任何编辑、暂存或未跟踪文件都会改变工作区状态；旧的 `Testing`、`change-scope` 和 `gate-artifact` 输出不能继续使用 | 最后一次修改后重新运行并更新 PR；审查者对照当前提交检查命令和结果 |
-| report/block mode 切换 | required context 始终是 `gate-artifact` commit status，只有一个 publisher；`gate-artifact-v2` 是非 required 展示 check | block mode 已激活；回滚先恢复 strict up-to-date，再切回 report |
-| base-recheck 是异步的 | main 前进到旧 gate 被标 stale 之间有短暂窗口 | strict up-to-date 已移除；给 PR 加 `recheck` 重跑 `pre-merge`；长期用 merge queue 才能消除该窗口 |
-| 没有合并后自动测试或审查 | `main` 上的 merge commit 没有对应的自动测试、审查或证据记录 | 依赖 `pre-merge`、required gate 和默认人工合并；需要更强保证时新增合并后或者定时测试 |
-| docs-only 判断错误 | 混合改动若被误判为 docs-only，会跳过 coverage | 分类器对空 diff 和非 `docs/**`/`README.md` 路径返回 false；混合改动走完整 lane |
-| 规则集不在仓库文件里 | GitHub 设置和本文可能发生偏差，`npm run check` 无法发现远端规则变化 | 改规则集前先备份；定期在 GitHub Settings → Rules → `main-pr-gate` 核对，并同步本文 |
-| 没有自动发布 | 合并到 `main` 不产生 tag 或 Release | 由匹配版本的 `v*` tag 触发 `release.yml`；发版仍是人工步骤 |
+| 批准数为 0，独立审查是程序性要求 | gate 只校验 marker、提交、diff 和检查状态，不能证明审查独立 | 实现者不担任终审；审查用新上下文、只读方式；维护者合并前读 review |
+| `pr-gate` 只运行 docs、coverage 与 `invariant-delta` | 类型检查、构建、host smoke、browser、分层覆盖率由 heavy 补充 | 同仓库 agent PR 自动触发；核对 head-bound status；`Not run` 写原因 |
+| 测试通过不等于行为被覆盖 | 行覆盖率可以通过，但断言只查实现细节 | 审查者检查测试是否在修复前失败、是否验证外部结果 |
+| `review-verdict` 没有测试记录字段 | gate 无法判断审查者是否运行过测试 | 审查正文写实际命令与结论；高风险改动用 AgentTeams 独立验证 |
+| PR 正文校验只检查四个一级标题 | `Testing`/`Evidence` 可能与当前提交不一致 | 审查者对照命令和日志；维护者合并前阅读 |
+| `heavy-gate` 不是 ruleset required context | 它是 `gate-artifact` 的输入；runner 离线会让非 docs PR blocked | 自动触发并核对 head-bound 身份；不要加进 ruleset |
+| E2E 不在 GitHub 托管运行 | `pr-gate` 只读清单与证据结构；heavy 在本机运行 | heavy 自动跑 keyless E2E；发布前重录证据；审查者核对 |
+| 发布证据绑定运行时变更 | 证据后改运行时文件会让 `verify:evidence` 失败 | 证据录制放最后；不要手工改证据头 |
+| host-bash 依赖本机沙箱 | 只作观测，不能替代 keyless E2E | 写明观测结果或 `Not run` |
+| 本地与 CI 环境不同 | 本地通过可能在托管环境失败，或反之 | 以 `pr-gate` 为 GitHub 结果；真实 host/浏览器用 heavy |
+| PR 测试证据会过期 | 旧 `Testing`、`change-scope`、`gate-artifact` 不能续用 | 最后修改后重跑并更新 PR |
 
 ## 11. 如何核对和维护
 

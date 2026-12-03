@@ -45,6 +45,9 @@ jobs:
       - name: Verify release evidence
         run: npm run verify:evidence
 
+      - name: Verify the release gate
+        run: npm run verify:release
+
       - name: Check publish artifact
         run: npm run pack:check
 
