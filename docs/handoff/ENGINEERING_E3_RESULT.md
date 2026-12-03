@@ -6,7 +6,8 @@
 - 上级计划：[PLAN-V0.4](../PLAN-V0.4.md) §4.3 / §4.6 / §7 E3
 - 分支：`agent/eng-e3-lane-split`（独立 worktree，base `origin/main` `abe2c9b`）
 
-本文件只记录实际改动、实际运行的命令与结果、未运行项。最终 `release.json` 不在本步录制。
+本文件只记录实际改动、实际运行的命令与结果、未运行项。最终 `release.json` 不在本步录制；
+compose 的完整路径由合成 lane fixture 在最终提交 HEAD 上验证，不覆盖 committed evidence。
 
 ## 实际改动
 
@@ -28,23 +29,28 @@
 
 ## 验证命令与结果
 
+最终验证 HEAD：`dec9943ea2f2bd5c8ea5ef60b0c1b582025ab385`（本结果文档的最后一次提交之前；
+之后只改本文件与交接记录，属 evidence-only 路径）。
+
 | 命令 | exitCode | 结果 |
 |---|---|---|
 | `npm run check` | 0 | `check-invariants: ok`、`verify-invariants: ok`（文档、决策记录、release-evidence、coverage-contract） |
 | `npm run check:self-test` | 0 | 10 check kinds + project-rules 45 + invariant 124 + recon 16 + release-gate 8 条合成反例 |
-| `npm test` | 0 | 2014 tests pass（39s，最终改动前一轮；最终轮见下方待补） |
+| `npm test` | 0 | `# tests 2015 / pass 2015 / fail 0`（44s） |
+| `node --test tests/guards/{coverage-policy,evidence-compose,lane-result,negative-controls}.test.mjs` | 0 | 44 tests pass（2s） |
 | `COVERAGE_JOBS=1 npm run test:coverage` | 0 | 见「交付度量」 |
 | `COVERAGE_JOBS=6 npm run test:coverage` | 0 | 见「交付度量」 |
-| `npm run test:coverage:layered -- --base abe2c9b` | 待跑 | 与 E8 录制窗口串行，见「交付度量」 |
-| `npm run coverage:merge` | 待跑 | 使用上一条的真实报告 |
-| `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json` | 待跑 | 合成 lane run，不覆盖 committed evidence |
-| `node --test tests/guards/{coverage-policy,evidence-compose,lane-result,negative-controls}.test.mjs` | 0 | 守护测试逐条通过（最终轮见下方待补） |
+| `npm run test:coverage:layered -- --base abe2c9b` | 0 | 163s；`coverage/layered.json`：`ok:true`、`failures:[]`、140 counted files、line 99.71%（43882/44011）、browser floors `reviewed` |
+| `npm run coverage:merge` | 0 | 只读同上报告；两 lane gateArtifact 相同（head `dec9943`、diff `05705c86…`），重写 `coverage/layered.json` |
+| `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json` | 0 | 2s；`28 checks, 22 reproductions`；structure 校验通过；`laneCoverage` 8 条阻塞 lane 全部 `problems: []` |
 
 ## 交付度量
 
 ### 覆盖率 worker 池（同一台机器，真实运行）
 
-机器：macOS，`availableParallelism() = 10`，Node `v22.22.1`；173 个 `*.test.mjs`。
+机器：macOS，`availableParallelism() = 10`，Node `v22.22.1`；173 个 `*.test.mjs`。测量窗口：
+2026-12-03 04:03–04:06（America/Los_Angeles），连续执行，未并发其他 heavy lane；
+E8 的成功录制在 04:18–04:46，外部 heavy runner 的空闲窗口在 04:51 之后。
 
 | 命令 | wall 时间 | unit 收集 | `coverage/unit.lcov` sha256 | line totals | modules |
 |---|---|---|---|---|---|
@@ -53,22 +59,36 @@
 
 - 两次 `coverage/unit.lcov` 字节相同（`cmp` 通过）；line totals 相同；owner gate 均为 102 files、line 100.00%（37356/37356）。
 - 6 worker 耗时占串行的 **24.4%**（30/123），低于 40% 目标。
+- layered 重跑（`npm run test:coverage:layered`，jobs=6，unit 收集 34.5s）生成的 `coverage/unit.lcov` sha256 仍是 `9af1280…`，与独立运行字节相同。
 - 合并口径：`coverage/unit.lcov` 是规范化的**行覆盖**门禁产物（每行只记 0/1，按文件、行、引用顺序排序）。V8 的 branch/function range 编号在进程间不稳定：规范化前，同一份代码连续两次 `COVERAGE_JOBS=6` 的 LCOV 字节也不同（`337a104f…` vs `78276fc1…`），diff 落在 `anonymous_N`/`BRDA` 块编号与执行计数上。因此 branch/function 计数只写入 `coverage/unit.json` 的 `diagnostics`（观察值，永不参与字节比较）；同一组两次运行的 diagnostics 是 branches 20966/14577 vs 20982/14577、functions 2547/2276 vs 2563/2287。既有注释（`coverage-check.mjs`）已说明这些计数不适合精确比较；本步把它们从门禁产物移出，是字节可比的前提。
-- 时间窗口：2026-12-03 03:56–04:01（America/Los_Angeles，epoch 约 1796299032–1796299254）。E8 的 budget 通道对负载敏感，本文件如实记录窗口供复盘；两次测量连续执行，未并发其他 heavy lane。
 
 ### release.json 结构对比
 
-- 方法：`npm run evidence:compose -- --run fixture --out <gitignored path>` 使用真实 `tests/acceptance/invariants.json` 与合成 lane run：unit/e2e/browser 的检查行由 catalog 的 evidence 引用生成；live、budgets、reproductions 段落取自已提交 `release.json` 中的合法测量（catalog 未变，`npm run check` 的 release-evidence 规则仍绿）；identity 取最终 HEAD、当前 `lib/` 与空 diff。
-- 结果：生成报告通过 `releaseEvidenceProblems(..., mode:'structure')`；顶层字段集合、check 行形状（7 字段）、commands 顺序（measurement build 首、release build 尾、9 条命令）与旧 `record()` 一致。`tests/guards/evidence-compose.test.mjs` 用合成 catalog 对同样的结构做断言，并另有「缺通道」「身份不一致」两条非零退出反例。
-- 未对比项：未运行真实 `evidence:record`（见下），因此没有新旧两次真实 `release.json` 的逐字段 diff。
+- 方法：在最终提交 HEAD `dec9943`（干净树）上运行 `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json`。fixture lane run 使用真实 `tests/acceptance/invariants.json`：unit/e2e/browser 行由 catalog 的 evidence 引用生成，live/budgets/reproductions 段落取自已提交 `release.json` 中的合法测量（catalog 未变，`npm run check` 的 release-evidence 规则仍绿），identity 取当前 HEAD 与当前 `lib/`。
+- 与已提交 `release.json` 的对比：
+
+| 项 | 结果 |
+|---|---|
+| 顶层字段集合 | 相同 |
+| check 行字段集合、check id 顺序（28 条） | 相同 |
+| reproduction 行字段集合、id 顺序（22 条） | 相同 |
+| `summary` / `notRun` | 相同 |
+| commands 条数（13）与命令主体顺序 | 相同；差异只在临时输出文件名（新 `e2e.json`/`browser.json` vs 旧 `run.json`） |
+| 顶层值差异 | 仅 `generatedAt`、`headSha`、`baseSha`、`artifactSha256`（时间戳/身份类） |
+| `diffSha256` / `catalogSha256` / `porcelain` | 相同（干净树 + 未变 catalog） |
+
+- 生成报告通过 `releaseEvidenceProblems(..., mode:'structure')`；用 `tools/release-gate.mjs` 的 `laneCoverage` 复核，build/unit/keyless-e2e/browser/live/budget/negative/reproduction 8 条阻塞 lane 全部 `passed`、`problems: []`。
+- 守卫测试 `tests/guards/evidence-compose.test.mjs` 用合成 catalog 对同样的字段集合、行形状和命令顺序做断言，并另有「缺通道」「身份不一致」两条非零退出反例。
 
 ### 录制情况
 
-- 本步不录制最终 `release.json`（任务约束）。评审后由 record 任务在最终合并 HEAD（E1 → E8 → E3 之后）执行一次全通道录制。
-- 未运行全通道 `npm run evidence:record`：live 通道需要 `.env` 的 provider key，budget/browser 需要独占机器；已与 E8 协调，不在其录制窗口内启动 heavy lane。
+- 本步不录制最终 `release.json`（任务约束）；`tests/acceptance/evidence/release.json` 未改动。
+- 真实全通道 `npm run evidence:record` 未在本步运行（live key + budget/browser 独占机器）。E8 于 04:18–04:46 完成了它自己的 `evidence:record`（head `9a519cf`），与 E3 的 heavy 运行串行；E3 未在 E8 预算测量窗口内启动 heavy lane。
+- `coverage:merge` 与 `evidence:compose` 都在本机真实执行（见上表），没有用单测替代命令级证据。
 
 ## 未验证项 / 风险
 
-- `npm run evidence:record` 的真实全通道未运行；compose 的完整路径由 fixture run + 守卫测试证明。record 任务需要复核：8 个必需通道文件齐全、`dsh --version` 可用、`npm pack` 摘要与 `verify:evidence` 一致。
+- 真实 `npm run evidence:record` 未在 E3 分支上运行；compose 的完整路径由 fixture run + 守卫测试证明。record 任务需要复核：8 个必需通道文件齐全、`dsh --version` 可用、`npm pack` 摘要与 `verify:evidence` 一致。
 - `npm run verify:evidence` 未在真实新录制上运行；`verify:release`、`verify:negative`、`reproduce`、`transcripts:check`、`test:host-smoke` 未运行（重负载，留给评审/record 任务）。
-- `unit.json` 的 branch/function 诊断仍会随机波动；任何下游若要按 branch/function 做棘轮，必须先解决 V8 range 不稳定性，不能直接比较。
+- `unit.json` 的 branch/function 诊断仍会随机波动；任何下游若要按 branch/function 做棘轮，必须先解决 V8 range 不稳定性，不能直接把 `diagnostics` 当基线。
+- 本文件与交接记录的最后提交发生在证据运行之后；只改 `docs/handoff/`（evidence-only 路径），不改变被测代码树内容。
