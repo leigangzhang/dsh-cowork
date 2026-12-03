@@ -8,7 +8,7 @@ import {
   formatCostReport,
   projcacheDir,
   readSessionCost,
-  readTeamSessionIds,
+  readTeamSessions,
   resolveSessionIds,
   summarizeCosts,
 } from '../../scripts/dev/session-cost.mjs'
@@ -46,7 +46,7 @@ async function fixture() {
     join(agentTeams, 'archive', 'v04-w1', 'team.json'),
     `${JSON.stringify({
       captainSessionId: 'session-cap',
-      members: [{ id: 'member-a' }, { id: 'member-b' }, { id: 'session-cap' }],
+      members: [{ id: 'member-a' }, { id: 'member-b' }, { name: 'visual-checker', id: '' }, { id: 'session-cap' }],
     })}\n`,
     'utf8',
   )
@@ -73,10 +73,13 @@ test('session cost reads a team from the archive and keeps missing files explici
   try {
     const teamPath = findTeamRecord(agentTeams, 'v04-w1')
     const team = JSON.parse(await readFile(teamPath, 'utf8'))
-    assert.deepEqual(readTeamSessionIds(team), ['session-cap', 'member-a', 'member-b'])
+    assert.deepEqual(readTeamSessions(team), {
+      ids: ['session-cap', 'member-a', 'member-b'],
+      notStarted: ['visual-checker'],
+    })
     assert.deepEqual(
       resolveSessionIds({ team: 'v04-w1' }, { cwd: root, agentTeamsRoot: agentTeams }),
-      ['session-cap', 'member-a', 'member-b'],
+      { ids: ['session-cap', 'member-a', 'member-b'], notStarted: ['visual-checker'] },
     )
 
     const rows = ['session-cap', 'member-a', 'member-b'].map((id) => readSessionCost(id, cache))
@@ -98,11 +101,12 @@ test('session cost reads a team from the archive and keeps missing files explici
     })
     assert.deepEqual(rows[2], { id: 'member-b', missing: true })
 
-    const summary = summarizeCosts(rows)
+    const summary = summarizeCosts(rows, ['visual-checker'])
     assert.equal(summary.totalTokens, 400)
     assert.equal(summary.totalSteps, 6)
     assert.equal(summary.avgContextTokens, 67)
     assert.deepEqual(summary.missing, ['member-b'])
+    assert.deepEqual(summary.notStarted, ['visual-checker'])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -115,10 +119,11 @@ test('session cost output contains only session ids, numbers, and the missing ma
       readSessionCost('session-cap', cache),
       readSessionCost('member-a', cache),
       readSessionCost('member-b', cache),
-    ])
+    ], ['visual-checker'])
     const report = formatCostReport(summary)
     assert.match(report, /session=session-cap tokens=100 steps=4 avgContextTokens=25 contextPressureTokens=200/u)
     assert.match(report, /session=member-b missing/u)
+    assert.match(report, /not-started visual-checker/u)
     assert.match(report, /total tokens=400 steps=6 avgContextTokens=67 missing=1/u)
     assert.doesNotMatch(report, /private title|another private title|Users\/|\.json/u)
   } finally {

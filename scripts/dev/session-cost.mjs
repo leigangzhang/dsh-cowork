@@ -9,7 +9,9 @@
  *   node scripts/dev/session-cost.mjs --session <id> [--session <id> ...]
  *
  * `DSH_PROJCACHE_DIR` overrides the projection cache directory. A missing
- * session file is reported as `missing`; it is never counted as zero.
+ * session file is reported as `missing`; it is never counted as zero. A team
+ * member without a session id is reported as `not-started <name>` and does not
+ * contribute to the totals.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -45,28 +47,36 @@ function safeSessionId(id) {
 }
 
 /**
- * Read the session ids owned by one team. The captain is listed first, then
- * members in team order; duplicate ids are collapsed.
+ * Read the session ids and not-started member names owned by one team. The
+ * captain is listed first, then members in team order; duplicate ids are
+ * collapsed. A member row without a session id, such as a removed or
+ * never-spawned member, is returned by name instead of failing the report.
  *
  * @param {unknown} team Parsed team.json.
- * @returns {string[]} Session ids.
+ * @returns {{ids: string[], notStarted: string[]}} Session ids and skipped member names.
  */
-export function readTeamSessionIds(team) {
+export function readTeamSessions(team) {
   if (team === null || typeof team !== 'object' || Array.isArray(team)) {
     throw new Error('team.json must be an object')
   }
   const record = /** @type {{ captainSessionId?: unknown, members?: unknown }} */ (team)
-  const client = []
-  if (typeof record.captainSessionId === 'string') client.push(record.captainSessionId)
+  const ids = []
+  const notStarted = []
+  if (typeof record.captainSessionId === 'string') ids.push(record.captainSessionId)
   if (Array.isArray(record.members)) {
-    for (const member of record.members) {
+    for (const [index, member] of record.members.entries()) {
       if (member === null || typeof member !== 'object') continue
       const id = member.id ?? member.sessionId
-      if (typeof id === 'string') client.push(id)
+      if (typeof id !== 'string' || id === '') {
+        const name = typeof member.name === 'string' && member.name !== '' ? member.name : `member-${String(index + 1)}`
+        notStarted.push(name)
+        continue
+      }
+      ids.push(id)
     }
   }
-  if (client.length === 0) throw new Error('team.json contains no session ids')
-  return [...new Set(client.map(safeSessionId))]
+  if (ids.length === 0) throw new Error('team.json contains no session ids')
+  return { ids: [...new Set(ids.map(safeSessionId))], notStarted }
 }
 
 /**
@@ -141,14 +151,16 @@ export function readSessionCost(id, cacheDir) {
  * to totals; the missing ids are returned separately.
  *
  * @param {Array<{id: string, missing: boolean, tokens?: number, steps?: number, avgContextTokens?: number|null, contextPressureTokens?: number|null}>} rows Cost rows.
- * @returns {{sessions: object[], totalTokens: number, totalSteps: number, avgContextTokens: number|null, missing: string[]}} Summary.
+ * @param {string[]} [notStarted] Member names whose session never started.
+ * @returns {{sessions: object[], notStarted: string[], totalTokens: number, totalSteps: number, avgContextTokens: number|null, missing: string[]}} Summary.
  */
-export function summarizeCosts(rows) {
+export function summarizeCosts(rows, notStarted = []) {
   const present = rows.filter((row) => row.missing !== true)
   const totalTokens = present.reduce((sum, row) => sum + (row.tokens ?? 0), 0)
   const totalSteps = present.reduce((sum, row) => sum + (row.steps ?? 0), 0)
   return {
     sessions: rows,
+    notStarted,
     totalTokens,
     totalSteps,
     avgContextTokens: totalSteps === 0 ? null : Math.round(totalTokens / totalSteps),
@@ -167,6 +179,7 @@ export function formatCostReport(summary) {
   const lines = summary.sessions.map((row) => row.missing === true
     ? `session=${row.id} missing`
     : `session=${row.id} tokens=${String(row.tokens)} steps=${String(row.steps)} avgContextTokens=${row.avgContextTokens === null ? 'missing' : String(row.avgContextTokens)} contextPressureTokens=${String(row.contextPressureTokens)}`)
+  for (const name of summary.notStarted) lines.push(`not-started ${name}`)
   lines.push(`total tokens=${String(summary.totalTokens)} steps=${String(summary.totalSteps)} avgContextTokens=${summary.avgContextTokens === null ? 'missing' : String(summary.avgContextTokens)} missing=${String(summary.missing.length)}`)
   return `${lines.join('\n')}\n`
 }
@@ -189,7 +202,7 @@ function parseCostArgs() {
  *
  * @param {{team?: string, session?: string[]}} values CLI values.
  * @param {{cwd?: string, agentTeamsRoot?: string}} [options] Testable inputs.
- * @returns {string[]} Session ids.
+ * @returns {{ids: string[], notStarted: string[]}} Session ids and members without a session.
  */
 export function resolveSessionIds(values, options = {}) {
   const hasTeam = typeof values.team === 'string'
@@ -198,9 +211,9 @@ export function resolveSessionIds(values, options = {}) {
   if (hasTeam) {
     const root = options.agentTeamsRoot ?? join(resolve(options.cwd ?? process.cwd()), '.agent-teams')
     const team = JSON.parse(readFileSync(findTeamRecord(root, values.team), 'utf8'))
-    return readTeamSessionIds(team)
+    return readTeamSessions(team)
   }
-  return values.session.map(safeSessionId)
+  return { ids: values.session.map(safeSessionId), notStarted: [] }
 }
 
 /** Print help. */
@@ -212,8 +225,8 @@ async function main() {
   const values = parseCostArgs()
   if (values.help) return printHelp()
   const cacheDir = projcacheDir()
-  const ids = resolveSessionIds(values)
-  const summary = summarizeCosts(ids.map((id) => readSessionCost(id, cacheDir)))
+  const resolved = resolveSessionIds(values)
+  const summary = summarizeCosts(resolved.ids.map((id) => readSessionCost(id, cacheDir)), resolved.notStarted)
   process.stdout.write(formatCostReport(summary))
 }
 
