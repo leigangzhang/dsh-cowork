@@ -1,13 +1,13 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-02T17:27:48.136Z",
+  "generatedAt": "2026-12-03T04:30:40.710Z",
   "command": "npm run evidence:record",
-  "headSha": "ec14a93b2866ff28340f48c88752fbb0c7e22cc8",
-  "baseSha": "d66534fc56091e423c16eb86f64caec525d7a6ab",
+  "headSha": "a957bb2364d9577e5ab18fa2118c500ab7a5e75c",
+  "baseSha": "4ad9d8b866f549be6d79f5c3e3f59d8fa81d50d9",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
-  "artifactSha256": "4a4a3d207f9afc57a2582f9228fb857b4124dad5ab4a24aa4de2821c3a80e17f",
-  "catalogSha256": "7525de48fbacce97092bce2d98e6560ffc61dbe4e8e0493a73ed4044c33b3996",
+  "artifactSha256": "33a6203dcb443216f1aa936437e9288fb610891ceb2fc229ab9e0d22d41ba90c",
+  "catalogSha256": "3990dffcfc5afb7ff4e85fe08149f554f01cda848ef60dcc15e30c774abecbff",
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
   "nodeVersion": "v22.22.1",
@@ -15,68 +15,80 @@
     {
       "command": "npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:19:59.145Z",
-      "finishedAt": "2026-12-02T17:20:03.037Z"
+      "startedAt": "2026-12-03T04:08:27.634Z",
+      "finishedAt": "2026-12-03T04:08:32.219Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:20:03.037Z",
-      "finishedAt": "2026-12-02T17:20:03.754Z"
+      "startedAt": "2026-12-03T04:08:32.220Z",
+      "finishedAt": "2026-12-03T04:08:33.022Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/review.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:20:03.754Z",
-      "finishedAt": "2026-12-02T17:20:03.963Z"
+      "startedAt": "2026-12-03T04:08:33.022Z",
+      "finishedAt": "2026-12-03T04:08:33.246Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/topic-workitem.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:20:03.963Z",
-      "finishedAt": "2026-12-02T17:20:04.163Z"
+      "startedAt": "2026-12-03T04:08:33.246Z",
+      "finishedAt": "2026-12-03T04:08:33.568Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/acceptance/properties/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:20:04.163Z",
-      "finishedAt": "2026-12-02T17:20:04.388Z"
+      "startedAt": "2026-12-03T04:08:33.568Z",
+      "finishedAt": "2026-12-03T04:08:33.817Z"
     },
     {
       "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:20:04.388Z",
-      "finishedAt": "2026-12-02T17:20:13.792Z"
+      "startedAt": "2026-12-03T04:08:33.817Z",
+      "finishedAt": "2026-12-03T04:08:44.824Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-HxQ0d7/run.json",
+      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-e2e-R7bI2w/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:20:13.792Z",
-      "finishedAt": "2026-12-02T17:21:01.775Z"
+      "startedAt": "2026-12-03T04:08:44.825Z",
+      "finishedAt": "2026-12-03T04:09:31.610Z"
     },
     {
-      "command": "DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/cowork-evidence-browser-kXukG1/run.json",
+      "command": "DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/cowork-evidence-browser-roFdvw/run.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:21:01.776Z",
-      "finishedAt": "2026-12-02T17:22:32.610Z"
+      "startedAt": "2026-12-03T04:09:31.611Z",
+      "finishedAt": "2026-12-03T04:11:14.848Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-Bt1Kls/negative.json",
+      "command": "node scripts/evidence/e2e.mjs --mode live --out <tmp>/cowork-evidence-live-5RSBx3/live.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:22:32.611Z",
-      "finishedAt": "2026-12-02T17:25:07.610Z"
+      "startedAt": "2026-12-03T04:11:14.849Z",
+      "finishedAt": "2026-12-03T04:16:08.804Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-fqZ8Tb/reproduce.json --browser-run <tmp>/cowork-evidence-browser-kXukG1/run.json",
+      "command": "node scripts/evidence/budget.mjs --json <tmp>/cowork-evidence-budget-2zbTCi/budget.json",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:25:07.610Z",
-      "finishedAt": "2026-12-02T17:27:43.335Z"
+      "startedAt": "2026-12-03T04:16:08.806Z",
+      "finishedAt": "2026-12-03T04:16:41.172Z"
+    },
+    {
+      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-negative-TJIN65/negative.json",
+      "exitCode": 0,
+      "startedAt": "2026-12-03T04:16:41.173Z",
+      "finishedAt": "2026-12-03T04:24:22.584Z"
+    },
+    {
+      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-repro-aa3jKX/reproduce.json --browser-run <tmp>/cowork-evidence-browser-roFdvw/run.json",
+      "exitCode": 0,
+      "startedAt": "2026-12-03T04:24:22.585Z",
+      "finishedAt": "2026-12-03T04:30:29.779Z"
     },
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-02T17:27:43.336Z",
-      "finishedAt": "2026-12-02T17:27:47.297Z"
+      "startedAt": "2026-12-03T04:30:29.781Z",
+      "finishedAt": "2026-12-03T04:30:39.032Z"
     }
   ],
   "checks": [
@@ -205,7 +217,23 @@
         "kind": "fault",
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-9ea36d68-55df-4004-8484-28ccfed4bbe4) (exit 1)"
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-6d0d9e4a-c86c-41aa-b541-b365b482536a) (exit 1)"
+      }
+    },
+    {
+      "id": "route-live-unrelated",
+      "invariant": "INV-ROUTE-1",
+      "lane": "live",
+      "env": "live",
+      "status": "passing",
+      "evidence": [
+        "live:live-route-unrelated#route-live-unrelated"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route-live-unrelated",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: route-live-unrelated ({\"routeEvents\":[{\"type\":\"route-reused\",\"topicId\":\"session-control-recent\"}],\"recentTopicId\":\"session-control-recent\"}) (exit 1)"
       }
     },
     {
@@ -221,7 +249,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/f2de5c83-9e36-41bd-bbb3-6f5cb1ca552b conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/f2de5c83-9e36-41bd-bbb3-6f5cb1ca552b\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/f2de5c83-9e36-41bd-bbb3-6f5cb1ca552b -m cowork: merge f2de5c83-9e36-41bd-bbb3-6f5cb1ca552b\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"f2de5c83-9e36-41bd-bbb3-6f5cb1ca552b\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/8b968b39-1afc-40d4-9ec9-e6aff8592816 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/8b968b39-1afc-40d4-9ec9-e6aff8592816\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/8b968b39-1afc-40d4-9ec9-e6aff8592816 -m cowork: merge 8b968b39-1afc-40d4-9ec9-e6aff8592816\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"8b968b39-1afc-40d4-9ec9-e6aff8592816\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
@@ -366,6 +394,70 @@
         "expectedFailure": "all four inbox request kinds are actionable from the master panel",
         "passed": true,
         "evidence": "EXPECTED-FAILURE panel-inbox: all four inbox request kinds are actionable from the master panel (exit 1)"
+      }
+    },
+    {
+      "id": "master-claims-live",
+      "invariant": "INV-COMM-1",
+      "lane": "live",
+      "env": "live",
+      "status": "passing",
+      "evidence": [
+        "live:live-master-claims#master-claims-live"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "master-claims-live",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: master-claims-live (能。项目完成后我会在后台主动通知你。) (exit 1)"
+      }
+    },
+    {
+      "id": "artifact-reply-live",
+      "invariant": "INV-COMM-2",
+      "lane": "live",
+      "env": "live",
+      "status": "passing",
+      "evidence": [
+        "live:live-artifact-reply#artifact-reply-live"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "artifact-reply-live",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: artifact-reply-live (queued) (exit 1)"
+      }
+    },
+    {
+      "id": "tool-schema-bytes",
+      "invariant": "INV-COST-1",
+      "lane": "budget",
+      "env": "budget",
+      "status": "passing",
+      "evidence": [
+        "budget:tool-schema-bytes"
+      ],
+      "negativeControl": {
+        "kind": "budget-fixture",
+        "expectedFailure": "tool-schema-bytes",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE tool-schema-bytes: measured 19309 over target 19308 (exit 1)"
+      }
+    },
+    {
+      "id": "panel-api-latency",
+      "invariant": "INV-PERF-1",
+      "lane": "budget",
+      "env": "budget",
+      "status": "passing",
+      "evidence": [
+        "budget:panel-api-latency"
+      ],
+      "negativeControl": {
+        "kind": "budget-fixture",
+        "expectedFailure": "panel-api-latency",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 1003.7ms / inbox 1003.4ms over target {\"overview\":1000,\"inbox\":1500} (exit 1)"
       }
     },
     {
@@ -739,23 +831,193 @@
       "detail": "reviewer sees cowork_checkout_merge, cowork_route, cowork_review_request"
     }
   ],
-  "live": null,
-  "budgets": null,
-  "notRun": [
-    {
-      "lane": "live",
-      "reason": "V8 owns the real-model evaluation lane; no live measurement exists in V3"
+  "live": {
+    "command": "npm run test:e2e:live",
+    "generatedAt": "2026-12-03T04:16:08.799Z",
+    "model": {
+      "provider": "deepseek-official",
+      "model": "deepseek-flash",
+      "effort": "high"
     },
-    {
-      "lane": "budgets",
-      "reason": "V8 owns the budget lane; INV-PERF-1 has no target yet"
-    }
-  ],
+    "promptVersion": {
+      "source": "tests/acceptance/transcripts/snapshots.json",
+      "preset": "cowork-master",
+      "sha256": "e752b2b514588d4feb467d4524ef64caff01d48ebc0a0bcbb85e0899b93f0f6c"
+    },
+    "toolVersion": {
+      "source": "tests/guards/tool-schema-budget.test.mjs",
+      "schemaBudgetBytes": 19308
+    },
+    "trials": 9,
+    "passedTrials": 9,
+    "passRate": 1,
+    "tokens": {
+      "uncachedInputTokens": 20789,
+      "outputTokens": 26582,
+      "cacheReadTokens": 1007488,
+      "cacheWriteTokens": 0
+    },
+    "latencyMs": {
+      "llmMs": 257994,
+      "ttftMs": 92275
+    },
+    "costUsd": 0.02209,
+    "pricing": {
+      "source": "https://api-docs.deepseek.com/quick_start/pricing",
+      "checkedAt": "2026-12-02",
+      "peak": false,
+      "currency": "USD",
+      "perMillionTokens": {
+        "cacheHit": 0.003,
+        "cacheMiss": 0.15,
+        "output": 0.6
+      }
+    },
+    "checks": [
+      {
+        "scenario": "live-route-unrelated",
+        "check": "route-live-unrelated",
+        "ran": 3,
+        "passedTrials": 3,
+        "attempted": 3,
+        "met": true
+      },
+      {
+        "scenario": "live-master-claims",
+        "check": "master-claims-live",
+        "ran": 3,
+        "passedTrials": 3,
+        "attempted": 3,
+        "met": true
+      },
+      {
+        "scenario": "live-artifact-reply",
+        "check": "artifact-reply-live",
+        "ran": 3,
+        "passedTrials": 3,
+        "attempted": 3,
+        "met": true
+      }
+    ],
+    "failures": []
+  },
+  "budgets": {
+    "formatVersion": 1,
+    "command": "npm run test:budget",
+    "generatedAt": "2026-12-03T04:16:41.169Z",
+    "env": "budget",
+    "warmup": 3,
+    "samples": 20,
+    "metrics": {
+      "panel-api-latency": {
+        "metric": "latency-ms",
+        "env": "budget",
+        "samples": {
+          "overview": 20,
+          "inbox": 20
+        },
+        "p50Ms": {
+          "overview": 2.2212089999993623,
+          "inbox": 1.920749999997497
+        },
+        "p95Ms": {
+          "overview": 3.205333999998402,
+          "inbox": 2.4084579999980633
+        },
+        "baselineMs": {
+          "overview": 10,
+          "inbox": 5
+        },
+        "targetMs": {
+          "overview": 1000,
+          "inbox": 1500
+        },
+        "rawMs": {
+          "overview": [
+            3.205,
+            3.381,
+            2.668,
+            2.432,
+            2.292,
+            2.32,
+            2.305,
+            2.022,
+            2.232,
+            1.958,
+            2.221,
+            2.794,
+            2.077,
+            2.241,
+            2.023,
+            1.98,
+            1.953,
+            1.954,
+            1.87,
+            1.93
+          ],
+          "inbox": [
+            1.908,
+            1.761,
+            1.716,
+            2.021,
+            2.162,
+            2.184,
+            1.999,
+            2.027,
+            2.408,
+            1.981,
+            1.921,
+            1.904,
+            1.969,
+            1.877,
+            1.873,
+            1.841,
+            1.897,
+            1.821,
+            2.019,
+            2.548
+          ]
+        },
+        "passed": true
+      },
+      "panel-refresh-budget": {
+        "metric": "latency-ms",
+        "env": "budget",
+        "state": "blocked",
+        "targetMs": 2000,
+        "reason": "the DOM-visible refresh sample is owned by V7; API latency is not a substituted measurement",
+        "passed": false
+      },
+      "progress-rows-per-delivery": {
+        "metric": "count",
+        "env": "budget",
+        "value": 2,
+        "target": 1,
+        "baseline": 2,
+        "passed": false,
+        "topicId": "session-e203e37f-7df2-4a6f-a952-d78787898716"
+      },
+      "tool-schema-bytes": {
+        "metric": "bytes",
+        "env": "budget",
+        "value": 19308,
+        "target": 19308,
+        "baseline": 19308,
+        "passed": true
+      }
+    },
+    "required": [
+      "tool-schema-bytes",
+      "panel-api-latency"
+    ],
+    "result": "pass"
+  },
+  "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 0,
+      "holds": 1,
       "violated": 11,
-      "unverified": 3
+      "unverified": 2
     },
     "bySeverity": {
       "critical": {
@@ -774,9 +1036,9 @@
         "unverified": 0
       },
       "low": {
-        "holds": 0,
+        "holds": 1,
         "violated": 1,
-        "unverified": 2
+        "unverified": 1
       }
     }
   }
