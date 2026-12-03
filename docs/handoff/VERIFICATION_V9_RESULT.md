@@ -39,7 +39,7 @@
 | `npm run check` | pass（conventions、project-rules、release-evidence、invariant-catalog） |
 | `npm run check:self-test` | pass（invariant 124 + recon 16 + release-gate 8 条合成反例） |
 | `npm test` | pass（1993 tests） |
-| `npm run test:coverage` | pass（owner map 102 文件，行覆盖 37356/37356 = 100%） |
+| `npm run test:coverage` | pass（owner map 102 文件，行覆盖 37356/37356 = 100%；160/170 test files reported） |
 | `npm run test:host-smoke` | pass（5/5） |
 | `npm run test:e2e` | pass（14 个 keyless 场景、238 checks） |
 | `npm run test:e2e:live` | pass（3 场景 × 3 trials = 9/9；`deepseek-official/deepseek-flash`，effort high；token 输入 20,642 / 输出 22,568 / cache read 994,432；成本 $0.039241） |
@@ -50,15 +50,22 @@
 | `npm run typecheck` | pass |
 | `npm run build` | pass（`DSH_COWORK_SOURCEMAP=0`，`evidence:record` 内执行） |
 | `npm run evidence:record` | pass：`release.json` head `0ec7579`，28 checks / 22 reproductions，summary `{holds:1, violated:11, unverified:2}` |
-| `npm run verify:evidence` | 待证据提交后运行 |
-| `npm run verify:release` | 预期红：9 个 blocker（`INV-FLOW-1`/`INV-SAFE-1` critical、7 条 high），8 条 blocking lane 全部记录且 exit 0 |
-| `npm run test:browser` / `test:coverage:layered` | 待提交后运行 |
-| `npm run fallow:health` / `fallow:audit` | 待最终运行 |
-| `npm run change-scope` / `gate-artifact` | 待最终运行 |
+| `npm run verify:evidence` | pass（证据提交后，HEAD `719ea5e` 仍 current，`docs/`/`.agents/notes/`/evidence-only 改动不失效） |
+| `npm run verify:release` | 预期红：9 个 blocker（`INV-FLOW-1`/`INV-SAFE-1` critical、7 条 high），8 条 blocking lane 全部记录且 exit 0；medium/low 4 行进报告 |
+| `npm run test:browser`（`DSH_BROWSER_STRICT=1`） | pass（measurement build 含 sourcemap；63 counted client files / 64 reported；standalone 在 release build 后需先重建，见回滚/未运行说明） |
+| `npm run test:coverage:layered -- --base f991f38` | pass（170 个测试文件、140 计数文件，line 99.71% = 43882/44011；floors 全绿） |
+| `npm run fallow:health` | pass（143 above threshold，与 baseline 相同，0 new findings；11850 analyzed） |
+| `npm run fallow:audit -- --base f991f38` | pass（0 introduced / 0 worsened） |
+| `npm run change-scope -- --base f991f38` | pass（31 个路径，含 2 个提交；staged/unstaged/untracked 为空；无 `src/**`） |
+| `npm run gate-artifact -- --base f991f38` | pass（见 PR Evidence 的最终 HEAD/diff SHA-256；最终 head 在 evidence-only RESULT/KI 提交之后重新记录） |
 
 ## 发布门禁的预期红
 
 重录后的 summary 仍是 1 holds / 11 violated / 2 unverified。`verify:release` 的 9 个 blocker 是：`INV-ROUTE-1`、`INV-FLOW-2`、`INV-FLOW-3`、`INV-STATE-1`、`INV-UI-1`、`INV-COMM-1`、`INV-COMM-2`（high）与 `INV-FLOW-1`（critical violated）、`INV-SAFE-1`（critical unverified）。medium/low 的未证明行是 `INV-ROUTE-2`、`INV-UI-2`、`INV-COST-1`、`INV-NOISE-1`，均有 owner 和 `nextAction`/KI，只进报告。V9 不修复产品行为，修复属于 R2–R13。
+
+## 一次录制失败与重跑
+
+首次 `evidence:record` 在 `merge-conflict-e2e` 负控失败：E2E host 的 `npm pack --ignore-scripts` 以 exit null 结束（`dsh-host-session.mjs` 的 180 s 命令超时），aggregator 在负控阶段中止，没有写出 `release.json`。单独重跑 `npm run verify:negative`（28/28）与第二次 `evidence:record` 均通过，未修改任何断言、超时或重试。已登记 KI-79，下一次录制若复现则诊断 pack 阶段而不是放宽断言。
 
 ## 未运行项
 
