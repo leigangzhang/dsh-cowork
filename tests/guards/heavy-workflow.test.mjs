@@ -29,6 +29,7 @@ test('heavy workflow runs automatically for same-repository PR heads and support
   assert.match(workflow, /^on:\n  workflow_dispatch:$/m)
   assert.match(workflow, /^  workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches:\n      - 'agent\/\*\*'$/m)
   assert.match(workflow, /^  pull_request_target:\n    types: \[labeled\]\n    branches: \[main\]$/m)
+  assert.match(workflow, /github\.event_name == 'workflow_run' &&\n\s+vars\.HEAVY_AUTO != 'false' &&/)
   assert.match(workflow, /github\.event\.workflow_run\.event == 'pull_request'/)
   assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success'/)
   assert.match(workflow, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/)

@@ -1,0 +1,226 @@
+#!/usr/bin/env node
+/**
+ * Report token, step, and context pressure for one AgentTeams team or a list
+ * of DSH sessions. The values come from the read-only session projection cache;
+ * the command never reads prompts or titles into its output.
+ *
+ * Usage:
+ *   node scripts/dev/session-cost.mjs --team <name>
+ *   node scripts/dev/session-cost.mjs --session <id> [--session <id> ...]
+ *
+ * `DSH_PROJCACHE_DIR` overrides the projection cache directory. A missing
+ * session file is reported as `missing`; it is never counted as zero.
+ */
+
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+/** The default projection-cache directory. */
+const DEFAULT_PROJCACHE_DIR = join(homedir(), '.dsh/storages/session_projcache/sessions')
+
+/**
+ * Resolve the projection-cache directory from the environment.
+ *
+ * @param {NodeJS.ProcessEnv} [env] Environment to read.
+ * @returns {string} Absolute cache directory.
+ */
+export function projcacheDir(env = process.env) {
+  return resolve(env.DSH_PROJCACHE_DIR ?? DEFAULT_PROJCACHE_DIR)
+}
+
+/**
+ * Reject session ids that could escape the cache directory.
+ *
+ * @param {string} id Session id.
+ * @returns {string} The same id when it is a safe single path segment.
+ */
+function safeSessionId(id) {
+  if (!/^[A-Za-z0-9._-]+$/u.test(id)) throw new Error(`invalid session id: ${id}`)
+  return id
+}
+
+/**
+ * Read the session ids owned by one team. The captain is listed first, then
+ * members in team order; duplicate ids are collapsed.
+ *
+ * @param {unknown} team Parsed team.json.
+ * @returns {string[]} Session ids.
+ */
+export function readTeamSessionIds(team) {
+  if (team === null || typeof team !== 'object' || Array.isArray(team)) {
+    throw new Error('team.json must be an object')
+  }
+  const record = /** @type {{ captainSessionId?: unknown, members?: unknown }} */ (team)
+  const client = []
+  if (typeof record.captainSessionId === 'string') client.push(record.captainSessionId)
+  if (Array.isArray(record.members)) {
+    for (const member of record.members) {
+      if (member === null || typeof member !== 'object') continue
+      const id = member.id ?? member.sessionId
+      if (typeof id === 'string') client.push(id)
+    }
+  }
+  if (client.length === 0) throw new Error('team.json contains no session ids')
+  return [...new Set(client.map(safeSessionId))]
+}
+
+/**
+ * Locate a team record in `.agent-teams/<name>/team.json` or its archive.
+ *
+ * @param {string} agentTeamsRoot Absolute `.agent-teams` directory.
+ * @param {string} name Team name.
+ * @returns {string} Absolute team.json path.
+ */
+export function findTeamRecord(agentTeamsRoot, name) {
+  if (!/^[A-Za-z0-9._-]+$/u.test(name)) throw new Error(`invalid team name: ${name}`)
+  const active = join(agentTeamsRoot, name, 'team.json')
+  if (existsSync(active)) return active
+  const archived = join(agentTeamsRoot, 'archive', name, 'team.json')
+  if (existsSync(archived)) return archived
+  throw new Error(`team ${name} not found under ${agentTeamsRoot}`)
+}
+
+/**
+ * Read one session projection record. A missing file is not an error: callers
+ * must surface it as `missing` instead of writing a zero-cost row.
+ *
+ * @param {string} id Session id.
+ * @param {string} cacheDir Projection-cache directory.
+ * @returns {{id: string, missing: boolean, tokens?: number, steps?: number, avgContextTokens?: number|null, contextPressureTokens?: number|null}} Cost row.
+ */
+export function readSessionCost(id, cacheDir) {
+  safeSessionId(id)
+  const path = join(cacheDir, `${id}.json`)
+  if (!existsSync(path)) return { id, missing: true }
+
+  let document
+  try {
+    document = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Error(`cannot read projection for ${id}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const rows = document?.record?.rows
+  if (rows === null || typeof rows !== 'object') throw new Error(`projection for ${id} has no record.rows`)
+
+  const totals = rows.tokenUsage?.val?.totals
+  if (totals === null || typeof totals !== 'object') throw new Error(`projection for ${id} has no tokenUsage.totals`)
+  const tokenFields = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
+  let tokens = 0
+  for (const field of tokenFields) {
+    const value = totals[field] ?? 0
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error(`projection for ${id} has invalid tokenUsage.totals.${field}`)
+    }
+    tokens += value
+  }
+
+  const steps = rows.sessionStats?.val?.steps
+  if (!Number.isSafeInteger(steps) || steps < 0) throw new Error(`projection for ${id} has no valid sessionStats.steps`)
+  const pressure = rows.contextPressure?.val?.pressureTokens
+  if (!Number.isSafeInteger(pressure) || pressure < 0) {
+    throw new Error(`projection for ${id} has no valid contextPressure.pressureTokens`)
+  }
+
+  return {
+    id,
+    missing: false,
+    tokens,
+    steps,
+    avgContextTokens: steps === 0 ? null : Math.round(tokens / steps),
+    contextPressureTokens: pressure,
+  }
+}
+
+/**
+ * Combine cost rows into the pasteable total. Only present sessions contribute
+ * to totals; the missing ids are returned separately.
+ *
+ * @param {Array<{id: string, missing: boolean, tokens?: number, steps?: number, avgContextTokens?: number|null, contextPressureTokens?: number|null}>} rows Cost rows.
+ * @returns {{sessions: object[], totalTokens: number, totalSteps: number, avgContextTokens: number|null, missing: string[]}} Summary.
+ */
+export function summarizeCosts(rows) {
+  const present = rows.filter((row) => row.missing !== true)
+  const totalTokens = present.reduce((sum, row) => sum + (row.tokens ?? 0), 0)
+  const totalSteps = present.reduce((sum, row) => sum + (row.steps ?? 0), 0)
+  return {
+    sessions: rows,
+    totalTokens,
+    totalSteps,
+    avgContextTokens: totalSteps === 0 ? null : Math.round(totalTokens / totalSteps),
+    missing: rows.filter((row) => row.missing === true).map((row) => row.id),
+  }
+}
+
+/**
+ * Render a deterministic, pasteable report. It intentionally contains only
+ * session ids and numbers; prompts and titles stay in the projection cache.
+ *
+ * @param {ReturnType<typeof summarizeCosts>} summary Cost summary.
+ * @returns {string} Report text ending with one newline.
+ */
+export function formatCostReport(summary) {
+  const lines = summary.sessions.map((row) => row.missing === true
+    ? `session=${row.id} missing`
+    : `session=${row.id} tokens=${String(row.tokens)} steps=${String(row.steps)} avgContextTokens=${row.avgContextTokens === null ? 'missing' : String(row.avgContextTokens)} contextPressureTokens=${String(row.contextPressureTokens)}`)
+  lines.push(`total tokens=${String(summary.totalTokens)} steps=${String(summary.totalSteps)} avgContextTokens=${summary.avgContextTokens === null ? 'missing' : String(summary.avgContextTokens)} missing=${String(summary.missing.length)}`)
+  return `${lines.join('\n')}\n`
+}
+
+/** Parse one CLI invocation. */
+function parseCostArgs() {
+  const { values } = parseArgs({
+    options: {
+      team: { type: 'string' },
+      session: { type: 'string', multiple: true },
+      help: { type: 'boolean', default: false },
+    },
+    strict: true,
+  })
+  return values
+}
+
+/**
+ * Resolve the requested session ids and read their cost rows.
+ *
+ * @param {{team?: string, session?: string[]}} values CLI values.
+ * @param {{cwd?: string, agentTeamsRoot?: string}} [options] Testable inputs.
+ * @returns {string[]} Session ids.
+ */
+export function resolveSessionIds(values, options = {}) {
+  const hasTeam = typeof values.team === 'string'
+  const hasSessions = Array.isArray(values.session) && values.session.length > 0
+  if (hasTeam === hasSessions) throw new Error('choose exactly one of --team or --session')
+  if (hasTeam) {
+    const root = options.agentTeamsRoot ?? join(resolve(options.cwd ?? process.cwd()), '.agent-teams')
+    const team = JSON.parse(readFileSync(findTeamRecord(root, values.team), 'utf8'))
+    return readTeamSessionIds(team)
+  }
+  return values.session.map(safeSessionId)
+}
+
+/** Print help. */
+function printHelp() {
+  console.log('usage: node scripts/dev/session-cost.mjs --team <name> | --session <id> [--session <id> ...]')
+}
+
+async function main() {
+  const values = parseCostArgs()
+  if (values.help) return printHelp()
+  const cacheDir = projcacheDir()
+  const ids = resolveSessionIds(values)
+  const summary = summarizeCosts(ids.map((id) => readSessionCost(id, cacheDir)))
+  process.stdout.write(formatCostReport(summary))
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`FAIL session-cost: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+  })
+}

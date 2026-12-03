@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BUDGET_FAULTS, percentileOf, summarizeLatency } from '../../scripts/evidence/budget.mjs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, percentileOf, summarizeLatency } from '../../scripts/evidence/budget.mjs'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 /**
  * The budget lane's pure arithmetic and fault registry.
@@ -38,5 +45,73 @@ test('every passing budget check has a registered over-budget fault', () => {
     assert.equal(typeof fault.metric, 'string')
     assert.ok(fault.metric.length > 0)
     assert.equal(typeof fault.description, 'string')
+  }
+})
+
+test('load precheck blocks a host above the per-CPU threshold', () => {
+  assert.deepEqual(budgetLoadStatus({ load1: 8, parallelism: 8, maxLoad: 0.7 }), {
+    blocked: true,
+    load1: 8,
+    parallelism: 8,
+    maxLoad: 0.7,
+    ratio: 1,
+  })
+  assert.equal(budgetLoadStatus({ load1: 4, parallelism: 8, maxLoad: 0.7 }).blocked, false)
+  assert.equal(budgetEnvironment({ BUDGET_LOADAVG: '999', BUDGET_MAX_LOAD: '0.7' }).blocked, true)
+  assert.throws(() => budgetLoadStatus({ load1: -1, parallelism: 8 }), /load average/)
+  assert.throws(() => budgetLoadStatus({ load1: 1, parallelism: 0 }), /available parallelism/)
+  assert.throws(() => budgetLoadStatus({ load1: 1, parallelism: 8, maxLoad: -1 }), /BUDGET_MAX_LOAD/)
+})
+
+test('a loaded host exits 3 before writing a result', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-budget-blocked-'))
+  const report = join(directory, 'budget.json')
+  try {
+    const result = spawnSync(
+      process.execPath,
+      ['scripts/evidence/budget.mjs', '--samples', '1', '--warmup', '0', '--json', report],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 10_000,
+        env: { ...process.env, BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7' },
+      },
+    )
+    assert.equal(result.status, 3, result.stderr)
+    assert.match(result.stderr, /BLOCKED-ENV/)
+    assert.doesNotMatch(result.stdout, /panel-api-latency|PASS budget/u)
+    assert.equal(existsSync(report), false)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('host startup failure exits without hanging and removes metric temp roots', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-budget-failure-'))
+  try {
+    const startedAt = Date.now()
+    const result = spawnSync(
+      process.execPath,
+      ['scripts/evidence/budget.mjs', '--samples', '1', '--warmup', '0'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 10_000,
+        env: {
+          ...process.env,
+          TMPDIR: directory,
+          DSH_BIN: join(directory, 'missing-dsh'),
+          BUDGET_LOADAVG: '0',
+          BUDGET_MAX_LOAD: '0.7',
+        },
+      },
+    )
+    const elapsedMs = Date.now() - startedAt
+    assert.ok(result.status !== 0, 'startup failure must exit non-zero')
+    assert.ok(elapsedMs < 10_000, `startup failure took ${String(elapsedMs)}ms`)
+    assert.doesNotMatch(result.stdout, /panel-api-latency|PASS budget/u)
+    assert.deepEqual(readdirSync(directory).filter((name) => name.startsWith('cowork-budget-latency-')), [])
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
   }
 })

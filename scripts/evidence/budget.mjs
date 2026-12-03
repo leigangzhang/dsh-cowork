@@ -23,6 +23,11 @@
  * with `EXPECTED-FAILURE <metric>: ...`; that is the runner behind
  * `npm run verify:negative` for each passing budget check.
  *
+ * Normal and fault runs first compare the host's one-minute load per available
+ * CPU with `BUDGET_MAX_LOAD` (default 0.7). A loaded host exits 3 with
+ * `BLOCKED-ENV` before starting a host or writing a result line. `BUDGET_LOADAVG`
+ * is a test-only override for deterministic guard fixtures.
+ *
  * Usage:
  *   node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>]
  *   node scripts/evidence/budget.mjs --fault <id>
@@ -32,7 +37,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { availableParallelism, loadavg, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -47,6 +52,8 @@ const root = resolve(here, '../..')
 const CATALOG_PATH = 'tests/acceptance/invariants.json'
 const TOOL_SCHEMA_GUARD = 'tests/guards/tool-schema-budget.test.mjs'
 const TOOL_SCHEMA_CONSTANT = 'TOOL_SCHEMA_BUDGET_BYTES'
+const DEFAULT_MAX_LOAD = 0.7
+const BLOCKED_ENV_EXIT_CODE = 3
 
 /** Default samples and warmup for every meter. */
 export const DEFAULT_SAMPLES = 20
@@ -84,6 +91,42 @@ export const BUDGET_FAULTS = new Map([
     },
   ],
 ])
+
+/**
+ * Evaluate the machine-load precheck. A measurement is blocked when the
+ * one-minute load per available CPU exceeds `maxLoad`.
+ *
+ * @param {{load1?: number, parallelism?: number, maxLoad?: number}} [input] Values to evaluate.
+ * @returns {{blocked: boolean, load1: number, parallelism: number, maxLoad: number, ratio: number}} Decision.
+ */
+export function budgetLoadStatus(input = {}) {
+  const load1 = input.load1 ?? loadavg()[0]
+  const parallelism = input.parallelism ?? availableParallelism()
+  const maxLoad = input.maxLoad ?? DEFAULT_MAX_LOAD
+  if (!Number.isFinite(load1) || load1 < 0) throw new Error('load average must be a non-negative finite number')
+  if (!Number.isSafeInteger(parallelism) || parallelism < 1) throw new Error('available parallelism must be a positive integer')
+  if (!Number.isFinite(maxLoad) || maxLoad < 0) throw new Error('BUDGET_MAX_LOAD must be a non-negative finite number')
+  const ratio = load1 / parallelism
+  return { blocked: ratio > maxLoad, load1, parallelism, maxLoad, ratio }
+}
+
+/**
+ * Read the load precheck from the environment. `BUDGET_LOADAVG` is a
+ * deterministic test override; normal runs use the host's one-minute load.
+ *
+ * @param {NodeJS.ProcessEnv} [env] Environment to read.
+ * @returns {ReturnType<typeof budgetLoadStatus>} Decision.
+ */
+export function budgetEnvironment(env = process.env) {
+  const load1 = env.BUDGET_LOADAVG === undefined ? loadavg()[0] : Number(env.BUDGET_LOADAVG)
+  const maxLoad = env.BUDGET_MAX_LOAD === undefined ? DEFAULT_MAX_LOAD : Number(env.BUDGET_MAX_LOAD)
+  return budgetLoadStatus({ load1, parallelism: availableParallelism(), maxLoad })
+}
+
+/** Print the blocked marker without starting a measurement or writing a report. */
+function printBlockedEnvironment(status) {
+  console.error(`BLOCKED-ENV load1=${status.load1.toFixed(3)} parallelism=${String(status.parallelism)} ratio=${status.ratio.toFixed(3)} maxLoad=${String(status.maxLoad)}`)
+}
 
 /**
  * Read one repository JSON file.
@@ -221,40 +264,42 @@ async function panelApiLatencyMetric({ samples, warmup, fault }) {
   const targets = latencyTargetsOf(check)
   const faultDelay = (key) => (fault ? check.baselineMs[key] * FAULT_BASELINE_MULTIPLIER : 0)
   const model = await startScriptedModel()
-  const runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-latency-'))
-  const fixture = await createDefaultFixture(runRoot)
-  model.setHandler(({ role, prompt, toolResults }) => {
-    if (role !== 'master') return text('Acknowledged.')
-    const done = (name) => toolResults.some((result) => result.toolName === name)
-    if (prompt.includes('cowork_project_init') && !done('cowork_project_init')) return tool('cowork_project_init', {})
-    if (prompt.includes('cowork_topic_create') && !done('cowork_topic_create')) {
-      return tool('cowork_topic_create', instructionJson(prompt) ?? { title: 'Budget topic' })
-    }
-    return text('Done.')
-  })
-  const host = await startDshHost({
-    patchRepoPath: fixture.path,
-    profileName: 'cowork-budget-latency',
-    prefix: 'cowork-budget-latency-',
-    env: { DEEPSEEK_API_KEY: 'budget-scripted-key' },
-    patchOptions: {
-      enableDevRoutes: false,
-      routing: false,
-      idleAfterMs: 1,
-      extraEntries: [
-        '- id: llm-deepseek',
-        '  config:',
-        `    baseURL: ${model.origin}`,
-        '    models:',
-        '      - id: deepseek-flash',
-        '        name: scripted-budget-flash',
-        '        contextWindow: 200000',
-        '- id: session-title-llm',
-        '  disabled: true',
-      ],
-    },
-  })
+  let runRoot = null
+  let host = null
   try {
+    runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-latency-'))
+    const fixture = await createDefaultFixture(runRoot)
+    model.setHandler(({ role, prompt, toolResults }) => {
+      if (role !== 'master') return text('Acknowledged.')
+      const done = (name) => toolResults.some((result) => result.toolName === name)
+      if (prompt.includes('cowork_project_init') && !done('cowork_project_init')) return tool('cowork_project_init', {})
+      if (prompt.includes('cowork_topic_create') && !done('cowork_topic_create')) {
+        return tool('cowork_topic_create', instructionJson(prompt) ?? { title: 'Budget topic' })
+      }
+      return text('Done.')
+    })
+    host = await startDshHost({
+      patchRepoPath: fixture.path,
+      profileName: 'cowork-budget-latency',
+      prefix: 'cowork-budget-latency-',
+      env: { DEEPSEEK_API_KEY: 'budget-scripted-key' },
+      patchOptions: {
+        enableDevRoutes: false,
+        routing: false,
+        idleAfterMs: 1,
+        extraEntries: [
+          '- id: llm-deepseek',
+          '  config:',
+          `    baseURL: ${model.origin}`,
+          '    models:',
+          '      - id: deepseek-flash',
+          '        name: scripted-budget-flash',
+          '        contextWindow: 200000',
+          '- id: session-title-llm',
+          '  disabled: true',
+        ],
+      },
+    })
     const ctx = createScenarioContext({ scenarioId: 'budget-panel-api-latency', fixture, host, model })
     const master = await ctx.createSession({ cwd: fixture.path, agentPreset: 'cowork-master' })
     const masterId = master.sessionId
@@ -283,15 +328,33 @@ async function panelApiLatencyMetric({ samples, warmup, fault }) {
       ...(fault ? { fault: fault.id } : {}),
     }
   } finally {
-    await host.stop()
-    await model.close()
-    await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await closeMetricResources({ host, model, runRoot })
   }
 }
 
 /** Round one duration for the machine-readable evidence. */
 function roundMs(value) {
   return Number(value.toFixed(3))
+}
+
+/**
+ * Close every resource opened by one scripted metric, even when an earlier
+ * cleanup step throws. The host may be null when `startDshHost` failed before
+ * returning a handle; the model and temporary fixture still need teardown.
+ *
+ * @param {{host: {stop: () => Promise<void>}|null, model: {close: () => Promise<void>}, runRoot: string|null}} resources Resources.
+ * @returns {Promise<void>} Resolves after every teardown attempt.
+ */
+async function closeMetricResources({ host, model, runRoot }) {
+  try {
+    if (host !== null) await host.stop()
+  } finally {
+    try {
+      await model.close()
+    } finally {
+      if (runRoot !== null) await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  }
 }
 
 /** The handoff the delivery sequence runs after its progress report. */
@@ -345,32 +408,34 @@ async function progressRowsMetric() {
     throw new Error('progress-rows-per-delivery needs a positive count target')
   }
   const model = await startScriptedModel()
-  const runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-progress-'))
-  const fixture = await createDefaultFixture(runRoot)
-  model.setHandler(progressHandler)
-  const host = await startDshHost({
-    patchRepoPath: fixture.path,
-    profileName: 'cowork-budget-progress',
-    prefix: 'cowork-budget-progress-',
-    env: { DEEPSEEK_API_KEY: 'budget-scripted-key' },
-    patchOptions: {
-      enableDevRoutes: false,
-      routing: false,
-      idleAfterMs: 1,
-      extraEntries: [
-        '- id: llm-deepseek',
-        '  config:',
-        `    baseURL: ${model.origin}`,
-        '    models:',
-        '      - id: deepseek-flash',
-        '        name: scripted-budget-flash',
-        '        contextWindow: 200000',
-        '- id: session-title-llm',
-        '  disabled: true',
-      ],
-    },
-  })
+  let runRoot = null
+  let host = null
   try {
+    runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-progress-'))
+    const fixture = await createDefaultFixture(runRoot)
+    model.setHandler(progressHandler)
+    host = await startDshHost({
+      patchRepoPath: fixture.path,
+      profileName: 'cowork-budget-progress',
+      prefix: 'cowork-budget-progress-',
+      env: { DEEPSEEK_API_KEY: 'budget-scripted-key' },
+      patchOptions: {
+        enableDevRoutes: false,
+        routing: false,
+        idleAfterMs: 1,
+        extraEntries: [
+          '- id: llm-deepseek',
+          '  config:',
+          `    baseURL: ${model.origin}`,
+          '    models:',
+          '      - id: deepseek-flash',
+          '        name: scripted-budget-flash',
+          '        contextWindow: 200000',
+          '- id: session-title-llm',
+          '  disabled: true',
+        ],
+      },
+    })
     const ctx = createScenarioContext({ scenarioId: 'budget-progress-rows', fixture, host, model })
     const master = await ctx.createSession({ cwd: fixture.path, agentPreset: 'cowork-master' })
     const masterId = master.sessionId
@@ -399,9 +464,7 @@ async function progressRowsMetric() {
       topicId,
     }
   } finally {
-    await host.stop()
-    await model.close()
-    await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await closeMetricResources({ host, model, runRoot })
   }
 }
 
@@ -628,9 +691,16 @@ async function recordBudget(values) {
 async function dispatchBudget(values) {
   if (values.help) {
     console.log('usage: node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>] | --fault <id> | --list')
+    console.log('environment: BUDGET_MAX_LOAD (default 0.7); exit 3 = BLOCKED-ENV')
     return
   }
   if (values.list) return printBudgetList()
+  const load = budgetEnvironment()
+  if (load.blocked) {
+    printBlockedEnvironment(load)
+    process.exitCode = BLOCKED_ENV_EXIT_CODE
+    return
+  }
   if (values.fault !== undefined) return runFault(values.fault)
   return recordBudget(values)
 }

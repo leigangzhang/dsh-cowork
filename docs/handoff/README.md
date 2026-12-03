@@ -20,6 +20,8 @@ V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一
 | W1 E8 数字棘轮 | [交接](ENGINEERING_E8_HANDOFF.md) · [结果](ENGINEERING_E8_RESULT.md) |
 | W1 E3 拆分通道命令 | [交接](ENGINEERING_E3_HANDOFF.md) · [结果](ENGINEERING_E3_RESULT.md) |
 | W1 复盘与降载期（R0–R2、E13 要点） | [降载期交接](ENGINEERING_REDUCED_LOAD_HANDOFF.md) |
+| W1b E13 AgentTeam 交付经济性 | [交接](ENGINEERING_E13_HANDOFF.md) · [结果](ENGINEERING_E13_RESULT.md) |
+| W1b E14 重负载锁与预算稳健性 | [交接](ENGINEERING_E14_HANDOFF.md) · [结果](ENGINEERING_E14_RESULT.md) |
 
 ## 验证框架（V0.3，2026-12-01）
 
