@@ -39,7 +39,7 @@ import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { availableParallelism, loadavg, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { startDshHost } from './dsh-host-session.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
@@ -51,7 +51,6 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const CATALOG_PATH = 'tests/acceptance/invariants.json'
 const TOOL_SCHEMA_GUARD = 'tests/guards/tool-schema-budget.test.mjs'
-const TOOL_SCHEMA_CONSTANT = 'TOOL_SCHEMA_BUDGET_BYTES'
 const DEFAULT_MAX_LOAD = 0.7
 const BLOCKED_ENV_EXIT_CODE = 3
 

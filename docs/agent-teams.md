@@ -69,7 +69,7 @@ Heavy commands queue through the machine lock instead of competing for the same 
 ## Readiness and gate artifacts (R1, R3, R4)
 
 - Readiness comes from task completion or a direct message, not a 10-second file poll. If a readiness marker must be polled, cap the wait at 60 seconds and record why. The DAG must show `verification` depending on `integration-ready`.
-- Implementation tasks run only their targeted `verify`. The four repository checks (check, test, typecheck, and build) run once at `integration-ready`; the verifier independently runs them once, then one real E2E. Do not run the full suite in every worktree, feature branch, or member before that gate.
+- The [Implementer done definition](#implementer-done-definition) owns the pre-completion lightweight set; the [Verifier scope](#verifier-scope) owns which channels are not repeated. Do not run the full suite in every worktree, feature branch, or member before the gate.
 - The first verification run records a gate artifact with `npm run gate-artifact -- --base <verified-base>`: candidate HEAD, the SHA-256 of the `base..HEAD` binary diff, porcelain status, and the four `change-scope` path groups. Reuse evidence while that identity is unchanged; rerun when any field changes.
 - Reconcile the artifact's committed, staged, unstaged, and untracked path groups against every implementation task's `inScope` union. An out-of-scope path is allowed only as an explicit exception named in the task contract; the reviewer checks the exception, not the member's summary.
 - In an isolated copy or worktree, a reviewer may execute commands through a read-only policy such as `verify-only`. If the reviewer cannot execute, report a static review and never present the verifier's results as its own run.

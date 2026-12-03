@@ -5,8 +5,8 @@
  * The default lock path is shared by local evidence runs and the self-hosted
  * heavy runner. The winner writes its pid and command, runs the child with
  * `DSH_HEAVY_LOCK_HELD=1`, forwards termination signals, and removes the lock
- * before exiting. A live holder makes the wrapper wait; a dead or malformed
- * holder is reclaimed. A process that already inherited
+ * before exiting. A live holder makes the wrapper wait; a dead or expired
+ * malformed holder is reclaimed. A process that already inherited
  * `DSH_HEAVY_LOCK_HELD=1` runs directly, so nested wrappers cannot deadlock.
  *
  * Usage:
@@ -20,7 +20,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The default lock path shared with the self-hosted runner. */
-export const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
+const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
 const DEFAULT_WAIT_SECONDS = 3600
 const LOCK_POLL_MS = 250
 const LOCK_WRITE_GRACE_MS = 1_000
@@ -119,7 +119,7 @@ function lockAgeMs(path) {
  * @param {{waitSeconds?: number}} [options] Wait bound.
  * @returns {Promise<{token: string, release: () => Promise<void>}>} Held lock.
  */
-export async function acquireLock(path, command, options = {}) {
+async function acquireLock(path, command, options = {}) {
   const waitSeconds = options.waitSeconds ?? DEFAULT_WAIT_SECONDS
   const deadline = Date.now() + waitSeconds * 1000
   const token = randomUUID()
