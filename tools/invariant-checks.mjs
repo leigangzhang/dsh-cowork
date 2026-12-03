@@ -319,6 +319,7 @@ function faultNameProblems(label, control, fault) {
  * @param {object} check The owning check.
  * @param {object} fault Registered fault.
  * @param {object} ctx Scenario environments and ledgers.
+ * @param {string} lane `e2e` or `browser`, selecting the maps to consult.
  * @returns {string[]} Violations.
  */
 function faultScenarioProblems(label, control, check, fault, ctx, lane) {
@@ -328,24 +329,49 @@ function faultScenarioProblems(label, control, check, fault, ctx, lane) {
   if (!envMap.has(fault.scenario)) {
     problems.push(`${label}: fault ${control.fault} names unregistered scenario ${fault.scenario}`)
   }
-  const scenarios = check.evidence
-    .map((ref) => namedReference(ref))
-    .filter((parsed) => parsed !== null && parsed.lane === lane)
-    .map((parsed) => parsed.id)
-  if (check.lane === 'live') {
-    // A live check's control must not need a provider: verify:negative runs
-    // without a key. It replays the assertion in a keyless scenario instead.
-    if (!ctx.keylessIds.has(fault.scenario)) {
-      problems.push(`${label}: a live check's fault must run in a keyless control scenario, not ${fault.scenario}`)
-    }
-  } else if (!scenarios.includes(fault.scenario)) {
-    problems.push(`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || `no ${lane} scenario`}`)
-  }
+  problems.push(...faultCitationProblems(label, control, check, fault, ctx, lane))
   const count = ledgerMap.get(fault.scenario)?.names.get(fault.check) ?? 0
   if (count !== 1) {
     problems.push(`${label}: fault check ${JSON.stringify(fault.check)} is not declared exactly once by ${fault.scenario}`)
   }
   return problems
+}
+
+/**
+ * Problems where a fault runs in a scenario the owning check does not cite.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} control Declared negative control.
+ * @param {object} check The owning check.
+ * @param {object} fault Registered fault.
+ * @param {object} ctx Keyless scenario ids.
+ * @param {string} lane `e2e` or `browser`.
+ * @returns {string[]} Violations.
+ */
+function faultCitationProblems(label, control, check, fault, ctx, lane) {
+  if (check.lane === 'live') return liveControlScenarioProblems(label, fault, ctx)
+  const scenarios = check.evidence
+    .map(namedReference)
+    .filter((parsed) => parsed !== null && parsed.lane === lane)
+    .map((parsed) => parsed.id)
+  if (scenarios.includes(fault.scenario)) return []
+  return [`${label}: fault ${control.fault} runs in ${fault.scenario}, but the check cites ${scenarios.join(', ') || `no ${lane} scenario`}`]
+}
+
+/**
+ * Problems where a live check's control would need a provider to run.
+ *
+ * `verify:negative` runs without a key, so the control replays the assertion in
+ * a keyless scenario instead of the live one.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} fault Registered fault.
+ * @param {object} ctx Keyless scenario ids.
+ * @returns {string[]} Violations.
+ */
+function liveControlScenarioProblems(label, fault, ctx) {
+  if (ctx.keylessIds.has(fault.scenario)) return []
+  return [`${label}: a live check's fault must run in a keyless control scenario, not ${fault.scenario}`]
 }
 
 /**
