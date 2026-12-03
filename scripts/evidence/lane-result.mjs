@@ -19,9 +19,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { sha256 } from './cli-support.mjs'
 import { filesIn } from './file-walk.mjs'
-import { gitDiffSha256, gitHeadSha } from './git-state.mjs'
+import { gitDiffSha256, gitHeadSha, sha256 } from './git-state.mjs'
 
 /** The lane result format this module reads and writes. */
 export const LANE_FORMAT_VERSION = 1
@@ -111,6 +110,24 @@ export function buildArtifactSha256(cwd) {
     hash.update('\0')
   }
   return hash.digest('hex')
+}
+
+/**
+ * Top-level test statuses from a TAP stream.
+ *
+ * Only unindented `ok`/`not ok` lines are top-level tests; a nested subtest is
+ * indented and cannot stand in for a cited test name.
+ *
+ * @param {string} output TAP stream.
+ * @returns {Map<string, boolean>} Test name to pass/fail.
+ */
+export function tapStatuses(output) {
+  const status = new Map()
+  for (const line of String(output).split('\n')) {
+    const match = /^(not ok|ok) \d+ - (.+)$/.exec(line)
+    if (match !== null) status.set(match[2], match[1] === 'ok')
+  }
+  return status
 }
 
 /**

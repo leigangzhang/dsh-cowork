@@ -29,8 +29,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evidenceSummary, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
-import { runScript, sha256 } from './cli-support.mjs'
-import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain } from './git-state.mjs'
+import { runScript } from './cli-support.mjs'
+import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from './git-state.mjs'
 import { laneResultProblems, readLaneResults } from './lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))

@@ -31,10 +31,10 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { mergeLcovRecords, parseLcov, renderLcov, totalsOf } from './coverage-lcov.mjs'
-import { failureTail, runScript, tapStatuses } from './cli-support.mjs'
+import { failureTail, runScript } from './cli-support.mjs'
 import { gitState } from './git-state.mjs'
 import { filesIn } from './file-walk.mjs'
-import { commandRecord, hashInputs, resolveRunId, serializableTests, writeLaneResult } from './lane-result.mjs'
+import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

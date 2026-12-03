@@ -8,10 +8,20 @@
  * stale report cannot be presented as current evidence.
  */
 import { spawnSync } from 'node:child_process'
-import { sha256 } from './cli-support.mjs'
+import { createHash } from 'node:crypto'
 
 /** Upper bound for one git read; the diff can carry binary fixtures. */
 const MAX_GIT_BUFFER = 64 * 1024 * 1024
+
+/**
+ * SHA-256 of a string or byte buffer.
+ *
+ * @param {string|Buffer|Uint8Array} bytes Content to digest.
+ * @returns {string} Lowercase hex digest.
+ */
+export function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex')
+}
 
 /**
  * One git read, failing when the command fails.

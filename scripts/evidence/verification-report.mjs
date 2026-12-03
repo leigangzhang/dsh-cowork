@@ -35,10 +35,9 @@ import { parseArgs } from 'node:util'
 import { releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { run } from '../../tests/acceptance/support/cli.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
-import { tapStatuses } from './cli-support.mjs'
 import { composeReleaseEvidence, EVIDENCE_PATH, packArtifact } from './evidence-compose.mjs'
 import { gitDiffSha256, gitHeadSha, gitPorcelain } from './git-state.mjs'
-import { hashInputs, laneIdentity, resolveRunId, serializableTests, writeLaneResult } from './lane-result.mjs'
+import { hashInputs, laneIdentity, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
