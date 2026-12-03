@@ -53,6 +53,7 @@ const DEFAULTS = Object.freeze({
   retries: 0,
   retryReason: null,
   releaseLane: null,
+  prepare: null,
 })
 
 /**
@@ -78,7 +79,9 @@ function gate(id, label, spec) {
  * runner of tests, which may never declare `retries`; no gate declares retries
  * here because every gate that could see a remote transport failure is a test
  * gate. `shards` declares that a gate may be split; the runner still starts one
- * process per gate until the split itself lands.
+ * process per gate until the split itself lands. `prepare` names a scheduler
+ * step the runner performs in-process once the gate's dependencies are ready;
+ * today only `compose` prepares the record lanes that no channel script writes.
  */
 export const GATES = Object.freeze([
   gate('check', '文档、工作流与导出约定', { args: ['run', 'check'] }),
@@ -93,6 +96,7 @@ export const GATES = Object.freeze([
   }),
   gate('unit-coverage', '单元覆盖率门禁', {
     args: ['run', 'test:coverage'],
+    needs: ['build'],
     after: ['check', 'self-test', 'typecheck', 'invariant-delta'],
     reach: ['state'],
     inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**'],
@@ -149,7 +153,7 @@ export const GATES = Object.freeze([
     releaseLane: 'live',
   }),
   gate('budget', '预算测量（独占）', {
-    args: ['run', 'test:budget'],
+    args: ['run', 'test:budget', '--', '--json', '.dsh-cowork/gates/{runId}/budget.raw.json'],
     needs: ['build'],
     resource: 'host',
     exclusive: true,
@@ -192,6 +196,7 @@ export const GATES = Object.freeze([
   gate('compose', '证据组装', {
     args: ['run', 'evidence:compose', '--', '--run', '{runId}'],
     needs: ['release-build'],
+    prepare: 'record-lanes',
   }),
   gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {

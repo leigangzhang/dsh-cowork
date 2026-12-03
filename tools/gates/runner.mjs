@@ -16,7 +16,11 @@
  * again, and the ledger records how long the lock queue cost.
  *
  * The ledger is `.dsh-cowork/gates/<runId>.json`; PLAN-V0.4 §4.2 owns its
- * fields. This module never calls `process.exit`; `tools/gates/cli.mjs` maps the
+ * fields. A record run also keeps intermediate recorder inputs under
+ * `.dsh-cowork/gates/<runId>/`, and the gate that declares
+ * `prepare: 'record-lanes'` (the `compose` gate) makes the runner derive, from
+ * the completed gate records, the build/unit/budget lanes no channel script
+ * writes. This module never calls `process.exit`; `tools/gates/cli.mjs` maps the
  * verdict to an exit code.
  */
 
@@ -32,6 +36,7 @@ import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
 import { defaultFailFast } from './graph.mjs'
+import { budgetReportPath, deriveRecordLanes } from './record-lanes.mjs'
 
 /** Ledger format version; bump on an incompatible field change. */
 const FORMAT_VERSION = 1
@@ -146,6 +151,9 @@ function gateProblems(gate, index, ctx) {
   }
   if (gate.releaseLane !== null && !ctx.releaseLanes.includes(gate.releaseLane)) {
     problems.push(`${label} releaseLane ${JSON.stringify(gate.releaseLane)} is not declared in releaseLanes`)
+  }
+  if (gate.prepare != null && gate.prepare !== 'record-lanes') {
+    problems.push(`${label} prepare must be null or "record-lanes"`)
   }
   return problems
 }
@@ -540,12 +548,21 @@ export async function runGates(options) {
     attempts: 0,
   }]))
   const readyAt = new Map()
+  /** Completed gates' command records; the record-lanes preparation reads them. */
+  const gateCommands = new Map()
+  /** Gates whose in-process preparation already ran. */
+  const prepared = new Set()
   const pending = [...selection.gates]
   const running = new Map()
   // An inherited lock means an outer heavy command already owns the machine;
   // taking it again would deadlock, so gates run directly and inherit the flag.
   const lock = { held: env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 }
   let stopReason = null
+
+  // A record run keeps its intermediate recorder inputs under the run id; the
+  // budget gate writes its --json report there and the lane preparation reads it.
+  const recordRunDirectory = mode === 'record' ? join(ledgerDir, runId) : null
+  if (recordRunDirectory !== null) mkdirSync(recordRunDirectory, { recursive: true })
 
   for (const id of selection.notSelected) records.get(id).state = 'not-selected'
   for (const id of skippedByUser) {
@@ -600,10 +617,11 @@ export async function runGates(options) {
     const readyAtMs = readyAt.get(gate.id)
     record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
     const args = gate.args.map((arg) => arg.replaceAll('{base}', base).replaceAll('{runId}', runId))
+    const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
     const childEnv = { ...env, ...gate.env, DSH_GATE_RUN: runId }
     if (lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
     const child = spawn(gate.command, args, { cwd, env: childEnv, detached: true, stdio })
-    const entry = { gate, child, startedAtMs, interrupted: false, result: undefined }
+    const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined }
     entry.settled = new Promise((resolveExit) => {
       child.once('exit', (code, signal) => {
         if (entry.result !== undefined) return
@@ -638,6 +656,13 @@ export async function runGates(options) {
     record.exitCode = entry.result.code
     record.finishedAt = nowIso()
     record.durationMs = Date.now() - entry.startedAtMs
+    gateCommands.set(entry.gate.id, {
+      id: entry.gate.id,
+      command: entry.commandLine,
+      exitCode: entry.result.code,
+      startedAt: record.startedAt,
+      finishedAt: record.finishedAt,
+    })
     if (entry.interrupted) {
       record.state = 'skipped'
       record.skipReason = 'fail-fast'
@@ -675,6 +700,16 @@ export async function runGates(options) {
         const blocker = needsBlocker(gate)
         if (blocker !== null) settle(gate, 'skipped', `needs ${blocker.id} ${blocker.state}`)
         else if (lock.error !== null && needsMachineLock(gate)) settle(gate, 'failed', `machine lock unavailable: ${lock.error}`)
+      }
+      for (const gate of [...pending]) {
+        if (gate.prepare == null || prepared.has(gate.id) || !needsSatisfied(gate) || !afterSettled(gate)) continue
+        prepared.add(gate.id)
+        try {
+          const preparedLanes = deriveRecordLanes({ cwd, runId, commands: gateCommands, budgetReport: budgetReportPath(runId) })
+          log(`PREPARED ${gate.id} (${gate.prepare}: ${String(preparedLanes.lanes.length)} lanes)`)
+        } catch (error) {
+          settle(gate, 'failed', `prepare ${gate.prepare}: ${error.message}`)
+        }
       }
       for (const gate of pending) if (!readyAt.has(gate.id) && needsSatisfied(gate) && afterSettled(gate)) readyAt.set(gate.id, Date.now())
       for (const gate of [...pending]) {

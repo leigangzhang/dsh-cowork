@@ -19,6 +19,7 @@ import {
   validateGraph,
 } from '../../tools/gates/runner.mjs'
 import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '../../tools/gates/self-test.mjs'
+import { writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
 
 /**
  * Scheduler behavior of `tools/gates/runner.mjs`.
@@ -100,6 +101,7 @@ function gate(id, spec = {}) {
     retries: 0,
     retryReason: null,
     releaseLane: null,
+    prepare: null,
     ...spec,
   }
 }
@@ -518,6 +520,7 @@ test('validateGraph names every declaration problem it finds', () => {
       },
       gate('self', { needs: ['self'] }),
       gate('retries-without-reason', { retries: 1 }),
+      gate('bad-prepare', { prepare: 'nope' }),
     ],
     modes: { quick: ['missing-gate'], slow: [], duplicated: ['ok', 'ok'], empty: 'nope' },
     resources: { host: 0 },
@@ -545,6 +548,7 @@ test('validateGraph names every declaration problem it finds', () => {
       'retryReason must be a non-empty string or null',
       'releaseLane "unknown-lane" is not declared',
       'sets retries without a retryReason',
+      'prepare must be null or "record-lanes"',
       'resource "host" must have a positive integer limit',
       'mode "quick" references unknown gate "missing-gate"',
       'mode "slow" must name at least one gate',
@@ -576,6 +580,82 @@ test('runGates rejects an invalid graph, an unknown mode, and a bad --max', asyn
   await assert.rejects(runGates({ graph: { ...graph, gates: [] }, mode: 'quick', cwd: repo }), /invalid gate graph/u)
   await assert.rejects(runGates({ graph, mode: 'nope', cwd: repo }), /unknown gate mode/u)
   await assert.rejects(runGates({ graph, mode: 'quick', cwd: repo, max: 0 }), /--max must be a positive integer/u)
+})
+
+const PREPARE_RUN = 'run-prepare-fixture'
+const PREPARE_TIMES = Object.freeze({ startedAt: '2026-12-03T10:00:00.000Z', finishedAt: '2026-12-03T10:01:00.000Z' })
+const PREPARE_IDENTITY = Object.freeze({ headSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64), artifactSha256: 'c'.repeat(64) })
+
+/**
+ * A record run's on-disk inputs: every channel lane the derivation expects plus
+ * the budget gate's report, in a clean temporary git repository.
+ */
+async function prepareFixture(name, { budgetReport = true } = {}) {
+  const cwd = await mkdtemp(join(tmpdir(), `gates-${name}-`))
+  await mkdir(join(cwd, 'tests/acceptance'), { recursive: true })
+  await writeFile(join(cwd, 'package.json'), '{"name":"fixture"}\n')
+  await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
+  await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
+  const lanes = {
+    'unit-coverage': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
+    e2e: {},
+    browser: {},
+    live: {},
+    negative: {},
+    reproduction: {},
+    transcripts: {},
+  }
+  for (const [gateId, results] of Object.entries(lanes)) {
+    writeLaneResult({
+      cwd,
+      gateId,
+      runId: PREPARE_RUN,
+      identity: PREPARE_IDENTITY,
+      command: { command: `node ${gateId}.mjs`, exitCode: 0, ...PREPARE_TIMES },
+      results,
+    })
+  }
+  if (budgetReport) {
+    await mkdir(join(cwd, '.dsh-cowork/gates', PREPARE_RUN), { recursive: true })
+    await writeFile(join(cwd, '.dsh-cowork/gates', PREPARE_RUN, 'budget.raw.json'), '{"metrics":{}}\n')
+  }
+  await exec('git', ['init', '-q', '-b', 'main'], { cwd })
+  await exec('git', ['add', '.'], { cwd })
+  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
+  return cwd
+}
+
+/** The record graph up to compose, with a synthetic preparation target. */
+function prepareGraph() {
+  return graphOf([
+    gate('build'),
+    gate('unit-coverage'),
+    gate('budget'),
+    gate('release-build', { needs: ['build', 'unit-coverage', 'budget'] }),
+    gate('compose', { needs: ['release-build'], prepare: 'record-lanes' }),
+  ], { record: ['build', 'unit-coverage', 'budget', 'release-build', 'compose'] })
+}
+
+test('record mode prepares the compose lanes from the finished run', async () => {
+  const cwd = await prepareFixture('prepare')
+  const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.ledger.gates.find((entry) => entry.id === 'compose').state, 'passed')
+  for (const gateId of ['build', 'unit', 'budget']) {
+    assert.ok(existsSync(join(cwd, '.dsh-cowork/lanes', PREPARE_RUN, `${gateId}.json`)), `${gateId} lane was not derived`)
+  }
+  assert.ok(existsSync(join(cwd, '.dsh-cowork/gates', PREPARE_RUN)), 'the record run keeps an input directory')
+  await rm(cwd, { recursive: true, force: true })
+})
+
+test('a failed preparation fails the compose gate with its reason', async () => {
+  const cwd = await prepareFixture('prepare-broken', { budgetReport: false })
+  const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
+  assert.equal(result.exitCode, 1)
+  const compose = result.ledger.gates.find((entry) => entry.id === 'compose')
+  assert.equal(compose.state, 'failed')
+  assert.match(compose.skipReason, /prepare record-lanes: .*cannot read the budget report/u)
+  await rm(cwd, { recursive: true, force: true })
 })
 
 test('createRunId is sortable and defaultMaxGates is at least one', () => {
