@@ -25,6 +25,12 @@ export const CHECK_SOURCES = ['plan', 'homepage', 'livetest', 'ki']
 export const CONTROL_KINDS = ['mutation', 'fault', 'budget-fixture']
 /** The metrics a budget check may declare. */
 export const BUDGET_METRICS = ['latency-ms', 'count', 'bytes']
+/**
+ * The largest per-key ratio a latency budget target may keep over its measured
+ * baseline. Raising a target beyond it needs a new decision record with three
+ * same-environment measurements (PLAN-V0.4 §4.7).
+ */
+export const BUDGET_RATCHET = 3
 /** The negative-control kind each lane's runner implements. */
 export const CONTROL_KIND_BY_LANE = {
   unit: 'mutation',
