@@ -575,6 +575,44 @@ function withFixtures(files, fn) {
   }
 }
 
+// The ENGINEERING_E* patterns and their two required sections need their own
+// negative controls: a pattern that stopped matching E<N> would pass silently.
+const ENGINEERING_SECTION_PROBES = [
+  ['handoff-merge-order', {
+    id: 'self-e-handoff',
+    kind: 'required-sections',
+    patterns: ['docs/handoff/ENGINEERING_E*_HANDOFF.md'],
+    sections: ['## 并行与合并顺序'],
+    minBodyLines: 1,
+  },
+  { 'docs/handoff/ENGINEERING_E1_HANDOFF.md': '# E1\n\n## 范围\n\nOnly this step.\n' },
+  { 'docs/handoff/ENGINEERING_E1_HANDOFF.md': '# E1\n\n## 并行与合并顺序\n\nW1: E1 → E8 → E3.\n' }],
+  ['result-metrics', {
+    id: 'self-e-result',
+    kind: 'required-sections',
+    patterns: ['docs/handoff/ENGINEERING_E*_RESULT.md'],
+    sections: ['## 交付度量'],
+    minBodyLines: 1,
+  },
+  { 'docs/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 实际改动\n\nOnly this step.\n' },
+  { 'docs/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 交付度量\n\nRecorded once.\n' }],
+]
+
+function requiredSectionProbeFailures() {
+  let failed = 0
+  for (const [name, check, invalidFiles, validFiles] of ENGINEERING_SECTION_PROBES) {
+    const invalid = withFixtures(invalidFiles, (dir) => RUNNERS['required-sections'](dir, check))
+    const valid = withFixtures(validFiles, (dir) => RUNNERS['required-sections'](dir, check))
+    if (invalid.length > 0 && valid.length === 0) {
+      console.log(`PASS required-sections-${name}: missing section rejected; complete record accepted`)
+    } else {
+      console.error(`FAIL required-sections-${name}: missing section accepted or complete record rejected`)
+      failed += 1
+    }
+  }
+  return failed
+}
+
 export function selfTest() {
   const cases = [
     ['budget', { id: 'self-budget', kind: 'budget', patterns: ['AGENTS.md'], maxLines: 2 }, { 'AGENTS.md': '# Rules\nalpha\nbeta\ngamma\n' }, { 'AGENTS.md': '# Rules\nalpha\n' }],
@@ -617,6 +655,8 @@ export function selfTest() {
     console.error('FAIL empty-corpus: a check matching no file passed')
     failed += 1
   }
+
+  failed += requiredSectionProbeFailures()
 
   const wordCheck = { id: 'self-words', kind: 'budget', patterns: ['NOTE.md'], maxWords: 10 }
   const overWords = withFixtures({ 'NOTE.md': 'one two three four five six seven eight nine ten eleven\n' }, (dir) => RUNNERS.budget(dir, wordCheck))
