@@ -11,11 +11,23 @@ import { holderIsAlive, parseLockArgs } from '../../scripts/dev/heavy-lock.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const lockScript = resolve(root, 'scripts/dev/heavy-lock.mjs')
 
+/**
+ * Isolate fixtures from the heavy wrapper that may be running this test file.
+ * `test:coverage:layered` itself runs under `heavy-lock`, so its
+ * `DSH_HEAVY_LOCK_HELD=1` would otherwise make every fixture wrapper bypass
+ * its own lock. The nested test opts back in explicitly.
+ */
+function childEnvironment(env = {}) {
+  const childEnv = { ...process.env, ...env }
+  if (!Object.hasOwn(env, 'DSH_HEAVY_LOCK_HELD')) delete childEnv.DSH_HEAVY_LOCK_HELD
+  return childEnv
+}
+
 function runWrapper(args, env = {}) {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(process.execPath, [lockScript, ...args], {
       cwd: root,
-      env: { ...process.env, ...env },
+      env: childEnvironment(env),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''
@@ -167,7 +179,7 @@ test('a termination signal reaches the child and releases the lock', async () =>
     [lockScript, '--wait', '2', '--', process.execPath, '-e', inner],
     {
       cwd: root,
-      env: { ...process.env, DSH_HEAVY_LOCK: lock },
+      env: childEnvironment({ DSH_HEAVY_LOCK: lock }),
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )
