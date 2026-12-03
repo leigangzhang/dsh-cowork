@@ -29,21 +29,23 @@ compose 的完整路径由合成 lane fixture 在最终提交 HEAD 上验证，�
 
 ## 验证命令与结果
 
-最终代码验证 HEAD：`74a9975f4b5ba158d7df73a333e50451bd199caf`（共享 helper 归属修正提交）；
-之后的提交只改本文件与交接记录，属 evidence-only 路径。重跑前的首轮 layered/merge 在
-`dec9943` 上通过，helper 移动后在 `74a9975` 复跑仍通过，`coverage/unit.lcov` sha256 不变。
+最终代码验证 HEAD：`b58f5c1a16d15d25ac8dc04bdfd8d581a65d27ba`（negative-control 本地 CLI
+解析修正）。layered/merge 在上一提交 `74a9975` 通过（其后只改 negative-controls 的 CLI
+解析与记录文档，不触碰 `src/` 覆盖率路径）；`npm test`/`check`/`check:self-test` 与
+`evidence:compose` 在 `b58f5c1` 上重跑通过。之后的提交只改本文件与交接记录，
+属 evidence-only 路径。
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
 | `npm run check` | 0 | `check-invariants: ok`、`verify-invariants: ok`（文档、决策记录、release-evidence、coverage-contract） |
 | `npm run check:self-test` | 0 | 10 check kinds + project-rules 45 + invariant 124 + recon 16 + release-gate 8 条合成反例 |
-| `npm test` | 0 | `# tests 2015 / pass 2015 / fail 0`（44s @dec9943；helper 归属修正后复跑 2015 pass，64s） |
+| `npm test` | 0 | `# tests 2015 / pass 2015 / fail 0`（heavy 轮 44s；helper 修正后 64s；本地 CLI 解析修正后复跑 2015 pass @b58f5c1） |
 | `node --test tests/guards/{coverage-policy,evidence-compose,lane-result,negative-controls}.test.mjs` | 0 | 44 tests pass（2s；helper 移动后复跑仍 44 pass） |
 | `COVERAGE_JOBS=1 npm run test:coverage` | 0 | 见「交付度量」 |
 | `COVERAGE_JOBS=6 npm run test:coverage` | 0 | 见「交付度量」 |
-| `npm run test:coverage:layered -- --base abe2c9b` | 0 | 首轮 163s @dec9943，helper 移动后 274s @74a9975（机器负载差异）；两次 `coverage/layered.json` 均 `ok:true`、`failures:[]`、140 counted files、line 99.71%（43882/44011）、browser floors `reviewed` |
+| `npm run test:coverage:layered -- --base abe2c9b` | 0 | 首轮 163s @dec9943，helper 移动后 274s @74a9975（机器负载差异）；两次 `coverage/layered.json` 均 `ok:true`、`failures:[]`、140 counted files、line 99.71%（43882/44011）、browser floors `reviewed`；b58f5c1 只改 negative-controls 的 CLI 解析 |
 | `npm run coverage:merge` | 0 | 两次（`dec9943` 与 `74a9975` 的 layered 报告）均只读合并；两 lane gateArtifact 深相等（复跑 head `74a9975`、base `abe2c9b`、diff `05705c86…`） |
-| `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json` | 0 | 2s @74a9975；`28 checks, 22 reproductions`；structure 校验通过；`laneCoverage` 8 条阻塞 lane 全部 `problems: []` |
+| `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json` | 0 | 2s @b58f5c1；`28 checks, 22 reproductions`；structure 校验通过；`laneCoverage` 8 条阻塞 lane 全部 `problems: []` |
 
 ## 交付度量
 
@@ -65,7 +67,7 @@ E8 的成功录制在 04:18–04:46，外部 heavy runner 的空闲窗口在 04:
 
 ### release.json 结构对比
 
-- 方法：在最终代码 HEAD `74a9975`（干净树）上运行 `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json`。fixture lane run 使用真实 `tests/acceptance/invariants.json`：unit/e2e/browser 行由 catalog 的 evidence 引用生成，live/budgets/reproductions 段落取自已提交 `release.json` 中的合法测量（catalog 未变，`npm run check` 的 release-evidence 规则仍绿），identity 取当前 HEAD 与当前 `lib/`。
+- 方法：在最终代码 HEAD `b58f5c1`（干净树）上运行 `npm run evidence:compose -- --run fixture --out .dsh-cowork/lanes/fixture/release.json`。fixture lane run 使用真实 `tests/acceptance/invariants.json`：unit/e2e/browser 行由 catalog 的 evidence 引用生成，live/budgets/reproductions 段落取自已提交 `release.json` 中的合法测量（catalog 未变，`npm run check` 的 release-evidence 规则仍绿），identity 取当前 HEAD 与当前 `lib/`。
 - 与已提交 `release.json` 的对比：
 
 | 项 | 结果 |
@@ -85,7 +87,7 @@ E8 的成功录制在 04:18–04:46，外部 heavy runner 的空闲窗口在 04:
 
 - 本步不录制最终 `release.json`（任务约束）；`tests/acceptance/evidence/release.json` 未改动。
 - 真实全通道 `npm run evidence:record` 未在本步运行（live key + budget/browser 独占机器）。E8 于 04:18–04:46 完成了它自己的 `evidence:record`（head `9a519cf`），与 E3 的 heavy 运行串行；E3 未在 E8 预算测量窗口内启动 heavy lane。
-- `coverage:merge` 与 `evidence:compose` 都在本机真实执行（见上表），没有用单测替代命令级证据；helper 归属修正（`74a9975`）后重新跑了 layered、merge、compose 与全量测试。
+- `coverage:merge` 与 `evidence:compose` 都在本机真实执行（见上表），没有用单测替代命令级证据；helper 归属修正（`74a9975`）后重新跑了 layered、merge，本地 CLI 解析修正（`b58f5c1`）后重新跑了全量测试与 compose。
 
 ## 未验证项 / 风险
 
