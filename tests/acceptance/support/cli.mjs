@@ -6,7 +6,8 @@
  * `scripts/evidence/verification-report.mjs` execute child lanes, parse the same
  * `--check/--list/--json/--help` surface, and write JSON results. Keeping that
  * here means the three commands cannot drift and the duplication gate does not
- * count the same dispatch three times.
+ * count the same dispatch three times. The negative-control runner adds
+ * `--shard <i>/<n>`; the other commands do not accept it.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -25,16 +26,19 @@ export const ACCEPTANCE_ROOT = resolve(here, '../../..')
  * The shared `--check`, `--list`, `--json`, `--browser-run`, and `--help`
  * option surface. Only the reproduction runner reads `--browser-run`; the other
  * commands accept it so the release recorder can pass one run file through.
+ * Only the negative-control runner passes `shard: true`.
  *
- * @returns {{ check?: string[], list: boolean, json?: string, browserRun?: string, help: boolean }} Parsed values.
+ * @param {{ shard?: boolean }} [options] Extra options the caller owns.
+ * @returns {{ check?: string[], list: boolean, json?: string, browserRun?: string, shard?: string, help: boolean }} Parsed values.
  */
-export function parseAcceptanceArgs() {
+export function parseAcceptanceArgs({ shard = false } = {}) {
   const { values } = parseArgs({
     options: {
       check: { type: 'string', multiple: true },
       list: { type: 'boolean', default: false },
       json: { type: 'string' },
       'browser-run': { type: 'string' },
+      ...(shard ? { shard: { type: 'string' } } : {}),
       help: { type: 'boolean', default: false },
     },
     strict: true,

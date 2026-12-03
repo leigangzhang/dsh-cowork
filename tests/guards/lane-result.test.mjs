@@ -1,0 +1,191 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  LANE_FORMAT_VERSION,
+  laneResultProblems,
+  laneResultPath,
+  laneIdentity,
+  commandRecord,
+  readLaneResults,
+  resolveRunId,
+  serializableTests,
+  writeLaneResult,
+} from '../../scripts/evidence/lane-result.mjs'
+import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
+
+/**
+ * The lane result contract.
+ *
+ * A channel result binds one gate run to the tree it measured. The tests pin
+ * the run id source, the path, the identity fields, the idempotent rewrite, and
+ * the refusal to record a failed command; `evidence-compose.test.mjs` pins the
+ * reader side.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(here, '../..')
+
+function git(cwd, args) {
+  const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout.trim()
+}
+
+/** A tiny committed repository with a build artifact and a tracked source file. */
+function tempRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-lane-result-'))
+  git(dir, ['init', '-q'])
+  git(dir, ['config', 'user.email', 'lane@example.invalid'])
+  git(dir, ['config', 'user.name', 'lane'])
+  writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\ncoverage/\n')
+  writeFileSync(join(dir, 'package.json'), '{"name":"lane-fixture","version":"1.0.0"}\n')
+  writeFileSync(join(dir, 'src.ts'), 'export const value = 1\n')
+  mkdirSync(join(dir, 'lib'), { recursive: true })
+  writeFileSync(join(dir, 'lib', 'index.js'), 'export const built = 1\n')
+  git(dir, ['add', '-A'])
+  git(dir, ['commit', '-qm', 'fixture'])
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+const COMMAND = Object.freeze({
+  command: 'node scripts/evidence/unit-coverage.mjs',
+  exitCode: 0,
+  startedAt: '2026-01-01T00:00:00.000Z',
+  finishedAt: '2026-01-01T00:01:00.000Z',
+})
+
+test('the run id comes from DSH_GATE_RUN or a fresh safe id', () => {
+  assert.equal(resolveRunId({ DSH_GATE_RUN: 'run-123' }), 'run-123')
+  const generated = resolveRunId({})
+  assert.match(generated, /^run-\d+-[0-9a-f]{8}$/)
+  assert.notEqual(generated, resolveRunId({}))
+  assert.throws(() => resolveRunId({ DSH_GATE_RUN: '../escape' }), /safe directory name/)
+  assert.throws(() => resolveRunId({ DSH_GATE_RUN: 'has space' }), /safe directory name/)
+})
+
+test('a result lands under .dsh-cowork/lanes/<runId>/<gateId>.json', () => {
+  const repo = tempRepo()
+  try {
+    const { path, result } = writeLaneResult({
+      cwd: repo.dir,
+      gateId: 'unit-coverage',
+      runId: 'run-fixture',
+      command: COMMAND,
+      results: { totals: { lines: { total: 1, covered: 1 } } },
+      inputsSha256: { 'package.json': 'a'.repeat(64) },
+    })
+    assert.equal(path, join(repo.dir, '.dsh-cowork', 'lanes', 'run-fixture', 'unit-coverage.json'))
+    assert.equal(result.formatVersion, LANE_FORMAT_VERSION)
+    assert.equal(result.gateId, 'unit-coverage')
+    assert.equal(result.runId, 'run-fixture')
+    assert.deepEqual(laneResultProblems(result), [])
+    assert.deepEqual(laneResultProblems(result, { gateId: 'unit-coverage', runId: 'run-fixture' }), [])
+    assert.ok(laneResultProblems(result, { gateId: 'unit' }).some((problem) => problem.includes('gateId must be unit')))
+    const lanes = readLaneResults({ cwd: repo.dir, runId: 'run-fixture' })
+    assert.deepEqual([...lanes.keys()], ['unit-coverage'])
+  } finally {
+    repo.cleanup()
+  }
+})
+
+test('the identity binds HEAD, the binary diff, and the built artifact', () => {
+  const repo = tempRepo()
+  try {
+    const identity = laneIdentity(repo.dir)
+    assert.equal(identity.headSha, gitHeadSha(repo.dir))
+    assert.equal(identity.diffSha256, gitDiffSha256(repo.dir))
+    assert.match(identity.artifactSha256, /^[0-9a-f]{64}$/)
+    writeFileSync(join(repo.dir, 'src.ts'), 'export const value = 2\n')
+    assert.notEqual(laneIdentity(repo.dir).diffSha256, identity.diffSha256, 'a tracked edit changes the diff digest')
+    writeFileSync(join(repo.dir, 'lib', 'index.js'), 'export const built = 2\n')
+    assert.notEqual(laneIdentity(repo.dir).artifactSha256, identity.artifactSha256, 'a rebuilt artifact changes the digest')
+    rmSync(join(repo.dir, 'lib'), { recursive: true, force: true })
+    assert.equal(laneIdentity(repo.dir).artifactSha256, null, 'no build means no artifact digest')
+  } finally {
+    repo.cleanup()
+  }
+})
+
+test('rewriting the same result is byte-idempotent', () => {
+  const repo = tempRepo()
+  try {
+    const input = {
+      cwd: repo.dir,
+      gateId: 'negative',
+      runId: 'run-idempotent',
+      identity: laneIdentity(repo.dir),
+      command: COMMAND,
+      results: { controls: [{ id: 'a-unit', passed: true }] },
+    }
+    const first = writeLaneResult(input)
+    const before = readFileSync(first.path, 'utf8')
+    writeLaneResult(input)
+    assert.equal(readFileSync(first.path, 'utf8'), before)
+  } finally {
+    repo.cleanup()
+  }
+})
+
+test('a failed command is never written as a lane result', () => {
+  const repo = tempRepo()
+  try {
+    assert.throws(() => writeLaneResult({
+      cwd: repo.dir,
+      gateId: 'browser',
+      runId: 'run-failure',
+      command: { ...COMMAND, exitCode: 1 },
+      results: {},
+    }), /refusing to write a lane result/)
+    assert.deepEqual([...readLaneResults({ cwd: repo.dir, runId: 'run-failure' }).keys()], [])
+  } finally {
+    repo.cleanup()
+  }
+})
+
+test('the shape checker rejects every malformed field', () => {
+  const valid = {
+    formatVersion: 1,
+    gateId: 'unit',
+    runId: 'run-shape',
+    identity: { headSha: 'a'.repeat(40), artifactSha256: 'b'.repeat(64), diffSha256: 'c'.repeat(64) },
+    command: COMMAND,
+    results: {},
+    inputsSha256: {},
+  }
+  assert.deepEqual(laneResultProblems(valid), [])
+  assert.ok(laneResultProblems(null).includes('lane result must be a JSON object'))
+  assert.ok(laneResultProblems({ ...valid, formatVersion: 2 }).some((problem) => problem.includes('formatVersion')))
+  assert.ok(laneResultProblems({ ...valid, gateId: 'Bad Id' }).some((problem) => problem.includes('gateId')))
+  assert.ok(laneResultProblems({ ...valid, identity: { ...valid.identity, headSha: 'short' } }).some((problem) => problem.includes('identity.headSha')))
+  assert.ok(laneResultProblems({ ...valid, identity: { ...valid.identity, artifactSha256: 'short' } }).some((problem) => problem.includes('identity.artifactSha256')))
+  assert.ok(laneResultProblems({ ...valid, command: { ...COMMAND, exitCode: 'zero' } }).some((problem) => problem.includes('exitCode')))
+  assert.ok(laneResultProblems({ ...valid, command: { ...COMMAND, startedAt: 'today' } }).some((problem) => problem.includes('startedAt')))
+  assert.ok(laneResultProblems({ ...valid, results: [] }).some((problem) => problem.includes('results')))
+  assert.ok(laneResultProblems({ ...valid, inputsSha256: { 'package.json': 'short' } }).some((problem) => problem.includes('inputsSha256')))
+})
+
+test('the self command line is repo-relative and collapses temporary paths', () => {
+  const record = commandRecord({
+    cwd: repoRoot,
+    argv: [process.execPath, join(repoRoot, 'scripts/evidence/e2e.mjs'), '--out', join(tmpdir(), 'cowork-run', 'run.json')],
+    envPrefix: ['DSH_BROWSER_STRICT=1'],
+    startedAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:00:01.000Z',
+  })
+  assert.equal(record.command, 'DSH_BROWSER_STRICT=1 node scripts/evidence/e2e.mjs --out <tmp>/cowork-run/run.json')
+  assert.equal(record.exitCode, 0)
+})
+
+test('test status maps serialize with repository-relative POSIX paths', () => {
+  const serialized = serializableTests(new Map([[
+    join(repoRoot, 'tests/app/entry.test.mjs'),
+    new Map([['a works', true], ['b fails', false]]),
+  ]]), repoRoot)
+  assert.deepEqual(serialized, { 'tests/app/entry.test.mjs': { 'a works': true, 'b fails': false } })
+  assert.equal(laneResultPath(repoRoot, 'run-x', 'unit'), join(repoRoot, '.dsh-cowork/lanes/run-x/unit.json'))
+})

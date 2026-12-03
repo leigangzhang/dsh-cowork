@@ -35,6 +35,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseAcceptanceArgs, run, writeJsonFile } from '../support/cli.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../../../scripts/evidence/lane-result.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -453,7 +454,24 @@ function reportReproductions(results, jsonPath) {
   writeReproductionJson(jsonPath, results)
   const failed = results.filter((result) => !result.matched)
   if (failed.length > 0) throw new Error(`${String(failed.length)} of ${String(results.length)} reproduction(s) no longer reproduce: ${failed.map((result) => result.id).join(', ')}`)
+  writeReproductionLane(results)
   console.log(`PASS reproduce: ${String(results.length)} active reproduction(s)`)
+}
+
+/**
+ * Write the successful run as the reproduction lane result.
+ *
+ * @param {object[]} results Reproduction results.
+ * @returns {void}
+ */
+function writeReproductionLane(results) {
+  writeLaneResult({
+    cwd: root,
+    gateId: 'reproduction',
+    command: commandRecord({ cwd: root }),
+    results: { reproductions: results },
+    inputsSha256: hashInputs(root, ['package.json', 'tests/acceptance/invariants.json']),
+  })
 }
 
 /**
