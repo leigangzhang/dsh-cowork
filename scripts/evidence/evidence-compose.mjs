@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evidenceSummary, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
+import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
 import { runScript } from './cli-support.mjs'
 import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from './git-state.mjs'
@@ -651,25 +652,55 @@ function composeCheckRow(invariant, check, measured) {
   }
 }
 
+/** The result section of one lane, or an empty object for a malformed fixture. */
+function resultsOf(lane) {
+  if (lane.results === undefined) return {}
+  return lane.results
+}
+
+/** The lane's single recorded command, or a hard failure. */
+function topCommand(lane, gateId) {
+  if (lane.command === undefined || lane.command === null) throw new Error(`lane ${gateId}: no command was recorded`)
+  return lane.command
+}
+
 /**
- * The command list in the recorded order: measurement build, unit evidence,
- * keyless E2E, transcripts (when run), browser, live, budget, negative
- * controls, reproductions, release build.
+ * The commands one lane recorded: its measured command list when the recorder
+ * wrote one, otherwise the lane's single top-level command.
  *
- * @param {Map<string, object>} lanes Lane results by gate id.
+ * The recorder writes `results.commands` for build/unit/budget; a runner lane
+ * (e2e, browser, live, negative, reproduction) records its one command at the
+ * top level. Reading only `results.commands` silently dropped those five
+ * blocking-lane commands from the release evidence.
+ *
+ * @param {object|undefined} lane Lane result.
+ * @param {string} gateId Gate id for messages.
  * @returns {object[]} Command records.
  */
-function commandsFromLanes(lanes) {
+function commandsOfLane(lane, gateId) {
+  if (lane === undefined) throw new Error(`lane ${gateId}: no lane result was recorded`)
+  const commands = resultsOf(lane).commands
+  if (commands !== undefined && !Array.isArray(commands)) throw new Error(`lane ${gateId}: results.commands must be an array`)
+  if (commands !== undefined && commands.length > 0) return commands
+  return [topCommand(lane, gateId)]
+}
+
+/**
+ * The command list in the recorded order: measurement build, unit evidence,
+ * keyless E2E, transcripts (only when the catalog requires that lane), browser,
+ * live, budget, negative controls, reproductions, release build.
+ *
+ * @param {Map<string, object>} lanes Lane results by gate id.
+ * @param {boolean} transcriptsRequired Whether the catalog needs a transcript lane.
+ * @returns {object[]} Command records.
+ */
+function commandsFromLanes(lanes, transcriptsRequired) {
   const build = lanes.get('build')?.results?.commands
   if (!Array.isArray(build) || build.length !== 2) {
     throw new Error('lane build: results.commands must record the measurement build and the release build')
   }
-  const group = (gateId) => {
-    const commands = lanes.get(gateId)?.results?.commands ?? []
-    if (!Array.isArray(commands)) throw new Error(`lane ${gateId}: results.commands must be an array`)
-    return commands
-  }
-  const transcripts = lanes.has(TRANSCRIPT_LANE) ? group(TRANSCRIPT_LANE) : []
+  const group = (gateId) => commandsOfLane(lanes.get(gateId), gateId)
+  const transcripts = transcriptsRequired ? group(TRANSCRIPT_LANE) : []
   return [
     build[0],
     ...group('unit'),
@@ -695,6 +726,7 @@ function commandsFromLanes(lanes) {
  */
 export function composeReport({ catalog, lanes, identity }) {
   const passing = passingChecks(catalog)
+  const transcriptsRequired = requiredLanes(catalog).includes(TRANSCRIPT_LANE)
   const lane = (gateId) => {
     const result = lanes.get(gateId)
     if (result === undefined) throw new Error(`lane result ${gateId}.json is missing`)
@@ -743,7 +775,7 @@ export function composeReport({ catalog, lanes, identity }) {
     pluginVersion: identity.pluginVersion,
     dshVersion: identity.dshVersion,
     nodeVersion: identity.nodeVersion,
-    commands: commandsFromLanes(lanes),
+    commands: commandsFromLanes(lanes, transcriptsRequired),
     checks,
     reproductions: reproductionRows,
     live: lane('live').results.live,
@@ -787,6 +819,8 @@ export async function composeReleaseEvidence({
   if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
   const identity = await releaseIdentity(cwd, { pack, hostVersion, catalogDigest })
   const report = composeReport({ catalog: parsedCatalog, lanes, identity })
+  const laneProblems = laneCoverage(report.commands).problems
+  if (laneProblems.length > 0) throw new Error(`the composed commands do not cover every blocking lane:\n${laneProblems.join('\n')}`)
   const structure = releaseEvidenceProblems({
     report,
     catalog: parsedCatalog,

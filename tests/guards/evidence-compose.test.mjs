@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
+import { laneCoverage } from '../../tools/release-gate.mjs'
 import {
   REQUIRED_LANES,
   composeReleaseEvidence,
+  composeReport,
   laneRunProblems,
   requiredLanes,
 } from '../../scripts/evidence/evidence-compose.mjs'
@@ -83,42 +85,57 @@ function commandLine(command) {
   return { command, exitCode: 0, startedAt: TIMESTAMP, finishedAt: TIMESTAMP }
 }
 
-/** The lane payloads a complete record run for {@link CATALOG} produces. */
+/**
+ * The lane payloads a complete record run for {@link CATALOG} produces.
+ *
+ * Only the recorder-written lanes (build, unit, budget) carry
+ * `results.commands`; the runner-written lanes carry their single command at the
+ * lane top level, exactly as the real runners write them.
+ *
+ * @returns {Record<string, {top: object, results: object}>} Lane payloads.
+ */
 function lanePayloads() {
+  const unitCommand = commandLine('node --test --test-reporter=tap tests/a.test.mjs')
+  const budgetCommand = commandLine('node scripts/evidence/budget.mjs --json <tmp>/budget.json')
   return {
-    build: { commands: [commandLine('npm run build'), commandLine('npm run build')] },
+    build: {
+      top: commandLine('npm run build'),
+      results: { commands: [commandLine('npm run build'), commandLine('npm run build')] },
+    },
     unit: {
-      tests: { 'tests/a.test.mjs': { 'a works': true } },
-      commands: [commandLine('node --test --test-reporter=tap tests/a.test.mjs')],
+      top: unitCommand,
+      results: { tests: { 'tests/a.test.mjs': { 'a works': true } }, commands: [unitCommand] },
     },
     e2e: {
-      scenarios: [{ id: 'e2e-x', checks: [{ name: 'x', passed: true }] }],
-      commands: [commandLine('node scripts/evidence/e2e.mjs --out <tmp>/run.json')],
+      top: commandLine('node scripts/evidence/e2e.mjs --out <tmp>/e2e.json'),
+      results: { scenarios: [{ id: 'e2e-x', checks: [{ name: 'x', passed: true }] }] },
     },
     browser: {
-      scenarios: [{ id: 'browser-x', checks: [{ name: 'x', passed: true }] }],
-      commands: [commandLine('DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json')],
+      top: commandLine('DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json'),
+      results: { scenarios: [{ id: 'browser-x', checks: [{ name: 'x', passed: true }] }] },
     },
     live: {
-      live: LIVE_SECTION,
-      commands: [commandLine('node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json')],
+      top: commandLine('node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json'),
+      results: { live: LIVE_SECTION },
     },
     budget: {
-      budgets: BUDGET_SECTION,
-      commands: [commandLine('node scripts/evidence/budget.mjs --json <tmp>/budget.json')],
+      top: budgetCommand,
+      results: { budgets: BUDGET_SECTION, commands: [budgetCommand] },
     },
     negative: {
-      controls: [
-        { id: 'unit-check', lane: 'unit', passed: true, expectedFailure: 'frag-unit', evidence: 'mutation ran' },
-        { id: 'e2e-check', lane: 'keyless-e2e', passed: true, expectedFailure: 'frag-e2e', evidence: 'fault ran' },
-        { id: 'browser-check', lane: 'browser', passed: true, expectedFailure: 'frag-browser', evidence: 'fault ran' },
-        { id: 'live-check', lane: 'live', passed: true, expectedFailure: 'frag-live', evidence: 'fault ran' },
-      ],
-      commands: [commandLine('node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json')],
+      top: commandLine('node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json'),
+      results: {
+        controls: [
+          { id: 'unit-check', lane: 'unit', passed: true, expectedFailure: 'frag-unit', evidence: 'mutation ran' },
+          { id: 'e2e-check', lane: 'keyless-e2e', passed: true, expectedFailure: 'frag-e2e', evidence: 'fault ran' },
+          { id: 'browser-check', lane: 'browser', passed: true, expectedFailure: 'frag-browser', evidence: 'fault ran' },
+          { id: 'live-check', lane: 'live', passed: true, expectedFailure: 'frag-live', evidence: 'fault ran' },
+        ],
+      },
     },
     reproduction: {
-      reproductions: [],
-      commands: [commandLine('node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json')],
+      top: commandLine('node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json'),
+      results: { reproductions: [] },
     },
   }
 }
@@ -144,14 +161,14 @@ function fixtureRepo({ runId = 'run-fixture' } = {}) {
   git(dir, ['add', '-A'])
   git(dir, ['commit', '-qm', 'fixture'])
   const identity = laneIdentity(dir)
-  for (const [gateId, results] of Object.entries(lanePayloads())) {
+  for (const [gateId, payload] of Object.entries(lanePayloads())) {
     writeLaneResult({
       cwd: dir,
       gateId,
       runId,
       identity,
-      command: results.commands[0],
-      results,
+      command: payload.top,
+      results: payload.results,
       inputsSha256: {},
     })
   }
@@ -179,9 +196,13 @@ test('compose rebuilds the legacy release.json shape from lane results', async (
     assert.deepEqual(Object.keys(report.checks[0]).sort(), ['env', 'evidence', 'id', 'invariant', 'lane', 'negativeControl', 'status'])
     assert.equal(report.command, 'npm run evidence:record')
     assert.deepEqual(report.checks.map((check) => check.id), ['unit-check', 'e2e-check', 'browser-check', 'live-check'])
-    assert.equal(report.commands.length, 9)
+    assert.equal(report.commands.length, 9, 'build(2) + unit + five runner lanes + budget(1) + release build')
     assert.equal(report.commands[0].command, 'npm run build')
     assert.equal(report.commands.at(-1).command, 'npm run build')
+    assert.deepEqual(laneCoverage(report.commands).problems, [], 'every blocking lane has a recorded command')
+    for (const marker of ['scripts/evidence/e2e.mjs', 'scripts/evidence/browser-panel.mjs', 'scripts/evidence/e2e.mjs --mode live', 'scripts/evidence/negative-controls.mjs', 'tests/acceptance/reproductions/index.mjs']) {
+      assert.ok(report.commands.some((row) => row.command.includes(marker)), `missing runner command: ${marker}`)
+    }
     assert.deepEqual(report.reproductions, [])
     assert.deepEqual(report.live, LIVE_SECTION)
     assert.deepEqual(report.budgets, BUDGET_SECTION)
@@ -229,6 +250,120 @@ test('requiredLanes adds transcripts only when a passing check cites one', () =>
     negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
   })
   assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'transcripts'])
+})
+
+/**
+ * The report identity a fixture compose uses; only the digests matter here.
+ *
+ * @param {{identity: object}} fixture Fixture repository.
+ * @returns {object} Identity fields.
+ */
+function reportIdentity(fixture) {
+  return {
+    ...fixture.identity,
+    baseSha: null,
+    porcelain: [],
+    catalogSha256: 'd'.repeat(64),
+    pluginVersion: '1.0.0',
+    dshVersion: 'dsh-fixture',
+    nodeVersion: process.version,
+    generatedAt: TIMESTAMP,
+  }
+}
+
+/**
+ * The lane payload a transcript capture writes; a reproduction run embeds one
+ * even when the catalog has no transcript check.
+ *
+ * @param {{runId: string, identity: object}} fixture Fixture repository.
+ * @returns {object} Lane result.
+ */
+function transcriptsLane(fixture) {
+  return {
+    formatVersion: 1,
+    gateId: 'transcripts',
+    runId: fixture.runId,
+    identity: fixture.identity,
+    command: commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json'),
+    results: { claims: [{ id: 'suite#claim', passed: true, detail: 'prompt holds' }] },
+    inputsSha256: {},
+  }
+}
+
+test('an incidental transcripts lane adds no command when the catalog does not require it', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    lanes.set('transcripts', transcriptsLane(fixture))
+    const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    assert.equal(report.commands.length, 9)
+    assert.ok(!report.commands.some((row) => row.command.includes('scripts/evidence/transcripts.mjs')))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('a required transcripts lane contributes exactly one command in order', () => {
+  const fixture = fixtureRepo()
+  try {
+    const catalog = structuredClone(CATALOG)
+    catalog.invariants[0].checks.push({
+      id: 'transcript-check',
+      lane: 'transcript',
+      env: 'default',
+      state: 'passing',
+      description: 'd',
+      evidence: ['transcript:suite#claim'],
+      negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
+    })
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    lanes.set('transcripts', transcriptsLane(fixture))
+    lanes.get('negative').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
+    const report = composeReport({ catalog, lanes, identity: reportIdentity(fixture) })
+    const transcriptCommands = report.commands.filter((row) => row.command.includes('scripts/evidence/transcripts.mjs'))
+    assert.equal(transcriptCommands.length, 1)
+    assert.deepEqual(report.commands.map((row) => row.command), [
+      'npm run build',
+      'node --test --test-reporter=tap tests/a.test.mjs',
+      'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json',
+      'node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json',
+      'DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json',
+      'node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json',
+      'node scripts/evidence/budget.mjs --json <tmp>/budget.json',
+      'node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json',
+      'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json',
+      'npm run build',
+    ])
+    assert.ok(report.checks.some((row) => row.id === 'transcript-check' && row.status === 'passing'))
+    assert.deepEqual(laneCoverage(report.commands).problems, [])
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('compose refuses commands that do not cover every blocking lane and writes no report', async () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'e2e.json')
+    const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
+    lane.command = commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/wrong.json')
+    writeFileSync(lanePath, `${JSON.stringify(lane, null, 2)}\n`)
+    await assert.rejects(
+      composeReleaseEvidence({
+        cwd: fixture.dir,
+        runId: fixture.runId,
+        outPath: 'tests/acceptance/evidence/release.json',
+        pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+        hostVersion: () => 'dsh-fixture',
+        catalogDigest: async () => 'd'.repeat(64),
+        log: () => {},
+      }),
+      /do not cover every blocking lane[\s\S]*keyless-e2e has no recorded command/,
+    )
+    assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false, 'the refusal writes no report')
+  } finally {
+    fixture.cleanup()
+  }
 })
 
 test('the CLI refuses a run with no lane results and writes nothing', () => {
