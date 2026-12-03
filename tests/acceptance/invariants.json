@@ -230,6 +230,7 @@
         "user-flow"
       ],
       "status": "violated",
+      "nextAction": "R8 落地路由画像（完整标题、scope、ownedPaths）后，把 route-title 与 route-created-topic-profile 从 reproduction 转为 passing，不放宽断言。",
       "checks": [
         {
           "id": "route-title",
@@ -295,7 +296,8 @@
       ],
       "sources": [
         "L2",
-        "H5"
+        "H5",
+        "H10"
       ],
       "journeys": [
         "J-WORK-ITEM"
@@ -877,6 +879,7 @@
         "nonfunctional"
       ],
       "status": "violated",
+      "nextAction": "R11 落地面板实时更新后，把 panel-live-refresh 从 reproduction 转为同名 passing 检查；panel-refresh-budget 等 refreshMs 样本，不用 API 耗时冒充。",
       "checks": [
         {
           "id": "panel-live-refresh",
@@ -1082,6 +1085,7 @@
         "model"
       ],
       "status": "violated",
+      "nextAction": "R3/R12 按角色裁剪工具后，把 tools-by-role 从 missing 转为 passing；tool-schema-bytes 的预算随工具数显式调整，不先放宽。",
       "checks": [
         {
           "id": "tools-by-role",

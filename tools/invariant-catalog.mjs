@@ -53,6 +53,14 @@ import {
 // ---------------------------------------------------------------------------
 
 /**
+ * The first decision-record date that must carry `## Invariant impact`.
+ *
+ * V1–V8 records already carry it; older records are grandfathered until their
+ * owning step is rebaselined against the V2 verification contract.
+ */
+const DECISION_IMPACT_SINCE = '2026-12-01'
+
+/**
  * Problems where the declared status disagrees with the status the release
  * evidence supports.
  *
@@ -412,6 +420,16 @@ function impactBodyProblems(path, body, invariantIds) {
 }
 
 /**
+ * The date a decision record's file name declares, or an empty string.
+ *
+ * @param {string} path Record path.
+ * @returns {string} `YYYY-MM-DD` prefix, or an empty string when absent.
+ */
+function recordDate(path) {
+  return /(\d{4}-\d{2}-\d{2})-/u.exec(path.split('/').at(-1))?.[1] ?? ''
+}
+
+/**
  * Problems in one decision record's invariant references.
  *
  * @param {{ path: string, text: string }} note Decision record.
@@ -424,7 +442,12 @@ function noteProblems(note, invariantIds) {
     if (!invariantIds.has(match)) problems.push(`${note.path}: unknown invariant id ${match}`)
   }
   const body = sectionBody(note.text, '## Invariant impact')
-  if (body === null) return problems
+  if (body === null) {
+    if (recordDate(note.path) >= DECISION_IMPACT_SINCE) {
+      problems.push(`${note.path}: ## Invariant impact is required for records dated on or after ${DECISION_IMPACT_SINCE}`)
+    }
+    return problems
+  }
   return addProblems(problems, impactBodyProblems(note.path, body, invariantIds))
 }
 

@@ -25,6 +25,7 @@
 | V6 恢复与并发旅程 | [VERIFICATION_V6_HANDOFF.md](VERIFICATION_V6_HANDOFF.md) · [VERIFICATION_V6_RESULT.md](VERIFICATION_V6_RESULT.md) · [决策](../../.agents/notes/implemented/testing/2026-12-02-recovery-and-concurrency-journeys.md) |
 | V7 浏览器产品旅程 | [VERIFICATION_V7_HANDOFF.md](VERIFICATION_V7_HANDOFF.md) · [VERIFICATION_V7_RESULT.md](VERIFICATION_V7_RESULT.md) · [决策](../../.agents/notes/implemented/testing/2026-12-02-browser-product-journeys.md) |
 | V8 live 模型与预算 | [VERIFICATION_V8_HANDOFF.md](VERIFICATION_V8_HANDOFF.md) · [VERIFICATION_V8_RESULT.md](VERIFICATION_V8_RESULT.md) · [决策](../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md) |
+| V9 发布报告、回流与强制 | [VERIFICATION_V9_HANDOFF.md](VERIFICATION_V9_HANDOFF.md) · [VERIFICATION_V9_RESULT.md](VERIFICATION_V9_RESULT.md) · [决策](../../.agents/notes/implemented/process/2026-12-02-release-report-and-enforcement.md) |
 
 ## 核心重构（R0–R13，2026-11-30）
 
@@ -34,6 +35,7 @@
 | R0 宿主与沙箱探针 | [REDESIGN_R0_PROBE_HANDOFF.md](REDESIGN_R0_PROBE_HANDOFF.md) · [结果](REDESIGN_R0_PROBE_RESULT.md) |
 | R1 核心闭环验收矩阵 | [REDESIGN_R1_ACCEPTANCE_HANDOFF.md](REDESIGN_R1_ACCEPTANCE_HANDOFF.md) |
 | R1 输入：个人主页项目真实使用侦察 | [REDESIGN_R1_HOMEPAGE_RECON.md](REDESIGN_R1_HOMEPAGE_RECON.md) |
+| R2–R13 对 V2 验证契约的 conformance 清单 | [REDESIGN_CONFORMANCE_HANDOFF.md](REDESIGN_CONFORMANCE_HANDOFF.md) |
 
 ## UI 复刻历史（M0–M6，非当前规则）
 

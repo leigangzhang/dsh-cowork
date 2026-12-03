@@ -164,7 +164,10 @@
         "tools/invariant-rules.mjs",
         "tools/verify-invariants.mjs",
         "tools/invariant-evidence.mjs",
-        "scripts/evidence/budget.mjs"
+        "scripts/evidence/budget.mjs",
+        "tools/recon-guard.mjs",
+        "tools/release-gate.mjs",
+        "tests/acceptance/dispositions.json"
       ],
       "evidence": [
         "npm run check",
@@ -254,7 +257,9 @@
         "scripts/evidence/transcripts.mjs",
         "tests/browser/**",
         "scripts/evidence/budget.mjs",
-        "tests/e2e/scenarios/live-*.mjs"
+        "tests/e2e/scenarios/live-*.mjs",
+        "scripts/evidence/release-gate.mjs",
+        "scripts/ci/invariant-delta.mjs"
       ],
       "evidence": [
         "npm run check",
@@ -266,7 +271,9 @@
         "npm run transcripts:check",
         "npm run verify:evidence",
         "npm run test:e2e:live",
-        "npm run test:budget"
+        "npm run test:budget",
+        "npm run verify:release",
+        "npm run invariant-delta -- --base <verified-base>"
       ],
       "why": "Every passing check needs a named evidence ID, an executed negative control, and a current release report; a passing check whose proof cannot fail, whose reproduction stopped reproducing, or whose report is stale must be red rather than assumed."
     }

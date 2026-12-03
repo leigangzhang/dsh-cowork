@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "comment": "Recon findings that are not an invariant source need exactly one row here. known-issue names a real KI, deferred names the owning R2-R13 step, no-defect and host-boundary carry the reason the observation is not a plugin promise.",
+  "dispositions": [
+    {
+      "finding": "H6",
+      "kind": "deferred",
+      "ref": "R4",
+      "reason": "reviewer cost (three minutes, eight external fetches, headless Chrome) belongs to the tiered-review and isolated-reviewer contract; R4 has not been rebaselined against the V2 verification contract."
+    },
+    {
+      "finding": "L13",
+      "kind": "no-defect",
+      "reason": "the only match was an already resolved topic, so the plugin refused to message it and created a new topic; that is the designed routing behaviour, not a defect."
+    },
+    {
+      "finding": "L14",
+      "kind": "host-boundary",
+      "reason": "the web profile's directory picker returned the previous workspace inside the host; the plugin has no picker path to change and no promise covers it."
+    }
+  ]
+}

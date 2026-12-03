@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  RELEASE_GATE_FORMAT_VERSION,
+  laneCoverage,
+  releaseGateReport,
+  releaseGateSelfTestCases,
+  releaseGateSelfTestFailures,
+} from '../../tools/release-gate.mjs'
+import { HEAVY_COMMANDS } from '../../scripts/ci/heavy-contract.mjs'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
+const catalog = JSON.parse(read('tests/acceptance/invariants.json'))
+const report = JSON.parse(read('tests/acceptance/evidence/release.json'))
+
+test('the release gate self-test covers every rule and is green', () => {
+  assert.equal(RELEASE_GATE_FORMAT_VERSION, 1)
+  assert.ok(releaseGateSelfTestCases().length >= 7)
+  assert.deepEqual(releaseGateSelfTestFailures(), [])
+})
+
+test('the current release evidence is blocked by its critical and high invariants', () => {
+  const decision = releaseGateReport({ catalog, report })
+  assert.ok(decision.blockers.length > 0, 'the unfixed product must block a release')
+  assert.ok(decision.blockers.some((blocker) => /INV-FLOW-1: critical invariant is (?:violated|unverified)/u.test(blocker)), JSON.stringify(decision.blockers))
+  assert.ok(decision.blockers.some((blocker) => /INV-ROUTE-1: high invariant is (?:violated|unverified)/u.test(blocker)), JSON.stringify(decision.blockers))
+  assert.ok(decision.rows.every((row) => ['holds', 'violated', 'unverified'].includes(row.status)))
+})
+
+test('every blocking lane is recorded with a zero exit code in the current evidence', () => {
+  const coverage = laneCoverage(report.commands)
+  assert.deepEqual(coverage.problems, [])
+  assert.equal(coverage.lanes.length, 8)
+  assert.ok(coverage.lanes.every((lane) => lane.passed))
+})
+
+test('the release workflow runs the gate after the evidence check and before publishing', () => {
+  const workflow = read('.github/workflows/release.yml')
+  const evidence = workflow.indexOf('npm run verify:evidence')
+  const gate = workflow.indexOf('npm run verify:release')
+  const publish = workflow.indexOf('npm publish')
+  assert.ok(evidence >= 0, 'missing verify:evidence')
+  assert.ok(gate > evidence, 'verify:release must follow verify:evidence')
+  assert.ok(publish > gate, 'verify:release must run before npm publish')
+})
+
+test('the PR and heavy gates compare the catalog against their merge base', () => {
+  const ci = read('.github/workflows/ci.yml')
+  assert.match(ci, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/u)
+  assert.match(ci, /npm run invariant-delta -- --base "?\$?\{?base\}?"?/u)
+  const heavy = read('.github/workflows/heavy.yml')
+  assert.match(heavy, /npm run invariant-delta -- --base "\$\{\{ steps\.base\.outputs\.sha \}\}"/u)
+  assert.ok(HEAVY_COMMANDS.some((command) => command.name === 'invariant-delta' && command.blocking === true))
+  const scripts = JSON.parse(read('package.json')).scripts
+  assert.equal(scripts['verify:release'], 'node scripts/evidence/release-gate.mjs')
+  assert.equal(scripts['invariant-delta'], 'node scripts/ci/invariant-delta.mjs')
+})
+
+test('a medium invariant without an owner or exit path becomes a blocker', () => {
+  const broken = structuredClone(catalog)
+  const medium = broken.invariants.find((invariant) => invariant.severity === 'medium')
+  assert.ok(medium !== undefined)
+  delete medium.nextAction
+  medium.sources = medium.sources.filter((source) => !/^KI-\d+$/u.test(source))
+  const decision = releaseGateReport({ catalog: broken, report })
+  assert.ok(decision.blockers.some((blocker) => blocker.includes(`${medium.id}: medium invariant is`)), JSON.stringify(decision.blockers))
+})
