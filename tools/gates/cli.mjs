@@ -1,0 +1,244 @@
+#!/usr/bin/env node
+/**
+ * `npm run gates` entry point: choose a mode, run it, and report the outcome.
+ *
+ * Usage:
+ *   npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]
+ *                          [--max <n>] [--skip <id,...>] [--dry-run]
+ *   npm run gates -- report --since <ref>
+ *
+ * The graph is validated before anything runs, so an invalid graph costs no
+ * process. `--dry-run` prints the selected gates and their scheduler layers
+ * without writing a ledger; `report` aggregates the ledgers written since one
+ * git ref. Exit codes: 0 only when the verdict is `passed`, 1 when a gate failed
+ * or a blocking gate was skipped, and 2 for a usage or graph error.
+ */
+
+import { spawnSync } from 'node:child_process'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { GRAPH, defaultFailFast } from './graph.mjs'
+import { affectedFromChange, defaultMaxGates, readLedgers, runGates, selectGates, validateGraph } from './runner.mjs'
+
+const LEDGER_HOME = ['.dsh-cowork', 'gates']
+const USAGE = [
+  'usage: npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]',
+  '                         [--max <n>] [--skip <id,...>] [--dry-run]',
+  '       npm run gates -- report --since <ref>',
+].join('\n')
+
+/**
+ * Parse the command line into a report request or a mode run.
+ *
+ * @param {string[]} argv Arguments after the script path.
+ * @returns {{command: string, mode?: string, base?: string, affected?: boolean, failFast?: boolean, max?: number, skip?: string[], dryRun?: boolean, since?: string, help?: boolean}} Parsed request.
+ * @throws {Error} On an unknown flag, a missing mode, or a bad number.
+ */
+export function parseGatesArgs(argv) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      base: { type: 'string' },
+      affected: { type: 'boolean', default: false },
+      'no-fail-fast': { type: 'boolean', default: false },
+      max: { type: 'string' },
+      skip: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
+      since: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    strict: true,
+  })
+  if (values.help) return { command: 'help', help: true }
+  if (positionals.length === 0) throw new Error('missing mode')
+  if (positionals.length > 1) throw new Error(`unexpected argument "${positionals[1]}"`)
+  const [mode] = positionals
+  if (mode === 'report') {
+    if (values.since === undefined || values.since.trim() === '') throw new Error('report needs --since <ref>')
+    if (values.base !== undefined) throw new Error('report does not take --base')
+    if (values.max !== undefined) throw new Error('report does not take --max')
+    if (values.skip !== undefined) throw new Error('report does not take --skip')
+    if (values.affected || values['dry-run'] || values['no-fail-fast']) throw new Error('report takes no run flags')
+    return { command: 'report', since: values.since }
+  }
+  if (mode === 'record' && values.affected) {
+    throw new Error('record always runs the whole graph; --affected is not supported for record')
+  }
+  if (values.since !== undefined) throw new Error('--since is only valid for report')
+  let max
+  if (values.max !== undefined) {
+    max = Number(values.max)
+    if (!Number.isSafeInteger(max) || max < 1) throw new Error(`--max needs a positive integer, got "${values.max}"`)
+  }
+  const skip = values.skip === undefined ? [] : values.skip.split(',').map((id) => id.trim()).filter((id) => id !== '')
+  return {
+    command: 'run',
+    mode,
+    base: values.base ?? 'HEAD',
+    affected: values.affected,
+    failFast: !values['no-fail-fast'] && defaultFailFast(mode),
+    max,
+    skip,
+    dryRun: values['dry-run'],
+  }
+}
+
+/**
+ * Print a dry-run plan: the selected gates grouped by scheduler layer.
+ *
+ * @param {object} selection Selection from `selectGates`.
+ * @param {{failFast: boolean, max: number}} settings Effective settings.
+ * @param {(line: string) => void} stdout Line sink.
+ * @returns {void}
+ */
+function printPlan(selection, settings, stdout) {
+  stdout(`gates ${selection.mode} (dry run): ${String(selection.gates.length)} selected, ${String(selection.notSelected.length)} not-selected, ${String(selection.skippedByUser.length)} skipped`)
+  stdout(`failFast=${settings.failFast ? 'on' : 'off'} max=${String(settings.max)}`)
+  for (const [index, ids] of selection.layers.entries()) stdout(`layer ${String(index)}: ${ids.join(', ')}`)
+  if (selection.notSelected.length > 0) stdout(`not-selected: ${selection.notSelected.join(', ')}`)
+  if (selection.skippedByUser.length > 0) stdout(`skipped (user): ${selection.skippedByUser.join(', ')}`)
+}
+
+/**
+ * Print the ledger verdict, one line per gate, and the skipped ids.
+ *
+ * @param {object} ledger Written run ledger.
+ * @param {(line: string) => void} stdout Line sink.
+ * @returns {void}
+ */
+function printSummary(ledger, stdout) {
+  const { summary } = ledger
+  stdout(`gates ${ledger.mode}: ${summary.verdict.toUpperCase()} in ${String(summary.totalMs)}ms (run ${ledger.runId})`)
+  for (const gate of ledger.gates) {
+    stdout(`  ${gate.state.padEnd(12)} ${gate.id}${gate.skipReason === null ? '' : ` (${gate.skipReason})`}`)
+  }
+  if (summary.skipped.length > 0) stdout(`skipped: ${summary.skipped.join(', ')} — the verdict does not count these as passed`)
+  if (summary.notSelected.length > 0) stdout(`not-selected: ${summary.notSelected.join(', ')}`)
+}
+
+/**
+ * Resolve one git ref to its committer time.
+ *
+ * @param {string} cwd Repository root.
+ * @param {string} ref Git ref.
+ * @returns {{iso: string, ms: number}} Committer time.
+ * @throws {Error} When the ref does not resolve.
+ */
+function refTime(cwd, ref) {
+  const result = spawnSync('git', ['-C', cwd, 'show', '-s', '--format=%cI', '--end-of-options', ref], { encoding: 'utf8' })
+  const iso = result.stdout.trim()
+  if (result.status !== 0 || iso === '') throw new Error(`--since ${JSON.stringify(ref)} is not a git ref`)
+  return { iso, ms: Date.parse(iso) }
+}
+
+/**
+ * Aggregate the ledgers written at or after one git ref.
+ *
+ * @param {{since: string, cwd: string, stdout: (line: string) => void}} options Report request.
+ * @returns {number} Exit code.
+ */
+function report({ since, cwd, stdout }) {
+  const cutoff = refTime(cwd, since)
+  const ledgers = readLedgers(resolve(cwd, ...LEDGER_HOME))
+    .filter((ledger) => Date.parse(ledger.summary?.startedAt ?? '') >= cutoff.ms)
+    .sort((left, right) => String(left.summary?.startedAt).localeCompare(String(right.summary?.startedAt)))
+  stdout(`gates report since ${since} (${cutoff.iso}): ${String(ledgers.length)} run(s)`)
+  if (ledgers.length === 0) return 0
+  const counts = new Map()
+  for (const ledger of ledgers) {
+    stdout(`  ${ledger.runId} ${ledger.mode} ${ledger.summary?.verdict} ${String(ledger.summary?.totalMs ?? '?')}ms`)
+    for (const gate of ledger.gates ?? []) {
+      const entry = counts.get(gate.id) ?? { passed: 0, failed: 0, skipped: 0 }
+      if (gate.state === 'passed') entry.passed += 1
+      if (gate.state === 'failed') entry.failed += 1
+      if (gate.state === 'skipped') entry.skipped += 1
+      counts.set(gate.id, entry)
+    }
+  }
+  for (const [id, entry] of [...counts].sort(([left], [right]) => left.localeCompare(right))) {
+    stdout(`  ${id}: ${String(entry.passed)} passed, ${String(entry.failed)} failed, ${String(entry.skipped)} skipped`)
+  }
+  return 0
+}
+
+/**
+ * Run the CLI and return its exit code instead of setting it.
+ *
+ * @param {string[]} argv Arguments after the script path.
+ * @param {{cwd?: string, graph?: object, env?: object, stdout?: (line: string) => void, stderr?: (line: string) => void}} [options] Overrides for tests.
+ * @returns {Promise<number>} Exit code.
+ */
+export async function main(argv, options = {}) {
+  const stdout = options.stdout ?? ((line) => console.log(line))
+  const stderr = options.stderr ?? ((line) => console.error(line))
+  const cwd = options.cwd ?? process.cwd()
+  const graph = options.graph ?? GRAPH
+  let parsed
+  try {
+    parsed = parseGatesArgs(argv)
+  } catch (error) {
+    stderr(`gates: ${error.message}`)
+    stderr(USAGE)
+    return 2
+  }
+  if (parsed.command === 'help') {
+    stdout(USAGE)
+    return 0
+  }
+  try {
+    validateGraph(graph)
+  } catch (error) {
+    stderr(`FAIL gates: ${error.message}`)
+    return 2
+  }
+  if (parsed.command === 'report') {
+    try {
+      return report({ since: parsed.since, cwd, stdout })
+    } catch (error) {
+      stderr(`gates: ${error.message}`)
+      return 2
+    }
+  }
+  if (!Object.hasOwn(graph.modes, parsed.mode)) {
+    stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)
+    return 2
+  }
+  try {
+    const affected = parsed.affected ? affectedFromChange({ cwd, base: parsed.base }) : null
+    const selection = selectGates(graph, parsed.mode, { affected, skip: parsed.skip })
+    if (parsed.dryRun) {
+      printPlan(selection, { failFast: parsed.failFast, max: parsed.max ?? defaultMaxGates() }, stdout)
+      return 0
+    }
+    const result = await runGates({
+      graph,
+      mode: parsed.mode,
+      cwd,
+      base: parsed.base,
+      max: parsed.max,
+      failFast: parsed.failFast,
+      affected,
+      skip: parsed.skip,
+      argv,
+      env: options.env,
+      log: stdout,
+    })
+    printSummary(result.ledger, stdout)
+    return result.exitCode
+  } catch (error) {
+    stderr(`gates: ${error.message}`)
+    return 2
+  }
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  }).catch((error) => {
+    console.error(`gates: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 2
+  })
+}
