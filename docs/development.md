@@ -86,6 +86,29 @@ npm run test:e2e           # keyless E2E，需要 dsh
 
 `test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 是观测 lane，需要 `DEEPSEEK_API_KEY`，不作为发布证据。
 
+## 本地 git 钩子（可选）
+
+仓库在 `.githooks/` 提供两个钩子，可以装进当前 worktree：
+
+```sh
+npm run hooks:install
+```
+
+- `pre-commit` 运行 `git diff --cached --check`，暂存内容有行尾空白等错误时阻止提交。
+- `pre-push` 运行 `npm run gates -- quick --affected --base <upstream>`。上游取当前分支的 `@{u}`；没有上游时回退 `origin/main`；两者都无法解析时阻止推送。
+
+安装器先打开共享仓库配置里的 `extensions.worktreeConfig`（git 读取 per-worktree 配置的前提），再把 `core.hooksPath=.githooks` 写进当前 worktree 的 `config.worktree`。命令幂等，重复执行不改变任何值，也不写共享的 `core.hooksPath`。钩子只对安装它的 worktree 生效；git 在新增 worktree 时会复制主 worktree 的 `config.worktree`，所以安装之后新建的 worktree 会继承这个设置，需要时在那里单独撤销。
+
+只撤销当前 worktree：
+
+```sh
+git config --worktree --unset core.hooksPath
+```
+
+`extensions.worktreeConfig` 是共享配置，其他 worktree 可能仍在使用，安装器不会替你撤销它；确认没有 worktree 依赖 per-worktree 配置后，再执行 `git config --local --unset extensions.worktreeConfig`。
+
+`--no-verify` 的边界：钩子只是本地提速手段，CI（`pr-gate`、`pre-merge`）才是唯一权威。只有明确知道某个钩子在本机不可用、并且已经用等价命令完成验证时，才可以用 `git commit --no-verify` 或 `git push --no-verify`，并在提交说明或 PR 里写明替代命令；不得用 `--no-verify` 绕过已知失败。
+
 ## 常见问题
 
 - `tsc: not found`：依赖未安装，运行 `npm ci`。

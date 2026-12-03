@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Local pre-push gate: run the fast gate aggregate against this branch's base.
+#
+# Hooks are a speed aid, not the authority: CI (pr-gate, pre-merge) decides
+# whether a change may merge. A hook that cannot pass honestly is a gate defect;
+# fix the change instead of bypassing with --no-verify.
+#
+# git writes the refs being pushed to stdin. Drain them so a push is never
+# blocked on an unread pipe, but never read from an interactive terminal.
+set -euo pipefail
+
+if [ ! -t 0 ]; then
+  cat > /dev/null || true
+fi
+
+upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+if [ -z "$upstream" ]; then
+  upstream="origin/main"
+fi
+if ! git rev-parse --verify --quiet "${upstream}^{commit}" > /dev/null; then
+  echo "pre-push: cannot resolve base ref '${upstream}'; fetch it or set an upstream with git branch --set-upstream-to." >&2
+  exit 1
+fi
+
+echo "pre-push: npm run gates -- quick --affected --base ${upstream}"
+npm run gates -- quick --affected --base "${upstream}"
