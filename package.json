@@ -73,6 +73,7 @@
     "change-scope": "node scripts/review/change-scope.mjs",
     "session:cost": "node scripts/dev/session-cost.mjs",
     "gate-artifact": "node scripts/review/gate-artifact.mjs",
+    "review:marker": "node scripts/review/verdict-marker.mjs",
     "test": "node --test \"tests/**/*.test.mjs\"",
     "test:browser": "node scripts/dev/heavy-lock.mjs -- node scripts/evidence/browser-panel.mjs",
     "ui:capture": "node scripts/evidence/ui-capture.mjs",
