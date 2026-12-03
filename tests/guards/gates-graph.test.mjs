@@ -9,6 +9,7 @@ import {
   MODES,
   RELEASE_LANES,
   RESOURCES,
+  STANDALONE_GATES,
   defaultFailFast,
 } from '../../tools/gates/graph.mjs'
 import { validateGraph } from '../../tools/gates/runner.mjs'
@@ -41,6 +42,25 @@ const REQUIRED_FIELDS = [
   'releaseLane',
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'ci-unit', 'pre-merge', 'heavy']
+/** The lanes `record` adds on top of the whole `pr` aggregate. */
+const RECORD_EXTRAS = ['negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
+
+/**
+ * Missing and unexpected ids when `record` is compared with `pr` plus the
+ * record-only lanes. The R1 order keeps `verify` out of `record`: `compose`
+ * writes the evidence file and `verify:evidence` only passes after that
+ * evidence-only change is committed.
+ *
+ * @param {readonly string[]} record Aggregate under test.
+ * @returns {{missing: string[], unexpected: string[]}} Set-relation violations.
+ */
+function recordAggregateProblems(record) {
+  const expected = new Set([...MODES.pr, ...RECORD_EXTRAS])
+  return {
+    missing: [...expected].filter((id) => !record.includes(id)),
+    unexpected: record.filter((id) => !expected.has(id)),
+  }
+}
 
 test('the graph validates through the same validateGraph the scheduler runs', () => {
   assert.doesNotThrow(() => validateGraph(GRAPH))
@@ -87,20 +107,39 @@ test('every gate command is an existing npm script', () => {
 test('MODES declares the six aggregates the plan names', () => {
   assert.deepEqual(Object.keys(MODES).sort(), [...MODE_NAMES].sort())
   const known = new Set(GATES.map((gate) => gate.id))
-  const covered = new Set()
+  const scheduled = new Set()
   for (const [mode, ids] of Object.entries(MODES)) {
     assert.ok(ids.length > 0, `${mode} is empty`)
     for (const id of ids) {
       assert.ok(known.has(id), `${mode} names unknown gate ${id}`)
-      covered.add(id)
+      scheduled.add(id)
     }
   }
-  assert.deepEqual([...covered].sort(), [...known].sort(), 'every declared gate belongs to at least one aggregate')
+  for (const id of STANDALONE_GATES) {
+    assert.ok(known.has(id), `standalone gate ${id} is not declared`)
+    assert.ok(!scheduled.has(id), `standalone gate ${id} must not join an aggregate`)
+  }
+  assert.deepEqual(
+    [...scheduled, ...STANDALONE_GATES].sort(),
+    [...known].sort(),
+    'every declared gate is scheduled by an aggregate or declared standalone',
+  )
   assert.deepEqual(MODES['pre-merge'], ['check', 'unit-coverage'])
-  assert.ok(MODES.record.includes('verify'))
-  assert.ok(MODES.record.includes('compose'))
   assert.ok(MODES.heavy.includes('layered'))
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
+})
+
+test('record is exactly the pr aggregate plus the record-only lanes', () => {
+  assert.deepEqual(recordAggregateProblems(MODES.record), { missing: [], unexpected: [] })
+  assert.deepEqual(MODES.record.slice(0, MODES.pr.length), [...MODES.pr], 'record starts with every pr gate in order')
+  assert.ok(MODES.record.includes('layered'), 'record includes the layered coverage merge that pr runs')
+  assert.equal(MODES.record.at(-1), 'compose', 'record ends at the evidence compose step')
+  assert.ok(!MODES.record.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
+})
+
+test('the record aggregate guard rejects a dropped pr gate and a re-added verify', () => {
+  assert.deepEqual(recordAggregateProblems(MODES.record.filter((id) => id !== 'layered')).missing, ['layered'])
+  assert.deepEqual(recordAggregateProblems([...MODES.record, 'verify']).unexpected, ['verify'])
 })
 
 test('RESOURCES starts host and live at one, and release lanes cover every blocking lane', () => {

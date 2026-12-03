@@ -156,6 +156,15 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
 })
 
+test('--dry-run ends record at compose and keeps the standalone verify step out', async () => {
+  const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
+  assert.equal(code, 0)
+  assert.match(out, /gates record \(dry run\): 17 selected, 0 not-selected, 0 skipped/u)
+  assert.match(out, /layer 2: layered, release-build/u)
+  assert.match(out, /^layer 3: compose$/mu)
+  assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
+})
+
 test('--dry-run --affected marks the unaffected gates not-selected', async () => {
   await mkdir(join(repo, 'tests/acceptance'), { recursive: true })
   await mkdir(join(repo, 'src/client'), { recursive: true })

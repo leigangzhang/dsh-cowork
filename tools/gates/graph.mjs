@@ -198,6 +198,8 @@ export const GATES = Object.freeze([
     needs: ['release-build'],
     prepare: 'record-lanes',
   }),
+  // Standalone: `compose` writes the evidence file, and `verify:evidence` can
+  // only pass once that evidence-only change is committed. No aggregate runs it.
   gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
@@ -215,11 +217,29 @@ export const GATES = Object.freeze([
 ])
 
 /**
+ * Gates that no aggregate schedules because their step runs outside a gate run.
+ *
+ * `verify` binds the recorded evidence to HEAD, the catalog, and the packed
+ * tarball, and it owns the freshness check that the evidence is still current.
+ * The `compose` gate writes `tests/acceptance/evidence/release.json`, which
+ * leaves the worktree dirty, so the current worktree diff no longer matches the
+ * identity the lanes recorded and `verify:evidence` can only pass after that
+ * evidence-only change is committed. R1's order is `npm run gates -- record`
+ * → commit the evidence-only change → `npm run verify:evidence`; adding this
+ * gate back to `record` would make every record run fail at its last step.
+ */
+export const STANDALONE_GATES = Object.freeze(['verify'])
+
+/**
  * Aggregate name to the gate ids it runs, in scheduling preference order.
  *
  * A mode may name a gate whose `needs` reference gates outside that mode (for
  * example `heavy` merges the CI unit lane); the runner treats an upstream that
  * is not part of the run as satisfied instead of skipping the downstream gate.
+ *
+ * `record` runs the whole `pr` aggregate, including `layered`, plus its own
+ * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why
+ * `verify` is not part of it.
  */
 export const MODES = Object.freeze({
   quick: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck']),
@@ -247,13 +267,13 @@ export const MODES = Object.freeze({
     'e2e',
     'transcripts',
     'browser',
+    'layered',
     'negative',
     'reproduce',
     'live',
     'budget',
     'release-build',
     'compose',
-    'verify',
   ]),
   'ci-unit': Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck', 'unit-coverage']),
   'pre-merge': Object.freeze(['check', 'unit-coverage']),
