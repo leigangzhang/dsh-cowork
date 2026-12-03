@@ -56,7 +56,7 @@
 | `npm run test:coverage:layered -- --base f991f38` | pass（170 个测试文件、140 计数文件，line 99.71% = 43882/44011；floors 全绿） |
 | `npm run fallow:health` | pass（143 above threshold，与 baseline 相同，0 new findings；11850 analyzed） |
 | `npm run fallow:audit -- --base f991f38` | pass（0 introduced / 0 worsened） |
-| `npm run change-scope -- --base f991f38` | pass（31 个路径，含 2 个提交；staged/unstaged/untracked 为空；无 `src/**`） |
+| `npm run change-scope -- --base f991f38` | pass（路径与提交计数见 PR Evidence；staged/unstaged/untracked 为空；无 `src/**`） |
 | `npm run gate-artifact -- --base f991f38` | pass（见 PR Evidence 的最终 HEAD/diff SHA-256；最终 head 在 evidence-only RESULT/KI 提交之后重新记录） |
 
 ## 发布门禁的预期红

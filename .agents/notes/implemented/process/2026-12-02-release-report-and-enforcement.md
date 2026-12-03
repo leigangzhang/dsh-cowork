@@ -26,7 +26,7 @@ V9 只加强制层和回流，不修复产品行为（`src/**` 不动），不�
 
 - 先以子进程运行 `node scripts/evidence/verification-report.mjs --verify`，复用唯一一份 freshness/structure 实现；证据缺失、过期或 artifact/catalog 不匹配就在这里失败。
 - 再按 severity 判定：`critical` 必须 holds；`high` 必须 holds（本轮不实现“用户批准的 KI 例外”，比计划更严格，登记 KI-78）；`medium` 非 holds 必须有 owner 和 `nextAction` 或 KI；`low` 只进报告。
-- 检查证据 `commands[]` 覆盖 build、unit、keyless-e2e、browser、transcript、live、budget、negative、reproduction；缺一条阻塞 lane 即 blocker。
+- 检查证据 `commands[]` 覆盖 build、unit、keyless-e2e、browser、live、budget、negative、reproduction（8 条）；缺一条阻塞 lane 即 blocker。transcript 没有 passing check，其 claim 以 reproduction 行进入证据，因此不在 release lane 列表。
 - 打印可读摘要：HEAD/artifact 身份、按 severity 的 holds/violated/unverified、每条 blocker（id、severity、status、owner、reproduction、nextAction）、medium/low 的未证明行。可选 `--json <path>` 输出同一决定的机器可读行。
 - `release.json` 仍由 `npm run evidence:record` 生成；`verify:release` 消费并判定，不重跑 live/browser。release CI 没有 provider key 和 Chromium，重跑会把发布门禁变成重测。
 - `.github/workflows/release.yml` 在 `verify:evidence` 之后、`npm publish` 之前运行 `npm run verify:release`。
@@ -106,7 +106,7 @@ V9 只加门禁与回流，不改产品承诺，也不修复任何 critical/high
 - **发布长期红。** critical/high 现在全部未 holds，`verify:release` 会一直失败到产品修复。这是计划 G6 的预期；退出条件是 R2–R13 rebaseline 后逐条转 holds，或用户批准 high 例外（KI-78）。
 - **delta 误红。** 改测试文件或旅程路径会把对应不变量标成受影响，重构 PR 必须同步更新证据。这是有意的“证据随产物绑定”；若反复误红，再收窄受影响定义并写决策。
 - **disposition 变垃圾桶。** 只允许四种 kind，`known-issue`/`deferred` 必须指向真实 KI 或 R 步骤；review 仍需判断理由是否成立。
-- **heavy 合约增加 blocking 命令。** 合并前 trusted publisher 来自旧 main，会忽略额外命令行；合并后两侧一致。runner 缺完整 git 历史时该命令红，必须修 runner 而不是跳过。
+- **heavy 合约增加 blocking 命令。** 合并前 heavy 使用默认分支的旧 workflow 与 publisher，不会写出新命令；合并后两侧一致。publisher 遇到未登记命令名直接报错（fail-safe），不会静默丢检查。runner 缺完整 git 历史时该命令红，必须修 runner 而不是跳过。
 - **`verify:release` 不重跑 lane。** 它只需要 `npm pack` 和 git 历史，不需要 `dsh`、provider key 或 Chromium；live/browser 证据必须已经由 `evidence:record` 记录。
 - **回滚。** 单 PR revert；`release.json` 可由 `evidence:record` 重建；无产品数据迁移。
 - **重估触发。** 门禁本身误红/误绿，或普通 PR 反复被 delta 阻塞且无法通过诚实改动解除时，先写新决策再调整。

@@ -5,7 +5,7 @@
  * The catalog at the merge base is the reviewed promise. A pull request may
  * improve an invariant, add one, or record a new reproduction; it may not
  * silently lose a passing check, drop an evidence reference without touching
- * the test that names it, regress `holds`, or remove an invariant. Invariants
+ * the module that names it, regress `holds`, or remove an invariant. Invariants
  * unaffected by the diff keep their existing red rows as report-only, so a
  * pre-existing violated promise does not block an ordinary pull request.
  *
@@ -48,6 +48,16 @@ function fileAt(root, ref, path) {
   return git(root, ['show', `${ref}:${path}`])
 }
 
+/** The scenario-to-module map for manifest-owned lanes, empty when absent. */
+function readLaneModules(root) {
+  try {
+    const manifest = JSON.parse(readFileSync(resolve(root, 'tests/browser/manifest.json'), 'utf8'))
+    return { browser: new Map((manifest.scenarios ?? []).map((scenario) => [scenario.id, scenario.module])) }
+  } catch {
+    return { browser: new Map() }
+  }
+}
+
 /** The evidence file an exact reference names, or null for a lane-qualified reference. */
 export function evidenceFileOf(ref) {
   if (/^(?:e2e|browser|live|budget|transcript):/u.test(String(ref))) return null
@@ -69,23 +79,36 @@ function journeyGlobsOf(invariant, journeys) {
     .flatMap((id) => byId.get(id)?.paths ?? [])
 }
 
+/** How each lane-qualified reference resolves to its owning module. */
+const LANE_OWNER = {
+  e2e: (scenario) => `tests/e2e/scenarios/${scenario}.mjs`,
+  live: (scenario) => `tests/e2e/scenarios/${scenario}.mjs`,
+  browser: (scenario, modules) => modules.browser?.get(scenario) ?? null,
+  transcript: () => 'tests/acceptance/transcripts/suites.mjs',
+  budget: () => 'scripts/evidence/budget.mjs',
+}
+
+/** The module that owns one lane-qualified reference, or null when unknown. */
+function laneOwner(ref, modules) {
+  const prefix = String(ref).slice(0, String(ref).indexOf(':'))
+  const scenario = String(ref).slice(String(ref).indexOf(':') + 1, String(ref).indexOf('#'))
+  const resolveOwner = LANE_OWNER[prefix]
+  return resolveOwner === undefined ? null : resolveOwner(scenario, modules)
+}
+
 /**
  * Whether a changed lane makes an evidence-reference move legitimate: a moved
- * reference must be accompanied by a change to the test or lane that names it.
+ * reference must be accompanied by a change to the module that names it, not
+ * to an arbitrary file in the same directory.
  *
  * @param {string} ref Evidence reference.
  * @param {string[]} changed Changed repository paths.
- * @returns {boolean} True when the owning lane changed.
+ * @param {{ browser?: Map<string, string> }} [modules] Scenario-to-module maps for manifest-owned lanes.
+ * @returns {boolean} True when the owning module changed.
  */
-export function laneChanged(ref, changed) {
-  const file = evidenceFileOf(ref)
-  if (file !== null) return changed.includes(file)
-  const text = String(ref)
-  if (text.startsWith('e2e:') || text.startsWith('live:')) return changed.some((path) => path.startsWith('tests/e2e/'))
-  if (text.startsWith('browser:')) return changed.some((path) => path.startsWith('tests/browser/'))
-  if (text.startsWith('transcript:')) return changed.some((path) => path.startsWith('tests/acceptance/transcripts/'))
-  if (text.startsWith('budget:')) return changed.some((path) => path.startsWith('scripts/evidence/budget.mjs') || path === CATALOG_PATH)
-  return false
+export function laneChanged(ref, changed, modules = {}) {
+  const owner = evidenceFileOf(ref) ?? laneOwner(ref, modules)
+  return owner !== null && changed.includes(owner)
 }
 
 /** The record-level reasons an invariant is in scope for this diff. */
@@ -125,10 +148,10 @@ export function affectedInvariants({ baseCatalog, headCatalog, headJourneys, cha
 /**
  * The blocking regressions in one base..head diff.
  *
- * @param {{ baseCatalog: object, headCatalog: object, headJourneys: object, changed: string[] }} input Parsed catalogs.
+ * @param {{ baseCatalog: object, headCatalog: object, headJourneys: object, changed: string[], laneModules?: object }} input Parsed catalogs.
  * @returns {{ affected: Map<string, string[]>, problems: string[], reportOnly: Array<{ id: string, severity: string, status: string }> }} Delta decision.
  */
-export function deltaProblems({ baseCatalog, headCatalog, headJourneys, changed }) {
+export function deltaProblems({ baseCatalog, headCatalog, headJourneys, changed, laneModules = {} }) {
   const base = new Map((baseCatalog?.invariants ?? []).map((invariant) => [invariant.id, invariant]))
   const head = new Map((headCatalog?.invariants ?? []).map((invariant) => [invariant.id, invariant]))
   const affected = affectedInvariants({ baseCatalog, headCatalog, headJourneys, changed })
@@ -140,7 +163,7 @@ export function deltaProblems({ baseCatalog, headCatalog, headJourneys, changed 
       continue
     }
     if (!affected.has(id)) continue
-    problems.push(...checkRegressions(id, previous, next, changed))
+    problems.push(...checkRegressions(id, previous, next, changed, laneModules))
     if (previous.status === 'holds' && next.status !== 'holds') {
       problems.push(`${id}: status regressed from holds to ${String(next.status)}`)
     }
@@ -158,9 +181,10 @@ export function deltaProblems({ baseCatalog, headCatalog, headJourneys, changed 
  * @param {object} previous Base invariant.
  * @param {object} next Head invariant.
  * @param {string[]} changed Changed paths.
+ * @param {object} laneModules Manifest-owned lane modules.
  * @returns {string[]} Problems.
  */
-function checkRegressions(id, previous, next, changed) {
+function checkRegressions(id, previous, next, changed, laneModules) {
   const problems = []
   const basePassing = (previous.checks ?? []).filter((check) => check.state === 'passing')
   for (const check of basePassing) {
@@ -174,7 +198,7 @@ function checkRegressions(id, previous, next, changed) {
       continue
     }
     const lost = (check.evidence ?? []).filter((ref) => !(current.evidence ?? []).includes(ref))
-    const unexplained = lost.filter((ref) => !laneChanged(ref, changed))
+    const unexplained = lost.filter((ref) => !laneChanged(ref, changed, laneModules))
     if (unexplained.length > 0) {
       problems.push(`${id}/${String(check.id)}: evidence dropped without changing the owning lane: ${unexplained.join(', ')}`)
     }
@@ -216,7 +240,8 @@ function main() {
   const baseCatalog = JSON.parse(fileAt(root, base, CATALOG_PATH))
   const headCatalog = JSON.parse(readFileSync(resolve(root, CATALOG_PATH), 'utf8'))
   const headJourneys = JSON.parse(readFileSync(resolve(root, JOURNEYS_PATH), 'utf8'))
-  const result = deltaProblems({ baseCatalog, headCatalog, headJourneys, changed })
+  const laneModules = readLaneModules(root)
+  const result = deltaProblems({ baseCatalog, headCatalog, headJourneys, changed, laneModules })
   printDelta(result)
   if (values.json !== undefined) {
     const target = resolve(values.json)

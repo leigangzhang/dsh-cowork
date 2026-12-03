@@ -154,3 +154,44 @@ test('the CLI compares the merge base and writes its JSON decision', () => {
     rmSync(cwd, { recursive: true, force: true })
   }
 })
+
+test('an e2e reference may move only when its owning scenario module changed', () => {
+  const base = catalogOf(invariant({ checks: [{ ...invariant().checks[0], lane: 'keyless-e2e', evidence: ['e2e:master-chain#route created a new topic'] }] }))
+  const head = catalogOf(invariant({ checks: [{ ...invariant().checks[0], lane: 'keyless-e2e', evidence: ['e2e:master-chain#renamed check'] }] }))
+  const unrelated = deltaProblems({
+    baseCatalog: base,
+    headCatalog: head,
+    headJourneys: journeys,
+    changed: ['tests/e2e/scenarios/another-scenario.mjs'],
+  })
+  assert.ok(unrelated.problems.some((problem) => /evidence dropped without changing the owning lane/u.test(problem)), JSON.stringify(unrelated.problems))
+  const owning = deltaProblems({
+    baseCatalog: base,
+    headCatalog: head,
+    headJourneys: journeys,
+    changed: ['tests/e2e/scenarios/master-chain.mjs'],
+  })
+  assert.deepEqual(owning.problems, [])
+})
+
+test('a browser reference resolves through the manifest module, not the directory', () => {
+  const base = catalogOf(invariant({ checks: [{ ...invariant().checks[0], lane: 'browser', env: 'browser', evidence: ['browser:panel#the panel check'] }] }))
+  const head = catalogOf(invariant({ checks: [{ ...invariant().checks[0], lane: 'browser', env: 'browser', evidence: ['browser:panel#renamed'] }] }))
+  const laneModules = { browser: new Map([['panel', 'tests/browser/scenarios/panel.mjs']]) }
+  const manifestOnly = deltaProblems({
+    baseCatalog: base,
+    headCatalog: head,
+    headJourneys: journeys,
+    changed: ['tests/browser/manifest.json'],
+    laneModules,
+  })
+  assert.ok(manifestOnly.problems.some((problem) => /evidence dropped without changing the owning lane/u.test(problem)), JSON.stringify(manifestOnly.problems))
+  const owning = deltaProblems({
+    baseCatalog: base,
+    headCatalog: head,
+    headJourneys: journeys,
+    changed: ['tests/browser/scenarios/panel.mjs'],
+    laneModules,
+  })
+  assert.deepEqual(owning.problems, [])
+})
