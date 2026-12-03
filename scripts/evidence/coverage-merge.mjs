@@ -74,6 +74,101 @@ function readSidecar(cwd, rel, failures) {
 }
 
 /**
+ * Problems when an identity disagrees with the layered artifact the caller owns.
+ *
+ * @param {object|null} unitGate Unit lane gate artifact.
+ * @param {object|null} browserGate Browser lane gate artifact.
+ * @param {object} expectedArtifact Layered identity.
+ * @returns {string[]} One message per mismatching lane.
+ */
+function layeredIdentityProblems(unitGate, browserGate, expectedArtifact) {
+  const rows = [
+    ['unit', unitGate],
+    ['browser', browserGate],
+  ]
+  return rows
+    .filter(([, gate]) => !isDeepStrictEqual(gate, expectedArtifact))
+    .map(([lane]) => `${lane} lane artifact identity does not match the layered run`)
+}
+
+/**
+ * The problem when exactly one lane carries a layered identity.
+ *
+ * @param {object|null} unitGate Unit lane gate artifact.
+ * @param {object|null} browserGate Browser lane gate artifact.
+ * @returns {string|null} Problem text, or null when the pair is consistent.
+ */
+function oneSidedIdentityProblem(unitGate, browserGate) {
+  if ((unitGate === null) === (browserGate === null)) return null
+  return 'the coverage lanes did not measure one artifact identity; rerun both through npm run test:coverage:layered'
+}
+
+/**
+ * Problems when both lanes carry a layered identity.
+ *
+ * @param {object} unitGate Unit lane gate artifact.
+ * @param {object|null} browserGate Browser lane gate artifact.
+ * @returns {string[]} One message when they differ.
+ */
+function sharedIdentityProblems(unitGate, browserGate) {
+  if (isDeepStrictEqual(unitGate, browserGate)) return []
+  return ['unit lane and browser lane artifact identities differ; rerun npm run test:coverage:layered']
+}
+
+/** The recorded porcelain list, or an empty list for an older sidecar. */
+function gitStatusOf(artifact) {
+  if (Array.isArray(artifact.gitStatus)) return artifact.gitStatus
+  return []
+}
+
+/**
+ * The missing-identity problem for one lane sidecar.
+ *
+ * @param {string} label Sidecar path.
+ * @param {object|undefined} artifact Recorded worktree identity.
+ * @param {string} command Command that rewrites it.
+ * @returns {string[]} One problem when absent.
+ */
+function missingWorktreeIdentityProblems(unitArtifact, browserArtifact) {
+  const rows = [
+    ['coverage/unit.json', unitArtifact, 'npm run test:coverage'],
+    ['coverage/client.json', browserArtifact, 'npm run test:browser'],
+  ]
+  return rows
+    .filter(([, artifact]) => artifact === null || artifact === undefined)
+    .map(([label, , command]) => `${label} carries no worktree identity; rerun ${command}`)
+}
+
+/**
+ * Problems when both lanes recorded a worktree identity that disagrees.
+ *
+ * @param {object} unitArtifact Unit lane worktree identity.
+ * @param {object} browserArtifact Browser lane worktree identity.
+ * @returns {string[]} One problem when HEAD or porcelain disagree.
+ */
+function worktreeAgreementProblems(unitArtifact, browserArtifact) {
+  if (unitArtifact.head !== browserArtifact.head) return ['unit lane and browser lane measured different HEADs; rerun both lanes on one tree']
+  if (JSON.stringify(gitStatusOf(unitArtifact)) !== JSON.stringify(gitStatusOf(browserArtifact))) {
+    return ['unit lane and browser lane measured different worktrees; rerun both lanes on one tree']
+  }
+  return []
+}
+
+/**
+ * Problems when neither lane carries a layered identity: the recorded worktree
+ * states must agree.
+ *
+ * @param {object|undefined} unitArtifact Unit lane worktree identity.
+ * @param {object|undefined} browserArtifact Browser lane worktree identity.
+ * @returns {string[]} Missing-identity and disagreement problems.
+ */
+function worktreeIdentityProblems(unitArtifact, browserArtifact) {
+  const missing = missingWorktreeIdentityProblems(unitArtifact, browserArtifact)
+  if (missing.length > 0) return missing
+  return worktreeAgreementProblems(unitArtifact, browserArtifact)
+}
+
+/**
  * Problems with the identity the two lane reports carry.
  *
  * @param {object} input
@@ -85,31 +180,11 @@ function readSidecar(cwd, rel, failures) {
 export function laneIdentityProblems({ unitMeta, browserClient, expectedArtifact = null }) {
   const unitGate = unitMeta?.gateArtifact ?? null
   const browserGate = browserClient?.artifact?.gateArtifact ?? null
-  if (expectedArtifact !== null) {
-    const problems = []
-    if (!isDeepStrictEqual(unitGate, expectedArtifact)) problems.push('unit lane artifact identity does not match the layered run')
-    if (!isDeepStrictEqual(browserGate, expectedArtifact)) problems.push('browser lane artifact identity does not match the layered run')
-    return problems
-  }
-  if ((unitGate === null) !== (browserGate === null)) {
-    return ['the coverage lanes did not measure one artifact identity; rerun both through npm run test:coverage:layered']
-  }
-  if (unitGate !== null) {
-    return isDeepStrictEqual(unitGate, browserGate)
-      ? []
-      : ['unit lane and browser lane artifact identities differ; rerun npm run test:coverage:layered']
-  }
-  const unitArtifact = unitMeta?.artifact
-  const browserArtifact = browserClient?.artifact
-  const problems = []
-  if (unitArtifact === null || unitArtifact === undefined) problems.push('coverage/unit.json carries no worktree identity; rerun npm run test:coverage')
-  if (browserArtifact === null || browserArtifact === undefined) problems.push('coverage/client.json carries no worktree identity; rerun npm run test:browser')
-  if (problems.length > 0) return problems
-  if (unitArtifact.head !== browserArtifact.head) problems.push('unit lane and browser lane measured different HEADs; rerun both lanes on one tree')
-  else if (JSON.stringify(unitArtifact.gitStatus ?? []) !== JSON.stringify(browserArtifact.gitStatus ?? [])) {
-    problems.push('unit lane and browser lane measured different worktrees; rerun both lanes on one tree')
-  }
-  return problems
+  if (expectedArtifact !== null) return layeredIdentityProblems(unitGate, browserGate, expectedArtifact)
+  const oneSided = oneSidedIdentityProblem(unitGate, browserGate)
+  if (oneSided !== null) return [oneSided]
+  if (unitGate === null) return worktreeIdentityProblems(unitMeta?.artifact, browserClient?.artifact)
+  return sharedIdentityProblems(unitGate, browserGate)
 }
 
 /**

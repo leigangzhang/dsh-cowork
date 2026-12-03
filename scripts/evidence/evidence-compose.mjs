@@ -190,6 +190,141 @@ export async function releaseIdentity(cwd, { pack = packArtifact, hostVersion = 
   }
 }
 
+/** The identity fields every required lane must agree on. */
+const IDENTITY_FIELDS = Object.freeze(['headSha', 'diffSha256', 'artifactSha256'])
+
+/**
+ * The shape and command problems for one required lane.
+ *
+ * @param {object} lane Lane result.
+ * @param {string} gateId Gate id.
+ * @param {string} runId Run id.
+ * @returns {string[]} Problems.
+ */
+function laneEntryProblems(lane, gateId, runId) {
+  return [
+    ...laneResultProblems(lane, { gateId, runId }).map((problem) => `lane ${gateId}: ${problem}`),
+    ...commandExitProblems(lane, gateId),
+  ]
+}
+
+/**
+ * The command exit-code problems for one lane, including its nested commands.
+ *
+ * @param {object} lane Lane result.
+ * @param {string} gateId Gate id.
+ * @returns {string[]} Problems.
+ */
+function commandExitProblems(lane, gateId) {
+  const problems = []
+  if (lane?.command?.exitCode !== 0) problems.push(`lane ${gateId}: the recorded command exited ${String(lane?.command?.exitCode)}`)
+  const commands = lane?.results?.commands
+  if (Array.isArray(commands)) problems.push(...failedCommandProblems(commands, gateId))
+  return problems
+}
+
+/**
+ * Nested command rows that did not succeed.
+ *
+ * @param {object[]} commands Command records.
+ * @param {string} gateId Gate id.
+ * @returns {string[]} Problems.
+ */
+function failedCommandProblems(commands, gateId) {
+  return commands
+    .map((command, index) => ({ command, index }))
+    .filter(({ command }) => command?.exitCode !== 0)
+    .map(({ command, index }) => `lane ${gateId}: results.commands[${index}] exited ${String(command?.exitCode)}`)
+}
+
+/**
+ * The identity entry for one lane, recording a missing build artifact.
+ *
+ * @param {object} lane Lane result.
+ * @param {string} gateId Gate id.
+ * @param {string[]} problems Problem sink.
+ * @returns {{gateId: string, identity: object}|null} Identity entry.
+ */
+function laneIdentityEntry(lane, gateId, problems) {
+  const identity = lane?.identity
+  if (identity === null || typeof identity !== 'object') return null
+  if (identity.artifactSha256 === null) problems.push(`lane ${gateId}: no built lib/ artifact was recorded; run npm run build before recording`)
+  return { gateId, identity }
+}
+
+/**
+ * Identity mismatches against the first required lane.
+ *
+ * @param {Array<{gateId: string, identity: object}>} identities Lane identities.
+ * @returns {string[]} Problems.
+ */
+function identityMismatchProblems(identities) {
+  if (identities.length === 0) return []
+  const [first, ...rest] = identities
+  return rest.flatMap(({ gateId, identity }) => IDENTITY_FIELDS
+    .filter((field) => identity[field] !== first.identity[field])
+    .map((field) => `lane ${gateId}: identity.${field} does not match lane ${first.gateId}; rerun both lanes on one tree and build`))
+}
+
+/**
+ * HEAD/diff mismatches for one lane identity.
+ *
+ * @param {string} gateId Gate id.
+ * @param {object} identity Lane identity.
+ * @param {string} head Current HEAD.
+ * @param {string} diff Current worktree diff digest.
+ * @returns {string[]} Problems.
+ */
+function worktreeRowProblems(gateId, identity, head, diff) {
+  const problems = []
+  if (identity.headSha !== head) problems.push(`lane ${gateId}: measured HEAD ${String(identity.headSha)} is not the current HEAD ${head}; rerun the lane`)
+  if (identity.diffSha256 !== diff) problems.push(`lane ${gateId}: measured diff does not match the current worktree diff; rerun the lane`)
+  return problems
+}
+
+/**
+ * Lane identities that disagree with the live worktree.
+ *
+ * @param {Array<{gateId: string, identity: object}>} identities Lane identities.
+ * @param {string} cwd Repository root.
+ * @returns {string[]} Problems.
+ */
+function worktreeMismatchProblems(identities, cwd) {
+  const head = gitHeadSha(cwd)
+  const diff = gitDiffSha256(cwd)
+  const dirty = gitPorcelain(cwd).length > 0
+    ? ['the worktree is dirty; commit the tested tree before composing release evidence']
+    : []
+  return [
+    ...dirty,
+    ...identities.flatMap(({ gateId, identity }) => worktreeRowProblems(gateId, identity, head, diff)),
+  ]
+}
+
+/**
+ * Per-lane problems plus the identities they recorded.
+ *
+ * @param {Map<string, object>} lanes Lane results by gate id.
+ * @param {string[]} required Required gate ids.
+ * @param {string} runId Run id.
+ * @returns {{problems: string[], identities: Array<{gateId: string, identity: object}>}} Problems and identities.
+ */
+function collectLaneProblems(lanes, required, runId) {
+  const problems = []
+  const identities = []
+  for (const gateId of required) {
+    const lane = lanes.get(gateId)
+    if (lane === undefined) {
+      problems.push(`lane result ${gateId}.json is missing under .dsh-cowork/lanes/${runId}; run the ${gateId} channel through npm run evidence:record`)
+      continue
+    }
+    problems.push(...laneEntryProblems(lane, gateId, runId))
+    const entry = laneIdentityEntry(lane, gateId, problems)
+    if (entry !== null) identities.push(entry)
+  }
+  return { problems, identities }
+}
+
 /**
  * Shape/identity problems that make one run impossible to compose.
  *
@@ -201,47 +336,9 @@ export async function releaseIdentity(cwd, { pack = packArtifact, hostVersion = 
  * @returns {string[]} One message per problem.
  */
 export function laneRunProblems({ lanes, runId, required, cwd }) {
-  const problems = []
-  const identities = []
-  for (const gateId of required) {
-    const lane = lanes.get(gateId)
-    if (lane === undefined) {
-      problems.push(`lane result ${gateId}.json is missing under .dsh-cowork/lanes/${runId}; run the ${gateId} channel through npm run evidence:record`)
-      continue
-    }
-    for (const problem of laneResultProblems(lane, { gateId, runId })) problems.push(`lane ${gateId}: ${problem}`)
-    if (lane?.command?.exitCode !== 0) problems.push(`lane ${gateId}: the recorded command exited ${String(lane?.command?.exitCode)}`)
-    const commands = lane?.results?.commands
-    if (Array.isArray(commands)) {
-      commands.forEach((command, index) => {
-        if (command?.exitCode !== 0) problems.push(`lane ${gateId}: results.commands[${index}] exited ${String(command?.exitCode)}`)
-      })
-    }
-    const identity = lane?.identity
-    if (identity === null || typeof identity !== 'object') continue
-    if (identity.artifactSha256 === null) problems.push(`lane ${gateId}: no built lib/ artifact was recorded; run npm run build before recording`)
-    identities.push({ gateId, identity })
-  }
-  if (identities.length > 0) {
-    const first = identities[0]
-    for (const { gateId, identity } of identities.slice(1)) {
-      for (const field of ['headSha', 'diffSha256', 'artifactSha256']) {
-        if (identity[field] !== first.identity[field]) {
-          problems.push(`lane ${gateId}: identity.${field} does not match lane ${first.gateId}; rerun both lanes on one tree and build`)
-        }
-      }
-    }
-  }
-  if (cwd !== undefined) {
-    const head = gitHeadSha(cwd)
-    const diff = gitDiffSha256(cwd)
-    const porcelain = gitPorcelain(cwd)
-    if (porcelain.length > 0) problems.push('the worktree is dirty; commit the tested tree before composing release evidence')
-    for (const { gateId, identity } of identities) {
-      if (identity.headSha !== head) problems.push(`lane ${gateId}: measured HEAD ${String(identity.headSha)} is not the current HEAD ${head}; rerun the lane`)
-      if (identity.diffSha256 !== diff) problems.push(`lane ${gateId}: measured diff does not match the current worktree diff; rerun the lane`)
-    }
-  }
+  const { problems, identities } = collectLaneProblems(lanes, required, runId)
+  problems.push(...identityMismatchProblems(identities))
+  if (cwd !== undefined) problems.push(...worktreeMismatchProblems(identities, cwd))
   return problems
 }
 
@@ -256,6 +353,33 @@ function unitRefParts(ref) {
   return { file: ref.slice(0, hash), name: ref.slice(hash + 1) }
 }
 
+/** The passing unit/seam checks. */
+function unitChecks(passing) {
+  return passing.filter((entry) => entry.check.lane === 'unit' || entry.check.lane === 'seam')
+}
+
+/** Throw when the unit lane did not record a tests map. */
+function assertUnitTests(tests) {
+  if (tests === null || typeof tests !== 'object' || Array.isArray(tests)) throw new Error('lane unit: results.tests must be an object')
+}
+
+/**
+ * The recorded status of one cited test, or a hard failure.
+ *
+ * @param {Record<string, Record<string, boolean>>} tests Statuses by test file.
+ * @param {string} checkId Owning check id for messages.
+ * @param {string} file Test file.
+ * @param {string} name Test name.
+ * @returns {boolean} Whether the test passed.
+ */
+function unitTestStatus(tests, checkId, file, name) {
+  const statuses = tests[file]
+  if (statuses === undefined || typeof statuses !== 'object') throw new Error(`${checkId}: the unit lane did not run ${file}`)
+  const passed = statuses[name]
+  if (passed === undefined) throw new Error(`${checkId}: the unit lane did not run ${JSON.stringify(name)} in ${file}`)
+  return passed
+}
+
 /**
  * The measured unit rows for the passing unit/seam checks.
  *
@@ -265,16 +389,15 @@ function unitRefParts(ref) {
  */
 function unitResults(passing, lane) {
   const tests = lane?.results?.tests
-  if (tests === null || typeof tests !== 'object' || Array.isArray(tests)) throw new Error('lane unit: results.tests must be an object')
+  assertUnitTests(tests)
   const results = new Map()
-  for (const { check } of passing.filter((entry) => entry.check.lane === 'unit' || entry.check.lane === 'seam')) {
+  for (const { check } of unitChecks(passing)) {
     for (const ref of check.evidence) {
       const { file, name } = unitRefParts(ref)
-      const statuses = tests[file]
-      if (statuses === undefined || typeof statuses !== 'object') throw new Error(`${check.id}: the unit lane did not run ${file}`)
-      const passed = statuses[name]
-      if (passed === undefined) throw new Error(`${check.id}: the unit lane did not run ${JSON.stringify(name)} in ${file}`)
-      results.set(check.id, { passed, evidence: `${file}#${name} ran in the measured ${check.lane} lane` })
+      results.set(check.id, {
+        passed: unitTestStatus(tests, check.id, file, name),
+        evidence: `${file}#${name} ran in the measured ${check.lane} lane`,
+      })
     }
   }
   return results

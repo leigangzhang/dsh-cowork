@@ -165,6 +165,144 @@ function writeUnitLane(unit, identity, runId) {
   })
 }
 
+/** Refuse to record from a dirty worktree. */
+function assertCleanWorktree() {
+  if (gitPorcelain(root).length > 0) {
+    throw new Error('refusing to record release evidence from a dirty worktree; commit the tested tree first')
+  }
+}
+
+/**
+ * The passing catalog checks with their invariants.
+ *
+ * @param {object} catalog Parsed invariant catalog.
+ * @returns {Array<{ invariant: object, check: object }>} Passing checks.
+ */
+function passingChecks(catalog) {
+  return catalog.invariants.flatMap((invariant) => invariant.checks
+    .filter((check) => check.state === 'passing')
+    .map((check) => ({ invariant, check })))
+}
+
+/**
+ * The measurement build.
+ *
+ * The browser lane maps its coverage through lib/client.js.map, so the
+ * measurement build keeps sourcemaps. The packed artifact is rebuilt in the
+ * release mode afterwards, which is what verify:evidence re-packs on the tag.
+ *
+ * @returns {object} Command record.
+ */
+function runMeasurementBuild() {
+  return runOrFail('npm', ['run', 'build'], 'the evidence build')
+}
+
+/**
+ * The keyless E2E lane.
+ *
+ * @param {string} directory Temporary evidence directory.
+ * @returns {void}
+ */
+function runKeylessLane(directory) {
+  runOrFail('node', ['scripts/evidence/e2e.mjs', '--out', join(directory, 'e2e.json')], 'the keyless E2E lane')
+}
+
+/**
+ * The transcript capture, when the catalog has transcript checks.
+ *
+ * @param {Array<{ check: object }>} passing Passing checks.
+ * @param {string} directory Temporary evidence directory.
+ * @returns {void}
+ */
+function runTranscriptLane(passing, directory) {
+  if (!passing.some((row) => row.check.lane === 'transcript')) return
+  runOrFail('node', ['scripts/evidence/transcripts.mjs', '--json', join(directory, 'transcripts.json')], 'the transcript capture')
+}
+
+/**
+ * The browser lane, when the catalog has browser checks.
+ *
+ * @param {Array<{ check: object }>} passing Passing checks.
+ * @param {string} directory Temporary evidence directory.
+ * @returns {string|null} Browser run file, or null when the lane did not run.
+ */
+function runBrowserLane(passing, directory) {
+  if (!passing.some((row) => row.check.lane === 'browser')) return null
+  const runPath = join(directory, 'browser.json')
+  runOrFail('node', ['scripts/evidence/browser-panel.mjs', '--json', runPath], 'the browser lane', { env: { DSH_BROWSER_STRICT: '1' } })
+  return runPath
+}
+
+/**
+ * The live evaluation lane.
+ *
+ * @param {string} directory Temporary evidence directory.
+ * @returns {void}
+ */
+function runLiveLane(directory) {
+  runOrFail('node', ['scripts/evidence/e2e.mjs', '--mode', 'live', '--out', join(directory, 'live.json')], 'the live evaluation lane')
+}
+
+/**
+ * The budget lane and its lane result.
+ *
+ * @param {string} directory Temporary evidence directory.
+ * @param {object} identity Lane identity captured after the measurement build.
+ * @param {string} runId Run id.
+ * @returns {void}
+ */
+function runBudgetLane(directory, identity, runId) {
+  const command = runOrFail('node', ['scripts/evidence/budget.mjs', '--json', join(directory, 'budget.json')], 'the budget lane')
+  writeBudgetLane(command, join(directory, 'budget.json'), identity, runId)
+}
+
+/**
+ * The negative-control runner.
+ *
+ * @param {string} directory Temporary evidence directory.
+ * @returns {void}
+ */
+function runNegativeLane(directory) {
+  runOrFail('node', ['scripts/evidence/negative-controls.mjs', '--json', join(directory, 'negative.json')], 'the negative-control runner')
+}
+
+/**
+ * The reproduction runner, reusing the browser run file when it exists.
+ *
+ * @param {string} directory Temporary evidence directory.
+ * @param {string|null} browserRunPath Browser run file, or null.
+ * @returns {void}
+ */
+function runReproductionLane(directory, browserRunPath) {
+  const args = ['tests/acceptance/reproductions/index.mjs', '--json', join(directory, 'reproduce.json')]
+  if (browserRunPath !== null) args.push('--browser-run', browserRunPath)
+  runOrFail('node', args, 'the reproduction runner')
+}
+
+/**
+ * The release build and the build lane result.
+ *
+ * Every lane binds the measurement build; the release build replaces lib/ but
+ * the recorded lane identity stays the artifact the lanes actually measured.
+ *
+ * @param {object} build Measurement build command record.
+ * @param {object} identity Lane identity captured after the measurement build.
+ * @param {string} runId Run id.
+ * @returns {void}
+ */
+function runReleaseBuildLane(build, identity, runId) {
+  const releaseBuild = runOrFail('npm', ['run', 'build'], 'the release build', { env: { DSH_COWORK_SOURCEMAP: '0' } })
+  writeLaneResult({
+    cwd: root,
+    gateId: 'build',
+    runId,
+    identity,
+    command: releaseBuild,
+    results: { commands: [build, releaseBuild] },
+    inputsSha256: hashInputs(root, ['package.json', 'package-lock.json']),
+  })
+}
+
 /**
  * Record mode: run every lane and compose the report from their lane results.
  *
@@ -172,50 +310,24 @@ function writeUnitLane(unit, identity, runId) {
  * @returns {Promise<void>}
  */
 async function record(outPath) {
-  if (gitPorcelain(root).length > 0) {
-    throw new Error('refusing to record release evidence from a dirty worktree; commit the tested tree first')
-  }
+  assertCleanWorktree()
   const catalog = readJson('tests/acceptance/invariants.json')
-  const passing = catalog.invariants.flatMap((invariant) => invariant.checks
-    .filter((check) => check.state === 'passing')
-    .map((check) => ({ invariant, check })))
+  const passing = passingChecks(catalog)
   const runId = resolveRunId()
   process.env.DSH_GATE_RUN = runId
   const directory = mkdtempSync(join(tmpdir(), 'cowork-evidence-'))
   try {
-    // The browser lane maps its coverage through lib/client.js.map, so the
-    // measurement build keeps sourcemaps. The packed artifact is rebuilt in the
-    // release mode afterwards, which is what verify:evidence re-packs on the tag.
-    const build = runOrFail('npm', ['run', 'build'], 'the evidence build')
-    // Every lane binds this build; the release build later replaces lib/ but the
-    // recorded lane identity stays the artifact the lanes actually measured.
+    const build = runMeasurementBuild()
     const identity = laneIdentity(root)
     writeUnitLane(unitEvidence(passing), identity, runId)
-    runOrFail('node', ['scripts/evidence/e2e.mjs', '--out', join(directory, 'e2e.json')], 'the keyless E2E lane')
-    if (passing.some((row) => row.check.lane === 'transcript')) {
-      runOrFail('node', ['scripts/evidence/transcripts.mjs', '--json', join(directory, 'transcripts.json')], 'the transcript capture')
-    }
-    const browserRunPath = passing.some((row) => row.check.lane === 'browser') ? join(directory, 'browser.json') : null
-    if (browserRunPath !== null) {
-      runOrFail('node', ['scripts/evidence/browser-panel.mjs', '--json', browserRunPath], 'the browser lane', { env: { DSH_BROWSER_STRICT: '1' } })
-    }
-    runOrFail('node', ['scripts/evidence/e2e.mjs', '--mode', 'live', '--out', join(directory, 'live.json')], 'the live evaluation lane')
-    const budget = runOrFail('node', ['scripts/evidence/budget.mjs', '--json', join(directory, 'budget.json')], 'the budget lane')
-    writeBudgetLane(budget, join(directory, 'budget.json'), identity, runId)
-    runOrFail('node', ['scripts/evidence/negative-controls.mjs', '--json', join(directory, 'negative.json')], 'the negative-control runner')
-    const reproductionArgs = ['tests/acceptance/reproductions/index.mjs', '--json', join(directory, 'reproduce.json')]
-    if (browserRunPath !== null) reproductionArgs.push('--browser-run', browserRunPath)
-    runOrFail('node', reproductionArgs, 'the reproduction runner')
-    const releaseBuild = runOrFail('npm', ['run', 'build'], 'the release build', { env: { DSH_COWORK_SOURCEMAP: '0' } })
-    writeLaneResult({
-      cwd: root,
-      gateId: 'build',
-      runId,
-      identity,
-      command: releaseBuild,
-      results: { commands: [build, releaseBuild] },
-      inputsSha256: hashInputs(root, ['package.json', 'package-lock.json']),
-    })
+    runKeylessLane(directory)
+    runTranscriptLane(passing, directory)
+    const browserRunPath = runBrowserLane(passing, directory)
+    runLiveLane(directory)
+    runBudgetLane(directory, identity, runId)
+    runNegativeLane(directory)
+    runReproductionLane(directory, browserRunPath)
+    runReleaseBuildLane(build, identity, runId)
     await composeReleaseEvidence({ cwd: root, runId, outPath })
   } finally {
     rmSync(directory, { recursive: true, force: true })

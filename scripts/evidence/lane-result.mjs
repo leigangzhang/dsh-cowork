@@ -34,6 +34,9 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/
 /** A SHA-256 hex digest. */
 const SHA256 = /^[0-9a-f]{64}$/
 
+/** The command timestamp fields, in report order. */
+const TIMESTAMP_FIELDS = Object.freeze(['startedAt', 'finishedAt'])
+
 /** A gate id that is also a safe file name. */
 const GATE_ID = /^[a-z0-9][a-z0-9-]*$/
 
@@ -225,9 +228,39 @@ export function laneResultProblems(result, expected = {}) {
   else if (expected.runId !== undefined && value.runId !== expected.runId) problems.push(`runId must be ${expected.runId}`)
   problems.push(...identityProblems(value.identity))
   problems.push(...commandProblems(value.command))
-  if (value.results === null || typeof value.results !== 'object' || Array.isArray(value.results)) problems.push('results must be an object')
+  if (!isPlainObject(value.results)) problems.push('results must be an object')
   problems.push(...inputsProblems(value.inputsSha256))
   return problems
+}
+
+/** Whether a value is a plain object rather than null or an array. */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Whether a value is a full commit SHA. */
+function isCommitSha(value) {
+  return typeof value === 'string' && COMMIT_SHA.test(value)
+}
+
+/** Whether a value is a SHA-256 hex digest. */
+function isSha256(value) {
+  return typeof value === 'string' && SHA256.test(value)
+}
+
+/** Whether a value is an ISO 8601 timestamp. */
+function isIsoTimestamp(value) {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
+
+/**
+ * The messages for the table rows whose predicate failed.
+ *
+ * @param {Array<[boolean, string]>} rows Predicate and message pairs.
+ * @returns {string[]} Failed messages.
+ */
+function failedRows(rows) {
+  return rows.filter(([ok]) => !ok).map(([, message]) => message)
 }
 
 /**
@@ -237,15 +270,12 @@ export function laneResultProblems(result, expected = {}) {
  * @returns {string[]} Problems.
  */
 function identityProblems(identity) {
-  if (identity === null || typeof identity !== 'object' || Array.isArray(identity)) return ['identity must be an object']
-  const value = /** @type {Record<string, unknown>} */ (identity)
-  const problems = []
-  if (typeof value.headSha !== 'string' || !COMMIT_SHA.test(value.headSha)) problems.push('identity.headSha must be a full commit SHA')
-  if (typeof value.diffSha256 !== 'string' || !SHA256.test(value.diffSha256)) problems.push('identity.diffSha256 must be a SHA-256')
-  if (value.artifactSha256 !== null && (typeof value.artifactSha256 !== 'string' || !SHA256.test(value.artifactSha256))) {
-    problems.push('identity.artifactSha256 must be a SHA-256 or null before a build')
-  }
-  return problems
+  if (!isPlainObject(identity)) return ['identity must be an object']
+  return failedRows([
+    [isCommitSha(identity.headSha), 'identity.headSha must be a full commit SHA'],
+    [isSha256(identity.diffSha256), 'identity.diffSha256 must be a SHA-256'],
+    [identity.artifactSha256 === null || isSha256(identity.artifactSha256), 'identity.artifactSha256 must be a SHA-256 or null before a build'],
+  ])
 }
 
 /**
@@ -255,16 +285,16 @@ function identityProblems(identity) {
  * @returns {string[]} Problems.
  */
 function commandProblems(command) {
-  if (command === null || typeof command !== 'object' || Array.isArray(command)) return ['command must be an object']
-  const value = /** @type {Record<string, unknown>} */ (command)
-  const problems = []
-  if (typeof value.command !== 'string' || value.command.trim() === '') problems.push('command.command must be a non-empty string')
-  if (!Number.isInteger(value.exitCode)) problems.push('command.exitCode must be an integer')
-  for (const field of ['startedAt', 'finishedAt']) {
-    const stamp = value[field]
-    if (typeof stamp !== 'string' || Number.isNaN(Date.parse(stamp))) problems.push(`command.${field} must be an ISO timestamp`)
-  }
-  return problems
+  if (!isPlainObject(command)) return ['command must be an object']
+  return [
+    ...failedRows([
+      [typeof command.command === 'string' && command.command.trim() !== '', 'command.command must be a non-empty string'],
+      [Number.isInteger(command.exitCode), 'command.exitCode must be an integer'],
+    ]),
+    ...TIMESTAMP_FIELDS
+      .filter((field) => !isIsoTimestamp(command[field]))
+      .map((field) => `command.${field} must be an ISO timestamp`),
+  ]
 }
 
 /**
@@ -274,9 +304,9 @@ function commandProblems(command) {
  * @returns {string[]} Problems.
  */
 function inputsProblems(inputs) {
-  if (inputs === null || typeof inputs !== 'object' || Array.isArray(inputs)) return ['inputsSha256 must be an object']
+  if (!isPlainObject(inputs)) return ['inputsSha256 must be an object']
   return Object.entries(inputs)
-    .filter(([, digest]) => typeof digest !== 'string' || !SHA256.test(digest))
+    .filter(([, digest]) => !isSha256(digest))
     .map(([path]) => `inputsSha256.${path} must be a SHA-256`)
 }
 
@@ -338,21 +368,6 @@ export function writeLaneResult({
   writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, 'utf8')
   renameSync(temporary, path)
   return { path, result }
-}
-
-/**
- * Read one lane result, or null when the channel did not write one.
- *
- * @param {object} input
- * @param {string} [input.cwd] Repository root.
- * @param {string} input.runId Run id.
- * @param {string} input.gateId Gate id.
- * @returns {object|null} Parsed lane result.
- */
-export function readLaneResult({ cwd = process.cwd(), runId, gateId }) {
-  const path = laneResultPath(cwd, runId, gateId)
-  if (!existsSync(path)) return null
-  return JSON.parse(readFileSync(path, 'utf8'))
 }
 
 /**
