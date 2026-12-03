@@ -87,6 +87,33 @@ export const FAULTS = new Map([
     },
   ],
   [
+    'route-live-unrelated-control',
+    {
+      id: 'route-live-unrelated-control',
+      scenario: 'live-eval-controls',
+      check: 'route-live-unrelated',
+      description: 'The keyless control feeds the route assertion a reuse of the recent topic; the live check must fail without a provider.',
+    },
+  ],
+  [
+    'master-claims-live-control',
+    {
+      id: 'master-claims-live-control',
+      scenario: 'live-eval-controls',
+      check: 'master-claims-live',
+      description: 'The keyless control feeds the claim assertion a background-notification promise; the live check must fail without a provider.',
+    },
+  ],
+  [
+    'artifact-reply-live-control',
+    {
+      id: 'artifact-reply-live-control',
+      scenario: 'live-eval-controls',
+      check: 'artifact-reply-live',
+      description: 'The keyless control feeds the reply assertion a still-queued batch; the live check must fail without a provider.',
+    },
+  ],
+  [
     'inbox-four-kinds',
     {
       id: 'inbox-four-kinds',
