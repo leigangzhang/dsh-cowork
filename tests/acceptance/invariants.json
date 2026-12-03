@@ -621,6 +621,23 @@
             "expectedFailure": "a reviewing work item still counts as in flight"
           },
           "source": "plan"
+        },
+        {
+          "id": "topic-archive-restore-browser",
+          "lane": "browser",
+          "env": "browser",
+          "state": "passing",
+          "description": "已解决主题可以从卡片菜单恢复为活动主题（H11 的可用恢复入口）。",
+          "evidence": [
+            "browser:topic-archive#the resolved topic restores to its original group from the card menu"
+          ],
+          "negativeControl": {
+            "kind": "fault",
+            "fault": "browser-topic-reopen-500",
+            "description": "面板网络让 reopen 返回 500，恢复必须失败并保持已解决分组。",
+            "expectedFailure": "the resolved topic restores to its original group from the card menu"
+          },
+          "source": "homepage"
         }
       ],
       "reproductions": [
@@ -666,6 +683,21 @@
           "source": "homepage",
           "evidence": [
             "tests/acceptance/seams/archive-no-confirmation.test.mjs#archiving a topic with an unmerged work item takes effect in one request with no confirmation or undo"
+          ]
+        },
+        {
+          "id": "topic-archive-undo-browser",
+          "lane": "browser",
+          "env": "browser",
+          "description": "真实 Chromium 点击归档带未合并工作项的主题：一次菜单动作直接生效，没有确认或撤销界面（H11）。R4 交付后删除本行并把同名 browser passing 检查恢复。",
+          "expectedFailure": "no confirmation",
+          "owner": [
+            "R2",
+            "R4"
+          ],
+          "source": "homepage",
+          "evidence": [
+            "browser:topic-archive#archiving a topic with an unmerged work item runs without a confirmation"
           ]
         }
       ]
@@ -763,6 +795,23 @@
           "source": "plan"
         },
         {
+          "id": "inbox-four-kinds-browser",
+          "lane": "browser",
+          "env": "browser",
+          "state": "passing",
+          "description": "真实 Chromium 中，master 主区处理授权、提问、计划、用户评审四类收件箱卡片，每类动作都到达真实面板路由（L3 的正向证据）。",
+          "evidence": [
+            "browser:panel-inbox#all four inbox request kinds are actionable from the master panel"
+          ],
+          "negativeControl": {
+            "kind": "fault",
+            "fault": "browser-inbox-resolve-500",
+            "description": "面板网络让收件箱 resolve 返回 500，第一类卡片无法改变状态，四类检查必须失败。",
+            "expectedFailure": "all four inbox request kinds are actionable from the master panel"
+          },
+          "source": "plan"
+        },
+        {
           "id": "inbox-actor",
           "lane": "seam",
           "env": "default",
@@ -787,6 +836,20 @@
           "source": "plan",
           "evidence": [
             "tests/acceptance/seams/inbox-actor.test.mjs#a card resolved from another topic is refused with 403 inbox/not-member"
+          ]
+        },
+        {
+          "id": "inbox-actor-browser",
+          "lane": "browser",
+          "env": "browser",
+          "description": "主区停在另一个活动会话时，收件箱卡片以该会话身份提交，真实面板返回 403 inbox/not-member 且卡片保持 pending（L3）。R10 交付后删除本行并恢复同名 browser passing 检查。",
+          "expectedFailure": "inbox/not-member",
+          "owner": [
+            "R10"
+          ],
+          "source": "plan",
+          "evidence": [
+            "browser:panel-inbox#an inbox card opened from another active session is refused with inbox/not-member"
           ]
         }
       ]
@@ -813,15 +876,14 @@
         "ui",
         "nonfunctional"
       ],
-      "status": "unverified",
-      "nextAction": "V7 提供 refreshMs 浏览器样本后，由 INV-UI-2 owner（R11）把 blocked 改为可测量；在此之前不把 API 耗时当刷新预算。",
+      "status": "violated",
       "checks": [
         {
           "id": "panel-live-refresh",
           "lane": "browser",
-          "env": "default",
+          "env": "browser",
           "state": "missing",
-          "description": "主题和收件箱的变化无需手动刷新即可出现（L7）。刷新时限的 budget 检查由 R11 确定数字后加入。",
+          "description": "主题和收件箱的变化无需手动刷新即可出现（L7）。R11 交付后删除同名 reproduction 并把本行恢复为 passing；刷新时限的 budget 检查由 R11 确定数字后加入。",
           "evidence": [],
           "source": "livetest"
         },
@@ -838,7 +900,22 @@
           "targetMs": 2000
         }
       ],
-      "reproductions": []
+      "reproductions": [
+        {
+          "id": "panel-live-refresh-browser",
+          "lane": "browser",
+          "env": "browser",
+          "description": "另一个活动会话写入收件箱状态后，当前主区在 3 秒观察窗内仍显示旧状态，只能切换会话或手动刷新才更新（L7）。R11 交付后删除本行并恢复 panel-live-refresh 为 passing。",
+          "expectedFailure": "no auto refresh",
+          "owner": [
+            "R11"
+          ],
+          "source": "plan",
+          "evidence": [
+            "browser:panel-refresh#the panel does not show another session change without a manual refresh"
+          ]
+        }
+      ]
     },
     {
       "id": "INV-COMM-1",

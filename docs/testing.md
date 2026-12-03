@@ -32,11 +32,11 @@ Promises live in the [invariant catalog](../tests/acceptance/invariants.json): s
 
 ## Coverage contract
 
-Coverage discovery is mechanical: `npm run check` requires a reviewed floor for every non-blocked browser-owned TSX in [coverage-browser-floors.json](../tools/coverage-browser-floors.json) and a keyless scenario or reviewed debt entry for every public surface.
+Coverage discovery is mechanical: `npm run check` requires a floor for every non-blocked browser-owned TSX in [coverage-browser-floors.json](../tools/coverage-browser-floors.json) and a keyless scenario or debt entry for every public surface.
 
 `npm run coverage:gaps -- --base <verified-base>` reuses reports whose gate-artifact identity matches, otherwise runs the layered lane, then prints changed uncovered lines and public keys absent from scenario `covers`. It writes only gitignored data; heavy posts the bounded report observationally ([runbook](heavy-runner.md)).
 
-A new interactive surface names its browser scenario in the owning test or review evidence. Review judges meaning, controls, mocks, and unrun lanes. Docs-only changes are exempt; every other PR needs a head-bound `heavy-gate`.
+A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only changes are exempt; every other PR needs a head-bound `heavy-gate`.
 
 ## Commands
 
@@ -76,25 +76,25 @@ Every owner-mapped unit module must be at 100% line coverage; the reviewed debt 
 
 The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible. [coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins that.
 
-`test:coverage:layered` rebuilds `lib/`, binds both lanes to one `gate-artifact`, and rejects missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation. Standalone `test:browser` is diagnostic.
+`test:coverage:layered` rebuilds `lib/`, binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation. Standalone `test:browser` is diagnostic.
 
-`lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; no source hash detects a stale build.
+`lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; no hash detects a stale build.
 
-`test:host-smoke` uses a temporary `DSH_HOME`, npm cache, and port. Missing `dsh` skips; `DSH_HOST_SMOKE_STRICT=1` is fatal.
+`test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips, `DSH_HOST_SMOKE_STRICT=1` is fatal.
 
-`test:e2e` packs `lib/`, boots a temporary host against a scripted provider, and drives real sessions, tools, and panel routes; temporary paths are removed in `finally`, and `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are a static ledger; `--fault <id>` expects the named check to fail, and `verify:negative` runs every control. `--mode live` needs `DEEPSEEK_API_KEY`, `DEEPSEEK_MODE`, and `DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three real-provider trials; the ledger records model/effort, tokens, latency, cost, and external state, and a below-threshold scenario fails. Live controls replay the same assertion keyless. `npm run test:e2e:bash` is observational.
+`test:e2e` packs `lib/`, boots a temporary host against a scripted provider, and drives real sessions, tools, and panel routes; temporary paths are removed in `finally`; `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are a static ledger; `--fault <id>` expects the named check to fail, and `verify:negative` runs every control. `--mode live` needs `DEEPSEEK_API_KEY`, `DEEPSEEK_MODE`, and `DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three real-provider trials; the ledger records model/effort, tokens, latency, cost, and external state; a below-threshold scenario fails. Live controls replay the same assertion keyless.
 
-`transcripts:check` boots one throwaway host, creates a session per preset, and compares captured prompt hash/length, tool names, and schema hashes with [snapshots.json](../tests/acceptance/transcripts/snapshots.json); drift fails until `transcripts:record --decision <path> --reason <text>` accepts it. Captures normalize the temporary repository path and wall-clock timestamps; everything else is compared byte for byte. A missing `dsh` fails the command.
+`transcripts:check` boots a host, creates a session per preset, and compares prompt hash/length, tool names, and schema hashes with [snapshots.json](../tests/acceptance/transcripts/snapshots.json); drift fails until `transcripts:record --decision <path> --reason <text>` accepts it. Captures normalize the temporary repository path and wall-clock timestamps; everything else is compared byte for byte. A missing `dsh` fails the command.
 
-`test:browser` packs the same artifact, opens the real right sidebar in one Chromium context, and removes every path in `finally`. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` makes either fatal, and page errors fail the run.
+`test:browser` packs the same artifact and drives the real right sidebar in one Chromium context and cleans up in `finally`. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, `reproduce` matches browser reproductions, and `evidence:record` writes the browser rows into release.json; timing samples stay in the run file.
 
 ## Determinism
 
-- No fixed waits (`setTimeout`, `sleep`) for readiness: wait on state or a bounded retry. Host smoke waits for the printed URL; the browser lane waits for selectors or responses.
+- No fixed waits (`setTimeout`, `sleep`) for readiness: wait on state or a bounded retry. Host smoke and the browser lane wait on printed URLs, selectors, or responses.
 - Tests use temporary paths and remove them, and pass their own cache and `DSH_HOME`. Never write into `~/.dsh` or a real profile.
-- Coverage merging is a set union, so process order does not affect the result; the guard requires identical merged LCOV from a two-file collection.
-- Line attribution is proven: the loader is strip-only and a fixture with one executed and one unexecuted line stays exact.
-- Every guard needs a negative control: `npm run check:self-test` must show synthetic violations go red, including coverage gaps, regressions, stale improvements, lanes, identities, and the browser mapper's unexecuted line. Every `passing` check declares one that `npm run verify:negative` executes.
+- Coverage merging is a set union; the guard requires identical LCOV.
+- Line attribution is exact: the loader is strip-only and a two-line fixture proves it.
+- Every guard needs a negative control: `check:self-test` must show synthetic violations go red, including coverage gaps, regressions, stale improvements, lanes, identities, and the browser mapper's unexecuted line. Every `passing` check declares one that `verify:negative` executes.
 - Structural guards carry theirs in the owning test: [architecture](../tests/guards/architecture.test.mjs) feeds a bad graph, [typecheck-policy](../tests/guards/typecheck-policy.test.mjs) rejects an unused local and parameter, and [source-budget](../tests/guards/source-budget.test.mjs) computes violations from synthetic entries.
 
 ## Blocking and observational lanes
@@ -104,7 +104,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 ## Flake policy
 
-A flaky test is not fixed by a longer timeout, retry, or weaker assertion: find the state dependency and synchronize on it. Only a transient provider failure may be retried there.
+A flaky test is not fixed by a longer timeout, retry, or weaker assertion: find the state dependency and synchronize on it. Only a transient provider failure may be retried.
 
 ## Evidence per change
 

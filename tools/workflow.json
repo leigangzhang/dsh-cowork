@@ -101,7 +101,9 @@
         "scripts/evidence/client-coverage.mjs",
         "scripts/evidence/dsh-host-session.mjs",
         "scripts/evidence/evidence-sanitize.mjs",
-        "tools/coverage-gaps.mjs"
+        "tools/coverage-gaps.mjs",
+        "tools/invariant-checks.mjs",
+        "tools/verify-invariants.mjs"
       ],
       "evidence": [
         "npm run build",
@@ -250,6 +252,7 @@
         "tests/acceptance/transcripts/**",
         "tests/acceptance/properties/**",
         "scripts/evidence/transcripts.mjs",
+        "tests/browser/**",
         "scripts/evidence/budget.mjs",
         "tests/e2e/scenarios/live-*.mjs"
       ],
@@ -257,6 +260,7 @@
         "npm run check",
         "npm run check:self-test",
         "npm test",
+        "npm run test:browser",
         "npm run verify:negative",
         "npm run reproduce",
         "npm run transcripts:check",

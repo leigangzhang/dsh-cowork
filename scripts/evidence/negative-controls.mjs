@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUDGET_FAULTS } from './budget.mjs'
 import { FAULTS } from '../../tests/e2e/support/faults.mjs'
+import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
 import { ACCEPTANCE_ROOT, parseAcceptanceArgs, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
 
@@ -79,8 +80,9 @@ function unitControl(row) {
  * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
  */
 function faultControl(row) {
-  const runner = row.check.lane === 'transcript' ? transcriptFaultControl : e2eFaultControl
-  return runner(row)
+  if (row.check.lane === 'transcript') return transcriptFaultControl(row)
+  if (row.check.lane === 'browser') return browserFaultControl(row)
+  return e2eFaultControl(row)
 }
 
 /**
@@ -96,6 +98,37 @@ function e2eFaultControl(row) {
   if (fault === undefined) throw new Error(`${checkId}: fault ${faultId} is not registered`)
   const expectedFailure = row.check.negativeControl.expectedFailure
   const { exitCode, output } = run('node', ['scripts/evidence/e2e.mjs', '--fault', faultId])
+  const marker = `EXPECTED-FAILURE ${fault.scenario}:`
+  const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
+  const matched = faultMatched(exitCode, markerLine, expectedFailure)
+  return {
+    id: checkId,
+    lane: row.check.lane,
+    passed: matched,
+    expectedFailure,
+    evidence: matched
+      ? `${markerLine.trim()} (exit ${String(exitCode)})`
+      : `exit=${String(exitCode)}; expected a non-zero run with ${JSON.stringify(marker)} and ${JSON.stringify(expectedFailure)}; output tail: ${output.slice(-1500)}`,
+  }
+}
+
+/**
+ * Execute one browser fault control.
+ *
+ * The faulted Chromium run must exit non-zero and print
+ * `EXPECTED-FAILURE <scenario>:` naming the check the fault breaks; a run that
+ * failed at another check proves nothing about this one.
+ *
+ * @param {{ invariant: string, check: object }} row Passing check row.
+ * @returns {{ id: string, lane: string, passed: boolean, expectedFailure: string, evidence: string }} Control result.
+ */
+function browserFaultControl(row) {
+  const checkId = row.check.id
+  const faultId = row.check.negativeControl.fault
+  const fault = BROWSER_FAULTS.get(faultId)
+  if (fault === undefined) throw new Error(`${checkId}: browser fault ${faultId} is not registered`)
+  const expectedFailure = row.check.negativeControl.expectedFailure
+  const { exitCode, output } = run('node', ['scripts/evidence/browser-panel.mjs', '--fault', faultId], { timeoutMs: 900_000 })
   const marker = `EXPECTED-FAILURE ${fault.scenario}:`
   const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
   const matched = faultMatched(exitCode, markerLine, expectedFailure)

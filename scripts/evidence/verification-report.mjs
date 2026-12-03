@@ -333,6 +333,89 @@ function e2eEvidence(passing) {
 }
 
 /**
+ * The scenario a named browser evidence reference selects.
+ *
+ * @param {string} checkId Owning check id for messages.
+ * @param {string} ref `browser:<scenario>#<check>` reference.
+ * @returns {{ scenario: string, check: string }} Its parts.
+ */
+function browserRefParts(checkId, ref) {
+  const parsed = /^browser:([^#]+)#(.+)$/.exec(ref)
+  if (parsed === null) throw new Error(`${checkId}: evidence ${ref} is not an exact browser reference`)
+  return { scenario: parsed[1], check: parsed[2] }
+}
+
+/**
+ * The measured rows of one browser scenario's cited checks.
+ *
+ * @param {string} checkId Owning check id.
+ * @param {string[]} refs Reported evidence refs.
+ * @param {Map<string, object>} byScenario Scenario results by id.
+ * @returns {Array<{ id: string, row: object }>} Measured rows.
+ */
+function browserRowsForCheck(checkId, refs, byScenario) {
+  return refs.map((ref) => {
+    const { scenario, check } = browserRefParts(checkId, ref)
+    const result = byScenario.get(scenario)
+    if (result === undefined) throw new Error(`${checkId}: browser scenario ${scenario} did not run`)
+    const recorded = result.checks.find((entry) => entry.name === check)
+    if (recorded === undefined) throw new Error(`${checkId}: browser scenario ${scenario} recorded no check named ${JSON.stringify(check)}`)
+    if (!recorded.passed) throw new Error(`${checkId}: browser check ${ref} failed: ${String(recorded.detail)}`)
+    return { id: checkId, row: { passed: true, evidence: `${ref} passed in the measured browser lane` } }
+  })
+}
+
+/**
+ * The browser lane run that measured the passing browser checks.
+ *
+ * The run file is kept until the reproduction runner has reused it: the
+ * browser reproductions cite the same named checks, so a second Chromium run
+ * would measure the same behaviour twice.
+ *
+ * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
+ * @returns {{ results: Map<string, { passed: boolean, evidence: string }>, commands: object[], runPath: string | null, cleanup: () => void }} Results, commands, and the reusable run file.
+ */
+/** Run the browser lane and return its command record and parsed run file. */
+function runBrowserMeasurement(outPath) {
+  const command = runOrFail('node', ['scripts/evidence/browser-panel.mjs', '--json', outPath], 'the browser lane', { env: { DSH_BROWSER_STRICT: '1' } })
+  return { command, summary: JSON.parse(readFileSync(outPath, 'utf8')) }
+}
+
+/** Every passing browser check's measured row, keyed by check id. */
+function browserRowResults(rows, byScenario) {
+  const results = new Map()
+  for (const row of rows) {
+    for (const { id, row: measured } of browserRowsForCheck(row.check.id, row.check.evidence, byScenario)) results.set(id, measured)
+  }
+  return results
+}
+
+/**
+ * The browser lane run that measured the passing browser checks.
+ *
+ * The run file is kept until the reproduction runner has reused it: the
+ * browser reproductions cite the same named checks, so a second Chromium run
+ * would measure the same behaviour twice.
+ *
+ * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
+ * @returns {{ results: Map<string, { passed: boolean, evidence: string }>, commands: object[], runPath: string | null, cleanup: () => void }} Results, commands, and the reusable run file.
+ */
+function browserEvidence(passing) {
+  const rows = passing.filter((row) => row.check.lane === 'browser')
+  if (rows.length === 0) return { results: new Map(), commands: [], runPath: null, cleanup: () => {} }
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-evidence-browser-'))
+  const outPath = join(directory, 'run.json')
+  try {
+    const { command, summary } = runBrowserMeasurement(outPath)
+    const byScenario = new Map(summary.scenarios.map((scenario) => [scenario.id, scenario]))
+    return { results: browserRowResults(rows, byScenario), commands: [command], runPath: outPath, cleanup: () => rmSync(directory, { recursive: true, force: true }) }
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true })
+    throw error
+  }
+}
+
+/**
  * The transcript capture that measured the passing transcript checks.
  *
  * @param {Array<{ invariant: object, check: object }>} passing Catalog passing checks.
@@ -502,11 +585,13 @@ function negativeEvidence() {
  *
  * @returns {{ results: Map<string, object>, commands: object[] }} Results by reproduction id.
  */
-function reproductionEvidence() {
+function reproductionEvidence(browserRunPath) {
   const directory = mkdtempSync(join(tmpdir(), 'cowork-evidence-repro-'))
   const outPath = join(directory, 'reproduce.json')
   try {
-    const command = runOrFail('node', ['tests/acceptance/reproductions/index.mjs', '--json', outPath], 'the reproduction runner')
+    const args = ['tests/acceptance/reproductions/index.mjs', '--json', outPath]
+    if (browserRunPath !== null) args.push('--browser-run', browserRunPath)
+    const command = runOrFail('node', args, 'the reproduction runner')
     const report = JSON.parse(readFileSync(outPath, 'utf8'))
     const results = new Map(report.reproductions.map((reproduction) => [reproduction.id, reproduction]))
     return { results, commands: [command] }
@@ -520,7 +605,7 @@ function reproductionEvidence() {
  *
  * @param {object} invariant The owning invariant.
  * @param {object} check The catalog check.
- * @param {{ units: Map<string, object>, e2e: Map<string, object>, transcripts: Map<string, object>, controls: Map<string, object> }} measured Measured rows.
+ * @param {{ units: Map<string, object>, e2e: Map<string, object>, browser: Map<string, object>, transcripts: Map<string, object>, controls: Map<string, object> }} measured Measured rows.
  * @returns {object} The report row.
  */
 function composeCheckRow(invariant, check, measured) {
@@ -548,7 +633,7 @@ function composeCheckRow(invariant, check, measured) {
  * runner.
  *
  * @param {object} check Catalog check.
- * @param {{ units: Map<string, object>, e2e: Map<string, object>, transcripts: Map<string, object> }} measured Measured rows.
+ * @param {{ units: Map<string, object>, e2e: Map<string, object>, browser: Map<string, object>, transcripts: Map<string, object> }} measured Measured rows.
  * @returns {{ passed: boolean, evidence: string }} The measured result.
  */
 /** Which measured map owns each lane's passing rows. */
@@ -556,6 +641,7 @@ const MEASURED_LANE = {
   unit: 'units',
   seam: 'units',
   'keyless-e2e': 'e2e',
+  browser: 'browser',
   transcript: 'transcripts',
   live: 'live',
   budget: 'budgets',
@@ -588,6 +674,7 @@ function assertedControl(controls, checkId) {
  * @param {object[]} input.commands Command records.
  * @param {Map<string, object>} input.units Unit evidence results.
  * @param {Map<string, object>} input.e2e Keyless E2E evidence results.
+ * @param {Map<string, object>} input.browser Browser-lane evidence results.
  * @param {Map<string, object>} input.transcripts Transcript claim results.
  * @param {Map<string, object>} input.live Live trial results.
  * @param {Map<string, object>} input.budgets Budget metric results.
@@ -597,10 +684,10 @@ function assertedControl(controls, checkId) {
  * @param {object} input.budgetSection Budget section written by the budget lane.
  * @returns {object} The release report.
  */
-function composeReport({ catalog, identity, commands, units, e2e, transcripts, live, budgets, controls, reproductions, liveSection, budgetSection }) {
+function composeReport({ catalog, identity, commands, units, e2e, browser, transcripts, live, budgets, controls, reproductions, liveSection, budgetSection }) {
   const checks = catalog.invariants.flatMap((invariant) => invariant.checks
     .filter((check) => check.state === 'passing')
-    .map((check) => composeCheckRow(invariant, check, { units, e2e, transcripts, live, budgets, controls })))
+    .map((check) => composeCheckRow(invariant, check, { units, e2e, browser, transcripts, live, budgets, controls })))
   const reproductionsRows = catalog.invariants.flatMap((invariant) => (invariant.reproductions ?? []).map((reproduction) => {
     const measured = reproductions.get(reproduction.id)
     if (measured === undefined) throw new Error(`${reproduction.id}: no reproduction result was measured`)
@@ -643,10 +730,19 @@ async function record(outPath) {
   const passing = catalog.invariants.flatMap((invariant) => invariant.checks
     .filter((check) => check.state === 'passing')
     .map((check) => ({ invariant, check })))
-  // The release workflow builds with the same mode; recording from another
-  // build would produce an artifact digest that verify:evidence can never see
-  // again on the tag.
-  const build = runOrFail('npm', ['run', 'build'], 'the release build', { env: { DSH_COWORK_SOURCEMAP: '0' } })
+  // The browser lane maps its coverage through lib/client.js.map, so the
+  // measurement build keeps sourcemaps. The packed artifact is rebuilt in the
+  // release mode afterwards, which is what verify:evidence re-packs on the tag.
+  const build = runOrFail('npm', ['run', 'build'], 'the evidence build')
+  const unit = unitEvidence(passing)
+  const e2e = e2eEvidence(passing)
+  const transcripts = transcriptEvidence(passing)
+  const browserLane = browserEvidence(passing)
+  const live = await liveEvidence(passing)
+  const budget = await budgetEvidence(passing)
+  const negative = negativeEvidence()
+  const reproduction = reproductionEvidence(browserLane.runPath)
+  const releaseBuild = runOrFail('npm', ['run', 'build'], 'the release build', { env: { DSH_COWORK_SOURCEMAP: '0' } })
   const head = headSha()
   const identity = {
     headSha: head,
@@ -656,49 +752,49 @@ async function record(outPath) {
     artifactSha256: packArtifact().artifactSha256,
     catalogSha256: await catalogSha256(join(root, 'tests/e2e')),
   }
-  const unit = unitEvidence(passing)
-  const e2e = e2eEvidence(passing)
-  const transcripts = transcriptEvidence(passing)
-  const live = await liveEvidence(passing)
-  const budget = await budgetEvidence(passing)
-  const negative = negativeEvidence()
-  const reproduction = reproductionEvidence()
   const commands = [
     build,
     ...unit.commands,
     ...e2e.commands,
     ...transcripts.commands,
+    ...browserLane.commands,
     ...live.commands,
     ...budget.commands,
     ...negative.commands,
     ...reproduction.commands,
+    releaseBuild,
   ]
-  const report = composeReport({
-    catalog,
-    identity,
-    commands,
-    units: unit.results,
-    e2e: e2e.results,
-    transcripts: transcripts.results,
-    live: live.results,
-    budgets: budget.results,
-    controls: negative.results,
-    reproductions: reproduction.results,
-    liveSection: live.live,
-    budgetSection: budget.budgets,
-  })
-  const problems = releaseEvidenceProblems({
-    report,
-    catalog,
-    packageVersion: readJson('package.json').version,
-    mode: 'structure',
-  })
-  if (problems.length > 0) throw new Error(`the recorded report is not valid:\n${problems.join('\n')}`)
-  const target = resolve(root, outPath)
-  mkdirSync(dirname(target), { recursive: true })
-  writeFileSync(target, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
-  console.log(`RECORDED ${outPath}`)
-  console.log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
+  try {
+    const report = composeReport({
+      catalog,
+      identity,
+      commands,
+      units: unit.results,
+      e2e: e2e.results,
+      browser: browserLane.results,
+      transcripts: transcripts.results,
+      live: live.results,
+      budgets: budget.results,
+      controls: negative.results,
+      reproductions: reproduction.results,
+      liveSection: live.live,
+      budgetSection: budget.budgets,
+    })
+    const problems = releaseEvidenceProblems({
+      report,
+      catalog,
+      packageVersion: readJson('package.json').version,
+      mode: 'structure',
+    })
+    if (problems.length > 0) throw new Error(`the recorded report is not valid:\n${problems.join('\n')}`)
+    const target = resolve(root, outPath)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+    console.log(`RECORDED ${outPath}`)
+    console.log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
+  } finally {
+    browserLane.cleanup()
+  }
 }
 
 /**

@@ -36,9 +36,10 @@ import {
   rule,
   ruleProblems,
 } from './invariant-rules.mjs'
-import { rowsProblems } from './invariant-checks.mjs'
+import { rowsProblems, uiBrowserEvidenceProblems } from './invariant-checks.mjs'
 import { computedInvariantStatus } from './invariant-evidence.mjs'
 import {
+  browserJourneyProblems,
   coreJourneyEvidenceProblems,
   coverageProblems,
   environmentProblems,
@@ -346,6 +347,7 @@ function invariantBodyProblems(invariant, ids) {
   ])
   addProblems(problems, checksShapeProblems(invariant))
   addProblems(problems, rowsProblems(invariant.id, invariant, ids))
+  addProblems(problems, uiBrowserEvidenceProblems(invariant.id, invariant))
   addProblems(problems, invariantReferenceProblems(invariant, ids))
   const sources = isStringArray(invariant.sources) ? invariant.sources : []
   const owner = isStringArray(invariant.owner) ? invariant.owner : []
@@ -525,6 +527,18 @@ function scenarioEnvironments(manifest) {
 }
 
 /**
+ * The environment each browser manifest scenario declares.
+ *
+ * @param {object} manifest Parsed `tests/browser/manifest.json`.
+ * @returns {Map<string, string>} Scenario id to environment id.
+ */
+function browserScenarioEnvironments(manifest) {
+  return new Map((manifest?.scenarios ?? [])
+    .filter((scenario) => scenario?.id !== undefined && scenario?.env !== undefined)
+    .map((scenario) => [scenario.id, scenario.env]))
+}
+
+/**
  * The manifest's live-model scenario ids.
  *
  * @param {unknown} manifest Parsed `tests/e2e/manifest.json`.
@@ -575,6 +589,10 @@ function invariantsProblems(invariants, ids) {
  * @param {(path: string) => string} input.readText Repo-relative file reader.
  * @param {Map<string, { names: Map<string, number>, problems: string[] }>} input.scenarioChecks Static check ledger by keyless scenario id.
  * @param {Map<string, { scenario: string, check: string }>} input.faults Registered keyless E2E faults.
+ * @param {object} [input.browserManifest] Parsed `tests/browser/manifest.json`.
+ * @param {Map<string, { names: Map<string, number>, problems: string[] }>} [input.browserChecks] Browser scenario static ledgers.
+ * @param {string[]} [input.browserLedgerProblems] Problems found while scanning browser scenario modules.
+ * @param {Map<string, { scenario: string, check: string }>} [input.browserFaults] Registered browser faults.
  * @param {Map<string, { metric: string }>} [input.budgetFaults] Registered over-budget faults.
  * @param {Map<string, number>} [input.transcriptClaims] Transcript claim counts by `suite#claim`.
  * @param {Map<string, { suite: string, claim: string, description: string }>} [input.transcriptFaults] Registered transcript faults.
@@ -596,6 +614,10 @@ export function invariantCatalogProblems({
   scenarioChecks,
   scenarioLedgerProblems = [],
   faults,
+  browserManifest = null,
+  browserChecks = new Map(),
+  browserLedgerProblems = [],
+  browserFaults = new Map(),
   budgetFaults = new Map(),
   transcriptClaims = new Map(),
   transcriptFaults = new Map(),
@@ -603,13 +625,14 @@ export function invariantCatalogProblems({
   rawTexts = [],
 }) {
   const env = environmentProblems(environments, fileExists, readText)
-  const problems = addProblems([...env.problems], [...scenarioLedgerProblems, ...rawTextProblems(rawTexts)])
+  const problems = addProblems([...env.problems], [...scenarioLedgerProblems, ...browserLedgerProblems, ...rawTextProblems(rawTexts)])
   if (!catalogShape(catalog)) {
     return addProblems(problems, [`invariants: formatVersion must be ${FORMAT_VERSION} and invariants an array`])
   }
   const invariantById = byId(catalog.invariants)
   const journeyById = byId(journeyList(journeys))
   addProblems(problems, manifestJourneyProblems(manifest, new Set(journeyById.keys())))
+  addProblems(problems, browserJourneyProblems(browserManifest, new Set(journeyById.keys())))
   const ctx = {
     keylessIds: keylessScenarioIds(manifest),
     liveIds: liveScenarioIds(manifest),
@@ -617,6 +640,10 @@ export function invariantCatalogProblems({
     scenarioChecks,
     budgetChecks: budgetChecks(catalog),
     faults,
+    browserIds: new Set((browserManifest?.scenarios ?? []).map((scenario) => scenario.id)),
+    browserEnvs: browserScenarioEnvironments(browserManifest),
+    browserChecks,
+    browserFaults,
     budgetFaults,
     transcriptClaims,
     transcriptFaults,

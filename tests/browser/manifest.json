@@ -1,0 +1,200 @@
+{
+  "formatVersion": 1,
+  "env": "browser",
+  "scenarios": [
+    {
+      "id": "panel-topic",
+      "module": "tests/browser/scenarios/panel-topic.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-TOPIC",
+        "J-PANEL"
+      ],
+      "summary": "The real panel groups the seeded topics into blocked, running, idle, and resolved; its card menu keeps focus through Escape, Tab, and pointer dismissal; archive and restore move the card with an optimistic receipt; a failed archive or restore rolls the card back with a failed receipt; the overview error retries into the full list; the activity and memory tabs render their placeholders.",
+      "covers": [
+        "route:/api/cowork.overview GET",
+        "route:/api/cowork.topic.resolve POST",
+        "route:/api/cowork.topic.reopen POST",
+        "group:blocked",
+        "group:running",
+        "group:idle",
+        "group:resolved",
+        "keyboard:card-menu"
+      ]
+    },
+    {
+      "id": "panel-layout",
+      "module": "tests/browser/scenarios/panel-layout.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-PANEL"
+      ],
+      "summary": "The panel reports the wide sidebar width, switches to the narrow layout through the real 分栏 action, and offers the narrow inbox focus pane.",
+      "covers": [
+        "layout:wide",
+        "layout:narrow",
+        "layout:inbox-focus"
+      ]
+    },
+    {
+      "id": "panel-inbox",
+      "module": "tests/browser/scenarios/panel-inbox.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-INBOX",
+        "J-PANEL"
+      ],
+      "summary": "The master main area resolves all four inbox request kinds, keeps the card pending with an error receipt after a failed write, keeps failed note opens visible, and another active session's resolve is refused with inbox/not-member (L3).",
+      "covers": [
+        "inbox:authorization",
+        "inbox:question",
+        "inbox:plan",
+        "inbox:user-review",
+        "route:/api/cowork.inbox GET",
+        "route:/api/cowork.inbox.resolve POST",
+        "route:/api/cowork.inbox.open POST",
+        "error:inbox-resolve",
+        "error:inbox-open"
+      ]
+    },
+    {
+      "id": "panel-refresh",
+      "module": "tests/browser/scenarios/panel-refresh.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-PANEL"
+      ],
+      "summary": "A master session resolves an inbox card while the visible main area stands in a second active session; the API reports the new status, the card keeps the stale status for the observation window, and the overview/inbox route timings are recorded for V8 (L7).",
+      "covers": [
+        "refresh:topic",
+        "refresh:inbox",
+        "timing:overviewMs",
+        "timing:inboxMs",
+        "route:/api/cowork.inbox.resolve POST"
+      ]
+    },
+    {
+      "id": "topic-archive",
+      "module": "tests/browser/scenarios/topic-archive.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-TOPIC",
+        "J-WORK-ITEM"
+      ],
+      "summary": "One card-menu action archives a topic that still owns a reviewing work item with no confirmation or undo surface (H11), and the resolved card restores to its active group from the same menu.",
+      "covers": [
+        "route:/api/cowork.topic.resolve POST",
+        "route:/api/cowork.topic.reopen POST",
+        "topic-status:resolved",
+        "work-item:reviewing"
+      ]
+    },
+    {
+      "id": "work-item-session",
+      "module": "tests/browser/scenarios/work-item-session.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-WORK-ITEM",
+        "J-ARTIFACT"
+      ],
+      "summary": "The work-item view tab registers and disposes with the host tab strip; cross-session previews stay read-only until opened in the owning session; a blank or unknown owner session reports its failure with a retry; the rail projects counts, folds, search, thread levels, a persisted width grip, and draft retention.",
+      "covers": [
+        "tab:work-items",
+        "rail:comments",
+        "layout:rail-grip",
+        "session:cross-preview"
+      ]
+    },
+    {
+      "id": "work-item-core",
+      "module": "tests/browser/scenarios/work-item-core.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-WORK-ITEM",
+        "J-ARTIFACT"
+      ],
+      "summary": "The read-only comment chain persists one anchored comment through resolve and reopen; the Markdown reading surface renders blocks, pins, selection annotate, drafts, frontmatter, and the large-file fallback; the typed viewers render diagram, HTML, canvas, and the unsupported fallback; the source view annotates lines and keeps its place across the reading/source switch.",
+      "covers": [
+        "markdown:reading",
+        "markdown:annotate",
+        "viewer:types",
+        "viewer:source"
+      ]
+    },
+    {
+      "id": "work-item-edit",
+      "module": "tests/browser/scenarios/work-item-edit.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-WORK-ITEM",
+        "J-ARTIFACT"
+      ],
+      "summary": "Live project events update the rail and attachments without a reload; the editor saves, reports a real overlapping conflict, and reloads the latest file; drafts survive mode switches; failed stream, reply, upload, and save paths keep their receipts and roll back.",
+      "covers": [
+        "editor:save",
+        "editor:conflict",
+        "comment:reply",
+        "attachment:upload",
+        "sse:artifact-events"
+      ]
+    },
+    {
+      "id": "work-item-viewer",
+      "module": "tests/browser/scenarios/work-item-viewer.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-WORK-ITEM",
+        "J-ARTIFACT"
+      ],
+      "summary": "Keyboard Tab/Enter/Escape with a visible ring, the narrow layout, comment pagination, the rebind form, the published attachment evidence with fit/zoom, and the responsive viewport matrix run against the seeded project.",
+      "covers": [
+        "keyboard:work-item",
+        "layout:narrow",
+        "pagination:comments",
+        "attachment:preview",
+        "layout:responsive"
+      ]
+    },
+    {
+      "id": "panel-filter",
+      "module": "tests/browser/scenarios/panel-filter.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-PANEL"
+      ],
+      "summary": "The per-session topic filter stores its selection in session storage and names the selected topic in the narrow inbox header.",
+      "covers": [
+        "filter:topic",
+        "storage:sessionStorage"
+      ]
+    },
+    {
+      "id": "panel-recovery",
+      "module": "tests/browser/scenarios/panel-recovery.mjs",
+      "phase": "after-reload",
+      "env": "browser",
+      "journeys": [
+        "J-PANEL",
+        "J-WORK-ITEM"
+      ],
+      "summary": "A real reload restores the stored topic filter, the work item, its comment and its resolved flag; switching to another workspace session shows that project with a master breadcrumb; a session without a Cowork project renders the empty surface.",
+      "covers": [
+        "reload:filter",
+        "reload:work-item",
+        "session:switch",
+        "session:breadcrumb",
+        "project:empty"
+      ]
+    }
+  ]
+}
