@@ -201,6 +201,24 @@ flowchart LR
 
 ## 4. 分阶段流程
 
+### 4.0 唯一交付顺序（V0.4）
+
+一次改动只走这一条顺序；[PLAN-V0.4](PLAN-V0.4.md) 的 E4 会把它收拢为聚合命令，在那之前用下面的现有命令。
+
+1. **静态检查组。** 依次运行 `npm run check`、`npm run check:self-test`、`npm run fallow:health`、`npm run fallow:audit`、`npm run invariant-delta -- --base <verified-base>`。静态组不通过时不进入构建或宿主通道。
+2. **受影响通道。** 按 §4.3 与 [testing.md](testing.md) 从改动路径选出通道，同一 HEAD 上每条只运行一次。
+3. **开 PR。** 本地检查全绿后推送并创建 PR，正文按 §4.4。
+4. **独立评审。** PR 创建后立即派发（§4.6），不等用户提醒。
+5. **修复。** 只按 finding 修复；每轮修复后重跑被影响的检查，同一个 HEAD 上已绿的通道不重复运行。
+6. **只录一次证据。** 评审通过且全部检查在最终 HEAD 上通过后，在干净工作树运行一次 `npm run evidence:record`；录制前的重复运行不产生新证据。
+7. **delta 确认。** 提交证据会改变 HEAD：确认这次提交只改 `tests/acceptance/evidence/`，在最终 HEAD 上重跑 `npm run invariant-delta -- --base <verified-base>`，并在新 HEAD 上重新记录 `review-verdict:v2`；录制前的评审不覆盖证据提交。
+
+**并行。** 默认串行，串行总是安全的。并行只在 [PLAN-V0.4 §6.2](PLAN-V0.4.md#62-波次与合并顺序) 的波次内、文件所有权不相交时允许：开工即从同一个 `main` HEAD 建独立 worktree；合并顺序在开工前写进每个交接的 `## 并行与合并顺序`；后合并者在前一个合并后 rebase，并推迟录制。波次表与文件所有权以 PLAN-V0.4 为准，不复制。
+
+**等待。** 预计超过 2 分钟的等待不得用 `sleep` 轮询。评审交给 AgentTeams 或 subagent，当前会话结束本轮，等消息唤醒；CI 交给一次后台 `gh run watch <id> --exit-status`，结束后取回结果。
+
+**秘密卫生。** 不得打印完整进程命令行：禁止无过滤的 `ps aux`、`ps -ef`、`pgrep -fl`、`pgrep -a`，查进程只取 PID 和可执行名。密钥只经 `.env` 和环境变量注入，不出现在命令参数中。输出出现疑似密钥时立即停止使用，并在汇报中说明。
+
 ### 4.1 准备分支
 
 从最新的 `main` 拉出一个 `agent/<topic>` 分支。一个已授权的工作流使用一个分支，不按提交、审查轮次或子任务重复开分支。分支名是团队约定，GitHub 当前不校验它。
