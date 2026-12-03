@@ -10,7 +10,7 @@
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](WORK_ITEM_RESULT.md) |
 
-## V0.4 工程步骤（E1–E14，2026-12-03）
+## V0.4 工程步骤（E1–E15，2026-12-03）
 
 V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一对记录：交接必须含 `## 并行与合并顺序`（波次、并行步骤、文件所有权、合并顺序、后合并者的证据录制时机），结果必须含 `## 交付度量`（完整录制次数及原因、等待方式、评审轮次、可合并耗时、与 §2.1 基线的对比）。两节由 [tools/workflow.json](../../tools/workflow.json) 的 `required-sections` 检查强制，缺失或正文为空时 `npm run check` 变红。同一波次中尚未合并的步骤登记文件名，文件合入后补链接。
 
@@ -24,6 +24,7 @@ V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一
 | W1b E14 重负载锁与预算稳健性 | [交接](ENGINEERING_E14_HANDOFF.md) · [结果](ENGINEERING_E14_RESULT.md) |
 | W2 E2 评审标记生成与诊断 | [交接](ENGINEERING_E2_HANDOFF.md) · [结果](ENGINEERING_E2_RESULT.md) |
 | W2 E4 门禁图与调度器 | [交接](ENGINEERING_E4_HANDOFF.md) · [结果](ENGINEERING_E4_RESULT.md) |
+| W3 E15 W2 复盘修订 | [交接](ENGINEERING_E15_HANDOFF.md) · [结果](ENGINEERING_E15_RESULT.md) |
 
 ## 验证框架（V0.3，2026-12-01）
 
