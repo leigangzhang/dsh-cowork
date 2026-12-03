@@ -39,6 +39,7 @@ import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
 import { faultById } from '../../tests/e2e/support/faults.mjs'
 import { startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
 import { fixtureFactoryFor, removeFixture } from '../../tests/e2e/support/fixture.mjs'
 import { startScriptedModel } from '../../tests/e2e/support/scripted-model.mjs'
@@ -1111,6 +1112,42 @@ function finishRun({ results, mode, activeFault, liveSection, packageJson, dshVe
   console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${note}, plugin ${packageJson.version} on DSH ${dshVersion}`)
 }
 
+/** The lane result id of a completed full run; the observational bash mode has none. */
+function evidenceLaneId(mode) {
+  if (mode === 'keyless') return 'e2e'
+  if (mode === 'live') return 'live'
+  return null
+}
+
+/**
+ * Record a successful full run for `evidence:compose`.
+ *
+ * Fault runs, single-scenario runs, and the observational bash mode are
+ * diagnostics: they write no lane result, because a partial or expected-red run
+ * cannot satisfy a blocking lane.
+ *
+ * @param {object} input
+ * @param {string} input.mode Run mode.
+ * @param {object} input.values Parsed CLI values.
+ * @param {object|null} input.activeFault Installed fault, if any.
+ * @param {object} input.summary Completed run summary.
+ * @returns {void}
+ */
+function writeEvidenceLane({ mode, values, activeFault, summary }) {
+  const gateId = evidenceLaneId(mode)
+  if (gateId === null || activeFault !== null || values.scenario !== undefined) return
+  writeLaneResult({
+    cwd: root,
+    gateId,
+    command: commandRecord({ cwd: root, startedAt: summary.startedAt, finishedAt: summary.finishedAt }),
+    results: {
+      scenarios: summary.scenarios.map(({ modelCalls, ...rest }) => rest),
+      live: summary.live,
+    },
+    inputsSha256: hashInputs(root, ['package.json', 'tests/e2e/manifest.json']),
+  })
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -1211,6 +1248,7 @@ async function main() {
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion })
+  writeEvidenceLane({ mode, values, activeFault, summary })
 }
 
 main().catch((error) => {

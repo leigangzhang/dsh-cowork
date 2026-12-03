@@ -15,17 +15,26 @@
  *   line naming the check. The marker is required, because a control that
  *   failed at a different check proves nothing about this one.
  *
+ * `--shard <i>/<n>` (1-based) selects one stable slice of the sorted control
+ * ids: the shards are disjoint and their union is every control, and each shard
+ * keeps the catalog order. A successful run writes its own rows to
+ * `.dsh-cowork/lanes/<runId>/negative.json`; the recorder runs every control in
+ * one process, so its lane file carries the whole set.
+ *
  * Usage:
- *   node scripts/evidence/negative-controls.mjs [--check <id>]... [--list] [--json <path>]
+ *   node scripts/evidence/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]
  */
 
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { BUDGET_FAULTS } from './budget.mjs'
+import { commandRecord, hashInputs, resolveRunId, writeLaneResult } from './lane-result.mjs'
 import { FAULTS } from '../../tests/e2e/support/faults.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
-import { ACCEPTANCE_ROOT, parseAcceptanceArgs, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
+import { ACCEPTANCE_ROOT, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
 
 /**
  * Read one repository JSON file.
@@ -42,11 +51,66 @@ function readJson(rel) {
  *
  * @returns {Array<{ invariant: string, check: object }>} Passing checks.
  */
-function passingChecks() {
+export function passingChecks() {
   return readJson('tests/acceptance/invariants.json').invariants
     .flatMap((invariant) => invariant.checks
       .filter((check) => check.state === 'passing')
       .map((check) => ({ invariant: invariant.id, check })))
+}
+
+/**
+ * The negative-control CLI: the shared acceptance flags plus `--shard`.
+ *
+ * The parser stays local so the shared acceptance CLI surface is unchanged;
+ * only this runner accepts the extra option.
+ *
+ * @returns {{ check?: string[], list: boolean, json?: string, shard?: string, help: boolean }} Parsed values.
+ */
+function parseNegativeArgs() {
+  const { values } = parseArgs({
+    options: {
+      check: { type: 'string', multiple: true },
+      list: { type: 'boolean', default: false },
+      json: { type: 'string' },
+      shard: { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+    strict: true,
+  })
+  return values
+}
+
+/**
+ * Parse `--shard <i>/<n>` (1-based), or null when the option is absent.
+ *
+ * @param {string|undefined} value Option value.
+ * @returns {{index: number, count: number}|null} Shard selector.
+ * @throws {Error} when the value is not `<i>/<n>` inside the declared range.
+ */
+export function parseShard(value) {
+  if (value === undefined) return null
+  const match = /^(\d+)\/(\d+)$/u.exec(String(value))
+  if (match === null) throw new Error(`--shard must be <index>/<count>, for example 1/3; got ${JSON.stringify(value)}`)
+  const index = Number(match[1])
+  const count = Number(match[2])
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || count < 1 || index < 1 || index > count) {
+    throw new Error(`--shard must name shard 1..count; got ${JSON.stringify(value)}`)
+  }
+  return { index, count }
+}
+
+/**
+ * One stable slice of the controls: sorted ids are assigned round-robin to the
+ * shards, and the selected rows keep their catalog order.
+ *
+ * @param {Array<{ check: object }>} rows Every selected control.
+ * @param {{index: number, count: number}|null} shard Shard selector, or null for all.
+ * @returns {Array<{ check: object }>} Shard rows.
+ */
+export function shardControls(rows, shard) {
+  if (shard === null) return rows
+  const ordinal = new Map([...rows.map((row) => row.check.id)].sort().map((id, index) => [id, index]))
+  return rows.filter((row) => ordinal.get(row.check.id) % shard.count === shard.index - 1)
 }
 
 /**
@@ -271,13 +335,33 @@ function selectedControls(all, requested) {
 }
 
 /**
- * Print every control result and write the optional JSON summary.
+ * Write this run's rows to the lane result file.
+ *
+ * @param {object[]} results Control results.
+ * @param {{index: number, count: number}|null} shard Shard selector the rows came from.
+ * @returns {void}
+ */
+function writeLane(results, shard) {
+  writeLaneResult({
+    cwd: ACCEPTANCE_ROOT,
+    gateId: 'negative',
+    runId: resolveRunId(),
+    command: commandRecord({ cwd: ACCEPTANCE_ROOT }),
+    results: { controls: results, shard },
+    inputsSha256: hashInputs(ACCEPTANCE_ROOT, ['package.json', 'tests/acceptance/invariants.json']),
+  })
+}
+
+/**
+ * Print every control result, write the optional JSON summary and the lane
+ * result, and fail when any control did not reproduce its declared failure.
  *
  * @param {object[]} results Control results.
  * @param {string | undefined} jsonPath Optional JSON destination.
+ * @param {{index: number, count: number}|null} shard Shard selector the rows came from.
  * @returns {void}
  */
-function reportControls(results, jsonPath) {
+function reportControls(results, jsonPath, shard) {
   for (const result of results) {
     console.log(`${result.passed ? 'PASS' : 'FAIL'} negative-control ${result.id}: ${result.evidence}`)
   }
@@ -286,6 +370,7 @@ function reportControls(results, jsonPath) {
   if (failed.length > 0) {
     throw new Error(`${String(failed.length)} of ${String(results.length)} negative control(s) failed: ${failed.map((result) => result.id).join(', ')}`)
   }
+  writeLane(results, shard)
   console.log(`PASS verify:negative: ${String(results.length)} controls`)
 }
 
@@ -320,23 +405,34 @@ function listControls(rows) {
 }
 
 function main() {
-  const values = parseAcceptanceArgs()
+  const values = parseNegativeArgs()
   if (values.help) {
-    console.log('usage: node scripts/evidence/negative-controls.mjs [--check <id>]... [--list] [--json <path>]')
+    console.log('usage: node scripts/evidence/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]')
     return
   }
+  const shard = parseShard(values.shard)
+  const requested = values.check ?? []
+  if (shard !== null && requested.length > 0) throw new Error('--shard and --check select different control sets; use one')
   const all = passingChecks()
   if (values.list) {
     listControls(all)
     return
   }
-  const selected = selectedControls(all, values.check ?? [])
-  reportControls(selected.map(runControl), values.json)
+  const selected = shardControls(selectedControls(all, requested), shard)
+  if (selected.length === 0) throw new Error(`--shard ${String(values.shard)} selected no controls`)
+  reportControls(selected.map(runControl), values.json, shard)
 }
 
-try {
-  main()
-} catch (error) {
-  console.error(`FAIL verify:negative: ${error instanceof Error ? error.message : String(error)}`)
-  process.exitCode = 1
+/** Whether this module is the process entry point. */
+function isMain() {
+  return process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+}
+
+if (isMain()) {
+  try {
+    main()
+  } catch (error) {
+    console.error(`FAIL verify:negative: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+  }
 }

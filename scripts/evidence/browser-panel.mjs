@@ -56,6 +56,7 @@ import {
   scenarioCheckLedger,
 } from '../../tests/browser/support/checks.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import { startScriptedModel, text } from '../../tests/e2e/support/scripted-model.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -628,13 +629,34 @@ function emptyState() {
   return { pageErrors: [], consoleMessages: [], network: [], networkErrors: [] }
 }
 
+/**
+ * Write the full lane's successful summary as the browser lane result.
+ *
+ * Targeted and faulted runs are diagnostics for reproductions and negative
+ * controls; their partial results never overwrite the full evidence lane.
+ *
+ * @param {object} summary Full-lane run summary.
+ * @returns {void}
+ */
+function writeFullLaneResult(summary) {
+  writeLaneResult({
+    cwd: root,
+    gateId: 'browser',
+    command: commandRecord({ cwd: root, envPrefix: STRICT ? ['DSH_BROWSER_STRICT=1'] : [] }),
+    results: summary,
+    inputsSha256: hashInputs(root, ['package.json', 'tests/browser/manifest.json']),
+  })
+}
+
 /** Write the full lane's run file and report its failure, if it had one. */
 async function reportFullOutcome({ started, probe, options, outcome, state }) {
   const summary = runSummary({ identity: laneIdentity({ host: started.host, probe }), scenarios: outcome.scenarios, state, coverageReport: outcome.coverageReport })
   writeRunSummary(summary, options.json)
   if (outcome.failure !== null) {
     await reportLaneFailure({ page: started.page, error: outcome.failure, ...state, coverage: [], host: started.host })
+    return
   }
+  writeFullLaneResult(summary)
 }
 
 /** Write the setup-failure run file for a full lane. */

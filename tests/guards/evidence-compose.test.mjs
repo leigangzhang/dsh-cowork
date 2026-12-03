@@ -1,0 +1,411 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
+import { laneCoverage } from '../../tools/release-gate.mjs'
+import {
+  REQUIRED_LANES,
+  composeReleaseEvidence,
+  composeReport,
+  laneRunProblems,
+  requiredLanes,
+} from '../../scripts/evidence/evidence-compose.mjs'
+import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
+import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+
+/**
+ * The compose contract.
+ *
+ * A fixture repository proves that lane results rebuild the legacy
+ * `release.json` shape and pass the structure gate; the CLI proves that a
+ * missing lane and mismatched identities are non-zero refusals that write
+ * nothing.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(here, '../..')
+const TIMESTAMP = '2026-01-01T00:00:00.000Z'
+const DENY_WRITE = () => { throw new Error('the compose fixture must not pack or probe a host') }
+
+const CATALOG = {
+  formatVersion: 2,
+  invariants: [{
+    id: 'INV-FIXTURE-1',
+    severity: 'high',
+    statement: 'fixture statement',
+    rationale: 'fixture rationale',
+    owner: ['R1'],
+    decisions: [],
+    sources: [],
+    journeys: [],
+    reach: ['state'],
+    status: 'holds',
+    checks: [
+      { id: 'unit-check', lane: 'unit', env: 'default', state: 'passing', description: 'd', evidence: ['tests/a.test.mjs#a works'], negativeControl: { kind: 'mutation', description: 'd', expectedFailure: 'frag-unit' } },
+      { id: 'e2e-check', lane: 'keyless-e2e', env: 'default', state: 'passing', description: 'd', evidence: ['e2e:e2e-x#x'], negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-e2e' } },
+      { id: 'browser-check', lane: 'browser', env: 'default', state: 'passing', description: 'd', evidence: ['browser:browser-x#x'], negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-browser' } },
+      { id: 'live-check', lane: 'live', env: 'default', state: 'passing', description: 'd', evidence: ['live:live-x#x'], negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-live' } },
+    ],
+    reproductions: [],
+  }],
+}
+
+const LIVE_SECTION = {
+  command: 'npm run test:e2e:live',
+  generatedAt: TIMESTAMP,
+  model: { provider: 'deepseek-official', model: 'deepseek-flash', effort: 'high' },
+  promptVersion: { source: 'tests/acceptance/transcripts/snapshots.json', preset: 'cowork-master', sha256: 'e'.repeat(64) },
+  toolVersion: { source: 'tests/guards/tool-schema-budget.test.mjs', schemaBudgetBytes: 19308 },
+  trials: 1,
+  passedTrials: 1,
+  passRate: 1,
+  tokens: { uncachedInputTokens: 100, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+  latencyMs: { llmMs: 100, ttftMs: 50 },
+  costUsd: 0.001,
+  pricing: { source: 'https://api-docs.deepseek.com/quick_start/pricing', checkedAt: '2026-12-02', peak: true, currency: 'USD', perMillionTokens: { cacheHit: 0.006, cacheMiss: 0.3, output: 1.2 } },
+  checks: [{ scenario: 'live-x', check: 'x', ran: 1, passedTrials: 1, attempted: 1, met: true }],
+  failures: [],
+}
+
+const BUDGET_SECTION = {
+  command: 'npm run test:budget',
+  generatedAt: TIMESTAMP,
+  env: 'budget',
+  warmup: 3,
+  samples: 20,
+  result: 'pass',
+  metrics: {},
+}
+
+function commandLine(command) {
+  return { command, exitCode: 0, startedAt: TIMESTAMP, finishedAt: TIMESTAMP }
+}
+
+/**
+ * The lane payloads a complete record run for {@link CATALOG} produces.
+ *
+ * Only the recorder-written lanes (build, unit, budget) carry
+ * `results.commands`; the runner-written lanes carry their single command at the
+ * lane top level, exactly as the real runners write them.
+ *
+ * @returns {Record<string, {top: object, results: object}>} Lane payloads.
+ */
+function lanePayloads() {
+  const unitCommand = commandLine('node --test --test-reporter=tap tests/a.test.mjs')
+  const budgetCommand = commandLine('node scripts/evidence/budget.mjs --json <tmp>/budget.json')
+  return {
+    build: {
+      top: commandLine('npm run build'),
+      results: { commands: [commandLine('npm run build'), commandLine('npm run build')] },
+    },
+    unit: {
+      top: unitCommand,
+      results: { tests: { 'tests/a.test.mjs': { 'a works': true } }, commands: [unitCommand] },
+    },
+    e2e: {
+      top: commandLine('node scripts/evidence/e2e.mjs --out <tmp>/e2e.json'),
+      results: { scenarios: [{ id: 'e2e-x', checks: [{ name: 'x', passed: true }] }] },
+    },
+    browser: {
+      top: commandLine('DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json'),
+      results: { scenarios: [{ id: 'browser-x', checks: [{ name: 'x', passed: true }] }] },
+    },
+    live: {
+      top: commandLine('node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json'),
+      results: { live: LIVE_SECTION },
+    },
+    budget: {
+      top: budgetCommand,
+      results: { budgets: BUDGET_SECTION, commands: [budgetCommand] },
+    },
+    negative: {
+      top: commandLine('node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json'),
+      results: {
+        controls: [
+          { id: 'unit-check', lane: 'unit', passed: true, expectedFailure: 'frag-unit', evidence: 'mutation ran' },
+          { id: 'e2e-check', lane: 'keyless-e2e', passed: true, expectedFailure: 'frag-e2e', evidence: 'fault ran' },
+          { id: 'browser-check', lane: 'browser', passed: true, expectedFailure: 'frag-browser', evidence: 'fault ran' },
+          { id: 'live-check', lane: 'live', passed: true, expectedFailure: 'frag-live', evidence: 'fault ran' },
+        ],
+      },
+    },
+    reproduction: {
+      top: commandLine('node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json'),
+      results: { reproductions: [] },
+    },
+  }
+}
+
+function git(dir, args) {
+  const result = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout.trim()
+}
+
+/** A committed fixture repository with one synthetic catalog and lane result set. */
+function fixtureRepo({ runId = 'run-fixture' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-compose-'))
+  git(dir, ['init', '-q'])
+  git(dir, ['config', 'user.email', 'compose@example.invalid'])
+  git(dir, ['config', 'user.name', 'compose'])
+  writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\ncoverage/\n')
+  writeFileSync(join(dir, 'package.json'), '{"name":"compose-fixture","version":"1.0.0"}\n')
+  mkdirSync(join(dir, 'tests/acceptance'), { recursive: true })
+  writeFileSync(join(dir, 'tests/acceptance/invariants.json'), `${JSON.stringify(CATALOG, null, 2)}\n`)
+  mkdirSync(join(dir, 'lib'), { recursive: true })
+  writeFileSync(join(dir, 'lib/index.js'), 'export const built = 1\n')
+  git(dir, ['add', '-A'])
+  git(dir, ['commit', '-qm', 'fixture'])
+  const identity = laneIdentity(dir)
+  for (const [gateId, payload] of Object.entries(lanePayloads())) {
+    writeLaneResult({
+      cwd: dir,
+      gateId,
+      runId,
+      identity,
+      command: payload.top,
+      results: payload.results,
+      inputsSha256: {},
+    })
+  }
+  return { dir, runId, identity, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+test('compose rebuilds the legacy release.json shape from lane results', async () => {
+  const fixture = fixtureRepo()
+  try {
+    const report = await composeReleaseEvidence({
+      cwd: fixture.dir,
+      runId: fixture.runId,
+      outPath: 'tests/acceptance/evidence/release.json',
+      pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+      hostVersion: () => 'dsh-fixture',
+      catalogDigest: async () => 'd'.repeat(64),
+      log: () => {},
+    })
+    assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
+    assert.deepEqual(Object.keys(report).sort(), [
+      'artifactSha256', 'baseSha', 'budgets', 'catalogSha256', 'checks', 'command', 'commands',
+      'diffSha256', 'dshVersion', 'formatVersion', 'generatedAt', 'headSha', 'live',
+      'nodeVersion', 'notRun', 'pluginVersion', 'porcelain', 'reproductions', 'summary',
+    ].sort())
+    assert.deepEqual(Object.keys(report.checks[0]).sort(), ['env', 'evidence', 'id', 'invariant', 'lane', 'negativeControl', 'status'])
+    assert.equal(report.command, 'npm run evidence:record')
+    assert.deepEqual(report.checks.map((check) => check.id), ['unit-check', 'e2e-check', 'browser-check', 'live-check'])
+    assert.equal(report.commands.length, 9, 'build(2) + unit + five runner lanes + budget(1) + release build')
+    assert.equal(report.commands[0].command, 'npm run build')
+    assert.equal(report.commands.at(-1).command, 'npm run build')
+    assert.deepEqual(laneCoverage(report.commands).problems, [], 'every blocking lane has a recorded command')
+    for (const marker of ['scripts/evidence/e2e.mjs', 'scripts/evidence/browser-panel.mjs', 'scripts/evidence/e2e.mjs --mode live', 'scripts/evidence/negative-controls.mjs', 'tests/acceptance/reproductions/index.mjs']) {
+      assert.ok(report.commands.some((row) => row.command.includes(marker)), `missing runner command: ${marker}`)
+    }
+    assert.deepEqual(report.reproductions, [])
+    assert.deepEqual(report.live, LIVE_SECTION)
+    assert.deepEqual(report.budgets, BUDGET_SECTION)
+    assert.deepEqual(report.summary.invariants, { holds: 1, violated: 0, unverified: 0 })
+    assert.deepEqual(report.porcelain, [])
+    const written = JSON.parse(readFileSync(join(fixture.dir, 'tests/acceptance/evidence/release.json'), 'utf8'))
+    assert.deepEqual(written, report)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('a failed or mismatched lane is refused before composition', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    assert.deepEqual(laneRunProblems({ lanes, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir }), [])
+    const failed = new Map(lanes)
+    failed.set('unit', { ...lanes.get('unit'), command: { ...lanes.get('unit').command, exitCode: 1 } })
+    assert.ok(laneRunProblems({ lanes: failed, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
+      .some((problem) => problem.includes('the recorded command exited 1')))
+    const mismatched = new Map(lanes)
+    mismatched.set('browser', { ...lanes.get('browser'), identity: { ...lanes.get('browser').identity, artifactSha256: 'f'.repeat(64) } })
+    assert.ok(laneRunProblems({ lanes: mismatched, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
+      .some((problem) => problem.includes('identity.artifactSha256 does not match')))
+    const missing = new Map(lanes)
+    missing.delete('live')
+    assert.ok(laneRunProblems({ lanes: missing, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
+      .some((problem) => problem.includes('lane result live.json is missing')))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('requiredLanes adds transcripts only when a passing check cites one', () => {
+  assert.deepEqual(requiredLanes(CATALOG), [...REQUIRED_LANES])
+  const withTranscript = structuredClone(CATALOG)
+  withTranscript.invariants[0].checks.push({
+    id: 'transcript-check',
+    lane: 'transcript',
+    env: 'default',
+    state: 'passing',
+    description: 'd',
+    evidence: ['transcript:suite#claim'],
+    negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
+  })
+  assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'transcripts'])
+})
+
+/**
+ * The report identity a fixture compose uses; only the digests matter here.
+ *
+ * @param {{identity: object}} fixture Fixture repository.
+ * @returns {object} Identity fields.
+ */
+function reportIdentity(fixture) {
+  return {
+    ...fixture.identity,
+    baseSha: null,
+    porcelain: [],
+    catalogSha256: 'd'.repeat(64),
+    pluginVersion: '1.0.0',
+    dshVersion: 'dsh-fixture',
+    nodeVersion: process.version,
+    generatedAt: TIMESTAMP,
+  }
+}
+
+/**
+ * The lane payload a transcript capture writes; a reproduction run embeds one
+ * even when the catalog has no transcript check.
+ *
+ * @param {{runId: string, identity: object}} fixture Fixture repository.
+ * @returns {object} Lane result.
+ */
+function transcriptsLane(fixture) {
+  return {
+    formatVersion: 1,
+    gateId: 'transcripts',
+    runId: fixture.runId,
+    identity: fixture.identity,
+    command: commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json'),
+    results: { claims: [{ id: 'suite#claim', passed: true, detail: 'prompt holds' }] },
+    inputsSha256: {},
+  }
+}
+
+test('an incidental transcripts lane adds no command when the catalog does not require it', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    lanes.set('transcripts', transcriptsLane(fixture))
+    const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    assert.equal(report.commands.length, 9)
+    assert.ok(!report.commands.some((row) => row.command.includes('scripts/evidence/transcripts.mjs')))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('a required transcripts lane contributes exactly one command in order', () => {
+  const fixture = fixtureRepo()
+  try {
+    const catalog = structuredClone(CATALOG)
+    catalog.invariants[0].checks.push({
+      id: 'transcript-check',
+      lane: 'transcript',
+      env: 'default',
+      state: 'passing',
+      description: 'd',
+      evidence: ['transcript:suite#claim'],
+      negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
+    })
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    lanes.set('transcripts', transcriptsLane(fixture))
+    lanes.get('negative').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
+    const report = composeReport({ catalog, lanes, identity: reportIdentity(fixture) })
+    const transcriptCommands = report.commands.filter((row) => row.command.includes('scripts/evidence/transcripts.mjs'))
+    assert.equal(transcriptCommands.length, 1)
+    assert.deepEqual(report.commands.map((row) => row.command), [
+      'npm run build',
+      'node --test --test-reporter=tap tests/a.test.mjs',
+      'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json',
+      'node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json',
+      'DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json',
+      'node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json',
+      'node scripts/evidence/budget.mjs --json <tmp>/budget.json',
+      'node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json',
+      'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json',
+      'npm run build',
+    ])
+    assert.ok(report.checks.some((row) => row.id === 'transcript-check' && row.status === 'passing'))
+    assert.deepEqual(laneCoverage(report.commands).problems, [])
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('compose refuses commands that do not cover every blocking lane and writes no report', async () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'e2e.json')
+    const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
+    lane.command = commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/wrong.json')
+    writeFileSync(lanePath, `${JSON.stringify(lane, null, 2)}\n`)
+    await assert.rejects(
+      composeReleaseEvidence({
+        cwd: fixture.dir,
+        runId: fixture.runId,
+        outPath: 'tests/acceptance/evidence/release.json',
+        pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+        hostVersion: () => 'dsh-fixture',
+        catalogDigest: async () => 'd'.repeat(64),
+        log: () => {},
+      }),
+      /do not cover every blocking lane[\s\S]*keyless-e2e has no recorded command/,
+    )
+    assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false, 'the refusal writes no report')
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('the CLI refuses a run with no lane results and writes nothing', () => {
+  const runId = `guard-compose-missing-${String(process.pid)}`
+  const result = spawnSync(process.execPath, ['scripts/evidence/evidence-compose.mjs', '--run', runId], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, new RegExp(`lane result build\\.json is missing under \\.dsh-cowork/lanes/${runId}`))
+  assert.match(result.stderr, /is not composable/)
+})
+
+test('the CLI refuses lanes whose identity disagrees, before packing', () => {
+  const runId = `guard-compose-mismatch-${String(process.pid)}`
+  const directory = join(repoRoot, '.dsh-cowork', 'lanes', runId)
+  mkdirSync(directory, { recursive: true })
+  try {
+    const identity = { headSha: gitHeadSha(repoRoot), artifactSha256: 'a'.repeat(64), diffSha256: gitDiffSha256(repoRoot) }
+    const command = commandLine('node fixture')
+    for (const gateId of REQUIRED_LANES) {
+      const lane = {
+        formatVersion: 1,
+        gateId,
+        runId,
+        identity: gateId === 'e2e' ? { ...identity, artifactSha256: 'b'.repeat(64) } : identity,
+        command,
+        results: {},
+        inputsSha256: {},
+      }
+      writeFileSync(join(directory, `${gateId}.json`), `${JSON.stringify(lane, null, 2)}\n`)
+    }
+    const result = spawnSync(process.execPath, ['scripts/evidence/evidence-compose.mjs', '--run', runId, '--out', join(directory, 'release.json')], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /lane e2e: identity\.artifactSha256 does not match lane build/)
+    assert.equal(existsSync(join(directory, 'release.json')), false, 'the refusal writes no report')
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

@@ -16,10 +16,12 @@ import {
   uncoveredLines,
 } from '../../scripts/evidence/coverage-lcov.mjs'
 import { runCoverageCheck } from '../../scripts/evidence/coverage-check.mjs'
+import { laneIdentityProblems, mergeCoverage } from '../../scripts/evidence/coverage-merge.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../../scripts/evidence/client-coverage.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/evidence/coverage-owners.mjs'
 import {
   childTestEnvironment,
+  resolveJobs,
   runUnitCoverage,
   testFilesIn,
   unitCoverageArgs,
@@ -218,6 +220,21 @@ test('unit coverage args run one file with both reporters and an absolute report
   assert.ok(args.includes('--test-reporter=spec'))
   assert.equal(args.filter((entry) => entry === '--test').length, 1)
   assert.deepEqual(args.slice(-1), ['/repo/tests/app/entry.test.mjs'])
+  const withTap = unitCoverageArgs('/repo/tests/app/entry.test.mjs', '/repo/coverage/raw/a.lcov', '/repo/coverage/raw/a.tap')
+  assert.ok(withTap.includes('--test-reporter=tap'))
+  assert.ok(withTap.includes('--test-reporter-destination=/repo/coverage/raw/a.tap'))
+  assert.deepEqual(withTap.slice(-1), ['/repo/tests/app/entry.test.mjs'])
+})
+
+test('the worker count is bounded and can be overridden', () => {
+  assert.equal(resolveJobs({ jobs: '2', environment: {}, parallelism: 10 }), 2)
+  assert.equal(resolveJobs({ environment: { COVERAGE_JOBS: '3' }, parallelism: 10 }), 3)
+  assert.equal(resolveJobs({ jobs: '1', environment: { COVERAGE_JOBS: '9' }, parallelism: 10 }), 1)
+  assert.equal(resolveJobs({ environment: {}, parallelism: 10 }), 6, 'the default is capped at six')
+  assert.equal(resolveJobs({ environment: {}, parallelism: 4 }), 3, 'the default leaves one core for the parent')
+  assert.equal(resolveJobs({ environment: {}, parallelism: 1 }), 1, 'a single core still gets one worker')
+  assert.throws(() => resolveJobs({ jobs: '0' }), /positive integer/)
+  assert.throws(() => resolveJobs({ jobs: 'many' }), /positive integer/)
 })
 
 test('the owner map classifies every source file exactly once', () => {
@@ -457,7 +474,7 @@ test('browser line data must stay inside the mapped source', () => {
   }
 })
 
-test('a failing test file leaves no stale merged report', () => {
+test('a failing test file leaves no stale merged report', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-coverage-fail-'))
   try {
     const failing = join(dir, 'failing.test.mjs')
@@ -465,8 +482,8 @@ test('a failing test file leaves no stale merged report', () => {
     const output = join(dir, 'out')
     mkdirSync(join(output, 'unit-raw'), { recursive: true })
     writeFileSync(join(output, 'unit.lcov'), 'TN:\nSF:src/stale.ts\nDA:1,1\nend_of_record\n')
-    assert.throws(
-      () => runUnitCoverage({ testFiles: [failing], outputDir: output, log: () => {} }),
+    await assert.rejects(
+      runUnitCoverage({ testFiles: [failing], outputDir: output, log: () => {} }),
       /unit coverage failed/,
     )
     assert.equal(existsSync(join(output, 'unit.lcov')), false, 'the stale merged report must be removed')
@@ -475,14 +492,14 @@ test('a failing test file leaves no stale merged report', () => {
   }
 })
 
-test('a test process that writes no report fails', () => {
+test('a test process that writes no report fails', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-coverage-noreport-'))
   try {
     const passing = join(dir, 'passing.test.mjs')
     writeFileSync(passing, "import test from 'node:test'\ntest('passes', () => {})\n")
     const output = join(dir, 'out')
-    assert.throws(
-      () => runUnitCoverage({
+    await assert.rejects(
+      runUnitCoverage({
         testFiles: [passing],
         outputDir: output,
         log: () => {},
@@ -713,7 +730,7 @@ test('the real hook maps executed and unexecuted lines exactly; a transform-only
   }
 })
 
-test('the unit collector produces an identical merged report twice', () => {
+test('the unit collector produces an identical merged report at one and six workers', async () => {
   const files = [
     resolve(root, 'tests/app/entry.test.mjs'),
     resolve(root, 'tests/domains/topic/handoff.test.mjs'),
@@ -721,8 +738,8 @@ test('the unit collector produces an identical merged report twice', () => {
   const first = mkdtempSync(join(tmpdir(), 'cowork-coverage-first-'))
   const second = mkdtempSync(join(tmpdir(), 'cowork-coverage-second-'))
   try {
-    const left = runUnitCoverage({ testFiles: files, outputDir: first, log: () => {} })
-    const right = runUnitCoverage({ testFiles: files, outputDir: second, log: () => {} })
+    const left = await runUnitCoverage({ testFiles: files, outputDir: first, log: () => {}, jobs: 1 })
+    const right = await runUnitCoverage({ testFiles: files, outputDir: second, log: () => {}, jobs: 6 })
     const normalized = (path) => {
       const records = parseLcov(readFileSync(path, 'utf8'))
       const result = {}
@@ -735,9 +752,60 @@ test('the unit collector produces an identical merged report twice', () => {
       return result
     }
     assert.deepEqual(normalized(left.reportPath), normalized(right.reportPath))
-    assert.ok(left.meta.modules > 0)
+    assert.deepEqual(readFileSync(left.reportPath), readFileSync(right.reportPath), 'LCOV bytes must not depend on concurrency')
+    assert.ok(left.meta.diagnostics.branches.total > 0, 'branch/function counts stay observational diagnostics')
+    assert.deepEqual(left.meta.totals, { lines: left.meta.totals.lines }, 'the stable summary is line coverage')
+    assert.equal(left.meta.modules, right.meta.modules)
+    assert.deepEqual(left.meta.totals, right.meta.totals)
+    assert.equal(left.meta.jobs, 1)
+    assert.equal(right.meta.jobs, 6)
+    assert.ok(left.tests.get(files[0]).size > 0, 'the TAP sidecar proves the cited test names ran')
   } finally {
     rmSync(first, { recursive: true, force: true })
     rmSync(second, { recursive: true, force: true })
+  }
+})
+
+test('coverage:merge refuses mismatched identities and missing reports', () => {
+  const project = tempProject()
+  try {
+    const merged = mergeCoverage({
+      cwd: project.dir,
+      expectedArtifact: project.identity,
+      currentWorktree: project.unitArtifact,
+      checkOptions: { expectedTsx: ['src/b.tsx'] },
+    })
+    assert.equal(merged.ok, true, merged.failures.join('; '))
+    assert.equal(existsSync(join(project.dir, 'coverage', 'layered.json')), true)
+
+    const changed = { ...project.identity, diff: { sha256: 'other' } }
+    const mismatch = mergeCoverage({
+      cwd: project.dir,
+      expectedArtifact: changed,
+      currentWorktree: project.unitArtifact,
+      checkOptions: { expectedTsx: ['src/b.tsx'] },
+    })
+    assert.equal(mismatch.ok, false)
+    assert.ok(mismatch.failures.some((failure) => failure.includes('unit lane artifact identity does not match')))
+    assert.ok(mismatch.failures.some((failure) => failure.includes('browser lane artifact identity does not match')))
+
+    const unitMeta = JSON.parse(readFileSync(project.paths.unitMeta, 'utf8'))
+    const client = JSON.parse(readFileSync(project.paths.browserClient, 'utf8'))
+    const standaloneUnit = { ...unitMeta, gateArtifact: null }
+    const standaloneClient = { ...client, artifact: { ...client.artifact, gateArtifact: null } }
+    assert.deepEqual(laneIdentityProblems({ unitMeta: standaloneUnit, browserClient: standaloneClient }), [])
+    assert.ok(laneIdentityProblems({
+      unitMeta: standaloneUnit,
+      browserClient: { ...standaloneClient, artifact: { ...standaloneClient.artifact, head: 'other' } },
+    }).some((failure) => failure.includes('different HEADs')))
+    assert.ok(laneIdentityProblems({ unitMeta, browserClient: standaloneClient })
+      .some((failure) => failure.includes('did not measure one artifact identity')))
+
+    rmSync(project.paths.browserClient, { force: true })
+    const missing = mergeCoverage({ cwd: project.dir, currentWorktree: project.unitArtifact })
+    assert.equal(missing.ok, false)
+    assert.ok(missing.failures.some((failure) => failure.includes('coverage/client.json is missing')))
+  } finally {
+    project.cleanup()
   }
 })

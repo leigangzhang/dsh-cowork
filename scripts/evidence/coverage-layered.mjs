@@ -9,31 +9,27 @@
  * the current `lib/`, boots a temporary DSH host, drives Chromium, and maps the
  * served combo source map back to client sources. Both lanes receive the same
  * gate artifact (HEAD, base, binary diff SHA-256, porcelain) and write it into
- * their sidecars; the checker refuses a report whose identity does not match.
+ * their sidecars. The merge step then reads those sidecars, refuses a missing or
+ * mismatched identity, applies the layered gate, and writes
+ * `coverage/layered.json`; `npm run coverage:merge` runs the same merge over
+ * reports another run produced.
  *
  * The browser lane is strict here: a missing `dsh`, Chromium, or Playwright is a
  * failure, never a skip that could be mistaken for a green layered gate.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { collectGateArtifact } from '../review/gate-artifact.mjs'
 import { runScript, failureTail } from './cli-support.mjs'
+import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from './coverage-merge.mjs'
 import { runCoverageCheck } from './coverage-check.mjs'
-import { REPO_ROOT, runUnitCoverage } from './test-coverage.mjs'
+import { REPO_ROOT, resolveJobs, runUnitCoverage } from './test-coverage.mjs'
 
 const BROWSER_TIMEOUT_MS = 15 * 60_000
 const MAX_BUFFER = 64 * 1024 * 1024
 const BUILD_TIMEOUT_MS = 5 * 60_000
-const BUILD = Object.freeze({ command: 'bash scripts/build/build.sh' })
-const FILES = Object.freeze({
-  unitReport: 'coverage/unit.lcov',
-  unitMeta: 'coverage/unit.json',
-  browserClient: 'coverage/client.json',
-  browserLcov: 'coverage/browser.lcov',
-  layered: 'coverage/layered.json',
-})
 
 function requireBase(values) {
   if (values.base === undefined || values.base.trim() === '') {
@@ -76,88 +72,25 @@ function runBrowserLane(artifact) {
 
 function readBrowserClient() {
   try {
-    return JSON.parse(readFileSync(resolve(REPO_ROOT, FILES.browserClient), 'utf8'))
+    return JSON.parse(readFileSync(resolve(REPO_ROOT, 'coverage/client.json'), 'utf8'))
   } catch {
     return null
   }
 }
 
-function ownerTotals(files, lane) {
-  const owned = files.filter((file) => file.lane === lane && file.lines !== undefined)
-  const total = owned.reduce((sum, file) => sum + file.lines.total, 0)
-  const covered = owned.reduce((sum, file) => sum + file.lines.covered, 0)
-  return { files: owned.length, total, covered }
-}
-
-function unitLane(unit, check) {
-  return {
-    report: FILES.unitReport,
-    meta: FILES.unitMeta,
-    testFiles: unit.meta.testFiles,
-    durationMs: unit.meta.durationMs,
-    totals: ownerTotals(check.files, 'unit'),
-  }
-}
-
-function browserLane(browserClient) {
-  const client = browserClient ?? {}
-  return {
-    client: FILES.browserClient,
-    lcov: FILES.browserLcov,
-    artifact: client.artifact ?? null,
-    summary: client.summary ?? null,
-  }
-}
-
-function policy(check) {
-  return {
-    line: 'per-file 100, or the reviewed uncovered-line baseline',
-    branch: 'recorded in the reviewed baseline; not yet blocking',
-    function: 'recorded in the reviewed baseline; not yet blocking',
-    browser: check.browser?.floors ?? 'observational',
-    ownership: 'exclusive: each file is judged by its owner lane only',
-  }
-}
-
-function buildReport({ artifact, unit, browserClient, check }) {
-  return {
-    formatVersion: 1,
-    artifact,
-    lanes: { unit: unitLane(unit, check), browser: browserLane(browserClient) },
-    build: { ...BUILD, ok: true },
-    policy: policy(check),
-    files: check.files,
-    ok: check.ok,
-    failures: check.failures,
-  }
-}
-
-function writeReport(report) {
-  mkdirSync(resolve(REPO_ROOT, 'coverage'), { recursive: true })
-  writeFileSync(resolve(REPO_ROOT, 'coverage', 'layered.json'), `${JSON.stringify(report, null, 2)}\n`)
-}
-
-function printSummary(report, check) {
-  const counted = report.files.filter((file) => file.status !== 'blocked')
-  const lines = counted.reduce((total, file) => total + (file.lines?.total ?? 0), 0)
-  const covered = counted.reduce((total, file) => total + (file.lines?.covered ?? 0), 0)
-  const percent = lines === 0 ? '100.00' : ((covered / lines) * 100).toFixed(2)
-  console.log(`layered coverage: ${counted.length} counted files, line ${percent}% (${String(covered)}/${String(lines)})`)
-  console.log('layered coverage: report coverage/layered.json')
-  for (const failure of check.failures) console.error(`coverage: ${failure}`)
-}
-
-/** Run the unit lane and stop before the browser cost when it is already red. */
-function runUnitGate(artifact) {
-  const unit = runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact })
+/** Report and fail when the unit gate itself is red; the browser cost is not paid. */
+async function runUnitGate(artifact) {
+  const unit = await runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact, jobs: resolveJobs() })
   const check = runCoverageCheck({ cwd: REPO_ROOT })
   if (check.ok) return { unit, check }
-  const report = buildReport({ artifact, unit, browserClient: null, check })
-  writeReport(report)
-  printSummary(report, check)
+  const report = buildLayeredReport({ artifact, unitMeta: unit.meta, browserClient: null, check })
+  writeLayeredReport(REPO_ROOT, report)
+  printLayeredSummary(report)
+  for (const failure of check.failures) console.error(`coverage: ${failure}`)
   throw new Error(`unit coverage gate failed (${String(check.failures.length)} findings)`)
 }
 
+/** Run the browser lane and keep its client report, or fail with the partial report written. */
 function runBrowserGate(artifact, unit, unitCheck) {
   try {
     runBrowserLane(artifact)
@@ -165,9 +98,10 @@ function runBrowserGate(artifact, unit, unitCheck) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const check = { ok: false, files: unitCheck.files, failures: [`browser lane failed: ${message}`], browser: null }
-    const report = buildReport({ artifact, unit, browserClient: null, check })
-    writeReport(report)
-    printSummary(report, check)
+    const report = buildLayeredReport({ artifact, unitMeta: unit.meta, browserClient: null, check })
+    writeLayeredReport(REPO_ROOT, report)
+    printLayeredSummary(report)
+    for (const failure of check.failures) console.error(`coverage: ${failure}`)
     throw error
   }
 }
@@ -187,13 +121,11 @@ async function main() {
   const artifact = collectGateArtifact(['--base', requireBase(values)], REPO_ROOT)
   process.env.COVERAGE_GATE_ARTIFACT = JSON.stringify(artifact)
   runBuild()
-  const unitGate = runUnitGate(artifact)
-  const browserClient = runBrowserGate(artifact, unitGate.unit, unitGate.check)
-  const check = runCoverageCheck({ cwd: REPO_ROOT, requireBrowser: true, expectedArtifact: artifact })
-  const report = buildReport({ artifact, unit: unitGate.unit, browserClient, check })
-  writeReport(report)
-  printSummary(report, check)
-  if (!check.ok) process.exitCode = 1
+  const unitGate = await runUnitGate(artifact)
+  runBrowserGate(artifact, unitGate.unit, unitGate.check)
+  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact })
+  for (const failure of merged.failures) console.error(`coverage: ${failure}`)
+  if (!merged.ok) process.exitCode = 1
 }
 
 runScript(import.meta.url, main, 'coverage-layered')

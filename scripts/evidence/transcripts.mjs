@@ -49,6 +49,7 @@ import {
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
 import { startDshHost } from './dsh-host-session.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -309,6 +310,15 @@ async function jsonMode(values) {
   const claims = claimsOf(capture, values.fault)
   writeFileSync(resolve(destination), `${JSON.stringify(jsonReport(values, capture, claims), null, 2)}\n`, 'utf8')
   console.log(`PASS transcripts:json: ${String(claims.length)} claims written to ${destination}`)
+  if (values.fault === undefined) {
+    writeLaneResult({
+      cwd: root,
+      gateId: 'transcripts',
+      command: commandRecord({ cwd: root }),
+      results: { claims },
+      inputsSha256: hashInputs(root, ['package.json', 'tests/acceptance/transcripts/snapshots.json']),
+    })
+  }
 }
 
 /**
