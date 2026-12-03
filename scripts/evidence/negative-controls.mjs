@@ -28,12 +28,13 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { BUDGET_FAULTS } from './budget.mjs'
 import { commandRecord, hashInputs, resolveRunId, writeLaneResult } from './lane-result.mjs'
 import { FAULTS } from '../../tests/e2e/support/faults.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
-import { ACCEPTANCE_ROOT, parseAcceptanceArgs, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
+import { ACCEPTANCE_ROOT, run, writeJsonFile } from '../../tests/acceptance/support/cli.mjs'
 
 /**
  * Read one repository JSON file.
@@ -55,6 +56,28 @@ export function passingChecks() {
     .flatMap((invariant) => invariant.checks
       .filter((check) => check.state === 'passing')
       .map((check) => ({ invariant: invariant.id, check })))
+}
+
+/**
+ * The negative-control CLI: the shared acceptance flags plus `--shard`.
+ *
+ * The parser stays local so the shared acceptance CLI surface is unchanged;
+ * only this runner accepts the extra option.
+ *
+ * @returns {{ check?: string[], list: boolean, json?: string, shard?: string, help: boolean }} Parsed values.
+ */
+function parseNegativeArgs() {
+  const { values } = parseArgs({
+    options: {
+      check: { type: 'string', multiple: true },
+      list: { type: 'boolean', default: false },
+      json: { type: 'string' },
+      shard: { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+    strict: true,
+  })
+  return values
 }
 
 /**
@@ -382,7 +405,7 @@ function listControls(rows) {
 }
 
 function main() {
-  const values = parseAcceptanceArgs({ shard: true })
+  const values = parseNegativeArgs()
   if (values.help) {
     console.log('usage: node scripts/evidence/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]')
     return

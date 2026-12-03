@@ -20,7 +20,7 @@ compose 的完整路径由合成 lane fixture 在最终提交 HEAD 上验证，�
 - `scripts/evidence/negative-controls.mjs`：`--shard <i>/<n>` 稳定分片；成功写本进程跑过的控制行；`--check`/`--list`/`--json` 保留。
 - `scripts/evidence/e2e.mjs`（`e2e`/`live`）、`browser-panel.mjs`（`browser`）、`transcripts.mjs`（`transcripts`）、`tests/acceptance/reproductions/index.mjs`（`reproduction`）：成功运行写 lane 结果；fault、单 scenario、诊断运行不写。
 - `scripts/evidence/git-state.mjs`：HEAD/porcelain/diff/artifact 身份与 `sha256` 的单一实现；`scripts/evidence/lane-result.mjs` 拥有 `tapStatuses`。共享的 `scripts/evidence/cli-support.mjs` 不属于本步文件所有权，已恢复为 base 内容（净 diff 为 0）。
-- `tests/acceptance/support/cli.mjs`：`--shard` 只由 negative-controls 声明。
+- `negative-controls.mjs` 自带 CLI 解析（共享的 `tests/acceptance/support/cli.mjs` 未改），只有它接受 `--shard`。
 - `package.json`：新增 `coverage:merge`、`evidence:compose`。
 - 守卫测试：`tests/guards/{coverage-policy,evidence-compose,lane-result,negative-controls}.test.mjs`；`docs/testing.md` Commands 与 coverage/evidence 段落。
 

@@ -29,7 +29,7 @@
 - `scripts/evidence/negative-controls.mjs`：`--shard <i>/<n>`（1-based，按排序 id 稳定轮转）；成功时写本进程跑过的控制行。
 - `scripts/evidence/e2e.mjs`、`browser-panel.mjs`、`transcripts.mjs`、`tests/acceptance/reproductions/index.mjs`：成功运行时写各自 lane 结果；fault、单 scenario、诊断运行不写。
 - `scripts/evidence/git-state.mjs`、`scripts/evidence/cli-support.mjs`：HEAD/porcelain/diff/artifact 身份与 TAP/digest 的单一实现。
-- `tests/acceptance/support/cli.mjs`：`--shard` 只由 negative-controls 声明。
+- `negative-controls.mjs` 自带 CLI 解析（共享的 `tests/acceptance/support/cli.mjs` 未改），只有它接受 `--shard`。
 - `package.json`：新增 `coverage:merge`、`evidence:compose`。
 - 守卫测试：`tests/guards/{coverage-policy,evidence-compose,lane-result,negative-controls}.test.mjs`；`docs/testing.md` Commands 与 coverage/evidence 段落。
 
