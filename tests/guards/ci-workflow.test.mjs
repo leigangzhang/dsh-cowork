@@ -66,6 +66,21 @@ test('code-health audits the merge base and gates the JSON attribution counters'
   assert.match(workflow, /fetch-depth: 0/)
 })
 
+test('code health can be disabled without changing the docs-only guard', () => {
+  assert.match(
+    workflow,
+    /^  code-health:\n    name: code-health\n    needs: classify\n    if: \$\{\{ needs\.classify\.result == 'success' && needs\.classify\.outputs\.docs_only != 'true' && vars\.CODE_HEALTH != 'off' \}\}$/m,
+  )
+  assert.match(
+    workflow,
+    /^      - name: Require code health for source changes\n        if: \$\{\{ vars\.CODE_HEALTH != 'off' && needs\.classify\.outputs\.docs_only != 'true' && needs\.code-health\.result != 'success' \}\}$/m,
+  )
+  assert.match(
+    workflow,
+    /^      - name: Reject unexpected code health lane on docs-only changes\n        if: \$\{\{ needs\.classify\.outputs\.docs_only == 'true' && needs\.code-health\.result != 'skipped' \}\}$/m,
+  )
+})
+
 test('CI workflow pins actions to commit SHAs and carries no secrets', () => {
   const uses = [...workflow.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
   assert.ok(uses.length >= 3, 'expected checkout, setup-node, and upload-artifact')
