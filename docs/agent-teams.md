@@ -21,6 +21,10 @@ A quality-mode run uses this sequence:
 
 Give every required contributor a task or an explicit message. When a profile already supplies a roster or tasks, use that supply instead of recreating it in task prose.
 
+## Team creation and approval
+
+Create every team with `approval: "automatic"`. This rule is the user's standing, explicit request to start immediately, so the captain does not stage the plan for Web review. Create the team from a natural-language request rather than the `/agent-teams` or `/agent-teams-<profile>` slash commands: their activation directive requires a staged plan and conflicts with this rule. After creation, the captain still states the roster and DAG in its reply. Automatic team approval does not authorize merging, publishing, or deployment; those keep their own approval rules.
+
 ## Readiness and gate artifacts (R1, R3, R4)
 
 - Readiness comes from task completion or a direct message, not a 10-second file poll. If a readiness marker must be polled, cap the wait at 60 seconds and record why. The DAG must show `verification` depending on `integration-ready`.
