@@ -205,7 +205,7 @@ flowchart LR
 
 一次改动只走这一条顺序；[PLAN-V0.4](PLAN-V0.4.md) 的 E4 会把它收拢为聚合命令，在那之前用下面的现有命令。
 
-1. **静态检查组。** 依次运行 `npm run check`、`npm run check:self-test`、`npm run fallow:health`、`npm run fallow:audit`、`npm run invariant-delta -- --base <verified-base>`。静态组不通过时不进入构建或宿主通道。
+1. **静态检查组。** 依次运行 `npm run check`、`npm run check:self-test`、`npm run fallow:health`、`npm run fallow:audit -- --base <verified-base>`、`npm run invariant-delta -- --base <verified-base>`。静态组不通过时不进入构建或宿主通道。
 2. **受影响通道。** 按 §4.3 与 [testing.md](testing.md) 从改动路径选出通道，同一 HEAD 上每条只运行一次。
 3. **开 PR。** 本地检查全绿后推送并创建 PR，正文按 §4.4。
 4. **独立评审。** PR 创建后立即派发（§4.6），不等用户提醒。

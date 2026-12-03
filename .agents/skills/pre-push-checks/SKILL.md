@@ -29,7 +29,7 @@ Use this skill immediately before a commit that will be pushed, before marking a
 - The static group ran before the affected lanes and before the PR; evidence was recorded once on the final HEAD, and any second recording names the HEAD change it covers.
 - The affected invariants and journeys were named, or the change states that no product promise moves; every lane their `reach` requires either ran or is listed as not run, and a release claim includes `npm run verify:release`.
 - The selected commands ran once after the latest edit and their exit codes are recorded.
-- Every wait longer than two minutes used one background watch or a message handoff; no sleep polling ran.
+- Every wait longer than the [§4.0 threshold](../../../docs/github-workflow.md#40-唯一交付顺序v04) used one background watch or a message handoff; no sleep polling ran.
 - No full process command line was printed, and no secret reached a command argument or a kept output.
 - `lib/` was rebuilt after the last `src/` edit when packaging or host smoke is claimed.
 - `git status --short` contains only intended changes; staged files have no secrets.
@@ -41,7 +41,7 @@ Use this skill immediately before a commit that will be pushed, before marking a
 - Running an affected lane before the static group, or recording evidence before the review and its fixes settle.
 - Claiming a release from stale evidence or without `npm run verify:release`.
 - Repeating a passing check because a commit or push follows.
-- Polling a wait longer than two minutes with `sleep` or repeated status checks instead of one background watch or a message handoff.
+- Polling a wait longer than the §4.0 wait threshold with `sleep` or repeated status checks instead of one background watch or a message handoff.
 - Printing a full process command line or passing a secret as a command argument.
 - Starting a parallel branch outside a PLAN-V0.4 §6 wave, or recording evidence before the previous step merged.
 - Pushing while a red check is still explained only by the self-report.
