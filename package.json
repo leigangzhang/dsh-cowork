@@ -68,6 +68,7 @@
     "check": "node tools/check-invariants.mjs && node tools/verify-invariants.mjs",
     "check:self-test": "node tools/check-invariants.mjs --self-test && node tools/verify-invariants.mjs --self-test",
     "check:clean": "node scripts/evidence/clean-check.mjs",
+    "gates": "node tools/gates/cli.mjs",
     "fallow:audit": "fallow audit --worsened error",
     "fallow:health": "fallow health --baseline tools/fallow-health-baseline.json",
     "change-scope": "node scripts/review/change-scope.mjs",
