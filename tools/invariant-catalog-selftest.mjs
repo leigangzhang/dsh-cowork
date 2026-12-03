@@ -460,6 +460,7 @@ export function invariantSelfTestCases() {
     { name: 'check: a zero budget target is red', pattern: /targetMs must be a positive number/, mutate: (input) => { check(input, 2, 0).targetMs = 0 } },
     { name: 'check: a budget check needs a metric', pattern: /needs metric from latency-ms\|count\|bytes/, mutate: (input) => { delete check(input, 2, 0).metric } },
     { name: 'check: a latency target map must match the baseline keys', pattern: /targetMs keys must match baselineMs keys/, mutate: (input) => { check(input, 2, 1).targetMs = { inbox: 1000 } } },
+    { name: 'check: a latency target beyond the budget ratchet is red', pattern: /targetMs overview 85000 exceeds baselineMs overview 850 × BUDGET_RATCHET 3 = 2550/, mutate: (input) => { check(input, 2, 1).targetMs = { overview: 85000 } } },
     { name: 'check: a count budget check needs a numeric baseline and target', pattern: /needs a positive measured baseline/, mutate: (input) => { check(input, 2, 1).metric = 'count'; delete check(input, 2, 1).baseline; check(input, 2, 1).target = 1 } },
     { name: 'check: a count budget check must not declare targetMs', pattern: /must not declare targetMs/, mutate: (input) => { check(input, 2, 1).metric = 'count'; check(input, 2, 1).baseline = 2; check(input, 2, 1).target = 1 } },
     { name: 'check: a live evidence ref must name a live scenario', pattern: /is not a live-model scenario/, mutate: (input) => { check(input, 0, 4).state = 'passing'; check(input, 0, 4).evidence = ['live:chain#the chain check'] } },

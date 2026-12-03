@@ -1143,7 +1143,8 @@
         "V8"
       ],
       "decisions": [
-        ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
+        ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md",
+        ".agents/notes/implemented/testing/2026-12-03-ratchet-rules.md"
       ],
       "sources": [
         "L12"
@@ -1161,14 +1162,14 @@
           "lane": "budget",
           "env": "budget",
           "state": "passing",
-          "description": "三主题 fixture 上 overview p95 ≤ 1000 ms、inbox p95 ≤ 1500 ms；warmup 3、样本 20，任一 p95 超 target 即红（L12、KI-76）。baselineMs 取 2026-12-02 一次 20 样本运行的实测 p95（overview 9.8→10、inbox 4.9→5，向上取整）；每次运行自己的 p95 记录在 release.json，baseline 不随运行漂移。target 是 L12 观测值之上的明确余量。",
+          "description": "三主题 fixture 上 overview p95 ≤ 30 ms、inbox p95 ≤ 15 ms（target = baseline × BUDGET_RATCHET，BUDGET_RATCHET = 3，定义在 tools/invariant-rules.mjs）；warmup 3、样本 20，任一 p95 超 target 即红（L12、KI-76）。baselineMs 取 2026-12-02 一次 20 样本运行的实测 p95（overview 9.8→10、inbox 4.9→5，向上取整）；每次运行自己的 p95 记录在 release.json，baseline 不随运行漂移。2026-12-03 的 E8 把 target 从 1000/1500 收紧到基线的 3 倍（机械规则，超出 3 倍即让目录检查变红）。",
           "evidence": [
             "budget:panel-api-latency"
           ],
           "negativeControl": {
             "kind": "budget-fixture",
             "fault": "panel-api-latency-over-budget",
-            "description": "受控超预算 fixture 给每个样本注入超过 target 的固定延迟；同一命令必须非零退出并点名 panel-api-latency。",
+            "description": "受控预算 fixture 给每个 target key 注入 3.1× 声明基线的固定延迟（overview≈31 ms、inbox≈15.5 ms），越过 3× 上限；同一命令必须非零退出并点名 panel-api-latency。",
             "expectedFailure": "panel-api-latency"
           },
           "source": "livetest",
@@ -1179,8 +1180,8 @@
             "inbox": 5
           },
           "targetMs": {
-            "overview": 1000,
-            "inbox": 1500
+            "overview": 30,
+            "inbox": 15
           }
         }
       ],
