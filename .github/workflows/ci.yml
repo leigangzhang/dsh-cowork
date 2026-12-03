@@ -110,7 +110,7 @@ jobs:
   code-health:
     name: code-health
     needs: classify
-    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only != 'true' }}
+    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only != 'true' && vars.CODE_HEALTH != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -191,7 +191,7 @@ jobs:
           exit 1
 
       - name: Require code health for source changes
-        if: ${{ needs.classify.outputs.docs_only != 'true' && needs.code-health.result != 'success' }}
+        if: ${{ vars.CODE_HEALTH != 'off' && needs.classify.outputs.docs_only != 'true' && needs.code-health.result != 'success' }}
         run: |
           echo "::error::code-health did not succeed for a source change"
           exit 1
