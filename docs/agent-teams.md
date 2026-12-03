@@ -21,10 +21,55 @@ A quality-mode run uses this sequence:
 
 Give every required contributor a task or an explicit message. When a profile already supplies a roster or tasks, use that supply instead of recreating it in task prose.
 
+## Team creation and approval
+
+Create every team with `approval: "automatic"`. This rule is the user's standing, explicit request to start immediately, so the captain does not stage the plan for Web review. Create the team from a natural-language request rather than the `/agent-teams` or `/agent-teams-<profile>` slash commands: their activation directive requires a staged plan and conflicts with this rule. After creation, the captain still states the roster and DAG in its reply. Automatic team approval does not authorize merging, publishing, or deployment; those keep their own approval rules.
+
+## When to use a team
+
+| Situation | Action |
+|---|---|
+| One code step, or a documentation/configuration change expected under 400 lines | Do not create a team. Finish serially in the main session and use an independent reviewer subagent. |
+| A wave has two or more code steps with disjoint file ownership | Create a team: one implementer per step, one shared verifier, and one shared reviewer (pro). |
+| Any team | Do not create a separate freeze-candidate task. A member owns one implementation task plus its first repair batch; later work goes to a fresh member session. |
+
+Parallel work is permission, not an obligation. If ownership is coupled or the second writer would wait on the first, run the steps serially.
+
+## Member sessions and context
+
+A member session carries one implementation task and its first repair batch. After that, the captain removes the old member and adds a numbered fresh member, such as `implementer-e3-2`. The replacement starts from the handoff, result, and task output, not from the old session's context. Rotate a member at 300k context even when its current task is not finished.
+
+Do not reuse a member for repeated repair, re-recording, or delta-review rounds. A task handoff must carry the current HEAD, changed paths, commands with exit codes, and the open findings, so a fresh member can continue without a transcript.
+
+## Implementer done definition
+
+Before reporting completion, an implementer runs the current lightweight set and writes each command and exit code into the task output:
+
+```sh
+npm run check
+npm run check:self-test
+COVERAGE_JOBS=6 npm run test:coverage
+npm run invariant-delta -- --base "$(git merge-base origin/main HEAD)"
+```
+
+After the gate graph lands, replace this set with `npm run gates -- pr --skip <fallow lanes>`; after R2, that gate includes code health. The same output records the freeze candidate: full HEAD, clean worktree, and `npm run change-scope -- --base <verified-base>` with every committed, staged, unstaged, and untracked path inside the task's `inScope`. Do not open a separate freeze-candidate task. A new HEAD invalidates the old verification and review evidence.
+
+## Verifier scope
+
+Verification depends on `integration-ready`. The verifier does not re-run a heavy channel that already has a passing result at the same HEAD. It reads the lane result under `.dsh-cowork/lanes/<runId>/` and checks the recorded exit code, then runs the lightweight set and one targeted counterexample against the claimed behavior. A changed HEAD makes the earlier lane result stale; verify the new HEAD or stop and report the mismatch. When execution is unavailable, mark the review static rather than presenting another agent's run as the verifier's own.
+
+## Captain discipline
+
+The captain reads task outputs and only the relevant handoff or result sections, not source files or long logs. Keep one background `gh pr checks --watch` per PR and no stacked polling loops. Do not acknowledge progress messages; act only on blockers, failures, terminal completions, or user requests.
+
+## Heavy commands
+
+Heavy commands queue through the machine lock instead of competing for the same host. Prefer the npm scripts, which already wrap the owning command with `node scripts/dev/heavy-lock.mjs -- <command>`; when invoking the runner directly, use the same lock. After R2, pushing an `agent/**` branch triggers Heavy, so do not push during another member's recording window.
+
 ## Readiness and gate artifacts (R1, R3, R4)
 
 - Readiness comes from task completion or a direct message, not a 10-second file poll. If a readiness marker must be polled, cap the wait at 60 seconds and record why. The DAG must show `verification` depending on `integration-ready`.
-- Implementation tasks run only their targeted `verify`. The four repository checks (check, test, typecheck, and build) run once at `integration-ready`; the verifier independently runs them once, then one real E2E. Do not run the full suite in every worktree, feature branch, or member before that gate.
+- The [Implementer done definition](#implementer-done-definition) owns the pre-completion lightweight set; the [Verifier scope](#verifier-scope) owns which channels are not repeated. Do not run the full suite in every worktree, feature branch, or member before the gate.
 - The first verification run records a gate artifact with `npm run gate-artifact -- --base <verified-base>`: candidate HEAD, the SHA-256 of the `base..HEAD` binary diff, porcelain status, and the four `change-scope` path groups. Reuse evidence while that identity is unchanged; rerun when any field changes.
 - Reconcile the artifact's committed, staged, unstaged, and untracked path groups against every implementation task's `inScope` union. An out-of-scope path is allowed only as an explicit exception named in the task contract; the reviewer checks the exception, not the member's summary.
 - In an isolated copy or worktree, a reviewer may execute commands through a read-only policy such as `verify-only`. If the reviewer cannot execute, report a static review and never present the verifier's results as its own run.
