@@ -20,7 +20,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { classifyPaths, changedPaths as classifierChangedPaths } from './classify-change.mjs'
 import { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
-import { parseReviewMarker } from './review-verdict.mjs'
+import { parseReviewMarker, ReviewMarkerError } from './review-verdict.mjs'
 import { validatePrMetadata } from './pr-metadata.mjs'
 
 /** Required commit-status context. Never changes with policy mode. */
@@ -199,16 +199,22 @@ export function validateHeavyResult({ cwd, head, currentMain, status, result, en
  * A later pass does not override a newer `needs_revision` or `reject` marker.
  * A `CHANGES_REQUESTED` review with no marker also blocks an older pass.
  *
+ * A review for this head that carries an unusable marker is not a decision, but
+ * its named parse problem is returned as `error` so the gate can name what is
+ * missing instead of reporting only that a decision is absent.
+ *
  * @param {Array<{ state: string, commit_id: string, body: string, submitted_at?: string }>} reviews
  *   GitHub review objects.
  * @param {string} headSha Current PR head.
  * @param {{ requireV2?: boolean }} [options] Whether the caller requires the v2 marker.
  * @returns {{ status: 'pass'|'needs_revision'|'reject'|'changes_requested'|'missing',
- *   review: object|null, verdict: object|null, at: number }} Newest decision.
+ *   review: object|null, verdict: object|null, at: number, error: string|null }} Newest decision
+ *   and the newest named marker problem for this head.
  */
 export function findReviewDecision(reviews, headSha, options = {}) {
   const requireV2 = options.requireV2 ?? true
   const markers = []
+  const problems = []
   let latestChangeRequestAt = 0
   for (const review of reviews) {
     const at = Date.parse(review.submitted_at ?? '') || 0
@@ -224,21 +230,29 @@ export function findReviewDecision(reviews, headSha, options = {}) {
         requireV2,
       })
       markers.push({ review, verdict, at })
-    } catch {
-      // A comment or an older-head marker is not a decision for this head.
+    } catch (error) {
+      // A comment or an older-head marker is not a decision for this head. A
+      // marker-level failure is kept so the gate can name the broken schema.
+      if (error instanceof ReviewMarkerError) problems.push({ at, message: error.message })
     }
   }
   markers.sort((left, right) => right.at - left.at)
+  problems.sort((left, right) => right.at - left.at)
+  const error = problems[0]?.message ?? null
   const latest = markers[0]
-  if (latest === undefined) return { status: 'missing', review: null, verdict: null, at: 0 }
+  if (latest === undefined) return { status: 'missing', review: null, verdict: null, at: 0, error }
   if (latestChangeRequestAt > latest.at) {
-    return { status: 'changes_requested', review: latest.review, verdict: null, at: latestChangeRequestAt }
+    return { status: 'changes_requested', review: latest.review, verdict: null, at: latestChangeRequestAt, error }
   }
-  return { status: latest.verdict.verdict, review: latest.review, verdict: latest.verdict, at: latest.at }
+  return { status: latest.verdict.verdict, review: latest.review, verdict: latest.verdict, at: latest.at, error }
 }
 
 /**
  * Return the newest passing review, or throw the blocking decision.
+ *
+ * When nothing passes because a marker is unusable, the thrown message carries
+ * the parser's named reason, so the derived gate publishes a diagnostic rather
+ * than a bare "missing".
  *
  * @param {Array<object>} reviews GitHub review objects.
  * @param {string} headSha Current PR head.
@@ -248,8 +262,9 @@ export function findReviewDecision(reviews, headSha, options = {}) {
  */
 export function findPassingReview(reviews, headSha, options = {}) {
   const decision = findReviewDecision(reviews, headSha, options)
-  if (decision.status !== 'pass') throw new Error(`latest review decision is ${decision.status}`)
-  return { review: decision.review, verdict: decision.verdict }
+  if (decision.status === 'pass') return { review: decision.review, verdict: decision.verdict }
+  const detail = decision.status === 'missing' && decision.error !== null ? `: ${decision.error}` : ''
+  throw new Error(`latest review decision is ${decision.status}${detail}`)
 }
 
 /**

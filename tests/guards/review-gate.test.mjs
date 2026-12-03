@@ -27,7 +27,7 @@ test('review verdict must name the reviewed head and pass', () => {
   )
   assert.throws(
     () => parseReviewVerdict({ state: 'commented', commitId: head, body: 'no marker', headSha: head }),
-    /no review-verdict/,
+    { name: 'ReviewMarkerError', message: 'no review-verdict marker' },
   )
 })
 
@@ -48,6 +48,59 @@ test('v2 review verdict binds the reviewed base and binary diff', () => {
       requireV2: true,
     }),
     /no review-verdict:v2/,
+  )
+})
+
+test('marker failures name the broken schema and still count as no review', () => {
+  const base = '1'.repeat(40)
+  const diffSha = '2'.repeat(64)
+  const markerFields = (override = {}) => [
+    `head=${override.head ?? head}`,
+    `base=${override.base ?? base}`,
+    `diffSha=${override.diffSha ?? diffSha}`,
+    `verdict=${override.verdict ?? 'pass'}`,
+    'reviewer=agentteam',
+    'model=deepseek-v4-pro',
+    ...(override.extra === undefined ? [] : [override.extra]),
+  ].join(' ')
+  const parse = (body) => parseReviewMarker({ state: 'commented', commitId: head, body, headSha: head, requireV2: true })
+  const markerBody = (override) => `<!-- review-verdict:v2 ${markerFields(override)} -->`
+
+  assert.throws(() => parse('Reviewed the diff, no marker.'), {
+    name: 'ReviewMarkerError',
+    message: 'no review-verdict marker',
+  })
+  assert.throws(() => parse(markerBody({ extra: 'effort=high' })), {
+    name: 'ReviewMarkerError',
+    message: 'unknown marker field: effort',
+  })
+  assert.throws(() => parse(markerBody({ head: 'not-a-sha' })), {
+    name: 'ReviewMarkerError',
+    message: 'malformed marker field: head',
+  })
+  assert.throws(() => parse(markerBody({ diffSha: 'not-a-hash' })), {
+    name: 'ReviewMarkerError',
+    message: 'malformed marker field: diffSha',
+  })
+  assert.throws(() => parse(markerBody({ verdict: 'lgtm' })), {
+    name: 'ReviewMarkerError',
+    message: 'malformed marker field: verdict',
+  })
+  // A quoted format example carries placeholder values, so it is a quotation,
+  // not a marker: it must not turn a marker-less review into a broken one.
+  assert.throws(
+    () => parse('Example: <!-- review-verdict:v2 head=<40-char head> base=<40-char base> diffSha=<64-char sha256> verdict=pass reviewer=agentteam model=<model> -->'),
+    { name: 'ReviewMarkerError', message: 'no review-verdict marker' },
+  )
+  assert.throws(
+    () => parseReviewVerdict({
+      state: 'commented',
+      commitId: head,
+      body: markerBody({ extra: 'effort=high' }),
+      headSha: head,
+      requireV2: true,
+    }),
+    { message: 'unknown marker field: effort' },
   )
 })
 

@@ -36,6 +36,15 @@ const head = 'a'.repeat(40)
 const base = 'b'.repeat(40)
 const diff = 'c'.repeat(64)
 
+function thrownMessage(fn) {
+  try {
+    fn()
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  assert.fail('expected a thrown error')
+}
+
 function review(overrides = {}) {
   return {
     state: 'COMMENTED',
@@ -87,6 +96,79 @@ test('the latest non-pass marker blocks an older pass', () => {
       ], head),
       new RegExp(`latest review decision is ${verdict}`),
     )
+  }
+})
+
+test('a broken marker names the blocking reason in every gate decision', () => {
+  const broken = review({
+    body: `<!-- review-verdict:v2 head=${head} base=${base} diffSha=${diff} verdict=pass reviewer=agentteam model=deepseek-v4-pro effort=high -->`,
+  })
+  const decision = findReviewDecision([broken], head)
+  assert.equal(decision.status, 'missing')
+  assert.equal(decision.error, 'unknown marker field: effort')
+
+  const message = thrownMessage(() => findPassingReview([broken], head))
+  assert.equal(message, 'latest review decision is missing: unknown marker field: effort')
+  assert.match(decideLegacyGate({ reviewError: message, prGate: {}, mainContainsHead: true }).reasons.join('\n'), /unknown marker field: effort/)
+  assert.match(decideGate({
+    prGate: {},
+    preMerge: { base: 'main' },
+    currentMain: 'main',
+    reviewError: message,
+    heavy: {},
+  }).reasons.join('\n'), /unknown marker field: effort/)
+
+  // All three named marker failures count as no review, and each keeps its own
+  // diagnostic so the gate can say what to fix.
+  for (const [body, expected] of [
+    ['looks good, no marker', 'no review-verdict marker'],
+    [`<!-- review-verdict:v2 head=${head} base=${base} diffSha=not-a-hash verdict=pass reviewer=agentteam model=deepseek-v4-pro -->`, 'malformed marker field: diffSha'],
+  ]) {
+    const missing = findReviewDecision([review({ body })], head)
+    assert.equal(missing.status, 'missing')
+    assert.equal(missing.error, expected)
+  }
+
+  assert.equal(
+    thrownMessage(() => findPassingReview([review({ body: 'looks good, no marker' })], head)),
+    'latest review decision is missing: no review-verdict marker',
+  )
+  // An older-head review is not a marker problem: the gate must not blame the
+  // marker schema for a review that belongs to a different commit.
+  assert.equal(
+    thrownMessage(() => findPassingReview([review({ commit_id: 'd'.repeat(40) })], head)),
+    'latest review decision is missing',
+  )
+})
+
+test('the required status publishes the marker diagnostic in report mode', async () => {
+  const fixture = await createGateFixture()
+  const requests = []
+  const { server, baseUrl } = await startGateServer(makeGateHandler({
+    requests,
+    fixture,
+    mainShas: [fixture.mainSha, fixture.mainSha],
+    reviewBody: `<!-- review-verdict:v2 head=${fixture.headSha} base=${fixture.baseSha} diffSha=${fixture.diffSha} verdict=pass reviewer=agentteam model=test effort=high -->`,
+  }))
+  try {
+    const result = await runPublisher({
+      GITHUB_API_URL: baseUrl,
+      GATE_WORKSPACE: fixture.repo,
+      POLICY_MODE: 'report',
+    })
+    assert.equal(result.code, 0, result.stderr)
+    const statuses = requests.filter((request) =>
+      request.method === 'POST' && request.path.startsWith('/repos/owner/repo/statuses/'))
+    assert.equal(statuses.length, 2)
+    assert.equal(statuses[1].body.state, 'failure')
+    assert.match(statuses[1].body.description, /unknown marker field: effort/)
+    const display = requests.find((request) =>
+      request.method === 'POST' && request.path === '/repos/owner/repo/check-runs')
+    assert.equal(display.body.conclusion, 'action_required')
+    assert.match(JSON.parse(display.body.output.summary).modern.reasons.join('\n'), /unknown marker field: effort/)
+  } finally {
+    await stopGateServer(server)
+    await rm(fixture.repo, { recursive: true, force: true })
   }
 })
 
@@ -752,7 +834,7 @@ async function createGateFixture({ headFile = 'head.txt' } = {}) {
   return { repo, baseSha, mainSha, headSha, diffSha, heavyResult }
 }
 
-function makeGateHandler({ requests, fixture, mainShas, failStatusAt = 0, heavyStatus = 'success' }) {
+function makeGateHandler({ requests, fixture, mainShas, failStatusAt = 0, heavyStatus = 'success', reviewBody }) {
   let mainIndex = 0
   let statusCount = 0
   return async (request, response) => {
@@ -779,7 +861,8 @@ function makeGateHandler({ requests, fixture, mainShas, failStatusAt = 0, heavyS
         state: 'COMMENTED',
         commit_id: fixture.headSha,
         submitted_at: '2026-11-19T00:00:00Z',
-        body: `<!-- review-verdict:v2 head=${fixture.headSha} base=${fixture.baseSha} diffSha=${fixture.diffSha} verdict=pass reviewer=agentteam model=test -->`,
+        body: reviewBody
+          ?? `<!-- review-verdict:v2 head=${fixture.headSha} base=${fixture.baseSha} diffSha=${fixture.diffSha} verdict=pass reviewer=agentteam model=test -->`,
       }])
     }
     if (request.method === 'GET' && url.pathname === `/repos/owner/repo/commits/${fixture.headSha}/check-runs`) {
