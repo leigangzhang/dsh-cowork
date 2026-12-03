@@ -10,6 +10,7 @@ Standing orders for anyone — human or agent — changing this repository. Ever
 - Documentation rules: [docs/AGENTS.md](docs/AGENTS.md). It owns kinds, one home per fact, budgets, and publication.
 - Test strategy, commands, and evidence map: [docs/testing.md](docs/testing.md) and [tools/workflow.json](tools/workflow.json).
 - AgentTeams DAG, review gates, worktrees, and delivery: [docs/agent-teams.md](docs/agent-teams.md).
+- Delivery order, parallel waves, waiting, and secret hygiene (V0.4): [docs/github-workflow.md](docs/github-workflow.md#40-唯一交付顺序v04).
 - Task procedures: [.agents/skills/README.md](.agents/skills/README.md). Skills load progressively by their own `description`; this file does not mirror the catalog.
 - Vocabulary: [docs/glossary.md](docs/glossary.md) before naming a new concept; one concept, one word.
 

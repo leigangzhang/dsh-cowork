@@ -929,8 +929,8 @@
           "inbox": 5
         },
         "targetMs": {
-          "overview": 1000,
-          "inbox": 1500
+          "overview": 30,
+          "inbox": 15
         },
         "rawMs": {
           "overview": [

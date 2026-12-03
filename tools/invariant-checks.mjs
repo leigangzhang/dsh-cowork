@@ -11,6 +11,7 @@
 
 import {
   BUDGET_METRICS,
+  BUDGET_RATCHET,
   CHECK_SOURCES,
   CHECK_STATES,
   CONTROL_KIND_BY_LANE,
@@ -646,6 +647,38 @@ function positiveOrPositiveMap(value) {
 }
 
 /**
+ * Problems where a latency target keeps more than {@link BUDGET_RATCHET} times
+ * its measured baseline.
+ *
+ * The rule is per key: `targetMs[k] <= baselineMs[k] * BUDGET_RATCHET`. A
+ * scalar target applies to every baseline key, so it must satisfy the strictest
+ * one. A check without a measured baseline has nothing to ratchet against and
+ * is skipped.
+ *
+ * @param {string} label Check label for messages.
+ * @param {object} check The check record.
+ * @returns {string[]} Violations.
+ */
+function budgetRatchetProblems(label, check) {
+  if (check.metric !== 'latency-ms' || !hasMeasuredBaseline(check)) return []
+  const entries = isObject(check.targetMs)
+    ? Object.entries(check.targetMs)
+    : isPositiveNumber(check.targetMs)
+      ? Object.keys(check.baselineMs).map((key) => [key, check.targetMs])
+      : []
+  const problems = []
+  for (const [key, target] of entries) {
+    const baseline = check.baselineMs[key]
+    if (!isPositiveNumber(target) || !isPositiveNumber(baseline)) continue
+    const limit = baseline * BUDGET_RATCHET
+    if (target > limit) {
+      problems.push(`${label}: targetMs ${key} ${target} exceeds baselineMs ${key} ${baseline} × BUDGET_RATCHET ${BUDGET_RATCHET} = ${limit}; lower the target or record a new decision`)
+    }
+  }
+  return problems
+}
+
+/**
  * Problems in a budget check's metric, baseline, and target.
  *
  * A latency check uses `baselineMs`/`targetMs` (one number or one object with
@@ -669,6 +702,7 @@ function budgetProblems(label, check) {
       rule(check.state === 'passing' || check.targetMs === null || positiveOrPositiveMap(check.targetMs), `targetMs must be a positive number, a positive map, or null for a non-passing check, not ${JSON.stringify(check.targetMs)}`),
       rule(isObject(check.targetMs) ? sameBudgetKeys(check.baselineMs, check.targetMs) : true, 'targetMs keys must match baselineMs keys'),
     ]))
+    addProblems(problems, budgetRatchetProblems(label, check))
     return problems
   }
   problems.push(...ruleProblems(label, [

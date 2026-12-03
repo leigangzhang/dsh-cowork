@@ -40,6 +40,7 @@ import { startDshHost } from './dsh-host-session.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
 import { createDefaultFixture } from '../../tests/e2e/support/fixture.mjs'
 import { startScriptedModel, text, tool } from '../../tests/e2e/support/scripted-model.mjs'
+import { BUDGET_RATCHET } from '../../tools/invariant-rules.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -50,6 +51,13 @@ const TOOL_SCHEMA_CONSTANT = 'TOOL_SCHEMA_BUDGET_BYTES'
 /** Default samples and warmup for every meter. */
 export const DEFAULT_SAMPLES = 20
 export const DEFAULT_WARMUP = 3
+
+/**
+ * The ratio of declared baseline the latency fault injects per target key. It
+ * sits just above {@link BUDGET_RATCHET} so the faulted run must cross the
+ * contract's ceiling (overview 10 ms → ≈31 ms, inbox 5 ms → ≈15.5 ms).
+ */
+const FAULT_BASELINE_MULTIPLIER = BUDGET_RATCHET + 0.1
 
 /**
  * Controlled over-budget faults, one per passing budget check. A fault runs the
@@ -64,7 +72,7 @@ export const BUDGET_FAULTS = new Map([
     {
       id: 'panel-api-latency-over-budget',
       metric: 'panel-api-latency',
-      description: 'Every overview/inbox sample carries a fixed delay above the target, so the metric must fail.',
+      description: `Every overview/inbox sample carries a fixed delay of ${FAULT_BASELINE_MULTIPLIER}× the declared baseline of its key, so the ${BUDGET_RATCHET}× target must fail.`,
     },
   ],
   [
@@ -211,7 +219,7 @@ function instructionJson(prompt) {
 async function panelApiLatencyMetric({ samples, warmup, fault }) {
   const check = budgetCheck('panel-api-latency')
   const targets = latencyTargetsOf(check)
-  const delay = fault ? targets.overview + 1 : 0
+  const faultDelay = (key) => (fault ? check.baselineMs[key] * FAULT_BASELINE_MULTIPLIER : 0)
   const model = await startScriptedModel()
   const runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-latency-'))
   const fixture = await createDefaultFixture(runRoot)
@@ -258,8 +266,8 @@ async function panelApiLatencyMetric({ samples, warmup, fault }) {
         'cowork_topic_create',
       )
     }
-    const overviewMs = await samplePanelRoute(ctx, `/api/cowork.overview?sessionId=${encodeURIComponent(masterId)}`, warmup, samples, delay)
-    const inboxMs = await samplePanelRoute(ctx, `/api/cowork.inbox?sessionId=${encodeURIComponent(masterId)}`, warmup, samples, delay)
+    const overviewMs = await samplePanelRoute(ctx, `/api/cowork.overview?sessionId=${encodeURIComponent(masterId)}`, warmup, samples, faultDelay('overview'))
+    const inboxMs = await samplePanelRoute(ctx, `/api/cowork.inbox?sessionId=${encodeURIComponent(masterId)}`, warmup, samples, faultDelay('inbox'))
     const overview = summarizeLatency(overviewMs, targets.overview)
     const inbox = summarizeLatency(inboxMs, targets.inbox)
     return {

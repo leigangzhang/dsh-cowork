@@ -28,6 +28,7 @@ import {
   selfTest as engineSelfTest,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
+import { coverageFloorDebtProblems, debtFileProblems } from './coverage-floors.mjs'
 import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
 import { releaseEvidenceProblems } from './invariant-evidence.mjs'
 import { snapshotProblems } from '../tests/acceptance/transcripts/snapshot.mjs'
@@ -216,6 +217,7 @@ function transcriptSnapshotErrors() {
 
 function projectRuleErrors(config) {
   const errors = transcriptSnapshotErrors()
+  errors.push(...coverageFloorDebtProblems(root))
   const agents = read('AGENTS.md')
   for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
     if (!agents.includes(token)) errors.push(`AGENTS.md is missing pointer: ${token}`)
@@ -905,10 +907,16 @@ function uiStyleSelfTestCases() {
   ]
 }
 
-function projectSelfTest() {
-  const cases = [
-    ...e2eSelfTestCases(),
-    ...releaseEvidenceSelfTestCases(),
+/**
+ * The coverage floor contract and debt negative controls.
+ *
+ * Kept out of `projectSelfTest` so its length stays within the reviewed
+ * baseline; every case remains in the same list and keeps its order.
+ *
+ * @returns {Array<{ name: string, fail: () => boolean }>} Self-test cases.
+ */
+function coverageFloorSelfTestCases() {
+  return [
     {
       name: 'coverage contract: a browser-owned TSX without a reviewed floor is red',
       fail: () => browserFloorFileProblems(
@@ -925,6 +933,30 @@ function projectSelfTest() {
         { path: 'floors.json', blocked: {} },
       ).failures.some((error) => error.includes('must be a number in 0..100')),
     },
+    {
+      name: 'coverage floors: a valid debt entry is green while stale, bad-kind, and missing-reason entries are red',
+      fail: () => {
+        const floors = { version: 1, files: { 'src/client/a.tsx': { lineCoverage: 90, functionCoverage: 100 } } }
+        const fileExists = (path) => path === 'src/client/a.tsx'
+        const entry = { file: 'src/client/a.tsx', key: 'lineCoverage', floor: 90, kind: 'host-boundary', scope: 'x', reason: 'y', exitWhen: 'z' }
+        const green = debtFileProblems({ debt: { formatVersion: 1, entries: [entry] }, floors, fileExists })
+        const stale = debtFileProblems({ debt: { formatVersion: 1, entries: [{ ...entry, floor: 80 }] }, floors, fileExists })
+        const badKind = debtFileProblems({ debt: { formatVersion: 1, entries: [{ ...entry, kind: 'test-debt' }] }, floors, fileExists })
+        const noReason = debtFileProblems({ debt: { formatVersion: 1, entries: [{ ...entry, reason: ' ' }] }, floors, fileExists })
+        return green.length === 0
+          && stale.some((problem) => problem.includes('does not match the current 90'))
+          && badKind.some((problem) => problem.includes('kind must be one of'))
+          && noReason.some((problem) => problem.includes('reason must be a non-empty string'))
+      },
+    },
+  ]
+}
+
+function projectSelfTest() {
+  const cases = [
+    ...e2eSelfTestCases(),
+    ...releaseEvidenceSelfTestCases(),
+    ...coverageFloorSelfTestCases(),
     {
       name: 'implemented record without alternatives',
       fail: () => noteErrors(
