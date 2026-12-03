@@ -30,7 +30,7 @@ Create every team with `approval: "automatic"`. This rule is the user's standing
 | Situation | Action |
 |---|---|
 | One code step, or a documentation/configuration change expected under 400 lines | Do not create a team. Finish serially in the main session and use an independent reviewer subagent. |
-| A wave has two or more code steps with disjoint file ownership | Create a team: one implementer per step, one shared verifier, and one shared reviewer (pro). |
+| A wave has two or more code steps with disjoint file ownership | Create a team: one implementer per step, one shared verifier, and one shared reviewer (pro). The idle `visual-checker` row starts only when the change renders differently. |
 | Any team | Do not create a separate freeze-candidate task. A member owns one implementation task plus its first repair batch; later work goes to a fresh member session. |
 
 Parallel work is permission, not an obligation. If ownership is coupled or the second writer would wait on the first, run the steps serially.
@@ -38,6 +38,8 @@ Parallel work is permission, not an obligation. If ownership is coupled or the s
 ## Member sessions and context
 
 A member session carries one implementation task and its first repair batch. After that, the captain removes the old member and adds a numbered fresh member, such as `implementer-e3-2`. The replacement starts from the handoff, result, and task output, not from the old session's context. Rotate a member at 300k context even when its current task is not finished.
+
+A verifier session verifies at most two tasks before rotation. Delta review, repair, and re-recording always go to a fresh member. After every task completes, the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` exceeds 300k rotates before its next task.
 
 Do not reuse a member for repeated repair, re-recording, or delta-review rounds. A task handoff must carry the current HEAD, changed paths, commands with exit codes, and the open findings, so a fresh member can continue without a transcript.
 
@@ -65,6 +67,8 @@ The captain reads task outputs and only the relevant handoff or result sections,
 ## Heavy commands
 
 Heavy commands queue through the machine lock instead of competing for the same host. Prefer the npm scripts, which already wrap the owning command with `node scripts/dev/heavy-lock.mjs -- <command>`; when invoking the runner directly, use the same lock. After R2, pushing an `agent/**` branch triggers Heavy, so do not push during another member's recording window.
+
+- A temporary worktree must not write shared git identity configuration. Set identity per command with `git -c user.name=... -c user.email=...` or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment variables, and check each new commit's author before pushing; a throwaway identity from a comparison script is a finding.
 
 ## Readiness and gate artifacts (R1, R3, R4)
 
@@ -106,6 +110,17 @@ For panel fixtures:
 - Fixture scripts write only the fixture data directory, through direct filesystem calls. They do not call the host API or wait on the project lock. Back up before apply, make restore idempotent, and do not put Markdown in the data directory ([KI-13](KNOWN_ISSUES.md)).
 - Fix host health and API behavior before measuring fixture timings. Host event-loop or result-delivery latency is not fixture I/O evidence.
 - Acceptance: apply and restore each finish within 5 seconds, the real index is restored with its hash and topic count, and screenshots come from the fixture view.
+
+## Visual review
+
+The reviewer runs `deepseek-v4-pro`, which is text-only. Screenshots go to the `visual-checker` member on `deepseek-official` / `deepseek-flash`, which receives images natively through `read_image` under the `visual-review` tool policy.
+
+- The captain creates a visual-check task only when the change renders differently, as the [code-review](../.agents/skills/code-review/SKILL.md) UI evidence rule defines it. The task lists each screenshot path with its scene, viewport, and HEAD, and asks numbered questions with a yes or no answer, such as "Is the status badge on the same baseline as the title?" A question like "does it look right" is not allowed.
+- The visual checker answers every question with `yes`, `no`, or `unverified`, the screenshot path, and the visible evidence. It does not edit files, judge code, or issue a verdict.
+- The reviewer folds the answers into its own verdict. A `no` is a finding. An `unverified` answer on a required scene blocks `pass` until the scene is captured again or settled by a measurement.
+- When a number decides the question (position, size, spacing, or color), take it from the browser run: Playwright bounding boxes and computed styles. A screenshot reading supports that number but does not replace it.
+- Do not route review images through a transcription route such as `deepseek-vision`. The model would judge a generic text description, and a failed transcription leaves placeholder text that reads like evidence. Any `[图片转译失败` text in a review input makes that scene unverified.
+- A new HEAD invalidates earlier visual answers for every scene its diff touches.
 
 ## Review, repair, final integration, and delivery (R10)
 

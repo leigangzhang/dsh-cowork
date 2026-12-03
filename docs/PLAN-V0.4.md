@@ -1,9 +1,9 @@
 # dsh-cowork PLAN-V0.4：交付效率与门禁编排
 
-- 文档状态：V0.4，工程程序计划；2026-12-03 两次修订（W1 复盘、降载期、E13、E14；#114、#115 已合并，fallow 暂停，见 §2.2）
+- 文档状态：V0.4，工程程序计划；2026-12-03 三次修订（W1 复盘、降载期、E13–E15；fallow 暂停；E4 对比移到 R1，见 §2.2、§6.4）
 - 日期：2026-12-03
 - 关系：产品范围仍由 [PLAN-V0.2](PLAN-V0.2.md) 拥有；不变量、证据和发布门禁的契约仍由 [PLAN-V0.3](PLAN-V0.3.md) 拥有。本文件只拥有 Agent 交付协议、检查的编排与去重、门禁位置和数字门槛的调整
-- 执行方式：E1–E14，每一步一个决策提案、一个长会话、一个分支和一个 PR；按 §6 的调度 DAG 分波次执行，同一波内允许有限并行
+- 执行方式：E1–E15，每一步一个决策提案、一个长会话、一个分支和一个 PR；按 §6 的调度 DAG 分波次执行，同一波内允许有限并行
 - 依据：本地手册《CI 与测试体系手册》第 12–15 章对 `main` @ `d9882f5` 和 V7/V8/V9 三个会话的分析；第 16 章对 AgentTeams 规则、配置与 W1 团队（会话 `b7ac9c48`）的分析（本地文件 `~/dsh-playgroud/deepseek-harness-test-canvas/handbook/`，不入库；章节对照见附录 A）
 
 ## 1. 决策与优先级
@@ -193,9 +193,9 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 | 步骤 | 提案主题 | 对应手册路线 | 主要产物 | 依赖 |
 |---|---|---|---|---|
 | E1 | 交付协议 v2 | ① ② ③ ⑤ | 已交付（#113） | 当前 main |
-| E2 | 评审标记生成与诊断 | ④ | `review:marker`、解析器三类错误 | E1（同改 `code-review` 技能） |
+| E2 | 评审标记生成与诊断 | ④ | 已合并（#118） | 当前 main |
 | E3 | 拆分通道命令 | ⑨ 前置、⑧ 前置 | 已合并（#115） | 当前 main |
-| E4 | 门禁图与调度器 | ⑨ | `tools/gates/*`、`npm run gates`、账本、图校验与自测 | E3 |
+| E4 | 门禁图与调度器 | ⑨ | 已合并（#119） | 当前 main |
 | E5 | 收拢清单 | ⑨ | workflow 一行调用、导出 heavy/release 清单、`unit.lcov` 跨任务复用 | E4 |
 | E6 | 通道结果复用 | ⑧ | `inputs` 键、`reusedFrom`、复用的新鲜度校验 | E4、E5 |
 | E7 | 风险分层的 heavy | ⑥ | `core-only` 分类、每晚 heavy、发布 HEAD 的 heavy 要求、前后度量 | E5 |
@@ -206,6 +206,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 | E12 | 复盘与失败分类 | ⑬ | 复盘目录与模板、`failure-triage` 技能、KI-79 首个分类 | E1 |
 | E13 | AgentTeam 交付经济性 | ⑤ 的延伸；手册第 16 章 | 团队使用规则、成员轮换、完成定义、验证范围、队长纪律、`session:cost`、profile 调整 | W1 收尾 |
 | E14 | 重负载锁与预算通道稳健性 | ⑨ 前置 | `heavy-lock`、`HEAVY_AUTO` 开关、`budget.mjs` 挂起修复与负载预检、KI-80 | E13 |
+| E15 | W2 复盘修订 | E13 的延伸 | `session:cost` 跳过空 id、轮换硬约束、临时 worktree 不改 git 身份、Visual review 小节 | E4 |
 
 手册路线第 ⑤ 项中的“轮换已暴露密钥”不在本计划内；第 ⑭ 项（Python 组件）不在本计划内。
 
@@ -222,6 +223,7 @@ flowchart LR
     E4[E4 门禁图]
   end
   subgraph W3[波次 3]
+    E15[E15 复盘修订]
     E5[E5 收拢清单]
     E9[E9 git 钩子]
     E12[E12 复盘]
@@ -234,8 +236,10 @@ flowchart LR
   E14 --> E2
   E14 --> E4
   E14 --> E12
-  E4 --> E5
-  E4 --> E9
+  E4 --> E15
+  E15 --> E5
+  E15 --> E9
+  E15 --> E12
   E5 --> R1{{"R1 按需 heavy"}}
   R1 --> E6
   R1 --> E7
@@ -255,7 +259,7 @@ flowchart LR
 | W1 | E1 ‖ E3 ‖ E8 | E1 → E8 → E3 | 已合并（#114、#115 为 bypass） |
 | W1b | E13 → E14 | E13 → E14 | R0 之后；改交付方式本身，单会话，不建团队 |
 | W2 | E2 ‖ E4 | E2 → E4 | 降载期内；E4 改动面最大，最后合并 |
-| W3 | E5 ‖ E9 ‖ E12 | E12 → E9 → E5 | 降载期内；全部合并后到 R1 |
+| W3 | E15 → (E5 ‖ E9 ‖ E12) | E15 → E12 → E9 → E5 | E15 先在主会话串行完成（它改团队规则与 profile），再建团队；全部合并后到 R1 |
 | W4 | E6 ‖ E7 ‖ E11 | E7 → E11 → E6 | R1 之后；E6 最后录制验证复用；全部合并后到 R2 |
 | W5 | E10 | — | R2 之后，在全量门禁下进行 |
 
@@ -285,6 +289,7 @@ flowchart LR
 | E11 | `scripts/evidence/transcripts.mjs`、`tests/acceptance/transcripts/**` |
 | E12 | 新 `docs/postmortem/**`、新 `.agents/skills/failure-triage/**`、`docs/kinds.json`、`docs/publish.json` |
 | E13 | `docs/agent-teams.md`、新 `scripts/dev/session-cost.mjs` 及其守卫；仓库外 profile 的 `agent-teams` 块 |
+| E15 | `scripts/dev/session-cost.mjs` 及其守卫、`docs/agent-teams.md`；仓库外 profile 的 `agent-teams` 块 |
 | E14 | 新 `scripts/dev/heavy-lock.mjs`、`scripts/evidence/budget.mjs`、`heavy.yml`（只加 `HEAVY_AUTO` 条件）、`package.json` 的锁包装及对应守卫 |
 
 W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy.yml`，均为先后关系；同波次其余步骤不重叠。
@@ -297,13 +302,13 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 |---|---|---|---|
 | W1 收尾 | 已完成 | #114、#115 以 bypass 合并 | 无录制；`release.json` 仍绑定 #115 合并前的 head，R1 补录 |
 | R0 | 现在，先于 E13 | `MERGE_POLICY_MODE=report`；`CODE_HEALTH=off`（需 R0 小 PR）；禁用 Heavy、Heavy Comment、Live evaluation | 合并后冒烟：轻量集一次；`test:budget` 与预算故障注入在锁内各一次（E3、E8 都改过 `budget.mjs`） |
-| R1 | E4、E5、E14 合并，`main` 绿 | `HEAVY_AUTO=false`；启用 Heavy、Heavy Comment | 锁内 `gates record` 一次并提交；heavy dispatch 一次作为基线 |
+| R1 | E4、E5、E14 合并，`main` 绿 | `HEAVY_AUTO=false`；启用 Heavy、Heavy Comment | 锁内 `gates record` 一次并提交，`verify:evidence` 绿；同一窗口补 E4 遗留：旧清单与 `gates pr`/`record` 的结论对比和耗时；heavy dispatch 一次作为基线 |
 | R2 | E6、E7、E11 合并，每晚 heavy 成功一次 | `HEAVY_AUTO=true`；`MERGE_POLICY_MODE=block`；`CODE_HEALTH` 删除；启用 Live evaluation | code-health 结算 PR；`gates record`、heavy dispatch、`verify:release` 各一次；确认新 PR 在 block 模式下变绿 |
 
 降载期规则：
 
 - 每个 PR 跑轻量集：`check`、`check:self-test`、`COVERAGE_JOBS=6 test:coverage`（含全部单元测试）、`invariant-delta`；R1 后改为 `gates pr --skip` fallow 类 gate。
-- 默认不跑暂停集：`fallow:audit`、`fallow-gate`、`fallow:health`、`evidence:record`、`test:coverage:layered`、`test:browser`、`test:e2e*`、`test:budget`、`verify:negative`、`reproduce`、`transcripts:check`、`typecheck`、`build`、host smoke、`verify:release`。步骤自己改了其中某条通道时，在锁内单独跑那一条一次。PR 的 `Not run` 写明“降载期（PLAN-V0.4 §6.4）”与未跑项。
+- 默认不跑暂停集：`fallow:audit`、`fallow-gate`、`fallow:health`、`evidence:record`、`test:coverage:layered`、`test:browser`、`test:e2e*`、`test:budget`、`verify:negative`、`reproduce`、`transcripts:check`、`typecheck`、`build`、host smoke、`verify:release`。步骤自己改了其中某条通道的 runner 时，在锁内单独跑那一条一次；新旧清单这类多通道对比不算例外，一律放到 R1。PR 的 `Not run` 写明“降载期（PLAN-V0.4 §6.4）”与未跑项。
 - 改 heavy 接线面的步骤（E14、E5）经用户批准开一次验证窗口：临时启用 Heavy，手动触发一次后再禁用。
 - report 模式下 `gate-artifact` 不要求 pre-merge 与 heavy；合并前看一次 Pre-Merge 结论。
 - R0 小 PR 只改 `ci.yml` 与其守卫：`code-health` job 和 `pr-gate` 的“Require code health”检查加 `vars.CODE_HEALTH != 'off'` 条件；高敏感路径，用户批准后合并。
@@ -328,20 +333,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 
 ### E2. 评审标记生成与诊断
 
-**提案类**：process。**手册**：第 12 章“最终裁决”，第 14 章 V7，第 15 章问题 4。
-
-**实现**
-
-- 新增 `scripts/review/verdict-marker.mjs` 与 `npm run review:marker -- --base <ref> --verdict <pass|needs_revision|reject> --model <name>`：拒绝脏工作区；计算 HEAD、merge-base、diff SHA-256，复用 `scripts/ci/publish-gate.mjs` 的同一函数（必要时抽到共享模块）；输出一整行 `review-verdict:v2` 标记，不含其他文字。
-- `scripts/ci/review-verdict.mjs` 的解析失败改为三类具名错误：`no review-verdict marker`、`unknown marker field: <name>`、`malformed marker field: <name>`；三类都仍然判为无评审。
-- `.agents/skills/code-review` 与给 reviewer 的委派模板要求用该命令生成标记，并在评论首行原样粘贴。
-
-**完成标准**
-
-- 往返测试：生成的标记被 `review-verdict.mjs` 解析出相同的 head、base、diffSha、verdict、model。
-- 带 `effort=high` 的标记得到 `unknown marker field: effort`，`gate-artifact` 的失败原因包含该文本。
-- 生成器在脏工作区非零退出；与 `publish-gate` 计算的 diff SHA-256 一致（同一夹具）。
-- `npm test`、`npm run test:coverage`（100%）、`npm run check`、`npm run check:self-test` 通过。
+**状态**：PR #118，已合并。实现与完成标准以 [交接](handoff/ENGINEERING_E2_HANDOFF.md)、[结果](handoff/ENGINEERING_E2_RESULT.md) 为准；修订前的步骤描述见 `git show a4d02ac:docs/PLAN-V0.4.md`。
 
 ### E3. 拆分通道命令
 
@@ -349,28 +341,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 
 ### E4. 门禁图与调度器
 
-**提案类**：process。**手册**：第 03 章全章（调度、needs/after、fail-fast、图校验），第 15 章“聚合方案”。参考 deepseek-harness `scripts/run-gates.ts` 与归档记录《Parallel pre-push gates》《Gate-runner fail-fast》。
-
-**实现**
-
-- 新增 `tools/gates/graph.mjs`（§4.1 的声明）、`tools/gates/runner.mjs`（调度）、`tools/gates/cli.mjs` 与 `npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast] [--max <n>] [--skip <id,...>] [--dry-run]`；起点可以是手册第 03 章附带的 90 行最小实现，加上 `resource`、`exclusive`、`shards`、`reach`。
-- 调度规则：按声明顺序挑选就绪 gate，直到达到全局上限 `--max`（默认 `min(cpu, 6)`）和资源上限；`exclusive` gate 等所有运行中的 gate 结束后单独运行；`needs` 失败或跳过则下游记为跳过并写明原因；任何阻断性 gate 失败或被跳过，整体退出码为 1。
-- fail-fast：子进程以独立进程组启动；第一个阻断性失败后终止所有运行中 gate 的整个进程组，未开始的记为 `skipped`（原因：fail-fast）。CI 聚合默认开启，`quick` 默认关闭。
-- 运行前校验图：id 唯一、`needs`/`after` 引用存在、无环（报出环路径）、资源名已声明、`retries` 只出现在带 `retryReason` 的非测试 gate 上；`--dry-run` 打印选中的 gate 和层次。
-- 写 §4.2 的账本；`npm run gates -- report --since <ref>` 汇总账本。
-- 实现 `--affected`（§4.6），复用 `scripts/review/change-scope.mjs` 与 `tools/invariant-journeys.mjs`、`tools/invariant-rules.mjs` 的现有函数，不复制规则。
-- 本步只新增入口，不改 workflow；heavy、CI、发布门禁仍走旧路径（E5 切换）。宿主资源上限先设为 1。
-- `host` 资源与 `exclusive` gate 还要获取 E14 的机器锁，使门禁运行、独立命令和 heavy 在机器层面排队；`gates` 内部借 `DSH_HEAVY_LOCK_HELD` 避免自锁。
-
-**完成标准**
-
-- 调度器单元测试覆盖：就绪顺序、`needs` 跳过传播、`after` 不传递失败、`allowFailure`、资源上限、`exclusive`、fail-fast 终止孙进程（夹具中的子进程再派生一个进程）、图校验四类错误；调度器在 100% 覆盖范围内。
-- `npm run check:self-test` 包含“依赖名拼错”“环”“未知资源”“测试 gate 设了 retries”四个合成反例。
-- 两个并发的 `gates` 运行在机器层面串行，账本记录排队时长（守卫测试）。
-- `--skip <id,...>` 跳过的 gate 在账本中记为 `skipped`（原因：用户跳过），整体结论注明跳过项，不得显示为通过。
-- 对比运行：在 `d9882f5` 和本步分支 HEAD 上，各跑一次旧清单与 `gates pr`、`gates record`，每个 gate 的结论一致；结果文档记录两种方式的耗时。降载期内按 §6.4 例外在锁内跑。
-- 在 heavy Mac 空载条件下，`gates pr` ≤ 8 分钟、`gates record` ≤ 12 分钟（宿主资源上限为 1 时若未达到，记录实际值，并在结果文档中给出调到 2 的观察计划）。
-- `gates record` 生成的 `release.json` 通过 `npm run verify:evidence` 和 `npm run verify:release`（后者按当前产品状态预期为红，阻塞项与 V9 一致）。
+**状态**：PR #119，已合并。新旧清单对比与 `gates record` 端到端因本机非空载记为 `BLOCKED-ENV`，移到 R1（§6.4）。实现与完成标准以 [交接](handoff/ENGINEERING_E4_HANDOFF.md)、[结果](handoff/ENGINEERING_E4_RESULT.md) 为准；修订前的步骤描述见 `git show a4d02ac:docs/PLAN-V0.4.md`。
 
 ### E5. 收拢清单
 
@@ -537,6 +508,22 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 - workflow 守卫断言自动触发条件含 `HEAVY_AUTO`。
 - 轻量集通过；`npm run test:budget` 在锁内、空载时跑一次通过；heavy 在验证窗口内对本分支通过一次。
 
+### E15. W2 复盘修订
+
+**提案类**：process。**依据**：W2 两步共 199.1M token（约 100M / 步）；verifier 一个会话做了 7 个任务、结束时上下文 497K，implementer-b 跨步做了 E2 delta 评审与 E4 修复；`session:cost --team` 遇空 id 退出；对比脚本在临时 worktree 改了共享 git 身份，两个提交作者变成 `t10`。
+
+**实现**
+
+- `scripts/dev/session-cost.mjs`：`--team` 跳过没有会话 id 的成员，输出 `not-started <name>`，不计入合计、不报错；守卫用含空 id 的 team 夹具覆盖。
+- `docs/agent-teams.md`：提交工作区中未提交的 `## Visual review` 小节；`## Member sessions and context` 加硬约束：verifier 每完成 2 个任务轮换；delta 评审、修复与重录一律交给新成员；队长在每个任务完成后跑一次 `session:cost --team`，任何成员超过 30 万即轮换。`## Heavy commands` 加一条：临时 worktree 不得写 git 身份配置（用 `git -c` 或 `GIT_AUTHOR_*` 环境变量），推送前核对新提交的作者。
+- profile（经 `dsh-config` 同步输入与 `apply-agent-teams.py`，先给用户看 diff）：`impl-review-parallel`、`impl-review-triangle` 的队长 protocol 开头改为上述轮换硬约束（不超过 240 字），verifier 的 role 写明“2 个任务后由队长轮换”。
+
+**完成标准**
+
+- `npm run session:cost -- --team v04-w2` 退出码 0，合计与 W2 实测 199.1M 一致（误差 ≤ 1%），并列出 `not-started` 成员。
+- `npm run check`、`check:self-test`、`COVERAGE_JOBS=6 test:coverage` 通过；`verify-agent-teams-config.py` 0 违规，`apply-agent-teams.py --check web` 语义一致。
+- 在主会话串行完成，不建团队；合并后再建 W3 团队。
+
 ## 8. 每一步的执行协议
 
 1. 从最新 `main` 新建 `agent/eng-e<N>-<slug>` 分支和独立 worktree；按 §6 的波次开工，只开一个 PR。
@@ -621,4 +608,5 @@ npm run change-scope -- --base <verified-base>
 | E12 | 11 可靠性反馈；15 路线 ⑬ |
 | E13 | 16 AgentTeams 全章；14 现场记录 |
 | E14 | 16 子代理视角；09 性能与成本 |
+| E15 | 16 改进建议；本计划 §6.5 |
 | §2.2、§6.4 | 16 子代理视角；12 heavy 与 Policy V2 |
