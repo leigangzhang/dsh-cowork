@@ -81,6 +81,10 @@
     {
       "pattern": "docs/design/*",
       "reason": "feature design records and their current template assets: internal design documents for contributors, not user-facing guides"
+    },
+    {
+      "pattern": "docs/postmortem/*",
+      "reason": "复盘记录与模板是内部历史，不是用户指南"
     }
   ]
 }
