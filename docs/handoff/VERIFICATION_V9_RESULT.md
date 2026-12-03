@@ -5,7 +5,7 @@
 - 决策：[2026-12-02-release-report-and-enforcement](../../.agents/notes/implemented/process/2026-12-02-release-report-and-enforcement.md)
 - 上级计划：[PLAN-V0.3](../PLAN-V0.3.md) V9
 - 分支：`agent/verify-v9-release-gate`（从 `main` `f991f38` 创建，即 V7 的 PR #111 合并后）
-- 证据 HEAD：见 [release.json](../../tests/acceptance/evidence/release.json) 的 `headSha`（其后只允许 evidence-only 路径变化）
+- 证据 HEAD：`0ec7579`（见 [release.json](../../tests/acceptance/evidence/release.json) 的 `headSha`；其后只允许 evidence-only 路径变化）
 
 本文件只记录实际改动、实际运行的命令和结果，以及未运行项；承诺与验收以决策记录为准。
 
@@ -36,28 +36,29 @@
 
 | 命令 | 结果 |
 |---|---|
-| `npm run check` | 待最终运行 |
+| `npm run check` | pass（conventions、project-rules、release-evidence、invariant-catalog） |
 | `npm run check:self-test` | pass（invariant 124 + recon 16 + release-gate 8 条合成反例） |
-| `npm test` | 1993 tests；除待补的 RESULT 链接外全部通过（见最终运行） |
-| `npm run test:coverage` | 待最终运行（此前仅因 clean-check 缺 RESULT 链接失败） |
+| `npm test` | pass（1993 tests） |
+| `npm run test:coverage` | pass（owner map 102 文件，行覆盖 37356/37356 = 100%） |
 | `npm run test:host-smoke` | pass（5/5） |
 | `npm run test:e2e` | pass（14 个 keyless 场景、238 checks） |
-| `npm run test:e2e:live` | pass（3 场景 × 3 trials = 9/9；模型 deepseek-flash/high；841,820 tokens；$0.029943） |
-| `npm run test:budget` | pass（overview p95 2.5 ms、inbox p95 2.3 ms、tool schema 19308/19308 B；progress 2 行 missing、refresh blocked） |
+| `npm run test:e2e:live` | pass（3 场景 × 3 trials = 9/9；`deepseek-official/deepseek-flash`，effort high；token 输入 20,642 / 输出 22,568 / cache read 994,432；成本 $0.039241） |
+| `npm run test:budget` | pass（overview p50 2.1/p95 2.7 ms，inbox p50 2.0/p95 2.3 ms；tool schema 19308/19308 B；progress 2 行 missing、refresh blocked） |
 | `npm run verify:negative` | pass（28 条负控） |
 | `npm run reproduce` | pass（22 条 reproduction） |
 | `npm run transcripts:check` | pass（3 presets） |
 | `npm run typecheck` | pass |
-| `npm run build` | pass |
-| `npm run verify:evidence` | 待重录后运行 |
-| `npm run verify:release` | 待重录后运行；预期红（critical/high 未 holds） |
-| `npm run test:browser` / `test:coverage:layered` | 待提交后运行（standalone strict 要求干净工作区） |
-| `npm run fallow:health` / `fallow:audit` | 待运行 |
-| `npm run change-scope` / `gate-artifact` | 待运行 |
+| `npm run build` | pass（`DSH_COWORK_SOURCEMAP=0`，`evidence:record` 内执行） |
+| `npm run evidence:record` | pass：`release.json` head `0ec7579`，28 checks / 22 reproductions，summary `{holds:1, violated:11, unverified:2}` |
+| `npm run verify:evidence` | 待证据提交后运行 |
+| `npm run verify:release` | 预期红：9 个 blocker（`INV-FLOW-1`/`INV-SAFE-1` critical、7 条 high），8 条 blocking lane 全部记录且 exit 0 |
+| `npm run test:browser` / `test:coverage:layered` | 待提交后运行 |
+| `npm run fallow:health` / `fallow:audit` | 待最终运行 |
+| `npm run change-scope` / `gate-artifact` | 待最终运行 |
 
 ## 发布门禁的预期红
 
-当前目录 `release.json` 的 summary 是 1 holds / 11 violated / 2 unverified；critical（`INV-FLOW-1`、`INV-SAFE-1`）与全部 high 都未 holds。`verify:release` 必须红并列出这些 blocker；V9 不修复产品行为，修复属于 R2–R13。重录后的实际 blocker 行将在证据提交中记录。
+重录后的 summary 仍是 1 holds / 11 violated / 2 unverified。`verify:release` 的 9 个 blocker 是：`INV-ROUTE-1`、`INV-FLOW-2`、`INV-FLOW-3`、`INV-STATE-1`、`INV-UI-1`、`INV-COMM-1`、`INV-COMM-2`（high）与 `INV-FLOW-1`（critical violated）、`INV-SAFE-1`（critical unverified）。medium/low 的未证明行是 `INV-ROUTE-2`、`INV-UI-2`、`INV-COST-1`、`INV-NOISE-1`，均有 owner 和 `nextAction`/KI，只进报告。V9 不修复产品行为，修复属于 R2–R13。
 
 ## 未运行项
 
