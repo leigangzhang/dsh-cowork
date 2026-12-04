@@ -277,7 +277,7 @@ flowchart LR
 
 ### 6.3 文件所有权
 
-同一波次内，下列“主要路径”不得重叠。共享登记文件（`package.json` 的 `scripts`、`docs/README.md`、`docs/KNOWN_ISSUES.md`、`docs/handoff/README.md`）允许并行追加，由后合并者在 rebase 时解决。
+同一波次内，下列“主要路径”不得重叠。共享登记文件（`package.json` 的 `scripts`、`docs/README.md`、`docs/KNOWN_ISSUES.md`、`docs/handoff/README.md`）允许并行追加，由后合并者在合并时解决。
 
 | 步骤 | 主要路径 |
 |---|---|
