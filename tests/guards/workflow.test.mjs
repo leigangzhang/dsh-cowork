@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
+const { MODES } = await import('../../tools/gates/graph.mjs')
 // `.dsh-cowork` holds gitignored runtime and discussion data (docs/AGENTS.md);
 // it is not part of the repository, so it is not classified for publication.
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'lib', 'dist', '.dsh-cowork'])
@@ -113,8 +114,9 @@ function declaredSurface(workflow, name) {
 
 function assertSourceSurface(workflow) {
   const source = declaredSurface(workflow, 'source')
-  for (const command of ['npm run test:coverage', 'npm run typecheck', 'npm run build', 'npm run test:host-smoke']) {
-    assert.ok(source.evidence.includes(command), `source evidence is missing: ${command}`)
+  assert.deepEqual(source.evidence, ['gates:pr'], 'source evidence is the pr aggregate marker')
+  for (const gate of ['unit-coverage', 'typecheck', 'build', 'host-smoke']) {
+    assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing source gate ${gate}`)
   }
 }
 
@@ -122,9 +124,11 @@ function assertBrowserSurface(workflow) {
   const browser = declaredSurface(workflow, 'browser')
   assert.equal(browser.mode, 'blocking', 'the browser lane blocks through the layered gate')
   assert.ok(browser.patterns.includes('src/client/**/*.tsx'), 'the browser surface must own TSX')
-  assert.ok(browser.evidence.includes('npm run test:browser'), 'browser evidence is missing the lane command')
-  assert.ok(browser.evidence.includes('npm run test:coverage:layered -- --base <verified-base>'), 'browser evidence is missing the layered command')
-  assert.ok(browser.evidence.includes('npm run coverage:gaps -- --base <verified-base>'), 'browser evidence is missing the gap report')
+  assert.deepEqual(browser.evidence, ['gates:pr', 'gates:heavy/coverage-gaps'], 'browser evidence names the aggregates that run its gates')
+  for (const gate of ['browser', 'layered', 'build']) {
+    assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing browser gate ${gate}`)
+  }
+  assert.ok(MODES.heavy.includes('coverage-gaps'), 'the heavy aggregate is missing the gap report')
   assert.ok(browser.patterns.includes('tools/coverage-gaps.mjs'), 'the browser surface must own the gap report tool')
   assert.ok(existsSync(resolve(root, 'tools/coverage-browser-floors.json')), 'a blocking browser surface needs reviewed per-file floors')
 }
@@ -144,17 +148,19 @@ function assertLockfile(pkg) {
 
 function assertPackagingSurface(workflow) {
   const packaging = declaredSurface(workflow, 'packaging')
-  for (const command of ['npm test', 'npm run build', 'npm run test:host-smoke']) {
-    assert.ok(packaging.evidence.includes(command), `packaging evidence is missing: ${command}`)
+  assert.deepEqual(packaging.evidence, ['gates:pr'], 'packaging evidence is the pr aggregate marker')
+  for (const gate of ['check', 'unit-coverage', 'typecheck', 'build', 'host-smoke']) {
+    assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing packaging gate ${gate}`)
   }
   assert.ok(packaging.patterns.includes('cordis.patch.yml'), 'packaging must own the bundle patch')
   assert.equal(packaging.patterns.includes('lib/**'), false, 'lib is local build output, not a tracked packaging input')
 }
 
 function assertTestingGuide(testing) {
-  for (const command of ['npm run test:browser', 'npm run test:coverage', 'npm run test:host-smoke']) {
-    assert.ok(testing.includes(command), `docs/testing.md is missing: ${command}`)
+  for (const mode of Object.keys(MODES)) {
+    assert.ok(testing.includes(`npm run gates -- ${mode}`), `docs/testing.md is missing aggregate ${mode}`)
   }
+  assert.ok(!/npm run test:coverage:layered -- --base <verified-base>\n/.test(testing), 'docs/testing.md must not copy the lane command table')
 }
 
 test('tools/workflow.json declares unique surfaces with non-empty evidence', () => {

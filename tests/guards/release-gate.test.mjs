@@ -5,12 +5,14 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   RELEASE_GATE_FORMAT_VERSION,
+  RELEASE_LANES,
   laneCoverage,
   releaseGateReport,
   releaseGateSelfTestCases,
   releaseGateSelfTestFailures,
 } from '../../tools/release-gate.mjs'
 import { HEAVY_COMMANDS } from '../../scripts/ci/heavy-contract.mjs'
+import { MODES, RELEASE_LANES as GRAPH_RELEASE_LANES } from '../../tools/gates/graph.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
@@ -48,16 +50,32 @@ test('the release workflow runs the gate after the evidence check and before pub
   assert.ok(publish > gate, 'verify:release must run before npm publish')
 })
 
-test('the PR and heavy gates compare the catalog against their merge base', () => {
+test('the PR gate compares the catalog against its merge base and the heavy list stays derived', () => {
   const ci = read('.github/workflows/ci.yml')
   assert.match(ci, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/u)
   assert.match(ci, /npm run invariant-delta -- --base "?\$?\{?base\}?"?/u)
+  assert.ok(MODES.pr.includes('invariant-delta'), 'the PR aggregate keeps the catalog delta')
   const heavy = read('.github/workflows/heavy.yml')
-  assert.match(heavy, /npm run invariant-delta -- --base "\$\{\{ steps\.base\.outputs\.sha \}\}"/u)
-  assert.ok(HEAVY_COMMANDS.some((command) => command.name === 'invariant-delta' && command.blocking === true))
+  assert.match(heavy, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/u)
+  assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...MODES.heavy])
   const scripts = JSON.parse(read('package.json')).scripts
   assert.equal(scripts['verify:release'], 'node scripts/evidence/release-gate.mjs')
   assert.equal(scripts['invariant-delta'], 'node scripts/ci/invariant-delta.mjs')
+})
+
+test('the blocking release lanes are exactly the graph release lanes', () => {
+  assert.deepEqual(RELEASE_LANES.map((lane) => lane.id), [...GRAPH_RELEASE_LANES])
+  assert.deepEqual([...GRAPH_RELEASE_LANES], [
+    'build',
+    'unit',
+    'keyless-e2e',
+    'browser',
+    'live',
+    'budget',
+    'negative',
+    'reproduction',
+  ])
+  for (const lane of RELEASE_LANES) assert.equal(typeof lane.match, 'function', `${lane.id} needs a matcher`)
 })
 
 test('a medium invariant without an owner or exit path becomes a blocker', () => {

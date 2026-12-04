@@ -27,6 +27,7 @@ V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一
 | W3 E15 W2 复盘修订 | [交接](ENGINEERING_E15_HANDOFF.md) · [结果](ENGINEERING_E15_RESULT.md) |
 | W3 E12 复盘与失败分类 | [交接](ENGINEERING_E12_HANDOFF.md) · [结果](ENGINEERING_E12_RESULT.md) |
 | W3 E9 worktree 本地 git 钩子 | [交接](ENGINEERING_E9_HANDOFF.md) · [结果](ENGINEERING_E9_RESULT.md) |
+| W3 E5 收拢清单 | [交接](ENGINEERING_E5_HANDOFF.md) · [结果](ENGINEERING_E5_RESULT.md) |
 
 ## 验证框架（V0.3，2026-12-01）
 

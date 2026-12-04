@@ -27,11 +27,32 @@ test('CI splits documentation conventions from the source coverage lane', () => 
   assert.match(workflow, /node scripts\/ci\/classify-change\.mjs/)
   assert.match(workflow, /needs\.classify\.outputs\.docs_only != 'true'/)
   assert.match(workflow, /run: npm run check/)
-  assert.match(workflow, /run: npm run test:coverage/)
+  assert.match(workflow, /run: npm run gates -- ci-unit --base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
+  assert.doesNotMatch(workflow, /run: npm run test:coverage/)
   assert.doesNotMatch(workflow, /run: npm test/)
   assert.doesNotMatch(workflow, /run: npm run typecheck/)
   assert.doesNotMatch(workflow, /run: npm run build/)
 })
+
+test('the unit job uploads the unit coverage and the gate identity for heavy', () => {
+  const unit = jobSection(workflow, 'unit')
+  assert.match(unit, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/)
+  assert.match(unit, /name: ci-unit-coverage/)
+  assert.match(unit, /coverage\/unit\.lcov/)
+  assert.match(unit, /coverage\/unit\.json/)
+  assert.match(unit, /\.dsh-cowork\/gates\/\*\.json/)
+  assert.match(unit, /if-no-files-found: error/)
+  assert.match(unit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
+})
+
+function jobSection(source, name) {
+  const marker = `\n  ${name}:\n`
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `missing job ${name}`)
+  const rest = source.slice(start + 1)
+  const next = rest.search(/\n  [a-z0-9-]+:\n/)
+  return next === -1 ? rest : rest.slice(0, next)
+}
 
 test('pr-gate rejects failed or incorrectly skipped lanes before writing review context', () => {
   for (const check of [

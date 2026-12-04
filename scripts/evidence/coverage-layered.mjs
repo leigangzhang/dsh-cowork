@@ -4,6 +4,7 @@
  *
  * Usage:
  *   npm run test:coverage:layered -- --base <verified-base>
+ *   DSH_COVERAGE_MERGE_ONLY=1 npm run test:coverage:layered -- --base <verified-base>
  *
  * The unit lane runs every test file in its own process. The browser lane packs
  * the current `lib/`, boots a temporary DSH host, drives Chromium, and maps the
@@ -14,13 +15,20 @@
  * `coverage/layered.json`; `npm run coverage:merge` runs the same merge over
  * reports another run produced.
  *
+ * `DSH_COVERAGE_MERGE_ONLY=1` is the heavy runner's mode: the `browser` gate has
+ * already produced `coverage/client.json` and the unit lane came from the CI
+ * artifact (or a local fallback run), so this process only merges the two
+ * standalone lanes. It rebuilds nothing and reruns neither lane; the merge
+ * still refuses disagreeing worktree identities, a stale browser report, or a
+ * missing lane report.
+ *
  * The browser lane is strict here: a missing `dsh`, Chromium, or Playwright is a
  * failure, never a skip that could be mistaken for a green layered gate.
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectGateArtifact } from '../review/gate-artifact.mjs'
 import { runScript, failureTail } from './cli-support.mjs'
 import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from './coverage-merge.mjs'
@@ -30,6 +38,76 @@ import { REPO_ROOT, resolveJobs, runUnitCoverage } from './test-coverage.mjs'
 const BROWSER_TIMEOUT_MS = 15 * 60_000
 const MAX_BUFFER = 64 * 1024 * 1024
 const BUILD_TIMEOUT_MS = 5 * 60_000
+/** Environment flag that turns the heavy aggregate's layered gate into a merge. */
+export const MERGE_ONLY_ENV = 'DSH_COVERAGE_MERGE_ONLY'
+/** Lane sidecars a merge-only run adopts and binds to the layered identity. */
+const MERGE_ONLY_LANES = Object.freeze([
+  Object.freeze({ rel: 'coverage/unit.json', lcov: 'coverage/unit.lcov', lane: 'unit' }),
+  Object.freeze({ rel: 'coverage/client.json', lcov: 'coverage/browser.lcov', lane: 'browser' }),
+])
+
+/**
+ * Whether the caller asked for the merge-only heavy mode.
+ *
+ * @param {object} environment Environment to read.
+ * @returns {boolean} True when only an existing pair of lane reports may merge.
+ */
+export function mergeOnlyRequested(environment = process.env) {
+  return environment[MERGE_ONLY_ENV] === '1'
+}
+
+/**
+ * Bind one standalone lane sidecar to the layered artifact.
+ *
+ * The heavy aggregate runs the browser lane as its own gate and takes the unit
+ * lane from the CI artifact (or a local fallback), so neither sidecar carries
+ * the layered identity. Before rebinding, the recorded HEAD and porcelain must
+ * equal the artifact the merge is about to claim; a lane that already carries a
+ * different identity is refused instead of being overwritten.
+ *
+ * @param {{cwd: string, rel: string, lane: 'unit'|'browser', artifact: object}} input Sidecar and identity.
+ * @returns {object} The rewritten sidecar.
+ * @throws {Error} When the sidecar is missing, was measured elsewhere, or is already bound elsewhere.
+ */
+export function bindStandaloneLane({ cwd, rel, lane, artifact }) {
+  const path = resolve(cwd, rel)
+  let parsed
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Error(`${rel} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const recorded = parsed.artifact
+  if (recorded === null || typeof recorded !== 'object') throw new Error(`${rel} carries no worktree identity`)
+  if (recorded.head !== artifact.resolved.headSha) {
+    throw new Error(`${rel} was measured at ${String(recorded.head)}, not the layered head ${artifact.resolved.headSha}`)
+  }
+  if (!isDeepStrictEqual(recorded.gitStatus ?? [], artifact.porcelain)) {
+    throw new Error(`${rel} was measured on a different worktree than the layered identity`)
+  }
+  const bound = lane === 'unit' ? parsed.gateArtifact : parsed.artifact?.gateArtifact
+  if (bound !== undefined && bound !== null) throw new Error(`${rel} already carries a layered identity`)
+  if (lane === 'unit') parsed.gateArtifact = artifact
+  else parsed.artifact = { ...parsed.artifact, gateArtifact: artifact }
+  writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`)
+  return parsed
+}
+
+/**
+ * Refuse a merge-only run unless both lanes produced a non-empty report.
+ *
+ * @param {string} cwd Repository root.
+ * @returns {void}
+ * @throws {Error} When a report file is missing or empty.
+ */
+function requireMergeOnlyReports(cwd) {
+  for (const lane of MERGE_ONLY_LANES) {
+    const lcov = resolve(cwd, lane.lcov)
+    if (!existsSync(lcov) || statSync(lcov).size === 0) {
+      throw new Error(`${lane.lcov} is missing or empty; run the ${lane.lane} lane before the merge-only layered gate`)
+    }
+  }
+}
 
 function requireBase(values) {
   if (values.base === undefined || values.base.trim() === '') {
@@ -118,7 +196,26 @@ async function main() {
     console.log('usage: npm run test:coverage:layered -- --base <verified-base>')
     return
   }
-  const artifact = collectGateArtifact(['--base', requireBase(values)], REPO_ROOT)
+  const base = requireBase(values)
+  // The heavy aggregate runs `browser` and the unit lane as separate gates; in
+  // merge-only mode this command must not rerun either lane nor rebuild `lib/`.
+  if (mergeOnlyRequested()) {
+    let artifact
+    try {
+      artifact = collectGateArtifact(['--base', base], REPO_ROOT)
+      requireMergeOnlyReports(REPO_ROOT)
+      for (const lane of MERGE_ONLY_LANES) bindStandaloneLane({ cwd: REPO_ROOT, rel: lane.rel, lane: lane.lane, artifact })
+    } catch (error) {
+      console.error(`coverage: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+      return
+    }
+    const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact })
+    for (const failure of merged.failures) console.error(`coverage: ${failure}`)
+    if (!merged.ok) process.exitCode = 1
+    return
+  }
+  const artifact = collectGateArtifact(['--base', values.base], REPO_ROOT)
   process.env.COVERAGE_GATE_ARTIFACT = JSON.stringify(artifact)
   runBuild()
   const unitGate = await runUnitGate(artifact)

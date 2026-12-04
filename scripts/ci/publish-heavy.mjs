@@ -27,6 +27,8 @@ import { isAncestor, publishGateCheck, publishGateStatus } from './publish-gate.
 export { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
+const RUN_ID = /^[1-9][0-9]*$/u
+const UNIT_SOURCES = new Set(['ci-run', 'local'])
 const GAP_REPORT_MAX_BYTES = 64 * 1024
 const GAP_REPORT_MAX_CHARS = 12_000
 const GAP_REPORT_MAX_LINES = 300
@@ -279,7 +281,8 @@ export function heavyDecision({ artifact, beforeArtifact, expectedHead, currentM
  *
  * @param {{artifact: object, currentMain: string, commands: Array<object>,
  *   decision: {pass: boolean, reasons: string[]}, baseIsAncestor: boolean,
- *   coverageGaps?: {available: boolean, reason?: string, text: string, truncated: boolean}}} input Result inputs.
+ *   coverageGaps?: {available: boolean, reason?: string, text: string, truncated: boolean},
+ *   unitCoverage?: {source: string, runId: string|null, reason: string|null}|null}} input Result inputs.
  * @returns {object} Versioned heavy result.
  */
 export function buildHeavyResult(input) {
@@ -293,6 +296,7 @@ export function buildHeavyResult(input) {
     clean: input.artifact.porcelain.length === 0,
     baseIsAncestor: input.baseIsAncestor,
     coverageGaps: input.coverageGaps ?? MISSING_COVERAGE_GAPS,
+    unitCoverage: input.unitCoverage ?? null,
     commands: input.commands.map((command) => ({
       name: command.name,
       command: command.command,
@@ -373,9 +377,22 @@ export async function publishHeavy(input) {
   return { status, check, checkError }
 }
 
+/** The unit lane source the heavy workflow recorded before the aggregate ran. */
+function unitCoverageConfig() {
+  const source = process.env.HEAVY_UNIT_COVERAGE_SOURCE ?? ''
+  const reason = process.env.HEAVY_UNIT_COVERAGE_REASON ?? null
+  if (source === '') return { source: 'local', runId: null, reason: reason ?? 'the workflow recorded no unit coverage source' }
+  if (!UNIT_SOURCES.has(source)) throw new Error(`HEAVY_UNIT_COVERAGE_SOURCE must be ci-run or local, got ${JSON.stringify(source)}`)
+  if (source === 'local') return { source, runId: null, reason }
+  const runId = process.env.HEAVY_UNIT_COVERAGE_RUN_ID ?? ''
+  if (!RUN_ID.test(runId)) throw new Error('HEAVY_UNIT_COVERAGE_RUN_ID must be the triggering CI run id')
+  return { source, runId, reason }
+}
+
 function publisherConfig() {
   const workspace = process.env.HEAVY_WORKSPACE ?? process.env.GATE_WORKSPACE ?? process.cwd()
   return {
+    unitCoverage: unitCoverageConfig(),
     token: requiredEnv('GH_TOKEN'),
     checkToken: process.env.GATE_CHECK_TOKEN || requiredEnv('GH_TOKEN'),
     repository: requiredEnv('GITHUB_REPOSITORY'),
@@ -401,6 +418,7 @@ async function publishFromGit(config) {
   })
   const commands = mergeCommandResults(readCommandResults(config.commandsPath))
   const coverageGaps = readCoverageGapReport(config.gapReportPath)
+  const unitCoverage = config.unitCoverage
   const baseIsAncestor = isAncestor(config.workspace, artifact.resolved.baseSha, artifact.resolved.headSha)
   const decision = heavyDecision({
     artifact,
@@ -410,7 +428,7 @@ async function publishFromGit(config) {
     commands,
     baseIsAncestor,
   })
-  const result = buildHeavyResult({ artifact, currentMain, commands, decision, baseIsAncestor, coverageGaps })
+  const result = buildHeavyResult({ artifact, currentMain, commands, decision, baseIsAncestor, coverageGaps, unitCoverage })
   writeHeavyResult(config.resultPath, result)
   const published = await publishHeavy({
     token: config.token,

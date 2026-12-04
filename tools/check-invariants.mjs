@@ -28,6 +28,7 @@ import {
   selfTest as engineSelfTest,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
+import { GATES, MODES } from './gates/graph.mjs'
 import { coverageFloorDebtProblems, debtFileProblems } from './coverage-floors.mjs'
 import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
 import { releaseEvidenceProblems } from './invariant-evidence.mjs'
@@ -215,9 +216,73 @@ function transcriptSnapshotErrors() {
   return snapshotProblems(snapshot.value, { fileExists: exists, readText: read })
 }
 
+const GATE_EVIDENCE_MARKER = /^gates:([a-z][a-z0-9-]*)(?:\/([a-z][a-z0-9-]*))?$/u
+const GATE_AGGREGATE_MENTION = /npm run gates -- ([a-z][a-z0-9-]*)/gu
+const GATE_IDS = new Set(GATES.map((gate) => gate.id))
+
+/**
+ * Problems with the `gates:<mode>` / `gates:<mode>/<gate>` evidence markers in
+ * `tools/workflow.json`.
+ *
+ * A marker must resolve to a declared aggregate, and an optional gate must exist
+ * and be scheduled by that aggregate. Prose notes and raw commands are not
+ * markers and stay allowed: the workflow file keeps the judgement half of the
+ * evidence map.
+ *
+ * @param {object[]} surfaces Declared workflow surfaces.
+ * @returns {string[]} One message per unresolved marker.
+ */
+export function gateEvidenceProblems(surfaces) {
+  const problems = []
+  for (const surface of Array.isArray(surfaces) ? surfaces : []) {
+    const name = typeof surface?.name === 'string' && surface.name !== '' ? surface.name : '(unnamed)'
+    for (const entry of Array.isArray(surface?.evidence) ? surface.evidence : []) {
+      if (typeof entry !== 'string') continue
+      const match = GATE_EVIDENCE_MARKER.exec(entry.trim())
+      if (match === null) continue
+      const [, mode, gate] = match
+      if (!Object.hasOwn(MODES, mode)) {
+        problems.push(`surface ${name}: evidence marker ${entry} names unknown aggregate ${mode}`)
+        continue
+      }
+      if (gate === undefined) continue
+      if (!GATE_IDS.has(gate)) problems.push(`surface ${name}: evidence marker ${entry} names unknown gate ${gate}`)
+      else if (!MODES[mode].includes(gate)) problems.push(`surface ${name}: evidence marker ${entry} names gate ${gate}, which aggregate ${mode} does not run`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Problems with the aggregate names `docs/testing.md` names.
+ *
+ * Every `npm run gates -- <name>` in the command table must be a declared
+ * aggregate (`report` is a command, not an aggregate), and every aggregate must
+ * be named so the table cannot silently drop one.
+ *
+ * @param {string} doc Document text.
+ * @returns {string[]} One message per missing or unknown aggregate name.
+ */
+export function gatesDocProblems(doc) {
+  const problems = []
+  const mentioned = new Set()
+  for (const match of String(doc).matchAll(GATE_AGGREGATE_MENTION)) {
+    const mode = match[1]
+    if (mode === 'report') continue
+    mentioned.add(mode)
+    if (!Object.hasOwn(MODES, mode)) problems.push(`docs/testing.md: npm run gates -- ${mode} names no declared aggregate`)
+  }
+  for (const mode of Object.keys(MODES)) {
+    if (!mentioned.has(mode)) problems.push(`docs/testing.md: aggregate ${mode} is not named in the command table`)
+  }
+  return problems
+}
+
 function projectRuleErrors(config) {
   const errors = transcriptSnapshotErrors()
   errors.push(...coverageFloorDebtProblems(root))
+  errors.push(...gateEvidenceProblems(config.surfaces))
+  errors.push(...gatesDocProblems(read('docs/testing.md')))
   const agents = read('AGENTS.md')
   for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
     if (!agents.includes(token)) errors.push(`AGENTS.md is missing pointer: ${token}`)
@@ -957,6 +1022,28 @@ function projectSelfTest() {
     ...e2eSelfTestCases(),
     ...releaseEvidenceSelfTestCases(),
     ...coverageFloorSelfTestCases(),
+    {
+      name: 'workflow evidence marker with an unknown aggregate is red',
+      fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:nowhere'] }])
+        .some((problem) => problem.includes('unknown aggregate nowhere')),
+    },
+    {
+      name: 'workflow evidence marker with an unknown gate is red',
+      fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr/no-such-gate'] }])
+        .some((problem) => problem.includes('unknown gate no-such-gate')),
+    },
+    {
+      name: 'workflow evidence accepts a known marker and a prose note',
+      fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr', 'read the diff as its reviewer'] }]).length === 0
+        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr/build'] }]).length === 0
+        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta'] }]).length === 1,
+    },
+    {
+      name: 'the testing guide names every aggregate and rejects an unknown one',
+      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- ci-unit\nnpm run gates -- pre-merge\n').length === 0
+        && gatesDocProblems('npm run gates -- nowhere').some((problem) => problem.includes('names no declared aggregate'))
+        && gatesDocProblems('npm run gates -- pr').some((problem) => problem.includes('aggregate heavy is not named')),
+    },
     {
       name: 'implemented record without alternatives',
       fail: () => noteErrors(

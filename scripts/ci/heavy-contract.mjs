@@ -1,9 +1,25 @@
 /**
  * Shared identity between the heavy publisher and the derived gate.
  *
- * Keep the context names and command set here: the publisher writes them, the
- * gate reads them, and a rename must update both sides in the same change.
+ * Keep the context names here: the publisher writes them and the gate reads
+ * them, so a rename must update both sides in the same change. The command table
+ * is derived from `tools/gates/graph.mjs` instead of copied: `MODES.heavy` owns
+ * which gates the aggregate runs, `GATES` owns each gate's command, and the
+ * runner writes the same gate ids into the heavy `{name, exitCode}` JSONL.
+ *
+ * `node scripts/ci/heavy-contract.mjs check-unit --ledger <path> --artifact
+ * <path> [--unit-dir <dir>] [--github-output]` decides whether the heavy job may
+ * reuse the CI unit lane: every ledger identity field must equal this job's
+ * pre-run artifact identity, the worktree must be clean, and the coverage files
+ * must exist. A mismatch prints `reuse=false` plus a reason the workflow records
+ * before falling back to a local `unit-coverage` run.
  */
+
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { GATES, MODES } from '../../tools/gates/graph.mjs'
 
 /** Commit-status context the derived gate reads. Never add it to a ruleset. */
 export const HEAVY_GATE_CONTEXT = 'heavy-gate'
@@ -11,15 +27,166 @@ export const HEAVY_GATE_CONTEXT = 'heavy-gate'
 /** Non-required display check carrying the structured heavy result summary. */
 export const HEAVY_DISPLAY_CHECK = 'heavy-gate-result'
 
+/** Gate ids the heavy aggregate runs, in aggregate order. */
+export const HEAVY_GATE_IDS = Object.freeze([...MODES.heavy])
+
+/**
+ * Render one gate's command the way the ledger records it, with `{base}` and
+ * `{runId}` left as placeholders for a human-readable contract row.
+ *
+ * @param {object} gate Gate declaration.
+ * @returns {string} Command line.
+ */
+function commandOf(gate) {
+  const args = gate.args.map((arg) => arg.replaceAll('{base}', '<base>').replaceAll('{runId}', '<runId>'))
+  return [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
+}
+
+const GATES_BY_ID = new Map(GATES.map((gate) => [gate.id, gate]))
+
 /** One row per command the heavy workflow must record. */
-export const HEAVY_COMMANDS = Object.freeze([
-  Object.freeze({ name: 'typecheck', command: 'npm run typecheck', blocking: true }),
-  Object.freeze({ name: 'build', command: 'npm run build', blocking: true }),
-  Object.freeze({ name: 'host-smoke', command: 'DSH_HOST_SMOKE_STRICT=1 npm run test:host-smoke', blocking: true }),
-  Object.freeze({ name: 'coverage-layered', command: 'npm run test:coverage:layered -- --base <base>', blocking: true }),
-  Object.freeze({ name: 'coverage-gaps', command: 'npm run coverage:gaps -- --base <base>', blocking: false }),
-  Object.freeze({ name: 'e2e-keyless', command: 'npm run test:e2e', blocking: true }),
-  Object.freeze({ name: 'invariant-delta', command: 'npm run invariant-delta -- --base <base>', blocking: true }),
-  Object.freeze({ name: 'transcripts', command: 'npm run transcripts:check', blocking: true }),
-  Object.freeze({ name: 'e2e-bash', command: 'npm run test:e2e:bash', blocking: false }),
-])
+export const HEAVY_COMMANDS = Object.freeze(HEAVY_GATE_IDS.map((id) => {
+  const gate = GATES_BY_ID.get(id)
+  if (gate === undefined) throw new Error(`heavy contract: aggregate heavy names unknown gate "${id}"`)
+  return Object.freeze({ name: id, command: commandOf(gate), blocking: gate.allowFailure !== true })
+}))
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/u
+const SHA256 = /^[0-9a-f]{64}$/u
+const UNIT_GATE = 'unit-coverage'
+
+/** Read one JSON file, returning a failure reason instead of throwing. */
+function readJson(path) {
+  try {
+    return { value: JSON.parse(readFileSync(path, 'utf8')) }
+  } catch (error) {
+    return { error: `${path} is not readable JSON: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+function isNonEmptyFile(path) {
+  try {
+    return existsSync(path) && statSync(path).isFile() && statSync(path).size > 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Why the CI unit coverage artifact cannot be reused by this heavy job.
+ *
+ * The ledger was written by the `ci-unit` aggregate in the CI run that triggered
+ * this heavy run; the pre-run artifact is the identity captured on this job's
+ * checkout. Equal head/base/diff plus a clean recorded worktree proves the unit
+ * lane measured the tree this job is about to gate.
+ *
+ * @param {{ledger: object, artifact: object, unitDir?: string}} input Downloaded ledger,
+ *   this job's pre-run gate artifact, and the directory holding `coverage/unit.*`.
+ * @returns {string[]} Blocking reasons; an empty list allows reuse.
+ */
+export function ciUnitIdentityProblems({ ledger, artifact, unitDir }) {
+  if (ledger === null || typeof ledger !== 'object' || Array.isArray(ledger)) {
+    return ['CI unit ledger is not a JSON object']
+  }
+  if (artifact === null || typeof artifact !== 'object' || Array.isArray(artifact)) {
+    return ['this job has no pre-run gate artifact to compare against']
+  }
+  const problems = []
+  if (ledger.mode !== 'ci-unit') problems.push(`CI unit ledger mode is ${String(ledger.mode)}, not ci-unit`)
+  const identity = ledger.identity
+  if (identity === null || typeof identity !== 'object' || Array.isArray(identity)) {
+    return [...problems, 'CI unit ledger carries no identity']
+  }
+  const expectedHead = artifact.resolved?.headSha
+  const expectedBase = artifact.resolved?.baseSha
+  const expectedDiff = artifact.diff?.sha256
+  if (!COMMIT_SHA.test(String(identity.headSha ?? ''))) problems.push('CI unit ledger headSha is not a full commit SHA')
+  else if (identity.headSha !== expectedHead) problems.push(`CI unit head ${identity.headSha} does not match this job's head ${String(expectedHead)}`)
+  if (!COMMIT_SHA.test(String(identity.baseSha ?? ''))) problems.push('CI unit ledger baseSha is not a full commit SHA')
+  else if (identity.baseSha !== expectedBase) problems.push(`CI unit base ${identity.baseSha} does not match this job's base ${String(expectedBase)}`)
+  if (!SHA256.test(String(identity.diffSha256 ?? ''))) problems.push('CI unit ledger diffSha256 is not a SHA-256')
+  else if (identity.diffSha256 !== expectedDiff) problems.push('CI unit diff SHA-256 does not match this job\'s diff')
+  if (!Array.isArray(identity.porcelain) || identity.porcelain.length > 0) {
+    problems.push('CI unit ledger recorded a dirty worktree')
+  }
+  const unit = Array.isArray(ledger.gates) ? ledger.gates.find((gate) => gate?.id === UNIT_GATE) : undefined
+  if (unit?.state !== 'passed') problems.push(`CI unit ledger records ${UNIT_GATE} as ${String(unit?.state)}`)
+  if (unitDir !== undefined) {
+    for (const rel of ['coverage/unit.lcov', 'coverage/unit.json']) {
+      if (!isNonEmptyFile(resolve(unitDir, rel))) problems.push(`downloaded ${rel} is missing or empty`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Build the reusable-unit decision for the heavy workflow.
+ *
+ * @param {{ledgerPath: string, artifactPath: string, unitDir?: string}} input Input paths.
+ * @returns {{reuse: boolean, reason: string}} Decision and a single-line reason.
+ */
+export function checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }) {
+  const ledger = readJson(ledgerPath)
+  if (ledger.error !== undefined) return { reuse: false, reason: ledger.error }
+  const artifact = readJson(artifactPath)
+  if (artifact.error !== undefined) return { reuse: false, reason: artifact.error }
+  const problems = ciUnitIdentityProblems({ ledger: ledger.value, artifact: artifact.value, unitDir })
+  if (problems.length > 0) return { reuse: false, reason: problems[0] }
+  return { reuse: true, reason: 'CI unit coverage identity matches this heavy job' }
+}
+
+/**
+ * The heavy reuse CLI. It always exits zero for a rejected artifact: the caller's
+ * fallback is a local unit run, not a failed workflow step.
+ *
+ * @param {string[]} argv Arguments after the script path.
+ * @returns {number} Exit code.
+ */
+function main(argv) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      ledger: { type: 'string' },
+      artifact: { type: 'string' },
+      'unit-dir': { type: 'string' },
+      'github-output': { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    strict: true,
+  })
+  if (values.help) {
+    console.log('usage: node scripts/ci/heavy-contract.mjs check-unit --ledger <json> --artifact <json> [--unit-dir <dir>] [--github-output]')
+    return 0
+  }
+  if (positionals.length !== 1 || positionals[0] !== 'check-unit') {
+    console.error(`heavy contract: unknown command ${JSON.stringify(positionals.join(' '))}; expected check-unit`)
+    return 2
+  }
+  if (values.ledger === undefined || values.artifact === undefined) {
+    console.error('heavy contract: check-unit needs --ledger and --artifact')
+    return 2
+  }
+  const decision = checkCiUnitArtifact({
+    ledgerPath: values.ledger,
+    artifactPath: values.artifact,
+    unitDir: values['unit-dir'],
+  })
+  const reason = decision.reason.replaceAll(/\s+/gu, ' ').trim()
+  console.log(`reuse=${String(decision.reuse)}`)
+  console.log(`reason=${reason}`)
+  if (values['github-output']) {
+    const output = process.env.GITHUB_OUTPUT
+    if (output === undefined || output === '') {
+      console.error('heavy contract: --github-output needs GITHUB_OUTPUT')
+      return 2
+    }
+    appendFileSync(output, `reuse=${String(decision.reuse)}\nreason=${reason}\n`)
+  }
+  return 0
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2))
+}

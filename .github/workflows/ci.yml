@@ -104,8 +104,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run coverage gate
-        run: npm run test:coverage
+      # The heavy job downloads this artifact and compares its recorded identity
+      # with its own checkout, so the base must be the merge base both sides can
+      # resolve: the base-branch tip would keep moving.
+      - name: Resolve the compared base
+        id: base
+        run: echo "sha=$(git merge-base "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}")" >> "$GITHUB_OUTPUT"
+
+      - name: Run the ci-unit aggregate
+        run: npm run gates -- ci-unit --base "${{ steps.base.outputs.sha }}"
+
+      # Fixed artifact name: the heavy workflow downloads it by the CI run id.
+      - name: Upload unit coverage and the gate identity
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-unit-coverage
+          path: |
+            coverage/unit.lcov
+            coverage/unit.json
+            .dsh-cowork/gates/*.json
+          if-no-files-found: error
+          retention-days: 14
 
   code-health:
     name: code-health
