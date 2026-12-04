@@ -10,11 +10,11 @@
 
 ## 实际改动
 
-- `tools/gates/graph.mjs`：`e2e-bash` 增加 `after: ['build']`，`coverage-gaps` 增加 `after: ['browser']`；注释写明前者需要 `lib/`、后者需要浏览器 lane 的 `coverage/browser.lcov`。
+- `tools/gates/graph.mjs`：`e2e-bash` 增加 `after: ['build']`；`coverage-gaps` 增加 `after: ['browser', 'layered']`。前者需要 `lib/`；后者既读 `coverage/layered.json`，又与 `layered` 争用 `coverage/unit.json`、`coverage/client.json` 的身份绑定，必须排在 `layered` 之后。首轮评审的 F1 指出了这条缺失的 `layered` 边。
 - `tools/coverage-gaps.mjs`：新增 `emitCoverageGaps`，把渲染后的报告同时写到 stdout 与 `HEAVY_GAP_REPORT`；未设置或为空时只打印。`main` 改为调用该函数，退出码语义不变。
 - `.github/workflows/heavy.yml`：重负载聚合步骤传入 `HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt`；publisher 已有的读取逻辑不变，Heavy Comment 恢复 gap 段。
-- `tests/guards/gates-graph.test.mjs`：断言两条 `after` 边。
-- `tests/guards/gates-cli.test.mjs`：`gates heavy --dry-run` 的层顺序断言。
+- `tests/guards/gates-graph.test.mjs`：断言 `coverage-gaps` 的 `after` 含 `browser` 与 `layered`，`e2e-bash` 的 `after` 含 `build`。
+- `tests/guards/gates-cli.test.mjs`：`gates heavy --dry-run` 的层顺序断言，含 `coverage-gaps` 在 `layered` 之后。
 - `tests/guards/coverage-gaps.test.mjs`：`HEAVY_GAP_REPORT` 有值时文件内容等于 stdout；未设置或空值时注入的写入器不被调用。
 - `tests/guards/heavy-workflow.test.mjs`：重负载聚合步骤必须带 `HEAVY_GAP_REPORT`。
 - `tools/workflow.json`：`docs-budget` 的 `maxWords` 由 1850 改为 2000，`why` 记录 E12 目录表的余量；`docs/AGENTS.md` 的预算数字同步为 2000。
@@ -28,9 +28,9 @@
 
 | 命令 | exitCode | 结果 |
 |---|---|---|
-| `node --test tests/guards/gates-graph.test.mjs tests/guards/gates-cli.test.mjs tests/guards/coverage-gaps.test.mjs` | 0 | 36/36 pass；两条 `after` 与 heavy dry-run 层顺序覆盖 |
+| `node --test tests/guards/gates-graph.test.mjs tests/guards/gates-cli.test.mjs tests/guards/coverage-gaps.test.mjs` | 0 | 36/36 pass；两条 `after`（含 `layered`）与 heavy dry-run 层顺序覆盖 |
 | `node --test tests/guards/heavy-workflow.test.mjs tests/guards/heavy-gate.test.mjs` | 0 | 24/24 pass；聚合步骤的 `HEAVY_GAP_REPORT` 断言通过 |
-| `npm run --silent gates -- heavy --dry-run` | 0 | 9 个 gate；`layer 0: typecheck, build`；`layer 1: host-smoke, e2e, transcripts, browser, e2e-bash`；`layer 2: layered, coverage-gaps` |
+| `npm run --silent gates -- heavy --dry-run` | 0 | 9 个 gate；`layer 0: typecheck, build`；`layer 1: host-smoke, e2e, transcripts, browser, e2e-bash`；`layer 2: layered`；`layer 3: coverage-gaps` |
 | `npm run check` | 0 | 全部检查通过；`docs-budget` 在 2000 处生效，索引与 skill 可达 |
 | `npm run check:self-test` | 0 | 50 negative controls；125 invariant 反例、16 recon、8 release-gate、5 gate-graph |
 | `COVERAGE_JOBS=6 npm run test:coverage` | 0 | 182/182 test files，6 worker，37005ms；owner map 100.00%（37,356/37,356）；all src line 99.97% |
@@ -45,9 +45,9 @@
 - 完整录制：0 次。降载期（§6.4）不跑 `evidence:record`；本步只改观测 gate 顺序、报告路径、文档与仓库外 profile，没有产品通道需要录制。
 - 运行账本：0 次。本步未使用 `gates record`；R1 才做第一次录制。
 - 等待方式：无轮询；PR 阶段只保留一个后台 `gh pr checks --watch`。
-- 评审：PR 后由独立 reviewer 在目标 HEAD 出具 `review-verdict:v2`；轮次以 PR 评论为准，本记录不预写结论。
+- 评审：首轮独立 reviewer 给出 `needs_revision`，finding F1 为 `coverage-gaps` 缺 `layered` 顺序；修复后由同一 reviewer 在新 HEAD 复核。最终结论以 PR 评论为准，本记录不预写通过。
 - 可合并到合并时长：待合并后补录。
-- 与 §2.1 对比：本步是 R1 的前置修复，不承诺耗时改善。观测 gate 的并发缺陷（`e2e-bash` 与 `coverage-gaps` 在 fresh heavy 上必红）会直接导致 R1 的 Heavy Comment 核对失败；修复后它们排在各自输入之后，R1 才能把 gap 段与 gate 结果当证据。
+- 与 §2.1 对比：本步是 R1 的前置修复，不承诺耗时改善。观测 gate 的并发缺陷（`e2e-bash` 与 `coverage-gaps` 在 fresh heavy 上必红或互相抢绑定）会直接导致 R1 的 Heavy Comment 核对失败；修复后 `e2e-bash` 在 `build` 后、`coverage-gaps` 在 `layered` 后，R1 才能把 gap 段与 gate 结果当证据。
 - 本会话成本快照见上表；平均每步 165,559，低于 §2.1 的 20 万目标。
 
 ## 未运行项

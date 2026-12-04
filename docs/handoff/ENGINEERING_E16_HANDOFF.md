@@ -45,7 +45,7 @@
 
 ## 执行顺序
 
-1. `tools/gates/graph.mjs`：给 `e2e-bash` 加 `after: ['build']`、给 `coverage-gaps` 加 `after: ['browser']`；用 `gates heavy --dry-run` 与图守卫固定这两条顺序。
+1. `tools/gates/graph.mjs`：给 `e2e-bash` 加 `after: ['build']`、给 `coverage-gaps` 加 `after: ['browser', 'layered']`；`coverage-gaps` 读 `coverage/layered.json`，而 `layered` 与它都会绑定 `coverage/unit.json`、`coverage/client.json` 的同一身份，并发会让后绑定者失败。用 `gates heavy --dry-run` 与图守卫固定这两条顺序。
 2. `tools/coverage-gaps.mjs`：报告同时写 stdout 和 `HEAVY_GAP_REPORT`（未设置或为空时只打印）；`heavy.yml` 的重负载聚合步骤传入该路径，恢复 `publish-heavy` 读取的 gap 文件。
 3. `tools/workflow.json`：`docs-budget` 的 `maxWords` 由 1850 改为 2000，`why` 记录 E12 目录表的余量；同步 `docs/AGENTS.md` 的预算数字。
 4. `docs/README.md` 加 `docs/postmortem/` 路由行；`.agents/skills/README.md` 加 `failure-triage` 一行。
@@ -55,7 +55,7 @@
 
 ## 检查与反例
 
-- `npm run gates -- heavy --dry-run`：`e2e-bash` 在 `build` 之后的层，`coverage-gaps` 在 `browser` 之后的层；`tests/guards/gates-graph.test.mjs` 与 `tests/guards/gates-cli.test.mjs` 覆盖这两条 `after`。
+- `npm run gates -- heavy --dry-run`：`e2e-bash` 在 `build` 之后的层，`coverage-gaps` 在 `browser` 与 `layered` 之后的层（layer 3）；`tests/guards/gates-graph.test.mjs` 与 `tests/guards/gates-cli.test.mjs` 覆盖这两条 `after`。
 - `node --test tests/guards/coverage-gaps.test.mjs`：`HEAVY_GAP_REPORT` 有值时文件内容等于 stdout；无值或空值时注入的写入器不被调用。
 - `tests/guards/heavy-workflow.test.mjs`：重负载聚合步骤带 `HEAVY_GAP_REPORT`。
 - `npm run check`：`docs-budget` 在 2000 处生效，新增路由行可达，skill 与 handoff/result 必需小节齐全。

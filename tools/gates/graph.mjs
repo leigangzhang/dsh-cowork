@@ -203,9 +203,11 @@ export const GATES = Object.freeze([
   gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
-    // The report reads the layered browser report; starting it beside `browser`
-    // makes every fresh heavy run fail before that file exists.
-    after: ['browser'],
+    // The report reads coverage/layered.json. `layered` also binds the shared
+    // coverage/unit.json and coverage/client.json sidecars, so running the two
+    // together makes the second binder fail with "already carries a layered
+    // identity"; `browser` produces the browser report both of them read.
+    after: ['browser', 'layered'],
     allowFailure: true,
     inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
     testGate: true,

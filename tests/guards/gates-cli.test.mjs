@@ -178,6 +178,7 @@ test('--dry-run schedules the heavy observation gates after their inputs', async
   assert.equal(layers.get('build'), 0)
   assert.ok(layers.get('e2e-bash') > layers.get('build'), 'e2e-bash starts after build')
   assert.ok(layers.get('coverage-gaps') > layers.get('browser'), 'coverage-gaps starts after browser')
+  assert.ok(layers.get('coverage-gaps') > layers.get('layered'), 'coverage-gaps starts after layered coverage')
 })
 
 test('--dry-run --affected marks the unaffected gates not-selected', async () => {

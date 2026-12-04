@@ -172,7 +172,7 @@ test('the plan-named scheduling shape survives: budget alone, live on its own re
 })
 
 test('observation gates wait for the input they read', () => {
-  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['browser'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['browser', 'layered'])
   assert.deepEqual(GATES.find((gate) => gate.id === 'e2e-bash').after, ['build'])
 })
 

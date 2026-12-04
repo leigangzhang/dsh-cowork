@@ -493,7 +493,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 
 **实现**
 
-- `tools/gates/graph.mjs`：`e2e-bash` 加 `after: ['build']`，`coverage-gaps` 加 `after: ['browser']`；`coverage-gaps` 的输出写到 `HEAVY_GAP_REPORT`（未设置时只打印），恢复 Heavy Comment 的 gap 段。
+- `tools/gates/graph.mjs`：`e2e-bash` 加 `after: ['build']`，`coverage-gaps` 加 `after: ['browser', 'layered']`（`layered` 也绑定同一组 coverage sidecar，不能与它并发）；`coverage-gaps` 的输出写到 `HEAVY_GAP_REPORT`（未设置时只打印），恢复 Heavy Comment 的 gap 段。
 - `tools/workflow.json`：`docs-budget` 的 `maxWords` 由 1850 改为 2000，`why` 写明 E12 之后目录表需要的余量。
 - `docs/README.md` 加 `docs/postmortem/` 的路由行；`.agents/skills/README.md` 加 `failure-triage` 一行。
 - `docs/agent-teams.md` 的 `## Member sessions and context`：轮换改为按上下文与连续性判断，取消“verifier 做满 2 个任务就换人”：同角色空闲成员上下文低于 15 万且下一任务读同一批文件时续用；到 15–20 万或换了对象时换新成员。新增：同一角色的角色说明、模型、推理强度与工具策略固定沿用 profile，任务细节只写在任务描述里，使同角色新会话共享提示前缀。
