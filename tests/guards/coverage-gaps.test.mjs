@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -10,6 +10,7 @@ import {
   changedSurfaceKeys,
   collectCoverageGaps,
   coverageContractProblems,
+  emitCoverageGaps,
   formatCoverageGaps,
   missingManifestCovers,
   reportsMatchArtifact,
@@ -190,4 +191,31 @@ test('manifest coverage is a set-membership check over every scenario mode', () 
 test('a changed tool owner maps to its public surface key', async () => {
   const keys = await changedSurfaceKeys(['src/tools/route.ts'])
   assert.ok(keys.includes('tool:cowork_route'))
+})
+
+test('the gap report reaches HEAVY_GAP_REPORT only when the heavy workflow sets it', () => {
+  const project = tempRepo()
+  try {
+    const report = {
+      artifact: { resolved: { baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40) } },
+      reused: false,
+      coverageOk: true,
+      fileGaps: [],
+      missingSurfaces: [],
+    }
+    const path = join(project.root, 'coverage-gaps.txt')
+    const printed = []
+    emitCoverageGaps(report, { env: { HEAVY_GAP_REPORT: path }, stdout: (text) => printed.push(text) })
+    assert.equal(printed.length, 1)
+    assert.equal(readFileSync(path, 'utf8'), printed[0])
+    assert.match(printed[0], /coverage gaps: base bbbbbbbbbbbb head aaaaaaaaaaaa/u)
+
+    const refuse = () => {
+      throw new Error('must not write without HEAVY_GAP_REPORT')
+    }
+    emitCoverageGaps(report, { env: {}, stdout: () => {}, write: refuse })
+    emitCoverageGaps(report, { env: { HEAVY_GAP_REPORT: '' }, stdout: () => {}, write: refuse })
+  } finally {
+    project.cleanup()
+  }
 })

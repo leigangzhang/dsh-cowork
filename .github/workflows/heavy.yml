@@ -243,6 +243,9 @@ jobs:
           # `browser` and the unit lane are separate gates in this aggregate, so
           # the layered gate merges the pair instead of rerunning either lane.
           DSH_COVERAGE_MERGE_ONLY: "1"
+          # The coverage-gaps gate writes its report here so the publisher can
+          # restore the Heavy Comment's gap section.
+          HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
         run: >-
           npm run gates -- heavy
           --base "${{ steps.base.outputs.sha }}"

@@ -171,6 +171,11 @@ test('the plan-named scheduling shape survives: budget alone, live on its own re
   assert.equal(GATES.find((gate) => gate.id === 'e2e-bash').allowFailure, true)
 })
 
+test('observation gates wait for the input they read', () => {
+  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['browser', 'layered'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'e2e-bash').after, ['build'])
+})
+
 test('the four graph counterexamples stay wired into check:self-test through the shared validator', () => {
   const cases = graphSelfTestCases()
   assert.deepEqual(cases.map((testCase) => testCase.name), [

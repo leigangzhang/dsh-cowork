@@ -203,12 +203,19 @@ export const GATES = Object.freeze([
   gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
+    // The report reads coverage/layered.json. `layered` also binds the shared
+    // coverage/unit.json and coverage/client.json sidecars, so running the two
+    // together makes the second binder fail with "already carries a layered
+    // identity"; `browser` produces the browser report both of them read.
+    after: ['browser', 'layered'],
     allowFailure: true,
     inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
     testGate: true,
   }),
   gate('e2e-bash', 'bash 沙箱（观察）', {
     args: ['run', 'test:e2e:bash'],
+    // The scenario boots the built host and fails without `lib/` from `build`.
+    after: ['build'],
     allowFailure: true,
     resource: 'host',
     inputs: ['tests/e2e/**'],

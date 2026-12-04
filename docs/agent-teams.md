@@ -31,17 +31,19 @@ Create every team with `approval: "automatic"`. This rule is the user's standing
 |---|---|
 | One code step, or a documentation/configuration change expected under 400 lines | Do not create a team. Finish serially in the main session and use an independent reviewer subagent. |
 | A wave has two or more code steps with disjoint file ownership | Create a team: one implementer per step, one shared verifier, and one shared reviewer (pro). The idle `visual-checker` row starts only when the change renders differently. |
-| Any team | Do not create a separate freeze-candidate task. A member owns one implementation task plus its first repair batch; later work goes to a fresh member session. |
+| Any team | Do not create a separate freeze-candidate task. A member keeps one implementation task and its first repair batch; rotation follows the context and continuity rule below. |
 
 Parallel work is permission, not an obligation. If ownership is coupled or the second writer would wait on the first, run the steps serially.
 
 ## Member sessions and context
 
-A member session carries one implementation task and its first repair batch. After that, the captain removes the old member and adds a numbered fresh member, such as `implementer-e3-2`. The replacement starts from the handoff, result, and task output, not from the old session's context. Rotate a member at 300k context even when its current task is not finished.
+Rotation follows context and continuity, not a fixed task count. A same-role idle member below 150k context may take the next task when it reads the same files; at 150–200k, or when the next task targets a different set of files, the captain removes the old member and adds a numbered fresh member such as `implementer-e3-2`. Rotate at 300k even when the current task is not finished.
 
-A verifier session verifies at most two tasks before rotation. Delta review, repair, and re-recording always go to a fresh member. After every task completes, the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` exceeds 300k rotates before its next task.
+An implementer keeps its first repair batch. After every task the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` exceeds 300k rotates before its next task. A fresh member starts from the handoff, result, and task output, not from the old session's context.
 
-Do not reuse a member for repeated repair, re-recording, or delta-review rounds. A task handoff must carry the current HEAD, changed paths, commands with exit codes, and the open findings, so a fresh member can continue without a transcript.
+The role description, model, reasoning effort, and tool policy always come from the profile; task details live only in the task description. Stable role attributes give same-role sessions the same prompt prefix, so a fresh member reuses the cache instead of reading a different persona.
+
+A task handoff must carry the current HEAD, changed paths, commands with exit codes, and the open findings, so a fresh member can continue without a transcript.
 
 ## Implementer done definition
 

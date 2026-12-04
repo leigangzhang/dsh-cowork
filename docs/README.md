@@ -13,7 +13,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | 主题会话模型重构的阶段计划（V0.2，M6–M12） | [PLAN-V0.2.md](PLAN-V0.2.md) |
 | R2–R13 对 V2 验证契约的 conformance 清单（暂停步骤的 rebaseline 入口） | [handoff/REDESIGN_CONFORMANCE_HANDOFF.md](handoff/REDESIGN_CONFORMANCE_HANDOFF.md) |
 | 不变量优先验证框架的目标、阶段与完成标准（V0.3，V1–V9） | [PLAN-V0.3.md](PLAN-V0.3.md)；执行入口见 [V1 交接](handoff/VERIFICATION_V1_HANDOFF.md)、[V2 交接](handoff/VERIFICATION_V2_HANDOFF.md)、[V2 结果](handoff/VERIFICATION_V2_RESULT.md)、[V3 交接](handoff/VERIFICATION_V3_HANDOFF.md)、[V3 结果](handoff/VERIFICATION_V3_RESULT.md) 与 [V4 交接](handoff/VERIFICATION_V4_HANDOFF.md)、[V4 结果](handoff/VERIFICATION_V4_RESULT.md)、[V5 交接](handoff/VERIFICATION_V5_HANDOFF.md)、[V5 结果](handoff/VERIFICATION_V5_RESULT.md)、[V6 交接](handoff/VERIFICATION_V6_HANDOFF.md)、[V6 结果](handoff/VERIFICATION_V6_RESULT.md)、[V7 交接](handoff/VERIFICATION_V7_HANDOFF.md)、[V7 结果](handoff/VERIFICATION_V7_RESULT.md)、[V8 交接](handoff/VERIFICATION_V8_HANDOFF.md)、[V8 结果](handoff/VERIFICATION_V8_RESULT.md)、[V9 交接](handoff/VERIFICATION_V9_HANDOFF.md)、[V9 结果](handoff/VERIFICATION_V9_RESULT.md) |
-| 交付效率与门禁编排的目标、调度 DAG 与完成标准（V0.4，E1–E14） | [PLAN-V0.4.md](PLAN-V0.4.md) |
+| 交付效率与门禁编排的目标、调度 DAG 与完成标准（V0.4，E1–E16） | [PLAN-V0.4.md](PLAN-V0.4.md) |
 | 文档怎么写、放哪里、预算、发布 | [AGENTS.md](AGENTS.md)；执行步骤见 [write-docs](../.agents/skills/write-docs/SKILL.md) |
 | 行文里哪些契约/覆盖要保留，哪些叙述该删 | [prose-standard](../.agents/skills/prose-standard/SKILL.md) |
 | 怎么删掉行文里的 CoT/会话残留、变更叙述 | [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) |
@@ -27,6 +27,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | 代码改动怎么从分支经过测试、审查和证据检查进入 `main` | [github-workflow.md](github-workflow.md) |
 | 怎么自动/手动触发 heavy、核对 head-bound 结果、排查派生 gate 阻断 | [heavy-runner.md](heavy-runner.md) |
 | 各阶段的 handoff、result 与 recon 记录 | [handoff/README.md](handoff/README.md) |
+| 一次失败为什么发生、怎么分类并复现 | [postmortem/README.md](postmortem/README.md) |
 | 哪些问题明确不修、什么时候重估 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 | 工程规则与命令 | [AGENTS.md](../AGENTS.md) |
 | 哪个文件可以发布 | [publish.json](publish.json) |
@@ -47,7 +48,7 @@ What the documents are, and what each one answers. This page only routes: the ru
 | `docs/PLAN.md` | plan | V0.1 产品范围、架构、M0–M4 完成记录 |
 | `docs/PLAN-V0.2.md` | plan | V0.2 主题会话模型重构：M6–M12 阶段、架构与验收 |
 | `docs/PLAN-V0.3.md` | plan | V0.3 不变量优先验证框架：V1–V9 阶段、契约与完成标准 |
-| `docs/PLAN-V0.4.md` | plan | V0.4 交付效率与门禁编排：E1–E14 步骤、调度 DAG 与完成标准 |
+| `docs/PLAN-V0.4.md` | plan | V0.4 交付效率与门禁编排：E1–E16 步骤、调度 DAG 与完成标准 |
 | `docs/testing.md` | guide | 测试分层、证据、flake 政策 |
 | `docs/development.md` | guide | 开发者环境搭建、构建与本地 link 安装 |
 | `docs/ui/` | guide / reference | 可复用的 UI 设计系统：样式、组件、几何、评审和案例 |

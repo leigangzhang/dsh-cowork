@@ -10,7 +10,7 @@
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](WORK_ITEM_RESULT.md) |
 
-## V0.4 工程步骤（E1–E15，2026-12-03）
+## V0.4 工程步骤（E1–E16，2026-12-03）
 
 V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一对记录：交接必须含 `## 并行与合并顺序`（波次、并行步骤、文件所有权、合并顺序、后合并者的证据录制时机），结果必须含 `## 交付度量`（完整录制次数及原因、等待方式、评审轮次、可合并耗时、与 §2.1 基线的对比）。两节由 [tools/workflow.json](../../tools/workflow.json) 的 `required-sections` 检查强制，缺失或正文为空时 `npm run check` 变红。同一波次中尚未合并的步骤登记文件名，文件合入后补链接。
 
@@ -28,6 +28,7 @@ V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一
 | W3 E12 复盘与失败分类 | [交接](ENGINEERING_E12_HANDOFF.md) · [结果](ENGINEERING_E12_RESULT.md) |
 | W3 E9 worktree 本地 git 钩子 | [交接](ENGINEERING_E9_HANDOFF.md) · [结果](ENGINEERING_E9_RESULT.md) |
 | W3 E5 收拢清单 | [交接](ENGINEERING_E5_HANDOFF.md) · [结果](ENGINEERING_E5_RESULT.md) |
+| R1 前置 E16 R1 前置修订 | [交接](ENGINEERING_E16_HANDOFF.md) · [结果](ENGINEERING_E16_RESULT.md) |
 
 ## 验证框架（V0.3，2026-12-01）
 

@@ -1,9 +1,9 @@
 # dsh-cowork PLAN-V0.4：交付效率与门禁编排
 
-- 文档状态：V0.4，工程程序计划；2026-12-03 三次修订（W1 复盘、降载期、E13–E15；fallow 暂停；E4 对比移到 R1，见 §2.2、§6.4）
+- 文档状态：V0.4，工程程序计划；2026-12-03 四次修订（W1 复盘、降载期、E13–E16；fallow 暂停；E4 对比移到 R1；R1 前置 E16，见 §2.2、§6.4）
 - 日期：2026-12-03
 - 关系：产品范围仍由 [PLAN-V0.2](PLAN-V0.2.md) 拥有；不变量、证据和发布门禁的契约仍由 [PLAN-V0.3](PLAN-V0.3.md) 拥有。本文件只拥有 Agent 交付协议、检查的编排与去重、门禁位置和数字门槛的调整
-- 执行方式：E1–E15，每一步一个决策提案、一个长会话、一个分支和一个 PR；按 §6 的调度 DAG 分波次执行，同一波内允许有限并行
+- 执行方式：E1–E16，每一步一个决策提案、一个长会话、一个分支和一个 PR；按 §6 的调度 DAG 分波次执行，同一波内允许有限并行
 - 依据：本地手册《CI 与测试体系手册》第 12–15 章对 `main` @ `d9882f5` 和 V7/V8/V9 三个会话的分析；第 16 章对 AgentTeams 规则、配置与 W1 团队（会话 `b7ac9c48`）的分析（本地文件 `~/dsh-playgroud/deepseek-harness-test-canvas/handbook/`，不入库；章节对照见附录 A）
 
 ## 1. 决策与优先级
@@ -196,17 +196,18 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 | E2 | 评审标记生成与诊断 | ④ | 已合并（#118） | 当前 main |
 | E3 | 拆分通道命令 | ⑨ 前置、⑧ 前置 | 已合并（#115） | 当前 main |
 | E4 | 门禁图与调度器 | ⑨ | 已合并（#119） | 当前 main |
-| E5 | 收拢清单 | ⑨ | workflow 一行调用、导出 heavy/release 清单、`unit.lcov` 跨任务复用 | E4 |
+| E5 | 收拢清单 | ⑨ | 已合并（#124） | — |
 | E6 | 通道结果复用 | ⑧ | `inputs` 键、`reusedFrom`、复用的新鲜度校验 | E4、E5 |
 | E7 | 风险分层的 heavy | ⑥ | `core-only` 分类、每晚 heavy、发布 HEAD 的 heavy 要求、前后度量 | E5 |
 | E8 | 数字棘轮 | ⑦ | 已合并（#114） | 当前 main |
-| E9 | worktree 本地 git 钩子 | ⑩ | `.githooks/`、`hooks:install`、pre-push 调用 `gates quick` | E4 |
+| E9 | worktree 本地 git 钩子 | ⑩ | 已合并（#122） | — |
 | E10 | 宿主版本：地板与最新 | ⑪ | 双宿主运行、`hosts[]` 证据、地板版本守卫 | E5、E7 |
 | E11 | transcript 归一化全文 | ⑫ | 归一化文本快照、可读 diff | E3；R1（需要真实宿主） |
-| E12 | 复盘与失败分类 | ⑬ | 复盘目录与模板、`failure-triage` 技能、KI-79 首个分类 | E1 |
-| E13 | AgentTeam 交付经济性 | ⑤ 的延伸；手册第 16 章 | 团队使用规则、成员轮换、完成定义、验证范围、队长纪律、`session:cost`、profile 调整 | W1 收尾 |
-| E14 | 重负载锁与预算通道稳健性 | ⑨ 前置 | `heavy-lock`、`HEAVY_AUTO` 开关、`budget.mjs` 挂起修复与负载预检、KI-80 | E13 |
-| E15 | W2 复盘修订 | E13 的延伸 | `session:cost` 跳过空 id、轮换硬约束、临时 worktree 不改 git 身份、Visual review 小节 | E4 |
+| E12 | 复盘与失败分类 | ⑬ | 已合并（#121） | — |
+| E13 | AgentTeam 交付经济性 | ⑤ 的延伸；手册第 16 章 | 已合并（#117） | — |
+| E14 | 重负载锁与预算通道稳健性 | ⑨ 前置 | 已合并（#117） | — |
+| E15 | W2 复盘修订 | E13 的延伸 | 已合并（#120） | — |
+| E16 | R1 前置修订 | E5、E12、E15 的收尾 | 观测 gate 依赖、gap 报告输出、索引补行、`docs/AGENTS.md` 预算、按上下文轮换与固定角色前缀 | W3 |
 
 手册路线第 ⑤ 项中的“轮换已暴露密钥”不在本计划内；第 ⑭ 项（Python 组件）不在本计划内。
 
@@ -240,7 +241,8 @@ flowchart LR
   E15 --> E5
   E15 --> E9
   E15 --> E12
-  E5 --> R1{{"R1 按需 heavy"}}
+  E5 --> E16[E16 R1 前置]
+  E16 --> R1{{"R1 按需 heavy"}}
   R1 --> E6
   R1 --> E7
   R1 --> E11
@@ -260,6 +262,7 @@ flowchart LR
 | W1b | E13 → E14 | E13 → E14 | R0 之后；改交付方式本身，单会话，不建团队 |
 | W2 | E2 ‖ E4 | E2 → E4 | 降载期内；E4 改动面最大，最后合并 |
 | W3 | E15 → (E5 ‖ E9 ‖ E12) | E15 → E12 → E9 → E5 | E15 先在主会话串行完成（它改团队规则与 profile），再建团队；全部合并后到 R1 |
+| R1 前置 | E16 | — | 主会话串行，不建团队；合并后执行 R1 |
 | W4 | E6 ‖ E7 ‖ E11 | E7 → E11 → E6 | R1 之后；E6 最后录制验证复用；全部合并后到 R2 |
 | W5 | E10 | — | R2 之后，在全量门禁下进行 |
 
@@ -290,6 +293,7 @@ flowchart LR
 | E12 | 新 `docs/postmortem/**`、新 `.agents/skills/failure-triage/**`、`docs/kinds.json`、`docs/publish.json` |
 | E13 | `docs/agent-teams.md`、新 `scripts/dev/session-cost.mjs` 及其守卫；仓库外 profile 的 `agent-teams` 块 |
 | E15 | `scripts/dev/session-cost.mjs` 及其守卫、`docs/agent-teams.md`；仓库外 profile 的 `agent-teams` 块 |
+| E16 | `tools/gates/graph.mjs`、`.github/workflows/heavy.yml`（gap 报告路径）、`tools/workflow.json`（`docs-budget`）、`docs/README.md`、`.agents/skills/README.md`、`docs/agent-teams.md` 及对应守卫；仓库外 profile |
 | E14 | 新 `scripts/dev/heavy-lock.mjs`、`scripts/evidence/budget.mjs`、`heavy.yml`（只加 `HEAVY_AUTO` 条件）、`package.json` 的锁包装及对应守卫 |
 
 W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy.yml`，均为先后关系；同波次其余步骤不重叠。
@@ -302,7 +306,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 |---|---|---|---|
 | W1 收尾 | 已完成 | #114、#115 以 bypass 合并 | 无录制；`release.json` 仍绑定 #115 合并前的 head，R1 补录 |
 | R0 | 现在，先于 E13 | `MERGE_POLICY_MODE=report`；`CODE_HEALTH=off`（需 R0 小 PR）；禁用 Heavy、Heavy Comment、Live evaluation | 合并后冒烟：轻量集一次；`test:budget` 与预算故障注入在锁内各一次（E3、E8 都改过 `budget.mjs`） |
-| R1 | E4、E5、E14 合并，`main` 绿 | `HEAVY_AUTO=false`；启用 Heavy、Heavy Comment | 锁内 `gates record` 一次并提交，`verify:evidence` 绿；同一窗口补 E4 遗留：旧清单与 `gates pr`/`record` 的结论对比和耗时；heavy dispatch 一次作为基线 |
+| R1 | E16 合并，`main` 绿 | 先保持自动触发，启用 Heavy、Heavy Comment；R1 证据 PR 的 heavy 通过后设 `HEAVY_AUTO=false` | 锁内 `gates record` 一次，作为 R1 证据 PR 提交；该 PR 的 CI 自动触发 heavy，验证 CI 工件下载、新 publisher 与 `heavy-gate` 状态；补 E4 的新旧对比与耗时、KI-79 的 pack 耗时与负载 |
 | R2 | E6、E7、E11 合并，每晚 heavy 成功一次 | `HEAVY_AUTO=true`；`MERGE_POLICY_MODE=block`；`CODE_HEALTH` 删除；启用 Live evaluation | code-health 结算 PR；`gates record`、heavy dispatch、`verify:release` 各一次；确认新 PR 在 block 模式下变绿 |
 
 降载期规则：
@@ -473,56 +477,34 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 
 ### E13. AgentTeam 交付经济性
 
-**提案类**：process。**手册**：第 16 章全章；第 14 章“现场记录”。
-
-**实现**
-
-- 前提：R0 已完成；本步不切换仓库开关。
-- `docs/agent-teams.md`：提交工作树中未提交的 `## Team creation and approval`；新增六个小节：团队使用（§6.5）、成员轮换、实现者完成定义、验证范围、队长纪律、重负载命令，要点见 [降载期交接](handoff/ENGINEERING_REDUCED_LOAD_HANDOFF.md)。
-- `~/.dsh/profiles/web/cordis.patch.yml` 的 `agent-teams` 块（仓库外）：改动写进 `dsh-config/apply-agent-teams.py` 的同步输入（否则会被覆盖），执行前向用户展示 diff 并获批准，不打印密钥。内容：两条成员硬规则、两个并行 profile 的队长 protocol 开头、工具策略 `visual-review`（`verify-only` 加 `read_image`），见降载期交接。
-- `~/.agents/AGENTS.md` 的 P18 不在本步修改（需用户单独同意）；需要对齐处只在结果文档中列出建议。
-- 新增 `scripts/dev/session-cost.mjs` 与 `npm run session:cost`（§4.8），配守卫测试。
-
-**完成标准**
-
-- `npm run check`、`npm run check:self-test` 通过。
-- `session-cost` 守卫：夹具给出正确的合计与平均；缺文件标 `missing`；输出只含数值与 id。在 W1 上运行 `npm run session:cost -- --team v04-w1`，合计与 §2.2 一致（误差 ≤ 1%）。
-- profile 同步后 dsh 重新加载不报配置错误；用只含一名成员的试运行团队确认 `visual-review` 可选用，然后删除该团队。
+**状态**：PR #117，已合并。实现与完成标准以 [交接](handoff/ENGINEERING_E13_HANDOFF.md)、[结果](handoff/ENGINEERING_E13_RESULT.md) 为准；修订前的步骤描述见 `git show 7de3ee8:docs/PLAN-V0.4.md`。
 
 ### E14. 重负载锁与预算通道稳健性
 
-**提案类**：testing。**手册**：第 16 章“子代理视角”。
-
-**实现**
-
-- 新增 `scripts/dev/heavy-lock.mjs`：`node scripts/dev/heavy-lock.mjs [--wait <秒>] -- <命令...>`。锁文件固定为 `/tmp/dsh-cowork-heavy.lock`（`DSH_HEAVY_LOCK` 可覆盖），与 self-hosted runner 共用；`open(path, 'wx')` 写入 pid 与命令，持有者不存在即接管；透传退出码，转发信号并释放锁；子进程带 `DSH_HEAVY_LOCK_HELD=1`，嵌套调用不自锁。
-- `package.json`：`evidence:record`、`test:coverage:layered`、`test:browser`、`test:e2e*`、`test:budget`、`verify:negative`、`reproduce`、`transcripts:check` 经 `heavy-lock` 运行，本地录制与 heavy 工作流因此自动排队。
-- `.github/workflows/heavy.yml`：`workflow_run` 自动触发增加 `vars.HEAVY_AUTO != 'false'`；手动与 `heavy` 标签路径不变。
-- `scripts/evidence/budget.mjs`：启动脚本化模型后立即进入 `try/finally`，`startDshHost` 抛错也关闭模型服务器与临时目录（修复挂起）；测量前若 `loadavg[0] / availableParallelism()` 超过阈值（默认 0.7，`BUDGET_MAX_LOAD`），以退出码 3 和 `BLOCKED-ENV` 结束、不写结果行，录制记为 `blocked`。
-- `docs/KNOWN_ISSUES.md` 登记 KI-80“`budget --fault` 在宿主启动失败后挂起”，写明 W1 现象与本步修复。
-
-**完成标准**
-
-- `heavy-lock` 守卫：并发两进程串行执行；陈旧锁被接管；嵌套调用直接执行；退出码透传；信号后锁释放。
-- 预算守卫：宿主启动失败后 10 秒内非零退出（KI-80 负控）；负载被抬高时退出码 3、无结果行。
-- workflow 守卫断言自动触发条件含 `HEAVY_AUTO`。
-- 轻量集通过；`npm run test:budget` 在锁内、空载时跑一次通过；heavy 在验证窗口内对本分支通过一次。
+**状态**：PR #117，已合并。实现与完成标准以 [交接](handoff/ENGINEERING_E14_HANDOFF.md)、[结果](handoff/ENGINEERING_E14_RESULT.md) 为准；修订前的步骤描述见 `git show 7de3ee8:docs/PLAN-V0.4.md`。
 
 ### E15. W2 复盘修订
 
-**提案类**：process。**依据**：W2 两步共 199.1M token（约 100M / 步）；verifier 一个会话做了 7 个任务、结束时上下文 497K，implementer-b 跨步做了 E2 delta 评审与 E4 修复；`session:cost --team` 遇空 id 退出；对比脚本在临时 worktree 改了共享 git 身份，两个提交作者变成 `t10`。
+**状态**：PR #120，已合并。实现与完成标准以 [交接](handoff/ENGINEERING_E15_HANDOFF.md)、[结果](handoff/ENGINEERING_E15_RESULT.md) 为准；修订前的步骤描述见 `git show 7de3ee8:docs/PLAN-V0.4.md`。
+
+### E16. R1 前置修订
+
+**提案类**：process。**依据**：W3 的 E5 heavy 窗口、E12/E15 结果文档的遗留项，以及 W1–W3 的缓存数据（W3 共 119.4M token，命中率 98.9%，新成员的未缓存输入为每会话 30–85K；同角色新成员的角色说明各不相同）。
 
 **实现**
 
-- `scripts/dev/session-cost.mjs`：`--team` 跳过没有会话 id 的成员，输出 `not-started <name>`，不计入合计、不报错；守卫用含空 id 的 team 夹具覆盖。
-- `docs/agent-teams.md`：提交工作区中未提交的 `## Visual review` 小节；`## Member sessions and context` 加硬约束：verifier 每完成 2 个任务轮换；delta 评审、修复与重录一律交给新成员；队长在每个任务完成后跑一次 `session:cost --team`，任何成员超过 30 万即轮换。`## Heavy commands` 加一条：临时 worktree 不得写 git 身份配置（用 `git -c` 或 `GIT_AUTHOR_*` 环境变量），推送前核对新提交的作者。
-- profile（经 `dsh-config` 同步输入与 `apply-agent-teams.py`，先给用户看 diff）：`impl-review-parallel`、`impl-review-triangle` 的队长 protocol 开头改为上述轮换硬约束（不超过 240 字），verifier 的 role 写明“2 个任务后由队长轮换”。
+- `tools/gates/graph.mjs`：`e2e-bash` 加 `after: ['build']`，`coverage-gaps` 加 `after: ['browser', 'layered']`（`layered` 也绑定同一组 coverage sidecar，不能与它并发）；`coverage-gaps` 的输出写到 `HEAVY_GAP_REPORT`（未设置时只打印），恢复 Heavy Comment 的 gap 段。
+- `tools/workflow.json`：`docs-budget` 的 `maxWords` 由 1850 改为 2000，`why` 写明 E12 之后目录表需要的余量。
+- `docs/README.md` 加 `docs/postmortem/` 的路由行；`.agents/skills/README.md` 加 `failure-triage` 一行。
+- `docs/agent-teams.md` 的 `## Member sessions and context`：轮换改为按上下文与连续性判断，取消“verifier 做满 2 个任务就换人”：同角色空闲成员上下文低于 15 万且下一任务读同一批文件时续用；到 15–20 万或换了对象时换新成员。新增：同一角色的角色说明、模型、推理强度与工具策略固定沿用 profile，任务细节只写在任务描述里，使同角色新会话共享提示前缀。
+- profile（`dsh-config` 同步输入加 `apply-agent-teams.py web`，先给用户看 diff）：两个并行模板的队长 protocol 写明“新成员复用 profile 的角色说明与模型，不自拟；按上下文而非任务数轮换”，不超过 240 字。
 
 **完成标准**
 
-- `npm run session:cost -- --team v04-w2` 退出码 0，合计与 W2 实测 199.1M 一致（误差 ≤ 1%），并列出 `not-started` 成员。
-- `npm run check`、`check:self-test`、`COVERAGE_JOBS=6 test:coverage` 通过；`verify-agent-teams-config.py` 0 违规，`apply-agent-teams.py --check web` 语义一致。
-- 在主会话串行完成，不建团队；合并后再建 W3 团队。
+- `gates heavy --dry-run` 显示 `e2e-bash` 在 `build` 之后、`coverage-gaps` 在 `browser` 之后；图守卫覆盖这两条 `after`。
+- 词数守卫在 2000 处生效；新增的两条路由行通过索引可达性检查。
+- 轻量集通过；`verify-agent-teams-config.py` 0 违规，`apply-agent-teams.py --check web` 语义一致。
+- 主会话串行完成，不建团队。
 
 ## 8. 每一步的执行协议
 
@@ -609,4 +591,5 @@ npm run change-scope -- --base <verified-base>
 | E13 | 16 AgentTeams 全章；14 现场记录 |
 | E14 | 16 子代理视角；09 性能与成本 |
 | E15 | 16 改进建议；本计划 §6.5 |
+| E16 | 16 效率与改进建议；12 heavy lane |
 | §2.2、§6.4 | 16 子代理视角；12 heavy 与 Policy V2 |
