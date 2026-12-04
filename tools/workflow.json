@@ -624,6 +624,27 @@
       ],
       "minBodyLines": 1,
       "why": "PLAN-V0.4 §4.4 and G8: a V0.4 step's result must record the delivery metrics against the §2.1 baseline, or the efficiency goal cannot be checked."
+    },
+    {
+      "id": "postmortem-template",
+      "kind": "required-sections",
+      "patterns": [
+        "docs/postmortem/*.md"
+      ],
+      "exclude": [
+        "docs/postmortem/README.md"
+      ],
+      "sections": [
+        "## Executive summary",
+        "## Summary",
+        "## Impact",
+        "## Timeline",
+        "## Root cause",
+        "## Guardrails added",
+        "## Lessons"
+      ],
+      "minBodyLines": 1,
+      "why": "A postmortem record and its template share one skeleton: the executive summary and root cause come before the timeline, and a record without the guardrails it motivated or its lessons has no durable value."
     }
   ]
 }

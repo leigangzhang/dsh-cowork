@@ -60,6 +60,7 @@
         "docs/handoff/README.md",
         "docs/design/README.md",
         "docs/ui/README.md",
+        "docs/postmortem/README.md",
         ".agents/skills/README.md"
       ]
     },
@@ -136,6 +137,13 @@
       "patterns": [
         ".agents/notes/*/TEMPLATE.md"
       ]
+    },
+    {
+      "kind": "template",
+      "patterns": [
+        "docs/postmortem/TEMPLATE.md"
+      ],
+      "skeletonCheck": "postmortem-template"
     }
   ]
 }
