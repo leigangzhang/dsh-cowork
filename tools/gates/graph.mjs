@@ -196,6 +196,9 @@ export const GATES = Object.freeze([
     reach: ['model'],
     inputs: [
       'tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs',
+      // E11's transcript runner normalizes credential-shaped text through the
+      // shared sanitizer, so the transcript lane's result depends on it too.
+      'scripts/evidence/evidence-sanitize.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY,
       'tests/acceptance/invariants.json', 'package.json',
     ],
