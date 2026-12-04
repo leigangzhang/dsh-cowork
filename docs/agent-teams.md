@@ -39,7 +39,7 @@ Parallel work is permission, not an obligation. If ownership is coupled or the s
 
 Rotation follows context and continuity, not a fixed task count. A same-role idle member below 150k context may take the next task when it reads the same files; at 150–200k, or when the next task targets a different set of files, the captain removes the old member and adds a numbered fresh member such as `implementer-e3-2`. Rotate at 300k even when the current task is not finished.
 
-An implementer keeps its first repair batch. After every task the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` exceeds 300k rotates before its next task. A fresh member starts from the handoff, result, and task output, not from the old session's context.
+An implementer keeps its first repair batch. After every task the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` exceeds 300k rotates before its next task. A fresh member starts from the task output, the PR, and the related [known issues](KNOWN_ISSUES.md) rows, not from the old session's context.
 
 The role description, model, reasoning effort, and tool policy always come from the profile; task details live only in the task description. Stable role attributes give same-role sessions the same prompt prefix, so a fresh member reuses the cache instead of reading a different persona.
 
@@ -64,7 +64,9 @@ Verification depends on `integration-ready`. The verifier does not re-run a heav
 
 ## Captain discipline
 
-The captain reads task outputs and only the relevant handoff or result sections, not source files or long logs. Keep one background `gh pr checks --watch` per PR and no stacked polling loops. Do not acknowledge progress messages; act only on blockers, failures, terminal completions, or user requests.
+The captain reads task outputs and the PR, not source files or long logs. Keep one background `gh pr checks --watch` per PR and no stacked polling loops. Do not acknowledge progress messages; act only on blockers, failures, terminal completions, or user requests.
+
+Leftover issues are fixed in the same session when they are inside the task's scope. A member reports any leftover it cannot fix; the captain records each one in [KNOWN_ISSUES](KNOWN_ISSUES.md) with the owning stage and an exit condition. Do not write per-step handoff, result, or decision-note files, and do not move leftovers into the PR description.
 
 ## Heavy commands
 

@@ -1,12 +1,12 @@
 # Known issues
 
-当前阶段不修、但必须被后续阶段看见的遗留问题与已转计划事项的**唯一清单**。修复中的缺陷**不写在这里**：它们在对应阶段的修复提案与交接文档里；产品范围在 [PLAN](PLAN.md)，本文件只引用不复制。
+当前阶段不修、但必须被后续阶段看见的遗留问题与已转计划事项的**唯一清单**。当前会话能修的问题当场修，**不写在这里**；产品范围在 [PLAN](PLAN.md)，本文件只引用不复制。
 
 ## 怎么用
 
-- 新遗留问题出现时，在清单加一行，写清影响、因果、归属与重估触发条件；不要把它复制进结果文档。
+- 新遗留问题出现时，在清单加一行，写清影响、因果、归属与重估触发条件；V0.4 的行在「归属与状态」写明负责的阶段（R1、W4 的某一步、R2、W5 或 V0.5）。不要把它复制进 PR 描述。
 - 问题进入修复或计划时，状态改为「已转计划」并给出指针，本行只保留原因；细节移到提案或 PLAN。
-- 问题解决后从本表删除，由对应交付的结果文档记录证据；M12 关闭的 KI-22/29/31/32 证据见 [M12 交付结果](handoff/M12_RESULT.md)。
+- 问题解决后从本表删除，由修复它的 PR 记录证据（V0.4 R1 起不再写结果文档）；早期M12 关闭的 KI-22/29/31/32 证据见 [M12 交付结果](handoff/M12_RESULT.md)。
 - 「因果」列是这一行的核心：**一个后果不被单独当成决策**；如果它是某条已定需求的直接结果，就写在那一行里。
 
 ## 清单
@@ -74,3 +74,10 @@
 | KI-78 | `verify:release` 不实现 high 的“已批准 KI 例外” | 所有 high 未 holds 时发版被绝对阻塞；即使修复排期很长、用户愿意带已知问题发版，也没有带到期条件的豁免入口 | PLAN-V0.3 §4.6 允许“用户明确批准的、带到期条件的 KI 例外”；V9 先实现更严格的绝对规则，避免在没有审批记录格式时造一个可被随意使用的旁路。退出条件：第一次需要 high 豁免发版时，设计 waiver 文件（finding/severity/owner/expiry/用户批准记录）并让 `verify:release` 校验批准来源与到期时间 | 保持（V9 更严格）；用户批准豁免时才实现 | 2026-12-02（V9） | 需要带已批准 KI 例外发版，或 high 的修复排期跨过下一次发版时 |
 | KI-79 | `evidence:record` 的 E2E 负控在长时间连续 lane 后 `npm pack` 超时 | 首次 V9 录制在 `merge-conflict-e2e` 负控失败：E2E host 内 `npm pack --json --ignore-scripts` 以 exit null 结束（180 s 命令超时），aggregator 因此中止且不写假证据。单独重跑 `verify:negative` 与第二次 `evidence:record` 均通过 | 按 [failure-triage](../.agents/skills/failure-triage/SKILL.md) 的八类，主因归「宿主资源冲突」，机制是「负载敏感同步」：`scripts/evidence/dsh-host-session.mjs` 的 `COMMAND_TIMEOUT_MS=180_000` 把固定的 180 s 当成完成判据，而失败发生在连续跑完 browser/live/budget 之后的本机资源紧张窗口；没有证据指向产品断言、外部 provider 或 runner 服务。未核实：事发时没有记录 pack 实际耗时与本机负载，无法区分是 pack 自身等待（缓存、tarball）还是子进程被抢占 | 保持（一次性；未复现）。下一步：R1 在 `main` 上录制时逐命令记录耗时与 `sysctl -n vm.loadavg`，先测再决定是否调整超时；未改超时或重试 | 2026-12-02（V9 首次录制） | 空载下 pack 超过 180 s，或再次超时且已有耗时/负载记录时，测量 pack 阶段并调整 host session 的超时或资源回收，而不是放宽断言；没有耗时记录的第二次偶发不重开本条 |
 | KI-80 | `budget.mjs --fault` 在宿主启动失败后可能挂起 | W1 录制中 `budget.mjs --fault` 在宿主启动失败后挂起约 11 分钟，占住 heavy lane；调用方只能杀进程，失败原因也容易被等待掩盖 | `scripts/evidence/budget.mjs` 在 `startDshHost` 返回前就启动了脚本化模型和临时目录，但清理 `finally` 只包住宿主返回后的测量段；启动抛错时模型服务器仍持有事件循环。E14 把模型后的全部资源获取放进 `try/finally`，并在测量前用 `BUDGET_MAX_LOAD` 做负载预检 | 已修（E14，2026-12-03）；回归守卫在 `tests/guards/budget-lane.test.mjs`，R1 在 `main` 上复验预算通道 | 2026-12-03（W1 录制） | 宿主启动失败仍超过 10 秒才退出、预算通道再次挂起，或负载预检误伤空载运行时重开 |
+| KI-81 | E5 的 heavy 接线在 `workflow_run` 路径未验证 | 手动触发的 heavy 拿不到 CI 运行 id：`actions/download-artifact` 被跳过，只验证了“工件缺失 → 本地 unit 回退”；`check-unit` 的 head/base/diff 绑定、`unitCoverage.source=ci-run` 下的 merge-only `layered` 未实测；窗口里 publisher 用的是旧 main 的命令表，报 `unknown command: e2e`，`heavy-gate` 从未在新接线上发布成功 | E5 的验证窗口按 §6.4 只能手动触发一次；heavy 使用 trusted main 的 publisher，E5 合并前不可能验证新 publisher | **R1**：R1 证据 PR 保持自动触发，核对工件下载、`ci-run` 绑定、新 publisher 与 `heavy-gate` success，以及 E16 的 `HEAVY_GAP_REPORT` 在真实 runner 上写出 gap 段 | 2026-12-03（E5 窗口） | R1 核对全部通过后删除；任一项失败时按 failure-triage 分类并在 R1 内修复 |
+| KI-82 | `main` 的证据自 #115 起未重录，E4 的对比未做 | `release.json` 仍绑定 #115 合并前的 head，`verify:evidence` 判为过期；E4 的新旧清单结论对比、`gates record` 端到端、耗时都没有数据 | #114、#115 以 bypass 合并；W2 时本机负载超过 0.7，E4 的对比记为 BLOCKED-ENV；降载期内不录制 | **R1**：锁内 `gates record` 一次并 `verify:evidence` 绿，同一窗口补 E4 对比与耗时 | 2026-12-03（W1 收尾、E4） | R1 证据 PR 合并后删除 |
+| KI-83 | heavy 模式不含 `invariant-delta` | 手动或 `heavy` 标签触发的 heavy 没有自己的不变量差异证据；`pr-gate` 在同一 head 上仍会跑 | E4 的 `MODES.heavy` 定义如此，E5 从图派生 heavy 命令表后旧表里的 `invariant-delta` 随之消失 | **W4 E7**：风险分层时决定是否把 `invariant-delta` 加回 heavy | 2026-12-03（E5） | E7 合并时关闭或改为已决定的设计取舍 |
+| KI-84 | CI `unit` 改为 `ci-unit` 聚合后变重，耗时未测 | `unit` job 现在运行静态组加单元覆盖率（含 `check`、`self-test`、`invariant-delta`、`typecheck`），每个 PR 的托管 CI 时间可能上升 | §4.1 的 `ci-unit` 定义；E5 按定义接线，未采集前后耗时 | **R1** 采集 `unit` job 耗时；**W4 E7** 决定是否瘦身 | 2026-12-03（E5） | `unit` 中位耗时比旧 job 高 50% 以上时，E7 调整 `ci-unit` |
+| KI-85 | `pre-push` 钩子只在本地 bare 远端上验证 | 真实 `origin`（多 ref、tag、受保护分支）推送未测；`@{u}` 过期时 `--affected` 用旧 base 计算 | E9 的守卫在临时仓库与 worktree 中运行，避免影响真实仓库 | **W4**：各步真实推送时观察；出现误判时在当步修 | 2026-12-03（E9） | 钩子误拦或漏拦一次真实推送 |
+| KI-86 | 队长 protocol 删去了 `reviewedTaskId=实现` 提醒 | 队长建审查任务时可能漏设 `reviewedTaskId`；工具契约会拒绝，但多一轮往返 | E15 为把 protocol 压到 240 字删去该提醒，规则本体仍在 `docs/agent-teams.md` | **W4**：观察；漏设一次即把提醒放回 protocol 并以其他内容换字数 | 2026-12-03（E15） | 任一团队出现漏设 `reviewedTaskId` |
+| KI-87 | 按上下文轮换的规则还没有团队运行可对照 | 队长若没在每个任务后跑 `session:cost`，成员可能超过 15 万仍不轮换，回到 W2 的长会话成本 | E16 把“按任务数轮换”改为“按上下文与连续性轮换”，并写入 `docs/agent-teams.md` 与 profile；E16 本身是单会话，没有团队运行 | **W4**：W4 团队的交付台账记录每个成员的结束上下文 | 2026-12-03（E16） | W4 中出现成员超过 20 万仍续用，或台账显示平均每步上下文高于 20 万 |
