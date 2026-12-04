@@ -34,13 +34,15 @@
  * §7 E6): the reuse key (gate id + input content hashes + build artifact hash +
  * DSH/Node/model versions), the ancestry and freshness checks a prior ledger
  * must pass, and the lane copy a reused channel contributes to the current run.
+ * A reused coverage lane also re-points its `coverage/` sidecar at the current
+ * HEAD so the merge-only `layered` gate merges instead of rerunning both lanes.
  * `tools/gates/runner.mjs` owns when the decision is attempted; the data rules
  * live here so the guard tests can exercise them without a scheduler.
  */
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -337,6 +339,53 @@ const GATE_LANES = Object.freeze({
   'unit-coverage': 'unit-coverage',
   ...Object.fromEntries(Object.entries(LANE_GATES).map(([lane, gate]) => [gate, lane])),
 })
+
+/**
+ * Coverage sidecars the merge-only `layered` gate reads, keyed by the gate that
+ * measured them.
+ *
+ * `coverage/unit.json` keeps the worktree identity in `artifact` and the bound
+ * layered artifact in a top-level `gateArtifact`; `coverage/client.json` nests
+ * the bound artifact under `artifact.gateArtifact`.
+ */
+const COVERAGE_SIDECARS = Object.freeze({
+  'unit-coverage': Object.freeze({ path: 'coverage/unit.json', nested: false }),
+  browser: Object.freeze({ path: 'coverage/client.json', nested: true }),
+})
+
+/**
+ * Re-point a reused coverage lane's sidecar at the current run.
+ *
+ * The `layered` gate runs merge-only: it refuses a lane measured on another
+ * worktree and a sidecar already bound to another layered identity. A reused
+ * `unit-coverage` or `browser` lane was measured on an ancestor HEAD (and after
+ * a previous record may already be bound), but its data is exactly what the
+ * reuse key approved, so only the worktree identity needs to change and the old
+ * binding needs to go. A missing sidecar is left alone; the merge-only gate then
+ * reports the missing report itself instead of this function guessing.
+ *
+ * @param {{cwd: string, gateId: string, headSha: string}} input Reused channel.
+ * @returns {boolean} Whether a sidecar was rebound.
+ */
+export function rebindReusedCoverageSidecar({ cwd, gateId, headSha }) {
+  const spec = COVERAGE_SIDECARS[gateId]
+  if (spec === undefined) return false
+  const path = resolve(cwd, spec.path)
+  let parsed
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return false
+  }
+  const artifact = parsed?.artifact
+  if (artifact === null || typeof artifact !== 'object') return false
+  const rebound = { ...artifact, head: headSha, dirty: false, gitStatus: [] }
+  if (spec.nested) delete rebound.gateArtifact
+  parsed.artifact = rebound
+  if (!spec.nested) delete parsed.gateArtifact
+  writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`)
+  return true
+}
 
 /**
  * Every regular file under the repository root, as sorted repo-relative POSIX
@@ -697,7 +746,9 @@ export function findReusedGate({ gate, context, key = null }) {
  * The copied lane names the current HEAD and diff as the tree the result is
  * claimed for (`evidence-compose` requires every lane to agree with it) and
  * keeps the measurement provenance in `reusedFrom`; the command window and
- * results stay the measured ones.
+ * results stay the measured ones. A `unit-coverage` or `browser` lane also
+ * re-points its coverage sidecar at the current HEAD, so the merge-only
+ * `layered` gate can read it without rerunning the lane.
  *
  * @param {object} input
  * @param {string} input.cwd Repository root.
@@ -714,7 +765,7 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
   const laneId = GATE_LANES[gateId]
   if (laneId === undefined) return null
   if (lane === null || lane === undefined) throw new Error(`record reuse: gate "${gateId}" has no lane to copy`)
-  return writeLaneResult({
+  const written = writeLaneResult({
     cwd,
     gateId: laneId,
     runId,
@@ -725,6 +776,8 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
     reusedFrom,
     reuse: { key: key.key, files: key.files },
   }).result
+  rebindReusedCoverageSidecar({ cwd, gateId, headSha })
+  return written
 }
 
 /** Print usage. */

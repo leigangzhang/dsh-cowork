@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import {
   GATES,
   GRAPH,
@@ -23,8 +24,9 @@ import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '.
  * the same fields, every command is an existing npm script, every aggregate is
  * known, and the graph the scheduler validates is the graph the plan describes.
  * The E6 assertions pin the reuse fields: every reusable gate hashes its own
- * runner script, the machine-sensitive gates can never be reused, and the V9
- * replay change set stays off the heavy channels.
+ * runner script and the shared modules that script imports, the machine-sensitive
+ * gates can never be reused, and the V9 replay change set stays off the heavy
+ * channels.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
@@ -113,6 +115,105 @@ function gateScriptFiles(gate) {
   const source = packageJson.scripts[gate.args[1]]
   return [...source.matchAll(/[A-Za-z0-9_./-]+\.(?:mjs|js|sh)/gu)].map((match) => match[0])
 }
+
+/** Parsed local import specifiers by absolute path, so each file is parsed once. */
+const importCache = new Map()
+
+/**
+ * The local module specifiers one file imports.
+ *
+ * Static `import`/`export … from` and dynamic `import('…')` all count: a
+ * channel runner may load a shared module lazily. Only relative specifiers are
+ * returned; a bare package specifier names a dependency, not a repository file.
+ * The TypeScript parser is used instead of a regular expression because fixture
+ * strings in the browser lane contain import-shaped text that is not code.
+ *
+ * @param {string} file Absolute file path.
+ * @returns {string[]} Raw relative specifiers.
+ */
+function localImports(file) {
+  if (importCache.has(file)) return importCache.get(file)
+  const parsed = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const specifiers = []
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text)
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
+      specifiers.push(node.arguments[0].text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  ts.forEachChild(parsed, visit)
+  importCache.set(file, specifiers)
+  return specifiers
+}
+
+/**
+ * The local import closure of one runner script, as repo-relative POSIX paths.
+ *
+ * @param {string} entry Repo-relative entry script.
+ * @returns {string[]} Sorted repo-relative files.
+ */
+function importClosure(entry) {
+  const seen = new Set()
+  const stack = [resolve(root, entry)]
+  while (stack.length > 0) {
+    const file = stack.pop()
+    if (seen.has(file)) continue
+    try {
+      readFileSync(file)
+    } catch {
+      continue
+    }
+    seen.add(file)
+    if (!/\.(?:mjs|js)$/u.test(file)) continue
+    for (const specifier of localImports(file)) {
+      if (specifier.startsWith('.')) stack.push(resolve(dirname(file), specifier))
+    }
+  }
+  return [...seen].map((file) => relative(root, file).split(sep).join('/')).sort()
+}
+
+/**
+ * Shared modules some reusable runner imports but its gate does not hash.
+ *
+ * @param {readonly object[]} gates Gate declarations.
+ * @returns {string[]} One `gate: path` message per missing module.
+ */
+function importClosureProblems(gates) {
+  const problems = []
+  for (const gate of gates) {
+    if (gate.reuse !== 'inputs') continue
+    const files = new Set()
+    for (const entry of gateScriptFiles(gate)) {
+      files.add(entry)
+      for (const file of importClosure(entry)) files.add(file)
+    }
+    for (const file of [...files].sort()) {
+      if (!gate.inputs.some((pattern) => patternMatches(pattern, file))) problems.push(`${gate.id}: ${file}`)
+    }
+  }
+  return problems
+}
+
+test('every reusable gate hashes its runner import closure through its inputs', () => {
+  assert.deepEqual(importClosureProblems(GATES), [])
+  // The exact regression t6 found: a shared runner outside the key. Dropping it
+  // must turn the guard red, not merely shrink the list silently.
+  const droppedE2e = GATES.map((gate) => (gate.id === 'e2e'
+    ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/evidence/lane-result.mjs') }
+    : gate))
+  assert.deepEqual(importClosureProblems(droppedE2e), ['e2e: scripts/evidence/lane-result.mjs'])
+  // The browser lane reaches store fixtures through the TS hook; a module that
+  // is only visible in the closure must also be reported.
+  const droppedBrowser = GATES.map((gate) => (gate.id === 'browser'
+    ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'src/store/activity.ts') }
+    : gate))
+  assert.deepEqual(importClosureProblems(droppedBrowser), ['browser: src/store/activity.ts'])
+})
 
 test('every reusable gate hashes its own runner script through its inputs', () => {
   for (const gate of GATES.filter((entry) => entry.reuse === 'inputs')) {
@@ -230,6 +331,13 @@ test('RESOURCES starts host and live at one, and release lanes cover every block
 test('fail-fast defaults on for CI aggregates and off for quick', () => {
   assert.equal(defaultFailFast('quick'), false)
   for (const mode of ['pr', 'record', 'ci-unit', 'pre-merge', 'heavy']) assert.equal(defaultFailFast(mode), true)
+})
+
+test('the layered gate merges the coverage lanes instead of rerunning them', () => {
+  const layered = GATES.find((gate) => gate.id === 'layered')
+  // Without this flag the command rebuilds `lib/` and reruns the unit and
+  // browser lanes, which is exactly what a record run just reused.
+  assert.equal(layered.env.DSH_COVERAGE_MERGE_ONLY, '1')
 })
 
 test('the plan-named scheduling shape survives: budget alone, live on its own resource, outputs at the end', () => {

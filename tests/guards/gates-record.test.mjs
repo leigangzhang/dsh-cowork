@@ -17,9 +17,11 @@ import {
   deriveRecordLanes,
   findReusedGate,
   parseGateCommands,
+  rebindReusedCoverageSidecar,
   requiredRecordLanes,
   reuseKeyOf,
   reuseVersions,
+  writeReusedLane,
 } from '../../tools/gates/record-lanes.mjs'
 import { REQUIRED_LANES, laneRunProblems, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
 import { readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
@@ -292,6 +294,70 @@ test('a reuse record without the original HEAD is refused by the command reader 
     }),
     /reuse\.key/u,
   )
+})
+
+test('a reused coverage lane re-points its sidecar for the merge-only layered gate', async () => {
+  const cwd = await makeRun('reuse-sidecar')
+  await mkdir(join(cwd, 'coverage'), { recursive: true })
+  const oldHead = IDENTITY.headSha
+  const currentHead = 'f'.repeat(40)
+  await writeFile(join(cwd, 'coverage/unit.json'), JSON.stringify({
+    formatVersion: 1,
+    artifact: { head: oldHead, dirty: false, gitStatus: [] },
+    gateArtifact: { formatVersion: 1 },
+  }))
+  await writeFile(join(cwd, 'coverage/client.json'), JSON.stringify({
+    formatVersion: 1,
+    artifact: { head: oldHead, dirty: false, gitStatus: [], gateArtifact: { formatVersion: 1 } },
+    files: { kept: true },
+  }))
+  const laneFor = (gateId, results) => ({ identity: IDENTITY, command: command(`node ${gateId}`), results })
+  const reuse = (gateId) => ({ ...REUSED, gateId })
+
+  writeReusedLane({
+    cwd,
+    runId: RUN_ID,
+    gateId: 'browser',
+    reusedFrom: reuse('browser'),
+    key: { key: 'd'.repeat(64), files: 3 },
+    lane: laneFor('browser', { scenarios: [] }),
+    headSha: currentHead,
+    diffSha256: 'b'.repeat(64),
+  })
+  const client = JSON.parse(await readFile(join(cwd, 'coverage/client.json'), 'utf8'))
+  assert.equal(client.artifact.head, currentHead, 'the merge-only layered gate refuses another HEAD')
+  assert.equal(client.artifact.dirty, false)
+  assert.deepEqual(client.artifact.gitStatus, [])
+  assert.equal(client.artifact.gateArtifact, undefined, 'the previous layered binding must not survive')
+  assert.deepEqual(client.files, { kept: true }, 'the measured coverage data stays')
+  const unitBefore = JSON.parse(await readFile(join(cwd, 'coverage/unit.json'), 'utf8'))
+  assert.equal(unitBefore.artifact.head, oldHead, 'a different channel sidecar is untouched')
+
+  writeReusedLane({
+    cwd,
+    runId: RUN_ID,
+    gateId: 'unit-coverage',
+    reusedFrom: reuse('unit-coverage'),
+    key: { key: 'e'.repeat(64), files: 2 },
+    lane: laneFor('unit-coverage', { testFiles: { 'tests/tools/route.test.mjs': { ok: true } } }),
+    headSha: currentHead,
+    diffSha256: 'b'.repeat(64),
+  })
+  const unit = JSON.parse(await readFile(join(cwd, 'coverage/unit.json'), 'utf8'))
+  assert.equal(unit.artifact.head, currentHead)
+  assert.equal(unit.gateArtifact, undefined, 'the top-level layered binding must be removed')
+  assert.deepEqual(unit.artifact.gitStatus, [])
+})
+
+test('a missing or invalid coverage sidecar is left to the layered gate to report', async () => {
+  const cwd = await makeRun('reuse-sidecar-missing')
+  const headSha = 'f'.repeat(40)
+  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'browser', headSha }), false, 'an absent sidecar is not invented')
+  await mkdir(join(cwd, 'coverage'), { recursive: true })
+  await writeFile(join(cwd, 'coverage/client.json'), '{"formatVersion":1}\n')
+  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'browser', headSha }), false, 'a sidecar without an identity is not stamped')
+  await writeFile(join(cwd, 'coverage/unit.json'), '{"artifact":null}\n')
+  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'unit-coverage', headSha }), false)
 })
 
 /** The commands one lane contributed, in compose's order. */

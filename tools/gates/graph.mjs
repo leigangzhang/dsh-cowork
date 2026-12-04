@@ -82,6 +82,36 @@ function gate(id, label, spec) {
 }
 
 /**
+ * Shared evidence modules the channel runners import.
+ *
+ * A channel's result depends on every module its runner loads, not only on the
+ * runner script itself, so each gate lists the shared imports it takes in
+ * `inputs`. The list is explicit rather than a `scripts/evidence/**` glob: a
+ * narrower key keeps unrelated channel changes out of this gate's reuse
+ * decision. `tests/guards/gates-graph.test.mjs` walks each reusable runner's
+ * local import closure and fails when one of these is missing, so a new shared
+ * dependency cannot silently escape the key (PLAN-V0.4 §7 E6).
+ */
+const EVIDENCE_LIBRARY = Object.freeze([
+  'scripts/evidence/file-walk.mjs',
+  'scripts/evidence/git-state.mjs',
+  'scripts/evidence/lane-result.mjs',
+])
+
+/** The host-session and machine-lock helpers every host lane imports. */
+const HOST_LIBRARY = Object.freeze([
+  'scripts/dev/heavy-lock.mjs',
+  'scripts/evidence/dsh-host-session.mjs',
+])
+
+/** The scripted-host modules the `transcripts` and `e2e` lanes import. */
+const SUPPORT_LIBRARY = Object.freeze([
+  'tests/e2e/support/fixture.mjs',
+  'tests/e2e/support/host-client.mjs',
+  'tests/e2e/support/scripted-model.mjs',
+])
+
+/**
  * Every check the repository can run, in scheduling preference order.
  *
  * `needs` gates must pass before this gate starts and propagate a skip when an
@@ -150,7 +180,11 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['user-flow', 'cross-process'],
-    inputs: ['tests/e2e/**', 'scripts/evidence/e2e.mjs', 'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json'],
+    inputs: [
+      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
+    ],
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'keyless-e2e',
@@ -160,7 +194,11 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['model'],
-    inputs: ['tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: [
+      'tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs',
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY,
+      'tests/acceptance/invariants.json', 'package.json',
+    ],
     reuse: 'inputs',
     testGate: true,
   }),
@@ -169,7 +207,22 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['ui'],
-    inputs: ['src/client/**', 'tests/browser/**', 'tests/e2e/**', 'scripts/evidence/browser-panel.mjs', 'scripts/evidence/ui-capture.mjs', 'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: [
+      'src/client/**', 'tests/browser/**', 'tests/e2e/**',
+      'scripts/evidence/browser-panel.mjs', 'scripts/evidence/ui-capture.mjs',
+      'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs',
+      'scripts/evidence/evidence-sanitize.mjs', 'scripts/evidence/cli-support.mjs',
+      'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
+      'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-owners.mjs',
+      'scripts/evidence/test-coverage.mjs', 'scripts/review/change-scope.mjs',
+      'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      // The browser scenarios load the inbox/store fixtures through the TS hook,
+      // so those modules decide the measured client behaviour too.
+      'tests/support/inbox-fixtures.mjs', 'tests/support/ts-hook.mjs',
+      'src/domains/requests/request-service.ts', 'src/store/activity.ts', 'src/store/project-store.ts',
+      'tests/acceptance/invariants.json', 'package.json',
+    ],
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'browser',
@@ -182,7 +235,12 @@ export const GATES = Object.freeze([
     // The model id is not a file: the reuse key adds `DEEPSEEK_MODE` and
     // `DEEPSEEK_MODE_LEVEL` (see `record-lanes.mjs`). The prompt, tool schema,
     // and transcript inputs are files and stay in `inputs`.
-    inputs: ['tests/e2e/**', 'scripts/evidence/e2e.mjs', 'tests/acceptance/transcripts/**', 'tests/guards/tool-schema-budget.test.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: [
+      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
+      'tests/acceptance/transcripts/**', 'tests/guards/tool-schema-budget.test.mjs',
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      'tests/acceptance/invariants.json', 'package.json',
+    ],
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'live',
@@ -208,7 +266,15 @@ export const GATES = Object.freeze([
     // The runner refuses to reuse this lane after any `tests/**` change, not
     // only a change inside these globs: a mutated test elsewhere can change the
     // controls' meaning.
-    inputs: ['tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: [
+      'tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs',
+      'scripts/evidence/budget.mjs', 'tests/acceptance/support/cli.mjs',
+      'tests/acceptance/transcripts/faults.mjs', 'tests/browser/faults.mjs',
+      'tests/e2e/support/context.mjs', 'tests/e2e/support/faults.mjs',
+      'tests/e2e/support/turns.mjs', ...SUPPORT_LIBRARY,
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'tools/invariant-rules.mjs',
+      'tests/acceptance/invariants.json', 'package.json',
+    ],
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'negative',
@@ -217,7 +283,11 @@ export const GATES = Object.freeze([
     args: ['run', 'reproduce'],
     after: ['build'],
     resource: 'host',
-    inputs: ['tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json', 'tests/browser/**', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: [
+      'tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json', 'tests/browser/**',
+      'tests/acceptance/support/cli.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      'tests/acceptance/invariants.json', 'package.json',
+    ],
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'reproduction',
@@ -231,10 +301,15 @@ export const GATES = Object.freeze([
     exclusive: true,
     reuse: 'never',
   }),
-  // `layered` merges the coverage sidecars of this run, so it never reuses a
-  // previous result and declares no inputs.
+  // `layered` merges the coverage sidecars of the `unit-coverage` and `browser`
+  // gates of this run. It must not run either lane again: a record run that
+  // reuses both lanes would otherwise repeat them inside this gate and lose the
+  // saving that reuse claims (PLAN-V0.4 §3 G3). `record-lanes.mjs` rebinds a
+  // reused lane's sidecar to the current HEAD before this gate starts. The gate
+  // never reuses a previous result and declares no inputs.
   gate('layered', '分层覆盖率合并', {
     args: ['run', 'test:coverage:layered', '--', '--base', '{base}'],
+    env: { DSH_COVERAGE_MERGE_ONLY: '1' },
     needs: ['unit-coverage', 'browser'],
     after: ['host-smoke', 'e2e', 'transcripts'],
     resource: 'host',
