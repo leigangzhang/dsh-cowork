@@ -1,12 +1,12 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-03T14:20:35.286Z",
+  "generatedAt": "2026-12-04T05:18:45.015Z",
   "command": "npm run evidence:record",
-  "headSha": "8a7cd2491bd9732ad60db5bab9ba3ffb72c125ac",
-  "baseSha": "abe2c9b5b1d5feec8ea64f832956e52e90b52308",
+  "headSha": "601a37279582727265910a0dcbb992598a767d0f",
+  "baseSha": "601a37279582727265910a0dcbb992598a767d0f",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
-  "artifactSha256": "6d7c1fb334175a01b50798bc03fe31a84688d876374b7c6a9d04bbcab470235e",
+  "artifactSha256": "697e536ca91a93475eac45054c0aac6938a8916dbcaf54c8ed3ce44934bb3f6d",
   "catalogSha256": "3990dffcfc5afb7ff4e85fe08149f554f01cda848ef60dcc15e30c774abecbff",
   "pluginVersion": "0.2.1",
   "dshVersion": "0.2.1-rc.2",
@@ -15,80 +15,1142 @@
     {
       "command": "npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:26.253Z",
-      "finishedAt": "2026-12-03T14:11:35.179Z"
+      "startedAt": "2026-12-04T05:11:03.081Z",
+      "finishedAt": "2026-12-04T05:11:11.107Z"
     },
     {
-      "command": "node --test --test-reporter=tap tests/tools/route.test.mjs",
+      "command": "node --test tests/acceptance/negative/inbox-resolve-idempotent.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:35.259Z",
-      "finishedAt": "2026-12-03T14:11:36.005Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node --test --test-reporter=tap tests/acceptance/properties/review.test.mjs",
+      "command": "node --test tests/acceptance/negative/merge-conflict.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:36.006Z",
-      "finishedAt": "2026-12-03T14:11:36.262Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node --test --test-reporter=tap tests/acceptance/properties/topic-workitem.test.mjs",
+      "command": "node --test tests/acceptance/negative/merge-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:36.262Z",
-      "finishedAt": "2026-12-03T14:11:36.661Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node --test --test-reporter=tap tests/acceptance/properties/inbox.test.mjs",
+      "command": "node --test tests/acceptance/negative/merge-protected.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:36.661Z",
-      "finishedAt": "2026-12-03T14:11:36.917Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node --test --test-reporter=tap tests/domains/isolation/work-item-merge.test.mjs",
+      "command": "node --test tests/acceptance/negative/review-duplicate-verdict-refused.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:36.917Z",
-      "finishedAt": "2026-12-03T14:11:49.612Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --out <tmp>/cowork-evidence-wmcI48/e2e.json",
+      "command": "node --test tests/acceptance/negative/review-verdict-projection.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:11:49.734Z",
-      "finishedAt": "2026-12-03T14:12:25.366Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/cowork-evidence-wmcI48/browser.json",
+      "command": "node --test tests/acceptance/negative/route-focus.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:13:52.358Z",
-      "finishedAt": "2026-12-03T14:13:52.358Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node scripts/evidence/e2e.mjs --mode live --out <tmp>/cowork-evidence-wmcI48/live.json",
+      "command": "node --test tests/acceptance/negative/route-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:13:52.845Z",
-      "finishedAt": "2026-12-03T14:17:39.548Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node scripts/evidence/budget.mjs --json <tmp>/cowork-evidence-wmcI48/budget.json",
+      "command": "node --test tests/acceptance/negative/route-new.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:17:39.650Z",
-      "finishedAt": "2026-12-03T14:17:46.847Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node scripts/evidence/negative-controls.mjs --json <tmp>/cowork-evidence-wmcI48/negative.json",
+      "command": "node --test tests/acceptance/negative/route-resolved-match.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:19:17.895Z",
-      "finishedAt": "2026-12-03T14:19:17.895Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
     },
     {
-      "command": "node tests/acceptance/reproductions/index.mjs --json <tmp>/cowork-evidence-wmcI48/reproduce.json --browser-run <tmp>/cowork-evidence-wmcI48/browser.json",
+      "command": "node --test tests/acceptance/negative/route-structured.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:20:27.364Z",
-      "finishedAt": "2026-12-03T14:20:27.364Z"
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/negative/topic-state-enumeration.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/negative/workitem-status-consistency.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/properties/inbox.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/properties/review-request.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/properties/review.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/properties/store.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/properties/topic-workitem.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/seams/archive-no-confirmation.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/seams/artifact-reply.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/acceptance/seams/inbox-actor.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/app/apply.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/app/entry.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/app/open-port.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/browser/browser-evidence.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/browser/checks.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/browser/coverage-map.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/browser/evidence-sanitize.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/browser/manifest.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/annotation-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/inbox-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/notice-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/panel-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/styles.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/theme.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/ui/ui-components.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-api.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-attachment-preview.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-markdown.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-rail-geometry.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-rail-state.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-reading-surface.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-refresh.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-session-open.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-store.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-styles.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-view-registration.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-view-tab.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/client/work-item-viewers.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/artifact/anchor.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/artifact/attachments.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/artifact/merge.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/artifact/paths.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/artifact/state.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/isolation/checkout.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/isolation/teardown.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/isolation/work-item-create.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/isolation/work-item-merge.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/isolation/work-item-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/memory/memory.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/notices/delivery.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/notices/notices.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/requests/authorization-core.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/requests/authorization-transaction.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/requests/request-lifecycle.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/requests/request-schema.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/requests/request-service.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/review/review-request-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/review/review-request-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/routing/router-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/routing/routing.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/topic/handoff.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/domains/topic/topic.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/architecture.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/base-recheck.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/budget-lane.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/change-scope.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/ci-workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/classify-change.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/clean-check.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/coverage-floors.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/coverage-gaps.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/coverage-policy.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/dev-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/e2e-coverage.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/evidence-compose.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/evidence-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/fallow-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/gate-artifact.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/gates-cli.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/gates-graph.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/gates-record.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/gates-runner.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/heavy-comment-workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/heavy-comment.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/heavy-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/heavy-lock.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/heavy-workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/hooks-install.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/host-smoke.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/invariant-delta.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/invariants.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/lane-result.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/live-assertions.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/live-preflight.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/live-workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/m12-migration-drill.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/marker-check.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/negative-controls.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/packaging.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/policy-v2-workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/pre-merge-status.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/pre-merge-workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/public-surface.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/publish-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/recon-guard.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/release-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/resolve-heavy-pr.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/review-gate.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/session-cost.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/source-budget.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/tool-schema-budget.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/transcripts.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/typecheck-policy.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/ui-style.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/ui-system-boundary.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/verdict-marker.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/guards/workflow.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/api-auth.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/api-contract.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/api-read.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/api-types.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/api-write.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-api-attach.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-api-attachments.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-api.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-canvas-edit.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-contract.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-list-search.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-open.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/artifact-rebind.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/inbox-api.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/inbox-contract.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/panel/probe-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/annotation-prompt-section.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/annotation-prompt.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/artifact-dispatch.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/artifact-events.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/artifact-files.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/artifact-presence.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/artifact-runtime.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/llm-port.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/memory-prompt.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/preset-visibility.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/presets.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/session-slice.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/session-visibility.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/tool-model.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/tool-runtime.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/topic-events.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/platform/workspace-repair.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/activity.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/artifact-schema.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/artifact-store.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/atomic-json.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/inbox.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/request-store.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/store-migration.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/store-schema.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/store-v2.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/store/store.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/artifact-attach.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/artifact.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/memory.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/project-init.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/project.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/request.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/review-verdict.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/route.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/topic-authorization.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node --test tests/tools/topic.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:32.294Z",
+      "finishedAt": "2026-12-04T05:12:16.886Z"
+    },
+    {
+      "command": "node scripts/evidence/e2e.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:15.422Z",
+      "finishedAt": "2026-12-04T05:12:01.872Z"
+    },
+    {
+      "command": "DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:15:50.205Z",
+      "finishedAt": "2026-12-04T05:15:50.205Z"
+    },
+    {
+      "command": "node scripts/evidence/e2e.mjs --mode live",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:11:11.434Z",
+      "finishedAt": "2026-12-04T05:13:51.183Z"
+    },
+    {
+      "command": "node scripts/evidence/budget.mjs --json .dsh-cowork/gates/2026-12-04T05-11-02-936Z-153a2863/budget.raw.json",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:18:14.377Z",
+      "finishedAt": "2026-12-04T05:18:37.887Z"
+    },
+    {
+      "command": "node scripts/evidence/negative-controls.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:17:07.520Z",
+      "finishedAt": "2026-12-04T05:17:07.520Z"
+    },
+    {
+      "command": "node tests/acceptance/reproductions/index.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T05:18:14.309Z",
+      "finishedAt": "2026-12-04T05:18:14.309Z"
     },
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-03T14:20:27.429Z",
-      "finishedAt": "2026-12-03T14:20:33.830Z"
+      "startedAt": "2026-12-04T05:18:37.887Z",
+      "finishedAt": "2026-12-04T05:18:43.715Z"
     }
   ],
   "checks": [
@@ -217,7 +1279,7 @@
         "kind": "fault",
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-e2e527aa-077a-46b6-8b34-86056b46e175) (exit 1)"
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-ae29b4df-645e-4286-966d-779b2d92f682) (exit 1)"
       }
     },
     {
@@ -249,7 +1311,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/4cff851a-676d-4418-a4cb-b2833e203551 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/4cff851a-676d-4418-a4cb-b2833e203551\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/4cff851a-676d-4418-a4cb-b2833e203551 -m cowork: merge 4cff851a-676d-4418-a4cb-b2833e203551\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"4cff851a-676d-4418-a4cb-b2833e203551\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/e08b749f-c352-40f0-8558-9a3cee7262df conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/e08b749f-c352-40f0-8558-9a3cee7262df\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/e08b749f-c352-40f0-8558-9a3cee7262df -m cowork: merge e08b749f-c352-40f0-8558-9a3cee7262df\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"e08b749f-c352-40f0-8558-9a3cee7262df\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
@@ -457,7 +1519,7 @@
         "kind": "budget-fixture",
         "expectedFailure": "panel-api-latency",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 1006.2ms / inbox 1006.5ms over target {\"overview\":1000,\"inbox\":1500} (exit 1)"
+        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 36.1ms / inbox 20.0ms over target {\"overview\":30,\"inbox\":15} (exit 1)"
       }
     },
     {
@@ -833,7 +1895,7 @@
   ],
   "live": {
     "command": "npm run test:e2e:live",
-    "generatedAt": "2026-12-03T14:17:39.549Z",
+    "generatedAt": "2026-12-04T05:13:51.184Z",
     "model": {
       "provider": "deepseek-official",
       "model": "deepseek-flash",
@@ -852,16 +1914,16 @@
     "passedTrials": 9,
     "passRate": 1,
     "tokens": {
-      "uncachedInputTokens": 28585,
-      "outputTokens": 17432,
-      "cacheReadTokens": 936576,
+      "uncachedInputTokens": 18563,
+      "outputTokens": 11315,
+      "cacheReadTokens": 800768,
       "cacheWriteTokens": 0
     },
     "latencyMs": {
-      "llmMs": 211377,
-      "ttftMs": 114004
+      "llmMs": 140342,
+      "ttftMs": 87872
     },
-    "costUsd": 0.017557,
+    "costUsd": 0.011976,
     "pricing": {
       "source": "https://api-docs.deepseek.com/quick_start/pricing",
       "checkedAt": "2026-12-02",
@@ -904,7 +1966,7 @@
   "budgets": {
     "formatVersion": 1,
     "command": "npm run test:budget",
-    "generatedAt": "2026-12-03T14:17:46.844Z",
+    "generatedAt": "2026-12-04T05:18:37.875Z",
     "env": "budget",
     "warmup": 3,
     "samples": 20,
@@ -917,12 +1979,12 @@
           "inbox": 20
         },
         "p50Ms": {
-          "overview": 2.1522500000000946,
-          "inbox": 2.0389580000000933
+          "overview": 4.551082999998471,
+          "inbox": 4.015290999999706
         },
         "p95Ms": {
-          "overview": 2.6727500000001783,
-          "inbox": 2.3863329999999223
+          "overview": 5.636332999998558,
+          "inbox": 4.554500000002008
         },
         "baselineMs": {
           "overview": 10,
@@ -934,48 +1996,48 @@
         },
         "rawMs": {
           "overview": [
-            2.553,
-            2.961,
-            2.437,
-            2.349,
-            2.157,
-            2.269,
-            2.17,
-            1.95,
-            2.124,
-            2.103,
-            2.152,
-            2.673,
-            1.962,
-            1.972,
-            1.985,
-            1.985,
-            2.228,
-            1.929,
-            1.912,
-            2.176
+            4.92,
+            4.964,
+            4.406,
+            4.551,
+            3.094,
+            5.636,
+            5.334,
+            3.747,
+            5.883,
+            4.808,
+            5.174,
+            3.621,
+            4.83,
+            4.487,
+            3.623,
+            5.205,
+            5.437,
+            3.591,
+            4.401,
+            3.781
           ],
           "inbox": [
-            1.802,
-            1.749,
-            1.826,
-            2.284,
-            1.907,
-            1.999,
-            2.039,
-            1.938,
-            1.99,
-            2.386,
-            2.038,
-            1.959,
-            2.252,
-            2.192,
-            2.27,
-            2.118,
-            2.095,
-            2.132,
-            2.097,
-            2.41
+            4.237,
+            4.015,
+            4.938,
+            4.054,
+            4.487,
+            3.855,
+            3.267,
+            4.531,
+            3.884,
+            4.17,
+            2.828,
+            4.392,
+            3.26,
+            4.555,
+            4.06,
+            3.204,
+            4.445,
+            2.716,
+            3.937,
+            3.134
           ]
         },
         "passed": true
@@ -995,7 +2057,7 @@
         "target": 1,
         "baseline": 2,
         "passed": false,
-        "topicId": "session-279f307e-5cb3-47c8-be7f-00193167ec44"
+        "topicId": "session-e1e39a2b-5ec6-4cf9-84df-6e9230623bdc"
       },
       "tool-schema-bytes": {
         "metric": "bytes",
