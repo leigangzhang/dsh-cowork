@@ -1,0 +1,124 @@
+name: Heavy Nightly
+
+# Nightly backstop for the risk-tiered heavy gate (PLAN-V0.4 §7 E7): core-only
+# and docs-only PRs skip heavy, so `main` itself must prove the host lanes still
+# pass. Runs at 09:27 UTC daily, away from the Live evaluation schedule at
+# 03:17 UTC; dispatch it by hand after a fix instead of waiting for the next
+# night. A failed run opens or updates one `heavy-nightly` issue; a passing run
+# comments the recovery and closes that issue, so an open issue always means the
+# current `main` is red.
+on:
+  schedule:
+    - cron: '27 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: heavy-nightly
+  cancel-in-progress: false
+
+jobs:
+  heavy-nightly:
+    name: heavy-nightly
+    runs-on: [self-hosted, heavy]
+    timeout-minutes: 90
+    env:
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      npm_config_registry: https://registry.npmjs.org
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the runner Node version
+        run: test "$(node --version)" = "v$(cat .node-version)"
+
+      - name: Configure npm cache
+        run: |
+          cache_dir="$HOME/.cache/dsh-cowork/npm"
+          cache_limit_kb=2097152
+          mkdir -p "$cache_dir"
+          cache_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
+          if [ "$cache_kb" -gt "$cache_limit_kb" ]; then
+            echo "npm cache is ${cache_kb}KB; clearing it before install"
+            npm cache clean --force --cache "$cache_dir"
+          fi
+          echo "npm_config_cache=$cache_dir" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Install Chromium
+        run: npx playwright install chromium
+
+      - name: Configure git defaults for temporary test repositories
+        run: git config --global init.defaultBranch main
+
+      # `MODES.heavy` merges the CI unit lane instead of rerunning it. A nightly
+      # has no CI run to download, so it produces `coverage/unit.lcov` here and
+      # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge rather than a rerun.
+      - name: Run unit coverage for the layered merge
+        run: npm run test:coverage
+
+      - name: Run the heavy aggregate
+        id: heavy
+        continue-on-error: true
+        env:
+          DSH_HOST_SMOKE_STRICT: "1"
+          DSH_E2E_STRICT: "1"
+          DSH_BROWSER_STRICT: "1"
+          DSH_COVERAGE_MERGE_ONLY: "1"
+        run: npm run gates -- heavy --base origin/main
+
+      - name: Open or update the heavy-nightly issue
+        if: steps.heavy.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The label is repository state, not workflow state: create or update
+          # it here so a fresh repository cannot fail the failure path itself.
+          gh label create heavy-nightly --force --description 'Nightly heavy aggregate failed on main' >/dev/null
+          existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
+          body="$(printf 'Nightly `gates heavy` failed on `main`.\n\nCommit: %s\nRun: %s\n' "$HEAD_SHA" "$RUN_URL")"
+          if [ -n "$existing" ]; then
+            echo "updating heavy-nightly issue #$existing"
+            gh issue comment "$existing" --body "$body"
+          else
+            echo "creating the heavy-nightly issue"
+            gh issue create --title 'heavy-nightly: main is red' --body "$body" --label heavy-nightly
+          fi
+
+      - name: Close the heavy-nightly issue after recovery
+        if: steps.heavy.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
+          if [ -z "$existing" ]; then
+            echo "no open heavy-nightly issue"
+            exit 0
+          fi
+          gh issue comment "$existing" --body "$(printf 'Nightly `gates heavy` passed again on `main`.\n\nRun: %s\nClosing; the next failure opens a new issue so an open issue always means main is red.' "$RUN_URL")"
+          gh issue close "$existing" --reason completed
+
+      - name: Fail the job when the nightly aggregate failed
+        if: steps.heavy.outcome == 'failure'
+        run: |
+          echo "::error::the nightly heavy aggregate failed on main; see the heavy-nightly issue and the run log"
+          exit 1

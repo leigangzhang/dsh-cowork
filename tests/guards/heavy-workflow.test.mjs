@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -37,8 +40,14 @@ test('heavy workflow runs automatically for same-repository PR heads and support
   assert.match(workflow, /github\.event\.pull_request\.state == 'open'/)
   assert.match(workflow, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/)
   assert.match(workflow, /group: heavy-\$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
+  assert.match(workflow, /cancel-in-progress: \$\{\{ !\(github\.event_name == 'workflow_run' && vars\.HEAVY_AUTO == 'false'\) \}\}/)
   assert.match(workflow, /HEAD_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
-  assert.match(workflow, /git checkout --detach "\$HEAD_SHA"/)
+  assert.doesNotMatch(workflow, /git checkout --detach "\$HEAD_SHA"/)
+  assert.match(workflow, /SOURCE_URL: https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git/)
+  assert.match(workflow, /SOURCE_TOKEN: \$\{\{ github\.token \}\}/)
+  assert.match(workflow, /-c "http\.extraheader=AUTHORIZATION: basic \$auth" fetch --no-tags "\$SOURCE_URL" "\$HEAD_SHA"/)
+  assert.match(workflow, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
+  assert.match(workflow, /git checkout --detach FETCH_HEAD/)
   assert.match(workflow, /LOCAL_REPO: \$\{\{ inputs\.repo_path \|\| '\/Users\/ray\/Workspace\/dsh-cowork' \}\}/)
   assert.match(workflow, /^permissions:\n  contents: read\n  statuses: write\n  checks: write\n  actions: read$/m)
   assert.match(workflow, /^    runs-on: \[self-hosted, heavy\]$/m)
@@ -211,3 +220,124 @@ test('heavy workflow carries no secrets and no unpinned action', () => {
     assert.match(match[1], /@[0-9a-f]{40}$/u, `heavy action is not pinned to a commit SHA: ${match[1]}`)
   }
 })
+
+test('a skipped HEAVY_AUTO=false workflow_run does not cancel a label run', () => {
+  const cancel = concurrencyCancelExpression(workflow)
+  assert.match(cancel, /^\$\{\{.*\}\}$/u)
+  const decides = (context) => evaluateExpression(cancel, context)
+  // A workflow_run that skips its job must not cancel the label run that is
+  // already testing the same head (W4 run 47315516245).
+  assert.equal(decides({ event_name: 'workflow_run', HEAVY_AUTO: 'false' }), false)
+  // Real runs keep the supersede behavior; a later dispatch or auto run may
+  // cancel an obsolete one on the same head.
+  assert.equal(decides({ event_name: 'workflow_run', HEAVY_AUTO: 'true' }), true)
+  assert.equal(decides({ event_name: 'pull_request_target', HEAVY_AUTO: 'false' }), true)
+  assert.equal(decides({ event_name: 'workflow_dispatch', HEAVY_AUTO: 'false' }), true)
+  // Counterexample: the previous expression cancelled unconditionally.
+  assert.equal(evaluateExpression('${{ true }}', { event_name: 'workflow_run', HEAVY_AUTO: 'false' }), true)
+})
+
+test('heavy checkout fetches a head that only exists on origin (KI-88)', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-checkout-'))
+  try {
+    const origin = join(tmp, 'origin.git')
+    git(tmp, ['init', '-q', '--bare', origin])
+    git(origin, ['config', 'uploadpack.allowAnySHA1InWant', 'true'])
+
+    const dev = join(tmp, 'dev')
+    git(tmp, ['init', '-q', '-b', 'main', dev])
+    git(dev, ['config', 'user.name', 'test'])
+    git(dev, ['config', 'user.email', 'test@example.com'])
+    git(dev, ['config', 'gc.auto', '0'])
+    git(dev, ['config', 'maintenance.auto', 'false'])
+    await writeFile(join(dev, 'a.txt'), 'base\n')
+    git(dev, ['add', '.'])
+    git(dev, ['commit', '-qm', 'base'])
+    git(dev, ['remote', 'add', 'origin', origin])
+    git(dev, ['push', '-q', 'origin', 'main'])
+
+    // The local checkout predates the PR branch, so it is on main and carries
+    // neither a local branch nor an object for the head that another machine
+    // pushes to origin afterwards.
+    const local = join(tmp, 'local')
+    git(tmp, ['clone', '-q', origin, local])
+    git(local, ['checkout', '-q', 'main'])
+    const headBefore = git(local, ['rev-parse', '--verify', '--quiet', 'HEAD']).trim()
+
+    git(dev, ['checkout', '-qb', 'agent/pr-head'])
+    await writeFile(join(dev, 'b.txt'), 'pr\n')
+    git(dev, ['add', '.'])
+    git(dev, ['commit', '-qm', 'pr'])
+    const headSha = git(dev, ['rev-parse', 'HEAD']).trim()
+    git(dev, ['push', '-q', 'origin', 'agent/pr-head'])
+    assert.notEqual(headSha, headBefore)
+    const missing = spawnSync('git', ['cat-file', '-e', `${headSha}^{commit}`], { cwd: local })
+    assert.notEqual(missing.status, 0, 'the fixture local checkout must not carry the PR head object')
+
+    const workspace = join(tmp, 'workspace')
+    await mkdir(workspace)
+    const env = {
+      ...process.env,
+      GITHUB_WORKSPACE: workspace,
+      HEAD_SHA: headSha,
+      LOCAL_REPO: local,
+      SOURCE_URL: origin,
+      SOURCE_TOKEN: 'test-token',
+    }
+    const oldScript = [
+      'find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +',
+      'git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .',
+      'git checkout --detach "$HEAD_SHA"',
+    ].join('\n')
+    const oldResult = spawnSync('bash', ['-c', oldScript], { cwd: workspace, env, encoding: 'utf8' })
+    assert.notEqual(oldResult.status, 0, 'the clone-only checkout must fail when the head exists only on origin')
+
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await mkdir(workspace)
+    const run = stepRun(workflow, 'Checkout selected ref from the local repository')
+    assert.match(run, /fetch --no-tags "\$SOURCE_URL" "\$HEAD_SHA"/)
+    const result = spawnSync('bash', ['-c', run], { cwd: workspace, env, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(git(workspace, ['rev-parse', 'HEAD']).trim(), headSha)
+  } finally {
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+function concurrencyCancelExpression(source) {
+  const lines = source.split('\n')
+  const start = lines.indexOf('concurrency:')
+  assert.notEqual(start, -1, 'the workflow has no concurrency block')
+  const line = lines.slice(start + 1, start + 8).find((entry) => entry.startsWith('  cancel-in-progress:'))
+  assert.notEqual(line, undefined, 'the concurrency block has no cancel-in-progress')
+  return line.slice('  cancel-in-progress: '.length).trim()
+}
+
+function evaluateExpression(expression, context) {
+  const body = expression.replace(/^\$\{\{\s*/u, '').replace(/\s*\}\}$/u, '')
+  assert.match(body, /^[A-Za-z0-9_$.\s'!&|()=]+$/u, `unexpected workflow expression: ${body}`)
+  const script = body
+    .replaceAll('github.event_name', JSON.stringify(context.event_name))
+    .replaceAll('vars.HEAVY_AUTO', JSON.stringify(context.HEAVY_AUTO))
+  return new Function(`return (${script});`)()
+}
+
+function stepRun(source, name) {
+  const lines = stepBlock(source, name).split('\n')
+  const runAt = lines.findIndex((line) => /^\s+run: \|\s*$/.test(line))
+  if (runAt === -1) return ''
+  const run = []
+  for (let index = runAt + 1; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (line === '') continue
+    if (!line.startsWith('          ')) break
+    run.push(line.slice(10))
+  }
+  return run.join('\n')
+}
+
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`)
+  return result.stdout
+}

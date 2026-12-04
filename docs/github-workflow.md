@@ -25,16 +25,16 @@
 | 默认分支 | `main` |
 | 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；GitHub 不强制分支名 |
 | 合并方式 | 默认人工合并提交（merge commit）；例外见 [AGENTS.md](../AGENTS.md)；不使用 merge queue |
-| 合并前必需检查 | 当前 `main` ruleset 要求 `pr-gate`（check run）和 `gate-artifact`（commit status，GitHub Actions 来源）。`gate-artifact` 只由 `Policy V2` 发布；block mode 用 v2 + `pre-merge` + 非 docs 的 `heavy-gate` 身份校验。`gate-artifact-v2` 是非 required 的展示 check |
+| 合并前必需检查 | 当前 `main` ruleset 要求 `pr-gate`（check run）和 `gate-artifact`（commit status，GitHub Actions 来源）。`gate-artifact` 只由 `Policy V2` 发布；block mode 用 v2 + `pre-merge` + 非 docs、非 core-only 的 `heavy-gate` 身份校验。 |
 | GitHub 自动测试 | `pr-gate` 的 docs lane 运行 `check`；非 docs 改动再运行 `test:coverage`。`pr-gate` 另用 merge-base 运行 `invariant-delta`。`npm test` 不再在 `pr-gate` 中重复执行 |
 | 合并结果测试 | `Pre-Merge` 在 `pull_request_target` 中把当前 `main` 合到 PR HEAD，运行路径相关检查，并发布 `pre-merge` 检查 |
 | Base 前进 | 不更新 PR 分支；`Policy Base` 把旧 `gate-artifact` 写成 `pending`，并把 `gate-artifact-v2` 标成 `action_required`，维护者给 PR 加 `recheck` 标签后重新运行 pre-merge |
-| 本机扩展测试 | 同仓库 `agent/*` PR 在 CI 成功后自动运行，维护者也可加 `heavy` label 或手动 dispatch；docs-only head 在安装依赖前结束，其他 head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E、`invariant-delta` 和 host-bash，并从可信 main 树发布 `heavy-gate` 身份和 `heavy-result.json` |
+| 本机扩展测试 | 同仓库 `agent/*` PR 在 CI 成功后自动运行，维护者也可加 `heavy` label 或手动 dispatch；docs-only head 在安装依赖前结束，其他 head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash，并从可信 main 树发布 `heavy-gate` 身份和 `heavy-result.json`。docs-only 与 core-only 不要求 heavy-gate；`main` 每晚自动跑同一 heavy 聚合 |
 | 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`npm run verify:evidence` 校验 freshness；`verify:release` 在 publish 前按 severity 与 lane 判定；`docs/**` 和 `.agents/notes/**` 的后续改动不会使证据失效；`test:e2e:live` 是固定评测，`test:e2e:bash` 只做观测 |
 | 代码审查 | 独立 review 给出 `review-verdict:v2`；required `gate-artifact` 在 report mode 校验 legacy 身份，在 block mode 校验 v2 + pre-merge |
-| 自动发布 | 无；详见第 7 节 |
+| 自动发布 | 无（合并后不自动发布）；推送 `v*` tag 触发 `release.yml`，发布 HEAD 必须已有 `heavy-gate` success，详见第 7 节 |
 
-**当前状态（2026-11-20）：** block mode 已激活（`MERGE_POLICY_MODE=block`）。publisher `publish-gate.mjs` 已在 `main`，旧 `gate-artifact.yml` 已删除。required `gate-artifact` 由 `Policy V2` 写成 commit status；block mode 对非 docs PR 同时校验 head-bound `heavy-gate` 身份，docs-only 豁免。`Heavy Comment` 在 Heavy 完成后用 `workflow_dispatch` 触发 `Policy V2` 重算；ruleset 仍只要求 `gate-artifact`。`gate-artifact-v2` 是非 required 的展示 check。publisher 在 blocked 决策下保持 job success，由 required status 表达状态。详见 §4.7 和 §4.8。
+**当前状态（2026-12-04）：** report mode（`MERGE_POLICY_MODE=report`、`HEAVY_AUTO=false`）；required `gate-artifact` 由 `Policy V2` 写成 commit status，校验 legacy review、`pr-gate` 与 main ancestor。R2 切 block mode（`MERGE_POLICY_MODE=block`、`HEAVY_AUTO=true`）后改校验 v2 review、`pre-merge` 与非 docs、非 core-only 的 heavy 身份。`Heavy Comment` 用 `workflow_dispatch` 触发 `Policy V2` 重算，ruleset 仍只要求 `gate-artifact`。详见 §4.7、§4.8。
 
 **待验证（2026-11-19）：** status-only ruleset acceptance 尚未在合并后的 Policy V2 run 上验证。首个合并后运行应确认 `gate-artifact` status 的 creator 是 `github-actions[bot]`，且 merge box 接受它；在此之前不要把这条当作已验证事实。
 
@@ -80,16 +80,16 @@ flowchart TD
 |---|---|---|---|---|
 | `CI / pr-gate` | PR 创建或更新，目标为 `main` | GitHub 提供的 Ubuntu 运行器 | 是 | `docs-check` 始终运行 `npm run check`；非 docs 改动再运行 `npm run test:coverage`；`invariant-delta` 比较 merge-base。不运行 `npm test`、`typecheck`、`build`、host smoke、browser 或分层覆盖率 |
 | `Pre-Merge / pre-merge` | PR 创建、更新、ready 或 `recheck` 标签 | GitHub 提供的 Ubuntu 运行器；`pull_request_target` | 否，供派生 gate 使用 | 把当前 `main` merge 到 PR HEAD，在临时合并结果上运行 `check` 和按路径选择的 coverage |
-| `Policy V2 / policy-gate` | PR 更新、review 事件、CI/Pre-Merge 完成、`Heavy Comment` 的 `workflow_dispatch` | GitHub 提供的 Ubuntu 运行器；从受信任的 `main` 执行脚本 | 是；由它发布唯一 required `gate-artifact` commit status | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 v2 review、`pre-merge`、非 docs 的 heavy 身份、metadata 和 reviewed paths；docs-only 豁免 heavy |
+| `Policy V2 / policy-gate` | PR 更新、review 事件、CI/Pre-Merge 完成、`Heavy Comment` 的 `workflow_dispatch` | GitHub 提供的 Ubuntu 运行器；从受信任的 `main` 执行脚本 | 是；由它发布唯一 required `gate-artifact` commit status | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 v2 review、`pre-merge`、非 docs 且非 core-only 的 heavy 身份、metadata 和 reviewed paths；docs-only 与 core-only 豁免 heavy |
 | `gate-artifact-v2`（display check） | 同一 Policy V2 运行 | 同上 | 否，永不加入 required checks | 镜像 required 决策；report mode 同时记录 v2 would-fail 原因 |
-| `Heavy / heavy-gate` | 同仓库 `agent/*` PR 的 CI 成功后自动触发；`heavy` label 或 `workflow_dispatch` 也可触发 | 标记为 `self-hosted, heavy` 的本机运行器；fork PR 跳过；docs-only head 只做分类 | 仅作为 `gate-artifact` 的输入；非 docs PR 缺少有效 heavy 会 blocked | 非 docs head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E、`invariant-delta` 和 host-bash；从可信 main 树发布 head-bound `heavy-gate` 状态和 `heavy-result.json`；不审查代码 |
+| `Heavy / heavy-gate` | 同仓库 `agent/*` PR 的 CI 成功后自动触发；`heavy` label 或 `workflow_dispatch` 也可触发 | 标记为 `self-hosted, heavy` 的本机运行器；fork PR 跳过；docs-only head 只做分类 | 仅作为 `gate-artifact` 的输入；非 docs、非 core-only PR 缺少有效 heavy 会 blocked；core-only 的结果不参与 gate | 非 docs head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash；从可信 main 树发布 head-bound `heavy-gate` 状态和 `heavy-result.json`；不审查代码 |
 | `Heavy Comment / heavy-comment` | `Heavy` 完成后由 `workflow_run` 触发 | GitHub 提供的 Ubuntu 运行器；checkout 受信任的 `main`，不执行 PR 代码 | 否 | 解析本次 run 的 open PR 和测试 head，读取已发布的 heavy status/check，创建或更新摘要和 coverage gap 评论；无 PR 或 docs-only 无结果时跳过；失败运行也写摘要；最后用 `workflow_dispatch` 触发 `Policy V2` 重算 |
 
-`gate-artifact-v2` 只做展示，永不加入 required checks。required context 始终是 `gate-artifact`，由 commit status 承载：report mode 用 legacy 校验，block mode 用 v2 + pre-merge + 非 docs 的 heavy 身份校验。commit status 按 context 原地覆盖，因此重复运行不会在同一 head 上留下多个同名 required check。切换到 block mode 前，必须先验证 `pre-merge` 能稳定发布当前 base，且 base-recheck 能把旧绿色 gate 标成 stale。
+`gate-artifact-v2` 只做展示，永不加入 required checks；required context 始终是 `gate-artifact`，由 commit status 承载并按 context 原地覆盖，所以重复运行不会留下多个同名 required check。切换前先验证 `pre-merge` 能稳定发布当前 base、base-recheck 能把旧绿色 gate 标成 stale。
 
 `pr-gate` 变绿只表示它选中的 hosted 命令在当前提交上运行成功，不表示所有行为都已被测试覆盖。测试是否覆盖了目标行为、断言是否验证外部结果，仍要由审查者检查。
 
-`npm run check` 校验 manifest、公开面覆盖、`release.json` 的结构与精确引用，但不运行 E2E 场景。heavy 运行 `npm run test:e2e`、`invariant-delta` 和观测性的 `npm run test:e2e:bash`；发布前在最终 HEAD 用 `npm run evidence:record` 重录，`npm run verify:evidence` 绑定 HEAD/catalog/tarball，`npm run verify:release` 按 severity 与 lane 判定。`test:e2e:live` 是固定评测，需要 `DEEPSEEK_API_KEY`。
+`npm run check` 校验 manifest、公开面覆盖、`release.json` 的结构与精确引用，但不运行 E2E 场景。heavy 运行 `npm run test:e2e` 和观测性的 `npm run test:e2e:bash`；`invariant-delta` 由同一 head 的 `pr-gate` 运行，不加入 heavy，避免同一结论在宿主通道上重复（KI-83 的决定）。发布前在最终 HEAD 用 `npm run evidence:record` 重录，`npm run verify:evidence` 绑定 HEAD/catalog/tarball，`npm run verify:release` 按 severity 与 lane 判定。`test:e2e:live` 是固定评测，需要 `DEEPSEEK_API_KEY`。
 
 ### 3.2 一次改动的时序
 
@@ -190,8 +190,8 @@ flowchart LR
 | `pr-gate` | docs 改动运行 `check`；非 docs 改动再运行 `test:coverage`；`invariant-delta` 比较 merge-base | 不审查代码和测试质量 | GitHub check 结果和运行日志 | 是 |
 | `pre-merge` | 把当前 `main` merge 到 PR HEAD，运行路径选择的测试 | 不审查代码 | `pre-merge` 检查的 JSON summary | report mode 否；block mode 供 gate 使用 |
 | 独立审查 | 审查者读测试设计，核对断言和证据，并按改动范围复跑针对性检查 | 给出审查意见或 pass 结论；实现者不能做最终审查 | PR review 评论和 `review-verdict:v2` | review 标记和对话解决是；测试是否实际复跑不是 |
-| `heavy-gate` | 同仓库 `agent/*` PR 在 CI 后自动运行；label 或手动 dispatch 可补跑 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash；host-bash 只作观测 | 不审查代码 | 目标 head 上的 `heavy-gate` commit status、`heavy-gate-result` display check、`heavy-result.json`、workflow 日志；PR 的 `Not run` | 间接：非 docs 的 `gate-artifact` 消费它 |
-| 本机 E2E | heavy 运行 keyless E2E 与 `invariant-delta`；发布前 `evidence:record` 录制、`verify:release` 判定；host-bash 只作观测 | 审查者核对场景清单和证据 | `tests/acceptance/evidence/release.json`；PR 的 `Testing`、`Not run` | 否；`check` 校验结构，`verify:evidence` 校验 freshness，`verify:release` 阻塞发布 |
+| `heavy-gate` | 宿主通道；非 docs、非 core-only 才需要；host-bash 只作观测 | 不审查代码 | 目标 head 上的 status/check、`heavy-result.json`、workflow 日志；PR 的 `Not run` | 间接：`gate-artifact` 消费它 |
+| 本机 E2E | heavy 运行 keyless E2E；`invariant-delta` 在 `pr-gate` 中运行；发布前 `evidence:record` 录制、`verify:release` 判定；host-bash 只作观测 | 审查者核对场景清单和证据 | `tests/acceptance/evidence/release.json`；PR 的 `Testing`、`Not run` | 否；`check` 校验结构，`verify:evidence` 校验 freshness，`verify:release` 阻塞发布 |
 | `gate-artifact` | 不运行测试 | report mode 校验 legacy review、`pr-gate`、main ancestor；block mode 校验 review v2、`pr-gate`、当前 base 的 `pre-merge`、非 docs 的 heavy 身份、PR metadata 和 reviewed paths | GitHub commit status | 是 |
 | `gate-artifact-v2` | 不运行测试 | 镜像 required 决策；report mode 同时给出 v2 advisory 结果 | GitHub check run | 否，永不 required |
 
@@ -408,25 +408,25 @@ pre-merge 模型、required context 与 base 失效的处理见 §4.5.1 和 §4.
 ```text
 npm ci
 npx playwright install chromium
-npm run typecheck
-npm run build
-DSH_HOST_SMOKE_STRICT=1 npm run test:host-smoke
-npm run test:coverage:layered -- --base <resolved-base>
-npm run test:e2e
-npm run test:e2e:bash
+npm run test:coverage          # 仅当本次运行无法复用 CI 的 unit 工件
+npm run gates -- heavy --base <resolved-base>
 ```
 
-workflow 从 `repo_path` 指向的本地仓库 clone 目标 `HEAD_SHA`；先从该仓库刷新 `refs/remotes/origin/*` 并记录当前 main SHA。手动传 base 时在同一个本地仓库解析该分支/SHA，未传时使用刷新后的 main 与 head 的 merge-base。base 会解析成一个固定 SHA，贯穿 pre-run identity、layered coverage 和 publisher。workflow 另外把 `refs/remotes/origin/main` 导出到临时目录，docs-only classifier、pre-run identity 记录和 publisher 都从这份可信 main 树执行；PR checkout 只运行测试和提供 git 数据。运行日志会回显实际使用的 `trusted_sha`，没有从 PR checkout 选择可信脚本的入口。
+workflow 从 `repo_path` 的本地仓库 clone `HEAD_SHA`，先刷新 `refs/remotes/origin/*` 并记录 main SHA；本地 checkout 不含目标 head 时，按 SHA 从真实 origin fetch 后 checkout `FETCH_HEAD`（KI-88）。base 解析为一个固定 SHA 并贯穿 identity、layered 与 publisher；可信脚本从导出的 `origin/main` 执行，PR checkout 只跑测试和提供 git 数据。详见 [heavy-runner.md](heavy-runner.md)。
 
-每条命令的退出码写入临时 JSONL，最后的 publisher 重新计算 `base..HEAD` 的 gate artifact，与运行前捕获的身份比较，读取当前 `main`，写出 gitignored 的 `heavy-result.json`，并在目标 head 上发布 `heavy-gate` commit status 与 `heavy-gate-result` display check。结果字段和命令退出码见 [heavy-runner.md](heavy-runner.md)。工作区脏、head/diff 不匹配、base 不再是 head 的祖先、packaging/runtime 阻塞命令缺失或失败时，状态是 failure；host-bash 的失败只记录、不阻断。可信 classifier 判断为 docs-only 时，workflow 在安装依赖前结束，不占用完整 heavy lane。
+每条命令的退出码写入临时 JSONL；publisher 重算 `base..HEAD` 的 gate artifact、比对运行前身份、读取当前 `main`，写出 gitignored 的 `heavy-result.json`，发布 `heavy-gate` status 与 `heavy-gate-result` check（字段见 [heavy-runner.md](heavy-runner.md)）。脏工作区、head/diff 不匹配、base 不是 head 祖先、阻塞命令缺失或失败都是 failure；host-bash 失败只记录；docs-only 在安装依赖前结束。
 
-`gate-artifact` 在非 docs PR 上读取同一 head 的 `heavy-gate` success 和 `heavy-gate-result` summary，校验 base 同时是 head 与 current main 的祖先、diff SHA 匹配、worktree clean、blocking 命令全绿。docs-only PR 豁免 heavy。`Heavy Comment` 在发布摘要后用 `workflow_dispatch` 触发 `Policy V2`，避免 CI 先完成、heavy 后完成造成永久 blocked。ruleset 仍只要求 `gate-artifact`，不直接要求 `heavy-gate`。
+`gate-artifact` 在非 docs、非 core-only PR 上读取同一 head 的 `heavy-gate` success 和 `heavy-gate-result` summary，校验 base 同时是 head 与 current main 的祖先、diff SHA 匹配、worktree clean、blocking 命令全绿。docs-only 与 core-only PR 豁免 heavy。`Heavy Comment` 在发布摘要后用 `workflow_dispatch` 触发 `Policy V2`，避免 CI 先完成、heavy 后完成造成永久 blocked。ruleset 仍只要求 `gate-artifact`，不直接要求 `heavy-gate`。
 
-`Heavy Comment` 是独立 workflow，在 `Heavy` 完成后从受信任的 `main` checkout 运行 `scripts/ci/resolve-heavy-pr.mjs` 和 `scripts/ci/publish-heavy-comment.mjs`，只持有 `pull-requests: write` 和 `actions: write`，不执行 PR 代码。自动 Heavy 的 run 记录挂在默认分支上，`workflow_run.head_sha` 不是 PR head；解析得到的测试 head 和 PR 号同时用于读取 heavy status/check 和触发 `Policy V2`。发布步骤用 `<!-- heavy-gate-summary -->` 和 `<!-- coverage-gap-report -->` 维护摘要与 gap 评论；后者需已发布 heavy 结果。无 open PR、docs-only 成功但无结果时跳过，测试失败也写摘要。两条评论只做审计，不参与 gate；格式和边界规则见 [heavy-runner.md](heavy-runner.md)。
+**风险分层。** [classify-change.mjs](../scripts/ci/classify-change.mjs) 输出 `docsOnly` 与 `coreOnly`；core-only 只允许 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`README.md`、`.agents/**`，且不含 `package.json`、`package-lock.json`、`cordis.patch.yml`；空 diff 与宿主接线路径都不是 core-only。block mode 对 docs-only 与 core-only 都不要求 `heavy-gate`（core-only 仍可被 label 或 dispatch 触发），分类失败即阻塞。
 
-`heavy-gate` 覆盖 `typecheck`、构建、host smoke、分层覆盖率、keyless E2E、`invariant-delta` 和主机 bash；`coverage:gaps` 作为观测项只记录报告，不参与判定。它不运行 `pr-gate`，不审查代码，也不判断测试断言是否有效。需要本机 DSH、Chromium 或 bash sandbox 才能发现的问题，只能由 heavy 或等价真实环境提供证据。
+**每晚与发布。** [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 每日 09:27 UTC 在 `main` 跑 `npm run gates -- heavy --base origin/main`，失败创建或更新 `heavy-nightly` issue，恢复后评论并关闭。[release.yml](../.github/workflows/release.yml) 要求发布 HEAD 的最新 `heavy-gate` 状态为 `success`，否则失败；nightly 未覆盖该提交时先手动 dispatch `Heavy`。
 
-heavy 运行 `npm run test:e2e`、`invariant-delta` 与观测性的 `test:e2e:bash`；发布前干净树用 `evidence:record` 重录，`verify:evidence` 校验 freshness，`verify:release` 判定。`check` 只校验结构与精确引用。审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
+`Heavy Comment` 是独立 workflow，在 `Heavy` 完成后从受信任的 `main` 运行 `resolve-heavy-pr.mjs` 与 `publish-heavy-comment.mjs`，只持有 `pull-requests: write` 和 `actions: write`，不执行 PR 代码。自动 Heavy 的 `workflow_run.head_sha` 是默认分支而不是 PR head，解析出的测试 head 与 PR 号同时用于读取 heavy status/check 和触发 `Policy V2`；两条评论（`<!-- heavy-gate-summary -->` 与 `<!-- coverage-gap-report -->`）只做审计，不参与 gate。详见 [heavy-runner.md](heavy-runner.md)。
+
+`heavy-gate` 覆盖上述宿主通道，`coverage:gaps` 只记录不参与判定；它不运行 `pr-gate`、不审查代码。需要本机 DSH、Chromium 或 bash sandbox 才能发现的问题，只能由 heavy 或等价真实环境提供证据。
+
+审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
 
 ## 6. 合并前检查清单
 
@@ -448,7 +448,7 @@ heavy 运行 `npm run test:e2e`、`invariant-delta` 与观测性的 `test:e2e:ba
 
 合并后，`main` 得到一个 merge commit，来源分支自动删除。`Policy Base` 会在 main push 时使其他 PR 的旧派生 gate 失效；`pre-merge` 负责重新验证当前 main 的临时合并结果。合并后仍没有单独的自动测试或审查 workflow，因此合并后的真实结果不等于 PR 阶段的临时合并结果。
 
-合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生。
+合并到 `main` 不等于发布。仓库的 [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时发布 npm 包并附上 GitHub Release tarball；`v0.2.0` 已作为内部测试版发布，`v0.2.1` 计划在包名迁移合并后发布。发布仍由 tag 独立触发，不随合并发生；发布 HEAD 的 `heavy-gate` 要求见 §5「每晚与发布」。
 
 发布前需要当前 HEAD 的 `release.json`：`evidence:record` 在干净工作区生成，`verify:evidence` 校验 freshness，`verify:release` 在 publish 前按 severity 与 lane 判定。
 
@@ -525,7 +525,7 @@ stateDiagram-v2
 | 测试通过不等于行为被覆盖 | 行覆盖率可以通过，但断言只查实现细节 | 审查者检查测试是否在修复前失败、是否验证外部结果 |
 | `review-verdict` 没有测试记录字段 | gate 无法判断审查者是否运行过测试 | 审查正文写实际命令与结论；高风险改动用 AgentTeams 独立验证 |
 | PR 正文校验只检查四个一级标题 | `Testing`/`Evidence` 可能与当前提交不一致 | 审查者对照命令和日志；维护者合并前阅读 |
-| `heavy-gate` 不是 ruleset required context | 它是 `gate-artifact` 的输入；runner 离线会让非 docs PR blocked | 自动触发并核对 head-bound 身份；不要加进 ruleset |
+| `heavy-gate` 不是 ruleset required context | 它是 `gate-artifact` 的输入；runner 离线会让非 docs、非 core-only PR blocked | 核对 head-bound 身份；不要加进 ruleset |
 | E2E 不在 GitHub 托管运行 | `pr-gate` 只读清单与证据结构；heavy 在本机运行 | heavy 自动跑 keyless E2E；发布前重录证据；审查者核对 |
 | 发布证据绑定运行时变更 | 证据后改运行时文件会让 `verify:evidence` 失败 | 证据录制放最后；不要手工改证据头 |
 | host-bash 依赖本机沙箱 | 只作观测，不能替代 keyless E2E | 写明观测结果或 `Not run` |
@@ -555,6 +555,7 @@ workflow、脚本或 ruleset 改动后，同步更新本文，并按 [tools/work
 | PR 标题和正文结构 | [pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)、[pr-description](../.agents/skills/pr-description/SKILL.md) |
 | 本地证据记录 | [gate-artifact.mjs](../scripts/review/gate-artifact.mjs)、[change-scope.mjs](../scripts/review/change-scope.mjs) |
 | heavy 本机测试 | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[heavy-runner.md](heavy-runner.md) |
+| heavy 每晚兜底与发布要求 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[release.yml](../.github/workflows/release.yml) |
 | heavy 审计评论 | [.github/workflows/heavy-comment.yml](../.github/workflows/heavy-comment.yml)、[resolve-heavy-pr.mjs](../scripts/ci/resolve-heavy-pr.mjs)、[publish-heavy-comment.mjs](../scripts/ci/publish-heavy-comment.mjs)、[heavy-runner.md](heavy-runner.md) |
 | 版本化 E2E 和 host-bash | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[tests/e2e/manifest.json](../tests/e2e/manifest.json)、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md) |
 | 测试分层和命令 | [testing.md](testing.md) |

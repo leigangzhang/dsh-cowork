@@ -10,7 +10,7 @@
  * Report mode keeps the legacy review/pr-gate/main-ancestor gate required.
  * Block mode switches the required context to the v2 review + pre-merge gate.
  * Non-docs PRs in block mode also need a head-bound heavy-gate result; docs-only
- * PRs use the shared path classifier and skip that input.
+ * and core-only PRs use the shared path classifier and skip that input.
  *
  * The publisher never checks out or executes pull-request code.
  */
@@ -93,13 +93,14 @@ export function readHeavyResult(checks, head) {
 /**
  * Classify the PR head against current main using the same path classifier as
  * the hosted CI lane. The triple-dot diff starts at the merge base, so main
- * moving forward does not turn a docs-only branch into a source change.
+ * moving forward does not turn a docs-only or core-only branch into a host
+ * change.
  *
  * @param {{cwd: string, head: string, currentMain: string,
  *   ensure?: (cwd: string, sha: string) => void}} input Classification inputs.
- * @returns {{docsOnly: boolean, paths: string[]}} Classifier result.
+ * @returns {{docsOnly: boolean, coreOnly: boolean, paths: string[]}} Classifier result.
  */
-export function classifyPrDocsOnly({ cwd, head, currentMain, ensure = ensureCommit }) {
+export function classifyPrChanges({ cwd, head, currentMain, ensure = ensureCommit }) {
   ensure(cwd, head)
   ensure(cwd, currentMain)
   return classifyPaths(classifierChangedPaths({ base: currentMain, head, cwd }))
@@ -285,7 +286,8 @@ export function overlapPaths(left, right) {
  * @param {{ prGate: object|null, preMerge: object|null, preMergeError?: string|null,
  *   reviewError?: string|null, metadataError?: string|null, diffError?: string|null,
  *   overlap?: string[], currentMain: string, heavy?: object|null, heavyError?: string|null,
- *   docsOnly?: boolean, docsOnlyError?: string|null }} input Validated inputs.
+ *   docsOnly?: boolean, docsOnlyError?: string|null, coreOnly?: boolean,
+ *   coreOnlyError?: string|null }} input Validated inputs.
  * @returns {{ pass: boolean, reasons: string[] }} Gate decision.
  */
 export function decideGate(input) {
@@ -299,8 +301,10 @@ export function decideGate(input) {
   if (input.reviewError) reasons.push(input.reviewError)
   if (input.metadataError) reasons.push(input.metadataError)
   if (input.diffError) reasons.push(input.diffError)
-  if (input.docsOnlyError) reasons.push(input.docsOnlyError)
-  if (input.docsOnly !== true) {
+  const classificationError = input.docsOnlyError ?? input.coreOnlyError ?? null
+  if (classificationError) reasons.push(classificationError)
+  const heavyExempt = input.docsOnly === true || input.coreOnly === true
+  if (!heavyExempt) {
     if (input.heavyError) reasons.push(input.heavyError)
     else if (input.heavy === null || input.heavy === undefined) {
       reasons.push('heavy-gate has not succeeded on the PR head')
@@ -647,16 +651,23 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
     })
 
     let docsOnly = false
+    let coreOnly = false
     let docsOnlyError = null
+    let coreOnlyError = null
     try {
-      docsOnly = classifyPrDocsOnly({ cwd, head, currentMain, ensure: () => {} }).docsOnly
+      const classification = classifyPrChanges({ cwd, head, currentMain, ensure: () => {} })
+      docsOnly = classification.docsOnly
+      coreOnly = classification.coreOnly
     } catch (error) {
-      docsOnlyError = `could not classify PR paths: ${error instanceof Error ? error.message : String(error)}`
+      const message = `could not classify PR paths: ${error instanceof Error ? error.message : String(error)}`
+      docsOnlyError = message
+      coreOnlyError = message
     }
+    const heavyExempt = docsOnly || coreOnly
 
     let heavy = null
     let heavyError = heavyStatus.error ?? heavyResult.error
-    if (heavyError === null && !docsOnly) {
+    if (heavyError === null && !heavyExempt) {
       const validated = validateHeavyResult({
         cwd,
         head,
@@ -687,6 +698,8 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
       heavyError,
       docsOnly,
       docsOnlyError,
+      coreOnly,
+      coreOnlyError,
     })
     const required = requiredGateDecision(mode, legacy, modern)
     // Re-read main at the write boundary. A gate that started before a main
@@ -711,7 +724,9 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
       currentMainAfterEvaluation: mainAfterEvaluation,
       docsOnly,
       docsOnlyError,
-      heavy: docsOnly ? { skipped: true } : heavy === null ? null : {
+      coreOnly,
+      coreOnlyError,
+      heavy: heavyExempt ? { skipped: true, reason: docsOnly ? 'docs-only' : 'core-only' } : heavy === null ? null : {
         head: heavy.head,
         base: heavy.base,
         currentMain: heavy.currentMain,

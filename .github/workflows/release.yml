@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   id-token: write
+  statuses: read
 
 jobs:
   publish:
@@ -47,6 +48,29 @@ jobs:
 
       - name: Verify the release gate
         run: npm run verify:release
+
+      # PLAN-V0.4 §7 E7: a release head must carry one successful head-bound
+      # heavy-gate status. `statuses: read` is the whole token scope the query
+      # needs; the step never writes a status and never checks out PR code.
+      - name: Require a passing heavy-gate on the release head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          statuses="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/statuses?per_page=100")"
+          state="$(printf '%s' "$statuses" | node -e '
+            const statuses = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+            const heavy = statuses
+              .filter((status) => status.context === "heavy-gate")
+              .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)))
+            process.stdout.write(heavy[0]?.state ?? "missing")
+          ')"
+          if [ "$state" != "success" ]; then
+            echo "::error::release head $RELEASE_SHA has no successful heavy-gate status (latest: $state); dispatch Heavy on this commit before tagging"
+            exit 1
+          fi
+          echo "heavy-gate on $RELEASE_SHA: success"
 
       - name: Check publish artifact
         run: npm run pack:check
