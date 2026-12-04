@@ -1,9 +1,9 @@
 # dsh-cowork PLAN-V0.4：交付效率与门禁编排
 
-- 文档状态：V0.4，工程程序计划；2026-12-03 四次修订（W1 复盘、降载期、E13–E16；fallow 暂停；E4 对比移到 R1；R1 前置 E16，见 §2.2、§6.4）
+- 文档状态：V0.4，工程程序计划；2026-12-03 五次修订（W1 复盘、降载期、E13–E16；fallow 暂停；E4 对比移到 R1；R1 起不再写交接/结果/提案，见 §2.2、§4.4、§6.4）
 - 日期：2026-12-03
 - 关系：产品范围仍由 [PLAN-V0.2](PLAN-V0.2.md) 拥有；不变量、证据和发布门禁的契约仍由 [PLAN-V0.3](PLAN-V0.3.md) 拥有。本文件只拥有 Agent 交付协议、检查的编排与去重、门禁位置和数字门槛的调整
-- 执行方式：E1–E16，每一步一个决策提案、一个长会话、一个分支和一个 PR；按 §6 的调度 DAG 分波次执行，同一波内允许有限并行
+- 执行方式：E1–E16，每一步一个会话（或一个团队任务）、一个分支和一个 PR；按 §6 的调度 DAG 分波次执行，同一波内允许有限并行
 - 依据：本地手册《CI 与测试体系手册》第 12–15 章对 `main` @ `d9882f5` 和 V7/V8/V9 三个会话的分析；第 16 章对 AgentTeams 规则、配置与 W1 团队（会话 `b7ac9c48`）的分析（本地文件 `~/dsh-playgroud/deepseek-harness-test-canvas/handbook/`，不入库；章节对照见附录 A）
 
 ## 1. 决策与优先级
@@ -34,10 +34,10 @@
 |---|---|---|---|
 | 评审前本地检查耗时 | PR #112 清单单遍串行约 43 分钟（估算） | `gates pr` ≤ 8 分钟 | 门禁运行账本（§4.2） |
 | 一次完整录制耗时 | 11–20 分钟（`evidence:record`，串行 10 段） | `gates record` ≤ 12 分钟；只改评审修复时 ≤ 5 分钟 | 门禁运行账本 |
-| 可合并前“测试 + 证据”总耗时 | V9：109 分钟 | ≤ 30 分钟 | 结果文档 `## 交付度量` |
-| 每次交付的完整录制次数 | V8：4；V9：3 | ≤ 2；无代码返工时为 1 | 结果文档 |
+| 可合并前“测试 + 证据”总耗时 | V9：109 分钟 | ≤ 30 分钟 | 交付台账（§4.4） |
+| 每次交付的完整录制次数 | V8：4；V9：3 | ≤ 2；无代码返工时为 1 | 交付台账 |
 | 同一 HEAD 上同一通道的重复运行 | V9：浏览器 8、负控 5、live 4 | 每条通道 ≤ 1（代码变化后重跑不计） | 账本去重报告 |
-| 等待期间的轮询式模型调用 | V7 约 50 步、V8 约 40 步 | 0 | 结果文档 + 评审抽查会话 |
+| 等待期间的轮询式模型调用 | V7 约 50 步、V8 约 40 步 | 0 | 交付台账 + 评审抽查会话 |
 | 评审标记格式导致的门禁误报 | V7：1 次 | 0 | `gate-artifact` 失败原因 |
 | heavy 对 core-only PR | 必需 | 不必需；`main` 每晚运行 | `gate-artifact` 决策日志 |
 | `INV-PERF-1` 目标 / 基线 | 100–300 倍 | ≤ 3 倍 | `invariants.json` + 守卫 |
@@ -63,7 +63,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 
 ### G1. 交付协议可执行
 
-- 交接与结果文档有固定小节：交接写明并行关系与合并顺序，结果写明交付度量；缺失时 `npm run check` 报红。
+- 每步的度量记入交付台账；遗留问题当步解决，解决不了的登记 KNOWN_ISSUES 并写明归属阶段（§4.4）。
 - `pre-push-checks`、`code-review` 技能和 `docs/github-workflow.md` 写明：证据最后录、等待不轮询、秘密不打印、并行的前置条件。
 
 ### G2. 单一门禁图
@@ -98,7 +98,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 
 ### G8. 度量与回滚
 
-- 每个 E 步骤的结果文档包含 §2.1 中与该步相关的度量，前后对比；没有改善的门禁位置调整（E7）按提案回退。
+- 交付台账记录每步与 §2.1 相关的度量；没有改善的门禁位置调整（E7）按 PR 中写明的回退方式回退。
 - 每个步骤可单独 revert；门禁图、账本、通道结果格式都有版本号。
 - 不得用延长超时、重试、跳过、降低阈值或删除断言换取变绿（沿用 V0.3 G8）。
 
@@ -153,7 +153,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 - `summary`：关键路径、总耗时、按资源的占用时间
 - `duplicates[]`：同一 `headSha` + `diffSha256` 下，此前已有通过记录却再次运行的 gate（只报告，不阻断）
 
-结果文档的 `## 交付度量` 由 `npm run gates -- report --since <base>` 从账本生成摘要后粘贴。
+交付台账的耗时由 `npm run gates -- report --since <base>` 从账本生成。
 
 ### 4.3 通道结果与录制组装
 
@@ -162,12 +162,12 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 - `npm run evidence:record` 保留为兼容入口，内部等价于 `npm run gates -- record`。
 - `release.json` 的命令记录增加可选 `reusedFrom: { runId, headSha }`（E6）和 `hosts[]`（E10）；V0.3 的其余字段和 evidence-only 规则不变。
 
-### 4.4 交接与结果文档
+### 4.4 过程记录（R1 起）
 
-- V0.4 的交接文件命名为 `docs/handoff/ENGINEERING_E<N>_HANDOFF.md`，结果文件为 `docs/handoff/ENGINEERING_E<N>_RESULT.md`。
-- 交接必须有 `## 并行与合并顺序`：本步所在波次、并行的其他步骤、文件所有权、合并顺序，以及“后合并者在前者合并后再录证据”的确认。
-- 结果必须有 `## 交付度量`：账本摘要、完整录制次数及原因、等待方式、评审轮次、可合并到合并的时长，以及与 §2.1 基线的对比。
-- 以上由 `tools/workflow.json` 的 `required-sections` 检查约束，只匹配 `ENGINEERING_E*` 文件，不回溯修改 V0.3 的记录。
+- 不再按步写 `ENGINEERING_E<N>_HANDOFF.md`、`_RESULT.md` 和决策提案；仓库 `AGENTS.md` 规定决策记录按需创建、不按子任务创建。已有文件保留为历史，`required-sections` 检查只校验已存在的文件。
+- 任务契约（目标、写域、验收）写在会话提示或团队任务里；合并顺序以 §6.2 为准。
+- 遗留问题：当前会话能解决的当场解决；解决不了的登记到 [KNOWN_ISSUES](KNOWN_ISSUES.md)，“归属与状态”写明负责的阶段（R1、W4 的某一步、R2、W5 或 V0.5）与退出条件；不写进 PR 描述。
+- 交付台账：[降载期交接](handoff/ENGINEERING_REDUCED_LOAD_HANDOFF.md) 的 `## 交付台账` 每步一行（PR、合并提交、`session:cost` 合计、完整录制次数），在本阶段最后一个 PR 请求评审前写入并随它提交。
 
 ### 4.5 评审标记
 
@@ -269,7 +269,7 @@ flowchart LR
 规则：
 
 1. 一个波次内的步骤从同一个 `main` HEAD 开工，各用独立 worktree `.dsh-cowork/wt/e<N>`。
-2. 合并顺序在开工前写进每个交接文件的 `## 并行与合并顺序`；不得临时改变，改变需要用户确认。
+2. 合并顺序以本表为准；不得临时改变，改变需要用户确认。
 3. 后合并的步骤在前一个合并后 rebase，跑 `pr`，再做唯一一次 `record`（降载期按 §6.4）；rebase 前已评审的，只对新差异做 delta 评审。
 4. 下一波次只有在本波次全部合并且 `main` 绿之后开始。
 5. 任何波次都可以退化为串行（按合并顺序执行）。
@@ -300,7 +300,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 
 ### 6.4 降载期与恢复检查点
 
-降载期从 R0 到 R2：在门禁图、复用、分层和机器锁落地前，不让每个 PR 付出完整的重负载代价。仓库设置的每次切换需用户批准，命令输出写进当期结果文档。逐条命令见 [降载期交接](handoff/ENGINEERING_REDUCED_LOAD_HANDOFF.md)。
+降载期从 R0 到 R2：在门禁图、复用、分层和机器锁落地前，不让每个 PR 付出完整的重负载代价。仓库设置的每次切换需用户批准，命令输出写进交付台账。逐条命令见 [降载期交接](handoff/ENGINEERING_REDUCED_LOAD_HANDOFF.md)。
 
 | 阶段 | 进入条件 | 开关 | 在 `main` 上要做的事 |
 |---|---|---|---|
@@ -362,7 +362,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 **完成标准**
 
 - `heavy.yml` 中不再出现逐条测试命令；在图中重命名一个 heavy gate 会让 heavy 契约测试和 workflow 测试变红（负向控制）。
-- 在一个非 docs PR 上，heavy 账本显示 `layered` 只执行合并，单元覆盖率没有在 heavy 重跑；heavy 耗时前后对比写入结果文档。
+- 在一个非 docs PR 上，heavy 账本显示 `layered` 只执行合并，单元覆盖率没有在 heavy 重跑；heavy 耗时前后对比写入交付台账。
 - `verify:release` 的阻塞通道与 `record` 聚合中的 `releaseLane` 一致，删除任一项都让守卫红。
 - 本 PR 的 `pr-gate`、`gate-artifact` 通过，`heavy-gate` 在 §6.4 的验证窗口内通过一次；`npm run check`、`npm run check:self-test`、`npm test`、`npm run test:coverage` 通过。
 
@@ -402,7 +402,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 - `decideGate` 测试：core-only 无 heavy 通过；非 core-only 无 heavy 失败。
 - 每晚 workflow 的失败路径会创建或更新 issue（workflow 测试中用替身 `gh`）。
 - 没有 heavy 状态的 tag 发布失败（workflow 测试）。
-- 结果文档给出前后时长；core-only PR 没有缩短时，按提案回退 `publish-gate` 的豁免（保留每晚 heavy）。
+- 交付台账给出前后时长；core-only PR 没有缩短时，按提案回退 `publish-gate` 的豁免（保留每晚 heavy）。
 
 ### E8. 数字棘轮
 
@@ -421,7 +421,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 **完成标准**
 
 - 守卫测试在临时仓库与临时 worktree 中验证：安装幂等、钩子只作用于安装它的 worktree、静态检查失败时 push 被阻止。
-- 在 heavy Mac 上测量 `gates quick` 的 p95 ≤ 60 秒；超过时把超出的 gate 移出 `quick`，并在结果文档说明。
+- 在 heavy Mac 上测量 `gates quick` 的 p95 ≤ 60 秒；超过时把超出的 gate 移出 `quick`，并在交付台账说明。
 - `npm run check`、`npm test`、`npm run test:coverage` 通过。
 
 ### E10. 宿主版本：地板与最新
@@ -509,12 +509,12 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 ## 8. 每一步的执行协议
 
 1. 从最新 `main` 新建 `agent/eng-e<N>-<slug>` 分支和独立 worktree；按 §6 的波次开工，只开一个 PR。
-2. 先写决策提案：Problem、Proposal、Alternatives、Invariant impact（本计划的步骤通常写“不改变产品承诺”及理由；E8 写明收紧的预算目标）、Acceptance criteria、Risks、Delivery stages。同时写 `ENGINEERING_E<N>_HANDOFF.md`，含 `## 并行与合并顺序`。
-3. 实现过程中只跑 `quick`；E4 之前按 E1 的顺序用现有命令。发现提案前提不成立时，先改提案并停下说明。
+2. 开工前不写提案和交接；任务契约写在会话提示或团队任务里（§4.4）。
+3. 实现过程中只跑 `quick`；E4 之前按 E1 的顺序用现有命令。发现计划前提不成立时，停下说明。
 4. 请求评审前跑一次 `pr`（E4 之前为等价的命令组）；开 PR；用独立 reviewer 在目标 HEAD 评审，标记由 `review:marker` 生成（E2 之后）。等待评审与 CI 不轮询。
 5. 修复评审意见，必要时 delta 评审；全部通过后只跑一次 `record`（或 `evidence:record`），提交证据。
 6. 高敏感步骤在合并前停下，等待用户明确批准；并行波次中按 §6.2 的顺序合并。
-7. 合并后写 `ENGINEERING_E<N>_RESULT.md`：实际改动、命令与 exitCode、未运行项、回滚方式、`## 交付度量`；同一 PR 把提案移到 implemented。
+7. 不写结果文件。遗留问题当步解决，解决不了的登记 KNOWN_ISSUES 并写明归属阶段；度量写入交付台账（§4.4）。
 8. 本波次全部合并且 `main` 绿后，才开始下一波次。
 9. 降载期内第 3–5 条的 `pr` 换成 §6.4 轻量集（R1 后为 `gates pr`），R1 前不做 `record`；`## 交付度量` 附 `session:cost` 输出。
 
@@ -536,7 +536,7 @@ npm run change-scope -- --base <verified-base>
 
 - `gates record` 的账本中每个通道恰好运行一次或被合法复用，`budget` 未被复用，两个宿主版本都有记录；
 - `heavy.yml`、`heavy-contract.mjs`、`release-gate.mjs`、`workflow.json`、`pre-push-checks`、`docs/testing.md` 都引用门禁图，没有手抄的命令清单；
-- §2.1 的每个指标在结果文档中有前后对比；未达标项写明原因和下一步。
+- §2.1 的每个指标在交付台账中有前后对比；未达标项写明原因和下一步。
 - 降载开关全部恢复，`gh variable list` 与 `gh workflow list --all` 的输出写进最后一份结果；各步 token 与 §2.1 目标对比成表。
 
 缺失宿主、Chromium、密钥或任何阻塞通道时，不得写“通过”；写 `blocked` 并在发布报告中列出。
@@ -557,7 +557,7 @@ npm run change-scope -- --base <verified-base>
 
 - **改动面集中在高敏感路径**：每一步独立评审、用户批准合并；可单独 revert。
 - **E3–E5 改变证据生成路径**：E3 保持 `release.json` 结构不变并做新旧对比；E4 只新增入口、并行验证结论一致；E5 才切换 workflow。任何一步回滚后，旧入口仍可用。
-- **度量噪声**：耗时目标在同一台 Mac、空载条件下测量，至少两次；未达标不阻塞合并，但必须在结果文档说明。
+- **度量噪声**：耗时目标在同一台 Mac、空载条件下测量，至少两次；未达标不阻塞合并，但必须在交付台账说明。
 - **计划本身过大**：波次可以退化为串行；E9–E12 可按需推迟，不影响 E1–E8 的收益。
 - **仓库外配置**：profile 改动经同步脚本输入完成，E13 结果记录 diff，回滚即反向应用。
 - **重估触发**：门禁图导致的误跳过、复用导致的过期证据未被发现、或并行宿主冲突无法定位根因时，先写新决策记录再调整。
@@ -568,7 +568,7 @@ npm run change-scope -- --base <verified-base>
 - 已暴露在 V8 会话日志中的 API 密钥按用户决定暂不轮换；本计划只加入防止再次暴露的规则（E1），不处理已发生的暴露。
 - 不包含 Python 组件的 CI 与测试。
 - heavy Mac 具备 `dsh`（E10 起为两个版本）、Chromium 和 live 密钥；缺失时阻塞不会伪装成通过。
-- 不引入新的运行时依赖；门禁图、钩子与生成器都用 Node 标准库实现。如确需新依赖，提案中说明、锁定版本、更新锁文件。
+- 不引入新的运行时依赖；门禁图、钩子与生成器都用 Node 标准库实现。如确需新依赖，PR 中说明、锁定版本、更新锁文件。
 - 计划的审批不等于每个高敏感 PR 的自动合并授权。
 - 降载前 `MERGE_POLICY_MODE` 为 `block`；self-hosted runner 与交互式会话以同一用户运行、共用 `/tmp`；macOS 自带 `lockf`。
 

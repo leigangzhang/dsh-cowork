@@ -144,3 +144,16 @@ gh workflow enable "Live evaluation" -R leigangzhang/dsh-cowork
 - 顶层 `executionPrompt` 加两条硬规则：报完成前跑当期轻量集（R2 后含 code-health），命令与 exitCode 写进输出；重负载经机器锁排队，不重跑他人在同一 HEAD 上已有结果的通道。
 - `impl-review-parallel`、`impl-review-triangle` 的 protocol 开头（队长只看前 240 字符）写明：不建冻结候选任务；一个实现任务加一次修复后轮换成员；每个 PR 只开一个后台 watch。
 - 新增工具策略 `visual-review`：`verify-only` 加 `read_image`，供多模态评审成员使用；工具名加载失败则去掉并在结果中写明。
+
+## 交付台账
+
+按 PLAN-V0.4 §4.4，每步一行；token 为 `npm run session:cost` 合计（团队按整个团队计）。W1–W3 的数字来自会话投影缓存的事后统计。
+
+| 阶段 | 步骤 / PR | 合并提交 | token | 完整录制 | 备注 |
+|---|---|---|---|---|---|
+| W1 | E1 #113、E8 #114、E3 #115 | `16c1aec` 起；#114、#115 为 bypass | 326.7M（团队） | E8 3、E3 3 | 平均约 109M/步 |
+| R0、W1b | R0 小 PR #116；E13、E14 #117 | `237bd51`、`54ca460` | 90.4M（同一会话） | 0 | `CODE_HEALTH` 开关；heavy 窗口 1 次 |
+| W2 | E2 #118、E4 #119 | `0acaa1e`、`a4d02ac` | 199.1M（团队） | 0 | 平均约 100M/步 |
+| W3 | E15 #120 | `d09d3e2` | 28.4M（单会话） | 0 | |
+| W3 | 修复 #123；E12 #121、E9 #122、E5 #124 | `9944378`、`744a534`、`a53e710`、`7de3ee8` | 119.4M（团队） | 0 | 平均约 40M/步；heavy 窗口 1 次 |
+| R1 前置 | E16 #125 | `659b85f` | 38.7M（单会话） | 0 | |
