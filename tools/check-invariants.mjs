@@ -32,7 +32,7 @@ import { GATES, MODES } from './gates/graph.mjs'
 import { coverageFloorDebtProblems, debtFileProblems } from './coverage-floors.mjs'
 import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
 import { releaseEvidenceProblems } from './invariant-evidence.mjs'
-import { snapshotProblems } from '../tests/acceptance/transcripts/snapshot.mjs'
+import { snapshotProblems, transcriptTextProblems } from '../tests/acceptance/transcripts/snapshot.mjs'
 import {
   baselineProblems,
   componentViolations,
@@ -204,16 +204,21 @@ function evidenceErrors(packageJson) {
 }
 
 /**
- * The committed transcript snapshot's structure, decision reference, and preset
- * set. The real-host capture is `npm run transcripts:check`; this is the half
- * that must run on every change without starting a host.
+ * The committed transcript snapshots' structure, decision reference, preset
+ * set, and the normalized text files with their byte cap. The real-host capture
+ * is `npm run transcripts:check`; this is the half that must run on every
+ * change without starting a host.
  *
  * @returns {string[]} One message per violation.
  */
 function transcriptSnapshotErrors() {
   const snapshot = readJsonCatalog('tests/acceptance/transcripts/snapshots.json')
   if (snapshot.error !== undefined) return [snapshot.error]
-  return snapshotProblems(snapshot.value, { fileExists: exists, readText: read })
+  const probes = { fileExists: exists, readText: read }
+  return [
+    ...snapshotProblems(snapshot.value, probes),
+    ...transcriptTextProblems(snapshot.value, probes),
+  ]
 }
 
 const GATE_EVIDENCE_MARKER = /^gates:([a-z][a-z0-9-]*)(?:\/([a-z][a-z0-9-]*))?$/u

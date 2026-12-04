@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "decision": ".agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md",
-  "reason": "V4 落地：快照更新绑定已实现的 V4 决策记录（H3/H4/L9/L11）。",
-  "updatedAt": "2026-12-02T10:36:41.058Z",
+  "reason": "E11: 把哈希快照扩展为归一化全文快照（格式 1）；文本与哈希同批更新。",
+  "updatedAt": "2026-12-04T10:14:55.233Z",
   "dshVersion": "0.2.1-rc.2",
   "pluginVersion": "0.2.1",
   "presets": {
