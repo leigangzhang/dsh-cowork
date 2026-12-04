@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "decision": ".agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md",
-  "reason": "V4 落地：快照更新绑定已实现的 V4 决策记录（H3/H4/L9/L11）。",
-  "updatedAt": "2026-12-02T10:36:41.058Z",
+  "reason": "E11 修复：收紧 RANDOM_ID，避免 run_in_background 等稳定 schema 键被误写成 <id>；用既有 V4 决策记录重录全文快照。",
+  "updatedAt": "2026-12-04T10:57:46.384Z",
   "dshVersion": "0.2.1-rc.2",
   "pluginVersion": "0.2.1",
   "presets": {

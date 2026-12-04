@@ -7,17 +7,24 @@
  * exact system prompt and tool definitions the agent loop sends, so the capture
  * describes the real runtime, not the preset rows cached in source.
  *
- * `--check` compares the capture with `snapshots.json` and exits non-zero on
- * drift. `--record` replaces the snapshot only with an explicit `--decision`
- * record and `--reason`; the decision guard lives in `tests/guards/transcripts.test.mjs`
- * and `npm run check` validates the snapshot structure. `--json` writes the
- * claim results for the release evidence and the reproduction runner. `--fault`
- * applies one registered capture-layer fault and expects the named claim to go
- * red, which is the transcript lane's negative-control shape.
+ * `--check` compares each capture with two committed snapshots: the readable
+ * normalized text in `tests/acceptance/transcripts/<preset>.txt` and the prompt
+ * and tool schema hashes in `snapshots.json`. Text drift prints a unified diff
+ * with line numbers and context and exits non-zero. `--record` replaces both
+ * snapshots only with an explicit `--decision` record and `--reason`; the
+ * decision guard lives in `tests/guards/transcripts.test.mjs` and `npm run check`
+ * validates the structure, size, and decision binding without a host. `--json`
+ * writes the claim results for the release evidence and the reproduction runner.
+ * `--fault` applies one registered capture-layer fault and expects the named
+ * claim to go red, which is the transcript lane's negative-control shape.
  *
- * The prompt hash is taken after normalizing values that are not product facts:
- * the throwaway repository path and absolute timestamps. Everything else,
- * including tool names and every tool schema, is compared byte for byte.
+ * The text snapshot normalizes values that are not product facts: the throwaway
+ * repository, temporary, and DSH home paths, dsh/plugin versions, timestamps,
+ * random ids, and ports become fixed markers, and credential-shaped substrings
+ * are redacted by `scripts/evidence/evidence-sanitize.mjs`. Tools are written in
+ * name order with canonical JSON (sorted keys), one section per tool. The prompt
+ * hash keeps the narrower normalization (repository path and timestamps) so the
+ * hash still catches a version change the text deliberately masks.
  *
  * Usage:
  *   node scripts/evidence/transcripts.mjs --check
@@ -27,7 +34,7 @@
  *   node scripts/evidence/transcripts.mjs --list
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,11 +48,16 @@ import {
   CAPTURED_PRESETS,
   captureSnapshot,
   normalizedPrompt,
+  renderTranscriptText,
   SNAPSHOT_DECISION_INVARIANTS,
   SNAPSHOT_FORMAT_VERSION,
   SNAPSHOT_PATH,
   snapshotDrift,
   snapshotProblems,
+  transcriptTextContentProblems,
+  transcriptTextDrift,
+  transcriptTextPath,
+  transcriptTextProblems,
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
 import { startDshHost } from './dsh-host-session.mjs'
@@ -117,9 +129,10 @@ async function captureLive(options = {}) {
       },
     })
     const client = createHostClient(host)
+    const context = captureContext(fixture.path, host, runRoot)
     const presets = {}
     for (const presetId of CAPTURED_PRESETS) {
-      presets[presetId] = await capturePreset(client, model, fixture.path, presetId)
+      presets[presetId] = await capturePreset(client, model, fixture.path, context, presetId)
     }
     return { presets, dshVersion: dshVersion(), pluginVersion: host.packageJson.version }
   } finally {
@@ -130,15 +143,42 @@ async function captureLive(options = {}) {
 }
 
 /**
+ * Absolute paths that are not product facts, and the marker each becomes in the
+ * text snapshot. Longest first is handled by the renderer, so a DSH home under
+ * the run directory still becomes `<home>` rather than `<tmp>`.
+ *
+ * @param {string} repoPath Fixture repository path.
+ * @param {{ tempRoot: string, dshHome: string }} host Temporary host paths.
+ * @param {string} runRoot Fixture run directory.
+ * @returns {{ paths: Array<{ path: string, marker: string }> }} Capture normalization context.
+ */
+function captureContext(repoPath, host, runRoot) {
+  return {
+    paths: [
+      { path: root, marker: '<repo>' },
+      { path: repoPath, marker: '<repo>' },
+      { path: host.dshHome, marker: '<home>' },
+      { path: host.tempRoot, marker: '<tmp>' },
+      { path: runRoot, marker: '<tmp>' },
+    ],
+  }
+}
+
+/**
  * Create one preset session, prompt it, and read the model request it produced.
+ *
+ * The stored prompt text carries the narrower hash normalization; the full
+ * normalization for the committed text happens in `renderTranscriptText`, which
+ * also receives the absolute paths to replace.
  *
  * @param {object} client Real-host client.
  * @param {object} model Scripted model capture.
  * @param {string} repoPath Fixture repository path.
+ * @param {{ paths: Array<{ path: string, marker: string }> }} context Text normalization context.
  * @param {string} presetId Agent preset id.
  * @returns {Promise<object>} The preset capture.
  */
-async function capturePreset(client, model, repoPath, presetId) {
+async function capturePreset(client, model, repoPath, context, presetId) {
   const session = await client.createSession({ cwd: repoPath, agentPreset: presetId })
   await client.promptAndWait(session.sessionId, CAPTURE_PROMPT, { timeoutMs: 180_000 })
   const call = model.calls.find((entry) => entry.sessionId === session.sessionId)
@@ -146,11 +186,11 @@ async function capturePreset(client, model, repoPath, presetId) {
   if (typeof call.system !== 'string' || !Array.isArray(call.toolDefinitions)) {
     throw new Error(`${presetId}: the scripted provider did not capture the request`)
   }
-  const promptText = normalizedPrompt(call.system, repoPath)
   return {
     role: requestRole(call.system),
-    promptText,
+    promptText: normalizedPrompt(call.system, repoPath),
     tools: toolSchemas(call.toolDefinitions),
+    context,
   }
 }
 
@@ -223,13 +263,25 @@ function assertDecisionRecord(decision) {
 }
 
 /**
- * Write the snapshot document.
+ * Stage every file and rename it into place, so a reader never sees a partial
+ * snapshot and an invalid capture never writes half of the set.
  *
- * @param {object} snapshot Snapshot body.
+ * @param {Array<[string, string]>} entries Repo-relative path and content.
  * @returns {void}
  */
-function writeSnapshot(snapshot) {
-  writeFileSync(join(root, SNAPSHOT_PATH), `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8')
+function writeFilesAtomically(entries) {
+  const staged = []
+  try {
+    for (const [relative, content] of entries) {
+      const target = join(root, relative)
+      const temporary = `${target}.tmp-${String(process.pid)}`
+      writeFileSync(temporary, content, 'utf8')
+      staged.push({ temporary, target })
+    }
+    for (const { temporary, target } of staged) renameSync(temporary, target)
+  } finally {
+    for (const { temporary } of staged) rmSync(temporary, { force: true })
+  }
 }
 
 /**
@@ -264,14 +316,20 @@ function claimsOf(capture, faultId) {
  */
 async function checkMode(values) {
   const stored = readSnapshot()
-  const problems = snapshotProblems(stored, repoProbes())
+  const probes = repoProbes()
+  const problems = [...snapshotProblems(stored, probes), ...transcriptTextProblems(stored, probes)]
   if (problems.length > 0) throw new Error(`the committed snapshot is invalid:\n${problems.join('\n')}`)
   const capture = await captureLive({ keep: values.keep })
+  const committedTexts = Object.fromEntries(CAPTURED_PRESETS.map((presetId) => [presetId, readFileSync(join(root, transcriptTextPath(presetId)), 'utf8')]))
+  const textDrift = transcriptTextDrift(committedTexts, capture)
+  if (textDrift.length > 0) {
+    throw new Error(`transcript text drifted; update it only with a decision record:\n\n${textDrift.join('\n\n')}`)
+  }
   const drift = snapshotDrift(stored, captureSnapshot(capture))
   if (drift.length > 0) {
     throw new Error(`transcript snapshot drifted; update it only with a decision record:\n${drift.join('\n')}`)
   }
-  console.log(`PASS transcripts:check: ${String(CAPTURED_PRESETS.length)} presets match ${SNAPSHOT_PATH}`)
+  console.log(`PASS transcripts:check: ${String(CAPTURED_PRESETS.length)} presets match the full text and ${SNAPSHOT_PATH}`)
 }
 
 /**
@@ -285,9 +343,21 @@ async function recordMode(values) {
   const capture = await captureLive({ keep: values.keep })
   const snapshot = recordSnapshot(capture, metadata)
   const problems = snapshotProblems(snapshot, repoProbes())
+  const files = []
+  for (const presetId of CAPTURED_PRESETS) {
+    const preset = capture.presets[presetId]
+    if (preset === undefined) {
+      problems.push(`the capture has no ${presetId} preset`)
+      continue
+    }
+    const text = renderTranscriptText(presetId, preset)
+    problems.push(...transcriptTextContentProblems(presetId, text, snapshot.presets[presetId]))
+    files.push([transcriptTextPath(presetId), text])
+  }
   if (problems.length > 0) throw new Error(`the captured snapshot is invalid:\n${problems.join('\n')}`)
-  writeSnapshot(snapshot)
-  console.log(`RECORDED ${SNAPSHOT_PATH} (${CAPTURED_PRESETS.length} presets, decision ${metadata.decision})`)
+  files.push([SNAPSHOT_PATH, `${JSON.stringify(snapshot, null, 2)}\n`])
+  writeFilesAtomically(files)
+  console.log(`RECORDED ${SNAPSHOT_PATH} and ${String(CAPTURED_PRESETS.length)} text snapshots (decision ${metadata.decision})`)
 }
 
 /** Repo-relative file probes for the snapshot guard. */
@@ -316,7 +386,11 @@ async function jsonMode(values) {
       gateId: 'transcripts',
       command: commandRecord({ cwd: root }),
       results: { claims },
-      inputsSha256: hashInputs(root, ['package.json', 'tests/acceptance/transcripts/snapshots.json']),
+      inputsSha256: hashInputs(root, [
+        'package.json',
+        SNAPSHOT_PATH,
+        ...CAPTURED_PRESETS.map((presetId) => transcriptTextPath(presetId)),
+      ]),
     })
   }
 }
