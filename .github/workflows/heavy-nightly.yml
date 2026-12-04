@@ -88,6 +88,9 @@ jobs:
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          # The label is repository state, not workflow state: create or update
+          # it here so a fresh repository cannot fail the failure path itself.
+          gh label create heavy-nightly --force --description 'Nightly heavy aggregate failed on main' >/dev/null
           existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
           body="$(printf 'Nightly `gates heavy` failed on `main`.\n\nCommit: %s\nRun: %s\n' "$HEAD_SHA" "$RUN_URL")"
           if [ -n "$existing" ]; then

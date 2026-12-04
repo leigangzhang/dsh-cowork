@@ -25,7 +25,7 @@
 | 默认分支 | `main` |
 | 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；GitHub 不强制分支名 |
 | 合并方式 | 默认人工合并提交（merge commit）；例外见 [AGENTS.md](../AGENTS.md)；不使用 merge queue |
-| 合并前必需检查 | 当前 `main` ruleset 要求 `pr-gate`（check run）和 `gate-artifact`（commit status，GitHub Actions 来源）。`gate-artifact` 只由 `Policy V2` 发布；block mode 用 v2 + `pre-merge` + 非 docs、非 core-only 的 `heavy-gate` 身份校验。`gate-artifact-v2` 是非 required 的展示 check |
+| 合并前必需检查 | 当前 `main` ruleset 要求 `pr-gate`（check run）和 `gate-artifact`（commit status，GitHub Actions 来源）。`gate-artifact` 只由 `Policy V2` 发布；block mode 用 v2 + `pre-merge` + 非 docs、非 core-only 的 `heavy-gate` 身份校验。 |
 | GitHub 自动测试 | `pr-gate` 的 docs lane 运行 `check`；非 docs 改动再运行 `test:coverage`。`pr-gate` 另用 merge-base 运行 `invariant-delta`。`npm test` 不再在 `pr-gate` 中重复执行 |
 | 合并结果测试 | `Pre-Merge` 在 `pull_request_target` 中把当前 `main` 合到 PR HEAD，运行路径相关检查，并发布 `pre-merge` 检查 |
 | Base 前进 | 不更新 PR 分支；`Policy Base` 把旧 `gate-artifact` 写成 `pending`，并把 `gate-artifact-v2` 标成 `action_required`，维护者给 PR 加 `recheck` 标签后重新运行 pre-merge |
@@ -34,7 +34,7 @@
 | 代码审查 | 独立 review 给出 `review-verdict:v2`；required `gate-artifact` 在 report mode 校验 legacy 身份，在 block mode 校验 v2 + pre-merge |
 | 自动发布 | 无（合并后不自动发布）；推送 `v*` tag 触发 `release.yml`，发布 HEAD 必须已有 `heavy-gate` success，详见第 7 节 |
 
-**当前状态（2026-12-04）：** block mode 已激活（`MERGE_POLICY_MODE=block`）；required `gate-artifact` 由 `Policy V2` 写成 commit status，block mode 校验 v2 review、`pre-merge` 与非 docs、非 core-only 的 heavy 身份。`Heavy Comment` 用 `workflow_dispatch` 触发 `Policy V2` 重算，ruleset 仍只要求 `gate-artifact`；`gate-artifact-v2` 永不 required。详见 §4.7、§4.8。
+**当前状态（2026-12-04）：** report mode（`MERGE_POLICY_MODE=report`、`HEAVY_AUTO=false`）；required `gate-artifact` 由 `Policy V2` 写成 commit status，校验 legacy review、`pr-gate` 与 main ancestor。R2 切 block mode（`MERGE_POLICY_MODE=block`、`HEAVY_AUTO=true`）后改校验 v2 review、`pre-merge` 与非 docs、非 core-only 的 heavy 身份。`Heavy Comment` 用 `workflow_dispatch` 触发 `Policy V2` 重算，ruleset 仍只要求 `gate-artifact`。详见 §4.7、§4.8。
 
 **待验证（2026-11-19）：** status-only ruleset acceptance 尚未在合并后的 Policy V2 run 上验证。首个合并后运行应确认 `gate-artifact` status 的 creator 是 `github-actions[bot]`，且 merge box 接受它；在此之前不要把这条当作已验证事实。
 
@@ -85,7 +85,7 @@ flowchart TD
 | `Heavy / heavy-gate` | 同仓库 `agent/*` PR 的 CI 成功后自动触发；`heavy` label 或 `workflow_dispatch` 也可触发 | 标记为 `self-hosted, heavy` 的本机运行器；fork PR 跳过；docs-only head 只做分类 | 仅作为 `gate-artifact` 的输入；非 docs、非 core-only PR 缺少有效 heavy 会 blocked；core-only 的结果不参与 gate | 非 docs head 运行 `typecheck`、`build`、host smoke、分层覆盖率、keyless E2E 和 host-bash；从可信 main 树发布 head-bound `heavy-gate` 状态和 `heavy-result.json`；不审查代码 |
 | `Heavy Comment / heavy-comment` | `Heavy` 完成后由 `workflow_run` 触发 | GitHub 提供的 Ubuntu 运行器；checkout 受信任的 `main`，不执行 PR 代码 | 否 | 解析本次 run 的 open PR 和测试 head，读取已发布的 heavy status/check，创建或更新摘要和 coverage gap 评论；无 PR 或 docs-only 无结果时跳过；失败运行也写摘要；最后用 `workflow_dispatch` 触发 `Policy V2` 重算 |
 
-`gate-artifact-v2` 只做展示，永不加入 required checks；required context 始终是 `gate-artifact`，由 commit status 承载并按 context 原地覆盖，所以重复运行不会留下多个同名 required check。block mode 用 v2 + `pre-merge` + 非 docs、非 core-only 的 heavy 身份；切换前先验证 `pre-merge` 能稳定发布当前 base、base-recheck 能把旧绿色 gate 标成 stale。
+`gate-artifact-v2` 只做展示，永不加入 required checks；required context 始终是 `gate-artifact`，由 commit status 承载并按 context 原地覆盖，所以重复运行不会留下多个同名 required check。切换前先验证 `pre-merge` 能稳定发布当前 base、base-recheck 能把旧绿色 gate 标成 stale。
 
 `pr-gate` 变绿只表示它选中的 hosted 命令在当前提交上运行成功，不表示所有行为都已被测试覆盖。测试是否覆盖了目标行为、断言是否验证外部结果，仍要由审查者检查。
 
