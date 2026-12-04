@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, percentileOf, summarizeLatency } from '../../scripts/evidence/budget.mjs'
+import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, loadWaitTimeout, percentileOf, summarizeLatency, waitForBudgetLoad } from '../../scripts/evidence/budget.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -63,6 +63,49 @@ test('load precheck blocks a host above the per-CPU threshold', () => {
   assert.throws(() => budgetLoadStatus({ load1: 1, parallelism: 8, maxLoad: -1 }), /BUDGET_MAX_LOAD/)
 })
 
+test('the load wait starts after a transient high load', async () => {
+  let now = 0
+  const sleeps = []
+  const blocked = budgetLoadStatus({ load1: 8, parallelism: 8, maxLoad: 0.7 })
+  const ready = budgetLoadStatus({ load1: 4, parallelism: 8, maxLoad: 0.7 })
+  const readings = [blocked, blocked, ready]
+  const result = await waitForBudgetLoad({
+    read: () => readings.shift(),
+    sleep: async (ms) => { sleeps.push(ms); now += ms },
+    now: () => now,
+    timeoutMs: 60_000,
+    pollMs: 15_000,
+  })
+  assert.deepEqual(sleeps, [15_000, 15_000])
+  assert.equal(result.started, true)
+  assert.equal(result.waitedMs, 30_000)
+  assert.equal(result.status.blocked, false)
+})
+
+test('the load wait stays blocked for its whole bound', async () => {
+  let now = 0
+  const sleeps = []
+  const blocked = budgetLoadStatus({ load1: 8, parallelism: 8, maxLoad: 0.7 })
+  const result = await waitForBudgetLoad({
+    read: () => blocked,
+    sleep: async (ms) => { sleeps.push(ms); now += ms },
+    now: () => now,
+    timeoutMs: 45_000,
+    pollMs: 15_000,
+  })
+  assert.deepEqual(sleeps, [15_000, 15_000, 15_000])
+  assert.equal(result.started, false)
+  assert.equal(result.waitedMs, 45_000)
+  assert.equal(result.status.blocked, true)
+})
+
+test('the test-only wait bound may only shorten the production bound', () => {
+  assert.equal(loadWaitTimeout({}), 180_000)
+  assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '100' }), 100)
+  assert.throws(() => loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '180001' }), /BUDGET_LOAD_WAIT_MS/)
+  assert.throws(() => loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '-1' }), /BUDGET_LOAD_WAIT_MS/)
+})
+
 test('a loaded host exits 3 before writing a result', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cowork-budget-blocked-'))
   const report = join(directory, 'budget.json')
@@ -74,7 +117,7 @@ test('a loaded host exits 3 before writing a result', () => {
         cwd: root,
         encoding: 'utf8',
         timeout: 10_000,
-        env: { ...process.env, BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7' },
+        env: { ...process.env, BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7', BUDGET_LOAD_WAIT_MS: '100' },
       },
     )
     assert.equal(result.status, 3, result.stderr)
@@ -84,6 +127,22 @@ test('a loaded host exits 3 before writing a result', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('a fault run skips the high-load precheck', () => {
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/evidence/budget.mjs', '--fault', 'tool-schema-bytes-over-budget'],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10_000,
+      env: { ...process.env, BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7' },
+    },
+  )
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stdout, /EXPECTED-FAILURE tool-schema-bytes:/)
+  assert.doesNotMatch(result.stderr, /BLOCKED-ENV/)
 })
 
 test('host startup failure exits without hanging and removes metric temp roots', () => {

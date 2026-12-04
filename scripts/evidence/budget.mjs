@@ -23,10 +23,13 @@
  * with `EXPECTED-FAILURE <metric>: ...`; that is the runner behind
  * `npm run verify:negative` for each passing budget check.
  *
- * Normal and fault runs first compare the host's one-minute load per available
- * CPU with `BUDGET_MAX_LOAD` (default 0.7). A loaded host exits 3 with
- * `BLOCKED-ENV` before starting a host or writing a result line. `BUDGET_LOADAVG`
- * is a test-only override for deterministic guard fixtures.
+ * Normal measurement runs wait up to 180 seconds for the host's one-minute load
+ * per available CPU to fall below `BUDGET_MAX_LOAD` (default 0.7), rechecking
+ * every 15 seconds; if it stays above, the run exits 3 with `BLOCKED-ENV`
+ * before starting a host or writing a result line. Fault runs (`--fault`) skip
+ * that precheck because the injected over-budget fixture, not the host load,
+ * decides the verdict; load can only make an injected latency slower.
+ * `BUDGET_LOADAVG` and `BUDGET_LOAD_WAIT_MS` are test-only overrides.
  *
  * Usage:
  *   node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>]
@@ -53,6 +56,10 @@ const CATALOG_PATH = 'tests/acceptance/invariants.json'
 const TOOL_SCHEMA_GUARD = 'tests/guards/tool-schema-budget.test.mjs'
 const DEFAULT_MAX_LOAD = 0.7
 const BLOCKED_ENV_EXIT_CODE = 3
+/** Longest a normal measurement waits for the host load to fall below the threshold. */
+const LOAD_WAIT_TIMEOUT_MS = 180_000
+/** How often the bounded wait rechecks the host load. */
+const LOAD_POLL_INTERVAL_MS = 15_000
 
 /** Default samples and warmup for every meter. */
 export const DEFAULT_SAMPLES = 20
@@ -125,6 +132,56 @@ export function budgetEnvironment(env = process.env) {
 /** Print the blocked marker without starting a measurement or writing a report. */
 function printBlockedEnvironment(status) {
   console.error(`BLOCKED-ENV load1=${status.load1.toFixed(3)} parallelism=${String(status.parallelism)} ratio=${status.ratio.toFixed(3)} maxLoad=${String(status.maxLoad)}`)
+}
+
+/** Wait without busy-spinning. */
+function delay(ms) {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
+}
+
+/**
+ * The bounded load wait a measurement uses. `BUDGET_LOAD_WAIT_MS` is a
+ * test-only override and may only shorten the production bound.
+ *
+ * @param {NodeJS.ProcessEnv} [env] Environment to read.
+ * @returns {number} Wait bound in milliseconds.
+ * @throws {Error} When the override is not an integer inside the production bound.
+ */
+export function loadWaitTimeout(env = process.env) {
+  const raw = env.BUDGET_LOAD_WAIT_MS
+  if (raw === undefined) return LOAD_WAIT_TIMEOUT_MS
+  const timeoutMs = Number(raw)
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > LOAD_WAIT_TIMEOUT_MS) {
+    throw new Error(`BUDGET_LOAD_WAIT_MS must be an integer between 0 and ${String(LOAD_WAIT_TIMEOUT_MS)}`)
+  }
+  return timeoutMs
+}
+
+/**
+ * Wait, bounded, for the one-minute load per available CPU to fall below the
+ * threshold before a measurement starts.
+ *
+ * @param {{read?: () => ReturnType<typeof budgetLoadStatus>, sleep?: (ms: number) => Promise<void>, now?: () => number, timeoutMs?: number, pollMs?: number}} [options] Injectable edges for the guard test.
+ * @returns {Promise<{started: boolean, waitedMs: number, status: ReturnType<typeof budgetLoadStatus>}>} Whether a measurement may start, how long it waited, and the last reading.
+ * @throws {Error} When the injected bounds are not integers.
+ */
+export async function waitForBudgetLoad(options = {}) {
+  const read = options.read ?? budgetEnvironment
+  const sleep = options.sleep ?? delay
+  const now = options.now ?? Date.now
+  const timeoutMs = options.timeoutMs ?? LOAD_WAIT_TIMEOUT_MS
+  const pollMs = options.pollMs ?? LOAD_POLL_INTERVAL_MS
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new Error('timeoutMs must be a non-negative integer')
+  if (!Number.isSafeInteger(pollMs) || pollMs < 1) throw new Error('pollMs must be a positive integer')
+  const startedAt = now()
+  let status = read()
+  while (status.blocked) {
+    const waitedMs = now() - startedAt
+    if (waitedMs >= timeoutMs) return { started: false, waitedMs, status }
+    await sleep(Math.min(pollMs, timeoutMs - waitedMs))
+    status = read()
+  }
+  return { started: true, waitedMs: now() - startedAt, status }
 }
 
 /**
@@ -477,7 +534,14 @@ async function progressRowsMetric() {
  */
 function toolSchemaBytesMetric(fault) {
   const check = budgetCheck('tool-schema-bytes')
-  const result = spawnSync('node', ['--test', TOOL_SCHEMA_GUARD], { cwd: root, encoding: 'utf8', timeout: 300_000 })
+  // The guard is an independent test runner. Strip the parent test context so a
+  // guard test that spawns the budget lane still gets plain TAP on stdout.
+  const result = spawnSync('node', ['--test', TOOL_SCHEMA_GUARD], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 300_000,
+    env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+  })
   if (result.status !== 0) throw new Error(`the tool-schema guard failed (exit ${String(result.status)}): ${result.stdout.slice(-2000)}`)
   const match = /# serialized tool schema: (\d+) B \/ (\d+) B/u.exec(result.stdout)
   if (match === null) throw new Error(`${TOOL_SCHEMA_GUARD} printed no serialized schema size`)
@@ -571,6 +635,22 @@ async function runBudget({ samples, warmup }) {
 }
 
 /**
+ * Measure only the metric one fault targets. A fault does not need the other
+ * metrics, and the tool-schema fault must not start a host: otherwise a pure
+ * fixture would depend on the host environment.
+ *
+ * @param {{id: string, metric: string}} fault Active fault.
+ * @returns {Promise<object>} The faulted metric row.
+ */
+async function measureFaultMetric(fault) {
+  if (fault.metric === 'panel-api-latency') {
+    return panelApiLatencyMetric({ samples: DEFAULT_SAMPLES, warmup: DEFAULT_WARMUP, fault })
+  }
+  if (fault.metric === 'tool-schema-bytes') return toolSchemaBytesMetric(fault)
+  throw new Error(`fault ${fault.id} names an unregistered metric ${fault.metric}`)
+}
+
+/**
  * Run one fault and print the marker the negative-control runner matches.
  *
  * @param {string} id Fault id.
@@ -579,9 +659,7 @@ async function runBudget({ samples, warmup }) {
 async function runFault(id) {
   const fault = BUDGET_FAULTS.get(id)
   if (fault === undefined) throw new Error(`unknown budget fault ${id}; registered: ${[...BUDGET_FAULTS.keys()].join(', ')}`)
-  const { metrics } = await collectMetrics({ samples: DEFAULT_SAMPLES, warmup: DEFAULT_WARMUP, fault })
-  const row = metrics[fault.metric]
-  if (row === undefined) throw new Error(`fault ${id} names ${fault.metric}, which the lane did not measure`)
+  const row = await measureFaultMetric(fault)
   if (row.passed) throw new Error(`fault ${id} did not make ${fault.metric} fail; the negative control proves nothing`)
   const detail = fault.metric === 'panel-api-latency'
     ? `p95 overview ${row.p95Ms.overview.toFixed(1)}ms / inbox ${row.p95Ms.inbox.toFixed(1)}ms over target ${JSON.stringify(row.targetMs)}`
@@ -690,17 +768,17 @@ async function recordBudget(values) {
 async function dispatchBudget(values) {
   if (values.help) {
     console.log('usage: node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>] | --fault <id> | --list')
-    console.log('environment: BUDGET_MAX_LOAD (default 0.7); exit 3 = BLOCKED-ENV')
+    console.log('environment: BUDGET_MAX_LOAD (default 0.7); BUDGET_LOAD_WAIT_MS (test bound); exit 3 = BLOCKED-ENV')
     return
   }
   if (values.list) return printBudgetList()
-  const load = budgetEnvironment()
-  if (load.blocked) {
-    printBlockedEnvironment(load)
+  if (values.fault !== undefined) return runFault(values.fault)
+  const load = await waitForBudgetLoad({ timeoutMs: loadWaitTimeout() })
+  if (!load.started) {
+    printBlockedEnvironment(load.status)
     process.exitCode = BLOCKED_ENV_EXIT_CODE
     return
   }
-  if (values.fault !== undefined) return runFault(values.fault)
   return recordBudget(values)
 }
 
