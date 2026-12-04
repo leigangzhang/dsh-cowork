@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildClientBundle } from '../../scripts/build/build-client.mjs'
+import { CLIENT_MODULE_ID, CLIENT_SLOT_NAMES, loadClientArtifact } from '../../scripts/build/client-artifact.mjs'
 
 /**
  * The installable-bundle contract (M4): `dsh plugin add <tarball>` reads
@@ -12,8 +14,9 @@ import { fileURLToPath } from 'node:url'
  * the patch file, the published file list, and the package entry points must
  * agree with each other and keep existing after a future refactor.
  *
- * Deterministic and read-only: it reads two tracked files and asks npm for a
- * dry-run pack manifest; nothing is written to the repository.
+ * The client-build tests bundle the real entry into a temporary directory and
+ * load the artifact through a simulated host loader; the rest is read-only. A
+ * run writes only under the OS temporary directory and never to the repository.
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -25,8 +28,50 @@ const PUBLISHED_FILES = ['lib/**/*.js', 'lib/**/*.d.ts', 'cordis.patch.yml', 'RE
 const FORBIDDEN_PACK_PREFIXES = ['src/', 'tests/', 'docs/', '.dsh-cowork/', '.agents/', 'scripts/', 'tools/']
 const FORBIDDEN_PACK_EXTENSIONS = ['.tgz', '.tsbuildinfo']
 
+const CLIENT_BUILD_SCRIPT = resolve(root, 'scripts/build/build-client.mjs')
+
+/**
+ * The unminified client bundle measures about 15.7 MB and the minified one
+ * about 9.4 MB. This ceiling proves only that `--minify` ran; the release byte
+ * budget on the packed artifact is `npm run pack:check` (R7 stage 1b).
+ */
+const COMPRESSED_CLIENT_CEILING_BYTES = 13 * 1024 * 1024
+
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const patchText = readFileSync(resolve(root, pkg.dsh?.bundle?.patch ?? 'cordis.patch.yml'), 'utf8')
+
+/** Build the real client bundle into a fresh temporary directory. */
+function temporaryClientBuild(options = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-client-bundle-'))
+  const outfile = join(dir, 'client.js')
+  buildClientBundle({ outfile, ...options })
+  return { dir, outfile }
+}
+
+/** Run the build CLI with DSH_COWORK_SOURCEMAP set, or removed when undefined. */
+function runClientBuildCli(outfile, sourcemapValue) {
+  const env = { ...process.env }
+  delete env.DSH_COWORK_SOURCEMAP
+  if (sourcemapValue !== undefined) env.DSH_COWORK_SOURCEMAP = sourcemapValue
+  return spawnSync(process.execPath, [CLIENT_BUILD_SCRIPT, `--outfile=${outfile}`], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 120_000,
+    env,
+  })
+}
+
+/** A minimal loader closure; `withApply: false` drops the entry's apply export. */
+function syntheticBundle({ withApply }) {
+  const slots = CLIENT_SLOT_NAMES.map((name) => JSON.stringify(name)).join(', ')
+  const entry = withApply
+    ? `{ inject: ['slots'], apply() {}, slots: [${slots}] }`
+    : `{ inject: ['slots'], slots: [${slots}] }`
+  return `window.__ModuleLoader__.load({ id: ${JSON.stringify(CLIENT_MODULE_ID)}, factory: (require) => {
+    require("react"); require("react/jsx-runtime"); require("react-dom");
+    return (${entry});
+  } });`
+}
 
 test('package.json keeps the identity and entry points a bundle install relies on', () => {
   assert.equal(pkg.name, 'dsh-project-cowork')
@@ -119,5 +164,52 @@ test('npm pack ships only the runtime files, never sources, tests, docs or artif
     }
   } finally {
     rmSync(cache, { recursive: true, force: true })
+  }
+})
+
+test('the minified client bundle keeps the host loader and entry contract', () => {
+  const { dir, outfile } = temporaryClientBuild()
+  try {
+    const source = readFileSync(outfile, 'utf8')
+    const entry = loadClientArtifact(source)
+    assert.deepEqual([...entry.inject], ['slots'], 'the host precheck requires the slots service')
+    assert.equal(typeof entry.apply, 'function', 'the host calls the entry apply on mount')
+    for (const slotName of CLIENT_SLOT_NAMES) {
+      assert.ok(source.includes(slotName), `the bundle lost literal slot name ${slotName}`)
+    }
+    assert.ok(!existsSync(`${outfile}.map`), 'a build without DSH_COWORK_SOURCEMAP must not emit a source map')
+
+    const size = statSync(outfile).size
+    assert.ok(
+      size < COMPRESSED_CLIENT_CEILING_BYTES,
+      `client bundle is ${(size / 1024 / 1024).toFixed(1)} MiB, over the ${COMPRESSED_CLIENT_CEILING_BYTES / 1024 / 1024} MiB ceiling; --minify did not run`,
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the simulated loader rejects a synthetic bundle that drops apply', () => {
+  assert.doesNotThrow(() => loadClientArtifact(syntheticBundle({ withApply: true })))
+  assert.throws(() => loadClientArtifact(syntheticBundle({ withApply: false })), /apply/)
+})
+
+test('DSH_COWORK_SOURCEMAP alone decides whether the client build emits a map', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-client-map-'))
+  try {
+    const offOutfile = join(dir, 'off', 'client.js')
+    mkdirSync(dirname(offOutfile), { recursive: true })
+    const off = runClientBuildCli(offOutfile, undefined)
+    assert.equal(off.status, 0, `build without DSH_COWORK_SOURCEMAP failed\n${off.stdout}\n${off.stderr}`)
+    assert.ok(existsSync(offOutfile), 'the build must write the client bundle')
+    assert.ok(!existsSync(`${offOutfile}.map`), 'an unset DSH_COWORK_SOURCEMAP must not emit a source map')
+
+    const onOutfile = join(dir, 'on', 'client.js')
+    mkdirSync(dirname(onOutfile), { recursive: true })
+    const on = runClientBuildCli(onOutfile, '1')
+    assert.equal(on.status, 0, `build with DSH_COWORK_SOURCEMAP=1 failed\n${on.stdout}\n${on.stderr}`)
+    assert.ok(existsSync(`${onOutfile}.map`), 'DSH_COWORK_SOURCEMAP=1 must emit a source map')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
