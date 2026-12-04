@@ -23,7 +23,8 @@ import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '.
  * the same fields, every command is an existing npm script, every aggregate is
  * known, and the graph the scheduler validates is the graph the plan describes.
  * The E6 assertions pin the reuse fields: every reusable gate hashes its own
- * runner script, and the machine-sensitive gates can never be reused.
+ * runner script, the machine-sensitive gates can never be reused, and the V9
+ * replay change set stays off the heavy channels.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
@@ -140,6 +141,31 @@ test('the machine-sensitive gates can never be reused', () => {
     gates: GRAPH.gates.map((gate) => (gate.id === 'budget' ? { ...gate, reuse: 'inputs' } : gate)),
   }
   assert.throws(() => validateGraph(mutated), /is exclusive and must not be reusable/u, 'the budget guard must be able to go red')
+})
+
+test('the V9 replay change set reruns only the channels that own those files', () => {
+  // PLAN-V0.4 §7 E6's acceptance experiment edits `scripts/ci/invariant-delta.mjs`
+  // and `tests/guards/invariant-delta.test.mjs`, then records again: the heavy
+  // channels must stay reusable or the second `gates record` cannot finish.
+  // `typecheck` reads `scripts/**`, `unit-coverage` reads `tests/**` and
+  // `scripts/**`; every other reusable channel must stay outside the change set.
+  const changed = ['scripts/ci/invariant-delta.mjs', 'tests/guards/invariant-delta.test.mjs']
+  const touched = GATES
+    .filter((gate) => gate.reuse === 'inputs')
+    .filter((gate) => gate.inputs.some((pattern) => changed.some((path) => patternMatches(pattern, path))))
+    .map((gate) => gate.id)
+  assert.deepEqual(touched, ['typecheck', 'unit-coverage'])
+  for (const id of ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'live', 'reproduce']) {
+    assert.ok(!touched.includes(id), `${id} must reuse across the replay; its inputs must not cover the changed files`)
+  }
+  assert.ok(
+    GATES.find((gate) => gate.id === 'invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    'the replayed channel hashes its own runner script',
+  )
+  // A guard anywhere under tests/ also invalidates the mutation controls; the
+  // scheduler rule is covered in gates-runner, and this pins the file shape it
+  // relies on.
+  assert.ok(changed.some((path) => path.startsWith('tests/')), 'the replay includes a test file for the negative-control rule')
 })
 
 test('every gate command is an existing npm script', () => {
