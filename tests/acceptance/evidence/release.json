@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-12-04T13:45:35.530Z",
+  "generatedAt": "2026-12-04T13:59:03.716Z",
   "command": "npm run evidence:record",
-  "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+  "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
   "baseSha": "8cd847d6bbb9863b2e6e9c6deb7def06d34a9f6c",
   "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "porcelain": [],
@@ -15,2035 +15,2046 @@
     {
       "command": "npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:17.082Z",
-      "finishedAt": "2026-12-04T13:39:22.207Z",
+      "startedAt": "2026-12-04T13:54:55.707Z",
+      "finishedAt": "2026-12-04T13:55:01.099Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "build"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/inbox-resolve-idempotent.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/merge-conflict.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/merge-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/merge-protected.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/review-duplicate-verdict-refused.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/review-verdict-projection.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/route-focus.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/route-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/route-new.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/route-resolved-match.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/route-structured.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/topic-state-enumeration.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/negative/workitem-status-consistency.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/properties/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/properties/review-request.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/properties/review.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/properties/store.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/properties/topic-workitem.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/seams/archive-no-confirmation.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/seams/artifact-reply.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/acceptance/seams/inbox-actor.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/app/apply.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/app/entry.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/app/open-port.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/browser/browser-evidence.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/browser/checks.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/browser/coverage-map.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/browser/evidence-sanitize.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/browser/manifest.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/annotation-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/inbox-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/notice-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/panel-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/styles.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/theme.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/ui/ui-components.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-api.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-attachment-preview.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-markdown.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-rail-geometry.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-rail-state.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-reading-surface.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-refresh.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-session-open.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-store.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-styles.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-view-registration.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-view-tab.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/client/work-item-viewers.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/artifact/anchor.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/artifact/attachments.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/artifact/merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/artifact/paths.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/artifact/state.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/isolation/checkout.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/isolation/teardown.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/isolation/work-item-create.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/isolation/work-item-merge.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/isolation/work-item-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/memory/memory.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/notices/delivery.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/notices/notices.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/requests/authorization-core.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/requests/authorization-transaction.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/requests/request-lifecycle.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/requests/request-schema.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/requests/request-service.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/review/review-request-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/review/review-request-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/routing/router-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/routing/routing.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/topic/handoff.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/domains/topic/topic.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/architecture.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/base-recheck.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/budget-lane.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/change-scope.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/ci-workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/classify-change.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/clean-check.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/coverage-floors.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/coverage-gaps.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/coverage-policy.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/dev-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/e2e-coverage.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/evidence-compose.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/evidence-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/fallow-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/gate-artifact.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/gates-cli.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/gates-graph.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/gates-record.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
+        "gateId": "unit-coverage"
+      }
+    },
+    {
+      "command": "node --test tests/guards/gates-reuse.test.mjs",
+      "exitCode": 0,
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
+      "reusedFrom": {
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/gates-runner.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/heavy-comment-workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/heavy-comment.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/heavy-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/heavy-lock.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/heavy-workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/hooks-install.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/host-smoke.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/invariant-delta.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/invariants.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/lane-result.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/live-assertions.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/live-preflight.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/live-workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/m12-migration-drill.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/marker-check.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/negative-controls.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/packaging.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/policy-v2-workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/pre-merge-status.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/pre-merge-workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/public-surface.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/publish-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/recon-guard.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/release-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/resolve-heavy-pr.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/review-gate.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/session-cost.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/source-budget.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/tool-schema-budget.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/transcripts.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/typecheck-policy.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/ui-style.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/ui-system-boundary.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/verdict-marker.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/guards/workflow.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/api-auth.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/api-contract.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/api-read.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/api-types.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/api-write.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-api-attach.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-api-attachments.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-api.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-canvas-edit.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-contract.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-list-search.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-open.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/artifact-rebind.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/inbox-api.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/inbox-contract.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/panel/probe-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/annotation-prompt-section.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/annotation-prompt.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/artifact-dispatch.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/artifact-events.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/artifact-files.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/artifact-presence.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/artifact-runtime.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/llm-port.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/memory-prompt.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/preset-visibility.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/presets.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/session-slice.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/session-visibility.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/tool-model.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/tool-runtime.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/topic-events.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/platform/workspace-repair.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/activity.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/artifact-schema.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/artifact-store.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/atomic-json.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/inbox.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/request-store.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/store-migration.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/store-schema.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/store-v2.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/store/store.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/artifact-attach.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/artifact.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/memory.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/project-init.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/project.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/request.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/review-verdict.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/route.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/topic-authorization.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node --test tests/tools/topic.test.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:54.444Z",
-      "finishedAt": "2026-12-04T13:39:54.444Z",
+      "startedAt": "2026-12-04T13:55:33.741Z",
+      "finishedAt": "2026-12-04T13:55:33.741Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "unit-coverage"
       }
     },
     {
       "command": "node scripts/evidence/e2e.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:39:30.309Z",
-      "finishedAt": "2026-12-04T13:40:10.963Z",
+      "startedAt": "2026-12-04T13:55:07.404Z",
+      "finishedAt": "2026-12-04T13:55:46.396Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "e2e"
       }
     },
     {
       "command": "node scripts/evidence/browser-panel.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:41:39.540Z",
-      "finishedAt": "2026-12-04T13:41:39.540Z",
+      "startedAt": "2026-12-04T13:57:15.534Z",
+      "finishedAt": "2026-12-04T13:57:15.534Z",
       "reusedFrom": {
-        "runId": "2026-12-04T13-39-16-762Z-749eea0a",
-        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "runId": "2026-12-04T13-54-55-479Z-7e7cc4bb",
+        "headSha": "2c7acd7b1f4a8b6231d79300859ee50e53ab5911",
         "gateId": "browser"
       }
     },
@@ -2051,31 +2062,41 @@
       "command": "node scripts/evidence/e2e.mjs --mode live",
       "exitCode": 0,
       "startedAt": "2026-12-04T13:41:46.490Z",
-      "finishedAt": "2026-12-04T13:45:06.985Z"
+      "finishedAt": "2026-12-04T13:45:06.985Z",
+      "reusedFrom": {
+        "runId": "2026-12-04T13-41-45-945Z-ab578e37",
+        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "gateId": "live"
+      }
     },
     {
-      "command": "node scripts/evidence/budget.mjs --json .dsh-cowork/gates/2026-12-04T13-41-45-945Z-ab578e37/budget.raw.json",
+      "command": "node scripts/evidence/budget.mjs --json .dsh-cowork/gates/2026-12-04T13-57-20-320Z-f63e79fa/budget.raw.json",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:45:18.864Z",
-      "finishedAt": "2026-12-04T13:45:30.724Z"
+      "startedAt": "2026-12-04T13:58:49.212Z",
+      "finishedAt": "2026-12-04T13:58:58.874Z"
     },
     {
       "command": "node scripts/evidence/negative-controls.mjs",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:43:42.996Z",
-      "finishedAt": "2026-12-04T13:43:42.996Z"
+      "startedAt": "2026-12-04T13:58:48.856Z",
+      "finishedAt": "2026-12-04T13:58:48.856Z"
     },
     {
       "command": "node tests/acceptance/reproductions/index.mjs",
       "exitCode": 0,
       "startedAt": "2026-12-04T13:45:18.812Z",
-      "finishedAt": "2026-12-04T13:45:18.812Z"
+      "finishedAt": "2026-12-04T13:45:18.812Z",
+      "reusedFrom": {
+        "runId": "2026-12-04T13-41-45-945Z-ab578e37",
+        "headSha": "06e5cda30f8cd016e2c68adf779c3139cfdf78c4",
+        "gateId": "reproduce"
+      }
     },
     {
       "command": "DSH_COWORK_SOURCEMAP=0 npm run build",
       "exitCode": 0,
-      "startedAt": "2026-12-04T13:45:30.724Z",
-      "finishedAt": "2026-12-04T13:45:34.571Z"
+      "startedAt": "2026-12-04T13:58:58.874Z",
+      "finishedAt": "2026-12-04T13:59:02.757Z"
     }
   ],
   "checks": [
@@ -2204,7 +2225,7 @@
         "kind": "fault",
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-51eb9bd4-94f3-4a42-828c-9792bac8cd65) (exit 1)"
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-0e5c5dd2-9b6c-48d0-bd12-01b75cb103ae) (exit 1)"
       }
     },
     {
@@ -2236,7 +2257,7 @@
         "kind": "fault",
         "expectedFailure": "the reviewed range merged",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/20cf132b-b093-4b40-b142-b3e4f9747b44 conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/20cf132b-b093-4b40-b142-b3e4f9747b44\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/20cf132b-b093-4b40-b142-b3e4f9747b44 -m cowork: merge 20cf132b-b093-4b40-b142-b3e4f9747b44\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"20cf132b-b093-4b40-b142-b3e4f9747b44\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
+        "evidence": "EXPECTED-FAILURE review-merge: review-merge: the reviewed range merged ({\"code\":\"checkout/merge-conflict\",\"message\":\"merge of cowork/c4f52b96-8525-4a64-bc48-9f53f59f269d conflicts in 1 file(s): e2e-review.txt\",\"details\":{\"branch\":\"cowork/c4f52b96-8525-4a64-bc48-9f53f59f269d\",\"conflictFiles\":[\"e2e-review.txt\"],\"stderr\":\"Command failed: git merge --no-ff cowork/c4f52b96-8525-4a64-bc48-9f53f59f269d -m cowork: merge c4f52b96-8525-4a64-bc48-9f53f59f269d\",\"stderrTruncated\":false,\"exitCode\":1,\"workItemId\":\"c4f52b96-8525-4a64-bc48-9f53f59f269d\",\"status\":\"reviewing\",\"conflictFilesTotal\":1}}) (exit 1)"
       }
     },
     {
@@ -2444,7 +2465,7 @@
         "kind": "budget-fixture",
         "expectedFailure": "panel-api-latency",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 34.0ms / inbox 17.8ms over target {\"overview\":30,\"inbox\":15} (exit 1)"
+        "evidence": "EXPECTED-FAILURE panel-api-latency: p95 overview 34.4ms / inbox 17.7ms over target {\"overview\":30,\"inbox\":15} (exit 1)"
       }
     },
     {
@@ -2891,7 +2912,7 @@
   "budgets": {
     "formatVersion": 1,
     "command": "npm run test:budget",
-    "generatedAt": "2026-12-04T13:45:30.719Z",
+    "generatedAt": "2026-12-04T13:58:58.868Z",
     "env": "budget",
     "warmup": 3,
     "samples": 20,
@@ -2904,12 +2925,12 @@
           "inbox": 20
         },
         "p50Ms": {
-          "overview": 2.34375,
-          "inbox": 1.8484159999998155
+          "overview": 2.4612090000000535,
+          "inbox": 1.8709579999995185
         },
         "p95Ms": {
-          "overview": 3.3674160000000484,
-          "inbox": 2.0643749999999272
+          "overview": 3.133208000000195,
+          "inbox": 2.1607500000000073
         },
         "baselineMs": {
           "overview": 10,
@@ -2921,48 +2942,48 @@
         },
         "rawMs": {
           "overview": [
-            3.626,
-            3.248,
-            3.253,
-            3.148,
-            2.857,
-            3.367,
-            2.577,
-            2.484,
-            2.344,
-            2.269,
-            2.275,
-            2.417,
-            2.17,
-            2,
-            2.055,
-            2.526,
-            2.047,
-            1.969,
-            1.929,
-            1.963
+            3.73,
+            3.133,
+            3.043,
+            3.058,
+            2.809,
+            2.772,
+            2.666,
+            2.517,
+            2.513,
+            2.72,
+            2.315,
+            2.461,
+            2.209,
+            2.161,
+            2.027,
+            2.012,
+            2.103,
+            2.068,
+            2.063,
+            2.44
           ],
           "inbox": [
-            1.811,
-            1.71,
-            2.095,
-            1.913,
-            1.924,
-            1.966,
-            2.012,
-            2.025,
-            1.937,
-            1.806,
-            1.845,
-            1.848,
-            2.064,
-            1.758,
-            1.81,
-            1.896,
-            1.886,
-            1.773,
-            1.847,
-            1.815
+            1.801,
+            1.756,
+            1.871,
+            1.883,
+            1.927,
+            1.82,
+            1.954,
+            2.347,
+            1.914,
+            1.794,
+            1.851,
+            1.851,
+            1.857,
+            1.869,
+            1.92,
+            1.976,
+            1.926,
+            2.161,
+            1.851,
+            1.909
           ]
         },
         "passed": true
@@ -2982,7 +3003,7 @@
         "target": 1,
         "baseline": 2,
         "passed": false,
-        "topicId": "session-ade21405-8a5d-4906-8d5d-e9845e9529b7"
+        "topicId": "session-11ddb4d1-eeba-4cd1-a0de-e92aafbda5a6"
       },
       "tool-schema-bytes": {
         "metric": "bytes",
