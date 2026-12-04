@@ -15,7 +15,7 @@ How dsh-cowork decides that something is verified.
 | Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95; missing identity fails preflight | Before release evidence |
 | Release gate | `npm run verify:release` | Recorded blocking lanes; critical/high hold; medium/low owned | Before release, after evidence changes |
 | Seam | `npm test` | Real producer/consumer; only host, model, network, clock replaced | Seams and every seam check |
-| Transcript | `npm run transcripts:check` | Real-host prompts and tool schemas match the decision-bound snapshot | Transcript capture |
+| Transcript | `npm run transcripts:check` | Real-host prompts and tool schemas match the normalized decision-bound snapshots | Transcript capture |
 | PR gate | `pr-gate` | Conventions on every PR; coverage for non-docs; affected invariants against merge base | Every PR to `main` |
 | Pre-merge | `pre-merge` | Temporary merge of current `main` and PR head | Every PR before merge; rerun after `main` advances |
 | Local build gate | Heavy lane | Typecheck, build, host smoke, browser, keyless E2E, transcript, delta | Affected same-repo PR after CI |
@@ -74,7 +74,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 `test:e2e` packs `lib/`, boots a temporary host, and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are a static ledger; `--fault <id>` expects the named check to fail, and `verify:negative` runs every control or one `--shard <i>/<n>` slice. `--mode live` needs `DEEPSEEK_API_KEY`, `DEEPSEEK_MODE`, and `DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three trials and records model, tokens, latency, and cost; a below-threshold scenario fails.
 
-`transcripts:check` boots a host, creates a session per preset, and compares prompt hash/length, tool names, and schema hashes with [snapshots.json](../tests/acceptance/transcripts/snapshots.json); drift fails until `transcripts:record --decision <path> --reason <text>` accepts it. Captures normalize the temporary path and wall-clock timestamps; a missing `dsh` fails.
+`transcripts:check` boots a host and, per preset, compares full text and hashes. [<preset>.txt](../tests/acceptance/transcripts/) holds the normalized system prompt and tool schemas in name order as canonical JSON; [snapshots.json](../tests/acceptance/transcripts/snapshots.json) keeps prompt/tool hashes. Repository, temporary, and DSH home paths, versions, timestamps, random ids, and ports become fixed markers, and credential shapes are redacted. Drift fails with a unified diff (line numbers and context) until `transcripts:record --decision <path> --reason <text>` accepts it; each text file is capped at `MAX_TRANSCRIPT_TEXT_BYTES` (512 KiB), a missing `dsh` fails, and `npm run check` runs the structure and cap without a host.
 
 `test:browser` packs the same artifact and drives the real right sidebar in one Chromium context. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
 
