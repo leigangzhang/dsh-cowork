@@ -147,7 +147,7 @@ gh workflow enable "Live evaluation" -R leigangzhang/dsh-cowork
 
 ## 交付台账
 
-按 PLAN-V0.4 §4.4，每一步一行；同一会话或团队一次交付多步时合并为一行，token 为整个会话/团队的 `npm run session:cost` 合计，并在备注里列出步骤。W1–W3 的数字来自会话投影缓存的事后统计。
+按 PLAN-V0.4 §4.4，每一步一行；同一会话或团队一次交付多步时合并为一行，token 为整个会话/团队的 `npm run session:cost` 合计，并在备注里列出步骤。W1–R1 的数字来自会话投影缓存的事后统计。
 
 | 阶段 | 步骤 / PR | 合并提交 | token | 完整录制 | 备注 |
 |---|---|---|---|---|---|
@@ -157,3 +157,4 @@ gh workflow enable "Live evaluation" -R leigangzhang/dsh-cowork
 | W3 | E15 #120 | `d09d3e2` | 28.4M（单会话） | 0 | |
 | W3 | 修复 #123；E12 #121、E9 #122、E5 #124 | `9944378`、`744a534`、`a53e710`、`7de3ee8` | 119.4M（团队） | 0 | 平均约 40M/步；heavy 窗口 1 次 |
 | R1 前置 | E16 #125 | `659b85f` | 38.7M（单会话） | 0 | |
+| R1 | 过程修订 #126；预算预检修复 #127；R1 证据 #128 | `dd93414`、`601a372`、`a295932` | 58.8M（主会话 47.4M + 3 个评审子代理 11.4M） | 1（另有 2 次 BLOCKED-ENV 中止） | `gates record` 7m42s；`gates pr` 4m38s；旧清单 5m33s；自动 heavy 2 次；`HEAVY_AUTO=false` |
