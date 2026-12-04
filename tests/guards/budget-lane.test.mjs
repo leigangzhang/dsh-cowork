@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, loadWaitTimeout, percentileOf, summarizeLatency, waitForBudgetLoad } from '../../scripts/evidence/budget.mjs'
+import { GATES, GRAPH } from '../../tools/gates/graph.mjs'
+import { findReusedGate } from '../../tools/gates/record-lanes.mjs'
+import { validateGraph } from '../../tools/gates/runner.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -104,6 +107,34 @@ test('the test-only wait bound may only shorten the production bound', () => {
   assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '100' }), 100)
   assert.throws(() => loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '180001' }), /BUDGET_LOAD_WAIT_MS/)
   assert.throws(() => loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '-1' }), /BUDGET_LOAD_WAIT_MS/)
+})
+
+test('KI-89: an empty or whitespace wait bound means unset, other invalid values still fail', () => {
+  assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '' }), 180_000)
+  assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '   ' }), 180_000)
+  assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '\t\n' }), 180_000)
+  assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: '0' }), 0)
+  assert.equal(loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: ' 100 ' }), 100)
+  for (const value of ['nope', '1.5', '180001', '-1']) {
+    assert.throws(() => loadWaitTimeout({ BUDGET_LOAD_WAIT_MS: value }), /BUDGET_LOAD_WAIT_MS must be an integer/u, value)
+  }
+})
+
+/**
+ * The budget gate measures this machine at this moment. It must never be
+ * reused, and the graph rule that makes that structural must be able to fail.
+ */
+test('budget is never reusable and the guard can go red', () => {
+  const budget = GATES.find((gate) => gate.id === 'budget')
+  assert.equal(budget.reuse, 'never')
+  assert.equal(budget.exclusive, true)
+  assert.match(findReusedGate({ gate: budget, context: {} }).reason, /reuse: never/u)
+  const mutated = {
+    ...GRAPH,
+    gates: GRAPH.gates.map((gate) => (gate.id === 'budget' ? { ...gate, reuse: 'inputs' } : gate)),
+  }
+  assert.throws(() => validateGraph(mutated), /is exclusive and must not be reusable/u)
+  assert.match(findReusedGate({ gate: { ...budget, reuse: 'inputs' }, context: {} }).reason, /exclusive gate always reruns/u)
 })
 
 test('a loaded host exits 3 before writing a result', () => {

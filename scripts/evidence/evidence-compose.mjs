@@ -18,6 +18,12 @@
  * the `tests/e2e` catalog digest. Lane identity additionally binds the built
  * `lib/` artifact; the required lanes must all agree on it.
  *
+ * A lane that `gates record` copied from an ancestor run carries
+ * `reusedFrom: { runId, headSha, gateId }`; every command row it contributes
+ * repeats that record so `verify:evidence` can check the changed paths against
+ * the gate's inputs. A reuse record without both the original run and HEAD is
+ * refused here rather than written into the evidence (PLAN-V0.4 §7 E6).
+ *
  * Usage:
  *   npm run evidence:compose -- --run <runId> [--out <path>]
  */
@@ -32,7 +38,7 @@ import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
 import { runScript } from './cli-support.mjs'
 import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from './git-state.mjs'
-import { laneResultProblems, readLaneResults } from './lane-result.mjs'
+import { laneResultProblems, readLaneResults, reusedFromProblems } from './lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -206,7 +212,32 @@ function laneEntryProblems(lane, gateId, runId) {
   return [
     ...laneResultProblems(lane, { gateId, runId }).map((problem) => `lane ${gateId}: ${problem}`),
     ...commandExitProblems(lane, gateId),
+    ...reuseRecordProblems(lane, gateId),
   ]
+}
+
+/**
+ * Problems in a lane's reuse record and the reuse record of each nested
+ * command. A reused lane without the run and HEAD that measured it cannot be
+ * bound to the current tree, so composing it would hide where the result came
+ * from.
+ *
+ * @param {object} lane Lane result.
+ * @param {string} gateId Gate id.
+ * @returns {string[]} Problems.
+ */
+function reuseRecordProblems(lane, gateId) {
+  const problems = []
+  if (lane?.reusedFrom !== undefined) {
+    problems.push(...reusedFromProblems(lane.reusedFrom).map((problem) => `lane ${gateId}: ${problem}`))
+  }
+  if (Array.isArray(lane?.results?.commands)) {
+    lane.results.commands.forEach((command, index) => {
+      if (command?.reusedFrom === undefined) return
+      problems.push(...reusedFromProblems(command.reusedFrom).map((problem) => `lane ${gateId}: results.commands[${index}]: ${problem}`))
+    })
+  }
+  return problems
 }
 
 /**
@@ -699,10 +730,10 @@ function commandsFromLanes(lanes, transcriptsRequired) {
   if (!Array.isArray(build) || build.length !== 2) {
     throw new Error('lane build: results.commands must record the measurement build and the release build')
   }
-  const group = (gateId) => commandsOfLane(lanes.get(gateId), gateId)
+  const group = (gateId) => commandsOfLane(lanes.get(gateId), gateId).map((command) => ({ gateId, command }))
   const transcripts = transcriptsRequired ? group(TRANSCRIPT_LANE) : []
   return [
-    build[0],
+    { gateId: 'build', command: build[0] },
     ...group('unit'),
     ...group('e2e'),
     ...transcripts,
@@ -711,8 +742,27 @@ function commandsFromLanes(lanes, transcriptsRequired) {
     ...group('budget'),
     ...group('negative'),
     ...group('reproduction'),
-    build[1],
+    { gateId: 'build', command: build[1] },
   ]
+}
+
+/**
+ * Attach the measurement provenance to every command row a reused lane
+ * contributes.
+ *
+ * A derived lane's rows already carry `reusedFrom` from the gate record that
+ * produced them; a runner-written lane carries it once at the lane level. Both
+ * become the same optional field on the release evidence's command rows.
+ *
+ * @param {Array<{gateId: string, command: object}>} rows Rows and their lane ids.
+ * @param {Map<string, object>} lanes Lane results by gate id.
+ * @returns {object[]} Command rows.
+ */
+function commandsWithReuse(rows, lanes) {
+  return rows.map(({ gateId, command }) => {
+    const reusedFrom = command.reusedFrom ?? lanes.get(gateId)?.reusedFrom ?? null
+    return reusedFrom === null ? command : { ...command, reusedFrom }
+  })
 }
 
 /**
@@ -775,7 +825,7 @@ export function composeReport({ catalog, lanes, identity }) {
     pluginVersion: identity.pluginVersion,
     dshVersion: identity.dshVersion,
     nodeVersion: identity.nodeVersion,
-    commands: commandsFromLanes(lanes, transcriptsRequired),
+    commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes),
     checks,
     reproductions: reproductionRows,
     live: lane('live').results.live,

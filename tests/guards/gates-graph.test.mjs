@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import {
   GATES,
   GRAPH,
@@ -12,6 +13,7 @@ import {
   STANDALONE_GATES,
   defaultFailFast,
 } from '../../tools/gates/graph.mjs'
+import { patternMatches } from '../../tools/doc-gate-engine.mjs'
 import { validateGraph } from '../../tools/gates/runner.mjs'
 import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '../../tools/gates/self-test.mjs'
 
@@ -21,6 +23,10 @@ import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '.
  * These assertions are the contract PLAN-V0.4 §4.1 names: every gate declares
  * the same fields, every command is an existing npm script, every aggregate is
  * known, and the graph the scheduler validates is the graph the plan describes.
+ * The E6 assertions pin the reuse fields: every reusable gate hashes its own
+ * runner script and the shared modules that script imports, the machine-sensitive
+ * gates can never be reused, and the V9 replay change set stays off the heavy
+ * channels.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
@@ -36,6 +42,7 @@ const REQUIRED_FIELDS = [
   'exclusive',
   'reach',
   'inputs',
+  'reuse',
   'shards',
   'allowFailure',
   'retries',
@@ -90,8 +97,176 @@ test('GATES declares every field with a legal shape on every gate', () => {
     assert.equal(typeof gate.retries, 'number')
     assert.equal(typeof gate.testGate, 'boolean')
     assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
+    assert.ok(gate.reuse === 'never' || gate.reuse === 'inputs', `${gate.id} reuse must be never or inputs`)
+    if (gate.inputs.length === 0) assert.equal(gate.reuse, 'never', `${gate.id} declares no inputs and must not be reusable`)
+    if (gate.reuse === 'inputs') assert.ok(gate.inputs.length > 0, `${gate.id} is reusable without inputs`)
   }
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
+})
+
+/**
+ * The script files one gate's npm script runs. A heavy-lock wrapper appears as
+ * well as the channel script; matching one of them is what the guard needs.
+ *
+ * @param {object} gate Gate declaration.
+ * @returns {string[]} Repo-relative script paths.
+ */
+function gateScriptFiles(gate) {
+  const source = packageJson.scripts[gate.args[1]]
+  return [...source.matchAll(/[A-Za-z0-9_./-]+\.(?:mjs|js|sh)/gu)].map((match) => match[0])
+}
+
+/** Parsed local import specifiers by absolute path, so each file is parsed once. */
+const importCache = new Map()
+
+/**
+ * The local module specifiers one file imports.
+ *
+ * Static `import`/`export … from` and dynamic `import('…')` all count: a
+ * channel runner may load a shared module lazily. Only relative specifiers are
+ * returned; a bare package specifier names a dependency, not a repository file.
+ * The TypeScript parser is used instead of a regular expression because fixture
+ * strings in the browser lane contain import-shaped text that is not code.
+ *
+ * @param {string} file Absolute file path.
+ * @returns {string[]} Raw relative specifiers.
+ */
+function localImports(file) {
+  if (importCache.has(file)) return importCache.get(file)
+  const parsed = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const specifiers = []
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text)
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
+      specifiers.push(node.arguments[0].text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  ts.forEachChild(parsed, visit)
+  importCache.set(file, specifiers)
+  return specifiers
+}
+
+/**
+ * The local import closure of one runner script, as repo-relative POSIX paths.
+ *
+ * @param {string} entry Repo-relative entry script.
+ * @returns {string[]} Sorted repo-relative files.
+ */
+function importClosure(entry) {
+  const seen = new Set()
+  const stack = [resolve(root, entry)]
+  while (stack.length > 0) {
+    const file = stack.pop()
+    if (seen.has(file)) continue
+    try {
+      readFileSync(file)
+    } catch {
+      continue
+    }
+    seen.add(file)
+    if (!/\.(?:mjs|js)$/u.test(file)) continue
+    for (const specifier of localImports(file)) {
+      if (specifier.startsWith('.')) stack.push(resolve(dirname(file), specifier))
+    }
+  }
+  return [...seen].map((file) => relative(root, file).split(sep).join('/')).sort()
+}
+
+/**
+ * Shared modules some reusable runner imports but its gate does not hash.
+ *
+ * @param {readonly object[]} gates Gate declarations.
+ * @returns {string[]} One `gate: path` message per missing module.
+ */
+function importClosureProblems(gates) {
+  const problems = []
+  for (const gate of gates) {
+    if (gate.reuse !== 'inputs') continue
+    const files = new Set()
+    for (const entry of gateScriptFiles(gate)) {
+      files.add(entry)
+      for (const file of importClosure(entry)) files.add(file)
+    }
+    for (const file of [...files].sort()) {
+      if (!gate.inputs.some((pattern) => patternMatches(pattern, file))) problems.push(`${gate.id}: ${file}`)
+    }
+  }
+  return problems
+}
+
+test('every reusable gate hashes its runner import closure through its inputs', () => {
+  assert.deepEqual(importClosureProblems(GATES), [])
+  // The exact regression t6 found: a shared runner outside the key. Dropping it
+  // must turn the guard red, not merely shrink the list silently.
+  const droppedE2e = GATES.map((gate) => (gate.id === 'e2e'
+    ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/evidence/lane-result.mjs') }
+    : gate))
+  assert.deepEqual(importClosureProblems(droppedE2e), ['e2e: scripts/evidence/lane-result.mjs'])
+  // The browser lane reaches store fixtures through the TS hook; a module that
+  // is only visible in the closure must also be reported.
+  const droppedBrowser = GATES.map((gate) => (gate.id === 'browser'
+    ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'src/store/activity.ts') }
+    : gate))
+  assert.deepEqual(importClosureProblems(droppedBrowser), ['browser: src/store/activity.ts'])
+})
+
+test('every reusable gate hashes its own runner script through its inputs', () => {
+  for (const gate of GATES.filter((entry) => entry.reuse === 'inputs')) {
+    const scripts = gateScriptFiles(gate)
+    assert.ok(scripts.length > 0, `${gate.id} names no script to check`)
+    assert.ok(
+      scripts.some((file) => gate.inputs.some((pattern) => patternMatches(pattern, file))),
+      `${gate.id} is reusable but none of its inputs match its runner script (${scripts.join(', ')})`,
+    )
+  }
+})
+
+test('the machine-sensitive gates can never be reused', () => {
+  for (const id of ['budget', 'compose', 'release-build', 'layered', 'verify', 'invariant-delta']) {
+    const gate = GATES.find((entry) => entry.id === id)
+    assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
+  }
+  assert.ok(
+    GATES.find((entry) => entry.id === 'invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    'the invariant-delta channel hashes its own runner script even though it always runs',
+  )
+  const budget = GATES.find((entry) => entry.id === 'budget')
+  assert.equal(budget.exclusive, true)
+  const mutated = {
+    ...GRAPH,
+    gates: GRAPH.gates.map((gate) => (gate.id === 'budget' ? { ...gate, reuse: 'inputs' } : gate)),
+  }
+  assert.throws(() => validateGraph(mutated), /is exclusive and must not be reusable/u, 'the budget guard must be able to go red')
+})
+
+test('the V9 replay change set reruns only the channels that own those files', () => {
+  // PLAN-V0.4 §7 E6's acceptance experiment edits `scripts/ci/invariant-delta.mjs`
+  // and `tests/guards/invariant-delta.test.mjs`, then records again: the heavy
+  // channels must stay reusable or the second `gates record` cannot finish.
+  // `typecheck` reads `scripts/**`, `unit-coverage` reads `tests/**` and
+  // `scripts/**`; every other reusable channel must stay outside the change set.
+  const changed = ['scripts/ci/invariant-delta.mjs', 'tests/guards/invariant-delta.test.mjs']
+  const touched = GATES
+    .filter((gate) => gate.reuse === 'inputs')
+    .filter((gate) => gate.inputs.some((pattern) => changed.some((path) => patternMatches(pattern, path))))
+    .map((gate) => gate.id)
+  assert.deepEqual(touched, ['typecheck', 'unit-coverage'])
+  for (const id of ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'live', 'reproduce']) {
+    assert.ok(!touched.includes(id), `${id} must reuse across the replay; its inputs must not cover the changed files`)
+  }
+  assert.ok(
+    GATES.find((gate) => gate.id === 'invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    'the replayed channel hashes its own runner script',
+  )
+  // A guard anywhere under tests/ also invalidates the mutation controls; the
+  // scheduler rule is covered in gates-runner, and this pins the file shape it
+  // relies on.
+  assert.ok(changed.some((path) => path.startsWith('tests/')), 'the replay includes a test file for the negative-control rule')
 })
 
 test('every gate command is an existing npm script', () => {
@@ -158,6 +333,13 @@ test('fail-fast defaults on for CI aggregates and off for quick', () => {
   for (const mode of ['pr', 'record', 'ci-unit', 'pre-merge', 'heavy']) assert.equal(defaultFailFast(mode), true)
 })
 
+test('the layered gate merges the coverage lanes instead of rerunning them', () => {
+  const layered = GATES.find((gate) => gate.id === 'layered')
+  // Without this flag the command rebuilds `lib/` and reruns the unit and
+  // browser lanes, which is exactly what a record run just reused.
+  assert.equal(layered.env.DSH_COVERAGE_MERGE_ONLY, '1')
+})
+
 test('the plan-named scheduling shape survives: budget alone, live on its own resource, outputs at the end', () => {
   const budget = GATES.find((gate) => gate.id === 'budget')
   assert.equal(budget.exclusive, true)
@@ -176,13 +358,17 @@ test('observation gates wait for the input they read', () => {
   assert.deepEqual(GATES.find((gate) => gate.id === 'e2e-bash').after, ['build'])
 })
 
-test('the four graph counterexamples stay wired into check:self-test through the shared validator', () => {
+test('the graph counterexamples stay wired into check:self-test through the shared validator', () => {
   const cases = graphSelfTestCases()
   assert.deepEqual(cases.map((testCase) => testCase.name), [
     'misspelled dependency name',
     'dependency cycle',
     'unknown resource',
     'test gate with retries',
+    'reusable gate without inputs',
+    'exclusive gate marked reusable',
+    'input glob escaping the repository',
+    'unknown reuse policy',
   ])
   const verifySource = readFileSync(resolve(root, 'tools/verify-invariants.mjs'), 'utf8')
   assert.match(verifySource, /graphSelfTestCases/u)

@@ -10,10 +10,12 @@ import {
   evidenceSummary,
   isEvidenceOnlyPath,
   releaseEvidenceProblems,
+  reuseFreshnessProblems,
 } from '../../tools/invariant-evidence.mjs'
 import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
 import { tapTestFailed } from '../acceptance/negative/support.mjs'
+import { execFileSync } from 'node:child_process'
 
 /**
  * The release evidence contract.
@@ -21,6 +23,9 @@ import { tapTestFailed } from '../acceptance/negative/support.mjs'
  * `tests/acceptance/evidence/release.json` is the only release evidence source;
  * this test proves the committed report matches the catalog structure, and that
  * each structural and freshness rule rejects its own synthetic counterexample.
+ * The reuse tests pin the E6 increment: a command row reused from an ancestor
+ * HEAD is stale once a path changed since that HEAD falls inside its gate's
+ * inputs, and the message names the gate, both HEADs, and the paths.
  */
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -223,6 +228,154 @@ test('freshness rejects a moved tree, a changed catalog, and a changed artifact'
   assert.ok(fullProblems({ currentDiffSha256: 'e'.repeat(64) }).some((problem) => problem.includes('diffSha256 does not match')))
   assert.ok(fullProblems({ currentArtifactSha256: 'e'.repeat(64) }).some((problem) => problem.includes('artifactSha256 does not match')))
   assert.ok(fullProblems({ mutate: (report) => { report.porcelain = ['src/app/apply.ts'] } }).some((problem) => problem.includes('clean worktree')))
+})
+
+
+/** A release report whose single command is reused from `headSha` at `gateId`. */
+function reusedReport({ headSha, gateId = 'e2e', reusedFrom } = {}) {
+  return {
+    ...structuredClone(REPORT),
+    commands: [{
+      command: 'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json',
+      exitCode: 0,
+      startedAt: '2026-01-01T00:00:00.000Z',
+      finishedAt: '2026-01-01T00:01:00.000Z',
+      reusedFrom: reusedFrom ?? { runId: 'run-2026-12-03-origin', headSha, gateId },
+    }],
+  }
+}
+
+/** One reuse-freshness evaluation with injectable git facts. */
+function reuseProblems({ report, gateInputs = new Map([['e2e', ['tests/e2e/**']]]), headSha = 'f'.repeat(40), ancestor = true, changed = [] }) {
+  return reuseFreshnessProblems({
+    report,
+    gateInputs,
+    headSha,
+    isAncestor: () => ancestor,
+    changedPathsBetween: () => changed,
+  })
+}
+
+test('reuse freshness accepts a current record and rejects every stale one', () => {
+  const head = 'f'.repeat(40)
+  assert.deepEqual(reuseProblems({ report: structuredClone(REPORT) }), [], 'a report without reuse records needs no check')
+  assert.deepEqual(reuseProblems({ report: reusedReport({ headSha: head }), headSha: head }), [], 'a record from the current HEAD is current')
+  assert.deepEqual(
+    reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40) }), changed: ['src/app/apply.ts'] }),
+    [],
+    'a change outside the gate inputs does not expire the record',
+  )
+  assert.deepEqual(
+    reuseProblems({
+      report: reusedReport({ headSha: 'e'.repeat(40) }),
+      changed: ['tests/acceptance/evidence/release.json', 'docs/testing.md'],
+    }),
+    [],
+    'an evidence-only commit never expires a reused channel',
+  )
+  const stale = reuseProblems({
+    report: reusedReport({ headSha: 'e'.repeat(40) }),
+    changed: ['src/app/apply.ts', 'tests/e2e/scenarios/x.mjs'],
+  })
+  assert.equal(stale.length, 1)
+  assert.match(stale[0], /gate e2e/u)
+  assert.match(stale[0], /HEAD e{40}/u)
+  assert.match(stale[0], /current HEAD f{40}/u)
+  assert.match(stale[0], /tests\/e2e\/scenarios\/x\.mjs/u)
+  assert.ok(!stale[0].includes('src/app/apply.ts'), 'the message lists only the intersecting paths')
+
+  const nonAncestor = reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40) }), ancestor: false, changed: ['tests/e2e/x.mjs'] })
+  assert.equal(nonAncestor.length, 1)
+  assert.match(nonAncestor[0], /not an ancestor/u)
+
+  const unknown = reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40), gateId: 'ghost' }) })
+  assert.match(unknown[0], /does not declare that gate/u)
+
+  const noInputs = reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40) }), gateInputs: new Map([['e2e', []]]) })
+  assert.match(noInputs[0], /declares no inputs/u)
+
+  const malformed = reuseProblems({ report: reusedReport({ reusedFrom: { runId: 'run-x', gateId: 'e2e' } }) })
+  assert.match(malformed[0], /reusedFrom\.headSha must be a full commit SHA/u)
+})
+
+test('structure rejects a malformed reuse record before freshness runs', () => {
+  const report = reusedReport({ headSha: 'e'.repeat(40) })
+  report.commands[0].reusedFrom = { runId: 'run-x', gateId: 'e2e' }
+  assert.ok(structureProblems((value) => { value.commands = report.commands }).some((problem) => problem.includes('commands[0].reusedFrom.headSha')))
+  const missingRun = reusedReport({ reusedFrom: { headSha: 'e'.repeat(40), gateId: 'e2e' } })
+  assert.ok(structureProblems((value) => { value.commands = missingRun.commands }).some((problem) => problem.includes('commands[0].reusedFrom.runId')))
+})
+
+/** Write one file and commit it in a temporary git repository. */
+function commitRepo(dir, message) {
+  execFileSync('git', ['-C', dir, 'add', '-A'], { stdio: 'ignore' })
+  execFileSync('git', ['-C', dir, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', message], { stdio: 'ignore' })
+  return execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+}
+
+test('a real changed path inside the reuse inputs marks that channel stale', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cowork-reuse-stale-'))
+  try {
+    execFileSync('git', ['-C', directory, 'init', '-q', '-b', 'main'], { stdio: 'ignore' })
+    await mkdir(join(directory, 'tests/e2e'), { recursive: true })
+    await writeFile(join(directory, 'tests/e2e/scenario.mjs'), 'export const first = 1\n')
+    await writeFile(join(directory, 'README.md'), '# fixture\n')
+    const originHead = commitRepo(directory, 'base')
+    await writeFile(join(directory, 'tests/e2e/scenario.mjs'), 'export const second = 2\n')
+    const head = commitRepo(directory, 'change the e2e scenario')
+    const git = (args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim()
+    const report = reusedReport({ headSha: originHead })
+    const problems = reuseFreshnessProblems({
+      report,
+      gateInputs: new Map([['e2e', ['tests/e2e/**']]]),
+      headSha: head,
+      isAncestor: (prior) => {
+        try {
+          execFileSync('git', ['-C', directory, 'merge-base', '--is-ancestor', prior, head])
+          return true
+        } catch {
+          return false
+        }
+      },
+      changedPathsBetween: (prior) => git(['diff', '--name-only', '--no-renames', `${prior}..${head}`]).split('\n').filter(Boolean),
+    })
+    assert.equal(problems.length, 1)
+    assert.match(problems[0], new RegExp(`HEAD ${originHead}`, 'u'))
+    assert.match(problems[0], new RegExp(`current HEAD ${head}`, 'u'))
+    assert.match(problems[0], /tests\/e2e\/scenario\.mjs/u)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('committing the evidence file keeps the reused channels current', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cowork-reuse-evidence-'))
+  try {
+    execFileSync('git', ['-C', directory, 'init', '-q', '-b', 'main'], { stdio: 'ignore' })
+    await mkdir(join(directory, 'tests/e2e'), { recursive: true })
+    await writeFile(join(directory, 'tests/e2e/scenario.mjs'), 'export const first = 1\n')
+    const originHead = commitRepo(directory, 'base')
+    await mkdir(join(directory, 'tests/acceptance/evidence'), { recursive: true })
+    await writeFile(join(directory, 'tests/acceptance/evidence/release.json'), '{"recorded":true}\n')
+    const evidenceHead = commitRepo(directory, 'record evidence')
+    const git = (args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim()
+    const evaluate = (head) => reuseFreshnessProblems({
+      report: reusedReport({ headSha: originHead }),
+      gateInputs: new Map([['e2e', ['tests/**']]]),
+      headSha: head,
+      isAncestor: () => true,
+      changedPathsBetween: (prior) => git(['diff', '--name-only', '--no-renames', `${prior}..${head}`]).split('\n').filter(Boolean),
+    })
+    assert.deepEqual(evaluate(evidenceHead), [], 'the evidence-only commit must not expire the channel')
+    await writeFile(join(directory, 'tests/e2e/scenario.mjs'), 'export const second = 2\n')
+    const realHead = commitRepo(directory, 'change an input')
+    const stale = evaluate(realHead)
+    assert.equal(stale.length, 1)
+    assert.match(stale[0], /tests\/e2e\/scenario\.mjs/u)
+    assert.ok(!stale[0].includes('tests/acceptance/evidence/release.json'), 'the message names only the real input')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('the evidence-only path predicate names the neutral homes', () => {

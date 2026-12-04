@@ -95,6 +95,7 @@ function gate(id, spec = {}) {
     exclusive: false,
     reach: [],
     inputs: [],
+    reuse: 'never',
     shards: 0,
     allowFailure: false,
     testGate: false,
@@ -758,6 +759,7 @@ test('affectedFromChange reads the change scope against a verified base', async 
   assert.ok(affected.reach.has('ui'))
   await rm(project, { recursive: true, force: true })
 })
+
 
 /** Whether a process is still alive. */
 function isAlive(pid) {

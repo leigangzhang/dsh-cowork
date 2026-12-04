@@ -3,9 +3,12 @@
  *
  * `npm run check:self-test` runs these through the same `validateGraph` the
  * scheduler calls before the first process starts, so a graph that the runner
- * would reject is rejected here too. The four cases are the ones PLAN-V0.4 §7
- * E4 names: a misspelled dependency, a dependency cycle (the message must carry
- * the cycle path), an unknown resource, and a test gate that sets `retries`.
+ * would reject is rejected here too. The cases are the ones PLAN-V0.4 §7 E4 and
+ * E6 name: a misspelled dependency, a dependency cycle (the message must carry
+ * the cycle path), an unknown resource, a test gate that sets `retries`, and the
+ * reuse rules (a reusable gate without inputs, an exclusive reusable gate, an
+ * escaping input glob, and an unknown reuse policy). The `budget` lane is
+ * exclusive and therefore covered by the same reusable-exclusive rule.
  */
 
 import { validateGraph } from './runner.mjs'
@@ -30,6 +33,7 @@ export function syntheticGateGraph() {
         exclusive: false,
         reach: [],
         inputs: [],
+        reuse: 'never',
         shards: 0,
         allowFailure: false,
         testGate: false,
@@ -49,6 +53,7 @@ export function syntheticGateGraph() {
         exclusive: false,
         reach: [],
         inputs: [],
+        reuse: 'never',
         shards: 0,
         allowFailure: false,
         testGate: false,
@@ -68,6 +73,7 @@ export function syntheticGateGraph() {
         exclusive: false,
         reach: ['state'],
         inputs: ['src/**'],
+        reuse: 'inputs',
         shards: 0,
         allowFailure: false,
         testGate: true,
@@ -115,6 +121,34 @@ export function graphSelfTestCases() {
       pattern: /is a test gate and must not set retries/u,
       mutate: (graph) => {
         Object.assign(graph.gates[2], { retries: 1, retryReason: 'downloading a provider manifest' })
+      },
+    },
+    {
+      name: 'reusable gate without inputs',
+      pattern: /is reusable but declares no inputs/u,
+      mutate: (graph) => {
+        graph.gates[2].inputs = []
+      },
+    },
+    {
+      name: 'exclusive gate marked reusable',
+      pattern: /is exclusive and must not be reusable/u,
+      mutate: (graph) => {
+        Object.assign(graph.gates[2], { exclusive: true, resource: null })
+      },
+    },
+    {
+      name: 'input glob escaping the repository',
+      pattern: /must be a repo-relative POSIX glob/u,
+      mutate: (graph) => {
+        graph.gates[2].inputs = ['../outside/**']
+      },
+    },
+    {
+      name: 'unknown reuse policy',
+      pattern: /reuse must be "never" or "inputs"/u,
+      mutate: (graph) => {
+        graph.gates[2].reuse = 'sometimes'
       },
     },
   ]

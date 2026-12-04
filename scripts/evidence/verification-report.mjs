@@ -20,7 +20,10 @@
  * structure and exact references, then freshness (recorded HEAD is an ancestor
  * of HEAD, only evidence-only paths changed after it, the worktree diff,
  * catalog, and packed tarball still match). `npm run check` runs only the
- * structure part.
+ * structure part. On top of that contract, every command row reused from an
+ * ancestor run (`reusedFrom`, PLAN-V0.4 §7 E6) is checked against the gate's
+ * declared inputs: a path changed between the reused HEAD and the current HEAD
+ * that falls inside them marks that channel stale.
  *
  * Usage:
  *   node scripts/evidence/verification-report.mjs --record [--out <path>]
@@ -32,7 +35,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
+import { GRAPH } from '../../tools/gates/graph.mjs'
+import { releaseEvidenceProblems, reuseFreshnessProblems } from '../../tools/invariant-evidence.mjs'
 import { run } from '../../tests/acceptance/support/cli.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
 import { composeReleaseEvidence, EVIDENCE_PATH, packArtifact } from './evidence-compose.mjs'
@@ -374,6 +378,55 @@ function headFacts(recordedHead) {
   }
 }
 
+/** Upper bound for one git read while checking reuse freshness. */
+const MAX_GIT_BUFFER = 64 * 1024 * 1024
+
+/**
+ * Whether a reused HEAD is the current HEAD or one of its ancestors.
+ *
+ * @param {string} priorHead Reused HEAD.
+ * @param {string} head Current HEAD.
+ * @returns {boolean} True when the reused result is from this history.
+ */
+function headIsAncestor(priorHead, head) {
+  if (priorHead === head) return true
+  return spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', priorHead, head]).status === 0
+}
+
+/**
+ * The paths changed between a reused HEAD and the current HEAD, or null when
+ * git cannot answer.
+ *
+ * @param {string} priorHead Reused HEAD.
+ * @param {string} head Current HEAD.
+ * @returns {string[]|null} Paths, or null.
+ */
+function changedPathsSince(priorHead, head) {
+  if (priorHead === head) return []
+  const changed = spawnSync('git', ['-C', root, 'diff', '--name-only', '--no-renames', `${priorHead}..${head}`], {
+    encoding: 'utf8',
+    maxBuffer: MAX_GIT_BUFFER,
+  })
+  return changed.status === 0 ? changed.stdout.split('\n').filter(Boolean) : null
+}
+
+/**
+ * The reuse-freshness violations of a report against the live history.
+ *
+ * @param {object} report Parsed release evidence.
+ * @param {string} head Current HEAD.
+ * @returns {string[]} Violations.
+ */
+function reuseProblems(report, head) {
+  return reuseFreshnessProblems({
+    report,
+    gateInputs: new Map(GRAPH.gates.map((gate) => [gate.id, gate.inputs])),
+    headSha: head,
+    isAncestor: (priorHead) => headIsAncestor(priorHead, head),
+    changedPathsBetween: (priorHead) => changedPathsSince(priorHead, head),
+  })
+}
+
 /** Verify mode: apply the structure and freshness contract to the committed report. */
 async function verify() {
   const catalog = readJson('tests/acceptance/invariants.json')
@@ -396,6 +449,9 @@ async function verify() {
     currentDiffSha256: gitDiffSha256(root),
     currentArtifactSha256: packArtifact(root).artifactSha256,
   })
+  // The reuse check is an increment on the V0.3 contract: it only adds
+  // findings, and only once the report itself is structurally sound.
+  if (problems.length === 0) problems.push(...reuseProblems(report, facts.headSha))
   if (problems.length > 0) throw new Error(`${String(problems.length)} release evidence violation(s):\n${problems.join('\n')}`)
   console.log(`PASS verify:evidence: ${EVIDENCE_PATH} is current at ${facts.headSha}`)
   console.log(`  ${String(report.checks.length)} passing checks, ${String(report.reproductions.length)} reproductions, summary ${JSON.stringify(report.summary.invariants)}`)

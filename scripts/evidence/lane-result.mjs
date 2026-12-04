@@ -12,6 +12,14 @@
  * timing, the channel's own machine-readable summary, and the digests of the
  * inputs that decide the result. It never carries secrets or environment dumps.
  *
+ * A lane copied forward by `gates record` (PLAN-V0.4 §7 E6) additionally carries
+ * `reusedFrom: { runId, headSha, gateId }` — the run and HEAD that measured it —
+ * and `reuse: { key, files }`, the reuse-key digest and how many input files it
+ * hashed. Its `identity.headSha` names the HEAD the result is claimed for, while
+ * `reusedFrom.headSha` keeps the measurement traceable; `verify:evidence`
+ * refuses the record when paths changed between the two touch the gate's
+ * declared `inputs`.
+ *
  * Writes go through a temporary file plus rename, so a reader never sees a
  * partial result; rewriting the same payload is idempotent.
  */
@@ -230,6 +238,8 @@ export function laneResultProblems(result, expected = {}) {
   problems.push(...commandProblems(value.command))
   if (!isPlainObject(value.results)) problems.push('results must be an object')
   problems.push(...inputsProblems(value.inputsSha256))
+  if (Object.hasOwn(value, 'reusedFrom')) problems.push(...reusedFromProblems(value.reusedFrom))
+  if (Object.hasOwn(value, 'reuse')) problems.push(...reuseTraceProblems(value.reuse))
   return problems
 }
 
@@ -311,6 +321,42 @@ function inputsProblems(inputs) {
 }
 
 /**
+ * Shape problems in a reuse record: the run and HEAD that measured a result the
+ * current run claims.
+ *
+ * @param {unknown} reusedFrom Candidate record.
+ * @returns {string[]} Problems, empty when the record is valid.
+ */
+export function reusedFromProblems(reusedFrom) {
+  if (reusedFrom === null || typeof reusedFrom !== 'object' || Array.isArray(reusedFrom)) {
+    return ['reusedFrom must be an object with runId, headSha, and gateId']
+  }
+  const value = /** @type {Record<string, unknown>} */ (reusedFrom)
+  const problems = []
+  if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) problems.push('reusedFrom.runId must be a safe run id')
+  if (!isCommitSha(value.headSha)) problems.push('reusedFrom.headSha must be a full commit SHA')
+  if (typeof value.gateId !== 'string' || !GATE_ID.test(value.gateId)) problems.push('reusedFrom.gateId must be a gate id')
+  return problems
+}
+
+/**
+ * Shape problems in the reuse-key trace a copied lane carries.
+ *
+ * @param {unknown} reuse Candidate trace.
+ * @returns {string[]} Problems, empty when the trace is valid.
+ */
+export function reuseTraceProblems(reuse) {
+  if (reuse === null || typeof reuse !== 'object' || Array.isArray(reuse)) {
+    return ['reuse must be an object with key and files']
+  }
+  const value = /** @type {Record<string, unknown>} */ (reuse)
+  const problems = []
+  if (!isSha256(value.key)) problems.push('reuse.key must be a SHA-256')
+  if (!Number.isSafeInteger(value.files) || value.files < 0) problems.push('reuse.files must be a non-negative integer')
+  return problems
+}
+
+/**
  * Test statuses keyed by repository-relative POSIX test path, the shape a lane
  * result carries in JSON.
  *
@@ -336,6 +382,8 @@ export function serializableTests(tests, cwd) {
  * @param {{command: string, exitCode: number, startedAt: string, finishedAt: string}} input.command Command record.
  * @param {object} input.results Channel summary.
  * @param {Record<string, string>} [input.inputsSha256] Input digests.
+ * @param {{runId: string, headSha: string, gateId: string}|null} [input.reusedFrom] Measurement provenance of a reused result.
+ * @param {{key: string, files: number}|null} [input.reuse] Reuse-key digest and input-file count of a reused result.
  * @returns {{path: string, result: object}} Written file and its payload.
  * @throws {Error} when the command did not succeed, the shape is invalid, or a
  *   caller passes both `runId` and `identity` from different runs.
@@ -348,6 +396,8 @@ export function writeLaneResult({
   command,
   results,
   inputsSha256 = {},
+  reusedFrom = null,
+  reuse = null,
 }) {
   if (command === undefined || command === null) throw new Error(`${gateId}: a lane result needs a command record`)
   if (command.exitCode !== 0) throw new Error(`${gateId}: refusing to write a lane result for exit code ${String(command.exitCode)}`)
@@ -359,6 +409,8 @@ export function writeLaneResult({
     command,
     results,
     inputsSha256,
+    ...(reusedFrom === null ? {} : { reusedFrom }),
+    ...(reuse === null ? {} : { reuse }),
   }
   const problems = laneResultProblems(result, { gateId, runId })
   if (problems.length > 0) throw new Error(`${gateId}: invalid lane result:\n${problems.join('\n')}`)
