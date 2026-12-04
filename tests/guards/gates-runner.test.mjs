@@ -959,6 +959,35 @@ test('a changed input reruns only the affected channel', async () => {
 })
 
 
+test('an evidence-only commit keeps a channel reusable', async () => {
+  const repo = await reuseRepo()
+  try {
+    const graph = graphOf([
+      channelGate(repo, 'typecheck', { inputs: ['tests/**'], reuse: 'inputs' }),
+    ], { record: ['typecheck'] })
+    const first = await runReuse(graph, 'record', repo)
+    assert.equal(first.exitCode, 0)
+    // `gates record` writes the release evidence last; committing it is the
+    // normal step before a re-record, and it must not change the reuse key or
+    // count as an input change.
+    await mkdir(join(repo.cwd, 'tests/acceptance/evidence'), { recursive: true })
+    await writeFile(join(repo.cwd, 'tests/acceptance/evidence/release.json'), '{"recorded":true}\n')
+    await gitIn(repo.cwd, ['add', '-A'])
+    await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'record evidence'])
+    const second = await runReuse(graph, 'record', repo)
+    assert.equal(states(second.ledger).typecheck, 'reused', 'the evidence commit must not expire the channel')
+    assert.deepEqual(await channelCounts(repo), { typecheck: 1 })
+
+    await writeFile(join(repo.cwd, 'tests/a.test.mjs'), '// changed fixture test\n')
+    await gitIn(repo.cwd, ['add', '-A'])
+    await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'change a real input'])
+    const third = await runReuse(graph, 'record', repo)
+    assert.equal(states(third.ledger).typecheck, 'passed', 'a real input change still reruns the channel')
+  } finally {
+    await repo.cleanup()
+  }
+})
+
 test('pr records reuse keys only from a clean tree, and record reuses them', async () => {
   const repo = await reuseRepo()
   try {

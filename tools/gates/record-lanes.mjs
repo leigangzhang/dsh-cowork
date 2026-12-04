@@ -47,6 +47,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { patternMatches } from '../doc-gate-engine.mjs'
+import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
 import { sha256 } from '../../scripts/evidence/git-state.mjs'
 import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
@@ -414,14 +415,17 @@ export function repositoryFiles(cwd) {
  * lines of every repository file matching one of its `inputs` globs.
  *
  * File contents, not mtimes, decide the digest, so touching a file does not
- * invalidate a result and rewriting it does.
+ * invalidate a result and rewriting it does. Evidence-only paths are skipped:
+ * the release evidence is committed right after the run that wrote it, and it
+ * never enters a channel's measured result, so counting it would make the next
+ * record unable to reuse any gate whose inputs cover `tests/`.
  *
  * @param {{gate: object, cwd: string, digestCache?: Map<string, string>, files?: string[]|null}} input Inputs.
  * @returns {{aggregate: string, files: number}} Digest and matched file count.
  */
 function inputDigestOf({ gate, cwd, digestCache = new Map(), files = null }) {
   const all = files ?? repositoryFiles(cwd)
-  const matched = all.filter((path) => gate.inputs.some((pattern) => patternMatches(pattern, path)))
+  const matched = all.filter((path) => !isEvidenceOnlyPath(path) && gate.inputs.some((pattern) => patternMatches(pattern, path)))
   const hash = createHash('sha256')
   for (const path of matched) {
     let digest = digestCache.get(path)
@@ -667,10 +671,14 @@ function reuseCandidate({ gate, context, key, laneId, prior }) {
   if (!headIsAncestor(context, priorHead)) return null
   const changed = changedSince(context, priorHead)
   if (changed === null) return null
-  if (pathsInInputs({ paths: changed, inputs: gate.inputs }).length > 0) return null
+  // Evidence-only paths cannot change a measured result; the evidence commit
+  // lands right after the run (PLAN-V0.3 evidence-only rule), so counting it
+  // would block the normal record → commit evidence → re-record flow.
+  const relevant = changed.filter((path) => !isEvidenceOnlyPath(path))
+  if (pathsInInputs({ paths: relevant, inputs: gate.inputs }).length > 0) return null
   // A test-file change anywhere can change what a mutation control proves, so
   // the negative lane is stricter than its own input globs (PLAN-V0.4 §7 E6).
-  if (gate.id === 'negative' && changed.some((path) => path.startsWith('tests/'))) return null
+  if (gate.id === 'negative' && relevant.some((path) => path.startsWith('tests/'))) return null
   let lane = null
   if (laneId !== undefined) {
     lane = priorLaneOf({ context, runId: prior.runId, laneId })

@@ -265,6 +265,14 @@ test('reuse freshness accepts a current record and rejects every stale one', () 
     [],
     'a change outside the gate inputs does not expire the record',
   )
+  assert.deepEqual(
+    reuseProblems({
+      report: reusedReport({ headSha: 'e'.repeat(40) }),
+      changed: ['tests/acceptance/evidence/release.json', 'docs/testing.md'],
+    }),
+    [],
+    'an evidence-only commit never expires a reused channel',
+  )
   const stale = reuseProblems({
     report: reusedReport({ headSha: 'e'.repeat(40) }),
     changed: ['src/app/apply.ts', 'tests/e2e/scenarios/x.mjs'],
@@ -335,6 +343,36 @@ test('a real changed path inside the reuse inputs marks that channel stale', asy
     assert.match(problems[0], new RegExp(`HEAD ${originHead}`, 'u'))
     assert.match(problems[0], new RegExp(`current HEAD ${head}`, 'u'))
     assert.match(problems[0], /tests\/e2e\/scenario\.mjs/u)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('committing the evidence file keeps the reused channels current', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cowork-reuse-evidence-'))
+  try {
+    execFileSync('git', ['-C', directory, 'init', '-q', '-b', 'main'], { stdio: 'ignore' })
+    await mkdir(join(directory, 'tests/e2e'), { recursive: true })
+    await writeFile(join(directory, 'tests/e2e/scenario.mjs'), 'export const first = 1\n')
+    const originHead = commitRepo(directory, 'base')
+    await mkdir(join(directory, 'tests/acceptance/evidence'), { recursive: true })
+    await writeFile(join(directory, 'tests/acceptance/evidence/release.json'), '{"recorded":true}\n')
+    const evidenceHead = commitRepo(directory, 'record evidence')
+    const git = (args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim()
+    const evaluate = (head) => reuseFreshnessProblems({
+      report: reusedReport({ headSha: originHead }),
+      gateInputs: new Map([['e2e', ['tests/**']]]),
+      headSha: head,
+      isAncestor: () => true,
+      changedPathsBetween: (prior) => git(['diff', '--name-only', '--no-renames', `${prior}..${head}`]).split('\n').filter(Boolean),
+    })
+    assert.deepEqual(evaluate(evidenceHead), [], 'the evidence-only commit must not expire the channel')
+    await writeFile(join(directory, 'tests/e2e/scenario.mjs'), 'export const second = 2\n')
+    const realHead = commitRepo(directory, 'change an input')
+    const stale = evaluate(realHead)
+    assert.equal(stale.length, 1)
+    assert.match(stale[0], /tests\/e2e\/scenario\.mjs/u)
+    assert.ok(!stale[0].includes('tests/acceptance/evidence/release.json'), 'the message names only the real input')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

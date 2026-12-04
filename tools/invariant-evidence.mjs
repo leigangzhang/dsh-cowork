@@ -834,6 +834,10 @@ function freshnessProblems({ report, headSha, headAncestor, changedPathsSinceHea
  * `inputs`. An intersecting path makes that channel stale: the evidence claims
  * a result the current tree no longer supports. An unknown gate, a gate with no
  * declared inputs, and a HEAD that is not an ancestor all fail closed.
+ * Evidence-only paths (`docs/`, `.agents/notes/`, `tests/acceptance/evidence/`)
+ * are filtered before the intersection: they cannot change a measured channel
+ * result, and the evidence file itself is committed right after the run that
+ * wrote it, so counting it would expire every channel the report cites.
  *
  * @param {object} input
  * @param {object} input.report Parsed release evidence.
@@ -874,7 +878,9 @@ export function reuseFreshnessProblems({ report, gateInputs, headSha, isAncestor
         problems.push(`${where} was reused from HEAD ${reused.headSha}, but the changed paths to the current HEAD ${headSha} are unreadable`)
         continue
       }
-      const offending = changed.filter((path) => inputs.some((pattern) => patternMatches(pattern, path)))
+      const offending = changed
+        .filter((path) => !isEvidenceOnlyPath(path))
+        .filter((path) => inputs.some((pattern) => patternMatches(pattern, path)))
       if (offending.length > 0) {
         problems.push(`${where} is stale: it was reused from HEAD ${reused.headSha} at run ${reused.runId}, but paths changed up to the current HEAD ${headSha} intersect its inputs: ${offending.join(', ')}`)
       }
