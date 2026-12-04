@@ -203,12 +203,17 @@ export const GATES = Object.freeze([
   gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
+    // The report reads the layered browser report; starting it beside `browser`
+    // makes every fresh heavy run fail before that file exists.
+    after: ['browser'],
     allowFailure: true,
     inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
     testGate: true,
   }),
   gate('e2e-bash', 'bash 沙箱（观察）', {
     args: ['run', 'test:e2e:bash'],
+    // The scenario boots the built host and fails without `lib/` from `build`.
+    after: ['build'],
     allowFailure: true,
     resource: 'host',
     inputs: ['tests/e2e/**'],

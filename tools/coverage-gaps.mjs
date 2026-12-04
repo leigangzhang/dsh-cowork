@@ -10,11 +10,12 @@
  *   matching reports without rerunning the lanes, and print changed-file
  *   uncovered lines plus changed public surfaces missing from the E2E manifest.
  *
- * The gap report writes only the gitignored `coverage/` reports. It never edits
- * a floor, manifest, or committed evidence file.
+ * The gap report writes only the gitignored `coverage/` reports and the
+ * workflow-provided `HEAVY_GAP_REPORT` observation file. It never edits a
+ * floor, manifest, or committed evidence file.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
@@ -406,6 +407,27 @@ export function formatCoverageGaps(report) {
   return `${lines.join('\n')}\n`
 }
 
+/**
+ * Emit the rendered gap report to stdout and, when the heavy workflow names
+ * one, to `HEAVY_GAP_REPORT` as well.
+ *
+ * The heavy aggregate runs the gate instead of redirecting a shell command, so
+ * the coverage-gap section of the Heavy Comment needs this writer to keep the
+ * file the publisher reads. `HEAVY_GAP_REPORT` is unset during a local run.
+ *
+ * @param {Awaited<ReturnType<typeof collectCoverageGaps>>} report Gap report.
+ * @param {{env?: NodeJS.ProcessEnv, stdout?: (text: string) => void,
+ *   write?: (path: string, text: string) => void}} [io] Output sinks.
+ * @returns {string} The rendered report.
+ */
+export function emitCoverageGaps(report, { env = process.env, stdout = (text) => process.stdout.write(text), write = writeFileSync } = {}) {
+  const text = formatCoverageGaps(report)
+  stdout(text)
+  const path = env.HEAVY_GAP_REPORT
+  if (typeof path === 'string' && path !== '') write(path, text)
+  return text
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -420,7 +442,7 @@ async function main() {
   }
   if (values.base === undefined || values.base.trim() === '') throw new Error('missing required --base <verified-base>')
   const report = await collectCoverageGaps({ base: values.base, cwd: REPO_ROOT })
-  process.stdout.write(formatCoverageGaps(report))
+  emitCoverageGaps(report)
   if (report.exitCode !== 0) process.exitCode = report.exitCode
 }
 

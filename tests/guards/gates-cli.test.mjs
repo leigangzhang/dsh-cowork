@@ -168,6 +168,18 @@ test('--dry-run ends record at compose and keeps the standalone verify step out'
   assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
 })
 
+test('--dry-run schedules the heavy observation gates after their inputs', async () => {
+  const { code, out } = await runCli(['heavy', '--dry-run'], { cwd: root })
+  assert.equal(code, 0)
+  const layers = new Map()
+  for (const match of out.matchAll(/^layer (\d+): (.+)$/gmu)) {
+    for (const id of match[2].split(', ')) layers.set(id, Number(match[1]))
+  }
+  assert.equal(layers.get('build'), 0)
+  assert.ok(layers.get('e2e-bash') > layers.get('build'), 'e2e-bash starts after build')
+  assert.ok(layers.get('coverage-gaps') > layers.get('browser'), 'coverage-gaps starts after browser')
+})
+
 test('--dry-run --affected marks the unaffected gates not-selected', async () => {
   await mkdir(join(repo, 'tests/acceptance'), { recursive: true })
   await mkdir(join(repo, 'src/client'), { recursive: true })

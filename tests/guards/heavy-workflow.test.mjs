@@ -93,7 +93,7 @@ test('heavy workflow runs its prerequisites in order and ends at one aggregate',
   }
   const aggregate = stepBlock(workflow, 'Run the heavy aggregate')
   assert.match(aggregate, /continue-on-error: true/)
-  for (const strict of ['DSH_HOST_SMOKE_STRICT: "1"', 'DSH_E2E_STRICT: "1"', 'DSH_BROWSER_STRICT: "1"', 'DSH_COVERAGE_MERGE_ONLY: "1"']) {
+  for (const strict of ['DSH_HOST_SMOKE_STRICT: "1"', 'DSH_E2E_STRICT: "1"', 'DSH_BROWSER_STRICT: "1"', 'DSH_COVERAGE_MERGE_ONLY: "1"', 'HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt']) {
     assert.ok(aggregate.includes(strict), `the heavy aggregate env is missing ${strict}`)
   }
   assert.match(aggregate, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)

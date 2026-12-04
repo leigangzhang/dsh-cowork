@@ -86,7 +86,7 @@ A standing document is a budget, not a warehouse. Over budget, in this order:
 2. **condense**: it does belong here, but it can be shorter;
 3. **raise the number**: only when the words genuinely need the space, and say why in the commit.
 
-The checks count lines (`maxLines`), whitespace-separated words (`maxWords`), or bytes (`maxBytes`). Chinese pages use line ceilings (word counts undercount them); English pages use word ceilings. `AGENTS.md` is capped at 120 lines; this file at 1850 words, [testing.md](testing.md) at 1900, and [glossary.md](glossary.md) and [plain-language.md](plain-language.md) at 1500 each. Other standing docs stay short by review; a new hard budget needs a check. Within 5%, relocate or condense rather than adding words.
+The checks count lines (`maxLines`), whitespace-separated words (`maxWords`), or bytes (`maxBytes`). Chinese pages use line ceilings (word counts undercount them); English pages use word ceilings. `AGENTS.md` is capped at 120 lines; this file at 2000 words, [testing.md](testing.md) at 1900, and [glossary.md](glossary.md) and [plain-language.md](plain-language.md) at 1500 each. Other standing docs stay short by review; a new hard budget needs a check. Within 5%, relocate or condense rather than adding words.
 
 ## Publication
 

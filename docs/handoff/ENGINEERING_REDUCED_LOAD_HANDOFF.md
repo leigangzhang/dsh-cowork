@@ -86,17 +86,27 @@ npm run invariant-delta -- --base "$base"
 - PR 的 `Not run` 固定写法：`降载期（PLAN-V0.4 §6.4）：未运行 <与本改动相关的暂停集命令>；在 R1/R2 于 main 上补跑。`
 - 改 heavy 接线面（`heavy.yml`、`scripts/ci/heavy-contract.mjs`、宿主会话脚本）的步骤（E14、E5）需要一个验证窗口：用户批准后执行 `gh workflow enable Heavy -R leigangzhang/dsh-cowork` → `gh workflow run Heavy -R leigangzhang/dsh-cowork --ref <分支>` → `gh run watch <run-id> -R leigangzhang/dsh-cowork` → `gh workflow disable Heavy -R leigangzhang/dsh-cowork`。E14 合并前，窗口期间不推送其他 `agent/**` 分支；E14 合并后，先把 `HEAVY_AUTO` 设为 `false`，窗口内就不会有自动触发。
 
-## R1 按需 heavy（W3 全部合并后）
+## R1 按需 heavy（E16 合并后）
 
-条件：E4、E5、E14 已合并，`main` 的 CI 绿。
+条件：E4、E5、E14、E16 已合并，`main` 的 CI 绿。R1 由一个会话完成，不建团队。
+
+1. 启用 Heavy，先**不**设置 `HEAVY_AUTO`（保持自动触发），本机不运行其他重负载：
 
 ```sh
-gh variable set HEAVY_AUTO -R leigangzhang/dsh-cowork --body false      # E14 引入：只允许手动与 heavy 标签触发
+gh variable list -R leigangzhang/dsh-cowork                                  # 确认没有 HEAVY_AUTO=false
 gh workflow enable Heavy -R leigangzhang/dsh-cowork
 gh workflow enable "Heavy Comment" -R leigangzhang/dsh-cowork
 ```
 
-然后在 `main` 上做一次 `npm run gates -- record`（经锁），提交证据，`npm run verify:evidence` 绿；再 `gh workflow run Heavy -R leigangzhang/dsh-cowork --ref main` 一次，作为降载后的 heavy 基线。任一失败先按 E12 分类登记并修复，再进入 W4。
+2. 在 `main` 的最新提交上新建分支 `agent/r1-evidence`，锁内 `npm run gates -- record`，提交 evidence-only 改动后 `npm run verify:evidence` 绿；同一窗口补 E4 遗留：旧清单与 `gates pr`/`record` 的结论对比和耗时，以及 KI-79 的 `npm pack` 耗时与 `sysctl -n vm.loadavg`。
+3. 推送并开 PR。CI 跑完后由 `workflow_run` 自动触发 heavy，核对：工件下载成功（`unitCoverage.source=ci-run`）、新 publisher 生成 `heavy-result.json`、`heavy-gate` 为 success、Heavy Comment 含 gap 段。
+4. heavy 通过后：
+
+```sh
+gh variable set HEAVY_AUTO -R leigangzhang/dsh-cowork --body false              # 之后只允许手动与 heavy 标签触发
+```
+
+5. R1 证据 PR 按 report 模式合并。任一核对失败先按 E12 分类登记并修复，再进入 W4。
 
 W4 期间：本地用 `gates pr --skip <fallow 类 gate>` 代替轻量集；`gates record` 只在合并前跑一次；只有改宿主接线面的 PR 加 `heavy` 标签；`MERGE_POLICY_MODE` 仍为 `report`。
 

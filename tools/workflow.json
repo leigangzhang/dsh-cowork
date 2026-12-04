@@ -279,8 +279,8 @@
       "patterns": [
         "docs/AGENTS.md"
       ],
-      "maxWords": 1850,
-      "why": "The documentation standard is standing context, so it is a word budget. Relocate, then condense, then raise the number and say why."
+      "maxWords": 2000,
+      "why": "The documentation standard is standing context, so it is a word budget. Relocate, then condense, then raise the number and say why. The postmortem directory table E12 added brings the file to 1847 words; 2000 keeps that table's margin without weakening the rule."
     },
     {
       "id": "testing-policy",
