@@ -72,6 +72,7 @@
     "fallow:audit": "fallow audit --worsened error",
     "fallow:health": "fallow health --baseline tools/fallow-health-baseline.json",
     "change-scope": "node scripts/review/change-scope.mjs",
+    "hooks:install": "node scripts/dev/hooks-install.mjs",
     "session:cost": "node scripts/dev/session-cost.mjs",
     "gate-artifact": "node scripts/review/gate-artifact.mjs",
     "review:marker": "node scripts/review/verdict-marker.mjs",

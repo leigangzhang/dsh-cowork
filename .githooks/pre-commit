@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Fast local whitespace check for staged changes.
+#
+# Hooks are a speed aid, not the authority: CI (pr-gate, pre-merge) decides
+# whether a change may merge. A hook that cannot pass honestly is a gate defect;
+# fix the change instead of bypassing with --no-verify.
+set -euo pipefail
+
+if ! git diff --cached --check; then
+  echo "pre-commit: staged changes contain whitespace errors; fix them before committing." >&2
+  exit 1
+fi
