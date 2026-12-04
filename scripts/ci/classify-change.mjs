@@ -7,6 +7,14 @@
  * tests still take the full source lane. The result controls test selection,
  * not review; a documentation change may still describe a current behavior and
  * must be reviewed like any other change.
+ *
+ * A core-only change stays inside the domain/store layers and their tests, plus
+ * documentation and agent records. It may skip the heavy lane because it cannot
+ * reach host wiring (`src/app`, `src/client`, `src/dev`, `src/panel`,
+ * `src/platform`, `src/tools`, `src/index.ts`) or a manifest that assembles a
+ * host. Any change to `package.json`, `package-lock.json`, or
+ * `cordis.patch.yml` leaves the tier even when every other path is allowed.
+ * Docs-only remains a separate, narrower category with the same heavy exemption.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -24,19 +32,47 @@ export function isDocsOnlyPath(path) {
   return path === 'README.md' || path.startsWith('docs/')
 }
 
+/** Directory prefixes a core-only change may touch. */
+const CORE_ONLY_PREFIXES = Object.freeze([
+  'src/domains/',
+  'src/store/',
+  'tests/domains/',
+  'tests/store/',
+  'docs/',
+  '.agents/',
+])
+
+/** Whole-file paths a core-only change may touch. */
+const CORE_ONLY_FILES = new Set(['README.md'])
+
+/** Host assembly inputs: any change leaves the core tier. */
+const CORE_ONLY_RESERVED = new Set(['package.json', 'package-lock.json', 'cordis.patch.yml'])
+
+/**
+ * Return whether one repository-relative path belongs to the core-only tier.
+ *
+ * @param {string} path Repository-relative path using `/` separators.
+ * @returns {boolean} True for the allowed core prefixes and files.
+ */
+export function isCoreOnlyPath(path) {
+  if (CORE_ONLY_RESERVED.has(path)) return false
+  return CORE_ONLY_FILES.has(path) || CORE_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix))
+}
+
 /**
  * Classify a list of repository-relative changed paths.
  *
- * Empty input is not docs-only: a PR with no changed paths has nothing that
- * can justify skipping the source lane.
+ * Empty input is not docs-only or core-only: a PR with no changed paths has
+ * nothing that can justify skipping the source or heavy lane.
  *
  * @param {string[]} paths Repository-relative paths.
- * @returns {{ docsOnly: boolean, paths: string[] }} Stable classification.
+ * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[] }} Stable classification.
  */
 export function classifyPaths(paths) {
   const normalized = [...new Set(paths.map((path) => String(path).trim()).filter((path) => path !== ''))]
   return {
     docsOnly: normalized.length > 0 && normalized.every(isDocsOnlyPath),
+    coreOnly: normalized.length > 0 && normalized.every(isCoreOnlyPath),
     paths: normalized,
   }
 }
@@ -82,7 +118,7 @@ function parseOptions(args) {
  *
  * @param {string[]} args CLI arguments.
  * @param {{ cwd?: string, outputFile?: string }} [environment] Injectable seams for tests.
- * @returns {{ docsOnly: boolean, paths: string[] }} Classification.
+ * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[] }} Classification.
  */
 export function runClassifier(args, environment = {}) {
   const options = parseOptions(args)
@@ -94,7 +130,7 @@ export function runClassifier(args, environment = {}) {
   if (options.githubOutput) {
     const outputFile = environment.outputFile ?? process.env.GITHUB_OUTPUT
     if (outputFile === undefined || outputFile === '') throw new Error('GITHUB_OUTPUT is not set')
-    appendFileSync(outputFile, `docs_only=${String(result.docsOnly)}\n`)
+    appendFileSync(outputFile, `docs_only=${String(result.docsOnly)}\ncore_only=${String(result.coreOnly)}\n`)
   }
   return result
 }

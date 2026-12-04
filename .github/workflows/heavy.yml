@@ -28,7 +28,11 @@ permissions:
 
 concurrency:
   group: heavy-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  # A workflow_run queued while HEAVY_AUTO=false always skips its job, but it
+  # still enters the group and cancels a running label-triggered run for the
+  # same head (W4 run 47315516245). Only runs that can do work cancel a
+  # superseded run; a skipped run waits and then ends without cancelling.
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_run' && vars.HEAVY_AUTO == 'false') }}
 
 jobs:
   heavy-gate:
@@ -71,6 +75,8 @@ jobs:
       - name: Checkout selected ref from the local repository
         env:
           LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}
+          SOURCE_URL: https://github.com/${{ github.repository }}.git
+          SOURCE_TOKEN: ${{ github.token }}
         run: |
           test -d "$LOCAL_REPO/.git" || {
             echo "::error::local repository not found at $LOCAL_REPO"
@@ -78,7 +84,14 @@ jobs:
           }
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
-          git checkout --detach "$HEAD_SHA"
+          # A local checkout advertises only its own local heads. When the target
+          # head exists only on origin (pushed from another machine while this
+          # checkout sits on main), the clone does not carry it and checking out
+          # the SHA directly fails (KI-88). Fetch the commit from the real origin
+          # instead; `contents: read` is enough for the token used in this header.
+          auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags "$SOURCE_URL" "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
 
       - name: Resolve base
         id: base

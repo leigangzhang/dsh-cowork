@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -12,7 +12,7 @@ import { HEAVY_COMMANDS } from '../../scripts/ci/heavy-contract.mjs'
 import {
   binaryDiffSha,
   changedPaths,
-  classifyPrDocsOnly,
+  classifyPrChanges,
   decideGate,
   decideLegacyGate,
   findPassingReview,
@@ -33,6 +33,9 @@ import {
 } from '../../scripts/ci/publish-gate.mjs'
 
 const head = 'a'.repeat(40)
+
+/** Remove a temporary git fixture, retrying while a detached git process finishes. */
+const CLEANUP = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }
 const base = 'b'.repeat(40)
 const diff = 'c'.repeat(64)
 
@@ -168,7 +171,7 @@ test('the required status publishes the marker diagnostic in report mode', async
     assert.match(JSON.parse(display.body.output.summary).modern.reasons.join('\n'), /unknown marker field: effort/)
   } finally {
     await stopGateServer(server)
-    await rm(fixture.repo, { recursive: true, force: true })
+    await rm(fixture.repo, CLEANUP)
   }
 })
 
@@ -253,11 +256,16 @@ test('decideGate rejects a pre-merge result from an older base', () => {
   assert.match(decision.reasons.join('\n'), /pre-merge tested base old/)
 })
 
-test('decideGate exempts docs-only changes from heavy and blocks a named heavy failure', () => {
+test('decideGate exempts docs-only and core-only changes from heavy and blocks a named heavy failure', () => {
   const common = { prGate: {}, preMerge: { base: 'main' }, currentMain: 'main' }
   assert.deepEqual(decideGate({ ...common, docsOnly: true }), { pass: true, reasons: [] })
+  assert.deepEqual(decideGate({ ...common, coreOnly: true }), { pass: true, reasons: [] })
   assert.match(
     decideGate({ ...common, docsOnly: false }).reasons.join('\n'),
+    /heavy-gate has not succeeded/,
+  )
+  assert.match(
+    decideGate({ ...common, docsOnly: false, coreOnly: false }).reasons.join('\n'),
     /heavy-gate has not succeeded/,
   )
   assert.match(
@@ -267,6 +275,10 @@ test('decideGate exempts docs-only changes from heavy and blocks a named heavy f
   assert.match(
     decideGate({ ...common, docsOnly: true, docsOnlyError: 'could not classify PR paths' }).reasons.join('\n'),
     /could not classify PR paths/,
+  )
+  assert.match(
+    decideGate({ ...common, coreOnly: false, coreOnlyError: 'could not classify PR paths: git failed' }).reasons.join('\n'),
+    /could not classify PR paths: git failed/,
   )
 })
 
@@ -313,9 +325,7 @@ test('readHeavyResult requires a successful check with a JSON object summary', (
 test('validateHeavyResult binds head, base ancestry, clean state, commands, and diff', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-heavy-gate-'))
   try {
-    git(repo, ['init', '-q'])
-    git(repo, ['config', 'user.name', 'test'])
-    git(repo, ['config', 'user.email', 'test@example.com'])
+    initRepo(repo)
     await writeFile(join(repo, 'base.txt'), 'base\n')
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'base'])
@@ -397,16 +407,14 @@ test('validateHeavyResult binds head, base ancestry, clean state, commands, and 
       result,
     }).error, /state is failure/)
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await rm(repo, CLEANUP)
   }
 })
 
-test('docs-only classification follows the shared path classifier at the merge base', async () => {
+test('the shared classification follows the merge base for docs-only and core-only heads', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-gate-docs-'))
   try {
-    git(repo, ['init', '-q'])
-    git(repo, ['config', 'user.name', 'test'])
-    git(repo, ['config', 'user.email', 'test@example.com'])
+    initRepo(repo)
     await writeFile(join(repo, 'src.txt'), 'base\n')
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'base'])
@@ -420,35 +428,52 @@ test('docs-only classification follows the shared path classifier at the merge b
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'docs'])
     const docsHead = git(repo, ['rev-parse', 'HEAD']).trim()
-    assert.equal(classifyPrDocsOnly({
+    const docs = classifyPrChanges({
       cwd: repo,
       head: docsHead,
       currentMain: mainSha,
       ensure: () => {},
-    }).docsOnly, true)
+    })
+    assert.equal(docs.docsOnly, true)
+    assert.equal(docs.coreOnly, true)
+
+    git(repo, ['checkout', '-qb', 'core', baseSha])
+    await mkdir(join(repo, 'src', 'domains'), { recursive: true })
+    await writeFile(join(repo, 'src', 'domains', 'rule.ts'), 'export const rule = 1\n')
+    git(repo, ['add', '.'])
+    git(repo, ['commit', '-qm', 'core'])
+    const coreHead = git(repo, ['rev-parse', 'HEAD']).trim()
+    const core = classifyPrChanges({
+      cwd: repo,
+      head: coreHead,
+      currentMain: mainSha,
+      ensure: () => {},
+    })
+    assert.equal(core.docsOnly, false)
+    assert.equal(core.coreOnly, true)
 
     git(repo, ['checkout', '-qb', 'source', baseSha])
     await writeFile(join(repo, 'src.txt'), 'head\n')
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'source'])
     const sourceHead = git(repo, ['rev-parse', 'HEAD']).trim()
-    assert.equal(classifyPrDocsOnly({
+    const source = classifyPrChanges({
       cwd: repo,
       head: sourceHead,
       currentMain: mainSha,
       ensure: () => {},
-    }).docsOnly, false)
+    })
+    assert.equal(source.docsOnly, false)
+    assert.equal(source.coreOnly, false)
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await rm(repo, CLEANUP)
   }
 })
 
 test('git identity helpers bind the reviewed diff and ancestry', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-gate-identity-'))
   try {
-    git(repo, ['init', '-q'])
-    git(repo, ['config', 'user.name', 'test'])
-    git(repo, ['config', 'user.email', 'test@example.com'])
+    initRepo(repo)
     await writeFile(join(repo, 'a.txt'), 'base\n')
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'base'])
@@ -469,16 +494,14 @@ test('git identity helpers bind the reviewed diff and ancestry', async () => {
     const secondCommit = git(repo, ['rev-parse', 'HEAD']).trim()
     assert.notEqual(binaryDiffSha(repo, baseCommit, secondCommit), first)
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await rm(repo, CLEANUP)
   }
 })
 
 test('validateReviewedIdentity rejects wrong diffs, non-ancestor bases, and reports overlap', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-gate-review-'))
   try {
-    git(repo, ['init', '-q'])
-    git(repo, ['config', 'user.name', 'test'])
-    git(repo, ['config', 'user.email', 'test@example.com'])
+    initRepo(repo)
     await writeFile(join(repo, 'a.txt'), 'base\n')
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'base'])
@@ -526,16 +549,14 @@ test('validateReviewedIdentity rejects wrong diffs, non-ancestor bases, and repo
     })
     assert.match(nonAncestor.diffError, /not an ancestor of the PR head/)
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await rm(repo, CLEANUP)
   }
 })
 
 test('main-side renames still overlap the reviewed path', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-gate-rename-'))
   try {
-    git(repo, ['init', '-q'])
-    git(repo, ['config', 'user.name', 'test'])
-    git(repo, ['config', 'user.email', 'test@example.com'])
+    initRepo(repo)
     await writeFile(join(repo, 'old.txt'), 'base\n')
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'base'])
@@ -563,7 +584,7 @@ test('main-side renames still overlap the reviewed path', async () => {
     assert.ok(identity.overlap.includes('old.txt'), JSON.stringify(identity.overlap))
     assert.deepEqual(changedPaths(repo, baseCommit, mainCommit).sort(), ['new.txt', 'old.txt'])
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await rm(repo, CLEANUP)
   }
 })
 
@@ -671,7 +692,7 @@ test('the publisher main path writes pending then success and mirrors the displa
     assert.equal(display.body.conclusion, 'success')
   } finally {
     await stopGateServer(server)
-    await rm(fixture.repo, { recursive: true, force: true })
+    await rm(fixture.repo, CLEANUP)
   }
 })
 
@@ -701,7 +722,7 @@ test('a non-docs PR is blocked when heavy-gate is missing', async () => {
     assert.equal(display.body.conclusion, 'action_required')
   } finally {
     await stopGateServer(server)
-    await rm(fixture.repo, { recursive: true, force: true })
+    await rm(fixture.repo, CLEANUP)
   }
 })
 
@@ -729,10 +750,47 @@ test('a docs-only PR passes without heavy-gate', async () => {
     const display = requests.find((request) =>
       request.method === 'POST' && request.path === '/repos/owner/repo/check-runs')
     assert.equal(display.body.conclusion, 'success')
-    assert.equal(JSON.parse(display.body.output.summary).docsOnly, true)
+    const summary = JSON.parse(display.body.output.summary)
+    assert.equal(summary.docsOnly, true)
+    assert.equal(summary.coreOnly, true)
+    assert.deepEqual(summary.heavy, { skipped: true, reason: 'docs-only' })
   } finally {
     await stopGateServer(server)
-    await rm(fixture.repo, { recursive: true, force: true })
+    await rm(fixture.repo, CLEANUP)
+  }
+})
+
+test('a core-only PR passes without heavy-gate and names the exemption', async () => {
+  const fixture = await createGateFixture({ headFile: 'src/domains/rule.ts' })
+  const requests = []
+  const { server, baseUrl } = await startGateServer(makeGateHandler({
+    requests,
+    fixture,
+    mainShas: [fixture.mainSha, fixture.mainSha],
+    heavyStatus: null,
+  }))
+  try {
+    const result = await runPublisher({
+      GITHUB_API_URL: baseUrl,
+      GATE_WORKSPACE: fixture.repo,
+      POLICY_MODE: 'block',
+    })
+    assert.equal(result.code, 0, result.stderr)
+    const statuses = requests.filter((request) =>
+      request.method === 'POST' && request.path.startsWith('/repos/owner/repo/statuses/'))
+    assert.equal(statuses.length, 2)
+    assert.equal(statuses[1].body.state, 'success')
+    assert.match(statuses[1].body.description, /gate passed/)
+    const display = requests.find((request) =>
+      request.method === 'POST' && request.path === '/repos/owner/repo/check-runs')
+    assert.equal(display.body.conclusion, 'success')
+    const summary = JSON.parse(display.body.output.summary)
+    assert.equal(summary.docsOnly, false)
+    assert.equal(summary.coreOnly, true)
+    assert.deepEqual(summary.heavy, { skipped: true, reason: 'core-only' })
+  } finally {
+    await stopGateServer(server)
+    await rm(fixture.repo, CLEANUP)
   }
 })
 
@@ -760,7 +818,7 @@ test('a failed final status write publishes error and exits non-zero', async () 
     assert.match(result.stderr, /publishing gate-artifact status failed/)
   } finally {
     await stopGateServer(server)
-    await rm(fixture.repo, { recursive: true, force: true })
+    await rm(fixture.repo, CLEANUP)
   }
 })
 
@@ -789,7 +847,7 @@ test('a main advance during evaluation turns the final status into a failure', a
     assert.equal(display.body.conclusion, 'action_required')
   } finally {
     await stopGateServer(server)
-    await rm(fixture.repo, { recursive: true, force: true })
+    await rm(fixture.repo, CLEANUP)
   }
 })
 
@@ -798,9 +856,7 @@ const prBody = '## Motivation\nx\n\n## Changes\nx\n\n## Testing\nx\n\n## Evidenc
 
 async function createGateFixture({ headFile = 'head.txt' } = {}) {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-gate-run-'))
-  git(repo, ['init', '-q'])
-  git(repo, ['config', 'user.name', 'test'])
-  git(repo, ['config', 'user.email', 'test@example.com'])
+  initRepo(repo)
   await writeFile(join(repo, 'base.txt'), 'base\n')
   git(repo, ['add', '.'])
   git(repo, ['commit', '-qm', 'base'])
@@ -812,6 +868,7 @@ async function createGateFixture({ headFile = 'head.txt' } = {}) {
   const mainSha = git(repo, ['rev-parse', 'HEAD']).trim()
 
   git(repo, ['checkout', '-qb', 'head', baseSha])
+  await mkdir(dirname(join(repo, headFile)), { recursive: true })
   await writeFile(join(repo, headFile), 'head\n')
   git(repo, ['add', '.'])
   git(repo, ['commit', '-qm', 'head'])
@@ -938,6 +995,22 @@ function runPublisher(env) {
     child.on('error', reject)
     child.on('close', (code) => resolve({ code, stdout, stderr }))
   })
+}
+
+/**
+ * Initialize a throwaway repository without background maintenance.
+ *
+ * `git commit` can leave a detached `gc --auto` that writes a pack under
+ * `.git/objects/pack` while a test removes the fixture, which surfaces as
+ * ENOTEMPTY from `fs.rm`. Disabling auto maintenance in the fixture removes the
+ * writer instead of retrying around it.
+ */
+function initRepo(repo) {
+  git(repo, ['init', '-q'])
+  git(repo, ['config', 'user.name', 'test'])
+  git(repo, ['config', 'user.email', 'test@example.com'])
+  git(repo, ['config', 'gc.auto', '0'])
+  git(repo, ['config', 'maintenance.auto', 'false'])
 }
 
 function git(cwd, args) {
