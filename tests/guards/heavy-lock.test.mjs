@@ -169,9 +169,12 @@ test('the child exit code is passed through and the lock is released', async () 
 
 test('a termination signal reaches the child and releases the lock', async () => {
   const { dir, lock } = await fixture()
+  // Install the listener before announcing `ready`: the test signals the wrapper
+  // as soon as it reads that line, and a child that has not reached the listener
+  // dies from the default SIGTERM disposition (wrapper exit 143, not 0).
   const inner = [
-    "process.stdout.write('ready\\n')",
     "process.on('SIGTERM',()=>process.exit(0))",
+    "process.stdout.write('ready\\n')",
     'setInterval(()=>{},1000)',
   ].join(';')
   const child = spawn(
