@@ -29,14 +29,25 @@
  * `DSH_GATE_COMMANDS`:
  *
  *   node tools/gates/record-lanes.mjs --run <runId> [--budget-report <path>]
+ *
+ * This module also owns the record aggregate's channel-result reuse (PLAN-V0.4
+ * §7 E6): the reuse key (gate id + input content hashes + build artifact hash +
+ * DSH/Node/model versions), the ancestry and freshness checks a prior ledger
+ * must pass, and the lane copy a reused channel contributes to the current run.
+ * `tools/gates/runner.mjs` owns when the decision is attempted; the data rules
+ * live here so the guard tests can exercise them without a scheduler.
  */
 
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
-import { hashInputs, readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { patternMatches } from '../doc-gate-engine.mjs'
+import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
+import { sha256 } from '../../scripts/evidence/git-state.mjs'
+import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
 
 /** Lanes this module writes; every other required lane has its own writer. */
 export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])
@@ -94,6 +105,10 @@ export function parseGateCommands(raw) {
     ) {
       throw new Error(`record lanes: gate "${entry.id}" has an incomplete command record`)
     }
+    if (entry.reusedFrom !== undefined) {
+      const problems = reusedFromProblems(entry.reusedFrom)
+      if (problems.length > 0) throw new Error(`record lanes: gate "${entry.id}": ${problems.join('; ')}`)
+    }
     commands.set(entry.id, entry)
   }
   return commands
@@ -111,7 +126,13 @@ function passingCommand(commands, gateId) {
   const entry = commands.get(gateId)
   if (entry === undefined) throw new Error(`record lanes: gate "${gateId}" has no command record in DSH_GATE_COMMANDS`)
   if (entry.exitCode !== 0) throw new Error(`record lanes: gate "${gateId}" exited ${String(entry.exitCode)}; lanes are only derived from passing gates`)
-  return { command: entry.command, exitCode: entry.exitCode, startedAt: entry.startedAt, finishedAt: entry.finishedAt }
+  return {
+    command: entry.command,
+    exitCode: entry.exitCode,
+    startedAt: entry.startedAt,
+    finishedAt: entry.finishedAt,
+    ...(entry.reusedFrom === undefined ? {} : { reusedFrom: entry.reusedFrom }),
+  }
 }
 
 /**
@@ -180,6 +201,7 @@ export function deriveUnitLane({ cwd, runId, lanes, commands }) {
     exitCode: 0,
     startedAt: coverage.startedAt,
     finishedAt: coverage.finishedAt,
+    ...(coverage.reusedFrom === undefined ? {} : { reusedFrom: coverage.reusedFrom }),
   }))
   return writeLaneResult({
     cwd,
@@ -193,6 +215,7 @@ export function deriveUnitLane({ cwd, runId, lanes, commands }) {
       derivedFrom: { lane: 'unit-coverage', command: coverage.command, note: 'per-file node --test entry point of the coverage run' },
     },
     inputsSha256: hashInputs(cwd, [join('.dsh-cowork', 'lanes', runId, 'unit-coverage.json')]),
+    reusedFrom: coverage.reusedFrom === undefined ? null : coverage.reusedFrom,
   }).result
 }
 
@@ -278,6 +301,430 @@ export function deriveRecordLanes({ cwd, runId, commands, budgetReport = budgetR
   const needed = required ?? requiredRecordLanes(cwd)
   assertRequiredLanes({ cwd, runId, required: needed })
   return { runId, lanes: needed, identity }
+}
+
+// ---------------------------------------------------------------------------
+// Channel-result reuse (PLAN-V0.4 §7 E6)
+// ---------------------------------------------------------------------------
+
+/** Upper bound for one git read while checking reuse ancestry. */
+const MAX_GIT_BUFFER = 64 * 1024 * 1024
+
+/** A full commit SHA. */
+const COMMIT_SHA = /^[0-9a-f]{40}$/u
+
+/** A run id that is also a safe directory name. */
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u
+
+/**
+ * Top-level directories that never contribute gate inputs: version-control
+ * metadata, the recorder's own state, dependencies, and build outputs.
+ * Only top-level names are skipped so `scripts/build/**` stays hashable.
+ */
+const INPUT_SKIPPED_DIRECTORIES = Object.freeze(new Set([
+  '.git', '.dsh-cowork', 'node_modules', 'lib', 'coverage', 'dist', '.cache',
+]))
+
+/**
+ * Gate id to the lane result file a direct channel write contributes.
+ *
+ * The derived `unit`, `build`, and `budget` lanes are rebuilt by this module
+ * from the run's command records, so a reused channel only needs its own lane
+ * copied; `unit-coverage` writes its lane directly and is listed for that
+ * reason, while `reproduce` writes the `reproduction` lane.
+ */
+const GATE_LANES = Object.freeze({
+  'unit-coverage': 'unit-coverage',
+  ...Object.fromEntries(Object.entries(LANE_GATES).map(([lane, gate]) => [gate, lane])),
+})
+
+/**
+ * Every regular file under the repository root, as sorted repo-relative POSIX
+ * paths, skipping build outputs and dependency directories.
+ *
+ * @param {string} cwd Repository root.
+ * @returns {string[]} Sorted paths.
+ */
+export function repositoryFiles(cwd) {
+  const files = []
+  const visit = (relativeDir) => {
+    const directory = relativeDir === '' ? cwd : join(cwd, relativeDir)
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (relativeDir === '' && INPUT_SKIPPED_DIRECTORIES.has(entry.name)) continue
+      const path = relativeDir === '' ? entry.name : `${relativeDir}/${entry.name}`
+      if (entry.isDirectory()) visit(path)
+      else if (entry.isFile()) files.push(path)
+    }
+  }
+  visit('')
+  return files.sort()
+}
+
+/**
+ * One gate's input content digest: SHA-256 over the sorted `path\0digest`
+ * lines of every repository file matching one of its `inputs` globs.
+ *
+ * File contents, not mtimes, decide the digest, so touching a file does not
+ * invalidate a result and rewriting it does.
+ *
+ * @param {{gate: object, cwd: string, digestCache?: Map<string, string>, files?: string[]|null}} input Inputs.
+ * @returns {{aggregate: string, files: number}} Digest and matched file count.
+ */
+function inputDigestOf({ gate, cwd, digestCache = new Map(), files = null }) {
+  const all = files ?? repositoryFiles(cwd)
+  const matched = all.filter((path) => gate.inputs.some((pattern) => patternMatches(pattern, path)))
+  const hash = createHash('sha256')
+  for (const path of matched) {
+    let digest = digestCache.get(path)
+    if (digest === undefined) {
+      digest = sha256(readFileSync(resolve(cwd, path)))
+      digestCache.set(path, digest)
+    }
+    hash.update(path)
+    hash.update('\0')
+    hash.update(digest)
+    hash.update('\n')
+  }
+  return { aggregate: hash.digest('hex'), files: matched.length }
+}
+
+/**
+ * The reuse key of one channel: gate id, input content digest, build artifact
+ * digest, DSH and Node versions, and — for `live` only — the model version.
+ *
+ * A missing version is stored as null rather than dropped: two runs with the
+ * same unknown version do not match, because `findReusedGate` refuses a key
+ * whose version could not be read.
+ *
+ * @param {{gate: object, cwd: string, artifactSha256?: string|null, versions?: object, digestCache?: Map<string, string>, files?: string[]|null}} input Inputs.
+ * @returns {{key: string, files: number, inputs: string}} Key digest, input file count, input digest.
+ */
+export function reuseKeyOf({ gate, cwd, artifactSha256 = null, versions = {}, digestCache = new Map(), files = null }) {
+  const inputs = inputDigestOf({ gate, cwd, digestCache, files })
+  const modelVersion = gate.id === 'live' ? versions.modelVersion ?? null : null
+  const key = sha256(JSON.stringify({
+    gate: gate.id,
+    inputs: inputs.aggregate,
+    artifactSha256: artifactSha256 ?? null,
+    dshVersion: versions.dshVersion ?? null,
+    nodeVersion: versions.nodeVersion ?? null,
+    modelVersion,
+  }))
+  return { key, files: inputs.files, inputs: inputs.aggregate }
+}
+
+/**
+ * The live evaluation's model identity from the environment.
+ *
+ * `scripts/evidence/e2e.mjs` reads the same two variables to declare the model
+ * a live result was produced with; a key that omitted them would reuse a result
+ * measured on a different model. The provider is the one that file hardcodes.
+ *
+ * @param {NodeJS.ProcessEnv} [env] Environment to read.
+ * @returns {string|null} `provider/model@effort`, or null when either variable is unset.
+ */
+function liveModelVersion(env = process.env) {
+  const model = typeof env.DEEPSEEK_MODE === 'string' ? env.DEEPSEEK_MODE.trim() : ''
+  const effort = typeof env.DEEPSEEK_MODE_LEVEL === 'string' ? env.DEEPSEEK_MODE_LEVEL.trim() : ''
+  if (model === '' || effort === '') return null
+  return `deepseek-official/${model}@${effort}`
+}
+
+/**
+ * The toolchain versions a reuse key binds.
+ *
+ * `hostVersion` is `dsh --version` (`DSH_BIN` overrides the binary, exactly as
+ * `evidence-compose` reads it). When the host is unavailable the version stays
+ * null and every reusable gate reruns instead of silently matching.
+ *
+ * @param {{env?: NodeJS.ProcessEnv, nodeVersion?: string, hostVersion?: () => string}} [input] Injectable edges.
+ * @returns {{nodeVersion: string, dshVersion: string|null, modelVersion: string|null}} Versions.
+ */
+export function reuseVersions({ env = process.env, nodeVersion = process.version, hostVersion = dshVersion } = {}) {
+  let host = null
+  try {
+    host = hostVersion()
+  } catch {
+    host = null
+  }
+  return {
+    nodeVersion,
+    dshVersion: typeof host === 'string' && host.trim() !== '' ? host.trim() : null,
+    modelVersion: liveModelVersion(env),
+  }
+}
+
+/**
+ * The gates whose result depends on the built `lib/` artifact.
+ *
+ * A gate is artifact-dependent when it is `build` itself or when `build` is
+ * reachable through its `needs`/`after` chain; `release-build` does not make its
+ * dependents artifact-dependent because it runs last in `record`.
+ *
+ * @param {object} graph Gate graph.
+ * @returns {Set<string>} Gate ids.
+ */
+function artifactDependentGates(graph) {
+  const byId = new Map(graph.gates.map((gate) => [gate.id, gate]))
+  const dependsOnBuild = (gate, seen) => {
+    if (gate.id === 'build') return true
+    for (const ref of [...gate.needs, ...gate.after]) {
+      if (ref === 'build') return true
+      if (seen.has(ref)) continue
+      seen.add(ref)
+      const upstream = byId.get(ref)
+      if (upstream !== undefined && dependsOnBuild(upstream, seen)) return true
+    }
+    return false
+  }
+  return new Set(graph.gates.filter((gate) => dependsOnBuild(gate, new Set())).map((gate) => gate.id))
+}
+
+/**
+ * The reuse state one gate decision reads.
+ *
+ * `artifactSha256` is mutable: the runner recomputes it after the `build` gate
+ * finishes, so dependents are keyed by the artifact they will actually measure.
+ *
+ * @param {object} input
+ * @param {string} input.cwd Repository root.
+ * @param {string} input.headSha Current HEAD.
+ * @param {boolean} input.clean Whether the worktree has no porcelain entries.
+ * @param {string|null} input.artifactSha256 Current `lib/` digest.
+ * @param {object} input.versions Toolchain versions from {@link reuseVersions}.
+ * @param {object[]} input.ledgers Prior run ledgers, oldest first.
+ * @param {object} input.graph Gate graph.
+ * @returns {object} Reuse context.
+ */
+export function createReuseContext({ cwd, headSha, clean, artifactSha256, versions, ledgers, graph }) {
+  return {
+    cwd,
+    headSha,
+    clean,
+    artifactSha256,
+    versions,
+    ledgers,
+    artifactDependent: artifactDependentGates(graph),
+    digestCache: new Map(),
+    fileList: null,
+    changedCache: new Map(),
+    ancestorCache: new Map(),
+  }
+}
+
+/**
+ * Whether `ancestor` is HEAD or an ancestor of `head`.
+ *
+ * @param {{cwd: string, ancestor: string, head: string}} input Refs.
+ * @returns {boolean} True when the ref is equal or an ancestor.
+ */
+function isAncestorHead({ cwd, ancestor, head }) {
+  if (ancestor === head) return true
+  const result = spawnSync('git', ['-C', cwd, 'merge-base', '--is-ancestor', ancestor, head])
+  return result.status === 0
+}
+
+/**
+ * The paths a commit range changed, or null when git cannot answer.
+ *
+ * @param {{cwd: string, from: string, to: string}} input Range.
+ * @returns {string[]|null} Paths, empty for an identical range, null on error.
+ */
+function changedPathsBetween({ cwd, from, to }) {
+  if (from === to) return []
+  const result = spawnSync(
+    'git',
+    ['-C', cwd, 'diff', '--name-only', '--no-renames', `${from}..${to}`],
+    { encoding: 'utf8', maxBuffer: MAX_GIT_BUFFER },
+  )
+  if (result.status !== 0) return null
+  return result.stdout.split('\n').filter((path) => path !== '')
+}
+
+/**
+ * The changed paths that fall inside one gate's declared inputs.
+ *
+ * @param {{paths: string[], inputs: string[]}} input Paths and globs.
+ * @returns {string[]} The intersecting paths.
+ */
+function pathsInInputs({ paths, inputs }) {
+  return paths.filter((path) => inputs.some((pattern) => patternMatches(pattern, path)))
+}
+
+/** Whether a value is a `{command, exitCode, startedAt, finishedAt}` record. */
+function isCommandRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && typeof value.command === 'string' && value.command.trim() !== ''
+    && Number.isInteger(value.exitCode)
+    && typeof value.startedAt === 'string' && !Number.isNaN(Date.parse(value.startedAt))
+    && typeof value.finishedAt === 'string' && !Number.isNaN(Date.parse(value.finishedAt))
+}
+
+/** The repository files of a context, walked once. */
+function filesOf(context) {
+  context.fileList ??= repositoryFiles(context.cwd)
+  return context.fileList
+}
+
+/** Cached ancestry of one prior HEAD. */
+function headIsAncestor(context, head) {
+  if (!context.ancestorCache.has(head)) {
+    context.ancestorCache.set(head, isAncestorHead({ cwd: context.cwd, ancestor: head, head: context.headSha }))
+  }
+  return context.ancestorCache.get(head)
+}
+
+/** Cached changed-path list from one prior HEAD to the current HEAD. */
+function changedSince(context, from) {
+  if (!context.changedCache.has(from)) {
+    context.changedCache.set(from, changedPathsBetween({ cwd: context.cwd, from, to: context.headSha }))
+  }
+  return context.changedCache.get(from)
+}
+
+/** The prior lane a reused channel contributes, or null when it is missing or malformed. */
+function priorLaneOf({ context, runId, laneId }) {
+  try {
+    const path = resolve(context.cwd, '.dsh-cowork', 'lanes', runId, `${laneId}.json`)
+    const lane = JSON.parse(readFileSync(path, 'utf8'))
+    if (laneResultProblems(lane, { gateId: laneId, runId }).length > 0) return null
+    return lane
+  } catch {
+    return null
+  }
+}
+
+/**
+ * One prior run's claim to a gate's result, or null when the claim fails any
+ * rule: passed result, matching reuse key, ancestor HEAD, clean prior tree,
+ * unchanged inputs, the `negative` test-file rule, and a matching lane.
+ *
+ * @param {{gate: object, context: object, key: object, laneId: string|undefined, prior: object}} input Candidate inputs.
+ * @returns {object|null} Reuse decision, or null.
+ */
+function reuseCandidate({ gate, context, key, laneId, prior }) {
+  if (prior === null || typeof prior !== 'object' || typeof prior.runId !== 'string') return null
+  if (!RUN_ID.test(prior.runId)) return null
+  if (!Array.isArray(prior.identity?.porcelain) || prior.identity.porcelain.length > 0) return null
+  const priorHead = prior.identity?.headSha
+  if (typeof priorHead !== 'string' || !COMMIT_SHA.test(priorHead)) return null
+  if (!Array.isArray(prior.gates)) return null
+  const record = prior.gates.find((entry) => entry?.id === gate.id)
+  if (record === undefined || record.state !== 'passed') return null
+  if (typeof record.reuseKey !== 'string' || record.reuseKey !== key.key) return null
+  const artifactDependent = context.artifactDependent.has(gate.id)
+  if (artifactDependent && record.artifactSha256 !== context.artifactSha256) return null
+  if (!isCommandRecord(record.command)) return null
+  if (!headIsAncestor(context, priorHead)) return null
+  const changed = changedSince(context, priorHead)
+  if (changed === null) return null
+  if (pathsInInputs({ paths: changed, inputs: gate.inputs }).length > 0) return null
+  // A test-file change anywhere can change what a mutation control proves, so
+  // the negative lane is stricter than its own input globs (PLAN-V0.4 §7 E6).
+  if (gate.id === 'negative' && changed.some((path) => path.startsWith('tests/'))) return null
+  let lane = null
+  if (laneId !== undefined) {
+    lane = priorLaneOf({ context, runId: prior.runId, laneId })
+    if (lane === null) return null
+    if (!isCommandRecord(lane.command) || lane.command.exitCode !== 0) return null
+    if (artifactDependent && lane.identity?.artifactSha256 !== context.artifactSha256) return null
+  }
+  return {
+    reused: true,
+    key,
+    reusedFrom: { runId: prior.runId, headSha: priorHead, gateId: gate.id },
+    command: lane === null
+      ? record.command
+      : {
+          command: lane.command.command,
+          exitCode: lane.command.exitCode,
+          startedAt: lane.command.startedAt,
+          finishedAt: lane.command.finishedAt,
+        },
+    lane,
+  }
+}
+
+/**
+ * Whether the current record run may reuse one gate's passing result.
+ *
+ * Candidates are prior ledgers, newest first. A gate with `reuse: 'never'`, an
+ * empty input set, a dirty worktree, an unreadable version, a missing build
+ * artifact, or no matching prior run reruns.
+ *
+ * @param {{gate: object, context: object, key?: object|null}} input Decision inputs; `key` lets a caller reuse an already computed key.
+ * @returns {{reused: boolean, reason?: string, key?: object, reusedFrom?: object, command?: object, lane?: object|null}} Decision.
+ */
+export function findReusedGate({ gate, context, key = null }) {
+  const denied = (reason) => ({ reused: false, reason })
+  if (gate.reuse !== 'inputs') return denied('the gate declares reuse: never')
+  // Defense in depth for the machine-measuring channels: `validateGraph`
+  // already rejects an exclusive reusable gate, and the decision refuses one
+  // too, so `budget` cannot be reused even from a mutated graph object.
+  if (gate.exclusive === true) return denied('an exclusive gate always reruns')
+  if (!context.clean) return denied('the worktree is dirty')
+  if (gate.inputs.length === 0) return denied('the gate declares no inputs')
+  const versions = context.versions ?? {}
+  if (typeof versions.nodeVersion !== 'string' || versions.nodeVersion === '') return denied('the Node version is unavailable')
+  if (typeof versions.dshVersion !== 'string' || versions.dshVersion === '') return denied('the DSH version is unavailable')
+  if (gate.id === 'live' && (typeof versions.modelVersion !== 'string' || versions.modelVersion === '')) {
+    return denied('the live model version is unavailable')
+  }
+  const artifactDependent = context.artifactDependent.has(gate.id)
+  if (artifactDependent && (typeof context.artifactSha256 !== 'string' || context.artifactSha256 === '')) {
+    return denied('the build artifact hash is missing')
+  }
+  const decisionKey = key ?? reuseKeyOf({
+    gate,
+    cwd: context.cwd,
+    artifactSha256: artifactDependent ? context.artifactSha256 : null,
+    versions,
+    digestCache: context.digestCache,
+    files: filesOf(context),
+  })
+  if (decisionKey.files === 0) return denied('no file matches the gate inputs')
+  const laneId = GATE_LANES[gate.id]
+  for (const prior of [...context.ledgers].reverse()) {
+    const decision = reuseCandidate({ gate, context, key: decisionKey, laneId, prior })
+    if (decision !== null) return decision
+  }
+  return denied('no prior passing run matches the reuse key')
+}
+
+/**
+ * Write a reused channel's lane into the current run.
+ *
+ * The copied lane names the current HEAD and diff as the tree the result is
+ * claimed for (`evidence-compose` requires every lane to agree with it) and
+ * keeps the measurement provenance in `reusedFrom`; the command window and
+ * results stay the measured ones.
+ *
+ * @param {object} input
+ * @param {string} input.cwd Repository root.
+ * @param {string} input.runId Current run id.
+ * @param {string} input.gateId Gate id.
+ * @param {{runId: string, headSha: string, gateId: string}} input.reusedFrom Provenance.
+ * @param {{key: string, files: number}} input.key Reuse key digest.
+ * @param {object} input.lane Prior lane payload.
+ * @param {string} input.headSha Current HEAD.
+ * @param {string} input.diffSha256 Current worktree diff digest.
+ * @returns {object|null} Written lane payload, or null for a gate with no lane.
+ */
+export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, headSha, diffSha256 }) {
+  const laneId = GATE_LANES[gateId]
+  if (laneId === undefined) return null
+  if (lane === null || lane === undefined) throw new Error(`record reuse: gate "${gateId}" has no lane to copy`)
+  return writeLaneResult({
+    cwd,
+    gateId: laneId,
+    runId,
+    identity: { ...lane.identity, headSha, diffSha256 },
+    command: lane.command,
+    results: lane.results,
+    inputsSha256: lane.inputsSha256 ?? {},
+    reusedFrom,
+    reuse: { key: key.key, files: key.files },
+  }).result
 }
 
 /** Print usage. */

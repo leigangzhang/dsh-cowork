@@ -100,6 +100,7 @@ test('parseGatesArgs defaults and options', () => {
     skip: [],
     dryRun: false,
     commandsFile: undefined,
+    reuse: undefined,
   })
   const pr = parseGatesArgs(['pr', '--base', 'main', '--affected', '--max', '3', '--skip', 'build, live', '--dry-run'])
   assert.equal(pr.base, 'main')
@@ -109,6 +110,8 @@ test('parseGatesArgs defaults and options', () => {
   assert.deepEqual(pr.skip, ['build', 'live'])
   assert.equal(pr.dryRun, true)
   assert.equal(parseGatesArgs(['record', '--no-fail-fast']).failFast, false)
+  assert.equal(parseGatesArgs(['record', '--no-reuse']).reuse, false)
+  assert.equal(parseGatesArgs(['record']).reuse, undefined)
   assert.deepEqual(parseGatesArgs(['report', '--since', 'HEAD']), { command: 'report', since: 'HEAD' })
   assert.equal(parseGatesArgs(['heavy', '--commands-file', '/tmp/heavy-commands.jsonl']).commandsFile, '/tmp/heavy-commands.jsonl')
   assert.equal(parseGatesArgs(['--help']).command, 'help')
@@ -123,6 +126,7 @@ test('parseGatesArgs rejects malformed invocations', () => {
   assert.throws(() => parseGatesArgs(['report', '--since', 'HEAD', '--max', '2']), /report does not take --max/u)
   assert.throws(() => parseGatesArgs(['quick', '--since', 'HEAD']), /--since is only valid for report/u)
   assert.throws(() => parseGatesArgs(['report', '--since', 'HEAD', '--affected']), /report takes no run flags/u)
+  assert.throws(() => parseGatesArgs(['report', '--since', 'HEAD', '--no-reuse']), /report takes no run flags/u)
   assert.throws(() => parseGatesArgs(['report', '--since', 'HEAD', '--commands-file', 'x']), /report does not take --commands-file/u)
   assert.throws(() => parseGatesArgs(['record', '--affected']), /record always runs the whole graph/u)
   assert.throws(() => parseGatesArgs(['quick', '--unknown']), /Unknown option/u)
@@ -267,7 +271,7 @@ test('report --since aggregates the ledgers written after the ref', async () => 
   assert.equal(code, 0)
   assert.match(out, /gates report since HEAD \(.+\): \d+ run\(s\)/u)
   assert.match(out, /quick passed/u)
-  assert.match(out, /reported: 1 passed, 0 failed, 0 skipped/u)
+  assert.match(out, /reported: 1 passed, 0 reused, 0 failed, 0 skipped/u)
 })
 
 test('report with no ledgers since the ref reports zero runs', async () => {

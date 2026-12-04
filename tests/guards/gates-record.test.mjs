@@ -13,9 +13,13 @@ import {
   LANE_GATES,
   assertRequiredLanes,
   budgetReportPath,
+  createReuseContext,
   deriveRecordLanes,
+  findReusedGate,
   parseGateCommands,
   requiredRecordLanes,
+  reuseKeyOf,
+  reuseVersions,
 } from '../../tools/gates/record-lanes.mjs'
 import { REQUIRED_LANES, laneRunProblems, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
 import { readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
@@ -28,6 +32,8 @@ import { laneCoverage } from '../../tools/release-gate.mjs'
  * plus the scheduler's `DSH_GATE_COMMANDS` payload; the tests prove the derived
  * build/unit/budget lanes satisfy `evidence-compose` and the release-lane
  * matchers, and that deleting any lane source makes the run uncomposable.
+ * The reuse tests here pin the key's inputs and the decision's refusals; the
+ * scheduler-level behavior lives in `gates-runner.test.mjs`.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const recordLanesScript = resolve(root, 'tools/gates/record-lanes.mjs')
@@ -107,6 +113,186 @@ async function makeRun(name = 'run', options = {}) {
   }
   return cwd
 }
+
+
+/** The provenance record a reused lane and its commands carry. */
+const REUSED = Object.freeze({
+  runId: 'run-2026-12-03-origin',
+  headSha: 'e'.repeat(40),
+  gateId: 'unit-coverage',
+})
+
+/** A directory with one input file, for reuse-key tests. */
+async function inputFixture(name) {
+  const cwd = join(fixtures, name)
+  await mkdir(join(cwd, 'inputs'), { recursive: true })
+  await writeFile(join(cwd, 'inputs/a.txt'), 'one\n')
+  return cwd
+}
+
+test('the reuse key covers input content, the build artifact, and toolchain versions', async () => {
+  const cwd = await inputFixture('reuse-key')
+  const gate = { id: 'typecheck', inputs: ['inputs/**'], reuse: 'inputs' }
+  const versions = { nodeVersion: 'v1', dshVersion: 'dsh1', modelVersion: null }
+  const base = reuseKeyOf({ gate, cwd, versions })
+  assert.match(base.key, /^[0-9a-f]{64}$/u)
+  assert.equal(base.files, 1)
+  assert.equal(reuseKeyOf({ gate, cwd, versions }).key, base.key, 'an unchanged tree must key identically')
+  await writeFile(join(cwd, 'inputs/a.txt'), 'two\n')
+  const changed = reuseKeyOf({ gate, cwd, versions })
+  assert.notEqual(changed.key, base.key, 'rewritten content must change the key')
+  assert.notEqual(
+    reuseKeyOf({ gate, cwd, versions, artifactSha256: 'a'.repeat(64) }).key,
+    reuseKeyOf({ gate, cwd, versions, artifactSha256: 'b'.repeat(64) }).key,
+    'the build artifact digest is part of the key',
+  )
+  assert.notEqual(
+    reuseKeyOf({ gate, cwd, versions: { ...versions, nodeVersion: 'v2' } }).key,
+    reuseKeyOf({ gate, cwd, versions }).key,
+    'the Node version is part of the key',
+  )
+  assert.notEqual(
+    reuseKeyOf({ gate, cwd, versions: { ...versions, dshVersion: 'dsh2' } }).key,
+    reuseKeyOf({ gate, cwd, versions }).key,
+    'the DSH version is part of the key',
+  )
+  const live = { ...gate, id: 'live' }
+  assert.notEqual(
+    reuseKeyOf({ gate: live, cwd, versions: { ...versions, modelVersion: 'deepseek-official/m1@high' } }).key,
+    reuseKeyOf({ gate: live, cwd, versions: { ...versions, modelVersion: 'deepseek-official/m2@high' } }).key,
+    'the live model version is part of the key',
+  )
+  assert.equal(
+    reuseKeyOf({ gate, cwd, versions: { ...versions, modelVersion: 'deepseek-official/m1@high' } }).key,
+    reuseKeyOf({ gate, cwd, versions }).key,
+    'a non-live gate ignores the model version',
+  )
+  const noVersion = reuseKeyOf({ gate, cwd, versions: { nodeVersion: 'v1', dshVersion: null, modelVersion: null } })
+  assert.notEqual(noVersion.key, base.key, 'a missing version must not silently equal a known one')
+})
+
+test('the reuse decision refuses machine gates, missing versions, a dirty tree, and no prior run', async () => {
+  const graph = { gates: [], modes: {}, resources: {}, releaseLanes: [] }
+  const contextOf = (overrides) => createReuseContext({
+    cwd: fixtures,
+    headSha: 'a'.repeat(40),
+    clean: true,
+    artifactSha256: null,
+    versions: { nodeVersion: 'v1', dshVersion: 'dsh1', modelVersion: null },
+    ledgers: [],
+    graph,
+    ...overrides,
+  })
+  const typecheck = { id: 'typecheck', inputs: ['inputs/**'], reuse: 'inputs' }
+  const budget = GATES.find((gate) => gate.id === 'budget')
+  assert.match(findReusedGate({ gate: budget, context: contextOf() }).reason, /reuse: never/u)
+  assert.match(findReusedGate({ gate: { ...budget, reuse: 'inputs' }, context: contextOf() }).reason, /exclusive gate always reruns/u)
+  assert.match(findReusedGate({ gate: typecheck, context: contextOf({ clean: false }) }).reason, /dirty/u)
+  assert.match(findReusedGate({ gate: typecheck, context: contextOf({ versions: { nodeVersion: 'v1', dshVersion: null, modelVersion: null } }) }).reason, /DSH version/u)
+  const noFiles = join(fixtures, 'reuse-empty')
+  await mkdir(noFiles, { recursive: true })
+  assert.match(
+    findReusedGate({ gate: typecheck, context: contextOf({ cwd: noFiles }) }).reason,
+    /no file matches/u,
+  )
+  const withInputs = await inputFixture('reuse-no-prior')
+  assert.match(
+    findReusedGate({ gate: typecheck, context: contextOf({ cwd: withInputs }) }).reason,
+    /no prior passing run/u,
+  )
+  const dependentGraph = {
+    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'e2e')],
+    modes: {},
+    resources: {},
+    releaseLanes: [],
+  }
+  const missingArtifact = createReuseContext({
+    cwd: withInputs,
+    headSha: 'a'.repeat(40),
+    clean: true,
+    artifactSha256: null,
+    versions: { nodeVersion: 'v1', dshVersion: 'dsh1', modelVersion: null },
+    ledgers: [],
+    graph: dependentGraph,
+  })
+  assert.match(
+    findReusedGate({ gate: GATES.find((gate) => gate.id === 'e2e'), context: missingArtifact }).reason,
+    /build artifact hash is missing/u,
+    'a gate that depends on build must not reuse without the artifact digest',
+  )
+})
+
+test('reuseVersions keeps an unavailable host version null and reads the live model', () => {
+  assert.deepEqual(reuseVersions({ env: {}, hostVersion: () => 'dsh-fixture' }), {
+    nodeVersion: process.version,
+    dshVersion: 'dsh-fixture',
+    modelVersion: null,
+  })
+  assert.deepEqual(reuseVersions({ env: {}, hostVersion: () => { throw new Error('no host') } }), {
+    nodeVersion: process.version,
+    dshVersion: null,
+    modelVersion: null,
+  })
+  assert.deepEqual(
+    reuseVersions({ env: { DEEPSEEK_MODE: 'deepseek-flash', DEEPSEEK_MODE_LEVEL: 'high' }, hostVersion: () => 'dsh-fixture' }).modelVersion,
+    'deepseek-official/deepseek-flash@high',
+  )
+  assert.equal(reuseVersions({ env: { DEEPSEEK_MODE: 'deepseek-flash' }, hostVersion: () => 'dsh-x' }).modelVersion, null)
+})
+
+test('a reused channel contributes its provenance to the derived unit lane', async () => {
+  const cwd = await makeRun('reuse-derived')
+  writeLaneResult({
+    cwd,
+    gateId: 'unit-coverage',
+    runId: RUN_ID,
+    identity: IDENTITY,
+    command: command('node scripts/evidence/test-coverage.mjs'),
+    results: { testFiles: { 'tests/tools/route.test.mjs': { 'layer 1 reuses the focus topic': true } } },
+    reusedFrom: REUSED,
+  })
+  const payload = JSON.parse(gateCommands())
+  payload.find((entry) => entry.id === 'unit-coverage').reusedFrom = REUSED
+  deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(JSON.stringify(payload)) })
+  const lanes = readLaneResults({ cwd, runId: RUN_ID })
+  const unit = lanes.get('unit')
+  assert.deepEqual(unit.reusedFrom, REUSED)
+  assert.deepEqual(unit.command.reusedFrom, REUSED)
+  assert.deepEqual(unit.results.commands[0].reusedFrom, REUSED)
+  assert.deepEqual(unit.results.commands[0].command, 'node --test tests/tools/route.test.mjs')
+  assert.equal(lanes.get('build').reusedFrom, undefined, 'a mixed build lane carries no lane-level reuse record')
+})
+
+test('a reuse record without the original HEAD is refused by the command reader and the lane writer', async () => {
+  const cwd = await makeRun('reuse-invalid')
+  const payload = JSON.parse(gateCommands())
+  payload.find((entry) => entry.id === 'build').reusedFrom = { runId: 'run-x' }
+  assert.throws(() => parseGateCommands(JSON.stringify(payload)), /reusedFrom\.headSha must be a full commit SHA/u)
+  assert.throws(
+    () => writeLaneResult({
+      cwd,
+      gateId: 'unit-coverage',
+      runId: RUN_ID,
+      identity: IDENTITY,
+      command: command('node fixture'),
+      results: {},
+      reusedFrom: { runId: 'run-x', gateId: 'unit-coverage' },
+    }),
+    /reusedFrom\.headSha/u,
+  )
+  assert.throws(
+    () => writeLaneResult({
+      cwd,
+      gateId: 'unit-coverage',
+      runId: RUN_ID,
+      identity: IDENTITY,
+      command: command('node fixture'),
+      results: {},
+      reuse: { key: 'short', files: 1 },
+    }),
+    /reuse\.key/u,
+  )
+})
 
 /** The commands one lane contributed, in compose's order. */
 function laneCommands(lanes) {

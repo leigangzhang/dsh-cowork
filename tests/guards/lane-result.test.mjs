@@ -13,6 +13,7 @@ import {
   commandRecord,
   readLaneResults,
   resolveRunId,
+  reusedFromProblems,
   serializableTests,
   writeLaneResult,
 } from '../../scripts/evidence/lane-result.mjs'
@@ -142,6 +143,54 @@ test('a failed command is never written as a lane result', () => {
       results: {},
     }), /refusing to write a lane result/)
     assert.deepEqual([...readLaneResults({ cwd: repo.dir, runId: 'run-failure' }).keys()], [])
+  } finally {
+    repo.cleanup()
+  }
+})
+
+
+/** A valid provenance record for the reuse tests. */
+const REUSED_FROM = Object.freeze({
+  runId: 'run-2026-12-03-origin',
+  headSha: 'e'.repeat(40),
+  gateId: 'unit-coverage',
+})
+
+test('the optional reuse record keeps its provenance and shape', () => {
+  const repo = tempRepo()
+  try {
+    assert.deepEqual(reusedFromProblems(REUSED_FROM), [])
+    assert.ok(reusedFromProblems({ runId: 'run-x', gateId: 'unit-coverage' }).some((problem) => problem.includes('headSha')))
+    assert.ok(reusedFromProblems({ runId: 'run x', headSha: 'e'.repeat(40), gateId: 'unit-coverage' }).some((problem) => problem.includes('runId')))
+    assert.ok(reusedFromProblems({ runId: 'run-x', headSha: 'e'.repeat(40), gateId: 'Bad Id' }).some((problem) => problem.includes('gateId')))
+    const validTrace = { formatVersion: 1, gateId: 'unit-coverage', runId: 'run-x', identity: { headSha: 'e'.repeat(40), artifactSha256: null, diffSha256: 'a'.repeat(64) }, command: COMMAND, results: {}, inputsSha256: {} }
+    assert.ok(laneResultProblems({ ...validTrace, reuse: { key: 'short', files: 1 } }).some((problem) => problem.includes('reuse.key')))
+    assert.ok(laneResultProblems({ ...validTrace, reuse: { key: 'a'.repeat(64), files: -1 } }).some((problem) => problem.includes('reuse.files')))
+    const written = writeLaneResult({
+      cwd: repo.dir,
+      gateId: 'unit-coverage',
+      runId: 'run-reused',
+      identity: laneIdentity(repo.dir),
+      command: COMMAND,
+      results: {},
+      reusedFrom: REUSED_FROM,
+      reuse: { key: 'a'.repeat(64), files: 3 },
+    })
+    assert.deepEqual(written.result.reusedFrom, REUSED_FROM)
+    assert.deepEqual(written.result.reuse, { key: 'a'.repeat(64), files: 3 })
+    assert.deepEqual(laneResultProblems(written.result, { gateId: 'unit-coverage', runId: 'run-reused' }), [])
+    assert.ok(laneResultProblems({ ...written.result, reusedFrom: { runId: 'run-x' } }).some((problem) => problem.includes('reusedFrom.headSha')))
+    assert.ok(laneResultProblems({ ...written.result, reuse: { key: 'short', files: 1 } }).some((problem) => problem.includes('reuse.key')))
+    const plain = writeLaneResult({
+      cwd: repo.dir,
+      gateId: 'browser',
+      runId: 'run-plain',
+      identity: laneIdentity(repo.dir),
+      command: COMMAND,
+      results: {},
+    })
+    assert.equal(Object.hasOwn(plain.result, 'reusedFrom'), false, 'a lane that ran carries no reuse record')
+    assert.equal(Object.hasOwn(plain.result, 'reuse'), false)
   } finally {
     repo.cleanup()
   }

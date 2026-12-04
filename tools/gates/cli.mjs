@@ -5,14 +5,16 @@
  * Usage:
  *   npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]
  *                          [--max <n>] [--skip <id,...>] [--dry-run]
- *                          [--commands-file <path>]
+ *                          [--commands-file <path>] [--no-reuse]
  *   npm run gates -- report --since <ref>
  *
  * The graph is validated before anything runs, so an invalid graph costs no
  * process. `--dry-run` prints the selected gates and their scheduler layers
  * without writing a ledger; `report` aggregates the ledgers written since one
- * git ref. Exit codes: 0 only when the verdict is `passed`, 1 when a gate failed
- * or a blocking gate was skipped, and 2 for a usage or graph error.
+ * git ref. `record` reuses passing channel results from an ancestor HEAD by
+ * default (PLAN-V0.4 §7 E6); `--no-reuse` forces every channel to run and also
+ * records no reuse keys. Exit codes: 0 only when the verdict is `passed`, 1 when
+ * a gate failed or a blocking gate was skipped, and 2 for a usage or graph error.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -26,7 +28,7 @@ const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const USAGE = [
   'usage: npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]',
   '                         [--max <n>] [--skip <id,...>] [--dry-run]',
-  '                         [--commands-file <path>]',
+  '                         [--commands-file <path>] [--no-reuse]',
   '       npm run gates -- report --since <ref>',
 ].join('\n')
 
@@ -49,6 +51,7 @@ export function parseGatesArgs(argv) {
       skip: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
       'commands-file': { type: 'string' },
+      'no-reuse': { type: 'boolean', default: false },
       since: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -64,7 +67,7 @@ export function parseGatesArgs(argv) {
     if (values.max !== undefined) throw new Error('report does not take --max')
     if (values.skip !== undefined) throw new Error('report does not take --skip')
     if (values['commands-file'] !== undefined) throw new Error('report does not take --commands-file')
-    if (values.affected || values['dry-run'] || values['no-fail-fast']) throw new Error('report takes no run flags')
+    if (values.affected || values['dry-run'] || values['no-fail-fast'] || values['no-reuse']) throw new Error('report takes no run flags')
     return { command: 'report', since: values.since }
   }
   if (mode === 'record' && values.affected) {
@@ -87,6 +90,7 @@ export function parseGatesArgs(argv) {
     skip,
     dryRun: values['dry-run'],
     commandsFile: values['commands-file'],
+    reuse: values['no-reuse'] ? false : undefined,
   }
 }
 
@@ -119,6 +123,7 @@ function printSummary(ledger, stdout) {
   for (const gate of ledger.gates) {
     stdout(`  ${gate.state.padEnd(12)} ${gate.id}${gate.skipReason === null ? '' : ` (${gate.skipReason})`}`)
   }
+  if (summary.reused.length > 0) stdout(`reused: ${summary.reused.join(', ')} — results taken from an ancestor run with unchanged inputs`)
   if (summary.skipped.length > 0) stdout(`skipped: ${summary.skipped.join(', ')} — the verdict does not count these as passed`)
   if (summary.notSelected.length > 0) stdout(`not-selected: ${summary.notSelected.join(', ')}`)
 }
@@ -155,15 +160,16 @@ function report({ since, cwd, stdout }) {
   for (const ledger of ledgers) {
     stdout(`  ${ledger.runId} ${ledger.mode} ${ledger.summary?.verdict} ${String(ledger.summary?.totalMs ?? '?')}ms`)
     for (const gate of ledger.gates ?? []) {
-      const entry = counts.get(gate.id) ?? { passed: 0, failed: 0, skipped: 0 }
+      const entry = counts.get(gate.id) ?? { passed: 0, reused: 0, failed: 0, skipped: 0 }
       if (gate.state === 'passed') entry.passed += 1
+      if (gate.state === 'reused') entry.reused += 1
       if (gate.state === 'failed') entry.failed += 1
       if (gate.state === 'skipped') entry.skipped += 1
       counts.set(gate.id, entry)
     }
   }
   for (const [id, entry] of [...counts].sort(([left], [right]) => left.localeCompare(right))) {
-    stdout(`  ${id}: ${String(entry.passed)} passed, ${String(entry.failed)} failed, ${String(entry.skipped)} skipped`)
+    stdout(`  ${id}: ${String(entry.passed)} passed, ${String(entry.reused)} reused, ${String(entry.failed)} failed, ${String(entry.skipped)} skipped`)
   }
   return 0
 }
@@ -227,6 +233,7 @@ export async function main(argv, options = {}) {
       affected,
       skip: parsed.skip,
       commandsFile: parsed.commandsFile,
+      reuse: parsed.reuse,
       argv,
       env: options.env,
       log: stdout,

@@ -11,6 +11,18 @@
  * Every `command`/`args` pair is one existing npm script, so a failing gate can
  * be reproduced by running that script by hand. `args` may contain `{base}` and
  * `{runId}`, replaced by the runner with the resolved base ref and this run's id.
+ *
+ * `inputs` owns the path globs that decide a channel's result (PLAN-V0.4 §7 E6).
+ * The record aggregate hashes their contents, not their mtimes, plus the build
+ * artifact and the toolchain versions, and reuses a passing result only when
+ * that whole key still matches. The list must include the channel's own runner
+ * script, so editing the runner is never mistaken for an unchanged input; the
+ * `gates-graph` guard proves that mechanically for every reusable gate.
+ *
+ * `reuse` is `'inputs'` for a channel whose result depends only on those files,
+ * and `'never'` for a channel that measures the live machine (`budget`), writes
+ * the evidence (`compose`), or merges the current run's artifacts (`layered`,
+ * `release-build`). An empty `inputs` list means the channel always reruns.
  */
 
 /**
@@ -47,6 +59,7 @@ const DEFAULTS = Object.freeze({
   exclusive: false,
   reach: Object.freeze([]),
   inputs: Object.freeze([]),
+  reuse: 'never',
   shards: 0,
   allowFailure: false,
   testGate: false,
@@ -75,7 +88,11 @@ function gate(id, label, spec) {
  * upstream fails or is skipped; `after` only orders and never propagates
  * failure. `reach` names the invariant reaches a gate covers, and an empty
  * `reach` marks a static gate that always runs. `inputs` are the path globs
- * that make a gate affected by a change (PLAN-V0.4 §4.6). `testGate` marks a
+ * that select the gate under `--affected` and decide whether its recorded
+ * result is still current (PLAN-V0.4 §4.6, §7 E6). `reuse` is `'inputs'` when a
+ * passing result may be reused while `inputs`, the build artifact, and the
+ * toolchain versions are unchanged, and `'never'` for a channel that measures
+ * the live machine or writes the current run's artifacts. `testGate` marks a
  * runner of tests, which may never declare `retries`; no gate declares retries
  * here because every gate that could see a remote transport failure is a test
  * gate. `shards` declares that a gate may be split; the runner still starts one
@@ -84,28 +101,38 @@ function gate(id, label, spec) {
  * today only `compose` prepares the record lanes that no channel script writes.
  */
 export const GATES = Object.freeze([
+  // `check` and `self-test` read the whole repository and finish in seconds;
+  // an empty `inputs` list means they always rerun rather than reason about a
+  // change set, and `reuse: 'never'` states that explicitly.
   gate('check', '文档、工作流与导出约定', { args: ['run', 'check'] }),
   gate('self-test', '守卫负向控制自测', { args: ['run', 'check:self-test'] }),
   gate('typecheck', 'TypeScript 类型检查', {
     args: ['run', 'typecheck'],
-    inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json'],
+    inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
+    reuse: 'inputs',
   }),
   gate('invariant-delta', '不变量目录回归', {
     args: ['run', 'invariant-delta', '--', '--base', '{base}'],
-    inputs: ['tests/acceptance/**', 'tools/invariant-*.mjs'],
+    // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
+    // must rerun the gate, so it stays in `inputs`. The gate always runs: its
+    // result depends on the `{base}` ref, which the reuse key does not carry.
+    inputs: ['tests/acceptance/**', 'tests/browser/manifest.json', 'tools/invariant-*.mjs', 'scripts/ci/invariant-delta.mjs', 'package.json'],
+    reuse: 'never',
   }),
   gate('unit-coverage', '单元覆盖率门禁', {
     args: ['run', 'test:coverage'],
     needs: ['build'],
     after: ['check', 'self-test', 'typecheck', 'invariant-delta'],
     reach: ['state'],
-    inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**'],
+    inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
+    reuse: 'inputs',
     testGate: true,
     releaseLane: 'unit',
   }),
   gate('build', '构建宿主与客户端', {
     args: ['run', 'build'],
-    inputs: ['src/**', 'scripts/build/**', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml'],
+    inputs: ['src/**', 'scripts/build/**', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
+    reuse: 'inputs',
     releaseLane: 'build',
   }),
   gate('host-smoke', '宿主冒烟', {
@@ -114,7 +141,8 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['cross-process'],
-    inputs: ['scripts/evidence/host-smoke.mjs', 'cordis.patch.yml', 'src/**'],
+    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/evidence/dsh-host-session.mjs', 'cordis.patch.yml', 'src/**', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
   }),
   gate('e2e', '无密钥端到端', {
@@ -122,7 +150,8 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['user-flow', 'cross-process'],
-    inputs: ['tests/e2e/**', 'scripts/evidence/e2e.mjs'],
+    inputs: ['tests/e2e/**', 'scripts/evidence/e2e.mjs', 'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
     releaseLane: 'keyless-e2e',
   }),
@@ -131,7 +160,8 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['model'],
-    inputs: ['tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs'],
+    inputs: ['tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
   }),
   gate('browser', '浏览器面板通道', {
@@ -139,7 +169,8 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['ui'],
-    inputs: ['src/client/**', 'tests/browser/**', 'scripts/evidence/browser-panel.mjs'],
+    inputs: ['src/client/**', 'tests/browser/**', 'tests/e2e/**', 'scripts/evidence/browser-panel.mjs', 'scripts/evidence/ui-capture.mjs', 'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
     releaseLane: 'browser',
   }),
@@ -148,7 +179,11 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'live',
     reach: ['model'],
-    inputs: ['tests/e2e/scenarios/live-*.mjs'],
+    // The model id is not a file: the reuse key adds `DEEPSEEK_MODE` and
+    // `DEEPSEEK_MODE_LEVEL` (see `record-lanes.mjs`). The prompt, tool schema,
+    // and transcript inputs are files and stay in `inputs`.
+    inputs: ['tests/e2e/**', 'scripts/evidence/e2e.mjs', 'tests/acceptance/transcripts/**', 'tests/guards/tool-schema-budget.test.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
     releaseLane: 'live',
   }),
@@ -158,7 +193,10 @@ export const GATES = Object.freeze([
     resource: 'host',
     exclusive: true,
     reach: ['nonfunctional'],
-    inputs: ['scripts/evidence/budget.mjs', 'tests/e2e/**'],
+    // A latency measurement is a statement about this machine at this moment;
+    // it is never reused, even when every input file is unchanged.
+    inputs: ['scripts/evidence/budget.mjs', 'scripts/evidence/dsh-host-session.mjs', 'tests/e2e/**', 'tests/acceptance/invariants.json', 'package.json'],
+    reuse: 'never',
     testGate: true,
     releaseLane: 'budget',
   }),
@@ -167,7 +205,11 @@ export const GATES = Object.freeze([
     after: ['build'],
     resource: 'host',
     shards: 2,
-    inputs: ['tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs'],
+    // The runner refuses to reuse this lane after any `tests/**` change, not
+    // only a change inside these globs: a mutated test elsewhere can change the
+    // controls' meaning.
+    inputs: ['tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs', 'tests/acceptance/invariants.json', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
     releaseLane: 'negative',
   }),
@@ -175,16 +217,22 @@ export const GATES = Object.freeze([
     args: ['run', 'reproduce'],
     after: ['build'],
     resource: 'host',
-    inputs: ['tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json'],
+    inputs: ['tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json', 'tests/browser/**', 'tests/acceptance/invariants.json', 'package.json'],
+    reuse: 'inputs',
     testGate: true,
     releaseLane: 'reproduction',
   }),
+  // `release-build` rebuilds `lib/` in release mode, so it always runs; the
+  // measurement build it reuses is keyed by the artifact it measured.
   gate('release-build', '发布构建（去 sourcemap）', {
     args: ['run', 'build'],
     env: { DSH_COWORK_SOURCEMAP: '0' },
     needs: ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'live', 'budget', 'negative', 'reproduce'],
     exclusive: true,
+    reuse: 'never',
   }),
+  // `layered` merges the coverage sidecars of this run, so it never reuses a
+  // previous result and declares no inputs.
   gate('layered', '分层覆盖率合并', {
     args: ['run', 'test:coverage:layered', '--', '--base', '{base}'],
     needs: ['unit-coverage', 'browser'],

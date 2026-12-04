@@ -23,7 +23,9 @@ import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/ev
  * A fixture repository proves that lane results rebuild the legacy
  * `release.json` shape and pass the structure gate; the CLI proves that a
  * missing lane and mismatched identities are non-zero refusals that write
- * nothing.
+ * nothing. The reuse tests prove that a lane copied from an ancestor run keeps
+ * its `reusedFrom` record on every command row and that an incomplete record is
+ * refused instead of written.
  */
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -250,6 +252,101 @@ test('requiredLanes adds transcripts only when a passing check cites one', () =>
     negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
   })
   assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'transcripts'])
+})
+
+
+/** The provenance a reused lane and its command rows carry. */
+const REUSED = Object.freeze({
+  runId: 'run-2026-12-03-origin',
+  headSha: 'e'.repeat(40),
+  gateId: 'e2e',
+})
+
+test('compose writes reusedFrom on every command row of a reused lane', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    lanes.set('e2e', { ...lanes.get('e2e'), reusedFrom: REUSED })
+    const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    const e2eRow = report.commands.find((row) => row.command.includes('scripts/evidence/e2e.mjs'))
+    assert.deepEqual(e2eRow.reusedFrom, REUSED)
+    const otherRow = report.commands.find((row) => row.command.includes('browser-panel.mjs'))
+    assert.equal(Object.hasOwn(otherRow, 'reusedFrom'), false, 'a lane that ran must not claim a reuse record')
+    assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
+    const written = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    assert.deepEqual(written.commands, report.commands)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('a lane-level reuse record reaches the derived unit rows through their own record', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    const reused = { runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId: 'unit-coverage' }
+    lanes.set('unit', {
+      ...lanes.get('unit'),
+      reusedFrom: reused,
+      results: {
+        ...lanes.get('unit').results,
+        commands: lanes.get('unit').results.commands.map((row) => ({ ...row, reusedFrom: reused })),
+      },
+    })
+    const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    const unitRows = report.commands.filter((row) => row.command.startsWith('node --test'))
+    assert.ok(unitRows.length > 0)
+    for (const row of unitRows) assert.deepEqual(row.reusedFrom, reused)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('an incomplete reuse record is refused before composing', async () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'e2e.json')
+    const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
+    lane.reusedFrom = { runId: 'run-2026-12-03-origin', gateId: 'e2e' }
+    writeFileSync(lanePath, `${JSON.stringify(lane, null, 2)}\n`)
+    await assert.rejects(
+      composeReleaseEvidence({
+        cwd: fixture.dir,
+        runId: fixture.runId,
+        outPath: 'tests/acceptance/evidence/release.json',
+        pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+        hostVersion: () => 'dsh-fixture',
+        catalogDigest: async () => 'd'.repeat(64),
+        log: () => {},
+      }),
+      /lane e2e: reusedFrom\.headSha must be a full commit SHA/u,
+    )
+    assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false, 'the refusal writes no report')
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    assert.ok(laneRunProblems({ lanes, runId: fixture.runId, required: REQUIRED_LANES })
+      .some((problem) => problem.includes('reusedFrom.headSha')))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('an invalid nested command reuse record is refused', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    const unit = lanes.get('unit')
+    lanes.set('unit', {
+      ...unit,
+      results: {
+        ...unit.results,
+        commands: [{ ...unit.results.commands[0], reusedFrom: { runId: 'run-x' } }],
+      },
+    })
+    assert.ok(laneRunProblems({ lanes, runId: fixture.runId, required: REQUIRED_LANES })
+      .some((problem) => problem.includes('results.commands[0]: reusedFrom.headSha')))
+  } finally {
+    fixture.cleanup()
+  }
 })
 
 /**

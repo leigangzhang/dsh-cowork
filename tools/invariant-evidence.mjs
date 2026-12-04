@@ -10,8 +10,18 @@
  *
  * This module is pure: the caller supplies the parsed files and the git/artifact
  * facts, so the CLI and the tests judge the same rules.
+ *
+ * Beyond the V0.3 contract, a command row may carry
+ * `reusedFrom: { runId, headSha, gateId }` (PLAN-V0.4 §7 E6): the result came
+ * from an ancestor run. Structure checks the record's shape; the freshness
+ * check additionally requires every path changed between that HEAD and the
+ * current HEAD to stay outside the gate's declared `inputs`, and calls the
+ * channel stale otherwise. That check is an increment on top of V0.3 G3, not a
+ * replacement for it.
  */
 
+import { reusedFromProblems } from '../scripts/evidence/lane-result.mjs'
+import { patternMatches } from './doc-gate-engine.mjs'
 import { rule, ruleProblems } from './invariant-rules.mjs'
 
 const SHA = /^[0-9a-f]{40}$/
@@ -270,6 +280,9 @@ function commandRowProblems(command, index) {
     ...fields
       .filter((field) => typeof command?.[field] !== 'string' || command[field].trim() === '')
       .map((field) => `${where}.${field} must be a non-empty string`),
+    ...(command?.reusedFrom === undefined
+      ? []
+      : reusedFromProblems(command.reusedFrom).map((problem) => `${where}.${problem}`)),
   ]
 }
 
@@ -808,6 +821,63 @@ function freshnessProblems({ report, headSha, headAncestor, changedPathsSinceHea
     const offending = changedPathsSinceHead.filter((path) => !isEvidenceOnlyPath(path))
     if (offending.length > 0) {
       problems.push(`release.json: runtime files changed after the recorded head: ${offending.join(', ')}; re-record the evidence`)
+    }
+  }
+  return problems
+}
+
+/**
+ * The reuse records whose original HEAD no longer explains the current tree.
+ *
+ * For every command row with `reusedFrom`, the paths changed between the
+ * recorded HEAD and the current HEAD must stay outside the gate's declared
+ * `inputs`. An intersecting path makes that channel stale: the evidence claims
+ * a result the current tree no longer supports. An unknown gate, a gate with no
+ * declared inputs, and a HEAD that is not an ancestor all fail closed.
+ *
+ * @param {object} input
+ * @param {object} input.report Parsed release evidence.
+ * @param {Map<string, string[]>} input.gateInputs Gate id to its declared input globs.
+ * @param {string} input.headSha Current HEAD.
+ * @param {(priorHead: string) => boolean} input.isAncestor Whether a reused HEAD is HEAD or an ancestor.
+ * @param {(priorHead: string) => string[]|null} input.changedPathsBetween Paths changed since a reused HEAD, or null when git cannot answer.
+ * @returns {string[]} Violations.
+ */
+export function reuseFreshnessProblems({ report, gateInputs, headSha, isAncestor, changedPathsBetween }) {
+  const commands = Array.isArray(report?.commands) ? report.commands : []
+  const problems = []
+  for (const [index, command] of commands.entries()) {
+    const reused = command?.reusedFrom
+    if (reused === undefined) continue
+    const where = `release.json: commands[${index}] (gate ${String(reused?.gateId)})`
+    const shape = reusedFromProblems(reused)
+    if (shape.length > 0) {
+      problems.push(...shape.map((problem) => `${where}: ${problem}`))
+      continue
+    }
+    const inputs = gateInputs.get(reused.gateId)
+    if (inputs === undefined) {
+      problems.push(`${where} was reused from run ${reused.runId}, but the gate graph does not declare that gate`)
+      continue
+    }
+    if (inputs.length === 0) {
+      problems.push(`${where} was reused from run ${reused.runId}, but the gate declares no inputs so its result cannot be checked for staleness`)
+      continue
+    }
+    if (reused.headSha !== headSha) {
+      if (!isAncestor(reused.headSha)) {
+        problems.push(`${where} was reused from HEAD ${reused.headSha}, which is not an ancestor of the current HEAD ${headSha}`)
+        continue
+      }
+      const changed = changedPathsBetween(reused.headSha)
+      if (changed === null) {
+        problems.push(`${where} was reused from HEAD ${reused.headSha}, but the changed paths to the current HEAD ${headSha} are unreadable`)
+        continue
+      }
+      const offending = changed.filter((path) => inputs.some((pattern) => patternMatches(pattern, path)))
+      if (offending.length > 0) {
+        problems.push(`${where} is stale: it was reused from HEAD ${reused.headSha} at run ${reused.runId}, but paths changed up to the current HEAD ${headSha} intersect its inputs: ${offending.join(', ')}`)
+      }
     }
   }
   return problems

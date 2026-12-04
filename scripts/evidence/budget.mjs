@@ -143,6 +143,10 @@ function delay(ms) {
  * The bounded load wait a measurement uses. `BUDGET_LOAD_WAIT_MS` is a
  * test-only override and may only shorten the production bound.
  *
+ * An empty or whitespace-only value means "not set" (KI-89): `Number('')` is
+ * 0, which would otherwise turn a bounded wait into no wait at all. Every other
+ * non-integer or out-of-range value still fails loudly.
+ *
  * @param {NodeJS.ProcessEnv} [env] Environment to read.
  * @returns {number} Wait bound in milliseconds.
  * @throws {Error} When the override is not an integer inside the production bound.
@@ -150,7 +154,9 @@ function delay(ms) {
 export function loadWaitTimeout(env = process.env) {
   const raw = env.BUDGET_LOAD_WAIT_MS
   if (raw === undefined) return LOAD_WAIT_TIMEOUT_MS
-  const timeoutMs = Number(raw)
+  const trimmed = raw.trim()
+  if (trimmed === '') return LOAD_WAIT_TIMEOUT_MS
+  const timeoutMs = Number(trimmed)
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > LOAD_WAIT_TIMEOUT_MS) {
     throw new Error(`BUDGET_LOAD_WAIT_MS must be an integer between 0 and ${String(LOAD_WAIT_TIMEOUT_MS)}`)
   }
