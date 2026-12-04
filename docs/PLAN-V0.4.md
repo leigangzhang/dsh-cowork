@@ -270,14 +270,14 @@ flowchart LR
 
 1. 一个波次内的步骤从同一个 `main` HEAD 开工，各用独立 worktree `.dsh-cowork/wt/e<N>`。
 2. 合并顺序以本表为准；不得临时改变，改变需要用户确认。
-3. 后合并的步骤在前一个合并后 rebase，跑 `pr`，再做唯一一次 `record`（降载期按 §6.4）；rebase 前已评审的，只对新差异做 delta 评审。
+3. 后合并的步骤先 merge `origin/main`（不 rebase），重跑 `gates pr`，再做唯一一次 `record`（降载期按 §6.4）；已评审的只对新差异做 delta 评审。
 4. 下一波次只有在本波次全部合并且 `main` 绿之后开始。
 5. 任何波次都可以退化为串行（按合并顺序执行）。
 6. 是否建团队由 §6.5 决定；允许并行不等于必须建团队。
 
 ### 6.3 文件所有权
 
-同一波次内，下列“主要路径”不得重叠。共享登记文件（`package.json` 的 `scripts`、`docs/README.md`、`docs/KNOWN_ISSUES.md`、`docs/handoff/README.md`）允许并行追加，由后合并者在 rebase 时解决。
+同一波次内，下列“主要路径”不得重叠。共享登记文件（`package.json` 的 `scripts`、`docs/README.md`、`docs/KNOWN_ISSUES.md`、`docs/handoff/README.md`）允许并行追加，由后合并者在合并时解决。
 
 | 步骤 | 主要路径 |
 |---|---|
