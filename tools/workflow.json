@@ -576,7 +576,7 @@
         "## 并行与合并顺序"
       ],
       "minBodyLines": 1,
-      "why": "PLAN-V0.4 §4.4: a V0.4 step's handoff must state its wave, the steps it runs beside, file ownership, the merge order, and when the later merger records evidence; otherwise the parallel plan drifts with the session."
+      "why": "PLAN-V0.4 §4.4: historical V0.4 handoff files (pre-R1) must keep their wave, parallel steps, file ownership, and merge order. R1 no longer writes new ones; current merge order lives in §6.2."
     },
     {
       "id": "engineering-result-metrics",
@@ -588,7 +588,7 @@
         "## 交付度量"
       ],
       "minBodyLines": 1,
-      "why": "PLAN-V0.4 §4.4 and G8: a V0.4 step's result must record the delivery metrics against the §2.1 baseline, or the efficiency goal cannot be checked."
+      "why": "PLAN-V0.4 §4.4 and G8: historical V0.4 result files (pre-R1) must keep their delivery metrics against the §2.1 baseline. R1 records metrics in the reduced-load ledger instead."
     },
     {
       "id": "postmortem-template",

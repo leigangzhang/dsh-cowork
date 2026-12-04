@@ -104,7 +104,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 
 ### G9. 交付经济性
 
-- `## 交付度量` 附 `session:cost` 输出；团队只按 §6.5 使用，成员一个实现任务加一次修复后轮换。
+- 交付台账（§4.4）附 `session:cost` 输出；团队只按 §6.5 使用，成员一个实现任务加一次修复后轮换。
 - 成员报完成前已跑过当期轻量集（R2 后含 code-health）；验证者不重跑同一 HEAD 上已有结果的重负载通道；重负载经同一把机器锁排队（E14）。
 
 ### G10. 降载期可逆
@@ -186,7 +186,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 
 ### 4.8 交付成本度量
 
-`npm run session:cost -- --team <name>` 或 `-- --session <id> ...`：读取 `~/.dsh/storages/session_projcache/sessions/<id>.json`（`DSH_PROJCACHE_DIR` 可覆盖）的 `tokenUsage.totals`、`sessionStats.steps`、`contextPressure.pressureTokens`；`--team` 从 `.agent-teams/[archive/]<team>/team.json` 取会话 id。输出每个会话的 token、步数、平均每步上下文与合计，可直接粘贴进 `## 交付度量`。只读数值字段；缺文件标 `missing`，不按 0 计。
+`npm run session:cost -- --team <name>` 或 `-- --session <id> ...`：读取 `~/.dsh/storages/session_projcache/sessions/<id>.json`（`DSH_PROJCACHE_DIR` 可覆盖）的 `tokenUsage.totals`、`sessionStats.steps`、`contextPressure.pressureTokens`；`--team` 从 `.agent-teams/[archive/]<team>/team.json` 取会话 id。输出每个会话的 token、步数、平均每步上下文与合计，可直接粘贴进交付台账（§4.4）。只读数值字段；缺文件标 `missing`，不按 0 计。
 
 ## 5. 步骤总表
 
@@ -402,7 +402,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 - `decideGate` 测试：core-only 无 heavy 通过；非 core-only 无 heavy 失败。
 - 每晚 workflow 的失败路径会创建或更新 issue（workflow 测试中用替身 `gh`）。
 - 没有 heavy 状态的 tag 发布失败（workflow 测试）。
-- 交付台账给出前后时长；core-only PR 没有缩短时，按提案回退 `publish-gate` 的豁免（保留每晚 heavy）。
+- 交付台账给出前后时长；core-only PR 没有缩短时，按本 PR 写明的回退方式回退 `publish-gate` 的豁免（保留每晚 heavy）。
 
 ### E8. 数字棘轮
 
@@ -516,7 +516,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 6. 高敏感步骤在合并前停下，等待用户明确批准；并行波次中按 §6.2 的顺序合并。
 7. 不写结果文件。遗留问题当步解决，解决不了的登记 KNOWN_ISSUES 并写明归属阶段；度量写入交付台账（§4.4）。
 8. 本波次全部合并且 `main` 绿后，才开始下一波次。
-9. 降载期内第 3–5 条的 `pr` 换成 §6.4 轻量集（R1 后为 `gates pr`），R1 前不做 `record`；`## 交付度量` 附 `session:cost` 输出。
+9. 降载期内第 3–5 条的 `pr` 换成 §6.4 轻量集（R1 后为 `gates pr`），R1 前不做 `record`；交付台账附 `session:cost` 输出（§4.4）。
 
 ## 9. 最终检查集
 
@@ -537,7 +537,7 @@ npm run change-scope -- --base <verified-base>
 - `gates record` 的账本中每个通道恰好运行一次或被合法复用，`budget` 未被复用，两个宿主版本都有记录；
 - `heavy.yml`、`heavy-contract.mjs`、`release-gate.mjs`、`workflow.json`、`pre-push-checks`、`docs/testing.md` 都引用门禁图，没有手抄的命令清单；
 - §2.1 的每个指标在交付台账中有前后对比；未达标项写明原因和下一步。
-- 降载开关全部恢复，`gh variable list` 与 `gh workflow list --all` 的输出写进最后一份结果；各步 token 与 §2.1 目标对比成表。
+- 降载开关全部恢复，`gh variable list` 与 `gh workflow list --all` 的输出写进交付台账；各步 token 与 §2.1 目标对比成表。
 
 缺失宿主、Chromium、密钥或任何阻塞通道时，不得写“通过”；写 `blocked` 并在发布报告中列出。
 

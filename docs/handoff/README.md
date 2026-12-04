@@ -12,7 +12,7 @@
 
 ## V0.4 工程步骤（E1–E16，2026-12-03）
 
-V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。每一步写一对记录：交接必须含 `## 并行与合并顺序`（波次、并行步骤、文件所有权、合并顺序、后合并者的证据录制时机），结果必须含 `## 交付度量`（完整录制次数及原因、等待方式、评审轮次、可合并耗时、与 §2.1 基线的对比）。两节由 [tools/workflow.json](../../tools/workflow.json) 的 `required-sections` 检查强制，缺失或正文为空时 `npm run check` 变红。同一波次中尚未合并的步骤登记文件名，文件合入后补链接。
+V0.4 的步骤与波次由 [PLAN-V0.4](../PLAN-V0.4.md) 拥有。R1 起不再按步写交接/结果对：任务契约写在会话提示或团队任务里，合并顺序以 PLAN-V0.4 §6.2 为准，交付度量写入[降载期交接](ENGINEERING_REDUCED_LOAD_HANDOFF.md)的 `## 交付台账`，遗留问题登记 [KNOWN_ISSUES](../KNOWN_ISSUES.md)。下表既有文件保留为历史；[tools/workflow.json](../../tools/workflow.json) 的 `required-sections` 只校验已存在的 `ENGINEERING_E*` 文件，不要求为新步骤新增文件。
 
 | 范围 | 记录 |
 |---|---|

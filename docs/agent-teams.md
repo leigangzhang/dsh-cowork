@@ -66,8 +66,8 @@ Verification depends on `integration-ready`. The verifier does not re-run a heav
 
 The captain reads task outputs and the PR, not source files or long logs. Keep one background `gh pr checks --watch` per PR and no stacked polling loops. Do not acknowledge progress messages; act only on blockers, failures, terminal completions, or user requests.
 
-
 Leftover issues are fixed in the same session when they are inside the task's scope. A member reports any leftover it cannot fix; the captain records each one in [KNOWN_ISSUES](KNOWN_ISSUES.md) with the owning stage and an exit condition. Do not write per-step handoff, result, or decision-note files, and do not move leftovers into the PR description.
+
 ## Heavy commands
 
 Heavy commands queue through the machine lock instead of competing for the same host. Prefer the npm scripts, which already wrap the owning command with `node scripts/dev/heavy-lock.mjs -- <command>`; when invoking the runner directly, use the same lock. After R2, pushing an `agent/**` branch triggers Heavy, so do not push during another member's recording window.
