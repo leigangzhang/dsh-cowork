@@ -22,6 +22,16 @@
  * the completed gate records, the build/unit/budget lanes no channel script
  * writes. This module never calls `process.exit`; `tools/gates/cli.mjs` maps the
  * verdict to an exit code.
+ *
+ * In `record` mode the runner also reuses a passing channel result from an
+ * ancestor HEAD when its reuse key still matches (PLAN-V0.4 §7 E6): the same
+ * gate id, input content digest, build artifact digest, and DSH/Node/model
+ * versions. `tools/gates/record-lanes.mjs` owns the key and the candidate
+ * rules; the runner owns when the decision is made, records `state: 'reused'`
+ * with `reusedFrom: { runId, headSha }`, and copies the lane into the current
+ * run. `budget` and the other `reuse: 'never'` gates always run. A clean `pr`
+ * or `heavy` run records the same keys without reusing, so a later `record`
+ * on that HEAD takes their passing lanes instead of running them again.
  */
 
 import { spawn } from 'node:child_process'
@@ -32,11 +42,21 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectChangeScope } from '../../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
+import { buildArtifactSha256 } from '../../scripts/evidence/lane-result.mjs'
 import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
 import { defaultFailFast } from './graph.mjs'
-import { budgetReportPath, deriveRecordLanes } from './record-lanes.mjs'
+import {
+  budgetReportPath,
+  createReuseContext,
+  deriveRecordLanes,
+  findReusedGate,
+  repositoryFiles,
+  reuseKeyOf,
+  reuseVersions,
+  writeReusedLane,
+} from './record-lanes.mjs'
 
 /** Ledger format version; bump on an incompatible field change. */
 const FORMAT_VERSION = 1
@@ -44,7 +64,10 @@ const DEFAULT_MAX_GATES = 6
 const DEFAULT_LOCK_WAIT_SECONDS = 3600
 const KILL_GRACE_MS = 500
 /** States a gate never leaves. */
-const TERMINAL = new Set(['passed', 'failed', 'skipped', 'not-selected'])
+const TERMINAL = new Set(['passed', 'failed', 'skipped', 'not-selected', 'reused'])
+
+/** States that satisfy a `needs` dependency: a reused result passed too. */
+const PASSING = new Set(['passed', 'reused'])
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const LOCK_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock.mjs', import.meta.url))
 /**
@@ -138,6 +161,21 @@ function gateProblems(gate, index, ctx) {
     problems.push(`${label} reach must list values from ${REACH.join('|')}`)
   }
   if (!isStringArray(gate.inputs)) problems.push(`${label} inputs must be an array of globs`)
+  else for (const pattern of gate.inputs) {
+    if (pattern.trim() === '' || pattern.startsWith('/') || pattern.includes('\\') || pattern.split('/').includes('..')) {
+      problems.push(`${label} input ${JSON.stringify(pattern)} must be a repo-relative POSIX glob`)
+    }
+  }
+  const reuse = gate.reuse === undefined ? 'never' : gate.reuse
+  if (reuse !== 'never' && reuse !== 'inputs') problems.push(`${label} reuse must be "never" or "inputs"`)
+  if (reuse === 'inputs') {
+    if (!isStringArray(gate.inputs) || gate.inputs.length === 0) {
+      problems.push(`${label} is reusable but declares no inputs; list its input globs or set reuse to "never"`)
+    }
+    if (gate.exclusive === true) {
+      problems.push(`${label} is exclusive and must not be reusable; an exclusive gate measures the current machine`)
+    }
+  }
   if (!Number.isSafeInteger(gate.shards) || gate.shards < 0) problems.push(`${label} shards must be a non-negative integer`)
   if (typeof gate.allowFailure !== 'boolean') problems.push(`${label} allowFailure must be a boolean`)
   if (typeof gate.testGate !== 'boolean') problems.push(`${label} testGate must be a boolean`)
@@ -508,6 +546,13 @@ function killGroup(pid, signal) {
  * @param {import('node:child_process').StdioOptions} [options.stdio] Gate stdio.
  * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
  *   rows in aggregate order after each run (the heavy workflow's publisher input).
+ * @param {boolean} [options.reuse] Reuse passing channel results; defaults to on
+ *   for `record` and off for every other aggregate. A clean `pr`/`heavy` run
+ *   still records reuse keys unless reuse is explicitly disabled, so its
+ *   passing lanes can serve a later `record` on the same HEAD.
+ * @param {{nodeVersion: string, dshVersion: string|null, modelVersion: string|null}} [options.versions]
+ *   Toolchain versions for the reuse key; defaults to `process.version`,
+ *   `dsh --version`, and the live model environment.
  * @param {(line: string) => void} [options.log] Progress sink.
  * @returns {Promise<{ledger: object, ledgerPath: string, exitCode: number}>} Ledger and verdict.
  */
@@ -533,6 +578,29 @@ export async function runGates(options) {
   const identity = collectIdentity(cwd, base)
   const startedMs = Date.now()
   const startedAt = new Date(startedMs).toISOString()
+  // Reuse is a record-mode decision: only that aggregate assembles evidence
+  // from the lanes it produces, and only it may claim an unchanged channel.
+  // `pr` and `heavy` still record the keys of the channels they run, so a
+  // later `record` on the same HEAD reuses their passing results instead of
+  // running the same channel twice. A dirty tree records nothing: its lanes
+  // are not measured on a tree a later run could claim.
+  const clean = identity.porcelain.length === 0
+  const reuseEnabled = options.reuse ?? mode === 'record'
+  const keysRequested = options.reuse ?? (mode === 'record' || mode === 'pr' || mode === 'heavy')
+  const reuseContext = keysRequested && clean && selection.gates.some((gate) => gate.reuse === 'inputs')
+    ? createReuseContext({
+        cwd,
+        headSha: identity.headSha,
+        clean,
+        artifactSha256: buildArtifactSha256(cwd),
+        versions: options.versions ?? reuseVersions({ env }),
+        ledgers: readLedgers(ledgerDir),
+        graph,
+      })
+    : null
+  if (reuseContext !== null) reuseContext.fileList = repositoryFiles(cwd)
+  /** Reuse keys computed for this run, cached so a rerun decision is not rehashed. */
+  const reuseKeys = new Map()
   const selectedIds = new Set(selection.gates.map((gate) => gate.id))
   const skippedByUser = new Set(selection.skippedByUser)
   /** Gates the run owns at all: a user-skipped gate still propagates to `needs`. */
@@ -547,6 +615,9 @@ export async function runGates(options) {
     queueMs: null,
     skipReason: null,
     reusedFrom: null,
+    command: null,
+    reuseKey: null,
+    artifactSha256: null,
     attempts: 0,
   }]))
   const readyAt = new Map()
@@ -588,12 +659,12 @@ export async function runGates(options) {
     log(`SKIP ${id} (user skip)`)
   }
 
-  const needsSatisfied = (gate) => gate.needs.every((id) => !participates(id) || records.get(id).state === 'passed')
+  const needsSatisfied = (gate) => gate.needs.every((id) => !participates(id) || PASSING.has(records.get(id).state))
   const needsBlocker = (gate) => {
     for (const id of gate.needs) {
       if (!participates(id)) continue
       const upstream = records.get(id)
-      if (upstream.state === 'passed') continue
+      if (PASSING.has(upstream.state)) continue
       return TERMINAL.has(upstream.state) ? upstream : null
     }
     return null
@@ -627,6 +698,73 @@ export async function runGates(options) {
       },
     ).then(() => undefined)
   }
+  /**
+   * The reuse key of one gate for this run, cached until the build artifact
+   * changes. Null when the run does not reuse results.
+   */
+  const reuseKeyFor = (gate) => {
+    if (reuseContext === null) return null
+    const cached = reuseKeys.get(gate.id)
+    if (cached !== undefined) return cached
+    const artifactDependent = reuseContext.artifactDependent.has(gate.id)
+    const key = reuseKeyOf({
+      gate,
+      cwd,
+      artifactSha256: artifactDependent ? reuseContext.artifactSha256 : null,
+      versions: reuseContext.versions,
+      digestCache: reuseContext.digestCache,
+      files: reuseContext.fileList,
+    })
+    reuseKeys.set(gate.id, key)
+    return key
+  }
+  /**
+   * Reuse one gate's result from an ancestor run, or return false and let the
+   * gate run. The copied lane lands in this run's lane directory before the
+   * ledger records the decision, so a lane-write failure reruns the gate.
+   */
+  const tryReuseGate = (gate) => {
+    if (!reuseEnabled || reuseContext === null || gate.reuse !== 'inputs') return false
+    const decision = findReusedGate({ gate, context: reuseContext, key: reuseKeyFor(gate) })
+    if (!decision.reused) return false
+    const finishedAt = nowIso()
+    const artifactDependent = reuseContext.artifactDependent.has(gate.id)
+    let lane = null
+    try {
+      lane = writeReusedLane({
+        cwd,
+        runId,
+        gateId: gate.id,
+        reusedFrom: decision.reusedFrom,
+        key: decision.key,
+        lane: decision.lane,
+        headSha: identity.headSha,
+        diffSha256: identity.diffSha256,
+      })
+    } catch (error) {
+      log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
+      return false
+    }
+    const record = records.get(gate.id)
+    Object.assign(record, {
+      state: 'reused',
+      exitCode: 0,
+      startedAt: finishedAt,
+      finishedAt,
+      durationMs: 0,
+      queueMs: 0,
+      reusedFrom: decision.reusedFrom,
+      command: decision.command,
+      reuseKey: decision.key.key,
+      artifactSha256: artifactDependent ? reuseContext.artifactSha256 : null,
+    })
+    pending.splice(pending.indexOf(gate), 1)
+    gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
+    commandResults.set(gate.id, 0)
+    writeCommandResults()
+    log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
+    return true
+  }
   const startGate = (gate) => {
     const record = records.get(gate.id)
     record.attempts += 1
@@ -638,6 +776,10 @@ export async function runGates(options) {
     const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
     const childEnv = { ...env, ...gate.env, DSH_GATE_RUN: runId }
     if (lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
+    if (reuseContext !== null && gate.reuse === 'inputs') {
+      record.reuseKey = reuseKeyFor(gate)?.key ?? null
+      record.artifactSha256 = reuseContext.artifactDependent.has(gate.id) ? reuseContext.artifactSha256 : null
+    }
     const child = spawn(gate.command, args, { cwd, env: childEnv, detached: true, stdio })
     const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined }
     entry.settled = new Promise((resolveExit) => {
@@ -674,6 +816,12 @@ export async function runGates(options) {
     record.exitCode = entry.result.code
     record.finishedAt = nowIso()
     record.durationMs = Date.now() - entry.startedAtMs
+    record.command = {
+      command: entry.commandLine,
+      exitCode: entry.result.code,
+      startedAt: record.startedAt,
+      finishedAt: record.finishedAt,
+    }
     gateCommands.set(entry.gate.id, {
       id: entry.gate.id,
       command: entry.commandLine,
@@ -681,6 +829,14 @@ export async function runGates(options) {
       startedAt: record.startedAt,
       finishedAt: record.finishedAt,
     })
+    // The measurement build's artifact is the input of every later lane's
+    // reuse key: record its digest and re-key the build itself with it.
+    if (entry.result.code === 0 && entry.gate.id === 'build' && reuseContext !== null) {
+      reuseContext.artifactSha256 = buildArtifactSha256(cwd)
+      reuseKeys.delete('build')
+      record.reuseKey = reuseKeyFor(entry.gate)?.key ?? null
+      record.artifactSha256 = reuseContext.artifactSha256
+    }
     if (!entry.interrupted) {
       commandResults.set(entry.gate.id, entry.result.code)
       writeCommandResults()
@@ -734,6 +890,15 @@ export async function runGates(options) {
         }
       }
       for (const gate of pending) if (!readyAt.has(gate.id) && needsSatisfied(gate) && afterSettled(gate)) readyAt.set(gate.id, Date.now())
+      // Reuse is an instant decision, not a running gate: resolve it before
+      // the concurrency caps so it never waits for a host slot or the lock.
+      if (reuseContext !== null) {
+        for (const gate of [...pending]) {
+          if (stopReason !== null) continue
+          if (!needsSatisfied(gate) || !afterSettled(gate)) continue
+          tryReuseGate(gate)
+        }
+      }
       for (const gate of [...pending]) {
         if (running.size >= max) break
         if (!needsSatisfied(gate) || !afterSettled(gate)) continue
@@ -768,6 +933,9 @@ export async function runGates(options) {
       queueMs: record.queueMs,
       skipReason: record.skipReason,
       reusedFrom: record.reusedFrom,
+      command: record.command,
+      reuseKey: record.reuseKey,
+      artifactSha256: record.artifactSha256,
       attempts: record.attempts,
     }
   })
@@ -800,6 +968,7 @@ export async function runGates(options) {
       criticalPath: criticalPathOf(selection.gates, durations),
       resources: resourceBusyMs(graph, selection.gates, durations),
       passed: ledgerGates.filter((gate) => gate.state === 'passed').map((gate) => gate.id),
+      reused: ledgerGates.filter((gate) => gate.state === 'reused').map((gate) => gate.id),
       failed: failed.map((gate) => gate.id),
       skipped: skipped.map((gate) => gate.id),
       notSelected: notSelected.map((gate) => gate.id),

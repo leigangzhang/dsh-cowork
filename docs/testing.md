@@ -66,7 +66,9 @@ Every owner-mapped unit module must reach 100% lines; debt is empty and a stale 
 
 The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible ([coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins it).
 
-`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing `coverage/unit.*` and `coverage/browser.*` reports without rerunning a lane or rebuilding `lib/`. The heavy aggregate sets `DSH_COVERAGE_MERGE_ONLY=1`, so its layered gate merges the `browser` gate and the CI unit lane instead of rerunning either.
+`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing `coverage/unit.*` and `coverage/browser.*` reports without rerunning a lane or rebuilding `lib/`. `pr`, `record`, and `heavy` set `DSH_COVERAGE_MERGE_ONLY=1`, so their layered gate merges the `unit-coverage` and `browser` gates instead of rerunning either.
+
+`record` replay time is the ledger's `summary.totalMs`; it reruns `build` (release-build's `lib/` is the starting artifact), static gates, `typecheck`, `unit-coverage`, `layered`, `negative`, `budget`, `release-build`, and `compose`; host lanes reuse, `transcripts` reruns; keep `coverage/` sidecars.
 
 `lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; no hash detects a stale build.
 
