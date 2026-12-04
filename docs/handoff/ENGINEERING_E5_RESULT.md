@@ -50,11 +50,38 @@
 - 在临时副本把 `tools/workflow.json` 的 `source.evidence` 改为 `gates:nowhere`，`node tools/check-invariants.mjs` exitCode 1，报 `names unknown aggregate nowhere`；改为 `gates:pr/no-such-gate` 同样 exitCode 1，报 `names unknown gate no-such-gate`。
 - `npm run check:self-test` 的合成反例证明未知聚合、未知 gate、漏聚合名都会变红（`project-rules: 50 negative controls`）。
 
+### Heavy 验证窗口（2026-12-04）
+
+窗口由队长执行一次（用户批准），在 self-hosted heavy runner 上手动 dispatch [run 47253694947](https://github.com/leigangzhang/dsh-cowork/actions/runs/47253694947)：`workflow_dispatch`，head `54a68a0d5316050184942fc5c0e7cd4552186f54`，`--base a53e710fc3328a4e1fce66184b4da22157290054`，run `2026-12-04T02:42:41Z`–`02:46:15Z`（约 3m34s；job `02:42:47Z`–`02:46:14Z`）。聚合摘要（日志原文）：
+
+```text
+gates heavy: PASSED in 130434ms (run 2026-12-04T02-43-52-421Z-0bf0c0d2)
+  passed       typecheck
+  passed       build
+  passed       host-smoke
+  passed       e2e
+  passed       transcripts
+  passed       browser
+  passed       layered
+  failed       coverage-gaps
+  failed       e2e-bash
+```
+
+`gates heavy: PASSED in 130394ms` 这个数值与日志不符，本条取日志原文 `130434ms`。
+
+- 7 个 blocking gate 全 pass：`typecheck` 3944ms、`build` 5875ms、`host-smoke` 3326ms（5/5 checks）、`e2e` 32373ms（14 scenarios、238 checks、DSH 0.2.1-rc.2）、`transcripts` 3587ms（3 presets）、`browser` 84915ms（63 counted client files）、`layered` 347ms。
+- merge-only 生效：`PASS layered 347ms` 只把同一次 run 的 `browser` sidecar 与 unit lane 绑定后合并，未重跑 unit/browser、未重建 `lib/`；`layered coverage: 140 counted files, line 99.71% (43882/44011)`。
+- unit 回退：手动 dispatch 没有 `workflow_run`，download 步骤 skipped，`##[warning]CI unit coverage cannot be reused: not triggered by a CI run; running unit-coverage locally`；本地 `test:coverage` 30568ms、182 files、owner map `line 100.00% (37356/37356)`；`HEAVY_UNIT_COVERAGE_SOURCE=local`、`HEAVY_UNIT_COVERAGE_REASON=not triggered by a CI run` 进入 publisher env。
+- 两个 `allowFailure` gate 失败，原文：``FAIL e2e: lib/index.js is missing; run `npm run build` first`` → `FAIL e2e-bash exit=1`；`FAIL coverage-gaps: coverage reports are not readable; run npm run test:coverage:layered -- --base <ref>: ENOENT: no such file or directory, open '.../coverage/browser.lcov'` → `FAIL coverage-gaps exit=1`。两者在聚合开头与 `build` 并发启动：`e2e-bash` 需要 `lib/`，`coverage-gaps` 需要 `browser` lane 的 `coverage/browser.lcov`，fresh checkout 上会先失败（`tools/gates/graph.mjs:204`、`tools/gates/graph.mjs:210` 没有 `after`/`needs`）。这是聚合内 gate 启动顺序的缺陷，未在本次修复。
+- publish 失败：`publish-heavy: command result names unknown command: e2e`。heavy 按设计执行 `origin/main` 的可信 publisher（`$RUNNER_TEMP/heavy-trusted/scripts/ci/publish-heavy.mjs`）；main 的 `scripts/ci/heavy-contract.mjs` 仍是手写旧命令表（`e2e-keyless`、`coverage-layered`、`invariant-delta` 等 9 项），与本分支 `--commands-file` 写出的 gate id（`e2e`、`layered`、`browser`）不一致。结果：`heavy-result.json was not produced`，`heavy-gate` commit status 为 `error`（`heavy publisher failed`），`heavy-gate-result` display check 不存在，job 结论 failure。
+- 因此本次只证明聚合在 7 个 blocking gate 上通过；`heavy-gate` 本身没有发布通过状态，E5 的 heavy 门禁留待 R1 在 `main` 上补验。
+- 窗口结束立即 disable Heavy（`disabled_manually`，workflow 419736915；`heavy-comment` 同步 disable）。同一 head 的 `pr-gate`、`pre-merge`、`unit` 在 02:40–02:42 各自 success（`gh api .../check-runs` 查询）。
+
 ## 未运行项
 
-- 降载期（PLAN-V0.4 §6.4）暂停集：`fallow:audit`、`fallow:gate`、`fallow:health`、`evidence:record`、`test:coverage:layered`、`test:browser`、`test:e2e`、`test:e2e:live`、`test:e2e:bash`、`test:budget`、`verify:negative`、`reproduce`、`transcripts:check`、`typecheck`、`build`、host smoke、`verify:release`。R1/R2 在 `main` 上补跑。
-- **Heavy 验证窗口：待队长安排，窗口后由接手成员补录 run id/HEAD/耗时/ledger 证据。** 本步改了 heavy 接线面，但按 §6.4 与任务硬约束，实施会话不触发 heavy、不改仓库开关；窗口内需要验证：CI `unit` 工件能被下载且身份校验通过、`heavy-commands.jsonl` 由 runner 写出 9 行、`unitCoverage.source=ci-run` 时 layered 只合并、artifact 缺失时本地 `test:coverage` 回退且原因进入 ledger、`heavy-gate` 发布通过。
-- 本地未跑真实 `npm run gates -- heavy`（暂停集 + 窗口限制），也未跑 CI/Pre-Merge/Heavy 的真实 workflow；这些由推送后的 `pr-gate`/`pre-merge` 与 heavy 窗口验证。本地只做了 YAML 结构守卫与脚本级冒烟。
+- 降载期（PLAN-V0.4 §6.4）暂停集：`fallow:audit`、`fallow:gate`、`fallow:health`、`evidence:record`、`test:budget`、`verify:negative`、`reproduce`、`test:e2e:live`、`verify:release` 在实施会话中未跑；`typecheck`、`build`、`test:host-smoke`、`test:e2e`、`test:browser`、`test:coverage:layered`、`transcripts:check` 由 2026-12-04 heavy 窗口实际执行并通过，`test:e2e:bash` 也执行但失败（原因见上）。R1/R2 在 `main` 上补齐。
+- Heavy 窗口只跑了这一次，且 publish 失败：CI `unit` 工件的跨 run 下载与身份复用未执行（download 步骤 skipped），`heavy-gate` 没有发布通过状态。R1 在 `main` 上补验（用户已批准）：CI 触发的 heavy 能下载并复用 `ci-unit-coverage`（`unitCoverage.source=ci-run`）、`heavy-commands.jsonl` 写出 9 行、`heavy-result.json` 与 `heavy-gate`（pass 状态和 `heavy-gate-result` display check）发布成功。
+- 实施会话本地未跑真实 `npm run gates -- heavy`，也未跑 `test:e2e:live`、`test:budget`、`verify:release`；真实 workflow 证据是同一 head 上 02:40–02:42 的 `pr-gate`、`pre-merge`、`unit` success（`gh api .../check-runs`），本文件不据此断言 heavy 门禁通过。本地只做了 YAML 结构守卫与脚本级冒烟（见上表）。
 
 ## 回滚方式
 
@@ -66,32 +93,39 @@
 
 ### session:cost
 
-快照时间：2026-12-03 12:14:05 -0800（命令在仓库根 `/Users/ray/Workspace/dsh-cowork` 运行，团队 `v04-w3`；同一团队仍有成员在跑，数值是快照不是终值）：
+快照时间：2026-12-03 18:49:23 -0800（命令在仓库根 `/Users/ray/Workspace/dsh-cowork` 运行，`node scripts/dev/session-cost.mjs --team v04-w3`，exitCode 0；同一团队仍有成员在跑，数值是快照不是终值）：
 
 ```
-session=session-c7840059-5792-40b5-ae20-09bcfc527520 tokens=14328224 steps=84 avgContextTokens=170574 contextPressureTokens=265453
+session=session-c7840059-5792-40b5-ae20-09bcfc527520 tokens=36164211 steps=153 avgContextTokens=236367 contextPressureTokens=357499
 session=93cff780-2f60-4781-8a70-90872a9a11a0 tokens=11568494 steps=83 avgContextTokens=139379 contextPressureTokens=201513
 session=85eb7f0a-b8b0-4926-87fe-ef441065532a tokens=10164790 steps=85 avgContextTokens=119586 contextPressureTokens=180608
-session=ff14928f-c17a-4c7d-b880-3ce94fc69ea4 tokens=27592272 steps=128 avgContextTokens=215565 contextPressureTokens=321478
-session=195fd58a-803f-4849-93a8-518376e19f1c tokens=2954258 steps=51 avgContextTokens=57927 contextPressureTokens=107706
-session=b958f955-022b-4ae7-ad85-00424e355d6a tokens=678255 steps=16 avgContextTokens=42391 contextPressureTokens=56257
+session=ff14928f-c17a-4c7d-b880-3ce94fc69ea4 tokens=36870628 steps=155 avgContextTokens=237875 contextPressureTokens=364740
+session=195fd58a-803f-4849-93a8-518376e19f1c tokens=3419869 steps=55 avgContextTokens=62179 contextPressureTokens=118697
+session=b958f955-022b-4ae7-ad85-00424e355d6a tokens=5836451 steps=66 avgContextTokens=88431 contextPressureTokens=139758
+session=5bb92a66-b912-4216-9eda-9059ee8ac59d tokens=1596743 steps=30 avgContextTokens=53225 contextPressureTokens=64572
+session=2e498b45-1026-4206-bbd6-f9bfcb620e6f tokens=457456 steps=18 avgContextTokens=25414 contextPressureTokens=30858
+session=97b64958-37c2-4049-a716-7d40a8256784 tokens=157326 steps=4 avgContextTokens=39332 contextPressureTokens=39825
+session=4d71ddc8-6f61-40cb-a30c-f212eb7fd3b4 tokens=564075 steps=19 avgContextTokens=29688 contextPressureTokens=37444
+session=4a279a89-d5a1-47f4-9326-b4bc50e85b9c tokens=802174 steps=24 avgContextTokens=33424 contextPressureTokens=42747
 not-started visual-checker
-total tokens=67286293 steps=447 avgContextTokens=150529 missing=0
+not-started reviewer-2
+not-started reviewer-delta-e5
+total tokens=107602217 steps=692 avgContextTokens=155495 missing=0
 ```
 
 ### 其他度量
 
 - 命令表去手抄：`heavy-contract` 的 9 行命令、`release-gate` 的 8 条阻塞通道、`docs/testing.md` 的命令表、`pre-push-checks` 的 lane 清单都改为从 graph/聚合派生；手工维护点从 4 处降为 0（文本里的解释性提及除外）。
 - 检查重复运行：CI `unit` 仍跑静态组 + unit coverage（E4 的 `ci-unit` 聚合定义）；heavy 不再重复 `invariant-delta`（`pr-gate` 已在同一 head 跑过），也不再重跑 unit coverage（除非 CI 工件缺失/不一致）。
-- 本步未做前后耗时对比：heavy 真实耗时属于验证窗口证据，窗口后补录。
+- 窗口实测耗时：heavy 聚合 130434ms，其中 `browser` 84915ms、`e2e` 32373ms、`build` 5875ms、`typecheck` 3944ms、`transcripts` 3587ms、`host-smoke` 3326ms、`layered` 347ms；unit 回退 30568ms。没有同环境的窗口前基线，不做同比结论。
 
 ## 遗留风险与未核实项
 
-- **Heavy 窗口未验证**：`actions/download-artifact` 的 `run-id` 跨 run 下载需要 `actions: read`（已加），但真实 GitHub Actions 行为、工件内相对路径（`coverage/` 与 `.dsh-cowork/`）以及 `find` 匹配在 self-hosted runner 上的表现均未核实；窗口必须亲眼确认，失败则回退下载步骤并保留本地 unit 回退。
-- **trusted main 的 publisher 版本**：heavy 用 `origin/main` 的 `publish-heavy.mjs` 发布；若验证窗口在 E5 合并前执行，旧 publisher 不认识 `HEAVY_UNIT_COVERAGE_*`，`unitCoverage` 不会出现在 heavy 结果里（其余身份校验不变）。窗口应安排在 E5 合并后的 R1，或接受该字段缺失并在结果补录时说明。
-- **coverage-gaps 文本不再落盘**：旧 heavy 把 `coverage:gaps` 输出重定向到 `HEAVY_GAP_REPORT`；聚合后各 gate 输出到日志，`HEAVY_GAP_REPORT` 文件不存在，`publish-heavy` 记为 `available:false`，Heavy Comment 的 gap 段随之消失。这是观测性损失，未在本次补回（runner 未做逐 gate 输出捕获）。
-- **merge-only layered 的绑定**：`bindStandaloneLane` 在 head 与 porcelain 一致时把 standalone lane 绑到本次 gate identity；base/diff 的校验发生在 workflow 的 `check-unit`（账本 vs 预跑 artifact）。单独运行 `DSH_COVERAGE_MERGE_ONLY=1` 时只有 worktree 校验，未核实是否存在绕过路径；窗口内应观察一次 `coverage/layered.json` 与 `coverage-gaps` 的复用行为。
+- **跨 run 工件下载未验证**：手动 dispatch 没有 `workflow_run`，`actions/download-artifact` 步骤 skipped，只验证了「缺失 → 本地 unit 回退」分支；`actions: read` 权限、工件内相对路径（`coverage/` 与 `.dsh-cowork/`）与 `find` 匹配在 self-hosted runner 上的表现仍未核实。R1 必须用 CI 触发（`workflow_run`）重跑，失败则回退下载步骤并保留本地 unit 回退。
+- **trusted main 的 publisher 已实测不兼容**：`publish-heavy: command result names unknown command: e2e`（见上节）。main 的命令表仍是旧 9 项（`e2e-keyless`、`coverage-layered`、`invariant-delta` 等），与本分支 gate id 不一致；即使改名通过，旧表要求的 `invariant-delta`、`coverage-layered` 也没有对应结果。E5 合并后 R1 用 main 上的新 publisher 重新发布，才能得到 `heavy-result.json` 与通过状态的 `heavy-gate`。
+- **coverage-gaps 与 e2e-bash 每次 fresh heavy 都失败**：聚合开始时它们与 `build` 并发启动，`e2e-bash` 没有 `lib/`，`coverage-gaps` 没有 `browser` lane 的 `coverage/browser.lcov`；`tools/gates/graph.mjs:204` 与 `tools/gates/graph.mjs:210` 没有 `after`/`needs`。两者是 `allowFailure` 观测项，不阻塞聚合，但长期红会掩盖真实回归。修复（例如把 `e2e-bash` 放到 `build` 后、`coverage-gaps` 放到 `browser` 后）留给 R1 在 `main` 上处理。另：旧 heavy 把 `coverage:gaps` 输出重定向到 `HEAVY_GAP_REPORT`，聚合后该文件不存在，`publish-heavy` 记为 `available:false`，Heavy Comment 的 gap 段消失；这一观测性损失与启动顺序缺陷同源。
+- **merge-only layered 的绑定**：窗口里 `PASS layered 347ms` 只合并同 run 的 `browser` sidecar 与本地 unit lane，未重跑、未重建 `lib/`。但这次 unit 来自本地回退而非 CI 工件，`bindStandaloneLane` 对 CI 工件身份（head/base/diff/porcelain）的绑定仍未实测；`check-unit` 的 base/diff 校验只在 CI 触发路径执行。R1 需在 `unitCoverage.source=ci-run` 下复核。
 - **`docs/testing.md` 预算**：1811 words（预算 1900），但 `gate: check` 的计数口径是空白分词；后续加段落时仍需复核。
 - **负向控制的范围**：重命名 heavy gate 的负向控制验证的是契约测试（固定计划 gate id），不是 workflow 测试；workflow 测试只断言聚合调用与不再出现逐条命令。二者合起来覆盖计划要求，但没有「重命名后 workflow 测试也红」的机械证据。
 - **heavy 少了 invariant-delta**：`MODES.heavy`（E4 定义、PLAN-V0.4 §4.1）不含 `invariant-delta`，派生的 heavy command 表因此不再要求它；`pr-gate` 在同一 head 上仍会跑。`heavy` 标签或 `workflow_dispatch` 触发的 heavy 没有独立 delta 证据，属图定义的既有取舍，E5 不擅自改图；若需要，应由后续步骤在图中加回。
-- **CI unit job 的成本上升**：`ci-unit` 聚合按 E4 定义运行静态组 + unit coverage（`check`/`self-test`/`invariant-delta`/`typecheck`），比旧的单跑 `test:coverage` 重；这是计划 §4.1 的 `ci-unit` 定义，未在本次调整。真实耗时需在推送后的 CI 观察。
+- **CI unit job 的成本上升**：`ci-unit` 聚合按 E4 定义运行静态组 + unit coverage（`check`/`self-test`/`invariant-delta`/`typecheck`），比旧的单跑 `test:coverage` 重；这是计划 §4.1 的 `ci-unit` 定义，未在本次调整。同一 head 的 `unit` job 在 2026-12-04T02:40 成功，但耗时未采集。
