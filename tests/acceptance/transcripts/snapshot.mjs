@@ -103,8 +103,12 @@ const DATE_ONLY = /\b\d{4}-\d{2}-\d{2}\b/g
 const VERSION = /(?<![\d.])\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?![\d.])/g
 /** UUID-shaped random id. */
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
-/** Prefixed random id, such as a session or run id. */
-const RANDOM_ID = /\b(?:session|msg|req|run|trace)[-_][A-Za-z0-9][A-Za-z0-9_-]{7,}\b/g
+/**
+ * Prefixed random id, such as a session or run id. The body must be hex-shaped,
+ * at least twelve characters, and contain a digit, so stable schema keys such as
+ * `run_in_background` or `run_id` are not rewritten into `<id>`.
+ */
+const RANDOM_ID = /\b(?:session|msg|req|run|trace)[-_](?=[0-9a-f-]*\d)[0-9a-f][0-9a-f-]{11,}\b/gi
 /** Random listener port attached to a loopback or host name. */
 const PORT = /\b((?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|https?:\/\/[^\s:/"'<>]+)):(\d{2,5})\b/g
 /** Port passed as an option. */
@@ -131,8 +135,8 @@ function normalizeTranscriptText(text, context = {}) {
     .replace(ISO_TIMESTAMP, '<timestamp>')
     .replace(SPACED_TIMESTAMP, '<timestamp>')
     .replace(DATE_ONLY, '<timestamp>')
-    .replace(UUID, '<id>')
     .replace(RANDOM_ID, '<id>')
+    .replace(UUID, '<id>')
     .replace(PORT, '$1:<port>')
     .replace(PORT_OPTION, '$1<port>')
     .replace(VERSION, '<version>'))

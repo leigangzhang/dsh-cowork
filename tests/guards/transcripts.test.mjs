@@ -156,6 +156,35 @@ test('a changed tool description produces a readable unified diff and text drift
   assert.equal(unifiedDiff('one\ntwo\n', 'one\nthree\n').split('\n').length > 2, true)
 })
 
+test('normalization keeps stable schema keys such as run_in_background', () => {
+  const text = renderTranscriptText('cowork-topic', {
+    role: 'topic',
+    promptText: 'Run tools.',
+    tools: [{
+      name: 'bash',
+      schema: {
+        type: 'object',
+        properties: {
+          run_in_background: { type: 'boolean' },
+          run_id: { type: 'string' },
+          command: { type: 'string' },
+        },
+      },
+    }],
+    context: CONTEXT_A,
+  })
+  assert.ok(text.includes('"run_in_background"'), 'the stable schema key survives normalization')
+  assert.ok(text.includes('"run_id"'), 'a short id-shaped key survives normalization')
+  assert.ok(!text.includes('"<id>":'), 'no schema key is rewritten into the id marker')
+  const withRandomId = renderTranscriptText('cowork-topic', {
+    role: 'topic',
+    promptText: 'session-0f5c1e4a-2b3d-4f6a-9c8b-7d6e5f4a3b2c and msg_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d',
+    tools: [],
+    context: CONTEXT_A,
+  })
+  assert.ok(withRandomId.includes('<id>'), 'prefixed random ids still become the id marker')
+})
+
 test('a text snapshot over the named byte cap is rejected', () => {
   const oversized = renderTranscriptText('cowork-topic', {
     role: 'topic',

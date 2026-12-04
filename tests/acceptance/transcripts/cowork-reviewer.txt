@@ -39,7 +39,7 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
       "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request.",
       "type": "string"
     },
-    "<id>": {
+    "run_in_background": {
       "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies.",
       "type": "boolean"
     },
