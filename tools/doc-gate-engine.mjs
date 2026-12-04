@@ -575,9 +575,9 @@ function withFixtures(files, fn) {
   }
 }
 
-// The ENGINEERING_E* patterns and their two required sections need their own
-// negative controls: a pattern that stopped matching E<N> would pass silently.
-const ENGINEERING_SECTION_PROBES = [
+// Section skeletons outside the per-kind self-test need their own negative
+// controls: a pattern that stopped matching its home would pass silently.
+const REQUIRED_SECTION_PROBES = [
   ['handoff-merge-order', {
     id: 'self-e-handoff',
     kind: 'required-sections',
@@ -596,11 +596,29 @@ const ENGINEERING_SECTION_PROBES = [
   },
   { 'docs/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 实际改动\n\nOnly this step.\n' },
   { 'docs/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 交付度量\n\nRecorded once.\n' }],
+  ['postmortem-template', {
+    id: 'self-postmortem',
+    kind: 'required-sections',
+    patterns: ['docs/postmortem/*.md'],
+    exclude: ['docs/postmortem/README.md'],
+    sections: [
+      '## Executive summary',
+      '## Summary',
+      '## Impact',
+      '## Timeline',
+      '## Root cause',
+      '## Guardrails added',
+      '## Lessons',
+    ],
+    minBodyLines: 1,
+  },
+  { 'docs/postmortem/TEMPLATE.md': '# Postmortem 0001\n\n## Executive summary\n\nWhat broke.\n\n## Summary\n\nHow it broke.\n' },
+  { 'docs/postmortem/TEMPLATE.md': '# Postmortem 0001\n\n## Executive summary\n\nWhat broke.\n\n## Summary\n\nHow it broke.\n\n## Impact\n\nWho felt it.\n\n## Timeline\n\nWhen.\n\n## Root cause\n\nWhy.\n\n## Guardrails added\n\nWhat prevents it.\n\n## Lessons\n\nWhat to remember.\n' }],
 ]
 
 function requiredSectionProbeFailures() {
   let failed = 0
-  for (const [name, check, invalidFiles, validFiles] of ENGINEERING_SECTION_PROBES) {
+  for (const [name, check, invalidFiles, validFiles] of REQUIRED_SECTION_PROBES) {
     const invalid = withFixtures(invalidFiles, (dir) => RUNNERS['required-sections'](dir, check))
     const valid = withFixtures(validFiles, (dir) => RUNNERS['required-sections'](dir, check))
     if (invalid.length > 0 && valid.length === 0) {

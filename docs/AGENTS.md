@@ -12,7 +12,7 @@ Every document gets one kind first, and the kind fixes its skeleton, its budget,
 |---|---|---|
 | guide ([README.md](../README.md), this file, [testing.md](testing.md), [routing.md](routing.md), [context.md](context.md), [decision-and-handoff.md](decision-and-handoff.md), [agent-teams.md](agent-teams.md)) | One learning path, or one current rule | Restating what the homes it links to already say |
 | standing-rules ([AGENTS.md](../AGENTS.md)) | The rules an agent must obey in every task | Explanations and examples |
-| index ([docs/README.md](README.md), [handoff index](handoff/README.md), [design index](design/README.md), [UI index](ui/README.md), [skills README](../.agents/skills/README.md)) | Where to find what | Any rule or fact of its own |
+| index ([docs/README.md](README.md), [handoff index](handoff/README.md), [design index](design/README.md), [UI index](ui/README.md), [postmortem index](postmortem/README.md), [skills README](../.agents/skills/README.md)) | Where to find what | Any rule or fact of its own |
 | plan ([PLAN.md](PLAN.md), [PLAN-V0.2.md](PLAN-V0.2.md), [PLAN-V0.3.md](PLAN-V0.3.md), [PLAN-V0.4.md](PLAN-V0.4.md)) | Product scope, architecture, milestones, acceptance; V0.3 owns verification, V0.4 delivery efficiency | Implementation steps as prose |
 | reference ([glossary.md](glossary.md), [plain-language.md](plain-language.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md)) | A current fact looked up by name or term | Teaching paths, rationale |
 | record ([.agents/notes/](../.agents/notes/README.md), [docs/handoff/](handoff/README.md), [design records](design/README.md)) | One decision, design, review, delivery, or handoff | Current-state rules |
@@ -20,7 +20,7 @@ Every document gets one kind first, and the kind fixes its skeleton, its budget,
 | template (`*/TEMPLATE.md`) | What a record should look like | Real content |
 | switch ([docs/publish.json](publish.json)) | Which files may ship | A second allow-list elsewhere |
 
-To add a kind, supply its skeleton, home, and a check that maps documents to it, then declare it in [docs/kinds.json](kinds.json). With one missing, no reader can say whether that kind is acceptable. `contract` and `generated` are not kinds here: interfaces live in source, and no page is generated. Introducing either requires its skeleton, home, and check in the same change.
+To add a kind, supply its skeleton, home, and a check that maps documents to it, then declare it in [docs/kinds.json](kinds.json); with one missing, no reader can judge that kind. `contract` and `generated` are not kinds here: interfaces live in source, and no page is generated; introducing either needs its skeleton, home, and check in the same change.
 
 **Names.** For new files, uppercase is reserved for names a tool or reader looks up by name: `README.md`, `AGENTS.md`, `SKILL.md`, `TEMPLATE.md`, `PLAN.md`, `PLAN-V0.2.md`, `PLAN-V0.3.md`, `PLAN-V0.4.md`, `KNOWN_ISSUES.md`. Every other new file is lowercase kebab-case. Existing uppercase names remain for link stability and are not a precedent. A name is a label, never a kind signal: the kind follows from the mechanical facts, so a change of kind renames the file.
 
@@ -34,6 +34,7 @@ To add a kind, supply its skeleton, home, and a check that maps documents to it,
 | `docs/handoff/` | handoff, result, and reconnaissance records plus their index | current rules |
 | `docs/design/<feature>/` | the current design documents for one feature and only the HTML/CSS/PNG assets those documents reference | superseded designs, version copies, or discussion transcripts |
 | `docs/ui/` | reusable UI design-system rules, cases, and their index | product UI integration or replication history |
+| `docs/postmortem/` | postmortem records, their index and template | decisions, handoffs, or test strategy |
 
 Do not create `guides/`, `references/`, or `plans/` directories: those are document kinds, not semantic families. When a standalone file gains a second document of the same family, move both into the family directory and update links and `docs/publish.json` in the same change. The `docs-layout` guard rejects handoff/result/recon files outside `docs/handoff/`, design records outside a feature subdirectory, and tracked discussion working files. Raw discussion data and superseded assets stay under `.dsh-cowork/discussion/` (gitignored); git history is the only design history.
 
@@ -56,7 +57,7 @@ A fact lives in one home; everywhere else links there.
 | What may be published | [publish.json](publish.json) | Any second allow-list |
 | Deferred issues and re-evaluation triggers | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | A second issue list |
 
-**Restatement is drift**: when a sentence appears twice, delete one copy and link the other. A restatement a machine can catch is pinned as a check in [tools/check-invariants.mjs](../tools/check-invariants.mjs).
+**Restatement is drift**: when a sentence appears twice, delete one and link the other. A machine-catchable restatement is pinned in [tools/check-invariants.mjs](../tools/check-invariants.mjs).
 
 ## Tutorial or reference
 
@@ -85,24 +86,24 @@ A standing document is a budget, not a warehouse. Over budget, in this order:
 2. **condense**: it does belong here, but it can be shorter;
 3. **raise the number**: only when the words genuinely need the space, and say why in the commit.
 
-The checks count lines (`maxLines`), whitespace-separated words (`maxWords`), or bytes (`maxBytes`). Chinese pages use line ceilings because word counts undercount them; English pages use word ceilings. `AGENTS.md` is capped at 120 lines; this file at 1850 words, [testing.md](testing.md) at 1900, and [glossary.md](glossary.md) and [plain-language.md](plain-language.md) at 1500 each. Other standing docs stay short by review; a new hard budget needs a check. Within 5%, relocate or condense rather than adding words.
+The checks count lines (`maxLines`), whitespace-separated words (`maxWords`), or bytes (`maxBytes`). Chinese pages use line ceilings (word counts undercount them); English pages use word ceilings. `AGENTS.md` is capped at 120 lines; this file at 1850 words, [testing.md](testing.md) at 1900, and [glossary.md](glossary.md) and [plain-language.md](plain-language.md) at 1500 each. Other standing docs stay short by review; a new hard budget needs a check. Within 5%, relocate or condense rather than adding words.
 
 ## Publication
 
 **A file existing is not a file shipping.** [docs/publish.json](publish.json) is the only publication switch, and it classifies every Markdown file in the corpus as `public` or `internal`:
 
-- `public` **names files one by one** and accepts no glob: publication is a promise about a file, not about a directory, and a new page must be added explicitly;
+- `public` **names files one by one** and accepts no glob: publication is a promise about a file, not a directory, so a new page is added explicitly;
 - `internal` may be declared by home and must state why the file stays in the repository; being empty for now is fine, because it is not a promise;
 - every file must hit **exactly** one declaration: a file nobody matches is a **silent omission** and a file matching two is ambiguous — both are red;
 - a `public` entry with no real file behind it is a broken link, and red.
 
-The manifest is the switch of the projection, not the projection itself: consumers build from these `public` files, and the repository Markdown stays the only editable source.
+The manifest is the switch of the projection, not the projection: consumers build from these `public` files; the repository Markdown stays the only editable source.
 
 ## The slop checklist
 
 What a machine can decide is pinned as a check; what it cannot is left to review. Search for each of these:
 
-- **duplicated rules**: search the whole text for one distinctive phrase, keep one home, and turn the rest into links; what can be pinned as a check, pin.
+- **duplicated rules**: search the whole text for one distinctive phrase, keep one home, and link the rest; what can be pinned as a check, pin.
 - **history out of bounds**: "it used to be" or "this version changed it" inside a current-state document → move it into a decision record.
 - **implementation-status annotations**: "implemented", "will later…". Status rots; the repository layout and the manifests are the status.
 - **hand-copied catalogs**: when source or a generator is authoritative, do not copy a list of tools, events, packages, or checks into a document.
@@ -113,8 +114,8 @@ What a machine can decide is pinned as a check; what it cannot is left to review
 
 ## Known limits
 
-- `publish-manifest` guarantees only that every file is classified once, that `public` names real files one by one, and that `internal` states a reason. Whether a site build really picks those files up is the build command on the `docs` surface, not this gate.
-- The budget measures length, not density: a short file can still carry two rules or a restatement of another home.
+- `publish-manifest` guarantees only that every file is classified once, that `public` names real files one by one, and that `internal` states a reason; whether a site build picks those files up is the build command on the `docs` surface, not this gate.
+- The budget measures length, not density: a short file can still carry two rules or restate another home.
 - Checks are declared in [tools/workflow.json](../tools/workflow.json) and run by [tools/doc-gate-engine.mjs](../tools/doc-gate-engine.mjs); every kind has an invalid/valid self-test.
 - Checks are path- and shape-shaped; semantic quality stays in review.
 - There is no generated-page freshness check while there is no generated page. The first generated page must arrive with its `--check` command and a workflow surface that runs it.
