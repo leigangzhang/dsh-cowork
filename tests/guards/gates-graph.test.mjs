@@ -7,6 +7,8 @@ import ts from 'typescript'
 import {
   GATES,
   GRAPH,
+  HOST_MATRIX_GATES,
+  HOST_ROLES,
   MODES,
   RELEASE_LANES,
   RESOURCES,
@@ -47,10 +49,11 @@ const REQUIRED_FIELDS = [
   'allowFailure',
   'retries',
   'releaseLane',
+  'hostRole',
 ]
-const MODE_NAMES = ['quick', 'pr', 'record', 'ci-unit', 'pre-merge', 'heavy']
+const MODE_NAMES = ['quick', 'pr', 'record', 'ci-unit', 'pre-merge', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
-const RECORD_EXTRAS = ['negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
+const RECORD_EXTRAS = ['host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
 
 /**
  * Missing and unexpected ids when `record` is compared with `pr` plus the
@@ -345,7 +348,7 @@ test('every gate command is an existing npm script', () => {
   assert.equal(packageJson.scripts.gates, 'node tools/gates/cli.mjs')
 })
 
-test('MODES declares the six aggregates the plan names', () => {
+test('MODES declares the seven aggregates the plan names', () => {
   assert.deepEqual(Object.keys(MODES).sort(), [...MODE_NAMES].sort())
   const known = new Set(GATES.map((gate) => gate.id))
   const scheduled = new Set()
@@ -383,6 +386,27 @@ test('the record aggregate guard rejects a dropped pr gate and a re-added verify
   assert.deepEqual(recordAggregateProblems([...MODES.record, 'verify']).unexpected, ['verify'])
 })
 
+test('the host matrix declares one gate family per role', () => {
+  assert.deepEqual(HOST_ROLES, ['floor', 'latest'])
+  for (const role of HOST_ROLES) {
+    const gates = GATES.filter((gate) => gate.hostRole === role).map((gate) => gate.id)
+    assert.deepEqual(gates, [...HOST_MATRIX_GATES[role]], `${role} host gates must match the matrix`)
+    for (const gate of GATES.filter((entry) => entry.hostRole === role)) {
+      assert.equal(gate.env.DSH_HOST_ROLE, role, `${gate.id} must export its role`)
+      assert.equal(gate.resource, 'host', `${gate.id} must hold the host resource`)
+    }
+  }
+  assert.ok(!MODES.pr.includes('host-smoke-floor'), 'pr never boots the floor host')
+  assert.ok(!MODES.heavy.includes('e2e-floor'), 'PR heavy boots the latest host only')
+  assert.ok(MODES.record.includes('host-smoke-floor') && MODES.record.includes('e2e-floor'), 'record boots both hosts')
+  assert.ok(MODES.nightly.includes('host-smoke-floor') && MODES.nightly.includes('e2e-floor'), 'nightly boots both hosts')
+  const mutated = {
+    ...GRAPH,
+    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
+  }
+  assert.throws(() => validateGraph(mutated), /gate "e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
+})
+
 test('RESOURCES starts host and live at one, and release lanes cover every blocking lane', () => {
   assert.deepEqual(RESOURCES, { host: 1, live: 1 })
   const declared = new Set(GATES.map((gate) => gate.releaseLane).filter((lane) => lane !== null))
@@ -396,7 +420,7 @@ test('RESOURCES starts host and live at one, and release lanes cover every block
 
 test('fail-fast defaults on for CI aggregates and off for quick', () => {
   assert.equal(defaultFailFast('quick'), false)
-  for (const mode of ['pr', 'record', 'ci-unit', 'pre-merge', 'heavy']) assert.equal(defaultFailFast(mode), true)
+  for (const mode of ['pr', 'record', 'ci-unit', 'pre-merge', 'heavy', 'nightly']) assert.equal(defaultFailFast(mode), true)
 })
 
 test('the layered gate merges the coverage lanes instead of rerunning them', () => {

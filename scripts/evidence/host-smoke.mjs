@@ -10,15 +10,27 @@
  * The smoke is keyless. It proves the package loads, the bundle patch inserts
  * the plugin, and the panel API rejects an unauthenticated request. The full
  * M12 chain still needs a model and remains a separate observational lane.
+ *
+ * The graph runs this channel once per host role (`DSH_HOST_ROLE`, default
+ * `latest`). Before a host boots, `hostMatrixPreflight` validates both
+ * binaries: a missing floor binary is a named skip outside strict mode and a
+ * failure under `DSH_HOST_SMOKE_STRICT=1`, and a floor binary below
+ * `package.json` `engines.dsh` always fails with the expected range. A passing
+ * run writes `.dsh-cowork/lanes/<runId>/host-smoke[-floor].json` carrying the
+ * role, version, and binary-path hash so `release.json` can list both hosts.
  */
-import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runScript } from '../cli-entry.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import {
   authCookieFrom,
   hostChecks,
+  hostIdentityFor,
+  hostMatrixPreflight,
+  hostRoleFrom,
   profilePatch,
   readyUrlFrom,
   startDshHost,
@@ -30,19 +42,56 @@ const root = resolve(here, '../..')
 // Kept as named exports because the host-free guard imports these directly.
 export { authCookieFrom, hostChecks, profilePatch, readyUrlFrom }
 
+/**
+ * Resolve the lane's host before any temporary profile exists.
+ *
+ * The floor lane is the one that proves the pair, so it runs the matrix
+ * preflight; the latest lane (the PR heavy path) only proves its own binary.
+ * Both throw the preflight error the caller turns into a strict failure or a
+ * named skip.
+ */
+function resolveLaneMatrix(role, packageJson) {
+  if (role !== 'floor') {
+    hostIdentityFor({ role, packageJson })
+    return null
+  }
+  return hostMatrixPreflight({ packageJson })
+}
+
+/** The lane id one role writes: the floor role is its own evidence channel. */
+function laneIdFor(role) {
+  return role === 'floor' ? 'host-smoke-floor' : 'host-smoke'
+}
+
+/** Record one passing smoke for the host matrix. */
+function recordSmoke({ role, host, checks, startedAt, finishedAt }) {
+  writeLaneResult({
+    cwd: root,
+    gateId: laneIdFor(role),
+    command: commandRecord({ cwd: root, startedAt, finishedAt }),
+    results: { checks: checks.map(({ name, passed, detail }) => ({ name, passed, detail })) },
+    inputsSha256: hashInputs(root, ['package.json']),
+    host: host.host,
+  })
+}
+
 async function main() {
-  const dsh = process.env.DSH_BIN || 'dsh'
-  const probe = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 15_000 })
-  if (probe.error !== undefined || probe.status !== 0) {
-    if (process.env.DSH_HOST_SMOKE_STRICT === '1') {
-      throw new Error(`DSH_HOST_SMOKE_STRICT=1 but '${dsh} --version' is unavailable`)
-    }
-    console.log(`SKIP host-smoke: '${dsh}' is not available (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
+  const role = hostRoleFrom(process.env)
+  const strict = process.env.DSH_HOST_SMOKE_STRICT === '1'
+  const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  let matrix
+  try {
+    matrix = resolveLaneMatrix(role, packageJson)
+  } catch (error) {
+    if (strict) throw error
+    console.log(`SKIP host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
     return
   }
 
   const repoPath = realpathSync(root)
+  const startedAt = new Date().toISOString()
   const host = await startDshHost({
+    role,
     patchRepoPath: repoPath,
     cwd: root,
     profileName: 'cowork-smoke',
@@ -69,7 +118,9 @@ async function main() {
     if (failures.length > 0) {
       throw new Error(`host-smoke checks failed: ${failures.map((entry) => `${entry.name}=${entry.detail}`).join(', ')}`)
     }
-    console.log(`PASS host-smoke: ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}`)
+    recordSmoke({ role, host, checks, startedAt, finishedAt: new Date().toISOString() })
+    const matrixNote = matrix === null ? '' : ` (matrix floor ${matrix.floor.version}, latest ${matrix.latest.version})`
+    console.log(`PASS host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version}${matrixNote}`)
   } finally {
     await host.stop()
   }

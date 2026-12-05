@@ -1,16 +1,24 @@
 /**
- * DSH host compatibility for one E2E manifest.
+ * DSH host versions shared by the E2E manifest and the evidence host matrix.
  *
  * The manifest pins the host patch line it was written against and the major.minor
  * line it claims. A different major.minor is a hard failure; an untested patch
- * inside the same line is a warning unless the caller asks for strictness.
+ * inside the same line is a warning unless the caller asks for strictness. The
+ * parsed prerelease identifiers are what the floor guard orders after the
+ * numeric fields.
  */
 
-/** Split `x.y.z[-pre...]` into its leading numeric fields. */
+/** Split `x.y.z[-pre...]` into its numeric fields and prerelease identifiers. */
 export function parseHostVersion(value) {
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(value).trim())
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(value).trim())
   if (match === null) return null
-  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), text: String(value).trim() }
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+    text: String(value).trim(),
+  }
 }
 
 /**

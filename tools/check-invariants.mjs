@@ -1108,7 +1108,7 @@ function gatesDocSelfTestCases() {
   return [
     {
       name: 'the testing guide names every aggregate and rejects an unknown one',
-      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- ci-unit\nnpm run gates -- pre-merge\n').length === 0
+      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- ci-unit\nnpm run gates -- pre-merge\n').length === 0
         && gatesDocProblems('npm run gates -- nowhere').some((problem) => problem.includes('names no declared aggregate'))
         && gatesDocProblems('npm run gates -- pr').some((problem) => problem.includes('aggregate heavy is not named')),
     },

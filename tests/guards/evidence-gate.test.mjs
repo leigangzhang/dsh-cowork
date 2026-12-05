@@ -73,6 +73,10 @@ const REPORT = {
   catalogSha256: 'd'.repeat(64),
   pluginVersion: '1.0.0',
   dshVersion: '1.0.0',
+  hosts: [
+    { role: 'floor', version: '1.0.0', binarySha256: 'f'.repeat(64), gates: ['host-smoke-floor', 'e2e-floor'] },
+    { role: 'latest', version: '1.0.0', binarySha256: 'e'.repeat(64), gates: ['host-smoke', 'e2e'] },
+  ],
   nodeVersion: 'v22.0.0',
   commands: [{ command: 'npm test', exitCode: 0, startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z' }],
   checks: [
@@ -190,6 +194,18 @@ test('the committed release evidence matches the catalog structure', () => {
 test('the synthetic evidence fixture is green', () => {
   assert.deepEqual(structureProblems(), [])
   assert.deepEqual(fullProblems(), [])
+})
+
+test('full verification requires both host roles while structure accepts the pre-matrix report', () => {
+  const withoutHosts = structuredClone(REPORT)
+  delete withoutHosts.hosts
+  assert.deepEqual(releaseEvidenceProblems({ report: withoutHosts, catalog: SYNTHETIC_CATALOG, packageVersion: '1.0.0' }), [], 'structure alone does not demand the matrix')
+  assert.ok(fullProblems({ mutate: (report) => { delete report.hosts } })
+    .some((problem) => /hosts\[\] is missing; a release needs one host record per role/u.test(problem)))
+  assert.ok(fullProblems({ mutate: (report) => { report.hosts = report.hosts.filter((row) => row.role !== 'floor') } })
+    .some((problem) => /hosts\[\] is missing the floor host record/u.test(problem)))
+  assert.ok(fullProblems({ mutate: (report) => { report.hosts[0].binarySha256 = 'not-a-digest' } })
+    .some((problem) => /binarySha256 must be a binary-path SHA-256/u.test(problem)))
 })
 
 test('statuses are recomputed from the evidence rows', () => {

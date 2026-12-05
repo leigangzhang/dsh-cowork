@@ -225,14 +225,16 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
 })
 
 test('reuseVersions keeps an unavailable host version null and reads the live model', () => {
-  assert.deepEqual(reuseVersions({ env: {}, hostVersion: () => 'dsh-fixture' }), {
+  assert.deepEqual(reuseVersions({ env: {}, hostVersion: () => 'dsh-fixture', floorVersion: () => null }), {
     nodeVersion: process.version,
     dshVersion: 'dsh-fixture',
+    dshFloorVersion: null,
     modelVersion: null,
   })
-  assert.deepEqual(reuseVersions({ env: {}, hostVersion: () => { throw new Error('no host') } }), {
+  assert.deepEqual(reuseVersions({ env: {}, hostVersion: () => { throw new Error('no host') }, floorVersion: () => null }), {
     nodeVersion: process.version,
     dshVersion: null,
+    dshFloorVersion: null,
     modelVersion: null,
   })
   assert.deepEqual(

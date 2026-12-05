@@ -12,6 +12,29 @@
 - 新 commit 必须在新的 head 上重新产生结果；旧 status 不会自动迁移。
 - heavy 不继承 runner 用户的 npm registry 镜像：workflow 固定使用 `https://registry.npmjs.org`，并把 npm cache 放在 `$HOME/.cache/dsh-cowork/npm`。同一 runner 用户会复用 cache；新增依赖或首次冷装仍会下载。cache 超过 2 GiB 时会在下一次安装前清空。
 
+## 宿主矩阵：地板与最新
+
+heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
+
+| 角色 | 变量 | 含义 |
+|---|---|---|
+| `latest` | `DSH_BIN_LATEST`（缺省回退 `DSH_BIN`，再回退 `dsh`） | runner 上最新的宿主二进制 |
+| `floor` | `DSH_BIN_FLOOR`（必填，无回退） | 满足 `package.json` `engines.dsh`（当前 `>=0.2.1-rc.2`）的最低版本二进制 |
+
+- 地板车道（`host-smoke-floor`、`e2e-floor`）启动前跑一次矩阵预检：两个二进制都必须能报出版本；`floor` 的版本必须满足 `engines.dsh`，`latest` 不得低于 `floor`。`floor` 缺失、不可执行、版本不可解析或低于地板时，预检报出期望范围并以非零退出；`DSH_HOST_SMOKE_STRICT` / `DSH_E2E_STRICT` 关闭时只跳过并打印原因，graph 与 heavy workflow 都设为 strict。最新车道只解析自己的二进制，所以 PR 的 heavy 只依赖 `latest`（workflow 在 PR 合并前还拿不到新环境变量，这是它不能反过来阻塞自己的原因）。
+- 负向控制：把 `DSH_BIN_FLOOR` 指向低于地板或不可执行的二进制，再以 `DSH_HOST_ROLE=floor DSH_HOST_SMOKE_STRICT=1` 跑 `npm run test:host-smoke`，会以非零退出并报出 `expected >=0.2.1-rc.2 (package.json engines.dsh)`。
+- 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；其它车道（browser、budget、live）始终用 `latest`。
+- 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。
+- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）：矩阵机制与证据仍然成立，但无法证明新版本兼容；限制与发版前要求见 KNOWN_ISSUES KI-95。
+- 本地录制示例（路径按机器替换）：
+
+```sh
+export DSH_BIN_LATEST=/Users/ray/bin/dsh
+export DSH_BIN_FLOOR=/Users/ray/bin/dsh
+set -a; . ./.env; set +a
+node scripts/dev/heavy-lock.mjs -- npm run gates -- record
+```
+
 ## 触发方式
 
 自动触发在 workflow 文件进入默认分支后才会生效；首次落地前用 `workflow_dispatch` 验证。

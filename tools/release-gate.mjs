@@ -21,7 +21,7 @@
  */
 
 import { RELEASE_LANES as GRAPH_RELEASE_LANES } from './gates/graph.mjs'
-import { computedInvariantStatus, evidenceSummary } from './invariant-evidence.mjs'
+import { computedInvariantStatus, evidenceSummary, hostMatrixProblems } from './invariant-evidence.mjs'
 import { isNonEmptyString } from './invariant-rules.mjs'
 
 /** The release-gate report format version. */
@@ -148,6 +148,9 @@ export function releaseGateReport({ catalog, report }) {
     ...(report === null ? ['release gate: tests/acceptance/evidence/release.json is missing'] : []),
     ...rows.map((row) => row.problem).filter((problem) => problem !== null),
     ...coverage.problems,
+    // PLAN-V0.4 §7 E10: a release needs both host roles recorded, so evidence
+    // from a run that skipped the floor host can never pass this gate.
+    ...(report === null ? [] : hostMatrixProblems(report.hosts, { required: true })),
   ]
   return { summary: evidenceSummary(catalog, report), rows, blockers, lanes: coverage.lanes }
 }
@@ -191,7 +194,12 @@ function selfTestReport(catalog) {
     { command: 'node scripts/evidence/negative-controls.mjs --json /tmp/negative.json', exitCode: 0 },
     { command: 'node tests/acceptance/reproductions/index.mjs --json /tmp/reproduce.json', exitCode: 0 },
   ]
+  const hosts = [
+    { role: 'floor', version: '0.2.1-rc.2', binarySha256: 'a'.repeat(64), gates: ['host-smoke-floor', 'e2e-floor'] },
+    { role: 'latest', version: '0.2.1-rc.2', binarySha256: 'b'.repeat(64), gates: ['host-smoke', 'e2e'] },
+  ]
   const report = {
+    hosts,
     commands,
     checks: catalog.invariants.flatMap((invariant) => invariant.checks.map((check) => row(check.id))),
     reproductions: [{ id: 'low-repro', matched: true }],
@@ -226,6 +234,7 @@ export function releaseGateSelfTestCases() {
     } },
     { name: 'medium without an exit path', pattern: /INV-MED-1: medium invariant is unverified without an owner and a nextAction or KI/u, mutate: (input) => { delete input.invariant('INV-MED-1').nextAction; input.invariant('INV-MED-1').checks[0].state = 'missing' } },
     { name: 'missing live lane', pattern: /blocking lane live has no recorded command/u, mutate: (input) => { input.report.commands = input.report.commands.filter((row) => !row.command.includes('--mode live')) } },
+    { name: 'missing floor host record', pattern: /hosts\[\] is missing the floor host record/u, mutate: (input) => { input.report.hosts = input.report.hosts.filter((row) => row.role !== 'floor') } },
     { name: 'failed browser lane', pattern: /blocking lane browser recorded a non-zero exit code/u, mutate: (input) => { input.report.commands.find((row) => row.command.includes('browser-panel')).exitCode = 1 } },
     { name: 'missing report', pattern: /release\.json is missing/u, mutate: (input) => { input.report = null } },
   ]

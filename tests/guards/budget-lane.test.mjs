@@ -190,7 +190,11 @@ test('host startup failure exits without hanging and removes metric temp roots',
         env: {
           ...process.env,
           TMPDIR: directory,
+          // Isolate the host matrix: an ambient DSH_BIN_LATEST/DSH_BIN_FLOOR
+          // would satisfy the role resolution and boot a real host.
           DSH_BIN: join(directory, 'missing-dsh'),
+          DSH_BIN_LATEST: '',
+          DSH_BIN_FLOOR: '',
           BUDGET_LOADAVG: '0',
           BUDGET_MAX_LOAD: '0.7',
         },

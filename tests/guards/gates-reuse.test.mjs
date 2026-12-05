@@ -460,6 +460,7 @@ test('the build artifact hash is recorded and gates dependents reuse it', async 
         inputs: ['inputs/**'],
         reuse: 'inputs',
         resource: 'host',
+        env: { ...repo.env, FIXTURE_NAME: 'host-smoke', FIXTURE_LANE: 'host-smoke' },
         testGate: true,
       }),
     ], { record: ['build', 'host-smoke'] })

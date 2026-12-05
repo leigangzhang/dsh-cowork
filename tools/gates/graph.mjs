@@ -33,6 +33,28 @@
 export const RESOURCES = Object.freeze({ host: 1, live: 1 })
 
 /**
+ * The host roles the graph can schedule (PLAN-V0.4 §7 E10).
+ *
+ * `floor` is the minimum version `package.json` declares in `engines.dsh`;
+ * `latest` is the newest binary the runner has. A host gate names its role in
+ * `hostRole`, the runner exports it as `DSH_HOST_ROLE`, and the graph guard
+ * keeps the declaration, the environment, and the two role families in sync.
+ */
+export const HOST_ROLES = Object.freeze(['floor', 'latest'])
+
+/**
+ * The host gates each role runs, in record order.
+ *
+ * `evidence:compose` reads these ids to build `release.json` `hosts[]`; the
+ * floor family is scheduled by `record` and `nightly` only, so a PR's `heavy`
+ * aggregate boots the newest host alone.
+ */
+export const HOST_MATRIX_GATES = Object.freeze({
+  floor: Object.freeze(['host-smoke-floor', 'e2e-floor']),
+  latest: Object.freeze(['host-smoke', 'e2e']),
+})
+
+/**
  * The blocking lanes `npm run verify:release` expects in recorded evidence.
  * A gate names its lane in `releaseLane`, or `null` when the release gate does
  * not require it (for example the conditional transcript lane).
@@ -67,6 +89,7 @@ const DEFAULTS = Object.freeze({
   retryReason: null,
   releaseLane: null,
   prepare: null,
+  hostRole: null,
 })
 
 /**
@@ -98,10 +121,11 @@ const EVIDENCE_LIBRARY = Object.freeze([
   'scripts/evidence/lane-result.mjs',
 ])
 
-/** The host-session and machine-lock helpers every host lane imports. */
+/** The host-session, version-parser, and machine-lock helpers host lanes import. */
 const HOST_LIBRARY = Object.freeze([
   'scripts/dev/heavy-lock.mjs',
   'scripts/evidence/dsh-host-session.mjs',
+  'tests/e2e/support/versions.mjs',
 ])
 
 /** The scripted-host modules the `transcripts` and `e2e` lanes import. */
@@ -165,21 +189,35 @@ export const GATES = Object.freeze([
     reuse: 'inputs',
     releaseLane: 'build',
   }),
-  gate('host-smoke', '宿主冒烟', {
+  gate('host-smoke', '宿主冒烟（最新版）', {
     args: ['run', 'test:host-smoke'],
-    env: { DSH_HOST_SMOKE_STRICT: '1' },
+    env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
     resource: 'host',
     reach: ['cross-process'],
-    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/evidence/dsh-host-session.mjs', 'scripts/cli-entry.mjs', 'cordis.patch.yml', 'src/**', 'package.json'],
+    hostRole: 'latest',
+    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
     testGate: true,
   }),
-  gate('e2e', '无密钥端到端', {
+  gate('host-smoke-floor', '宿主冒烟（地板版）', {
+    args: ['run', 'test:host-smoke'],
+    env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'floor' },
+    needs: ['build'],
+    resource: 'host',
+    reach: ['cross-process'],
+    hostRole: 'floor',
+    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
+    reuse: 'inputs',
+    testGate: true,
+  }),
+  gate('e2e', '无密钥端到端（最新版）', {
     args: ['run', 'test:e2e'],
+    env: { DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
     resource: 'host',
     reach: ['user-flow', 'cross-process'],
+    hostRole: 'latest',
     inputs: [
       'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
@@ -188,6 +226,21 @@ export const GATES = Object.freeze([
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'keyless-e2e',
+  }),
+  gate('e2e-floor', '无密钥端到端（地板版）', {
+    args: ['run', 'test:e2e'],
+    env: { DSH_HOST_ROLE: 'floor' },
+    needs: ['build'],
+    resource: 'host',
+    reach: ['user-flow', 'cross-process'],
+    hostRole: 'floor',
+    inputs: [
+      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
+    ],
+    reuse: 'inputs',
+    testGate: true,
   }),
   gate('transcripts', '转录声明校验', {
     args: ['run', 'transcripts:check'],
@@ -402,6 +455,8 @@ export const MODES = Object.freeze({
     'transcripts',
     'browser',
     'layered',
+    'host-smoke-floor',
+    'e2e-floor',
     'negative',
     'reproduce',
     'live',
@@ -421,6 +476,23 @@ export const MODES = Object.freeze({
     'layered',
     'coverage-gaps',
     'e2e-bash',
+  ]),
+  // The nightly backstop owns the host matrix (PLAN-V0.4 §7 E10): it runs the
+  // heavy aggregate plus the floor host channels, while a PR's `heavy` boots
+  // only the latest host. `record` runs the same two roles through its own
+  // aggregate so its evidence can prove both.
+  nightly: Object.freeze([
+    'typecheck',
+    'build',
+    'host-smoke',
+    'e2e',
+    'transcripts',
+    'browser',
+    'layered',
+    'coverage-gaps',
+    'e2e-bash',
+    'host-smoke-floor',
+    'e2e-floor',
   ]),
 })
 

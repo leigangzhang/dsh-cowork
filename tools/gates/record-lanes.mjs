@@ -61,6 +61,9 @@ export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])
  */
 export const LANE_GATES = Object.freeze({
   e2e: 'e2e',
+  'e2e-floor': 'e2e-floor',
+  'host-smoke': 'host-smoke',
+  'host-smoke-floor': 'host-smoke-floor',
   browser: 'browser',
   live: 'live',
   negative: 'negative',
@@ -492,14 +495,18 @@ function inputDigestOf({ gate, cwd, digestCache = new Map(), files = null }) {
 export function reuseKeyOf({ gate, cwd, artifactSha256 = null, versions = {}, digestCache = new Map(), files = null }) {
   const inputs = inputDigestOf({ gate, cwd, digestCache, files })
   const modelVersion = gate.id === 'live' ? versions.modelVersion ?? null : null
-  const key = sha256(JSON.stringify({
+  const keyParts = {
     gate: gate.id,
     inputs: inputs.aggregate,
     artifactSha256: artifactSha256 ?? null,
     dshVersion: versions.dshVersion ?? null,
     nodeVersion: versions.nodeVersion ?? null,
     modelVersion,
-  }))
+  }
+  // Only floor gates key on the floor binary; adding the field to every gate
+  // would invalidate every ancestor result for a host the gate never boots.
+  if (gate.hostRole === 'floor') keyParts.dshFloorVersion = versions.dshFloorVersion ?? null
+  const key = sha256(JSON.stringify(keyParts))
   return { key, files: inputs.files, inputs: inputs.aggregate }
 }
 
@@ -521,16 +528,34 @@ function liveModelVersion(env = process.env) {
 }
 
 /**
+ * The floor host's reported version, or null when `DSH_BIN_FLOOR` is unset or
+ * does not answer. A floor gate keys its result on this version, so an unavailable
+ * floor never reuses a lane measured against a different binary.
+ *
+ * @param {NodeJS.ProcessEnv} [env] Environment to read.
+ * @returns {string|null} Trimmed version, or null.
+ */
+function floorDshVersion(env = process.env) {
+  const binary = env.DSH_BIN_FLOOR
+  if (typeof binary !== 'string' || binary.trim() === '') return null
+  const result = spawnSync(binary.trim(), ['--version'], { encoding: 'utf8', timeout: 15_000, env })
+  if (result.status !== 0) return null
+  return String(result.stdout).trim()
+}
+
+/**
  * The toolchain versions a reuse key binds.
  *
- * `hostVersion` is `dsh --version` (`DSH_BIN` overrides the binary, exactly as
+ * `hostVersion` is `dsh --version` (`DSH_BIN_LATEST`, then `DSH_BIN`, exactly as
  * `evidence-compose` reads it). When the host is unavailable the version stays
- * null and every reusable gate reruns instead of silently matching.
+ * null and every reusable gate reruns instead of silently matching. The floor
+ * host's version joins the key only for the floor gates, so a changed floor
+ * binary invalidates exactly the lanes it measured.
  *
- * @param {{env?: NodeJS.ProcessEnv, nodeVersion?: string, hostVersion?: () => string}} [input] Injectable edges.
- * @returns {{nodeVersion: string, dshVersion: string|null, modelVersion: string|null}} Versions.
+ * @param {{env?: NodeJS.ProcessEnv, nodeVersion?: string, hostVersion?: () => string, floorVersion?: (env: NodeJS.ProcessEnv) => string|null}} [input] Injectable edges.
+ * @returns {{nodeVersion: string, dshVersion: string|null, dshFloorVersion: string|null, modelVersion: string|null}} Versions.
  */
-export function reuseVersions({ env = process.env, nodeVersion = process.version, hostVersion = dshVersion } = {}) {
+export function reuseVersions({ env = process.env, nodeVersion = process.version, hostVersion = dshVersion, floorVersion = floorDshVersion } = {}) {
   let host = null
   try {
     host = hostVersion()
@@ -540,6 +565,7 @@ export function reuseVersions({ env = process.env, nodeVersion = process.version
   return {
     nodeVersion,
     dshVersion: typeof host === 'string' && host.trim() !== '' ? host.trim() : null,
+    dshFloorVersion: floorVersion(env),
     modelVersion: liveModelVersion(env),
   }
 }
@@ -884,12 +910,16 @@ function declaredReuseRefusal(gate) {
  * @returns {string|null} Refusal reason, or null when every required version is known.
  */
 function toolchainRefusalReason(gate, versions) {
-  if (typeof versions.nodeVersion !== 'string' || versions.nodeVersion === '') return 'the Node version is unavailable'
-  if (typeof versions.dshVersion !== 'string' || versions.dshVersion === '') return 'the DSH version is unavailable'
-  if (gate.id === 'live' && (typeof versions.modelVersion !== 'string' || versions.modelVersion === '')) {
-    return 'the live model version is unavailable'
-  }
+  if (versionMissing(versions.nodeVersion)) return 'the Node version is unavailable'
+  if (versionMissing(versions.dshVersion)) return 'the DSH version is unavailable'
+  if (gate.hostRole === 'floor' && versionMissing(versions.dshFloorVersion)) return 'the floor DSH version is unavailable'
+  if (gate.id === 'live' && versionMissing(versions.modelVersion)) return 'the live model version is unavailable'
   return null
+}
+
+/** Whether a reuse-key version field is absent or empty. */
+function versionMissing(value) {
+  return typeof value !== 'string' || value === ''
 }
 
 /**
@@ -973,6 +1003,7 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
     inputsSha256: lane.inputsSha256 ?? {},
     reusedFrom,
     reuse: { key: key.key, files: key.files },
+    host: lane.host ?? null,
   }).result
   rebindReusedCoverageSidecar({ cwd, gateId, headSha })
   return written
