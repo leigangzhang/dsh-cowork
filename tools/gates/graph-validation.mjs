@@ -9,6 +9,7 @@
  */
 
 import { REACH } from '../invariant-rules.mjs'
+import { HOST_ROLES } from './graph.mjs'
 
 export const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 export const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string')
@@ -68,6 +69,7 @@ function gateProblems(gate, index, ctx) {
     ...gateBooleanAndRetryProblems(gate, label),
     ...gateReleaseLaneProblem(gate, label, ctx),
     ...gatePrepareProblem(gate, label),
+    ...gateHostRoleProblem(gate, label),
   ]
 }
 
@@ -191,6 +193,28 @@ function gatePrepareProblem(gate, label) {
     return [`${label} prepare must be null or "record-lanes"`]
   }
   return []
+}
+
+/**
+ * The `hostRole` problems (PLAN-V0.4 §7 E10).
+ *
+ * A host gate must name a known role, must hold the `host` resource so its
+ * concurrency is capped, and must export that role as `DSH_HOST_ROLE`; the
+ * lane's own evidence is only trustworthy when the declaration and the
+ * environment cannot disagree.
+ */
+function gateHostRoleProblem(gate, label) {
+  if (gate.hostRole == null) return []
+  const problems = []
+  if (!HOST_ROLES.includes(gate.hostRole)) {
+    problems.push(`${label} hostRole must be ${HOST_ROLES.join('|')} or null`)
+    return problems
+  }
+  if (gate.resource !== 'host') problems.push(`${label} declares hostRole but not the host resource`)
+  if (gate.env?.DSH_HOST_ROLE !== gate.hostRole) {
+    problems.push(`${label} hostRole ${gate.hostRole} must be exported as DSH_HOST_ROLE in env`)
+  }
+  return problems
 }
 
 /**

@@ -250,6 +250,12 @@ jobs:
         env:
           DSH_HOST_SMOKE_STRICT: "1"
           DSH_E2E_STRICT: "1"
+          # PLAN-V0.4 §7 E10: PR heavy boots the latest host only, but every host
+          # lane still validates the matrix, so the floor binary must be present.
+          # Both roles point at the runner's installed DSH; docs/heavy-runner.md
+          # owns the matrix and the same-version caveat (KI-95).
+          DSH_BIN_LATEST: /Users/ray/bin/dsh
+          DSH_BIN_FLOOR: /Users/ray/bin/dsh
           # The browser gate runs as its own step; declaring strictness here
           # keeps a missing Chromium a failure instead of a named skip.
           DSH_BROWSER_STRICT: "1"

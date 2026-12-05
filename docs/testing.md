@@ -29,7 +29,7 @@ Promises live in the [invariant catalog](../tests/acceptance/invariants.json): s
 
 [environments.json](../tests/acceptance/environments.json) registers each environment: `fidelity` (`default`, `variant`, `test-only`), a `reason` unless default, and its fixture factory. `holds` needs a passing check at default fidelity; variant or test-only evidence cannot carry a promise alone.
 
-[release.json](../tests/acceptance/evidence/release.json) is the only release evidence source. `npm run evidence:record` generates one run id, rebuilds `lib/` in release mode from a clean worktree, runs the lanes serially, and each channel writes `.dsh-cowork/lanes/<runId>/<gate-id>.json`; `npm run evidence:compose -- --run <runId>` refuses a missing, failed, or identically mismatched lane and rebuilds the report from those results. `npm run verify:evidence` binds it to HEAD, the diff, the `tests/e2e` catalog, and the tarball, rejecting later changes outside evidence-only paths (`docs/`, `.agents/notes/`, `tests/acceptance/evidence/`). `npm run verify:release` then applies the severity gate: `critical`/`high` must hold, `medium`/`low` need an owner and a `nextAction` or KI, and every blocking lane needs a recorded zero-exit command. It consumes the committed evidence rather than re-running lanes, because release CI has no provider key or Chromium.
+[release.json](../tests/acceptance/evidence/release.json) is the only release evidence source. `npm run evidence:record` is a locked alias of `npm run gates -- record`: one run id on a clean worktree, a release-mode build, both host roles, and one `.dsh-cowork/lanes/<runId>/<gate-id>.json` per channel; `npm run evidence:compose -- --run <runId>` refuses a missing, failed, or identically mismatched lane and rebuilds the report from those results. `npm run verify:evidence` binds it to HEAD, the diff, the `tests/e2e` catalog, and the tarball, rejecting later changes outside evidence-only paths (`docs/`, `.agents/notes/`, `tests/acceptance/evidence/`). `npm run verify:release` then applies the severity gate: `critical`/`high` must hold, `medium`/`low` need an owner and a `nextAction` or KI, and every blocking lane needs a recorded zero-exit command. It consumes committed evidence rather than rerunning lanes: release CI has no provider key or Chromium.
 
 Every H/L finding in `docs/handoff/*_RECON.md` needs exactly one home: an invariant `sources` entry or a reason-bearing row in [dispositions.json](../tests/acceptance/dispositions.json) (`known-issue`, `deferred`, `no-defect`, `host-boundary`). `npm run check` rejects unmapped, duplicate, and dangling findings and KIs. `npm run invariant-delta -- --base <ref>` compares affected invariants (record change, journey path, or evidence file) with the merge base and rejects a lost passing check, a dropped evidence reference without an owning-lane change, a `holds` regression, or a removed invariant; unaffected reds stay report-only.
 
@@ -43,18 +43,19 @@ A new interactive surface names its browser scenario in the owning test or revie
 
 ## Commands
 
-`npm run gates -- <mode>` schedules the graph in [tools/gates/graph.mjs](../tools/gates/graph.mjs). `npm run check` rejects an aggregate or a `gates:<mode>` marker that names something the graph does not declare, so no workflow or document needs a copied command list.
+`npm run gates -- <mode>` schedules [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check` rejects an aggregate or `gates:<mode>` marker the graph lacks, so no workflow or document copies the list.
 
 | Aggregate | Command | Runs | When |
 |---|---|---|---|
-| `quick` | `npm run gates -- quick --affected` | Static gates plus the affected test gates | Inner loop and the pre-push hook |
-| `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, unit coverage, build, host channels, layered merge | Before opening or updating a PR |
+| `quick` | `npm run gates -- quick --affected` | Static gates plus affected test gates | Inner loop and pre-push hook |
+| `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
 | `ci-unit` | `npm run gates -- ci-unit --base <merge-base>` | Static gates and unit coverage; uploads `coverage/unit.lcov` and the run identity | Hosted `unit` job |
-| `pre-merge` | `npm run gates -- pre-merge` | Conventions and unit coverage on the temporary merge | Every PR before merge |
-| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the local heavy runner; merges the CI unit lane | Same-repository `agent/*` PRs after CI |
-| `record` | `npm run gates -- record` | `pr` plus live, budget, negative controls, reproductions, release build, and compose | Once after review, on the final HEAD |
+| `pre-merge` | `npm run gates -- pre-merge` | Conventions and unit coverage on the temp merge | Before merge |
+| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repository `agent/*` PRs after CI |
+| `record` | `npm run gates -- record` | `pr` plus both hosts, live, budget, negative controls, reproductions, release build, compose | After review on the final HEAD |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` plus floor host | Nightly on `main` |
 
-`npm run gates -- report --since <ref>` summarises the ledgers. A blocking gate that fails fails its aggregate; `coverage-gaps` and `e2e-bash` stay observational.
+`npm run gates -- report --since <ref>` summarises the ledgers. A failing blocking gate fails its aggregate; `coverage-gaps`/`e2e-bash` stay observational.
 
 Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs); a moved test cannot be skipped.
 

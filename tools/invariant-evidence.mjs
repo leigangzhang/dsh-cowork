@@ -789,10 +789,56 @@ function structureProblems({ report, catalog, packageVersion }) {
   }
   const problems = identityProblems(report, packageVersion)
   if (!Array.isArray(catalog?.invariants)) return [...problems, 'cannot judge release evidence without tests/acceptance/invariants.json']
-  problems.push(...liveProblems(report, catalog), ...budgetProblems(report, catalog), ...rowsProblems(report, catalog), ...notRunProblems(report))
+  problems.push(...liveProblems(report, catalog), ...budgetProblems(report, catalog), ...rowsProblems(report, catalog), ...notRunProblems(report), ...hostMatrixProblems(report.hosts))
   const expected = evidenceSummary(catalog, report)
   if (JSON.stringify(report.summary) !== JSON.stringify(expected)) {
     problems.push('release.json: summary must equal the status counts recomputed from the evidence rows')
+  }
+  return problems
+}
+
+/** The host roles the release evidence must cover (PLAN-V0.4 §7 E10). */
+const HOST_ROLES = Object.freeze(['floor', 'latest'])
+
+/**
+ * Shape and completeness problems in the optional `hosts[]` block.
+ *
+ * Each row names one role, the version that binary reported, a SHA-256 of its
+ * path, and the matrix gates it passed. A present block must be well formed in
+ * every mode; `required` additionally demands both roles, which is what
+ * `verify:evidence` and `verify:release` enforce. Requiring them only when asked
+ * keeps `npm run check` able to read evidence recorded before the matrix landed.
+ *
+ * @param {unknown} hosts Parsed `hosts` field.
+ * @param {{required?: boolean}} [options] Whether both roles are mandatory.
+ * @returns {string[]} One message per problem.
+ */
+export function hostMatrixProblems(hosts, { required = false } = {}) {
+  if (hosts === undefined) {
+    return required ? ['release.json: hosts[] is missing; a release needs one host record per role (floor, latest)'] : []
+  }
+  if (!Array.isArray(hosts)) return ['release.json: hosts must be an array of host rows']
+  const problems = []
+  const seen = new Set()
+  hosts.forEach((row, index) => {
+    const label = `release.json: hosts[${index}]`
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+      problems.push(`${label} must be an object`)
+      return
+    }
+    if (!HOST_ROLES.includes(row.role)) problems.push(`${label}.role must be floor or latest`)
+    else if (seen.has(row.role)) problems.push(`${label}.role repeats ${row.role}`)
+    else seen.add(row.role)
+    if (typeof row.version !== 'string' || row.version.trim() === '') problems.push(`${label}.version must be the reported DSH version`)
+    if (typeof row.binarySha256 !== 'string' || !SHA256.test(row.binarySha256)) problems.push(`${label}.binarySha256 must be a binary-path SHA-256`)
+    if (!Array.isArray(row.gates) || row.gates.length === 0 || !row.gates.every((gate) => typeof gate === 'string' && gate !== '')) {
+      problems.push(`${label}.gates must list the matrix gates that host passed`)
+    }
+  })
+  if (required) {
+    for (const role of HOST_ROLES) {
+      if (!seen.has(role)) problems.push(`release.json: hosts[] is missing the ${role} host record; a release requires both roles`)
+    }
   }
   return problems
 }
@@ -945,7 +991,7 @@ export function releaseEvidenceProblems({
 }) {
   const problems = structureProblems({ report, catalog, packageVersion })
   if (mode === 'structure' || problems.length > 0) return problems
-  return [...problems, ...freshnessProblems({
+  return [...problems, ...hostMatrixProblems(report.hosts, { required: true }), ...freshnessProblems({
     report,
     headSha,
     headAncestor,

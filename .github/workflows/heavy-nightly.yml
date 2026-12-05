@@ -69,7 +69,11 @@ jobs:
       - name: Run unit coverage for the layered merge
         run: npm run test:coverage
 
-      - name: Run the heavy aggregate
+      # The nightly aggregate owns the host matrix (PLAN-V0.4 §7 E10): `heavy`
+      # plus the floor host channels, so an incompatible floor host shows up on
+      # `main` even when no PR touched the host wiring. A PR's `heavy` boots the
+      # latest host only.
+      - name: Run the nightly aggregate
         id: heavy
         continue-on-error: true
         env:
@@ -77,7 +81,11 @@ jobs:
           DSH_E2E_STRICT: "1"
           DSH_BROWSER_STRICT: "1"
           DSH_COVERAGE_MERGE_ONLY: "1"
-        run: npm run gates -- heavy --base origin/main
+          # Both roles point at the runner's installed DSH; docs/heavy-runner.md
+          # owns the matrix and the same-version caveat (KI-95).
+          DSH_BIN_LATEST: /Users/ray/bin/dsh
+          DSH_BIN_FLOOR: /Users/ray/bin/dsh
+        run: npm run gates -- nightly --base origin/main
 
       - name: Open or update the heavy-nightly issue
         if: steps.heavy.outcome == 'failure'
@@ -92,7 +100,7 @@ jobs:
           # it here so a fresh repository cannot fail the failure path itself.
           gh label create heavy-nightly --force --description 'Nightly heavy aggregate failed on main' >/dev/null
           existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          body="$(printf 'Nightly `gates heavy` failed on `main`.\n\nCommit: %s\nRun: %s\n' "$HEAD_SHA" "$RUN_URL")"
+          body="$(printf 'Nightly `gates nightly` failed on `main`.\n\nCommit: %s\nRun: %s\n' "$HEAD_SHA" "$RUN_URL")"
           if [ -n "$existing" ]; then
             echo "updating heavy-nightly issue #$existing"
             gh issue comment "$existing" --body "$body"
@@ -114,7 +122,7 @@ jobs:
             echo "no open heavy-nightly issue"
             exit 0
           fi
-          gh issue comment "$existing" --body "$(printf 'Nightly `gates heavy` passed again on `main`.\n\nRun: %s\nClosing; the next failure opens a new issue so an open issue always means main is red.' "$RUN_URL")"
+          gh issue comment "$existing" --body "$(printf 'Nightly `gates nightly` passed again on `main`.\n\nRun: %s\nClosing; the next failure opens a new issue so an open issue always means main is red.' "$RUN_URL")"
           gh issue close "$existing" --reason completed
 
       - name: Fail the job when the nightly aggregate failed

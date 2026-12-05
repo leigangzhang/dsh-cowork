@@ -37,7 +37,7 @@ import { parseArgs } from 'node:util'
 import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
 import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
 import { faultById } from '../../tests/e2e/support/faults.mjs'
-import { startDshHost } from './dsh-host-session.mjs'
+import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
@@ -818,8 +818,9 @@ function liveModelStub() {
 }
 
 /** Boot the one host a run uses, with the provider patch the lane needs. */
-function startRunHost({ hasLive, live, model, pluginProject, keep }) {
+function startRunHost({ hasLive, live, model, pluginProject, keep, role }) {
   return startDshHost({
+    role,
     patchRepoPath: pluginProject,
     profileName: 'cowork-e2e',
     prefix: 'cowork-e2e-host-',
@@ -850,23 +851,11 @@ function validateLiveEntries(selected) {
   return liveEnvironment()
 }
 
-/** Whether a `--version` probe succeeded. */
-function versionProbeSucceeded(result) {
-  return result.error === undefined && result.status === 0
-}
-
 /** Report an unavailable host: fatal for live, a named skip for keyless. */
-function unavailableHost(hasLive, dsh) {
-  if (hasLive) throw new Error(`live-model scenarios need '${dsh} --version'; the live lane never skips`)
-  strictSkip(`'${dsh} --version' is unavailable`)
+function unavailableHost(hasLive, message) {
+  if (hasLive) throw new Error(message)
+  strictSkip(message)
   return null
-}
-
-/** The tested host version, or null after a keyless skip. */
-function dshVersionOf(hasLive) {
-  const dsh = process.env.DSH_BIN ?? 'dsh'
-  const result = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 15_000 })
-  return versionProbeSucceeded(result) ? result.stdout.trim() : unavailableHost(hasLive, dsh)
 }
 
 /** Fail before a host boots when the local build output is missing. */
@@ -879,18 +868,38 @@ function assertArtifactBuilt() {
 /**
  * Resolve the host identity and the artifact check every run needs.
  *
+ * The keyless lane is the host matrix channel (PLAN-V0.4 §7 E10): it validates
+ * both binaries before a host boots, so a floor binary that is missing,
+ * unreadable, or below `package.json engines.dsh` fails here with the expected
+ * range. The live lane is not part of the matrix and only probes the `latest`
+ * role. A keyless run outside strict mode skips with the preflight reason; the
+ * graph and heavy workflow set `DSH_E2E_STRICT=1`.
+ *
  * @param {object} manifest Parsed manifest.
  * @param {boolean} hasLive Whether the run uses the real provider.
- * @returns {{dshVersion: string, support: object} | null} Host facts, or null after a keyless skip.
+ * @param {'floor'|'latest'} role Host role this run boots.
+ * @returns {{dshVersion: string, support: object, host: object} | null} Host facts, or null after a keyless skip.
  */
-function hostFactsOf(manifest, hasLive) {
-  const dshVersion = dshVersionOf(hasLive)
-  if (dshVersion === null) return null
-  const support = hostSupport(manifest.host, dshVersion)
+function hostFactsOf(manifest, hasLive, role) {
+  const packageJson = readJson(join(root, 'package.json'), 'package.json')
+  if (!hasLive) {
+    try {
+      hostMatrixPreflight({ packageJson })
+    } catch (error) {
+      return unavailableHost(hasLive, error instanceof Error ? error.message : String(error))
+    }
+  }
+  let identity
+  try {
+    identity = hostIdentityFor({ role, packageJson })
+  } catch (error) {
+    return unavailableHost(hasLive, error instanceof Error ? error.message : String(error))
+  }
+  const support = hostSupport(manifest.host, identity.version)
   if (!support.supported) throw new Error(support.reason)
   if (!support.tested) console.log(`WARN e2e: ${support.reason}`)
   assertArtifactBuilt()
-  return { dshVersion, support }
+  return { dshVersion: identity.version, support, host: identity }
 }
 
 /** The result of one bounded keyless scenario body. */
@@ -1103,18 +1112,18 @@ function liveNoteOf(liveSection) {
 }
 
 /** Throw on a red run, or print the lane's one-line completion. */
-function finishRun({ results, mode, activeFault, liveSection, packageJson, dshVersion }) {
+function finishRun({ results, mode, activeFault, liveSection, packageJson, dshVersion, role }) {
   const error = failedRunError(results, activeFault)
   if (error !== null) throw new Error(error)
-  const lane = mode === 'keyless' ? 'e2e' : `${mode} e2e`
+  const lane = mode === 'keyless' ? `e2e (${role})` : `${mode} e2e`
   const checkCount = results.reduce((total, result) => total + result.checks.length, 0)
   const note = `${turnSummaryOf(results)}${liveNoteOf(liveSection)}`
   console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${note}, plugin ${packageJson.version} on DSH ${dshVersion}`)
 }
 
 /** The lane result id of a completed full run; the observational bash mode has none. */
-function evidenceLaneId(mode) {
-  if (mode === 'keyless') return 'e2e'
+function evidenceLaneId(mode, role) {
+  if (mode === 'keyless') return role === 'floor' ? 'e2e-floor' : 'e2e'
   if (mode === 'live') return 'live'
   return null
 }
@@ -1124,17 +1133,20 @@ function evidenceLaneId(mode) {
  *
  * Fault runs, single-scenario runs, and the observational bash mode are
  * diagnostics: they write no lane result, because a partial or expected-red run
- * cannot satisfy a blocking lane.
+ * cannot satisfy a blocking lane. A keyless run records its host role, version,
+ * and binary-path hash so `release.json` can prove both hosts ran.
  *
  * @param {object} input
  * @param {string} input.mode Run mode.
+ * @param {'floor'|'latest'} input.role Host role the run booted.
+ * @param {object|null} input.host Host identity the lane booted, or null for a skipped run.
  * @param {object} input.values Parsed CLI values.
  * @param {object|null} input.activeFault Installed fault, if any.
  * @param {object} input.summary Completed run summary.
  * @returns {void}
  */
-function writeEvidenceLane({ mode, values, activeFault, summary }) {
-  const gateId = evidenceLaneId(mode)
+function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
+  const gateId = evidenceLaneId(mode, role)
   if (gateId === null || activeFault !== null || values.scenario !== undefined) return
   writeLaneResult({
     cwd: root,
@@ -1145,6 +1157,7 @@ function writeEvidenceLane({ mode, values, activeFault, summary }) {
       live: summary.live,
     },
     inputsSha256: hashInputs(root, ['package.json', 'tests/e2e/manifest.json']),
+    host: host === null ? null : { role: host.role, version: host.version, binarySha256: host.binarySha256 },
   })
 }
 
@@ -1183,7 +1196,8 @@ async function main() {
   const ledgers = new Map(selected.map((entry) => [entry.id, scenarioLedgerOf(entry.id)]))
   for (const [id, ledger] of ledgers) assertLedger(id, ledger)
 
-  const hostFacts = hostFactsOf(manifest, hasLive)
+  const role = hasLive ? 'latest' : hostRoleFrom(process.env)
+  const hostFacts = hostFactsOf(manifest, hasLive, role)
   if (hostFacts === null) return
   const { dshVersion, support } = hostFacts
   const packageJson = readJson(join(root, 'package.json'), 'package.json')
@@ -1202,7 +1216,7 @@ async function main() {
     mkdirSync(join(root, '.dsh-cowork/e2e'), { recursive: true })
     runDir = join(root, '.dsh-cowork/e2e', startedAt.replace(/[:.]/gu, '-'))
     mkdirSync(runDir, { recursive: true })
-    host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep })
+    host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep, role })
     artifact = artifactIdentity(host.tarball)
     for (const entry of selected) {
       const scenario = loadScenario(entry)
@@ -1247,8 +1261,8 @@ async function main() {
 
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
-  finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion })
-  writeEvidenceLane({ mode, values, activeFault, summary })
+  finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })
+  writeEvidenceLane({ mode, role, host: host === null ? null : host.host, values, activeFault, summary })
 }
 
 main().catch((error) => {

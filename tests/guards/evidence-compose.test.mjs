@@ -193,9 +193,10 @@ test('compose rebuilds the legacy release.json shape from lane results', async (
     assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
     assert.deepEqual(Object.keys(report).sort(), [
       'artifactSha256', 'baseSha', 'budgets', 'catalogSha256', 'checks', 'command', 'commands',
-      'diffSha256', 'dshVersion', 'formatVersion', 'generatedAt', 'headSha', 'live',
+      'diffSha256', 'dshVersion', 'formatVersion', 'generatedAt', 'headSha', 'hosts', 'live',
       'nodeVersion', 'notRun', 'pluginVersion', 'porcelain', 'reproductions', 'summary',
     ].sort())
+    assert.deepEqual(report.hosts, [], 'a run without host lanes writes no host rows')
     assert.deepEqual(Object.keys(report.checks[0]).sort(), ['env', 'evidence', 'id', 'invariant', 'lane', 'negativeControl', 'status'])
     assert.equal(report.command, 'npm run evidence:record')
     assert.deepEqual(report.checks.map((check) => check.id), ['unit-check', 'e2e-check', 'browser-check', 'live-check'])
@@ -235,6 +236,35 @@ test('a failed or mismatched lane is refused before composition', () => {
     missing.delete('live')
     assert.ok(laneRunProblems({ lanes: missing, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
       .some((problem) => problem.includes('lane result live.json is missing')))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('host lanes compose one row per role and refuse a missing or disagreeing host', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    const HOST = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary })
+    lanes.set('e2e', { ...lanes.get('e2e'), host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('host-smoke', { ...lanes.get('e2e'), gateId: 'host-smoke', host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('e2e-floor', { ...lanes.get('e2e'), gateId: 'e2e-floor', host: HOST('floor', 'a'.repeat(64)) })
+    lanes.set('host-smoke-floor', { ...lanes.get('e2e'), gateId: 'host-smoke-floor', host: HOST('floor', 'a'.repeat(64)) })
+    const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    assert.deepEqual(report.hosts, [
+      { role: 'floor', version: '0.2.1-rc.2', binarySha256: 'a'.repeat(64), gates: ['host-smoke-floor', 'e2e-floor'] },
+      { role: 'latest', version: '0.2.1-rc.2', binarySha256: 'b'.repeat(64), gates: ['host-smoke', 'e2e'] },
+    ])
+    assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
+    const missing = new Map(lanes)
+    missing.delete('e2e-floor')
+    assert.throws(() => composeReport({ catalog: CATALOG, lanes: missing, identity: reportIdentity(fixture) }), /e2e-floor lane is missing/u)
+    const disagreeing = new Map(lanes)
+    disagreeing.set('host-smoke-floor', { ...lanes.get('host-smoke-floor'), host: HOST('floor', 'c'.repeat(64)) })
+    assert.throws(() => composeReport({ catalog: CATALOG, lanes: disagreeing, identity: reportIdentity(fixture) }), /disagree on the host version or binary/u)
+    const wrongRole = new Map(lanes)
+    wrongRole.set('e2e-floor', { ...lanes.get('e2e-floor'), host: HOST('latest', 'a'.repeat(64)) })
+    assert.throws(() => composeReport({ catalog: CATALOG, lanes: wrongRole, identity: reportIdentity(fixture) }), /recorded role "latest"/u)
   } finally {
     fixture.cleanup()
   }

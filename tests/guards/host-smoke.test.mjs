@@ -108,6 +108,7 @@ test('startDshHost stops a spawned host when the token exchange fails', async ()
     writeFileSync(fakeDsh, [
       '#!/bin/sh',
       'case "$*" in',
+      '  *--version*) echo "0.2.1-rc.2"; exit 0 ;;',
       '  *--dump-config*) exit 0 ;;',
       '  *"plugin"*"add"*) exit 0 ;;',
       'esac',
@@ -120,7 +121,7 @@ test('startDshHost stops a spawned host when the token exchange fails', async ()
     chmodSync(fakeDsh, 0o755)
     writeFileSync(
       join(fixture, 'package.json'),
-      `${JSON.stringify({ name: 'cowork-host-failure', version: '0.0.0', private: true })}\n`,
+      `${JSON.stringify({ name: 'cowork-host-failure', version: '0.0.0', private: true, engines: { dsh: '>=0.2.1-rc.2' } })}\n`,
     )
     mkdirSync(join(fixture, 'lib'))
     writeFileSync(join(fixture, 'lib/index.js'), '')

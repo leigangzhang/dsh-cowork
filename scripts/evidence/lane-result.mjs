@@ -12,6 +12,11 @@
  * timing, the channel's own machine-readable summary, and the digests of the
  * inputs that decide the result. It never carries secrets or environment dumps.
  *
+ * A host lane additionally carries `host: { role, version, binarySha256 }`
+ * (PLAN-V0.4 §7 E10): the role it ran as, the version that binary reported, and
+ * a SHA-256 of its path, so `evidence:compose` can list both hosts without
+ * copying a developer's filesystem layout into the evidence.
+ *
  * A lane copied forward by `gates record` (PLAN-V0.4 §7 E6) additionally carries
  * `reusedFrom: { runId, headSha, gateId }` — the run and HEAD that measured it —
  * and `reuse: { key, files }`, the reuse-key digest and how many input files it
@@ -27,6 +32,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { HOST_ROLES } from './dsh-host-session.mjs'
 import { filesIn } from './file-walk.mjs'
 import { gitDiffSha256, gitHeadSha, sha256 } from './git-state.mjs'
 
@@ -240,7 +246,26 @@ export function laneResultProblems(result, expected = {}) {
   problems.push(...inputsProblems(value.inputsSha256))
   if (Object.hasOwn(value, 'reusedFrom')) problems.push(...reusedFromProblems(value.reusedFrom))
   if (Object.hasOwn(value, 'reuse')) problems.push(...reuseTraceProblems(value.reuse))
+  if (Object.hasOwn(value, 'host')) problems.push(...hostProblems(value.host))
   return problems
+}
+
+/**
+ * Shape problems in the optional host block one host lane records.
+ *
+ * The block names the role, the reported version, and the binary-path hash; it
+ * never carries the path itself or the environment.
+ *
+ * @param {unknown} host Parsed host block.
+ * @returns {string[]} One message per problem.
+ */
+export function hostProblems(host) {
+  if (!isPlainObject(host)) return ['host must be an object with role, version, and binarySha256']
+  return failedRows([
+    [HOST_ROLES.includes(host.role), `host.role must be ${HOST_ROLES.join('|')}`],
+    [typeof host.version === 'string' && host.version.trim() !== '', 'host.version must be the reported DSH version'],
+    [isSha256(host.binarySha256), 'host.binarySha256 must be a SHA-256 of the binary path'],
+  ])
 }
 
 /** Whether a value is a plain object rather than null or an array. */
@@ -384,6 +409,7 @@ export function serializableTests(tests, cwd) {
  * @param {Record<string, string>} [input.inputsSha256] Input digests.
  * @param {{runId: string, headSha: string, gateId: string}|null} [input.reusedFrom] Measurement provenance of a reused result.
  * @param {{key: string, files: number}|null} [input.reuse] Reuse-key digest and input-file count of a reused result.
+ * @param {{role: string, version: string, binarySha256: string}|null} [input.host] Host role identity for a host lane.
  * @returns {{path: string, result: object}} Written file and its payload.
  * @throws {Error} when the command did not succeed, the shape is invalid, or a
  *   caller passes both `runId` and `identity` from different runs.
@@ -398,6 +424,7 @@ export function writeLaneResult({
   inputsSha256 = {},
   reusedFrom = null,
   reuse = null,
+  host = null,
 }) {
   if (command === undefined || command === null) throw new Error(`${gateId}: a lane result needs a command record`)
   if (command.exitCode !== 0) throw new Error(`${gateId}: refusing to write a lane result for exit code ${String(command.exitCode)}`)
@@ -411,6 +438,7 @@ export function writeLaneResult({
     inputsSha256,
     ...(reusedFrom === null ? {} : { reusedFrom }),
     ...(reuse === null ? {} : { reuse }),
+    ...(host === null ? {} : { host }),
   }
   const problems = laneResultProblems(result, { gateId, runId })
   if (problems.length > 0) throw new Error(`${gateId}: invalid lane result:\n${problems.join('\n')}`)

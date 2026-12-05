@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { HEAVY_GATE_IDS } from '../../scripts/ci/heavy-contract.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy.yml'), 'utf8')
@@ -68,6 +69,13 @@ test('heavy workflow runs automatically for same-repository PR heads and support
   for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) {
     assert.ok(workflow.includes(`${key}:`), `missing git identity for temporary test commits: ${key}`)
   }
+})
+
+test('heavy exports both matrix binaries and schedules the latest host only', () => {
+  assert.match(workflow, /DSH_BIN_LATEST: \/Users\/ray\/bin\/dsh/)
+  assert.match(workflow, /DSH_BIN_FLOOR: \/Users\/ray\/bin\/dsh/)
+  assert.ok(!HEAVY_GATE_IDS.some((id) => id.endsWith('-floor')), 'a PR heavy must not schedule a floor host gate')
+  assert.doesNotMatch(workflow, /host-smoke-floor|e2e-floor/)
 })
 
 test('heavy workflow resolves one fixed base SHA for the identity, coverage, and publisher', () => {

@@ -149,7 +149,7 @@ test('main rejects an invalid graph and an unknown mode before running anything'
   const unknown = await runCli(['nowhere'])
   assert.equal(unknown.code, 2)
   assert.match(unknown.err, /unknown mode "nowhere"/u)
-  assert.match(unknown.err, /known modes: quick, pr, record, ci-unit, pre-merge, heavy/u)
+  assert.match(unknown.err, /known modes: quick, pr, record, ci-unit, pre-merge, heavy, nightly/u)
 })
 
 test('--dry-run prints the selected gates and their layers for the real graph', async () => {
@@ -166,7 +166,7 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
 test('--dry-run ends record at compose and keeps the standalone verify step out', async () => {
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
-  assert.match(out, /gates record \(dry run\): 17 selected, 0 not-selected, 0 skipped/u)
+  assert.match(out, /gates record \(dry run\): 19 selected, 0 not-selected, 0 skipped/u)
   assert.match(out, /layer 2: layered, release-build/u)
   assert.match(out, /^layer 3: compose$/mu)
   assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')

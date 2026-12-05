@@ -11,8 +11,17 @@
  * The cookie is returned in memory only. It is never logged, persisted, or
  * placed in an error message. `lib/` is local build output; callers must run
  * `npm run build` before starting this helper.
+ *
+ * Every host lane runs against one of two roles (PLAN-V0.4 §7 E10). The `floor`
+ * role is the minimum version `package.json` declares in `engines.dsh`; the
+ * `latest` role is the newest host binary the runner has. `DSH_BIN_FLOOR` and
+ * `DSH_BIN_LATEST` name the binaries, `DSH_HOST_ROLE` selects the role for one
+ * lane, and `hostMatrixPreflight` refuses a matrix whose floor binary does not
+ * satisfy the declared range. The release evidence records both roles, so a
+ * record that skipped the floor host is visibly incomplete.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -27,6 +36,213 @@ const READY_TIMEOUT_MS = 90_000
 const COMMAND_TIMEOUT_MS = 180_000
 const SHUTDOWN_TIMEOUT_MS = 5_000
 const HOST_LOG_TAIL_CHARS = 64 * 1024
+
+/** The two hosts every release record must cover. */
+export const HOST_ROLES = Object.freeze(['floor', 'latest'])
+
+/** The environment variable that names each role's binary. */
+const HOST_BINARY_VARIABLES = Object.freeze({ floor: 'DSH_BIN_FLOOR', latest: 'DSH_BIN_LATEST' })
+
+/** `package.json` field that declares the minimum supported DSH version. */
+const FLOOR_ENGINE = 'dsh'
+
+/** A version line: `x.y.z` with optional `-prerelease` and `+build` parts. */
+const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
+
+/** Upper bound for one host version probe. */
+const HOST_PROBE_TIMEOUT_MS = 15_000
+
+/**
+ * Split `x.y.z[-pre...]` into its numeric fields and prerelease identifiers.
+ *
+ * @param {unknown} value Version text.
+ * @returns {{major: number, minor: number, patch: number, prerelease: string[], text: string}|null} Parsed version.
+ */
+export function parseHostSemver(value) {
+  const match = SEMVER.exec(String(value).trim())
+  if (match === null) return null
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+    text: String(value).trim(),
+  }
+}
+
+/**
+ * Compare two prerelease identifier lists per SemVer §11.
+ *
+ * @param {string[]} left Left identifiers.
+ * @param {string[]} right Right identifiers.
+ * @returns {number} Negative, zero, or positive as `left` sorts before, equal, or after `right`.
+ */
+function comparePrerelease(left, right) {
+  if (left.length === 0 && right.length === 0) return 0
+  if (left.length === 0) return 1
+  if (right.length === 0) return -1
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const a = left[index]
+    const b = right[index]
+    if (a === undefined) return -1
+    if (b === undefined) return 1
+    const aNumeric = /^\d+$/u.test(a)
+    const bNumeric = /^\d+$/u.test(b)
+    if (aNumeric && bNumeric) {
+      if (Number(a) !== Number(b)) return Number(a) < Number(b) ? -1 : 1
+    } else if (aNumeric) {
+      return -1
+    } else if (bNumeric) {
+      return 1
+    } else if (a !== b) {
+      return a < b ? -1 : 1
+    }
+  }
+  return 0
+}
+
+/**
+ * Compare two host versions, including the prerelease ordering.
+ *
+ * @param {string|object} left Left version text or parsed version.
+ * @param {string|object} right Right version text or parsed version.
+ * @returns {number} Negative, zero, or positive.
+ * @throws {Error} When either value is not a version.
+ */
+export function compareHostVersions(left, right) {
+  const a = typeof left === 'string' ? parseHostSemver(left) : left
+  const b = typeof right === 'string' ? parseHostSemver(right) : right
+  if (a === null || b === null) throw new Error(`cannot compare host versions ${JSON.stringify(left)} and ${JSON.stringify(right)}`)
+  for (const field of ['major', 'minor', 'patch']) {
+    if (a[field] !== b[field]) return a[field] < b[field] ? -1 : 1
+  }
+  return comparePrerelease(a.prerelease, b.prerelease)
+}
+
+/**
+ * The floor version `engines.dsh` declares.
+ *
+ * Only a `>=<version>` range has one unambiguous floor; any other range is a
+ * configuration the floor guard cannot read, so it fails instead of guessing.
+ *
+ * @param {object} packageJson Parsed repository manifest.
+ * @returns {{range: string, minimum: string, parsed: object}} Declared floor.
+ * @throws {Error} when the engine range is missing or not a `>=<version>` range.
+ */
+export function floorRequirement(packageJson) {
+  const range = packageJson?.engines?.[FLOOR_ENGINE]
+  if (typeof range !== 'string' || range.trim() === '') {
+    throw new Error(`package.json engines.${FLOOR_ENGINE} is missing; the floor host has no declared minimum`)
+  }
+  const match = /^>=\s*(\S+)$/u.exec(range.trim())
+  const parsed = match === null ? null : parseHostSemver(match[1])
+  if (parsed === null) {
+    throw new Error(`package.json engines.${FLOOR_ENGINE} "${range.trim()}" is not a ">=<version>" range the host matrix can check`)
+  }
+  return { range: range.trim(), minimum: parsed.text, parsed }
+}
+
+/**
+ * The role one lane runs as.
+ *
+ * @param {Record<string, string|undefined>} [environment] Process environment.
+ * @returns {'floor'|'latest'} Role.
+ * @throws {Error} on an unknown role instead of silently defaulting.
+ */
+export function hostRoleFrom(environment = process.env) {
+  const configured = environment.DSH_HOST_ROLE
+  if (configured === undefined || configured === '') return 'latest'
+  if (!HOST_ROLES.includes(configured)) {
+    throw new Error(`DSH_HOST_ROLE must be one of ${HOST_ROLES.join('|')}, got ${JSON.stringify(configured)}`)
+  }
+  return configured
+}
+
+/**
+ * The binary one role runs, from the role's variable.
+ *
+ * The latest role keeps the historical `DSH_BIN` fallback; the floor role never
+ * falls back, because aliasing it to the newest binary would hide the missing
+ * floor the evidence is meant to prove.
+ *
+ * @param {'floor'|'latest'} role Host role.
+ * @param {Record<string, string|undefined>} [environment] Process environment.
+ * @returns {string} Executable path or command name.
+ * @throws {Error} when the floor binary is not configured.
+ */
+export function binaryForHostRole(role, environment = process.env) {
+  if (!HOST_ROLES.includes(role)) throw new Error(`unknown host role ${JSON.stringify(role)}`)
+  const variable = HOST_BINARY_VARIABLES[role]
+  const configured = environment[variable]
+  if (typeof configured === 'string' && configured.trim() !== '') return configured.trim()
+  if (role === 'floor') {
+    throw new Error(`host matrix: ${variable} is required for the floor host; point it at a DSH binary satisfying package.json engines.dsh`)
+  }
+  const fallback = environment.DSH_BIN
+  return typeof fallback === 'string' && fallback.trim() !== '' ? fallback.trim() : 'dsh'
+}
+
+/** SHA-256 of an absolute path, the binary identity the evidence records. */
+function binaryPathSha256(binary) {
+  return createHash('sha256').update(resolve(binary)).digest('hex')
+}
+
+/** Read one host's `--version`, naming the role and expected range on failure. */
+function probeHostVersion({ role, binary, environment, expected }) {
+  const result = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: HOST_PROBE_TIMEOUT_MS, env: environment })
+  if (result.error !== undefined || result.status !== 0) {
+    const reason = result.error === undefined ? `exit ${String(result.status)}` : result.error.message
+    throw new Error(`host preflight: ${HOST_BINARY_VARIABLES[role]} '${binary}' --version failed (${reason}); expected ${expected} (package.json engines.${FLOOR_ENGINE})`)
+  }
+  return String(result.stdout).trim()
+}
+
+/**
+ * Resolve one host role into the identity the lanes record.
+ *
+ * The floor role must report a version at or above `engines.dsh`; both roles
+ * must report a parsable version. The identity carries the role, the version,
+ * and a SHA-256 of the binary path, never the environment or secrets.
+ *
+ * @param {{role: 'floor'|'latest', environment?: Record<string, string|undefined>, packageJson: object, floor?: object}} input Role and manifest.
+ * @returns {{role: string, binary: string, version: string, binarySha256: string, parsed: object}} Host identity.
+ * @throws {Error} when the binary is missing, unparsable, or below the floor.
+ */
+export function hostIdentityFor({ role, environment = process.env, packageJson, floor = null }) {
+  const requirement = floor ?? floorRequirement(packageJson)
+  const binary = binaryForHostRole(role, environment)
+  const version = probeHostVersion({ role, binary, environment, expected: requirement.range })
+  const parsed = parseHostSemver(version)
+  if (parsed === null) {
+    throw new Error(`host preflight: ${HOST_BINARY_VARIABLES[role]} '${binary}' reports unparseable version ${JSON.stringify(version)}; expected ${requirement.range} (package.json engines.${FLOOR_ENGINE})`)
+  }
+  if (role === 'floor' && compareHostVersions(parsed, requirement.parsed) < 0) {
+    throw new Error(`host preflight: ${HOST_BINARY_VARIABLES.floor} '${binary}' reports ${version}; expected ${requirement.range} (package.json engines.${FLOOR_ENGINE})`)
+  }
+  return { role, binary, version, binarySha256: binaryPathSha256(binary), parsed }
+}
+
+/**
+ * Resolve and validate both host roles before any lane starts.
+ *
+ * This is the guard behind the completion criteria: a floor binary that is
+ * absent, unreadable, or older than `engines.dsh` fails here and names the
+ * expected version, and a latest binary older than the floor fails too.
+ *
+ * @param {{environment?: Record<string, string|undefined>, packageJson?: object, packageRoot?: string}} [input] Environment and manifest.
+ * @returns {{floor: object, latest: object, requirement: object}} Both identities.
+ * @throws {Error} on a missing/invalid host or an unsupported engine range.
+ */
+export function hostMatrixPreflight({ environment = process.env, packageJson = null, packageRoot: root = packageRoot } = {}) {
+  const manifest = packageJson ?? JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  const requirement = floorRequirement(manifest)
+  const floor = hostIdentityFor({ role: 'floor', environment, packageJson: manifest, floor: requirement })
+  const latest = hostIdentityFor({ role: 'latest', environment, packageJson: manifest, floor: requirement })
+  if (compareHostVersions(latest.parsed, floor.parsed) < 0) {
+    throw new Error(`host preflight: ${HOST_BINARY_VARIABLES.latest} '${latest.binary}' reports ${latest.version}, older than the floor host ${floor.version}; expected at or above ${requirement.range}`)
+  }
+  return { floor, latest, requirement }
+}
 
 /** Extract the authenticated URL without trusting the rest of the host output. */
 export function readyUrlFrom(output) {
@@ -334,15 +550,19 @@ async function authenticateHost({ output }) {
  * @param {NodeJS.ProcessEnv} [options.env] Extra environment for every child.
  * @param {boolean} [options.keep] Keep the temporary tree after stop.
  * @param {string} [options.prefix] mkdtemp prefix.
+ * @param {'floor'|'latest'} [options.role] Host role whose binary and identity this session uses.
  * @param {object} [options.patchOptions] Optional `profilePatch` fields (idle threshold and extra entries).
- * @returns {Promise<{packageJson: object, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
+ * @returns {Promise<{packageJson: object, host: {role: string, version: string, binarySha256: string}, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
  */
 export async function startDshHost(options = {}) {
   const root = options.packageRoot ?? packageRoot
+  const role = options.role ?? 'latest'
   assertArtifact(root)
   const layout = hostLayout(options, root)
   const hostEnv = hostEnvironment(layout, options)
-  const dsh = hostEnv.DSH_BIN ?? 'dsh'
+  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  const identity = hostIdentityFor({ role, environment: hostEnv, packageJson: manifest })
+  const dsh = identity.binary
   let stopped = false
   let connection = null
   let retainedLog = ''
@@ -388,6 +608,7 @@ export async function startDshHost(options = {}) {
 
   const host = {
     packageJson: null,
+    host: { role: identity.role, version: identity.version, binarySha256: identity.binarySha256 },
     tarball: '',
     tempRoot: layout.tempRoot,
     dshHome: layout.dshHome,
@@ -401,10 +622,10 @@ export async function startDshHost(options = {}) {
     stop,
   }
   try {
-    const { manifest, tarball } = installHostPackage({ layout, hostEnv, dsh })
+    const installed = installHostPackage({ layout, hostEnv, dsh })
     writeFileSync(layout.patchPath, profilePatch(layout.patchRepoPath, options.patchOptions), 'utf8')
-    host.packageJson = manifest
-    host.tarball = tarball
+    host.packageJson = installed.manifest
+    host.tarball = installed.tarball
     await startHost()
     return host
   } catch (error) {

@@ -47,6 +47,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evidenceSummary, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
+import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
 import { runScript } from './cli-support.mjs'
@@ -238,15 +239,55 @@ export function packArtifact(cwd) {
 }
 
 /**
- * The installed DSH version.
+ * The latest host's version, the report identity's single `dshVersion`.
+ *
+ * `DSH_BIN_LATEST` wins over the historical `DSH_BIN`; both feed the same
+ * fallback chain the host session uses for the latest role.
  *
  * @returns {string} `dsh --version` output.
  */
 export function dshVersion() {
-  const command = process.env.DSH_BIN ?? 'dsh'
+  const configured = process.env.DSH_BIN_LATEST ?? process.env.DSH_BIN
+  const command = typeof configured === 'string' && configured.trim() !== '' ? configured.trim() : 'dsh'
   const result = spawnSync(command, ['--version'], { encoding: 'utf8', timeout: 15_000 })
   if (result.status !== 0) throw new Error(`'${command} --version' is unavailable; release evidence needs a tested host`)
   return result.stdout.trim()
+}
+
+/**
+ * The `hosts[]` rows a record's lane results prove (PLAN-V0.4 §7 E10).
+ *
+ * A lane that carries a `host` block is host-matrix evidence. When at least one
+ * exists, every role and every matrix gate must be present, both lanes of a
+ * role must agree on version and binary-path hash, and the rows list the gates
+ * that passed on that host. A run with no host lane returns `[]`: the serial
+ * compatibility recorder does not boot the matrix, and `verify:release` refuses
+ * evidence without both roles instead of this composer inventing them.
+ *
+ * @param {Map<string, object>} lanes Lane results by gate id.
+ * @returns {Array<{role: string, version: string, binarySha256: string, gates: string[]}>} Host rows.
+ * @throws {Error} when a role or matrix gate is missing or the role's lanes disagree.
+ */
+export function hostRows(lanes) {
+  const hosted = [...lanes.values()].filter((lane) => lane?.host !== undefined)
+  if (hosted.length === 0) return []
+  const rows = []
+  for (const role of HOST_ROLES) {
+    const gates = HOST_MATRIX_GATES[role]
+    const roleLanes = gates.map((gateId) => {
+      const lane = lanes.get(gateId)
+      if (lane === undefined) throw new Error(`host matrix: ${gateId} lane is missing; both hosts must run ${gates.join(', ')}`)
+      if (lane.host?.role !== role) throw new Error(`host matrix: ${gateId} recorded role ${JSON.stringify(lane.host?.role)}, expected ${role}`)
+      return lane
+    })
+    const versions = new Set(roleLanes.map((lane) => lane.host.version))
+    const binaries = new Set(roleLanes.map((lane) => lane.host.binarySha256))
+    if (versions.size !== 1 || binaries.size !== 1) {
+      throw new Error(`host matrix: the ${role} lanes disagree on the host version or binary`)
+    }
+    rows.push({ role, version: [...versions][0], binarySha256: [...binaries][0], gates: [...gates] })
+  }
+  return rows
 }
 
 /** The `tests/e2e` catalog digest, as the release report records it. */
@@ -906,6 +947,7 @@ export function composeReport({ catalog, lanes, identity }) {
     catalogSha256: identity.catalogSha256,
     pluginVersion: identity.pluginVersion,
     dshVersion: identity.dshVersion,
+    hosts: hostRows(lanes),
     nodeVersion: identity.nodeVersion,
     commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes),
     checks,

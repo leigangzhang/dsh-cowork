@@ -93,7 +93,7 @@
     "reproduce": "node scripts/dev/heavy-lock.mjs -- node tests/acceptance/reproductions/index.mjs",
     "transcripts:check": "node scripts/dev/heavy-lock.mjs -- node scripts/evidence/transcripts.mjs --check",
     "transcripts:record": "node scripts/evidence/transcripts.mjs --record",
-    "evidence:record": "node scripts/dev/heavy-lock.mjs -- node scripts/evidence/verification-report.mjs --record",
+    "evidence:record": "node scripts/dev/heavy-lock.mjs -- node tools/gates/cli.mjs record",
     "evidence:compose": "node scripts/evidence/evidence-compose.mjs",
     "verify:evidence": "node scripts/evidence/verification-report.mjs --verify",
     "verify:release": "node scripts/evidence/release-gate.mjs",
