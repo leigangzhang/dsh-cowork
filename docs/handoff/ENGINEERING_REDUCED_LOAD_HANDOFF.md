@@ -161,3 +161,57 @@ gh workflow enable "Live evaluation" -R leigangzhang/dsh-cowork
 | W4 | E11 #130、E6 #132、E7 #131（按合并顺序） | `8cd847d`、`42866f5`、`f4e5943` | 340.8M（团队 11 会话，含队长；收尾评审子代理另计，数字为写此行时的值） | E11 0（用户在 record 前合并，证据继承 R1）；E6 2（3m49s、1m43s）；E7 3（2 次失败：缺 `DEEPSEEK_API_KEY`、budget 负载；成功 5m02s） | E7 前测：docs #129 16m43s、#126 3m17s；host #91 10m22s；full-lane #128 8m02s；core-only #96 17m35s；后测无样本（KI-94，R2）。成员结束上下文：队长 53.5万、implementer 33.8万、implementer-b 28.1万、implementer-c 37.3万、implementer-c-2 45.3万、verifier 35.3万、verifier-2 14.5万、verifier-3 13.0万、verifier-4 21.9万、reviewer 31.5万、visual-checker 7.2万 |
 | R2 | R2-1 #137；R2-2 开关；R2-3 #138；R2-4 #139 | `ebe0756`、—、`3585b08`、见 R2-4 PR | 208.1M（208,108,529 tokens；调度 `ee194f02` 52,250,882 + 执行 A `b08bd292` 128,056,043 + 执行 A2 `a4e31b22` 13,081,273 + R2 评审子代理 `c610da50` 5,275,092、`227c734d` 1,115,232、`baeef2d2` 5,348,655、`a9b82e67` 2,981,352；写入时值，A 含 S0–S2 前段；R2-4 评审子代理写入后新增，未计） | 1（`gates record` 274,410 ms） | 开关命令（R2-2，均无 stdout）：`gh variable set HEAVY_AUTO --body true`、`gh variable set MERGE_POLICY_MODE --body block`、`gh variable delete CODE_HEALTH`、`gh workflow enable "Live evaluation"`；生效：`gh variable list` → `HEAVY_AUTO=true`、`MERGE_POLICY_MODE=block`、`CODE_HEALTH` 不存在，`gh workflow list --all` → Heavy、Heavy Comment、Live evaluation active。heavy：手动 1 次（失败 2 次后成功，attempt 1/2 在 Set up job 下载 action 归档超时，attempt 3 4m42s）、workflow_run 自动 3 次（4m2s、4m17s、4m03s）；KI-92 三次独立 budget 通道仅本机自述（inbox p95 2.1/2.2/2.2 ms，loadavg 2.35/2.40/2.53）；KI-93 origin-only heavy 已验（HEAD_SHA 224f8f5）；`verify:release` 9 blockers 与 V9 一致 |
 | W5 | E10 #140 | `53aab4c` | 写入时 253.1M（调度 `ee194f02` 94.8M + 执行 B `464aa10f` 150.9M + 评审子代理 `3f8a1945` 3.76M、`e82111dd` 3.67M；S5 另计，写台账时现取） | 1（`gates record` 双宿主 319,313 ms）+ 1（nightly 双宿主 190,425 ms） | 开关未变（`MERGE_POLICY_MODE=block`、`CODE_HEALTH` 不存在、`HEAVY_AUTO=true`、Live evaluation active）；双宿主同为 0.2.1-rc.2（KI-95）；KI-90 移交 V0.5；heavy 两次 Set up job 归档超时后修 runner 归档缓存并通过 |
+| V0.4 收尾 | #141、#142 | `147a6a0`、见 V0.4 收尾 PR | 写入时 480.0M（480,001,113 tokens；调度 `ee194f02` 105.4M + 执行 A `b08bd292` 128.1M + A2 `a4e31b22` 21.9M + B `464aa10f` 165.0M + 本会话 C `01103c34` 17.0M + 评审子代理 12 个 42.6M；含 R2/W5 会话终值，与上两行写入时值重叠，勿相加；另有 A 的 5 个重构子代理 47,722,876 与调度探针 175,645 未计入） | 1（`gates record` 360,901 ms，双宿主） | 最终开关：`gh variable list` → `HEAVY_AUTO=true`、`MERGE_POLICY_MODE=block`、`CODE_HEALTH` 不存在；`gh workflow list --all` → 9 个 workflow 全 active（含 Heavy、Heavy Comment、Heavy Nightly、Live evaluation）。§9：`gates record` run `2026-12-05T14-30-17-961Z-5d114792`（0 复用、0 重复、`budget` 未复用、floor/latest 均 0.2.1-rc.2）；`gates report --since abe2c9b` 29 次运行；`verify:evidence` exit 0；`verify:release` 9 blockers 与 V9 一致；`check`、`check:self-test`、`change-scope` 见本 PR |
+
+## V0.4 收尾度量（§9）
+
+最终检查集在 `main`（`147a6a0`）上运行。`gates record` 的 run id 为 `2026-12-05T14-30-17-961Z-5d114792`，总耗时 360,901 ms；账本 `duplicates=[]`、无复用通道、`budget` 未复用，floor/latest 两个宿主各一条记录（均为 0.2.1-rc.2，KI-95）。`gates report --since abe2c9b` 共 29 次运行。
+
+### §2.1 指标前后对比
+
+| 指标 | 基线（V7–V9） | V0.4 目标 | V0.4 实际 | 结论 / 去向 |
+|---|---|---|---|---|
+| 评审前本地检查耗时 | PR #112 清单单遍串行约 43 分钟（估算） | `gates pr` ≤ 8 分钟 | V0.4 最大 4m38s；W5 3m11s（190,879 ms） | 达标 |
+| 一次完整录制耗时 | 11–20 分钟（`evidence:record` 串行 10 段） | `gates record` ≤ 12 分钟；只改评审修复时 ≤ 5 分钟 | R1 7m42s；W4 E7 5m02s；R2 4m34s（274,410 ms）；W5 5m19s（319,313 ms）；V0.4 收尾 6m01s（360,901 ms）；修复录制 E6 3m49s/1m43s | 达标 |
+| 可合并前「测试 + 证据」总耗时 | V9 109 分钟 | ≤ 30 分钟 | R2 `gates pr` 2m30s + record 4m34s ≈ 7m04s；W5 3m11s + 5m19s ≈ 8m30s；收尾 record 6m01s | 达标（按门禁账本耗时，不含 CI 队列与评审等待） |
+| 每次交付完整录制次数 | V8 4；V9 3 | ≤ 2；无代码返工为 1 | R2 1；W5 1（另有 nightly 1）；收尾 1；E7 3（2 次失败） | R2/W5/收尾达标；E7 未达标（KI-94 后测无样本，V0.5） |
+| 同一 HEAD 同一通道重复运行 | browser 8、negative 5、live 4 | 每条通道 ≤ 1 | 收尾 `record` 账本 `duplicates=[]`、`reused=[]`；`budget` 未复用；floor/latest 各有记录 | 达标 |
+| 等待期间的轮询式模型调用 | V7 约 50 步、V8 约 40 步 | 0 | 执行会话无 `sleep`/轮询；调度会话依赖 10 分钟 `schedule` 巡检（`ee194f02` 385 步含阶段复核与干预） | 执行会话达标；调度巡检是否计入该指标未定义，若计入则未达标（V0.5 评估事件驱动） |
+| 评审标记格式导致的门禁误报 | 1 次 | 0 | 0；#141 的 `gate-artifact` 首次 ACTION_REQUIRED 是缺 verdict，补评审后通过，无格式错误 | 达标 |
+| heavy 对 core-only PR | 必需 | 不必需；`main` 每晚运行 | R2/W5 无 core-only 样本；Heavy 在 `main`/PR 按规则触发；nightly 双宿主 190,425 ms | 未取样（KI-91、KI-94，V0.5） |
+| `INV-PERF-1` 目标 / 基线 | 100–300 倍 | ≤ 3 倍 | `release.json`：唯一 `holds` 为 INV-PERF-1；budget lane passing | 达标 |
+| 每步 token（全部会话） | W1 约 109M/步 | ≤ 40M | 见下表；达标：W3 28.4M、W3 修复批 29.9M、R1 19.6M；其余超 | 部分达标；未达标原因见下（V0.5） |
+| 成员平均每步上下文 | W1 最高约 40 万 | ≤ 20 万 | W4 成员结束上下文 7.2万–53.5万（5 个 >20 万）；R2/W5 单会话平均 26.6万–37.4万 | 未达标（KI-87，V0.5） |
+| 成员报完成后 CI `code-health` 变红 | W1 2 次 | 0（R2 后计） | R2 后无团队交付，0 次 | 未取样（R2 后无团队成员） |
+| 验证者在同一 HEAD 重跑重负载 | 约 34 分钟 | 0 | R2/W5 无 verifier 角色，0 次；W4 未记录到重复重负载 | 未取样（无可比样本） |
+
+### 各步 token
+
+| 阶段 | 步数 | token | 每步 | 备注 |
+|---|---|---|---|---|
+| W1 | 3 | 326.7M | 108.9M | 团队 |
+| R0、W1b | 2 | 90.4M | 45.2M | 同一会话 |
+| W2 | 2 | 199.1M | 99.6M | 团队 |
+| W3 | 1 | 28.4M | 28.4M | 单会话 |
+| W3 修复批 | 4 | 119.4M | 29.9M | 团队 |
+| R1 | 3 | 58.8M | 19.6M | 主会话 + 3 个评审子代理 |
+| W4 | 3 | 340.8M | 113.6M | 团队 11 会话 |
+| R2 | 4 | 208.1M | 52.0M | 写入时值 |
+| W5 | 1 | 253.1M | 253.1M | 写入时值 |
+| V0.4 收尾 | 1 | 480.0M | — | 全量合计，含 R2/W5 会话终值，不按步折算 |
+
+`≤40M/步` 只有 W3、W3 修复批、R1 达到；W1/W2/W4 的团队长会话、R2/W5 的调度会话与单会话上下文是主因。下一步归 V0.5：减少调度巡检步数、评审与实现分离到新会话、按 50 万上下文轮换（KI-87）。
+
+### 最终开关（2026-12-05T06:30-08:00）
+
+```text
+$ gh variable list
+HEAVY_AUTO	true	2026-12-05T06:57:36Z
+MERGE_POLICY_MODE	block	2026-12-05T06:57:41Z
+```
+
+`CODE_HEALTH` 已删除（列表无该行）。`gh workflow list --all`：Policy Base、CI、Policy V2、Heavy Comment、Heavy Nightly、Heavy、Live evaluation、Pre-Merge、Publish plugin 全部 `active`。
+
+### 接线面核对
+
+`heavy.yml`、`pre-push-checks`、`docs/testing.md` 只引用 `npm run gates -- <mode>`，命令清单由 `tools/gates/graph.mjs` 拥有；`scripts/ci/heavy-contract.mjs` 直接 `import { GATES, MODES }`；`gate-graph` 守卫的 9 个反例在 `check:self-test` 中通过。`release-gate.mjs` 消费 `release.json` 与 `tools/release-gate.mjs` 的严重度规则，不复制通道清单。
