@@ -15,6 +15,7 @@ import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runScript } from '../cli-entry.mjs'
 import {
   authCookieFrom,
   hostChecks,
@@ -74,9 +75,4 @@ async function main() {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL host-smoke: ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = 1
-  })
-}
+runScript(import.meta.url, main, 'host-smoke')

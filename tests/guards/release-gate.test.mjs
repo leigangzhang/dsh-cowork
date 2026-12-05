@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   RELEASE_GATE_FORMAT_VERSION,
-  RELEASE_LANES,
+  RELEASE_LANE_SPECS,
   laneCoverage,
   releaseGateReport,
   releaseGateSelfTestCases,
@@ -64,7 +64,7 @@ test('the PR gate compares the catalog against its merge base and the heavy list
 })
 
 test('the blocking release lanes are exactly the graph release lanes', () => {
-  assert.deepEqual(RELEASE_LANES.map((lane) => lane.id), [...GRAPH_RELEASE_LANES])
+  assert.deepEqual(RELEASE_LANE_SPECS.map((lane) => lane.id), [...GRAPH_RELEASE_LANES])
   assert.deepEqual([...GRAPH_RELEASE_LANES], [
     'build',
     'unit',
@@ -75,7 +75,7 @@ test('the blocking release lanes are exactly the graph release lanes', () => {
     'negative',
     'reproduction',
   ])
-  for (const lane of RELEASE_LANES) assert.equal(typeof lane.match, 'function', `${lane.id} needs a matcher`)
+  for (const lane of RELEASE_LANE_SPECS) assert.equal(typeof lane.match, 'function', `${lane.id} needs a matcher`)
 })
 
 test('a medium invariant without an owner or exit path becomes a blocker', () => {

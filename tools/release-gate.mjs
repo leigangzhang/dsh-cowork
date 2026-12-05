@@ -50,9 +50,10 @@ const LANE_MATCHERS = Object.freeze({
 /**
  * One blocking lane: its id and what the recorded command looks like. A
  * release needs every lane the gate graph declares, so none can be skipped
- * silently.
+ * silently. The name is distinct from `RELEASE_LANES` in `tools/gates/graph.mjs`
+ * (that constant is the ordered lane ids); this one adds the matchers.
  */
-export const RELEASE_LANES = Object.freeze(GRAPH_RELEASE_LANES.map((id) => {
+export const RELEASE_LANE_SPECS = Object.freeze(GRAPH_RELEASE_LANES.map((id) => {
   const match = LANE_MATCHERS[id]
   if (typeof match !== 'function') throw new Error(`release gate: blocking lane ${id} has no command matcher`)
   return Object.freeze({ id, match })
@@ -68,7 +69,7 @@ export function laneCoverage(commands) {
   const rows = Array.isArray(commands) ? commands : []
   const lanes = []
   const problems = []
-  for (const lane of RELEASE_LANES) {
+  for (const lane of RELEASE_LANE_SPECS) {
     const matched = rows.filter((row) => typeof row?.command === 'string' && lane.match(row.command))
     const failed = matched.filter((row) => row.exitCode !== 0)
     if (matched.length === 0) problems.push(`release gate: blocking lane ${lane.id} has no recorded command`)

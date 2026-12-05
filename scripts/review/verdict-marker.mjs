@@ -15,9 +15,8 @@
  *
  * stdout is exactly one marker line and nothing else.
  */
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { runRenderer } from '../cli-entry.mjs'
 import { binaryDiffSha } from '../ci/publish-gate.mjs'
 import { parseReviewMarker } from '../ci/review-verdict.mjs'
 import { collectChangeScope } from './change-scope.mjs'
@@ -101,12 +100,4 @@ export function renderVerdictMarker(args, cwd = process.cwd()) {
   return `${collectVerdictMarker(args, cwd).marker}\n`
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  try {
-    process.stdout.write(renderVerdictMarker(process.argv.slice(2)))
-  } catch (error) {
-    process.stderr.write(`verdict-marker: ${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 1
-  }
-}
+runRenderer(import.meta.url, renderVerdictMarker, 'verdict-marker')
