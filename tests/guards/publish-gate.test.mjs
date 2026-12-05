@@ -892,73 +892,120 @@ async function createGateFixture({ headFile = 'head.txt' } = {}) {
 }
 
 function makeGateHandler({ requests, fixture, mainShas, failStatusAt = 0, heavyStatus = 'success', reviewBody }) {
-  let mainIndex = 0
-  let statusCount = 0
+  const state = { mainIndex: 0, statusCount: 0 }
   return async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1')
-    let raw = ''
-    for await (const chunk of request) raw += chunk
-    const body = raw === '' ? undefined : JSON.parse(raw)
+    const body = await readJsonBody(request)
     requests.push({ method: request.method, path: url.pathname, search: url.search, body })
-    const json = (value, status = 200) => {
-      response.statusCode = status
-      response.setHeader('content-type', 'application/json')
-      response.end(JSON.stringify(value))
-    }
-    if (request.method === 'GET' && url.pathname === '/repos/owner/repo/git/ref/heads/main') {
-      const sha = mainShas[Math.min(mainIndex, mainShas.length - 1)]
-      mainIndex += 1
-      return json({ object: { sha } })
-    }
-    if (request.method === 'GET' && url.pathname === '/repos/owner/repo/pulls/1') {
-      return json({ head: { sha: fixture.headSha }, title: 'ci(test): gate', body: prBody })
-    }
-    if (request.method === 'GET' && url.pathname === '/repos/owner/repo/pulls/1/reviews') {
-      return json([{
-        state: 'COMMENTED',
-        commit_id: fixture.headSha,
-        submitted_at: '2026-11-19T00:00:00Z',
-        body: reviewBody
-          ?? `<!-- review-verdict:v2 head=${fixture.headSha} base=${fixture.baseSha} diffSha=${fixture.diffSha} verdict=pass reviewer=agentteam model=test -->`,
-      }])
-    }
-    if (request.method === 'GET' && url.pathname === `/repos/owner/repo/commits/${fixture.headSha}/check-runs`) {
-      return json({
-        check_runs: [
-          { name: 'pr-gate', conclusion: 'success' },
-          {
-            name: 'pre-merge',
-            conclusion: 'success',
-            completed_at: '2026-11-19T00:00:00Z',
-            output: { summary: JSON.stringify({ head: fixture.headSha, base: fixture.mainSha, result: 'success' }) },
-          },
-          {
-            name: 'heavy-gate-result',
-            conclusion: heavyStatus === 'success' ? 'success' : 'failure',
-            completed_at: '2026-11-19T00:00:00Z',
-            output: { summary: JSON.stringify(fixture.heavyResult) },
-          },
-        ],
-      })
-    }
-    if (request.method === 'GET' && url.pathname === `/repos/owner/repo/commits/${fixture.headSha}/statuses`) {
-      return json(heavyStatus === null ? [] : [{
-        context: 'heavy-gate',
-        state: heavyStatus,
-        description: heavyStatus === 'success' ? 'heavy: passed' : 'blocked: dirty worktree',
-        created_at: '2026-11-19T00:00:00Z',
-      }])
-    }
-    if (request.method === 'POST' && url.pathname === `/repos/owner/repo/statuses/${fixture.headSha}`) {
-      statusCount += 1
-      if (statusCount === failStatusAt) return json({ message: 'forbidden' }, 403)
-      return json({ state: body.state })
-    }
-    if (request.method === 'POST' && url.pathname === '/repos/owner/repo/check-runs') {
-      return json({ id: 7 })
-    }
-    return json({ error: `${request.method} ${url.pathname}` }, 404)
+    const reply = matchGateRoute({ request, url, body, fixture, mainShas, failStatusAt, heavyStatus, reviewBody, state })
+    if (reply === null) sendJson(response, { error: `${request.method} ${url.pathname}` }, 404)
+    else sendJson(response, reply.value, reply.status ?? 200)
   }
+}
+
+/** Read a request body, parsed as JSON only when the request carries one. */
+async function readJsonBody(request) {
+  let raw = ''
+  for await (const chunk of request) raw += chunk
+  return raw === '' ? undefined : JSON.parse(raw)
+}
+
+/** Write one JSON response with the fixture's fixed content type. */
+function sendJson(response, value, status = 200) {
+  response.statusCode = status
+  response.setHeader('content-type', 'application/json')
+  response.end(JSON.stringify(value))
+}
+
+/** The first fixture route that matches a request, or null when none does. */
+function matchGateRoute(context) {
+  return mainRefRoute(context)
+    ?? pullRequestRoute(context)
+    ?? reviewRoute(context)
+    ?? checkRunsRoute(context)
+    ?? statusesRoute(context)
+    ?? publishStatusRoute(context)
+    ?? checkRunCreateRoute(context)
+}
+
+/** `GET /git/ref/heads/main`, advancing the scripted main sha. */
+function mainRefRoute({ request, url, mainShas, state }) {
+  if (request.method !== 'GET' || url.pathname !== '/repos/owner/repo/git/ref/heads/main') return null
+  const sha = mainShas[Math.min(state.mainIndex, mainShas.length - 1)]
+  state.mainIndex += 1
+  return { value: { object: { sha } } }
+}
+
+/** `GET /pulls/1`, the pull request body the publisher evaluates. */
+function pullRequestRoute({ request, url, fixture }) {
+  if (request.method !== 'GET' || url.pathname !== '/repos/owner/repo/pulls/1') return null
+  return { value: { head: { sha: fixture.headSha }, title: 'ci(test): gate', body: prBody } }
+}
+
+/** `GET /pulls/1/reviews`, the review marker the publisher reads. */
+function reviewRoute({ request, url, fixture, reviewBody }) {
+  if (request.method !== 'GET' || url.pathname !== '/repos/owner/repo/pulls/1/reviews') return null
+  return {
+    value: [{
+      state: 'COMMENTED',
+      commit_id: fixture.headSha,
+      submitted_at: '2026-11-19T00:00:00Z',
+      body: reviewBody
+        ?? `<!-- review-verdict:v2 head=${fixture.headSha} base=${fixture.baseSha} diffSha=${fixture.diffSha} verdict=pass reviewer=agentteam model=test -->`,
+    }],
+  }
+}
+
+/** `GET /commits/<head>/check-runs`, the gate runs and the heavy-gate result. */
+function checkRunsRoute({ request, url, fixture, heavyStatus }) {
+  if (request.method !== 'GET' || url.pathname !== `/repos/owner/repo/commits/${fixture.headSha}/check-runs`) return null
+  return {
+    value: {
+      check_runs: [
+        { name: 'pr-gate', conclusion: 'success' },
+        {
+          name: 'pre-merge',
+          conclusion: 'success',
+          completed_at: '2026-11-19T00:00:00Z',
+          output: { summary: JSON.stringify({ head: fixture.headSha, base: fixture.mainSha, result: 'success' }) },
+        },
+        {
+          name: 'heavy-gate-result',
+          conclusion: heavyStatus === 'success' ? 'success' : 'failure',
+          completed_at: '2026-11-19T00:00:00Z',
+          output: { summary: JSON.stringify(fixture.heavyResult) },
+        },
+      ],
+    },
+  }
+}
+
+/** `GET /commits/<head>/statuses`, the legacy heavy-gate status list. */
+function statusesRoute({ request, url, fixture, heavyStatus }) {
+  if (request.method !== 'GET' || url.pathname !== `/repos/owner/repo/commits/${fixture.headSha}/statuses`) return null
+  if (heavyStatus === null) return { value: [] }
+  return {
+    value: [{
+      context: 'heavy-gate',
+      state: heavyStatus,
+      description: heavyStatus === 'success' ? 'heavy: passed' : 'blocked: dirty worktree',
+      created_at: '2026-11-19T00:00:00Z',
+    }],
+  }
+}
+
+/** `POST /statuses/<head>`, which can fail on the scripted write. */
+function publishStatusRoute({ request, url, body, fixture, failStatusAt, state }) {
+  if (request.method !== 'POST' || url.pathname !== `/repos/owner/repo/statuses/${fixture.headSha}`) return null
+  state.statusCount += 1
+  if (state.statusCount === failStatusAt) return { value: { message: 'forbidden' }, status: 403 }
+  return { value: { state: body.state } }
+}
+
+/** `POST /check-runs`, the display check the publisher creates. */
+function checkRunCreateRoute({ request, url }) {
+  if (request.method !== 'POST' || url.pathname !== '/repos/owner/repo/check-runs') return null
+  return { value: { id: 7 } }
 }
 
 async function startGateServer(handler) {
