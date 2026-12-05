@@ -181,7 +181,7 @@ gh workflow enable "Live evaluation" -R leigangzhang/dsh-cowork
 | heavy 对 core-only PR | 必需 | 不必需；`main` 每晚运行 | R2/W5 无 core-only 样本；Heavy 在 `main`/PR 按规则触发；nightly 双宿主 190,425 ms | 未取样（KI-91、KI-94，V0.5） |
 | `INV-PERF-1` 目标 / 基线 | 100–300 倍 | ≤ 3 倍 | `release.json`：唯一 `holds` 为 INV-PERF-1；budget lane passing | 达标 |
 | 每步 token（全部会话） | W1 约 109M/步 | ≤ 40M | 见下表；达标：W3 28.4M、W3 修复批 29.9M、R1 19.6M；其余超 | 部分达标；未达标原因见下（V0.5） |
-| 成员平均每步上下文 | W1 最高约 40 万 | ≤ 20 万 | W4 成员结束上下文 7.2万–53.5万（5 个 >20 万）；R2/W5 单会话平均 26.6万–37.4万 | 未达标（KI-87，V0.5） |
+| 成员平均每步上下文 | W1 最高约 40 万 | ≤ 20 万 | W4 成员结束上下文 7.2万–53.5万（8 个 ≥20 万）；R2/W5 单会话平均 26.6万–37.4万 | 未达标（KI-87，V0.5） |
 | 成员报完成后 CI `code-health` 变红 | W1 2 次 | 0（R2 后计） | R2 后无团队交付，0 次 | 未取样（R2 后无团队成员） |
 | 验证者在同一 HEAD 重跑重负载 | 约 34 分钟 | 0 | R2/W5 无 verifier 角色，0 次；W4 未记录到重复重负载 | 未取样（无可比样本） |
 
