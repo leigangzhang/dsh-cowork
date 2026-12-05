@@ -57,6 +57,9 @@ import {
   reuseVersions,
   writeReusedLane,
 } from './record-lanes.mjs'
+import { isObject, isStringArray, validateGraph } from './graph-validation.mjs'
+
+export { validateGraph }
 
 /** Ledger format version; bump on an incompatible field change. */
 const FORMAT_VERSION = 1
@@ -77,9 +80,6 @@ const LOCK_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock.mjs', im
  */
 const LOCK_HOLD_SCRIPT = "process.stdout.write('LOCKED\\n');process.stdin.resume();process.stdin.on('end',() => process.exit(0))"
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string')
-const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== ''
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 const nowIso = () => new Date().toISOString()
 
@@ -93,159 +93,6 @@ export function defaultMaxGates() {
   return Math.max(1, Math.min(cpus().length, DEFAULT_MAX_GATES))
 }
 
-/**
- * The dependency cycle in a gate graph, if any.
- *
- * @param {Map<string, Set<string>>} edges Gate id to the ids it depends on.
- * @returns {string[] | null} The cycle as ids, with the first id repeated last.
- */
-function findCycle(edges) {
-  const state = new Map()
-  const stack = []
-  const visit = (id) => {
-    state.set(id, 1)
-    stack.push(id)
-    for (const next of edges.get(id) ?? []) {
-      if (state.get(next) === 1) return [...stack.slice(stack.indexOf(next)), next]
-      if (state.get(next) !== 2) {
-        const cycle = visit(next)
-        if (cycle !== null) return cycle
-      }
-    }
-    stack.pop()
-    state.set(id, 2)
-    return null
-  }
-  for (const id of edges.keys()) {
-    if (state.get(id) === 2) continue
-    const cycle = visit(id)
-    if (cycle !== null) return cycle
-  }
-  return null
-}
-
-/**
- * Problems in one gate declaration.
- *
- * @param {object} gate Declared gate.
- * @param {number} index Declaration index, for unnamed gates.
- * @param {{ids: Set<string>, resources: object, releaseLanes: string[]}} ctx Validated siblings.
- * @returns {string[]} Violations.
- */
-function gateProblems(gate, index, ctx) {
-  if (!isObject(gate)) return [`gates[${index}] must be an object`]
-  const label = nonEmptyString(gate.id) ? `gate "${gate.id}"` : `gates[${index}]`
-  const problems = []
-  if (!nonEmptyString(gate.id)) problems.push(`${label} needs a non-empty id`)
-  if (!nonEmptyString(gate.label)) problems.push(`${label} needs a non-empty label`)
-  if (!nonEmptyString(gate.command)) problems.push(`${label} needs a non-empty command`)
-  if (!isStringArray(gate.args)) problems.push(`${label} args must be an array of strings`)
-  if (!isObject(gate.env) || !Object.values(gate.env).every((value) => typeof value === 'string')) {
-    problems.push(`${label} env must map variable names to strings`)
-  }
-  for (const field of ['needs', 'after']) {
-    if (!isStringArray(gate[field])) {
-      problems.push(`${label} ${field} must be an array of gate ids`)
-      continue
-    }
-    for (const ref of gate[field]) {
-      if (ref === gate.id) problems.push(`${label} lists itself in ${field}`)
-      else if (!ctx.ids.has(ref)) problems.push(`${label} ${field} references unknown gate "${ref}"`)
-    }
-  }
-  if (gate.resource !== null && !(typeof gate.resource === 'string' && Object.hasOwn(ctx.resources, gate.resource))) {
-    problems.push(`${label} references unknown resource ${JSON.stringify(gate.resource)}`)
-  }
-  if (typeof gate.exclusive !== 'boolean') problems.push(`${label} exclusive must be a boolean`)
-  if (!isStringArray(gate.reach) || !gate.reach.every((value) => REACH.includes(value))) {
-    problems.push(`${label} reach must list values from ${REACH.join('|')}`)
-  }
-  if (!isStringArray(gate.inputs)) problems.push(`${label} inputs must be an array of globs`)
-  else for (const pattern of gate.inputs) {
-    if (pattern.trim() === '' || pattern.startsWith('/') || pattern.includes('\\') || pattern.split('/').includes('..')) {
-      problems.push(`${label} input ${JSON.stringify(pattern)} must be a repo-relative POSIX glob`)
-    }
-  }
-  const reuse = gate.reuse === undefined ? 'never' : gate.reuse
-  if (reuse !== 'never' && reuse !== 'inputs') problems.push(`${label} reuse must be "never" or "inputs"`)
-  if (reuse === 'inputs') {
-    if (!isStringArray(gate.inputs) || gate.inputs.length === 0) {
-      problems.push(`${label} is reusable but declares no inputs; list its input globs or set reuse to "never"`)
-    }
-    if (gate.exclusive === true) {
-      problems.push(`${label} is exclusive and must not be reusable; an exclusive gate measures the current machine`)
-    }
-  }
-  if (!Number.isSafeInteger(gate.shards) || gate.shards < 0) problems.push(`${label} shards must be a non-negative integer`)
-  if (typeof gate.allowFailure !== 'boolean') problems.push(`${label} allowFailure must be a boolean`)
-  if (typeof gate.testGate !== 'boolean') problems.push(`${label} testGate must be a boolean`)
-  if (!Number.isSafeInteger(gate.retries) || gate.retries < 0) problems.push(`${label} retries must be a non-negative integer`)
-  if (gate.retryReason !== null && !nonEmptyString(gate.retryReason)) {
-    problems.push(`${label} retryReason must be a non-empty string or null`)
-  }
-  if (gate.retries > 0) {
-    if (gate.testGate === true) problems.push(`${label} is a test gate and must not set retries`)
-    if (!nonEmptyString(gate.retryReason)) problems.push(`${label} sets retries without a retryReason`)
-  }
-  if (gate.releaseLane !== null && !ctx.releaseLanes.includes(gate.releaseLane)) {
-    problems.push(`${label} releaseLane ${JSON.stringify(gate.releaseLane)} is not declared in releaseLanes`)
-  }
-  if (gate.prepare != null && gate.prepare !== 'record-lanes') {
-    problems.push(`${label} prepare must be null or "record-lanes"`)
-  }
-  return problems
-}
-
-/**
- * Reject a graph the scheduler cannot run, before any process starts.
- *
- * The same function runs in `npm run check:self-test` against four synthetic
- * counterexamples (a misspelled dependency, a cycle, an unknown resource, and a
- * test gate with retries), so a graph that fails here fails there too.
- *
- * @param {object} graph Gate graph: `gates`, `modes`, `resources`, `releaseLanes`.
- * @returns {object} The same graph, unchanged.
- * @throws {Error} Listing every problem found, including the cycle path.
- */
-export function validateGraph(graph) {
-  if (!isObject(graph)) throw new Error('invalid gate graph: expected an object with gates, modes, resources')
-  const gates = Array.isArray(graph.gates) ? graph.gates : []
-  const modes = isObject(graph.modes) ? graph.modes : {}
-  const resources = isObject(graph.resources) ? graph.resources : {}
-  const releaseLanes = isStringArray(graph.releaseLanes) ? graph.releaseLanes : []
-  const problems = []
-  if (!Array.isArray(graph.gates) || gates.length === 0) problems.push('gates must be a non-empty array')
-  if (!isObject(graph.modes) || Object.keys(modes).length === 0) problems.push('modes must declare at least one aggregate')
-  if (!isObject(graph.resources)) problems.push('resources must map names to limits')
-  const ids = new Set()
-  for (const [index, gate] of gates.entries()) {
-    if (!isObject(gate) || !nonEmptyString(gate.id)) continue
-    if (ids.has(gate.id)) problems.push(`duplicate gate id "${gate.id}"`)
-    ids.add(gate.id)
-  }
-  for (const [index, gate] of gates.entries()) problems.push(...gateProblems(gate, index, { ids, resources, releaseLanes }))
-  for (const [name, limit] of Object.entries(resources)) {
-    if (!Number.isSafeInteger(limit) || limit < 1) problems.push(`resource "${name}" must have a positive integer limit`)
-  }
-  for (const [mode, list] of Object.entries(modes)) {
-    if (!Array.isArray(list) || list.length === 0) {
-      problems.push(`mode "${mode}" must name at least one gate`)
-      continue
-    }
-    for (const id of list) if (!ids.has(id)) problems.push(`mode "${mode}" references unknown gate "${id}"`)
-    if (new Set(list).size !== list.length) problems.push(`mode "${mode}" lists a gate twice`)
-  }
-  const edges = new Map([...ids].map((id) => [id, new Set()]))
-  for (const gate of gates) {
-    if (!isObject(gate) || !ids.has(gate.id)) continue
-    const upstream = [...(isStringArray(gate.needs) ? gate.needs : []), ...(isStringArray(gate.after) ? gate.after : [])]
-    for (const ref of upstream) if (ids.has(ref) && ref !== gate.id) edges.get(gate.id).add(ref)
-  }
-  const cycle = findCycle(edges)
-  if (cycle !== null) problems.push(`dependency cycle: ${cycle.join(' -> ')}`)
-  if (problems.length > 0) throw new Error(`invalid gate graph: ${problems.join('; ')}`)
-  return graph
-}
 
 /**
  * Whether `--affected` keeps one gate.
@@ -557,55 +404,113 @@ function killGroup(pid, signal) {
  * @returns {Promise<{ledger: object, ledgerPath: string, exitCode: number}>} Ledger and verdict.
  */
 export async function runGates(options) {
+  const ctx = prepareRun(options)
+  await runGateLoop(ctx)
+  return finalizeRun(ctx)
+}
+
+/**
+ * Parse and validate the run options, select the gates, and build the mutable
+ * scheduler context the loop mutates.
+ *
+ * @param {object} options Run options (see `runGates`).
+ * @returns {object} The scheduler context.
+ */
+function prepareRun(options) {
   const graph = options.graph
   validateGraph(graph)
   const mode = options.mode
   const modeGateIds = graph.modes[mode]
   if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
+  const run = resolveRunOptions(options, mode)
+  const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
+  const identity = collectIdentity(run.cwd, run.base)
+  const startedMs = Date.now()
+  const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
+  const ctx = {
+    ...run,
+    graph, mode, modeGateIds, selection, identity, startedMs,
+    startedAt: new Date(startedMs).toISOString(),
+    reuseContext,
+    reuseKeys: new Map(),
+    selectedIds: new Set(selection.gates.map((gate) => gate.id)),
+    skippedByUser: new Set(selection.skippedByUser),
+    records: initialRecords(modeGateIds),
+    readyAt: new Map(),
+    gateCommands: new Map(),
+    prepared: new Set(),
+    pending: [...selection.gates],
+    running: new Map(),
+    // An inherited lock means an outer heavy command already owns the machine;
+    // taking it again would deadlock, so gates run directly and inherit the flag.
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 },
+    stopReason: null,
+    commandResults: new Map(),
+    commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
+  }
+  if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
+  if (ctx.commandsPath !== null) writeCommandResults(ctx)
+  markInitialStates(ctx, selection, run)
+  return ctx
+}
+
+/** Resolve the run's scalar options, applying defaults and validating `max`. */
+function resolveRunOptions(options, mode) {
+  const schedule = resolveSchedulerOptions(options, mode)
+  return {
+    ...schedule,
+    env: options.env ?? process.env,
+    log: options.log ?? (() => {}),
+    stdio: options.stdio ?? 'inherit',
+    runId: options.runId ?? createRunId(),
+    ledgerDir: options.ledgerDir ?? join(schedule.cwd, ...LEDGER_HOME),
+    lockWaitSeconds: options.lockWaitSeconds ?? DEFAULT_LOCK_WAIT_SECONDS,
+    killGraceMs: options.killGraceMs ?? KILL_GRACE_MS,
+    argv: options.argv ?? [],
+  }
+}
+
+/** The schedule-scoped scalars: max, cwd, base, fail-fast, and reuse. */
+function resolveSchedulerOptions(options, mode) {
   const max = options.max ?? defaultMaxGates()
   if (!Number.isSafeInteger(max) || max < 1) throw new Error(`--max must be a positive integer, got ${String(max)}`)
-  const cwd = options.cwd ?? process.cwd()
-  const base = options.base ?? 'HEAD'
-  const failFast = options.failFast ?? defaultFailFast(mode)
-  const env = options.env ?? process.env
-  const log = options.log ?? (() => {})
-  const stdio = options.stdio ?? 'inherit'
-  const runId = options.runId ?? createRunId()
-  const ledgerDir = options.ledgerDir ?? join(cwd, ...LEDGER_HOME)
-  const lockWaitSeconds = options.lockWaitSeconds ?? DEFAULT_LOCK_WAIT_SECONDS
-  const killGraceMs = options.killGraceMs ?? KILL_GRACE_MS
-  const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
-  const identity = collectIdentity(cwd, base)
-  const startedMs = Date.now()
-  const startedAt = new Date(startedMs).toISOString()
-  // Reuse is a record-mode decision: only that aggregate assembles evidence
-  // from the lanes it produces, and only it may claim an unchanged channel.
-  // `pr` and `heavy` still record the keys of the channels they run, so a
-  // later `record` on the same HEAD reuses their passing results instead of
-  // running the same channel twice. A dirty tree records nothing: its lanes
-  // are not measured on a tree a later run could claim.
+  return {
+    max,
+    cwd: options.cwd ?? process.cwd(),
+    base: options.base ?? 'HEAD',
+    failFast: options.failFast ?? defaultFailFast(mode),
+    reuseEnabled: options.reuse ?? mode === 'record',
+  }
+}
+
+/**
+ * Build the reuse context, or null when the run does not record reuse keys.
+ *
+ * Reuse is a record-mode decision: only that aggregate assembles evidence from
+ * the lanes it produces, and only it may claim an unchanged channel. `pr` and
+ * `heavy` still record the keys of the channels they run, so a later `record`
+ * on the same HEAD reuses their passing results. A dirty tree records nothing.
+ */
+function buildReuseContext(mode, selection, identity, run, graph, options) {
   const clean = identity.porcelain.length === 0
-  const reuseEnabled = options.reuse ?? mode === 'record'
   const keysRequested = options.reuse ?? (mode === 'record' || mode === 'pr' || mode === 'heavy')
-  const reuseContext = keysRequested && clean && selection.gates.some((gate) => gate.reuse === 'inputs')
-    ? createReuseContext({
-        cwd,
-        headSha: identity.headSha,
-        clean,
-        artifactSha256: buildArtifactSha256(cwd),
-        versions: options.versions ?? reuseVersions({ env }),
-        ledgers: readLedgers(ledgerDir),
-        graph,
-      })
-    : null
-  if (reuseContext !== null) reuseContext.fileList = repositoryFiles(cwd)
-  /** Reuse keys computed for this run, cached so a rerun decision is not rehashed. */
-  const reuseKeys = new Map()
-  const selectedIds = new Set(selection.gates.map((gate) => gate.id))
-  const skippedByUser = new Set(selection.skippedByUser)
-  /** Gates the run owns at all: a user-skipped gate still propagates to `needs`. */
-  const participates = (id) => selectedIds.has(id) || skippedByUser.has(id)
-  const records = new Map(modeGateIds.map((id) => [id, {
+  if (!keysRequested || !clean || !selection.gates.some((gate) => gate.reuse === 'inputs')) return null
+  const context = createReuseContext({
+    cwd: run.cwd,
+    headSha: identity.headSha,
+    clean,
+    artifactSha256: buildArtifactSha256(run.cwd),
+    versions: options.versions ?? reuseVersions({ env: run.env }),
+    ledgers: readLedgers(run.ledgerDir),
+    graph,
+  })
+  context.fileList = repositoryFiles(run.cwd)
+  return context
+}
+
+/** One fresh `pending` record per aggregate gate. */
+function initialRecords(modeGateIds) {
+  return new Map(modeGateIds.map((id) => [id, {
     id,
     state: 'pending',
     exitCode: null,
@@ -620,309 +525,385 @@ export async function runGates(options) {
     artifactSha256: null,
     attempts: 0,
   }]))
-  const readyAt = new Map()
-  /** Completed gates' command records; the record-lanes preparation reads them. */
-  const gateCommands = new Map()
-  /** Gates whose in-process preparation already ran. */
-  const prepared = new Set()
-  const pending = [...selection.gates]
-  const running = new Map()
-  // An inherited lock means an outer heavy command already owns the machine;
-  // taking it again would deadlock, so gates run directly and inherit the flag.
-  const lock = { held: env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 }
-  let stopReason = null
+}
 
-  // A record run keeps its intermediate recorder inputs under the run id; the
-  // budget gate writes its --json report there and the lane preparation reads it.
-  const recordRunDirectory = mode === 'record' ? join(ledgerDir, runId) : null
-  if (recordRunDirectory !== null) mkdirSync(recordRunDirectory, { recursive: true })
+/** Mark user-skipped and not-selected gates terminal before the loop starts. */
+function markInitialStates(ctx, selection, run) {
+  for (const id of selection.notSelected) ctx.records.get(id).state = 'not-selected'
+  for (const id of ctx.skippedByUser) {
+    Object.assign(ctx.records.get(id), { state: 'skipped', skipReason: 'user skip', finishedAt: nowIso() })
+    run.log(`SKIP ${id} (user skip)`)
+  }
+}
 
-  // `--commands-file` is the heavy workflow's publisher input: one
-  // `{name, exitCode}` row per gate that actually ran, in aggregate order.
-  // Rewriting the whole file on every completion keeps a retried gate to one
-  // row, which the publisher rejects as a duplicate otherwise.
-  const commandsPath = options.commandsFile == null ? null : resolve(cwd, options.commandsFile)
-  const commandResults = new Map()
-  const writeCommandResults = () => {
-    if (commandsPath === null) return
-    mkdirSync(dirname(commandsPath), { recursive: true })
-    const rows = modeGateIds
-      .filter((id) => commandResults.has(id))
-      .map((id) => JSON.stringify({ name: id, exitCode: commandResults.get(id) }))
-    writeFileSync(commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
-  }
-  if (commandsPath !== null) writeCommandResults()
-
-  for (const id of selection.notSelected) records.get(id).state = 'not-selected'
-  for (const id of skippedByUser) {
-    Object.assign(records.get(id), { state: 'skipped', skipReason: 'user skip', finishedAt: nowIso() })
-    log(`SKIP ${id} (user skip)`)
-  }
-
-  const needsSatisfied = (gate) => gate.needs.every((id) => !participates(id) || PASSING.has(records.get(id).state))
-  const needsBlocker = (gate) => {
-    for (const id of gate.needs) {
-      if (!participates(id)) continue
-      const upstream = records.get(id)
-      if (PASSING.has(upstream.state)) continue
-      return TERMINAL.has(upstream.state) ? upstream : null
-    }
-    return null
-  }
-  const afterSettled = (gate) => gate.after.every((id) => !participates(id) || TERMINAL.has(records.get(id).state))
-  const resourceFree = (gate) => {
-    if (gate.resource === null) return true
-    let used = 0
-    for (const entry of running.values()) if (entry.gate.resource === gate.resource) used += 1
-    return used < graph.resources[gate.resource]
-  }
-  const hasRunningExclusive = () => [...running.values()].some((entry) => entry.gate.exclusive)
-  const settle = (gate, state, reason) => {
-    Object.assign(records.get(gate.id), { state, skipReason: reason, finishedAt: nowIso() })
-    pending.splice(pending.indexOf(gate), 1)
-    log(`${state === 'skipped' ? 'SKIP' : 'FAIL'} ${gate.id} (${reason})`)
-  }
-  const requestLock = () => {
-    if (lock.held || lock.acquiring !== null || lock.error !== null) return
-    lock.acquiring = acquireMachineLock({ cwd, env, waitSeconds: lockWaitSeconds }).then(
-      (held) => {
-        lock.held = true
-        lock.release = held.release
-        lock.queueMs += held.queueMs
-        lock.acquiring = null
-        log(`LOCK acquired after ${String(held.queueMs)}ms`)
-      },
-      (error) => {
-        lock.error = error.message
-        lock.acquiring = null
-      },
-    ).then(() => undefined)
-  }
-  /**
-   * The reuse key of one gate for this run, cached until the build artifact
-   * changes. Null when the run does not reuse results.
-   */
-  const reuseKeyFor = (gate) => {
-    if (reuseContext === null) return null
-    const cached = reuseKeys.get(gate.id)
-    if (cached !== undefined) return cached
-    const artifactDependent = reuseContext.artifactDependent.has(gate.id)
-    const key = reuseKeyOf({
-      gate,
-      cwd,
-      artifactSha256: artifactDependent ? reuseContext.artifactSha256 : null,
-      versions: reuseContext.versions,
-      digestCache: reuseContext.digestCache,
-      files: reuseContext.fileList,
-    })
-    reuseKeys.set(gate.id, key)
-    return key
-  }
-  /**
-   * Reuse one gate's result from an ancestor run, or return false and let the
-   * gate run. The copied lane lands in this run's lane directory before the
-   * ledger records the decision, so a lane-write failure reruns the gate.
-   */
-  const tryReuseGate = (gate) => {
-    if (!reuseEnabled || reuseContext === null || gate.reuse !== 'inputs') return false
-    const decision = findReusedGate({ gate, context: reuseContext, key: reuseKeyFor(gate) })
-    if (!decision.reused) return false
-    const finishedAt = nowIso()
-    const artifactDependent = reuseContext.artifactDependent.has(gate.id)
-    let lane = null
-    try {
-      lane = writeReusedLane({
-        cwd,
-        runId,
-        gateId: gate.id,
-        reusedFrom: decision.reusedFrom,
-        key: decision.key,
-        lane: decision.lane,
-        headSha: identity.headSha,
-        diffSha256: identity.diffSha256,
-      })
-    } catch (error) {
-      log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
-      return false
-    }
-    const record = records.get(gate.id)
-    Object.assign(record, {
-      state: 'reused',
-      exitCode: 0,
-      startedAt: finishedAt,
-      finishedAt,
-      durationMs: 0,
-      queueMs: 0,
-      reusedFrom: decision.reusedFrom,
-      command: decision.command,
-      reuseKey: decision.key.key,
-      artifactSha256: artifactDependent ? reuseContext.artifactSha256 : null,
-    })
-    pending.splice(pending.indexOf(gate), 1)
-    gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
-    commandResults.set(gate.id, 0)
-    writeCommandResults()
-    log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
-    return true
-  }
-  const startGate = (gate) => {
-    const record = records.get(gate.id)
-    record.attempts += 1
-    record.startedAt ??= nowIso()
-    const startedAtMs = Date.now()
-    const readyAtMs = readyAt.get(gate.id)
-    record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
-    const args = gate.args.map((arg) => arg.replaceAll('{base}', base).replaceAll('{runId}', runId))
-    const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
-    const childEnv = { ...env, ...gate.env, DSH_GATE_RUN: runId }
-    if (lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
-    if (reuseContext !== null && gate.reuse === 'inputs') {
-      record.reuseKey = reuseKeyFor(gate)?.key ?? null
-      record.artifactSha256 = reuseContext.artifactDependent.has(gate.id) ? reuseContext.artifactSha256 : null
-    }
-    const child = spawn(gate.command, args, { cwd, env: childEnv, detached: true, stdio })
-    const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined }
-    entry.settled = new Promise((resolveExit) => {
-      child.once('exit', (code, signal) => {
-        if (entry.result !== undefined) return
-        entry.result = { code: code ?? 1, signal }
-        resolveExit()
-      })
-      child.once('error', (error) => {
-        if (entry.result !== undefined) return
-        entry.result = { code: 1, error: error.message }
-        resolveExit()
-      })
-    })
-    running.set(gate.id, entry)
-    pending.splice(pending.indexOf(gate), 1)
-    log(`START ${gate.id}`)
-  }
-  const killForFailFast = async (failedEntry) => {
-    const entries = [...running.values(), failedEntry].filter((entry) => entry.child.pid !== undefined)
-    for (const entry of entries) {
-      killGroup(entry.child.pid, 'SIGTERM')
-      if (entry.child.exitCode === null && entry.child.signalCode === null) entry.interrupted = true
-    }
-    await delay(killGraceMs)
-    for (const entry of entries) {
-      if (entry.child.exitCode !== null || entry.child.signalCode !== null) continue
-      killGroup(entry.child.pid, 'SIGKILL')
-    }
-  }
-  const complete = (entry) => {
-    running.delete(entry.gate.id)
-    const record = records.get(entry.gate.id)
-    record.exitCode = entry.result.code
-    record.finishedAt = nowIso()
-    record.durationMs = Date.now() - entry.startedAtMs
-    record.command = {
-      command: entry.commandLine,
-      exitCode: entry.result.code,
-      startedAt: record.startedAt,
-      finishedAt: record.finishedAt,
-    }
-    gateCommands.set(entry.gate.id, {
-      id: entry.gate.id,
-      command: entry.commandLine,
-      exitCode: entry.result.code,
-      startedAt: record.startedAt,
-      finishedAt: record.finishedAt,
-    })
-    // The measurement build's artifact is the input of every later lane's
-    // reuse key: record its digest and re-key the build itself with it.
-    if (entry.result.code === 0 && entry.gate.id === 'build' && reuseContext !== null) {
-      reuseContext.artifactSha256 = buildArtifactSha256(cwd)
-      reuseKeys.delete('build')
-      record.reuseKey = reuseKeyFor(entry.gate)?.key ?? null
-      record.artifactSha256 = reuseContext.artifactSha256
-    }
-    if (!entry.interrupted) {
-      commandResults.set(entry.gate.id, entry.result.code)
-      writeCommandResults()
-    }
-    if (entry.interrupted) {
-      record.state = 'skipped'
-      record.skipReason = 'fail-fast'
-      log(`SKIP ${entry.gate.id} (fail-fast)`)
-      return
-    }
-    if (entry.result.code === 0) {
-      record.state = 'passed'
-      log(`PASS ${entry.gate.id} ${String(record.durationMs)}ms`)
-      return
-    }
-    if (record.attempts <= entry.gate.retries) {
-      Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null })
-      pending.push(entry.gate)
-      log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
-      return
-    }
-    record.state = 'failed'
-    if (entry.result.error !== undefined) record.skipReason = entry.result.error
-    log(`FAIL ${entry.gate.id} exit=${String(entry.result.code)}`)
-    if (!entry.gate.allowFailure && failFast) {
-      stopReason = 'fail-fast'
-      void killForFailFast(entry)
-    }
-  }
-
+/**
+ * Run the scheduler loop until every selected gate is terminal, then release
+ * the machine lock.
+ *
+ * @param {object} ctx Scheduler context from `prepareRun`.
+ * @returns {Promise<void>}
+ */
+async function runGateLoop(ctx) {
   try {
-    while (pending.length > 0 || running.size > 0) {
-      for (const entry of [...running.values()]) if (entry.result !== undefined) complete(entry)
-      for (const gate of [...pending]) {
-        if (stopReason !== null) {
-          settle(gate, 'skipped', 'fail-fast')
-          continue
-        }
-        const blocker = needsBlocker(gate)
-        if (blocker !== null) settle(gate, 'skipped', `needs ${blocker.id} ${blocker.state}`)
-        else if (lock.error !== null && needsMachineLock(gate)) settle(gate, 'failed', `machine lock unavailable: ${lock.error}`)
-      }
-      for (const gate of [...pending]) {
-        if (gate.prepare == null || prepared.has(gate.id) || !needsSatisfied(gate) || !afterSettled(gate)) continue
-        prepared.add(gate.id)
-        try {
-          const preparedLanes = deriveRecordLanes({ cwd, runId, commands: gateCommands, budgetReport: budgetReportPath(runId) })
-          log(`PREPARED ${gate.id} (${gate.prepare}: ${String(preparedLanes.lanes.length)} lanes)`)
-        } catch (error) {
-          settle(gate, 'failed', `prepare ${gate.prepare}: ${error.message}`)
-        }
-      }
-      for (const gate of pending) if (!readyAt.has(gate.id) && needsSatisfied(gate) && afterSettled(gate)) readyAt.set(gate.id, Date.now())
-      // Reuse is an instant decision, not a running gate: resolve it before
-      // the concurrency caps so it never waits for a host slot or the lock.
-      if (reuseContext !== null) {
-        for (const gate of [...pending]) {
-          if (stopReason !== null) continue
-          if (!needsSatisfied(gate) || !afterSettled(gate)) continue
-          tryReuseGate(gate)
-        }
-      }
-      for (const gate of [...pending]) {
-        if (running.size >= max) break
-        if (!needsSatisfied(gate) || !afterSettled(gate)) continue
-        if (gate.exclusive && running.size > 0) continue
-        if (hasRunningExclusive()) continue
-        if (!resourceFree(gate)) continue
-        if (needsMachineLock(gate) && !lock.held) {
-          requestLock()
-          continue
-        }
-        startGate(gate)
-      }
-      assertSchedulingProgress({ pendingCount: pending.length, runningCount: running.size, acquiring: lock.acquiring !== null })
-      const waits = [...running.values()].map((entry) => entry.settled)
-      if (lock.acquiring !== null) waits.push(lock.acquiring)
-      if (waits.length > 0) await Promise.race(waits)
+    while (ctx.pending.length > 0 || ctx.running.size > 0) {
+      collectCompleted(ctx)
+      settleBlocked(ctx)
+      prepareReadyGates(ctx)
+      markReady(ctx)
+      reuseReadyGates(ctx)
+      startReadyGates(ctx)
+      assertSchedulingProgress({ pendingCount: ctx.pending.length, runningCount: ctx.running.size, acquiring: ctx.lock.acquiring !== null })
+      await nextSettle(ctx)
     }
   } finally {
-    if (lock.release !== null) await lock.release()
+    if (ctx.lock.release !== null) await ctx.lock.release()
   }
+}
 
-  const finishedMs = Date.now()
-  const ledgerGates = modeGateIds.map((id) => {
-    const record = records.get(id)
+/** Complete every running entry whose process already settled. */
+function collectCompleted(ctx) {
+  for (const entry of [...ctx.running.values()]) {
+    if (entry.result !== undefined) completeGate(ctx, entry)
+  }
+}
+
+/** Settle pending gates that can never run: stop, a needs blocker, or a lock failure. */
+function settleBlocked(ctx) {
+  for (const gate of [...ctx.pending]) {
+    if (ctx.stopReason !== null) {
+      settle(ctx, gate, 'skipped', 'fail-fast')
+      continue
+    }
+    const blocker = needsBlocker(ctx, gate)
+    if (blocker !== null) settle(ctx, gate, 'skipped', `needs ${blocker.id} ${blocker.state}`)
+    else if (ctx.lock.error !== null && needsMachineLock(gate)) settle(ctx, gate, 'failed', `machine lock unavailable: ${ctx.lock.error}`)
+  }
+}
+
+/** Run each ready gate's in-process preparation once. */
+function prepareReadyGates(ctx) {
+  for (const gate of [...ctx.pending]) {
+    if (gate.prepare == null || ctx.prepared.has(gate.id) || !needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) continue
+    ctx.prepared.add(gate.id)
+    try {
+      const preparedLanes = deriveRecordLanes({ cwd: ctx.cwd, runId: ctx.runId, commands: ctx.gateCommands, budgetReport: budgetReportPath(ctx.runId) })
+      ctx.log(`PREPARED ${gate.id} (${gate.prepare}: ${String(preparedLanes.lanes.length)} lanes)`)
+    } catch (error) {
+      settle(ctx, gate, 'failed', `prepare ${gate.prepare}: ${error.message}`)
+    }
+  }
+}
+
+/** Record the moment each ready gate first became startable, for queue time. */
+function markReady(ctx) {
+  for (const gate of ctx.pending) {
+    if (!ctx.readyAt.has(gate.id) && needsSatisfied(ctx, gate) && afterSettled(ctx, gate)) ctx.readyAt.set(gate.id, Date.now())
+  }
+}
+
+/** Reuse a passing ancestor result for each ready reusable gate, before capping. */
+function reuseReadyGates(ctx) {
+  if (ctx.reuseContext === null) return
+  for (const gate of [...ctx.pending]) {
+    if (ctx.stopReason !== null) continue
+    if (!needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) continue
+    tryReuseGate(ctx, gate)
+  }
+}
+
+/** Start every startable gate up to the concurrency and resource caps. */
+function startReadyGates(ctx) {
+  for (const gate of [...ctx.pending]) {
+    if (ctx.running.size >= ctx.max) break
+    const barrier = gateStartBarrier(ctx, gate)
+    if (barrier === 'lock') {
+      requestLock(ctx)
+      continue
+    }
+    if (barrier !== null) continue
+    startGate(ctx, gate)
+  }
+}
+
+/** Why a ready gate cannot start yet, or null when it can start now. */
+function gateStartBarrier(ctx, gate) {
+  if (!needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) return 'not-ready'
+  if (gate.exclusive && ctx.running.size > 0) return 'exclusive-waits'
+  if (hasRunningExclusive(ctx)) return 'exclusive-running'
+  if (!resourceFree(ctx, gate)) return 'resource-busy'
+  if (needsMachineLock(gate) && !ctx.lock.held) return 'lock'
+  return null
+}
+
+/** Wait for the first settled child or lock acquisition, if any is in flight. */
+function nextSettle(ctx) {
+  const waits = [...ctx.running.values()].map((entry) => entry.settled)
+  if (ctx.lock.acquiring !== null) waits.push(ctx.lock.acquiring)
+  return waits.length > 0 ? Promise.race(waits) : Promise.resolve()
+}
+
+/** Whether a gate's `needs` are all satisfied (a reused upstream passed too). */
+function needsSatisfied(ctx, gate) {
+  return gate.needs.every((id) => !participates(ctx, id) || PASSING.has(ctx.records.get(id).state))
+}
+
+/** The first unsatisfied `needs` upstream that is terminal, or null. */
+function needsBlocker(ctx, gate) {
+  for (const id of gate.needs) {
+    if (!participates(ctx, id)) continue
+    const upstream = ctx.records.get(id)
+    if (PASSING.has(upstream.state)) continue
+    return TERMINAL.has(upstream.state) ? upstream : null
+  }
+  return null
+}
+
+/** Whether a gate's `after` gates are all settled. */
+function afterSettled(ctx, gate) {
+  return gate.after.every((id) => !participates(ctx, id) || TERMINAL.has(ctx.records.get(id).state))
+}
+
+/** Whether a gate's shared resource still has a free slot. */
+function resourceFree(ctx, gate) {
+  if (gate.resource === null) return true
+  let used = 0
+  for (const entry of ctx.running.values()) if (entry.gate.resource === gate.resource) used += 1
+  return used < ctx.graph.resources[gate.resource]
+}
+
+/** Whether an exclusive gate is currently running. */
+function hasRunningExclusive(ctx) {
+  return [...ctx.running.values()].some((entry) => entry.gate.exclusive)
+}
+
+/** Whether a gate id participates in this run (selected or user-skipped). */
+function participates(ctx, id) {
+  return ctx.selectedIds.has(id) || ctx.skippedByUser.has(id)
+}
+
+/** Settle a pending gate into a terminal skipped/failed state. */
+function settle(ctx, gate, state, reason) {
+  Object.assign(ctx.records.get(gate.id), { state, skipReason: reason, finishedAt: nowIso() })
+  ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+  ctx.log(`${state === 'skipped' ? 'SKIP' : 'FAIL'} ${gate.id} (${reason})`)
+}
+
+/** Take the machine lock once, if it is needed and not already held. */
+function requestLock(ctx) {
+  if (ctx.lock.held || ctx.lock.acquiring !== null || ctx.lock.error !== null) return
+  ctx.lock.acquiring = acquireMachineLock({ cwd: ctx.cwd, env: ctx.env, waitSeconds: ctx.lockWaitSeconds }).then(
+    (held) => {
+      ctx.lock.held = true
+      ctx.lock.release = held.release
+      ctx.lock.queueMs += held.queueMs
+      ctx.lock.acquiring = null
+      ctx.log(`LOCK acquired after ${String(held.queueMs)}ms`)
+    },
+    (error) => {
+      ctx.lock.error = error.message
+      ctx.lock.acquiring = null
+    },
+  ).then(() => undefined)
+}
+
+/**
+ * The reuse key of one gate for this run, cached until the build artifact
+ * changes. Null when the run does not reuse results.
+ */
+function reuseKeyFor(ctx, gate) {
+  if (ctx.reuseContext === null) return null
+  const cached = ctx.reuseKeys.get(gate.id)
+  if (cached !== undefined) return cached
+  const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
+  const key = reuseKeyOf({
+    gate,
+    cwd: ctx.cwd,
+    artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
+    versions: ctx.reuseContext.versions,
+    digestCache: ctx.reuseContext.digestCache,
+    files: ctx.reuseContext.fileList,
+  })
+  ctx.reuseKeys.set(gate.id, key)
+  return key
+}
+
+/**
+ * Reuse one gate's result from an ancestor run, or return false and let the
+ * gate run. The copied lane lands in this run's lane directory before the
+ * ledger records the decision, so a lane-write failure reruns the gate.
+ */
+function tryReuseGate(ctx, gate) {
+  if (!ctx.reuseEnabled || ctx.reuseContext === null || gate.reuse !== 'inputs') return false
+  const decision = findReusedGate({ gate, context: ctx.reuseContext, key: reuseKeyFor(ctx, gate) })
+  if (!decision.reused) return false
+  const finishedAt = nowIso()
+  const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
+  let lane = null
+  try {
+    lane = writeReusedLane({
+      cwd: ctx.cwd,
+      runId: ctx.runId,
+      gateId: gate.id,
+      reusedFrom: decision.reusedFrom,
+      key: decision.key,
+      lane: decision.lane,
+      headSha: ctx.identity.headSha,
+      diffSha256: ctx.identity.diffSha256,
+    })
+  } catch (error) {
+    ctx.log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
+    return false
+  }
+  const record = ctx.records.get(gate.id)
+  Object.assign(record, {
+    state: 'reused',
+    exitCode: 0,
+    startedAt: finishedAt,
+    finishedAt,
+    durationMs: 0,
+    queueMs: 0,
+    reusedFrom: decision.reusedFrom,
+    command: decision.command,
+    reuseKey: decision.key.key,
+    artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
+  })
+  ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+  ctx.gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
+  ctx.commandResults.set(gate.id, 0)
+  writeCommandResults(ctx)
+  ctx.log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
+  return true
+}
+
+/** Start one gate process, record its queue time, and enqueue its settle promise. */
+function startGate(ctx, gate) {
+  const record = ctx.records.get(gate.id)
+  record.attempts += 1
+  record.startedAt ??= nowIso()
+  const startedAtMs = Date.now()
+  const readyAtMs = ctx.readyAt.get(gate.id)
+  record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
+  const args = gate.args.map((arg) => arg.replaceAll('{base}', ctx.base).replaceAll('{runId}', ctx.runId))
+  const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
+  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId }
+  if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
+  if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
+    record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
+    record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
+  }
+  const child = spawn(gate.command, args, { cwd: ctx.cwd, env: childEnv, detached: true, stdio: ctx.stdio })
+  const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined }
+  entry.settled = new Promise((resolveExit) => {
+    child.once('exit', (code, signal) => {
+      if (entry.result !== undefined) return
+      entry.result = { code: code ?? 1, signal }
+      resolveExit()
+    })
+    child.once('error', (error) => {
+      if (entry.result !== undefined) return
+      entry.result = { code: 1, error: error.message }
+      resolveExit()
+    })
+  })
+  ctx.running.set(gate.id, entry)
+  ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+  ctx.log(`START ${gate.id}`)
+}
+
+/** Terminate the running group (and the failed gate) for fail-fast. */
+async function killForFailFast(ctx, failedEntry) {
+  const entries = [...ctx.running.values(), failedEntry].filter((entry) => entry.child.pid !== undefined)
+  for (const entry of entries) {
+    killGroup(entry.child.pid, 'SIGTERM')
+    if (entry.child.exitCode === null && entry.child.signalCode === null) entry.interrupted = true
+  }
+  await delay(ctx.killGraceMs)
+  for (const entry of entries) {
+    if (entry.child.exitCode !== null || entry.child.signalCode !== null) continue
+    killGroup(entry.child.pid, 'SIGKILL')
+  }
+}
+
+/**
+ * Finish one settled gate: record its command, handle reuse re-keying, retries,
+ * and fail-fast, then update the record and possibly the pending list.
+ */
+function completeGate(ctx, entry) {
+  ctx.running.delete(entry.gate.id)
+  const record = ctx.records.get(entry.gate.id)
+  record.exitCode = entry.result.code
+  record.finishedAt = nowIso()
+  record.durationMs = Date.now() - entry.startedAtMs
+  record.command = {
+    command: entry.commandLine,
+    exitCode: entry.result.code,
+    startedAt: record.startedAt,
+    finishedAt: record.finishedAt,
+  }
+  ctx.gateCommands.set(entry.gate.id, {
+    id: entry.gate.id,
+    command: entry.commandLine,
+    exitCode: entry.result.code,
+    startedAt: record.startedAt,
+    finishedAt: record.finishedAt,
+  })
+  recordBuildArtifact(ctx, entry, record)
+  if (!entry.interrupted) {
+    ctx.commandResults.set(entry.gate.id, entry.result.code)
+    writeCommandResults(ctx)
+  }
+  if (entry.interrupted) {
+    record.state = 'skipped'
+    record.skipReason = 'fail-fast'
+    ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
+    return
+  }
+  if (entry.result.code === 0) {
+    record.state = 'passed'
+    ctx.log(`PASS ${entry.gate.id} ${String(record.durationMs)}ms`)
+    return
+  }
+  if (record.attempts <= entry.gate.retries) {
+    Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null })
+    ctx.pending.push(entry.gate)
+    ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
+    return
+  }
+  record.state = 'failed'
+  if (entry.result.error !== undefined) record.skipReason = entry.result.error
+  ctx.log(`FAIL ${entry.gate.id} exit=${String(entry.result.code)}`)
+  if (!entry.gate.allowFailure && ctx.failFast) {
+    ctx.stopReason = 'fail-fast'
+    void killForFailFast(ctx, entry)
+  }
+}
+
+/**
+ * After a passing `build` gate, record the new build artifact digest and re-key
+ * the build itself with it, since every later lane's reuse key depends on it.
+ */
+function recordBuildArtifact(ctx, entry, record) {
+  if (entry.result.code !== 0 || entry.gate.id !== 'build' || ctx.reuseContext === null) return
+  ctx.reuseContext.artifactSha256 = buildArtifactSha256(ctx.cwd)
+  ctx.reuseKeys.delete('build')
+  record.reuseKey = reuseKeyFor(ctx, entry.gate)?.key ?? null
+  record.artifactSha256 = ctx.reuseContext.artifactSha256
+}
+
+/** Rewrite `--commands-file` from the completed gates, in aggregate order. */
+function writeCommandResults(ctx) {
+  if (ctx.commandsPath === null) return
+  mkdirSync(dirname(ctx.commandsPath), { recursive: true })
+  const rows = ctx.modeGateIds
+    .filter((id) => ctx.commandResults.has(id))
+    .map((id) => JSON.stringify({ name: id, exitCode: ctx.commandResults.get(id) }))
+  writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
+}
+
+/** Build and write the run ledger, then return it with the verdict exit code. */
+function finalizeRun(ctx) {
+  const ledgerGates = ctx.modeGateIds.map((id) => {
+    const record = ctx.records.get(id)
     return {
       id,
       state: record.state,
@@ -939,46 +920,67 @@ export async function runGates(options) {
       attempts: record.attempts,
     }
   })
-  const byId = new Map(graph.gates.map((gate) => [gate.id, gate]))
-  const blocking = (gate) => !byId.get(gate.id).allowFailure
-  const failed = ledgerGates.filter((gate) => gate.state === 'failed')
-  const skipped = ledgerGates.filter((gate) => gate.state === 'skipped')
-  const notSelected = ledgerGates.filter((gate) => gate.state === 'not-selected')
-  const failedBlocking = failed.filter(blocking)
-  const skippedBlocking = skipped.filter((gate) => blocking(gate) && gate.skipReason !== 'user skip')
-  const userSkippedBlocking = skipped.filter((gate) => blocking(gate) && gate.skipReason === 'user skip')
-  const verdict = failedBlocking.length + skippedBlocking.length > 0
-    ? 'failed'
-    : (userSkippedBlocking.length > 0 ? 'incomplete' : 'passed')
-  const durations = new Map(ledgerGates.filter((gate) => gate.durationMs !== null).map((gate) => [gate.id, gate.durationMs]))
+  const summary = summarizeRun(ctx, ledgerGates)
   const ledger = {
     formatVersion: FORMAT_VERSION,
-    runId,
-    mode,
-    argv: options.argv ?? [],
-    failFast,
-    identity,
+    runId: ctx.runId,
+    mode: ctx.mode,
+    argv: ctx.argv,
+    failFast: ctx.failFast,
+    identity: ctx.identity,
     gates: ledgerGates,
-    summary: {
-      verdict,
-      startedAt,
-      finishedAt: new Date(finishedMs).toISOString(),
-      totalMs: finishedMs - startedMs,
-      queueMs: lock.queueMs,
-      criticalPath: criticalPathOf(selection.gates, durations),
-      resources: resourceBusyMs(graph, selection.gates, durations),
-      passed: ledgerGates.filter((gate) => gate.state === 'passed').map((gate) => gate.id),
-      reused: ledgerGates.filter((gate) => gate.state === 'reused').map((gate) => gate.id),
-      failed: failed.map((gate) => gate.id),
-      skipped: skipped.map((gate) => gate.id),
-      notSelected: notSelected.map((gate) => gate.id),
-    },
-    duplicates: duplicatesOf(ledgerDir, identity, runId, ledgerGates),
+    summary,
+    duplicates: duplicatesOf(ctx.ledgerDir, ctx.identity, ctx.runId, ledgerGates),
   }
-  mkdirSync(ledgerDir, { recursive: true })
-  const ledgerPath = join(ledgerDir, `${runId}.json`)
+  mkdirSync(ctx.ledgerDir, { recursive: true })
+  const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
   writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
-  return { ledger, ledgerPath, exitCode: verdict === 'passed' ? 0 : 1 }
+  return { ledger, ledgerPath, exitCode: summary.verdict === 'passed' ? 0 : 1 }
+}
+
+/**
+ * Compute the run verdict and the summary the ledger records: verdict, timing,
+ * queue/lock time, critical path, resource busy time, and the per-state ids.
+ */
+function summarizeRun(ctx, ledgerGates) {
+  const byId = new Map(ctx.graph.gates.map((gate) => [gate.id, gate]))
+  const verdict = runVerdict(byId, ledgerGates)
+  const finishedMs = Date.now()
+  const durations = new Map(ledgerGates.filter((gate) => gate.durationMs !== null).map((gate) => [gate.id, gate.durationMs]))
+  const stateIds = ledgerStateIds(ledgerGates)
+  return {
+    verdict,
+    startedAt: ctx.startedAt,
+    finishedAt: new Date(finishedMs).toISOString(),
+    totalMs: finishedMs - ctx.startedMs,
+    queueMs: ctx.lock.queueMs,
+    criticalPath: criticalPathOf(ctx.selection.gates, durations),
+    resources: resourceBusyMs(ctx.graph, ctx.selection.gates, durations),
+    passed: stateIds.passed,
+    reused: stateIds.reused,
+    failed: stateIds.failed,
+    skipped: stateIds.skipped,
+    notSelected: stateIds['not-selected'],
+  }
+}
+
+/** The verdict: failed on a blocking failure or skip, else incomplete or passed. */
+function runVerdict(byId, ledgerGates) {
+  const blocking = (gate) => !byId.get(gate.id).allowFailure
+  const failedBlocking = ledgerGates.filter((gate) => gate.state === 'failed' && blocking(gate))
+  const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate) && gate.skipReason !== 'user skip')
+  const userSkippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate) && gate.skipReason === 'user skip')
+  if (failedBlocking.length + skippedBlocking.length > 0) return 'failed'
+  return userSkippedBlocking.length > 0 ? 'incomplete' : 'passed'
+}
+
+/** The ledger gate ids grouped by terminal state, in aggregate order. */
+function ledgerStateIds(ledgerGates) {
+  const ids = { passed: [], reused: [], failed: [], skipped: [], 'not-selected': [] }
+  for (const gate of ledgerGates) {
+    if (ids[gate.state] !== undefined) ids[gate.state].push(gate.id)
+  }
+  return ids
 }
 
 /**
@@ -1043,16 +1045,19 @@ function resourceBusyMs(graph, gates, durations) {
 function duplicatesOf(ledgerDir, identity, runId, gates) {
   const duplicates = []
   const seen = new Set()
+  const passingIds = new Set(gates.filter((gate) => gate.state === 'passed').map((gate) => gate.id))
   for (const previous of readLedgers(ledgerDir)) {
-    if (previous.runId === runId) continue
-    if (previous.identity?.headSha !== identity.headSha) continue
-    if (previous.identity?.diffSha256 !== identity.diffSha256) continue
+    if (previous.runId === runId || !sameIdentity(previous, identity)) continue
     for (const gate of previous.gates ?? []) {
-      if (gate.state !== 'passed' || seen.has(gate.id)) continue
-      if (!gates.some((current) => current.id === gate.id && current.state === 'passed')) continue
+      if (gate.state !== 'passed' || seen.has(gate.id) || !passingIds.has(gate.id)) continue
       seen.add(gate.id)
       duplicates.push({ id: gate.id, runId: previous.runId })
     }
   }
   return duplicates
+}
+
+/** Whether a previous ledger has the same artifact identity as the current run. */
+function sameIdentity(previous, identity) {
+  return previous.identity?.headSha === identity.headSha && previous.identity?.diffSha256 === identity.diffSha256
 }
