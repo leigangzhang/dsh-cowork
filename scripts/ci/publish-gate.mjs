@@ -195,6 +195,58 @@ export function validateHeavyResult({ cwd, head, currentMain, status, result, en
 }
 
 /**
+ * Evaluate one review's marker and change-request timestamp.
+ *
+ * @param {{ state: string, commit_id: string, body: string, submitted_at?: string }} review GitHub review object.
+ * @param {string} headSha Current PR head.
+ * @param {boolean} requireV2 Whether the caller requires the v2 marker.
+ * @returns {{changeRequestAt: number|null, marker: object|null, problem: object|null}}
+ *   Parsed marker, or the named marker problem for this head.
+ */
+function evaluateReview(review, headSha, requireV2) {
+  const at = Date.parse(review.submitted_at ?? '') || 0
+  const changeRequestAt = String(review.state).toUpperCase() === 'CHANGES_REQUESTED' ? at : null
+  try {
+    const verdict = parseReviewMarker({
+      state: review.state,
+      commitId: String(review.commit_id ?? ''),
+      body: String(review.body ?? ''),
+      headSha,
+      requireV2,
+    })
+    return { changeRequestAt, marker: { review, verdict, at }, problem: null }
+  } catch (error) {
+    // A comment or an older-head marker is not a decision for this head. A
+    // marker-level failure is kept so the gate can name the broken schema.
+    return {
+      changeRequestAt,
+      marker: null,
+      problem: error instanceof ReviewMarkerError ? { at, message: error.message } : null,
+    }
+  }
+}
+
+/**
+ * Sort review markers or marker problems newest first.
+ *
+ * @param {Array<{at: number}>} entries Entries to sort.
+ * @returns {Array<{at: number}>} The same entries, newest first.
+ */
+function newestFirst(entries) {
+  return entries.sort((left, right) => right.at - left.at)
+}
+
+/**
+ * The latest `CHANGES_REQUESTED` timestamp, or zero when there is none.
+ *
+ * @param {Array<{changeRequestAt: number|null}>} evaluations Evaluated reviews.
+ * @returns {number} Latest change-request timestamp.
+ */
+function latestChangeRequestAt(evaluations) {
+  return Math.max(0, ...evaluations.map((entry) => entry.changeRequestAt ?? 0))
+}
+
+/**
  * Return the newest review-verdict marker for one head.
  *
  * A later pass does not override a newer `needs_revision` or `reject` marker.
@@ -214,36 +266,15 @@ export function validateHeavyResult({ cwd, head, currentMain, status, result, en
  */
 export function findReviewDecision(reviews, headSha, options = {}) {
   const requireV2 = options.requireV2 ?? true
-  const markers = []
-  const problems = []
-  let latestChangeRequestAt = 0
-  for (const review of reviews) {
-    const at = Date.parse(review.submitted_at ?? '') || 0
-    if (String(review.state).toUpperCase() === 'CHANGES_REQUESTED' && at > latestChangeRequestAt) {
-      latestChangeRequestAt = at
-    }
-    try {
-      const verdict = parseReviewMarker({
-        state: review.state,
-        commitId: String(review.commit_id ?? ''),
-        body: String(review.body ?? ''),
-        headSha,
-        requireV2,
-      })
-      markers.push({ review, verdict, at })
-    } catch (error) {
-      // A comment or an older-head marker is not a decision for this head. A
-      // marker-level failure is kept so the gate can name the broken schema.
-      if (error instanceof ReviewMarkerError) problems.push({ at, message: error.message })
-    }
-  }
-  markers.sort((left, right) => right.at - left.at)
-  problems.sort((left, right) => right.at - left.at)
+  const evaluations = reviews.map((review) => evaluateReview(review, headSha, requireV2))
+  const markers = newestFirst(evaluations.flatMap((entry) => (entry.marker === null ? [] : [entry.marker])))
+  const problems = newestFirst(evaluations.flatMap((entry) => (entry.problem === null ? [] : [entry.problem])))
   const error = problems[0]?.message ?? null
   const latest = markers[0]
   if (latest === undefined) return { status: 'missing', review: null, verdict: null, at: 0, error }
-  if (latestChangeRequestAt > latest.at) {
-    return { status: 'changes_requested', review: latest.review, verdict: null, at: latestChangeRequestAt, error }
+  const changeRequestAt = latestChangeRequestAt(evaluations)
+  if (changeRequestAt > latest.at) {
+    return { status: 'changes_requested', review: latest.review, verdict: null, at: changeRequestAt, error }
   }
   return { status: latest.verdict.verdict, review: latest.review, verdict: latest.verdict, at: latest.at, error }
 }
@@ -280,6 +311,40 @@ export function overlapPaths(left, right) {
   return [...new Set(left.filter((path) => rightSet.has(path)))].sort()
 }
 
+/** The `pr-gate` reason, when that check has not succeeded. */
+function prGateReasons(input) {
+  return input.prGate === null ? ['pr-gate has not succeeded on the PR head'] : []
+}
+
+/** The pre-merge reasons: missing, or tested a base other than current main. */
+function preMergeReasons(input) {
+  if (input.preMerge === null) {
+    return [input.preMergeError ?? 'pre-merge has not succeeded on the current main and PR head']
+  }
+  return input.preMerge.base === input.currentMain
+    ? []
+    : [`pre-merge tested base ${input.preMerge.base}, not current main ${input.currentMain}`]
+}
+
+/** The named input problems, in gate order. */
+function namedInputProblems(input) {
+  return [input.reviewError, input.metadataError, input.diffError, input.docsOnlyError ?? input.coreOnlyError]
+    .filter((problem) => problem)
+}
+
+/** The heavy-gate reasons, unless this change is exempt. */
+function heavyReasons(input) {
+  if (input.docsOnly === true || input.coreOnly === true) return []
+  if (input.heavyError) return [input.heavyError]
+  return input.heavy === null || input.heavy === undefined ? ['heavy-gate has not succeeded on the PR head'] : []
+}
+
+/** The delta-review reason when main changed reviewed paths. */
+function overlapReasons(input) {
+  if (input.overlap === undefined || input.overlap.length === 0) return []
+  return [`delta review required: main changed reviewed paths (${input.overlap.join(', ')}); merge current main into the PR branch and review the new head`]
+}
+
 /**
  * Convert the v2 gate inputs into a decision.
  *
@@ -291,28 +356,13 @@ export function overlapPaths(left, right) {
  * @returns {{ pass: boolean, reasons: string[] }} Gate decision.
  */
 export function decideGate(input) {
-  const reasons = []
-  if (input.prGate === null) reasons.push('pr-gate has not succeeded on the PR head')
-  if (input.preMerge === null) {
-    reasons.push(input.preMergeError ?? 'pre-merge has not succeeded on the current main and PR head')
-  } else if (input.preMerge.base !== input.currentMain) {
-    reasons.push(`pre-merge tested base ${input.preMerge.base}, not current main ${input.currentMain}`)
-  }
-  if (input.reviewError) reasons.push(input.reviewError)
-  if (input.metadataError) reasons.push(input.metadataError)
-  if (input.diffError) reasons.push(input.diffError)
-  const classificationError = input.docsOnlyError ?? input.coreOnlyError ?? null
-  if (classificationError) reasons.push(classificationError)
-  const heavyExempt = input.docsOnly === true || input.coreOnly === true
-  if (!heavyExempt) {
-    if (input.heavyError) reasons.push(input.heavyError)
-    else if (input.heavy === null || input.heavy === undefined) {
-      reasons.push('heavy-gate has not succeeded on the PR head')
-    }
-  }
-  if (input.overlap !== undefined && input.overlap.length > 0) {
-    reasons.push(`delta review required: main changed reviewed paths (${input.overlap.join(', ')}); merge current main into the PR branch and review the new head`)
-  }
+  const reasons = [
+    ...prGateReasons(input),
+    ...preMergeReasons(input),
+    ...namedInputProblems(input),
+    ...heavyReasons(input),
+    ...overlapReasons(input),
+  ]
   return { pass: reasons.length === 0, reasons }
 }
 

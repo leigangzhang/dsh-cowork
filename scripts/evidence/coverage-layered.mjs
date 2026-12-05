@@ -184,6 +184,53 @@ function runBrowserGate(artifact, unit, unitCheck) {
   }
 }
 
+/**
+ * Write the merged layered report and publish its failures.
+ *
+ * @param {object} artifact Gate artifact both lanes were bound to.
+ * @returns {void}
+ */
+function mergeLayered(artifact) {
+  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact })
+  for (const failure of merged.failures) console.error(`coverage: ${failure}`)
+  if (!merged.ok) process.exitCode = 1
+}
+
+/**
+ * Merge the two standalone lane reports without running either lane.
+ *
+ * @param {string} base Verified base to bind the layered identity to.
+ * @returns {void}
+ */
+function mergeOnlyLanes(base) {
+  let artifact
+  try {
+    artifact = collectGateArtifact(['--base', base], REPO_ROOT)
+    requireMergeOnlyReports(REPO_ROOT)
+    for (const lane of MERGE_ONLY_LANES) bindStandaloneLane({ cwd: REPO_ROOT, rel: lane.rel, lane: lane.lane, artifact })
+  } catch (error) {
+    console.error(`coverage: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+    return
+  }
+  mergeLayered(artifact)
+}
+
+/**
+ * Run both lanes against one artifact and merge their reports.
+ *
+ * @param {string} base Verified base to bind the layered identity to.
+ * @returns {Promise<void>}
+ */
+async function runLanes(base) {
+  const artifact = collectGateArtifact(['--base', base], REPO_ROOT)
+  process.env.COVERAGE_GATE_ARTIFACT = JSON.stringify(artifact)
+  runBuild()
+  const unitGate = await runUnitGate(artifact)
+  runBrowserGate(artifact, unitGate.unit, unitGate.check)
+  mergeLayered(artifact)
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -200,29 +247,10 @@ async function main() {
   // The heavy aggregate runs `browser` and the unit lane as separate gates; in
   // merge-only mode this command must not rerun either lane nor rebuild `lib/`.
   if (mergeOnlyRequested()) {
-    let artifact
-    try {
-      artifact = collectGateArtifact(['--base', base], REPO_ROOT)
-      requireMergeOnlyReports(REPO_ROOT)
-      for (const lane of MERGE_ONLY_LANES) bindStandaloneLane({ cwd: REPO_ROOT, rel: lane.rel, lane: lane.lane, artifact })
-    } catch (error) {
-      console.error(`coverage: ${error instanceof Error ? error.message : String(error)}`)
-      process.exitCode = 1
-      return
-    }
-    const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact })
-    for (const failure of merged.failures) console.error(`coverage: ${failure}`)
-    if (!merged.ok) process.exitCode = 1
+    mergeOnlyLanes(base)
     return
   }
-  const artifact = collectGateArtifact(['--base', values.base], REPO_ROOT)
-  process.env.COVERAGE_GATE_ARTIFACT = JSON.stringify(artifact)
-  runBuild()
-  const unitGate = await runUnitGate(artifact)
-  runBrowserGate(artifact, unitGate.unit, unitGate.check)
-  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact })
-  for (const failure of merged.failures) console.error(`coverage: ${failure}`)
-  if (!merged.ok) process.exitCode = 1
+  await runLanes(base)
 }
 
 runScript(import.meta.url, main, 'coverage-layered')

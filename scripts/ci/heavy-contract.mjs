@@ -72,6 +72,78 @@ function isNonEmptyFile(path) {
   }
 }
 
+/** Whether a parsed value is a plain JSON object. */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** The head-SHA identity problem, or null when it matches. */
+function headProblem(identity, expected) {
+  if (!COMMIT_SHA.test(String(identity.headSha ?? ''))) return 'CI unit ledger headSha is not a full commit SHA'
+  return identity.headSha === expected ? null : `CI unit head ${identity.headSha} does not match this job's head ${String(expected)}`
+}
+
+/** The base-SHA identity problem, or null when it matches. */
+function baseProblem(identity, expected) {
+  if (!COMMIT_SHA.test(String(identity.baseSha ?? ''))) return 'CI unit ledger baseSha is not a full commit SHA'
+  return identity.baseSha === expected ? null : `CI unit base ${identity.baseSha} does not match this job's base ${String(expected)}`
+}
+
+/** The diff-SHA identity problem, or null when it matches. */
+function diffProblem(identity, expected) {
+  if (!SHA256.test(String(identity.diffSha256 ?? ''))) return 'CI unit ledger diffSha256 is not a SHA-256'
+  return identity.diffSha256 === expected ? null : 'CI unit diff SHA-256 does not match this job\'s diff'
+}
+
+/** The recorded-worktree problem, or null when the ledger recorded a clean tree. */
+function worktreeProblem(identity) {
+  return Array.isArray(identity.porcelain) && identity.porcelain.length === 0
+    ? null
+    : 'CI unit ledger recorded a dirty worktree'
+}
+
+/**
+ * The identity problems between a CI unit ledger and this job's artifact.
+ *
+ * @param {any} identity Ledger identity.
+ * @param {any} artifact This job's pre-run gate artifact.
+ * @returns {string[]} Blocking identity problems.
+ */
+function identityProblems(identity, artifact) {
+  const problems = [
+    headProblem(identity, artifact.resolved?.headSha),
+    baseProblem(identity, artifact.resolved?.baseSha),
+    diffProblem(identity, artifact.diff?.sha256),
+    worktreeProblem(identity),
+  ]
+  return problems.filter((problem) => problem !== null)
+}
+
+/**
+ * The `unit-coverage` gate problem, or null when the ledger recorded it passed.
+ *
+ * @param {any} ledger CI unit ledger.
+ * @returns {string|null} Blocking gate problem.
+ */
+function unitGateProblem(ledger) {
+  const unit = Array.isArray(ledger.gates) ? ledger.gates.find((gate) => gate?.id === UNIT_GATE) : undefined
+  return unit?.state === 'passed' ? null : `CI unit ledger records ${UNIT_GATE} as ${String(unit?.state)}`
+}
+
+/**
+ * Problems with the downloaded coverage files.
+ *
+ * @param {string} unitDir Directory holding `coverage/unit.*`.
+ * @returns {string[]} Blocking file problems.
+ */
+function unitCoverageProblems(unitDir) {
+  const problems = []
+  for (const rel of ['coverage/unit.lcov', 'coverage/unit.json']) {
+    if (!isNonEmptyFile(resolve(unitDir, rel))) problems.push(`downloaded ${rel} is missing or empty`)
+  }
+  return problems
+}
+
 /**
  * Why the CI unit coverage artifact cannot be reused by this heavy job.
  *
@@ -85,37 +157,15 @@ function isNonEmptyFile(path) {
  * @returns {string[]} Blocking reasons; an empty list allows reuse.
  */
 export function ciUnitIdentityProblems({ ledger, artifact, unitDir }) {
-  if (ledger === null || typeof ledger !== 'object' || Array.isArray(ledger)) {
-    return ['CI unit ledger is not a JSON object']
-  }
-  if (artifact === null || typeof artifact !== 'object' || Array.isArray(artifact)) {
-    return ['this job has no pre-run gate artifact to compare against']
-  }
+  if (!isRecord(ledger)) return ['CI unit ledger is not a JSON object']
+  if (!isRecord(artifact)) return ['this job has no pre-run gate artifact to compare against']
   const problems = []
   if (ledger.mode !== 'ci-unit') problems.push(`CI unit ledger mode is ${String(ledger.mode)}, not ci-unit`)
-  const identity = ledger.identity
-  if (identity === null || typeof identity !== 'object' || Array.isArray(identity)) {
-    return [...problems, 'CI unit ledger carries no identity']
-  }
-  const expectedHead = artifact.resolved?.headSha
-  const expectedBase = artifact.resolved?.baseSha
-  const expectedDiff = artifact.diff?.sha256
-  if (!COMMIT_SHA.test(String(identity.headSha ?? ''))) problems.push('CI unit ledger headSha is not a full commit SHA')
-  else if (identity.headSha !== expectedHead) problems.push(`CI unit head ${identity.headSha} does not match this job's head ${String(expectedHead)}`)
-  if (!COMMIT_SHA.test(String(identity.baseSha ?? ''))) problems.push('CI unit ledger baseSha is not a full commit SHA')
-  else if (identity.baseSha !== expectedBase) problems.push(`CI unit base ${identity.baseSha} does not match this job's base ${String(expectedBase)}`)
-  if (!SHA256.test(String(identity.diffSha256 ?? ''))) problems.push('CI unit ledger diffSha256 is not a SHA-256')
-  else if (identity.diffSha256 !== expectedDiff) problems.push('CI unit diff SHA-256 does not match this job\'s diff')
-  if (!Array.isArray(identity.porcelain) || identity.porcelain.length > 0) {
-    problems.push('CI unit ledger recorded a dirty worktree')
-  }
-  const unit = Array.isArray(ledger.gates) ? ledger.gates.find((gate) => gate?.id === UNIT_GATE) : undefined
-  if (unit?.state !== 'passed') problems.push(`CI unit ledger records ${UNIT_GATE} as ${String(unit?.state)}`)
-  if (unitDir !== undefined) {
-    for (const rel of ['coverage/unit.lcov', 'coverage/unit.json']) {
-      if (!isNonEmptyFile(resolve(unitDir, rel))) problems.push(`downloaded ${rel} is missing or empty`)
-    }
-  }
+  if (!isRecord(ledger.identity)) return [...problems, 'CI unit ledger carries no identity']
+  problems.push(...identityProblems(ledger.identity, artifact))
+  const gateProblem = unitGateProblem(ledger)
+  if (gateProblem !== null) problems.push(gateProblem)
+  if (unitDir !== undefined) problems.push(...unitCoverageProblems(unitDir))
   return problems
 }
 
