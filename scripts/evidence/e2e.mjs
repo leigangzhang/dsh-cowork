@@ -902,13 +902,18 @@ function assertArtifactBuilt() {
  */
 function hostFactsOf(manifest, hasLive, role) {
   const packageJson = readJson(join(root, 'package.json'), 'package.json')
-  const preflight = hasLive || role !== 'floor' ? null : caughtMessage(() => hostMatrixPreflight({ packageJson }))
+  const preflight = needsHostMatrix(hasLive, role) ? caughtMessage(() => hostMatrixPreflight({ packageJson })) : null
   if (preflight !== null) return unavailableHost(hasLive, preflight)
   const matrix = caughtValue(() => hostIdentityFor({ role, packageJson }))
   if (matrix.error !== null) return unavailableHost(hasLive, matrix.error)
   const support = assertHostSupport(manifest, matrix.value.version)
   assertArtifactBuilt()
   return { dshVersion: matrix.value.version, support, host: matrix.value }
+}
+
+/** Whether this run is the floor lane whose evidence must prove both hosts. */
+function needsHostMatrix(hasLive, role) {
+  return !hasLive && role === 'floor'
 }
 
 /** Reject an unsupported major.minor and warn on an untested patch. */

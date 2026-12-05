@@ -212,7 +212,7 @@ test('an unknown cover is red', () => {
 
 test('host support accepts the tested patch and rejects another minor line', () => {
   const host = { tested: ['0.2.1-rc.2'], compatibleMajorMinor: '0.2' }
-  assert.deepEqual(parseHostVersion('0.2.1-rc.2'), { major: 0, minor: 2, patch: 1, text: '0.2.1-rc.2' })
+  assert.deepEqual(parseHostVersion('0.2.1-rc.2'), { major: 0, minor: 2, patch: 1, prerelease: ['rc', '2'], text: '0.2.1-rc.2' })
   assert.equal(hostSupport(host, '0.2.1-rc.2').supported, true)
   assert.equal(hostSupport(host, '0.2.1-rc.2').tested, true)
   assert.equal(hostSupport(host, '0.2.9').supported, true)

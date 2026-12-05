@@ -26,6 +26,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseHostVersion } from '../../tests/e2e/support/versions.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packageRoot = resolve(here, '../..')
@@ -46,29 +47,8 @@ const HOST_BINARY_VARIABLES = Object.freeze({ floor: 'DSH_BIN_FLOOR', latest: 'D
 /** `package.json` field that declares the minimum supported DSH version. */
 const FLOOR_ENGINE = 'dsh'
 
-/** A version line: `x.y.z` with optional `-prerelease` and `+build` parts. */
-const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
-
 /** Upper bound for one host version probe. */
 const HOST_PROBE_TIMEOUT_MS = 15_000
-
-/**
- * Split `x.y.z[-pre...]` into its numeric fields and prerelease identifiers.
- *
- * @param {unknown} value Version text.
- * @returns {{major: number, minor: number, patch: number, prerelease: string[], text: string}|null} Parsed version.
- */
-export function parseHostSemver(value) {
-  const match = SEMVER.exec(String(value).trim())
-  if (match === null) return null
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4] === undefined ? [] : match[4].split('.'),
-    text: String(value).trim(),
-  }
-}
 
 /**
  * Compare one prerelease identifier pair: numeric identifiers order by value
@@ -119,8 +99,8 @@ function comparePrerelease(left, right) {
  * @throws {Error} When either value is not a version.
  */
 export function compareHostVersions(left, right) {
-  const a = typeof left === 'string' ? parseHostSemver(left) : left
-  const b = typeof right === 'string' ? parseHostSemver(right) : right
+  const a = typeof left === 'string' ? parseHostVersion(left) : left
+  const b = typeof right === 'string' ? parseHostVersion(right) : right
   if (a === null || b === null) throw new Error(`cannot compare host versions ${JSON.stringify(left)} and ${JSON.stringify(right)}`)
   for (const field of ['major', 'minor', 'patch']) {
     if (a[field] !== b[field]) return a[field] < b[field] ? -1 : 1
@@ -144,7 +124,7 @@ export function floorRequirement(packageJson) {
     throw new Error(`package.json engines.${FLOOR_ENGINE} is missing; the floor host has no declared minimum`)
   }
   const match = /^>=\s*(\S+)$/u.exec(range.trim())
-  const parsed = match === null ? null : parseHostSemver(match[1])
+  const parsed = match === null ? null : parseHostVersion(match[1])
   if (parsed === null) {
     throw new Error(`package.json engines.${FLOOR_ENGINE} "${range.trim()}" is not a ">=<version>" range the host matrix can check`)
   }
@@ -221,7 +201,7 @@ export function hostIdentityFor({ role, environment = process.env, packageJson, 
   const requirement = floor ?? floorRequirement(packageJson)
   const binary = binaryForHostRole(role, environment)
   const version = probeHostVersion({ role, binary, environment, expected: requirement.range })
-  const parsed = parseHostSemver(version)
+  const parsed = parseHostVersion(version)
   if (parsed === null) {
     throw new Error(`host preflight: ${HOST_BINARY_VARIABLES[role]} '${binary}' reports unparseable version ${JSON.stringify(version)}; expected ${requirement.range} (package.json engines.${FLOOR_ENGINE})`)
   }

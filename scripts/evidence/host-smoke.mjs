@@ -42,6 +42,22 @@ const root = resolve(here, '../..')
 // Kept as named exports because the host-free guard imports these directly.
 export { authCookieFrom, hostChecks, profilePatch, readyUrlFrom }
 
+/**
+ * Resolve the lane's host before any temporary profile exists.
+ *
+ * The floor lane is the one that proves the pair, so it runs the matrix
+ * preflight; the latest lane (the PR heavy path) only proves its own binary.
+ * Both throw the preflight error the caller turns into a strict failure or a
+ * named skip.
+ */
+function resolveLaneMatrix(role, packageJson) {
+  if (role !== 'floor') {
+    hostIdentityFor({ role, packageJson })
+    return null
+  }
+  return hostMatrixPreflight({ packageJson })
+}
+
 /** The lane id one role writes: the floor role is its own evidence channel. */
 function laneIdFor(role) {
   return role === 'floor' ? 'host-smoke-floor' : 'host-smoke'
@@ -63,25 +79,13 @@ async function main() {
   const role = hostRoleFrom(process.env)
   const strict = process.env.DSH_HOST_SMOKE_STRICT === '1'
   const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
-  let matrix = null
+  let matrix
   try {
-    // Only the floor lane proves the pair; a PR's latest lane must not require
-    // the floor binary that the not-yet-merged workflow provides.
-    matrix = role === 'floor' ? hostMatrixPreflight({ packageJson }) : null
+    matrix = resolveLaneMatrix(role, packageJson)
   } catch (error) {
     if (strict) throw error
     console.log(`SKIP host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
     return
-  }
-  // Resolve the lane's own binary before the temporary profile exists.
-  if (matrix === null) {
-    try {
-      hostIdentityFor({ role, packageJson })
-    } catch (error) {
-      if (strict) throw error
-      console.log(`SKIP host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
-      return
-    }
   }
 
   const repoPath = realpathSync(root)

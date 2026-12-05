@@ -14,8 +14,8 @@ import {
   hostIdentityFor,
   hostMatrixPreflight,
   hostRoleFrom,
-  parseHostSemver,
 } from '../../scripts/evidence/dsh-host-session.mjs'
+import { parseHostVersion } from '../../tests/e2e/support/versions.mjs'
 import { hostProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
 
 /**
@@ -66,8 +66,8 @@ function runHostSmoke(env) {
 }
 
 test('host versions compare with prerelease ordering', () => {
-  assert.deepEqual(parseHostSemver('0.2.1-rc.2'), { major: 0, minor: 2, patch: 1, prerelease: ['rc', '2'], text: '0.2.1-rc.2' })
-  assert.equal(parseHostSemver('nope'), null)
+  assert.deepEqual(parseHostVersion('0.2.1-rc.2'), { major: 0, minor: 2, patch: 1, prerelease: ['rc', '2'], text: '0.2.1-rc.2' })
+  assert.equal(parseHostVersion('nope'), null)
   assert.ok(compareHostVersions('0.2.1-rc.1', '0.2.1-rc.2') < 0)
   assert.ok(compareHostVersions('0.2.1-rc.2', '0.2.1') < 0, 'a release outranks its prereleases')
   assert.ok(compareHostVersions('0.2.1', '0.2.2-alpha.1') < 0)
@@ -79,7 +79,7 @@ test('the floor requirement reads only an unambiguous >= range', () => {
   assert.deepEqual(floorRequirement({ engines: { dsh: '>=0.2.1-rc.2' } }), {
     range: '>=0.2.1-rc.2',
     minimum: '0.2.1-rc.2',
-    parsed: parseHostSemver('0.2.1-rc.2'),
+    parsed: parseHostVersion('0.2.1-rc.2'),
   })
   assert.throws(() => floorRequirement({ engines: {} }), /engines\.dsh is missing/u)
   assert.throws(() => floorRequirement({ engines: { dsh: '^0.2.1' } }), /not a ">=<version>" range/u)
