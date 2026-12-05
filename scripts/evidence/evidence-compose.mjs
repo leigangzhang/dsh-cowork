@@ -16,7 +16,9 @@
  * The identity fields follow the recorded evidence: HEAD, `origin/main` base,
  * the binary worktree diff SHA-256, porcelain, the packed tarball digest, and
  * the `tests/e2e` catalog digest. Lane identity additionally binds the built
- * `lib/` artifact; the required lanes must all agree on it.
+ * `lib/` artifact; the required lanes must all agree on it. The tarball digest
+ * is taken from a staged copy whose permission bits are normalized, so it
+ * depends on the committed tree rather than on the checkout's umask.
  *
  * A lane that `gates record` copied from an ancestor run carries
  * `reusedFrom: { runId, headSha, gateId }`; every command row it contributes
@@ -28,9 +30,20 @@
  *   npm run evidence:compose -- --run <runId> [--out <path>]
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evidenceSummary, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
@@ -139,7 +152,73 @@ function packTarball(cwd, directory) {
 }
 
 /**
+ * The files `npm pack` would publish from `cwd`.
+ *
+ * Asking npm for its own manifest keeps this list identical to the tarball's,
+ * so staging the files cannot silently add or drop a published path.
+ *
+ * @param {string} cwd Repository root.
+ * @param {string} directory Pack destination, also the private npm cache.
+ * @returns {string[]} Published paths relative to `cwd`.
+ */
+function publishedFiles(cwd, directory) {
+  const result = spawnSync('npm', [
+    'pack',
+    '--dry-run',
+    '--json',
+    '--ignore-scripts',
+    '--cache',
+    join(directory, 'cache'),
+  ], {
+    cwd,
+    encoding: 'utf8',
+    timeout: PACK_TIMEOUT_MS,
+    maxBuffer: MAX_BUFFER,
+  })
+  if (result.status !== 0) throw new Error(`npm pack --dry-run failed: ${String(result.stderr).slice(-2000)}`)
+  let manifest
+  try {
+    manifest = JSON.parse(result.stdout)[0]
+  } catch {
+    throw new Error('npm pack --dry-run printed invalid JSON')
+  }
+  const files = Array.isArray(manifest?.files) ? manifest.files.map((file) => file.path) : []
+  if (files.length === 0) throw new Error('npm pack --dry-run printed no published files')
+  return files
+}
+
+/**
+ * Copy the published files into `stageDir` with normalized permission bits.
+ *
+ * Git records only the executable bit; every other mode bit belongs to the
+ * checkout's umask. npm copies the on-disk mode into each tar header, so packing
+ * the checkout directly makes `artifactSha256` depend on which worktree built
+ * it. Normalizing to 0644 (or 0755 when the file is executable) keeps the bit
+ * git tracks and removes the worktree from the artifact identity.
+ *
+ * @param {string} cwd Repository root.
+ * @param {string[]} files Published paths from {@link publishedFiles}.
+ * @param {string} stageDir Empty directory that receives the files.
+ * @returns {void}
+ */
+function stagePublishedFiles(cwd, files, stageDir) {
+  for (const relative of files) {
+    const target = resolve(stageDir, relative)
+    if (target !== stageDir && !target.startsWith(stageDir + sep)) {
+      throw new Error(`npm pack reported a path outside the package: ${relative}`)
+    }
+    const source = resolve(cwd, relative)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(source, target)
+    chmodSync(target, (statSync(source).mode & 0o111) === 0 ? 0o644 : 0o755)
+  }
+}
+
+/**
  * Pack the current tree and return the tarball digest.
+ *
+ * The tarball is built from a staged copy of the published files so the digest
+ * is stable across worktrees; see {@link stagePublishedFiles}.
  *
  * @param {string} cwd Repository root.
  * @returns {{ artifactSha256: string, tarball: string }} Packed artifact identity.
@@ -148,7 +227,10 @@ export function packArtifact(cwd) {
   assertBuilt(cwd)
   const directory = mkdtempSync(join(tmpdir(), 'cowork-pack-'))
   try {
-    const name = packTarball(cwd, directory)
+    const stageDir = join(directory, 'publish')
+    mkdirSync(stageDir)
+    stagePublishedFiles(cwd, publishedFiles(cwd, directory), stageDir)
+    const name = packTarball(stageDir, directory)
     return { artifactSha256: sha256(readFileSync(join(directory, name))), tarball: name }
   } finally {
     rmSync(directory, { recursive: true, force: true })
