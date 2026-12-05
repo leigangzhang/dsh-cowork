@@ -74,32 +74,68 @@ test('the graph validates through the same validateGraph the scheduler runs', ()
   assert.deepEqual(graphSelfTestFailures(), [])
 })
 
+/**
+ * Every required field is declared, with the scalar shapes the scheduler reads.
+ *
+ * @param {object} gate Gate declaration.
+ */
+function assertGateDeclaredFields(gate) {
+  for (const field of REQUIRED_FIELDS) {
+    assert.ok(Object.hasOwn(gate, field), `${gate.id} is missing ${field}`)
+  }
+  assert.equal(typeof gate.id, 'string')
+  assert.equal(typeof gate.label, 'string')
+  assert.ok(gate.label.length > 0)
+  assert.equal(typeof gate.command, 'string')
+  assert.ok(Array.isArray(gate.args) && gate.args.every((arg) => typeof arg === 'string'))
+  assert.equal(typeof gate.env, 'object')
+  assert.ok(Object.values(gate.env).every((value) => typeof value === 'string'))
+}
+
+/**
+ * The list-shaped fields are arrays and `resource` names a declared resource.
+ *
+ * @param {object} gate Gate declaration.
+ */
+function assertGateCollectionFields(gate) {
+  for (const field of ['needs', 'after', 'reach', 'inputs']) {
+    assert.ok(Array.isArray(gate[field]), `${gate.id} ${field} must be an array`)
+  }
+  assert.ok(gate.resource === null || Object.hasOwn(RESOURCES, gate.resource))
+}
+
+/**
+ * The scalar flags have their declared types and `releaseLane` names a lane.
+ *
+ * @param {object} gate Gate declaration.
+ */
+function assertGateScalarFlags(gate) {
+  assert.equal(typeof gate.exclusive, 'boolean')
+  assert.equal(typeof gate.shards, 'number')
+  assert.equal(typeof gate.allowFailure, 'boolean')
+  assert.equal(typeof gate.retries, 'number')
+  assert.equal(typeof gate.testGate, 'boolean')
+  assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
+}
+
+/**
+ * The reuse policy is one of the two legal values and agrees with `inputs`.
+ *
+ * @param {object} gate Gate declaration.
+ */
+function assertGateReuse(gate) {
+  assert.ok(gate.reuse === 'never' || gate.reuse === 'inputs', `${gate.id} reuse must be never or inputs`)
+  if (gate.inputs.length === 0) assert.equal(gate.reuse, 'never', `${gate.id} declares no inputs and must not be reusable`)
+  if (gate.reuse === 'inputs') assert.ok(gate.inputs.length > 0, `${gate.id} is reusable without inputs`)
+}
+
 test('GATES declares every field with a legal shape on every gate', () => {
   assert.ok(GATES.length > 0)
   for (const gate of GATES) {
-    for (const field of REQUIRED_FIELDS) {
-      assert.ok(Object.hasOwn(gate, field), `${gate.id} is missing ${field}`)
-    }
-    assert.equal(typeof gate.id, 'string')
-    assert.equal(typeof gate.label, 'string')
-    assert.ok(gate.label.length > 0)
-    assert.equal(typeof gate.command, 'string')
-    assert.ok(Array.isArray(gate.args) && gate.args.every((arg) => typeof arg === 'string'))
-    assert.equal(typeof gate.env, 'object')
-    assert.ok(Object.values(gate.env).every((value) => typeof value === 'string'))
-    for (const field of ['needs', 'after', 'reach', 'inputs']) {
-      assert.ok(Array.isArray(gate[field]), `${gate.id} ${field} must be an array`)
-    }
-    assert.ok(gate.resource === null || Object.hasOwn(RESOURCES, gate.resource))
-    assert.equal(typeof gate.exclusive, 'boolean')
-    assert.equal(typeof gate.shards, 'number')
-    assert.equal(typeof gate.allowFailure, 'boolean')
-    assert.equal(typeof gate.retries, 'number')
-    assert.equal(typeof gate.testGate, 'boolean')
-    assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
-    assert.ok(gate.reuse === 'never' || gate.reuse === 'inputs', `${gate.id} reuse must be never or inputs`)
-    if (gate.inputs.length === 0) assert.equal(gate.reuse, 'never', `${gate.id} declares no inputs and must not be reusable`)
-    if (gate.reuse === 'inputs') assert.ok(gate.inputs.length > 0, `${gate.id} is reusable without inputs`)
+    assertGateDeclaredFields(gate)
+    assertGateCollectionFields(gate)
+    assertGateScalarFlags(gate)
+    assertGateReuse(gate)
   }
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
 })
@@ -136,19 +172,49 @@ function localImports(file) {
   const parsed = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   const specifiers = []
   const visit = (node) => {
-    if (ts.isImportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-      specifiers.push(node.moduleSpecifier.text)
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-      specifiers.push(node.moduleSpecifier.text)
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-      && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
-      specifiers.push(node.arguments[0].text)
-    }
+    const specifier = nodeSpecifier(node)
+    if (specifier !== null) specifiers.push(specifier)
     ts.forEachChild(node, visit)
   }
   ts.forEachChild(parsed, visit)
   importCache.set(file, specifiers)
   return specifiers
+}
+
+/** The module specifier a static import declaration names, or null. */
+function importDeclarationSpecifier(node) {
+  return ts.isImportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)
+    ? node.moduleSpecifier.text
+    : null
+}
+
+/** The module specifier a re-export declaration names, or null. */
+function exportDeclarationSpecifier(node) {
+  return ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)
+    ? node.moduleSpecifier.text
+    : null
+}
+
+/** The specifier of a dynamic `import('…')` call, or null. */
+function dynamicImportSpecifier(node) {
+  return ts.isCallExpression(node)
+    && node.expression.kind === ts.SyntaxKind.ImportKeyword
+    && node.arguments.length === 1
+    && ts.isStringLiteral(node.arguments[0])
+    ? node.arguments[0].text
+    : null
+}
+
+/**
+ * The module specifier one syntax node names, or null when it names none.
+ *
+ * @param {import('typescript').Node} node Syntax node.
+ * @returns {string | null} Raw specifier.
+ */
+function nodeSpecifier(node) {
+  return importDeclarationSpecifier(node)
+    ?? exportDeclarationSpecifier(node)
+    ?? dynamicImportSpecifier(node)
 }
 
 /**

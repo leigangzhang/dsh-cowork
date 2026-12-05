@@ -264,21 +264,45 @@ function sectionBody(section) {
  * @returns {string[]} One message per violation.
  */
 function transcriptSectionProblems(path, sections, snapshotRow) {
-  const problems = []
   const roles = sections.filter((section) => section.type === 'role')
   const systems = sections.filter((section) => section.type === 'system')
   const tools = sections.filter((section) => section.type === 'tool')
-  if (roles.length !== 1) problems.push(`${path} needs exactly one @@ role section, found ${String(roles.length)}`)
-  else if (sectionBody(roles[0]) === '') problems.push(`${path} @@ role must not be empty`)
-  if (systems.length !== 1) problems.push(`${path} needs exactly one @@ system section, found ${String(systems.length)}`)
-  else if (sectionBody(systems[0]) === '') problems.push(`${path} @@ system must not be empty`)
-  problems.push(...toolSectionProblems(path, tools, snapshotRow))
-  if (snapshotRow !== null && typeof snapshotRow === 'object' && roles.length === 1) {
-    if (typeof snapshotRow.role === 'string' && sectionBody(roles[0]) !== snapshotRow.role) {
-      problems.push(`${path} @@ role must be ${JSON.stringify(snapshotRow.role)} from snapshots.json`)
-    }
+  return [
+    ...singleSectionProblems(path, roles, 'role'),
+    ...singleSectionProblems(path, systems, 'system'),
+    ...toolSectionProblems(path, tools, snapshotRow),
+    ...roleSnapshotProblems(path, roles, snapshotRow),
+  ]
+}
+
+/**
+ * Problems with one required single section: its count and its empty body.
+ *
+ * @param {string} path Text snapshot path.
+ * @param {Array<{ type: string, name: string | null, body: string[] }>} sections Sections of one type.
+ * @param {string} type Section type named in each message.
+ * @returns {string[]} One message per violation.
+ */
+function singleSectionProblems(path, sections, type) {
+  if (sections.length !== 1) return [`${path} needs exactly one @@ ${type} section, found ${String(sections.length)}`]
+  if (sectionBody(sections[0]) === '') return [`${path} @@ ${type} must not be empty`]
+  return []
+}
+
+/**
+ * Problems where the role section disagrees with the snapshot row.
+ *
+ * @param {string} path Text snapshot path.
+ * @param {Array<{ type: string, name: string | null, body: string[] }>} roles Role sections.
+ * @param {object} [snapshotRow] The preset row in `snapshots.json`.
+ * @returns {string[]} One message per violation.
+ */
+function roleSnapshotProblems(path, roles, snapshotRow) {
+  if (snapshotRow === null || typeof snapshotRow !== 'object' || roles.length !== 1) return []
+  if (typeof snapshotRow.role === 'string' && sectionBody(roles[0]) !== snapshotRow.role) {
+    return [`${path} @@ role must be ${JSON.stringify(snapshotRow.role)} from snapshots.json`]
   }
-  return problems
+  return []
 }
 
 /**
@@ -290,26 +314,72 @@ function transcriptSectionProblems(path, sections, snapshotRow) {
  * @returns {string[]} One message per violation.
  */
 function toolSectionProblems(path, tools, snapshotRow) {
+  const named = tools.map((tool) => tool.name).filter((name) => name !== null)
+  return [
+    ...toolNameProblems(path, tools, named),
+    ...toolOrderProblems(path, named),
+    ...toolBodyProblems(path, tools),
+    ...toolSnapshotProblems(path, named, snapshotRow),
+  ]
+}
+
+/**
+ * Problems with the names declared by the tool sections: missing and repeated.
+ *
+ * @param {string} path Text snapshot path.
+ * @param {Array<{ type: string, name: string | null, body: string[] }>} tools Tool sections.
+ * @param {string[]} named Tool names that are declared.
+ * @returns {string[]} One message per violation.
+ */
+function toolNameProblems(path, tools, named) {
   const problems = []
-  const names = tools.map((tool) => tool.name)
-  if (names.some((name) => name === null)) problems.push(`${path} every @@ tool section needs a name`)
-  const named = names.filter((name) => name !== null)
+  if (tools.some((tool) => tool.name === null)) problems.push(`${path} every @@ tool section needs a name`)
   const duplicates = [...new Set(named.filter((name, index) => named.indexOf(name) !== index))]
   if (duplicates.length > 0) problems.push(`${path} repeats tool sections ${duplicates.join(', ')}`)
-  for (let index = 1; index < named.length; index += 1) {
-    if (compareStrings(named[index - 1], named[index]) >= 0) {
-      problems.push(`${path} tool sections must be sorted by name`)
-      break
-    }
-  }
-  if (tools.some((tool) => sectionBody(tool) === '')) problems.push(`${path} every @@ tool section needs a schema body`)
-  if (snapshotRow !== null && typeof snapshotRow === 'object' && Array.isArray(snapshotRow.tools)) {
-    const expected = snapshotRow.tools.map((tool) => tool.name).sort(compareStrings)
-    if (named.join('\u0000') !== expected.join('\u0000')) {
-      problems.push(`${path} tool sections must match the tool names in snapshots.json`)
-    }
-  }
   return problems
+}
+
+/**
+ * Problems with the committed order of the tool sections.
+ *
+ * @param {string} path Text snapshot path.
+ * @param {string[]} named Tool names that are declared.
+ * @returns {string[]} One message per violation.
+ */
+function toolOrderProblems(path, named) {
+  for (let index = 1; index < named.length; index += 1) {
+    if (compareStrings(named[index - 1], named[index]) >= 0) return [`${path} tool sections must be sorted by name`]
+  }
+  return []
+}
+
+/**
+ * Problems with tool sections that carry no schema body.
+ *
+ * @param {string} path Text snapshot path.
+ * @param {Array<{ type: string, name: string | null, body: string[] }>} tools Tool sections.
+ * @returns {string[]} One message per violation.
+ */
+function toolBodyProblems(path, tools) {
+  if (tools.some((tool) => sectionBody(tool) === '')) return [`${path} every @@ tool section needs a schema body`]
+  return []
+}
+
+/**
+ * Problems where the tool sections disagree with the snapshot tool names.
+ *
+ * @param {string} path Text snapshot path.
+ * @param {string[]} named Tool names that are declared.
+ * @param {object} [snapshotRow] The preset row in `snapshots.json`.
+ * @returns {string[]} One message per violation.
+ */
+function toolSnapshotProblems(path, named, snapshotRow) {
+  if (snapshotRow === null || typeof snapshotRow !== 'object' || !Array.isArray(snapshotRow.tools)) return []
+  const expected = snapshotRow.tools.map((tool) => tool.name).sort(compareStrings)
+  if (named.join('\u0000') !== expected.join('\u0000')) {
+    return [`${path} tool sections must match the tool names in snapshots.json`]
+  }
+  return []
 }
 
 /**
@@ -427,6 +497,17 @@ function middleOperations(expected, actual) {
   if ((expected.length + 1) * (actual.length + 1) > MAX_DIFF_CELLS) {
     return [...expected.map((line) => ({ type: 'delete', line })), ...actual.map((line) => ({ type: 'insert', line }))]
   }
+  return backtrackOperations(expected, actual, lcsTable(expected, actual))
+}
+
+/**
+ * The longest-common-subsequence table for two line slices.
+ *
+ * @param {string[]} expected Committed lines.
+ * @param {string[]} actual Captured lines.
+ * @returns {Uint32Array} Row-major table with one extra row and column.
+ */
+function lcsTable(expected, actual) {
   const width = actual.length + 1
   const lcs = new Uint32Array((expected.length + 1) * width)
   for (let i = expected.length - 1; i >= 0; i -= 1) {
@@ -436,6 +517,19 @@ function middleOperations(expected, actual) {
         : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1])
     }
   }
+  return lcs
+}
+
+/**
+ * Walk an LCS table into equal, delete, and insert operations.
+ *
+ * @param {string[]} expected Committed lines.
+ * @param {string[]} actual Captured lines.
+ * @param {Uint32Array} lcs Table from `lcsTable`.
+ * @returns {Array<{ type: string, line: string }>} Edit script.
+ */
+function backtrackOperations(expected, actual, lcs) {
+  const width = actual.length + 1
   const operations = []
   let i = 0
   let j = 0
