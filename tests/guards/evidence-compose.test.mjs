@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,7 @@ import {
   composeReleaseEvidence,
   composeReport,
   laneRunProblems,
+  packArtifact,
   requiredLanes,
 } from '../../scripts/evidence/evidence-compose.mjs'
 import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
@@ -504,5 +505,34 @@ test('the CLI refuses lanes whose identity disagrees, before packing', () => {
     assert.equal(existsSync(join(directory, 'release.json')), false, 'the refusal writes no report')
   } finally {
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('packArtifact keeps permission bits the checkout, not git, decides out of the identity', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-pack-mode-'))
+  try {
+    writeFileSync(join(dir, 'package.json'), `${JSON.stringify({
+      name: 'pack-mode-fixture',
+      version: '1.0.0',
+      files: ['lib/**/*.js', 'lib/**/*.d.ts', 'LICENSE'],
+    }, null, 2)}\n`)
+    mkdirSync(join(dir, 'lib', 'types'), { recursive: true })
+    writeFileSync(join(dir, 'lib', 'index.js'), 'export const built = 1\n')
+    writeFileSync(join(dir, 'lib', 'client.js'), 'window.__ModuleLoader__ = {}\n')
+    writeFileSync(join(dir, 'lib', 'types', 'index.d.ts'), 'export declare const built: 1\n')
+    writeFileSync(join(dir, 'LICENSE'), 'fixture license\n')
+    // Git records only the executable bit; every other mode bit comes from the
+    // checkout's umask. npm copies the on-disk mode into each tar header, so a
+    // pack taken from the worktree would change the artifact digest without a
+    // source change. The same committed tree must pack to the same digest.
+    chmodSync(join(dir, 'LICENSE'), 0o600)
+    chmodSync(join(dir, 'lib', 'index.js'), 0o700)
+    const restricted = packArtifact(dir)
+    chmodSync(join(dir, 'LICENSE'), 0o644)
+    chmodSync(join(dir, 'lib', 'index.js'), 0o755)
+    const readable = packArtifact(dir)
+    assert.equal(restricted.artifactSha256, readable.artifactSha256)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
