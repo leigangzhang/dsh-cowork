@@ -168,6 +168,7 @@ test('the host-smoke negative control exits non-zero when DSH_BIN_FLOOR is below
   const fixture = hostFixture()
   try {
     const result = runHostSmoke({
+      DSH_HOST_ROLE: 'floor',
       DSH_HOST_SMOKE_STRICT: '1',
       DSH_BIN_LATEST: fixture.latest,
       DSH_BIN_FLOOR: fixture.oldFloor,
@@ -182,7 +183,7 @@ test('the host-smoke negative control exits non-zero when DSH_BIN_FLOOR is below
 test('outside strict mode the same missing matrix is a named skip, never a silent pass', () => {
   const fixture = hostFixture()
   try {
-    const result = runHostSmoke({ DSH_BIN_LATEST: fixture.latest })
+    const result = runHostSmoke({ DSH_HOST_ROLE: 'floor', DSH_BIN_LATEST: fixture.latest })
     assert.equal(result.status, 0)
     assert.match(result.stdout, /SKIP host-smoke: host matrix: DSH_BIN_FLOOR is required/u)
   } finally {

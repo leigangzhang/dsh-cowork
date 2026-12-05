@@ -71,11 +71,12 @@ test('heavy workflow runs automatically for same-repository PR heads and support
   }
 })
 
-test('heavy exports both matrix binaries and schedules the latest host only', () => {
-  assert.match(workflow, /DSH_BIN_LATEST: \/Users\/ray\/bin\/dsh/)
-  assert.match(workflow, /DSH_BIN_FLOOR: \/Users\/ray\/bin\/dsh/)
+test('heavy schedules the latest host only and stays independent of the matrix variables', () => {
   assert.ok(!HEAVY_GATE_IDS.some((id) => id.endsWith('-floor')), 'a PR heavy must not schedule a floor host gate')
   assert.doesNotMatch(workflow, /host-smoke-floor|e2e-floor/)
+  // The workflow file that runs a PR's heavy comes from the default branch, so
+  // a not-yet-merged env change must not be required for the PR to pass.
+  assert.doesNotMatch(workflow, /DSH_BIN_FLOOR|DSH_BIN_LATEST/)
 })
 
 test('heavy workflow resolves one fixed base SHA for the identity, coverage, and publisher', () => {

@@ -887,12 +887,13 @@ function assertArtifactBuilt() {
 /**
  * Resolve the host identity and the artifact check every run needs.
  *
- * The keyless lane is the host matrix channel (PLAN-V0.4 §7 E10): it validates
- * both binaries before a host boots, so a floor binary that is missing,
- * unreadable, or below `package.json engines.dsh` fails here with the expected
- * range. The live lane is not part of the matrix and only probes the `latest`
- * role. A keyless run outside strict mode skips with the preflight reason; the
- * graph and heavy workflow set `DSH_E2E_STRICT=1`.
+ * The keyless floor lane is the host matrix channel (PLAN-V0.4 §7 E10): it
+ * validates both binaries before a host boots, so a floor binary that is
+ * missing, unreadable, or below `package.json engines.dsh` fails here with the
+ * expected range. The latest lane and the live lane probe only their own
+ * `latest` role; a PR's heavy aggregate runs the latest lane. Outside strict
+ * mode a keyless run skips with the preflight reason; the graph and heavy
+ * workflows set `DSH_E2E_STRICT=1`.
  *
  * @param {object} manifest Parsed manifest.
  * @param {boolean} hasLive Whether the run uses the real provider.
@@ -901,7 +902,7 @@ function assertArtifactBuilt() {
  */
 function hostFactsOf(manifest, hasLive, role) {
   const packageJson = readJson(join(root, 'package.json'), 'package.json')
-  const preflight = hasLive ? null : caughtMessage(() => hostMatrixPreflight({ packageJson }))
+  const preflight = hasLive || role !== 'floor' ? null : caughtMessage(() => hostMatrixPreflight({ packageJson }))
   if (preflight !== null) return unavailableHost(hasLive, preflight)
   const matrix = caughtValue(() => hostIdentityFor({ role, packageJson }))
   if (matrix.error !== null) return unavailableHost(hasLive, matrix.error)

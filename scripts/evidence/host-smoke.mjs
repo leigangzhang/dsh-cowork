@@ -28,6 +28,7 @@ import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import {
   authCookieFrom,
   hostChecks,
+  hostIdentityFor,
   hostMatrixPreflight,
   hostRoleFrom,
   profilePatch,
@@ -62,13 +63,25 @@ async function main() {
   const role = hostRoleFrom(process.env)
   const strict = process.env.DSH_HOST_SMOKE_STRICT === '1'
   const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
-  let matrix
+  let matrix = null
   try {
-    matrix = hostMatrixPreflight({ packageJson })
+    // Only the floor lane proves the pair; a PR's latest lane must not require
+    // the floor binary that the not-yet-merged workflow provides.
+    matrix = role === 'floor' ? hostMatrixPreflight({ packageJson }) : null
   } catch (error) {
     if (strict) throw error
     console.log(`SKIP host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
     return
+  }
+  // Resolve the lane's own binary before the temporary profile exists.
+  if (matrix === null) {
+    try {
+      hostIdentityFor({ role, packageJson })
+    } catch (error) {
+      if (strict) throw error
+      console.log(`SKIP host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
+      return
+    }
   }
 
   const repoPath = realpathSync(root)
@@ -102,9 +115,8 @@ async function main() {
       throw new Error(`host-smoke checks failed: ${failures.map((entry) => `${entry.name}=${entry.detail}`).join(', ')}`)
     }
     recordSmoke({ role, host, checks, startedAt, finishedAt: new Date().toISOString() })
-    const floor = matrix.floor.version
-    const latest = matrix.latest.version
-    console.log(`PASS host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version} (matrix floor ${floor}, latest ${latest})`)
+    const matrixNote = matrix === null ? '' : ` (matrix floor ${matrix.floor.version}, latest ${matrix.latest.version})`
+    console.log(`PASS host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version}${matrixNote}`)
   } finally {
     await host.stop()
   }
