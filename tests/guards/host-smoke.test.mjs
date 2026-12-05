@@ -134,7 +134,9 @@ test('startDshHost stops a spawned host when the token exchange fails', async ()
         cwd: fixture,
         profileName: 'cowork-test',
         prefix: 'cowork-host-failure-',
-        env: { DSH_BIN: fakeDsh, PID_FILE: pidFile },
+        // Clear the matrix variables so the fake binary wins over an ambient
+        // DSH_BIN_LATEST and this test never boots a real host.
+        env: { DSH_BIN: fakeDsh, DSH_BIN_LATEST: '', DSH_BIN_FLOOR: '', PID_FILE: pidFile },
       }),
       /fetch failed/,
     )
