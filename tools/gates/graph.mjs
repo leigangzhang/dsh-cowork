@@ -121,10 +121,11 @@ const EVIDENCE_LIBRARY = Object.freeze([
   'scripts/evidence/lane-result.mjs',
 ])
 
-/** The host-session and machine-lock helpers every host lane imports. */
+/** The host-session, version-parser, and machine-lock helpers host lanes import. */
 const HOST_LIBRARY = Object.freeze([
   'scripts/dev/heavy-lock.mjs',
   'scripts/evidence/dsh-host-session.mjs',
+  'tests/e2e/support/versions.mjs',
 ])
 
 /** The scripted-host modules the `transcripts` and `e2e` lanes import. */
@@ -195,7 +196,7 @@ export const GATES = Object.freeze([
     resource: 'host',
     reach: ['cross-process'],
     hostRole: 'latest',
-    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/evidence/dsh-host-session.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
+    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
     testGate: true,
   }),
@@ -206,7 +207,7 @@ export const GATES = Object.freeze([
     resource: 'host',
     reach: ['cross-process'],
     hostRole: 'floor',
-    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/evidence/dsh-host-session.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
+    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
     testGate: true,
   }),
