@@ -71,6 +71,23 @@ export function parseHostSemver(value) {
 }
 
 /**
+ * Compare one prerelease identifier pair: numeric identifiers order by value
+ * and sort before alphanumeric ones (SemVer §11).
+ *
+ * @param {string} left Left identifier.
+ * @param {string} right Right identifier.
+ * @returns {number} Negative, zero, or positive.
+ */
+function comparePrereleaseIdentifier(left, right) {
+  const leftNumeric = /^\d+$/u.test(left)
+  const rightNumeric = /^\d+$/u.test(right)
+  if (leftNumeric && rightNumeric) return Number(left) - Number(right)
+  if (leftNumeric) return -1
+  if (rightNumeric) return 1
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+/**
  * Compare two prerelease identifier lists per SemVer §11.
  *
  * @param {string[]} left Left identifiers.
@@ -78,25 +95,17 @@ export function parseHostSemver(value) {
  * @returns {number} Negative, zero, or positive as `left` sorts before, equal, or after `right`.
  */
 function comparePrerelease(left, right) {
-  if (left.length === 0 && right.length === 0) return 0
-  if (left.length === 0) return 1
-  if (right.length === 0) return -1
+  if (left.length === 0 || right.length === 0) {
+    if (left.length === right.length) return 0
+    return left.length === 0 ? 1 : -1
+  }
   for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
     const a = left[index]
     const b = right[index]
     if (a === undefined) return -1
     if (b === undefined) return 1
-    const aNumeric = /^\d+$/u.test(a)
-    const bNumeric = /^\d+$/u.test(b)
-    if (aNumeric && bNumeric) {
-      if (Number(a) !== Number(b)) return Number(a) < Number(b) ? -1 : 1
-    } else if (aNumeric) {
-      return -1
-    } else if (bNumeric) {
-      return 1
-    } else if (a !== b) {
-      return a < b ? -1 : 1
-    }
+    const compared = comparePrereleaseIdentifier(a, b)
+    if (compared !== 0) return compared
   }
   return 0
 }
@@ -560,8 +569,17 @@ export async function startDshHost(options = {}) {
   assertArtifact(root)
   const layout = hostLayout(options, root)
   const hostEnv = hostEnvironment(layout, options)
-  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
-  const identity = hostIdentityFor({ role, environment: hostEnv, packageJson: manifest })
+  // Resolve the host before anything spawns, and remove the temporary tree the
+  // layout already created when the preflight fails; the session's own stop()
+  // runs only after the handle exists.
+  let identity
+  try {
+    const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+    identity = hostIdentityFor({ role, environment: hostEnv, packageJson: manifest })
+  } catch (error) {
+    removeTempRoot(layout.tempRoot, options.keep)
+    throw error
+  }
   const dsh = identity.binary
   let stopped = false
   let connection = null

@@ -851,6 +851,25 @@ function validateLiveEntries(selected) {
   return liveEnvironment()
 }
 
+/** The message one thrown value carries, for the skip and failure paths. */
+function caughtMessage(run) {
+  try {
+    run()
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** One thrown value or the value, in the shape a caller can branch on. */
+function caughtValue(run) {
+  try {
+    return { value: run(), error: null }
+  } catch (error) {
+    return { value: null, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 /** Report an unavailable host: fatal for live, a named skip for keyless. */
 function unavailableHost(hasLive, message) {
   if (hasLive) throw new Error(message)
@@ -882,24 +901,21 @@ function assertArtifactBuilt() {
  */
 function hostFactsOf(manifest, hasLive, role) {
   const packageJson = readJson(join(root, 'package.json'), 'package.json')
-  if (!hasLive) {
-    try {
-      hostMatrixPreflight({ packageJson })
-    } catch (error) {
-      return unavailableHost(hasLive, error instanceof Error ? error.message : String(error))
-    }
-  }
-  let identity
-  try {
-    identity = hostIdentityFor({ role, packageJson })
-  } catch (error) {
-    return unavailableHost(hasLive, error instanceof Error ? error.message : String(error))
-  }
-  const support = hostSupport(manifest.host, identity.version)
+  const preflight = hasLive ? null : caughtMessage(() => hostMatrixPreflight({ packageJson }))
+  if (preflight !== null) return unavailableHost(hasLive, preflight)
+  const matrix = caughtValue(() => hostIdentityFor({ role, packageJson }))
+  if (matrix.error !== null) return unavailableHost(hasLive, matrix.error)
+  const support = assertHostSupport(manifest, matrix.value.version)
+  assertArtifactBuilt()
+  return { dshVersion: matrix.value.version, support, host: matrix.value }
+}
+
+/** Reject an unsupported major.minor and warn on an untested patch. */
+function assertHostSupport(manifest, version) {
+  const support = hostSupport(manifest.host, version)
   if (!support.supported) throw new Error(support.reason)
   if (!support.tested) console.log(`WARN e2e: ${support.reason}`)
-  assertArtifactBuilt()
-  return { dshVersion: identity.version, support, host: identity }
+  return support
 }
 
 /** The result of one bounded keyless scenario body. */
@@ -1121,6 +1137,16 @@ function finishRun({ results, mode, activeFault, liveSection, packageJson, dshVe
   console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${note}, plugin ${packageJson.version} on DSH ${dshVersion}`)
 }
 
+/** The host role one run boots: the live lane is not part of the matrix. */
+function runRole(hasLive) {
+  return hasLive ? 'latest' : hostRoleFrom(process.env)
+}
+
+/** The host identity a started session carries, or null for a skipped run. */
+function laneHostOf(host) {
+  return host === null ? null : host.host
+}
+
 /** The lane result id of a completed full run; the observational bash mode has none. */
 function evidenceLaneId(mode, role) {
   if (mode === 'keyless') return role === 'floor' ? 'e2e-floor' : 'e2e'
@@ -1157,7 +1183,7 @@ function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
       live: summary.live,
     },
     inputsSha256: hashInputs(root, ['package.json', 'tests/e2e/manifest.json']),
-    host: host === null ? null : { role: host.role, version: host.version, binarySha256: host.binarySha256 },
+    host: laneHostOf(host),
   })
 }
 
@@ -1196,7 +1222,7 @@ async function main() {
   const ledgers = new Map(selected.map((entry) => [entry.id, scenarioLedgerOf(entry.id)]))
   for (const [id, ledger] of ledgers) assertLedger(id, ledger)
 
-  const role = hasLive ? 'latest' : hostRoleFrom(process.env)
+  const role = runRole(hasLive)
   const hostFacts = hostFactsOf(manifest, hasLive, role)
   if (hostFacts === null) return
   const { dshVersion, support } = hostFacts
@@ -1262,7 +1288,7 @@ async function main() {
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })
-  writeEvidenceLane({ mode, role, host: host === null ? null : host.host, values, activeFault, summary })
+  writeEvidenceLane({ mode, role, host, values, activeFault, summary })
 }
 
 main().catch((error) => {

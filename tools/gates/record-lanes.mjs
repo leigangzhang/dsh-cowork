@@ -910,15 +910,16 @@ function declaredReuseRefusal(gate) {
  * @returns {string|null} Refusal reason, or null when every required version is known.
  */
 function toolchainRefusalReason(gate, versions) {
-  if (typeof versions.nodeVersion !== 'string' || versions.nodeVersion === '') return 'the Node version is unavailable'
-  if (typeof versions.dshVersion !== 'string' || versions.dshVersion === '') return 'the DSH version is unavailable'
-  if (gate.hostRole === 'floor' && (typeof versions.dshFloorVersion !== 'string' || versions.dshFloorVersion === '')) {
-    return 'the floor DSH version is unavailable'
-  }
-  if (gate.id === 'live' && (typeof versions.modelVersion !== 'string' || versions.modelVersion === '')) {
-    return 'the live model version is unavailable'
-  }
+  if (versionMissing(versions.nodeVersion)) return 'the Node version is unavailable'
+  if (versionMissing(versions.dshVersion)) return 'the DSH version is unavailable'
+  if (gate.hostRole === 'floor' && versionMissing(versions.dshFloorVersion)) return 'the floor DSH version is unavailable'
+  if (gate.id === 'live' && versionMissing(versions.modelVersion)) return 'the live model version is unavailable'
   return null
+}
+
+/** Whether a reuse-key version field is absent or empty. */
+function versionMissing(value) {
+  return typeof value !== 'string' || value === ''
 }
 
 /**
