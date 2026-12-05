@@ -37,9 +37,9 @@ Parallel work is permission, not an obligation. If ownership is coupled or the s
 
 ## Member sessions and context
 
-Rotation follows context and continuity, not a fixed task count. A same-role idle member below 150k context may take the next task when it reads the same files; at 150–200k, or when the next task targets a different set of files, the captain removes the old member and adds a numbered fresh member such as `implementer-e3-2`. Rotate at 300k even when the current task is not finished.
+Rotation follows context and continuity, not a fixed task count. A same-role idle member below 350k context may take the next task when it reads the same files; at 350k, or when the next task targets a different set of files, the captain removes the old member and adds a numbered fresh member such as `implementer-e3-2`. Rotate at 500k even when the current task is not finished; the captain holds the same 500k ceiling.
 
-An implementer keeps its first repair batch. After every task the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` exceeds 300k rotates before its next task. A fresh member starts from the task output, the PR, and the related [known issues](KNOWN_ISSUES.md) rows, not from the old session's context.
+An implementer keeps its first repair batch. After every task the captain runs `npm run session:cost -- --team <name>`; a member whose `avgContextTokens` or `contextPressureTokens` reaches 350k rotates before its next task. A fresh member starts from the task output, the PR, and the related [known issues](KNOWN_ISSUES.md) rows, not from the old session's context.
 
 The role description, model, reasoning effort, and tool policy always come from the profile; task details live only in the task description. Stable role attributes give same-role sessions the same prompt prefix, so a fresh member reuses the cache instead of reading a different persona.
 
