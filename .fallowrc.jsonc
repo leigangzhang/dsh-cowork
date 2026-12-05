@@ -18,6 +18,15 @@
   // Fallow's built-in **/build/** ignore would hide scripts/build; the client
   // build script is first-party source and stays in scope.
   "ignorePatterns": ["!scripts/build/**"],
+  // npm runs these through `node scripts/dev/heavy-lock.mjs -- <command>`, so
+  // fallow cannot follow the nested node invocation from package.json and would
+  // report the real entry files as unreachable. They are support entry points:
+  // development tooling, not production roots.
+  "supportEntry": [
+    "scripts/evidence/browser-panel.mjs",
+    "scripts/evidence/e2e.mjs",
+    "tests/acceptance/reproductions/index.mjs"
+  ],
   // apply.ts:56 computes a repo-relative path with new URL(..., import.meta.url);
   // fallow treats it as a lazy module edge. architecture.test.mjs proves the
   // static import graph has no cycle.

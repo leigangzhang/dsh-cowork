@@ -16,8 +16,7 @@
 import { spawn } from 'node:child_process'
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { runScript } from '../cli-entry.mjs'
 
 /** The default lock path shared with the self-hosted runner. */
 const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
@@ -112,6 +111,143 @@ function lockAgeMs(path) {
 }
 
 /**
+ * Open the lock file exclusively, or report that another process holds it.
+ *
+ * @param {string} path Lock path.
+ * @returns {number|null} Write descriptor, or null on `EEXIST`.
+ */
+function tryOpenLock(path) {
+  try {
+    return openSync(path, 'wx', 0o600)
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'EEXIST') return null
+    throw error
+  }
+}
+
+/**
+ * Read the raw lock text, or null when the file vanished.
+ *
+ * @param {string} path Lock path.
+ * @returns {string|null} Raw file contents.
+ */
+function readLockText(path) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/**
+ * Parse a holder record without throwing on malformed JSON.
+ *
+ * @param {string} raw Raw lock text.
+ * @returns {{value: unknown, malformed: boolean}} Parsed holder and malformed flag.
+ */
+function parseHolder(raw) {
+  try {
+    return { value: JSON.parse(raw), malformed: false }
+  } catch {
+    return { value: null, malformed: true }
+  }
+}
+
+/**
+ * Delay one lock poll, never past the wait deadline.
+ *
+ * @param {number} deadline Absolute deadline in milliseconds.
+ * @param {number} minimumMs Floor for the delay.
+ * @returns {Promise<void>} Resolves after the delay.
+ */
+function pollDelay(deadline, minimumMs) {
+  return delay(Math.min(LOCK_POLL_MS, Math.max(minimumMs, deadline - Date.now())))
+}
+
+/**
+ * Remove the lock file only while it still holds the text that was read.
+ *
+ * @param {string} path Lock path.
+ * @param {string} raw Text read before the liveness check.
+ * @returns {void}
+ */
+function reclaimLock(path, raw) {
+  try {
+    if (readFileSync(path, 'utf8') === raw) unlinkSync(path)
+  } catch {
+    // Another waiter reclaimed it first; retry the exclusive create.
+  }
+}
+
+/**
+ * Wait for a live holder, or reclaim a stale one.
+ *
+ * @param {string} path Lock path.
+ * @param {number} deadline Absolute deadline in milliseconds.
+ * @param {number} waitSeconds Wait bound named by the timeout error.
+ * @returns {Promise<void>} Resolves when the caller should retry the exclusive create.
+ */
+async function awaitLockRelease(path, deadline, waitSeconds) {
+  const raw = readLockText(path)
+  if (raw === null) return
+  const holder = parseHolder(raw)
+  if (holderIsAlive(holder.value)) {
+    if (Date.now() >= deadline) throw new Error(`timed out after ${String(waitSeconds)}s waiting for ${path}`)
+    await pollDelay(deadline, 0)
+    return
+  }
+  // Another process may have created the file a moment before writing its
+  // holder JSON. Treat a recent malformed file as in-flight, not stale, so two
+  // simultaneous starters cannot both acquire the lock.
+  if (holder.malformed && lockAgeMs(path) < LOCK_WRITE_GRACE_MS) {
+    await pollDelay(deadline, 1)
+    return
+  }
+  reclaimLock(path, raw)
+}
+
+/**
+ * Write the holder record and close the descriptor. A failed write removes the
+ * half-created lock so the next starter is not blocked by it.
+ *
+ * @param {string} path Lock path.
+ * @param {number} descriptor Write descriptor from the exclusive create.
+ * @param {{pid: number, startedAt: string, token: string, command: string[]}} record Holder record.
+ * @returns {void}
+ */
+function writeLockFile(path, descriptor, record) {
+  try {
+    writeSync(descriptor, `${JSON.stringify(record)}\n`)
+  } catch (error) {
+    closeSync(descriptor)
+    try {
+      unlinkSync(path)
+    } catch {
+      // The lock is already gone; preserve the original write error.
+    }
+    throw error
+  }
+  closeSync(descriptor)
+}
+
+/**
+ * Remove the lock only when it still belongs to this acquisition.
+ *
+ * @param {string} path Lock path.
+ * @param {string} token Acquisition token.
+ * @returns {Promise<void>}
+ */
+async function releaseLock(path, token) {
+  try {
+    const current = readHolder(path)
+    if (current?.token === token) unlinkSync(path)
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code !== 'ENOENT') throw error
+  }
+}
+
+/**
  * Acquire the lock, reclaiming a stale holder when its pid is gone.
  *
  * @param {string} path Lock path.
@@ -124,68 +260,13 @@ async function acquireLock(path, command, options = {}) {
   const deadline = Date.now() + waitSeconds * 1000
   const token = randomUUID()
   while (true) {
-    let descriptor
-    try {
-      descriptor = openSync(path, 'wx', 0o600)
-    } catch (error) {
-      if (/** @type {{code?: string}} */ (error).code !== 'EEXIST') throw error
-      let raw = null
-      try {
-        raw = readFileSync(path, 'utf8')
-      } catch (readError) {
-        if (/** @type {{code?: string}} */ (readError).code === 'ENOENT') continue
-        throw readError
-      }
-      let holder = null
-      let malformed = false
-      try {
-        holder = JSON.parse(raw)
-      } catch {
-        malformed = true
-      }
-      if (!holderIsAlive(holder)) {
-        // Another process may have created the file a moment before writing
-        // its holder JSON. Treat a recent malformed file as in-flight, not
-        // stale, so two simultaneous starters cannot both acquire the lock.
-        if (malformed && lockAgeMs(path) < LOCK_WRITE_GRACE_MS) {
-          await delay(Math.min(LOCK_POLL_MS, Math.max(1, deadline - Date.now())))
-          continue
-        }
-        try {
-          if (readFileSync(path, 'utf8') === raw) unlinkSync(path)
-        } catch {
-          // Another waiter reclaimed it first; retry the exclusive create.
-        }
-        continue
-      }
-      if (Date.now() >= deadline) throw new Error(`timed out after ${String(waitSeconds)}s waiting for ${path}`)
-      await delay(Math.min(LOCK_POLL_MS, Math.max(0, deadline - Date.now())))
+    const descriptor = tryOpenLock(path)
+    if (descriptor === null) {
+      await awaitLockRelease(path, deadline, waitSeconds)
       continue
     }
-
-    try {
-      writeSync(descriptor, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), token, command })}\n`)
-    } catch (error) {
-      closeSync(descriptor)
-      try {
-        unlinkSync(path)
-      } catch {
-        // The lock is already gone; preserve the original write error.
-      }
-      throw error
-    }
-    closeSync(descriptor)
-    return {
-      token,
-      release: async () => {
-        try {
-          const current = readHolder(path)
-          if (current?.token === token) unlinkSync(path)
-        } catch (error) {
-          if (/** @type {{code?: string}} */ (error).code !== 'ENOENT') throw error
-        }
-      },
-    }
+    writeLockFile(path, descriptor, { pid: process.pid, startedAt: new Date().toISOString(), token, command })
+    return { token, release: () => releaseLock(path, token) }
   }
 }
 
@@ -240,10 +321,4 @@ async function main() {
   }
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL heavy-lock: ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = 1
-  })
-}
+runScript(import.meta.url, main, 'heavy-lock')

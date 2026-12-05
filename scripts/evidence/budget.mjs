@@ -44,6 +44,7 @@ import { availableParallelism, loadavg, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { runScript } from '../cli-entry.mjs'
 import { startDshHost } from './dsh-host-session.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
 import { createDefaultFixture } from '../../tests/e2e/support/fixture.mjs'
@@ -792,10 +793,4 @@ async function main() {
   await dispatchBudget(parseBudgetArgs())
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL budget: ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = 1
-  })
-}
+runScript(import.meta.url, main, 'budget')

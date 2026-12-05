@@ -40,95 +40,13 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
+import { noteErrors } from './note-errors.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
 const configPath = resolve(root, 'tools/workflow.json')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const exists = (rel) => existsSync(resolve(root, rel))
-
-function sectionBodyLines(doc, heading) {
-  const lines = doc.split('\n')
-  const start = lines.findIndex((line) => line.trim() === heading)
-  if (start < 0) return null
-  const body = []
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^##\s/.test(lines[i])) break
-    body.push(lines[i])
-  }
-  return body
-}
-
-function sectionHasBody(doc, heading) {
-  const body = sectionBodyLines(doc, heading)
-  return body !== null && body.some((line) => line.trim() !== '')
-}
-
-const NOTE_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
-const NOTE_SECTIONS = {
-  proposed: ['## Problem', '## Proposal', '## Alternatives considered', '## Acceptance criteria'],
-  implemented: ['## Problem', '## Decision', '## Alternatives considered', '## Consequences', '## Testing'],
-  rejected: ['## Problem', '## Proposal', '## Alternatives considered', '## Why rejected'],
-}
-const NOTE_CRITERIA = { proposed: '## Acceptance criteria', implemented: '## Testing' }
-const NOTE_TITLE_PREFIX = { proposed: '# Proposal: ', implemented: '# Decision: ', rejected: '# Rejected: ' }
-const PROPOSAL_ERA_HEADING = /^## (?:Proposal|Plan|Migration plan|Acceptance criteria)\b/m
-const CRITERION_ID = /\[([A-Za-z][A-Za-z0-9]*-?\d+)\]/
-const CRITERION_SURFACE = /`([a-z][a-z0-9-]*)`/g
-
-function noteErrors(rel, doc, declaredSurfaces, { template = false } = {}) {
-  const lifecycle = ['proposed', 'implemented', 'rejected'].find((name) => rel.includes(`/${name}/`)) ?? null
-  if (lifecycle === null) return [`${rel}: note record is outside proposed/, implemented/ or rejected/`]
-  const errors = []
-  for (const heading of NOTE_SECTIONS[lifecycle]) {
-    if (!doc.includes(heading)) errors.push(`${rel}: decision-${lifecycle} missing ${heading}`)
-    else if (!sectionHasBody(doc, heading)) errors.push(`${rel}: decision-${lifecycle} section is empty: ${heading}`)
-  }
-  if (lifecycle === 'implemented' && PROPOSAL_ERA_HEADING.test(doc)) {
-    errors.push(`${rel}: implemented record keeps a proposal-era heading (Proposal/Plan/Migration plan/Acceptance criteria)`)
-  }
-  if (!template) {
-    const lines = doc.split('\n')
-    const title = lines.find((line) => line.startsWith('# ')) ?? ''
-    const prefix = NOTE_TITLE_PREFIX[lifecycle]
-    if (!title.startsWith(prefix)) errors.push(`${rel}: title must start with "${prefix.trim()}"`)
-    const status = doc.match(/^Status:\s*(.+)$/m)
-    if (status === null) errors.push(`${rel}: missing Status: line`)
-    else if (status[1].trim() !== lifecycle) errors.push(`${rel}: Status: ${status[1].trim()} disagrees with ${lifecycle}/`)
-    const date = doc.match(/^Date:\s*(\d{4}-\d{2}-\d{2})$/m)
-    if (date === null) errors.push(`${rel}: missing Date: line`)
-    else {
-      const fileDate = (rel.split('/').pop() ?? '').match(/^(\d{4}-\d{2}-\d{2})-/)
-      if (fileDate !== null && fileDate[1] !== date[1]) errors.push(`${rel}: Date: ${date[1]} disagrees with filename ${fileDate[1]}`)
-    }
-    const cls = doc.match(/^Class:\s*(.+)$/m)
-    if (cls === null) errors.push(`${rel}: missing Class: line`)
-    else {
-      const fromPath = rel.split('/')[3]
-      const value = cls[1].trim()
-      if (!NOTE_CLASSES.includes(value)) errors.push(`${rel}: unknown Class: ${value}`)
-      else if (value !== fromPath) errors.push(`${rel}: Class: ${value} disagrees with folder ${fromPath}`)
-    }
-  }
-  const criteriaHeading = NOTE_CRITERIA[lifecycle]
-  if (criteriaHeading !== undefined) {
-    const bullets = (sectionBodyLines(doc, criteriaHeading) ?? [])
-      .map((line) => line.trim())
-      .filter((line) => /^[-*]\s/.test(line) || /^\d+\.\s/.test(line))
-    if (bullets.length === 0) {
-      errors.push(`${rel}: ${criteriaHeading} carries no criterion bullets`)
-    } else {
-      for (const bullet of bullets) {
-        if (!CRITERION_ID.test(bullet)) errors.push(`${rel}: criterion has no [id]: ${bullet.slice(0, 60)}`)
-        const cited = [...bullet.matchAll(CRITERION_SURFACE)].map((match) => match[1])
-        if (!cited.some((name) => declaredSurfaces.has(name))) {
-          errors.push(`${rel}: criterion cites no declared surface: ${bullet.slice(0, 60)}`)
-        }
-      }
-    }
-  }
-  return errors
-}
 
 /**
  * Read one JSON catalog, reporting a missing or invalid file as a message
@@ -240,22 +158,51 @@ const GATE_IDS = new Set(GATES.map((gate) => gate.id))
 export function gateEvidenceProblems(surfaces) {
   const problems = []
   for (const surface of Array.isArray(surfaces) ? surfaces : []) {
-    const name = typeof surface?.name === 'string' && surface.name !== '' ? surface.name : '(unnamed)'
-    for (const entry of Array.isArray(surface?.evidence) ? surface.evidence : []) {
-      if (typeof entry !== 'string') continue
-      const match = GATE_EVIDENCE_MARKER.exec(entry.trim())
-      if (match === null) continue
-      const [, mode, gate] = match
-      if (!Object.hasOwn(MODES, mode)) {
-        problems.push(`surface ${name}: evidence marker ${entry} names unknown aggregate ${mode}`)
-        continue
-      }
-      if (gate === undefined) continue
-      if (!GATE_IDS.has(gate)) problems.push(`surface ${name}: evidence marker ${entry} names unknown gate ${gate}`)
-      else if (!MODES[mode].includes(gate)) problems.push(`surface ${name}: evidence marker ${entry} names gate ${gate}, which aggregate ${mode} does not run`)
-    }
+    problems.push(...surfaceEvidenceProblems(surface))
   }
   return problems
+}
+
+/** The display name of one workflow surface, or a stable placeholder. */
+function surfaceName(surface) {
+  return typeof surface?.name === 'string' && surface.name !== '' ? surface.name : '(unnamed)'
+}
+
+/** Unresolved evidence markers declared by one workflow surface. */
+function surfaceEvidenceProblems(surface) {
+  const name = surfaceName(surface)
+  const problems = []
+  for (const entry of surfaceEvidenceEntries(surface)) {
+    if (typeof entry !== 'string') continue
+    problems.push(...evidenceMarkerProblems(entry, name))
+  }
+  return problems
+}
+
+/** The evidence entries of one surface, as an array. */
+function surfaceEvidenceEntries(surface) {
+  return Array.isArray(surface?.evidence) ? surface.evidence : []
+}
+
+/** Unresolved marker problems for one evidence entry, when it is a marker. */
+function evidenceMarkerProblems(entry, name) {
+  const match = GATE_EVIDENCE_MARKER.exec(entry.trim())
+  if (match === null) return []
+  const [, mode, gate] = match
+  if (!Object.hasOwn(MODES, mode)) {
+    return [`surface ${name}: evidence marker ${entry} names unknown aggregate ${mode}`]
+  }
+  if (gate === undefined) return []
+  return gateMarkerProblems(entry, name, mode, gate)
+}
+
+/** The gate half of a `gates:<mode>/<gate>` marker, once the mode resolves. */
+function gateMarkerProblems(entry, name, mode, gate) {
+  if (!GATE_IDS.has(gate)) return [`surface ${name}: evidence marker ${entry} names unknown gate ${gate}`]
+  if (!MODES[mode].includes(gate)) {
+    return [`surface ${name}: evidence marker ${entry} names gate ${gate}, which aggregate ${mode} does not run`]
+  }
+  return []
 }
 
 /**
@@ -269,14 +216,26 @@ export function gateEvidenceProblems(surfaces) {
  * @returns {string[]} One message per missing or unknown aggregate name.
  */
 export function gatesDocProblems(doc) {
-  const problems = []
   const mentioned = new Set()
-  for (const match of String(doc).matchAll(GATE_AGGREGATE_MENTION)) {
+  const named = namedAggregateProblems(String(doc), mentioned)
+  return [...named, ...unnamedAggregateProblems(mentioned)]
+}
+
+/** Unknown aggregates named by `npm run gates -- <name>` in the command table. */
+function namedAggregateProblems(text, mentioned) {
+  const problems = []
+  for (const match of text.matchAll(GATE_AGGREGATE_MENTION)) {
     const mode = match[1]
     if (mode === 'report') continue
     mentioned.add(mode)
     if (!Object.hasOwn(MODES, mode)) problems.push(`docs/testing.md: npm run gates -- ${mode} names no declared aggregate`)
   }
+  return problems
+}
+
+/** Declared aggregates the command table never names, so they cannot drop silently. */
+function unnamedAggregateProblems(mentioned) {
+  const problems = []
   for (const mode of Object.keys(MODES)) {
     if (!mentioned.has(mode)) problems.push(`docs/testing.md: aggregate ${mode} is not named in the command table`)
   }
@@ -288,45 +247,9 @@ function projectRuleErrors(config) {
   errors.push(...coverageFloorDebtProblems(root))
   errors.push(...gateEvidenceProblems(config.surfaces))
   errors.push(...gatesDocProblems(read('docs/testing.md')))
-  const agents = read('AGENTS.md')
-  for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
-    if (!agents.includes(token)) errors.push(`AGENTS.md is missing pointer: ${token}`)
-  }
-  const readme = read('README.md')
-  for (const token of ['docs/PLAN.md', 'docs/AGENTS.md', 'docs/README.md']) {
-    if (!readme.includes(token)) errors.push(`README.md is missing pointer: ${token}`)
-  }
-  const index = read('docs/README.md')
-  for (const token of ['docs/PLAN.md', 'docs/AGENTS.md', 'docs/testing.md', 'docs/publish.json', 'docs/handoff/README.md', 'docs/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md']) {
-    if (!index.includes(token)) errors.push(`docs/README.md is missing pointer: ${token}`)
-  }
-
-  const skillsDir = resolve(root, '.agents/skills')
-  if (!existsSync(skillsDir)) {
-    errors.push('.agents/skills is missing')
-  } else {
-    const skillNames = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
-    if (skillNames.length === 0) errors.push('.agents/skills contains no skill directory')
-    for (const name of skillNames) {
-      if (!exists(`.agents/skills/${name}/SKILL.md`)) errors.push(`.agents/skills/${name}/SKILL.md is missing`)
-    }
-  }
-
-  const declaredSurfaces = new Set((config.surfaces ?? []).map((surface) => surface?.name).filter(Boolean))
-  const noteTemplates = ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md', '.agents/notes/rejected/TEMPLATE.md']
-  for (const rel of noteTemplates) {
-    if (!exists(rel)) {
-      errors.push(`${rel} is missing`)
-      continue
-    }
-    errors.push(...noteErrors(rel, read(rel), declaredSurfaces, { template: true }))
-  }
-  const noteRecords = iterFiles(root, ['.agents/notes/*'])
-    .map(([rel]) => rel)
-    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel) && !rel.endsWith('/TEMPLATE.md'))
-  for (const rel of noteRecords) {
-    errors.push(...noteErrors(rel, read(rel), declaredSurfaces))
-  }
+  errors.push(...missingPointerErrors())
+  errors.push(...skillDirectoryErrors())
+  errors.push(...noteRecordErrors(config))
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
     iterFiles(root, ['tools/*.mjs']),
@@ -335,6 +258,104 @@ function projectRuleErrors(config) {
   ))
   errors.push(...staleNameErrors(iterFiles(root, STALE_NAME_SCOPE.patterns, STALE_NAME_SCOPE.exclude)))
   return errors
+}
+
+/** Missing standing pointers in AGENTS.md, README.md, and docs/README.md. */
+function missingPointerErrors() {
+  const errors = []
+  errors.push(...missingAgentPointers(read('AGENTS.md')))
+  errors.push(...missingReadmePointers(read('README.md')))
+  errors.push(...missingIndexPointers(read('docs/README.md')))
+  return errors
+}
+
+function missingAgentPointers(agents) {
+  const errors = []
+  for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
+    if (!agents.includes(token)) errors.push(`AGENTS.md is missing pointer: ${token}`)
+  }
+  return errors
+}
+
+function missingReadmePointers(readme) {
+  const errors = []
+  for (const token of ['docs/PLAN.md', 'docs/AGENTS.md', 'docs/README.md']) {
+    if (!readme.includes(token)) errors.push(`README.md is missing pointer: ${token}`)
+  }
+  return errors
+}
+
+function missingIndexPointers(index) {
+  const errors = []
+  for (const token of ['docs/PLAN.md', 'docs/AGENTS.md', 'docs/testing.md', 'docs/publish.json', 'docs/handoff/README.md', 'docs/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md']) {
+    if (!index.includes(token)) errors.push(`docs/README.md is missing pointer: ${token}`)
+  }
+  return errors
+}
+
+/** Skill directory presence and per-directory SKILL.md presence. */
+function skillDirectoryErrors() {
+  const skillsDir = resolve(root, '.agents/skills')
+  if (!existsSync(skillsDir)) return ['.agents/skills is missing']
+  const skillNames = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
+  if (skillNames.length === 0) return ['.agents/skills contains no skill directory']
+  return skillFileErrors(skillNames)
+}
+
+/** A missing `SKILL.md` inside each skill directory. */
+function skillFileErrors(skillNames) {
+  const errors = []
+  for (const name of skillNames) {
+    if (!exists(`.agents/skills/${name}/SKILL.md`)) errors.push(`.agents/skills/${name}/SKILL.md is missing`)
+  }
+  return errors
+}
+
+/** Decision-record templates and records validated against the declared surfaces. */
+function noteRecordErrors(config) {
+  const declaredSurfaces = declaredSurfaceSet(config)
+  const errors = []
+  errors.push(...noteTemplateErrors(declaredSurfaces))
+  errors.push(...noteRecordFileErrors(declaredSurfaces))
+  return errors
+}
+
+/** The declared workflow surface names as a set. */
+function declaredSurfaceSet(config) {
+  return new Set((config.surfaces ?? []).map((surface) => surface?.name).filter(Boolean))
+}
+
+/** The three lifecycle templates, validated as templates. */
+function noteTemplateErrors(declaredSurfaces) {
+  const errors = []
+  for (const rel of noteTemplatePaths()) {
+    if (!exists(rel)) {
+      errors.push(`${rel} is missing`)
+      continue
+    }
+    errors.push(...noteErrors(rel, read(rel), declaredSurfaces, { template: true }))
+  }
+  return errors
+}
+
+/** Non-template decision records validated as records. */
+function noteRecordFileErrors(declaredSurfaces) {
+  const errors = []
+  for (const rel of noteRecordPaths()) {
+    errors.push(...noteErrors(rel, read(rel), declaredSurfaces))
+  }
+  return errors
+}
+
+function noteTemplatePaths() {
+  return ['.agents/notes/proposed/TEMPLATE.md', '.agents/notes/implemented/TEMPLATE.md', '.agents/notes/rejected/TEMPLATE.md']
+}
+
+/** Non-template decision records under `.agents/notes/<lifecycle>/`. */
+function noteRecordPaths() {
+  return iterFiles(root, ['.agents/notes/*'])
+    .map(([rel]) => rel)
+    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel) && !rel.endsWith('/TEMPLATE.md'))
 }
 
 /**
@@ -443,45 +464,83 @@ function runtimeDeclarationCount(text, name) {
  *   `export` keyword can be dropped on the next touch.
  */
 function exportAuditCategories(sources, tests) {
+  const report = { dead: [], testOnly: [], overExported: [] }
+  for (const [name, ownerFiles] of exportOwners(sources)) {
+    classifyExport(name, ownerFiles, sources, tests, report)
+  }
+  sortExportReport(report)
+  return report
+}
+
+/** Every declared runtime export name mapped to its owning source files. */
+function exportOwners(sources) {
   const owners = new Map()
   for (const [rel, text] of sources) {
     if (rel === HOST_ENTRY) continue
-    for (const match of text.matchAll(RUNTIME_EXPORT_DECLARATION)) {
-      if (!owners.has(match[1])) owners.set(match[1], new Set())
-      owners.get(match[1]).add(rel)
-    }
+    collectOwnerDeclarations(owners, rel, text)
   }
-  const report = { dead: [], testOnly: [], overExported: [] }
-  for (const [name, ownerFiles] of owners) {
-    let declarations = 0
-    let inOwnerFiles = 0
-    for (const rel of ownerFiles) {
-      const text = sources.find(([file]) => file === rel)?.[1] ?? ''
-      declarations += runtimeDeclarationCount(text, name)
-      inOwnerFiles += nameOccurrences(text, name)
-    }
-    let total = inOwnerFiles
-    const external = []
-    for (const [rel, text] of sources) {
-      if (ownerFiles.has(rel)) continue
-      const count = nameOccurrences(text, name)
-      total += count
-      if (count > 0) external.push(rel)
-    }
-    let testReferences = 0
-    for (const [, text] of tests) testReferences += nameOccurrences(text, name)
-    total += testReferences
-    const entry = { name, files: [...ownerFiles].sort() }
-    if (external.length > 0) continue
-    if (testReferences > 0) report.testOnly.push(entry)
-    else if (total > declarations) report.overExported.push(entry)
-    else report.dead.push(entry)
+  return owners
+}
+
+/** Record the export names one source file declares into the owners map. */
+function collectOwnerDeclarations(owners, rel, text) {
+  for (const match of text.matchAll(RUNTIME_EXPORT_DECLARATION)) {
+    if (!owners.has(match[1])) owners.set(match[1], new Set())
+    owners.get(match[1]).add(rel)
   }
+}
+
+/** Place one export in dead, testOnly, or overExported. */
+function classifyExport(name, ownerFiles, sources, tests, report) {
+  const counts = exportDeclarationCounts(name, ownerFiles, sources)
+  const external = exportExternalReferences(name, ownerFiles, sources)
+  const testReferences = testReferenceCount(name, tests)
+  const total = counts.inOwnerFiles + external.count + testReferences
+  const entry = { name, files: [...ownerFiles].sort() }
+  if (external.files.length > 0) return
+  if (testReferences > 0) report.testOnly.push(entry)
+  else if (total > counts.declarations) report.overExported.push(entry)
+  else report.dead.push(entry)
+}
+
+/** Declaration count and in-owner-file mentions of one export. */
+function exportDeclarationCounts(name, ownerFiles, sources) {
+  let declarations = 0
+  let inOwnerFiles = 0
+  for (const rel of ownerFiles) {
+    const text = sources.find(([file]) => file === rel)?.[1] ?? ''
+    declarations += runtimeDeclarationCount(text, name)
+    inOwnerFiles += nameOccurrences(text, name)
+  }
+  return { declarations, inOwnerFiles }
+}
+
+/** Non-owner source files that mention the export, with their total mentions. */
+function exportExternalReferences(name, ownerFiles, sources) {
+  const files = []
+  let count = 0
+  for (const [rel, text] of sources) {
+    if (ownerFiles.has(rel)) continue
+    const occurrences = nameOccurrences(text, name)
+    count += occurrences
+    if (occurrences > 0) files.push(rel)
+  }
+  return { files, count }
+}
+
+/** Total test-file mentions of one export. */
+function testReferenceCount(name, tests) {
+  let testReferences = 0
+  for (const [, text] of tests) testReferences += nameOccurrences(text, name)
+  return testReferences
+}
+
+/** Sort each export category by name for a stable report. */
+function sortExportReport(report) {
   const byName = (a, b) => a.name.localeCompare(b.name)
   report.dead.sort(byName)
   report.testOnly.sort(byName)
   report.overExported.sort(byName)
-  return report
 }
 
 /** Problems from comparing one audit report with the reviewed baseline. */
@@ -1022,11 +1081,9 @@ function coverageFloorSelfTestCases() {
   ]
 }
 
-function projectSelfTest() {
-  const cases = [
-    ...e2eSelfTestCases(),
-    ...releaseEvidenceSelfTestCases(),
-    ...coverageFloorSelfTestCases(),
+/** Negative controls for the workflow `gates:` evidence markers. */
+function gateEvidenceSelfTestCases() {
+  return [
     {
       name: 'workflow evidence marker with an unknown aggregate is red',
       fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:nowhere'] }])
@@ -1043,12 +1100,24 @@ function projectSelfTest() {
         && gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr/build'] }]).length === 0
         && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta'] }]).length === 1,
     },
+  ]
+}
+
+/** Negative controls for the aggregate names `docs/testing.md` names. */
+function gatesDocSelfTestCases() {
+  return [
     {
       name: 'the testing guide names every aggregate and rejects an unknown one',
       fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- ci-unit\nnpm run gates -- pre-merge\n').length === 0
         && gatesDocProblems('npm run gates -- nowhere').some((problem) => problem.includes('names no declared aggregate'))
         && gatesDocProblems('npm run gates -- pr').some((problem) => problem.includes('aggregate heavy is not named')),
     },
+  ]
+}
+
+/** Negative controls for the decision-record lifecycle rules. */
+function noteErrorsSelfTestCases() {
+  return [
     {
       name: 'implemented record without alternatives',
       fail: () => noteErrors(
@@ -1089,6 +1158,12 @@ function projectSelfTest() {
         new Set(['source']),
       ).length === 0,
     },
+  ]
+}
+
+/** Negative controls for the export audit's dead/test-only/stale categories. */
+function exportAuditSelfTestCases() {
+  return [
     {
       name: 'export audit: a dead export is red',
       fail: () => exportAuditCategories(
@@ -1116,6 +1191,12 @@ function projectSelfTest() {
         { why: 'self-test', reviewBy: 'self-test', testOnly: ['gone'] },
       ).some((problem) => problem.includes("'gone'")),
     },
+  ]
+}
+
+/** Negative controls for the host entry's re-export audit. */
+function hostReExportSelfTestCases() {
+  return [
     {
       name: 'host re-export: a consumed name is green and an orphan is red',
       fail: () => {
@@ -1129,6 +1210,12 @@ function projectSelfTest() {
           && !errors.some((error) => error.includes("'kept'"))
       },
     },
+  ]
+}
+
+/** Negative controls for the `tools/*.mjs` ownership rule. */
+function toolOwnershipSelfTestCases() {
+  return [
     {
       name: 'tools ownership: a pattern or importer claims a tool and an orphan is red',
       fail: () => {
@@ -1145,6 +1232,12 @@ function projectSelfTest() {
         return errors.length === 1 && errors[0].includes('tools/orphan.mjs')
       },
     },
+  ]
+}
+
+/** Negative controls for the stale-name rule. */
+function staleNameSelfTestCases() {
+  return [
     {
       name: 'stale name: a removed tool name is red',
       fail: () => staleNameErrors([['src/a.ts', "export const label = 'cowork_probe'\n"]]).length > 0,
@@ -1157,8 +1250,28 @@ function projectSelfTest() {
       name: 'stale name: an explicit removal note is green',
       fail: () => staleNameErrors([['README.md', '- `cowork-thread` 已删除，改用 `cowork-topic`。\n']]).length === 0,
     },
+  ]
+}
+
+function projectSelfTest() {
+  const cases = [
+    ...e2eSelfTestCases(),
+    ...releaseEvidenceSelfTestCases(),
+    ...coverageFloorSelfTestCases(),
+    ...gateEvidenceSelfTestCases(),
+    ...gatesDocSelfTestCases(),
+    ...noteErrorsSelfTestCases(),
+    ...exportAuditSelfTestCases(),
+    ...hostReExportSelfTestCases(),
+    ...toolOwnershipSelfTestCases(),
+    ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
   ]
+  return runProjectSelfTestCases(cases)
+}
+
+/** Run the project-rule cases plus the hygiene controls, reporting every red miss. */
+function runProjectSelfTestCases(cases) {
   let failed = 0
   for (const testCase of cases) {
     if (!testCase.fail()) {
@@ -1166,6 +1279,15 @@ function projectSelfTest() {
       failed += 1
     }
   }
+  failed += hygieneSelfTestFailures()
+  if (failed > 0) return false
+  console.log(`PASS project-rules: ${cases.length + HYGIENE_RULES.length * 2} negative controls`)
+  return true
+}
+
+/** Every hygiene rule must reject its sample and accept clean source. */
+function hygieneSelfTestFailures() {
+  let failed = 0
   for (const rule of HYGIENE_RULES) {
     const rel = `${rule.root}/self-test${rule.extensions[0]}`
     if (hygieneRuleErrors(rule, rel, `${rule.sample}\n`).length === 0) {
@@ -1177,9 +1299,7 @@ function projectSelfTest() {
       failed += 1
     }
   }
-  if (failed > 0) return false
-  console.log(`PASS project-rules: ${cases.length + HYGIENE_RULES.length * 2} negative controls`)
-  return true
+  return failed
 }
 
 function usage() {
@@ -1191,25 +1311,41 @@ function usage() {
   node tools/check-invariants.mjs --changed BASE [--worktree-only]`)
 }
 
+/** The boolean flags `parseArgs` accepts, each mapped to its setter. */
+const FLAG_ACTIONS = new Map([
+  ['--self-test', (args) => { args.selfTest = true }],
+  ['--list', (args) => { args.list = true }],
+  ['--print-export-audit', (args) => { args.printExportAudit = true }],
+  ['--worktree-only', (args) => { args.worktreeOnly = true }],
+  ['--help', (args) => { args.help = true }],
+  ['-h', (args) => { args.help = true }],
+])
+
 function parseArgs(argv) {
   const args = { selfTest: false, list: false, printExportAudit: false, changed: null, worktreeOnly: false, help: false }
   for (let i = 0; i < argv.length; i += 1) {
-    const value = argv[i]
-    if (value === '--self-test') args.selfTest = true
-    else if (value === '--list') args.list = true
-    else if (value === '--print-export-audit') args.printExportAudit = true
-    else if (value === '--worktree-only') args.worktreeOnly = true
-    else if (value === '--help' || value === '-h') args.help = true
-    else if (value === '--changed') {
-      args.changed = argv[i + 1]
-      if (!args.changed) throw new Error('--changed requires a base revision')
-      i += 1
-    } else {
-      throw new Error(`unknown argument: ${value}`)
-    }
+    i = applyArgument(argv[i], argv, i, args)
   }
   if (args.worktreeOnly && !args.changed) throw new Error('--worktree-only requires --changed BASE')
   return args
+}
+
+/** Apply one argument to the parsed state, returning the next index to visit. */
+function applyArgument(value, argv, i, args) {
+  const action = FLAG_ACTIONS.get(value)
+  if (action !== undefined) {
+    action(args)
+    return i
+  }
+  if (value === '--changed') return applyChanged(argv, i, args)
+  throw new Error(`unknown argument: ${value}`)
+}
+
+/** Read the `--changed` base revision, consuming it from the argument list. */
+function applyChanged(argv, i, args) {
+  args.changed = argv[i + 1]
+  if (!args.changed) throw new Error('--changed requires a base revision')
+  return i + 1
 }
 
 let args

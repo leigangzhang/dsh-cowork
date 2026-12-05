@@ -19,6 +19,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { runScript } from '../cli-entry.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -47,6 +48,64 @@ function safeSessionId(id) {
 }
 
 /**
+ * Reject a team record that is not a plain object.
+ *
+ * @param {unknown} team Parsed team.json.
+ * @returns {{ captainSessionId?: unknown, members?: unknown }} The same record.
+ */
+function assertTeamRecord(team) {
+  if (team === null || typeof team !== 'object' || Array.isArray(team)) {
+    throw new Error('team.json must be an object')
+  }
+  return /** @type {{ captainSessionId?: unknown, members?: unknown }} */ (team)
+}
+
+/**
+ * The captain session id, when the record has one.
+ *
+ * @param {{ captainSessionId?: unknown }} record Parsed team.json.
+ * @returns {string[]} Zero or one session id.
+ */
+function captainSessionIds(record) {
+  return typeof record.captainSessionId === 'string' ? [record.captainSessionId] : []
+}
+
+/**
+ * The display name of a member whose session never started.
+ *
+ * @param {object} member Parsed member row.
+ * @param {number} index Zero-based member position.
+ * @returns {string} Recorded name, or a positional fallback.
+ */
+function memberName(member, index) {
+  const name = /** @type {{name?: unknown}} */ (member).name
+  return typeof name === 'string' && name !== '' ? name : `member-${String(index + 1)}`
+}
+
+/**
+ * The started session ids and not-started names of a team's member rows. The
+ * captain is not part of `members`, so the caller prepends it.
+ *
+ * @param {unknown} members Parsed `team.json` members field.
+ * @returns {{ids: string[], notStarted: string[]}} Member session ids and skipped names.
+ */
+function memberSessions(members) {
+  const ids = []
+  const notStarted = []
+  if (!Array.isArray(members)) return { ids, notStarted }
+  for (const [index, member] of members.entries()) {
+    if (member === null || typeof member !== 'object') continue
+    const id = member.id ?? member.sessionId
+    if (typeof id === 'string' && id !== '') {
+      ids.push(id)
+      continue
+    }
+    notStarted.push(memberName(member, index))
+  }
+  return { ids, notStarted }
+}
+
+/**
  * Read the session ids and not-started member names owned by one team. The
  * captain is listed first, then members in team order; duplicate ids are
  * collapsed. A member row without a session id, such as a removed or
@@ -56,27 +115,11 @@ function safeSessionId(id) {
  * @returns {{ids: string[], notStarted: string[]}} Session ids and skipped member names.
  */
 export function readTeamSessions(team) {
-  if (team === null || typeof team !== 'object' || Array.isArray(team)) {
-    throw new Error('team.json must be an object')
-  }
-  const record = /** @type {{ captainSessionId?: unknown, members?: unknown }} */ (team)
-  const ids = []
-  const notStarted = []
-  if (typeof record.captainSessionId === 'string') ids.push(record.captainSessionId)
-  if (Array.isArray(record.members)) {
-    for (const [index, member] of record.members.entries()) {
-      if (member === null || typeof member !== 'object') continue
-      const id = member.id ?? member.sessionId
-      if (typeof id !== 'string' || id === '') {
-        const name = typeof member.name === 'string' && member.name !== '' ? member.name : `member-${String(index + 1)}`
-        notStarted.push(name)
-        continue
-      }
-      ids.push(id)
-    }
-  }
+  const record = assertTeamRecord(team)
+  const members = memberSessions(record.members)
+  const ids = [...captainSessionIds(record), ...members.ids]
   if (ids.length === 0) throw new Error('team.json contains no session ids')
-  return { ids: [...new Set(ids.map(safeSessionId))], notStarted }
+  return { ids: [...new Set(ids.map(safeSessionId))], notStarted: members.notStarted }
 }
 
 /**
@@ -96,6 +139,75 @@ export function findTeamRecord(agentTeamsRoot, name) {
 }
 
 /**
+ * Parse one projection file and return its `record.rows` object.
+ *
+ * @param {string} id Session id.
+ * @param {string} path Projection file.
+ * @returns {any} Parsed `record.rows`.
+ */
+function projectionRows(id, path) {
+  let document
+  try {
+    document = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Error(`cannot read projection for ${id}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const rows = document?.record?.rows
+  if (rows === null || typeof rows !== 'object') throw new Error(`projection for ${id} has no record.rows`)
+  return rows
+}
+
+/**
+ * Sum the validated token totals of one projection.
+ *
+ * @param {string} id Session id.
+ * @param {any} rows Parsed `record.rows`.
+ * @returns {number} Total tokens across the four usage fields.
+ */
+function tokenTotals(id, rows) {
+  const totals = rows.tokenUsage?.val?.totals
+  if (totals === null || typeof totals !== 'object') throw new Error(`projection for ${id} has no tokenUsage.totals`)
+  const tokenFields = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
+  let tokens = 0
+  for (const field of tokenFields) {
+    const value = totals[field] ?? 0
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error(`projection for ${id} has invalid tokenUsage.totals.${field}`)
+    }
+    tokens += value
+  }
+  return tokens
+}
+
+/**
+ * The validated session step count.
+ *
+ * @param {string} id Session id.
+ * @param {any} rows Parsed `record.rows`.
+ * @returns {number} Session steps.
+ */
+function sessionStepCount(id, rows) {
+  const steps = rows.sessionStats?.val?.steps
+  if (!Number.isSafeInteger(steps) || steps < 0) throw new Error(`projection for ${id} has no valid sessionStats.steps`)
+  return steps
+}
+
+/**
+ * The validated context pressure reading.
+ *
+ * @param {string} id Session id.
+ * @param {any} rows Parsed `record.rows`.
+ * @returns {number} Pressure tokens.
+ */
+function contextPressure(id, rows) {
+  const pressure = rows.contextPressure?.val?.pressureTokens
+  if (!Number.isSafeInteger(pressure) || pressure < 0) {
+    throw new Error(`projection for ${id} has no valid contextPressure.pressureTokens`)
+  }
+  return pressure
+}
+
+/**
  * Read one session projection record. A missing file is not an error: callers
  * must surface it as `missing` instead of writing a zero-cost row.
  *
@@ -108,34 +220,10 @@ export function readSessionCost(id, cacheDir) {
   const path = join(cacheDir, `${id}.json`)
   if (!existsSync(path)) return { id, missing: true }
 
-  let document
-  try {
-    document = JSON.parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    throw new Error(`cannot read projection for ${id}: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  const rows = document?.record?.rows
-  if (rows === null || typeof rows !== 'object') throw new Error(`projection for ${id} has no record.rows`)
-
-  const totals = rows.tokenUsage?.val?.totals
-  if (totals === null || typeof totals !== 'object') throw new Error(`projection for ${id} has no tokenUsage.totals`)
-  const tokenFields = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
-  let tokens = 0
-  for (const field of tokenFields) {
-    const value = totals[field] ?? 0
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-      throw new Error(`projection for ${id} has invalid tokenUsage.totals.${field}`)
-    }
-    tokens += value
-  }
-
-  const steps = rows.sessionStats?.val?.steps
-  if (!Number.isSafeInteger(steps) || steps < 0) throw new Error(`projection for ${id} has no valid sessionStats.steps`)
-  const pressure = rows.contextPressure?.val?.pressureTokens
-  if (!Number.isSafeInteger(pressure) || pressure < 0) {
-    throw new Error(`projection for ${id} has no valid contextPressure.pressureTokens`)
-  }
-
+  const rows = projectionRows(id, path)
+  const tokens = tokenTotals(id, rows)
+  const steps = sessionStepCount(id, rows)
+  const pressure = contextPressure(id, rows)
   return {
     id,
     missing: false,
@@ -230,10 +318,4 @@ async function main() {
   process.stdout.write(formatCostReport(summary))
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL session-cost: ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = 1
-  })
-}
+runScript(import.meta.url, main, 'session-cost')

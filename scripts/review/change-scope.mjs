@@ -8,9 +8,8 @@
  * shell and path output is parsed as NUL-delimited UTF-8.
  */
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { runRenderer } from '../cli-entry.mjs'
 
 const FORMAT_VERSION = 1
 const MAX_GIT_BUFFER = 64 * 1024 * 1024
@@ -119,12 +118,4 @@ export function renderChangeScope(args, cwd = process.cwd()) {
   return `${JSON.stringify(collectChangeScope(args, cwd), null, 2)}\n`
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  try {
-    process.stdout.write(renderChangeScope(process.argv.slice(2)))
-  } catch (error) {
-    process.stderr.write(`change-scope: ${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 1
-  }
-}
+runRenderer(import.meta.url, renderChangeScope, 'change-scope')

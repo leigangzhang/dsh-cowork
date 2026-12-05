@@ -24,7 +24,7 @@ import { fetchCurrentMainSha } from './github-response.mjs'
 import { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
 import { isAncestor, publishGateCheck, publishGateStatus } from './publish-gate.mjs'
 
-export { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
+export { HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const RUN_ID = /^[1-9][0-9]*$/u

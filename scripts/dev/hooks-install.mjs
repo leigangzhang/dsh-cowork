@@ -89,10 +89,14 @@ function setConfig(scope, key, value, cwd) {
   return true
 }
 
-/** Run the installer and print what changed. */
-function main() {
-  const cwd = process.cwd()
-  const root = worktreeRoot(cwd)
+/**
+ * Reject a checkout whose hook files would be ignored by git.
+ *
+ * @param {string} root Worktree root.
+ * @returns {void}
+ * @throws {Error} When a required hook is missing or not executable.
+ */
+function assertHooksReady(root) {
   const missing = REQUIRED_HOOKS.filter((hook) => !existsSync(join(root, HOOKS_DIR, hook)))
   if (missing.length > 0) {
     throw new Error(`${HOOKS_DIR} is missing ${missing.join(', ')} in ${root}; run this command from the repository checkout`)
@@ -101,18 +105,34 @@ function main() {
   if (notExecutable.length > 0) {
     throw new Error(`${HOOKS_DIR}/${notExecutable.join(', ')} is not executable; git would ignore it. Run: chmod +x ${HOOKS_DIR}/*`)
   }
+}
+
+/**
+ * Print what the installer changed.
+ *
+ * @param {{root: string, enabled: boolean, stored: boolean}} result Install result.
+ * @returns {void}
+ */
+function reportInstall({ root, enabled, stored }) {
+  console.log(`hooks:install: repository root ${root}`)
+  console.log(`hooks:install: ${enabled ? 'enabled' : 'kept'} extensions.worktreeConfig (shared config)`)
+  console.log(`hooks:install: ${stored ? 'set' : 'kept'} core.hooksPath=${HOOKS_DIR} for this worktree only`)
+  console.log('hooks:install: pre-commit checks staged whitespace; pre-push runs npm run gates -- quick --affected')
+  console.log('hooks:install: remove with git config --worktree --unset core.hooksPath; CI stays the authority')
+}
+
+/** Run the installer and print what changed. */
+function main() {
+  const cwd = process.cwd()
+  const root = worktreeRoot(cwd)
+  assertHooksReady(root)
 
   // The extension lives in the shared repository config: git only reads
   // `$GIT_DIR/config.worktree` once it is enabled. The hook path itself stays
   // worktree-local, so no other tree starts using these hooks.
   const enabled = setConfig(['--local'], 'extensions.worktreeConfig', 'true', cwd)
   const stored = setConfig(['--worktree'], 'core.hooksPath', HOOKS_DIR, cwd)
-
-  console.log(`hooks:install: repository root ${root}`)
-  console.log(`hooks:install: ${enabled ? 'enabled' : 'kept'} extensions.worktreeConfig (shared config)`)
-  console.log(`hooks:install: ${stored ? 'set' : 'kept'} core.hooksPath=${HOOKS_DIR} for this worktree only`)
-  console.log('hooks:install: pre-commit checks staged whitespace; pre-push runs npm run gates -- quick --affected')
-  console.log('hooks:install: remove with git config --worktree --unset core.hooksPath; CI stays the authority')
+  reportInstall({ root, enabled, stored })
 }
 
 try {

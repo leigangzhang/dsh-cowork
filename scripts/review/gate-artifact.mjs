@@ -16,9 +16,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { runRenderer } from '../cli-entry.mjs'
 import { collectChangeScope } from './change-scope.mjs'
 
 const FORMAT_VERSION = 1
@@ -90,12 +89,4 @@ export function renderGateArtifact(args, cwd = process.cwd()) {
   return `${JSON.stringify(collectGateArtifact(args, cwd), null, 2)}\n`
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  try {
-    process.stdout.write(renderGateArtifact(process.argv.slice(2)))
-  } catch (error) {
-    process.stderr.write(`gate-artifact: ${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 1
-  }
-}
+runRenderer(import.meta.url, renderGateArtifact, 'gate-artifact')

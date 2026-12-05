@@ -427,18 +427,29 @@ function reuseProblems(report, head) {
   })
 }
 
-/** Verify mode: apply the structure and freshness contract to the committed report. */
-async function verify() {
-  const catalog = readJson('tests/acceptance/invariants.json')
-  const packageVersion = readJson('package.json').version
-  let report = null
+/**
+ * Read the committed report, or null when it is absent or unreadable.
+ *
+ * @returns {any} Parsed report, or null.
+ */
+function readCommittedReport() {
   try {
-    report = readJson(EVIDENCE_PATH)
+    return readJson(EVIDENCE_PATH)
   } catch {
-    report = null
+    return null
   }
-  if (report === null) throw new Error(`${EVIDENCE_PATH} is missing; run \`${REPORT_COMMAND}\` from a clean tested worktree`)
-  const facts = headFacts(String(report.headSha))
+}
+
+/**
+ * The structure and freshness violations of the committed report.
+ *
+ * @param {any} report Parsed release evidence.
+ * @param {any} catalog Invariant catalog.
+ * @param {string} packageVersion Current package version.
+ * @param {{ headSha: string, headAncestor: boolean, changedPathsSinceHead: string[] }} facts HEAD facts.
+ * @returns {Promise<string[]>} Violations.
+ */
+async function committedReportProblems(report, catalog, packageVersion, facts) {
   const problems = releaseEvidenceProblems({
     report,
     catalog,
@@ -452,6 +463,17 @@ async function verify() {
   // The reuse check is an increment on the V0.3 contract: it only adds
   // findings, and only once the report itself is structurally sound.
   if (problems.length === 0) problems.push(...reuseProblems(report, facts.headSha))
+  return problems
+}
+
+/** Verify mode: apply the structure and freshness contract to the committed report. */
+async function verify() {
+  const catalog = readJson('tests/acceptance/invariants.json')
+  const packageVersion = readJson('package.json').version
+  const report = readCommittedReport()
+  if (report === null) throw new Error(`${EVIDENCE_PATH} is missing; run \`${REPORT_COMMAND}\` from a clean tested worktree`)
+  const facts = headFacts(String(report.headSha))
+  const problems = await committedReportProblems(report, catalog, packageVersion, facts)
   if (problems.length > 0) throw new Error(`${String(problems.length)} release evidence violation(s):\n${problems.join('\n')}`)
   console.log(`PASS verify:evidence: ${EVIDENCE_PATH} is current at ${facts.headSha}`)
   console.log(`  ${String(report.checks.length)} passing checks, ${String(report.reproductions.length)} reproductions, summary ${JSON.stringify(report.summary.invariants)}`)
