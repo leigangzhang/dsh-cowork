@@ -32,6 +32,20 @@ const USAGE = [
   '       npm run gates -- report --since <ref>',
 ].join('\n')
 
+/** Options `parseGatesArgs` accepts; anything else is a usage error. */
+const GATES_OPTIONS = Object.freeze({
+  base: { type: 'string' },
+  affected: { type: 'boolean', default: false },
+  'no-fail-fast': { type: 'boolean', default: false },
+  max: { type: 'string' },
+  skip: { type: 'string' },
+  'dry-run': { type: 'boolean', default: false },
+  'commands-file': { type: 'string' },
+  'no-reuse': { type: 'boolean', default: false },
+  since: { type: 'string' },
+  help: { type: 'boolean', short: 'h', default: false },
+})
+
 /**
  * Parse the command line into a report request or a mode run.
  *
@@ -43,42 +57,70 @@ export function parseGatesArgs(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: {
-      base: { type: 'string' },
-      affected: { type: 'boolean', default: false },
-      'no-fail-fast': { type: 'boolean', default: false },
-      max: { type: 'string' },
-      skip: { type: 'string' },
-      'dry-run': { type: 'boolean', default: false },
-      'commands-file': { type: 'string' },
-      'no-reuse': { type: 'boolean', default: false },
-      since: { type: 'string' },
-      help: { type: 'boolean', short: 'h', default: false },
-    },
+    options: GATES_OPTIONS,
     strict: true,
   })
   if (values.help) return { command: 'help', help: true }
+  const mode = onlyMode(positionals)
+  if (mode === 'report') return reportRequest(values)
+  return runRequest(mode, values)
+}
+
+/**
+ * The single positional mode, rejecting a missing or extra one.
+ *
+ * @param {string[]} positionals Positional arguments.
+ * @returns {string} Mode name.
+ * @throws {Error} When no mode or more than one is given.
+ */
+function onlyMode(positionals) {
   if (positionals.length === 0) throw new Error('missing mode')
   if (positionals.length > 1) throw new Error(`unexpected argument "${positionals[1]}"`)
-  const [mode] = positionals
-  if (mode === 'report') {
-    if (values.since === undefined || values.since.trim() === '') throw new Error('report needs --since <ref>')
-    if (values.base !== undefined) throw new Error('report does not take --base')
-    if (values.max !== undefined) throw new Error('report does not take --max')
-    if (values.skip !== undefined) throw new Error('report does not take --skip')
-    if (values['commands-file'] !== undefined) throw new Error('report does not take --commands-file')
-    if (values.affected || values['dry-run'] || values['no-fail-fast'] || values['no-reuse']) throw new Error('report takes no run flags')
-    return { command: 'report', since: values.since }
-  }
+  return positionals[0]
+}
+
+/**
+ * Validate the flags of a `report` invocation and build its request.
+ *
+ * @param {object} values Parsed option values.
+ * @returns {{command: 'report', since: string}} Report request.
+ * @throws {Error} When a report-incompatible flag is present.
+ */
+function reportRequest(values) {
+  if (values.since === undefined || values.since.trim() === '') throw new Error('report needs --since <ref>')
+  assertReportOnlyFlags(values)
+  return { command: 'report', since: values.since }
+}
+
+/**
+ * Reject every flag a `report` invocation does not accept.
+ *
+ * @param {object} values Parsed option values.
+ * @returns {void}
+ * @throws {Error} On the first report-incompatible flag.
+ */
+function assertReportOnlyFlags(values) {
+  if (values.base !== undefined) throw new Error('report does not take --base')
+  if (values.max !== undefined) throw new Error('report does not take --max')
+  if (values.skip !== undefined) throw new Error('report does not take --skip')
+  if (values['commands-file'] !== undefined) throw new Error('report does not take --commands-file')
+  if (values.affected || values['dry-run'] || values['no-fail-fast'] || values['no-reuse']) throw new Error('report takes no run flags')
+}
+
+/**
+ * Validate the run-only flags and build a mode run request.
+ *
+ * @param {string} mode Mode name.
+ * @param {object} values Parsed option values.
+ * @returns {object} Run request.
+ * @throws {Error} When a flag cannot apply to this mode or `--max` is invalid.
+ */
+function runRequest(mode, values) {
   if (mode === 'record' && values.affected) {
     throw new Error('record always runs the whole graph; --affected is not supported for record')
   }
   if (values.since !== undefined) throw new Error('--since is only valid for report')
-  let max
-  if (values.max !== undefined) {
-    max = Number(values.max)
-    if (!Number.isSafeInteger(max) || max < 1) throw new Error(`--max needs a positive integer, got "${values.max}"`)
-  }
+  const max = values.max === undefined ? undefined : positiveMax(values.max)
   const skip = values.skip === undefined ? [] : values.skip.split(',').map((id) => id.trim()).filter((id) => id !== '')
   return {
     command: 'run',
@@ -92,6 +134,19 @@ export function parseGatesArgs(argv) {
     commandsFile: values['commands-file'],
     reuse: values['no-reuse'] ? false : undefined,
   }
+}
+
+/**
+ * Parse `--max` as a positive safe integer.
+ *
+ * @param {string} raw Raw option value.
+ * @returns {number} Positive integer.
+ * @throws {Error} When the value is not a positive integer.
+ */
+function positiveMax(raw) {
+  const max = Number(raw)
+  if (!Number.isSafeInteger(max) || max < 1) throw new Error(`--max needs a positive integer, got "${raw}"`)
+  return max
 }
 
 /**
@@ -143,6 +198,49 @@ function refTime(cwd, ref) {
   return { iso, ms: Date.parse(iso) }
 }
 
+/** Gate states the report counts per id. */
+const COUNTED_STATES = Object.freeze(['passed', 'reused', 'failed', 'skipped'])
+
+/**
+ * The ledgers written at or after a cutoff, oldest first.
+ *
+ * @param {{cwd: string, cutoff: number}} input Repository root and cutoff in ms.
+ * @returns {object[]} Matching ledgers.
+ */
+function ledgersSince({ cwd, cutoff }) {
+  return readLedgers(resolve(cwd, ...LEDGER_HOME))
+    .filter((ledger) => Date.parse(ledger.summary?.startedAt ?? '') >= cutoff)
+    .sort((left, right) => String(left.summary?.startedAt).localeCompare(String(right.summary?.startedAt)))
+}
+
+/**
+ * Tally one ledger's gate states into the report counts.
+ *
+ * @param {object} ledger Run ledger.
+ * @param {Map<string, object>} counts Counts by gate id.
+ * @returns {void}
+ */
+function tallyGateStates(ledger, counts) {
+  for (const gate of ledger.gates ?? []) {
+    const entry = counts.get(gate.id) ?? { passed: 0, reused: 0, failed: 0, skipped: 0 }
+    if (COUNTED_STATES.includes(gate.state)) entry[gate.state] += 1
+    counts.set(gate.id, entry)
+  }
+}
+
+/**
+ * Print the aggregate counts, sorted by gate id.
+ *
+ * @param {Map<string, object>} counts Counts by gate id.
+ * @param {(line: string) => void} stdout Line sink.
+ * @returns {void}
+ */
+function printGateCounts(counts, stdout) {
+  for (const [id, entry] of [...counts].sort(([left], [right]) => left.localeCompare(right))) {
+    stdout(`  ${id}: ${String(entry.passed)} passed, ${String(entry.reused)} reused, ${String(entry.failed)} failed, ${String(entry.skipped)} skipped`)
+  }
+}
+
 /**
  * Aggregate the ledgers written at or after one git ref.
  *
@@ -151,26 +249,15 @@ function refTime(cwd, ref) {
  */
 function report({ since, cwd, stdout }) {
   const cutoff = refTime(cwd, since)
-  const ledgers = readLedgers(resolve(cwd, ...LEDGER_HOME))
-    .filter((ledger) => Date.parse(ledger.summary?.startedAt ?? '') >= cutoff.ms)
-    .sort((left, right) => String(left.summary?.startedAt).localeCompare(String(right.summary?.startedAt)))
+  const ledgers = ledgersSince({ cwd, cutoff: cutoff.ms })
   stdout(`gates report since ${since} (${cutoff.iso}): ${String(ledgers.length)} run(s)`)
   if (ledgers.length === 0) return 0
   const counts = new Map()
   for (const ledger of ledgers) {
     stdout(`  ${ledger.runId} ${ledger.mode} ${ledger.summary?.verdict} ${String(ledger.summary?.totalMs ?? '?')}ms`)
-    for (const gate of ledger.gates ?? []) {
-      const entry = counts.get(gate.id) ?? { passed: 0, reused: 0, failed: 0, skipped: 0 }
-      if (gate.state === 'passed') entry.passed += 1
-      if (gate.state === 'reused') entry.reused += 1
-      if (gate.state === 'failed') entry.failed += 1
-      if (gate.state === 'skipped') entry.skipped += 1
-      counts.set(gate.id, entry)
-    }
+    tallyGateStates(ledger, counts)
   }
-  for (const [id, entry] of [...counts].sort(([left], [right]) => left.localeCompare(right))) {
-    stdout(`  ${id}: ${String(entry.passed)} passed, ${String(entry.reused)} reused, ${String(entry.failed)} failed, ${String(entry.skipped)} skipped`)
-  }
+  printGateCounts(counts, stdout)
   return 0
 }
 

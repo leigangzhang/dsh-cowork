@@ -86,35 +86,72 @@ export function budgetReportPath(runId) {
  * @throws {Error} When the payload is absent or a record is incomplete.
  */
 export function parseGateCommands(raw) {
+  const parsed = parseCommandsPayload(raw)
+  if (!Array.isArray(parsed)) throw new Error('record lanes: DSH_GATE_COMMANDS must be a JSON array')
+  const commands = new Map()
+  for (const entry of parsed) commands.set(validCommandRecord(entry).id, entry)
+  return commands
+}
+
+/**
+ * Parse the `DSH_GATE_COMMANDS` JSON payload.
+ *
+ * @param {string|undefined} raw Serialized payload.
+ * @returns {any} Parsed JSON.
+ * @throws {Error} When the payload is absent or not JSON.
+ */
+function parseCommandsPayload(raw) {
   if (typeof raw !== 'string' || raw.trim() === '') {
     throw new Error('record lanes: DSH_GATE_COMMANDS is missing; run the graph through npm run gates -- record')
   }
-  let parsed
   try {
-    parsed = JSON.parse(raw)
+    return JSON.parse(raw)
   } catch (error) {
     throw new Error(`record lanes: DSH_GATE_COMMANDS is not valid JSON: ${error.message}`)
   }
-  if (!Array.isArray(parsed)) throw new Error('record lanes: DSH_GATE_COMMANDS must be a JSON array')
-  const commands = new Map()
-  for (const entry of parsed) {
-    if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || entry.id === '') {
-      throw new Error('record lanes: every DSH_GATE_COMMANDS entry needs a gate id')
-    }
-    if (
-      typeof entry.command !== 'string' || entry.command.trim() === ''
-      || !Number.isInteger(entry.exitCode)
-      || typeof entry.startedAt !== 'string' || typeof entry.finishedAt !== 'string'
-    ) {
-      throw new Error(`record lanes: gate "${entry.id}" has an incomplete command record`)
-    }
-    if (entry.reusedFrom !== undefined) {
-      const problems = reusedFromProblems(entry.reusedFrom)
-      if (problems.length > 0) throw new Error(`record lanes: gate "${entry.id}": ${problems.join('; ')}`)
-    }
-    commands.set(entry.id, entry)
+}
+
+/**
+ * Validate one command record and return it.
+ *
+ * @param {any} entry Candidate record.
+ * @returns {object} The validated record.
+ * @throws {Error} When the entry has no gate id, is incomplete, or names an invalid origin.
+ */
+function validCommandRecord(entry) {
+  if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || entry.id === '') {
+    throw new Error('record lanes: every DSH_GATE_COMMANDS entry needs a gate id')
   }
-  return commands
+  if (!hasCompleteCommandFields(entry)) {
+    throw new Error(`record lanes: gate "${entry.id}" has an incomplete command record`)
+  }
+  assertReusedFrom(entry)
+  return entry
+}
+
+/**
+ * Whether a record carries the fields the lane derivations read.
+ *
+ * @param {object} entry Candidate record.
+ * @returns {boolean} True when the command, exit code, and both timestamps are present.
+ */
+function hasCompleteCommandFields(entry) {
+  return typeof entry.command === 'string' && entry.command.trim() !== ''
+    && Number.isInteger(entry.exitCode)
+    && typeof entry.startedAt === 'string' && typeof entry.finishedAt === 'string'
+}
+
+/**
+ * Validate an optional reuse provenance.
+ *
+ * @param {object} entry Candidate record.
+ * @returns {void}
+ * @throws {Error} When the provenance names an invalid origin.
+ */
+function assertReusedFrom(entry) {
+  if (entry.reusedFrom === undefined) return
+  const problems = reusedFromProblems(entry.reusedFrom)
+  if (problems.length > 0) throw new Error(`record lanes: gate "${entry.id}": ${problems.join('; ')}`)
 }
 
 /**
@@ -606,11 +643,29 @@ function pathsInInputs({ paths, inputs }) {
 
 /** Whether a value is a `{command, exitCode, startedAt, finishedAt}` record. */
 function isCommandRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    && typeof value.command === 'string' && value.command.trim() !== ''
-    && Number.isInteger(value.exitCode)
-    && typeof value.startedAt === 'string' && !Number.isNaN(Date.parse(value.startedAt))
-    && typeof value.finishedAt === 'string' && !Number.isNaN(Date.parse(value.finishedAt))
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  if (!isNonEmptyText(value.command) || !Number.isInteger(value.exitCode)) return false
+  return isTimestampText(value.startedAt) && isTimestampText(value.finishedAt)
+}
+
+/**
+ * Whether a value is a string with non-whitespace content.
+ *
+ * @param {any} value Candidate.
+ * @returns {boolean} True for a non-empty string.
+ */
+function isNonEmptyText(value) {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+/**
+ * Whether a value is a string that parses as a date.
+ *
+ * @param {any} value Candidate.
+ * @returns {boolean} True for a parseable timestamp string.
+ */
+function isTimestampText(value) {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
 }
 
 /** The repository files of a context, walked once. */
@@ -648,6 +703,110 @@ function priorLaneOf({ context, runId, laneId }) {
 }
 
 /**
+ * The HEAD of a prior ledger that may be a reuse source: a safe run id, a clean
+ * prior tree, and a full commit SHA.
+ *
+ * @param {any} prior Prior run ledger.
+ * @returns {string|null} Full commit SHA, or null when the ledger is unusable.
+ */
+function reusablePriorHead(prior) {
+  if (prior === null || typeof prior !== 'object' || typeof prior.runId !== 'string') return null
+  if (!RUN_ID.test(prior.runId)) return null
+  if (!hasCleanIdentity(prior.identity)) return null
+  return fullCommitSha(prior.identity?.headSha)
+}
+
+/**
+ * Whether a prior ledger identity records a clean tree.
+ *
+ * @param {any} identity Prior identity.
+ * @returns {boolean} True when its porcelain list is present and empty.
+ */
+function hasCleanIdentity(identity) {
+  if (!Array.isArray(identity?.porcelain)) return false
+  return identity.porcelain.length === 0
+}
+
+/**
+ * A full 40-character commit SHA, or null.
+ *
+ * @param {any} value Candidate.
+ * @returns {string|null} The SHA when valid.
+ */
+function fullCommitSha(value) {
+  if (typeof value !== 'string' || !COMMIT_SHA.test(value)) return null
+  return value
+}
+
+/**
+ * The passed record for one gate, when its reuse key matches.
+ *
+ * @param {{prior: object, gate: object, key: object}} input Candidate ledger, gate, and key.
+ * @returns {object|null} Gate record, or null when it cannot back a reuse.
+ */
+function priorPassedRecord({ prior, gate, key }) {
+  if (!Array.isArray(prior.gates)) return null
+  const record = prior.gates.find((entry) => entry?.id === gate.id)
+  if (record === undefined || record.state !== 'passed') return null
+  if (typeof record.reuseKey !== 'string' || record.reuseKey !== key.key) return null
+  if (!isCommandRecord(record.command)) return null
+  return record
+}
+
+/**
+ * Whether the prior HEAD is an ancestor and no input under the gate's globs
+ * changed since it; `negative` also rejects any test-file change.
+ *
+ * @param {{gate: object, context: object, priorHead: string}} input Candidate inputs.
+ * @returns {boolean} True when the measured inputs are unchanged.
+ */
+function unchangedSincePrior({ gate, context, priorHead }) {
+  if (!headIsAncestor(context, priorHead)) return false
+  const changed = changedSince(context, priorHead)
+  if (changed === null) return false
+  // Evidence-only paths cannot change a measured result; the evidence commit
+  // lands right after the run (PLAN-V0.3 evidence-only rule), so counting it
+  // would block the normal record → commit evidence → re-record flow.
+  const relevant = changed.filter((path) => !isEvidenceOnlyPath(path))
+  if (pathsInInputs({ paths: relevant, inputs: gate.inputs }).length > 0) return false
+  // A test-file change anywhere can change what a mutation control proves, so
+  // the negative lane is stricter than its own input globs (PLAN-V0.4 §7 E6).
+  if (gate.id === 'negative' && relevant.some((path) => path.startsWith('tests/'))) return false
+  return true
+}
+
+/**
+ * The prior lane a reused channel copies, or undefined when a required lane is
+ * missing or malformed.
+ *
+ * @param {{context: object, prior: object, laneId: string|undefined, artifactDependent: boolean}} input Candidate inputs.
+ * @returns {{lane: object|null}|undefined} Selected lane, or undefined to reject the candidate.
+ */
+function candidateLane({ context, prior, laneId, artifactDependent }) {
+  if (laneId === undefined) return { lane: null }
+  const lane = priorLaneOf({ context, runId: prior.runId, laneId })
+  if (lane === null) return undefined
+  if (!isCommandRecord(lane.command) || lane.command.exitCode !== 0) return undefined
+  if (artifactDependent && lane.identity?.artifactSha256 !== context.artifactSha256) return undefined
+  return { lane }
+}
+
+/**
+ * The command record a reuse decision reports from a copied lane.
+ *
+ * @param {object} lane Prior lane payload.
+ * @returns {{command: string, exitCode: number, startedAt: string, finishedAt: string}} Command record.
+ */
+function commandOfLane(lane) {
+  return {
+    command: lane.command.command,
+    exitCode: lane.command.exitCode,
+    startedAt: lane.command.startedAt,
+    finishedAt: lane.command.finishedAt,
+  }
+}
+
+/**
  * One prior run's claim to a gate's result, or null when the claim fails any
  * rule: passed result, matching reuse key, ancestor HEAD, clean prior tree,
  * unchanged inputs, the `negative` test-file rule, and a matching lane.
@@ -656,50 +815,96 @@ function priorLaneOf({ context, runId, laneId }) {
  * @returns {object|null} Reuse decision, or null.
  */
 function reuseCandidate({ gate, context, key, laneId, prior }) {
-  if (prior === null || typeof prior !== 'object' || typeof prior.runId !== 'string') return null
-  if (!RUN_ID.test(prior.runId)) return null
-  if (!Array.isArray(prior.identity?.porcelain) || prior.identity.porcelain.length > 0) return null
-  const priorHead = prior.identity?.headSha
-  if (typeof priorHead !== 'string' || !COMMIT_SHA.test(priorHead)) return null
-  if (!Array.isArray(prior.gates)) return null
-  const record = prior.gates.find((entry) => entry?.id === gate.id)
-  if (record === undefined || record.state !== 'passed') return null
-  if (typeof record.reuseKey !== 'string' || record.reuseKey !== key.key) return null
+  const priorHead = reusablePriorHead(prior)
+  if (priorHead === null) return null
+  const record = priorPassedRecord({ prior, gate, key })
+  if (record === null) return null
   const artifactDependent = context.artifactDependent.has(gate.id)
   if (artifactDependent && record.artifactSha256 !== context.artifactSha256) return null
-  if (!isCommandRecord(record.command)) return null
-  if (!headIsAncestor(context, priorHead)) return null
-  const changed = changedSince(context, priorHead)
-  if (changed === null) return null
-  // Evidence-only paths cannot change a measured result; the evidence commit
-  // lands right after the run (PLAN-V0.3 evidence-only rule), so counting it
-  // would block the normal record → commit evidence → re-record flow.
-  const relevant = changed.filter((path) => !isEvidenceOnlyPath(path))
-  if (pathsInInputs({ paths: relevant, inputs: gate.inputs }).length > 0) return null
-  // A test-file change anywhere can change what a mutation control proves, so
-  // the negative lane is stricter than its own input globs (PLAN-V0.4 §7 E6).
-  if (gate.id === 'negative' && relevant.some((path) => path.startsWith('tests/'))) return null
-  let lane = null
-  if (laneId !== undefined) {
-    lane = priorLaneOf({ context, runId: prior.runId, laneId })
-    if (lane === null) return null
-    if (!isCommandRecord(lane.command) || lane.command.exitCode !== 0) return null
-    if (artifactDependent && lane.identity?.artifactSha256 !== context.artifactSha256) return null
-  }
+  if (!unchangedSincePrior({ gate, context, priorHead })) return null
+  const laneSelection = candidateLane({ context, prior, laneId, artifactDependent })
+  if (laneSelection === undefined) return null
+  const { lane } = laneSelection
   return {
     reused: true,
     key,
     reusedFrom: { runId: prior.runId, headSha: priorHead, gateId: gate.id },
-    command: lane === null
-      ? record.command
-      : {
-          command: lane.command.command,
-          exitCode: lane.command.exitCode,
-          startedAt: lane.command.startedAt,
-          finishedAt: lane.command.finishedAt,
-        },
+    command: lane === null ? record.command : commandOfLane(lane),
     lane,
   }
+}
+
+/**
+ * A refused reuse decision.
+ *
+ * @param {string} reason Why the gate reruns.
+ * @returns {{reused: false, reason: string}} Decision.
+ */
+function denied(reason) {
+  return { reused: false, reason }
+}
+
+/**
+ * Why a gate may not reuse its result before any prior run is read.
+ *
+ * @param {object} gate Gate declaration.
+ * @param {object} context Reuse context.
+ * @returns {string|null} Refusal reason, or null when the static checks pass.
+ */
+function reuseRefusalReason(gate, context) {
+  const declaredRefusal = declaredReuseRefusal(gate)
+  if (declaredRefusal !== null) return declaredRefusal
+  if (!context.clean) return 'the worktree is dirty'
+  if (gate.inputs.length === 0) return 'the gate declares no inputs'
+  const toolchainRefusal = toolchainRefusalReason(gate, context.versions ?? {})
+  if (toolchainRefusal !== null) return toolchainRefusal
+  return artifactRefusalReason(gate, context)
+}
+
+/**
+ * Why a gate's own declaration refuses reuse.
+ *
+ * @param {object} gate Gate declaration.
+ * @returns {string|null} Refusal reason, or null when reuse is declared.
+ */
+function declaredReuseRefusal(gate) {
+  if (gate.reuse !== 'inputs') return 'the gate declares reuse: never'
+  // Defense in depth for the machine-measuring channels: `validateGraph`
+  // already rejects an exclusive reusable gate, and the decision refuses one
+  // too, so `budget` cannot be reused even from a mutated graph object.
+  if (gate.exclusive === true) return 'an exclusive gate always reruns'
+  return null
+}
+
+/**
+ * Why the toolchain versions refuse reuse.
+ *
+ * @param {object} gate Gate declaration.
+ * @param {object} versions Toolchain versions.
+ * @returns {string|null} Refusal reason, or null when every required version is known.
+ */
+function toolchainRefusalReason(gate, versions) {
+  if (typeof versions.nodeVersion !== 'string' || versions.nodeVersion === '') return 'the Node version is unavailable'
+  if (typeof versions.dshVersion !== 'string' || versions.dshVersion === '') return 'the DSH version is unavailable'
+  if (gate.id === 'live' && (typeof versions.modelVersion !== 'string' || versions.modelVersion === '')) {
+    return 'the live model version is unavailable'
+  }
+  return null
+}
+
+/**
+ * Why a build-artifact-dependent gate refuses reuse without the artifact digest.
+ *
+ * @param {object} gate Gate declaration.
+ * @param {object} context Reuse context.
+ * @returns {string|null} Refusal reason, or null when the digest is present or unneeded.
+ */
+function artifactRefusalReason(gate, context) {
+  if (!context.artifactDependent.has(gate.id)) return null
+  if (typeof context.artifactSha256 !== 'string' || context.artifactSha256 === '') {
+    return 'the build artifact hash is missing'
+  }
+  return null
 }
 
 /**
@@ -713,29 +918,14 @@ function reuseCandidate({ gate, context, key, laneId, prior }) {
  * @returns {{reused: boolean, reason?: string, key?: object, reusedFrom?: object, command?: object, lane?: object|null}} Decision.
  */
 export function findReusedGate({ gate, context, key = null }) {
-  const denied = (reason) => ({ reused: false, reason })
-  if (gate.reuse !== 'inputs') return denied('the gate declares reuse: never')
-  // Defense in depth for the machine-measuring channels: `validateGraph`
-  // already rejects an exclusive reusable gate, and the decision refuses one
-  // too, so `budget` cannot be reused even from a mutated graph object.
-  if (gate.exclusive === true) return denied('an exclusive gate always reruns')
-  if (!context.clean) return denied('the worktree is dirty')
-  if (gate.inputs.length === 0) return denied('the gate declares no inputs')
-  const versions = context.versions ?? {}
-  if (typeof versions.nodeVersion !== 'string' || versions.nodeVersion === '') return denied('the Node version is unavailable')
-  if (typeof versions.dshVersion !== 'string' || versions.dshVersion === '') return denied('the DSH version is unavailable')
-  if (gate.id === 'live' && (typeof versions.modelVersion !== 'string' || versions.modelVersion === '')) {
-    return denied('the live model version is unavailable')
-  }
+  const refusal = reuseRefusalReason(gate, context)
+  if (refusal !== null) return denied(refusal)
   const artifactDependent = context.artifactDependent.has(gate.id)
-  if (artifactDependent && (typeof context.artifactSha256 !== 'string' || context.artifactSha256 === '')) {
-    return denied('the build artifact hash is missing')
-  }
   const decisionKey = key ?? reuseKeyOf({
     gate,
     cwd: context.cwd,
     artifactSha256: artifactDependent ? context.artifactSha256 : null,
-    versions,
+    versions: context.versions ?? {},
     digestCache: context.digestCache,
     files: filesOf(context),
   })
