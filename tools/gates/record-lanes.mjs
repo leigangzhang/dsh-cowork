@@ -44,10 +44,10 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { patternMatches } from '../doc-gate-engine.mjs'
 import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
+import { runScript } from '../../scripts/cli-entry.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
 import { sha256 } from '../../scripts/evidence/git-state.mjs'
 import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
@@ -1007,10 +1007,4 @@ async function main() {
   console.log(`PASS record-lanes: ${String(result.lanes.length)} required lanes for ${result.runId} (${REQUIRED_LANES.join(', ')})`)
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL record-lanes: ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = 1
-  })
-}
+runScript(import.meta.url, main, 'record-lanes')

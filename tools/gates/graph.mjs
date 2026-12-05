@@ -171,7 +171,7 @@ export const GATES = Object.freeze([
     needs: ['build'],
     resource: 'host',
     reach: ['cross-process'],
-    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/evidence/dsh-host-session.mjs', 'cordis.patch.yml', 'src/**', 'package.json'],
+    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/evidence/dsh-host-session.mjs', 'scripts/cli-entry.mjs', 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
     testGate: true,
   }),
@@ -181,7 +181,7 @@ export const GATES = Object.freeze([
     resource: 'host',
     reach: ['user-flow', 'cross-process'],
     inputs: [
-      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
+      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
@@ -195,7 +195,7 @@ export const GATES = Object.freeze([
     resource: 'host',
     reach: ['model'],
     inputs: [
-      'tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs',
+      'tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs', 'scripts/cli-entry.mjs',
       // E11's transcript runner normalizes credential-shaped text through the
       // shared sanitizer, so the transcript lane's result depends on it too.
       'scripts/evidence/evidence-sanitize.mjs',
@@ -214,7 +214,7 @@ export const GATES = Object.freeze([
       'src/client/**', 'tests/browser/**', 'tests/e2e/**',
       'scripts/evidence/browser-panel.mjs', 'scripts/evidence/ui-capture.mjs',
       'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs',
-      'scripts/evidence/evidence-sanitize.mjs', 'scripts/evidence/cli-support.mjs',
+      'scripts/evidence/evidence-sanitize.mjs', 'scripts/evidence/cli-support.mjs', 'scripts/cli-entry.mjs',
       'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
       'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-owners.mjs',
       'scripts/evidence/test-coverage.mjs', 'scripts/review/change-scope.mjs',
@@ -240,6 +240,7 @@ export const GATES = Object.freeze([
     // and transcript inputs are files and stay in `inputs`.
     inputs: [
       'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
+      'scripts/cli-entry.mjs',
       'tests/acceptance/transcripts/**', 'tests/guards/tool-schema-budget.test.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
       'tests/acceptance/invariants.json', 'package.json',
@@ -270,7 +271,7 @@ export const GATES = Object.freeze([
     // only a change inside these globs: a mutated test elsewhere can change the
     // controls' meaning.
     inputs: [
-      'tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs',
+      'tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs', 'scripts/cli-entry.mjs',
       'scripts/evidence/budget.mjs', 'tests/acceptance/support/cli.mjs',
       'tests/acceptance/transcripts/faults.mjs', 'tests/browser/faults.mjs',
       'tests/e2e/support/context.mjs', 'tests/e2e/support/faults.mjs',
@@ -288,7 +289,7 @@ export const GATES = Object.freeze([
     resource: 'host',
     inputs: [
       'tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json', 'tests/browser/**',
-      'tests/acceptance/support/cli.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      'tests/acceptance/support/cli.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',

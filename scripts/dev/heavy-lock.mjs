@@ -16,8 +16,7 @@
 import { spawn } from 'node:child_process'
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { runScript } from '../cli-entry.mjs'
 
 /** The default lock path shared with the self-hosted runner. */
 const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
@@ -322,10 +321,4 @@ async function main() {
   }
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`FAIL heavy-lock: ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = 1
-  })
-}
+runScript(import.meta.url, main, 'heavy-lock')
