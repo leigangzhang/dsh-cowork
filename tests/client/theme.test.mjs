@@ -42,6 +42,19 @@ test('the dark block overrides the fallback, not the alias', () => {
   }
 })
 
+test('every dark selector is gated on the host dark-theme flag', () => {
+  const dark = COWORK_THEME_CSS.slice(COWORK_THEME_CSS.indexOf('body[data-ds-dark-theme]'))
+  const selectors = dark.slice(0, dark.indexOf('{')).split(',').map(selector => selector.trim())
+  assert.equal(selectors.length, 4, 'the dark block must cover every surface root')
+  for (const selector of selectors) {
+    assert.match(
+      selector,
+      /^body\[data-ds-dark-theme\] \.[a-z-]+$/,
+      `${selector} would take the dark fallback in light mode when the host publishes no alias`,
+    )
+  }
+})
+
 test('the sheet carries no colour literal outside a fallback', () => {
   const stripped = outsideFallbacks(COWORK_THEME_CSS)
   assert.equal(hex.test(stripped), false, 'a raw colour literal escaped the var() fallback position')

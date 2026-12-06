@@ -13,7 +13,7 @@ Every document gets one kind first, and the kind fixes its skeleton, its budget,
 | guide ([README.md](../README.md), this file, [testing.md](testing.md), [routing.md](routing.md), [context.md](context.md), [decision-and-handoff.md](decision-and-handoff.md), [agent-teams.md](agent-teams.md)) | One learning path, or one current rule | Restating what the homes it links to already say |
 | standing-rules ([AGENTS.md](../AGENTS.md)) | The rules an agent must obey in every task | Explanations and examples |
 | index ([docs/README.md](README.md), [handoff index](handoff/README.md), [design index](design/README.md), [UI index](ui/README.md), [postmortem index](postmortem/README.md), [skills README](../.agents/skills/README.md)) | Where to find what | Any rule or fact of its own |
-| plan ([PLAN.md](PLAN.md), [PLAN-V0.2.md](PLAN-V0.2.md), [PLAN-V0.3.md](PLAN-V0.3.md), [PLAN-V0.4.md](PLAN-V0.4.md)) | Product scope, architecture, milestones, acceptance; V0.3 owns verification, V0.4 delivery efficiency | Implementation steps as prose |
+| plan ([PLAN.md](PLAN.md), [PLAN-V0.2.md](PLAN-V0.2.md), [PLAN-V0.3.md](PLAN-V0.3.md), [PLAN-V0.4.md](PLAN-V0.4.md), [PLAN-V0.7.md](PLAN-V0.7.md)) | Product scope, architecture, milestones, acceptance; V0.3 owns verification, V0.4 delivery efficiency, V0.7 the lab migration | Implementation steps as prose |
 | reference ([glossary.md](glossary.md), [plain-language.md](plain-language.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md)) | A current fact looked up by name or term | Teaching paths, rationale |
 | record ([.agents/notes/](../.agents/notes/README.md), [docs/handoff/](handoff/README.md), [design records](design/README.md)) | One decision, design, review, delivery, or handoff | Current-state rules |
 | skill ([.agents/skills/](../.agents/skills/README.md)) | When to do what | Validation logic and contracts |
@@ -22,7 +22,7 @@ Every document gets one kind first, and the kind fixes its skeleton, its budget,
 
 To add a kind, supply its skeleton, home, and a check that maps documents to it, then declare it in [docs/kinds.json](kinds.json); with one missing, no reader can judge that kind. `contract` and `generated` are not kinds here: interfaces live in source, and no page is generated; introducing either needs its skeleton, home, and check in the same change.
 
-**Names.** For new files, uppercase is reserved for names a tool or reader looks up by name: `README.md`, `AGENTS.md`, `SKILL.md`, `TEMPLATE.md`, `PLAN.md`, `PLAN-V0.2.md`, `PLAN-V0.3.md`, `PLAN-V0.4.md`, `KNOWN_ISSUES.md`. Every other new file is lowercase kebab-case. Existing uppercase names remain for link stability and are not a precedent. A name is a label, never a kind signal: the kind follows from the mechanical facts, so a change of kind renames the file.
+**Names.** For new files, uppercase is reserved for names a tool or reader looks up by name: `README.md`, `AGENTS.md`, `SKILL.md`, `TEMPLATE.md`, `PLAN.md`, `PLAN-V0.2.md`, `PLAN-V0.3.md`, `PLAN-V0.4.md`, `PLAN-V0.7.md`, `KNOWN_ISSUES.md`. Every other new file is lowercase kebab-case. Existing uppercase names remain for link stability and are not a precedent. A name is a label, never a kind signal: the kind follows from the mechanical facts, so a change of kind renames the file.
 
 ## Directory layout
 
@@ -45,7 +45,7 @@ A fact lives in one home; everywhere else links there.
 | One fact | Its home | Not its home |
 |---|---|---|
 | Standing rules | [AGENTS.md](../AGENTS.md) | Stories, examples, situational flows |
-| Product scope, architecture, and milestones | [PLAN.md](PLAN.md) and [PLAN-V0.2.md](PLAN-V0.2.md); verification program in [PLAN-V0.3.md](PLAN-V0.3.md) | Implementation code |
+| Product scope, architecture, and milestones | [PLAN.md](PLAN.md) and [PLAN-V0.2.md](PLAN-V0.2.md); verification program in [PLAN-V0.3.md](PLAN-V0.3.md); delivery efficiency in [PLAN-V0.4.md](PLAN-V0.4.md); lab migration in [PLAN-V0.7.md](PLAN-V0.7.md) | Implementation code |
 | Test strategy | [testing.md](testing.md) | Concrete commands (→ the changed surface's evidence) |
 | Documentation rules | this file | Product contracts |
 | Why a choice was made, and what it gave up | [.agents/notes/](../.agents/notes/README.md) | Current-state rules |

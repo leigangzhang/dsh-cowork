@@ -35,6 +35,10 @@
       "reason": "PLAN V0.4: E1–E12 delivery-efficiency program — delivery protocol, single gate graph, evidence reuse, heavy tiering, and threshold ratchets; internal contributor plan, not user-facing guidance"
     },
     {
+      "pattern": "docs/PLAN-V0.7.md",
+      "reason": "PLAN V0.7: L0–L14 migration of the Super-Agent prototype from dsh-cowork-lab — PR split, gates, visual baselines, and prerequisites on V0.5/V0.6; internal contributor plan, not user-facing guidance"
+    },
+    {
       "pattern": ".agents/notes/*",
       "reason": "decision records and their templates; internal history, not a guide"
     },
