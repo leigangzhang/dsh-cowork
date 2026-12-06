@@ -2,9 +2,9 @@
 
 - 文档状态：V0.7，产品迁回计划；2026-12-06 初稿；同日用户定 D1–D6（§12）
 - 日期：2026-12-06
-- 关系：产品范围仍由 [PLAN-V0.2](PLAN-V0.2.md) 拥有，本计划在其上新增「计划 › Feature › 任务」调度层与新面板；验证契约由 [PLAN-V0.3](PLAN-V0.3.md) 拥有；交付协议、门禁图与并行规则由 [PLAN-V0.4](PLAN-V0.4.md) 及其后继（V0.5、V0.6）拥有。本文件只拥有迁回的范围、拆分、顺序、验收与迁回期间的临时规则
-- 来源：原型仓库 `leigangzhang/dsh-cowork-lab`（本机 `~/Workspace/dsh-cowork-lab`）`main` @ `f1e8c2b`，协议 1.5.0；lab 的交接文档 `docs/super-agent-handoff.md`、`docs/handoff/P0.md`–`P7.md`、`docs/protocol.md`；本仓库 `main` @ `af35473`
-- 执行方式：L0–L14，每步一个会话、一个 `agent/v07-l<N>-<slug>` 分支和一个 PR；按 §6 的波次执行
+- 关系：产品范围仍由 [PLAN-V0.2](PLAN-V0.2.md) 拥有，本计划在其上新增「计划 › Feature › 任务」调度层与新面板；验证契约由 [PLAN-V0.3](PLAN-V0.3.md) 拥有；交付协议、门禁图与并行规则由 [PLAN-V0.4](PLAN-V0.4.md) 拥有，V0.5、V0.6（CI 与 Agent 调度，尚未成文）落地后以它们为准。本文件只拥有迁回的范围、拆分、顺序、验收与迁回期间的临时规则
+- 来源：原型仓库 `leigangzhang/dsh-cowork-lab`（本机 `~/Workspace/dsh-cowork-lab`）`main` @ `f1e8c2b`（协议 1.5.0；本文的 lab 数字都是该提交的快照，开工时以 `freeze/v0.7` 标签为准）；lab 的交接文档 `docs/super-agent-handoff.md`、`docs/handoff/P0.md`–`P7.md`、`docs/protocol.md`；本仓库 `main` @ `af35473`
+- 执行方式：L0–L14，每步一个会话、一个 `agent/v07-l<N>-<slug>` 分支和一个 PR；按 §6 的波次执行。例外：L1 已随本计划在 [PR #143](https://github.com/leigangzhang/dsh-cowork/pull/143) 中交付
 
 ## 1. 决策与优先级
 
@@ -14,7 +14,7 @@
 - **新旧并存，最后切换。** 新调度层与新面板先在显式 `Config` 开关后面落地，旧界面与旧数据路径照常工作；验收通过后由 L14 一次切换默认值、迁移存量数据并删除被取代的模块（决定点 D1）。
 - **协议冻结跟随迁回。** lab 在 L0 打冻结标签后，凡是已迁入的模块，下一次修改只在本仓库发生；lab 不再改这些文件（§4.1）。
 - **不放宽任何既有契约。** 现有不变量、严重度规则、evidence-only 规则、负向控制与复现语义不变；新增行为以新增不变量与旅程表达。
-- 高敏感路径沿用 [PLAN-V0.4 §1](PLAN-V0.4.md#1-决策与优先级)：触碰 `tools/**`、`tests/guards/**`、`tests/e2e/**`、`.github/**`、`docs/testing.md`、`.agents/skills/**` 的步骤，合并前需要用户明确批准；`agent/redesign-*` 的自动合并例外不适用于本计划的 `agent/v07-*` 分支。
+- 高敏感路径与合并前批准沿用 [PLAN-V0.4 §1](PLAN-V0.4.md#1-决策与优先级)；[AGENTS.md](../AGENTS.md)「Manual merge」的自动合并例外不覆盖 `agent/v07-*` 分支。
 - 本计划不包含：lab 的 P8 及之后的新功能；宿主源码改动（只读、只用公开扩展点）；发版（发版另行决定，见 §12）。
 
 ## 2. 总目标
@@ -36,7 +36,7 @@
 | lab 核心与协议的规则用例 | lab：645 / 645（`tests/rules`、`tests/core`） | 迁入后同一组期望值全部通过，条数不减 | `npm test` |
 | 迁入模块的行覆盖 | lab 未度量 | 每个 owner 为 `unit` 的文件 100%，`coverage-debt.json` 仍为空 | `test:coverage` |
 | 迁入代码的复杂度新增项 | lab 未度量 | `fallow:audit` 引入 0、恶化 0 | `code-health` job |
-| e2e 与截图 | lab：243 个用例，312 张基线（darwin 156 + linux 156，约 25 MB） | 同一组脚本在本仓库全部通过；每个界面每种状态亮 / 暗 × 宽 / 窄齐全 | `visual` / `visual-linux` 通道 |
+| e2e 与截图 | lab @ `f1e8c2b`：243 个用例，312 张基线（darwin 156 + linux 156，约 25 MB）；冻结时重计 | 同一组脚本在本仓库全部通过；每个界面每种状态亮 / 暗 × 宽 / 窄齐全 | `visual` / `visual-linux` 通道 |
 | 首屏 `client.js` | 本仓库 15.9 MB（单文件 cjs）；lab 拆包后首屏 3.4 MB | ≤ 4 MB，重型引擎按需加载 | 构建产物大小守卫 |
 | 每 cowork 会话的工具定义 | 26 个，19308 B | 按 §4.4 的新预算；实测写入守卫 | `tool-schema-budget` 守卫 |
 | 每步完整录制次数 | 沿用 V0.4 | ≤ 2；无代码返工时为 1 | 交付台账 |
@@ -45,7 +45,7 @@
 
 ### G1. 前置满足
 
-- V0.5、V0.6 的出口条件（§6.1）全部成立；lab 冻结标签存在，冻结时 lab 的 `npm run check` 与 `npm run e2e` 全绿。
+- §6.1 表中的条件全部成立；lab 冻结标签存在，冻结时 lab 的 `npm run check` 与 `npm run e2e` 全绿。
 
 ### G2. 协议与核心原样落地
 
@@ -77,7 +77,7 @@
 
 - L0 在 lab 打标签 `freeze/v0.7`（协议版本写在标签说明里）。迁回期间以该标签为唯一来源；L3–L13 的 PR 描述写明来源标签与 lab 路径。
 - 冻结后：已迁入的模块只在本仓库修改；lab 的同名文件在该步合并当天加一行头注释指向本仓库路径，不再修改。尚未迁入的模块在 lab 仍可修 bug，修后移动冻结标签并在下一步 PR 中写明增量。
-- 协议版本：迁回过程只改路径与 JSDoc，不改形状，版本不动。§4.3 的术语对齐若改名，属于主版本变更（`2.0.0`），按 lab 规则先问用户（决定点 D2），并且**在 lab 冻结前完成**，让 lab 的界面、用例与基线同步改名（D2 已定：改名）。
+- 协议版本：迁回过程只改路径与 JSDoc，不改形状，版本不动。§4.3 的术语对齐改名属于主版本变更（`2.0.0`，D2 已获用户同意），**在 lab 冻结前完成**，让 lab 的界面、用例与基线同步改名（D2 已定）。
 
 ### 4.2 目录映射与层次
 
@@ -104,7 +104,7 @@
 
 ### 4.3 术语对齐
 
-lab 的词和本仓库 [glossary](glossary.md) 有三处冲突，迁回前必须定（决定点 D2）：
+lab 的词和本仓库 [glossary](glossary.md) 有三处冲突；D2 已定：在 lab 冻结前改名，协议升 `2.0.0`：
 
 | lab 的词 | 本仓库已有含义 | 冲突 | 建议 |
 |---|---|---|---|
@@ -112,7 +112,7 @@ lab 的词和本仓库 [glossary](glossary.md) 有三处冲突，迁回前必须
 | plan（计划 › Feature › 任务） | `plan request`：请用户批准一份计划文件 | 同词两义 | lab 的计划保留 `plan`；`plan request` 在 glossary 里改称「计划文件审批」并互相链接 |
 | inbox（统一收件箱） | `inbox` = 旧 master 收件箱；`request inbox` = 右侧请求收件箱 | 三个收件箱 | lab 收件箱取代 `request inbox`（D1），旧 `inbox.json` 在 L14 迁移后删除 |
 
-改名在 lab 里做（同步界面、用例、基线），协议升 `2.0.0`，然后才打冻结标签。不改名的替代方案：保留 lab 名称、在 glossary 加限定词；代价是「一个概念一个词」规则长期例外。
+改名在 lab 里做（同步界面、用例、基线），协议升 `2.0.0`，然后才打冻结标签。
 
 ### 4.4 工具与 KI-49
 
@@ -159,7 +159,7 @@ lab 的 e2e 在模拟宿主壳里驱动面板。本仓库保留两层，各自�
 - 前提：宿主的 client-modules 加载器能否加载插件的 ESM 入口并按相对路径取 chunk，Excalidraw 字体能否经插件资源路由下发。L0 探针先回答（P2）。
 - 方案 A（探针通过）：构建改为 ESM 拆包，chunk 进 `lib/client/`，`package.json` 的 `files` 与 `pack:check` 同步；首屏只含面板骨架、计划列表与收件箱。
 - 方案 B（不通过）：保留单入口，重型引擎改为经插件 HTTP 路由按需 `import()` 绝对 URL；仍不通过则保持单文件，在 KNOWN_ISSUES 登记并给出重估条件。
-- 守卫：构建产物大小守卫把首屏入口上限定在 4 MB，超出即红。
+- 守卫：`tests/guards/client-bundle-size.test.mjs` 把首屏入口上限定在 4 MB，超出即红。
 
 ### 4.9 依赖告警
 
@@ -186,17 +186,17 @@ lab 的 12 个告警全部来自 `@excalidraw/excalidraw` 0.18.1 自带的 `merm
 | L7 | 宿主适配器 | `src/platform/plan-*.ts`、keyless E2E | 是（`tests/e2e`） | L4、L5、L6 |
 | L8 | 工具注册与 KI-49 | `src/tools/*`、门禁表、工具预算守卫、transcripts | 是（守卫） | L7 |
 | L9 | 视觉回归通道 | `tests/visual/` 骨架、`visual` / `visual-linux` | 是（CI、门禁图） | L3 |
-| L10 | 面板路由、SSE 与按需加载 | `src/panel/*-api.ts`、构建拆包、大小守卫 | 否 | L7、L0（P2） |
+| L10 | 面板路由、SSE 与按需加载 | `src/panel/*-api.ts`、构建拆包、大小守卫 | 是（守卫） | L7、L0（P2） |
 | L11 | 面板挂载 A：Cowork 面板 | 计划（DAG / 列表 / 甘特）、主题、项目记忆、活动、收件箱 | 否 | L9、L10 |
 | L12 | 面板挂载 B：文档标签与工作室 | 右侧栏文档标签、批注层、图表、画布、转为画布、左侧主区工作室 | 否 | L11；L2b（如有） |
-| L13 | 端到端验收 | 真实宿主旅程、视觉通道全量、证据录制 | 是（`tests/e2e`） | L11、L12 |
+| L13 | 端到端验收 | 真实宿主旅程、视觉通道全量、证据录制 | 是（`tests/e2e`） | L8、L11、L12 |
 | L14 | 切换、数据迁移与清理 | 默认值切换、存量数据迁移、旧模块与旧工具退役、决策记录落地 | 是（守卫） | L13 |
 
 ## 6. 调度 DAG
 
 ### 6.1 前置依赖（V0.5、V0.6）
 
-V0.5、V0.6 是 CI 与 Agent 调度等非功能工作，V0.7 以它们的产出为工作环境。V0.7 不复制它们的规则，只列出开工前必须成立的条件：
+V0.5、V0.6 是 CI 与 Agent 调度等非功能工作，V0.7 以它们的产出为工作环境。两份计划尚未成文（V0.5 目前只是 [KNOWN_ISSUES](KNOWN_ISSUES.md) 里的归属标签），所以 V0.7 不引用它们的出口条件，只以下表为开工门槛；它们成文后，表中条件若有冲突以它们为准并回改本表。V0.7 不复制它们的规则，只列出开工前必须成立的条件：
 
 | 条件 | 来自 | 为什么 V0.7 需要 |
 |---|---|---|
@@ -256,7 +256,7 @@ flowchart LR
 | L7 | `src/platform/plan-*.ts`、`src/app/apply.ts`、`src/app/config.ts`、`tests/platform/plan-*`、`tests/e2e/**`（新场景） |
 | L8 | `src/tools/{plan,task,document}.ts`、`src/app/tools.ts`、`src/platform/tool-model.ts`、`tests/guards/tool-schema-budget.test.mjs`、`tests/acceptance/transcripts/**`、`src/platform/presets.ts` |
 | L9 | `tests/visual/**`、`.gitignore`、`.github/workflows/{ci,heavy}.yml`、`tools/gates/**`、`tools/workflow.json`、`docs/testing.md` |
-| L10 | `src/panel/{plan,document}-*.ts`、`scripts/build/build-client.mjs`、`scripts/release/pack-check.mjs` |
+| L10 | `src/panel/{plan,document}-*.ts`、`scripts/build/build-client.mjs`、`scripts/release/pack-check.mjs`、`tests/guards/client-bundle-size.test.mjs` |
 | L11 | `src/client/plan/**`、`src/client/ui/**`、`tests/visual/` 对应 spec 与基线、`tests/browser/scenarios/plan-*` |
 | L12 | `src/client/document/**`、`src/client/studio/**`、`src/client/index.tsx`、`tests/visual/` 对应 spec 与基线、`tests/browser/scenarios/document-*` |
 | L14 | 被取代的 `src/domains/artifact/**`、`src/store/{inbox,request-store}.ts` 等（按 D1）、`src/store/migration.ts`、`docs/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/notes/**` |
@@ -269,7 +269,7 @@ flowchart LR
 
 1. **前置核对**：逐条确认 §6.1；不成立的条件写进本计划 §12 并停下问用户。
 2. **lab 侧整改**（在 lab 仓库按 lab 规则做，推 lab `main`）：
-   - 术语对齐（D2）的改名与协议 `2.0.0`（若用户选择改名）；P7 已定的「修订并进阅读视图」落地。
+   - 术语对齐（D2）的改名与协议 `2.0.0`；P7 已定的「修订并进阅读视图」落地。
    - 用 `node --test --experimental-test-coverage` 度量 `src/core`、`src/protocol` 的行覆盖，补用例到 100%（未覆盖的分支若是死代码就删）。
    - 用本仓库的 `fallow` 配置对 lab 跑一次 `fallow health`，把超过本仓库阈值的函数在 lab 里拆分。
    - 列出只被测试使用的导出，在 lab 里改为模块私有或标注迁回后的消费者。
@@ -292,8 +292,8 @@ flowchart LR
 
 - 现象：`src/client/theme.ts` 的 `COWORK_THEME_SCOPE` 是 `.cw-root, .cwi-viewer, .cwi-list, .cwk-root`，暗色块写成 `` `body[data-ds-dark-theme] ${COWORK_THEME_SCOPE}` ``，只有第一个选择器带 `body[...]` 前缀。宿主不发布 `--dsw-*` 别名时，`.cwi-viewer`、`.cwi-list`、`.cwk-root` 在亮色下也拿到暗色兜底（lab P0 实测复现，本仓库 `main` @ `af35473` 仍在）。
 - 修法：对作用域里的每个选择器分别加前缀。
-- 测试：`tests/client/theme.test.mjs` 加一条断言暗色块里每个选择器都以 `body[data-ds-dark-theme]` 开头，并先在修复前看到它变红；浏览器通道加一个「亮色、无别名」检查。
-- 证据：源码改动集（`test:coverage`、`typecheck`、`build`、`test:host-smoke`）加 `test:browser`。
+- 测试：`tests/client/theme.test.mjs` 加一条断言暗色块里每个选择器都以 `body[data-ds-dark-theme]` 开头，并先在修复前看到它变红。生成的 CSS 只有暗色选择器一行变化，单元测试已锁住它，不另加浏览器检查。
+- 证据：源码改动集（`test:coverage`、`typecheck`、`build`、`test:host-smoke`），`test:browser` 由该 PR 的 heavy 在同一 head 上运行。
 
 ### L2. 依赖告警调研
 
@@ -424,7 +424,7 @@ npm run change-scope -- --base <verified-base>
 
 ## 11. 风险与回滚
 
-- **规模**：约 1.2 万行核心与协议、1 万行界面、9 千行用例、312 张基线；拆成 15 个 PR 后每个仍可能超出单会话上下文。按当时的轮换规则换会话，L4、L11、L12 可按模块再拆提交，不再拆 PR。
+- **规模**：约 1.2 万行核心与协议、1 万行界面、9 千行用例、312 张基线（lab @ `f1e8c2b`）；拆成 15 个 PR 后每个仍可能超出单会话上下文。按当时的轮换规则换会话，L4、L11、L12 可按模块再拆提交，不再拆 PR。
 - **仓库体积**：基线约 25 MB，每次界面改动都会累积；按 D4 不用 LFS，靠「只提交当前基线、证据截图留本地、只在有意改界面时更新」控制。
 - **每步可独立回滚**：L3–L13 都在开关后面，revert 不影响旧界面；L14 是唯一的切换点，回滚 = 恢复开关并保留迁移备份。
 - **依赖增加**：`@xyflow/react`、`@excalidraw/mermaid-to-excalidraw`、`@playwright/test` 三个；每个在 PR 里写明它替代了多少自写代码（AGENTS.md「Prefer owned or maintained code」）。
@@ -434,7 +434,7 @@ npm run change-scope -- --base <verified-base>
 
 假设：
 
-- lab 冻结时协议为 1.5.0（若 D2 选改名则为 2.0.0），e2e 全绿，darwin 与 linux 基线齐全。
+- lab 冻结时协议为 2.0.0（D2 改名后），e2e 全绿，darwin 与 linux 基线齐全。
 - 本仓库 Excalidraw 0.18.1、React 18.3.1、TypeScript ^5.9、esbuild 0.28.2 与 lab 一致；L2 可能改变 Excalidraw 版本。
 - heavy Mac 具备 `dsh`、Chromium；托管 CI 可以拉取 Playwright 容器镜像。
 - 本计划不发版；L14 之后是否发 0.3.0 另行决定。
@@ -448,4 +448,4 @@ npm run change-scope -- --base <verified-base>
 | D3 | KI-49 工具数规则怎么改 | **已定**：改成数量与字节两条实测上限（L8），L14 退役被取代的旧工具后收紧上限 |
 | D4 | 截图基线是否用 Git LFS | **已定**：不用 LFS；后续优先在本地工作，e2e 证据截图只留本地（§4.7） |
 | D5 | lab 的模拟宿主壳与内存适配器能否作为测试夹具进入 `tests/visual/harness/` | **已定**：保留，只在测试中加载 |
-| D6 | L1 暗色 bug 是否不等 V0.5、V0.6，现在单独修 | **已定**：现在单独修（分支 `agent/fix-dark-theme-scope`） |
+| D6 | L1 暗色 bug 是否不等 V0.5、V0.6，现在单独修 | **已定**：现在修；已随本计划在 [PR #143](https://github.com/leigangzhang/dsh-cowork/pull/143) 交付 |

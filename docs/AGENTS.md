@@ -45,7 +45,7 @@ A fact lives in one home; everywhere else links there.
 | One fact | Its home | Not its home |
 |---|---|---|
 | Standing rules | [AGENTS.md](../AGENTS.md) | Stories, examples, situational flows |
-| Product scope, architecture, and milestones | [PLAN.md](PLAN.md) and [PLAN-V0.2.md](PLAN-V0.2.md); verification program in [PLAN-V0.3.md](PLAN-V0.3.md) | Implementation code |
+| Product scope, architecture, and milestones | [PLAN.md](PLAN.md) and [PLAN-V0.2.md](PLAN-V0.2.md); verification program in [PLAN-V0.3.md](PLAN-V0.3.md); delivery efficiency in [PLAN-V0.4.md](PLAN-V0.4.md); lab migration in [PLAN-V0.7.md](PLAN-V0.7.md) | Implementation code |
 | Test strategy | [testing.md](testing.md) | Concrete commands (→ the changed surface's evidence) |
 | Documentation rules | this file | Product contracts |
 | Why a choice was made, and what it gave up | [.agents/notes/](../.agents/notes/README.md) | Current-state rules |
