@@ -116,6 +116,15 @@ const COWORK_RADII = Object.freeze({
 /** Elements that carry the alias layer; the panel and the viewer roots. */
 const COWORK_THEME_SCOPE = '.cw-root, .cwi-viewer, .cwi-list, .cwk-root'
 
+/**
+ * The dark selector list: the host dark-theme flag prefixes every surface root,
+ * so a root never takes the dark fallback in light mode when the host publishes
+ * no alias.
+ */
+const COWORK_DARK_SCOPE = COWORK_THEME_SCOPE.split(',')
+  .map(selector => `body[data-ds-dark-theme] ${selector.trim()}`)
+  .join(', ')
+
 /** `var(--dsw-<token>, <fallback>)` for one alias. */
 function aliasValue(alias: CoworkAlias): string {
   return `var(--dsw-${alias.token}, ${alias.fallback})`
@@ -144,7 +153,7 @@ export const COWORK_THEME_CSS = [
   aliasBlock(role => aliasValue(COWORK_ALIASES[role])),
   radiusBlock(),
   '}',
-  `body[data-ds-dark-theme] ${COWORK_THEME_SCOPE} {`,
+  `${COWORK_DARK_SCOPE} {`,
   aliasBlock(role => `var(--dsw-${COWORK_ALIASES[role].token}, ${COWORK_DARK_OVERRIDES[role]})`),
   '}',
 ].join('\n')
