@@ -240,7 +240,7 @@ flowchart LR
 | V6 | L11 → L12 | 串行 | 都改 `src/client/**` 与基线 |
 | V7 | L13 → L14 | 串行 | 验收后才切换 |
 
-并行规则、worktree 与后合并者的处理沿用当时的交付协议（[github-workflow §4.0](../../github-workflow.md#40-唯一交付顺序v04) 及 V0.6 的更新）；任何波次都可以退化为串行。
+并行规则、worktree 与后合并者的处理沿用当时的交付协议（[agent-teams.md 的共同规则](../../agent-teams.md#rules-that-hold-in-every-mode) 及 V0.6 的更新）；任何波次都可以退化为串行。
 
 ### 6.3 文件所有权
 

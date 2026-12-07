@@ -201,23 +201,9 @@ flowchart LR
 
 ## 4. 分阶段流程
 
-### 4.0 唯一交付顺序（V0.4）
+### 4.0 交付顺序
 
-一次改动只走这一条顺序；[PLAN-V0.4](./plan/v0.4/PLAN.md) 的 E4 会把它收拢为聚合命令，在那之前用下面的现有命令。
-
-1. **静态检查组。** 依次运行 `npm run check`、`npm run check:self-test`、`npm run fallow:health`、`npm run fallow:audit -- --base <verified-base>`、`npm run invariant-delta -- --base <verified-base>`。静态组不通过时不进入构建或宿主通道。
-2. **受影响通道。** 按 §4.3 与 [testing.md](testing.md) 从改动路径选出通道，同一 HEAD 上每条只运行一次。
-3. **开 PR。** 本地检查全绿后推送并创建 PR，正文按 §4.4。
-4. **独立评审。** PR 创建后立即派发（§4.6），不等用户提醒。
-5. **修复。** 只按 finding 修复；每轮修复后重跑被影响的检查，同一个 HEAD 上已绿的通道不重复运行。
-6. **只录一次证据。** 评审通过且全部检查在最终 HEAD 上通过后，在干净工作树运行一次 `npm run evidence:record`；录制前的重复运行不产生新证据。
-7. **delta 确认。** 提交证据会改变 HEAD：确认这次提交只改 `tests/acceptance/evidence/`，在最终 HEAD 上重跑 `npm run invariant-delta -- --base <verified-base>`，并在新 HEAD 上重新记录 `review-verdict:v2`；录制前的评审不覆盖证据提交。
-
-**并行。** 默认串行，串行总是安全的。并行只在 [PLAN-V0.4 §6.2](./plan/v0.4/PLAN.md#62-波次与合并顺序) 的波次内、文件所有权不相交时允许：开工即从同一个 `main` HEAD 建独立 worktree；合并顺序在开工前写进每个交接的 `## 并行与合并顺序`；后合并者在前一个合并后 rebase，并推迟录制。波次表与文件所有权以 PLAN-V0.4 为准，不复制。
-
-**等待。** 预计超过 2 分钟的等待不得用 `sleep` 轮询。评审交给 AgentTeams 或 subagent，当前会话结束本轮，等消息唤醒；CI 交给一次后台 `gh run watch <id> --exit-status`，结束后取回结果。
-
-**秘密卫生。** 不得打印完整进程命令行：禁止无过滤的 `ps aux`、`ps -ef`、`pgrep -fl`、`pgrep -a`，查进程只取 PID 和可执行名。密钥只经 `.env` 和环境变量注入，不出现在命令参数中。输出出现疑似密钥时立即停止使用，并在汇报中说明。
+交付顺序、停止与等待、并行前置条件归 [agent-teams.md](agent-teams.md#rules-that-hold-in-every-mode)。本节只保留编号，供 V0.4 的交接记录按编号引用；一次改动在 GitHub 上的步骤从 §4.1 开始。证据选择与完成定义见 [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) 和 [tools/workflow.json](../tools/workflow.json)。
 
 ### 4.1 准备分支
 
@@ -225,7 +211,7 @@ flowchart LR
 
 开始写代码前，先读：
 
-- 当前产品范围和验收：[PLAN-V0.2.md](./plan/v0.2/PLAN.md)；
+- 当前产品范围和验收：[plan/README.md](./plan/README.md) 指向的当前版本 PLAN；
 - 改动涉及的检查：[tools/workflow.json](../tools/workflow.json)；
 - 常驻工程规则：[AGENTS.md](../AGENTS.md)。
 

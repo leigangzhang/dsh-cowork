@@ -127,6 +127,26 @@ The code that uses a seam through its definition, never through a provider's pri
 
 A small state file beside the main artifact, e.g. `index.json` beside the repository. Write `sidecar`; do not use it for generated session logs.
 
+### run mode
+
+One of the three ways a change is executed: a single session, a dispatcher with execution sessions, or an AgentTeam. Choosing one, and the rules shared by all three, are owned by [agent-teams.md](agent-teams.md). Write `run mode` (运行模式); do not reuse it for the phases of the GitHub workflow.
+
+### context cap
+
+The pair of context thresholds every run mode obeys, defined once in [agent-teams.md](agent-teams.md). Write `context cap` (上下文上限).
+
+### dispatcher session
+
+The session that owns a multi-stage delivery's plan, user conversation, and authorizations, and that writes no code; it dispatches each stage to a fresh execution session. Write `dispatcher session`; the sessions it dispatches are `execution sessions`.
+
+### team profile
+
+A named AgentTeams roster template: role descriptions, models, reasoning effort, tool policies, and a protocol the captain and members share. A team profile is not an [agent preset](#preset); choosing one is owned by [agent-teams.md](agent-teams.md).
+
+### captain / member
+
+A team's captain designs the DAG, dispatches tasks, and rechecks a member's claims before acting on them; a member runs one task in its own session and reports through the task output or a message. The captain is not a member.
+
 ### record
 
 A decision record under `.agents/notes/`; its lifecycle is `proposed` or `implemented`.
