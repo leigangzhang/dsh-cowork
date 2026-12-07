@@ -59,8 +59,8 @@
 ## 边界
 
 - **只用宿主公开扩展点。** 工具注册表、路由、预设注册表、会话控制器、工作区注册表、提示词段与文件系统端口都已由宿主导出；插件不改宿主源码，也不依赖私有字段。
-- **源码面与产物面分开。** [规则](../AGENTS.md#source-plane-and-artifact-plane-stay-separate)；本页只说明入口与扩展点，不复制该规则的执行方式。
-- **主题就是原生会话。** [规则](../AGENTS.md#topic--native-dsh-session)；本页的数据流以 DSH 会话为起点。
-- **单编排器。** [规则](../AGENTS.md#no-multi-orchestrator)；本插件承担主题、工作项与评审，不承担团队编排。
-- **本地边界。** [规则](../AGENTS.md#local-only)。
+- **源码面与产物面分开。** [规则](../AGENTS.md#working-rules)；本页只说明入口与扩展点，不复制该规则的执行方式。
+- **主题就是原生会话。** [规则](../AGENTS.md#working-rules)；本页的数据流以 DSH 会话为起点。
+- **单编排器。** [规则](../AGENTS.md#working-rules)；本插件承担主题、工作项与评审，不承担团队编排。
+- **本地边界。** [规则](../AGENTS.md#working-rules)。
 - **一处归属。** [规则](AGENTS.md#one-home-per-fact)。本页拥有跨子系统地图；`subsystems/` 拥有当前行为；`.agents/notes/` 拥有理由；`tools/workflow.json` 拥有证据。
