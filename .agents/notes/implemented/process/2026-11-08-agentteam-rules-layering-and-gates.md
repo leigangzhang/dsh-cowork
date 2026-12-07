@@ -47,6 +47,8 @@ Class: process
 
 代价：首次 verification 需要记录 artifact；review 后的修复需要先批量整理；`delivery` 增加一个显式任务；reviewer 的 `verify-only` 仍允许 bash 写文件，必须用隔离副本和 protocol 兜底；新增 profile 需要在新会话里实际启动后才能证明成员路由和工具策略可用。规则要求先在本项目运行两个阶段，再考虑把新原则提升到 P18。
 
+团队何时存在、成员何时按上下文轮换、成本从哪里读取，由 [2026-12-03 的交付经济性记录](2026-12-03-agentteam-delivery-economics.md) 细化；本记录继续拥有 DAG、gate artifact、批量收口与规则分层。
+
 ## Testing
 
 - [A1] `AGENTS.md` 保持 80 行以内，并在 `## AgentTeams` 段包含 R8/R9 浏览器条目 — `context-rules`

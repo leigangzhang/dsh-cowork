@@ -29,24 +29,24 @@ Class: testing
 `inputsSha256`。`runId` 取 `DSH_GATE_RUN`，缺省生成安全目录名；`identity` 绑定
 HEAD、`lib/` 构建产物 SHA-256 与 `git diff --no-ext-diff --no-textconv --binary HEAD`
 的 SHA-256；写入使用临时文件加 rename，同一 payload 幂等重写，`exitCode` 非 0 时
-拒绝写入。写入者：`build`、`unit`、`budget` 由 `verification-report --record` 写，
-`e2e`/`live` 由 `e2e.mjs`，`browser` 由 `browser-panel.mjs`，`transcripts` 由
-`transcripts.mjs`，`negative` 由 `negative-controls.mjs`，`reproduction` 由
-`tests/acceptance/reproductions/index.mjs`，`unit-coverage` 由 `test-coverage.mjs`。
-fault、单 scenario 与诊断运行不写，避免覆盖完整通道结果。
+拒绝写入。写入者：各通道 runner 自己写该通道的 lane（`e2e`/`live` 由 `e2e.mjs`，`browser` 由 `browser-panel.mjs`，`transcripts` 由 `transcripts.mjs`，`negative` 由 `negative-controls.mjs`，`reproduction` 由 `tests/acceptance/reproductions/index.mjs`，`unit-coverage` 由 `test-coverage.mjs`）。`build`、`unit`、`budget` 在 `gates -- record` 中由 [tools/gates/record-lanes.mjs](../../../../tools/gates/record-lanes.mjs) 从已完成 gate 与 `unit-coverage` lane 派生，不重跑通道；`verification-report --record` 的旧串行路径仍写同样的通道结果。fault、单 scenario 与诊断运行不写，避免覆盖完整通道结果。
 
 ### 2. 证据组装
 
 `npm run evidence:compose -- --run <runId>` 读取该 run 的必需通道结果；必需集合是
 `tools/release-gate.mjs` 的阻塞通道（build、unit、keyless E2E、browser、live、budget、
-negative、reproduction），catalog 出现 passing transcript 检查时追加 transcripts。
+negative、reproduction），catalog 出现 passing transcript 检查时追加 transcripts；E10
+之后 `record` 还要求 `host-smoke-floor`/`e2e-floor` 两个宿主角色。
 缺失、失败命令、身份不一致、脏工作区均非零退出。行映射（unit 引用、E2E/browser/live
 检查、budget 指标、负控、复现）只存在于 compose；写盘前用
 `tools/invariant-evidence.mjs` 的 structure 模式校验。
 
-`scripts/evidence/verification-report.mjs --record` 保留原命令名与通道顺序：生成
+`scripts/evidence/verification-report.mjs --record` 仍是保留的串行录制入口：生成
 `runId`，导出给所有子通道，串行运行 build、unit 证据、keyless E2E、transcripts、
 browser、live、budget、negative、reproduce、release build，最后调用 compose。
+`npm run evidence:record` 现在映射到 heavy 锁包装的 `gates -- record`（`node
+scripts/dev/heavy-lock.mjs -- node tools/gates/cli.mjs record`），通道顺序与 compose
+归属不变。
 
 ### 3. 覆盖率 worker 池与合并命令
 
@@ -109,4 +109,4 @@ CI 的耗时不可预测，也让身份不一致被掩盖。放弃：缺报告�
 - [E3-3] compose 从完整 lane fixture 重建结构合法的 `release.json`，并拒绝缺失通道与身份不一致 — `tests`
 - [E3-4] `coverage:merge` 拒绝身份不一致与缺失报告，成功时写 `coverage/layered.json` — `tests`
 - [E3-5] 负向控制分片的并集、互斥与稳定顺序，以及 `--list` 仍可用 — `tests`
-- [E3-6] `evidence:record` 的命令名与通道顺序保持，record 只做编排 — `source`
+- [E3-6] `npm run evidence:record` 现在是 heavy 锁包装的 `gates -- record`；`verification-report --record` 保留串行编排，两者都以 compose 结束 — `source`

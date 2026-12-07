@@ -13,7 +13,7 @@ V0.3 的 `INV-PERF-1` 把 overview/inbox 的 p95 目标定在 1000/1500 ms，而
 - `tools/invariant-rules.mjs` 导出 `BUDGET_RATCHET = 3`。`tools/invariant-checks.mjs` 对每个 latency 预算 key 拒绝 `targetMs[k] > baselineMs[k] × BUDGET_RATCHET`，消息点名 check id、key、baseline、target 和上限。`INV-PERF-1` 的 `targetMs` 收紧为 `{overview: 30, inbox: 15}`，`baselineMs` 保持 `{overview: 10, inbox: 5}`。
 - `scripts/evidence/budget.mjs` 的 `panel-api-latency-over-budget` fault 给每个 target key 注入 `BUDGET_RATCHET + 0.1 = 3.1×` 声明基线的固定延迟（overview≈31 ms、inbox≈15.5 ms）；运行时以非零退出并打印 `EXPECTED-FAILURE panel-api-latency:`，是 `INV-PERF-1` 的 `negativeControl`。
 - 新增 `tools/coverage-browser-floor-debt.json`（`formatVersion: 1`，`entries` 数组）与 `tools/coverage-floors.mjs`。`--check` 校验每个条目的 `file`/`key`/`floor`/`kind`/`scope`/`reason`/`exitWhen`：`kind` 只允许 `host-boundary` 或 `measurement-noise`，`floor` 必须等于当前 floors 值且低于 100，源文件必须存在，禁止重复与 stale 条目。`--diff --base <ref>` 比较 base 与 worktree 的 `tools/coverage-browser-floors.json`，输出 added/raised/lowered/removed：上调允许；下调既有 floor 或新增低于 100 的 floor 必须有同值 debt；删除仍存在的源文件的 floor 变红。
-- `tools/check-invariants.mjs` 在 project rules 中调用 `coverageFloorDebtProblems(root)`，debt 违规让 `npm run check` 变红；新工具由该 import 与 `tests/guards/coverage-floors.test.mjs` 认领，不登记 `tools/workflow.json`（E5 负责 surface）。
+- `tools/check-invariants.mjs` 在 project rules 中调用 `coverageFloorDebtProblems(root)`，debt 违规让 `npm run check` 变红；新工具由该 import 与 `tests/guards/coverage-floors.test.mjs` 认领。`tools/workflow.json` 的 `coverage-policy` surface 至今未登记 `tools/coverage-browser-floor-debt.json` 与 `tools/coverage-floors.mjs`（E5 没有补），静态检查只由 project rules 承载。
 - 既有低于 100 的 floor 不追溯补债；只有下一次修改该文件 floor 时才进入规则。
 
 ## Invariant impact
@@ -36,7 +36,7 @@ V0.3 的 `INV-PERF-1` 把 overview/inbox 的 p95 目标定在 1000/1500 ms，而
 
 - 任何 latency target 超过 baseline × 3 的目录改动都变红，直到新决策记录附三次同环境测量后提高上限；baseline 下调同样需要三次测量。
 - browser floor 的下调或新增低 floor 现在必须有匹配的 debt 条目和退出条件；只有源文件删除才能删除 floor。`npm run check` 在每个改动上执行静态 half，diff half 供 review 与 heavy lane 使用。
-- 本步没有落地 coverage-floor-ratchet 提案的 A3–A5（`coverage:gaps` 口径 fixture、workflow/docs 登记、heavy lane 与 PR 证据模板）：这些路径分别属于 E3/E5/文档写域，提案因此留在 `proposed/`，在 `docs/plan/v0.4/handoff/ENGINEERING_E8_RESULT.md` 列明。
+- browser floor 的 A1/A2 由本决策落地，来源是 [coverage-floor-ratchet 提案](../../proposed/testing/2026-11-24-coverage-floor-ratchet.md)；A3–A5（`coverage:gaps` 口径 fixture、workflow/docs 登记、heavy lane 与 PR 证据模板）未落地，提案在 `proposed/` 只保留剩余范围，[E8 RESULT](../../../../docs/plan/v0.4/handoff/ENGINEERING_E8_RESULT.md) 列明原始核对。
 - 当实测 p95 接近新目标，或宿主补上某个 `host-boundary` 条目所指的能力时，重估本决策并删除对应 debt。
 
 ## Testing
