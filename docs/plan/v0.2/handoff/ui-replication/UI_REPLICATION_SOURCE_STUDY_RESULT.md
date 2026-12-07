@@ -182,9 +182,9 @@ UI 开发入口是 `.agents/skills/dsh-client-ui-ux/SKILL.md`。设计阶段先�
 
 | 决策 | owner |
 |---|---|
-| 共享轴、文字起点、居中、树缩进、完整 icon box | `dsh-client-ui-write/references/alignment.md` |
-| 语义分组、内外 gap、重复节奏、分区 | `dsh-client-ui-write/references/spacing.md` |
-| 图标选择与 icon button、可访问标签、焦点 | `dsh-client-ui-write/references/icons.md` |
+| 共享轴、文字起点、居中、树缩进、完整 icon box | `dsh-client-ui-ux/references/alignment.md` |
+| 语义分组、内外 gap、重复节奏、分区 | `dsh-client-ui-ux/references/spacing.md` |
+| 图标选择与 icon button、可访问标签、焦点 | `dsh-client-ui-ux/references/icons.md` |
 | 颜色、排版与既有处理 | `dsh-client-ui-ux/SKILL.md#visual-foundation`；token 归 `docs/web-styling.md` |
 | 组件几何、嵌套轮廓、状态填充 | `dsh-client-ui-ux/SKILL.md#component-geometry`；值归 `docs/ui-radius.md` |
 | 反馈生命周期、loading、浮层、滚动、平台窗口 | `dsh-client-ui-ux/SKILL.md#interaction-and-feedback`；失败保证归 `dsh-error-handling` |
