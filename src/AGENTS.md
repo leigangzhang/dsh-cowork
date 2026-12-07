@@ -20,6 +20,8 @@ New behavior belongs to the layer named in [docs/architecture.md](../docs/archit
 - **Code health is executable.** Exports, stale names, ignored-evidence links, budgets, architecture and `noUnused*` are gates in `npm run check` / `check:clean` / `typecheck`; complexity is baselined in [tools/fallow-health-baseline.json](../tools/fallow-health-baseline.json). The default is zero new findings; a baseline refresh is its own maintenance PR. Keep source files under 50 KB (30 KB warning) and functions under 200 lines with nesting at most 4.
 - **Client UI.** Load [client-ui-ux](../.agents/skills/client-ui-ux/SKILL.md) before a visible change. Styles are CSS string constants injected once per screen; no component library, Tailwind, or runtime CSS-in-JS.
 - **Presets and prompts are product surface.** A persona, tool description, or error-text change updates its test and the owning document.
+- **Prefer owned code.** Add a dependency only when it removes more owned code and tests than it creates; record the reason and install no tool globally.
+- **Docs accompany code.** A code change updates its owning README, JSDoc, and `docs/subsystems/` page in the same change; a mechanically checkable invariant becomes part of `npm run check` or the owning test.
 
 ## Verification
 
