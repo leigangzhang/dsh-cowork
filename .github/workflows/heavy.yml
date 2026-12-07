@@ -156,18 +156,25 @@ jobs:
           --head "$HEAD_SHA"
           > "$RUNNER_TEMP/heavy-artifact.before.json"
 
-      # Fixed action SHA: the heavy workflow is the only job that reads another
-      # run's artifact, and it reads the CI run that triggered it.
+      # The runner image ships `gh`, so this step reads the triggering CI run's
+      # artifact through the API instead of a `uses:` block. A `uses:` step makes
+      # the runner fetch that action's archive from codeload before the job
+      # starts; on this runner that download repeatedly timed out at ~10 KB/s
+      # (S2, run 47492050472) and the failure was outside the repository's
+      # control.
       - name: Download the CI unit coverage
         if: ${{ github.event_name == 'workflow_run' && steps.classify.outputs.docs_only != 'true' }}
         id: ci-unit
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: ci-unit-coverage
-          path: ${{ runner.temp }}/ci-unit
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ARTIFACT: ci-unit-coverage
+        run: >-
+          gh run download "$RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --name "$ARTIFACT"
+          --dir "$RUNNER_TEMP/ci-unit"
 
       # The unit lane is only reused when the CI ledger's head/base/diff and its
       # clean worktree match this job's pre-run identity; otherwise the fallback

@@ -11,6 +11,7 @@
 - ruleset 仍不直接要求 `heavy-gate`。它是 `gate-artifact` 的输入，不是第二个 required check。
 - 新 commit 必须在新的 head 上重新产生结果；旧 status 不会自动迁移。
 - heavy 不继承 runner 用户的 npm registry 镜像：workflow 固定使用 `https://registry.npmjs.org`，并把 npm cache 放在 `$HOME/.cache/dsh-cowork/npm`。同一 runner 用户会复用 cache；新增依赖或首次冷装仍会下载。cache 超过 2 GiB 时会在下一次安装前清空。
+- heavy job 不声明任何 `uses:`：CI unit 工件用 runner 自带的 `gh run download` 取，准备阶段因此不下载 action。以后若新增 `uses:`，runner 会在启动 job 前查 `ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE` 指向的归档缓存（正确变量名不是 `ACTIONS_ARCHIVE_CACHE_DIRECTORY`），目录布局为 `<owner>_<repo>/<commit-sha>.tar.gz`。本机把变量写在 `~/actions-runners/dsh-cowork/.env`；runner 从启动环境读取变量，改完必须重启 runner 才生效（launchd 是否加载这个 `.env` 尚未核实，不生效时改 launchd 的 `EnvironmentVariables`）。`gh run download` 下载的是工件、不走这个缓存，所以它只作以后新增 `uses:` 的兜底。
 
 ## 宿主矩阵：地板与最新
 

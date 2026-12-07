@@ -125,6 +125,16 @@
       ]
     },
     {
+      "kind": "record",
+      "patterns": [
+        "docs/postmortem/*.md"
+      ],
+      "exclude": [
+        "docs/postmortem/README.md",
+        "docs/postmortem/TEMPLATE.md"
+      ]
+    },
+    {
       "kind": "guide",
       "patterns": [
         ".agents/orchestration/README.md",
