@@ -1,52 +1,52 @@
-# 几何与圆角
+# Geometry and radii
 
 Status: current
 
-本页拥有圆角刻度、嵌套轮廓、全圆例外和抬升面材质的选择规则。token 与样式守卫归 [styling.md](./styling.md)，运行态评审归 [review.md](./review.md)。
+This page owns the radius scale, nested contours, the full-round exception and the material rule for elevated surfaces. Tokens and the style guard belong to [styling.md](./styling.md); runtime-state review belongs to [review.md](./review.md).
 
-## 先定角色，再定尺寸
+## Choose the role before the size
 
-外部高度 H 以 CSS 像素计，R 是浏览器压缩重叠圆角前的 `border-radius`。宽度、标签长度、偶发换行或内容展开都不单独把控件提升到更大的圆角档。
+Outer height H is in CSS pixels; R is the `border-radius` before the browser compresses overlapping radii. Width, label length, an occasional wrap, or content expansion never promote a control to a larger radius step on their own.
 
-| 角色 | 典型尺寸或例子 | 圆角 |
+| Role | Typical size or example | Radius |
 |---|---|---|
-| 小细节 | H < 20；键帽、行内代码、微型控件 | R4 |
-| 紧凑控件 | H 20–28；小按钮、紧凑图标按钮、紧凑菜单项 | R8 |
-| 标准控件或单行单元 | H 32–40；按钮、输入框、选择器、导航行 | R12 |
-| 大控件或成组内容 | 大按钮、有意多行的单元、嵌套表单组 | R16 |
-| 独立内容卡片 | 设置卡片、消息气泡、引导入口卡片 | R20 |
-| 主容器或浮层面板 | 对话框、主面板、悬浮面板 | R28 |
+| Small detail | H < 20; keycap, inline code, micro control | R4 |
+| Compact control | H 20–28; small button, compact icon button, compact menu item | R8 |
+| Standard control or single-line unit | H 32–40; button, input, select, navigation row | R12 |
+| Large control or grouped content | large button, deliberately multi-line unit, nested form group | R16 |
+| Standalone content card | settings card, message bubble, onboarding entry card | R20 |
+| Main container or floating panel | dialog, main panel, floating panel | R28 |
 
-可用的项目圆角角色是 `--cwk-radius-xs/sm/md/lg/xl/panel`。不要为单个组件新增 10px、14px、18px 或 24px 之类的局部刻度；真实内缩派生的几何可以用 `calc()`。
+The available project radius roles are `--cwk-radius-xs/sm/md/lg/xl/panel`. Do not add a local step such as 10px, 14px, 18px or 24px for one component; derive real inset geometry with `calc()`.
 
-## 嵌套关系
+## Nesting relationships
 
-| 关系 | 规则 | 常见错误 |
+| Relationship | Rule | Common error |
 |---|---|---|
-| 同心内缩 | 内圆角约为外圆角减 inset，最小为 0；两侧弧线共用中心 | 内外同半径导致边带变窄或变宽 |
-| 贴合填充 | 外框拥有可见圆角，内部区域在连接边保持直角或跟随裁剪 | 每个子元素都各自圆角，产生缺口 |
-| 独立子卡 | 按子卡自己的角色选档，不机械减掉父级 padding | 把所有子卡压成父级的圆角 |
-| 边缘贴齐 | 共享边可以 R0，只圆暴露的外角 | 给贴齐的四个角都加圆角 |
+| Concentric inset | inner radius is roughly the outer radius minus the inset, never below 0; both arcs share a centre | equal inner and outer radii make the band narrower or wider |
+| Flush fill | the outer frame owns the visible radius; the inner region stays square on the joining edge or follows the clipping | every child gets its own radius, leaving notches |
+| Independent sub-card | pick the step by the sub-card's own role, not by mechanically subtracting the parent padding | flatten every sub-card to the parent radius |
+| Edge-aligned | a shared edge may be R0; round only the exposed outer corners | round all four corners of a flush edge |
 
-嵌套和 hover 填充必须跟随同一轮廓；`overflow: hidden` 不能裁掉菜单、焦点环或 tooltip。需要越过裁剪的浮层使用 portal 或等价机制。
+Nested and hover fills must follow the same contour; `overflow: hidden` must not clip a menu, focus ring, or tooltip. Overlays that must escape clipping use a portal or an equivalent mechanism.
 
-## 全圆与胶囊
+## Full round and pills
 
-- 头像、状态点和有意设计的胶囊可以使用 `50%` 或 `999px`。
-- 全圆声明只在有意设计时使用；普通小按钮不因为高度小就自动变成胶囊。
-- 支持 `corner-shape` 的渲染环境里，全圆声明同时写 `corner-shape: round`，避免被全局轮廓平滑改变形状。
-- 当前机械守卫先覆盖颜色、非 token 圆角、字重、hover/focus 和动效；嵌套轮廓与全圆配对仍由评审检查，后续再扩展守卫。
+- Avatars, status dots and deliberately pill-shaped elements may use `50%` or `999px`.
+- Declare full round only for a deliberate design; an ordinary small button does not become a pill just because it is short.
+- In renderers that support `corner-shape`, write `corner-shape: round` alongside a full-round declaration so a global contour smoothing does not reshape it.
+- The current mechanical guard covers colour, non-token radii, font weight, hover/focus and animation first; nested contours and full-round pairings stay under review and move into the guard later.
 
-## 边框与抬升面
+## Borders and elevated surfaces
 
-- 中性平面边框与分隔线使用 0.5px 发丝线；虚线示能和状态色边框可以保留 1px。
-- 菜单、浮层、对话框和面板等抬升面使用无中性 border 的 elevation 材质；elevation 阴影自带发丝描边。
-- 不要在 elevation 表面再叠一条中性 border，也不要给普通设置卡片加阴影来区分 tab。
-- 当前共享菜单 `.cwk-menu` 保留 0.5px 中性分隔边框并叠加运行时 elevation 材质，这是已评审的存量例外；新增或修改其他抬升面仍按无中性 border 的规则评审，C7 守卫落地时再统一处理。
-- 状态色 border 可以保留；填充、描边和阴影在 hover、pressed、selected、loading、disabled 间保持几何稳定。
+- Neutral plane borders and dividers use a 0.5px hairline; dashed affordance borders and status-colour borders may stay 1px.
+- Elevated surfaces such as menus, overlays, dialogs and panels use the elevation material without a neutral border; the elevation shadow carries its own hairline.
+- Do not stack a neutral border on an elevation surface, and do not give an ordinary settings card a shadow to distinguish a tab.
+- The current shared menu `.cwk-menu` keeps a 0.5px neutral divider border on top of the runtime elevation material; this is a reviewed existing exception. New or modified elevated surfaces are still reviewed under the no-neutral-border rule, and the C7 guard will unify them when it lands.
+- Status-colour borders may stay; fill, stroke and shadow stay geometrically stable across hover, pressed, selected, loading and disabled.
 
-## 验收
+## Verification
 
-- 按 [review.md](./review.md) 在亮暗主题、窄容器、长内容和相关状态下比较角色、轮廓与材质。
-- 合法 token 只证明数值属于刻度，不证明相邻角色协调；后者必须看运行态整页关系。
-- 新增或修改全圆、嵌套轮廓或抬升面时，写明未检查项和补验条件。
+- Compare roles, contours and materials in both themes, a narrow container, long content and the affected states, per [review.md](./review.md).
+- A legal token proves only that a value is on the scale; it does not prove neighbouring roles agree. Judge the latter on the whole rendered page relationship.
+- When adding or changing a full round, a nested contour, or an elevated surface, name what was not inspected and what would close it.

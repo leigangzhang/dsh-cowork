@@ -1,105 +1,105 @@
-# UI 评审案例
+# UI review cases
 
 Status: current
 
-本页收录判断案例，帮助评审者把 [review.md](./review.md) 的规则落到具体关系上。案例不是第二套规则；数值 owner 仍是 [geometry.md](./geometry.md)，控件 owner 仍是 [components.md](./components.md)，样式 owner 仍是 [styling.md](./styling.md)。
+This page collects judgment cases that help a reviewer apply the rules in [review.md](./review.md) to concrete relationships. The cases are not a second rule set; the value owner is still [geometry.md](./geometry.md), the control owner [components.md](./components.md), and the style owner [styling.md](./styling.md).
 
-## 案例 1：整页关系先于局部几何
+## Case 1: whole-page relationships before local geometry
 
-**观察**：标题到首个动作的间距小于动作组内部间距，标题看起来粘到了动作组。
+**Observation**: the gap from the title to the first action is smaller than the gap inside the action group, so the title looks stuck to it.
 
-**判断**：这是分组关系问题，不是“圆角差了 1px”。先调标题和动作组之间的空间，再检查动作组内部节奏。
+**Judgment**: this is a grouping problem, not "the radius is off by 1px". Adjust the space between the title and the action group first, then check the rhythm inside the group.
 
-**错误修法**：只把按钮缩小或把标题字号压小，制造视觉分离。
+**Wrong fix**: only shrink the buttons or the title size to manufacture visual separation.
 
-**复测**：长标题、窄容器、hover 和 focus 同时出现时，分组关系仍成立。
+**Re-test**: the grouping relationship still holds with a long title, a narrow container, and hover and focus present together.
 
-## 案例 2：对齐看完整盒子，不看单个像素
+## Case 2: align complete boxes, not single pixels
 
-**观察**：图标看起来比文字高或偏左，但图标中心和文字基线都落在设计轴上。
+**Observation**: an icon looks higher or left of the text, but both the icon centre and the text baseline sit on the design axis.
 
-**判断**：先比较完整图标盒、文字盒和控件盒的中心/起点，再决定是否做光学补偿。绘制像素不等于布局盒。
+**Judgment**: compare the centres and starts of the complete icon box, text box and control box first, then decide whether optical compensation is needed. Painted pixels are not the layout box.
 
-**错误修法**：只移动图标路径，导致不同图标尺寸下再次错位。
+**Wrong fix**: move only the icon path, so other icon sizes fall out of line again.
 
-**复测**：不同尺寸、不同字重、有无尾随图标时，共享轴仍一致。
+**Re-test**: the shared axis still agrees across sizes, font weights and with or without a trailing icon.
 
-## 案例 3：内部间距必须小于外部间距
+## Case 3: inner spacing must be smaller than outer spacing
 
-**观察**：卡片标题到描述的距离，和描述到下一张卡片的距离几乎相同，列表看起来没有分组。
+**Observation**: the distance from a card title to its description is almost the same as the distance from the description to the next card, so the list reads as ungrouped.
 
-**判断**：组内关系应紧于组间关系。调整卡片内部 gap 或组间距，而不是全局压缩所有间距。
+**Judgment**: intra-group relationships must be tighter than inter-group ones. Adjust the card's internal gap or the group spacing, not every gap globally.
 
-**错误修法**：给每张卡加更重的阴影，用材质掩盖分组错误。
+**Wrong fix**: give every card a heavier shadow to hide the grouping mistake with material.
 
-**复测**：长描述、换行内容和已展开状态仍保持组内/组间层级。
+**Re-test**: a long description, wrapped content and an expanded state still keep the intra-group/inter-group hierarchy.
 
-## 案例 4：密度服务于任务内容
+## Case 4: density serves the task content
 
-**观察**：为了塞下更多行，把所有 gap、字号和图标一起缩小，正文开始难读。
+**Observation**: to fit more rows, every gap, font size and icon is shrunk together and the body text becomes hard to read.
 
-**判断**：先决定哪些内容可折叠、换行或移到 secondary 区域；不要平均削减所有尺寸。
+**Judgment**: decide first which content can collapse, wrap, or move to a secondary region; do not cut every size evenly.
 
-**错误修法**：用更小的字号和更浅的颜色同时降低可读性。
+**Wrong fix**: smaller type and lighter colour together, which only lowers readability further.
 
-**复测**：390px、长内容和 125%/150% 缩放下没有重叠、裁切或不可达主操作。
+**Re-test**: at 390px, with long content and at 125%/150% zoom, nothing overlaps, crops, or makes the main action unreachable.
 
-## 案例 5：强调通道不要堆叠
+## Case 5: do not stack emphasis channels
 
-**观察**：同一区域同时用粗体、强调色、背景块、边框和图标表达层级，用户看不出真正的主次。
+**Observation**: one region expresses hierarchy with bold, an accent colour, a background block, a border and an icon at once, so the real primary/secondary relation is invisible.
 
-**判断**：一个信息单元只保留一个主要强调通道；用空间和字号建立层级，颜色用于语义而不是装饰。
+**Judgment**: keep one primary emphasis channel per information unit; build hierarchy with space and type size, and use colour for meaning rather than decoration.
 
-**错误修法**：继续加粗或加更多颜色来“让重点更明显”。
+**Wrong fix**: add more bold or more colour to "make the important thing more obvious".
 
-**复测**：默认、选中、hover、disabled 和错误状态同时出现时，主次仍可区分。
+**Re-test**: the primary/secondary relation stays distinguishable with default, selected, hover, disabled and error states present together.
 
-## 案例 6：selected 不能被 hover 吞掉
+## Case 6: hover must not swallow selected
 
-**观察**：鼠标悬停在选中行上时，hover 背景比 selected 背景更明显，用户以为选择变了。
+**Observation**: hovering a selected row shows a stronger hover background than the selected background, so the user thinks the selection moved.
 
-**判断**：selected、hover 和 focus 要能同时表达；hover 只增强反馈，不覆盖持久选择。
+**Judgment**: selected, hover and focus must be expressible at the same time; hover only adds feedback and does not override a persistent selection.
 
-**错误修法**：删除 hover 或让 selected 变成更浅的颜色。
+**Wrong fix**: delete hover, or make selected a lighter colour.
 
-**复测**：选中行悬停、选中行聚焦、相邻行悬停三种状态并排检查。
+**Re-test**: check a hovered selected row, a focused selected row and a hovered neighbour side by side.
 
-## 案例 7：组件语义不能按外形选
+## Case 7: component semantics are not chosen by shape
 
-**观察**：一排只读状态使用了可点击胶囊，用户尝试点击却没有动作。
+**Observation**: a row of read-only statuses uses clickable pills, and the user clicks with no effect.
 
-**判断**：只读状态用 `Chip`；多选筛选用可选中胶囊；互斥视图用 tablist。几何相似不是替代语义的理由。
+**Judgment**: use `Chip` for read-only status, selectable pills for multi-select filters, and a tablist for mutually exclusive views. Geometric similarity does not justify replacing semantics.
 
-**错误修法**：给只读胶囊加一个假的点击态来“看起来一致”。
+**Wrong fix**: add a fake pressed state to a read-only pill so it "looks consistent".
 
-**复测**：键盘、触摸和读屏路径都能说明当前控件是什么、能做什么。
+**Re-test**: the keyboard, touch and screen-reader paths all communicate what the control is and what it does.
 
-## 案例 8：图标要和文字同前景
+## Case 8: icons share the text foreground
 
-**观察**：搜索框的放大镜比 placeholder 更深，视觉上像一个独立动作。
+**Observation**: the magnifier in a search field is darker than the placeholder and reads as an independent action.
 
-**判断**：图标和相邻文本属于同一前景角色；图标按钮则要有独立可访问名称和可点击区域。
+**Judgment**: an icon and its adjacent text share one foreground role; an icon button instead needs an independent accessible name and a click target.
 
-**错误修法**：只把图标改小，不修正颜色角色。
+**Wrong fix**: shrink the icon without correcting its colour role.
 
-**复测**：空、已输入、聚焦、禁用、亮暗两套主题下，图标与文本关系一致。
+**Re-test**: the icon/text relationship is consistent across empty, typed, focused and disabled states, in both themes.
 
-## 案例 9：嵌套轮廓要一起看
+## Case 9: read nested contours together
 
-**观察**：外层卡片 R20，内部输入框 R12，但输入框四角与外层边缘的可见间距不相等。
+**Observation**: the outer card is R20 and the inner field R12, but the visible gaps from the field's corners to the outer edge are unequal.
 
-**判断**：先分类为同心内缩、贴合填充还是独立子卡，再按对应关系检查轮廓和 inset。
+**Judgment**: classify the relationship as concentric inset, flush fill, or independent sub-card first, then check contour and inset under that relationship.
 
-**错误修法**：把所有内层元素都改成和父级一样的圆角。
+**Wrong fix**: set every inner element to the parent's radius.
 
-**复测**：正常、hover、pressed、focus 和展开状态下，填充与描边跟随同一轮廓。
+**Re-test**: fill and stroke follow the same contour in default, hover, pressed, focus and expanded states.
 
-## 案例 10：合法 token 不等于视觉正确
+## Case 10: a legal token is not a correct look
 
-**观察**：所有颜色、圆角和字重都用了合法 token，但页面轴线断裂、分组混乱、焦点不可见。
+**Observation**: every colour, radius and font weight uses a legal token, yet page axes break, grouping is muddled and focus is invisible.
 
-**判断**：token 合法只证明成员资格；整页关系、状态和可达性必须单独评审。
+**Judgment**: a legal token proves membership only; whole-page relationships, states and reachability are reviewed separately.
 
-**错误修法**：用守卫通过或测试全绿代替视觉结论。
+**Wrong fix**: substitute a passing guard or green tests for a visual verdict.
 
-**复测**：按 [review.md](./review.md) 的影响范围重新检查，并明确列出未检查项。
+**Re-test**: re-check the impact scope per [review.md](./review.md) and list the uninspected items explicitly.
