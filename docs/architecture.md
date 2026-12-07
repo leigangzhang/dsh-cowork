@@ -1,66 +1,66 @@
 # Architecture
 
-`dsh-project-cowork` 是一个 DSH 宿主插件加一块浏览器面板。它把一次用户需求变成主题会话、隔离工作项、评审请求和可见的交付记录。产品范围与里程碑由当前计划拥有；本页只给跨子系统的行为地图：由什么组成、一次请求经过哪些层、状态落在哪里、新行为应该加在什么地方。单个子系统的完整说明见 [subsystems/](subsystems/README.md)。
+`dsh-project-cowork` is a DSH host plugin plus a browser panel. It turns a user request into topic sessions, isolated work items, review requests and a visible delivery record. Product scope and milestones belong to the current plan; this page gives only the cross-subsystem behavior map: what it is made of, which layers a request passes through, where state lives, and where new behavior belongs. The complete reference for one subsystem is in [subsystems/](subsystems/README.md).
 
-## 组成
+## Composition
 
-| 层 | 入口 | 它拥有的行为 |
+| Layer | Entry | Behavior it owns |
 |---|---|---|
-| 插件装配 | [src/app/apply.ts](../src/app/apply.ts) | 读取配置、构造 store 与面板端口、注册工具/预设/提示词段/面板路由，并把每个注册挂到 disposer 上 |
-| 配置 | [src/app/config.ts](../src/app/config.ts) | `Config` 字段、唯一默认值表 `CONFIG_DEFAULTS` 与 `normalizeConfig` |
-| 工具 | [src/app/tools.ts](../src/app/tools.ts) → [src/tools/](../src/tools/) | 二十六个 `cowork_*` 工具的注册顺序与领域实现 |
-| 域模型 | [src/domains/](../src/domains/) | `routing`、`topic`、`review`、`isolation`、`artifact`、`notices`、`memory`、`requests` 的纯规则与流程 |
-| 持久化 | [src/store/](../src/store/) | `.dsh-cowork/` 的唯一写者、索引与评审/收件箱/通知/制品文件、schema 与迁移 |
-| 宿主适配 | [src/platform/](../src/platform/) | 会话、工作区、预设、工具运行时、记忆与批注提示词、制品事件与文件端口 |
-| 面板 HTTP | [src/panel/](../src/panel/) | 十条 Exact Fetch 路由与工作项/制品路由，同源围栏、错误信封与 wire 类型 |
-| 前端 | [src/client/](../src/client/) | 右侧栏入口、主题页、收件箱、工作项主区 View 标签、Markdown 阅读与批注、样式 token |
-| 预设与提示词 | [src/platform/presets.ts](../src/platform/presets.ts)、[memory-prompt.ts](../src/platform/memory-prompt.ts)、[annotation-prompt.ts](../src/platform/annotation-prompt.ts) | `cowork-master`、`cowork-topic`、`cowork-reviewer` 三个运行时预设与两个系统提示词段 |
-| 外壳 | [package.json](../package.json)、[cordis.patch.yml](../cordis.patch.yml) | 包清单、宿主兼容范围、client 入口与 bundle patch |
+| Plugin assembly | [src/app/apply.ts](../src/app/apply.ts) | reads config, builds the store and panel port, registers tools/presets/prompt sections/panel routes, and attaches every registration to a disposer |
+| Configuration | [src/app/config.ts](../src/app/config.ts) | `Config` fields, the single default table `CONFIG_DEFAULTS`, and `normalizeConfig` |
+| Tools | [src/app/tools.ts](../src/app/tools.ts) → [src/tools/](../src/tools/) | registration order of the twenty-six `cowork_*` tools and their domain implementations |
+| Domain model | [src/domains/](../src/domains/) | pure rules and flows for `routing`, `topic`, `review`, `isolation`, `artifact`, `notices`, `memory`, `requests` |
+| Persistence | [src/store/](../src/store/) | sole writer of `.dsh-cowork/`, index and review/inbox/notice/artifact files, schema and migration |
+| Host adapters | [src/platform/](../src/platform/) | sessions, workspaces, presets, tool runtime, memory and annotation prompt sections, artifact events and file ports |
+| Panel HTTP | [src/panel/](../src/panel/) | ten Exact Fetch routes plus work-item/artifact routes, same-origin fence, error envelope and wire types |
+| Front end | [src/client/](../src/client/) | sidebar entry, topic page, inbox, work-item View tabs, Markdown reading and annotation, style tokens |
+| Presets and prompts | [src/platform/presets.ts](../src/platform/presets.ts), [memory-prompt.ts](../src/platform/memory-prompt.ts), [annotation-prompt.ts](../src/platform/annotation-prompt.ts) | the three runtime presets `cowork-master`, `cowork-topic`, `cowork-reviewer` and two system-prompt sections |
+| Shell | [package.json](../package.json), [cordis.patch.yml](../cordis.patch.yml) | package manifest, host compatibility range, client entry and bundle patch |
 
-## 一次请求的路径
+## Path of one request
 
-1. **装配。** 宿主加载插件时调用 `apply`：校验并归一化配置，准备按仓库根构造 `ProjectStore` 的端口，注册面板路由、工具、预设、记忆与批注提示词段；`enableDevRoutes` 为真时另开 loopback 健康路由。所有注册都由 `ctx.effect` 的 disposer 拥有，重载与卸载不能留下半注册状态。
-2. **路由。** 用户在 `cowork-master` 会话提出需求，master 调 `cowork_route`。插件按第三层模型回退与确定性规则选择已有主题或新建主题；主题是一个原生 DSH 会话（`sessionController.create`），使用 `cowork-topic` 预设。路由结果写 `index.json` 的 `masterFocusTopicId` / `lastRouteTopicId`。
-3. **执行。** 主题会话在自己会话里完成工作。需要隔离时创建 work item：`.dsh-cowork/workitems/<id>` 的 clone 加 `cowork/<id>` 分支；不需要隔离时直接在共享工作树执行。工作项状态只从 `active`/`reviewing` 走向 `merged` 或 `abandoned`。
-4. **评审。** 主题调 `cowork_review_request`，插件写 `reviews/<topicId>-<requestId>.json`，创建独立的 `cowork-reviewer` 会话（不给文件写工具）并把评审 brief 交给它。verdict 回到插件与主题；`needs_revision`/`reject` 进入收件箱或通知账本。`pass` 之前 `cowork_checkout_merge` 拒绝合并。
-5. **可见性。** 面板路由从同一个 store 读状态，不直接读会话事件；浏览器只传 `sessionId`，项目根由宿主会话 cwd 反查。写操作一案一锁：`ProjectStore` 持有 `.dsh-cowork/.write.lock`，活动行在提交后追加。
-6. **投递。** 收件箱与主题通知是两套账本：`inbox.json` 只记 master 必须决定的事，`notices.json` 记每事件的 1:1 送达状态。两者的投递失败不改变业务状态，只留在账本里等待重放。
+1. **Assembly.** The host calls `apply` when it loads the plugin: validate and normalize config, prepare the port that builds `ProjectStore` from the repository root, register panel routes, tools, presets, and the memory and annotation prompt sections; `enableDevRoutes` opens an additional loopback health route. Every registration is owned by a `ctx.effect` disposer, so reload and unload cannot leave a half-registered state.
+2. **Routing.** The user states a request in the `cowork-master` session; master calls `cowork_route`. The plugin selects an existing topic or creates one using the third-layer model fallback and deterministic rules; a topic is a native DSH session (`sessionController.create`) on the `cowork-topic` preset. The result is written to `index.json` as `masterFocusTopicId` / `lastRouteTopicId`.
+3. **Execution.** The topic session does the work in its own session. When isolation is needed it creates a work item: a clone at `.dsh-cowork/workitems/<id>` plus a `cowork/<id>` branch; when it is not needed the work runs in the shared tree. A work-item state moves only from `active`/`reviewing` to `merged` or `abandoned`.
+4. **Review.** The topic calls `cowork_review_request`; the plugin writes `reviews/<topicId>-<requestId>.json`, creates an independent `cowork-reviewer` session (without file-write tools) and hands it the review brief. The verdict returns to the plugin and the topic; `needs_revision`/`reject` enter the inbox or the notice ledger. Before `pass`, `cowork_checkout_merge` refuses to merge.
+5. **Visibility.** Panel routes read state from the same store, not from session events; the browser sends only `sessionId`, and the project root is resolved from the host session cwd. Writes are serialized by a single lock: `ProjectStore` holds `.dsh-cowork/.write.lock` and appends the activity row after commit.
+6. **Delivery.** The inbox and topic notices are two ledgers: `inbox.json` records only decisions master must make, `notices.json` records the 1:1 delivery state of each event. A delivery failure changes no business state; it stays in the ledger for replay.
 
-## 磁盘面
+## On-disk surface
 
-所有项目状态落在仓库根的 `.dsh-cowork/`，跨进程共享靠这个目录，不靠对话历史。字段与权威定义见 [subsystems/context.md](subsystems/context.md)；写入语义见 [src/store/project-store.ts](../src/store/project-store.ts)。
+All project state lives in `.dsh-cowork/` at the repository root; processes share it through this directory, not through conversation history. Authoritative fields and definitions are in [subsystems/context.md](subsystems/context.md); write semantics are in [src/store/project-store.ts](../src/store/project-store.ts).
 
-| 路径 | 内容 |
+| Path | Content |
 |---|---|
-| `index.json` | v2 项目索引：master 会话、主题、工作项、路由焦点 |
-| `activity.jsonl` | 有界事件流（证据，不是状态源） |
-| `inbox.json` | master 收件箱，最多 50 条 |
-| `requests/<requestId>.json` | 四类用户请求记录 |
-| `handoffs/`、`proposals/` | 主题交接与决策提案的审计文件 |
-| `notices.json` | 主题通知投递账本 |
-| `reviews/` | 每次评审请求的 pending/verdict 记录 |
-| `workitems/` | 隔离工作项 clone 与分支 |
-| `artifacts/` | 工作项制品、评论、附件与事件 |
-| `memory/` | `constraints.md`、`decisions.md`、`facts.md` |
-| `.write.lock` | 上述写入共用的项目锁 |
+| `index.json` | v2 project index: master session, topics, work items, routing focus |
+| `activity.jsonl` | bounded event stream (evidence, not a state source) |
+| `inbox.json` | master inbox, at most 50 entries |
+| `requests/<requestId>.json` | records of the four user request kinds |
+| `handoffs/`, `proposals/` | audit files for topic handoffs and decision proposals |
+| `notices.json` | delivery ledger of topic notices |
+| `reviews/` | pending/verdict records of each review request |
+| `workitems/` | isolated work-item clones and branches |
+| `artifacts/` | work-item artifacts, comments, attachments and events |
+| `memory/` | `constraints.md`, `decisions.md`, `facts.md` |
+| `.write.lock` | project lock shared by the writes above |
 
-## 扩展点：新行为加在哪里
+## Extension points: where new behavior goes
 
-| 改动 | 归属 | 同时更新 |
+| Change | Home | Update together |
 |---|---|---|
-| 新工具或工具参数 | [src/tools/](../src/tools/) 的领域模块，由 [src/app/tools.ts](../src/app/tools.ts) 按文档顺序注册 | `tests/tools/`、[tools/workflow.json](../tools/workflow.json)、对应 `subsystems/` 页 |
-| 新面板路由或 wire 字段 | [src/panel/api-contract.ts](../src/panel/api-contract.ts) 与登记路由的模块 | [src/client/api.ts](../src/client/api.ts)、`tests/panel/`、契约测试 |
-| 新预设或提示词段 | [src/platform/presets.ts](../src/platform/presets.ts) 或对应 `*-prompt.ts`，在 [src/app/apply.ts](../src/app/apply.ts) 装配 | 预设/提示词测试、`package.json` 的兼容范围 |
-| 新持久字段或文件 | [src/store/schema.ts](../src/store/schema.ts)、[migration.ts](../src/store/migration.ts) 与唯一写者 | `tests/store/`、迁移演练、`subsystems/` 页 |
-| 新可见界面 | [src/client/](../src/client/) 与样式 owner | 先加载 [client-ui-ux](../.agents/skills/client-ui-ux/SKILL.md)；写 `test:browser` 证据 |
-| 新跨子系统行为 | 本页 | 对应 `subsystems/<name>.md`；设计意图写进当前版本的 `plan/v0.x/design/` |
-| 新检查或证据面 | [tools/workflow.json](../tools/workflow.json) 与对应工具 | 证明它能失败的负向用例 |
+| New tool or tool parameter | the domain module under [src/tools/](../src/tools/), registered in order by [src/app/tools.ts](../src/app/tools.ts) | `tests/tools/`, [tools/workflow.json](../tools/workflow.json), the matching `subsystems/` page |
+| New panel route or wire field | [src/panel/api-contract.ts](../src/panel/api-contract.ts) and the module that registers the route | [src/client/api.ts](../src/client/api.ts), `tests/panel/`, the contract test |
+| New preset or prompt section | [src/platform/presets.ts](../src/platform/presets.ts) or the matching `*-prompt.ts`, assembled in [src/app/apply.ts](../src/app/apply.ts) | preset/prompt tests, the compatibility range in `package.json` |
+| New persisted field or file | [src/store/schema.ts](../src/store/schema.ts), [migration.ts](../src/store/migration.ts) and the sole writer | `tests/store/`, the migration drill, the `subsystems/` page |
+| New visible interface | [src/client/](../src/client/) and the style owner | load [client-ui-ux](../.agents/skills/client-ui-ux/SKILL.md) first; write `test:browser` evidence |
+| New cross-subsystem behavior | this page | the matching `subsystems/<name>.md`; design intent goes into the current version's `plan/v0.x/design/` |
+| New check or evidence surface | [tools/workflow.json](../tools/workflow.json) and the owning tool | a negative case proving the check can fail |
 
-## 边界
+## Boundaries
 
-- **只用宿主公开扩展点。** 工具注册表、路由、预设注册表、会话控制器、工作区注册表、提示词段与文件系统端口都已由宿主导出；插件不改宿主源码，也不依赖私有字段。
-- **源码面与产物面分开。** [规则](../AGENTS.md#working-rules)；本页只说明入口与扩展点，不复制该规则的执行方式。
-- **主题就是原生会话。** [规则](../AGENTS.md#working-rules)；本页的数据流以 DSH 会话为起点。
-- **单编排器。** [规则](../AGENTS.md#working-rules)；本插件承担主题、工作项与评审，不承担团队编排。
-- **本地边界。** [规则](../AGENTS.md#working-rules)。
-- **一处归属。** [规则](AGENTS.md#one-home-per-fact)。本页拥有跨子系统地图；`subsystems/` 拥有当前行为；`.agents/notes/` 拥有理由；`tools/workflow.json` 拥有证据。
+- **Host public extension points only.** Tool registry, routes, preset registry, session controller, workspace registry, prompt sections and filesystem ports are all exported by the host; the plugin does not modify host source or depend on private fields ([src/AGENTS.md](../src/AGENTS.md)).
+- **Source plane and artifact plane stay separate.** [Rule](../tests/AGENTS.md#source-plane-and-artifact-plane); this page lists entry points and extension points, not how that rule is enforced.
+- **Topic = native DSH session.** [Rule](../AGENTS.md#hard-rules); the data flow on this page starts from a DSH session.
+- **One orchestrator.** [Rule](../AGENTS.md#hard-rules); this plugin owns topics, work items and review, not team orchestration.
+- **Local only.** [Rule](../AGENTS.md#hard-rules).
+- **One home per fact.** [Rule](AGENTS.md#one-home-per-fact). This page owns the cross-subsystem map; `subsystems/` owns current behavior; `.agents/notes/` owns rationale; `tools/workflow.json` owns evidence.

@@ -15,6 +15,14 @@
       "reason": "standing orders for an agent editing this repository; the reader-facing rules live in README.md and docs/"
     },
     {
+      "pattern": "src/AGENTS.md",
+      "reason": "directory-bound standing rules for code changes: layering, effects, config, error ownership and code health; loaded only under src/, not user-facing guidance"
+    },
+    {
+      "pattern": "tests/AGENTS.md",
+      "reason": "directory-bound standing rules for tests: behavior assertions, coverage ownership, determinism, negative controls and the source/artifact plane split; loaded only under tests/"
+    },
+    {
       "pattern": "docs/architecture.md",
       "reason": "cross-subsystem behavior map for contributors: composition, lifecycle, extension points, and where new behavior goes; internal orientation, not user-facing guidance"
     },

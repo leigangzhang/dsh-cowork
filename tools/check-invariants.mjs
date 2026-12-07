@@ -15,7 +15,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   changedPaths,
@@ -288,9 +288,27 @@ function missingReadmePointers(readme) {
 function missingIndexPointers(index) {
   const errors = []
   for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', 'plan/v0.2/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
-    if (!index.includes(token)) errors.push(`docs/README.md is missing pointer: ${token}`)
+    if (!hasIndexPointer(index, token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
+}
+
+/** True when the index names a home literally or links to it relative to docs/. */
+function hasIndexPointer(index, token) {
+  if (index.includes(token)) return true
+  const candidates = [token, token.startsWith('docs/') ? token : `docs/${token}`]
+  for (const match of index.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
+    let target = match[1].trim()
+    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
+    else target = target.split(/\s+/)[0]
+    const pathPart = target.split('#')[0].split('?')[0]
+    if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
+    let decoded = pathPart
+    try { decoded = decodeURIComponent(pathPart) } catch {}
+    const resolved = posix.normalize(`docs/${decoded}`)
+    if (candidates.some((candidate) => resolved === candidate || resolved.startsWith(candidate.endsWith('/') ? candidate : `${candidate}/`))) return true
+  }
+  return false
 }
 
 /** Skill directory presence and per-directory SKILL.md presence. */
@@ -1249,6 +1267,32 @@ function staleNameSelfTestCases() {
   ]
 }
 
+/** The index pointer rule still rejects a home the index does not name. */
+function pointerSelfTestCases() {
+  return [
+    { name: 'index pointer: an unrelated link is red', fail: () => !hasIndexPointer('[Other](glossary.md)', 'docs/plan/README.md') },
+    { name: 'index pointer: a link to the wrong file is red', fail: () => !hasIndexPointer('[Version](plan/PLAN.md)', 'docs/plan/README.md') },
+  ]
+}
+
+/** The index pointer rule accepts a literal home and a link resolved from docs/. */
+function pointerAcceptanceSelfTest() {
+  const accepted = [
+    ['a literal home', '`docs/plan/README.md`', 'docs/plan/README.md'],
+    ['a resolved relative link', '[Version](plan/README.md)', 'docs/plan/README.md'],
+    ['a resolved directory link', '[Subsystems](subsystems/README.md)', 'docs/subsystems/'],
+  ]
+  let failed = 0
+  for (const [label, text, token] of accepted) {
+    if (!hasIndexPointer(text, token)) {
+      console.error(`self-test failed: index pointer rejected ${label}`)
+      failed += 1
+    }
+  }
+  if (failed === 0) console.log('PASS index-pointer: literal and resolved homes accepted')
+  return failed === 0
+}
+
 function projectSelfTest() {
   const cases = [
     ...e2eSelfTestCases(),
@@ -1262,8 +1306,11 @@ function projectSelfTest() {
     ...toolOwnershipSelfTestCases(),
     ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
+    ...pointerSelfTestCases(),
   ]
-  return runProjectSelfTestCases(cases)
+  const casesOk = runProjectSelfTestCases(cases)
+  const pointerOk = pointerAcceptanceSelfTest()
+  return casesOk && pointerOk
 }
 
 /** Run the project-rule cases plus the hygiene controls, reporting every red miss. */

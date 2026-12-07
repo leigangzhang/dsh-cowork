@@ -15,7 +15,9 @@
     {
       "kind": "standing-rules",
       "patterns": [
-        "AGENTS.md"
+        "AGENTS.md",
+        "src/AGENTS.md",
+        "tests/AGENTS.md"
       ]
     },
     {

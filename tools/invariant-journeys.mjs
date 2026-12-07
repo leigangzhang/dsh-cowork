@@ -592,16 +592,20 @@ function backLinkProblems(invariantById, journeyById) {
   return problems
 }
 
+/** A product module owes journey coverage; a directory rules file is not source. */
+const PRODUCT_SOURCE = /\.(?:ts|tsx)$/
+
 /**
  * Problems from product source files no journey claims.
  *
  * @param {Map<string, object>} journeyById Journeys by id.
- * @param {string[]} sourceFiles Repo-relative product source files.
+ * @param {string[]} sourceFiles Repo-relative files below `src/`.
  * @returns {string[]} Violations.
  */
 function uncoveredSourceProblems(journeyById, sourceFiles) {
   const patterns = [...journeyById.values()].flatMap((journey) => journey.paths ?? [])
   return sourceFiles
+    .filter((file) => PRODUCT_SOURCE.test(file))
     .filter((file) => !patterns.some((pattern) => patternMatches(pattern, file)))
     .map((file) => `${file}: no journey path covers this product source file`)
 }
