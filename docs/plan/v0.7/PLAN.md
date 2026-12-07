@@ -259,7 +259,7 @@ flowchart LR
 | L10 | `src/panel/{plan,document}-*.ts`、`scripts/build/build-client.mjs`、`scripts/release/pack-check.mjs`、`tests/guards/client-bundle-size.test.mjs` |
 | L11 | `src/client/plan/**`、`src/client/ui/**`、`tests/visual/` 对应 spec 与基线、`tests/browser/scenarios/plan-*` |
 | L12 | `src/client/document/**`、`src/client/studio/**`、`src/client/index.tsx`、`tests/visual/` 对应 spec 与基线、`tests/browser/scenarios/document-*` |
-| L14 | 被取代的 `src/domains/artifact/**`、`src/store/{inbox,request-store}.ts` 等（按 D1）、`src/store/migration.ts`、`.agents/skills/client-ui-ux/references/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/notes/**` |
+| L14 | 被取代的 `src/domains/artifact/**`、`src/store/{inbox,request-store}.ts` 等（按 D1）、`src/store/migration.ts`、`.agents/skills/client-ui-write/references/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/notes/**` |
 
 ## 7. 分步计划
 
@@ -357,7 +357,7 @@ flowchart LR
 ### L11. 面板挂载 A：Cowork 面板
 
 - 迁入计划（DAG / 列表 / 甘特 + 运行观测与详情条）、主题、项目记忆（含决策记录与项目级运行参数默认）、活动、统一收件箱（宽屏右侧一列）。新增依赖 `@xyflow/react`（版本随 lab）。
-- `web/src/shared` 的导入改回 `src/client/ui/`；`cwl-*` 样式并入 `styles.ts`；遵守 [.agents/skills/client-ui-ux/references/](../../../.agents/skills/client-ui-ux/references/README.md)：颜色只走 `--cwk-*`、字重 ≤ 500、圆角只用规定档位。
+- `web/src/shared` 的导入改回 `src/client/ui/`；`cwl-*` 样式并入 `styles.ts`；遵守 [client-ui-write references](../../../.agents/skills/client-ui-write/SKILL.md)：颜色只走 `--cwk-*`、字重 ≤ 500、圆角只用规定档位。
 - 视觉 spec 与基线；浏览器通道检查与覆盖率下限。开关 `superAgent` 关时旧面板不变。
 
 ### L12. 面板挂载 B：文档标签与工作室
@@ -376,7 +376,7 @@ flowchart LR
 
 - `superAgent` 默认改为开，再删去开关（Config 不留永久分支）。
 - 按 D1 的结论迁移存量 `.dsh-cowork/` 数据（artifacts、requests、inbox.json），迁移可重复执行、可回读；删除被取代的模块、工具与守卫中的旧条目。
-- 更新 `.agents/skills/client-ui-ux/references/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/skills/write-docs/references/plain-language.md`；迁回决策记录移到 `implemented/architecture/` 并改写为现在时。
+- 更新 `.agents/skills/client-ui-write/references/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/skills/write-docs/references/plain-language.md`；迁回决策记录移到 `implemented/architecture/` 并改写为现在时。
 - 证据：完整 `record`；`invariant-delta` 中被删除的不变量必须由新不变量取代并在决策记录里列出对应关系。
 
 ## 8. 每一步的执行协议

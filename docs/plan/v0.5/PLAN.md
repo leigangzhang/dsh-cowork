@@ -117,7 +117,7 @@ docs/
 ├─ plan/         README.md（指明当前版本）· v0.1/ … v0.7/（PLAN.md · contract.md · design/ · handoff/）
 └─ postmortem/
 .agents/
-├─ skills/       client-ui-ux 吸收 docs/ui/ 与 cowork-ui.md；write-docs 吸收 plain-language.md
+├─ skills/       client-ui-write / client-ui-review 吸收 docs/ui/ 与 cowork-ui.md；write-docs 吸收 plain-language.md
 ├─ notes/
 └─ orchestration/  profiles/ · dispatcher.md · stages/TEMPLATE.md
 ```
@@ -130,7 +130,7 @@ docs/
 
 | 步骤 | 内容 | 依赖 | 波次 |
 |---|---|---|---|
-| K1 | `docs/` 重组：`plan/v0.x/`、`subsystems/`、`architecture.md`；UI 细则移进 `client-ui-ux`；`kinds.json`、`publish.json`、`tools/workflow.json`、不变量目录与 Agent Note 里的路径同步；引入 `contract` 类型；D3（随 K8，见 §2.2） | — | 0 |
+| K1 | `docs/` 重组：`plan/v0.x/`、`subsystems/`、`architecture.md`；UI 细则移进 UI 技能（K2 拆成 `client-ui-write` / `client-ui-review`）；`kinds.json`、`publish.json`、`tools/workflow.json`、不变量目录与 Agent Note 里的路径同步；引入 `contract` 类型；D3（随 K8，见 §2.2） | — | 0 |
 | K2 | 入口重写：根 `AGENTS.md`、`README.md`、`docs/README.md`；新建 `src/AGENTS.md`、`tests/AGENTS.md`；预算写进检查 | K1 | 0 |
 | K3 | `agent-teams.md` 按单会话、调度会话、AgentTeam 重写；runbook 与 `github-workflow.md` §4.0 并入；写定 30 万 / 40 万 | K1 | 0 |
 | K4 | 编排资产进仓：`.agents/orchestration/`、`scripts/orchestration/`（`apply-profile.mjs`、`event-watch.mjs`、`dsh-orch.mjs`）；阶段模板含预先授权与固定顺序；安装目标为 web profile | K3 | 0 |

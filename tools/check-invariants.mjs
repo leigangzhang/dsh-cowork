@@ -22,6 +22,7 @@ import {
   iterFiles,
   listChecks,
   loadConfig,
+  localLinkTargets,
   patternMatches,
   runChecks,
   selectChecks,
@@ -288,9 +289,20 @@ function missingReadmePointers(readme) {
 function missingIndexPointers(index) {
   const errors = []
   for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', 'plan/v0.2/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
-    if (!index.includes(token)) errors.push(`docs/README.md is missing pointer: ${token}`)
+    if (!hasIndexPointer(index, token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
+}
+
+/** True when the index names a home literally or links to it from docs/README.md. */
+function hasIndexPointer(index, token) {
+  if (index.includes(token)) return true
+  const candidates = [token, token.startsWith('docs/') ? token : `docs/${token}`]
+  const paths = localLinkTargets(index, 'docs/README.md').map((link) => link.path)
+  return paths.some((path) => candidates.some((candidate) => {
+    const prefix = candidate.endsWith('/') ? candidate : `${candidate}/`
+    return path === candidate || path.startsWith(prefix)
+  }))
 }
 
 /** Skill directory presence and per-directory SKILL.md presence. */
@@ -1249,6 +1261,32 @@ function staleNameSelfTestCases() {
   ]
 }
 
+/** The index pointer rule still rejects a home the index does not name. */
+function pointerSelfTestCases() {
+  return [
+    { name: 'index pointer: an unrelated link is red', fail: () => !hasIndexPointer('[Other](glossary.md)', 'docs/plan/README.md') },
+    { name: 'index pointer: a link to the wrong file is red', fail: () => !hasIndexPointer('[Version](plan/PLAN.md)', 'docs/plan/README.md') },
+  ]
+}
+
+/** The index pointer rule accepts a literal home and a link resolved from docs/. */
+function pointerAcceptanceSelfTest() {
+  const accepted = [
+    ['a literal home', '`docs/plan/README.md`', 'docs/plan/README.md'],
+    ['a resolved relative link', '[Version](plan/README.md)', 'docs/plan/README.md'],
+    ['a resolved directory link', '[Subsystems](subsystems/README.md)', 'docs/subsystems/'],
+  ]
+  let failed = 0
+  for (const [label, text, token] of accepted) {
+    if (!hasIndexPointer(text, token)) {
+      console.error(`self-test failed: index pointer rejected ${label}`)
+      failed += 1
+    }
+  }
+  if (failed === 0) console.log('PASS index-pointer: literal and resolved homes accepted')
+  return failed === 0
+}
+
 function projectSelfTest() {
   const cases = [
     ...e2eSelfTestCases(),
@@ -1262,8 +1300,11 @@ function projectSelfTest() {
     ...toolOwnershipSelfTestCases(),
     ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
+    ...pointerSelfTestCases(),
   ]
-  return runProjectSelfTestCases(cases)
+  const casesOk = runProjectSelfTestCases(cases)
+  const pointerOk = pointerAcceptanceSelfTest()
+  return casesOk && pointerOk
 }
 
 /** Run the project-rule cases plus the hygiene controls, reporting every red miss. */

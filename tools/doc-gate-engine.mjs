@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
 
 export const SUPPORTED_KINDS = [
   'budget',
@@ -201,19 +201,33 @@ export function checkForbiddenRegex(rootDir, check) {
   return violations
 }
 
+/**
+ * Local link targets in Markdown text, resolved from the linking file.
+ *
+ * @param {string} text Markdown text.
+ * @param {string} fromRel Repo-relative path of the file the links appear in.
+ * @returns {{ target: string, path: string }[]} Raw targets and repo-relative paths.
+ */
+export function localLinkTargets(text, fromRel) {
+  const targets = []
+  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
+    let target = match[1].trim()
+    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
+    else target = target.split(/\s+/)[0]
+    const pathPart = target.split('#')[0].split('?')[0]
+    if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
+    let decoded = pathPart
+    try { decoded = decodeURIComponent(pathPart) } catch {}
+    targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
+  }
+  return targets
+}
+
 export function checkLinkTarget(rootDir, check) {
   const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
-    const base = dirname(resolve(rootDir, rel))
-    for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-      let target = match[1].trim()
-      if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
-      else target = target.split(/\s+/)[0]
-      const pathPart = target.split('#')[0].split('?')[0]
-      if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
-      let decoded = pathPart
-      try { decoded = decodeURIComponent(pathPart) } catch {}
-      if (!existsSync(resolve(base, decoded))) violations.push(`${rel}: link target does not exist: ${target}`)
+    for (const link of localLinkTargets(text, rel)) {
+      if (!existsSync(resolve(rootDir, link.path))) violations.push(`${rel}: link target does not exist: ${link.target}`)
     }
   }
   return violations
@@ -343,7 +357,7 @@ function removedDirectoryProblem(rel) {
     return `${rel} uses a removed record directory; use docs/plan/v*/handoff/`
   }
   if (rel.startsWith('docs/design/') || rel.startsWith('docs/ui/')) {
-    return `${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-ux/references/`
+    return `${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-write/references/`
   }
   if (rel.startsWith('docs/discussion/')) {
     return `${rel} is a discussion working file; keep it under .dsh-cowork/discussion/`
@@ -410,17 +424,7 @@ export function checkIndexReachable(rootDir, check) {
   const indexPath = resolve(rootDir, check.index)
   if (!existsSync(indexPath)) throw new Error(`check ${check.id}: index not found: ${check.index}`)
   const text = readFileSync(indexPath, 'utf8')
-  const linked = new Set()
-  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-    let target = match[1].trim()
-    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
-    else target = target.split(/\s+/)[0]
-    const pathPart = target.split('#')[0].split('?')[0]
-    if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
-    let decoded = pathPart
-    try { decoded = decodeURIComponent(pathPart) } catch {}
-    linked.add(relative(rootDir, resolve(dirname(indexPath), decoded)).split(sep).join('/'))
-  }
+  const linked = new Set(localLinkTargets(text, check.index).map((link) => link.path))
 
   const required = new Set()
   if (check.manifest) {

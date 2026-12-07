@@ -251,7 +251,27 @@
         "AGENTS.md"
       ],
       "maxLines": 120,
-      "why": "Always-loaded context is a budget, not a dumping ground. This root file is capped at 120 lines; directory-bound rules move into that directory's own AGENTS.md."
+      "maxWords": 1200,
+      "why": "Always-loaded context is a budget, not a dumping ground. The root file is capped at 120 lines and 1,200 words; directory-bound rules move into that directory's own AGENTS.md."
+    },
+    {
+      "id": "directory-rules-budget",
+      "kind": "budget",
+      "patterns": [
+        "src/AGENTS.md",
+        "tests/AGENTS.md"
+      ],
+      "maxWords": 600,
+      "why": "Directory rules load on entering the directory, so each is capped at 600 words; anything that holds everywhere belongs in the root AGENTS.md."
+    },
+    {
+      "id": "architecture-budget",
+      "kind": "budget",
+      "patterns": [
+        "docs/architecture.md"
+      ],
+      "maxWords": 2400,
+      "why": "The cross-subsystem map is read before changing src/; it stays a map, so a subsystem's full reference belongs in docs/subsystems/."
     },
     {
       "id": "docs-policy",
@@ -279,8 +299,8 @@
       "patterns": [
         "docs/AGENTS.md"
       ],
-      "maxWords": 2000,
-      "why": "The documentation standard is standing context, so it is a word budget. Relocate, then condense, then raise the number and say why. The postmortem directory table E12 added brings the file to 1847 words; 2000 keeps that table's margin without weakening the rule."
+      "maxWords": 1430,
+      "why": "The documentation standard is directory-loaded context, so it is a word budget. Relocate, then condense, then raise the number and say why. The kept rules fit 1,430 words; the numbers themselves live in these budget checks."
     },
     {
       "id": "testing-policy",
@@ -496,8 +516,10 @@
       "id": "ui-system-host-neutral",
       "kind": "forbidden-regex",
       "patterns": [
-        ".agents/skills/client-ui-ux/*.md",
-        ".agents/skills/client-ui-ux/references/*.md",
+        ".agents/skills/client-ui-write/*.md",
+        ".agents/skills/client-ui-write/references/*.md",
+        ".agents/skills/client-ui-review/*.md",
+        ".agents/skills/client-ui-review/references/*.md",
         ".agents/skills/responsive-ui/*.md"
       ],
       "regex": [
@@ -514,7 +536,7 @@
       ],
       "why": "The reusable UI design rules and their skills stay independent of the runtime and of the one-off replication history; the product-facts reference (cowork-ui.md) intentionally names the runtime tokens and theme binding, and archived records have separate homes.",
       "exclude": [
-        ".agents/skills/client-ui-ux/references/cowork-ui.md"
+        ".agents/skills/client-ui-write/references/cowork-ui.md"
       ]
     },
     {

@@ -15,6 +15,14 @@
       "reason": "standing orders for an agent editing this repository; the reader-facing rules live in README.md and docs/"
     },
     {
+      "pattern": "src/AGENTS.md",
+      "reason": "directory-bound standing rules for code changes: layering, effects, config, error ownership and code health; loaded only under src/, not user-facing guidance"
+    },
+    {
+      "pattern": "tests/AGENTS.md",
+      "reason": "directory-bound standing rules for tests: behavior assertions, coverage ownership, determinism, negative controls and the source/artifact plane split; loaded only under tests/"
+    },
+    {
       "pattern": "docs/architecture.md",
       "reason": "cross-subsystem behavior map for contributors: composition, lifecycle, extension points, and where new behavior goes; internal orientation, not user-facing guidance"
     },
@@ -99,8 +107,12 @@
       "reason": "agent-loaded writing procedures; the host injects the catalog, nobody browses these as pages"
     },
     {
-      "pattern": ".agents/skills/client-ui-ux/references/*",
-      "reason": "UI design-system rules, review cases, and product UI facts loaded by the client-ui-ux skill; internal guidance for contributors, not a user-facing guide"
+      "pattern": ".agents/skills/client-ui-write/references/*",
+      "reason": "UI design rules and product UI facts loaded by the client-ui-write skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/client-ui-review/references/*",
+      "reason": "UI review method and judgment cases loaded by the client-ui-review skill; internal guidance for contributors, not a user-facing guide"
     },
     {
       "pattern": ".agents/skills/prose-standard/references/examples.md",

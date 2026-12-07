@@ -14,8 +14,8 @@ Status: result（2026-11-28 补齐；M0 交付记录。规则本体见 [design-b
 |---|---|
 | 设计源地图、四界面 as-is、截图口径、G1–G8 缺口 | [design-baseline.md](./UI_REPLICATION_DESIGN_BASELINE_HANDOFF.md) |
 | 四个子计划（M1–M4 的规则归属） | [token-mapping.md](./UI_REPLICATION_TOKEN_MAPPING_HANDOFF.md) · [components.md](./UI_REPLICATION_COMPONENTS_HANDOFF.md) · [style-guard.md](./UI_REPLICATION_STYLE_GUARD_HANDOFF.md) · [review-acceptance.md](./UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md) |
-| 当前 UI 事实页 | [docs/ui.md](../../../../../.agents/skills/client-ui-ux/references/cowork-ui.md) |
-| 改 UI 的执行流程 | [ui SKILL.md](../../../../../.agents/skills/client-ui-ux/SKILL.md) |
+| 当前 UI 事实页 | [docs/ui.md](../../../../../.agents/skills/client-ui-write/references/cowork-ui.md) |
+| 改 UI 的执行流程 | [ui SKILL.md](../../../../../.agents/skills/client-ui-write/SKILL.md) |
 | 注册 | [docs/README.md](../../design/README.md) · [tools/kinds.json](../../../../../tools/kinds.json) · [tools/publish.json](../../../../../tools/publish.json) · [.agents/skills/README.md](../../../../../.agents/skills/README.md) · [docs/plan/README.md](../../../README.md) · [docs/plan/v0.2/design/README.md](../../design/README.md) |
 | 该提交引入的 E2E 证据重录 | `tests/e2e/evidence/0.2.0.json`（V3 已删除该旧证据文件） |
 
