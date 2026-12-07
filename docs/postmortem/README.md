@@ -18,14 +18,14 @@
 |---|---|---|
 | 为什么这样选、放弃了什么 | [决策记录](../../.agents/notes/README.md) | 失败的机制与护栏 |
 | 不修但要让后续看见的问题 | [KNOWN_ISSUES](../KNOWN_ISSUES.md) | 完整时间线 |
-| 一次交付的交接与验收 | [handoff 索引](../handoff/README.md) | 复盘记录 |
+| 一次交付的交接与验收 | [handoff 索引](../plan/README.md) | 复盘记录 |
 | 一次失败的机制、护栏与教训 | 本目录 | 当前规则（写回上表各处） |
 
 ## 怎么新增一条
 
 1. 按 [failure-triage](../../.agents/skills/failure-triage/SKILL.md) 得到分类结论与最小复现，或明确写出复现限制。
 2. 复制 [TEMPLATE.md](TEMPLATE.md) 为 `NNNN-<kebab-title>.md`，四位编号按现有记录递增；保留七个小节标题并填入真实内容，`postmortem-template` 检查（见 [tools/workflow.json](../../tools/workflow.json)）要求每节正文非空。
-3. 在 [docs/kinds.json](../kinds.json) 为 `docs/postmortem/*.md` 增加 `record` 登记（排除本页与模板），并把本条记录加入下表。
+3. 在 [tools/kinds.json](../../tools/kinds.json) 为 `docs/postmortem/*.md` 增加 `record` 登记（排除本页与模板），并把本条记录加入下表。
 4. 在同一个改动里加上它要求的护栏：测试、检查、规则条目或链接。
 
 ## 记录
@@ -33,4 +33,4 @@
 | # | 标题 | 状态 |
 |---|---|---|
 
-尚无记录；本步只登记家族与模板（[PLAN-V0.4 §7 E12](../PLAN-V0.4.md#e12-复盘与失败分类)）。
+尚无记录；本步只登记家族与模板（[PLAN-V0.4 §7 E12](../plan/v0.4/PLAN.md#e12-复盘与失败分类)）。

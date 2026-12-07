@@ -90,7 +90,7 @@ function payloadOf(kind) {
         ],
       }
     case 'plan':
-      return { planPath: 'docs/design/plan.md', planTitle: '把弹窗验证固化成留档' }
+      return { planPath: 'docs/plan/v0.2/design/plan.md', planTitle: '把弹窗验证固化成留档' }
     default:
       throw new Error(`unknown kind ${kind}`)
   }

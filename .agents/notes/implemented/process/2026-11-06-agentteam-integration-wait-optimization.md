@@ -49,6 +49,6 @@ M3 的主会话 + 5 个 AgentTeams 子会话里，verifier 有 **1,080.3s** 在�
 ## Testing
 
 - [W1] AGENTS.md 的 `## AgentTeams` 段存在，链接规则文档，并写明 `verification` 依赖 `integration-ready`、禁止 10s 轮询 — `context-rules`
-- [W2] 规则文档在 `docs/publish.json` 中被分类为 internal，且包含 R1–R7、DAG 模板与指标目标 — `publication`
+- [W2] 规则文档在 `tools/publish.json` 中被分类为 internal，且包含 R1–R7、DAG 模板与指标目标 — `publication`
 - [W3] 规则明确区分 `integration-ready` 构建门禁与质量模式的 `integration` 任务 — `decisions`
 - [W4] 下一个 AgentTeams 收口的 verifier 等待、marker 等待、失败 E2E 次数有记录并可对照基线 — `decisions`（下一次运行前 unpinned；当前没有自动化检查能证明团队实际遵守流程，收口报告是证据）

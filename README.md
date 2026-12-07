@@ -24,7 +24,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 主题按阻塞 / 运行中 / 空闲 / 已解决分组。
 - 点击主题卡进入对应会话；`⋯` 菜单提供归档或恢复。
 
-<img src="docs/design/topic/assets/topic-demo.png" alt="主会话左侧展示事件记录，右侧主题列表按阻塞、运行中、空闲、已解决分组" width="760">
+<img src="docs/plan/v0.2/design/topic/assets/topic-demo.png" alt="主会话左侧展示事件记录，右侧主题列表按阻塞、运行中、空闲、已解决分组" width="760">
 
 *图 1：主题页设计演示。左侧是会话记录，右侧主题列表负责导航和状态概览。*
 
@@ -36,7 +36,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 自动评审结果只是会话记录，不混进“需要你处理”的计数。
 - 宽侧栏显示主题列表和收件箱；窄侧栏改为面板内全宽收件箱。
 
-<img src="docs/design/inbox/assets/topic-reminder-demo.png" alt="主题列表右侧的请求收件箱，包含待审核、待审批、待确认请求和对应行动按钮" width="760">
+<img src="docs/plan/v0.2/design/inbox/assets/topic-reminder-demo.png" alt="主题列表右侧的请求收件箱，包含待审核、待审批、待确认请求和对应行动按钮" width="760">
 
 *图 2：收件箱设计演示。待处理请求和主题上下文放在同一屏，减少切换。*
 
@@ -57,7 +57,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - HTML 页面支持静态和交互沙箱预览。
 - 查看器在会话区的「Cowork」标签打开，可以随时切回对话。
 
-<img src="docs/design/work-item/assets/work-item-demo.png" alt="工作项查看器展示 Markdown 正文、批注栏、附件和右侧工作项列表" width="760">
+<img src="docs/plan/v0.2/design/work-item/assets/work-item-demo.png" alt="工作项查看器展示 Markdown 正文、批注栏、附件和右侧工作项列表" width="760">
 
 *图 3：工作项查看器设计演示。正文、批注、附件和版本信息在同一个工作区里。*
 
@@ -69,7 +69,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 事件关联主题、工作项或评审请求，可以回到来源。
 - 已发生的事件不编辑、不删除，作为项目审计链保留。
 
-<img src="docs/design/artifact-studio/assets/activity-demo.png" alt="活动记录设计演示，展示按天分组的只读事件时间线和资料库" width="760">
+<img src="docs/plan/v0.2/design/artifact-studio/assets/activity-demo.png" alt="活动记录设计演示，展示按天分组的只读事件时间线和资料库" width="760">
 
 *图 4：活动记录设计演示（待实现）。计划用只读时间线保留项目事件和来源。*
 
@@ -82,7 +82,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 规则与技能：项目规则、会话规则、内置技能和用户上传技能。
 - 决策全文仍由资料库承载，记忆页只保留摘要和链接。
 
-<img src="docs/design/memory/assets/memory-demo.png" alt="项目记忆设计演示，展示用户记忆、项目记忆、规则和技能的汇总与详情" width="760">
+<img src="docs/plan/v0.2/design/memory/assets/memory-demo.png" alt="项目记忆设计演示，展示用户记忆、项目记忆、规则和技能的汇总与详情" width="760">
 
 *图 5：项目记忆设计演示（待实现）。计划把长期上下文和项目规则集中到一个页面。*
 
@@ -179,8 +179,8 @@ dsh plugin --profile web remove dsh-project-cowork
 
 | 想了解 | 看这里 |
 |---|---|
-| 当前产品范围、架构和阶段验收 | [PLAN-V0.2](docs/PLAN-V0.2.md)；V0.1 历史见 [PLAN](docs/PLAN.md) |
-| 需求如何路由、评审和合并 | [routing.md](docs/routing.md)、[context.md](docs/context.md) |
+| 当前产品范围、架构和阶段验收 | [V0.2 计划](./docs/plan/v0.2/PLAN.md)；V0.1 历史见 [PLAN](./docs/plan/v0.1/PLAN.md) |
+| 需求如何路由、评审和合并 | [routing.md](docs/subsystems/routing.md)、[context.md](docs/subsystems/context.md) |
 | 从源码搭建、构建和本地 link 安装 | [development.md](docs/development.md) |
 | 测试分层与验证证据 | [testing.md](docs/testing.md) |
 | 仍保留的限制和重估条件 | [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) |

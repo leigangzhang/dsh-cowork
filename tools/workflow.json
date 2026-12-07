@@ -122,7 +122,7 @@
     {
       "name": "publication",
       "patterns": [
-        "docs/publish.json",
+        "tools/publish.json",
         "docs/**/*.md",
         "README.md"
       ],
@@ -130,7 +130,7 @@
         "npm run check",
         "read the changed document as its reader: does its kind, budget, and publication class still match its content?"
       ],
-      "why": "A file existing is not a file shipping. Every Markdown file must be classified exactly once in docs/publish.json; documentation edits are behaviour changes for the next reader and the next agent."
+      "why": "A file existing is not a file shipping. Every Markdown file must be classified exactly once in tools/publish.json; documentation edits are behaviour changes for the next reader and the next agent."
     },
     {
       "name": "workflow",
@@ -348,7 +348,7 @@
       "id": "plain-language-sections",
       "kind": "required-sections",
       "patterns": [
-        "docs/plain-language.md"
+        ".agents/skills/write-docs/references/plain-language.md"
       ],
       "sections": [
         "## How to use this table",
@@ -362,7 +362,7 @@
       "kind": "budget",
       "patterns": [
         "docs/glossary.md",
-        "docs/plain-language.md"
+        ".agents/skills/write-docs/references/plain-language.md"
       ],
       "maxWords": 1500,
       "why": "Reference pages are looked up, not read whole, so each carries a ceiling."
@@ -372,7 +372,7 @@
       "kind": "forbidden-regex",
       "patterns": [
         "docs/glossary.md",
-        "docs/plain-language.md"
+        ".agents/skills/write-docs/references/plain-language.md"
       ],
       "regex": [
         "^### .*[^\\x00-\\x7F]"
@@ -403,12 +403,24 @@
       "why": "A skill is loaded by its description, so the description must open with a load trigger rather than a summary of the skill's contents."
     },
     {
+      "id": "contract-sections",
+      "kind": "required-sections",
+      "patterns": [
+        "docs/plan/v*/contract.md"
+      ],
+      "sections": [
+        "## 契约"
+      ],
+      "minBodyLines": 1,
+      "why": "A version contract is a lookup surface for what that version must hold; without one declared contract section it is prose with no invariant to check."
+    },
+    {
       "id": "publish-manifest",
       "kind": "publish-manifest",
       "patterns": [
         "*.md"
       ],
-      "manifest": "docs/publish.json",
+      "manifest": "tools/publish.json",
       "why": "Every document is deliberately public or internal; an unclassified file is a silent omission, and a public entry with no file behind it is a broken promise."
     },
     {
@@ -484,7 +496,6 @@
       "id": "ui-system-host-neutral",
       "kind": "forbidden-regex",
       "patterns": [
-        "docs/ui/*.md",
         ".agents/skills/client-ui-ux/*.md",
         ".agents/skills/client-ui-ux/references/*.md",
         ".agents/skills/responsive-ui/*.md"
@@ -501,21 +512,24 @@
         "\\bDSH\\b",
         "dsh-client"
       ],
-      "why": "The reusable UI design system and its skills must stay independent of the runtime and of the one-off replication history; product integration facts and archived records have separate homes."
+      "why": "The reusable UI design rules and their skills stay independent of the runtime and of the one-off replication history; the product-facts reference (cowork-ui.md) intentionally names the runtime tokens and theme binding, and archived records have separate homes.",
+      "exclude": [
+        ".agents/skills/client-ui-ux/references/cowork-ui.md"
+      ]
     },
     {
       "id": "docs-layout",
       "kind": "docs-layout",
       "patterns": [
-        "docs/**/*"
+        "docs/**"
       ],
-      "why": "Handoff, result, and reconnaissance records live together in docs/handoff/; design records stay under docs/design/<feature>/; raw discussion and superseded design versions stay out of git."
+      "why": "Handoff, result, and reconnaissance records live under docs/plan/v*/handoff/; design records live under docs/plan/v*/design/<feature>/; the docs root holds no records; raw discussion and superseded design versions stay out of git."
     },
     {
       "id": "design-assets",
       "kind": "design-assets",
       "patterns": [
-        "docs/design/**/*.html"
+        "docs/plan/*/design/**/*.html"
       ],
       "why": "A committed design template is only usable when every local HTML dependency and referenced image still resolves after the discussion working files are removed."
     },
@@ -526,7 +540,7 @@
         "docs/README.md"
       ],
       "index": "docs/README.md",
-      "manifest": "docs/publish.json",
+      "manifest": "tools/publish.json",
       "rootPatterns": [
         "docs/*.md"
       ],
@@ -542,7 +556,7 @@
       "patterns": [
         "*.md"
       ],
-      "manifest": "docs/kinds.json",
+      "manifest": "tools/kinds.json",
       "declaredIn": "tools/workflow.json",
       "why": "Each Markdown file gets exactly one declared kind, and every assignment that claims a fixed skeleton points at a declared required-sections check."
     },
@@ -570,7 +584,7 @@
       "id": "engineering-handoff-merge-order",
       "kind": "required-sections",
       "patterns": [
-        "docs/handoff/ENGINEERING_E*_HANDOFF.md"
+        "docs/plan/*/handoff/ENGINEERING_E*_HANDOFF.md"
       ],
       "sections": [
         "## 并行与合并顺序"
@@ -582,7 +596,7 @@
       "id": "engineering-result-metrics",
       "kind": "required-sections",
       "patterns": [
-        "docs/handoff/ENGINEERING_E*_RESULT.md"
+        "docs/plan/*/handoff/ENGINEERING_E*_RESULT.md"
       ],
       "sections": [
         "## 交付度量"

@@ -8,7 +8,7 @@ Class: architecture
 
 [src/domains/routing/routing.ts](../../../../src/domains/routing/routing.ts) 的第 1 层（会话局部性）会在没有显式 `topicId` 时，直接复用 `focusTopicId`；没有焦点时，再复用 `lastRouteTopicId`。只要该主题是 `active` 或 `idle`，并且需求里没有「新建」一类的字样，就会复用，完全不看需求内容。[src/tools/route.ts](../../../../src/tools/route.ts) 在做出复用决定的同时就把需求投递给了主题，投递之后无法撤回。
 
-2026-11-30 的真实宿主测试（[侦察记录](../../../../docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L1）中：
+2026-11-30 的真实宿主测试（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L1）中：
 
 - 第二条需求「写 `tools/wordcount.py`」与上一条「做静态主页」毫无关系，却按 `last-route` 被投给了主页主题；
 - 主页主题照做，建了工作项；master 事后又新建主题，两个分支实现了同一个文件。

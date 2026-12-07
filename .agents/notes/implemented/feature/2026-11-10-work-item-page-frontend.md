@@ -34,7 +34,7 @@ Class: feature
 
 ## Consequences
 
-阶段 0–4 与 demo 对齐批次 A/B 已交付（详见 [WORK_ITEM_RESULT](../../../../docs/handoff/WORK_ITEM_RESULT.md)）：右栏标签与列表、主区域查看器、Markdown 逐行批注、CodeMirror 编辑与 409 合并、投递状态、附件、图表/画布/HTML 查看器、头部面包屑/版本/打开/导出与评论筛选。阶段 5 的窄屏/键盘/空错态/性能/包体收口与真实模型 E2E 仍待做。
+阶段 0–4 与 demo 对齐批次 A/B 已交付（详见 [WORK_ITEM_RESULT](../../../../docs/plan/v0.2/handoff/WORK_ITEM_RESULT.md)）：右栏标签与列表、主区域查看器、Markdown 逐行批注、CodeMirror 编辑与 409 合并、投递状态、附件、图表/画布/HTML 查看器、头部面包屑/版本/打开/导出与评论筛选。阶段 5 的窄屏/键盘/空错态/性能/包体收口与真实模型 E2E 仍待做。
 
 代价与已知限制：
 

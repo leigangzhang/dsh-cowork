@@ -36,7 +36,7 @@ test('the port aborts a hung host call after its timeout signal', async () => {
       return undefined
     },
   }, 25)
-  await port('/repo/docs/PLAN.md')
+  await port('/repo/docs/plan/v0.1/PLAN.md')
   assert.equal(captured.aborted, false)
   await new Promise((resolve) => setTimeout(resolve, 60))
   assert.equal(captured.aborted, true, 'AbortSignal.timeout aborts without blocking the port')
@@ -44,17 +44,17 @@ test('the port aborts a hung host call after its timeout signal', async () => {
 
 test('a missing host method and a rejected native open are reported, not swallowed', async () => {
   const missing = createOpenWorkspacePathPort(undefined)
-  await assert.rejects(missing('/repo/docs/PLAN.md'), (error) => error.code === 'artifact/open-unsupported' && /exposes no openWorkspacePath/.test(error.message))
+  await assert.rejects(missing('/repo/docs/plan/v0.1/PLAN.md'), (error) => error.code === 'artifact/open-unsupported' && /exposes no openWorkspacePath/.test(error.message))
 
   const blank = createOpenWorkspacePathPort({})
-  await assert.rejects(blank('/repo/docs/PLAN.md'), (error) => error.code === 'artifact/open-unsupported')
+  await assert.rejects(blank('/repo/docs/plan/v0.1/PLAN.md'), (error) => error.code === 'artifact/open-unsupported')
 
   const refused = createOpenWorkspacePathPort({
     async openWorkspacePath() {
       throw new Error('no desktop session')
     },
   })
-  await assert.rejects(refused('/repo/docs/PLAN.md'), /no desktop session/)
+  await assert.rejects(refused('/repo/docs/plan/v0.1/PLAN.md'), /no desktop session/)
 })
 
 test('the port forwards the action the inbox route asks for', async () => {

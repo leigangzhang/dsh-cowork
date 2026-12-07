@@ -103,4 +103,4 @@ V7 把浏览器旅程变成命名检查与可复核证据，不修复产品行�
 - [A5] `ui` reach 的每个不变量至少一条 `browser:` 证据；`release.json` 包含 browser 行，`npm run verify:evidence` 通过 — `tests/acceptance/invariants.json`、`tests/acceptance/evidence/release.json`、`tools/invariant-checks.mjs` — `release-evidence`
 - [A6] 页面错误、缺 Chromium、缺宿主、未命名 check 都使 lane 红；`DSH_BROWSER_STRICT=1` 下无 skip — `scripts/evidence/browser-panel.mjs`、`npm run test:browser` — `browser`
 - [A7] `npm run build`、`npm run test:browser`、`npm run test:coverage:layered -- --base <verified-base>` 通过，页面错误为 0 — `npm run test:browser`、`npm run test:coverage:layered` — `tests`
-- [A8] 结果文档、决策记录迁移与索引更新；`change-scope` 不含 `src/**` — `docs/handoff/VERIFICATION_V7_RESULT.md`、本文件、`npm run change-scope` — `plan-docs`
+- [A8] 结果文档、决策记录迁移与索引更新；`change-scope` 不含 `src/**` — `docs/plan/v0.3/handoff/VERIFICATION_V7_RESULT.md`、本文件、`npm run change-scope` — `plan-docs`

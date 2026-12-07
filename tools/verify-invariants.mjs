@@ -184,8 +184,8 @@ function contractProblems() {
 
 /** Run the recon-finding disposition contract against the real corpus. */
 function reconProblems(catalog) {
-  const reconDocs = walk(join(root, 'docs/handoff'))
-    .filter((rel) => rel.endsWith('_RECON.md'))
+  const reconDocs = walk(join(root, 'docs/plan'))
+    .filter((rel) => rel.includes('/handoff/') && rel.endsWith('_RECON.md'))
     .map((rel) => ({ path: rel, text: read(rel) }))
   return reconDispositionProblems({
     reconDocs,

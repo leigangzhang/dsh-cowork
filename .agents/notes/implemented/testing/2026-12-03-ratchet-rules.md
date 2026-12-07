@@ -36,7 +36,7 @@ V0.3 的 `INV-PERF-1` 把 overview/inbox 的 p95 目标定在 1000/1500 ms，而
 
 - 任何 latency target 超过 baseline × 3 的目录改动都变红，直到新决策记录附三次同环境测量后提高上限；baseline 下调同样需要三次测量。
 - browser floor 的下调或新增低 floor 现在必须有匹配的 debt 条目和退出条件；只有源文件删除才能删除 floor。`npm run check` 在每个改动上执行静态 half，diff half 供 review 与 heavy lane 使用。
-- 本步没有落地 coverage-floor-ratchet 提案的 A3–A5（`coverage:gaps` 口径 fixture、workflow/docs 登记、heavy lane 与 PR 证据模板）：这些路径分别属于 E3/E5/文档写域，提案因此留在 `proposed/`，在 `docs/handoff/ENGINEERING_E8_RESULT.md` 列明。
+- 本步没有落地 coverage-floor-ratchet 提案的 A3–A5（`coverage:gaps` 口径 fixture、workflow/docs 登记、heavy lane 与 PR 证据模板）：这些路径分别属于 E3/E5/文档写域，提案因此留在 `proposed/`，在 `docs/plan/v0.4/handoff/ENGINEERING_E8_RESULT.md` 列明。
 - 当实测 p95 接近新目标，或宿主补上某个 `host-boundary` 条目所指的能力时，重估本决策并删除对应 debt。
 
 ## Testing

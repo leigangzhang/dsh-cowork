@@ -50,7 +50,7 @@ Class: process
 ## Testing
 
 - [A1] `AGENTS.md` 保持 80 行以内，并在 `## AgentTeams` 段包含 R8/R9 浏览器条目 — `context-rules`
-- [A2] [docs/agent-teams.md](../../../../docs/agent-teams.md) 是项目规则唯一 home，`docs/publish.json` 对该路径恰好分类一次 — `publication`
+- [A2] [docs/agent-teams.md](../../../../docs/agent-teams.md) 是项目规则唯一 home，`tools/publish.json` 对该路径恰好分类一次 — `publication`
 - [A3] 项目规则包含 gate artifact、影响面扫描、批量 cleanup、delivery 任务和更新后的 DAG — `decisions`
 - [A4] `npm run check` 通过，`npm test` 通过 596/596 — `context-rules`, `publication`
 - [A5] web/desktop profile YAML 均可解析，各 8 个 profile，队长协议段 ≤240 字符，目标 reviewer 为 `verify-only` — `decisions`（部署配置在仓库外；本记录保存一次性 Ruby 校验结论，CI 覆盖标 unpinned）

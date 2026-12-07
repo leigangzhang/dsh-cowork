@@ -6,7 +6,7 @@ Class: architecture
 
 ## Problem
 
-三个预设的提示词（[src/platform/presets.ts](../../../../src/platform/presets.ts)）是手写的英文句子，与插件和宿主实际具备的能力之间没有任何机制保持一致。真实使用中出现了四类后果（[侦察记录](../../../../docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md)）：
+三个预设的提示词（[src/platform/presets.ts](../../../../src/platform/presets.ts)）是手写的英文句子，与插件和宿主实际具备的能力之间没有任何机制保持一致。真实使用中出现了四类后果（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md)）：
 
 - **承诺做不到的事（H3、L9）。** master 两次对用户说「结果回来后我再同步给你」「等它的 handoff 再决定」。但当前宿主没有通知通道：`NoopTopicNoticePort` 让所有通知停在 `pending`，master 不会被唤醒。而 `MASTER_PERSONA` 写着「Review verdicts still arrive as messages」，并要求用 `cowork_notices` 读取报告，让模型以为自己会被通知。
 - **叙述与事实不符（L9）。** master 说「那 4 个 topic 各自在跑」，实际只有 1 个；把用户手动归档说成「验收后被标记 resolved」。master 的上下文里没有权威的项目状态，只能凭记忆和推测。

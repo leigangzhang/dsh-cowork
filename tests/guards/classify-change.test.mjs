@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { classifyPaths, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
 
 test('docs-only classification is limited to docs and README', () => {
-  for (const path of ['docs/github-workflow.md', 'docs/design/flow.md', 'README.md']) {
+  for (const path of ['docs/github-workflow.md', 'docs/plan/v0.2/design/flow.md', 'README.md']) {
     assert.equal(isDocsOnlyPath(path), true, path)
   }
   for (const path of ['AGENTS.md', '.agents/skills/code-review/SKILL.md', 'src/app/apply.ts', 'tests/guards/x.test.mjs']) {

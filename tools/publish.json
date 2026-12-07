@@ -1,0 +1,134 @@
+{
+  "comment": "The only publication switch. Every Markdown file in the repository must match exactly one declaration. public entries name one file each, never a glob; internal entries may name a home and must state why the file stays in the repository.",
+  "public": [
+    "README.md",
+    "docs/README.md",
+    "docs/AGENTS.md",
+    "docs/glossary.md",
+    ".agents/skills/write-docs/references/plain-language.md",
+    "docs/testing.md",
+    "docs/subsystems/decision-and-handoff.md"
+  ],
+  "internal": [
+    {
+      "pattern": "AGENTS.md",
+      "reason": "standing orders for an agent editing this repository; the reader-facing rules live in README.md and docs/"
+    },
+    {
+      "pattern": "docs/architecture.md",
+      "reason": "cross-subsystem behavior map for contributors: composition, lifecycle, extension points, and where new behavior goes; internal orientation, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/plan/README.md",
+      "reason": "plan and record index: which version is current and where each version's plan, contract, design, and handoff records live; internal contributor history"
+    },
+    {
+      "pattern": "docs/plan/v0.1/PLAN.md",
+      "reason": "PLAN V0.1: product scope, architecture, milestones, and the M0–M4 completion record for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": "docs/plan/v0.2/PLAN.md",
+      "reason": "PLAN V0.2 (plugin 0.2.0): M6–M12 staged plan and acceptance for the topic-session model rewrite; V0.1 remains in docs/plan/v0.1/PLAN.md as the M0–M4 record"
+    },
+    {
+      "pattern": "docs/plan/v0.3/PLAN.md",
+      "reason": "PLAN V0.3: V1–V9 verification program, invariant contract, evidence lanes, and release gate; internal contributor plan, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/plan/v0.4/PLAN.md",
+      "reason": "PLAN V0.4: E1–E12 delivery-efficiency program — delivery protocol, single gate graph, evidence reuse, heavy tiering, and threshold ratchets; internal contributor plan, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/plan/v0.5/PLAN.md",
+      "reason": "PLAN V0.5: K1–K8 and C1–C6 cleanup of V0.4's exposed problems, the Agent instruction and orchestration rebuild, execution-point interception, and this version's acceptance; internal contributor plan, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/plan/v0.7/PLAN.md",
+      "reason": "PLAN V0.7: L0–L14 migration of the Super-Agent prototype from dsh-cowork-lab — PR split, gates, visual baselines, and prerequisites on V0.5/V0.6; internal contributor plan, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/plan/*/contract.md",
+      "reason": "per-version contracts: the invariants, process obligations, and journeys that version must hold and the lane that verifies each; internal contributor contract, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/plan/*/handoff/*",
+      "reason": "handoff, result, and reconnaissance records: delivery-time evidence and execution history, not current user guidance"
+    },
+    {
+      "pattern": "docs/plan/*/design/*",
+      "reason": "feature design records and their template assets produced by that version: internal design documents for contributors, not user-facing guides"
+    },
+    {
+      "pattern": "docs/subsystems/README.md",
+      "reason": "subsystem page index: current behavior homes for contributors, not user-facing guidance"
+    },
+    {
+      "pattern": "docs/subsystems/context.md",
+      "reason": "project-context subsystem reference: the shared .dsh-cowork disk surface, memory injection, handoff/notice ledgers, and session isolation; internal contributor reference"
+    },
+    {
+      "pattern": "docs/subsystems/routing.md",
+      "reason": "routing and topic-lifecycle subsystem reference: three-layer routing, side-effect order, state ownership, and failure handling; internal contributor reference"
+    },
+    {
+      "pattern": "docs/subsystems/topic.md",
+      "reason": "topic subsystem reference: vocabulary, data structures, lifecycle, and wiring for topic sessions; internal contributor reference"
+    },
+    {
+      "pattern": "docs/subsystems/work-item.md",
+      "reason": "work-item subsystem reference: vocabulary, data structures, isolation and merge lifecycle, and wiring; internal contributor reference"
+    },
+    {
+      "pattern": "docs/subsystems/inbox.md",
+      "reason": "inbox subsystem reference: vocabulary, notice ledger data structures, delivery paths, and wiring; internal contributor reference"
+    },
+    {
+      "pattern": "docs/subsystems/artifact.md",
+      "reason": "artifact subsystem reference: vocabulary, data structures, attachment and editing lifecycle, and wiring; internal contributor reference"
+    },
+    {
+      "pattern": ".agents/notes/*",
+      "reason": "decision records and their templates; internal history, not a guide"
+    },
+    {
+      "pattern": ".agents/skills/README.md",
+      "reason": "agent-loaded writing procedures and their index; the host injects the catalog, nobody browses these as pages"
+    },
+    {
+      "pattern": ".agents/skills/*/SKILL.md",
+      "reason": "agent-loaded writing procedures; the host injects the catalog, nobody browses these as pages"
+    },
+    {
+      "pattern": ".agents/skills/client-ui-ux/references/*",
+      "reason": "UI design-system rules, review cases, and product UI facts loaded by the client-ui-ux skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/prose-standard/references/examples.md",
+      "reason": "prose-standard calibration examples loaded by the writing skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": "docs/KNOWN_ISSUES.md",
+      "reason": "deferred and planned-away issue list for contributors: current status, ownership, and re-evaluation triggers; not a user-facing guide"
+    },
+    {
+      "pattern": "docs/agent-teams.md",
+      "reason": "Project-level AgentTeams rules: impact scanning, readiness as a task/event, fast contract tests before real E2E, one integration gate with bound artifact identity, executable reviewer policy, batched closeout, scoped E2E, delivery task and closeout metrics; internal guidance for captains and members, not a user-facing guide"
+    },
+    {
+      "pattern": "docs/github-workflow.md",
+      "reason": "maintainer and agent guide to the current branch-to-main GitHub flow, including hosted tests, independent review, evidence validation, remote ruleset settings, and local heavy-lane limits; not user-facing product guidance"
+    },
+    {
+      "pattern": "docs/heavy-run.md",
+      "reason": "maintainer runbook for the local heavy runner: automatic and manual triggers, head-bound result checks, derived-gate consumption, and rollback; not user-facing guidance"
+    },
+    {
+      "pattern": "docs/development.md",
+      "reason": "developer setup, build, and local link install; user-facing install steps live in README.md; release automation stays in the GitHub workflow"
+    },
+    {
+      "pattern": "docs/postmortem/*",
+      "reason": "复盘记录与模板是内部历史，不是用户指南"
+    }
+  ]
+}

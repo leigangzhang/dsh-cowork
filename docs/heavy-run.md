@@ -1,0 +1,135 @@
+# Heavy runner 运维手册
+
+本文回答 heavy 的触发方式、head-bound 结果如何进入 `gate-artifact`，以及失败时怎么排查和回滚。流程背景见 [pr-gate-flow.md](./plan/v0.2/design/github-flow/pr-gate-flow.md)。
+
+## 前提
+
+- heavy 有三个入口：同仓库 `agent/*` PR 的 CI 成功后由 `workflow_run` 自动触发，维护者给同仓库 PR 加 `heavy` label，或用 `workflow_dispatch` 手动触发。fork PR 永远跳过 self-hosted job。
+- workflow 在目标 `HEAD_SHA` 上发布 `heavy-gate` commit status 和 `heavy-gate-result` display check；`heavy-result.json` 记录 head、base、current main、diff SHA-256、porcelain、每个命令的退出码，以及观测性 coverage gap 报告的有界文本。
+- 结果 publisher、pre-run 身份记录和 docs-only classifier 都从本地 checkout 的 `refs/remotes/origin/main` 导出到临时目录后执行，不执行 PR checkout 里的同名脚本；PR checkout 只用于测试命令和 git 身份读取。
+- `gate-artifact` 现在是唯一 required context；docs-only PR 豁免 heavy，其他 PR 需要同 head 的 `heavy-gate` success 才能通过。
+- ruleset 仍不直接要求 `heavy-gate`。它是 `gate-artifact` 的输入，不是第二个 required check。
+- 新 commit 必须在新的 head 上重新产生结果；旧 status 不会自动迁移。
+- heavy 不继承 runner 用户的 npm registry 镜像：workflow 固定使用 `https://registry.npmjs.org`，并把 npm cache 放在 `$HOME/.cache/dsh-cowork/npm`。同一 runner 用户会复用 cache；新增依赖或首次冷装仍会下载。cache 超过 2 GiB 时会在下一次安装前清空。
+
+## 宿主矩阵：地板与最新
+
+heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
+
+| 角色 | 变量 | 含义 |
+|---|---|---|
+| `latest` | `DSH_BIN_LATEST`（缺省回退 `DSH_BIN`，再回退 `dsh`） | runner 上最新的宿主二进制 |
+| `floor` | `DSH_BIN_FLOOR`（必填，无回退） | 满足 `package.json` `engines.dsh`（当前 `>=0.2.1-rc.2`）的最低版本二进制 |
+
+- 地板车道（`host-smoke-floor`、`e2e-floor`）启动前跑一次矩阵预检：两个二进制都必须能报出版本；`floor` 的版本必须满足 `engines.dsh`，`latest` 不得低于 `floor`。`floor` 缺失、不可执行、版本不可解析或低于地板时，预检报出期望范围并以非零退出；`DSH_HOST_SMOKE_STRICT` / `DSH_E2E_STRICT` 关闭时只跳过并打印原因，graph 与 heavy workflow 都设为 strict。最新车道只解析自己的二进制，所以 PR 的 heavy 只依赖 `latest`（workflow 在 PR 合并前还拿不到新环境变量，这是它不能反过来阻塞自己的原因）。
+- 负向控制：把 `DSH_BIN_FLOOR` 指向低于地板或不可执行的二进制，再以 `DSH_HOST_ROLE=floor DSH_HOST_SMOKE_STRICT=1` 跑 `npm run test:host-smoke`，会以非零退出并报出 `expected >=0.2.1-rc.2 (package.json engines.dsh)`。
+- 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；其它车道（browser、budget、live）始终用 `latest`。
+- 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。
+- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）：矩阵机制与证据仍然成立，但无法证明新版本兼容；限制与发版前要求见 KNOWN_ISSUES KI-95。
+- 本地录制示例（路径按机器替换）：
+
+```sh
+export DSH_BIN_LATEST=/Users/ray/bin/dsh
+export DSH_BIN_FLOOR=/Users/ray/bin/dsh
+set -a; . ./.env; set +a
+node scripts/dev/heavy-lock.mjs -- npm run gates -- record
+```
+
+## 触发方式
+
+自动触发在 workflow 文件进入默认分支后才会生效；首次落地前用 `workflow_dispatch` 验证。
+
+给同仓库 PR 加标签：
+
+```sh
+gh pr edit <pr-number> --add-label heavy
+```
+
+手动触发：
+
+```sh
+gh workflow run heavy.yml \
+  --ref agent/<topic> \
+  -f repo_path="$HOME/Workspace/dsh-cowork"
+```
+
+`--ref` 决定手动运行的 `HEAD_SHA`。workflow 先从 `repo_path` 对应的 checkout fetch `refs/heads/*` 到 `refs/remotes/origin/*`，并记录 `refs/remotes/origin/main` 的 SHA；不传 `base` 时用这个 SHA 与 `HEAD_SHA` 的 merge-base，显式传 `-f base=<branch-or-sha>` 时在同一个 checkout 中解析成固定 SHA。`repo_path` 必须指向包含 `.git`、且 `origin` 指向仓库的本地 checkout；workflow 再从本地 clone 目标 head，不下载任何 action。这样自动触发的同仓库 PR head 不要求事先手工更新本地 checkout，base 也不会取到本地未刷新的 `main` 分支。
+
+publisher、pre-run 身份记录和 classifier 从 `refs/remotes/origin/main` 导出；workflow 会把实际使用的 `trusted_sha` 写进运行日志。没有从 PR checkout 选择可信脚本的入口。
+
+查看最近一次运行：
+
+```sh
+gh run list --workflow=heavy.yml --limit 5 \
+  --json databaseId,status,conclusion,headBranch,headSha,createdAt \
+  --jq '.[] | [.databaseId,.status,.conclusion,.headBranch,.headSha,.createdAt] | @tsv'
+```
+
+## 查看结果
+
+先取被测试的 head。自动（`workflow_run`）触发的 Heavy 记录在默认分支上，run 的 `head_sha` 是 `main`，不是 PR head；使用 PR 的测试 head（PR 未更新时等于 `gh pr view <pr-number> --json headRefOid --jq .headRefOid`）。label 触发和 `workflow_dispatch --ref <branch>` 的 run 先从 run 的 `head_sha` 直接匹配：
+
+```sh
+# label and workflow_dispatch --ref <branch> runs
+HEAD_SHA="$(gh api repos/leigangzhang/dsh-cowork/actions/runs/<database-id> --jq .head_sha)"
+gh api "repos/leigangzhang/dsh-cowork/commits/$HEAD_SHA/statuses" \
+  --jq '.[] | select(.context == "heavy-gate")
+    | {context, state, description, target_url, created_at}'
+gh api "repos/leigangzhang/dsh-cowork/commits/$HEAD_SHA/check-runs" \
+  --jq '.check_runs[] | select(.name == "heavy-gate-result")
+    | {name, app_id: .app.id, status, conclusion, output}'
+```
+
+`heavy-result.json` 在 runner workspace 中生成、被 `.gitignore` 忽略；workflow 的 `Show coverage evidence` 步骤会把内容打印到日志。不要提交这个文件，也不要把它当 release evidence。
+
+## PR 摘要与 gap 评论
+
+`Heavy Comment` workflow 在 `Heavy` 完成后触发，从受信任的 `main` checkout 运行 `scripts/ci/resolve-heavy-pr.mjs` 和 `scripts/ci/publish-heavy-comment.mjs`，持有 `pull-requests: write` 和 `actions: write`，不执行 PR 代码。
+
+自动 Heavy 由 `workflow_run` 触发，run 记录挂在默认分支上，`workflow_run.head_sha` 是 `main` 而不是 PR head。解析分两步：run 来自非默认分支且 head 能唯一匹配 open PR 时直接采用（label 触发和 `workflow_dispatch --ref <branch>`）；否则扫描 open PR 的当前 head，取 `heavy-gate` status 的 `target_url` 等于本次 Heavy run URL 的那个 PR 和 head。解析结果同时决定读取 `heavy-gate` status / `heavy-gate-result` 的 head 和 `Policy V2` 的 `pr_number`。
+
+发布步骤用 `<!-- heavy-gate-summary -->` marker 创建或原地更新一条摘要评论，内容包含 head、base、current main、diff SHA-256、worktree 状态、命令退出码、失败原因和 run 链接。heavy 在 layered coverage 之后以 observational 方式运行 `coverage:gaps`，把输出写到 `$RUNNER_TEMP/coverage-gaps.txt`；publisher 最多读取 64 KiB，清洗终端控制字符并限制为 12,000 字符 / 300 行后写入 `heavy-result.json` 的 `coverageGaps`。comment publisher 用 `<!-- coverage-gap-report -->` marker 创建或原地更新第二条评论，把报告放在足够长的 code fence 中；报告不可用时评论写明原因。两条评论都只用于审计和排查，不参与 `gate-artifact` 决策。
+
+无 open PR 或 docs-only 成功但没有 heavy 结果时跳过；heavy 测试失败也发摘要，如果 `heavy-gate-result` 已发布，也从该失败 check 的 summary 读取命令和 gap 数据发评论。在 publisher 发布 `heavy-gate` 之前就失败（refresh、checkout、base 解析）的自动 run 没有可反查的 status，不写摘要；`workflow_dispatch --ref <branch>` 仍按 head 直接解析并写失败摘要。发布后 workflow 用 `workflow_dispatch` 把 PR 号传给 `Policy V2`，由唯一 gate publisher 重算 required status；这个 gate 请求即使评论步骤失败也会尝试执行。
+
+## gate 如何消费结果
+
+`publish-gate.mjs` 读取 head 上最新的 `heavy-gate` status 和 `heavy-gate-result` 的 JSON summary，并验证：
+
+- status 是 `success`，summary 的 `result` 是 `pass`；
+- summary head 等于当前 PR head；
+- `porcelain` 为空、`clean: true`，所有 blocking 命令退出码为 0；
+- base 同时是 head 和 current main 的祖先；
+- 用 base..head 重新计算的 diff SHA-256 与 summary 一致。
+
+docs-only PR 由可信 main 树里的共享 path classifier 判定；判定为 docs-only 时 heavy workflow 只做 refresh、checkout、base、classify，不安装依赖、不跑测试、不发布 heavy 结果。任何一项不满足，`gate-artifact` 都会 blocked 并给出具名原因。`Heavy Comment` 在 Heavy 完成后用 `workflow_dispatch` 触发 `Policy V2`，由唯一 gate publisher 重算 required status；`Policy V2` 不再直接监听 `Heavy`。
+
+## 判定绿色周期
+
+以下条件必须同时满足：
+
+- 运行是 `success`，且 `heavy-gate` 在同一个 `HEAD_SHA` 上发布 `state: success`；
+- `heavy-gate-result` 是 `success`，其 summary 可以被 gate 解析并通过上面的身份检查；
+- 所有 blocking 命令退出码为 0；`e2e-bash` 可以非 0，但必须作为 observational 结果保留；
+- `base` 仍是 head 的祖先，`currentMain` 已记录；
+- 新 commit 后旧 status 不能沿用，必须自动或手动重新产生。
+
+## 回滚
+
+因为 `heavy-gate` 不在 ruleset 中，回滚不需要改规则：
+
+1. 回退 `.github/workflows/heavy.yml`、`.github/workflows/heavy-comment.yml`、`.github/workflows/gate-artifact-v2.yml`、`scripts/ci/publish-gate.mjs`、`scripts/ci/publish-heavy.mjs`、`scripts/ci/resolve-heavy-pr.mjs`、`scripts/ci/publish-heavy-comment.mjs` 或相关测试；
+2. 在同一 head 上重新运行 publisher 会原地覆盖 `heavy-gate` status；摘要与 gap 评论分别按 marker 原地更新；
+3. 如果只需撤销某个错误状态，重新 dispatch 该 head，不要删除 ruleset。
+
+## 常见错误
+
+- **把 job 绿色当成 heavy 绿色**：测试失败时 publisher 仍可能发布一个失败 state；job 退出码和 status 是两件事。
+- **把 `heavy-gate` 加进 ruleset**：它会变成所有 PR 的无条件 required check，违背 docs-only 豁免和单 required context 设计。
+- **依赖旧 head 的绿色结果**：新 commit 没有 `heavy-gate`，gate 会 blocked；必须重新运行。
+- **只看 commit status 不看 result check**：status 是粗粒度裁决，base/diff/porcelain 身份在 `heavy-gate-result` summary 中。
+- **工作区不干净**：runner 上的未跟踪文件会进入 `porcelain`，publisher 必须发布 failure。
+- **`npm ci` 慢**：先看 npm debug log 里大 tarball 的下载源与耗时，再确认持久 cache 是否命中；不要靠修改 runner 的 `~/.npmrc` 回退到不稳定的镜像。
+- **让 PR checkout 执行 publisher**：分支可以改写 `publish-heavy.mjs` 来伪造 success；publisher、pre-run 身份记录和 classifier 必须从可信 main 树的临时导出执行。
+- **把评论 workflow 当成 gate**：`heavy-comment` 只写摘要和 gap 审计评论，失败、延迟或 gap 命令非 0 都不影响 `gate-artifact`；也不要给执行 PR 代码的 job 加 `pull-requests: write`。
+- **在默认分支还没有新 workflow 时期待自动触发**：`workflow_run` 使用默认分支上的 workflow 文件；合并前只能手动 dispatch。

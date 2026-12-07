@@ -14,7 +14,7 @@ Cowork 右栏原本只有主题列表。需要用户行动的事件分散在主�
 - 评审只有自动 reviewer 的 `cowork_review_request` / `cowork_review_verdict`，没有面向用户的评审请求；自动 reviewer 的 verdict 也没有稳定的侧栏记录。
 - 旧 `.dsh-cowork/inbox.json` 是 master 的合并/退回队列；投递会唤醒 master 一轮对话，不是逐项、可停留在侧栏处理的请求。
 
-设计见 [topic-inbox.md](../../../../docs/design/inbox/topic-inbox.md)，交互稿见 [topic-reminder-demo.html](../../../../docs/design/inbox/assets/topic-reminder-demo.html)。运行中的宿主 DSH 0.2.1-rc.2 没有 `ctx.sessionNotices` 和 `notice/message`，所以本方案不等待 A2，也不把提醒伪装成 `user/message` 或 tool call。
+设计见 [topic-inbox.md](../../../../docs/plan/v0.2/design/inbox/topic-inbox.md)，交互稿见 [topic-reminder-demo.html](../../../../docs/plan/v0.2/design/inbox/assets/topic-reminder-demo.html)。运行中的宿主 DSH 0.2.1-rc.2 没有 `ctx.sessionNotices` 和 `notice/message`，所以本方案不等待 A2，也不把提醒伪装成 `user/message` 或 tool call。
 
 ## Decision
 
@@ -74,11 +74,11 @@ Cowork 右栏原本只有主题列表。需要用户行动的事件分散在主�
 - [R4] PLAN/提案只按 `requestId`/`noticeId` 打开仓库内文件；宿主无打开能力时明确失败，不出现侧边抽屉；真实 Chrome 下 `{ ok: true, opened: true }` 已验证 — `tests` + `plan-docs`
 - [R5] authorization 仍维持主题阻塞/解锁和通知更新；旧 `authorization.resolve` 路由决策后收敛请求卡终态；自动评审结果只投影为无动作灰字；新请求不依赖 A2，旧 `.dsh-cowork/inbox.json` 不被读写 — `tests`
 - [R6] 交接文档包含宿主探针、实现顺序、命令、验收和回滚；新会话无需本会话上下文即可启动 — `plan-docs`
-- [R7] 设计、提案、交接、demo、主题页/术语表的链接一致；`docs/publish.json` 分类完整，`npm run check` 通过 — `publication`
+- [R7] 设计、提案、交接、demo、主题页/术语表的链接一致；`tools/publish.json` 分类完整，`npm run check` 通过 — `publication`
 
 ## Links
 
-- [设计](../../../../docs/design/inbox/topic-inbox.md)
-- [交接](../../../../docs/handoff/TOPIC_INBOX_HANDOFF.md)
-- [主题页](../../../../docs/design/topic/topic-page.md)
-- [收件箱交互稿](../../../../docs/design/inbox/assets/topic-reminder-demo.html)
+- [设计](../../../../docs/plan/v0.2/design/inbox/topic-inbox.md)
+- [交接](../../../../docs/plan/v0.2/handoff/TOPIC_INBOX_HANDOFF.md)
+- [主题页](../../../../docs/plan/v0.2/design/topic/topic-page.md)
+- [收件箱交互稿](../../../../docs/plan/v0.2/design/inbox/assets/topic-reminder-demo.html)

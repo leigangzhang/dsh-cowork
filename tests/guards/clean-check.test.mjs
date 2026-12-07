@@ -12,7 +12,7 @@ test('the clean copy lists tracked files and excludes local-only trees', () => {
   const files = collectWorktreeFiles(root)
   assert.ok(files.length > 0)
   assert.ok(files.includes('tools/check-invariants.mjs'))
-  assert.ok(files.includes('docs/publish.json'))
+  assert.ok(files.includes('tools/publish.json'))
   assert.ok(files.includes('package.json'))
   const local = files.filter((rel) => LOCAL_ONLY_PREFIXES.some((prefix) => rel === prefix.slice(0, -1) || rel.startsWith(prefix)))
   assert.deepEqual(local, [])

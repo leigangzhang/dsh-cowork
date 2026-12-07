@@ -20,7 +20,7 @@
       "invariants": ["INV-ROUTE-1", "INV-ROUTE-2"],
       "paths": ["src/domains/routing/**", "src/tools/route.ts"],
       "requiredEnvs": ["default"],
-      "source": "docs/PLAN-V0.2.md"
+      "source": "docs/plan/v0.2/PLAN.md"
     },
     {
       "id": "J-TOPIC",
@@ -49,7 +49,7 @@
         "src/tools/memory.ts"
       ],
       "requiredEnvs": ["default"],
-      "source": "docs/PLAN-V0.2.md"
+      "source": "docs/plan/v0.2/PLAN.md"
     },
     {
       "id": "J-WORK-ITEM",
@@ -102,7 +102,7 @@
         "src/tools/request.ts"
       ],
       "requiredEnvs": ["default"],
-      "source": "docs/PLAN-V0.2.md"
+      "source": "docs/plan/v0.2/PLAN.md"
     },
     {
       "id": "J-PANEL",
@@ -122,7 +122,7 @@
       "invariants": ["INV-UI-1", "INV-UI-2", "INV-PERF-1"],
       "paths": ["src/client/**"],
       "requiredEnvs": ["default"],
-      "source": "docs/PLAN-V0.2.md"
+      "source": "docs/plan/v0.2/PLAN.md"
     },
     {
       "id": "J-ARTIFACT",
@@ -148,7 +148,7 @@
         "src/tools/artifact.ts"
       ],
       "requiredEnvs": ["default"],
-      "source": "docs/PLAN-V0.2.md"
+      "source": "docs/plan/v0.2/PLAN.md"
     },
     {
       "id": "J-HOST",
@@ -182,7 +182,7 @@
         "src/tools/project.ts"
       ],
       "requiredEnvs": ["default"],
-      "source": "docs/PLAN-V0.2.md"
+      "source": "docs/plan/v0.2/PLAN.md"
     },
     {
       "id": "J-STORE",

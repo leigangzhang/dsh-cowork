@@ -18,10 +18,10 @@ V7–V9 的交付数据说明，一次改动慢在写代码之外：
 
 1. [docs/github-workflow.md](../../../../docs/github-workflow.md) §4.0 是唯一交付顺序：静态检查组（`check`、`check:self-test`、`fallow:health`、`fallow:audit`、`invariant-delta`）→ 受影响通道 → 开 PR → 独立评审 → 修复 → 唯一一次 `evidence:record` → delta 确认。PLAN-V0.4 的 E4 会把这套顺序收拢为聚合命令；规则语义不变。
 2. 同一节写并行前置条件（默认串行；只在 PLAN-V0.4 §6.2 波次内并行；开工即独立 worktree；合并顺序写入交接；后合并者推迟录制）、等待规则（超过 2 分钟不用 `sleep` 轮询；评审交给 AgentTeams 或 subagent 并结束本轮；CI 用一次后台 `gh run watch <id> --exit-status`）和秘密卫生（禁止无过滤的 `ps aux`、`ps -ef`、`pgrep -fl`、`pgrep -a`；查进程只取 PID 与可执行名；密钥只经 `.env` 与环境变量；疑似密钥输出立即停用并汇报）。
-3. [docs/handoff/README.md](../../../../docs/handoff/README.md) 增加 V0.4 索引段：交接必须含 `## 并行与合并顺序`，结果必须含 `## 交付度量`。
-4. [tools/workflow.json](../../../../tools/workflow.json) 新增 `engineering-handoff-merge-order` 与 `engineering-result-metrics` 两个 `required-sections` 检查，只匹配 `docs/handoff/ENGINEERING_E*` 文件，`minBodyLines` 为 1。[tools/doc-gate-engine.mjs](../../../../tools/doc-gate-engine.mjs) 的自测为两类缺失各提供一个合成反例。
+3. [docs/plan/README.md](../../../../docs/plan/README.md) 增加 V0.4 索引段：交接必须含 `## 并行与合并顺序`，结果必须含 `## 交付度量`。
+4. [tools/workflow.json](../../../../tools/workflow.json) 新增 `engineering-handoff-merge-order` 与 `engineering-result-metrics` 两个 `required-sections` 检查，只匹配 `docs/plan/*/handoff/ENGINEERING_E*` 文件，`minBodyLines` 为 1。[tools/doc-gate-engine.mjs](../../../../tools/doc-gate-engine.mjs) 的自测为两类缺失各提供一个合成反例。
 5. [.agents/skills/pre-push-checks/SKILL.md](../../../skills/pre-push-checks/SKILL.md) 只保留证据选择的职责：顺序、等待与秘密卫生指向 §4.0，不复制规则。[AGENTS.md](../../../../AGENTS.md) 只加一行指针。
-6. V0.4 的每一步写 `docs/handoff/ENGINEERING_E<N>_HANDOFF.md` 与 `ENGINEERING_E<N>_RESULT.md`；V0.3 及更早的记录不被回溯修改。
+6. V0.4 的每一步写 `docs/plan/*/handoff/ENGINEERING_E<N>_HANDOFF.md` 与 `ENGINEERING_E<N>_RESULT.md`；V0.3 及更早的记录不被回溯修改。
 
 ## Invariant impact
 
@@ -51,4 +51,4 @@ V7–V9 的交付数据说明，一次改动慢在写代码之外：
 - [A2] `npm run check:self-test` 对两类缺失各有一个合成反例，缺节被拒绝、完整记录被接受 — `tools/doc-gate-engine.mjs`, `workflow`
 - [A3] 技能的四个必填小节与触发式 description 仍被钉住，顺序、等待与秘密卫生只出现在交付流程文档 — `.agents/skills/pre-push-checks/SKILL.md`, `agent-skills`
 - [A4] `AGENTS.md` 仍不超过 120 行，新增指针可达 — `AGENTS.md`, `context-rules`
-- [A5] V0.4 索引段可读，两个新检查只命中 `ENGINEERING_E*` 文件 — `docs/handoff/README.md`, `plan-docs`
+- [A5] V0.4 索引段可读，两个新检查只命中 `ENGINEERING_E*` 文件 — `docs/plan/README.md`, `plan-docs`

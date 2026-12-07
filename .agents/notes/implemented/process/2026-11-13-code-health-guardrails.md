@@ -25,7 +25,7 @@ Class: process
 
 1. **`noUnused*` 全覆盖。** 两份 `tsconfig` 开启 `noUnusedLocals`/`noUnusedParameters`，由 `npm run typecheck` 执行；[tests/typecheck-policy.test.mjs](../../../../tests/guards/typecheck-policy.test.mjs) 让编译器真的拒绝未用局部与未用参数，并锁住两份配置的开关。
 2. **导出使用审计。** [tools/check-invariants.mjs](../../../../tools/check-invariants.mjs) 只审计运行时导出：仓库内零引用的 `dead` 直接红；只被测试引用的 `testOnly` 必须出现在 [tools/export-baseline.json](../../../../tools/export-baseline.json) 的 ratchet 基线里，新增或失效都红；只在本文件内使用的 `overExported` 只报告。类型导出不参与，类型使用由 `tsc` 负责。
-3. **陈旧名称与模型文本。** 同一 runner 的 `STALE_NAME_RULES` 扫描当前事实面：已删工具/preset/模块、`src/router.ts`、旧工具数、旧 preset 数与旧路由数。`docs/handoff/`、`.agents/notes/`、两份 plan 与测试负向断言不在扫描面；同一行显式标注“已删除/removed/retired”的迁移说明放行。
+3. **陈旧名称与模型文本。** 同一 runner 的 `STALE_NAME_RULES` 扫描当前事实面：已删工具/preset/模块、`src/router.ts`、旧工具数、旧 preset 数与旧路由数。`docs/plan/`、`.agents/notes/`、两份 plan 与测试负向断言不在扫描面；同一行显式标注“已删除/removed/retired”的迁移说明放行。
 4. **干净 worktree 门禁。** `npm run check:clean` 把 tracked 与未忽略的 untracked 文件复制到临时目录（或 `--ref` 解包 `git archive`），确认没有 `.dsh-cowork/`、`lib/`、`node_modules/` 后运行 `npm run check`。`no-ignored-evidence-links` 检查同时禁止 Markdown 链接指向 `.dsh-cowork/`。
 5. **预算门禁。** [tests/source-budget.test.mjs](../../../../tests/guards/source-budget.test.mjs) 覆盖全部 `src/**/*.ts(x)`：50 KiB 硬线、48 KiB 软目标（只报告）、`src/index.ts` ≤30 KiB、测试文件 ≤1,200 行、宿主 `index.ts` 入口唯一；预算 helper 用合成超限条目自证会红。
 6. **架构方向测试。** [tests/architecture.test.mjs](../../../../tests/guards/architecture.test.mjs) 解析 `src` 的相对 import：全部可解析、无环、`src/index.ts` 是汇点、只有入口 import `src/tools.ts`、client 只 import client 与三个 contract、contract 不 import 宿主运行时、22 个工具各由唯一领域模块注册且 `register*Tools` 各被调用一次。每条规则都有合成坏图负例。

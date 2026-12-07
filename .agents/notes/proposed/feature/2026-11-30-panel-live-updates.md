@@ -8,7 +8,7 @@ Class: feature
 
 面板只在三种时机读取主题概览和收件箱：挂载时、`sessionId` 变化时、用户点「刷新」时（[src/client/panel.tsx](../../../../src/client/panel.tsx) 的 `refreshToken`）。工作项查看器已经有基于 SSE 的实时事件流，但主题和收件箱没有。
 
-真实宿主测试中（[侦察记录](../../../../docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L7）：
+真实宿主测试中（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L7）：
 
 - master 新建主题后，面板一直显示「这个项目还没有主题」；
 - 路由新建主题 C 后，主题列表也没有出现 C；

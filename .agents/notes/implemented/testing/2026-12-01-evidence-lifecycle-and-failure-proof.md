@@ -104,4 +104,4 @@ v2 的 5 条场景级引用迁移为精确 check：`master-chain#route created a
 - [A8] `.github/workflows/release.yml` 在发布前运行 `npm run verify:evidence`；缺证据或过期证据让发布失败 — `ci-workflow`：`.github/workflows/release.yml`
 - [A9] `verify-invariants` 依据报告重算状态并与目录比对；状态不一致红，`check:self-test` 有反例 — `tests`：`npm run check`、`npm run check:self-test`
 - [A10] V2 的 fixture 锚点路径绑定缺口修复；错误路径/未知锚点在 `check:self-test` 中变红 — `tests`：`tests/guards/invariants.test.mjs`、`npm run check:self-test`
-- [A11] `npm test`、`npm run test:coverage`、`npm run check`、`npm run check:self-test`、`npm run verify:negative`、`npm run reproduce`、`npm run verify:evidence` 通过；最终代码 HEAD 重新生成证据；没有 `src/**` 行为改动 — `tests`：结果文档 `docs/handoff/VERIFICATION_V3_RESULT.md`
+- [A11] `npm test`、`npm run test:coverage`、`npm run check`、`npm run check:self-test`、`npm run verify:negative`、`npm run reproduce`、`npm run verify:evidence` 通过；最终代码 HEAD 重新生成证据；没有 `src/**` 行为改动 — `tests`：结果文档 `docs/plan/v0.3/handoff/VERIFICATION_V3_RESULT.md`

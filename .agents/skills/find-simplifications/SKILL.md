@@ -13,7 +13,7 @@ Use for a simplification survey, a legacy-code cleanup proposal, or an assessmen
 
 ## How
 
-1. **Establish scope and constraints.** Read [AGENTS.md](../../../AGENTS.md), [docs/PLAN-V0.2.md](../../../docs/PLAN-V0.2.md), [docs/testing.md](../../../docs/testing.md), and the relevant implemented notes. Separate current product requirements from historical development scaffolding.
+1. **Establish scope and constraints.** Read [AGENTS.md](../../../AGENTS.md), [docs/plan/v0.2/PLAN.md](../../../docs/plan/v0.2/PLAN.md), [docs/testing.md](../../../docs/testing.md), and the relevant implemented notes. Separate current product requirements from historical development scaffolding.
 2. **Trace the complete effect path.** Search the exact symbol, config key, event name, wire field, and both `.method(` and `method(` forms. Read the producer, transformation, consumer, tests, and shipped entry point; a declaration or test that only exercises itself is not product use.
 3. **Look for real obligations.** Candidates include a feature with no effect path, a distinction no consumer acts on, duplicated gate or store logic, speculative configuration, a compatibility layer whose data no longer exists, and a legacy driver superseded by a current E2E lane. Name the maintenance cost that disappears.
 4. **Check compatibility and ownership.** Preserve durable/wire formats, failure reporting, cancellation, cleanup, security checks, and third-party extension points unless the proposal explicitly gives up that capability. Moving complexity to another owner is not a reduction.

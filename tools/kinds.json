@@ -1,0 +1,151 @@
+{
+  "comment": "Every tracked Markdown file matches exactly one kind assignment. A skeletonCheck names the required-sections check that owns that home; null means the kind has no fixed section skeleton here.",
+  "kinds": [
+    "standing-rules",
+    "guide",
+    "index",
+    "plan",
+    "contract",
+    "reference",
+    "record",
+    "skill",
+    "template"
+  ],
+  "assignments": [
+    {
+      "kind": "standing-rules",
+      "patterns": [
+        "AGENTS.md"
+      ]
+    },
+    {
+      "kind": "guide",
+      "patterns": [
+        "docs/AGENTS.md"
+      ],
+      "skeletonCheck": "docs-policy"
+    },
+    {
+      "kind": "guide",
+      "patterns": [
+        "docs/testing.md"
+      ],
+      "skeletonCheck": "testing-policy"
+    },
+    {
+      "kind": "guide",
+      "patterns": [
+        ".agents/notes/README.md"
+      ],
+      "skeletonCheck": "notes-readme"
+    },
+    {
+      "kind": "guide",
+      "patterns": [
+        "README.md",
+        "docs/agent-teams.md",
+        "docs/architecture.md",
+        "docs/github-workflow.md",
+        "docs/heavy-run.md",
+        "docs/development.md",
+        ".agents/skills/client-ui-ux/references/cowork-ui.md",
+        ".agents/skills/client-ui-ux/references/review.md"
+      ]
+    },
+    {
+      "kind": "index",
+      "patterns": [
+        "docs/README.md",
+        "docs/plan/README.md",
+        "docs/plan/v0.2/design/README.md",
+        "docs/subsystems/README.md",
+        "docs/postmortem/README.md",
+        ".agents/skills/README.md",
+        ".agents/skills/client-ui-ux/references/README.md"
+      ]
+    },
+    {
+      "kind": "plan",
+      "patterns": [
+        "docs/plan/v*/PLAN.md"
+      ]
+    },
+    {
+      "kind": "contract",
+      "patterns": [
+        "docs/plan/v*/contract.md"
+      ],
+      "skeletonCheck": "contract-sections"
+    },
+    {
+      "kind": "reference",
+      "patterns": [
+        "docs/glossary.md"
+      ],
+      "skeletonCheck": "glossary-sections"
+    },
+    {
+      "kind": "reference",
+      "patterns": [
+        ".agents/skills/write-docs/references/plain-language.md"
+      ],
+      "skeletonCheck": "plain-language-sections"
+    },
+    {
+      "kind": "reference",
+      "patterns": [
+        "docs/KNOWN_ISSUES.md",
+        "docs/subsystems/*.md",
+        ".agents/skills/client-ui-ux/references/*.md",
+        ".agents/skills/prose-standard/references/examples.md"
+      ],
+      "exclude": [
+        ".agents/skills/client-ui-ux/references/README.md",
+        "docs/subsystems/README.md",
+        ".agents/skills/client-ui-ux/references/cowork-ui.md",
+        ".agents/skills/client-ui-ux/references/review.md"
+      ]
+    },
+    {
+      "kind": "record",
+      "patterns": [
+        ".agents/notes/implemented/*",
+        ".agents/notes/proposed/*",
+        ".agents/notes/rejected/*"
+      ],
+      "exclude": [
+        "*/TEMPLATE.md"
+      ]
+    },
+    {
+      "kind": "record",
+      "patterns": [
+        "docs/plan/*/handoff/*",
+        "docs/plan/*/design/*.md"
+      ],
+      "exclude": [
+        "docs/plan/*/design/README.md"
+      ]
+    },
+    {
+      "kind": "skill",
+      "patterns": [
+        ".agents/skills/*/SKILL.md"
+      ],
+      "skeletonCheck": "skill-record"
+    },
+    {
+      "kind": "template",
+      "patterns": [
+        ".agents/notes/*/TEMPLATE.md"
+      ]
+    },
+    {
+      "kind": "template",
+      "patterns": [
+        "docs/postmortem/TEMPLATE.md"
+      ],
+      "skeletonCheck": "postmortem-template"
+    }
+  ]
+}

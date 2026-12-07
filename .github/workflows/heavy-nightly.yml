@@ -81,7 +81,7 @@ jobs:
           DSH_E2E_STRICT: "1"
           DSH_BROWSER_STRICT: "1"
           DSH_COVERAGE_MERGE_ONLY: "1"
-          # Both roles point at the runner's installed DSH; docs/heavy-runner.md
+          # Both roles point at the runner's installed DSH; docs/heavy-run.md
           # owns the matrix and the same-version caveat (KI-95).
           DSH_BIN_LATEST: /Users/ray/bin/dsh
           DSH_BIN_FLOOR: /Users/ray/bin/dsh

@@ -55,23 +55,23 @@ The legacy master-only decision queue at `<repo>/.dsh-cowork/inbox.json`. The cu
 
 ### request inbox
 
-The Cowork right-column view of actionable requests and notification notes. It is a read view over `.dsh-cowork/requests/` plus the existing notice/activity stream, not a delivery queue; it does not read or write the legacy `inbox.json`. UI label: 收件箱. Source: [topic-inbox.md](design/inbox/topic-inbox.md).
+The Cowork right-column view of actionable requests and notification notes. It is a read view over `.dsh-cowork/requests/` plus the existing notice/activity stream, not a delivery queue; it does not read or write the legacy `inbox.json`. UI label: 收件箱. Source: [topic-inbox.md](./plan/v0.2/design/inbox/topic-inbox.md).
 
 ### request
 
-One actionable item in the request inbox. Four kinds: `user-review`, `authorization`, `question`, `plan`. Every request has one `requestId`, one status, one persisted left-side topic message and (after resolution) one right-side user reply. Source: [topic-inbox.md](design/inbox/topic-inbox.md).
+One actionable item in the request inbox. Four kinds: `user-review`, `authorization`, `question`, `plan`. Every request has one `requestId`, one status, one persisted left-side topic message and (after resolution) one right-side user reply. Source: [topic-inbox.md](./plan/v0.2/design/inbox/topic-inbox.md).
 
 ### user review request
 
-A request for the user to pass or return a review. It is distinct from the automated [review request](#review-request): it creates no reviewer session and records no reviewer verdict. UI label: 评审. Source: [topic-inbox.md](design/inbox/topic-inbox.md).
+A request for the user to pass or return a review. It is distinct from the automated [review request](#review-request): it creates no reviewer session and records no reviewer verdict. UI label: 评审. Source: [topic-inbox.md](./plan/v0.2/design/inbox/topic-inbox.md).
 
 ### plan request
 
-A request to approve or revise one plan file. It is not the host Plan Mode; “查看全文” on the card opens the plan file through the host file-opener interface. UI label: PLAN 待确认. Source: [topic-inbox.md](design/inbox/topic-inbox.md).
+A request to approve or revise one plan file. It is not the host Plan Mode; “查看全文” on the card opens the plan file through the host file-opener interface. UI label: PLAN 待确认. Source: [topic-inbox.md](./plan/v0.2/design/inbox/topic-inbox.md).
 
 ### notification note
 
-A non-actionable inbox row for assignment, report, decision proposal, automated review verdict or archive. It renders as centered gray text, not a card, never carries “知道了”, and an automated review verdict has no link or action. Source: [topic-inbox.md](design/inbox/topic-inbox.md).
+A non-actionable inbox row for assignment, report, decision proposal, automated review verdict or archive. It renders as centered gray text, not a card, never carries “知道了”, and an automated review verdict has no link or action. Source: [topic-inbox.md](./plan/v0.2/design/inbox/topic-inbox.md).
 
 ### activity
 
@@ -79,7 +79,7 @@ The append-only event stream at `<repo>/.dsh-cowork/activity.jsonl`: state chang
 
 ### resolved / reopen
 
-`resolved` is the third topic state, set by the user's archive action (`cowork_topic_resolve` or the topic-page menu); there is no automatic resolution and `resolveAfterMs` is deprecated. Archiving clears any block or pending authorization, records a master-only `topic-archived` notice, and archives the host topic session. `reopen` is the explicit user action that returns a resolved topic to `active`, clears `resolvedAt` / `resolvedBy`, and records `topic-reopened` without a notice; the panel reopen route also unarchives the host session. Source: [topic.ts](../src/domains/topic/topic.ts#L154-L173), [tool-runtime.ts](../src/platform/tool-runtime.ts#L280), [PLAN-V0.2 §5.1](PLAN-V0.2.md#51-主题生命周期与已解决).
+`resolved` is the third topic state, set by the user's archive action (`cowork_topic_resolve` or the topic-page menu); there is no automatic resolution and `resolveAfterMs` is deprecated. Archiving clears any block or pending authorization, records a master-only `topic-archived` notice, and archives the host topic session. `reopen` is the explicit user action that returns a resolved topic to `active`, clears `resolvedAt` / `resolvedBy`, and records `topic-reopened` without a notice; the panel reopen route also unarchives the host session. Source: [topic.ts](../src/domains/topic/topic.ts#L154-L173), [tool-runtime.ts](../src/platform/tool-runtime.ts#L280), [PLAN-V0.2 §5.1](./plan/v0.2/PLAN.md#51-主题生命周期与已解决).
 
 ### route correction
 

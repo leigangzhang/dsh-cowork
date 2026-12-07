@@ -9,10 +9,10 @@ Class: simplification
 2026-11-13 的代码审计在 `agent/retire-stale-code` 基线上确认了几类已经失效、但仍参与构建和 dev 注册的代码：
 
 - **M2/M3 真宿主 E2E 驱动仍在注册。** 两个驱动编码 v1 thread 语义；M12 交付记录判定它们在 v2 store 上按预期失败、不承担验收，但 `enableDevRoutes` 仍注册 4 条路由、3 条事件流，并把两个驱动编进产物。
-- **S0 探针是 M1 临时设施。** [M1_S0_RESULT.md](../../../../docs/handoff/M1_S0_RESULT.md) 写明“M1 收口时应移除”；到 0.2.0 仍注册 2 条路由、1 个事件流、1 个工具和 1 个 preset。
+- **S0 探针是 M1 临时设施。** [M1_S0_RESULT.md](../../../../docs/plan/v0.1/handoff/M1_S0_RESULT.md) 写明“M1 收口时应移除”；到 0.2.0 仍注册 2 条路由、1 个事件流、1 个工具和 1 个 preset。
 - **死代码与陈旧指令成片。** `noUnusedLocals` 报 17 处；`recordActivity`/`errorActivity` 只被测试调用；`checkoutDeps`、`TOPIC_STATUS_VALUES`、`review/override-reason-required` 零生产引用；`resolveAfterMs`/`activeWorkItemsOf` 在自动 resolve 移除后仍被读点接收并计算。
 - **注释与模型指令过期。** `index.ts` 写 19 个工具（实际 22）、`tools.ts` 声称保留给 M11/M12、`routing.ts` 指向已删除的 `router.ts`、`handoff.ts` 声称 blocked 投递 inbox、master/reviewer persona 仍用 thread 语义。
-- **干净 worktree 的 `npm run check` 会红。** [M2_PROBE_RESULT.md](../../../../docs/handoff/M2_PROBE_RESULT.md) 链接到 gitignored 的 `.dsh-cowork` 运行数据，CI/新 worktree 无法通过文档门禁。
+- **干净 worktree 的 `npm run check` 会红。** [M2_PROBE_RESULT.md](../../../../docs/plan/v0.1/handoff/M2_PROBE_RESULT.md) 链接到 gitignored 的 `.dsh-cowork` 运行数据，CI/新 worktree 无法通过文档门禁。
 
 这些代码让 dev 模式暴露不可用路径，增加 tarball 与覆盖率排除噪音，并把过期语义继续交给模型。清理的直接收益是删除 5,219 行不可用/误导代码，并让静态门禁能真正拦住同类残留。
 
@@ -24,7 +24,7 @@ Class: simplification
 
 **3. 修正注释与模型指令。** 工具数改为 22；删除已删文件的假引用；blocked handoff 改为 activity/notices 语义；master/reviewer persona 改用 work item / topic handoff；memory source 示例改为 topic id。
 
-**4. 让文档门禁不依赖本地运行数据。** [M2_PROBE_RESULT.md](../../../../docs/handoff/M2_PROBE_RESULT.md) 的 `.dsh-cowork` 链接改为代码引用；历史文档中指向已删驱动的链接改为普通代码文本，不重写历史结论。
+**4. 让文档门禁不依赖本地运行数据。** [M2_PROBE_RESULT.md](../../../../docs/plan/v0.1/handoff/M2_PROBE_RESULT.md) 的 `.dsh-cowork` 链接改为代码引用；历史文档中指向已删驱动的链接改为普通代码文本，不重写历史结论。
 
 未做项保持审计时的边界：不删除 v1 索引视图、`cowork_thread_*` 别名、legacy thread clone merge 与 `workspace-repair`（KI-18/KI-39 归 0.3.0）；保留 M0 probe 的 health；不引入 ESLint/Prettier（KI-48）。
 

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,21 +9,6 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/graph.mjs')
-// `.dsh-cowork` holds gitignored runtime and discussion data (docs/AGENTS.md);
-// it is not part of the repository, so it is not classified for publication.
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'lib', 'dist', '.dsh-cowork'])
-
-function listMarkdownFiles(dir) {
-  const out = []
-  for (const name of readdirSync(dir)) {
-    if (IGNORED_DIRS.has(name)) continue
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) out.push(...listMarkdownFiles(full))
-    else if (name.endsWith('.md')) out.push(full)
-  }
-  return out
-}
-
 function patternMatches(pattern, rel) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
   return new RegExp(`^${escaped}$`).test(rel)
@@ -96,8 +82,8 @@ function assertDocumentChecks(checks) {
 }
 
 function assertKinds(kinds) {
-  assert.ok(isNonEmptyArray(kinds.kinds), 'docs/kinds.json needs a non-empty kinds list')
-  assert.ok(isNonEmptyArray(kinds.assignments), 'docs/kinds.json needs assignments')
+  assert.ok(isNonEmptyArray(kinds.kinds), 'tools/kinds.json needs a non-empty kinds list')
+  assert.ok(isNonEmptyArray(kinds.assignments), 'tools/kinds.json needs assignments')
 }
 
 function assertPackageScripts(pkg) {
@@ -168,7 +154,7 @@ test('tools/workflow.json declares unique surfaces with non-empty evidence', () 
   assertWorkflowShape(workflow)
   assertUniqueSurfaces(workflow.surfaces)
   assertDocumentChecks(workflow.checks)
-  assertKinds(JSON.parse(read('docs/kinds.json')))
+  assertKinds(JSON.parse(read('tools/kinds.json')))
 })
 
 test('pr-description owns the PR structure and no separate template exists', () => {
@@ -199,7 +185,7 @@ test('AGENTS.md keeps the context budget and the required pointers', () => {
   const budget = workflow.checks.find((check) => check.id === 'context-budget')?.maxLines
   assert.equal(budget, 120, 'context-budget must match the reference ceiling')
   assert.ok(agents.split('\n').length <= budget, `AGENTS.md exceeds ${budget} lines`)
-  for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
+  for (const token of ['## Read first', '## Commands', 'docs/plan/', 'tools/workflow.json']) {
     assert.ok(agents.includes(token), `AGENTS.md missing ${token}`)
   }
 })
@@ -242,7 +228,7 @@ test('document evidence cannot link gitignored runtime data', () => {
 })
 
 test('publish.json classifies every Markdown file exactly once', () => {
-  const manifest = JSON.parse(read('docs/publish.json'))
+  const manifest = JSON.parse(read('tools/publish.json'))
   assert.ok(Array.isArray(manifest.public), 'public must be an array')
   assert.ok(Array.isArray(manifest.internal), 'internal must be an array')
   for (const entry of manifest.public) {
@@ -254,7 +240,9 @@ test('publish.json classifies every Markdown file exactly once', () => {
     assert.ok(entry.pattern, 'internal entry needs pattern')
     assert.ok(entry.reason, `internal entry needs reason: ${entry.pattern}`)
   }
-  const files = listMarkdownFiles(root).map((f) => relative(root, f))
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
+    .split('\0')
+    .filter((rel) => rel.endsWith('.md'))
   for (const rel of files) {
     let matches = 0
     for (const entry of manifest.public) if (patternMatches(entry, rel)) matches += 1
@@ -311,7 +299,7 @@ test('skills carry a load trigger, four sections, and an index entry', () => {
   }
 })
 
-test('handoff records are flat and design records are grouped by feature', () => {
+test('plan and design records live under their version directory', () => {
   const docsRoot = resolve(root, 'docs')
   const rootMarkdown = readdirSync(docsRoot).filter((name) => name.endsWith('.md'))
   assert.deepEqual(
@@ -319,8 +307,8 @@ test('handoff records are flat and design records are grouped by feature', () =>
     [],
     'handoff/result/recon records must not live at the docs root',
   )
-  assert.ok(existsSync(resolve(root, 'docs/handoff/README.md')), 'docs/handoff/README.md is missing')
-  assert.ok(existsSync(resolve(root, 'docs/design/README.md')), 'docs/design/README.md is missing')
+  assert.ok(existsSync(resolve(root, 'docs/plan/README.md')), 'docs/plan/README.md is missing')
+  assert.ok(existsSync(resolve(root, 'docs/plan/v0.2/design/README.md')), 'docs/plan/v0.2/design/README.md is missing')
   for (const removed of ['docs/handoffs', 'docs/archived', 'docs/discussion']) {
     assert.equal(existsSync(resolve(root, removed)), false, `${removed} must not exist`)
   }
@@ -347,7 +335,7 @@ test('record templates trace each criterion to a declared surface', () => {
 
 test('README links the product plan', () => {
   const readme = read('README.md')
-  assert.ok(readme.includes('docs/PLAN.md'))
+  assert.ok(readme.includes('docs/plan/'))
 })
 
 test('the test suite keeps one definition of its shared setup', () => {
