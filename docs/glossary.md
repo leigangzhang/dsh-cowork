@@ -133,7 +133,7 @@ One of the three ways a change is executed: a single session, a dispatcher with 
 
 ### context cap
 
-The pair of context thresholds every run mode obeys: at 300,000 tokens the work is handed to a fresh session or member, and at 400,000 the session stops pushing, opening a PR, or dispatching a review. The numbers have one home: [agent-teams.md](agent-teams.md). Write `context cap` (上下文上限).
+The pair of context thresholds every run mode obeys, defined once in [agent-teams.md](agent-teams.md). Write `context cap` (上下文上限).
 
 ### dispatcher session
 

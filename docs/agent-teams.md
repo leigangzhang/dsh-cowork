@@ -1,6 +1,6 @@
 # Executing work: modes, dispatch, and delivery
 
-Read this before deciding who executes a change, creating a team, or accepting a task. It owns the three run modes, their shared rules, the AgentTeam DAG, review and delivery, and the context cap. Team profiles own the roster, models, tool policies, and protocols; a user instruction overrides this file, and the exception is recorded in the task. GitHub mechanics stay in [github-workflow.md](./github-workflow.md).
+Read this before deciding who executes a change, creating a team, or taking a task. It owns the three run modes, their shared rules, the AgentTeam DAG, review and delivery, and the context cap. Team profiles own the roster, models, tool policies, and protocols; a user instruction overrides this file, and the exception is recorded in the task. GitHub mechanics stay in [github-workflow.md](./github-workflow.md).
 
 ## Who runs the work
 
@@ -36,7 +36,7 @@ Each stage runs in a fresh execution session that receives the goal, inputs, pre
 
 ## AgentTeam
 
-A team is for two or more independent lines; three red lines reject it: parallelism below two, a member's work smaller than one full session, and tasks sharing mutable state.
+Three red lines reject a team: parallelism below two, a member's work smaller than one full session, and tasks sharing mutable state.
 
 ### Choose the profile
 
@@ -70,7 +70,7 @@ Give every required contributor a task or an explicit message; use a profile's r
 
 ### Scan before dispatch
 
-Search the tests, guards, and configuration that reference each changed symbol; check the file budget; put every existing test that must change into `inScope`, since discovering one after dispatch is a planning defect. Parallel writes start only after the base passes verification. `changedPaths` must fall inside `inScope`; an out-of-scope path is an explicit exception the reviewer checks.
+Search the tests, guards, and configuration that reference each changed symbol; check the file budget; put every existing test that must change into `inScope`, since discovering one after dispatch is a defect. Parallel writes start only after the base passes verification. `changedPaths` must fall inside `inScope`; an out-of-scope path is an explicit exception the reviewer checks.
 
 ### Isolate parallel writes
 
@@ -90,20 +90,20 @@ A member has no working directory of its own. Create a worktree before dispatch,
 - `review` and `requirements` complete only with `verdict=pass`; `needs_revision` and `reject` fail with findings naming a relative path, a line, and the required fix.
 - Batch findings into one repair. A behavior change restarts `integration-ready`, then verification and review; a comments-or-docs repair runs `npm run check` and a delta review.
 - PR open starts review: delivery creates a fresh independent review on the current head, and a new commit needs a new verdict. When a gate fails, decide whether the contract or the code is wrong; amend an unsatisfiable contract, never bypass the gate or rerun identical evidence.
-- Read-only is a tool policy, not a prompt sentence: a `readonly` or `verify-only` member runs commands but never edits, commits, or pushes, and is never assigned a write task. The plugin does not enforce that yet, so the captain checks the route.
+- Read-only is a tool policy, not a prompt sentence: `readonly` has no shell, `verify-only` runs commands but must not edit, commit, or push, and neither is assigned a write task. The plugin does not enforce the assignment yet, so the captain checks the route; `verify-only` is not a sandbox.
 - Heavy channels serialize on the machine lock ([heavy-run.md](./heavy-run.md)). A temporary worktree must not write shared git identity: set `user.name` and `user.email` per command and check each new commit's author.
 - UI evidence: a rendered change needs `npm run test:browser` at the verified head; [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) owns the impact scope and finding format. A visual checker answers numbered yes/no questions with screenshots and evidence, and the reviewer folds the answers into its verdict.
-- Panel evidence: check host health and the overview endpoint first, reuse one session, cap a check at ten browser calls, and use the fixture tool rather than editing live `.dsh-cowork` data.
+- Panel evidence: check host health and the overview endpoint first, reuse one session, cap a check at ten browser calls, and capture from a throwaway host home rather than editing live `.dsh-cowork` data.
 
 ### Delivery and closeout
 
-`delivery` records integration-ready times, marker wait, E2E attempts, gate runs, injections, artifact identity, and failure causes; the task ledger and `session:cost` are the source, and evidence is never fabricated or coverage lowered to hit a target. Leftovers are fixed in scope or recorded in [KNOWN_ISSUES](./KNOWN_ISSUES.md) with owner and exit condition. No per-step handoff, result, or decision files, and no leftovers in the PR description.
+`delivery` records integration-ready times, marker wait, E2E attempts, gate runs, injections, artifact identity, and failure causes; the task ledger and `session:cost` are the source, and evidence is never fabricated or coverage lowered to hit a target. Leftovers are fixed in scope or recorded in [KNOWN_ISSUES](./KNOWN_ISSUES.md) with owner and exit condition. No per-step handoff, result, or decision files, and no leftovers in the PR body.
 
 ### Tool policies and plugin limits
 
 - Members can read `.agent-teams/` state, and messages and task outputs persist there: never put a secret or personal data in either.
 - An inline `plan` takes five fields per task (`id`, `subject`, `description`, `assignee`, `dependencies`); a quality contract needs `create_task`, and a profile with quality gates needs `taskPlanning: captain`.
-- At most 16 named profiles and 32 seeded tasks. The captain sees the first 240 characters of a protocol, a member up to 400, so a rule that must survive truncation belongs in a tool contract or this file.
+- At most 16 named profiles and 32 seeded tasks. The captain sees the first 240 characters of a protocol, a member up to 400, so a rule that must survive truncation belongs in a tool contract or here.
 - Same-file concurrent writes are unprotected; overlap detection covers only `implementation` and `repair` and rejects at creation, so ordinary `work` tasks get no check.
 
 ## When it fails
