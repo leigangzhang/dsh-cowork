@@ -4,7 +4,7 @@
  *
  * Each preset is an explicit list of plugin rows: the M1 S0 probe proved an
  * empty `plugins` list mounts no tools at all
- * (docs/handoff/M1_S0_RESULT.md §1), and the rows it validated are extended
+ * (docs/plan/v0.1/handoff/M1_S0_RESULT.md §1), and the rows it validated are extended
  * with the job/ask-user/todo/present rows a topic needs. The master keeps only
  * the routing/decision rows; the reviewer gets shell and search but never
  * `tool-fs`, so it cannot change the code it votes on. Registration is at

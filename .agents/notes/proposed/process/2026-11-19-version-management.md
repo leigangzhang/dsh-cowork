@@ -90,7 +90,7 @@ tag 使用 annotated tag，创建后不移动、不删除。错误发布只能�
 
 ## Acceptance criteria
 
-- [A1] `CHANGELOG.md` 存在并被 [docs/publish.json](../../../../docs/publish.json) 分类；每个 tag 都有对应条目，版本号和日期可从文件直接读出 — `plan-docs`
+- [A1] `CHANGELOG.md` 存在并被 [tools/publish.json](../../../../tools/publish.json) 分类；每个 tag 都有对应条目，版本号和日期可从文件直接读出 — `plan-docs`
 - [A2] `package.json.version`、tag 去掉 `v` 后的版本、changelog 最新版本三者一致；不一致时 `npm run check` 或版本 guard 变红 — `tests`
 - [A3] packaging、host smoke、E2E manifest 不再硬编码 `0.2.0`；当前版本没有 E2E 证据时门禁失败 — `tests`
 - [A4] 版本 bump 的改动集、tag 创建条件和 patch 规则写进当前决策记录及其落地文档 — `plan-docs`

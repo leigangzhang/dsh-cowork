@@ -46,7 +46,7 @@
         "L230 .cw-group-head · font-weight: 600",
         "L328 .cw-card-title · font-weight: 650"
       ],
-      "reason": "Legacy: fourteen panel weights above 500 (600/650/700/750/800) on card titles, group heads, inbox and request headings, and avatars; weight is currently the emphasis channel docs/ui/styling.md removes.",
+      "reason": "Legacy: fourteen panel weights above 500 (600/650/700/750/800) on card titles, group heads, inbox and request headings, and avatars; weight is currently the emphasis channel .agents/skills/client-ui-ux/references/styling.md removes.",
       "owner": "ui-system",
       "retireWhen": "M2 primitive/typography pass moves these to 500 with colour or size carrying emphasis, then the count goes to zero"
     },

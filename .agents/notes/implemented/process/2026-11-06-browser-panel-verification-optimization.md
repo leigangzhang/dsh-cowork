@@ -42,6 +42,6 @@ M3 主会话里，浏览器操作 **797.1s / 103 次调用**、面板 fixture **
 ## Testing
 
 - [P1] AGENTS.md 的 `## AgentTeams` 段链接规则文档，并写明 R8/R9 的宿主健康、复用 session、隔离 fixture 要求 — `context-rules`
-- [P2] 规则文档在 `docs/publish.json` 分类为 internal，且包含 R8/R9 的验收指标 — `publication`
+- [P2] 规则文档在 `tools/publish.json` 分类为 internal，且包含 R8/R9 的验收指标 — `publication`
 - [P3] `tools/panel-fixture.mjs` 提供 apply/restore 且直接写 fixture 目录，不调用 host API/project lock；此条由本次代码审查确认，尚无自动化测试 — `decisions`（unpinned）
 - [P4] 下一次真实 Chrome 验证的 `bsk_session` 次数、最长等待、fixture apply/restore 耗时被记录并与基线对照 — `decisions`（下一次运行前 unpinned；收口报告是证据）

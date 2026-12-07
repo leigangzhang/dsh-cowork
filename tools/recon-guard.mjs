@@ -1,7 +1,7 @@
 /**
  * The recon-finding disposition contract.
  *
- * `docs/handoff/*_RECON.md` records every reconnaissance finding in a table
+ * Recon records under `docs/plan/<version>/handoff/` state every finding in a table
  * whose first column is `H<n>` or `L<n>`. Each finding must have exactly one
  * home: an invariant `sources` entry in `tests/acceptance/invariants.json`, or a
  * row in `tests/acceptance/dispositions.json` with a reason. The reverse also
@@ -175,7 +175,7 @@ function dispositionProblems(dispositions, findings, issues, sourced) {
     const finding = String(row?.finding)
     if (seen.has(finding)) problems.push(`${finding}: more than one disposition row`)
     seen.add(finding)
-    if (!findings.has(finding)) problems.push(`${finding}: disposition names a finding that is not in docs/handoff/*_RECON.md`)
+    if (!findings.has(finding)) problems.push(`${finding}: disposition names a finding that is not in docs/plan/*/handoff/*_RECON.md`)
     if (sourced.has(finding)) problems.push(`${finding}: mapped twice (invariant sources and dispositions); keep one home`)
   }
   return problems
@@ -193,7 +193,7 @@ function findingSourceProblems(invariant, findings) {
   return (invariant?.sources ?? [])
     .map(String)
     .filter((id) => RECON_FINDING_ID.test(id) && !findings.has(id))
-    .map((id) => `${String(invariant.id)}: source ${id} is not a finding in docs/handoff/*_RECON.md`)
+    .map((id) => `${String(invariant.id)}: source ${id} is not a finding in docs/plan/*/handoff/*_RECON.md`)
 }
 
 function kiSourceProblems(invariant, issues) {
@@ -226,7 +226,7 @@ function coverageProblems(findings, sourced, dispositioned) {
  * Every violation in the recon-finding disposition contract.
  *
  * @param {object} input
- * @param {Array<{ path: string, text: string }>} input.reconDocs Recon records under `docs/handoff/`.
+ * @param {Array<{ path: string, text: string }>} input.reconDocs Recon records under `docs/plan/<version>/handoff/`.
  * @param {string} input.knownIssuesText `docs/KNOWN_ISSUES.md` text.
  * @param {unknown} input.dispositions Parsed `tests/acceptance/dispositions.json`, or null when absent.
  * @param {object} input.catalog Parsed invariants catalog.
@@ -237,7 +237,7 @@ export function reconDispositionProblems({ reconDocs, knownIssuesText, dispositi
   const issues = knownIssueIds(knownIssuesText)
   const sourced = sourceFindings(catalog)
   const problems = [...parsed.problems, ...sourceReferenceProblems(catalog, parsed.findings, issues)]
-  if (parsed.findings.size === 0) problems.push('recon guard: docs/handoff/*_RECON.md declares no H/L findings')
+  if (parsed.findings.size === 0) problems.push('recon guard: docs/plan/*/handoff/*_RECON.md declares no H/L findings')
   if (dispositions === null) {
     problems.push('dispositions: tests/acceptance/dispositions.json is missing or unreadable')
     return problems
@@ -268,12 +268,12 @@ const SELF_TEST_RECON_TEXT = [
 /** A synthetic green contract for the self-test. */
 function selfTestFixture() {
   return {
-    reconDocs: [{ path: 'docs/handoff/SELF_RECON.md', text: SELF_TEST_RECON_TEXT }],
+    reconDocs: [{ path: 'docs/plan/SELF_RECON.md', text: SELF_TEST_RECON_TEXT }],
     knownIssuesText: '| id | 问题 |\n|---|---|\n| KI-1 | issue |\n',
     catalog: {
       invariants: [
         { id: 'INV-A-1', sources: ['H1'] },
-        { id: 'INV-A-2', sources: ['docs/PLAN.md'] },
+        { id: 'INV-A-2', sources: ['docs/plan/v0.1/PLAN.md'] },
       ],
     },
     dispositions: {
@@ -302,7 +302,7 @@ export function reconSelfTestCases() {
     { name: 'reasonless disposition', mutate: (input) => { disposition(input)[0].reason = '' }, pattern: /L1: reason is required/u },
     { name: 'unknown kind', mutate: (input) => { disposition(input)[0].kind = 'later' }, pattern: /kind must be one of/u },
     { name: 'extra ref on no-defect', mutate: (input) => { disposition(input)[0].ref = 'R8' }, pattern: /must not carry a ref/u },
-    { name: 'duplicate recon finding', mutate: (input) => { input.reconDocs.push({ path: 'docs/handoff/OTHER_RECON.md', text: '| L1 | x |\n' }) }, pattern: /L1: duplicated/u },
+    { name: 'duplicate recon finding', mutate: (input) => { input.reconDocs.push({ path: 'docs/plan/OTHER_RECON.md', text: '| L1 | x |\n' }) }, pattern: /L1: duplicated/u },
     { name: 'no recon findings', mutate: (input) => { input.reconDocs[0].text = '| id | x |\n|---|---|\n' }, pattern: /declares no H\/L findings/u },
     { name: 'missing dispositions file', mutate: (input) => { input.dispositions = null }, pattern: /dispositions.json is missing/u },
     { name: 'wrong dispositions format', mutate: (input) => { input.dispositions.formatVersion = 2 }, pattern: /formatVersion must be 1/u },

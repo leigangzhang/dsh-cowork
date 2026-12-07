@@ -45,7 +45,7 @@ proposed/implemented 模板在 `## Proposal` / `## Decision` 之后、`## Altern
 
 ### 5. 旧计划的边界
 
-[docs/handoff/REDESIGN_HANDOFF.md](../../../../docs/handoff/REDESIGN_HANDOFF.md) 顶部保留 superseded 指针：F、R1 不再执行，R2–R13 暂停到按 [PLAN-V0.3](../../../../docs/PLAN-V0.3.md) 重新基线化。旧提案正文和 draft 不合并且不重写。
+[docs/plan/v0.3/handoff/REDESIGN_HANDOFF.md](../../../../docs/plan/v0.3/handoff/REDESIGN_HANDOFF.md) 顶部保留 superseded 指针：F、R1 不再执行，R2–R13 暂停到按 [PLAN-V0.3](../../../../docs/plan/v0.3/PLAN.md) 重新基线化。旧提案正文和 draft 不合并且不重写。
 
 ## Invariant impact
 

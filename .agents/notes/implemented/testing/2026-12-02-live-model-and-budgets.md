@@ -104,4 +104,4 @@ V8 只建 live 评测与预算证据，不修复产品行为（`src/**` 不动�
 - [A5] 每个 passing budget check 有 `budget-fixture` 负控；live 断言有 keyless 控制场景 — `scripts/evidence/negative-controls.mjs`、`tests/e2e/scenarios/live-eval-controls.mjs`、`npm run verify:negative` — `workflow`
 - [A6] `release.json` 的 `live`/`budgets` 非空行由生成器写出，`verify:evidence` 通过 — `scripts/evidence/verification-report.mjs`、`tests/guards/evidence-gate.test.mjs` — `release-evidence`
 - [A7] secret-bearing workflow 只在受信任事件运行，缺 secret 失败，release 前置检查消费 live 行 — `.github/workflows/live.yml`、`tests/guards/live-workflow.test.mjs`、`.github/workflows/release.yml` — `ci-workflow`
-- [A8] 结果文档、决策记录迁移与索引更新；`change-scope` 不含 `src/**` — `docs/handoff/VERIFICATION_V8_RESULT.md`、`docs/handoff/README.md`、`docs/README.md` — `plan-docs`
+- [A8] 结果文档、决策记录迁移与索引更新；`change-scope` 不含 `src/**` — `docs/plan/v0.3/handoff/VERIFICATION_V8_RESULT.md`、`docs/plan/README.md`、`docs/README.md` — `plan-docs`

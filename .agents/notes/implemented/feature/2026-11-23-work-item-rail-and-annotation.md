@@ -6,7 +6,7 @@ Class: feature
 
 ## Problem
 
-右栏工作项列表每张卡显示文件路径和来源会话 ID，两项都不是用户决策所需，反而泄露实现细节，标题属性还会把路径再泄露一次。`待查看` 与 `待确认` 对用户是同一件事却分成两组，`已确认` 措辞与「确认完成」动作不一致。查看器右侧批注栏是单级：线程卡内联展示 + 底部全局回复框，无法先浏览历史再进单条会话；栏宽固定不能拖拽，阅读/源码态默认展开挤压正文；行内批注入口是顶部 sticky 条，离选区远，右键/菜单键无等价入口。详见 [设计文档](../../../../docs/design/work-item/work-item-rail-and-annotation.md)。
+右栏工作项列表每张卡显示文件路径和来源会话 ID，两项都不是用户决策所需，反而泄露实现细节，标题属性还会把路径再泄露一次。`待查看` 与 `待确认` 对用户是同一件事却分成两组，`已确认` 措辞与「确认完成」动作不一致。查看器右侧批注栏是单级：线程卡内联展示 + 底部全局回复框，无法先浏览历史再进单条会话；栏宽固定不能拖拽，阅读/源码态默认展开挤压正文；行内批注入口是顶部 sticky 条，离选区远，右键/菜单键无等价入口。详见 [设计文档](../../../../docs/plan/v0.2/design/work-item/work-item-rail-and-annotation.md)。
 
 ## Decision
 
@@ -17,7 +17,7 @@ Class: feature
 - **批注栏两级**：`src/client/work-item/rail-state.ts` 的 `RailState`（`list` | `session`）与纯函数 `railSessionState`/`railBackToList`/`railAfterContextChange`/`railSessionThread`/`railOrdinal`/`railListProjection` 是导航与列表投影模型；`src/client/work-item/rail.tsx` 的 `useRailNavigation` 持有 `showRail`（默认 false）、级别和活动线程。工具条「批注 N」展开列表态；列表态只读（摘要卡、筛选、定位、投递状态），没有 composer；点卡或 pin 进入会话态；会话头「← 返回批注列表」回列表且保留草稿；切换工作项重置级别与目标。
 - **浮动批注入口**：`src/client/work-item/annotation-pop.tsx` 的 `AnnotationPop` 是阅读态与源码态共用的 `.cwi-annotate-pop` 入口，位置由 `rail-geometry.ts` 的 `annotationPopPosition` 在滚动/缩放后重算并 clamp 在内容盒内；右键与 Shift+F10 打开同一入口并聚焦「批注」按钮；取不到选区矩形时回退为行右侧内联入口。部分文字选区的原文写入 line-range anchor 的可选 `selectedText`，只用于展示与会话头引用，不参与 `relocateLineAnchor`。
 - **宽度拖拽**：`src/client/work-item/rail-geometry.ts` 定义 `RAIL_WIDTH_MIN` 280、`RAIL_WIDTH_MAX` 560、默认 336、键盘步长 8 与 `RAIL_CONTENT_MIN` 360；`railWidthClamp` 的上界是 `min(560, containerWidth − 360)`，容器过窄时保底 280；指针拖拽写 `localStorage` 键 `cowork.work-item.railWidth`，←/→ 每次 8px，存储不可用时回退默认；窄屏是抽屉且不显示 grip。
-- **附件预览入口**：附件页行和 thread 缩略图都经 `AttachmentPreviewProvider` 打开预览弹层，Esc、遮罩、关闭按钮三条关闭路径都恢复触发点焦点；图片/文本/未知类型的内部规格由 [attachment-pipeline.md](../../../../docs/design/work-item/attachment-pipeline.md) §9.2 拥有。
+- **附件预览入口**：附件页行和 thread 缩略图都经 `AttachmentPreviewProvider` 打开预览弹层，Esc、遮罩、关闭按钮三条关闭路径都恢复触发点焦点；图片/文本/未知类型的内部规格由 [attachment-pipeline.md](../../../../docs/plan/v0.2/design/work-item/attachment-pipeline.md) §9.2 拥有。
 - **面板拆分**：批注栏级别、导航与宽度从 `panel.tsx` 拆到 `rail-state.ts`/`rail.tsx`（KI-61 的 burn-down）；`panel.tsx` 只保留查看器编排与接线。
 
 ## Alternatives considered

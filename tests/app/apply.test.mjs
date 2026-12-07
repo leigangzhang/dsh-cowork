@@ -337,10 +337,10 @@ test('the open port forwards the request and a real AbortSignal to the host', as
     },
   })
 
-  await port('/repo/docs/PLAN.md')
+  await port('/repo/docs/plan/v0.1/PLAN.md')
 
   assert.equal(calls.length, 1)
-  assert.deepEqual(calls[0].request, { path: '/repo/docs/PLAN.md', action: 'reveal' })
+  assert.deepEqual(calls[0].request, { path: '/repo/docs/plan/v0.1/PLAN.md', action: 'reveal' })
   assert.equal(calls[0].signal instanceof AbortSignal, true)
   assert.equal(calls[0].signal.aborted, false)
   assert.equal(OPEN_WORKSPACE_PATH_TIMEOUT_MS, 10_000)

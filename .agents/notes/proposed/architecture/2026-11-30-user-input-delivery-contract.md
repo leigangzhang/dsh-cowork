@@ -8,7 +8,7 @@ Class: architecture
 
 用户通过 cowork 发出的输入有好几类：master 转给主题的需求、工作项上的批注和讨论串回复、收件箱里对提问的回答、对计划的确认或退回、授权决定、验收退回意见。它们各自有投递路径，但没有统一的「是否得到回应」的定义，也没有统一的失败处理。
 
-最直接的后果是 H1/L4（[侦察记录](../../../../docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md)）：
+最直接的后果是 H1/L4（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md)）：
 
 - 用户在已有讨论串里回复后，派发器（[src/platform/artifact-dispatch.ts](../../../../src/platform/artifact-dispatch.ts)）把这条**回复**的 id 放进派发批次。
 - 回复工具（[src/tools/artifact.ts](../../../../src/tools/artifact.ts) 的 `replyTargetFailure`）却只接受讨论串**根批注**的 id，并要求 id 在批次内。

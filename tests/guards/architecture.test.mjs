@@ -167,7 +167,7 @@ function contractProblems(graph, contracts = CONTRACT_MODULES) {
  * The only modules outside `src/domains/` a domain may import: the pure leaves
  * plus the two request/activity read models the request domain composes. Those
  * two stay until their callers accept an injected port; they are the deliberate
- * exceptions recorded in docs/handoff/TOOL_DOMAIN_MODULES_RECON.md.
+ * exceptions recorded in docs/plan/v0.2/handoff/TOOL_DOMAIN_MODULES_RECON.md.
  */
 const DOMAIN_STORE_LEAVES = new Set([
   'src/store/schema.ts',

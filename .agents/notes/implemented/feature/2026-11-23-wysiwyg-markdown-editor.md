@@ -21,7 +21,7 @@ Class: feature
 - **模式切换**：工具条「阅读/源码」保留；未保存草稿在阅读态渲染 draft，但 pin 与新建批注停在「保存后可批注」。
 - **安全**：外链只允许 `http(s)` 并带 `rel="noopener noreferrer"`；图片白名单为 `http(s)`、`cowork-attachment://<id>`、项目内相对路径；拒绝 `javascript:`/`data:`/`blob:`/`file:`/`vbscript:`/绝对路径/`..` 逃逸；markdown-it 默认放行 `data:image`，渲染前由白名单覆盖；表格对齐只接受 left/center/right；不引入 `marked`/`mermaid`/`katex`/`DOMPurify`。
 - **依赖**：固定 `markdown-it@15.0.3`（MIT），由 `scripts/build/build-client.mjs` 的 esbuild 内联进客户端闭包；不新增 wire 路由，渲染只消费 `ArtifactFileResponse.content`。
-- **视觉**：正文 15px/1.75、纸面 920px、阅读区 padding 28/40/24/40、h1 30/39、h2 21/28.35、h3 17.25/24.15；代码块 v1 纯文本；像素规格与响应式差异由[设计文档](../../../../docs/design/work-item/wysiwyg-markdown-editor.md)拥有。
+- **视觉**：正文 15px/1.75、纸面 920px、阅读区 padding 28/40/24/40、h1 30/39、h2 21/28.35、h3 17.25/24.15；代码块 v1 纯文本；像素规格与响应式差异由[设计文档](../../../../docs/plan/v0.2/design/work-item/wysiwyg-markdown-editor.md)拥有。
 
 ## Alternatives considered
 

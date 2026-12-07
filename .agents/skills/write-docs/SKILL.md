@@ -5,9 +5,11 @@ description: Use when creating, restructuring, auditing, or reviewing documentat
 
 # Write documentation
 
-**The only valid evidence for an operational claim is that you ran it.** Everything below follows from that. The rules live in [docs/AGENTS.md](../../../docs/AGENTS.md); this skill answers only "when do I apply which rule".
+**The only valid evidence for an operational claim is that you ran it.** Everything below follows from that. The rules live in [docs/AGENTS.md](../../../docs/AGENTS.md#document-kinds); this skill answers only "when do I apply which rule".
 
 **Name the concept before you write it.** A word that already means something in this repository may not be reused for something else: check [docs/glossary.md](../../../docs/glossary.md), and if the word is new, add the entry in the same change.
+
+**Write to the reader.** For a human-facing reply, PR, or release note, use the plain-language replacements in [references/plain-language.md](references/plain-language.md); the glossary defines the term, that reference says how to say it to someone who has not read the glossary.
 
 ## When to use
 
@@ -43,7 +45,7 @@ Substantial as both means two documents. Classification comes first, then the ki
 
 **6. Work through a budget in order.** Over budget: **relocate → condense → raise the number last**, and say why when you raise it. This repository counts lines; the executable ceilings live in [tools/check-invariants.mjs](../../../tools/check-invariants.mjs).
 
-**7. Publication is an explicit decision.** A new page must be classified `public` or `internal` in [docs/publish.json](../../../docs/publish.json); a file that is neither is a silent omission and the gate goes red. The manifest is the switch, not the projection.
+**7. Publication is an explicit decision.** A new page must be classified `public` or `internal` in [tools/publish.json](../../../tools/publish.json); a file that is neither is a silent omission and the gate goes red. The manifest is the switch, not the projection.
 
 **8. Walk the slop checklist before handing it over.** Duplicated rules, history out of bounds, status annotations, hand-copied catalogs, reasoning-trace leakage, paragraph walls, emphasis inflation, prose restating code ([The slop checklist](../../../docs/AGENTS.md#the-slop-checklist)); whatever can be pinned as a check, pin.
 
@@ -51,7 +53,7 @@ Substantial as both means two documents. Classification comes first, then the ki
 
 - Every command on the page has been run, and its result is cited.
 - Links resolve and budgets hold: `npm run check`.
-- A new page is classified in `docs/publish.json`, and the publication set contains no broken promise.
+- A new page is classified in `tools/publish.json`, and the publication set contains no broken promise.
 - If a generated page was introduced, its generator's `--check` command is green; there are no generated pages today.
 - If the reading surface changed, re-read the text the agent actually sees, starting at [docs/README.md](../../../docs/README.md).
 

@@ -2,7 +2,7 @@
  * Cowork theme layer: the one place that names the host tokens every surface
  * consumes.
  *
- * Design source: [docs/ui/styling.md] — a feature
+ * Design source: [.agents/skills/client-ui-ux/references/styling.md] — a feature
  * style consumes `--dsw-alias-*` (or `--dsw-specific-*`) and keeps the design
  * value only as a `var()` fallback. `--cwk-*` is this repository's thin alias
  * layer: each role names exactly one host alias, so a host that renames or
@@ -99,7 +99,7 @@ export const COWORK_DARK_OVERRIDES: Readonly<Record<CoworkColorRole, string>> = 
  *
  * The runtime publishes the R4/R8/R12/R16/R20/R28 scale as `--dsw-radius-xs` …
  * `--dsw-radius-panel`; the role rules are in
- * [docs/ui/geometry.md](../../docs/ui/geometry.md). A
+ * [.agents/skills/client-ui-ux/references/geometry.md](../../.agents/skills/client-ui-ux/references/geometry.md). A
  * full-round pill is not one of those steps, so no role maps to it: a control
  * that needs one carries a reviewed literal instead of silently compressing to
  * the nearest step.

@@ -19,7 +19,7 @@
       "reason": null,
       "fixture": "tests/e2e/support/fixture.mjs#createUninitializedFixture",
       "sources": [
-        "docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md"
+        "docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md"
       ]
     },
     {

@@ -11,7 +11,7 @@ Class: architecture
 - 主题预设要求主题在工作完成后自行调用 `cowork_review_request`（[src/platform/presets.ts](../../../../src/platform/presets.ts) 的 topic 行：`Request an independent review yourself with cowork_review_request when the work is ready`）。这个工具每次都会新建一个模型 reviewer 会话（[src/tools/review.ts](../../../../src/tools/review.ts)）。
 - 合并门禁 `mergeGate` 要求 `reviewStatus` 为 `pass`（[src/domains/review/review-request.ts](../../../../src/domains/review/review-request.ts)），所以没有模型评审就无法合并。
 
-个人主页项目的真实使用（[侦察记录](../../../../docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md)）暴露了这个设计的代价：
+个人主页项目的真实使用（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md)）暴露了这个设计的代价：
 
 - **H2**：用户中止 reviewer 后，评审请求永久 `pending`，没有取消或重新发起的入口，主题的状态字段互相矛盾，reviewer 会话留在侧栏。
 - **H5**：主题直接在共享工作树的 `main` 上提交，评审只能事后进行，「通过后合并」这一环没有起作用。
@@ -51,7 +51,7 @@ Class: architecture
    - reviewer 预设说明它只给出意见。
 8. **迁移。**
    - 已有的 `pending` 请求如果带 `reviewerSessionId`，视为等待用户验收，并补写收件箱记录。
-   - [PLAN-V0.2](../../../../docs/PLAN-V0.2.md) §2.1 的 reviewer 行和 §2.2「评审」小节加一句说明，指向本决策记录。
+   - [PLAN-V0.2](../../../../docs/plan/v0.2/PLAN.md) §2.1 的 reviewer 行和 §2.2「评审」小节加一句说明，指向本决策记录。
    - [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 中：KI-28、KI-30 关闭；KI-15 缩小为「手动复核时 reviewer 的写入范围」。
 
 ## Alternatives considered

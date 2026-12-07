@@ -31,7 +31,7 @@ Fallow 是受审的本地信号，每个关注点只保留一个 owner。`.fallo
 
 ## Consequences
 
-- `fallow dead-code` 从零配置的 118 条降到 3 条已核实误报：设计资产 `docs/design/topic/assets/topic-demo.css`、由 workflow 调用的 `tools/m12-migration-drill.mjs`，以及经接口调用的 `mutateNotices` 成员。不再有未使用导出、未使用类型或重名导出。
+- `fallow dead-code` 从零配置的 118 条降到 3 条已核实误报：设计资产 `docs/plan/v0.2/design/topic/assets/topic-demo.css`、由 workflow 调用的 `tools/m12-migration-drill.mjs`，以及经接口调用的 `mutateNotices` 成员。不再有未使用导出、未使用类型或重名导出。
 - `fallow health` 报告 118 条全函数 finding、84.4/B。这组结果就是评审基线；`fallow health --baseline tools/fallow-health-baseline.json` 报告 0 条，出现新 finding 即失败。存量清单的 burn-down 由基线跟踪，不由本决策承担。
 - CLI 保持本地，因此全函数基线无法在 CI 强制；评审采纳是唯一执行方式。若 CI 强制成为需求，重新打开此决策。
 - fallow 的 60 行 unit 阈值比用户级 200 行函数规则更严；可执行的边界现在是 fallow 基线。

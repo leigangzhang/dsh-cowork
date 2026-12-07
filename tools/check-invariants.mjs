@@ -271,7 +271,7 @@ function missingPointerErrors() {
 
 function missingAgentPointers(agents) {
   const errors = []
-  for (const token of ['## Read first', '## Commands', 'docs/PLAN.md', 'tools/workflow.json']) {
+  for (const token of ['## Read first', '## Commands', 'docs/plan/', 'tools/workflow.json']) {
     if (!agents.includes(token)) errors.push(`AGENTS.md is missing pointer: ${token}`)
   }
   return errors
@@ -279,7 +279,7 @@ function missingAgentPointers(agents) {
 
 function missingReadmePointers(readme) {
   const errors = []
-  for (const token of ['docs/PLAN.md', 'docs/AGENTS.md', 'docs/README.md']) {
+  for (const token of ['docs/plan/', 'docs/AGENTS.md', 'docs/README.md']) {
     if (!readme.includes(token)) errors.push(`README.md is missing pointer: ${token}`)
   }
   return errors
@@ -287,7 +287,7 @@ function missingReadmePointers(readme) {
 
 function missingIndexPointers(index) {
   const errors = []
-  for (const token of ['docs/PLAN.md', 'docs/AGENTS.md', 'docs/testing.md', 'docs/publish.json', 'docs/handoff/README.md', 'docs/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md']) {
+  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', 'plan/v0.2/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
     if (!index.includes(token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
@@ -674,7 +674,7 @@ function unownedToolErrors(toolFiles, patterns, references) {
  * Names and counts that stopped being true. The scope is current-state prose:
  * source, the root guides, the docs root (except the two plan/history files and
  * the glossary of retired wording), and the skills. Historical records under
- * `docs/handoff/` and `.agents/notes/` keep their old names, and tests keep
+ * `docs/plan/` and `.agents/notes/` keep their old names, and tests keep
  * negative assertions.
  */
 const STALE_NAME_RULES = [
@@ -691,16 +691,12 @@ const STALE_NAME_RULES = [
   { pattern: /(?:6|六)\s*(?:条)?\s*(?:路由|routes)\b/i, message: 'the panel API has ten routes, not six' },
 ]
 const STALE_NAME_SCOPE = {
-  patterns: ['src/**', 'README.md', 'AGENTS.md', '.agents/skills/**', 'docs/*.md'],
+  patterns: ['src/**', 'README.md', 'AGENTS.md', '.agents/skills/**', 'docs/*.md', 'docs/subsystems/**'],
   exclude: [
-    // Plan files are milestone records; their completed sections cite old names.
-    'docs/PLAN.md',
-    'docs/PLAN-V0.2.md',
-    // Historical delivery records.
-    'docs/handoff/*',
-    'docs/design/*',
+    // Plans, designs, and delivery records are history and keep their original names.
+    'docs/plan/**',
     // The plain-language table quotes retired wording on purpose.
-    'docs/plain-language.md',
+    '.agents/skills/write-docs/references/plain-language.md',
   ],
 }
 

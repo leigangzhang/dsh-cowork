@@ -21,22 +21,22 @@ function fixture(files) {
 test('ui-system-host-neutral rejects a runtime reference in an active rule', () => {
   assert.ok(check, 'ui-system-host-neutral check must be registered')
   const root = fixture({
-    'docs/ui/styling.md': 'Use var(--dsw-alias-label-primary).\n',
-    'docs/handoff/ui-replication/UI_REPLICATION_M0_RESULT.md': 'DeepSeek Harness and --dsw-alias-label-primary are historical references.\n',
+    '.agents/skills/client-ui-ux/references/styling.md': 'Use var(--dsw-alias-label-primary).\n',
+    '.agents/skills/client-ui-ux/references/cowork-ui.md': 'DeepSeek Harness and --dsw-alias-label-primary are historical references.\n',
   })
   try {
     const problems = checkForbiddenRegex(root, check)
     assert.equal(problems.length, 1)
-    assert.match(problems[0], /docs\/ui\/styling\.md:1/)
+    assert.match(problems[0], /\.agents\/skills\/client-ui-ux\/references\/styling\.md:1/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('ui-system-host-neutral accepts a host-neutral active rule and ignores the archive', () => {
+test('ui-system-host-neutral accepts a host-neutral design rule and exempts the product-facts reference', () => {
   const root = fixture({
-    'docs/ui/styling.md': 'Use the semantic role and let the runtime adapter resolve it.\n',
-    'docs/handoff/ui-replication/UI_REPLICATION_M0_RESULT.md': 'DeepSeek Harness and --dsw-alias-label-primary are historical references.\n',
+    '.agents/skills/client-ui-ux/references/styling.md': 'Use the semantic role and let the runtime adapter resolve it.\n',
+    '.agents/skills/client-ui-ux/references/cowork-ui.md': 'DeepSeek Harness and --dsw-alias-label-primary are historical references.\n',
   })
   try {
     assert.deepEqual(checkForbiddenRegex(root, check), [])

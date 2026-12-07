@@ -8,7 +8,7 @@ Class: architecture
 
 Cowork 面板把宿主传入的当前会话 `sessionId`（`CoworkPanel({ sessionId })`，[src/client/panel.tsx](../../../../src/client/panel.tsx)）当作每个面板请求的操作者。收件箱的处理接口按「master 或请求所属主题」校验成员资格（[src/panel/inbox-api.ts](../../../../src/panel/inbox-api.ts)）。
 
-于是，主区停在主题 A 时，用户在面板中点主题 B 卡片上的「通过」，会得到 403 `inbox/not-member`（[侦察记录](../../../../docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L3）。卡片上的按钮仍然可以点，英文原始错误直接显示在卡片下方；用户必须先切回 master，才能操作。
+于是，主区停在主题 A 时，用户在面板中点主题 B 卡片上的「通过」，会得到 403 `inbox/not-member`（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L3）。卡片上的按钮仍然可以点，英文原始错误直接显示在卡片下方；用户必须先切回 master，才能操作。
 
 成员校验本来是为了防止**模型会话**越权，例如一个主题查看或处理别的主题的计划。面板上的点击来自用户本人，却被套用了同一条规则。这违反了不变量 `INV-UI-1`（[验证框架](../testing/2026-11-30-invariant-first-verification.md)）：用户在任何视图下都应该能处理任何卡片。
 

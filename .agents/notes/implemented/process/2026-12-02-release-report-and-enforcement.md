@@ -10,7 +10,7 @@ V1–V8 已经建立不变量目录、真实默认环境、证据生命周期、
 
 - **发布不阻断。** `npm run verify:evidence` 只证明证据绑定当前 HEAD、catalog 和 tarball，不读 severity。当前 `tests/acceptance/evidence/release.json` 的 summary 是 1 holds / 11 violated / 2 unverified，critical 与 high 无一 holds；`npm publish` 仍会继续，带病发版只靠人记住。
 - **PR 不比较 base。** `npm run check` 只看 HEAD 的目录自洽。一个 PR 可以把一条 passing check 删掉、改成 missing，或删掉整条不变量，而所有本地门禁仍然绿。计划要求普通 PR 不因未受影响的既有红色阻塞，但“新增失败或缺失证据”必须被拦截。
-- **Recon 发现没有机械回流。** `docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md` 的 H1–H11、L1–L14 只有一部分进入不变量 `sources`；H6（评审成本）、H10（空树 base 被拒）、L13（已解决主题命中）、L14（宿主目录选择器）没有归属。finding 与 KI 的引用也没有守卫，删除一条 source 不会被发现。
+- **Recon 发现没有机械回流。** `docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md` 的 H1–H11、L1–L14 只有一部分进入不变量 `sources`；H6（评审成本）、H10（空树 base 被拒）、L13（已解决主题命中）、L14（宿主目录选择器）没有归属。finding 与 KI 的引用也没有守卫，删除一条 source 不会被发现。
 - **决策记录可以没有影响声明。** 模板有 `## Invariant impact`，但守卫只在它存在时校验内容，缺整节不会红；新记录可以在不说明改变哪条承诺的情况下合并。
 - **R2–R13 没有裁决清单。** 旧提案仍以 2026-11-30 契约散落在 `proposed/`，没有一处说明它们已暂停、未来要按哪套契约重新基线化。
 - **skills 不要求发布视角。** pre-push-checks、code-review、pr-description 只要求选 lane 和写证据，不要求说明不变量影响、受影响旅程、负向控制、未运行 lane 和 release report。
@@ -44,7 +44,7 @@ V9 只加强制层和回流，不修复产品行为（`src/**` 不动），不�
 
 新增 `tools/recon-guard.mjs` 与 `tests/acceptance/dispositions.json`：
 
-- 解析 `docs/handoff/*_RECON.md` 中首列为 `H<n>`/`L<n>` 的表格行；每个 finding 必须满足其一：出现在某条不变量 `sources`，或在 dispositions 里恰好一条。
+- 解析 `docs/plan/*/handoff/*_RECON.md` 中首列为 `H<n>`/`L<n>` 的表格行；每个 finding 必须满足其一：出现在某条不变量 `sources`，或在 dispositions 里恰好一条。
 - disposition kind 限定 `known-issue`（必须指向 `docs/KNOWN_ISSUES.md` 存在的 KI）、`deferred`（必须指向 `R<n>` 步骤）、`no-defect`、`host-boundary`；后两者必须写理由。禁止一个 finding 同时有 source 和 disposition，禁止悬空 finding、KI 或重复。
 - 反向检查：`sources` 里的 finding 必须在 recon 表里存在，KI 必须在 KNOWN_ISSUES 里存在。
 - `npm run check` 运行；`npm run check:self-test` 提供每类合成反例。
@@ -58,11 +58,11 @@ V9 只加强制层和回流，不修复产品行为（`src/**` 不动），不�
 - `pre-push-checks`：选择证据前先列受影响不变量/旅程与 `reach` 要求的 lane，未运行的 lane 必须具名；涉及发布证据时运行 `verify:release`。
 - `code-review`：审查必须核对不变量影响、负向控制、未运行 lane 和 release report；critical/high 未 holds 是阻断。
 - `pr-description`：新增 `### Invariant impact` 小节，要求受影响不变量/旅程或“不改变产品承诺”的理由、lane、未运行项与 release report。
-- 更新 `docs/testing.md`、`AGENTS.md` 指针、`tools/workflow.json`、`docs/README.md`、`docs/handoff/README.md`。
+- 更新 `docs/testing.md`、`AGENTS.md` 指针、`tools/workflow.json`、`docs/README.md`、`docs/plan/README.md`。
 
 ### 6. R2–R13 conformance 清单
 
-新增 `docs/handoff/REDESIGN_CONFORMANCE_HANDOFF.md`，逐条列出 R2–R13 与其提案，标记“需按 V2 契约 rebaseline”，只记 disposition，不改正文；确认 F/R1 不执行。
+新增 `docs/plan/v0.3/handoff/REDESIGN_CONFORMANCE_HANDOFF.md`，逐条列出 R2–R13 与其提案，标记“需按 V2 契约 rebaseline”，只记 disposition，不改正文；确认 F/R1 不执行。
 
 ## Invariant impact
 
@@ -98,8 +98,8 @@ V9 只加门禁与回流，不改产品承诺，也不修复任何 critical/high
 - [A4] 每个 RECON finding 有 `sources` 或 disposition；悬空 finding/KI、重复映射、无理由 disposition、source+disposition 重复都红 — `tools/recon-guard.mjs`、`tests/acceptance/dispositions.json`、`tests/guards/recon-guard.test.mjs` — `workflow`
 - [A5] 2026-12-01 起的新决策记录缺 `## Invariant impact` 即红 — `tools/invariant-catalog.mjs`、`tools/invariant-catalog-selftest.mjs` — `workflow`
 - [A6] 三个 skill 有 A1–A5 对应要求；`npm run check` 的 skill 骨架与触发描述仍绿 — `.agents/skills/pre-push-checks/SKILL.md`、`.agents/skills/code-review/SKILL.md`、`.agents/skills/pr-description/SKILL.md` — `agent-skills`
-- [A7] R2–R13 在 conformance 文档逐条标记 rebaseline，`docs/README.md` 与 `docs/handoff/README.md` 可达 — `docs/handoff/REDESIGN_CONFORMANCE_HANDOFF.md`、`docs/README.md` — `plan-docs`
-- [A8] 全量最终检查与证据重录通过，未运行项写进 RESULT — `docs/handoff/VERIFICATION_V9_RESULT.md`、`tests/acceptance/evidence/release.json` — `release-evidence`
+- [A7] R2–R13 在 conformance 文档逐条标记 rebaseline，`docs/README.md` 与 `docs/plan/README.md` 可达 — `docs/plan/v0.3/handoff/REDESIGN_CONFORMANCE_HANDOFF.md`、`docs/README.md` — `plan-docs`
+- [A8] 全量最终检查与证据重录通过，未运行项写进 RESULT — `docs/plan/v0.3/handoff/VERIFICATION_V9_RESULT.md`、`tests/acceptance/evidence/release.json` — `release-evidence`
 
 ## Risks
 

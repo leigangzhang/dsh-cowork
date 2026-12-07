@@ -315,40 +315,60 @@ export function checkSkillTrigger(rootDir, check) {
 export function checkDocsLayout(rootDir, check) {
   const violations = []
   for (const [rel] of iterFiles(rootDir, check.patterns, check.exclude)) {
-    const parts = rel.split('/')
-    if (/^docs\/[^/]+_(?:HANDOFF|RESULT|RECON)\.md$/.test(rel)) {
-      violations.push(`${rel} belongs in docs/handoff/`)
-      continue
-    }
-    if (rel.startsWith('docs/archived/') || rel.startsWith('docs/handoffs/')) {
-      violations.push(`${rel} uses a removed record directory; use docs/handoff/`)
-      continue
-    }
-    if (rel.startsWith('docs/discussion/')) {
-      violations.push(`${rel} is a discussion working file; keep it under .dsh-cowork/discussion/`)
-      continue
-    }
-    if (rel.startsWith('docs/handoff/')) {
-      if (rel !== 'docs/handoff/README.md' && !/_(?:HANDOFF|RESULT|RECON)\.md$/.test(rel)) {
-        violations.push(`${rel} is not a handoff, result, or reconnaissance record`)
-      }
-      continue
-    }
-    if (!rel.startsWith('docs/design/')) continue
-    if (rel === 'docs/design/README.md') continue
-    if (/-v\d+(?=[.-])/i.test(parts.at(-1))) {
-      violations.push(`${rel} keeps an obsolete version suffix; only the current design belongs in git`)
-      continue
-    }
-    if (rel.endsWith('.md')) {
-      if (parts.length !== 4) violations.push(`${rel} must live at docs/design/<feature>/<name>.md`)
-      continue
-    }
-    if (parts.length < 5 || parts[3] !== 'assets') {
-      violations.push(`${rel} must live under docs/design/<feature>/assets/`)
-    }
+    violations.push(...docsLayoutProblems(rel))
   }
   return violations
+}
+
+/** Diagnose one path against the two-tier docs layout (root pages and versioned records). */
+function docsLayoutProblems(rel) {
+  if (/^docs\/[^/]+_(?:HANDOFF|RESULT|RECON)\.md$/.test(rel)) {
+    return [`${rel} belongs under docs/plan/v*/handoff/`]
+  }
+  if (rel.startsWith('docs/archived/') || rel.startsWith('docs/handoffs/') || rel.startsWith('docs/handoff/')) {
+    return [`${rel} uses a removed record directory; use docs/plan/v*/handoff/`]
+  }
+  if (rel.startsWith('docs/design/') || rel.startsWith('docs/ui/')) {
+    return [`${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-ux/references/`]
+  }
+  if (rel.startsWith('docs/discussion/')) {
+    return [`${rel} is a discussion working file; keep it under .dsh-cowork/discussion/`]
+  }
+  if (!rel.startsWith('docs/plan/') || rel === 'docs/plan/README.md') return []
+  return planLayoutProblems(rel)
+}
+
+/** Diagnose one file under `docs/plan/` against the version-directory contract. */
+function planLayoutProblems(rel) {
+  const versioned = rel.match(/^docs\/plan\/v[0-9]+\.[0-9]+\/(.+)$/)
+  if (versioned === null) return [`${rel} must live at docs/plan/README.md or under docs/plan/v<major>.<minor>/`]
+  const rest = versioned[1]
+  if (rest === 'PLAN.md' || rest === 'contract.md') return []
+  if (rest.startsWith('handoff/')) return handoffLayoutProblems(rel, rest)
+  if (rest.startsWith('design/')) return designLayoutProblems(rel, rest)
+  return [`${rel} is not PLAN.md, contract.md, a handoff record, or a design record`]
+}
+
+/** A handoff slot only holds handoff, result, and reconnaissance records. */
+function handoffLayoutProblems(rel, rest) {
+  return /_(?:HANDOFF|RESULT|RECON)\.md$/.test(rest)
+    ? []
+    : [`${rel} is not a handoff, result, or reconnaissance record`]
+}
+
+/** A design slot holds one `<feature>/<name>.md` page or its `<feature>/assets/` files. */
+function designLayoutProblems(rel, rest) {
+  if (rest === 'design/README.md') return []
+  const parts = rel.split('/')
+  if (/-v\d+(?=[.-])/i.test(parts.at(-1))) {
+    return [`${rel} keeps an obsolete version suffix; only the current design belongs in git`]
+  }
+  if (rel.endsWith('.md')) {
+    return parts.length === 6 ? [] : [`${rel} must live at docs/plan/v*/design/<feature>/<name>.md`]
+  }
+  return parts.length >= 7 && parts[5] === 'assets'
+    ? []
+    : [`${rel} must live under docs/plan/v*/design/<feature>/assets/`]
 }
 
 export function checkDesignAssets(rootDir, check) {
@@ -581,21 +601,21 @@ const REQUIRED_SECTION_PROBES = [
   ['handoff-merge-order', {
     id: 'self-e-handoff',
     kind: 'required-sections',
-    patterns: ['docs/handoff/ENGINEERING_E*_HANDOFF.md'],
+    patterns: ['docs/plan/*/handoff/ENGINEERING_E*_HANDOFF.md'],
     sections: ['## 并行与合并顺序'],
     minBodyLines: 1,
   },
-  { 'docs/handoff/ENGINEERING_E1_HANDOFF.md': '# E1\n\n## 范围\n\nOnly this step.\n' },
-  { 'docs/handoff/ENGINEERING_E1_HANDOFF.md': '# E1\n\n## 并行与合并顺序\n\nW1: E1 → E8 → E3.\n' }],
+  { 'docs/plan/v0.4/handoff/ENGINEERING_E1_HANDOFF.md': '# E1\n\n## 范围\n\nOnly this step.\n' },
+  { 'docs/plan/v0.4/handoff/ENGINEERING_E1_HANDOFF.md': '# E1\n\n## 并行与合并顺序\n\nW1: E1 → E8 → E3.\n' }],
   ['result-metrics', {
     id: 'self-e-result',
     kind: 'required-sections',
-    patterns: ['docs/handoff/ENGINEERING_E*_RESULT.md'],
+    patterns: ['docs/plan/*/handoff/ENGINEERING_E*_RESULT.md'],
     sections: ['## 交付度量'],
     minBodyLines: 1,
   },
-  { 'docs/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 实际改动\n\nOnly this step.\n' },
-  { 'docs/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 交付度量\n\nRecorded once.\n' }],
+  { 'docs/plan/v0.4/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 实际改动\n\nOnly this step.\n' },
+  { 'docs/plan/v0.4/handoff/ENGINEERING_E1_RESULT.md': '# E1\n\n## 交付度量\n\nRecorded once.\n' }],
   ['postmortem-template', {
     id: 'self-postmortem',
     kind: 'required-sections',
@@ -637,12 +657,12 @@ export function selfTest() {
     ['required-sections', { id: 'self-sections', kind: 'required-sections', patterns: ['doc.md'], sections: ['## Problem', ['## Alternatives considered', '## 曾考虑的替代方案']], minBodyLines: 1 }, { 'doc.md': '## Problem\nbroken\n\n## Alternatives considered\n\n## Decision\nfixed\n' }, { 'doc.md': '## Problem\nbroken\n\n## 曾考虑的替代方案\n\n**Do nothing.** It stays broken.\n' }],
     ['forbidden-regex', { id: 'self-regex', kind: 'forbidden-regex', patterns: ['*'], regex: ['BEGIN-FAKE-SECRET'] }, { 'leak.txt': 'token = BEGIN-FAKE-SECRET\n' }, { 'clean.txt': 'token = redacted\n' }],
     ['link-target', { id: 'self-link', kind: 'link-target', patterns: ['*.md'] }, { 'AGENTS.md': '# A\n\nRead [the map](docs/gone.md).\n' }, { 'AGENTS.md': '# A\n\nRead [the map](docs/here.md).\n', 'docs/here.md': '# Map\n' }],
-    ['publish-manifest', { id: 'self-publish', kind: 'publish-manifest', patterns: ['docs/*.md'], manifest: 'docs/publish.json' }, { 'docs/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [] }), 'docs/a.md': '# A\n', 'docs/b.md': '# B\n' }, { 'docs/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [{ pattern: 'docs/b.md', reason: 'internal draft' }] }), 'docs/a.md': '# A\n', 'docs/b.md': '# B\n' }],
+    ['publish-manifest', { id: 'self-publish', kind: 'publish-manifest', patterns: ['docs/*.md'], manifest: 'tools/publish.json' }, { 'tools/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [] }), 'docs/a.md': '# A\n', 'docs/b.md': '# B\n' }, { 'tools/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [{ pattern: 'docs/b.md', reason: 'internal draft' }] }), 'docs/a.md': '# A\n', 'docs/b.md': '# B\n' }],
     ['skill-trigger', { id: 'self-skill', kind: 'skill-trigger', patterns: ['.agents/skills/*/SKILL.md'] }, { '.agents/skills/a/SKILL.md': '---\nname: a\ndescription: Summarizes the testing policy.\n---\n\n## When to use\nx\n' }, { '.agents/skills/a/SKILL.md': '---\nname: a\ndescription: Use when a check fails.\n---\n\n## When to use\nx\n' }],
-    ['docs-layout', { id: 'self-layout', kind: 'docs-layout', patterns: ['docs/**/*'] }, { 'docs/handoffs/M1_HANDOFF.md': '# handoff\n', 'docs/discussion/working.md': '# working\n' }, { 'docs/handoff/M1_HANDOFF.md': '# handoff\n', 'docs/handoff/README.md': '# Records\n\n[M1](M1_HANDOFF.md)\n', 'docs/design/README.md': '# Design\n', 'docs/design/topic/topic.md': '# Topic\n', 'docs/design/topic/assets/demo.html': '<html></html>\n' }],
-    ['design-assets', { id: 'self-assets', kind: 'design-assets', patterns: ['docs/design/**/*.html'] }, { 'docs/design/topic/assets/demo.html': '<img src="missing.png">\n' }, { 'docs/design/topic/assets/demo.html': '<img src="image.png">\n', 'docs/design/topic/assets/image.png': 'fixture\n' }],
-    ['index-reachable', { id: 'self-index', kind: 'index-reachable', patterns: ['README.md'], index: 'README.md', rootPatterns: ['docs/*.md'], manifest: 'docs/publish.json', requiredExclude: ['docs/README.md'] }, { 'README.md': '# Index\n\n[A](docs/a.md)\n', 'docs/a.md': '# A\n', 'docs/b.md': '# B\n', 'docs/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [] }) }, { 'README.md': '# Index\n\n[A](docs/a.md)\n[B](docs/b.md)\n', 'docs/a.md': '# A\n', 'docs/b.md': '# B\n', 'docs/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [] }) }],
-    ['kind-manifest', { id: 'self-kind', kind: 'kind-manifest', patterns: ['*.md'], manifest: 'docs/kinds.json' }, { 'docs/kinds.json': JSON.stringify({ kinds: ['guide'], assignments: [{ kind: 'guide', patterns: ['a.md'] }] }), 'a.md': '# A\n', 'b.md': '# B\n' }, { 'docs/kinds.json': JSON.stringify({ kinds: ['guide'], assignments: [{ kind: 'guide', patterns: ['a.md'] }, { kind: 'guide', patterns: ['b.md'] }] }), 'a.md': '# A\n', 'b.md': '# B\n' }],
+    ['docs-layout', { id: 'self-layout', kind: 'docs-layout', patterns: ['docs/**'] }, { 'docs/M1_HANDOFF.md': '# handoff\n', 'docs/handoffs/M1_HANDOFF.md': '# handoff\n', 'docs/plan/notes.md': '# stray\n', 'docs/design/topic/topic.md': '# old pool\n', 'docs/discussion/working.md': '# working\n' }, { 'docs/plan/README.md': '# Records\n\n[M1](v0.1/handoff/M1_HANDOFF.md)\n', 'docs/plan/v0.1/PLAN.md': '# Plan\n', 'docs/plan/v0.5/contract.md': '# Contract\n\n## 契约\n\nTBD\n', 'docs/plan/v0.1/handoff/M1_HANDOFF.md': '# handoff\n', 'docs/plan/v0.2/design/README.md': '# Design\n', 'docs/plan/v0.2/design/topic/topic.md': '# Topic\n', 'docs/plan/v0.2/design/topic/assets/demo.html': '<html></html>\n' }],
+    ['design-assets', { id: 'self-assets', kind: 'design-assets', patterns: ['docs/plan/v0.2/design/**/*.html'] }, { 'docs/plan/v0.2/design/topic/assets/demo.html': '<img src="missing.png">\n' }, { 'docs/plan/v0.2/design/topic/assets/demo.html': '<img src="image.png">\n', 'docs/plan/v0.2/design/topic/assets/image.png': 'fixture\n' }],
+    ['index-reachable', { id: 'self-index', kind: 'index-reachable', patterns: ['README.md'], index: 'README.md', rootPatterns: ['docs/*.md'], manifest: 'tools/publish.json', requiredExclude: ['docs/README.md'] }, { 'README.md': '# Index\n\n[A](docs/a.md)\n', 'docs/a.md': '# A\n', 'docs/b.md': '# B\n', 'tools/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [] }) }, { 'README.md': '# Index\n\n[A](docs/a.md)\n[B](docs/b.md)\n', 'docs/a.md': '# A\n', 'docs/b.md': '# B\n', 'tools/publish.json': JSON.stringify({ public: ['docs/a.md'], internal: [] }) }],
+    ['kind-manifest', { id: 'self-kind', kind: 'kind-manifest', patterns: ['*.md'], manifest: 'tools/kinds.json' }, { 'tools/kinds.json': JSON.stringify({ kinds: ['guide'], assignments: [{ kind: 'guide', patterns: ['a.md'] }] }), 'a.md': '# A\n', 'b.md': '# B\n' }, { 'tools/kinds.json': JSON.stringify({ kinds: ['guide'], assignments: [{ kind: 'guide', patterns: ['a.md'] }, { kind: 'guide', patterns: ['b.md'] }] }), 'a.md': '# A\n', 'b.md': '# B\n' }],
   ]
   let failed = 0
   for (const [kind, check, invalidFiles, validFiles] of cases) {
@@ -701,10 +721,10 @@ export function selfTest() {
     ['internal-no-reason', { public: ['docs/a.md'], internal: [{ pattern: 'docs/b.md' }] }, { 'docs/a.md': '# A\n', 'docs/b.md': '# B\n' }],
   ]
   for (const [name, manifest, files] of publishProbes) {
-    const fixture = withFixtures({ ...files, 'docs/publish.json': JSON.stringify(manifest) }, (dir) => checkPublishManifest(dir, {
+    const fixture = withFixtures({ ...files, 'tools/publish.json': JSON.stringify(manifest) }, (dir) => checkPublishManifest(dir, {
       id: `self-${name}`,
       patterns: ['docs/*.md'],
-      manifest: 'docs/publish.json',
+      manifest: 'tools/publish.json',
     }))
     if (fixture.length > 0) console.log(`PASS publish-${name}: rejected`)
     else {

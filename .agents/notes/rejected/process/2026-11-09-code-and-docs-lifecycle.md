@@ -6,13 +6,13 @@ Class: process
 
 ## Problem
 
-仓库已经跨过 V0.1（M0–M4）与 V0.2（M6–M12）两个阶段，积累了一批评测口径不同的代码、测试、工具与文档；目前只有零散的归属（KI-18/KI-29）、文档分类（`docs/publish.json`）与证据分层（`docs/testing.md`），没有一份统一策略回答"什么该删、什么时候删、删前要同步什么、什么只归档、什么随版本迭代保留"。现状证据：
+仓库已经跨过 V0.1（M0–M4）与 V0.2（M6–M12）两个阶段，积累了一批评测口径不同的代码、测试、工具与文档；目前只有零散的归属（KI-18/KI-29）、文档分类（`tools/publish.json`）与证据分层（`docs/testing.md`），没有一份统一策略回答"什么该删、什么时候删、删前要同步什么、什么只归档、什么随版本迭代保留"。现状证据：
 
 - **E2E 驱动并存且角色不同**：`src/m12-e2e.ts`/`m12-e2e-support.ts` 是 v2 验收驱动；`src/m2-e2e.ts`/`m3-e2e.ts` 及其 support（合计约 135 KB，其中 `m2-e2e.ts` 49,923 B 逼近 51,200 B 预算）是 v1 语义的 dev-only 驱动，无产品调用，只被 `tests/m2-e2e.test.mjs`、`tests/m3-e2e.test.mjs`、`tests/e2e-index-compat.test.mjs` 引用，且已按 KI-29 标为"非验收"。
 - **无产品引用或仅测试引用的代码**：`renderMemoryEntry`（`src/memory.ts:416`）与 `formatMasterMessage`（`src/handoff.ts:241`）只被测试调用；`store.listReviews/latestReviews/readReview/writeReview`（`src/store.ts:836-920`）无产品调用，`tests/api.test.mjs:971` 反而断言 store 端口不得暴露它们。
 - **仍在用的兼容层**：`legacyViewOf`/`applyLegacyView`（`src/store-migration.ts`）、legacy 字段（`legacyStatus`/`lastHandoffAt`/`reviewRequestedAt`/`reviewedAt`/`latestReviewPath`/`legacyCheckoutPath`）与 `ProjectStore.readIndex`/`mutateIndex`/`updateThread` 仍是活路径（`tool-runtime.ts:300`、`project-tools.ts:177`、`checkout-tools.ts:524/546`），KI-18 只把它们指派到 V0.3，没有"移除时同步什么"的清单。
 - **版本别名与阶段探针**：`cowork_thread_*` 与 `cowork-thread` preset 按"保留一版"存在；`probe-engine.ts`/`s0-probe.ts` 是 M0/M1 阶段探针，产品无依赖，但仍随 dev 门打包。
-- **文档**：`docs/handoff/`、M6–M12 的 HANDOFF/RESULT、`.agents/notes` 的 proposed/implemented 迁移已经形成多层历史；`publish.json` 只保证"每个文件被分类"，不回答"这个文件是否还该在"。
+- **文档**：`docs/plan/`、M6–M12 的 HANDOFF/RESULT、`.agents/notes` 的 proposed/implemented 迁移已经形成多层历史；`publish.json` 只保证"每个文件被分类"，不回答"这个文件是否还该在"。
 
 后果：单文件 51,200 B、AGENTS 80 行与文档预算持续承压；旧驱动/旧证据的"绿"容易被误当现状证据（KI-29 的教训）；没有退役条件与台账，资产会一直保留而无人真跑；删除时又容易伤到仍在用的兼容面或漏改测试与文档指针。
 
@@ -25,11 +25,11 @@ Class: process
 - `dev-only` 阶段驱动（m2/m3）：保留条件收敛为"仍守卫活兼容面或提供不可替代的反例证据"（当前只有 `e2e-index-compat` 的 `parseIndex` 守卫与 KI-29 证据）；KI-18 的读路径在 0.3.0 移除时，同一版本删除驱动、`/dsh-cowork/e2e/m2|m3` 路由、其契约测试、source-budget 断言与文档指针，并把 `parseIndex` 兼容断言迁进 store 迁移测试。
 - `compat`（legacy 字段/视图、thread 别名）：只在下一次 minor/major 版本移除；移除前必须同时完成：README 破坏性变更、KNOWN_ISSUES 对应条目关闭、迁移与回滚说明、阶段 RESULT 记录；同一版本内读路径与写路径一起处理，不得只删一半。
 - `dev-only` 探针（probe-engine/s0）：保留仅当仍服务诊断/health；否则归档到 `tools/legacy/` 或删除，并在阶段 RESULT 记录。
-- 每次删除同步更新：单文件预算断言（`tests/source-budget.test.mjs`）、README/KNOWN_ISSUES/决策记录指针、`docs/publish.json`（若删文档）。
+- 每次删除同步更新：单文件预算断言（`tests/source-budget.test.mjs`）、README/KNOWN_ISSUES/决策记录指针、`tools/publish.json`（若删文档）。
 
 **3) 测试与工具规则。** `tests/` 只保留三类：当前行为契约、活兼容守卫、仓库自身规则；为死代码续命的测试随代码一起删；真实 E2E 驱动作为验收 harness 按版本更新或重写，不被单测替代（继承 `docs/testing.md` 的分层）。`tools/` 的维护者工具（panel-fixture、check-evidence-marker、migration drill）登记 owner 与适用版本；drill 类一次性发布工具在对应发布线关闭后归档，除非它已成为低成本的永久回归。
 
-**4) 文档规则。** 遵循 `docs/AGENTS.md` 的 kind 与 one-home：当前行为文档（README/routing/context/glossary）只描述现状；阶段交接/结果与 `docs/handoff/` 文档为 `historical`，只允许追加指针或事实更正，不回填交付证据；每个阶段收口（RESULT）做一次台账巡检；`docs/README` 索引不列已删除的 home；`publish.json` 仍只负责分类，不替代生命周期判断（删文档时同步删条目）。
+**4) 文档规则。** 遵循 `docs/AGENTS.md` 的 kind 与 one-home：当前行为文档（README/routing/context/glossary）只描述现状；阶段交接/结果与 `docs/plan/` 文档为 `historical`，只允许追加指针或事实更正，不回填交付证据；每个阶段收口（RESULT）做一次台账巡检；`docs/README` 索引不列已删除的 home；`publish.json` 仍只负责分类，不替代生命周期判断（删文档时同步删条目）。
 
 **5) 节奏与版本策略。** 每个里程碑收口 + 每次 minor 发布前做一次 prune 巡检（建议 ≤30 分钟：grep 引用、跑 source-budget/packaging、读台账）；版本策略：patch 保留兼容；minor（如 0.3.0）移除已到期的 `compat`/`dev-only` 资产；major 才允许语义重写。巡检结论写进该阶段 RESULT（不新开文档）；未处理项转 KNOWN_ISSUES 并指派完成阶段。
 

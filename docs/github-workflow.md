@@ -2,7 +2,7 @@
 
 本文说明一次代码改动如何从本地分支进入 `main`，以及测试、审查、证据检查和合并在什么时候发生、由谁执行、覆盖什么范围；默认人工路径，`agent/redesign-*` 例外见 [AGENTS.md](../AGENTS.md)。PR（Pull Request，拉取请求）是这里的合并入口。内容以 2026-11-17 的 `origin/main` 和仓库当前 GitHub 设置为准。
 
-本文只讲代码如何通过 GitHub 进入 `main`。插件内部的 topic、work item 与 review request 如何协作，见 [routing.md](routing.md)；测试命令和证据选择见 [testing.md](testing.md)；审查方法见 [code-review](../.agents/skills/code-review/SKILL.md)。
+本文只讲代码如何通过 GitHub 进入 `main`。插件内部的 topic、work item 与 review request 如何协作，见 [subsystems/routing.md](subsystems/routing.md)；测试命令和证据选择见 [testing.md](testing.md)；审查方法见 [code-review](../.agents/skills/code-review/SKILL.md)。
 
 ## 1. 问题描述
 
@@ -203,7 +203,7 @@ flowchart LR
 
 ### 4.0 唯一交付顺序（V0.4）
 
-一次改动只走这一条顺序；[PLAN-V0.4](PLAN-V0.4.md) 的 E4 会把它收拢为聚合命令，在那之前用下面的现有命令。
+一次改动只走这一条顺序；[PLAN-V0.4](./plan/v0.4/PLAN.md) 的 E4 会把它收拢为聚合命令，在那之前用下面的现有命令。
 
 1. **静态检查组。** 依次运行 `npm run check`、`npm run check:self-test`、`npm run fallow:health`、`npm run fallow:audit -- --base <verified-base>`、`npm run invariant-delta -- --base <verified-base>`。静态组不通过时不进入构建或宿主通道。
 2. **受影响通道。** 按 §4.3 与 [testing.md](testing.md) 从改动路径选出通道，同一 HEAD 上每条只运行一次。
@@ -213,7 +213,7 @@ flowchart LR
 6. **只录一次证据。** 评审通过且全部检查在最终 HEAD 上通过后，在干净工作树运行一次 `npm run evidence:record`；录制前的重复运行不产生新证据。
 7. **delta 确认。** 提交证据会改变 HEAD：确认这次提交只改 `tests/acceptance/evidence/`，在最终 HEAD 上重跑 `npm run invariant-delta -- --base <verified-base>`，并在新 HEAD 上重新记录 `review-verdict:v2`；录制前的评审不覆盖证据提交。
 
-**并行。** 默认串行，串行总是安全的。并行只在 [PLAN-V0.4 §6.2](PLAN-V0.4.md#62-波次与合并顺序) 的波次内、文件所有权不相交时允许：开工即从同一个 `main` HEAD 建独立 worktree；合并顺序在开工前写进每个交接的 `## 并行与合并顺序`；后合并者在前一个合并后 rebase，并推迟录制。波次表与文件所有权以 PLAN-V0.4 为准，不复制。
+**并行。** 默认串行，串行总是安全的。并行只在 [PLAN-V0.4 §6.2](./plan/v0.4/PLAN.md#62-波次与合并顺序) 的波次内、文件所有权不相交时允许：开工即从同一个 `main` HEAD 建独立 worktree；合并顺序在开工前写进每个交接的 `## 并行与合并顺序`；后合并者在前一个合并后 rebase，并推迟录制。波次表与文件所有权以 PLAN-V0.4 为准，不复制。
 
 **等待。** 预计超过 2 分钟的等待不得用 `sleep` 轮询。评审交给 AgentTeams 或 subagent，当前会话结束本轮，等消息唤醒；CI 交给一次后台 `gh run watch <id> --exit-status`，结束后取回结果。
 
@@ -225,7 +225,7 @@ flowchart LR
 
 开始写代码前，先读：
 
-- 当前产品范围和验收：[PLAN-V0.2.md](PLAN-V0.2.md)；
+- 当前产品范围和验收：[PLAN-V0.2.md](./plan/v0.2/PLAN.md)；
 - 改动涉及的检查：[tools/workflow.json](../tools/workflow.json)；
 - 常驻工程规则：[AGENTS.md](../AGENTS.md)。
 
@@ -412,9 +412,9 @@ npm run test:coverage          # 仅当本次运行无法复用 CI 的 unit 工�
 npm run gates -- heavy --base <resolved-base>
 ```
 
-workflow 从 `repo_path` 的本地仓库 clone `HEAD_SHA`，先刷新 `refs/remotes/origin/*` 并记录 main SHA；本地 checkout 不含目标 head 时，按 SHA 从真实 origin fetch 后 checkout `FETCH_HEAD`（KI-88）。base 解析为一个固定 SHA 并贯穿 identity、layered 与 publisher；可信脚本从导出的 `origin/main` 执行，PR checkout 只跑测试和提供 git 数据。详见 [heavy-runner.md](heavy-runner.md)。
+workflow 从 `repo_path` 的本地仓库 clone `HEAD_SHA`，先刷新 `refs/remotes/origin/*` 并记录 main SHA；本地 checkout 不含目标 head 时，按 SHA 从真实 origin fetch 后 checkout `FETCH_HEAD`（KI-88）。base 解析为一个固定 SHA 并贯穿 identity、layered 与 publisher；可信脚本从导出的 `origin/main` 执行，PR checkout 只跑测试和提供 git 数据。详见 [heavy-run.md](./heavy-run.md)。
 
-每条命令的退出码写入临时 JSONL；publisher 重算 `base..HEAD` 的 gate artifact、比对运行前身份、读取当前 `main`，写出 gitignored 的 `heavy-result.json`，发布 `heavy-gate` status 与 `heavy-gate-result` check（字段见 [heavy-runner.md](heavy-runner.md)）。脏工作区、head/diff 不匹配、base 不是 head 祖先、阻塞命令缺失或失败都是 failure；host-bash 失败只记录；docs-only 在安装依赖前结束。
+每条命令的退出码写入临时 JSONL；publisher 重算 `base..HEAD` 的 gate artifact、比对运行前身份、读取当前 `main`，写出 gitignored 的 `heavy-result.json`，发布 `heavy-gate` status 与 `heavy-gate-result` check（字段见 [heavy-run.md](./heavy-run.md)）。脏工作区、head/diff 不匹配、base 不是 head 祖先、阻塞命令缺失或失败都是 failure；host-bash 失败只记录；docs-only 在安装依赖前结束。
 
 `gate-artifact` 在非 docs、非 core-only PR 上读取同一 head 的 `heavy-gate` success 和 `heavy-gate-result` summary，校验 base 同时是 head 与 current main 的祖先、diff SHA 匹配、worktree clean、blocking 命令全绿。docs-only 与 core-only PR 豁免 heavy。`Heavy Comment` 在发布摘要后用 `workflow_dispatch` 触发 `Policy V2`，避免 CI 先完成、heavy 后完成造成永久 blocked。ruleset 仍只要求 `gate-artifact`，不直接要求 `heavy-gate`。
 
@@ -422,11 +422,11 @@ workflow 从 `repo_path` 的本地仓库 clone `HEAD_SHA`，先刷新 `refs/remo
 
 **每晚与发布。** [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 每日 09:27 UTC 在 `main` 跑 `npm run gates -- heavy --base origin/main`，失败创建或更新 `heavy-nightly` issue，恢复后评论并关闭。[release.yml](../.github/workflows/release.yml) 要求发布 HEAD 的最新 `heavy-gate` 状态为 `success`，否则失败；nightly 未覆盖该提交时先手动 dispatch `Heavy`。
 
-`Heavy Comment` 是独立 workflow，在 `Heavy` 完成后从受信任的 `main` 运行 `resolve-heavy-pr.mjs` 与 `publish-heavy-comment.mjs`，只持有 `pull-requests: write` 和 `actions: write`，不执行 PR 代码。自动 Heavy 的 `workflow_run.head_sha` 是默认分支而不是 PR head，解析出的测试 head 与 PR 号同时用于读取 heavy status/check 和触发 `Policy V2`；两条评论（`<!-- heavy-gate-summary -->` 与 `<!-- coverage-gap-report -->`）只做审计，不参与 gate。详见 [heavy-runner.md](heavy-runner.md)。
+`Heavy Comment` 是独立 workflow，在 `Heavy` 完成后从受信任的 `main` 运行 `resolve-heavy-pr.mjs` 与 `publish-heavy-comment.mjs`，只持有 `pull-requests: write` 和 `actions: write`，不执行 PR 代码。自动 Heavy 的 `workflow_run.head_sha` 是默认分支而不是 PR head，解析出的测试 head 与 PR 号同时用于读取 heavy status/check 和触发 `Policy V2`；两条评论（`<!-- heavy-gate-summary -->` 与 `<!-- coverage-gap-report -->`）只做审计，不参与 gate。详见 [heavy-run.md](./heavy-run.md)。
 
 `heavy-gate` 覆盖上述宿主通道，`coverage:gaps` 只记录不参与判定；它不运行 `pr-gate`、不审查代码。需要本机 DSH、Chromium 或 bash sandbox 才能发现的问题，只能由 heavy 或等价真实环境提供证据。
 
-审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-runner.md](heavy-runner.md)。
+审查者引用 heavy 结果时，要核对 status 绑定的 head、base、current main、diff、命令退出码和日志；不能引用在 `main`、其他提交或另一个 diff 上的结果。触发、观察和回滚步骤见 [heavy-run.md](./heavy-run.md)。
 
 ## 6. 合并前检查清单
 
@@ -538,12 +538,12 @@ stateDiagram-v2
 
 1. workflow 和命令：`.github/workflows/`、[tools/workflow.json](../tools/workflow.json)；
 2. review 和 PR 校验：`.github/workflows/gate-artifact-v2.yml`、`.github/workflows/pre-merge.yml`、`.github/workflows/base-recheck.yml`、[review-verdict.mjs](../scripts/ci/review-verdict.mjs)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)；
-3. heavy 本机测试：`.github/workflows/heavy.yml`、[heavy-runner.md](heavy-runner.md)；
+3. heavy 本机测试：`.github/workflows/heavy.yml`、[heavy-run.md](./heavy-run.md)；
 4. E2E 和 host-bash：`tests/e2e/manifest.json`、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md)；
 5. GitHub 远端设置：仓库 Settings → Rules → `main-pr-gate`；
 6. 测试策略和审查规则：[testing.md](testing.md)、[agent-teams.md](agent-teams.md)、[code-review](../.agents/skills/code-review/SKILL.md)。
 
-workflow、脚本或 ruleset 改动后，同步更新本文，并按 [tools/workflow.json](../tools/workflow.json) 运行对应检查；只改文档时至少运行 `npm run check`。测试分层或审查要求变化时，先更新 [testing.md](testing.md) 或 [code-review](../.agents/skills/code-review/SKILL.md)，再同步本文。如果新流程引入了新的文档页面，还要在 [docs/README.md](README.md)、[docs/kinds.json](kinds.json) 和 [docs/publish.json](publish.json) 中登记。
+workflow、脚本或 ruleset 改动后，同步更新本文，并按 [tools/workflow.json](../tools/workflow.json) 运行对应检查；只改文档时至少运行 `npm run check`。测试分层或审查要求变化时，先更新 [testing.md](testing.md) 或 [code-review](../.agents/skills/code-review/SKILL.md)，再同步本文。如果新流程引入了新的文档页面，还要在 [docs/README.md](README.md)、[tools/kinds.json](../tools/kinds.json) 和 [tools/publish.json](../tools/publish.json) 中登记。
 
 ## 12. 事实来源
 
@@ -554,11 +554,11 @@ workflow、脚本或 ruleset 改动后，同步更新本文，并按 [tools/work
 | 派生 gate 和 base stale | [.github/workflows/gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[.github/workflows/base-recheck.yml](../.github/workflows/base-recheck.yml)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[review-verdict.mjs](../scripts/ci/review-verdict.mjs) |
 | PR 标题和正文结构 | [pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)、[pr-description](../.agents/skills/pr-description/SKILL.md) |
 | 本地证据记录 | [gate-artifact.mjs](../scripts/review/gate-artifact.mjs)、[change-scope.mjs](../scripts/review/change-scope.mjs) |
-| heavy 本机测试 | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[heavy-runner.md](heavy-runner.md) |
+| heavy 本机测试 | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[heavy-run.md](./heavy-run.md) |
 | heavy 每晚兜底与发布要求 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[release.yml](../.github/workflows/release.yml) |
-| heavy 审计评论 | [.github/workflows/heavy-comment.yml](../.github/workflows/heavy-comment.yml)、[resolve-heavy-pr.mjs](../scripts/ci/resolve-heavy-pr.mjs)、[publish-heavy-comment.mjs](../scripts/ci/publish-heavy-comment.mjs)、[heavy-runner.md](heavy-runner.md) |
+| heavy 审计评论 | [.github/workflows/heavy-comment.yml](../.github/workflows/heavy-comment.yml)、[resolve-heavy-pr.mjs](../scripts/ci/resolve-heavy-pr.mjs)、[publish-heavy-comment.mjs](../scripts/ci/publish-heavy-comment.mjs)、[heavy-run.md](./heavy-run.md) |
 | 版本化 E2E 和 host-bash | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[tests/e2e/manifest.json](../tests/e2e/manifest.json)、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md) |
 | 测试分层和命令 | [testing.md](testing.md) |
 | 审查流程和独立审查 | [agent-teams.md](agent-teams.md)、[code-review](../.agents/skills/code-review/SKILL.md) |
-| 分支到合并的设计背景 | [pr-gate-flow.md](design/github-flow/pr-gate-flow.md) |
+| 分支到合并的设计背景 | [pr-gate-flow.md](./plan/v0.2/design/github-flow/pr-gate-flow.md) |
 | 合并和发布设置 | GitHub 仓库的 Rules、General 和 Actions 页面；[README.md](../README.md) 的安装与构建说明 |

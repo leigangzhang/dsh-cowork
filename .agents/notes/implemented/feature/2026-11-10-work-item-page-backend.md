@@ -39,7 +39,7 @@ Class: feature
 
 ## Consequences
 
-阶段 0–4 已交付（详见 [WORK_ITEM_RESULT](../../../../docs/handoff/WORK_ITEM_RESULT.md)）：artifacts 存储与路由、评论/锚点、修订与三方合并、presence 与工具守卫、dispatch 状态机与恢复、上传与附件、SSE 回放与 reset、`cowork_artifact_create/comments/reply`、`POST /open`。
+阶段 0–4 已交付（详见 [WORK_ITEM_RESULT](../../../../docs/plan/v0.2/handoff/WORK_ITEM_RESULT.md)）：artifacts 存储与路由、评论/锚点、修订与三方合并、presence 与工具守卫、dispatch 状态机与恢复、上传与附件、SSE 回放与 reset、`cowork_artifact_create/comments/reply`、`POST /open`。
 
 代价与已知限制：
 

@@ -4,8 +4,8 @@ Standing orders for anyone — human or agent — changing this repository. Ever
 
 ## Read first
 
-- Current product scope, architecture, and milestones: [docs/PLAN-V0.2.md](docs/PLAN-V0.2.md). [docs/PLAN.md](docs/PLAN.md) is the V0.1 history, not current behavior.
-- Current verification program: [docs/PLAN-V0.3.md](docs/PLAN-V0.3.md); V1 starts at [VERIFICATION_V1_HANDOFF.md](docs/handoff/VERIFICATION_V1_HANDOFF.md).
+- Current product scope, architecture, and milestones: [docs/plan/v0.2/PLAN.md](./docs/plan/v0.2/PLAN.md). [docs/plan/v0.1/PLAN.md](./docs/plan/v0.1/PLAN.md) is the V0.1 history, not current behavior.
+- Current verification program: [docs/plan/v0.3/PLAN.md](./docs/plan/v0.3/PLAN.md); V1 starts at [VERIFICATION_V1_HANDOFF.md](./docs/plan/v0.3/handoff/VERIFICATION_V1_HANDOFF.md).
 - Decision-record rules: [.agents/notes/README.md](.agents/notes/README.md). Records are opt-in; do not create one for every edit.
 - Documentation rules: [docs/AGENTS.md](docs/AGENTS.md). It owns kinds, one home per fact, budgets, and publication.
 - Test strategy, commands, and evidence map: [docs/testing.md](docs/testing.md) and [tools/workflow.json](tools/workflow.json).
@@ -22,7 +22,7 @@ src/client/   browser panel: contracts, models, TSX components, styles
 tests/        node:test contracts and behavior, mirroring the src layers
 scripts/      build/, evidence/, review/ command entry points
 tools/        executable document/workflow gates and migration drill
-docs/         plans, guides, references, handoff and design records
+docs/         plan versions, subsystems, guides, references, and records
 .agents/      skills and decision records
 lib/          local build output; gitignored, consumed by tarball and host smoke
 coverage/     local coverage reports; gitignored
@@ -31,12 +31,12 @@ coverage/     local coverage reports; gitignored
 
 ## Working rules
 
-- **Plan before product code.** New behavior follows the current milestone and acceptance in [PLAN-V0.2](docs/PLAN-V0.2.md); do not re-litigate a completed M0 API probe.
+- **Plan before product code.** New behavior follows the current milestone and acceptance in [PLAN-V0.2](./docs/plan/v0.2/PLAN.md); do not re-litigate a completed M0 API probe.
 - **Decision records are opt-in and immutable at rest.** Create one only on user request or for a substantial public tool/format/preset/architecture contract; one per workflow, never per commit or subtask. A landed record is not rewritten to reverse its decision.
 - **One workstream branch.** Keep one `agent/<topic>` branch for one authorized workflow; do not create a branch per commit, review round, or subtask.
-- **Manual merge.** PR merging is explicit and manual by default; do not add stack/auto-merge machinery or merge before review and checks pass. One exception, under the user's long-term authorization in [REDESIGN_HANDOFF.md](docs/handoff/REDESIGN_HANDOFF.md)「自动执行规则」: the executing session may merge an `agent/redesign-*` PR only when every required check is green on the current head (`gate-artifact` covers pre-merge, heavy, and base freshness), the current head's `review-verdict:v2` is `pass` with no open findings, and the change is not high-sensitivity per the list there. Merge with `gh pr merge --merge`, never `--auto`; no auto-merge, merge queue, or stack machinery. Every other PR stays a manual merge. If that section is moved or superseded, the exception lapses until the user re-authorizes it.
+- **Manual merge.** PR merging is explicit and manual by default; do not add stack/auto-merge machinery or merge before review and checks pass. One exception, under the user's long-term authorization in [REDESIGN_HANDOFF.md](./docs/plan/v0.3/handoff/REDESIGN_HANDOFF.md)「自动执行规则」: the executing session may merge an `agent/redesign-*` PR only when every required check is green on the current head (`gate-artifact` covers pre-merge, heavy, and base freshness), the current head's `review-verdict:v2` is `pass` with no open findings, and the change is not high-sensitivity per the list there. Merge with `gh pr merge --merge`, never `--auto`; no auto-merge, merge queue, or stack machinery. Every other PR stays a manual merge. If that section is moved or superseded, the exception lapses until the user re-authorizes it.
 - **Base freshness is tested, not merged into review.** Do not update an agent branch just because `main` advanced; `pre-merge` tests a temporary merge result. Conflict resolution changes the head and needs delta review.
-- **One home per fact; docs are code.** The plan owns scope, source owns interfaces, tests own evidence, and every Markdown file is classified once in [docs/publish.json](docs/publish.json). Code symbols follow the same rule: one home for every exported value and type name.
+- **One home per fact; docs are code.** The plan owns scope, source owns interfaces, tests own evidence, and every Markdown file is classified once in [tools/publish.json](./tools/publish.json). Code symbols follow the same rule: one home for every exported value and type name.
 - **Registrations are effects.** Tools, routes, presets, listeners, and prompt sections must be owned by a disposer; a registry registration is not complete until teardown is proven ([src/app/apply.ts](./src/app/apply.ts), [tests/guards/dev-gate.test.mjs](./tests/guards/dev-gate.test.mjs)).
 - **Config is explicit.** Deployment-varying values are validated `Config` fields, not hidden defaults inside operations ([src/app/apply.ts](./src/app/apply.ts)).
 - **Validate at trust boundaries.** Parsers, files, tool JSON, wire input, subprocesses, and external APIs are untrusted; typed same-process values trust TypeScript instead of adding redundant runtime checks.

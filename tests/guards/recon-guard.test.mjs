@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   DISPOSITION_KINDS,
@@ -23,11 +23,20 @@ const fileExists = (rel) => {
 }
 
 /** The recon records the guard parses. */
+function walk(directory) {
+  const listed = []
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const absolute = join(directory, entry.name)
+    if (entry.isDirectory()) listed.push(...walk(absolute))
+    else if (entry.isFile()) listed.push(relative(root, absolute).split(sep).join('/'))
+  }
+  return listed.sort()
+}
+
 function reconDocs() {
-  return readdirSync(resolve(root, 'docs/handoff'))
-    .filter((name) => name.endsWith('_RECON.md'))
-    .sort()
-    .map((name) => ({ path: `docs/handoff/${name}`, text: read(`docs/handoff/${name}`) }))
+  return walk(resolve(root, 'docs/plan'))
+    .filter((rel) => rel.includes('/handoff/') && rel.endsWith('_RECON.md'))
+    .map((rel) => ({ path: rel, text: read(rel) }))
 }
 
 const catalog = JSON.parse(read('tests/acceptance/invariants.json'))
@@ -99,6 +108,6 @@ test('a disposition that names a missing KI goes red', () => {
 })
 
 test('the guard reads a real recon file from the repository', () => {
-  assert.equal(fileExists('docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md'), true)
-  assert.ok(read('docs/handoff/REDESIGN_R1_HOMEPAGE_RECON.md').includes('| H1 |'))
+  assert.equal(fileExists('docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md'), true)
+  assert.ok(read('docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md').includes('| H1 |'))
 })

@@ -22,7 +22,7 @@ Class: process
 
 **3. packaging 测试自持资源。** [tests/packaging.test.mjs](../../../../tests/guards/packaging.test.mjs) 为 `npm pack --dry-run` 建临时 `npm_config_cache`，设置 60 秒上限，并在 `finally` 删除缓存。默认 `npm test` 不再受用户 npm 缓存状态影响。
 
-**4. 证据映射与文档同步。** [tools/workflow.json](../../../../tools/workflow.json) 的 `source` evidence 现在包含 `test:coverage`、typecheck、build、host smoke；`packaging` 包含 check、typecheck、npm test、build、host smoke，并拥有 `cordis.patch.yml`。`tests` 表面要求 `npm test` 与 `test:coverage`。[AGENTS.md](../../../../AGENTS.md)、[README.md](../../../../README.md)、[docs/testing.md](../../../../docs/testing.md) 与 [docs/PLAN-V0.2.md](../../../../docs/PLAN-V0.2.md) §7 的当前命令入口同步到 testing.md；[tests/workflow.test.mjs](../../../../tests/guards/workflow.test.mjs) 固定脚本、workflow evidence 与 testing guide 的一致性。
+**4. 证据映射与文档同步。** [tools/workflow.json](../../../../tools/workflow.json) 的 `source` evidence 现在包含 `test:coverage`、typecheck、build、host smoke；`packaging` 包含 check、typecheck、npm test、build、host smoke，并拥有 `cordis.patch.yml`。`tests` 表面要求 `npm test` 与 `test:coverage`。[AGENTS.md](../../../../AGENTS.md)、[README.md](../../../../README.md)、[docs/testing.md](../../../../docs/testing.md) 与 [docs/plan/v0.2/PLAN.md](../../../../docs/plan/v0.2/PLAN.md) §7 的当前命令入口同步到 testing.md；[tests/workflow.test.mjs](../../../../tests/guards/workflow.test.mjs) 固定脚本、workflow evidence 与 testing guide 的一致性。
 
 ## Alternatives considered
 
@@ -48,4 +48,4 @@ Class: process
 - [A1] `npm run test:coverage` 在 line 65 / branch 82 / functions 80 下通过；排除名单与阈值被改坏时契约测试变红；100% 函数门槛的负向 fixture 会失败 — `tests`：`tests/coverage-policy.test.mjs`、`npm run test:coverage`
 - [A2] 默认 `npm test` 不再读取用户级 npm 缓存；packaging 子进程有独立缓存与 60 秒超时 — `tests`：`tests/packaging.test.mjs`、`npm test`
 - [A3] `npm run test:host-smoke` 从当前 `lib/` 打包、装进临时 profile、启动宿主、换取 token 后拿到健康 200，并拒绝未认证的 panel API；结束后无临时 profile/进程 — `packaging`：`npm run test:host-smoke`、`tests/host-smoke.test.mjs`
-- [A4] `package.json`、`tools/workflow.json`、`AGENTS.md`、`README.md`、`docs/testing.md` 与 `docs/PLAN-V0.2.md` 的命令和证据一致，`npm run check`/`check:self-test` 通过 — `workflow`：`tests/workflow.test.mjs`、`npm run check`、`npm run check:self-test`
+- [A4] `package.json`、`tools/workflow.json`、`AGENTS.md`、`README.md`、`docs/testing.md` 与 `docs/plan/v0.2/PLAN.md` 的命令和证据一致，`npm run check`/`check:self-test` 通过 — `workflow`：`tests/workflow.test.mjs`、`npm run check`、`npm run check:self-test`

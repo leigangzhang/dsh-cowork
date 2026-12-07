@@ -13,15 +13,15 @@ Use before editing anything under `src/client/` that changes visible output, bef
 
 ## How
 
-1. **Locate the surface.** Find the current product entry, its style owners and available checks in [cowork-ui.md](../../../docs/cowork-ui.md). Feature intent lives in `docs/design/<feature>/`.
-2. **Take facts in order.** Current rendered source is as-is; feature design records own intent; [review.md](../../../docs/ui/review.md) owns the authority order and acceptance method. Plans and archived history never define current appearance.
-3. **Choose scope by impact.** Inspect the actual page or dialog with directly affected neighbors; for shared controls or global styles, trace every affected consumer and assembled variant. Use the scope table in [review.md](../../../docs/ui/review.md).
+1. **Locate the surface.** Find the current product entry, its style owners and available checks in [cowork-ui.md](./references/cowork-ui.md). Feature intent lives in `docs/plan/v0.2/design/<feature>/`.
+2. **Take facts in order.** Current rendered source is as-is; feature design records own intent; [review.md](./references/review.md) owns the authority order and acceptance method. Plans and archived history never define current appearance.
+3. **Choose scope by impact.** Inspect the actual page or dialog with directly affected neighbors; for shared controls or global styles, trace every affected consumer and assembled variant. Use the scope table in [review.md](./references/review.md).
 4. **Pick the rule owner.**
-   - Colour, token, material and style guard: [styling.md](../../../docs/ui/styling.md)
-   - Control catalog, variants, states and component choice: [components.md](../../../docs/ui/components.md)
-   - Radius, nested contours and elevation: [geometry.md](../../../docs/ui/geometry.md)
-   - Review scope, evidence and findings: [review.md](../../../docs/ui/review.md)
-   - Judgment examples: [review-cases.md](../../../docs/ui/review-cases.md)
+   - Colour, token, material and style guard: [styling.md](./references/styling.md)
+   - Control catalog, variants, states and component choice: [components.md](./references/components.md)
+   - Radius, nested contours and elevation: [geometry.md](./references/geometry.md)
+   - Review scope, evidence and findings: [review.md](./references/review.md)
+   - Judgment examples: [review-cases.md](./references/review-cases.md)
    - Responsive behavior: [responsive-ui](../responsive-ui/SKILL.md)
 5. **Reuse before adding.** Check the shared catalog and the assembled consumers first. Extend an existing control with a variant or `data-*` state; do not create a second implementation of an existing role. Controls shared by multiple surfaces live in `src/client/ui/`.
 6. **Make the smallest change.** Keep the existing class, `data-*`, `data-testid` and ARIA contracts unless the change explicitly requires a contract update. Visual differences go through variants, not copied selectors.
