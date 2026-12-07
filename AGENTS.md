@@ -40,7 +40,7 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 
 ## Commands
 
-Every command runs from the repository root. [tools/workflow.json](./tools/workflow.json) owns which surface needs which evidence; run only the affected subset.
+Every command runs from the repository root.
 
 ```sh
 npm run check              # executable document, workflow, and budget conventions
@@ -57,17 +57,17 @@ npm run change-scope -- --base <verified-base>  # committed/staged/unstaged/untr
 npm run fallow:audit -- --base <verified-base>  # introduced/worsened complexity and dead code
 ```
 
-`lib/` is gitignored build output. After changing `src/`, run `npm run build` before packaging or host-smoke; a stale `lib/` is not detected by source hashes.
-
 ## Closing the gate
 
 - A check that cannot pass under honest evidence is a gate defect. Name the exact call and report red; never bypass it, disable it, or claim green ([code-review](./.agents/skills/code-review/SKILL.md)).
 - One retry for a failing command. A second identical failure means examine the check or the evidence, not run it a third time ([failure-triage](./.agents/skills/failure-triage/SKILL.md)).
 - Never end a silent turn: if a check is red, name the failing command and what was tried.
 
+## Run relevant checks locally
+
+Before pushing, load [pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md), confirm the live base, and run `npm run change-scope -- --base <verified-base>`. Match evidence to the owning surface in [tools/workflow.json](./tools/workflow.json); run only the affected subset, and rehearse the full suite only on explicit request or when diagnosing CI. Report only commands that actually ran, with exit codes, and name every unrun check. `lib/` is gitignored build output: after changing `src/`, run `npm run build` before packaging or host-smoke, because a stale `lib/` is not detected by source hashes.
+
 ## Done
 
 - Run `npm run check` for every change; add `npm run check:self-test` after touching a skill, a guard, or `tools/workflow.json`.
-- Select the owning evidence from [tools/workflow.json](./tools/workflow.json), confirm the live base, and run `npm run change-scope -- --base <verified-base>` before pushing ([pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md)).
-- Report only commands that actually ran, with exit codes; name every unrun check and every conclusion that cannot be falsified.
 - Opening a PR starts a fresh independent review on the current head; a new commit needs a new verdict. PR text follows [pr-description](./.agents/skills/pr-description/SKILL.md).
