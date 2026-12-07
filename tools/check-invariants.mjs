@@ -15,13 +15,14 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, posix, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   changedPaths,
   iterFiles,
   listChecks,
   loadConfig,
+  localLinkTargets,
   patternMatches,
   runChecks,
   selectChecks,
@@ -293,22 +294,15 @@ function missingIndexPointers(index) {
   return errors
 }
 
-/** True when the index names a home literally or links to it relative to docs/. */
+/** True when the index names a home literally or links to it from docs/README.md. */
 function hasIndexPointer(index, token) {
   if (index.includes(token)) return true
   const candidates = [token, token.startsWith('docs/') ? token : `docs/${token}`]
-  for (const match of index.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-    let target = match[1].trim()
-    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
-    else target = target.split(/\s+/)[0]
-    const pathPart = target.split('#')[0].split('?')[0]
-    if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
-    let decoded = pathPart
-    try { decoded = decodeURIComponent(pathPart) } catch {}
-    const resolved = posix.normalize(`docs/${decoded}`)
-    if (candidates.some((candidate) => resolved === candidate || resolved.startsWith(candidate.endsWith('/') ? candidate : `${candidate}/`))) return true
-  }
-  return false
+  const paths = localLinkTargets(index, 'docs/README.md').map((link) => link.path)
+  return paths.some((path) => candidates.some((candidate) => {
+    const prefix = candidate.endsWith('/') ? candidate : `${candidate}/`
+    return path === candidate || path.startsWith(prefix)
+  }))
 }
 
 /** Skill directory presence and per-directory SKILL.md presence. */
