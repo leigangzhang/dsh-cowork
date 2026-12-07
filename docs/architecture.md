@@ -52,7 +52,7 @@ All project state lives in `.dsh-cowork/` at the repository root; processes shar
 | New panel route or wire field | [src/panel/api-contract.ts](../src/panel/api-contract.ts) and the module that registers the route | [src/client/api.ts](../src/client/api.ts), `tests/panel/`, the contract test |
 | New preset or prompt section | [src/platform/presets.ts](../src/platform/presets.ts) or the matching `*-prompt.ts`, assembled in [src/app/apply.ts](../src/app/apply.ts) | preset/prompt tests, the compatibility range in `package.json` |
 | New persisted field or file | [src/store/schema.ts](../src/store/schema.ts), [migration.ts](../src/store/migration.ts) and the sole writer | `tests/store/`, the migration drill, the `subsystems/` page |
-| New visible interface | [src/client/](../src/client/) and the style owner | load [client-ui-ux](../.agents/skills/client-ui-ux/SKILL.md) first; write `test:browser` evidence |
+| New visible interface | [src/client/](../src/client/) and the style owner | load [client-ui-write](../.agents/skills/client-ui-write/SKILL.md) first; write `test:browser` evidence |
 | New cross-subsystem behavior | this page | the matching `subsystems/<name>.md`; design intent goes into the current version's `plan/v0.x/design/` |
 | New check or evidence surface | [tools/workflow.json](../tools/workflow.json) and the owning tool | a negative case proving the check can fail |
 

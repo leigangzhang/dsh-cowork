@@ -37,7 +37,7 @@ Styles are injected as string constants in `<style data-plugin-css>`; do not int
 
 Existing violations are frozen in [ui-style-baseline.json](../../../../tools/ui-style-baseline.json). The baseline is a ratchet: a new violation fails on its own line; fixing one lowers the count in the same commit; deleting or renaming a selector updates the baseline. Never trade green for wildcard entries, relaxed rules, or deleted assertions.
 
-Structural rules stay under review: [geometry.md](./geometry.md) owns nested contours and elevated surfaces, [review.md](./review.md) owns runtime-state relationships and evidence.
+Structural rules stay under review: [geometry.md](./geometry.md) owns nested contours and elevated surfaces, [review.md](../../client-ui-review/references/review.md) owns runtime-state relationships and evidence.
 
 ## Interaction states
 
@@ -50,5 +50,5 @@ Structural rules stay under review: [geometry.md](./geometry.md) owns nested con
 ## Verification
 
 - Style change: `npm run check`.
-- Change to visible output under `src/client/**`: choose the runtime-state checks by [review.md](./review.md) and run `npm run test:browser`.
+- Change to visible output under `src/client/**`: choose the runtime-state checks by [review.md](../../client-ui-review/references/review.md) and run `npm run test:browser`.
 - Change to the guard, a skill, or `tools/workflow.json`: also run `npm run check:self-test`.

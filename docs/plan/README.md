@@ -72,7 +72,7 @@ V0.4 的步骤与波次由 [PLAN-V0.4](./v0.4/PLAN.md) 拥有。R1 起不再按�
 
 ## UI 复刻历史（M0–M6，非当前规则）
 
-`ui-replication/` 保存 UI 复刻的来源研究、旧规范快照、阶段结果和清理后的证据索引。这里的正文只用于追溯，不是当前 UI 规则，也不进入未来改动的验收依据。当前设计系统从 [.agents/skills/client-ui-ux/references/](../../.agents/skills/client-ui-ux/references/README.md) 进入，产品 UI 事实见 [.agents/skills/client-ui-ux/references/cowork-ui.md](../../.agents/skills/client-ui-ux/references/cowork-ui.md)。
+`ui-replication/` 保存 UI 复刻的来源研究、旧规范快照、阶段结果和清理后的证据索引。这里的正文只用于追溯，不是当前 UI 规则，也不进入未来改动的验收依据。当前设计系统从 [client-ui-write](../../.agents/skills/client-ui-write/SKILL.md) 与 [client-ui-review](../../.agents/skills/client-ui-review/SKILL.md) 进入，产品 UI 事实见 [cowork-ui.md](../../.agents/skills/client-ui-write/references/cowork-ui.md)。
 
 | 范围 | 记录 |
 |---|---|

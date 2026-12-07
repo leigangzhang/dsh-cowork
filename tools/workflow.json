@@ -516,8 +516,10 @@
       "id": "ui-system-host-neutral",
       "kind": "forbidden-regex",
       "patterns": [
-        ".agents/skills/client-ui-ux/*.md",
-        ".agents/skills/client-ui-ux/references/*.md",
+        ".agents/skills/client-ui-write/*.md",
+        ".agents/skills/client-ui-write/references/*.md",
+        ".agents/skills/client-ui-review/*.md",
+        ".agents/skills/client-ui-review/references/*.md",
         ".agents/skills/responsive-ui/*.md"
       ],
       "regex": [
@@ -534,7 +536,7 @@
       ],
       "why": "The reusable UI design rules and their skills stay independent of the runtime and of the one-off replication history; the product-facts reference (cowork-ui.md) intentionally names the runtime tokens and theme binding, and archived records have separate homes.",
       "exclude": [
-        ".agents/skills/client-ui-ux/references/cowork-ui.md"
+        ".agents/skills/client-ui-write/references/cowork-ui.md"
       ]
     },
     {

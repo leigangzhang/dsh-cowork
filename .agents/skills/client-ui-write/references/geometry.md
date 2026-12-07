@@ -2,7 +2,7 @@
 
 Status: current
 
-This page owns the radius scale, nested contours, the full-round exception and the material rule for elevated surfaces. Tokens and the style guard belong to [styling.md](./styling.md); runtime-state review belongs to [review.md](./review.md).
+This page owns the radius scale, nested contours, the full-round exception and the material rule for elevated surfaces. Tokens and the style guard belong to [styling.md](./styling.md); runtime-state review belongs to [review.md](../../client-ui-review/references/review.md).
 
 ## Choose the role before the size
 
@@ -47,6 +47,6 @@ Nested and hover fills must follow the same contour; `overflow: hidden` must not
 
 ## Verification
 
-- Compare roles, contours and materials in both themes, a narrow container, long content and the affected states, per [review.md](./review.md).
+- Compare roles, contours and materials in both themes, a narrow container, long content and the affected states, per [review.md](../../client-ui-review/references/review.md).
 - A legal token proves only that a value is on the scale; it does not prove neighbouring roles agree. Judge the latter on the whole rendered page relationship.
 - When adding or changing a full round, a nested contour, or an elevated surface, name what was not inspected and what would close it.

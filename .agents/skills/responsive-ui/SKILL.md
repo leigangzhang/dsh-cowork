@@ -5,7 +5,7 @@ description: Use when designing, implementing, or reviewing responsive client la
 
 # Responsive client UI
 
-Use this skill with [client-ui-ux](../client-ui-ux/SKILL.md) for width, touch and constrained-layout decisions.
+Use this skill with [client-ui-write](../client-ui-write/SKILL.md) for width, touch and constrained-layout decisions.
 
 ## When to use
 

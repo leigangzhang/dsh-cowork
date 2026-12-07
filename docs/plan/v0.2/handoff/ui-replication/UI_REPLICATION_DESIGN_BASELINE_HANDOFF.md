@@ -125,7 +125,7 @@ as-is 截图（运行态实拍，M6 采集）：1280 亮（截图已清理，证
 
 | 阶段 | 交付 | 拥有的规则 |
 |---|---|---|
-| M0（已完成） | 本页 + 四个子计划 + [docs/ui.md](../../../../../.agents/skills/client-ui-ux/references/cowork-ui.md) + [ui skill](../../../../../.agents/skills/client-ui-ux/SKILL.md) | 源地图、缺口、口径；结果见 [M0 结果](./UI_REPLICATION_M0_RESULT.md) |
+| M0（已完成） | 本页 + 四个子计划 + [docs/ui.md](../../../../../.agents/skills/client-ui-write/references/cowork-ui.md) + [ui skill](../../../../../.agents/skills/client-ui-write/SKILL.md) | 源地图、缺口、口径；结果见 [M0 结果](./UI_REPLICATION_M0_RESULT.md) |
 | M1（已完成） | token 层 `theme.ts` + `src/client/ui/` 九个原语 + 工作项两界面试点迁移 | [token-mapping.md](./UI_REPLICATION_TOKEN_MAPPING_HANDOFF.md)、[components.md](./UI_REPLICATION_COMPONENTS_HANDOFF.md)；结果见 [M1 结果](./UI_REPLICATION_M1_RESULT.md) |
 | M2（已完成） | 样式守卫 `tools/check-ui-style.mjs` + 存量基线棘轮 | [style-guard.md](./UI_REPLICATION_STYLE_GUARD_HANDOFF.md)；结果见 [M2 结果](./UI_REPLICATION_M2_RESULT.md) |
 | M3（已完成） | 评审/验收流程接入 code-review、pr-description、AgentTeams 与截图矩阵 | [review-acceptance.md](./UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md)；结果见 [M3 结果](./UI_REPLICATION_M3_RESULT.md) |

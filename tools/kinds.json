@@ -50,8 +50,8 @@
         "docs/github-workflow.md",
         "docs/heavy-run.md",
         "docs/development.md",
-        ".agents/skills/client-ui-ux/references/cowork-ui.md",
-        ".agents/skills/client-ui-ux/references/review.md"
+        ".agents/skills/client-ui-write/references/cowork-ui.md",
+        ".agents/skills/client-ui-review/references/review.md"
       ]
     },
     {
@@ -62,8 +62,7 @@
         "docs/plan/v0.2/design/README.md",
         "docs/subsystems/README.md",
         "docs/postmortem/README.md",
-        ".agents/skills/README.md",
-        ".agents/skills/client-ui-ux/references/README.md"
+        ".agents/skills/README.md"
       ]
     },
     {
@@ -98,14 +97,14 @@
       "patterns": [
         "docs/KNOWN_ISSUES.md",
         "docs/subsystems/*.md",
-        ".agents/skills/client-ui-ux/references/*.md",
+        ".agents/skills/client-ui-write/references/*.md",
+        ".agents/skills/client-ui-review/references/*.md",
         ".agents/skills/prose-standard/references/examples.md"
       ],
       "exclude": [
-        ".agents/skills/client-ui-ux/references/README.md",
         "docs/subsystems/README.md",
-        ".agents/skills/client-ui-ux/references/cowork-ui.md",
-        ".agents/skills/client-ui-ux/references/review.md"
+        ".agents/skills/client-ui-write/references/cowork-ui.md",
+        ".agents/skills/client-ui-review/references/review.md"
       ]
     },
     {

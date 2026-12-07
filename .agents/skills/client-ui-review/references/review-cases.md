@@ -2,7 +2,7 @@
 
 Status: current
 
-This page collects judgment cases that help a reviewer apply the rules in [review.md](./review.md) to concrete relationships. The cases are not a second rule set; the value owner is still [geometry.md](./geometry.md), the control owner [components.md](./components.md), and the style owner [styling.md](./styling.md).
+This page collects judgment cases that help a reviewer apply the rules in [review.md](./review.md) to concrete relationships. The cases are not a second rule set; the value owner is still [geometry.md](../../client-ui-write/references/geometry.md), the control owner [components.md](../../client-ui-write/references/components.md), and the style owner [styling.md](../../client-ui-write/references/styling.md).
 
 ## Case 1: whole-page relationships before local geometry
 

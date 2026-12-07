@@ -36,7 +36,7 @@ To add a kind, supply its skeleton, home, and mapping check, then declare it in 
 | `docs/subsystems/` | one reference page per subsystem plus their index | a second page for the same subsystem, or records |
 | `docs/plan/README.md` | the only statement of which version is current, and the record index | current rules |
 | `docs/plan/v0.x/` | that version's `PLAN.md`, `contract.md`, `design/`, and `handoff/`, frozen when it closes | another version's files, or current rules |
-| `.agents/skills/client-ui-ux/references/` | UI design rules, product UI facts, cases, and their index | replication history or current product contracts |
+| `.agents/skills/client-ui-write/references/`, `.agents/skills/client-ui-review/references/` | UI rules, product facts, review method and cases | replication history or current product contracts |
 | `docs/postmortem/` | postmortem records, their index and template | decisions, handoffs, or test strategy |
 
 Do not create `guides/` or `references/` directories: those are document kinds, not families. `docs/plan/v0.x/` is the exception — one version family holding its plan, contract, design, and handoff. When a standalone file gains a sibling, move both and update links and [tools/publish.json](../tools/publish.json) together. The `docs-layout` guard rejects root records, records outside `docs/plan/v*/handoff/`, designs outside `docs/plan/v*/design/<feature>/`, and files under the removed `docs/design/`, `docs/ui/`, and `docs/handoff*` pools. Raw discussion stays in `.dsh-cowork/discussion/` (gitignored).

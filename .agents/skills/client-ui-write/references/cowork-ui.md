@@ -2,7 +2,7 @@
 
 Status: current
 
-This page records dsh-cowork's current screens, code entry points, style homes, runtime theme binding and verification commands. Reusable UI rules live in [.agents/skills/client-ui-ux/references/](./README.md); feature design intent lives in [docs/plan/v0.2/design/](../../../../docs/plan/v0.2/design/README.md). This page states product integration facts, not design-system rules.
+This page records dsh-cowork's current screens, code entry points, style homes, runtime theme binding and verification commands. Reusable UI rules live in the [client-ui-write](../SKILL.md) references and the review method in [client-ui-review](../../client-ui-review/SKILL.md); feature design intent lives in [docs/plan/v0.2/design/](../../../../docs/plan/v0.2/design/README.md). This page states product integration facts, not design-system rules.
 
 ## Screens and entry points
 
@@ -43,10 +43,10 @@ Styles are CSS string constants, injected once per screen as `<style data-plugin
 
 ## Steps for a UI change
 
-1. Load the [client-ui-ux](../SKILL.md) skill; also load [responsive-ui](../../responsive-ui/SKILL.md) when the change affects width, touch, or truncation.
+1. Load the [client-ui-write](../SKILL.md) skill; also load [responsive-ui](../../responsive-ui/SKILL.md) when the change affects width, touch, or truncation.
 2. Locate the screen, code entry and style owner on this page; `src/client/**` is the current rendered fact.
 3. Read the feature's design record to confirm intent; read [geometry.md](./geometry.md) for geometry values and [components.md](./components.md) for control choice.
-4. Choose the impact scope and evidence per [review.md](./review.md); an ordinary local change does not need a fixed screenshot matrix.
+4. Choose the impact scope and evidence per [review.md](../../client-ui-review/references/review.md); an ordinary local change does not need a fixed screenshot matrix.
 5. After the change, run the style guard, the browser lane and the behaviour tests the change hits; separate inspected-clean, defect and uninspected in the report.
 
 ## Verification
@@ -59,7 +59,7 @@ Styles are CSS string constants, injected once per screen as `<style data-plugin
 
 ## Related
 
-- Reusable UI design system: [.agents/skills/client-ui-ux/references/README.md](./README.md)
+- Reusable UI design system: [client-ui-write](../SKILL.md) and [client-ui-review](../../client-ui-review/SKILL.md)
 - Feature design index: [docs/plan/v0.2/design/README.md](../../../../docs/plan/v0.2/design/README.md)
 - Test and evidence strategy: [docs/testing.md](../../../../docs/testing.md)
-- UI skills: [client-ui-ux](../SKILL.md) · [responsive-ui](../../responsive-ui/SKILL.md)
+- UI skills: [client-ui-write](../SKILL.md) · [client-ui-review](../../client-ui-review/SKILL.md) · [responsive-ui](../../responsive-ui/SKILL.md)

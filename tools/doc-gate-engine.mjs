@@ -357,7 +357,7 @@ function removedDirectoryProblem(rel) {
     return `${rel} uses a removed record directory; use docs/plan/v*/handoff/`
   }
   if (rel.startsWith('docs/design/') || rel.startsWith('docs/ui/')) {
-    return `${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-ux/references/`
+    return `${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-write/references/`
   }
   if (rel.startsWith('docs/discussion/')) {
     return `${rel} is a discussion working file; keep it under .dsh-cowork/discussion/`

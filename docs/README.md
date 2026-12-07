@@ -10,8 +10,9 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | Which version is current, and where its plans and records are | [plan/README.md](plan/README.md) |
 | A feature's design intent, research, and template assets | [plan/v0.2/design/README.md](plan/v0.2/design/README.md) |
 | How to set up, build, and link the package locally | [development.md](development.md) |
-| UI rules, components, geometry, and review method | [client-ui-ux](../.agents/skills/client-ui-ux/SKILL.md) and its [references](../.agents/skills/client-ui-ux/references/README.md) |
-| Current panel screens, style homes, and UI verification | [cowork-ui.md](../.agents/skills/client-ui-ux/references/cowork-ui.md); width, touch, and truncation rules are in [responsive-ui](../.agents/skills/responsive-ui/SKILL.md) |
+| How to change the UI: rules, components, geometry, states | [client-ui-write](../.agents/skills/client-ui-write/SKILL.md) and its [references](../.agents/skills/client-ui-write/references/cowork-ui.md) |
+| How a UI change is judged: impact scope, evidence, findings, verdict | [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) and its [cases](../.agents/skills/client-ui-review/references/review-cases.md) |
+| Current panel screens, style homes, and UI verification | [cowork-ui.md](../.agents/skills/client-ui-write/references/cowork-ui.md); width, touch, and truncation rules are in [responsive-ui](../.agents/skills/responsive-ui/SKILL.md) |
 | How to write, place, budget, and publish a document | [docs/AGENTS.md](AGENTS.md), with the procedure in [write-docs](../.agents/skills/write-docs/SKILL.md) |
 | Which contracts prose must keep, and which narration to cut | [prose-standard](../.agents/skills/prose-standard/SKILL.md) and [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) |
 | How to review a change, or judge whether a finding is fixed | [code-review](../.agents/skills/code-review/SKILL.md) |

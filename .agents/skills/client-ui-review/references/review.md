@@ -2,7 +2,7 @@
 
 Status: current
 
-This page owns a UI change's impact scope, minimum checks, evidence grades, finding format and verdict. Rule owners are [styling.md](./styling.md), [components.md](./components.md) and [geometry.md](./geometry.md); judgment cases are in [review-cases.md](./review-cases.md).
+This page owns a UI change's impact scope, minimum checks, evidence grades, finding format and verdict. Rule owners are [styling.md](../../client-ui-write/references/styling.md), [components.md](../../client-ui-write/references/components.md) and [geometry.md](../../client-ui-write/references/geometry.md); judgment cases are in [review-cases.md](./review-cases.md).
 
 ## Authority order
 
@@ -10,7 +10,7 @@ When sources conflict, take facts in this order:
 
 1. `src/client/**` is the current rendered fact and defines as-is.
 2. `docs/plan/v0.2/design/<feature>/` owns that feature's design intent.
-3. `.agents/skills/client-ui-ux/references/` owns the reusable UI rules.
+3. The reusable UI rules in `client-ui-write`'s references own the constraints; this page and its cases own the review method.
 4. A plan document owns scope and milestones only, never current appearance.
 5. Archived execution records and source research are for traceability only and are not acceptance evidence for the current state.
 

@@ -2,7 +2,7 @@
 
 Status: current
 
-This page owns the catalog, responsibilities, state sets and selection rules for shared UI primitives. Style values belong to [styling.md](./styling.md), geometry values to [geometry.md](./geometry.md), and the review method to [review.md](./review.md).
+This page owns the catalog, responsibilities, state sets and selection rules for shared UI primitives. Style values belong to [styling.md](./styling.md), geometry values to [geometry.md](./geometry.md), and the review method to [review.md](../../client-ui-review/references/review.md).
 
 ## Reuse order
 
@@ -50,5 +50,5 @@ Geometric similarity is not a selection reason. Decide semantics, keyboard path 
 ## Verification
 
 - `npm run check` covers the executable parts: style guard, documentation links and primitive structure.
-- A shared primitive change is checked against every affected consumer per [review.md](./review.md) and runs `npm run test:browser`.
+- A shared primitive change is checked against every affected consumer per [review.md](../../client-ui-review/references/review.md) and runs `npm run test:browser`.
 - A new interactive primitive gets a behaviour test; do not assert CSS declarations only.

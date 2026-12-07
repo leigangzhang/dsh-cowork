@@ -2,13 +2,13 @@
 
 > 归档记录：本文只用于追溯，不是当前 UI 规则；截图和 manifest 已清理，证据见 PR #89 / Git 历史。
 
-Status: result（2026-11-28；M3 实施记录。规则本体见 [review-acceptance.md](./UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md)、[ui SKILL.md](../../../../../.agents/skills/client-ui-ux/SKILL.md)、[code-review](../../../../../.agents/skills/code-review/SKILL.md)、[pr-description](../../../../../.agents/skills/pr-description/SKILL.md)、[agent-teams.md](../../../../agent-teams.md)）
+Status: result（2026-11-28；M3 实施记录。规则本体见 [review-acceptance.md](./UI_REPLICATION_REVIEW_ACCEPTANCE_HANDOFF.md)、[ui SKILL.md](../../../../../.agents/skills/client-ui-review/SKILL.md)、[code-review](../../../../../.agents/skills/code-review/SKILL.md)、[pr-description](../../../../../.agents/skills/pr-description/SKILL.md)、[agent-teams.md](../../../../agent-teams.md)）
 
 ## 1 交付（`77f4ffa`）
 
 | 文件 | 变更点 |
 |---|---|
-| [ui/SKILL.md](../../../../../.agents/skills/client-ui-ux/SKILL.md) | How 段重写：impact-scope 6 行表（局部文案 / 布局 / 共享原语 / 全局样式 / 行为变样式不变 / 全面评审 → 最小检查范围 + 额外证据）、八步评审顺序、finding 四段格式（位置 · 可观察关系 · 复现条件 · 必改）+ checked-clean/defect/not-checked 三分类、7 项可勾验收清单；PLAN-V0.2 明确只作历史 |
+| [ui/SKILL.md](../../../../../.agents/skills/client-ui-review/SKILL.md) | How 段重写：impact-scope 6 行表（局部文案 / 布局 / 共享原语 / 全局样式 / 行为变样式不变 / 全面评审 → 最小检查范围 + 额外证据）、八步评审顺序、finding 四段格式（位置 · 可观察关系 · 复现条件 · 必改）+ checked-clean/defect/not-checked 三分类、7 项可勾验收清单；PLAN-V0.2 明确只作历史 |
 | [code-review/SKILL.md](../../../../../.agents/skills/code-review/SKILL.md) | 证据步骤新增 UI 子项「缺 `test:browser` 或缺 reviewed 截图 = finding」；代码健康清单、Verification、Anti-patterns 各一条；需求读取步骤把 UI 依据从 PLAN-V0.2 移到代码与 `docs/plan/v0.2/design/<feature>/` |
 | [pr-description/SKILL.md](../../../../../.agents/skills/pr-description/SKILL.md) | Testing / Evidence / Verification 三处要求 `src/client/**` 附 browser 结果 + 矩阵截图；缺项即 finding，不进 ready-for-review |
 | [.agents/skills/README.md](../../../../../.agents/skills/README.md) | code-review 与 ui 两行索引补上 UI evidence / impact scope 的指路措辞 |

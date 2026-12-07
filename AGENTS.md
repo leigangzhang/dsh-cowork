@@ -33,7 +33,7 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 |---|---|
 | `src/` | [architecture.md](./docs/architecture.md), then [src/AGENTS.md](./src/AGENTS.md) |
 | `tests/` | [docs/testing.md](./docs/testing.md), then [tests/AGENTS.md](./tests/AGENTS.md) |
-| UI under `src/client/` | [client-ui-ux](./.agents/skills/client-ui-ux/SKILL.md); width, touch or truncation also [responsive-ui](./.agents/skills/responsive-ui/SKILL.md) |
+| UI under `src/client/` | [client-ui-write](./.agents/skills/client-ui-write/SKILL.md) to change it, [client-ui-review](./.agents/skills/client-ui-review/SKILL.md) to judge it; width, touch or truncation also [responsive-ui](./.agents/skills/responsive-ui/SKILL.md) |
 | `docs/` or any Markdown | [docs/AGENTS.md](./docs/AGENTS.md) |
 | Execution, review, or merge process | [agent-teams.md](./docs/agent-teams.md), [github-workflow.md](./docs/github-workflow.md) |
 | A skill or process asset | [.agents/skills/README.md](./.agents/skills/README.md) |
