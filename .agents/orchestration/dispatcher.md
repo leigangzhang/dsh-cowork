@@ -42,9 +42,9 @@
 
 一个阶段一个全新执行会话；上一阶段的执行会话做完就停，不把下一阶段的上下文接在它后面。
 
-1. 写 `create.json`：`{"cwd":"<目标仓库绝对路径>","agentPreset":"cordis"}`。不要传 `sessionId`，不要用 fork、子代理或 AgentTeam 成员代替执行会话。
+1. 写 `create.json`：`{"cwd":"<项目根绝对路径>","agentPreset":"cordis"}`。`cwd` 是含 `.git` 的仓库根，不是 worktree：DSH 的文件沙箱以会话工作区为界，`.git` 在 workspace 内时 git add/commit/push 只需要普通的 workspace-write；把 cwd 设成 worktree，`.git` 文件指向父仓库的 `.git/worktrees/...`，git 写操作反而要 danger-full-access 审批。worktree 路径写进阶段任务的「输入」，由执行会话自己 `cd` 进入。不要传 `sessionId`，不要用 fork、子代理或 AgentTeam 成员代替执行会话。
 2. `node scripts/orchestration/dsh-orch.mjs create <WS> create.json`，记下返回的 `sessionId`。
-3. 用 `list` 或 `inspect` 确认它是普通顶层会话：`parentSessionId` 为空，`origin` 不是 `subagent`，cwd 正确。
+3. 用 `list` 或 `inspect` 确认它是普通顶层会话：`parentSessionId` 为空，`origin` 不是 `subagent`，cwd 是项目根（不是 worktree）。
 4. 可选：先派一条探测任务，让它只回答工具列表、cwd、权限模式和审批策略。答案不符就停下报告用户，不降级到其他会话类型。
 
 ## 四、派一个阶段

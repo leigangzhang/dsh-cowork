@@ -33,12 +33,12 @@ Use one session for one PR that ends within a few hours with you present for app
 The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read full transcripts; it verifies a stage report against the repository or command output at the stage boundary only.
 
 - Discover the host inspector with `node scripts/orchestration/dsh-orch.mjs targets <port>`, confirm the host with `where <WS>`, and read session ids with `list <WS>`.
-- Create one fresh top-level session per stage with `create` and `{"cwd":"<repository>","agentPreset":"cordis"}`.
+- Create one fresh top-level session per stage with `create` and `{"cwd":"<repository-root>","agentPreset":"cordis"}`: `cwd` is the root containing `.git`, never a worktree; the stage task names the worktree to `cd` into.
 - Deliver the stage with `prompt <WS> <sessionId> <task-file>`; the five fields and the fixed order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md).
 - Observe with `inspect <WS> <sessionId>` or `node scripts/orchestration/event-watch.mjs`, never by `sleep` polling; event-watch prompts the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 300k/400k.
 - At 300k the stage writes its handoff and the next stage starts a fresh session; at 400k no push, PR, or review dispatch. An approval is the user's answer, forwarded verbatim; the dispatcher grants nothing itself.
 
-The reusable dispatcher prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
+The dispatcher prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
 
 ## AgentTeam
 
