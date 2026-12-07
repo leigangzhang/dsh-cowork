@@ -124,7 +124,7 @@
     },
     {
       "pattern": "docs/agent-teams.md",
-      "reason": "Project-level AgentTeams rules: impact scanning, readiness as a task/event, fast contract tests before real E2E, one integration gate with bound artifact identity, executable reviewer policy, batched closeout, scoped E2E, delivery task and closeout metrics; internal guidance for captains and members, not a user-facing guide"
+      "reason": "project rule for who executes a change: the three run modes, the rules shared by all of them, the AgentTeam DAG and worktree isolation, context rotation, evidence and review, and delivery; internal guidance for sessions and team members, not a user-facing guide"
     },
     {
       "pattern": "docs/github-workflow.md",

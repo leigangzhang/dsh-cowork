@@ -329,6 +329,32 @@
       "why": "The testing policy is standing context on every test change, so it carries a ceiling."
     },
     {
+      "id": "agent-teams-structure",
+      "kind": "required-sections",
+      "patterns": [
+        "docs/agent-teams.md"
+      ],
+      "sections": [
+        "## Who runs the work",
+        "## Rules that hold in every mode",
+        "## Single session",
+        "## Dispatcher and execution sessions",
+        "## AgentTeam",
+        "## When it fails"
+      ],
+      "minBodyLines": 1,
+      "why": "One page answers who executes a change and how it is dispatched: the three run modes, the rules shared by all of them, and the failure path. Without a mode section its rules have no home, and readers cannot compare the modes."
+    },
+    {
+      "id": "agent-teams-budget",
+      "kind": "budget",
+      "patterns": [
+        "docs/agent-teams.md"
+      ],
+      "maxWords": 2000,
+      "why": "Every session and every member reads the page before dispatch, so it is a budget. Relocate a rule to its owning skill or reference, condense, then raise the number and say why."
+    },
+    {
       "id": "notes-readme",
       "kind": "required-sections",
       "patterns": [

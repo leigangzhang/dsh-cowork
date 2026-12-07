@@ -44,8 +44,14 @@
     {
       "kind": "guide",
       "patterns": [
+        "docs/agent-teams.md"
+      ],
+      "skeletonCheck": "agent-teams-structure"
+    },
+    {
+      "kind": "guide",
+      "patterns": [
         "README.md",
-        "docs/agent-teams.md",
         "docs/architecture.md",
         "docs/github-workflow.md",
         "docs/heavy-run.md",
