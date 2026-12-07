@@ -1,0 +1,488 @@
+# AgentTeams（@nanmicoder/dsh-agent-teams 0.1.32）profile patch 条目
+#
+# 仓库内的唯一源文件；由 scripts/orchestration/apply-profile.mjs 安装到
+# ~/.dsh/profiles/web/cordis.patch.yml（desktop 需显式 --profile desktop）。
+# 不要手工改安装后的副本：改这里，先 --check 再安装。
+#
+# 顶层是 YAML 数组；DSH 会重写并重排补丁，安装脚本按语义比较，不按文本。
+# 该层解析器不支持 !!js 标签，只接受字面量。
+#
+# 生效：按 profile 的 patchReload 策略加载；保守做法是重启 Web GUI。
+# 回滚：删掉这一条再重启；git 历史取代旧的 .bak 文件。
+
+- id: agent-teams
+  config:
+    # ── 规模与深度（硬约束，违反直接报错）──────────────────────────────
+    maxMembers: 8
+      # 硬上限（默认 8）。实测：每个成员起步 ≈ 2.7 万 tokens
+      # 且首轮无缓存折扣；每多做一步还要重发累积上下文。
+      # 3 人是甜点，4 留余量。超限报错：
+      #   team "X" is at its member cap (4)
+    memberMaxDepth: 0 # 成员不能再开子代理（默认即 0，显式写出防误配）
+    memberProvider: spawn # spawn = 全新子会话（不继承队长上下文）/ fork = 继承队长已完成轮次
+    stateDir: .agent-teams # 工作区下的状态目录；建议加进该工作区 .gitignore
+
+    # ── 模型分档：档位跟「判断密度」走，不跟角色名走 ────────────────────
+    # ⚠️ 这里只管成员。队长自己的模型在宿主层，插件改不了。
+    memberModel: deepseek-flash
+    memberLlmProvider: deepseek-official
+      # 显式钉死成员 provider：裸 memberModel 在队长
+      # 改到别的 provider 时会撞「ambiguous owner」
+
+    # ── 成员路由失败回退（只切一次，防抖动）───────────────────────────
+    # 语义（源码 selectFallbackRoute 核实）：成员命中「可回退的失败码」时切换到
+    # fallback 一次，之后该成员保持新路由（team.json 记 fallbackActive: true），
+    # 且切换后不再沿用原模型的 reasoning effort（档位属于原模型）。
+    fallback:
+      provider: deepseek-account # 与 memberLlmProvider 同一套 provider 名
+      model: deepseek-flash
+
+    # ── 成员通用硬规则（顶层；member > profile > 顶层 是「覆盖」不是叠加，
+    #    所以只在顶层放通用规则，角色规则放各模板 protocol）──────────────
+    executionPrompt: |
+      通用硬规则：
+      1. 消息、任务 output、evidence 会明文落盘到 .agent-teams/，不得写入密钥/令牌/个人信息，不读取或回显 .env、secrets/、私钥。
+      2. 结论必带证据：相对路径:行号，或「命令 + exitCode」；没核实的写「未核实」，不把推测当事实。
+      3. 报告用中文，≤15 行：结论 → 证据 → 未决项；不复述任务描述。
+      4. 同一失败命令最多重试 2 次，仍失败就 status=failed 并说明原因，不绕过。
+      5. macOS 的 date 不支持 %3N，时间戳用 date +%s。
+      6. 单测/全量测试通过 ≠ 端到端可用：涉及跨进程、跨层、配置往返、端口或代理的改动，必须跑一次真实端到端，或明确标「未跑」；不得用测试通过替代端到端结论。（三轮实测中这是复发率最高的一类缺陷。）
+      7. 报完成前跑当期轻量集（R2 后含 code-health），命令与 exitCode 写进任务输出。
+      8. 重负载命令经机器锁排队；他人在同一 HEAD 已有结果的通道不重跑。
+      9. 接单前先核对任务 kind 与自己的工具策略：implementation/repair/integration 只由 code 策略执行；verification/review/requirements 只由 verify-only 或 readonly 策略执行。角色不匹配时立即 status=failed 并报告队长，不得越权执行。
+      10. verify-only/readonly 成员不得调用写文件命令、git commit/push、gh pr edit 或其他会改变仓库/远端状态的命令；需要修改时只交 finding，由实现者修复。
+
+    # ── 触发面 ────────────────────────────────────────────────────────
+    slashCommand: true # 保留 /agent-teams 与 /agent-teams-<profile> 的确定性触发
+    promptSectionOrder: 117 # 那段队长协议在系统提示里的位置（保持默认）
+
+    # ── 可复用工具策略（成员只能按 id 选用，队长不能传原始 allow/deny）───
+    # 四个协调工具（claim_task / update_task / send_message / status）始终被加入 allow；
+    # 队长专属工具永远拒绝，策略无法重新打开。
+    # ⚠️ 这不是 OS 沙箱：策略只按「工具名」过滤，管不到 bash 的命令内容。
+    #    给了 bash ≈ 能写文件（echo > f）；给了 read ≈ 能读文件。
+    #    所以 verify-only 的「只跑命令不改文件」靠 protocol 约束，不是强制。
+    # ⚠️ 工具名必须与宿主注册名逐字一致，写错会在写入成员前直接失败
+    #    （owner 声明的名字不会被静默丢弃）。web_search / web_fetch 已核实在本 profile 挂载。
+    toolPolicies:
+      readonly:
+        # 纯调研 / 静态审查：只有 read/glob/grep，没有 bash，真的改不了文件
+        allow: [ read, glob, grep ]
+      verify-only:
+        # 验证 / 可执行审查：能读能跑；bash 仍可写文件，靠 protocol + 隔离副本约束
+        allow: [ read, glob, grep, bash ]
+      visual-review:
+        # 视觉核对成员专用：verify-only 之外只加 read_image；配原生多模态模型（deepseek-flash），不要配 deepseek-vision 转译路由
+        allow: [ read, glob, grep, bash, read_image ]
+      no-write:
+        # 独立复核 / 只读审计：能读、能跑命令取证，但禁掉两个显式写工具
+        deny: [ edit, write ]
+          # ⚠️ 只堵显式写工具；bash 仍可重定向写文件（echo > f），
+          #    所以「只读」必须靠 protocol + 隔离副本兜底，策略不是硬边界
+      code:
+        # 写代码的成员 —— **必须是 deny 列表，不能用 allow**
+        # ⚠️ 为什么不能用 allow（实测踩到）：
+        #    智能路由用「中途投放工具」做渐进披露，而 deepseek 路由是
+        #    toolUpdate="addition-only"（dsh-llm-deepseek:48），投放的工具一律被
+        #    标 defer_loading=true（dsh-llm:759-768）；服务端要求**至少一个
+        #    defer_loading=false**。allow 列表会把路由自己的基础工具
+        #    （tools_catalog/tools_help/dev_router_status/phase_*/create_goal…）
+        #    一并排除 → 交集清空 → 报错「All tools cannot be deferred」。
+        #    deny 与路由取交集不会清空，所以这里只能 deny。
+        # 🔴 **绝对不要在这里 deny 委派类名字（subagent / subagent_fork /
+        #    send_message / interrupt_agent / list_agents…）**——实测会让
+        #    成员永远起不来（refactor-fanout 曾全线失败）：
+        #    · 这些是 HOST 工具，名字随 composition 变，且可能「known but not
+        #      restrictable」→ restrict() 报 `unknown global tool "subagent"`；
+        #    · 插件有一条宽容重试 startMemberWithLenientFilter，但它只能放宽
+        #      BUILTIN_DENY_TOOLS（= 队长专属名 + subagent + send_message）；
+        #      而 memberSpawnRelaxableDeny 会把「owner 策略里也 deny 的名字」
+        #      从可放宽集合里**剔除**（tool-policies.js）→ 一旦我 deny 了
+        #      subagent，它就不再可放宽 → 首次失败即致命，该策略下**每个成员
+        #      都起不来**；
+        #    · 而且这是多余的：插件已经内建（可放宽地）deny 了 subagent，
+        #      深度限制另由 installMemberDelegationGuard 按父链强制。
+        # 同理，owner 声明的 deny 名必须是「本部署确实注册且可 restrict」的普通
+        # 全局工具名（web_search/web_fetch/workflow 已验证属于此类）。
+        deny: [ web_search, web_fetch, workflow ]
+
+    # ── 命名团队模板（≤16 个；每个 ≤32 个预置任务）─────────────────────
+    # 名字必须是 [a-z0-9-]，才会生成 /agent-teams-<名> 命令。
+    # taskPlanning: captain = 只给阵容，DAG 由队长现场设计
+    #               seed    = 连 tasks 里的固定任务图一起展开（默认；缺省即 seed）
+    # ⚠️ profile 的 tasks 只支持 5 个字段：
+    #      id / subject / description / assignee / dependencies
+    #    —— 不能预置 kind / objective / acceptance / inScope / verify。
+    #    所以「带质量门禁」的流程必须用 taskPlanning: captain，
+    #    由队长用 agent_teams_create_task 现场建质量任务。
+    # ⚠️ protocol 在系统提示里：队长只看折叠空白后的前 240 字符，成员 persona 截断在 400 字符；
+    #    description 在有 protocol 时对队长不可见。所以队长要读的写在 protocol 开头（【队长】），
+    #    成员规则跟在后面（【成员】）。
+    # ⚠️ reasoning_effort：不写则「同路由继承队长档位、异路由用目标模型默认档」，
+    #    会随队长所选模型漂移。这里钉死：全位 high。（`default` 不是低档——deepseek 的 defaultEffort 兜底就是 high，写 default 等于没分档。低档 A/B 实测未见收益、思考占比反而更高，故执行位用 high。）
+    # 🔴 实测：**只有 profile 成员里的 effort 生效；add_member 传的 effort 会被吞**。
+    #    队长 add_member(reasoning_effort='low') ×4，成员实际请求 config 仍是 `reasoningEffort: "high"`
+    #    （成员会话 request/header 可见），团队面板也显示 high。
+    #    → 结论：**别指望用 add_member 给成员降档**；要分档就预先写进 profile 成员。
+    #    → 也意味着「派成员时显式写 effort」这条纪律在当前插件版本下无法通过 add_member 落实。
+    # ⚠️ fallback：只在 QUOTA/RATE_LIMIT/AUTH/MISSING_CREDENTIAL/NO_ADAPTER 触发，且不进创建时校验。
+    #    顶层 fallback 是 flash；pro 成员单独 fallback 到 deepseek-account 的 pro，避免静默降级。
+    profiles:
+
+      # ── 1. 只读并行审计（最划算：同时省时间与上下文）─────────────────
+      audit-parallel:
+        description: 3 个只读成员并行审计/调研，队长汇总
+        taskPlanning: captain
+        protocol: |
+          【队长】按文件域或问题域切成互不重叠的线；scanner、analyst 并行，verifier 的任务必须 dependencies 依赖这两者。
+          【成员】只读。每条发现：相对路径:行号 + 证据 + 严重度（blocker/high/medium/low），未核实的标「未核实」。成员间不求一致；verifier 只抽样复核 file:line 事实，不重做分析，分歧如实上报。收益递减即停。
+        members:
+          - name: scanner
+            role: 广度扫描
+            provider: deepseek-official
+            model: deepseek-flash # 覆盖式扫描是执行密集，flash 够
+            reasoning_effort: high
+            tool_policy: readonly
+          - name: analyst
+            role: 深度分析
+            provider: deepseek-official
+            model: deepseek-v4-pro # 判断密集 → pro
+            reasoning_effort: high
+            tool_policy: readonly
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+          - name: verifier
+            role: 交叉核验
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: readonly
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+
+      # ── 2. 实现 → 验证 → 审查（带质量门禁，会写代码）────────────────
+      impl-review:
+        description: 实现 + 独立验证 + 可执行只读审查（UI 截图由原生多模态 visual-checker 核对）；审查不过自动批量修复并复审
+        taskPlanning: captain # 必须 captain：seed 无法预置质量契约
+        protocol: |
+          【队长】UI 变化另建 visual-check 任务。先扫影响面/预算/guard；实现→integration-ready→verification→review（reviewedTaskId=实现）；冻结后一次性修 finding；gate 记 HEAD+diff sha，最终建 delivery。
+          【成员】实现：独写 inScope，changedPaths 全在 scope。验证/审查：只跑只读命令、不改文件；审查在隔离副本执行，finding 给相对路径:行号+requiredFix，实现者≠终审者。
+        reviewPolicy:
+          codeMaxRounds: 3 # 第 1 轮失败后最多 2 次自动修复再复审；超限升级给人
+          maxRepairAttempts: 2 # 与 codeMaxRounds 自洽（旧值 2/2 时第 2 次修复永远触达不到）
+          # requiredReviewers 已删：整包没有任何调度/门禁读它（死配置）
+        members:
+          - name: implementer
+            role: 实现
+            provider: deepseek-official
+            model: deepseek-flash # 契约写清楚后，执行用 flash 足够
+            reasoning_effort: high
+            tool_policy: code
+          - name: verifier
+            role: 验证
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: high
+            tool_policy: verify-only
+          - name: reviewer
+            role: 审查（只读执行）
+            provider: deepseek-official
+            model: deepseek-v4-pro # 裁决质量 → 必须 pro
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+          - name: visual-checker
+            role: 视觉核对（原生多模态，只读）：只回答任务列出的编号问题，每条给 yes/no/unverified + 截图路径 + 可见依据；看不清或图片缺失写 unverified；不改文件、不判代码、不给 verdict
+            provider: deepseek-official
+            model: deepseek-flash # DeepSeek-V4.1-Flash 原生接收图片（read_image 直达像素），不经转译代理
+            reasoning_effort: high
+            tool_policy: visual-review
+            fallback: { provider: deepseek-account, model: deepseek-flash }
+
+      # ── 2b. 双实现并行 → 验证 → 审查（写域互斥，合并串行）────────────
+      impl-review-parallel:
+        description: 2 个实现者并行 + 独立验证 + 可执行只读审查（UI 截图由 visual-checker 核对）；审查不过自动批量修复并复审
+        taskPlanning: captain
+        protocol: |
+          【队长】不建冻结候选；按上下文轮换：同角色<30 万同批续用，30 万/换对象换人，40 万硬停、队长同；新成员复用 profile 角色/模型，不自拟；每 PR 后台 watch；UI 变化另建视觉核对。先扫影响面/预算/guard；两实现建 worktree、inScope 互斥，合并独占；实现→integration-ready→verification→review；冻结后一次修 finding；gate 记 HEAD+diff sha，建 delivery。
+          【成员】实现：只写自己的 worktree/inScope，changedPaths 全在 scope。验证/审查：只跑只读命令、不改文件；审查在隔离副本执行，finding 给相对路径:行号+requiredFix，实现者≠终审者。
+        reviewPolicy:
+          codeMaxRounds: 3
+          maxRepairAttempts: 2
+        members:
+          - name: implementer
+            role: 实现 A
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: code
+          - name: implementer-b
+            role: 实现 B（并行写隔离 worktree）
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: code
+          - name: verifier
+            role: 验证（按上下文与连续性轮换）
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: verify-only
+          - name: reviewer
+            role: 审查（只读执行）
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+          - name: visual-checker
+            role: 视觉核对（原生多模态，只读）：只回答任务列出的编号问题，每条给 yes/no/unverified + 截图路径 + 可见依据；看不清或图片缺失写 unverified；不改文件、不判代码、不给 verdict
+            provider: deepseek-official
+            model: deepseek-flash # DeepSeek-V4.1-Flash 原生接收图片（read_image 直达像素），不经转译代理
+            reasoning_effort: high
+            tool_policy: visual-review
+            fallback: { provider: deepseek-account, model: deepseek-flash }
+
+      # ── 2c. 三实现并行 → 验证 → 审查（写域互斥，合并串行）────────────
+      impl-review-triangle:
+        description: 3 个实现者并行 + 独立验证 + 可执行只读审查（UI 截图由 visual-checker 核对）；审查不过自动批量修复并复审
+        taskPlanning: captain
+        protocol: |
+          【队长】禁止 remove/add 临时成员；轮换前先 reassign/cancel 全部未终态任务。派单硬匹配 kind：implementation/repair→code，verification/review→verify-only，visual-checker 不接质量任务；不匹配立即停。自动修复 owner 失效时不得 fallback 给其他角色。reviewedTaskId 永远指向最新 repair/implementation；repair 后重建 review。质量任务标题必须可读，禁止只写 repair-round-N/verification-round-N。
+          【队长】按上下文轮换：<30 万续用，30 万或换对象即换同角色/同策略成员，40 万硬停；队长 40 万停。新成员必须走 profile 成员或 add_member 显式同 role/tool_policy，不得降低策略。每 PR 一后台 watch；UI 变化另建视觉核对。三实现各建 worktree、inScope 互斥，合并队长独占；实现→integration-ready→verification→review；冻结后一次修 finding；gate 记 HEAD+diff sha，建 delivery。
+          【成员】实现：只写自己的 worktree/inScope，changedPaths 全在 scope。验证/审查：只跑只读命令、不改文件；审查在隔离副本执行，finding 给相对路径:行号+requiredFix，实现者≠终审者。自动修复任务必须由 code 成员执行，复验必须由未参与该修复的 verify-only 成员执行。
+        reviewPolicy:
+          codeMaxRounds: 3
+          maxRepairAttempts: 2
+        members:
+          - name: implementer
+            role: 实现 A
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: code
+          - name: implementer-b
+            role: 实现 B（并行写隔离 worktree）
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: code
+          - name: implementer-c
+            role: 实现 C（并行写隔离 worktree）
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: code
+          - name: verifier
+            role: 验证（按上下文与连续性轮换）
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: max
+            tool_policy: verify-only
+          - name: reviewer
+            role: 审查（只读执行）
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+          - name: visual-checker
+            role: 视觉核对（原生多模态，只读）：只回答任务列出的编号问题，每条给 yes/no/unverified + 截图路径 + 可见依据；看不清或图片缺失写 unverified；不改文件、不判代码、不给 verdict
+            provider: deepseek-official
+            model: deepseek-flash # DeepSeek-V4.1-Flash 原生接收图片（read_image 直达像素），不经转译代理
+            reasoning_effort: high
+            tool_policy: visual-review
+            fallback: { provider: deepseek-account, model: deepseek-flash }
+
+      # ── 3. 跨层并行改造（写范围天然不相交，带跨层契约审查）──────────
+      # 成员名用 layer-a/b/c 以便跨栈复用，具体哪层由队长在任务 inScope 里指派。
+      refactor-parallel:
+        description: 按层并行改造，写范围互不相交，带跨层契约审查
+        taskPlanning: captain
+        protocol: |
+          【队长】inScope 必须写显式路径（禁通配符：完成闸门不支持 glob，写 `x_*.py` 会让新建模块全落范围外）；并行写先 worktree_create 隔离、worktreePath 写进任务描述，合并队长独占（见 docs/agent-teams.md「Isolate parallel writes」）；每层 verify=本层检查（重叠会被直接拒绝）；建 verification 与 review，integration 依赖全部 review；门禁生成的 repair/review 补可读 subject。
+          【成员】只写自己 inScope；要改别人范围内的文件就停下报告队长。
+        reviewPolicy:
+          codeMaxRounds: 2 # 最多 1 次自动修复
+          maxRepairAttempts: 1 # 与 codeMaxRounds 自洽
+        members:
+          - {
+              name: layer-a,
+              role: 按任务 inScope 工作的实现者,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: layer-b,
+              role: 按任务 inScope 工作的实现者,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: layer-c,
+              role: 按任务 inScope 工作的实现者,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - name: reviewer
+            role: 跨层契约审查（只读执行）
+            provider: deepseek-official
+            model: deepseek-v4-pro # 跨层接口一致性是整个模板判断密度最高的点
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+
+      # ── 4. 对抗性多假设调试（只做根因，不动手修）────────────────────
+      debug-hypotheses:
+        description: 每人领一个竞争假设，并主动证伪他人的假设
+        taskPlanning: captain
+        protocol: |
+          【队长】先列 3 个互斥假设；建 3 个检验任务（各人一个）+ 3 个证伪任务（dependencies 依赖前三者全部完成，由原人领）。
+          【成员】假设写成可证伪命题并预先写明「什么结果会推翻它」。bash 只做复现与只读命令，复现文件放 /tmp，不改被调查代码。证伪结论 send_message 发给被质疑者和队长，被质疑者回应 ≤1 次。不修复，只交根因+证据+最小修复建议。
+        members:
+          - name: h1
+            role: 假设一
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: verify-only # 复现/跑测试/git log 需要 bash；只读靠 protocol 约束
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+          - name: h2
+            role: 假设二
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+          - name: h3
+            role: 假设三
+            provider: deepseek-official # 要异构视角可改 provider: openrouter / model: anthropic/claude-sonnet-5.5（按量计费，默认不开）
+            model: deepseek-v4-pro # 反证比自己验证更吃推理：由 flash 升 pro
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+
+      # ── 5. 1 拖 1 结对复核（队长干活，独立搭档复核，循环 2-3 轮）────
+      # 通用搭档模板：不给 teammate 写死角色，具体用途由队长在每个任务描述里定义。
+      # ⚠️ 搭档用 no-write 策略：曾有搭档在只读任务里直接改写了产品代码；因 bash 仍可写文件，
+      #    no-write 只堵显式写工具，必须配合「隔离副本」才是硬边界。
+      pair-review:
+        description: 1 拖 1：队长实现/修复后，独立搭档复核并报告不明显的问题，队长核对修复，循环 2-3 轮
+        taskPlanning: captain
+        protocol: |
+          【队长】复核在隔离 worktree/clone 做，副本路径写进任务；搭档报告后自己核对修复，最多 2-3 轮即收敛。
+          【成员】第一轮走数据流全链路，后续增量；独立眼睛，不复述做对的事，不擅自改文件；结论带 file:line 或命令+exitCode，没把握标「未核实」；中文 ≤20 行。
+        members:
+          - name: buddy
+            provider: deepseek-official
+            model: deepseek-v4-pro
+              # 默认 pro；实测「纪律/指令遵循类」复核 flash 也能胜任
+              # （曾有 pro 搭档违约、flash 替补反而交付），可按任务降档
+            reasoning_effort: high
+            tool_policy: no-write
+              # 禁 edit/write：曾有搭档在只读任务里改写了产品代码；
+              # ⚠️ bash 仍可写文件，必须配合「隔离副本」才是硬边界
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+
+      # ── 7. 多脚本并行重构 + 专职验收（一文件一人一位，capture 只验收）────
+      # 形态：N 个脚本、每个拆进自己的独立包目录、互不相交；capture 逐脚本验收。
+      # 为什么单列模板：refactor-parallel 只有 3 个写位（6 个文件要两轮），
+      # 且它的验收位是 pro 审查者；这里要的是「一文件一写位 + 专职 capture」。
+      refactor-fanout:
+        description: 多脚本并行模块化重构：一文件一写位（各自独立包目录），capture 专职验收
+        taskPlanning: captain
+        protocol: |
+          【队长】inScope 写显式路径（禁通配符：闸门不支持 glob）；每个脚本拆进**自己的包目录**（模块全在目录内，目录外只留薄再导出）；并行写先 worktree_create 隔离、path 写进任务描述，合并队长独占；capture 逐脚本验收（verification 依赖对应 implementation）；门禁生成的 repair/review 补可读 subject。
+          【成员】impl-* 只写自己脚本那一个目录；capture 只读+跑检查，不改代码。
+        reviewPolicy: { codeMaxRounds: 2, maxRepairAttempts: 1 }
+        members:
+          - {
+              name: impl-1,
+              role: 按任务 inScope 重构第 1 个脚本,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: impl-2,
+              role: 按任务 inScope 重构第 2 个脚本,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: impl-3,
+              role: 按任务 inScope 重构第 3 个脚本,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: impl-4,
+              role: 按任务 inScope 重构第 4 个脚本,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: impl-5,
+              role: 按任务 inScope 重构第 5 个脚本,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - {
+              name: impl-6,
+              role: 按任务 inScope 重构第 6 个脚本,
+              provider: deepseek-official,
+              model: deepseek-flash,
+              reasoning_effort: high,
+              tool_policy: code
+            }
+          - name: capture
+            role: 验收：逐脚本独立复核（读源码 + 跑项目检查），不采信成员报告
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: verify-only
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }
+
+      # ── 6. 一次性任务（档位预先分好，队长按性质挑成员，免开 ad-hoc）────
+      # 存在的理由：profile 成员的 effort 是**钉死**的，只有 ad-hoc 派成员才能逐人定 effort；
+      # 但 ad-hoc 留空 = 静默继承队长档位（实测：未钉 effort 的成员思考占 81%，高于显式 high 的 64%）。
+      # 所以预置这个模板：档位已经分好，队长不必自己声明成员，也就不可能漏钉 effort。
+      ad-hoc:
+        description: 一次性任务：exec(flash) 干活 + judge(pro) 判断，model 与 effort 都已钉死
+        taskPlanning: captain
+        protocol: |
+          【队长】按任务性质挑成员：纯执行（跑命令、改文件、批量取证）用 exec-1/exec-2（flash）；判断（复核、裁决、根因分析）用 judge（pro）。model 与 effort 都已钉死，禁止再开 ad-hoc 声明成员。交付物限长：报告 ≤20 行，只交结论、证据与未决项。
+          【成员】报告只交结论变化与阻塞，不写进度播报；把「执行 + 校验」折成一条命令。
+        members:
+          - name: exec-1
+            role: 执行（按任务描述指定的范围工作）
+            provider: deepseek-official
+            model: deepseek-flash # 执行密集 → flash 够，且解码约比 pro 快一倍
+            reasoning_effort: high # ⚠️ 不能写 default：deepseek 的 defaultEffort 兜底就是 high
+            tool_policy: code
+          - name: exec-2
+            role: 执行（按任务描述指定的范围工作）
+            provider: deepseek-official
+            model: deepseek-flash
+            reasoning_effort: high
+            tool_policy: code
+          - name: judge
+            role: 判断（复核、裁决、根因分析）
+            provider: deepseek-official
+            model: deepseek-v4-pro
+            reasoning_effort: high
+            tool_policy: readonly
+            fallback: { provider: deepseek-account, model: deepseek-v4-pro }

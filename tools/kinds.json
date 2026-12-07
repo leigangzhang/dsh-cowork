@@ -125,6 +125,19 @@
       ]
     },
     {
+      "kind": "guide",
+      "patterns": [
+        ".agents/orchestration/README.md",
+        ".agents/orchestration/dispatcher.md"
+      ]
+    },
+    {
+      "kind": "template",
+      "patterns": [
+        ".agents/orchestration/stages/TEMPLATE.md"
+      ]
+    },
+    {
       "kind": "record",
       "patterns": [
         "docs/plan/*/handoff/*",
