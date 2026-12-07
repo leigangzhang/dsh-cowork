@@ -322,20 +322,33 @@ export function checkDocsLayout(rootDir, check) {
 
 /** Diagnose one path against the two-tier docs layout (root pages and versioned records). */
 function docsLayoutProblems(rel) {
-  if (/^docs\/[^/]+_(?:HANDOFF|RESULT|RECON)\.md$/.test(rel)) {
-    return [`${rel} belongs under docs/plan/v*/handoff/`]
-  }
-  if (rel.startsWith('docs/archived/') || rel.startsWith('docs/handoffs/') || rel.startsWith('docs/handoff/')) {
-    return [`${rel} uses a removed record directory; use docs/plan/v*/handoff/`]
-  }
-  if (rel.startsWith('docs/design/') || rel.startsWith('docs/ui/')) {
-    return [`${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-ux/references/`]
-  }
-  if (rel.startsWith('docs/discussion/')) {
-    return [`${rel} is a discussion working file; keep it under .dsh-cowork/discussion/`]
-  }
+  const rootRecord = rootRecordProblem(rel)
+  if (rootRecord !== null) return [rootRecord]
+  const removedDir = removedDirectoryProblem(rel)
+  if (removedDir !== null) return [removedDir]
   if (!rel.startsWith('docs/plan/') || rel === 'docs/plan/README.md') return []
   return planLayoutProblems(rel)
+}
+
+/** A record at the docs root belongs under a version's handoff directory. */
+function rootRecordProblem(rel) {
+  return /^docs\/[^/]+_(?:HANDOFF|RESULT|RECON)\.md$/.test(rel)
+    ? `${rel} belongs under docs/plan/v*/handoff/`
+    : null
+}
+
+/** A path under a removed docs directory names the pool that now owns it. */
+function removedDirectoryProblem(rel) {
+  if (rel.startsWith('docs/archived/') || rel.startsWith('docs/handoffs/') || rel.startsWith('docs/handoff/')) {
+    return `${rel} uses a removed record directory; use docs/plan/v*/handoff/`
+  }
+  if (rel.startsWith('docs/design/') || rel.startsWith('docs/ui/')) {
+    return `${rel} uses a removed pool directory; design records live under docs/plan/v*/design/ and UI rules under .agents/skills/client-ui-ux/references/`
+  }
+  if (rel.startsWith('docs/discussion/')) {
+    return `${rel} is a discussion working file; keep it under .dsh-cowork/discussion/`
+  }
+  return null
 }
 
 /** Diagnose one file under `docs/plan/` against the version-directory contract. */
