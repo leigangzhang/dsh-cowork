@@ -17,7 +17,7 @@ Class: testing
 - [tools/invariant-evidence.mjs](../../../../tools/invariant-evidence.mjs) 的 `reuseFreshnessProblems` 对每条复用记录检查：原 HEAD 到当前 HEAD 之间变化的路径与该通道 `inputs` 不相交，否则该通道过期。这是 V0.3 G3 之上的增量校验，不替代 G3。
 - `layered` 在 `pr`、`record`、`heavy` 中设 `DSH_COVERAGE_MERGE_ONLY=1`，只合并 standalone lane，不重跑 unit/browser；复用 `unit-coverage`、`browser` 时 [tools/gates/record-lanes.mjs](../../../../tools/gates/record-lanes.mjs) 把 `coverage/unit.json`、`coverage/client.json` 的 identity 重绑到当前 HEAD；sidecar 缺失或无法绑定时 fail closed。
 - evidence-only 路径（`tests/acceptance/evidence/`、`docs/`、`.agents/notes/`）不参与复用新鲜度与复用键，避免 evidence 提交本身把每个通道判成 stale；真实测试路径变化仍然会令 `negative` 等通道过期。
-- 度量：E6 最终录制 run `f63e79fa` 在 head `2c7acd7` 为 103,291 ms，复用 `typecheck`、`unit-coverage`、`build`、`host-smoke`、`e2e`、`transcripts`、`browser`、`reproduce`、`live`；E7 录制 run `08d3c049` 为 301,530 ms，复用 6 个通道；`layered` merge-only 为 504 ms，此前同 HEAD 重跑为 138–176 s。来源：PR #132、#131、[docs/testing.md](../../../../docs/testing.md) 的重录口径。
+- 度量：E6 最终录制 run `f63e79fa` 在 head `2c7acd7` 为 103,291 ms，复用 `typecheck`、`unit-coverage`、`build`、`host-smoke`、`e2e`、`transcripts`、`browser`、`reproduce`、`live`；E7 录制 run `08d3c049` 为 301,530 ms，复用 6 个通道；`layered` merge-only 为 504 ms，此前同 HEAD 重跑为 138–176 s。来源：E6 会话 `session-00bdd944-c772-4636-8554-14ec7852387f` seq 2063/2108（103,291 ms ≈ 台账 1m43s）、PR #132、#131 与 [docs/testing.md](../../../../docs/testing.md) 的重录口径。
 
 ## Invariant impact
 

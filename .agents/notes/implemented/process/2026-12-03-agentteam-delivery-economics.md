@@ -10,7 +10,7 @@ W1 的三步交付花了 326.7M token（约 109M/步），最高成员的每步�
 
 ## Decision
 
-- [docs/agent-teams.md](../../../../docs/agent-teams.md) 的 `## When to use a team` 规定：一个代码步骤，或主要改文档/配置且预计 diff < 400 行时，不建团队，主会话串行完成并用独立 reviewer 子代理；一个波次有 ≥ 2 个代码步骤且文件所有权不相交时，建团队，每步一个实现者、一个共享 verifier、一个共享 reviewer（pro）；空闲的 `visual-checker` 只在改动按 UI 证据规则属于“渲染不同”时启用。
+- [docs/agent-teams.md](../../../../docs/agent-teams.md) 在 V0.4 的 `## When to use a team` 规定：一个代码步骤，或主要改文档/配置且预计 diff < 400 行时，不建团队，主会话串行完成并用独立 reviewer 子代理；一个波次有 ≥ 2 个代码步骤且文件所有权不相交时，建团队，每步一个实现者、一个共享 verifier、一个共享 reviewer（pro）；空闲的 `visual-checker` 只在改动按 UI 证据规则属于“渲染不同”时启用。V0.5 K3 已把这批小节重写为 `## Who runs the work`、`## AgentTeam` 的 `### Rotate on context` / `### Evidence and review` 等，并把“< 400 行不建团队”的判据换成 `## Who runs the work` 的 “parallelism below two / smaller than one session”；本记录保留 V0.4 的分工决定，当前小节名以 K3 后的文档为准。
 - 任何团队都不建独立的“冻结候选与 gate 身份”任务；实现者在同一任务输出里写 HEAD、干净工作树、`change-scope` 结果。实现者只做自己的第一个修复批，之后的修复、delta 评审和重录交给新成员。
 - [scripts/dev/session-cost.mjs](../../../../scripts/dev/session-cost.mjs) 提供 `npm run session:cost -- --team <name>` 与 `-- --session <id> ...`：读投影缓存的 `tokenUsage.totals`、`sessionStats.steps`、`contextPressure.pressureTokens`，输出每个会话的 token、步数、平均每步上下文与合计；缺文件标 `missing`，从未启动的成员标 `not-started`，两者都不计为 0；只输出 id 与数值；`DSH_PROJCACHE_DIR` 可覆盖缓存目录。
 - 每个任务后队长跑一次 `session:cost`，并把结果写进任务输出或交付台账。E15 最初的硬约束是 `verifier` 每 2 个任务轮换、delta 评审/修复/重录交给新成员、任一成员 `avgContextTokens` 或 `contextPressureTokens` 超过 30 万即轮换。
@@ -54,6 +54,6 @@ W1 的三步交付花了 326.7M token（约 109M/步），最高成员的每步�
 - [A1] `session:cost` 对归档团队、合计/平均、缺文件 `missing`、未启动成员 `not-started`、非法 id、互斥模式和 `DSH_PROJCACHE_DIR` 覆盖都有夹具 — `tests/guards/session-cost.test.mjs` — `tests`
 - [A2] `npm run --silent session:cost -- --team v04-w1` 输出 6 个会话 326,684,476 tokens、1,165 步、平均 280,416，missing=0 — `docs/plan/v0.4/handoff/ENGINEERING_E13_RESULT.md` — `plan-docs`
 - [A3] `--team v04-w2` 输出 199,121,348 tokens、822 步、平均 242,240，并列出 `not-started visual-checker` — `docs/plan/v0.4/handoff/ENGINEERING_E15_RESULT.md` — `plan-docs`
-- [A4] `docs/agent-teams.md` 的 `## When to use a team`、`## Member sessions and context`、`## Implementer done definition`、`## Verifier scope`、`## Captain discipline`、`## Heavy commands` 存在，且 `npm run check` 通过 — `docs/agent-teams.md`, `npm run check` — `plan-docs`
+- [A4] V0.4 的团队门槛与轮换规则已由 K3 后的 `docs/agent-teams.md` 承接：`## Who runs the work` 写三种运行模式与并行门槛，`## AgentTeam` 的 `### Rotate on context` 写上下文轮换；`npm run check` 通过 — `docs/agent-teams.md`, `npm run check` — `plan-docs`
 - [A5] 两个并行 profile 的队长 protocol 在折叠空白后 ≤ 240 字，`apply-agent-teams.py --check web` 语义一致 — `docs/plan/v0.4/handoff/ENGINEERING_E16_RESULT.md` — `decisions`
 - [A6] #135/#136 的阈值改动与 `docs/KNOWN_ISSUES.md` 的 KI-87 一致；旧阈值没有残留在活规则里 — `docs/agent-teams.md`, `docs/KNOWN_ISSUES.md` — `plan-docs`
