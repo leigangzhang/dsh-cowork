@@ -99,6 +99,18 @@
       "reason": "decision records and their templates; internal history, not a guide"
     },
     {
+      "pattern": ".agents/orchestration/README.md",
+      "reason": "index and install steps for the repository's orchestration assets; agent-facing contributor tooling, not user-facing guidance"
+    },
+    {
+      "pattern": ".agents/orchestration/dispatcher.md",
+      "reason": "the dispatcher session prompt: responsibilities, host inspector discovery, stage dispatch, observation, approvals, and stop conditions; read only by the dispatcher agent"
+    },
+    {
+      "pattern": ".agents/orchestration/stages/TEMPLATE.md",
+      "reason": "stage task template with fields, fixed delivery order, and a placeholder example; filled copies are run records, not published pages"
+    },
+    {
       "pattern": ".agents/skills/README.md",
       "reason": "agent-loaded writing procedures and their index; the host injects the catalog, nobody browses these as pages"
     },

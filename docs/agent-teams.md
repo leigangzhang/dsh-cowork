@@ -30,9 +30,15 @@ Use one session for one PR that ends within a few hours with you present for app
 
 ## Dispatcher and execution sessions
 
-The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read full transcripts; a stage report is a bounded summary.
+The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read full transcripts; it verifies a stage report against the repository or command output at the stage boundary only.
 
-Each stage runs in a fresh execution session that receives the goal, inputs, pre-authorized actions, completion check, and report format; pre-authorization belongs to the stage template, and anything outside it is put to the user first. Dispatch one stage, wait for its terminal state or a blocker message, verify the report against the repository or command output, then pass the handoff, never the previous context, to the next stage. Questions and answers share numbers (`Q1`, `A1`). A stage ends at the cap by writing its handoff, not by summarizing less.
+- Discover the host inspector with `node scripts/orchestration/dsh-orch.mjs targets <port>`, confirm the host with `where <WS>`, and read session ids with `list <WS>`.
+- Create one fresh top-level session per stage with `create` and `{"cwd":"<repository-root>","agentPreset":"cordis"}`: `cwd` is the root containing `.git`, never a worktree; the stage task names the worktree to `cd` into.
+- Deliver the stage with `prompt <WS> <sessionId> <task-file>`; the five fields and the fixed order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md).
+- Observe with `inspect <WS> <sessionId>` or `node scripts/orchestration/event-watch.mjs`, never by `sleep` polling; event-watch prompts the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 300k/400k.
+- At 300k the stage writes its handoff and the next stage starts a fresh session; at 400k no push, PR, or review dispatch. An approval is the user's answer, forwarded verbatim; the dispatcher grants nothing itself.
+
+The dispatcher prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
 
 ## AgentTeam
 
@@ -40,7 +46,7 @@ Three red lines reject a team: parallelism below two, a member's work smaller th
 
 ### Choose the profile
 
-Profiles supply role descriptions, models, reasoning effort, tool policies, and a short captain/member protocol. Choose by the shape of the work:
+Profiles supply roles, models, effort, tool policies, and a short protocol. Choose by the shape of the work:
 
 | Work shape | Profile |
 |---|---|
@@ -70,11 +76,11 @@ Give every required contributor a task or an explicit message; use a profile's r
 
 ### Scan before dispatch
 
-Search the tests, guards, and configuration that reference each changed symbol; check the file budget; put every existing test that must change into `inScope`, since discovering one after dispatch is a defect. Parallel writes start only after the base passes verification. `changedPaths` must fall inside `inScope`; an out-of-scope path is an explicit exception the reviewer checks.
+Search the tests, guards, and configuration that reference each changed symbol; check the file budget; put every existing test that must change into `inScope`. Parallel writes start only after the base passes verification. `changedPaths` must fall inside `inScope`; an out-of-scope path is an explicit exception the reviewer checks.
 
 ### Isolate parallel writes
 
-A member has no working directory of its own. Create a worktree before dispatch, put its path in the task description, and require all work to be committed there. The captain checks with `worktree_status`, merges serially, and resolves conflicts; members do not merge. Without isolation, run serially instead of treating the prompt as a boundary.
+Create a worktree before dispatch, put its path in the task, and require all work committed there. The captain checks with `worktree_status`, merges serially, and resolves conflicts; members do not merge. Without isolation, run serially instead of treating the prompt as a boundary.
 
 ### Rotate on context
 
@@ -93,7 +99,7 @@ A member has no working directory of its own. Create a worktree before dispatch,
 - Read-only is a tool policy, not a prompt sentence: `readonly` has no shell, `verify-only` runs commands but must not edit, commit, or push, and neither is assigned a write task. The plugin does not enforce the assignment yet, so the captain checks the route; `verify-only` is not a sandbox.
 - Heavy channels serialize on the machine lock ([heavy-run.md](./heavy-run.md)). A temporary worktree must not write shared git identity: set `user.name` and `user.email` per command and check each new commit's author.
 - UI evidence: a rendered change needs `npm run test:browser` at the verified head; [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) owns the impact scope and finding format. A visual checker answers numbered yes/no questions with screenshots and evidence, and the reviewer folds the answers into its verdict.
-- Panel evidence: check host health and the overview endpoint first, reuse one session, cap a check at ten browser calls, and capture from a throwaway host home rather than editing live `.dsh-cowork` data.
+- Panel evidence: check host health and the overview endpoint first, reuse one session, cap a check at ten browser calls, and never edit live `.dsh-cowork` data.
 
 ### Delivery and closeout
 
@@ -101,10 +107,10 @@ A member has no working directory of its own. Create a worktree before dispatch,
 
 ### Tool policies and plugin limits
 
-- Members can read `.agent-teams/` state, and messages and task outputs persist there: never put a secret or personal data in either.
-- An inline `plan` takes five fields per task (`id`, `subject`, `description`, `assignee`, `dependencies`); a quality contract needs `create_task`, and a profile with quality gates needs `taskPlanning: captain`.
-- At most 16 named profiles and 32 seeded tasks. The captain sees the first 240 characters of a protocol, a member up to 400, so a rule that must survive truncation belongs in a tool contract or here.
-- Same-file concurrent writes are unprotected; overlap detection covers only `implementation` and `repair` and rejects at creation, so ordinary `work` tasks get no check.
+- `.agent-teams/` state holds messages and task outputs in plain text: never put a secret or personal data there.
+- An inline `plan` takes five fields per task; a quality contract needs `create_task`, and a quality-gate profile needs `taskPlanning: captain`.
+- At most 16 profiles and 32 seeded tasks; the captain sees 240 characters of a protocol and a member 400, so a rule that must survive truncation belongs in a tool contract or here.
+- Overlap detection covers only `implementation` and `repair`; same-file concurrent writes are otherwise unprotected.
 
 ## When it fails
 
