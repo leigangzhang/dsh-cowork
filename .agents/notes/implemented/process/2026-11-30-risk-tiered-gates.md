@@ -6,7 +6,7 @@ Class: process
 
 ## Problem
 
-2026-11-04 到 11-30 的 1,015 次提交（含 merge commit）里，`docs` 前缀 291 次，`feat` 98 次，97 次提交说明提到 evidence 或录制；流程开销集中在 heavy 门禁。block mode 下，所有非 docs PR 都必须消费同一 head 的 `heavy-gate`（typecheck、build、host smoke、分层覆盖率、keyless E2E、host-bash），heavy 跑在一台自托管的本机 runner 上。只改 `src/domains/` 纯函数的 PR 和改 `src/app/apply.ts` 宿主接线的 PR 要付同样的等待；runner 一离线，所有非 docs PR 都被阻塞。提案最初的另一半——E2E 证据与插件版本号绑定——已由 V0.3 V3 用 `release.json` 解决，不在本记录范围内。
+提案原文记录：2026-11-04 到 11-30 的 1,015 次提交（含 merge commit）里，`docs` 前缀 291 次，`feat` 98 次，97 次提交说明提到 evidence 或录制；K8 未重算这组计数，沿用提案原文。流程开销集中在 heavy 门禁。block mode 下，所有非 docs PR 都必须消费同一 head 的 `heavy-gate`（typecheck、build、host smoke、分层覆盖率、keyless E2E、host-bash），heavy 跑在一台自托管的本机 runner 上。只改 `src/domains/` 纯函数的 PR 和改 `src/app/apply.ts` 宿主接线的 PR 要付同样的等待；runner 一离线，所有非 docs PR 都被阻塞。提案最初的另一半——E2E 证据与插件版本号绑定——已由 V0.3 V3 用 `release.json` 解决，不在本记录范围内。
 
 ## Decision
 
