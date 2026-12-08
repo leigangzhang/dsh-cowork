@@ -59,6 +59,24 @@
       "why": "Behaviour changes need tests and the real artifact path: the per-file coverage gate protects the owner-mapped modules, build proves the package compiles, and host-smoke proves the packed bundle loads in a real DSH profile."
     },
     {
+      "name": "code-health",
+      "patterns": [
+        "src/**/*.ts",
+        "src/**/*.tsx",
+        ".fallowrc.jsonc",
+        "tools/fallow-health-baseline.json",
+        "scripts/ci/fallow-gate.mjs",
+        "scripts/ci/fallow-report.mjs",
+        "scripts/ci/fallow-script-support.mjs"
+      ],
+      "evidence": [
+        "gates:pr/code-health",
+        "npm run fallow:health",
+        "read the changed function against the ceilings in src/AGENTS.md; the local lane reports and the hosted code-health job blocks"
+      ],
+      "why": "Complexity had no local execution point: the hosted code-health job blocked a PR, but `npm run gates -- pr` never ran the same analysis, so the thresholds stayed invisible while developing. The graph lane reports the two attribution counters and cannot fail a local aggregate; the CI job stays the blocker on the same counters."
+    },
+    {
       "name": "tests",
       "patterns": [
         "tests/**/*",

@@ -48,7 +48,7 @@ A new interactive surface names its browser scenario in the owning test or revie
 | Aggregate | Command | Runs | When |
 |---|---|---|---|
 | `quick` | `npm run gates -- quick --affected` | Static gates plus affected test gates | Inner loop and pre-push hook |
-| `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
+| `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, `code-health`, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
 | `ci-unit` | `npm run gates -- ci-unit --base <merge-base>` | Static gates and unit coverage; uploads `coverage/unit.lcov` and the run identity | Hosted `unit` job |
 | `pre-merge` | `npm run gates -- pre-merge` | Conventions and unit coverage on the temp merge | Before merge |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repository `agent/*` PRs after CI |

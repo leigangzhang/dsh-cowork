@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { readReport, runWhenMain } from './fallow-script-support.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -84,14 +85,6 @@ export function fallowGateProblems(report, expected = {}) {
   return problems
 }
 
-function readReport(path) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-
 function parseOptions(args) {
   const { values } = parseArgs({
     args,
@@ -129,12 +122,4 @@ function main() {
   )
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  try {
-    main()
-  } catch (error) {
-    process.stderr.write(`fallow-gate: ${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 1
-  }
-}
+runWhenMain(import.meta.url, 'fallow-gate', main)
