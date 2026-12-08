@@ -11,18 +11,18 @@
  * only stable once the session stops.
  *
  * Usage:
- *   node scripts/dev/closeout-record.mjs --stage <id> --run <runId> [--run ...]
+ *   npm run closeout:record -- --stage <id> --run <runId> [--run ...]
  *     --session <id> [--session ...] [--base <sha>] [--head <sha>]
  *     [--ledger-dir <dir>] [--projcache <dir>] [--out <path>]
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { runScript } from '../cli-entry.mjs'
 import { readSessionCost, projcacheDir } from './session-cost.mjs'
-import { CLOSEOUT_FORMAT_VERSION, closeoutRecordProblems } from '../../tools/closeout-verify.mjs'
+import { CLOSEOUT_FORMAT_VERSION, closeoutRecordProblems, readJson } from '../../tools/closeout-verify.mjs'
 
 /** The default ledger directory, relative to the repository root. */
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
@@ -30,13 +30,147 @@ const LEDGER_HOME = ['.dsh-cowork', 'gates']
 /** The default output directory, relative to the repository root. */
 const OUTPUT_HOME = ['.dsh-cowork', 'closeout']
 
-/** Read one JSON file with a path-bearing error. */
-function readJson(path) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    throw new Error(`cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`)
+/** The ledger path for one run id. */
+function ledgerPath(runId, ledgerDir) {
+  return join(ledgerDir, `${runId}.json`)
+}
+
+/** Read one run ledger, failing with the path a reader can fix. */
+function requireLedger(runId, ledgerDir) {
+  const path = ledgerPath(runId, ledgerDir)
+  if (!existsSync(path)) throw new Error(`ledger not found: ${path}`)
+  return readJson(path)
+}
+
+/** A list length, or zero when the ledger summary omits the list. */
+function listLength(value) {
+  return (value ?? []).length
+}
+
+/** Counts of one ledger summary. */
+function summaryCounts(summary = {}) {
+  return {
+    totalMs: summary.totalMs,
+    passed: listLength(summary.passed),
+    reused: listLength(summary.reused),
+    failed: listLength(summary.failed),
+    skipped: listLength(summary.skipped),
+    notSelected: listLength(summary.notSelected),
   }
+}
+
+/**
+ * One run row: the ledger, its path relative to the repository, and its counts.
+ *
+ * @param {string} runId Gate run id.
+ * @param {string} ledgerDir Directory holding `<runId>.json`.
+ * @param {string} relativeTo Directory the recorded ledger path is relative to.
+ * @returns {{ledger: object, row: object}} The ledger and the record row.
+ */
+function runRow(runId, ledgerDir, relativeTo) {
+  const ledger = requireLedger(runId, ledgerDir)
+  const path = ledgerPath(runId, ledgerDir)
+  return {
+    ledger,
+    row: {
+      runId,
+      ledger: relative(resolve(relativeTo), path).split('\\').join('/'),
+      mode: ledger.mode,
+      ...summaryCounts(ledger.summary),
+    },
+  }
+}
+
+/** One session row from the projection cache. */
+function sessionRow(id, cacheDir) {
+  const row = readSessionCost(id, cacheDir)
+  if (row.missing === true) throw new Error(`session ${id} is missing from the projection cache ${cacheDir}`)
+  return { id, tokens: row.tokens, steps: row.steps ?? null }
+}
+
+/** The head one loaded ledger is bound to. */
+function ledgerHead(entry) {
+  return entry.ledger.identity?.headSha
+}
+
+/** Refuse ledgers that disagree on the head. */
+function requireSharedHead(loaded) {
+  const head = ledgerHead(loaded[0])
+  for (const entry of loaded) {
+    if (ledgerHead(entry) !== head) {
+      throw new Error(`ledgers disagree on the head: ${String(ledgerHead(entry))} vs ${String(head)}`)
+    }
+  }
+}
+
+/** Sum one numeric field across rows. */
+function sumOf(rows, field) {
+  return rows.reduce((sum, row) => sum + row[field], 0)
+}
+
+/** Totals of one record's rows. */
+function totalsOf(runs, sessions) {
+  const steps = sessions.some((session) => session.steps === null) ? null : sumOf(sessions, 'steps')
+  return { totalMs: sumOf(runs, 'totalMs'), failed: sumOf(runs, 'failed'), tokens: sumOf(sessions, 'tokens'), steps }
+}
+
+/**
+ * Build one closeout record from its sources.
+ *
+ * @param {object} options Resolved inputs.
+ * @param {string} options.stage Stage id recorded in the record.
+ * @param {string[]} options.runIds Gate run ids to read from `ledgerDir`.
+ * @param {string[]} options.sessionIds Session ids to read from `cacheDir`.
+ * @param {string} options.ledgerDir Directory holding `<runId>.json`.
+ * @param {string} options.cacheDir Projection-cache directory for `session:cost`.
+ * @param {string} options.cwd Directory the recorded ledger paths are relative to.
+ * @param {string} options.headSha Full commit id the record is bound to.
+ * @param {string} [options.baseSha] Verified base; defaults to the ledger identity.
+ * @returns {object} The record, before verification.
+ */
+function buildRecord(options) {
+  const loaded = options.runIds.map((runId) => runRow(runId, options.ledgerDir, options.cwd))
+  requireSharedHead(loaded)
+  const runs = loaded.map((entry) => entry.row)
+  const sessions = options.sessionIds.map((id) => sessionRow(id, options.cacheDir))
+  const base = options.baseSha ?? loaded[0].ledger.identity?.baseSha
+  return {
+    formatVersion: CLOSEOUT_FORMAT_VERSION,
+    stage: options.stage,
+    headSha: options.headSha,
+    baseSha: base,
+    runs,
+    sessions,
+    totals: totalsOf(runs, sessions),
+    commands: {
+      gates: `npm run gates -- report --since ${String(base)}`,
+      sessionCost: `npm run session:cost -- ${options.sessionIds.map((id) => `--session ${id}`).join(' ')}`,
+    },
+  }
+}
+
+/** Verify a record against the same sources it was built from. */
+function verifyRecord(record, options) {
+  const ledgers = new Map(record.runs.map((run) => [run.runId, readJson(ledgerPath(run.runId, options.ledgerDir))]))
+  const costs = new Map(record.sessions.map((session) => [session.id, readSessionCost(session.id, options.cacheDir)]))
+  return closeoutRecordProblems({ record, ledgers, costs })
+}
+
+/** Resolve one git revision to its full commit id. */
+function gitHead(cwd, revision) {
+  const result = spawnSync('git', ['-C', cwd, 'rev-parse', revision], { encoding: 'utf8' })
+  if (result.status !== 0) throw new Error(`git rev-parse ${revision} failed: ${result.stderr.trim()}`)
+  return result.stdout.trim()
+}
+
+/** Throw unless `value` is a non-empty string. */
+function requireText(value, message) {
+  if (value === undefined || value.trim() === '') throw new Error(message)
+}
+
+/** Throw unless `value` is a non-empty array. */
+function requireNonEmpty(value, message) {
+  if (!Array.isArray(value) || value.length === 0) throw new Error(message)
 }
 
 /** Parse one CLI invocation. */
@@ -55,105 +189,44 @@ function parseOptions(argv) {
     },
     strict: true,
   })
-  if (values.stage === undefined || values.stage.trim() === '') throw new Error('--stage <id> is required')
-  if (!Array.isArray(values.run) || values.run.length === 0) throw new Error('at least one --run <runId> is required')
-  if (!Array.isArray(values.session) || values.session.length === 0) throw new Error('at least one --session <id> is required')
+  requireText(values.stage, '--stage <id> is required')
+  requireNonEmpty(values.run, 'at least one --run <runId> is required')
+  requireNonEmpty(values.session, 'at least one --session <id> is required')
   return values
 }
 
-/** Resolve one git revision to its full commit id. */
-function gitHead(cwd, revision) {
-  const result = spawnSync('git', ['-C', cwd, 'rev-parse', revision], { encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`git rev-parse ${revision} failed: ${result.stderr.trim()}`)
-  return result.stdout.trim()
-}
-
-/** One run row read from its ledger. */
-function runRow(runId, ledgerDir, relativeTo) {
-  const path = join(ledgerDir, `${runId}.json`)
-  if (!existsSync(path)) throw new Error(`ledger not found: ${path}`)
-  const ledger = readJson(path)
-  const summary = ledger.summary ?? {}
+/** Resolve the CLI values into the builder's inputs. */
+function resolveOptions(values, cwd) {
   return {
-    ledger,
-    row: {
-      runId,
-      ledger: relative(resolve(relativeTo), path).split('\\').join('/'),
-      mode: ledger.mode,
-      totalMs: summary.totalMs,
-      passed: (summary.passed ?? []).length,
-      reused: (summary.reused ?? []).length,
-      failed: (summary.failed ?? []).length,
-      skipped: (summary.skipped ?? []).length,
-      notSelected: (summary.notSelected ?? []).length,
-    },
-  }
-}
-
-/** The record for the supplied sources. */
-function buildRecord(values, cwd) {
-  const ledgerDir = resolve(cwd, values['ledger-dir'] ?? join(...LEDGER_HOME))
-  const loaded = values.run.map((runId) => runRow(runId, ledgerDir, cwd))
-  const rows = loaded.map((entry) => entry.row)
-  const headFromLedger = loaded[0].ledger.identity?.headSha
-  const baseFromLedger = loaded[0].ledger.identity?.baseSha
-  for (const entry of loaded) {
-    if (entry.ledger.identity?.headSha !== headFromLedger) throw new Error(`ledgers disagree on the head: ${String(entry.ledger.identity?.headSha)} vs ${String(headFromLedger)}`)
-  }
-  const cacheDir = values.projcache ?? projcacheDir()
-  const sessions = values.session.map((id) => {
-    const row = readSessionCost(id, cacheDir)
-    if (row.missing === true) throw new Error(`session ${id} is missing from the projection cache ${cacheDir}`)
-    return { id, tokens: row.tokens, steps: row.steps ?? null }
-  })
-  const steps = sessions.some((session) => session.steps === null)
-    ? null
-    : sessions.reduce((sum, session) => sum + session.steps, 0)
-  return {
-    formatVersion: CLOSEOUT_FORMAT_VERSION,
     stage: values.stage,
+    runIds: values.run,
+    sessionIds: values.session,
+    ledgerDir: resolve(cwd, values['ledger-dir'] ?? join(...LEDGER_HOME)),
+    cacheDir: values.projcache ?? projcacheDir(),
+    cwd,
     headSha: gitHead(cwd, values.head),
-    baseSha: values.base ?? baseFromLedger,
-    runs: rows,
-    sessions,
-    totals: {
-      totalMs: rows.reduce((sum, run) => sum + run.totalMs, 0),
-      failed: rows.reduce((sum, run) => sum + run.failed, 0),
-      tokens: sessions.reduce((sum, session) => sum + session.tokens, 0),
-      steps,
-    },
-    commands: {
-      gates: `npm run gates -- report --since ${values.base ?? baseFromLedger}`,
-      sessionCost: `npm run session:cost -- ${values.session.map((id) => `--session ${id}`).join(' ')}`,
-    },
+    baseSha: values.base,
   }
 }
 
-/** Verify the record against the same sources. */
-function verifyRecord(record, values, cwd) {
-  const ledgerDir = resolve(cwd, values['ledger-dir'] ?? join(...LEDGER_HOME))
-  const ledgers = new Map()
-  for (const run of record.runs) {
-    ledgers.set(run.runId, readJson(join(ledgerDir, `${run.runId}.json`)))
-  }
-  const cacheDir = values.projcache ?? projcacheDir()
-  const costs = new Map(record.sessions.map((session) => [session.id, readSessionCost(session.id, cacheDir)]))
-  return closeoutRecordProblems({ record, ledgers, costs })
+/** The output path for one record. */
+function outPath(values, cwd) {
+  return resolve(cwd, values.out ?? join(...OUTPUT_HOME, `${values.stage}.json`))
 }
 
-async function main() {
+function main() {
   const values = parseOptions(process.argv.slice(2))
   const cwd = process.cwd()
-  if (values.base === undefined && values.run.length === 0) throw new Error('--base is required when no ledger is supplied')
-  const record = buildRecord(values, cwd)
-  const problems = verifyRecord(record, values, cwd)
+  const options = resolveOptions(values, cwd)
+  const record = buildRecord(options)
+  const problems = verifyRecord(record, options)
   if (problems.length > 0) {
     console.error('closeout-record: refusing to write an unverifiable record')
     for (const problem of problems) console.error(`  ${problem}`)
     process.exitCode = 1
     return
   }
-  const out = resolve(cwd, values.out ?? join(...OUTPUT_HOME, `${values.stage}.json`))
+  const out = outPath(values, cwd)
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, `${JSON.stringify(record, null, 2)}\n`)
   console.log(`closeout-record: wrote ${out}`)

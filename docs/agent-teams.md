@@ -101,7 +101,7 @@ Create a worktree before dispatch, put its path in the task, and require all wor
 
 `delivery` records integration-ready times, marker wait, E2E attempts, gate runs, injections, artifact identity, and failure causes; the task ledger and `session:cost` are the source, and evidence is never fabricated or coverage lowered to hit a target. Leftovers are fixed in scope or recorded in [KNOWN_ISSUES](./KNOWN_ISSUES.md) with owner and exit condition. No per-step handoff, result, or decision files, and no leftovers in the PR body.
 
-Closeout records are generated, not typed: `node scripts/dev/closeout-record.mjs --stage <id> --run <runId> --session <id>` writes `.dsh-cowork/closeout/<stage>.json` from the gate ledgers and `session:cost`; `node tools/closeout-verify.mjs --record <path> --head <sha>` fails on an edited count or token. The directory is gitignored, so `npm run check` reports records `not-applicable` in CI.
+Closeout records are generated, not typed: `npm run closeout:record -- --stage <id> --run <runId> --session <id>` writes `.dsh-cowork/closeout/<stage>.json` from the gate ledgers and `session:cost`; `node tools/closeout-verify.mjs --record <path> --head <sha>` fails on an edited count or token. The directory is gitignored, so `npm run check` reports records `not-applicable` in CI.
 
 ### Tool policies and plugin limits
 

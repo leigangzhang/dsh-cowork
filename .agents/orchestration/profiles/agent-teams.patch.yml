@@ -246,7 +246,7 @@
         description: 3 个实现者并行 + 独立验证 + 可执行只读审查（UI 截图由 visual-checker 核对）；审查不过自动批量修复并复审
         taskPlanning: captain
         protocol: |
-          【队长】禁 remove/add 临时成员；轮换前 reassign/cancel 未终态任务。派单按 kind：implementation/repair→code，verification/review→verify-only。reviewedTaskId 指最新实现，repair 后重建 review。按上下文 30/40 万轮换、同 role/tool_policy；实现建 worktree、inScope 互斥、合并独占；见 docs/agent-teams.md。
+          【队长】禁临时成员增删；轮换前 reassign/cancel 未终态。派单按 kind：implementation/repair→code，verification/review→verify-only，不匹配即停。reviewedTaskId 指最新实现、repair 后重建 review；owner 失效不换角色、策略不降。30/40 万轮换同 role；实现建 worktree、inScope 互斥、合并独占；见 docs/agent-teams.md。
           【成员】实现只写自己 worktree/inScope，changedPaths 全在 scope；验证/审查只跑只读命令、不改文件，finding 给相对路径:行号+requiredFix，实现者≠终审者；修复由 code 成员执行、复验由未参与的 verify-only 成员执行。
         reviewPolicy:
           codeMaxRounds: 3

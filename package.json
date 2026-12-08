@@ -74,6 +74,7 @@
     "change-scope": "node scripts/review/change-scope.mjs",
     "hooks:install": "node scripts/dev/hooks-install.mjs",
     "session:cost": "node scripts/dev/session-cost.mjs",
+    "closeout:record": "node scripts/dev/closeout-record.mjs",
     "gate-artifact": "node scripts/review/gate-artifact.mjs",
     "review:marker": "node scripts/review/verdict-marker.mjs",
     "test": "node --test \"tests/**/*.test.mjs\"",

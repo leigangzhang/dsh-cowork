@@ -77,6 +77,10 @@ test('a record whose head or mode disagrees with its ledger is red', () => {
   const head = fixtureRecord()
   head.headSha = 'd'.repeat(40)
   assert.match(report(head), /ledger is bound to/u)
+
+  const base = fixtureRecord()
+  base.baseSha = 'd'.repeat(40)
+  assert.match(report(base), /ledger is bound to base/u)
 })
 
 test('a headless session records steps as null and the totals follow', () => {
