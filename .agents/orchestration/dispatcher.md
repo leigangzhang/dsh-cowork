@@ -11,7 +11,8 @@
 - 不写代码，不改仓库文件，不跑会改动状态的 git/gh 命令，不跑重负载命令，不建 AgentTeam。
 - 不在阶段进行中替执行会话做决定；阶段报告是证据，不是事实。
 - 只在阶段边界做只读复核，不读执行会话的完整记录。读状态取有界摘要：最后若干条事件的类型和时间、上下文占用、未决审批、正在运行的后台作业。
-- 调度会话自己的上下文同样受 30 万 / 40 万限制；规则写在 `docs/agent-teams.md` 的「Rules that hold in every mode」。
+- 调度会话自己的上下文受 30 万 / 40 万限制；调度模式下的执行会话（标题带 `【执行】`）受 45 万 / 50 万限制。规则写在 `docs/agent-teams.md` 的「Rules that hold in every mode」。
+- 同一 host 最多两个重执行会话（AgentTeam 根、cowork master、上下文超过 10 万的会话说重）。第 3 个起分配到第二 host（`127.0.0.1:3081`，经 SSH 隧道到另一台机器的 web profile）或等待；两 host 各自独立的 session store，同一会话不得在两边同时打开；主 host footprint 到 2.5–3GB 后不再开新会话。第二 host 没有同 commit 的仓库、同 profile/插件或可隧道的 inspector 时，串行执行。
 - 一次只派一个阶段；同一时刻只有一个执行会话在工作，除非用户明确要求并行。
 
 ## 二、找到宿主 inspector
@@ -33,8 +34,10 @@
 - `list <WS>`：会话 id、是否在运行、cwd、父会话与来源。
 - `inspect <WS> <sessionId> [n]`：会话 header 和最后 n 条事件的类型、时间（默认 20）。
 - `create <WS> <request.json>`：调用 `sc.create(request)`。
+- `rename <WS> <sessionId> <title>`：调用 `sc.rename(request)`；用于把 stage 会话标成 `【执行】…`。
 - `prompt <WS> <sessionId> <text-file> [requestId]`：投递一个文本文件；同一个 requestId 重试不会重复插入。
 - `cancel <WS> <request.json>`：调用 `sc.cancel(request)`；只在用户要求停止某个执行会话时使用。
+- `permission <WS> <sessionId> <preset>`：设置权限 preset 并回读 `permissions.currentValue`；与请求值不一致时 exit 3。
 
 退出码：0 成功；1 参数或连接错误；2 该调试目标里找不到 `sessionController`；3 调用失败。
 
@@ -45,7 +48,8 @@
 1. 写 `create.json`：`{"cwd":"<项目根绝对路径>","agentPreset":"cordis"}`。`cwd` 是含 `.git` 的仓库根，不是 worktree：DSH 的文件沙箱以会话工作区为界，`.git` 在 workspace 内时 git add/commit/push 只需要普通的 workspace-write；把 cwd 设成 worktree，`.git` 文件指向父仓库的 `.git/worktrees/...`，git 写操作反而要 danger-full-access 审批。worktree 路径写进阶段任务的「输入」，由执行会话自己 `cd` 进入。不要传 `sessionId`，不要用 fork、子代理或 AgentTeam 成员代替执行会话。
 2. `node scripts/orchestration/dsh-orch.mjs create <WS> create.json`，记下返回的 `sessionId`。
 3. 用 `list` 或 `inspect` 确认它是普通顶层会话：`parentSessionId` 为空，`origin` 不是 `subagent`，cwd 是项目根（不是 worktree）。
-4. 可选：先派一条探测任务，让它只回答工具列表、cwd、权限模式和审批策略。答案不符就停下报告用户，不降级到其他会话类型。
+4. 立刻把标题改成 `【执行】<stage id> <名称>`：`node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】C2 fallow 进门禁图 (V0.5)'`。`【执行】` 是选择 45 万 / 50 万上限的唯一开关，阶段 id 仍用于运行时上下文行；没有标记的 stage 会话按 30 万 / 40 万执行。调度会话自己的标题不标记。
+5. 可选：先派一条探测任务，让它只回答工具列表、cwd、权限模式和审批策略。答案不符就停下报告用户，不降级到其他会话类型。
 
 ## 四、派一个阶段
 
@@ -65,9 +69,9 @@
 
 - 宿主目前没有会话事件订阅，所以这是一个带退避的有界轮询进程；宿主提供订阅后重估。
 - 正常时不输出、不投递消息；异常时才通过 `sc.prompt` 给调度会话发一条有界摘要，然后退出。
-- 异常条件：新的 `turn/end`、审批挂起、20 分钟没有新事件、上下文到 30 万或 40 万。
+- 异常条件：新的 `turn/end`、审批挂起、20 分钟没有新事件、上下文到 45 万或 50 万（`context-450k` / `context-500k`）。
 - 被唤醒后按需用 `inspect <WS> <sessionId> 20` 取状态；不要打印完整日志。
-- 执行会话到 30 万：让它在当前 PR 边界写交接并停下，再用 `create` 建新会话续跑；到 40 万：不得再推送、开 PR、派评审。
+- 执行会话到 45 万：让它在当前 PR 边界写交接并停下，再用 `create` 建新会话续跑；到 50 万：不得再推送、开 PR、派评审。无 `【执行】` 标记的会话仍按 30 万 / 40 万。
 - 调度会话自己到 30 万：把当前阶段、WS、会话 id 和各阶段报告写进 `.dsh-cowork/orchestration/`（gitignored），请用户开新调度会话；到 40 万：停止。
 - 等待超过两分钟用事件、后台作业或观察进程，不用 `sleep`；状态查询只在阶段边界做。
 
@@ -76,6 +80,7 @@
 - 执行会话出现的审批提示，调度会话不代答，也不把用户的普通回复伪造成审批结果；通知用户到 Web GUI 的对应会话处理。
 - 用户给出书面决定后，原话转发给同一个执行会话：第一行写「【用户原话转发】」，后面一字不改，不加自己的判断。
 - 调度会话不授予任何仓库变量、开关、合并、重跑、刷新基线或安装软件的许可。
+- 超级权限（`danger-full-access` + approval `never`）只用于用户明确授权的一个阶段：任务里写明越界路径与命令、覆盖的阶段和到期条件；用 `permission` 给执行会话设置并回读；不得用于合并、删除共享目录或 `rm -rf`、凭据，也不得为了解阻塞扩大命令。阶段结束切回 `workspace-write` 或结束会话，并记录两次切换。
 
 ## 七、阶段边界复核
 
@@ -87,6 +92,8 @@
 - 报告的「检查」项与命令、exit code 对得上；没跑的项目确实标了未跑。
 
 任何一项对不上，不进入下一阶段，把差异报告用户。
+
+**基线同步优先原会话。** PR 的 base 前进时先比较 reviewed path 与 main 的新 hunk：零重叠只跑 recheck / pre-merge，不重审；有重叠或冲突才 `git merge origin/main`（禁 rebase），解冲突、重跑受影响检查，并在新 head 做 delta review（首行写上次完整评审 head，范围是解冲突 + 触碰 reviewed path 的 main 新 hunk），新 head 重新 gate、旧 verdict 作废。派同步任务前读原执行会话的 `contextPressure.pressureTokens`：空闲或在 turn 边界且低于 50 万时投回原会话（任务首行注明同会话续跑，dispatch log 记 pressure），≥ 50 万、不可用或同步超出原范围才新建；已开始的同步不中断重做。记录旧 head、main head、重叠文件、冲突解法、new head、pressure 读数、决定、delta 范围、marker head 与 gate 结果。
 
 ## 八、报告格式
 
@@ -113,7 +120,7 @@ profile 检查: <apply-profile --check 的结果；不适用写「不适用」>
 - 执行会话报告 `needs-approval`，或命中阶段任务文件的停止条件；
 - 需要预先授权以外的动作；
 - 同一失败命令的重复失败（按根 AGENTS.md 的重试规则判定）；
-- 上下文到 40 万，或调度会话到 30 万且没有接续者；
+- 上下文到 50 万，或调度会话到 40 万且没有接续者；
 - 评审超过 3 轮，或 CI 失败一次重跑后仍失败；
 - 找不到宿主 inspector、`create` 探测不通过、`event-watch.mjs` 无法连接。
 

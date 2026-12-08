@@ -133,11 +133,15 @@ One of the three ways a change is executed: a single session, a dispatcher with 
 
 ### context cap
 
-The pair of context thresholds every run mode obeys, defined once in [agent-teams.md](agent-teams.md). Write `context cap` (上下文上限).
+The pair of context thresholds a session hands over and stops at, defined once in [agent-teams.md](agent-teams.md). The default pair is 300,000/400,000; a dispatcher-mode execution session runs 450,000/500,000. Write `context cap` (上下文上限).
 
 ### dispatcher session
 
 The session that owns a multi-stage delivery's plan, user conversation, and authorizations, and that writes no code; it dispatches each stage to a fresh execution session. Write `dispatcher session`; the sessions it dispatches are `execution sessions`.
+
+### dispatcher-mode execution session
+
+A stage session a dispatcher starts and titles `【执行】<stage id> …`; only that title marker selects the 450,000/500,000 cap pair. Write `dispatcher-mode execution session` (调度模式执行会话); it is not the [dispatcher session](#dispatcher-session).
 
 ### team profile
 

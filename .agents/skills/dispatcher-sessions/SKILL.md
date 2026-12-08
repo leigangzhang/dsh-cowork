@@ -19,12 +19,12 @@ A dispatcher runs one stage after another in fresh top-level DSH sessions. It ow
 
 - Create a normal top-level session with `cwd` set to the project root containing `.git`, never to a worktree, and `agentPreset: "cordis"`. A worktree sets the session's file-sandbox boundary outside the parent `.git`, so every git write needs a danger-full-access approval; the project root keeps git inside the workspace and the stage task names the worktree to `cd` into.
 - Put the branch, base commit, worktree path, required reading, pre-authorized actions, completion check, and report format in the stage task. Fill the template; do not restate the root `AGENTS.md` rules.
-- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. One stage per session; at 300k the stage writes a handoff, at 400k it stops.
+- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. Title it immediately with `node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】<stage id> <name>'`: the `【执行】` marker is the only switch that selects the 450k/500k cap pair, and the stage id stays for the runtime line. One stage per session; at 450k the stage writes a handoff, at 500k it stops. The dispatcher's own session keeps 300k/400k.
 
 ### Dispatch and track
 
 - Deliver the stage with `prompt`; `accepted: true` is the dispatch, not the result.
-- Observe with `scripts/orchestration/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 300k/400k. Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
+- Observe with `scripts/orchestration/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 450k/500k (`context-450k`/`context-500k`). Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
 - At the stage boundary check the report against the repository: `git log`/`git status`, the PR state and head, `gh pr checks`, the gate status, and the review marker head. A stage report is evidence, not fact.
 
 ### Approval boundary
@@ -44,11 +44,35 @@ Before either decision, if a proposed command is broader than the task, ask the 
 
 The host currently has no API for one session to answer another session's approval prompt. "Self-approval" here is a first-pass decision and a message to the execution session, not a UI click; pre-authorization and narrow commands are what remove the prompt. A pending host approval is still the owner's action. A host-level answerer is future work (K6); the dispatcher must not bypass the UI by editing state.
 
+### Permission modes
+
+Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: it removes the per-call prompt, not the host's sandbox boundary, so the risk moves into the task text. Use it only for one stage the owner explicitly authorized.
+
+- Single session: the owner types `/permission danger-full-access`; record the reason, the exact scope, and how to switch back.
+- Dispatcher: set it on the execution session with `node scripts/orchestration/dsh-orch.mjs permission <WS> <sessionId> danger-full-access`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
+- AgentTeam: set the captain's session to super; members are delegated children and inherit `danger-full-access` (the child pins approval `never` when the parent preset is `auto` or `danger-full-access`). Do not set each member separately.
+
+Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode never covers a merge, deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — narrow the command first. It does not bypass host approval; it removes the repeated prompt, which is why the scope is written before the switch. At the stage end, switch back to `workspace-write` or close the session, and record both the switch and the switch back.
+
+### Baseline sync and delta review
+
+- A base advance is not a re-review. When `main` moves, compare the reviewed paths with `main`'s new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and the pre-merge freshness) and keep the existing verdict; the reviewed diff did not change.
+- A shared path or a conflict → `git merge origin/main` (never rebase), resolve on the branch, rerun the checks the merge invalidates, and request a delta review at the new head. The request's first line names the previous full-review head; its scope is the conflict resolution plus every new `main` hunk touching a reviewed path — not a full re-review. The reviewer stays independent.
+- The head created by merging `main` needs its own gate artifact and verdict; the previous verdict is void. Base freshness alone never needs a review.
+- Before dispatching the sync, read the original execution session's `contextPressure.pressureTokens`. If the session is idle or at a turn boundary and the reading is below its stop line (500k), send the sync to that same session — same stage, same session — with the task's first line stating it is a same-session continuation, and write the pressure reading in the dispatch log. Create a new session only when it is at or above the stop line, unavailable, or the sync would leave its original scope. A sync already under way is never interrupted and redone: finishing is cheaper than repeating (C4).
+- Record: old head, `main` head, overlapping files, conflict resolution, new head, pressure reading, the decision, delta scope, marker head, and the gate result.
+
+### Host budget
+
+- At most two heavy execution sessions per host. An AgentTeam root session, a cowork master session, and any session above 100k context are heavy; the third heavy stage goes to the second host or waits, and coupled work serializes.
+- The second host listens on `127.0.0.1:3081` over an SSH tunnel to the second machine's web profile (launcher with an 8GB heap, a LaunchAgent, and the `dsh-web-3081-token` helper). It qualifies only with a clone at the same commit, the same profile and plugins, owner credentials, and a tunnelable inspector.
+- The hosts keep independent session stores; never open the same session on both. Record the host, WS, workspace path, and token for each stage.
+- The main host opens no new session once its footprint reaches 2.5–3GB. With no usable second host, run stages serially instead of overloading one host.
+
 ### Merge handoff
 
 - Merge only on an explicit user instruction, and treat a high-sensitivity path (tools, guards, e2e, workflows, testing policy, skills) as needing its own approval. A stage's completion is not merge authorization.
-- Review the current head with an independent reviewer. A new commit needs a new verdict; a base advance alone does not change the reviewed diff, but a head created by merging main into the branch does.
-- When the base advanced, merge main into the branch (never rebase), rerun the checks the merge invalidates, get a delta review at the new head, and wait for `gate-artifact`. Merge with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and `Policy Base`.
+- Review the current head with an independent reviewer. A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `gate-artifact` on the final head. Merge with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and `Policy Base`.
 - Roll back by reverting the merge commit through a PR; never reset or rewrite pushed history.
 
 ### Report
