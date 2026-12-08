@@ -162,7 +162,7 @@ jobs:
             run_full=false
             reason=docs-only
           elif [ "$CORE_ONLY" = "true" ] \
-            && { [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$DISPATCH_SCOPE" = "auto" ]; }; then
+            && { [ "$EVENT_NAME" = "workflow_run" ] || [ "$DISPATCH_SCOPE" = "auto" ]; }; then
             run_full=false
             reason=core-only
           fi

@@ -448,6 +448,19 @@ test('workflow_dispatch keeps the full aggregate unless it explicitly asks for a
   })
 })
 
+test('the heavy label keeps the full aggregate for a core-only PR', () => {
+  // A maintainer adding the `heavy` label is an explicit request; only the
+  // automatic workflow_run consumes the core-only classification.
+  assert.deepEqual(scopeDecision(workflow, { coreOnly: true, eventName: 'pull_request_target' }), {
+    runFull: 'true',
+    reason: 'full',
+  })
+  assert.equal(
+    evaluateStepIf(stepIf(workflow, 'Install dependencies'), { runFull: 'true', eventName: 'pull_request_target' }),
+    true,
+  )
+})
+
 test('a core-only branch that still reaches the install fails the guard', () => {
   // Negative control: reuse the old docs-only guard on the install step and
   // the simulation must report the install as running for a core-only change.
