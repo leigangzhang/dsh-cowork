@@ -38,6 +38,8 @@ npm test
 
 客户端重型库（Excalidraw、Mermaid、markdown-it、CodeMirror 等）放在 `devDependencies`，由 esbuild 打进 `lib/client.js`；本地 link 安装时不会单独安装它们。
 
+打包指纹只由产物内容决定：客户端构建用 `--preserve-symlinks` 保留 symlink 的 `node_modules` 路径，`scripts/evidence/evidence-compose.mjs` 打包时归一化文件模式，并拒绝仍嵌入检出绝对路径的产物；因此同一个提交在普通检出与 symlink `node_modules` 的检出下得到同一个 `artifactSha256`。
+
 ## 本地插件开发
 
 第一次把当前 checkout 装进 profile：

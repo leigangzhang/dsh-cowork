@@ -17,8 +17,9 @@
  * the binary worktree diff SHA-256, porcelain, the packed tarball digest, and
  * the `tests/e2e` catalog digest. Lane identity additionally binds the built
  * `lib/` artifact; the required lanes must all agree on it. The tarball digest
- * is taken from a staged copy whose permission bits are normalized, so it
- * depends on the committed tree rather than on the checkout's umask.
+ * is taken from a staged copy whose permission bits are normalized and whose
+ * build output is refused when it embeds the checkout path, so it depends on the
+ * committed tree rather than on the checkout's umask or directory.
  *
  * A lane that `gates record` copied from an ancestor run carries
  * `reusedFrom: { runId, headSha, gateId }`; every command row it contributes
@@ -50,6 +51,7 @@ import { evidenceSummary, hostMatrixWarnings, releaseEvidenceProblems } from '..
 import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
+import { checkoutPathProblems } from '../build/checkout-paths.mjs'
 import { runScript } from './cli-support.mjs'
 import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from './git-state.mjs'
 import { laneResultProblems, readLaneResults, reusedFromProblems } from './lane-result.mjs'
@@ -216,6 +218,29 @@ function stagePublishedFiles(cwd, files, stageDir) {
 }
 
 /**
+ * Refuse a staged published file that embeds its checkout path.
+ *
+ * Normalizing modes keeps the directory out of tar headers, but a bundle built
+ * in a checkout with a symlinked `node_modules` can still carry a resolved
+ * module path in its content. That makes `artifactSha256` depend on the path;
+ * fail here with the path named instead of reporting an opaque digest mismatch
+ * later (KI-96).
+ *
+ * @param {string[]} files Published paths from {@link publishedFiles}.
+ * @param {string} cwd Repository root.
+ * @param {string} stageDir Staged copy of the published files.
+ * @returns {void}
+ */
+function assertPathIndependent(files, cwd, stageDir) {
+  for (const relative of files) {
+    if (!relative.endsWith('.js') && !relative.endsWith('.d.ts')) continue
+    const problems = checkoutPathProblems(readFileSync(join(stageDir, relative), 'utf8'), cwd)
+    if (problems.length === 0) continue
+    throw new Error(`packed ${relative} depends on the checkout path, so artifactSha256 cannot be reproduced elsewhere:\n${problems.join('\n')}\nrebuild with \`npm run build\`; the client build keeps symlinked node_modules lexical`)
+  }
+}
+
+/**
  * Pack the current tree and return the tarball digest.
  *
  * The tarball is built from a staged copy of the published files so the digest
@@ -230,7 +255,9 @@ export function packArtifact(cwd) {
   try {
     const stageDir = join(directory, 'publish')
     mkdirSync(stageDir)
-    stagePublishedFiles(cwd, publishedFiles(cwd, directory), stageDir)
+    const files = publishedFiles(cwd, directory)
+    stagePublishedFiles(cwd, files, stageDir)
+    assertPathIndependent(files, cwd, stageDir)
     const name = packTarball(stageDir, directory)
     return { artifactSha256: sha256(readFileSync(join(directory, name))), tarball: name }
   } finally {
