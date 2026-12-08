@@ -391,9 +391,9 @@ test('apply registers the business surface and dispose releases every effect', a
   assert.equal(host.fetchRoutes.size, PANEL_PATHS.length)
   assert.deepEqual(
     host.listeners.map((entry) => entry.name).sort(),
-    ['agent/created', 'session/disposed', 'session/event', 'session/event'],
+    ['agent/created', 'session/disposed', 'session/event', 'session/event', 'tools/pre-execute'],
   )
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
   assert.equal(host.presets.length, 3)
   assert.equal(host.info.at(-1), `[${PLUGIN}] cowork tools, presets, and panel ready`)
 
@@ -404,6 +404,7 @@ test('apply registers the business surface and dispose releases every effect', a
     host.effects.map((entry) => entry.label).sort(),
     [
       'dsh-cowork: agent created fan-out',
+      'dsh-cowork: denied-call recorder',
       'dsh-cowork: annotation prompt',
       'dsh-cowork: artifact dispatch dispose',
       'dsh-cowork: artifact dispatch events',
@@ -462,7 +463,7 @@ test('enableDevRoutes adds the loopback health route only on request', async () 
   }
   // The business surface is unchanged by the dev gate; only the topic
   // lifecycle listener remains after the M12 event feed retired.
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
   assert.equal(host.listeners.filter((entry) => entry.name === 'session/event').length, 2)
 })
 
@@ -470,9 +471,10 @@ test('a host with tools.guard gets the artifact editing guard and releases it', 
   const host = makeHost({ guard: true })
   apply(host.ctx, config())
   await settle()
-  assert.equal(host.guards.length, 2)
+  assert.equal(host.guards.length, 3)
   assert.equal(typeof host.guards[0], 'function')
   assert.equal(typeof host.guards[1], 'function')
+  assert.equal(typeof host.guards[2], 'function')
   assert.ok(host.effects.some((entry) => entry.label === 'dsh-cowork: artifact tool guard'))
   assert.ok(host.effects.some((entry) => entry.label === 'dsh-cowork: context cap guard'))
   // No active presence: the guard allows a write through.
@@ -639,7 +641,7 @@ test('a programming failure in the repair pass is logged and never fails startup
   assert.ok(failure, 'the repair catch arm must be reported')
   assert.ok(failure.startsWith(`[${PLUGIN}] workspace repair failed: `), failure)
   // The rest of the assembly mounted despite the failed pass.
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
 })
 
 /* ------------------------------------------------------------------ */
@@ -654,7 +656,7 @@ test('a host without remoteExportList keeps the internal presets and logs the fa
   const fallback = host.warn.find((line) => line.includes('internal preset entries stay visible:'))
   assert.ok(fallback, 'the fail-open path must be reported')
   assert.match(fallback, /agentPresets\.remoteExportList is unavailable/)
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
   // The effect returned a usable disposer even though hiding failed.
   await disposeAll(host)
   assert.equal(host.tools.length, 0)
@@ -771,7 +773,7 @@ test('a duplicate memory section is skipped and reported once per agent', async 
       host.warn.some((line) => line.includes('memory section registration failed for agent agent-duplicate')),
       true,
     )
-    assert.equal(host.tools.length, 26)
+    assert.equal(host.tools.length, 29)
   })
 })
 
@@ -836,7 +838,7 @@ test('a duplicate annotation section is skipped and reported once per agent', as
     host.warn.some((line) => line.includes('annotation section registration failed for agent agent-duplicate-annotation')),
     true,
   )
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
 })
 
 /* ------------------------------------------------------------------ */

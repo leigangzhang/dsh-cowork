@@ -79,6 +79,55 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
   "type": "object"
 }
 
+@@ tool cowork_approval_decide
+{
+  "properties": {
+    "decision": {
+      "description": "allow-once releases the bound action once; reject refuses it.",
+      "enum": [
+        "allow-once",
+        "reject"
+      ],
+      "type": "string"
+    },
+    "note": {
+      "description": "Optional note kept with the decision (at most 500 characters).",
+      "type": "string"
+    },
+    "requestId": {
+      "description": "The approval id from cowork_approval_list.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "requestId",
+    "decision"
+  ],
+  "type": "object"
+}
+
+@@ tool cowork_approval_list
+{
+  "properties": {
+    "limit": {
+      "description": "Maximum rows, 1..50 (default 20).",
+      "type": "integer"
+    },
+    "state": {
+      "description": "State filter; defaults to pending.",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected",
+        "consumed",
+        "all"
+      ],
+      "type": "string"
+    }
+  },
+  "type": "object"
+}
+
 @@ tool cowork_artifact_attach
 {
   "properties": {
@@ -859,6 +908,45 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
   },
   "required": [
     "purpose"
+  ],
+  "type": "object"
+}
+
+@@ tool cowork_wait
+{
+  "properties": {
+    "event": {
+      "description": "Exact session event type, e.g. turn/end; required for session-event.",
+      "type": "string"
+    },
+    "pr": {
+      "description": "Pull request number; required for pr-checks.",
+      "type": "integer"
+    },
+    "runId": {
+      "description": "GitHub run id; required for github-run.",
+      "type": "string"
+    },
+    "sessionId": {
+      "description": "Session id; required for session-event.",
+      "type": "string"
+    },
+    "target": {
+      "description": "What to wait for: github-run, pr-checks, or session-event.",
+      "enum": [
+        "github-run",
+        "pr-checks",
+        "session-event"
+      ],
+      "type": "string"
+    },
+    "timeoutMs": {
+      "description": "Budget in milliseconds; clamped to the configured bounds.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "target"
   ],
   "type": "object"
 }

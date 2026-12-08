@@ -64,6 +64,21 @@
       ]
     },
     {
+      "id": "interception",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-HOST"
+      ],
+      "summary": "A real topic-preset session is refused a sleep command and a direct gh run rerun, allows quoted sleep data, gets a bounded timeout from cowork_wait, and the scripted dispatcher lists, allows once, and cannot reuse one approval.",
+      "covers": [
+        "tool:cowork_wait",
+        "tool:cowork_approval_list",
+        "tool:cowork_approval_decide",
+        "preset:cowork-topic"
+      ]
+    },
+    {
       "id": "topic-panel",
       "mode": "keyless",
       "env": "default",

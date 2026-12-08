@@ -7,6 +7,7 @@
  *                          [--max <n>] [--skip <id,...>] [--dry-run]
  *                          [--commands-file <path>] [--no-reuse]
  *   npm run gates -- report --since <ref>
+ *   npm run gates -- heavy:rerun <run-id>
  *
  * The graph is validated before anything runs, so an invalid graph costs no
  * process. `--dry-run` prints the selected gates and their scheduler layers
@@ -22,6 +23,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { GRAPH, defaultFailFast } from './graph.mjs'
+import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { affectedFromChange, defaultMaxGates, readLedgers, runGates, selectGates, validateGraph } from './runner.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
@@ -30,6 +32,7 @@ const USAGE = [
   '                         [--max <n>] [--skip <id,...>] [--dry-run]',
   '                         [--commands-file <path>] [--no-reuse]',
   '       npm run gates -- report --since <ref>',
+  '       npm run gates -- heavy:rerun <run-id>',
 ].join('\n')
 
 /** Options `parseGatesArgs` accepts; anything else is a usage error. */
@@ -61,6 +64,7 @@ export function parseGatesArgs(argv) {
     strict: true,
   })
   if (values.help) return { command: 'help', help: true }
+  if (positionals[0] === 'heavy:rerun') return heavyRerunRequest(positionals, values)
   const mode = onlyMode(positionals)
   if (mode === 'report') return reportRequest(values)
   return runRequest(mode, values)
@@ -77,6 +81,30 @@ function onlyMode(positionals) {
   if (positionals.length === 0) throw new Error('missing mode')
   if (positionals.length > 1) throw new Error(`unexpected argument "${positionals[1]}"`)
   return positionals[0]
+}
+
+/**
+ * Validate `heavy:rerun <run-id>`: exactly one numeric run id and no run flags.
+ *
+ * The subcommand never reads a gate graph; it exists so every heavy rerun goes
+ * through one counter and one approval ledger.
+ *
+ * @param {string[]} positionals Positional arguments, mode first.
+ * @param {object} values Parsed option values.
+ * @returns {{command: 'heavy-rerun', runId: string}} Rerun request.
+ * @throws {Error} On a missing/extra argument, a non-numeric id, or any flag.
+ */
+function heavyRerunRequest(positionals, values) {
+  if (positionals.length !== 2) {
+    throw new Error('heavy:rerun takes exactly one run id: npm run gates -- heavy:rerun <run-id>')
+  }
+  const runId = positionals[1].trim()
+  if (!/^\d+$/u.test(runId)) throw new Error(`heavy:rerun needs a numeric run id, got "${positionals[1]}"`)
+  for (const [name, value] of Object.entries(values)) {
+    if (name === 'help') continue
+    if (value !== undefined && value !== false) throw new Error(`heavy:rerun takes no --${name}`)
+  }
+  return { command: 'heavy-rerun', runId }
 }
 
 /**
@@ -298,6 +326,18 @@ export async function main(argv, options = {}) {
       stderr(`gates: ${error.message}`)
       return 2
     }
+  }
+  if (parsed.command === 'heavy-rerun') {
+    const result = runHeavyRerun({
+      repoPath: cwd,
+      runId: parsed.runId,
+      ...(options.rerunSpawn === undefined ? {} : { spawn: options.rerunSpawn }),
+    })
+    stdout(describeHeavyRerun(result))
+    if (result.status === 'rerun') return 0
+    if (result.status === 'approval-required') return 3
+    if (result.status === 'rejected') return 1
+    return result.status === 'error' && /run id must be numeric/u.test(result.message) ? 2 : 1
   }
   if (!Object.hasOwn(graph.modes, parsed.mode)) {
     stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)

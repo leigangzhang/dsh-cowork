@@ -467,6 +467,18 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
     reviewer: { reclaim: 'after-verdict' },
     // V0.5 K5: the context caps default to the 300k/400k handoff and stop lines.
     context: { handoffTokens: 300_000, stopTokens: 400_000 },
+    // V0.5 K6: the execution guard is on and every wait is bounded.
+    execution: {
+      guard: true,
+      duplicateDenials: true,
+      readOnlyMembers: true,
+      wait: {
+        defaultTimeoutMs: 60_000,
+        maxTimeoutMs: 900_000,
+        intervalMs: 2_000,
+        commandTimeoutMs: 30_000,
+      },
+    },
   })
 
   const partial = normalizeConfig({ repoPath: '/repo', promptTimeoutMs: 60_000, routing: null })
@@ -474,4 +486,36 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
   assert.equal(partial.promptTimeoutMs, 60_000)
   assert.equal(partial.routing.enabled, true)
   assert.equal(partial.routing.timeoutMs, 2_000)
+})
+
+test('normalizeConfig keeps explicit execution settings and rejects an impossible wait window', () => {
+  const normalized = normalizeConfig({
+    execution: {
+      guard: false,
+      duplicateDenials: false,
+      readOnlyMembers: false,
+      wait: { defaultTimeoutMs: 2_000, maxTimeoutMs: 5_000 },
+    },
+  })
+  assert.equal(normalized.execution.guard, false)
+  assert.equal(normalized.execution.duplicateDenials, false)
+  assert.equal(normalized.execution.readOnlyMembers, false)
+  assert.deepEqual(normalized.execution.wait, {
+    defaultTimeoutMs: 2_000,
+    maxTimeoutMs: 5_000,
+    intervalMs: 2_000,
+    commandTimeoutMs: 30_000,
+  })
+  assert.throws(
+    () => normalizeConfig({ execution: { wait: { defaultTimeoutMs: 9_000, maxTimeoutMs: 8_000 } } }),
+    /maxTimeoutMs \(8000\) must be at least execution\.wait\.defaultTimeoutMs \(9000\)/u,
+  )
+  assert.throws(
+    () => normalizeConfig({ execution: { wait: { intervalMs: 10 } } }),
+    /intervalMs \(10\) must be at least 100/u,
+  )
+  assert.throws(
+    () => normalizeConfig({ execution: { wait: { commandTimeoutMs: 10 } } }),
+    /commandTimeoutMs \(10\) must be at least 1000/u,
+  )
 })

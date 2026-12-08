@@ -2107,8 +2107,8 @@
         "metric": "bytes",
         "env": "budget",
         "value": 19308,
-        "target": 19308,
-        "baseline": 19308,
+        "target": 21433,
+        "baseline": 21433,
         "passed": true
       }
     },
