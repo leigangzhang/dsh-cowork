@@ -78,6 +78,21 @@ test('the blocking release lanes are exactly the graph release lanes', () => {
   for (const lane of RELEASE_LANE_SPECS) assert.equal(typeof lane.match, 'function', `${lane.id} needs a matcher`)
 })
 
+test('a single-binary host matrix is a warning, never an unqualified dual-version pass', () => {
+  const single = structuredClone(report)
+  single.hosts[0].binarySha256 = single.hosts[1].binarySha256
+  const decision = releaseGateReport({ catalog, report: single })
+  assert.equal(decision.warnings.length, 1)
+  assert.match(decision.warnings[0], /floor and latest are the same binary/u)
+  assert.match(decision.warnings[0], /not dual-version evidence/u)
+  assert.equal(decision.blockers.some((blocker) => blocker.includes('host matrix:')), false, 'the warning must not become a blocker')
+
+  const two = structuredClone(report)
+  two.hosts[0].binarySha256 = 'a'.repeat(64)
+  two.hosts[1].binarySha256 = 'b'.repeat(64)
+  assert.deepEqual(releaseGateReport({ catalog, report: two }).warnings, [], 'two binaries must stay quiet')
+})
+
 test('a medium invariant without an owner or exit path becomes a blocker', () => {
   const broken = structuredClone(catalog)
   const medium = broken.invariants.find((invariant) => invariant.severity === 'medium')

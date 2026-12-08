@@ -17,6 +17,7 @@ import {
 } from '../../scripts/evidence/dsh-host-session.mjs'
 import { parseHostVersion } from '../../tests/e2e/support/versions.mjs'
 import { hostProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { hostMatrixWarnings } from '../../tools/invariant-evidence.mjs'
 
 /**
  * The host matrix contract (PLAN-V0.4 §7 E10).
@@ -189,6 +190,17 @@ test('outside strict mode the same missing matrix is a named skip, never a silen
   } finally {
     fixture.cleanup()
   }
+})
+
+test('one binary recorded for both roles warns; two binaries do not', () => {
+  const row = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary, gates: [] })
+  const same = hostMatrixWarnings([row('floor', 'a'.repeat(64)), row('latest', 'a'.repeat(64))])
+  assert.equal(same.length, 1, 'the same binary must not pass silently')
+  assert.match(same[0], /floor and latest are the same binary/u)
+  assert.match(same[0], /not dual-version evidence/u)
+  assert.match(same[0], /KI-95/u)
+  assert.deepEqual(hostMatrixWarnings([row('floor', 'a'.repeat(64)), row('latest', 'b'.repeat(64))]), [])
+  assert.deepEqual(hostMatrixWarnings([row('floor', 'a'.repeat(64))]), [], 'one role alone is a missing-record problem, not this warning')
 })
 
 test('the host roles the graph references are the roles this module defines', () => {

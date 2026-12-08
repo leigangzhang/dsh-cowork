@@ -97,6 +97,7 @@ function printLines(lines) {
 /** Print the human-readable decision. */
 function printReport(decision, report) {
   printLines(identityLines(decision, report))
+  if (decision.warnings.length > 0) printLines(decision.warnings.map((warning) => `WARNING ${warning}`))
   const reportOnly = reportOnlyRows(decision)
   if (reportOnly.length > 0) printLines([`REPORT-ONLY medium/low (${String(reportOnly.length)})`, ...reportOnly.map(rowLine)])
   const blockers = blockerLines(decision)
@@ -119,6 +120,7 @@ function decisionPayload(decision, report) {
     lanes: decision.lanes,
     rows: decision.rows,
     blockers: decision.blockers,
+    warnings: decision.warnings,
   }
 }
 
@@ -128,6 +130,13 @@ function writeDecision(path, decision, report) {
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, `${JSON.stringify(decisionPayload(decision, report), null, 2)}\n`, 'utf8')
   console.log(`WROTE ${path}`)
+}
+
+/** The PASS-line suffix that keeps a host matrix warning on the conclusion line. */
+function passWarningSuffix(decision) {
+  return decision.warnings.length === 0
+    ? ''
+    : ` (${String(decision.warnings.length)} host matrix warning: not dual-version evidence)`
 }
 
 /** Render and write the decision, returning the exit code. */
@@ -145,7 +154,7 @@ function judge(values) {
     console.error(`FAIL verify:release: ${String(decision.blockers.length)} release blocker(s)`)
     return 1
   }
-  console.log('PASS verify:release: every critical/high invariant holds and every blocking lane ran')
+  console.log(`PASS verify:release: every critical/high invariant holds and every blocking lane ran${passWarningSuffix(decision)}`)
   return 0
 }
 
