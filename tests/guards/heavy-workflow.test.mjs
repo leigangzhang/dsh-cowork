@@ -28,6 +28,11 @@ function stepBlock(source, name) {
   return lines.slice(start, end === -1 ? undefined : end).join('\n')
 }
 
+/** `uses:` references in a workflow; the heavy job must keep this list empty. */
+function actionUses(source) {
+  return [...source.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
+}
+
 test('heavy workflow runs automatically for same-repository PR heads and supports a label dispatch', () => {
   assert.match(workflow, /^name: Heavy$/m)
   assert.match(workflow, /^on:\n  workflow_dispatch:$/m)
@@ -128,15 +133,27 @@ test('heavy workflow runs its prerequisites in order and ends at one aggregate',
   assert.match(workflow, /node "\$RUNNER_TEMP\/heavy-trusted\/scripts\/review\/gate-artifact\.mjs"/)
 })
 
-test('heavy workflow downloads the triggering CI unit artifact at a pinned SHA', () => {
-  const uses = [...workflow.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
-  assert.deepEqual(uses, ['actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093'])
+test('heavy workflow downloads the triggering CI unit artifact without an action', () => {
+  // A `uses:` step makes the runner fetch that action's archive from codeload
+  // before the job starts; that download timed out repeatedly on this runner
+  // (S2, run 47492050472). `gh` ships with the image, so the workflow keeps
+  // zero actions and reads the same CI run and artifact through the API.
+  assert.deepEqual(actionUses(workflow), [])
+  assert.doesNotMatch(workflow, /actions\/download-artifact/)
   const download = stepBlock(workflow, 'Download the CI unit coverage')
+  assert.match(download, /if: \$\{\{ github\.event_name == 'workflow_run' && steps\.classify\.outputs\.docs_only != 'true' \}\}/)
   assert.match(download, /continue-on-error: true/)
-  assert.match(download, /name: ci-unit-coverage/)
-  assert.match(download, /path: \$\{\{ runner\.temp \}\}\/ci-unit/)
-  assert.match(download, /run-id: \$\{\{ github\.event\.workflow_run\.id \}\}/)
-  assert.match(download, /github-token: \$\{\{ github\.token \}\}/)
+  assert.match(download, /GH_TOKEN: \$\{\{ github\.token \}\}/)
+  assert.match(download, /RUN_ID: \$\{\{ github\.event\.workflow_run\.id \}\}/)
+  assert.match(download, /ARTIFACT: ci-unit-coverage/)
+  assert.match(download, /gh run download "\$RUN_ID"\n\s+--repo "\$GITHUB_REPOSITORY"\n\s+--name "\$ARTIFACT"\n\s+--dir "\$RUNNER_TEMP\/ci-unit"/)
+
+  // Negative control: reintroducing the removed action must make the guard red.
+  const reintroduced = workflow.replace(
+    '        continue-on-error: true\n        env:\n          GH_TOKEN',
+    '        continue-on-error: true\n        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        env:\n          GH_TOKEN',
+  )
+  assert.deepEqual(actionUses(reintroduced), ['actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093'])
 })
 
 test('a missing or mismatched CI unit artifact runs unit coverage locally and names the reason', () => {
@@ -223,11 +240,9 @@ test('heavy workflow npm guard rejects commented or misplaced configuration', ()
   assert.match(stepBlock(loosenedVerify, 'Verify npm configuration'), /set \+e/)
 })
 
-test('heavy workflow carries no secrets and no unpinned action', () => {
+test('heavy workflow carries no secrets and no action at all', () => {
   assert.doesNotMatch(workflow, /secrets\./)
-  for (const match of workflow.matchAll(/^\s+uses:\s+(\S+)/gm)) {
-    assert.match(match[1], /@[0-9a-f]{40}$/u, `heavy action is not pinned to a commit SHA: ${match[1]}`)
-  }
+  assert.deepEqual(actionUses(workflow), [], 'the heavy job must not download an action; `gh` ships with the runner')
 })
 
 test('a skipped HEAVY_AUTO=false workflow_run does not cancel a label run', () => {

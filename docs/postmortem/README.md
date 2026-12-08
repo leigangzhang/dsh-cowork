@@ -32,5 +32,4 @@
 
 | # | 标题 | 状态 |
 |---|---|---|
-
-尚无记录；本步只登记家族与模板（[PLAN-V0.4 §7 E12](../plan/v0.4/PLAN.md#e12-复盘与失败分类)）。
+| 0001 | [heavy 准备阶段下载 action 归档超时（S2）](0001-heavy-action-download-timeout.md) | resolved |
