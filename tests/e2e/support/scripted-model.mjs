@@ -88,15 +88,22 @@ const RUNTIME_CONTEXT_MARKER = '【cowork:runtime-context】'
  * @param {object[] | undefined} messages Provider Messages array.
  * @returns {string} The line from the marker on, or an empty string.
  */
+function runtimeContextOf(message) {
+  const content = message?.content
+  if (!Array.isArray(content)) return ''
+  for (let block = content.length - 1; block >= 0; block -= 1) {
+    const text = content[block]?.text
+    if (content[block]?.type !== 'text' || typeof text !== 'string') continue
+    const start = text.indexOf(RUNTIME_CONTEXT_MARKER)
+    if (start >= 0) return text.slice(start)
+  }
+  return ''
+}
+
 function latestRuntimeContext(messages) {
   for (let index = (messages ?? []).length - 1; index >= 0; index -= 1) {
-    const content = messages[index]?.content
-    if (!Array.isArray(content)) continue
-    for (let block = content.length - 1; block >= 0; block -= 1) {
-      if (content[block]?.type !== 'text' || typeof content[block].text !== 'string') continue
-      const start = content[block].text.indexOf(RUNTIME_CONTEXT_MARKER)
-      if (start >= 0) return content[block].text.slice(start)
-    }
+    const line = runtimeContextOf(messages[index])
+    if (line !== '') return line
   }
   return ''
 }
