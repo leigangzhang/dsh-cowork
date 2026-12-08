@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -18,6 +18,77 @@ function jobEnvLines(source) {
   const env = lines.indexOf('    env:', job)
   if (job === -1 || steps === -1 || env === -1 || env > steps) return []
   return lines.slice(env + 1, steps)
+}
+
+/** `if:` expression of one named step, without the `if:` prefix. */
+function stepIf(source, name) {
+  const block = stepBlock(source, name)
+  const line = block.split('\n').find((entry) => /^\s+if: /.test(entry))
+  return line === undefined ? '' : line.replace(/^\s+if:\s*/, '').trim()
+}
+
+/** Step names that follow one named step, in workflow order. */
+function stepsAfter(source, name) {
+  const names = [...source.matchAll(/^      - name: (.+)$/gm)].map((match) => match[1].trim())
+  const index = names.indexOf(name)
+  assert.notEqual(index, -1, `unknown step: ${name}`)
+  return names.slice(index + 1)
+}
+
+/** Evaluate a step `if:` expression against a small context; no GitHub runtime. */
+function evaluateStepIf(expression, context) {
+  let body = expression.trim()
+  const wrapper = /^\$\{\{\s*(.*?)\s*\}\}$/u.exec(body)
+  if (wrapper !== null) body = wrapper[1]
+  body = body
+    .replaceAll('always()', 'true')
+    .replaceAll('steps.scope.outputs.run_full', JSON.stringify(context.runFull))
+    .replaceAll('steps.unit.outputs.reuse', JSON.stringify(context.unitReuse ?? 'false'))
+    .replaceAll('github.event_name', JSON.stringify(context.eventName))
+  return new Function(`return (${body});`)()
+}
+
+/** Names of the heavy steps that would run under one evaluated scope. */
+function heavyStepsThatRun(source, context) {
+  return stepsAfter(source, 'Decide the heavy scope').filter((name) => {
+    const expression = stepIf(source, name)
+    assert.notEqual(expression, '', `${name} has no if condition`)
+    // A step that does not consult the scope decision always runs; that is
+    // exactly the regression this guard must catch.
+    if (!expression.includes('steps.scope.outputs.run_full')) return true
+    return evaluateStepIf(expression, context)
+  })
+}
+
+/** Execute the workflow's own decision script; the test never restates it. */
+function scopeDecision(source, { docsOnly = false, coreOnly = false, eventName, dispatchScope = '' }) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-heavy-scope-'))
+  const output = join(directory, 'output')
+  const summary = join(directory, 'summary')
+  try {
+    const result = spawnSync('bash', ['-c', stepRun(source, 'Decide the heavy scope')], {
+      env: {
+        ...process.env,
+        DOCS_ONLY: String(docsOnly),
+        CORE_ONLY: String(coreOnly),
+        EVENT_NAME: eventName,
+        DISPATCH_SCOPE: dispatchScope,
+        BASE_SHA: 'base',
+        HEAD_SHA: 'head',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const text = readFileSync(output, 'utf8')
+    return {
+      runFull: /^run_full=(.+)$/m.exec(text)?.[1],
+      reason: /^reason=(.+)$/m.exec(text)?.[1],
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 }
 
 function stepBlock(source, name) {
@@ -123,13 +194,14 @@ test('heavy workflow runs its prerequisites in order and ends at one aggregate',
   assert.match(aggregate, /--commands-file "\$RUNNER_TEMP\/heavy-commands\.jsonl"/)
   // Every lane command now lives in the graph, not in the workflow.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
-  assert.match(workflow, /name: Run unit coverage when the CI lane cannot be reused\n        if: steps\.classify\.outputs\.docs_only != 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
+  assert.match(workflow, /name: Run unit coverage when the CI lane cannot be reused\n        if: steps\.scope\.outputs\.run_full == 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
   assert.match(workflow, /coverage\/layered\.json/)
   assert.match(workflow, /HEAVY_BEFORE_ARTIFACT/)
   assert.match(workflow, /HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt/)
   assert.match(workflow, /HEAVY_RESULT_PATH/)
-  assert.match(workflow, /if: \$\{\{ always\(\) && steps\.classify\.outputs\.docs_only != 'true' \}\}/)
-  assert.match(workflow, /if: steps\.classify\.outputs\.docs_only != 'true'/)
+  assert.match(workflow, /if: \$\{\{ always\(\) && steps\.scope\.outputs\.run_full == 'true' \}\}/)
+  assert.match(workflow, /if: steps\.scope\.outputs\.run_full == 'true'/)
+  assert.doesNotMatch(workflow, /steps\.classify\.outputs\.docs_only != 'true'/)
   assert.match(workflow, /node "\$RUNNER_TEMP\/heavy-trusted\/scripts\/review\/gate-artifact\.mjs"/)
 })
 
@@ -141,7 +213,7 @@ test('heavy workflow downloads the triggering CI unit artifact without an action
   assert.deepEqual(actionUses(workflow), [])
   assert.doesNotMatch(workflow, /actions\/download-artifact/)
   const download = stepBlock(workflow, 'Download the CI unit coverage')
-  assert.match(download, /if: \$\{\{ github\.event_name == 'workflow_run' && steps\.classify\.outputs\.docs_only != 'true' \}\}/)
+  assert.match(download, /if: \$\{\{ github\.event_name == 'workflow_run' && steps\.scope\.outputs\.run_full == 'true' \}\}/)
   assert.match(download, /continue-on-error: true/)
   assert.match(download, /GH_TOKEN: \$\{\{ github\.token \}\}/)
   assert.match(download, /RUN_ID: \$\{\{ github\.event\.workflow_run\.id \}\}/)
@@ -234,8 +306,8 @@ test('heavy workflow npm guard rejects commented or misplaced configuration', ()
   assert.match(stepBlock(overriddenInstall, 'Install dependencies'), /npm_config_registry/)
 
   const loosenedVerify = workflow.replace(
-    '      - name: Verify npm configuration\n        if: steps.classify.outputs.docs_only != \'true\'\n        run: |\n',
-    '      - name: Verify npm configuration\n        if: steps.classify.outputs.docs_only != \'true\'\n        run: |\n          set +e\n',
+    '      - name: Verify npm configuration\n        if: steps.scope.outputs.run_full == \'true\'\n        run: |\n',
+    '      - name: Verify npm configuration\n        if: steps.scope.outputs.run_full == \'true\'\n        run: |\n          set +e\n',
   )
   assert.match(stepBlock(loosenedVerify, 'Verify npm configuration'), /set \+e/)
 })
@@ -326,6 +398,67 @@ test('heavy checkout fetches a head that only exists on origin (KI-88)', async (
   } finally {
     await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
+})
+
+test('an automatic core-only run ends before any heavy prerequisite', () => {
+  assert.deepEqual(scopeDecision(workflow, { coreOnly: true, eventName: 'workflow_run' }), {
+    runFull: 'false',
+    reason: 'core-only',
+  })
+  // Every step after the decision is gated on it. In particular the install
+  // step must not run, so a core-only change never pays for npm ci.
+  assert.deepEqual(heavyStepsThatRun(workflow, { runFull: 'false', eventName: 'workflow_run' }), [])
+  const install = stepIf(workflow, 'Install dependencies')
+  assert.match(install, /steps\.scope\.outputs\.run_full == 'true'/)
+  const installIndex = workflow.indexOf('      - name: Install dependencies')
+  const decideIndex = workflow.indexOf('      - name: Decide the heavy scope')
+  assert.ok(decideIndex >= 0 && decideIndex < installIndex, 'the scope decision must precede the install')
+})
+
+test('a full change still runs every heavy step', () => {
+  assert.deepEqual(scopeDecision(workflow, { eventName: 'workflow_run' }), { runFull: 'true', reason: 'full' })
+  assert.equal(
+    evaluateStepIf(stepIf(workflow, 'Install dependencies'), { runFull: 'true', eventName: 'workflow_run' }),
+    true,
+  )
+  const running = heavyStepsThatRun(workflow, { runFull: 'true', eventName: 'workflow_run' })
+  assert.ok(running.includes('Install dependencies'))
+  assert.ok(running.includes('Run the heavy aggregate'))
+  assert.ok(running.includes('Publish heavy result'))
+})
+
+test('a docs-only change keeps its historical skip for every event', () => {
+  for (const eventName of ['workflow_run', 'workflow_dispatch', 'pull_request_target']) {
+    assert.deepEqual(scopeDecision(workflow, { docsOnly: true, eventName }), {
+      runFull: 'false',
+      reason: 'docs-only',
+    })
+    assert.deepEqual(heavyStepsThatRun(workflow, { runFull: 'false', eventName }), [])
+  }
+})
+
+test('workflow_dispatch keeps the full aggregate unless it explicitly asks for auto', () => {
+  assert.deepEqual(scopeDecision(workflow, { coreOnly: true, eventName: 'workflow_dispatch' }), {
+    runFull: 'true',
+    reason: 'full',
+  })
+  assert.deepEqual(scopeDecision(workflow, { coreOnly: true, eventName: 'workflow_dispatch', dispatchScope: 'auto' }), {
+    runFull: 'false',
+    reason: 'core-only',
+  })
+})
+
+test('a core-only branch that still reaches the install fails the guard', () => {
+  // Negative control: reuse the old docs-only guard on the install step and
+  // the simulation must report the install as running for a core-only change.
+  const regressed = workflow.replace(
+    "      - name: Install dependencies\n        if: steps.scope.outputs.run_full == 'true'\n",
+    "      - name: Install dependencies\n        if: steps.classify.outputs.docs_only != 'true'\n",
+  )
+  assert.notEqual(regressed, workflow, 'the negative control must change the install guard')
+  assert.deepEqual(heavyStepsThatRun(regressed, { runFull: 'false', eventName: 'workflow_run' }), [
+    'Install dependencies',
+  ])
 })
 
 function concurrencyCancelExpression(source) {

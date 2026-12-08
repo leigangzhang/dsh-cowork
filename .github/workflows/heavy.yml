@@ -11,6 +11,12 @@ on:
         description: Local checkout path on the heavy runner
         required: false
         default: /Users/ray/Workspace/dsh-cowork
+      scope:
+        description: full (default) runs the aggregate; auto applies the same skip as an automatic run
+        required: false
+        default: full
+        type: choice
+        options: [full, auto]
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -135,21 +141,59 @@ jobs:
             --base "${{ steps.base.outputs.sha }}" \
             --github-output
 
+      # The classifier is the only input that decides the tier. A docs-only
+      # change keeps its historical skip; a core-only change skips the
+      # aggregate too when an automatic run produced it. An explicit dispatch
+      # keeps the full aggregate available (C1's manual entry) unless the
+      # operator asks for `scope: auto`, which exercises the automatic path
+      # before the workflow is on the default branch.
+      - name: Decide the heavy scope
+        id: scope
+        env:
+          DOCS_ONLY: ${{ steps.classify.outputs.docs_only }}
+          CORE_ONLY: ${{ steps.classify.outputs.core_only }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SCOPE: ${{ inputs.scope }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          run_full=true
+          reason=full
+          if [ "$DOCS_ONLY" = "true" ]; then
+            run_full=false
+            reason=docs-only
+          elif [ "$CORE_ONLY" = "true" ] \
+            && { [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$DISPATCH_SCOPE" = "auto" ]; }; then
+            run_full=false
+            reason=core-only
+          fi
+          echo "run_full=$run_full" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          if [ "$run_full" = "false" ]; then
+            echo "::notice title=Heavy aggregate skipped::reason=$reason"
+            {
+              echo "### Heavy aggregate skipped"
+              echo ""
+              echo "- reason: \`$reason\`"
+              echo "- head: \`$HEAD_SHA\`"
+              echo "- base: \`$BASE_SHA\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Configure git defaults for temporary test repositories
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         run: git config --global init.defaultBranch main
 
       - name: Verify the runner Node version
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         run: test "$(node --version)" = "v$(cat .node-version)"
 
       - name: Initialize command results
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         run: |
           : > "$RUNNER_TEMP/heavy-commands.jsonl"
 
       - name: Record pre-run artifact identity
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         run: >-
           node "$RUNNER_TEMP/heavy-trusted/scripts/review/gate-artifact.mjs"
           --base "${{ steps.base.outputs.sha }}"
@@ -163,7 +207,7 @@ jobs:
       # (S2, run 47492050472) and the failure was outside the repository's
       # control.
       - name: Download the CI unit coverage
-        if: ${{ github.event_name == 'workflow_run' && steps.classify.outputs.docs_only != 'true' }}
+        if: ${{ github.event_name == 'workflow_run' && steps.scope.outputs.run_full == 'true' }}
         id: ci-unit
         continue-on-error: true
         env:
@@ -181,7 +225,7 @@ jobs:
       # step below runs the lane locally and the reason reaches the heavy ledger.
       - name: Validate the CI unit coverage identity
         id: unit
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         env:
           UNIT_DIR: ${{ runner.temp }}/ci-unit
           BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
@@ -213,7 +257,7 @@ jobs:
           fi
 
       - name: Configure npm cache
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         run: |
           cache_dir="$HOME/.cache/dsh-cowork/npm"
           cache_limit_kb=2097152
@@ -227,32 +271,32 @@ jobs:
           echo "npm cache: $cache_dir"
 
       - name: Verify npm configuration
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         run: |
           registry="$(npm config get registry)"
           test "${registry%/}" = "https://registry.npmjs.org"
           test "$(npm config get cache)" = "$HOME/.cache/dsh-cowork/npm"
 
       - name: Install dependencies
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         continue-on-error: true
         run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Install Chromium
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         continue-on-error: true
         run: npx playwright install chromium
 
       # Fallback required by PLAN-V0.4 §7 E5: a missing or mismatched CI unit
       # artifact must run the unit lane here and name the reason, never skip it.
       - name: Run unit coverage when the CI lane cannot be reused
-        if: steps.classify.outputs.docs_only != 'true' && steps.unit.outputs.reuse != 'true'
+        if: steps.scope.outputs.run_full == 'true' && steps.unit.outputs.reuse != 'true'
         run: npm run test:coverage
 
       # One aggregate now owns every heavy command; the runner records
       # {name, exitCode} rows for the publisher and fail-fast reports skips.
       - name: Run the heavy aggregate
-        if: steps.classify.outputs.docs_only != 'true'
+        if: steps.scope.outputs.run_full == 'true'
         continue-on-error: true
         env:
           DSH_HOST_SMOKE_STRICT: "1"
@@ -272,7 +316,7 @@ jobs:
           --commands-file "$RUNNER_TEMP/heavy-commands.jsonl"
 
       - name: Publish heavy result
-        if: ${{ always() && steps.classify.outputs.docs_only != 'true' }}
+        if: ${{ always() && steps.scope.outputs.run_full == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -286,7 +330,7 @@ jobs:
         run: node "$RUNNER_TEMP/heavy-trusted/scripts/ci/publish-heavy.mjs"
 
       - name: Show coverage evidence
-        if: ${{ always() && steps.classify.outputs.docs_only != 'true' }}
+        if: ${{ always() && steps.scope.outputs.run_full == 'true' }}
         run: |
           if [ -f coverage/layered.json ]; then
             ls -lh coverage/layered.json coverage/client.json coverage/browser.lcov

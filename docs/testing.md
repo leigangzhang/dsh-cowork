@@ -39,7 +39,7 @@ Every H/L finding in `docs/plan/*/handoff/*_RECON.md` needs exactly one home: an
 
 `npm run coverage:gaps -- --base <verified-base>` reuses reports whose gate-artifact identity matches, else runs the layered lane, then prints changed uncovered lines and public keys absent from `covers`. It writes only gitignored data; heavy posts the bounded report ([runbook](./heavy-run.md)).
 
-A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only changes are exempt; other PRs need a head-bound `heavy-gate`.
+A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; other PRs need a head-bound `heavy-gate`.
 
 ## Commands
 
