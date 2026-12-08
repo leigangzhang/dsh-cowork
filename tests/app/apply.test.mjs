@@ -470,17 +470,114 @@ test('a host with tools.guard gets the artifact editing guard and releases it', 
   const host = makeHost({ guard: true })
   apply(host.ctx, config())
   await settle()
-  assert.equal(host.guards.length, 1)
+  assert.equal(host.guards.length, 2)
   assert.equal(typeof host.guards[0], 'function')
+  assert.equal(typeof host.guards[1], 'function')
   assert.ok(host.effects.some((entry) => entry.label === 'dsh-cowork: artifact tool guard'))
+  assert.ok(host.effects.some((entry) => entry.label === 'dsh-cowork: context cap guard'))
   // No active presence: the guard allows a write through.
   assert.equal(host.guards[0]({
     name: 'write',
     arguments: { file_path: '/repo/README.md' },
     agent: { session: { header: { cwd: '/repo' } } },
   }), undefined)
+  // No token meter: the cap guard fails open and leaves the call alone.
+  assert.equal(host.guards[1]({
+    name: 'bash',
+    arguments: { command: 'git push' },
+    agent: { session: { id: 'session-master' } },
+  }), undefined)
   await disposeAll(host)
   assert.deepEqual(host.guards, [])
+})
+
+test('an inconsistent context cap configuration fails startup before any registration', () => {
+  const host = makeHost()
+  assert.throws(
+    () => apply(host.ctx, config({ context: { handoffTokens: 400_000, stopTokens: 300_000 } })),
+    /context\.stopTokens \(300000\) must be greater than context\.handoffTokens \(400000\)/,
+  )
+  assert.deepEqual(host.effects, [])
+  assert.deepEqual(host.tools, [])
+  assert.equal(host.fetchRoutes.size, 0)
+  assert.equal(CONFIG_DEFAULTS.context.handoffTokens, 300_000)
+  assert.equal(CONFIG_DEFAULTS.context.stopTokens, 400_000)
+})
+
+test('the runtime context line registers once and carries the configured limits', async () => {
+  const contributions = []
+  const services = {
+    systemPrompt: {
+      context(contribution) {
+        contributions.push(contribution)
+        return () => {}
+      },
+    },
+    sessionProjections: {
+      stateOf(_session, key) {
+        if (key === 'title') return 'K5 运行时上下文'
+        if (key === 'contextPressure') return { projectedTokens: 312_345 }
+        return undefined
+      },
+    },
+  }
+  const host = makeHost({ services })
+  apply(host.ctx, config({ context: { handoffTokens: 123, stopTokens: 456 } }))
+  await settle()
+
+  assert.equal(contributions.length, 1)
+  assert.equal(contributions[0].name, 'cowork:runtime-context')
+  assert.equal(contributions[0].required, true)
+  assert.equal(contributions[0].interpolate, false)
+  const text = contributions[0].text({
+    agent: { id: 'agent-1', session: { id: 'session-abc' } },
+  })
+  assert.match(text, /会话 session-abc/u)
+  assert.match(text, /阶段 K5/u)
+  assert.match(text, /已用上下文 312,345 tokens/u)
+  assert.match(text, /交接线 123 · 停止线 456/u)
+  assert.match(text, /已过停止线/u)
+
+  await disposeAll(host)
+})
+
+test('a host that refuses the runtime context keeps loading and reports it', async () => {
+  const services = {
+    systemPrompt: {
+      context() {
+        throw new Error('dynamic context "cowork:runtime-context" is already registered')
+      },
+    },
+  }
+  const host = makeHost({ services })
+  apply(host.ctx, config())
+  await settle()
+  assert.ok(host.warn.some((line) => line.includes('runtime context line disabled')))
+  assert.ok(host.warn.some((line) => line.includes('runtime context registration failed')))
+  await disposeAll(host)
+})
+
+test('the context cap guard refuses the three actions at the stop line through apply', async () => {
+  const services = {
+    sessionProjections: {
+      stateOf(_session, key) {
+        return key === 'contextPressure' ? { pressureTokens: 450_000 } : undefined
+      },
+    },
+  }
+  const host = makeHost({ guard: true, services })
+  apply(host.ctx, config())
+  await settle()
+  const guard = host.guards[1]
+  const exec = { name: 'bash', arguments: { command: 'git push' }, agent: { session: { id: 'session-abc' } } }
+  assert.match(guard(exec), /已到停止线 400,000/u)
+  assert.match(guard({ ...exec, arguments: { command: 'gh pr create' } }), /gh pr create 被拒绝/u)
+  assert.match(
+    guard({ name: 'cowork_review_request', arguments: {}, agent: exec.agent }),
+    /派评审（cowork_review_request） 被拒绝/u,
+  )
+  assert.equal(guard({ ...exec, arguments: { command: 'git status' } }), undefined)
+  await disposeAll(host)
 })
 
 /* ------------------------------------------------------------------ */

@@ -302,6 +302,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/domains/context/context-cap.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/domains/isolation/checkout-teardown.ts",
       "lane": "unit"
     },
@@ -454,6 +458,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/context-cap-guard.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/llm-port.ts",
       "lane": "unit"
     },
@@ -467,6 +475,14 @@
     },
     {
       "path": "src/platform/presets.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/runtime-context.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/session-context.ts",
       "lane": "unit"
     },
     {

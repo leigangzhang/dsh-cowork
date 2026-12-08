@@ -168,10 +168,13 @@
       "invariants": ["INV-COMM-1", "INV-COST-1"],
       "paths": [
         "src/app/**",
+        "src/domains/context/**",
         "src/index.ts",
+        "src/platform/context-cap-guard.ts",
         "src/platform/llm-port.ts",
         "src/platform/preset-visibility.ts",
         "src/platform/presets.ts",
+        "src/platform/runtime-context.ts",
         "src/platform/session-*.ts",
         "src/platform/tool-*.ts",
         "src/platform/topic-events.ts",
