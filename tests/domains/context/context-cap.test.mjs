@@ -57,6 +57,7 @@ test('a sample below 300,000 is normal and the line says so', () => {
 
 test('the handoff line at exactly 300,000 warns and still reports the limits', () => {
   assert.equal(contextLevel(300_000, LIMITS), 'handoff')
+  assert.equal(contextLevel(399_999, LIMITS), 'handoff')
   const text = line(300_000)
   assert.match(text, /已用上下文 300,000 tokens/u)
   assert.match(text, /已过交接线/u)
@@ -64,6 +65,9 @@ test('the handoff line at exactly 300,000 warns and still reports the limits', (
   assert.match(text, /换新会话/u)
   assert.match(text, /git push、gh pr create 与派评审会被拒绝/u)
   assert.doesNotMatch(text, /已过停止线/u)
+  const nearStop = line(399_999)
+  assert.match(nearStop, /已过交接线/u)
+  assert.doesNotMatch(nearStop, /已过停止线/u)
 })
 
 test('the stop line at exactly 400,000 reports that the three actions are refused', () => {

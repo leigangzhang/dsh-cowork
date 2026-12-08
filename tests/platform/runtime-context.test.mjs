@@ -39,9 +39,9 @@ function fakeHost(options = {}) {
   }
 }
 
-/** A projection registry with fixed values. */
+/** A projection registry with fixed snapshot values. */
 function projectionsOf(values) {
-  return { stateOf: (_session, key) => values[key] }
+  return { snapshot: () => ({ asOfSeq: 3, values }) }
 }
 
 /** The provider function of one recorded contribution. */

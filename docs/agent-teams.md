@@ -26,7 +26,7 @@ The cap is 300,000 tokens of context to hand over and 400,000 to stop, for the c
 
 ## Single session
 
-Use one session for one PR that ends within a few hours with you present for approvals: read the owning documents, take one `agent/<topic>` branch, work, run the gate aggregate, open the PR, request one independent review (a reviewer subagent counts), and address the findings. At 300k the session writes the handoff and continues fresh; at 400k it stops.
+Use one session for one PR that ends within a few hours with you present for approvals: read the owning documents, take one `agent/<topic>` branch, work, run the gate aggregate, open the PR, request one independent review (a reviewer subagent counts), and address the findings. At 300k the session writes the handoff and continues fresh; at 400k it stops. The plugin injects the stage id, usage and both lines into every step's runtime context, and at the stop line it refuses `git push`, `gh pr create`, and review dispatch ([context](subsystems/context.md)).
 
 ## Dispatcher and execution sessions
 

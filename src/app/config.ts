@@ -149,6 +149,30 @@ export const Config: z<Config> = z.object({
 })
 
 /**
+ * The context caps, defaulted and validated as one contract.
+ *
+ * A stop line at or below the handoff line would either never warn or refuse
+ * before the handoff, so the configuration is refused instead of picking a
+ * winner at runtime. The two caps stay one function so the rule has one home.
+ */
+function normalizeContextConfig(context: Partial<ContextConfig> | null | undefined): ContextConfig {
+  const handoffTokens = context?.handoffTokens ?? defaults.context.handoffTokens
+  const stopTokens = context?.stopTokens ?? defaults.context.stopTokens
+  if (
+    !Number.isFinite(handoffTokens)
+    || !Number.isFinite(stopTokens)
+    || handoffTokens <= 0
+    || stopTokens <= handoffTokens
+  ) {
+    throw new Error(
+      `cowork: context.stopTokens (${String(stopTokens)}) must be greater than `
+        + `context.handoffTokens (${String(handoffTokens)}), both positive`,
+    )
+  }
+  return { handoffTokens, stopTokens }
+}
+
+/**
  * Fill every omitted configuration field from {@link CONFIG_DEFAULTS}.
  *
  * The host feeds `apply` a schema-validated `Config`, but tests and future
@@ -163,24 +187,6 @@ export function normalizeConfig(
     context?: Partial<ContextConfig> | null
   },
 ): Config {
-  const context: ContextConfig = {
-    handoffTokens: config.context?.handoffTokens ?? defaults.context.handoffTokens,
-    stopTokens: config.context?.stopTokens ?? defaults.context.stopTokens,
-  }
-  // The two caps are one contract: a stop line at or below the handoff line
-  // would either never warn or refuse before the handoff, so refuse the
-  // configuration instead of picking a winner at runtime.
-  if (
-    !Number.isFinite(context.handoffTokens)
-    || !Number.isFinite(context.stopTokens)
-    || context.handoffTokens <= 0
-    || context.stopTokens <= context.handoffTokens
-  ) {
-    throw new Error(
-      `cowork: context.stopTokens (${String(context.stopTokens)}) must be greater than `
-        + `context.handoffTokens (${String(context.handoffTokens)}), both positive`,
-    )
-  }
   return {
     repoPath: config.repoPath ?? defaults.repoPath,
     promptTimeoutMs: config.promptTimeoutMs ?? defaults.promptTimeoutMs,
@@ -203,6 +209,6 @@ export function normalizeConfig(
     reviewer: {
       reclaim: config.reviewer?.reclaim ?? defaults.reviewer.reclaim,
     },
-    context,
+    context: normalizeContextConfig(config.context),
   }
 }

@@ -16,14 +16,14 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 
-/** One scripted assistant reply: final text, or one tool call. */
-export function text(value) {
-  return { text: value }
+/** One scripted assistant reply: final text, or one tool call, with optional provider usage. */
+export function text(value, usage) {
+  return { text: value, usage }
 }
 
-/** One scripted tool call. */
-export function tool(name, input = {}) {
-  return { tool: { name, input } }
+/** One scripted tool call, with optional provider usage. */
+export function tool(name, input = {}, usage) {
+  return { tool: { name, input }, usage }
 }
 
 /** The role a request belongs to, from the persona the plugin registered. */
@@ -43,14 +43,60 @@ function flattenContent(content) {
     .join('\n')
 }
 
-/** The latest user message's text, ignoring tool_result blocks. */
+/** The host's fixed opening line of a materialized runtime-context snapshot. */
+const RUNTIME_CONTEXT_PREFIX = 'Current runtime context. This snapshot supersedes earlier runtime-context snapshots.'
+
+/**
+ * One text block without the host's runtime-context snapshot.
+ *
+ * The snapshot is a dynamic system note the host appends to the user turn, not
+ * text the scenario prompted. Handlers parse instructions from `prompt`, so the
+ * snapshot stays available in the dedicated `runtimeContext` field instead of
+ * leaking into instruction parsing.
+ *
+ * @param {string} text One user text block.
+ * @returns {string} The block before the snapshot, unchanged when it carries none.
+ */
+function withoutRuntimeContext(text) {
+  const start = text.indexOf(RUNTIME_CONTEXT_PREFIX)
+  return start < 0 ? text : text.slice(0, start)
+}
+
+/** The latest user message's instruction text, ignoring tool_result and runtime-context blocks. */
 function latestUserText(messages) {
   for (let index = (messages ?? []).length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message?.role !== 'user') continue
     return (message.content ?? [])
-      .map((block) => (block?.type === 'text' && typeof block.text === 'string' ? block.text : ''))
+      .map((block) => (block?.type === 'text' && typeof block.text === 'string' ? withoutRuntimeContext(block.text) : ''))
       .join('\n')
+  }
+  return ''
+}
+
+/** The marker every dsh-cowork runtime-context snapshot starts its own section with. */
+const RUNTIME_CONTEXT_MARKER = '【cowork:runtime-context】'
+
+/**
+ * The newest runtime-context line a request carried, or an empty string.
+ *
+ * The host appends the dynamic snapshot as a user-role message; consecutive
+ * user messages merge on the wire, so the line is one text block among the
+ * latest user content. A scenario asserts what the model actually received,
+ * not the projection the host meant to send.
+ *
+ * @param {object[] | undefined} messages Provider Messages array.
+ * @returns {string} The line from the marker on, or an empty string.
+ */
+function latestRuntimeContext(messages) {
+  for (let index = (messages ?? []).length - 1; index >= 0; index -= 1) {
+    const content = messages[index]?.content
+    if (!Array.isArray(content)) continue
+    for (let block = content.length - 1; block >= 0; block -= 1) {
+      if (content[block]?.type !== 'text' || typeof content[block].text !== 'string') continue
+      const start = content[block].text.indexOf(RUNTIME_CONTEXT_MARKER)
+      if (start >= 0) return content[block].text.slice(start)
+    }
   }
   return ''
 }
@@ -59,32 +105,63 @@ function sse(events) {
   return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('')
 }
 
-const START_MESSAGE = {
-  type: 'message_start',
-  message: {
-    id: '',
-    type: 'message',
-    role: 'assistant',
-    model: 'scripted-e2e',
-    content: [],
-    usage: { input_tokens: 10, output_tokens: 0 },
-  },
+/** Default provider usage of one scripted reply: the numbers older scenarios pin. */
+const DEFAULT_INPUT_TOKENS = 10
+const DEFAULT_OUTPUT_TOKENS = 5
+
+/**
+ * The provider usage one scripted reply reports.
+ *
+ * A reply overrides `inputTokens` to make the next step's context-pressure
+ * sample observable; omitted fields keep the historic defaults, so existing
+ * scenarios record the same bytes as before.
+ *
+ * @param {{ inputTokens?: number, outputTokens?: number } | undefined} usage Reply usage.
+ * @returns {{ inputTokens: number, outputTokens: number }} Total usage.
+ */
+function replyUsage(usage) {
+  return {
+    inputTokens: Number.isSafeInteger(usage?.inputTokens) ? usage.inputTokens : DEFAULT_INPUT_TOKENS,
+    outputTokens: Number.isSafeInteger(usage?.outputTokens) ? usage.outputTokens : DEFAULT_OUTPUT_TOKENS,
+  }
 }
 
-function textEvents(value) {
+/** The opening SSE frame carrying the reply's prompt-side usage. */
+function startMessage(usage) {
+  return {
+    type: 'message_start',
+    message: {
+      id: `msg_${randomUUID()}`,
+      type: 'message',
+      role: 'assistant',
+      model: 'scripted-e2e',
+      content: [],
+      usage: { input_tokens: usage.inputTokens, output_tokens: 0 },
+    },
+  }
+}
+
+/** The closing settlement frame carrying the reply's output usage. */
+function deltaFrame(stopReason, usage) {
+  return { type: 'message_delta', delta: { stop_reason: stopReason }, usage: { output_tokens: usage.outputTokens } }
+}
+
+function textEvents(value, usage) {
+  const settled = replyUsage(usage)
   return sse([
-    { ...START_MESSAGE, message: { ...START_MESSAGE.message, id: `msg_${randomUUID()}` } },
+    startMessage(settled),
     { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
     { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: value } },
     { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } },
+    deltaFrame('end_turn', settled),
     { type: 'message_stop' },
   ])
 }
 
-function toolEvents(id, name, input) {
+function toolEvents(id, name, input, usage) {
+  const settled = replyUsage(usage)
   return sse([
-    { ...START_MESSAGE, message: { ...START_MESSAGE.message, id: `msg_${randomUUID()}` } },
+    startMessage(settled),
     { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id, name, input: {} } },
     {
       type: 'content_block_delta',
@@ -92,7 +169,7 @@ function toolEvents(id, name, input) {
       delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) },
     },
     { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } },
+    deltaFrame('tool_use', settled),
     { type: 'message_stop' },
   ])
 }
@@ -150,6 +227,7 @@ function requestRecordOf(payload, request, context) {
     effort: recordedEffort(payload),
     compact: request.headers['x-deepseek-harness-compact'] === '1',
     prompt: context.prompt.slice(0, 500),
+    runtimeContext: latestRuntimeContext(payload.messages),
     toolResults: recordedToolResults(last, context.toolNames),
     tools: (payload.tools ?? []).map((definition) => definition.name),
     reply: null,
@@ -166,7 +244,7 @@ function requestRecordOf(payload, request, context) {
  * answered before a scenario handler can shadow the JSON.
  *
  * @param {{ handler: object | null, errors: Error[], record: object, prompt: string }} context Handler, failure sink, record, and full prompt.
- * @returns {{ tool?: { name: string, input: object }, text?: string }} The scripted reply.
+ * @returns {{ tool?: { name: string, input: object }, text?: string, usage?: { inputTokens?: number, outputTokens?: number } }} The scripted reply.
  */
 function scriptedReply(context) {
   const { record } = context
@@ -196,7 +274,7 @@ function scriptedReply(context) {
  *
  * @param {import('node:http').ServerResponse} response Response to the provider.
  * @param {object} record The retained record, updated with the reply.
- * @param {{ tool?: { name: string, input: object }, text?: string }} reply The reply.
+ * @param {{ tool?: { name: string, input: object }, text?: string, usage?: { inputTokens?: number, outputTokens?: number } }} reply The reply.
  * @param {Map<string, string>} toolNames Tool-use id to tool name.
  * @returns {void}
  */
@@ -209,13 +287,13 @@ function writeScriptedReply(response, record, reply, toolNames) {
   })
   if (reply.tool === undefined) {
     record.reply = { text: String(reply.text ?? '') }
-    response.end(textEvents(String(reply.text ?? '')))
+    response.end(textEvents(String(reply.text ?? ''), reply.usage))
     return
   }
   const id = `toolu_${randomUUID()}`
   toolNames.set(id, reply.tool.name)
   record.reply = { tool: reply.tool.name, input: reply.tool.input }
-  response.end(toolEvents(id, reply.tool.name, reply.tool.input))
+  response.end(toolEvents(id, reply.tool.name, reply.tool.input, reply.usage))
 }
 
 /**
@@ -227,7 +305,7 @@ function writeScriptedReply(response, record, reply, toolNames) {
  *
  * @returns {Promise<{
  *   origin: string,
- *   calls: object[],
+ *   calls: object[], // each record carries `runtimeContext`
  *   errors: Error[],
  *   setHandler: (handler: ((request: object) => ({text: string}|{tool: {name: string, input: object}}|null))|null) => void,
  *   reset: () => void,

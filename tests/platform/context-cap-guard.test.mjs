@@ -13,10 +13,10 @@ const { createContextCapGuard } = await import('../../src/platform/context-cap-g
 
 const LIMITS = Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 })
 
-/** A projection registry reporting one pressure sample. */
+/** A projection registry reporting one pressure sample through the snapshot face. */
 function projectionsOf(tokens) {
   return {
-    stateOf: (_session, key) => (key === 'contextPressure' ? { projectedTokens: tokens } : undefined),
+    snapshot: () => ({ values: { contextPressure: { projectedTokens: tokens } } }),
   }
 }
 
@@ -85,7 +85,7 @@ test('unprotected tools, other commands, and quoted data pass at the stop line',
 test('an unknown sample fails open instead of refusing every action', () => {
   assert.equal(reasonAt(0, 'bash', { command: 'git push' }, { projections: undefined }), undefined)
   const broken = {
-    stateOf() {
+    snapshot() {
       throw new Error('no projection registry')
     },
   }
@@ -101,7 +101,7 @@ test('the guard fails open and logs when its own reading throws', () => {
   const guard = createContextCapGuard({
     limits: LIMITS,
     projections: {
-      stateOf() {
+      snapshot() {
         throw new Error('registry exploded')
       },
     },

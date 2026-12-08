@@ -465,6 +465,8 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
     // M10.1: the isolation and reviewer settings carry their own defaults.
     isolation: { provider: 'clone' },
     reviewer: { reclaim: 'after-verdict' },
+    // V0.5 K5: the context caps default to the 300k/400k handoff and stop lines.
+    context: { handoffTokens: 300_000, stopTokens: 400_000 },
   })
 
   const partial = normalizeConfig({ repoPath: '/repo', promptTimeoutMs: 60_000, routing: null })

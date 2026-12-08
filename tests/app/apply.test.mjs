@@ -514,10 +514,11 @@ test('the runtime context line registers once and carries the configured limits'
       },
     },
     sessionProjections: {
-      stateOf(_session, key) {
-        if (key === 'title') return 'K5 运行时上下文'
-        if (key === 'contextPressure') return { projectedTokens: 312_345 }
-        return undefined
+      snapshot() {
+        return {
+          asOfSeq: 9,
+          values: { title: 'K5 运行时上下文', contextPressure: { projectedTokens: 312_345 } },
+        }
       },
     },
   }
@@ -560,8 +561,8 @@ test('a host that refuses the runtime context keeps loading and reports it', asy
 test('the context cap guard refuses the three actions at the stop line through apply', async () => {
   const services = {
     sessionProjections: {
-      stateOf(_session, key) {
-        return key === 'contextPressure' ? { pressureTokens: 450_000 } : undefined
+      snapshot() {
+        return { asOfSeq: 9, values: { contextPressure: { pressureTokens: 450_000 } } }
       },
     },
   }
