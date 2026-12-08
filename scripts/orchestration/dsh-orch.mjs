@@ -229,12 +229,14 @@ export function buildRenameRequest(sessionId, title) {
  * Build the in-host expression for the `permission` command.
  *
  * The host's `permissionPresets` service owns the write path: `apply` records
- * the durable preset and moves the sandbox and approval knobs. The approval
- * callback appends the same `approval/policy` event the service's own `set`
- * path uses; the host exposes no session-level approval setter that takes a
- * bare session. The readback is the `permissions` projection value the Web UI
- * shows, so a call that resolved to `custom` is refused instead of reported as
- * applied.
+ * the durable preset and moves the sandbox and approval knobs. The services are
+ * read through `root.reflect.get`, the same accessor the session controller is
+ * bound through; `root.get` only sees the root fiber's own store and returns
+ * nothing for a plugin-provided service. The approval callback appends the same
+ * `approval/policy` event the service's own `set` path uses; the host exposes
+ * no session-level approval setter that takes a bare session. The readback is
+ * the `permissions` projection value the Web UI shows, so a call that resolved
+ * to `custom` is refused instead of reported as applied.
  *
  * @param {string} sessionId Target session id.
  * @param {string} preset Configured preset name, such as `workspace-write` or `danger-full-access`.
@@ -248,13 +250,13 @@ export function buildPermissionExpression(sessionId, preset) {
   const id = JSON.stringify(sessionId)
   const name = JSON.stringify(preset)
   return `
-    const presets = root.get('permissionPresets')
+    const presets = root.reflect.get('permissionPresets')
     if (presets === undefined) throw new Error('permissionPresets service is not mounted in this host')
-    const sessions = root.get('sessions')
+    const sessions = root.reflect.get('sessions')
     const session = sessions?.get(${id})
     if (session === undefined) throw new Error('session not found: ' + ${id})
     presets.apply(session, ${name}, (policy) => { session.append('approval/policy', { policy }) })
-    const projections = root.get('sessionProjections')
+    const projections = root.reflect.get('sessionProjections')
     const currentValue = projections?.snapshot(session, ['permissions'])?.values?.permissions?.currentValue ?? null
     return { sessionId: ${id}, preset: ${name}, currentValue }`
 }

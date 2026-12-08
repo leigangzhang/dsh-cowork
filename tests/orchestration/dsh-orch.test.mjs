@@ -47,12 +47,12 @@ test('permission requires a session id and a plain preset name', async () => {
 
 test('the permission expression applies the preset and reads the projection back', () => {
   const expression = buildPermissionExpression('session-abc', 'danger-full-access')
-  assert.match(expression, /root\.get\('permissionPresets'\)/u)
-  assert.match(expression, /root\.get\('sessions'\)/u)
+  assert.match(expression, /root\.reflect\.get\('permissionPresets'\)/u)
+  assert.match(expression, /root\.reflect\.get\('sessions'\)/u)
   assert.match(expression, /sessions\?\.get\("session-abc"\)/u)
   assert.match(expression, /presets\.apply\(session, "danger-full-access"/u)
   assert.match(expression, /session\.append\('approval\/policy'/u)
-  assert.match(expression, /root\.get\('sessionProjections'\)/u)
+  assert.match(expression, /root\.reflect\.get\('sessionProjections'\)/u)
   assert.match(expression, /snapshot\(session, \['permissions'\]\)/u)
   assert.match(expression, /permissions\?\.currentValue/u)
   assert.match(expression, /return \{ sessionId: "session-abc", preset: "danger-full-access", currentValue \}/u)
