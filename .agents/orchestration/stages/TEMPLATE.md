@@ -23,7 +23,7 @@
 - 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`；运行本阶段列出的检查。
 - 允许：安装 `.agents/orchestration/profiles/` 里的 profile 源文件到本机（仅在固定顺序的第 2 段，且写明目标 profile）。
 - 不授权：合并 PR、改 main、force push、改仓库变量/开关/workflow、改本机其他配置、安装软件、改 `.env`、写仓库外文件。
-- 超过本清单的动作，停下来问用户，不自行扩大。
+- 超过本清单的动作，先停下来问调度会话；调度会话只在自己能决定的范围内答复，超出范围由它转给用户。不自行扩大。宿主弹出的权限审批不是调度会话能代答的：先改窄命令，再由调度会话判断是否需要用户点击。
 
 ### 完成检查
 

@@ -10,7 +10,7 @@ Read this before deciding who executes a change, creating a team, or taking a ta
 | Who executes | one session | one fresh session per stage; the dispatcher never writes code | the captain designs the DAG, members execute, an independent reviewer decides |
 | Context cap | 300k: hand off and continue fresh | 300k: the stage hands over; the next stage starts fresh | 300k: rotate the member; 400k: no push, PR, or review dispatch |
 | Waiting | one event at a time | events wake the dispatcher | plugin scheduling |
-| Authorization | ask inline, one action per approval | the stage template pre-authorizes; the rest goes to you | profile tool policies; a boundary crossing is refused |
+| Authorization | ask inline, one action per approval | the stage template pre-authorizes routine actions; the dispatcher decides inside it and sends only exceptions to you | profile tool policies; a boundary crossing is refused |
 | Do not use | work likely to exceed one context window | a single stage | parallelism below two, a task smaller than one session, shared mutable state |
 
 The cap is 300,000 tokens of context to hand over and 400,000 to stop, for the captain too. Parallel work is permission, not an obligation: coupled ownership, or a second writer waiting on the first, runs serially.
@@ -32,13 +32,7 @@ Use one session for one PR that ends within a few hours with you present for app
 
 The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read full transcripts; it verifies a stage report against the repository or command output at the stage boundary only.
 
-- Discover the host inspector with `node scripts/orchestration/dsh-orch.mjs targets <port>`, confirm the host with `where <WS>`, and read session ids with `list <WS>`.
-- Create one fresh top-level session per stage with `create` and `{"cwd":"<repository-root>","agentPreset":"cordis"}`: `cwd` is the root containing `.git`, never a worktree; the stage task names the worktree to `cd` into.
-- Deliver the stage with `prompt <WS> <sessionId> <task-file>`; the five fields and the fixed order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md).
-- Observe with `inspect <WS> <sessionId>` or `node scripts/orchestration/event-watch.mjs`, never by `sleep` polling; event-watch prompts the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 300k/400k.
-- At 300k the stage writes its handoff and the next stage starts a fresh session; at 400k no push, PR, or review dispatch. An approval is the user's answer, forwarded verbatim; the dispatcher grants nothing itself.
-
-The dispatcher prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
+Each stage runs in a fresh top-level session created from the project root, with the worktree named in the stage task. Load [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md) before dispatching: it owns creation, observation, the approval boundary, and the merge handoff. The five stage fields and the fixed order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md); the executable prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
 
 ## AgentTeam
 
