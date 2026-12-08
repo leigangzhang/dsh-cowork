@@ -265,10 +265,10 @@ test('the heavy workflow runs one aggregate and publishes from trusted main', ()
   assert.match(workflow, /--commands-file "\$RUNNER_TEMP\/heavy-commands\.jsonl"/)
   assert.match(workflow, /DSH_COVERAGE_MERGE_ONLY: "1"/)
   assert.match(workflow, /node "\$RUNNER_TEMP\/heavy-trusted\/scripts\/ci\/publish-heavy\.mjs"/)
-  assert.match(workflow, /if: \$\{\{ always\(\) && steps\.classify\.outputs\.docs_only != 'true' \}\}/)
+  assert.match(workflow, /if: \$\{\{ always\(\) && steps\.scope\.outputs\.run_full == 'true' \}\}/)
   // No per-lane commands survive; only the required local unit fallback does.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
-  assert.match(workflow, /if: steps\.classify\.outputs\.docs_only != 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
+  assert.match(workflow, /if: steps\.scope\.outputs\.run_full == 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
 })
 
 test('the CI unit artifact is reused only for the same head, base, diff, and clean worktree', () => {
