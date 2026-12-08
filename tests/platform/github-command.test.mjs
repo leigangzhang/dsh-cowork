@@ -70,13 +70,22 @@ test('a spawn error object is attached to the stderr text', () => {
   assert.equal(result.stderr, 'stderr text; spawn error: timeout')
 })
 
-test('oversized output is cut before it reaches the model', () => {
-  const port = createGitHubCommandPort(() => ({ status: 0, stdout: 'x'.repeat(5_000), stderr: Buffer.from('y'.repeat(5_000)) }))
-  const result = port.run(['run', 'view', '1'], 1_000)
+test('oversized stderr is cut while stdout stays whole and parseable', () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({ bucket: 'pass', name: `check-${String(index)}`, state: 'SUCCESS' }))
+  const payload = JSON.stringify(rows)
+  assert.ok(payload.length > 2_000, 'the fixture must exceed the model-facing stderr cap')
+  const port = createGitHubCommandPort(() => ({ status: 0, stdout: payload, stderr: Buffer.from('y'.repeat(5_000)) }))
+  const result = port.run(['pr', 'checks', '1', '--json', 'bucket,name,state'], 1_000)
   assert.equal(result.ok, true)
-  assert.equal(result.stdout.length, 2_000)
+  assert.equal(result.stdout, payload)
   assert.equal(result.stderr.length, 2_000)
-  assert.ok(result.stdout.endsWith('…'))
+  assert.ok(result.stderr.endsWith('…'))
+  assert.equal(JSON.parse(result.stdout).length, 40)
+})
+
+test('a Buffer stdout is decoded before the wait tool parses it', () => {
+  const port = createGitHubCommandPort(() => ({ status: 0, stdout: Buffer.from('{"status":"completed"}'), stderr: '' }))
+  assert.equal(port.run(['run', 'view', '1', '--json', 'status'], 1_000).stdout, '{"status":"completed"}')
 })
 
 

@@ -2106,7 +2106,7 @@
       "tool-schema-bytes": {
         "metric": "bytes",
         "env": "budget",
-        "value": 19308,
+        "value": 21433,
         "target": 21433,
         "baseline": 21433,
         "passed": true

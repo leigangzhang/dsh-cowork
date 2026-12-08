@@ -4,7 +4,9 @@
  * One probe is one short-lived `gh` call with a hard timeout and a bounded
  * output buffer; a missing binary, a timeout, or a non-zero exit all come back
  * as a value (`ok: false`) so the wait loop can retry or report the failure
- * without an exception escaping into the tool boundary.
+ * without an exception escaping into the tool boundary. The wait tool parses
+ * stdout as JSON (for example `gh pr checks --json`), so stdout stays whole
+ * within the spawn buffer; only stderr is shortened for a model-facing message.
  *
  * The spawn function is injectable; the unit tests script results and prove the
  * option mapping without running `gh`.
@@ -39,10 +41,20 @@ function defaultSpawn(
   return spawnSync(command, args, options) as SpawnResult
 }
 
-/** One line of stderr/stdout safe to put in a model-facing result. */
+/** One line of stderr safe to put in a model-facing result. */
 function boundedText(value: string | Buffer | undefined): string {
   const text = typeof value === 'string' ? value : value === undefined ? '' : value.toString('utf8')
   return text.length <= 2_000 ? text : `${text.slice(0, 1_999)}…`
+}
+
+/**
+ * The whole stdout; the spawn buffer is its only bound.
+ *
+ * The wait tool parses this text as JSON, so cutting it here would turn a large
+ * but valid payload into a false "non-JSON" error.
+ */
+function stdoutText(value: string | Buffer | undefined): string {
+  return typeof value === 'string' ? value : value === undefined ? '' : value.toString('utf8')
 }
 
 /** Build the real port with an injectable spawn. */
@@ -64,7 +76,7 @@ export function createGitHubCommandPort(spawn: SpawnPort = defaultSpawn): GitHub
       const spawnError = result.error?.message
       return {
         ok: result.status === 0 && spawnError === undefined,
-        stdout: boundedText(result.stdout),
+        stdout: stdoutText(result.stdout),
         stderr: spawnError === undefined ? stderr : `${stderr}${stderr === '' ? '' : '; '}spawn error: ${spawnError}`,
         code: result.status,
       }

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import '../support/ts-hook.mjs'
 
 const { registerWaitTools } = await import('../../src/tools/wait.ts')
+const { createGitHubCommandPort } = await import('../../src/platform/github-command.ts')
 const { sleepMs } = await import('../../src/platform/wait-ports.ts')
 
 /** Bounds one test uses; small enough to drive with the fake clock. */
@@ -124,6 +125,16 @@ test('PR checks wait through a pending exit code and report pass or fail', async
   const failTool = toolOf({ github: failing.port, clock: dateClock(failClock), sleep: failClock.sleep })
   const failed = await wait(failTool, { target: 'pr-checks', pr: 7 })
   assert.equal(failed.value, 'failed (1 check(s))')
+})
+
+test('a PR with many checks still parses the whole gh payload', async () => {
+  const clock = fakeTime()
+  const rows = Array.from({ length: 40 }, (_, index) => ({ bucket: 'pass', name: `check-${String(index)}`, state: 'SUCCESS' }))
+  const port = createGitHubCommandPort(() => ({ status: 0, stdout: JSON.stringify(rows), stderr: '' }))
+  const tool = toolOf({ github: port, clock: dateClock(clock), sleep: clock.sleep })
+  const result = await wait(tool, { target: 'pr-checks', pr: 7 })
+  assert.equal(result.state, 'reached')
+  assert.equal(result.value, 'passed (40 check(s))')
 })
 
 test('a failing gh call ends as an error with the command context', async () => {
