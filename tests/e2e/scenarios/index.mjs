@@ -24,6 +24,7 @@ import { reviewAbortFaults, reviewAbortId, runReviewAbort } from './review-abort
 import { reviewMergeFaults, reviewMergeId, runReviewMerge } from './review-merge.mjs'
 import { reviewRevisionFaults, reviewRevisionId, runReviewRevision } from './review-revision.mjs'
 import { routeDeliveryFaults, routeDeliveryId, runRouteDelivery } from './route-delivery.mjs'
+import { runtimeContextId, runRuntimeContext } from './runtime-context.mjs'
 import { topicBashId, runTopicBash } from './topic-bash.mjs'
 import { topicPanelFaults, topicPanelId, runTopicPanel } from './topic-panel.mjs'
 
@@ -50,6 +51,7 @@ export const SCENARIOS = new Map([
   [reviewMergeId, { id: reviewMergeId, run: runReviewMerge, faults: reviewMergeFaults }],
   [reviewRevisionId, { id: reviewRevisionId, run: runReviewRevision, faults: reviewRevisionFaults }],
   [routeDeliveryId, { id: routeDeliveryId, run: runRouteDelivery, faults: routeDeliveryFaults }],
+  [runtimeContextId, { id: runtimeContextId, run: runRuntimeContext }],
   [topicBashId, { id: topicBashId, run: runTopicBash }],
   [topicPanelId, { id: topicPanelId, run: runTopicPanel, faults: topicPanelFaults }],
 ])

@@ -67,7 +67,18 @@ flowchart TD
 - 注入块之外的旧条目不会被自动拼入，用 `cowork_memory_search` 检索（[searchMemory](../../src/domains/memory/memory.ts#L477)）。
 - 记忆按仓库根渲染；隔离工作项里的 clone 不改变注入来源。
 
-## 3. 上下文的上行与下行
+## 3. 运行时上下文与上下文上限
+
+每个会话的每一步都会收到一行 `【cowork:runtime-context】`，由 [context-cap.ts](../../src/domains/context/context-cap.ts) 渲染，经 [runtime-context.ts](../../src/platform/runtime-context.ts) 注册到宿主 `systemPrompt.context`。它是 DSH 的 runtime context：宿主把它物化为 user-role 动态快照，文本变化才重新落一条；它不修改静态 system prompt，也不随 prompt 缓存失效而重写。
+
+- 行内字段：会话 id、阶段 id、已用上下文、交接线、停止线，以及当前档位（正常 / 已过交接线 / 已过停止线）。
+- 上限来自 `config.context.handoffTokens` / `stopTokens`（[config.ts](../../src/app/config.ts)），默认 300,000 / 400,000，是本仓库唯一的事实源；`stopTokens` 必须大于 `handoffTokens`，否则插件启动即失败。
+- 阶段 id 来自会话标题，取标题里第一个 `K5`/`S2` 形状的 token（`V0.5` 这类版本形状不算）；标题里没有就写「未设置」。生产来源是调度会话通过 `sessionController.rename` 设置会话标题。
+- 已用上下文读宿主 `sessionProjections.snapshot` 的 `contextPressure` 视图：优先 `projectedTokens`（下一次请求的预估），回退 `pressureTokens`；宿主未上报时写「未知」。
+- 30 万只提示先写交接、换新会话，动作仍放行；40 万时 [context-cap-guard.ts](../../src/platform/context-cap-guard.ts) 经 `tools.guard` 拒绝 `git push`、`gh pr create` 与 `cowork_review_request`，拒绝文案给出「先写交接、换新会话后重试」。读不到样本或读取抛错时守卫 fail-open 并记日志。
+- 边界 299,999 / 300,000 / 399,999 / 400,000 由 [context-cap.test.mjs](../../tests/domains/context/context-cap.test.mjs) 与 [context-cap-guard.test.mjs](../../tests/platform/context-cap-guard.test.mjs) 固定；真实宿主上的行内容与样本变化由 e2e 场景 `runtime-context` 证明。
+
+## 4. 上下文的上行与下行
 
 **下行（master / 插件 → topic）**
 
@@ -114,7 +125,7 @@ sequenceDiagram
   Note over M: 通过 project_status / cowork_notices 读取状态与通知
 ```
 
-## 4. 隔离矩阵
+## 5. 隔离矩阵
 
 隔离方式与工具面的来源：[presets.ts](../../src/platform/presets.ts#L121-L166) 与 [PLAN-V0.2 §4.5/§5.5](../plan/v0.2/PLAN.md#45-会话与隔离)。
 
@@ -125,7 +136,7 @@ sequenceDiagram
 | 工作项 | `<repo>/.dsh-cowork/workitems/<id>` 的 clone，分支 `cowork/<id>` | 只写自己的 clone 并提交 | 由所属 topic 的注入覆盖（clone 不是独立会话） | 已提交代码 + 索引 + 记忆；看不到主仓未提交改动与 `.dsh-cowork` |
 | reviewer | 主仓库；按请求读取工作项 clone | 无 `fs`；`bash` 与文件搜索可用，实际只读边界见 [KI-15](../KNOWN_ISSUES.md) | 否 | 请求范围、索引、仓库；对话历史独立；verdict 后归档 |
 
-## 5. 三个边界
+## 6. 三个边界
 
 - **记忆是快照，不是消息**：写入不会通知已存在的会话；下一次 prompt assembly 才生效。
 - **工作项 clone 只含已提交内容**：需要主仓未提交改动或本地依赖时，必须在 clone 内自行处理；隔离成本与读边界见 [KI-1](../KNOWN_ISSUES.md)。

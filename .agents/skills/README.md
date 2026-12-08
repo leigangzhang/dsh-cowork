@@ -15,6 +15,7 @@ An agent loads a skill by name once its `description` matches the work. Skills a
 | This prose reads like a leaked authoring session | [`trim-cot-leakage`](trim-cot-leakage/SKILL.md) | what to cut, and which factual clauses have to survive the cut |
 | I need to review a change or judge whether findings are fixed | [`code-review`](code-review/SKILL.md) | scope report, evidence selection (including the UI browser run and screenshot matrix), review priorities, and finding format |
 | Which checks should I run before pushing? | [`pre-push-checks`](pre-push-checks/SKILL.md) | smallest owning evidence, lib sync, safe push, and verification |
+| How do I run staged work in fresh execution sessions? | [`dispatcher-sessions`](dispatcher-sessions/SKILL.md) | project-root session creation, stage dispatch, event observation, the dispatcher approval boundary, and the merge handoff |
 | How do I write a PR description with real evidence? | [`pr-description`](pr-description/SKILL.md) | motivation, interface/behavior changes, test design, entries, and proof |
 | What can we safely simplify or remove? | [`find-simplifications`](find-simplifications/SKILL.md) | producer/consumer evidence, maintenance cost, and capability-loss review |
 | How do I change the Cowork panel UI? | [`client-ui-write`](client-ui-write/SKILL.md) | rule owners, token/component limits, state and authority rules, guard mechanics, and the evidence a UI change owes |

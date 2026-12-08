@@ -11,7 +11,7 @@
 | Tools | [src/app/tools.ts](../src/app/tools.ts) → [src/tools/](../src/tools/) | registration order of the twenty-six `cowork_*` tools and their domain implementations |
 | Domain model | [src/domains/](../src/domains/) | pure rules and flows for `routing`, `topic`, `review`, `isolation`, `artifact`, `notices`, `memory`, `requests` |
 | Persistence | [src/store/](../src/store/) | sole writer of `.dsh-cowork/`, index and review/inbox/notice/artifact files, schema and migration |
-| Host adapters | [src/platform/](../src/platform/) | sessions, workspaces, presets, tool runtime, memory and annotation prompt sections, artifact events and file ports |
+| Host adapters | [src/platform/](../src/platform/) | sessions, workspaces, presets, tool runtime, memory and annotation prompt sections, the per-step runtime-context line, the context-cap tool guard, artifact events and file ports |
 | Panel HTTP | [src/panel/](../src/panel/) | ten Exact Fetch routes plus work-item/artifact routes, same-origin fence, error envelope and wire types |
 | Front end | [src/client/](../src/client/) | sidebar entry, topic page, inbox, work-item View tabs, Markdown reading and annotation, style tokens |
 | Presets and prompts | [src/platform/presets.ts](../src/platform/presets.ts), [memory-prompt.ts](../src/platform/memory-prompt.ts), [annotation-prompt.ts](../src/platform/annotation-prompt.ts) | the three runtime presets `cowork-master`, `cowork-topic`, `cowork-reviewer` and two system-prompt sections |
@@ -19,7 +19,7 @@
 
 ## Path of one request
 
-1. **Assembly.** The host calls `apply` when it loads the plugin: validate and normalize config, prepare the port that builds `ProjectStore` from the repository root, register panel routes, tools, presets, and the memory and annotation prompt sections; `enableDevRoutes` opens an additional loopback health route. Every registration is owned by a `ctx.effect` disposer, so reload and unload cannot leave a half-registered state.
+1. **Assembly.** The host calls `apply` when it loads the plugin: validate and normalize config, prepare the port that builds `ProjectStore` from the repository root, register panel routes, tools, presets, the memory and annotation prompt sections, and the per-session runtime-context line; `enableDevRoutes` opens an additional loopback health route. Every registration is owned by a `ctx.effect` disposer, so reload and unload cannot leave a half-registered state.
 2. **Routing.** The user states a request in the `cowork-master` session; master calls `cowork_route`. The plugin selects an existing topic or creates one using the third-layer model fallback and deterministic rules; a topic is a native DSH session (`sessionController.create`) on the `cowork-topic` preset. The result is written to `index.json` as `masterFocusTopicId` / `lastRouteTopicId`.
 3. **Execution.** The topic session does the work in its own session. When isolation is needed it creates a work item: a clone at `.dsh-cowork/workitems/<id>` plus a `cowork/<id>` branch; when it is not needed the work runs in the shared tree. A work-item state moves only from `active`/`reviewing` to `merged` or `abandoned`.
 4. **Review.** The topic calls `cowork_review_request`; the plugin writes `reviews/<topicId>-<requestId>.json`, creates an independent `cowork-reviewer` session (without file-write tools) and hands it the review brief. The verdict returns to the plugin and the topic; `needs_revision`/`reject` enter the inbox or the notice ledger. Before `pass`, `cowork_checkout_merge` refuses to merge.
@@ -50,7 +50,8 @@ All project state lives in `.dsh-cowork/` at the repository root; processes shar
 |---|---|---|
 | New tool or tool parameter | the domain module under [src/tools/](../src/tools/), registered in order by [src/app/tools.ts](../src/app/tools.ts) | `tests/tools/`, [tools/workflow.json](../tools/workflow.json), the matching `subsystems/` page |
 | New panel route or wire field | [src/panel/api-contract.ts](../src/panel/api-contract.ts) and the module that registers the route | [src/client/api.ts](../src/client/api.ts), `tests/panel/`, the contract test |
-| New preset or prompt section | [src/platform/presets.ts](../src/platform/presets.ts) or the matching `*-prompt.ts`, assembled in [src/app/apply.ts](../src/app/apply.ts) | preset/prompt tests, the compatibility range in `package.json` |
+| New preset, prompt section, or runtime context | [src/platform/presets.ts](../src/platform/presets.ts) or the matching `*-prompt.ts` / `*-context.ts`, assembled in [src/app/apply.ts](../src/app/apply.ts) | preset/prompt tests, the compatibility range in `package.json`, the owning `subsystems/` page |
+| New execution-point refusal | a `tools.guard` adapter under [src/platform/](../src/platform/), registered in [src/app/apply.ts](../src/app/apply.ts) | the guard test, [subsystems/context.md](subsystems/context.md), and a negative case that shows the refusal fires |
 | New persisted field or file | [src/store/schema.ts](../src/store/schema.ts), [migration.ts](../src/store/migration.ts) and the sole writer | `tests/store/`, the migration drill, the `subsystems/` page |
 | New visible interface | [src/client/](../src/client/) and the style owner | load [client-ui-write](../.agents/skills/client-ui-write/SKILL.md) first; write `test:browser` evidence |
 | New cross-subsystem behavior | this page | the matching `subsystems/<name>.md`; design intent goes into the current version's `plan/v0.x/design/` |

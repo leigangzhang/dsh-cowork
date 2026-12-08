@@ -38,6 +38,19 @@ export interface ReviewerConfig {
   reclaim: string
 }
 
+/**
+ * Context-pressure caps every session runs against (PLAN-V0.5 K5).
+ *
+ * `docs/agent-teams.md` owns what the two lines mean; this table owns the
+ * numbers the hook reads, so a deployment can move them without a code change.
+ */
+export interface ContextConfig {
+  /** Tokens at which the session should write its handoff and continue fresh. */
+  handoffTokens: number
+  /** Tokens at which `git push`, `gh pr create`, and review dispatch are refused. */
+  stopTokens: number
+}
+
 /** Plugin configuration; every field has a working default. */
 export interface Config {
   /** Repository the plugin writes under; defaults to this plugin's package root. */
@@ -73,6 +86,8 @@ export interface Config {
   isolation: IsolationConfig
   /** Reviewer lifecycle (PLAN §5.4). */
   reviewer: ReviewerConfig
+  /** Context-pressure caps every session runs against (PLAN-V0.5 K5). */
+  context: ContextConfig
 }
 
 /**
@@ -99,6 +114,7 @@ export const CONFIG_DEFAULTS: Readonly<Config> = Object.freeze({
   }),
   isolation: Object.freeze({ provider: DEFAULT_ISOLATION_PROVIDER }),
   reviewer: Object.freeze({ reclaim: DEFAULT_REVIEWER_RECLAIM }),
+  context: Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 }),
 })
 
 const defaults = CONFIG_DEFAULTS
@@ -126,7 +142,35 @@ export const Config: z<Config> = z.object({
   reviewer: z.object({
     reclaim: z.string().default(defaults.reviewer.reclaim),
   }),
+  context: z.object({
+    handoffTokens: z.number().min(1).default(defaults.context.handoffTokens),
+    stopTokens: z.number().min(1).default(defaults.context.stopTokens),
+  }),
 })
+
+/**
+ * The context caps, defaulted and validated as one contract.
+ *
+ * A stop line at or below the handoff line would either never warn or refuse
+ * before the handoff, so the configuration is refused instead of picking a
+ * winner at runtime. The two caps stay one function so the rule has one home.
+ */
+function normalizeContextConfig(context: Partial<ContextConfig> | null | undefined): ContextConfig {
+  const handoffTokens = context?.handoffTokens ?? defaults.context.handoffTokens
+  const stopTokens = context?.stopTokens ?? defaults.context.stopTokens
+  if (
+    !Number.isFinite(handoffTokens)
+    || !Number.isFinite(stopTokens)
+    || handoffTokens <= 0
+    || stopTokens <= handoffTokens
+  ) {
+    throw new Error(
+      `cowork: context.stopTokens (${String(stopTokens)}) must be greater than `
+        + `context.handoffTokens (${String(handoffTokens)}), both positive`,
+    )
+  }
+  return { handoffTokens, stopTokens }
+}
 
 /**
  * Fill every omitted configuration field from {@link CONFIG_DEFAULTS}.
@@ -140,6 +184,7 @@ export function normalizeConfig(
     routing?: Partial<RoutingConfig> | null
     isolation?: Partial<IsolationConfig> | null
     reviewer?: Partial<ReviewerConfig> | null
+    context?: Partial<ContextConfig> | null
   },
 ): Config {
   return {
@@ -164,5 +209,6 @@ export function normalizeConfig(
     reviewer: {
       reclaim: config.reviewer?.reclaim ?? defaults.reviewer.reclaim,
     },
+    context: normalizeContextConfig(config.context),
   }
 }

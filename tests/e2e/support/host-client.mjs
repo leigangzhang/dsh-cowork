@@ -117,6 +117,20 @@ export function createHostClient(host) {
     return remote('session/create', request)
   }
 
+  /**
+   * Set one session's user-owned title through the host Remote API.
+   *
+   * A title is the durable source of a stage id in the runtime-context line, so
+   * a scenario renames a real session instead of writing the line itself.
+   *
+   * @param {string} sessionId Live session id.
+   * @param {string} title New title.
+   * @returns {Promise<{title: string, seq: number}>} The accepted title and event sequence.
+   */
+  async function rename(sessionId, title) {
+    return remote('session/rename', { sessionId, title })
+  }
+
   async function prompt(sessionId, content, mode = 'queue') {
     return remote('session/prompt', {
       requestId: randomUUID(),
@@ -174,6 +188,7 @@ export function createHostClient(host) {
     projectionOf,
     waitIdle,
     createSession,
+    rename,
     prompt,
     promptAndWait,
     panelFetch,
