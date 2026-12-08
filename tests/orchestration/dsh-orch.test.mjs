@@ -14,6 +14,7 @@ import {
   assertPermissionApplied,
   buildPermissionExpression,
   buildPromptRequest,
+  buildRenameRequest,
   runCommand,
 } from '../../scripts/orchestration/dsh-orch.mjs'
 
@@ -72,6 +73,15 @@ test('a permission result must report the requested preset as current', () => {
       return true
     })
   }
+})
+
+test('a rename request carries the session id and the marked title', () => {
+  assert.deepEqual(
+    buildRenameRequest('session-abc', '【执行】C2 fallow 进门禁图 (V0.5)'),
+    { sessionId: 'session-abc', title: '【执行】C2 fallow 进门禁图 (V0.5)' },
+  )
+  assert.throws(() => buildRenameRequest('', 'title'), /sessionId is required/u)
+  assert.throws(() => buildRenameRequest('session-abc', '   '), /title is empty/u)
 })
 
 test('a prompt request carries one queued text block and a stable id', () => {

@@ -14,6 +14,8 @@
  *   node dsh-orch.mjs list    <WS>                   visible sessions
  *   node dsh-orch.mjs inspect <WS> <sessionId> [n]   header + last n event types (default 20)
  *   node dsh-orch.mjs create  <WS> <request.json>    sc.create(request)
+ *   node dsh-orch.mjs rename  <WS> <sessionId> <title>
+ *                                                    sc.rename(request)
  *   node dsh-orch.mjs prompt  <WS> <sessionId> <text-file> [requestId]
  *   node dsh-orch.mjs cancel  <WS> <request.json>    sc.cancel(request)
  *   node dsh-orch.mjs permission <WS> <sessionId> <preset>
@@ -207,6 +209,23 @@ export function buildPromptRequest(input) {
 }
 
 /**
+ * Build the request object for `sc.rename`.
+ *
+ * A dispatcher titles each stage session `【执行】<stage id> …` right after
+ * creation, because the title is the only marker that selects the larger
+ * context cap pair. The stage id stays in the title for the runtime line.
+ *
+ * @param {string} sessionId Target session id.
+ * @param {string} title New title; must carry the stage id and, for a stage session, the marker.
+ * @returns {{sessionId: string, title: string}} Rename request.
+ */
+export function buildRenameRequest(sessionId, title) {
+  if (typeof sessionId !== 'string' || sessionId === '') throw new OrchestrationError('sessionId is required', EXIT.usage)
+  if (typeof title !== 'string' || title.trim() === '') throw new OrchestrationError('title is empty', EXIT.usage)
+  return { sessionId, title }
+}
+
+/**
  * Build the in-host expression for the `permission` command.
  *
  * The host's `permissionPresets` service owns the write path: `apply` records
@@ -389,7 +408,7 @@ function report(error) {
 }
 
 /** The one usage line every missing-command error carries. */
-const COMMANDS = 'commands: targets | where | list | inspect | create | prompt | cancel | permission'
+const COMMANDS = 'commands: targets | where | list | inspect | create | rename | prompt | cancel | permission'
 
 /** Require one positional argument or fail with the command's usage line. */
 function requireArg(args, index, usage) {
@@ -419,6 +438,13 @@ const HANDLERS = Object.freeze({
     const wsUrl = requireArg(args, 0, 'usage: create <WS> <request.json>')
     const requestFile = requireArg(args, 1, 'usage: create <WS> <request.json>')
     return callController(wsUrl, `return await sc.create(${JSON.stringify(readRequestFile(requestFile))})`)
+  },
+  rename(args) {
+    const usage = 'usage: rename <WS> <sessionId> <title>'
+    const wsUrl = requireArg(args, 0, usage)
+    const sessionId = requireArg(args, 1, usage)
+    const title = requireArg(args, 2, usage)
+    return callController(wsUrl, `return await sc.rename(${JSON.stringify(buildRenameRequest(sessionId, title))})`)
   },
   async prompt(args) {
     const usage = 'usage: prompt <WS> <sessionId> <text-file> [requestId]'
