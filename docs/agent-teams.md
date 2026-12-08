@@ -114,6 +114,6 @@ Create a worktree before dispatch, put its path in the task, and require all wor
 
 ## When it fails
 
-- After one honest retry of an identical failure, stop and diagnose with [failure-triage](../.agents/skills/failure-triage/SKILL.md); do not run a third time.
+- After a repeated identical failure, stop and diagnose with [failure-triage](../.agents/skills/failure-triage/SKILL.md); the root hard rule owns the retry limit.
 - A red gate is reported red: name the failing check and what was tried; never disable it, weaken it, or claim green. If the contract cannot be met honestly, amend it and record why.
 - Missing authorization stops the work and produces a question with options; an approval answers only the question asked, not a retry, a wider scope, or a merge.

@@ -1,0 +1,20 @@
+{
+  "version": 7,
+  "record": {
+    "rows": {
+      "title": { "val": "private fixture title" },
+      "tokenUsage": {
+        "val": {
+          "totals": {
+            "uncachedInputTokens": 1000,
+            "outputTokens": 200,
+            "cacheReadTokens": 5000,
+            "cacheWriteTokens": 0
+          }
+        }
+      },
+      "sessionStats": { "val": { "steps": 7 } },
+      "contextPressure": { "val": { "pressureTokens": 3000 } }
+    }
+  }
+}

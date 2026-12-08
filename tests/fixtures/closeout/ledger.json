@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "runId": "fixture-pr",
+  "mode": "pr",
+  "argv": ["pr"],
+  "failFast": true,
+  "identity": {
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "diffSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "porcelain": []
+  },
+  "gates": [],
+  "summary": {
+    "verdict": "passed",
+    "startedAt": "2026-12-07T00:00:00.000Z",
+    "finishedAt": "2026-12-07T00:00:01.234Z",
+    "totalMs": 1234,
+    "queueMs": 0,
+    "criticalPath": ["check"],
+    "resources": { "host": 0, "live": 0 },
+    "passed": ["check", "self-test"],
+    "reused": [],
+    "failed": [],
+    "skipped": [],
+    "notSelected": []
+  },
+  "duplicates": []
+}
