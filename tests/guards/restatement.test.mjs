@@ -1,0 +1,52 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { restatementProblems } from '../../tools/restatement-check.mjs'
+
+/**
+ * The restatement guard.
+ *
+ * Three rules keep reappearing in a second wording: how to choose pre-push
+ * evidence, how often a failing command may be retried, and how secrets and
+ * `.env` are handled. The owner keeps the rule, every other current document
+ * links it, and history (plans, notes, postmortems) is exempt because it records
+ * what was true then. The guard proves each matcher can go red, that the owner
+ * is exempt, that the secret rule is scoped to the orchestration layer, and
+ * that the live current-state tree carries no copy.
+ */
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '../..')
+
+/** The verdict for one synthetic document under its own path. */
+function problemsIn(path, text) {
+  return restatementProblems([{ path, text }]).join('\n')
+}
+
+test('a copied retry count is red and a pointer to the root rule is green', () => {
+  assert.match(problemsIn('docs/agent-teams.md', '命令失败后最多重试两次。\n'), /restates retry-count \(Chinese retry count\)/u)
+  assert.match(problemsIn('docs/agent-teams.md', 'After one honest retry, stop and diagnose.\n'), /restates retry-count \(English retry count\)/u)
+  assert.match(problemsIn('docs/agent-teams.md', '同一命令连续两次相同失败后，检查证据而不是第三次运行。\n'), /restates retry-count/u)
+  assert.deepEqual(restatementProblems([{ path: 'docs/agent-teams.md', text: '失败时按根 AGENTS.md 的重试规则处理。\n' }]), [])
+})
+
+test('a co-located pre-push command list is red and the owning skill is exempt', () => {
+  const block = '先跑 `npm run change-scope -- --base <verified-base>`，再跑 `npm run gates -- pr --base <verified-base>`。\n'
+  assert.match(problemsIn('docs/agent-teams.md', block), /restates pre-push-selection \(change-scope and the pr aggregate in one block\)/u)
+  assert.deepEqual(restatementProblems([{ path: '.agents/skills/pre-push-checks/SKILL.md', text: block }]), [])
+  assert.deepEqual(restatementProblems([{ path: '.agents/orchestration/dispatcher.md', text: '推送前按 pre-push-checks 技能选择证据。\n' }]), [])
+})
+
+test('a copied secret-handling instruction is red only in the orchestration layer', () => {
+  const copy = '不读取或回显 .env、secrets/ 与私钥。\n'
+  assert.match(problemsIn('.agents/orchestration/dispatcher.md', copy), /restates secret-handling \(do not read\/echo \.env\)/u)
+  assert.deepEqual(restatementProblems([{ path: 'docs/agent-teams.md', text: copy }]), [])
+})
+
+test('the CLI prints a PASS for restatement on this tree', () => {
+  const result = spawnSync(process.execPath, ['tools/check-invariants.mjs'], { cwd: root, encoding: 'utf8', timeout: 180_000 })
+  assert.equal(result.error, undefined)
+  assert.match(result.stdout, /^PASS restatement$/m)
+  assert.doesNotMatch(result.stdout, /^FAIL restatement$/m)
+})

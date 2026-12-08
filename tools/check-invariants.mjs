@@ -349,10 +349,19 @@ function standingLinks() {
   return { problems: standingLinkProblems(docs), notes: [] }
 }
 
-/** The `ki-evidence` verdict over the live known-issue table. */
+/**
+ * The `ki-evidence` verdict over the live known-issue table.
+ *
+ * `npm run check:clean` runs the conventions from a copy without `.git`, so the
+ * tracked-path probe is genuinely unavailable there; that is reported as
+ * not-applicable instead of a violation. Every checkout and CI run has git, so
+ * the strict comparison is what normally runs.
+ */
 function kiEvidence() {
   const tracked = trackedPaths()
-  if (tracked === null) return { problems: ['ki-evidence: cannot list git-tracked paths'], notes: [] }
+  if (tracked === null) {
+    return { problems: [], notes: ['ki-evidence: git-tracked paths are unavailable here; committed-evidence check not-applicable'] }
+  }
   return {
     problems: kiEvidenceProblems({
       text: read('docs/KNOWN_ISSUES.md'),
