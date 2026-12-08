@@ -54,8 +54,16 @@ const STAGE_ID = /(?:^|[^A-Za-z0-9])([A-Z]{1,2}\d{1,2})(?![0-9A-Za-z]|\.\d)/u
 /** One shell segment boundary; a `git push` before it is a different command. */
 const SEGMENT_BREAK = /[;&|\n]+/u
 
-/** `git` followed by `push` in one shell segment, quoting already removed. */
-const GIT_PUSH = /\bgit\b[^;&|\n]*\s+push(?:\s|$)/u
+/**
+ * `git` with zero or more global options, then `push` as the subcommand.
+ *
+ * Matching `push` anywhere after `git` refused a checkout or merge of a branch
+ * literally named `push`; anchoring it after the option list keeps a branch name
+ * out of the protected-action set. `-C dir`, `-c key=value`, attached `-cfoo`
+ * forms, and long options are the supported global shapes; the value-taking
+ * long options accept both `--opt value` and `--opt=value`.
+ */
+const GIT_PUSH = /\bgit\b(?:\s+(?:-[Cc]\s+\S+|-[A-Za-z][^\s]*|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|attr-source|config-env)(?:\s+\S+|=\S+)?|--[A-Za-z0-9-]+(?:=\S+)?))*\s+push(?:\s|$)/u
 
 /** `gh pr create` in one shell segment, quoting already removed. */
 const GH_PR_CREATE = /\bgh\b[^;&|\n]*\s+pr\s+create(?:\s|$)/u
@@ -63,8 +71,11 @@ const GH_PR_CREATE = /\bgh\b[^;&|\n]*\s+pr\s+create(?:\s|$)/u
 /** Longest session id the line echoes, in characters. */
 const SESSION_ID_MAX_CHARS = 120
 
-/** Longest quoted or data span the command classifier ignores. */
-const UNQUOTED_DATA = /'[^']*'|"[^"]*"|`[^`]*`/gu
+/** Quoted and backticked spans, replaced with a neutral token before matching. */
+const QUOTED_DATA = /'[^']*'|"[^"]*"|`[^`]*`/gu
+
+/** A shell comment: `#` at a word start, to the end of its line. */
+const SHELL_COMMENT = /(?:^|\s)#[^\n]*/u
 
 /** Model-facing label of each protected action in the denial text. */
 const ACTION_LABELS: Readonly<Record<ProtectedAction, string>> = Object.freeze({
@@ -120,9 +131,20 @@ export function contextLevel(usedTokens: number | undefined, limits: ContextLimi
   return 'normal'
 }
 
-/** Remove quoted spans so a word inside data is not mistaken for a command. */
+/**
+ * Remove quoted spans so a word inside data is not mistaken for a command.
+ *
+ * The span becomes one neutral token rather than nothing, so an option argument
+ * such as `git -C "repo path" push` still has its argument and the subcommand
+ * stays in the anchored position.
+ */
 function withoutQuotedData(command: string): string {
-  return command.replace(UNQUOTED_DATA, ' ')
+  return command.replace(QUOTED_DATA, ' quoted-data ')
+}
+
+/** Strip shell comments before splitting, so `# … ; git push` stays one command. */
+function withoutComments(command: string): string {
+  return command.split('\n').map((line) => line.replace(SHELL_COMMENT, ' ')).join('\n')
 }
 
 /** The protected action one pending tool call would perform, or `null`. */
@@ -132,7 +154,7 @@ export function protectedActionOf(toolName: string, args: unknown): ProtectedAct
   const record = args !== null && typeof args === 'object' ? (args as Record<string, unknown>) : {}
   const command = record.command
   if (typeof command !== 'string') return null
-  const bare = withoutQuotedData(command)
+  const bare = withoutComments(withoutQuotedData(command))
   for (const segment of bare.split(SEGMENT_BREAK)) {
     if (GIT_PUSH.test(segment)) return 'push'
     if (GH_PR_CREATE.test(segment)) return 'pull-request'

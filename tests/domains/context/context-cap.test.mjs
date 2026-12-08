@@ -115,8 +115,14 @@ test('a git push in any shell segment is the push action', () => {
   assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git push' }), 'push')
   assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git push origin main' }), 'push')
   assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git -C /repo push' }), 'push')
+  assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git -C "/repo with space" push' }), 'push')
+  assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git --git-dir=/repo/.git push' }), 'push')
+  assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git --git-dir /repo/.git push' }), 'push')
+  assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git --work-tree /repo push' }), 'push')
+  assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git -c user.name=e2e push' }), 'push')
   assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'cd repo && git push -u origin x' }), 'push')
   assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'gh pr checks 1 && git push' }), 'push')
+  assert.equal(protectedActionOf(BASH_TOOL_NAME, { command: 'git status # note\ngit push' }), 'push')
 })
 
 test('a gh pr create is the pull-request action, with or without flags', () => {
@@ -136,6 +142,12 @@ test('other tools, other commands, and quoted data are not protected', () => {
   assert.equal(protectedActionOf('bash', { command: 'git commit -m "push the fix"' }), null)
   assert.equal(protectedActionOf('bash', { command: "git commit -m 'gh pr create'" }), null)
   assert.equal(protectedActionOf('bash', { command: 'gh pr view 12' }), null)
+  // A branch named `push` is a checkout, not the protected subcommand.
+  assert.equal(protectedActionOf('bash', { command: 'git checkout push' }), null)
+  assert.equal(protectedActionOf('bash', { command: 'git -C /repo merge push' }), null)
+  // Shell comments are data, and a comment can hide the rest of its line.
+  assert.equal(protectedActionOf('bash', { command: 'git commit -m "x" # push later' }), null)
+  assert.equal(protectedActionOf('bash', { command: 'git status # note; git push' }), null)
   assert.equal(protectedActionOf('bash', {}), null)
   assert.equal(protectedActionOf('bash', { command: 42 }), null)
   assert.equal(protectedActionOf('bash', null), null)
