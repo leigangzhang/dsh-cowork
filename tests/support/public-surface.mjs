@@ -74,6 +74,9 @@ export const BUSINESS_TOOL_ORDER = [
   'cowork_artifact_comments',
   'cowork_artifact_reply',
   'cowork_artifact_attach',
+  'cowork_wait',
+  'cowork_approval_list',
+  'cowork_approval_decide',
 ]
 
 /** The business tools as a sorted set (order-insensitive assertions). */
@@ -109,4 +112,6 @@ export const TOOL_DOMAINS = [
     'cowork_artifact_reply',
     'cowork_artifact_attach',
   ]],
+  ['src/tools/wait.ts', ['cowork_wait']],
+  ['src/tools/approval.ts', ['cowork_approval_list', 'cowork_approval_decide']],
 ]

@@ -18,6 +18,8 @@
 | `reviews/` | 每次评审请求的 pending/verdict 记录 | [ReviewRequestRecord](../../src/domains/review/review-request.ts#L121) |
 | `workitems/` | 隔离工作项 clone 与 `cowork/<workItemId>` 分支 | [checkout.ts](../../src/domains/isolation/checkout.ts#L45-L58) |
 | `memory/` | `constraints/decisions/facts` 三份项目记忆 | [memory.ts](../../src/domains/memory/memory.ts) |
+| `gates/heavy-reruns.json` | 每个 heavy 运行 id 的直接重跑次数 | [rerun.mjs](../../tools/gates/rerun.mjs) |
+| `gates/approvals.json` | 一次性审批账本：pending / approved / rejected / consumed | [approvals.ts](../../src/domains/context/approvals.ts) |
 | `.write.lock` | 上述写入共用的项目锁 | [store.ts](../../src/store/project-store.ts#L338) |
 
 ```mermaid
@@ -75,7 +77,7 @@ flowchart TD
 - 上限来自 `config.context.handoffTokens` / `stopTokens`（[config.ts](../../src/app/config.ts)），默认 300,000 / 400,000，是本仓库唯一的事实源；`stopTokens` 必须大于 `handoffTokens`，否则插件启动即失败。
 - 阶段 id 来自会话标题，取标题里第一个 `K5`/`S2` 形状的 token（`V0.5` 这类版本形状不算）；标题里没有就写「未设置」。生产来源是调度会话通过 `sessionController.rename` 设置会话标题。
 - 已用上下文读宿主 `sessionProjections.snapshot` 的 `contextPressure` 视图：优先 `projectedTokens`（下一次请求的预估），回退 `pressureTokens`；宿主未上报时写「未知」。
-- 30 万只提示先写交接、换新会话，动作仍放行；40 万时 [context-cap-guard.ts](../../src/platform/context-cap-guard.ts) 经 `tools.guard` 拒绝 `git push`、`gh pr create` 与 `cowork_review_request`，拒绝文案给出「先写交接、换新会话后重试」。读不到样本或读取抛错时守卫 fail-open 并记日志。
+- 30 万只提示先写交接、换新会话，动作仍放行；40 万时 [context-cap-guard.ts](../../src/platform/context-cap-guard.ts) 经 `tools.guard` 拒绝 `git push`、`gh pr create` 与 `cowork_review_request`，拒绝文案给出「先写交接、换新会话后重试」。读不到样本或读取抛错时守卫 fail-open 并记日志。执行点还叠加了 K6 的四类拒绝，见第 7 节。
 - 边界 299,999 / 300,000 / 399,999 / 400,000 由 [context-cap.test.mjs](../../tests/domains/context/context-cap.test.mjs) 与 [context-cap-guard.test.mjs](../../tests/platform/context-cap-guard.test.mjs) 固定；真实宿主上的行内容与样本变化由 e2e 场景 `runtime-context` 证明。
 
 ## 4. 上下文的上行与下行
@@ -141,3 +143,22 @@ sequenceDiagram
 - **记忆是快照，不是消息**：写入不会通知已存在的会话；下一次 prompt assembly 才生效。
 - **工作项 clone 只含已提交内容**：需要主仓未提交改动或本地依赖时，必须在 clone 内自行处理；隔离成本与读边界见 [KI-1](../KNOWN_ISSUES.md)。
 - **reviewer 的只读不是沙箱**：工具面无 `fs`，但 `bash` 仍可写；只读性靠 preset 与 protocol，重要评审仍应由人复核（[KI-15](../KNOWN_ISSUES.md)）。
+
+## 7. 执行点拦截：等待、审批与只读成员
+
+K6 把这些规则从提示词移到工具执行点。四类拒绝都在 [execution-guard.ts](../../src/platform/execution-guard.ts) 里，按顺序检查；整条守卫 fail-open，读不到信号或自身抛错时记日志放行。
+
+| 规则 | 拒绝对象 | 契约 |
+|---|---|---|
+| 重复被拒 | 同一会话里工具名与规范化参数都与上次被拒请求相同 | PC9 |
+| 等待 | `sleep` 命令、含 sleep 的轮询循环 | PC6 |
+| 直接重跑 | 直接 `gh run rerun` | PC5 |
+| 只读成员 | 委派会话没有 `write`/`edit` 时写文件、`git commit`、`git push` | PC15 |
+
+`cowork_wait`（[wait.ts](../../src/tools/wait.ts)）是等待的替代：`target` 为 `github-run`、`pr-checks` 或 `session-event`，在工具内按 `execution.wait.intervalMs` 轮询，结果或超时作为普通结果返回；`timeoutMs` 默认 60 秒、上限 15 分钟，单次 `gh` 调用 30 秒、输出 4 MiB。GitHub 目标用 `gh run view --json status,conclusion` 与 `gh pr checks --json bucket,…`；会话目标走插件的 `session/event` 订阅。超时是 `state: "timeout"`，不是工具错误。
+
+**一次性审批。** 宿主 `ctx.approval` 只把请求交给发起会话的 answerer，没有跨会话决定 API。插件因此自建 `.dsh-cowork/gates/approvals.json`：`gates heavy:rerun` 第二次重跑前创建 pending 行，调度会话用 `cowork_approval_list` 读、`cowork_approval_decide` 记 `allow-once` 或 `reject`。`allow-once` 绑定 action（`heavy-rerun:<runId>`），由下一次成功尝试消费为 `consumed`；不同运行 id、不同轮次都不共用。审批账本是单调度会话假设，两个调度并发决定同一行时后写覆盖前写。
+
+**重跑计数。** `npm run gates -- heavy:rerun <runId>` 是唯一入口：第一次直接重跑并计数；第二次无审批返回 `approval-required`（exit 3）且不调用 `gh`；同一条命令重试解析到同一 pending 行。计数与审批文件都在 `gates/` 下，CLI 与插件工具共享字段名。
+
+**已知边界。** shell 扫描器只读命令位置并去掉引号，不解释 `bash -c`、命令替换或运行时拼接；它不是沙箱。只读成员的信号是公开 header 加宿主 `tools.schemas(scope)`；旧宿主没有该方法时只拦有可靠信号的情况。审批账本没有跨进程锁，靠原子替换保证不出现半文档。

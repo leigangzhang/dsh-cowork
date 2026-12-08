@@ -31,6 +31,7 @@ import type { AnnotationPromptHost } from '../platform/annotation-prompt.js'
 import { registerRuntimeContext } from '../platform/runtime-context.js'
 import type { RuntimeContextPromptHost } from '../platform/runtime-context.js'
 import { createContextCapGuard } from '../platform/context-cap-guard.js'
+import { installExecutionPoint } from '../platform/execution-wiring.js'
 import type { SessionProjectionsPort } from '../platform/session-context.js'
 import { registerPresets } from '../platform/presets.js'
 import { HIDDEN_PRESET_IDS, hidePresetsFromRoster } from '../platform/preset-visibility.js'
@@ -386,6 +387,16 @@ export function apply(ctx: Context, config: Config): void {
     )
   }
 
+  // K6: the execution guard, the refused-call observer, and the two seams
+  // `cowork_wait` reads. The module owns their effects; `apply` passes them to
+  // the tool dependency bag below. It is installed after the K5 guards so the
+  // earlier denial order stays the one the existing evidence pinned.
+  const executionPoint = installExecutionPoint(
+    ctx,
+    settings.execution,
+    (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+  )
+
   const coworkDeps: CoworkToolDeps = {
     sessionController: assembly.sessionController,
     workspaceRegistry: workspacePorts,
@@ -407,6 +418,12 @@ export function apply(ctx: Context, config: Config): void {
     currentModelRoute: hostCurrentModelRoute(ctx),
     notices: noticeRuntime,
     artifactRuntime: { runtimeFor: (repoPath) => artifactRuntimes.runtimeFor(repoPath) },
+    // K6: the wait tool's two outside inputs and its configured bounds. The
+    // event port is the plugin's own host subscription; the `gh` port is one
+    // bounded spawn per probe.
+    github: executionPoint.github,
+    sessionEvents: executionPoint.sessionEvents,
+    wait: executionPoint.wait,
   }
 
   // M11 panel: four read routes and six write routes over the host connection

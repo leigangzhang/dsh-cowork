@@ -46,6 +46,7 @@ import type {
 import { evaluateTopicLifecycle } from '../domains/topic/topic.js'
 import { ERROR_CODES, failure, readCaller } from './tool-model.js'
 import type { CallerIdentity, JsonValue, ToolFailure } from './tool-model.js'
+import type { GitHubCommandPort, SessionEventPort, WaitSettings } from './wait-ports.js'
 
 /** The third routing layer's settings as the tools receive them (M9.1/M9.2). */
 export interface RoutingSettings {
@@ -120,7 +121,16 @@ export interface CoworkToolDeps {
   notices?: TopicNoticeRuntime
   /** Per-project work-item runtime; absent on embeds without the artifact feature. */
   artifactRuntime?: { runtimeFor(repoPath: string): ArtifactRuntime }
+  /** The `gh` seam for `cowork_wait`; absent makes the wait tool report `wait/unavailable`. */
+  github?: GitHubCommandPort
+  /** The host session-event seam for `cowork_wait`; absent makes the event target unavailable. */
+  sessionEvents?: SessionEventPort
+  /** Injected sleep for `cowork_wait`; defaults to `setTimeout`. */
+  sleep?: (ms: number) => Promise<void>
+  /** Wait bounds and cadence, read from the plugin config by the assembly. */
+  wait?: WaitSettings
 }
+
 
 /** The notice port plus the per-project kick the tools call after a write. */
 export interface TopicNoticeRuntime {

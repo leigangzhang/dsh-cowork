@@ -177,14 +177,19 @@
         "src/platform/preset-visibility.ts",
         "src/platform/presets.ts",
         "src/platform/runtime-context.ts",
+        "src/platform/execution-*.ts",
+        "src/platform/github-command.ts",
         "src/platform/session-*.ts",
         "src/platform/tool-*.ts",
         "src/platform/topic-events.ts",
+        "src/platform/wait-ports.ts",
         "src/platform/workspace-repair.ts",
         "src/panel/api*.ts",
         "src/panel/probe-model.ts",
         "src/dev/panel-probe.ts",
-        "src/tools/project.ts"
+        "src/tools/project.ts",
+        "src/tools/wait.ts",
+        "src/tools/approval.ts"
       ],
       "requiredEnvs": ["default"],
       "source": "docs/plan/v0.2/PLAN.md"

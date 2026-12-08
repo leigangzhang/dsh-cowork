@@ -12,6 +12,7 @@ import { artifactChainId, runArtifactChain } from './artifact-chain.mjs'
 import { artifactRecoveryId, runArtifactRecovery } from './artifact-recovery.mjs'
 import { firstUseId, runFirstUse } from './first-use.mjs'
 import { hostRestartId, runHostRestart } from './host-restart.mjs'
+import { interceptionId, runInterception } from './interception.mjs'
 import { liveArtifactReplyId, runLiveArtifactReply, liveArtifactReplyTimeoutMs } from './live-artifact-reply.mjs'
 import { liveEvalControlFaults, liveEvalControlsId, runLiveEvalControls } from './live-eval-controls.mjs'
 import { liveMasterClaimsId, runLiveMasterClaims, liveMasterClaimsTimeoutMs } from './live-master-claims.mjs'
@@ -39,6 +40,7 @@ export const SCENARIOS = new Map([
   [artifactRecoveryId, { id: artifactRecoveryId, run: runArtifactRecovery }],
   [firstUseId, { id: firstUseId, run: runFirstUse }],
   [hostRestartId, { id: hostRestartId, run: runHostRestart }],
+  [interceptionId, { id: interceptionId, run: runInterception }],
   [liveArtifactReplyId, { id: liveArtifactReplyId, run: runLiveArtifactReply, timeoutMs: liveArtifactReplyTimeoutMs }],
   [liveEvalControlsId, { id: liveEvalControlsId, run: runLiveEvalControls, faults: liveEvalControlFaults }],
   [liveMasterClaimsId, { id: liveMasterClaimsId, run: runLiveMasterClaims, timeoutMs: liveMasterClaimsTimeoutMs }],
