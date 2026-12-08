@@ -110,15 +110,6 @@ function dispatcherExecutionOf(values: Readonly<Record<string, unknown>> | undef
   return isDispatcherExecutionTitle(typeof title === 'string' ? title : undefined)
 }
 
-/** The context pressure the host's token meter reports for one session. */
-export function readUsedTokens(
-  projections: SessionProjectionsPort | undefined,
-  session: SessionContextSession,
-  deps?: SessionContextDeps,
-): number | undefined {
-  return usedTokensOf(readValues(projections, session, deps))
-}
-
 /** Read the pressure, the stage id, and the dispatcher-execution marker from one snapshot. */
 export function readSessionContext(
   projections: SessionProjectionsPort | undefined,

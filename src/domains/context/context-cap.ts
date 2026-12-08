@@ -29,7 +29,7 @@ export interface ContextLimits {
  * dispatcher, an AgentTeam captain or member, a single session — keeps the
  * default caps, and a missing title is never widened.
  */
-export const DISPATCHER_EXECUTION_MARKER = '【执行】'
+const DISPATCHER_EXECUTION_MARKER = '【执行】'
 
 /** Position of one usage sample against the two limits. */
 export type ContextLevel = 'normal' | 'handoff' | 'stop'

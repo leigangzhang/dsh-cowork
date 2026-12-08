@@ -10,11 +10,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import '../support/ts-hook.mjs'
 
-const { readSessionContext, readUsedTokens } = await import(
+const { readSessionContext } = await import(
   '../../src/platform/session-context.ts'
 )
 
 const SESSION = Object.freeze({ id: 'session-abc' })
+
+/** The pressure one reading reports; the reader exposes it through the full reading. */
+function readUsedTokens(projections, session = SESSION, deps) {
+  return readSessionContext(projections, session, deps).usedTokens
+}
 
 /** A projection registry whose snapshot values (or thrower) the test supplies. */
 function projectionsOf(values) {

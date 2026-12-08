@@ -10,7 +10,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BASH_TOOL_NAME,
-  DISPATCHER_EXECUTION_MARKER,
   REVIEW_DISPATCH_TOOL_NAME,
   contextCapDenial,
   contextLevel,
@@ -116,7 +115,6 @@ test('extractStageId reads the stage-shaped token and rejects version shapes', (
 })
 
 test('the 【执行】 title marker selects the larger pair and nothing else does', () => {
-  assert.equal(DISPATCHER_EXECUTION_MARKER, '【执行】')
   assert.equal(isDispatcherExecutionTitle('【执行】C2 fallow 进门禁图 (V0.5)'), true)
   assert.equal(isDispatcherExecutionTitle('C2 fallow 进门禁图 (V0.5)'), false)
   assert.equal(isDispatcherExecutionTitle(''), false)
