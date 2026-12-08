@@ -165,6 +165,20 @@ export const GATES = Object.freeze([
     inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
   }),
+  // The local `code-health` lane reports the same fallow counters the hosted
+  // `code-health` job blocks on. `allowFailure` keeps an inherited baseline or
+  // a new finding from failing a local aggregate; `reuse: 'never'` because the
+  // result depends on the `{base}` ref, which the reuse key does not carry.
+  gate('code-health', '代码健康复杂度（本地报告）', {
+    args: ['run', 'fallow:report', '--', '--base', '{base}'],
+    allowFailure: true,
+    inputs: [
+      '.fallowrc.jsonc', 'tools/fallow-health-baseline.json',
+      'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs',
+      'package.json', 'package-lock.json',
+    ],
+    reuse: 'never',
+  }),
   gate('invariant-delta', '不变量目录回归', {
     args: ['run', 'invariant-delta', '--', '--base', '{base}'],
     // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
@@ -435,6 +449,7 @@ export const MODES = Object.freeze({
     'self-test',
     'invariant-delta',
     'typecheck',
+    'code-health',
     'unit-coverage',
     'build',
     'host-smoke',
@@ -448,6 +463,7 @@ export const MODES = Object.freeze({
     'self-test',
     'invariant-delta',
     'typecheck',
+    'code-health',
     'unit-coverage',
     'build',
     'host-smoke',
