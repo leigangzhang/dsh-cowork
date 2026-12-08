@@ -147,51 +147,79 @@ function isReadOnlyMember(execution: ExecutionGuardExecution, deps: ExecutionGua
   return !WRITE_TOOL_NAMES.some((name) => names.has(name))
 }
 
+/** Record one refusal in the session's repeat memory and return it. */
+function recordRefusal(
+  execution: ExecutionGuardExecution,
+  deps: ExecutionGuardDeps,
+  reason: string,
+): string {
+  const sessionId = sessionIdOf(execution)
+  if (sessionId !== undefined) deps.denied.record(sessionId, execution.name, execution.arguments, reason)
+  return reason
+}
+
+/** The repeat refusal for one call, when the session already had it denied. */
+function repeatRefusal(
+  execution: ExecutionGuardExecution,
+  deps: ExecutionGuardDeps,
+): string | undefined {
+  if (deps.duplicateDenials === false) return undefined
+  const sessionId = sessionIdOf(execution)
+  if (sessionId === undefined) return undefined
+  const previous = deps.denied.find(sessionId, execution.name, execution.arguments)
+  return previous === undefined ? undefined : repeatedDenial(previous.toolName, previous.reason)
+}
+
+/** The wait refusal for one shell command, if it contains a refused wait. */
+function waitRefusal(command: string, deps: ExecutionGuardDeps): string | undefined {
+  if (deps.waitGuard === false) return undefined
+  const finding = waitFindingOfCommand(command)
+  return finding === null ? undefined : waitDenial(finding)
+}
+
+/** The direct-rerun refusal for one shell command, if it bypasses the counter. */
+function rerunRefusal(command: string, deps: ExecutionGuardDeps): string | undefined {
+  if (deps.rerunGuard === false) return undefined
+  return directRerunOfCommand(command) ? directRerunDenial() : undefined
+}
+
+/** The stateless refusal for one bash call; `command` is null for other tools. */
+function commandRefusal(
+  execution: ExecutionGuardExecution,
+  command: string | null,
+  deps: ExecutionGuardDeps,
+): string | undefined {
+  if (execution.name !== BASH_TOOL_NAME || command === null) return undefined
+  return waitRefusal(command, deps) ?? rerunRefusal(command, deps)
+}
+
+/** The read-only member refusal for one call, if the public signal marks it. */
+function memberRefusal(
+  execution: ExecutionGuardExecution,
+  command: string | null,
+  deps: ExecutionGuardDeps,
+): string | undefined {
+  if (deps.readOnlyMembers === false) return undefined
+  if (isReadOnlyMember(execution, deps) !== true) return undefined
+  if (WRITE_TOOL_NAMES.includes(execution.name)) return readOnlyDenial('file-write')
+  if (execution.name !== BASH_TOOL_NAME || command === null) return undefined
+  const write = writeFindingOfCommand(command)
+  return write === null ? undefined : readOnlyDenial(write)
+}
+
 /** Build the synchronous `tools.guard` adapter. */
 export function createExecutionGuard(
   deps: ExecutionGuardDeps,
 ): (execution: ExecutionGuardExecution) => string | undefined {
-  /** Record a refusal for the repeat rule and return the model-facing reason. */
-  const deny = (
-    execution: ExecutionGuardExecution,
-    reason: string,
-  ): string => {
-    const sessionId = sessionIdOf(execution)
-    if (sessionId !== undefined) deps.denied.record(sessionId, execution.name, execution.arguments, reason)
-    return reason
-  }
-
   return (execution) => {
     try {
-      const sessionId = sessionIdOf(execution)
-      if (deps.duplicateDenials !== false && sessionId !== undefined) {
-        const previous = deps.denied.find(sessionId, execution.name, execution.arguments)
-        if (previous !== undefined) return repeatedDenial(previous.toolName, previous.reason)
-      }
-
+      const repeat = repeatRefusal(execution, deps)
+      if (repeat !== undefined) return repeat
       const command = bashCommandOf(execution.name, execution.arguments)
-      if (command !== null) {
-        if (deps.waitGuard !== false) {
-          const wait = waitFindingOfCommand(command)
-          if (wait !== null) return deny(execution, waitDenial(wait))
-        }
-        if (deps.rerunGuard !== false && directRerunOfCommand(command)) {
-          return deny(execution, directRerunDenial())
-        }
-      }
-
-      if (deps.readOnlyMembers !== false) {
-        const readOnly = isReadOnlyMember(execution, deps)
-        if (readOnly === true) {
-          if (WRITE_TOOL_NAMES.includes(execution.name)) {
-            return deny(execution, readOnlyDenial('file-write'))
-          }
-          if (execution.name === BASH_TOOL_NAME && command !== null) {
-            const write = writeFindingOfCommand(command)
-            if (write !== null) return deny(execution, readOnlyDenial(write))
-          }
-        }
-      }
+      const commandReason = commandRefusal(execution, command, deps)
+      if (commandReason !== undefined) return recordRefusal(execution, deps, commandReason)
+      const memberReason = memberRefusal(execution, command, deps)
+      if (memberReason !== undefined) return recordRefusal(execution, deps, memberReason)
       return undefined
     } catch (error) {
       // A throwing guard becomes a failed tool call in the host pipeline; an

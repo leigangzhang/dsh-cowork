@@ -18,7 +18,7 @@
 export const APPROVAL_LEDGER_VERSION = 1
 
 /** Every state one approval can be in; a grant is `approved` until `consumed`. */
-export const APPROVAL_STATES = ['pending', 'approved', 'rejected', 'consumed'] as const
+const APPROVAL_STATES = ['pending', 'approved', 'rejected', 'consumed'] as const
 
 /** One approval state. */
 export type ApprovalState = (typeof APPROVAL_STATES)[number]

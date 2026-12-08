@@ -290,6 +290,46 @@ function report({ since, cwd, stdout }) {
 }
 
 /**
+ * Run one `heavy:rerun` request and map its status to an exit code.
+ *
+ * @param {{runId: string}} parsed Rerun request.
+ * @param {string} cwd Repository root.
+ * @param {(line: string) => void} stdout Line sink.
+ * @param {{rerunSpawn?: Function}} options Test seam.
+ * @returns {number} 0 rerun requested, 3 approval required, 1 refused/failed, 2 usage.
+ */
+function runRerunCommand(parsed, cwd, stdout, options) {
+  const result = runHeavyRerun({
+    repoPath: cwd,
+    runId: parsed.runId,
+    ...(options.rerunSpawn === undefined ? {} : { spawn: options.rerunSpawn }),
+  })
+  stdout(describeHeavyRerun(result))
+  if (result.status === 'rerun') return 0
+  if (result.status === 'approval-required') return 3
+  if (result.status === 'rejected') return 1
+  return result.status === 'error' && /run id must be numeric/u.test(result.message) ? 2 : 1
+}
+
+/**
+ * Run one `report --since` request and map a failure to a usage exit.
+ *
+ * @param {{since: string}} parsed Report request.
+ * @param {string} cwd Repository root.
+ * @param {(line: string) => void} stdout Line sink.
+ * @param {(line: string) => void} stderr Error sink.
+ * @returns {number} Exit code.
+ */
+function runReportCommand(parsed, cwd, stdout, stderr) {
+  try {
+    return report({ since: parsed.since, cwd, stdout })
+  } catch (error) {
+    stderr(`gates: ${error.message}`)
+    return 2
+  }
+}
+
+/**
  * Run the CLI and return its exit code instead of setting it.
  *
  * @param {string[]} argv Arguments after the script path.
@@ -319,26 +359,8 @@ export async function main(argv, options = {}) {
     stderr(`FAIL gates: ${error.message}`)
     return 2
   }
-  if (parsed.command === 'report') {
-    try {
-      return report({ since: parsed.since, cwd, stdout })
-    } catch (error) {
-      stderr(`gates: ${error.message}`)
-      return 2
-    }
-  }
-  if (parsed.command === 'heavy-rerun') {
-    const result = runHeavyRerun({
-      repoPath: cwd,
-      runId: parsed.runId,
-      ...(options.rerunSpawn === undefined ? {} : { spawn: options.rerunSpawn }),
-    })
-    stdout(describeHeavyRerun(result))
-    if (result.status === 'rerun') return 0
-    if (result.status === 'approval-required') return 3
-    if (result.status === 'rejected') return 1
-    return result.status === 'error' && /run id must be numeric/u.test(result.message) ? 2 : 1
-  }
+  if (parsed.command === 'report') return runReportCommand(parsed, cwd, stdout, stderr)
+  if (parsed.command === 'heavy-rerun') return runRerunCommand(parsed, cwd, stdout, options)
   if (!Object.hasOwn(graph.modes, parsed.mode)) {
     stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)
     return 2

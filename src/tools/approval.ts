@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import {
-  APPROVAL_STATES,
   approvalSummary,
   decideApproval,
   emptyApprovalLedger,
@@ -178,6 +177,3 @@ export function registerApprovalTools(ctx: unknown, deps: CoworkToolDeps): Array
 
   return disposers
 }
-
-/** Re-exported for the subsystem page and tests that pin the accepted states. */
-export { APPROVAL_STATES }

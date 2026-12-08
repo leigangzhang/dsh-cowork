@@ -56,6 +56,33 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** The outcome of one probe: settled with a value, or not yet with an optional failure. */
+interface ProbeResult<T> {
+  readonly settled: boolean
+  readonly value?: T
+  readonly error?: string
+}
+
+/** Run one probe, containing its failure as a value. */
+async function probeOnce<T>(probe: () => Promise<T | null> | T | null): Promise<ProbeResult<T>> {
+  try {
+    const value = await probe()
+    return settled(value) ? { settled: true, value } : { settled: false }
+  } catch (error) {
+    return { settled: false, error: describeError(error) }
+  }
+}
+
+/** The closing outcome when the deadline has passed. */
+function deadlineOutcome<T>(attempts: number, elapsedMs: number, error: string | undefined): WaitOutcome<T> {
+  return {
+    state: error === undefined ? 'timeout' : 'error',
+    attempts,
+    elapsedMs,
+    ...(error === undefined ? {} : { error }),
+  }
+}
+
 /**
  * Run one bounded wait.
  *
@@ -76,23 +103,13 @@ export async function waitFor<T>(input: WaitLoopInput<T>): Promise<WaitOutcome<T
       return { state: 'error', attempts, elapsedMs: input.now() - startedAt, error: 'wait exceeded its attempt cap' }
     }
     attempts += 1
-    try {
-      const value = await input.probe()
-      if (settled(value)) {
-        return { state: 'reached', value, attempts, elapsedMs: input.now() - startedAt }
-      }
-    } catch (error) {
-      lastError = describeError(error)
+    const result = await probeOnce(input.probe)
+    if (result.settled) {
+      return { state: 'reached', value: result.value as T, attempts, elapsedMs: input.now() - startedAt }
     }
+    lastError = result.error ?? lastError
     const remaining = startedAt + timeoutMs - input.now()
-    if (remaining <= 0) {
-      return {
-        state: lastError === undefined ? 'timeout' : 'error',
-        attempts,
-        elapsedMs: input.now() - startedAt,
-        ...(lastError === undefined ? {} : { error: lastError }),
-      }
-    }
+    if (remaining <= 0) return deadlineOutcome(attempts, input.now() - startedAt, lastError)
     await input.delay(Math.min(intervalMs, remaining))
   }
 }

@@ -160,6 +160,14 @@ function defaultSpawn(command, args, options) {
   return spawnSync(command, args, options)
 }
 
+/** The message for one non-zero `gh` exit. */
+function ghFailureMessage(runId, result) {
+  const detail = typeof result.stderr === 'string' && result.stderr.trim() !== ''
+    ? result.stderr.trim()
+    : typeof result.stdout === 'string' ? result.stdout.trim() : ''
+  return `gh run rerun ${runId} exited ${String(result.status)}${detail === '' ? '' : `: ${detail}`}`
+}
+
 /** Run `gh run rerun <id>` and report the outcome as a value. */
 function rerunWithGh(runId, spawn) {
   let result
@@ -173,13 +181,60 @@ function rerunWithGh(runId, spawn) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
   if (result.error !== undefined) return { ok: false, message: result.error.message }
-  if (result.status !== 0) {
-    const detail = typeof result.stderr === 'string' && result.stderr.trim() !== ''
-      ? result.stderr.trim()
-      : typeof result.stdout === 'string' ? result.stdout.trim() : ''
-    return { ok: false, message: `gh run rerun ${runId} exited ${String(result.status)}${detail === '' ? '' : `: ${detail}`}` }
-  }
+  if (result.status !== 0) return { ok: false, message: ghFailureMessage(runId, result) }
   return { ok: true, message: (typeof result.stdout === 'string' ? result.stdout : '').trim() }
+}
+
+/**
+ * The approval clearance for one attempt.
+ *
+ * Below the direct limit no approval is involved. Above it the current round's
+ * row decides: a pending/rejected row stops the attempt, an approved row is
+ * spent here (before `gh`) so one grant can never fund two reruns, and a
+ * consumed row opens a new round.
+ */
+function clearanceFor(repoPath, action, reruns, now) {
+  if (reruns < HEAVY_RERUN_DIRECT_LIMIT) return { status: 'ready' }
+  let approval
+  try {
+    approval = requestApproval(repoPath, action, now)
+  } catch (error) {
+    return { status: 'error', message: error instanceof Error ? error.message : String(error) }
+  }
+  if (approval.state === 'approved') {
+    try {
+      consumeApproval(repoPath, approval.id, now)
+    } catch (error) {
+      return { status: 'error', message: error instanceof Error ? error.message : String(error) }
+    }
+    return { status: 'ready' }
+  }
+  return {
+    status: approval.state === 'rejected' ? 'rejected' : 'approval-required',
+    requestId: approval.id,
+  }
+}
+
+/** Run the counted `gh` call and record the new count on success. */
+function rerunAndCount(repoPath, runId, state, reruns, spawn, now) {
+  const gh = rerunWithGh(runId, spawn)
+  if (!gh.ok) {
+    const spent = reruns >= HEAVY_RERUN_DIRECT_LIMIT ? ' (the one-time approval was spent by this attempt)' : ''
+    return { status: 'error', runId, message: `${gh.message}${spent}` }
+  }
+  const next = {
+    ...state,
+    runs: {
+      ...state.runs,
+      [runId]: { reruns: reruns + 1, updatedAt: now().toISOString() },
+    },
+  }
+  try {
+    writeJson(statePath(repoPath, RERUN_STATE_RELATIVE_PATH), next)
+  } catch (error) {
+    return { status: 'error', runId, message: error instanceof Error ? error.message : String(error) }
+  }
+  return { status: 'rerun', runId, reruns: reruns + 1, maxDirect: HEAVY_RERUN_DIRECT_LIMIT }
 }
 
 /**
@@ -205,52 +260,13 @@ export function runHeavyRerun(options) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error) }
   }
   const reruns = rerunCount(state, runId)
-  const action = actionForRun(runId)
-
-  if (reruns >= HEAVY_RERUN_DIRECT_LIMIT) {
-    let approval
-    try {
-      approval = requestApproval(repoPath, action, now)
-    } catch (error) {
-      return { status: 'error', message: error instanceof Error ? error.message : String(error) }
-    }
-    if (approval.state === 'pending') {
-      return { status: 'approval-required', runId, requestId: approval.id, reruns }
-    }
-    if (approval.state === 'rejected') {
-      return { status: 'rejected', runId, requestId: approval.id, reruns }
-    }
-    if (approval.state !== 'approved') {
-      return { status: 'approval-required', runId, requestId: approval.id, reruns }
-    }
-    try {
-      consumeApproval(repoPath, approval.id, now)
-    } catch (error) {
-      return { status: 'error', message: error instanceof Error ? error.message : String(error) }
-    }
+  const clearance = clearanceFor(repoPath, actionForRun(runId), reruns, now)
+  if (clearance.status !== 'ready') {
+    return clearance.status === 'error'
+      ? clearance
+      : { ...clearance, runId, reruns }
   }
-
-  const gh = rerunWithGh(runId, spawn)
-  if (!gh.ok) {
-    return {
-      status: 'error',
-      runId,
-      message: `${gh.message}${reruns >= HEAVY_RERUN_DIRECT_LIMIT ? ' (the one-time approval was spent by this attempt)' : ''}`,
-    }
-  }
-  const next = {
-    ...state,
-    runs: {
-      ...state.runs,
-      [runId]: { reruns: reruns + 1, updatedAt: now().toISOString() },
-    },
-  }
-  try {
-    writeJson(statePath(repoPath, RERUN_STATE_RELATIVE_PATH), next)
-  } catch (error) {
-    return { status: 'error', runId, message: error instanceof Error ? error.message : String(error) }
-  }
-  return { status: 'rerun', runId, reruns: reruns + 1, maxDirect: HEAVY_RERUN_DIRECT_LIMIT }
+  return rerunAndCount(repoPath, runId, state, reruns, spawn, now)
 }
 
 /** Render one result for the CLI's human output. */

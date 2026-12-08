@@ -91,6 +91,81 @@ function payloadOf(result) {
   }
 }
 
+/** Assert the tool calls reached the registry in the scripted order. */
+function checkToolOrder(ctx, results) {
+  ctx.check('the turn recorded seven tool results', results.length === 7, String(results.length))
+  const names = results.map((result) => result.toolName)
+  ctx.check(
+    'the tool calls reached the real registry in order',
+    JSON.stringify(names) === JSON.stringify([
+      'bash', 'bash', 'bash', 'cowork_wait', 'cowork_approval_list', 'cowork_approval_decide', 'cowork_approval_decide',
+    ]),
+    JSON.stringify(names),
+  )
+}
+
+/** The refused sleep outcome. */
+function checkSleepRefused(ctx, result) {
+  ctx.check('the sleep command is refused', result?.isError === true, String(result?.text))
+  ctx.check('the refusal names the wait alternative', String(result?.text).includes('cowork_wait'), String(result?.text))
+}
+
+/** The allowed quoted-sleep outcome. */
+function checkQuotedAllowed(ctx, result) {
+  ctx.check('quoted sleep data is allowed through', result?.isError === false, String(result?.text))
+}
+
+/** The refused direct-rerun outcome. */
+function checkRerunRefused(ctx, result) {
+  ctx.check('a direct gh run rerun is refused', result?.isError === true, String(result?.text))
+  ctx.check('the rerun refusal names the counted subcommand', String(result?.text).includes('heavy:rerun'), String(result?.text))
+}
+
+/** Assert the three shell outcomes: refused sleep, allowed quoted data, refused direct rerun. */
+function checkShellRules(ctx, results) {
+  checkSleepRefused(ctx, results[0])
+  checkQuotedAllowed(ctx, results[1])
+  checkRerunRefused(ctx, results[2])
+}
+
+/** Assert the bounded wait result. */
+function checkWait(ctx, result) {
+  const payload = payloadOf(result)
+  ctx.check('cowork_wait is registered and returns a bounded result', payload?.ok === true, String(result?.text))
+  ctx.check('the wait ended as a timeout inside its bound', payload?.state === 'timeout', String(result?.text))
+  ctx.check('the wait reported its budget', payload?.timeoutMs === WAIT_TIMEOUT_MS, String(result?.text))
+}
+
+/** The list half of the dispatcher protocol. */
+function checkApprovalList(ctx, result) {
+  const listed = payloadOf(result)
+  ctx.check('the dispatcher can list the pending approval', listed?.ok === true && listed?.count === 1, String(result?.text))
+  ctx.check('the listed approval is the seeded row', listed?.approvals?.[0]?.id === APPROVAL_ID, String(result?.text))
+}
+
+/** The decision half of the dispatcher protocol. */
+function checkApprovalDecision(ctx, result) {
+  const decided = payloadOf(result)
+  ctx.check('allow-once records the grant', decided?.ok === true && decided?.approval?.state === 'approved', String(result?.text))
+}
+
+/** The one-use half of the dispatcher protocol. */
+function checkApprovalReuse(ctx, result) {
+  const repeated = payloadOf(result)
+  ctx.check(
+    'the same approval cannot be decided twice',
+    repeated?.ok === false && repeated?.error?.code === 'approval/already-decided',
+    String(result?.text),
+  )
+}
+
+/** Assert the list/decide/repeat approval results. */
+function checkApprovals(ctx, listResult, decideResult, repeatedResult) {
+  checkApprovalList(ctx, listResult)
+  checkApprovalDecision(ctx, decideResult)
+  checkApprovalReuse(ctx, repeatedResult)
+}
+
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runInterception(ctx) {
   await seedApproval(ctx.fixture.path)
@@ -111,44 +186,8 @@ export async function runInterception(ctx) {
 
   const calls = ctx.model.calls.slice(sinceIndex).filter((call) => call.sessionId === sessionId)
   const results = toolResultsOf(calls)
-  ctx.check('the turn recorded seven tool results', results.length === 7, String(results.length))
-
-  const byName = results.map((result) => result.toolName)
-  ctx.check(
-    'the tool calls reached the real registry in order',
-    JSON.stringify(byName) === JSON.stringify([
-      'bash', 'bash', 'bash', 'cowork_wait', 'cowork_approval_list', 'cowork_approval_decide', 'cowork_approval_decide',
-    ]),
-    JSON.stringify(byName),
-  )
-
-  const sleepResult = results[0]
-  ctx.check('the sleep command is refused', sleepResult?.isError === true, String(sleepResult?.isError))
-  ctx.check('the refusal names the wait alternative', String(sleepResult?.text).includes('cowork_wait'), String(sleepResult?.text))
-
-  const quoted = results[1]
-  ctx.check('quoted sleep data is allowed through', quoted?.isError === false, String(quoted?.text))
-
-  const rerun = results[2]
-  ctx.check('a direct gh run rerun is refused', rerun?.isError === true, String(rerun?.isError))
-  ctx.check('the rerun refusal names the counted subcommand', String(rerun?.text).includes('heavy:rerun'), String(rerun?.text))
-
-  const waitPayload = payloadOf(results[3] ?? {})
-  ctx.check('cowork_wait is registered and returns a bounded result', waitPayload?.ok === true, String(results[3]?.text))
-  ctx.check('the wait ended as a timeout inside its bound', waitPayload?.state === 'timeout', String(results[3]?.text))
-  ctx.check('the wait reported its budget', waitPayload?.timeoutMs === WAIT_TIMEOUT_MS, String(results[3]?.text))
-
-  const listed = payloadOf(results[4] ?? {})
-  ctx.check('the dispatcher can list the pending approval', listed?.ok === true && listed?.count === 1, String(results[4]?.text))
-  ctx.check('the listed approval is the seeded row', listed?.approvals?.[0]?.id === APPROVAL_ID, String(results[4]?.text))
-
-  const decided = payloadOf(results[5] ?? {})
-  ctx.check('allow-once records the grant', decided?.ok === true && decided?.approval?.state === 'approved', String(results[5]?.text))
-
-  const repeated = payloadOf(results[6] ?? {})
-  ctx.check(
-    'the same approval cannot be decided twice',
-    repeated?.ok === false && repeated?.error?.code === 'approval/already-decided',
-    String(results[6]?.text),
-  )
+  checkToolOrder(ctx, results)
+  checkShellRules(ctx, results)
+  checkWait(ctx, results[3])
+  checkApprovals(ctx, results[4], results[5], results[6])
 }

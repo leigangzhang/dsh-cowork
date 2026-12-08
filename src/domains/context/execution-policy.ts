@@ -91,6 +91,95 @@ function commandVerb(words: readonly string[]): string | undefined {
   return undefined
 }
 
+/** Mutable state of one shell scan; one object avoids a six-argument helper chain. */
+interface ShellScan {
+  readonly command: string
+  index: number
+  words: string[]
+  segments: ShellSegment[]
+  word: string
+  inWord: boolean
+  quote: '"' | "'" | '`' | null
+}
+
+/** Finish the current word when one is open. */
+function pushWord(state: ShellScan): void {
+  if (!state.inWord) return
+  state.words.push(state.word)
+  state.word = ''
+  state.inWord = false
+}
+
+/** Finish the current segment when it has any word. */
+function pushSegment(state: ShellScan): void {
+  pushWord(state)
+  if (state.words.length > 0) state.segments.push({ words: state.words })
+  state.words = []
+}
+
+/** Consume one character inside an open quote; false when no quote is open. */
+function scanInsideQuote(state: ShellScan): boolean {
+  if (state.quote === null) return false
+  const char = state.command[state.index] as string
+  if (char === state.quote) {
+    state.quote = null
+    return true
+  }
+  if (state.quote === '"' && char === '\\' && state.index + 1 < state.command.length) {
+    state.index += 1
+    state.word += state.command[state.index]
+    state.inWord = true
+    return true
+  }
+  state.word += char
+  state.inWord = true
+  return true
+}
+
+/** Consume a backslash escape outside quotes; false when the next character is not one. */
+function scanEscape(state: ShellScan): boolean {
+  if (state.command[state.index] !== '\\' || state.index + 1 >= state.command.length) return false
+  state.index += 1
+  state.word += state.command[state.index]
+  state.inWord = true
+  return true
+}
+
+/** Open one quote; false for any other character. */
+function scanQuoteOpen(state: ShellScan): boolean {
+  const char = state.command[state.index]
+  if (char !== '"' && char !== "'" && char !== '`') return false
+  state.quote = char
+  state.inWord = true
+  return true
+}
+
+/** Skip a comment to the end of its line; false when this character does not start one. */
+function scanComment(state: ShellScan): boolean {
+  if (state.command[state.index] !== '#' || state.inWord) return false
+  while (state.index + 1 < state.command.length && state.command[state.index + 1] !== '\n') state.index += 1
+  return true
+}
+
+/** End a segment at a shell operator; false for any other character. */
+function scanBoundary(state: ShellScan): boolean {
+  const char = state.command[state.index]
+  if (char !== '\n' && char !== ';' && char !== '|' && char !== '&') return false
+  pushSegment(state)
+  return true
+}
+
+/** Add one ordinary character to the current word. */
+function scanLiteral(state: ShellScan): void {
+  const char = state.command[state.index] as string
+  if (char === ' ' || char === '\t' || char === '\r') {
+    pushWord(state)
+    return
+  }
+  state.word += char
+  state.inWord = true
+}
+
 /**
  * Split one shell command into segments of unquoted words.
  *
@@ -99,71 +188,19 @@ function commandVerb(words: readonly string[]): string | undefined {
  * newline. `&&`, `||`, `|`, `;`, `&`, and newline all start a new command.
  */
 export function shellSegments(command: string): ShellSegment[] {
-  const segments: ShellSegment[] = []
-  let words: string[] = []
-  let word = ''
-  let inWord = false
-  let quote: '"' | "'" | '`' | null = null
-
-  const pushWord = (): void => {
-    if (!inWord) return
-    words.push(word)
-    word = ''
-    inWord = false
+  const state: ShellScan = { command, index: 0, words: [], segments: [], word: '', inWord: false, quote: null }
+  while (state.index < command.length) {
+    if (scanInsideQuote(state) || scanEscape(state) || scanQuoteOpen(state) || scanComment(state) || scanBoundary(state)) {
+      state.index += 1
+      continue
+    }
+    scanLiteral(state)
+    state.index += 1
   }
-  const pushSegment = (): void => {
-    pushWord()
-    if (words.length > 0) segments.push({ words })
-    words = []
-  }
-
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index] as string
-    if (quote !== null) {
-      if (char === quote) {
-        quote = null
-        continue
-      }
-      if (quote === '"' && char === '\\' && index + 1 < command.length) {
-        index += 1
-        word += command[index]
-        inWord = true
-        continue
-      }
-      word += char
-      inWord = true
-      continue
-    }
-    if (char === '\\' && index + 1 < command.length) {
-      index += 1
-      word += command[index]
-      inWord = true
-      continue
-    }
-    if (char === '"' || char === "'" || char === '`') {
-      quote = char
-      inWord = true
-      continue
-    }
-    if (char === '#' && !inWord) {
-      while (index + 1 < command.length && command[index + 1] !== '\n') index += 1
-      continue
-    }
-    if (char === '\n' || char === ';' || char === '|' || char === '&') {
-      pushSegment()
-      continue
-    }
-    if (char === ' ' || char === '\t' || char === '\r') {
-      pushWord()
-      continue
-    }
-    word += char
-    inWord = true
-  }
-  pushSegment()
+  pushSegment(state)
   // A trailing backslash or quote makes the scan ambiguous; the words seen so
   // far still stand, and an unknown command stays allowed.
-  return segments
+  return state.segments
 }
 
 /** Whether a compound command contains a shell loop construct. */
@@ -212,29 +249,30 @@ export function directRerunOfCommand(command: string): boolean {
   return shellSegments(command).some(runsGhRerun)
 }
 
-/** The first `git` subcommand of one segment, skipping global options. */
-function gitSubcommand(segment: ShellSegment): string | undefined {
-  const words = segment.words
-  const at = words.findIndex((word) => basename(word) === 'git')
-  if (at < 0) return undefined
-  let index = at + 1
+/**
+ * The index of the first non-option word, skipping the global options `git`
+ * accepts before its subcommand. A value-taking long option consumes its value;
+ * a short option is assumed to stand alone unless it is `-C`/`-c`.
+ */
+function skipGitOptions(words: readonly string[], start: number): number {
+  let index = start
   while (index < words.length) {
     const word = words[index] as string
+    if (!word.startsWith('-') || word.length === 1) return index
     if (word.startsWith('--')) {
-      if (word.includes('=') || !GIT_VALUE_OPTIONS.has(word)) {
-        index += 1
-      } else {
-        index += 2
-      }
+      index += word.includes('=') || !GIT_VALUE_OPTIONS.has(word) ? 1 : 2
       continue
     }
-    if (word.startsWith('-') && word.length > 1) {
-      index += word === '-C' || word === '-c' ? 2 : 1
-      continue
-    }
-    return word
+    index += word === '-C' || word === '-c' ? 2 : 1
   }
-  return undefined
+  return index
+}
+
+/** The first `git` subcommand of one segment, skipping global options. */
+function gitSubcommand(segment: ShellSegment): string | undefined {
+  const at = segment.words.findIndex((word) => basename(word) === 'git')
+  if (at < 0) return undefined
+  return segment.words[skipGitOptions(segment.words, at + 1)]
 }
 
 /** A redirection in one segment that writes a file. */

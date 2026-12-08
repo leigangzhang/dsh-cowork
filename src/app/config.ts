@@ -222,22 +222,26 @@ function normalizeContextConfig(context: Partial<ContextConfig> | null | undefin
   return { handoffTokens, stopTokens }
 }
 
+/** Fill one wait block from the single defaults table. */
+function waitConfigOf(
+  wait: Partial<WaitConfig> | null | undefined,
+): WaitConfig {
+  return {
+    defaultTimeoutMs: wait?.defaultTimeoutMs ?? defaults.execution.wait.defaultTimeoutMs,
+    maxTimeoutMs: wait?.maxTimeoutMs ?? defaults.execution.wait.maxTimeoutMs,
+    intervalMs: wait?.intervalMs ?? defaults.execution.wait.intervalMs,
+    commandTimeoutMs: wait?.commandTimeoutMs ?? defaults.execution.wait.commandTimeoutMs,
+  }
+}
+
 /**
- * The execution settings, defaulted and validated as one contract.
+ * Refuse a wait window that cannot be satisfied.
  *
  * A maximum below the default would make the documented default unreachable,
  * and a zero-length interval would turn the wait into a busy loop; both are
  * configuration errors, refused at startup instead of picked apart at runtime.
  */
-function normalizeExecutionConfig(
-  execution: Partial<ExecutionConfig> & { wait?: Partial<WaitConfig> | null } | null | undefined,
-): ExecutionConfig {
-  const wait = {
-    defaultTimeoutMs: execution?.wait?.defaultTimeoutMs ?? defaults.execution.wait.defaultTimeoutMs,
-    maxTimeoutMs: execution?.wait?.maxTimeoutMs ?? defaults.execution.wait.maxTimeoutMs,
-    intervalMs: execution?.wait?.intervalMs ?? defaults.execution.wait.intervalMs,
-    commandTimeoutMs: execution?.wait?.commandTimeoutMs ?? defaults.execution.wait.commandTimeoutMs,
-  }
+function assertWaitWindow(wait: WaitConfig): void {
   if (!Number.isFinite(wait.maxTimeoutMs) || wait.maxTimeoutMs < wait.defaultTimeoutMs || wait.defaultTimeoutMs < 1_000) {
     throw new Error(
       `cowork: execution.wait.maxTimeoutMs (${String(wait.maxTimeoutMs)}) must be at least `
@@ -250,6 +254,14 @@ function normalizeExecutionConfig(
   if (!Number.isFinite(wait.commandTimeoutMs) || wait.commandTimeoutMs < 1_000) {
     throw new Error(`cowork: execution.wait.commandTimeoutMs (${String(wait.commandTimeoutMs)}) must be at least 1000`)
   }
+}
+
+/** The execution settings, defaulted and validated as one contract. */
+function normalizeExecutionConfig(
+  execution: (Partial<ExecutionConfig> & { wait?: Partial<WaitConfig> | null }) | null | undefined,
+): ExecutionConfig {
+  const wait = waitConfigOf(execution?.wait)
+  assertWaitWindow(wait)
   return {
     guard: execution?.guard ?? defaults.execution.guard,
     duplicateDenials: execution?.duplicateDenials ?? defaults.execution.duplicateDenials,
