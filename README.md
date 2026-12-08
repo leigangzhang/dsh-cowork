@@ -22,7 +22,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 主题按阻塞 / 运行中 / 空闲 / 已解决分组。
 - 点击主题卡进入对应会话；`⋯` 菜单提供归档或恢复。
 
-<img src="docs/plan/v0.2/design/topic/assets/topic-demo.png" alt="主会话左侧展示事件记录，右侧主题列表按阻塞、运行中、空闲、已解决分组" width="760">
+<img src="docs/assets/topic-demo.png" alt="主会话左侧展示事件记录，右侧主题列表按阻塞、运行中、空闲、已解决分组" width="760">
 
 *图 1：主题页设计演示。左侧是会话记录，右侧主题列表负责导航和状态概览。*
 
@@ -34,7 +34,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - 自动评审结果只是会话记录，不混进“需要你处理”的计数。
 - 宽侧栏显示主题列表和收件箱；窄侧栏改为面板内全宽收件箱。
 
-<img src="docs/plan/v0.2/design/inbox/assets/topic-reminder-demo.png" alt="主题列表右侧的请求收件箱，包含待审核、待审批、待确认请求和对应行动按钮" width="760">
+<img src="docs/assets/topic-reminder-demo.png" alt="主题列表右侧的请求收件箱，包含待审核、待审批、待确认请求和对应行动按钮" width="760">
 
 *图 2：收件箱设计演示。待处理请求和主题上下文放在同一屏，减少切换。*
 
@@ -55,7 +55,7 @@ dsh-cowork 把“提出需求 → 分派主题 → 隔离执行 → 独立评审
 - HTML 页面支持静态和交互沙箱预览。
 - 查看器在会话区的「Cowork」标签打开，可以随时切回对话。
 
-<img src="docs/plan/v0.2/design/work-item/assets/work-item-demo.png" alt="工作项查看器展示 Markdown 正文、批注栏、附件和右侧工作项列表" width="760">
+<img src="docs/assets/work-item-demo.png" alt="工作项查看器展示 Markdown 正文、批注栏、附件和右侧工作项列表" width="760">
 
 *图 3：工作项查看器设计演示。正文、批注、附件和版本信息在同一个工作区里。*
 

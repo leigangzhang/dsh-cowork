@@ -14,26 +14,22 @@ import {
 } from '../../scripts/dev/session-cost.mjs'
 
 function projection({ input, output, cacheRead, cacheWrite = 0, steps, pressure, title = 'private title' }) {
-  return {
-    version: 7,
-    record: {
-      rows: {
-        title: { val: title },
-        tokenUsage: {
-          val: {
-            totals: {
-              uncachedInputTokens: input,
-              outputTokens: output,
-              cacheReadTokens: cacheRead,
-              cacheWriteTokens: cacheWrite,
-            },
-          },
+  const rows = {
+    title: { val: title },
+    tokenUsage: {
+      val: {
+        totals: {
+          uncachedInputTokens: input,
+          outputTokens: output,
+          cacheReadTokens: cacheRead,
+          cacheWriteTokens: cacheWrite,
         },
-        sessionStats: { val: { steps } },
-        contextPressure: { val: { pressureTokens: pressure } },
       },
     },
+    contextPressure: { val: { pressureTokens: pressure } },
   }
+  if (steps !== undefined) rows.sessionStats = { val: { steps } }
+  return { version: 7, record: { rows } }
 }
 
 async function fixture() {
@@ -135,6 +131,55 @@ test('session cost rejects unsafe ids and invalid modes', () => {
   assert.throws(() => readSessionCost('../escape', '/tmp'), /invalid session id/)
   assert.throws(() => resolveSessionIds({}, {}), /choose exactly one of --team or --session/)
   assert.throws(() => resolveSessionIds({ team: 'x', session: ['x'] }, {}), /choose exactly one of --team or --session/)
+})
+
+test('a headless session without sessionStats still reports tokens and marks steps missing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cowork-session-cost-headless-'))
+  const cache = join(root, 'cache')
+  await mkdir(cache, { recursive: true })
+  try {
+    await writeFile(join(cache, 'session-headless.json'), `${JSON.stringify(projection({
+      input: 384,
+      output: 133,
+      cacheRead: 16128,
+      pressure: 8328,
+      title: 'private headless title',
+    }))}\n`, 'utf8')
+    const row = readSessionCost('session-headless', cache)
+    assert.deepEqual(row, {
+      id: 'session-headless',
+      missing: false,
+      tokens: 16645,
+      steps: null,
+      avgContextTokens: null,
+      contextPressureTokens: 8328,
+    })
+    const summary = summarizeCosts([row])
+    assert.equal(summary.totalTokens, 16645)
+    assert.equal(summary.totalSteps, 0)
+    assert.equal(summary.stepsMissing, 1)
+    assert.equal(summary.avgContextTokens, null)
+    const report = formatCostReport(summary)
+    assert.match(report, /session=session-headless tokens=16645 steps=missing avgContextTokens=missing contextPressureTokens=8328/u)
+    assert.match(report, /total tokens=16645 steps=missing avgContextTokens=missing missing=0 stepsMissing=1/u)
+    assert.doesNotMatch(report, /private headless title|Users\/|\.json/u)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a corrupt sessionStats row stays an error instead of becoming missing steps', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cowork-session-cost-corrupt-'))
+  const cache = join(root, 'cache')
+  await mkdir(cache, { recursive: true })
+  try {
+    const document = projection({ input: 1, output: 1, cacheRead: 1, steps: 1, pressure: 1 })
+    document.record.rows.sessionStats = { val: { steps: -1 } }
+    await writeFile(join(cache, 'session-corrupt.json'), `${JSON.stringify(document)}\n`, 'utf8')
+    assert.throws(() => readSessionCost('session-corrupt', cache), /invalid sessionStats\.steps/u)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('DSH_PROJCACHE_DIR overrides the default projection directory', () => {

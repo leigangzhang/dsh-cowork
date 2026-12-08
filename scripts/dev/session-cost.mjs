@@ -12,6 +12,13 @@
  * session file is reported as `missing`; it is never counted as zero. A team
  * member without a session id is reported as `not-started <name>` and does not
  * contribute to the totals.
+ *
+ * A headless DSH run loads the base bundle without the `sessionStats`
+ * projection, so its cache row has token usage and context pressure but no step
+ * count. That absence is reported as `steps=missing` (never as zero); the token
+ * totals remain complete, and the average context is left `missing` when any
+ * counted session lacks steps. A present-but-malformed `sessionStats` row is
+ * still an error: absence and corruption are different facts.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -180,15 +187,20 @@ function tokenTotals(id, rows) {
 }
 
 /**
- * The validated session step count.
+ * The validated session step count, or `null` when the projection has none.
+ *
+ * `sessionStats` is registered by the web-app bundle; a headless run loads only
+ * the base bundle, so the row is absent rather than corrupt. Absence is null;
+ * a present row with an invalid count is still an error.
  *
  * @param {string} id Session id.
  * @param {any} rows Parsed `record.rows`.
- * @returns {number} Session steps.
+ * @returns {number|null} Session steps.
  */
 function sessionStepCount(id, rows) {
+  if (rows.sessionStats === undefined) return null
   const steps = rows.sessionStats?.val?.steps
-  if (!Number.isSafeInteger(steps) || steps < 0) throw new Error(`projection for ${id} has no valid sessionStats.steps`)
+  if (!Number.isSafeInteger(steps) || steps < 0) throw new Error(`projection for ${id} has an invalid sessionStats.steps`)
   return steps
 }
 
@@ -213,7 +225,7 @@ function contextPressure(id, rows) {
  *
  * @param {string} id Session id.
  * @param {string} cacheDir Projection-cache directory.
- * @returns {{id: string, missing: boolean, tokens?: number, steps?: number, avgContextTokens?: number|null, contextPressureTokens?: number|null}} Cost row.
+ * @returns {{id: string, missing: boolean, tokens?: number, steps?: number|null, avgContextTokens?: number|null, contextPressureTokens?: number|null}} Cost row.
  */
 export function readSessionCost(id, cacheDir) {
   safeSessionId(id)
@@ -229,29 +241,34 @@ export function readSessionCost(id, cacheDir) {
     missing: false,
     tokens,
     steps,
-    avgContextTokens: steps === 0 ? null : Math.round(tokens / steps),
+    avgContextTokens: steps === null || steps === 0 ? null : Math.round(tokens / steps),
     contextPressureTokens: pressure,
   }
 }
 
 /**
  * Combine cost rows into the pasteable total. Only present sessions contribute
- * to totals; the missing ids are returned separately.
+ * to totals; the missing ids are returned separately. `stepsMissing` counts
+ * present sessions whose projection carries no step count, and a partial step
+ * set leaves `avgContextTokens` unknown instead of silently averaging an
+ * incomplete denominator.
  *
- * @param {Array<{id: string, missing: boolean, tokens?: number, steps?: number, avgContextTokens?: number|null, contextPressureTokens?: number|null}>} rows Cost rows.
+ * @param {Array<{id: string, missing: boolean, tokens?: number, steps?: number|null, avgContextTokens?: number|null, contextPressureTokens?: number|null}>} rows Cost rows.
  * @param {string[]} [notStarted] Member names whose session never started.
- * @returns {{sessions: object[], notStarted: string[], totalTokens: number, totalSteps: number, avgContextTokens: number|null, missing: string[]}} Summary.
+ * @returns {{sessions: object[], notStarted: string[], totalTokens: number, totalSteps: number, stepsMissing: number, avgContextTokens: number|null, missing: string[]}} Summary.
  */
 export function summarizeCosts(rows, notStarted = []) {
   const present = rows.filter((row) => row.missing !== true)
   const totalTokens = present.reduce((sum, row) => sum + (row.tokens ?? 0), 0)
   const totalSteps = present.reduce((sum, row) => sum + (row.steps ?? 0), 0)
+  const stepsMissing = present.filter((row) => row.steps === null).length
   return {
     sessions: rows,
     notStarted,
     totalTokens,
     totalSteps,
-    avgContextTokens: totalSteps === 0 ? null : Math.round(totalTokens / totalSteps),
+    stepsMissing,
+    avgContextTokens: stepsMissing > 0 || totalSteps === 0 ? null : Math.round(totalTokens / totalSteps),
     missing: rows.filter((row) => row.missing === true).map((row) => row.id),
   }
 }
@@ -266,9 +283,10 @@ export function summarizeCosts(rows, notStarted = []) {
 export function formatCostReport(summary) {
   const lines = summary.sessions.map((row) => row.missing === true
     ? `session=${row.id} missing`
-    : `session=${row.id} tokens=${String(row.tokens)} steps=${String(row.steps)} avgContextTokens=${row.avgContextTokens === null ? 'missing' : String(row.avgContextTokens)} contextPressureTokens=${String(row.contextPressureTokens)}`)
+    : `session=${row.id} tokens=${String(row.tokens)} steps=${row.steps === null ? 'missing' : String(row.steps)} avgContextTokens=${row.avgContextTokens === null ? 'missing' : String(row.avgContextTokens)} contextPressureTokens=${String(row.contextPressureTokens)}`)
   for (const name of summary.notStarted) lines.push(`not-started ${name}`)
-  lines.push(`total tokens=${String(summary.totalTokens)} steps=${String(summary.totalSteps)} avgContextTokens=${summary.avgContextTokens === null ? 'missing' : String(summary.avgContextTokens)} missing=${String(summary.missing.length)}`)
+  const stepsMissing = summary.stepsMissing ?? 0
+  lines.push(`total tokens=${String(summary.totalTokens)} steps=${stepsMissing > 0 ? 'missing' : String(summary.totalSteps)} avgContextTokens=${summary.avgContextTokens === null ? 'missing' : String(summary.avgContextTokens)} missing=${String(summary.missing.length)}${stepsMissing > 0 ? ` stepsMissing=${String(stepsMissing)}` : ''}`)
   return `${lines.join('\n')}\n`
 }
 

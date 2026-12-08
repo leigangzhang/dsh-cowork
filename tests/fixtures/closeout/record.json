@@ -1,0 +1,25 @@
+{
+  "formatVersion": 1,
+  "stage": "fixture-k7",
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "runs": [
+    {
+      "runId": "fixture-pr",
+      "ledger": "tests/fixtures/closeout/ledger.json",
+      "mode": "pr",
+      "totalMs": 1234,
+      "passed": 2,
+      "reused": 0,
+      "failed": 0,
+      "skipped": 0,
+      "notSelected": 0
+    }
+  ],
+  "sessions": [{ "id": "session-k7", "tokens": 6200, "steps": 7 }],
+  "totals": { "totalMs": 1234, "failed": 0, "tokens": 6200, "steps": 7 },
+  "commands": {
+    "gates": "npm run gates -- report --since bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "sessionCost": "npm run session:cost -- --session session-k7"
+  }
+}

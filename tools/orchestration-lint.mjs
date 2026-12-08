@@ -1,0 +1,267 @@
+/**
+ * The `orchestration-lint` gate for the model-facing orchestration assets.
+ *
+ * The stage template, dispatcher prompt, and AgentTeams profile are loaded by a
+ * model at dispatch time. A field the dispatcher forgets to fill, a command that
+ * does not exist, a gate id that the graph does not schedule, a workflow name
+ * that is not in `.github/workflows/`, a protocol longer than the plugin shows,
+ * or a credential pasted into an asset is invisible until the run goes wrong.
+ * This module judges those properties from supplied text so the same rules run
+ * in `npm run check`, the guard tests, and the negative-control self-test.
+ *
+ * The module is pure: callers read files and supply the catalogues. Profile
+ * drift against the installed DSH profile is reported but does not fail the
+ * default check, because CI has no installed profile and a local install is a
+ * repository-external write; the strict owner of that comparison stays
+ * `scripts/orchestration/apply-profile.mjs --check`.
+ */
+
+/** How much of a protocol the AgentTeams plugin shows to each reader. */
+export const PROTOCOL_LIMITS = Object.freeze({ captain: 240, member: 400 })
+
+/** The five fields every stage task file must carry, in order. */
+export const STAGE_FIELDS = Object.freeze(['目标', '输入', '预先授权的动作', '完成检查', '报告格式'])
+
+/** One credential-shaped value that must never appear in an asset. */
+const SECRET_PATTERNS = Object.freeze([
+  { label: 'provider key', pattern: /sk-[A-Za-z0-9]{20,}/u },
+  { label: 'private key block', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/u },
+  { label: 'GitHub token', pattern: /\bgh[pousr]_[A-Za-z0-9]{30,}\b/u },
+  { label: 'AWS access key id', pattern: /\bAKIA[0-9A-Z]{16}\b/u },
+])
+
+/** The profile entry id the orchestration profile installs. */
+const PROFILE_ENTRY_ID = 'agent-teams'
+
+/**
+ * Missing, duplicated, or reordered required fields in the stage template.
+ *
+ * @param {string} text Stage template text.
+ * @returns {string[]} One problem per field defect.
+ */
+export function stageFieldProblems(text) {
+  const problems = []
+  const found = []
+  for (const field of STAGE_FIELDS) {
+    const matches = [...text.matchAll(new RegExp(`^### ${field}\\s*$`, 'gmu'))]
+    if (matches.length === 0) {
+      problems.push(`stage template is missing the required field "${field}"`)
+      continue
+    }
+    if (matches.length > 1) {
+      problems.push(`stage template repeats the required field "${field}" ${String(matches.length)} times`)
+    }
+    found.push({ field, position: matches[0].index })
+  }
+  for (let index = 1; index < found.length; index += 1) {
+    if (found[index].position < found[index - 1].position) {
+      problems.push(`stage template field "${found[index].field}" appears before "${found[index - 1].field}"`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Commands, gate ids, and workflow names the assets reference but do not have.
+ *
+ * @param {Array<{path: string, text: string}>} assets Orchestration asset texts.
+ * @param {{packageScripts?: object, gateIds?: string[], aggregates?: string[], workflowNames?: string[], fileExists?: (rel: string) => boolean}} catalogues Known names and a file probe.
+ * @returns {string[]} One problem per unresolved reference.
+ */
+export function referenceProblems(assets, catalogues = {}) {
+  const scripts = catalogues.packageScripts ?? {}
+  const gateIds = new Set(catalogues.gateIds ?? [])
+  const aggregates = new Set(catalogues.aggregates ?? [])
+  const workflows = new Set(catalogues.workflowNames ?? [])
+  const fileExists = catalogues.fileExists ?? (() => true)
+  const problems = []
+  for (const asset of assets) {
+    problems.push(...assetReferenceProblems(asset, { scripts, gateIds, aggregates, workflows, fileExists }))
+  }
+  return problems
+}
+
+/** Reference problems in one asset. */
+function assetReferenceProblems(asset, catalogues) {
+  const problems = []
+  problems.push(...unresolvedScriptProblems(asset, catalogues.scripts))
+  problems.push(...unresolvedFileProblems(asset, catalogues.fileExists))
+  problems.push(...unresolvedWorkflowProblems(asset, catalogues.workflows))
+  problems.push(...unresolvedGateProblems(asset, catalogues))
+  return problems
+}
+
+/** `npm run <script>` names that `package.json` does not declare. */
+function unresolvedScriptProblems(asset, scripts) {
+  const problems = []
+  for (const match of asset.text.matchAll(/\bnpm run ([a-z][a-z0-9:_-]*)/gu)) {
+    if (!Object.hasOwn(scripts, match[1])) {
+      problems.push(`${asset.path}: npm run ${match[1]} is not a declared package script`)
+    }
+  }
+  return problems
+}
+
+/** Repo-relative `node <path>` targets that do not exist. */
+function unresolvedFileProblems(asset, fileExists) {
+  const problems = []
+  for (const match of asset.text.matchAll(/\bnode ([A-Za-z0-9_./-]+\.(?:mjs|js|ts))/gu)) {
+    if (match[1].startsWith('/') || match[1].startsWith('..') || match[1].includes('<')) continue
+    if (!fileExists(match[1])) problems.push(`${asset.path}: node ${match[1]} does not exist`)
+  }
+  return problems
+}
+
+/** `.github/workflows/<name>.yml` names that do not exist. */
+function unresolvedWorkflowProblems(asset, workflows) {
+  const problems = []
+  for (const match of asset.text.matchAll(/\.github\/workflows\/([A-Za-z0-9_.-]+\.[Yy][Aa]?[Mm][Ll])/gu)) {
+    if (!workflows.has(match[1])) problems.push(`${asset.path}: workflow ${match[1]} does not exist`)
+  }
+  return problems
+}
+
+/** Gate aggregate and gate-id references that the graph does not declare. */
+function unresolvedGateProblems(asset, catalogues) {
+  const problems = []
+  for (const match of asset.text.matchAll(/\bnpm run gates -- ([a-z][a-z0-9-]*)/gu)) {
+    if (match[1] !== 'report' && !catalogues.aggregates.has(match[1])) {
+      problems.push(`${asset.path}: npm run gates -- ${match[1]} names no declared aggregate`)
+    }
+  }
+  for (const match of asset.text.matchAll(/\bgates:([a-z][a-z0-9-]*)(?:\/([a-z][a-z0-9-]*))?/gu)) {
+    if (!catalogues.aggregates.has(match[1])) {
+      problems.push(`${asset.path}: marker gates:${match[1]} names no declared aggregate`)
+      continue
+    }
+    if (match[2] !== undefined && !catalogues.gateIds.has(match[2])) {
+      problems.push(`${asset.path}: marker gates:${match[1]}/${match[2]} names no declared gate`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Credential-shaped values in the assets. The message names the file, line, and
+ * kind of value but never echoes the match, so a check log cannot leak it.
+ *
+ * @param {Array<{path: string, text: string}>} assets Asset texts.
+ * @returns {string[]} One problem per credential-shaped line.
+ */
+export function secretProblems(assets) {
+  const problems = []
+  for (const asset of assets) {
+    for (const [index, line] of asset.text.split('\n').entries()) {
+      for (const rule of SECRET_PATTERNS) {
+        if (rule.pattern.test(line)) {
+          problems.push(`${asset.path}:${String(index + 1)}: contains a credential-shaped value (${rule.label})`)
+        }
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Protocols longer than the plugin shows to the captain or a member.
+ *
+ * The captain sees the first 240 characters of the whitespace-collapsed
+ * protocol and a member persona is truncated at 400. A profile whose captain
+ * section runs past 240 silently loses rules; one longer than 400 loses the
+ * member section entirely.
+ *
+ * @param {Array<{path: string, text: string}>} profileAssets Profile YAML texts.
+ * @param {{parseYaml: (text: string) => unknown}} tools YAML parser and limits.
+ * @returns {string[]} One problem per overlong protocol.
+ */
+export function protocolProblems(profileAssets, tools) {
+  const problems = []
+  for (const asset of profileAssets) {
+    const profiles = profileMapOf(asset, tools.parseYaml)
+    if (profiles instanceof Error) {
+      problems.push(`${asset.path}: cannot parse profiles: ${profiles.message}`)
+      continue
+    }
+    for (const [name, profile] of Object.entries(profiles)) {
+      const protocol = profile?.protocol
+      if (typeof protocol !== 'string' || protocol.trim() === '') continue
+      problems.push(...oneProtocolProblems(asset.path, name, protocol))
+    }
+  }
+  return problems
+}
+
+/** The named profile map of one YAML asset, or a parse error. */
+function profileMapOf(asset, parseYaml) {
+  let value
+  try {
+    value = parseYaml(asset.text)
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error))
+  }
+  const entry = Array.isArray(value) ? value.find((row) => row?.id === PROFILE_ENTRY_ID) : undefined
+  const profiles = entry?.config?.profiles
+  return profiles !== null && typeof profiles === 'object' && !Array.isArray(profiles) ? profiles : {}
+}
+
+/** Visibility problems for one collapsed protocol. */
+function oneProtocolProblems(path, name, protocol) {
+  const collapsed = protocol.replace(/\s+/gu, ' ').trim()
+  const captain = collapsed.split('【成员】')[0].trim()
+  const problems = []
+  if (captain.length > PROTOCOL_LIMITS.captain) {
+    problems.push(
+      `${path}: profile ${name} captain section is ${String(captain.length)} chars; the captain sees only ${String(PROTOCOL_LIMITS.captain)}`,
+    )
+  }
+  if (collapsed.length > PROTOCOL_LIMITS.member) {
+    problems.push(
+      `${path}: profile ${name} protocol is ${String(collapsed.length)} chars; a member sees only ${String(PROTOCOL_LIMITS.member)}`,
+    )
+  }
+  return problems
+}
+
+/**
+ * The full lint verdict.
+ *
+ * @param {object} input Lint inputs.
+ * @param {Array<{path: string, text: string}>} input.assets Every orchestration asset.
+ * @param {Array<{path: string, text: string}>} [input.profileAssets] Profile YAML assets.
+ * @param {string} [input.stageTemplate] Stage template text.
+ * @param {{packageScripts?: object, gateIds?: string[], aggregates?: string[], workflowNames?: string[], fileExists?: (rel: string) => boolean, installedProfile?: {status: string, path?: string}, strictProfile?: boolean}} [input.catalogues] Known names, file probe, and drift status.
+ * @param {{parseYaml: (text: string) => unknown}} [input.yaml] YAML parser.
+ * @returns {{problems: string[], notes: string[]}} Blocking problems and explicit non-blocking notes.
+ */
+export function orchestrationLintProblems(input) {
+  const catalogues = input.catalogues ?? {}
+  const problems = []
+  if (typeof input.stageTemplate === 'string') problems.push(...stageFieldProblems(input.stageTemplate))
+  problems.push(...referenceProblems(input.assets, catalogues))
+  problems.push(...secretProblems(input.assets))
+  if (Array.isArray(input.profileAssets) && input.yaml !== undefined) {
+    problems.push(...protocolProblems(input.profileAssets, input.yaml))
+  }
+  const drift = profileDriftProblems(catalogues.installedProfile, catalogues.strictProfile === true)
+  return { problems: [...problems, ...drift.problems], notes: drift.notes }
+}
+
+/**
+ * The installed-profile comparison result, with the explicit not-applicable
+ * case kept distinct from a match.
+ *
+ * @param {{status: string, path?: string}|undefined} installed Result of `applyProfile({check: true})`.
+ * @param {boolean} strict Fail on a semantic mismatch.
+ * @returns {{problems: string[], notes: string[]}} Problems and notes.
+ */
+export function profileDriftProblems(installed, strict) {
+  if (installed === undefined) return { problems: [], notes: [] }
+  if (installed.status === 'missing-file') {
+    return { problems: [], notes: [`orchestration-lint: installed profile is absent (${installed.path ?? 'unknown path'}); drift check not-applicable`] }
+  }
+  if (installed.status === 'consistent') {
+    return { problems: [], notes: [`orchestration-lint: installed profile matches the source (${installed.path ?? 'unknown path'})`] }
+  }
+  const message = `orchestration-lint: installed profile differs from the source (${installed.path ?? 'unknown path'}); run node scripts/orchestration/apply-profile.mjs --check and install it when authorized`
+  return strict ? { problems: [message], notes: [] } : { problems: [], notes: [`${message} [reported, not blocking: profile install is repository-external]`] }
+}

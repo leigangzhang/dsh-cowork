@@ -41,10 +41,10 @@
     #    所以只在顶层放通用规则，角色规则放各模板 protocol）──────────────
     executionPrompt: |
       通用硬规则：
-      1. 消息、任务 output、evidence 会明文落盘到 .agent-teams/，不得写入密钥/令牌/个人信息，不读取或回显 .env、secrets/、私钥。
+      1. 消息、任务 output、evidence 会明文落盘到 .agent-teams/：只写结论与证据；密钥与凭据按根 AGENTS.md「Hard rules」处理。
       2. 结论必带证据：相对路径:行号，或「命令 + exitCode」；没核实的写「未核实」，不把推测当事实。
       3. 报告用中文，≤15 行：结论 → 证据 → 未决项；不复述任务描述。
-      4. 同一失败命令最多重试 2 次，仍失败就 status=failed 并说明原因，不绕过。
+      4. 同一失败命令的处理按根 AGENTS.md「Closing the gate」的重试规则；不绕过。
       5. macOS 的 date 不支持 %3N，时间戳用 date +%s。
       6. 单测/全量测试通过 ≠ 端到端可用：涉及跨进程、跨层、配置往返、端口或代理的改动，必须跑一次真实端到端，或明确标「未跑」；不得用测试通过替代端到端结论。（三轮实测中这是复发率最高的一类缺陷。）
       7. 报完成前跑当期轻量集（R2 后含 code-health），命令与 exitCode 写进任务输出。
@@ -246,9 +246,8 @@
         description: 3 个实现者并行 + 独立验证 + 可执行只读审查（UI 截图由 visual-checker 核对）；审查不过自动批量修复并复审
         taskPlanning: captain
         protocol: |
-          【队长】禁止 remove/add 临时成员；轮换前先 reassign/cancel 全部未终态任务。派单硬匹配 kind：implementation/repair→code，verification/review→verify-only，visual-checker 不接质量任务；不匹配立即停。自动修复 owner 失效时不得 fallback 给其他角色。reviewedTaskId 永远指向最新 repair/implementation；repair 后重建 review。质量任务标题必须可读，禁止只写 repair-round-N/verification-round-N。
-          【队长】按上下文轮换：<30 万续用，30 万或换对象即换同角色/同策略成员，40 万硬停；队长 40 万停。新成员必须走 profile 成员或 add_member 显式同 role/tool_policy，不得降低策略。每 PR 一后台 watch；UI 变化另建视觉核对。三实现各建 worktree、inScope 互斥，合并队长独占；实现→integration-ready→verification→review；冻结后一次修 finding；gate 记 HEAD+diff sha，建 delivery。
-          【成员】实现：只写自己的 worktree/inScope，changedPaths 全在 scope。验证/审查：只跑只读命令、不改文件；审查在隔离副本执行，finding 给相对路径:行号+requiredFix，实现者≠终审者。自动修复任务必须由 code 成员执行，复验必须由未参与该修复的 verify-only 成员执行。
+          【队长】禁临时成员增删；轮换前 reassign/cancel 未终态。派单按 kind：implementation/repair→code，verification/review→verify-only，不匹配即停。reviewedTaskId 指最新实现、repair 后重建 review；owner 失效不换角色、策略不降。30/40 万轮换同 role；实现建 worktree、inScope 互斥、合并独占；见 docs/agent-teams.md。
+          【成员】实现只写自己 worktree/inScope，changedPaths 全在 scope；验证/审查只跑只读命令、不改文件，finding 给相对路径:行号+requiredFix，实现者≠终审者；修复由 code 成员执行、复验由未参与的 verify-only 成员执行。
         reviewPolicy:
           codeMaxRounds: 3
           maxRepairAttempts: 2
@@ -298,7 +297,7 @@
         description: 按层并行改造，写范围互不相交，带跨层契约审查
         taskPlanning: captain
         protocol: |
-          【队长】inScope 必须写显式路径（禁通配符：完成闸门不支持 glob，写 `x_*.py` 会让新建模块全落范围外）；并行写先 worktree_create 隔离、worktreePath 写进任务描述，合并队长独占（见 docs/agent-teams.md「Isolate parallel writes」）；每层 verify=本层检查（重叠会被直接拒绝）；建 verification 与 review，integration 依赖全部 review；门禁生成的 repair/review 补可读 subject。
+          【队长】inScope 写显式路径（禁通配符，闸门不支持 glob，新建模块会落范围外）；并行写先 worktree_create 隔离、path 写进任务描述，合并队长独占（见 docs/agent-teams.md「Isolate parallel writes」）；每层 verify=本层检查；建 verification/review，integration 依赖全部 review；repair/review subject 可读。
           【成员】只写自己 inScope；要改别人范围内的文件就停下报告队长。
         reviewPolicy:
           codeMaxRounds: 2 # 最多 1 次自动修复

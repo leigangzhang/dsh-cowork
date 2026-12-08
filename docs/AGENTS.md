@@ -6,7 +6,7 @@ A **skill** is the one kind whose reader is a model: its `description` is a load
 
 ## Document kinds
 
-Every document gets one kind first; the kind fixes its skeleton and its reader. The kind follows from **mechanical facts** — which question it answers and who reads it — never from the directory name.
+Every document gets one kind; the kind fixes its skeleton and its reader. The kind follows from **mechanical facts** — which question it answers and who reads it — never from the directory name.
 
 | kind | It answers | Not its job |
 |---|---|---|
@@ -14,7 +14,7 @@ Every document gets one kind first; the kind fixes its skeleton and its reader. 
 | standing-rules ([AGENTS.md](../AGENTS.md), [src/AGENTS.md](../src/AGENTS.md), [tests/AGENTS.md](../tests/AGENTS.md)) | The rules an agent obeys in every task under that scope | Explanations and examples |
 | index ([docs/README.md](README.md) and the other index pages) | Where to find what | Any rule or fact of its own |
 | plan ([plan/README.md](./plan/README.md) indexes them) | One version's scope, milestones, acceptance, and record directory | Delivered behavior |
-| contract ([V0.5](./plan/v0.5/contract.md)) | What one version must hold, and the lane that verifies each obligation | The checks themselves |
+| contract (the current version's `contract.md`, indexed by [plan/README.md](./plan/README.md)) | What one version must hold, and the lane that verifies each obligation | The checks themselves |
 | reference ([glossary.md](glossary.md), [subsystems/](subsystems/README.md)) | A current fact looked up by name or term | Teaching paths, rationale |
 | record ([.agents/notes/](../.agents/notes/README.md) and the version records) | One decision, design, review, delivery, or handoff | Current-state rules |
 | skill ([.agents/skills/](../.agents/skills/README.md)) | When to do what | Validation logic and contracts |
@@ -27,7 +27,7 @@ To add a kind, supply its skeleton, home, and mapping check, then declare it in 
 
 ## Directory layout
 
-`docs/` root holds the index, general rules, current guides and references, and standalone pages. A file moves into a subdirectory when it joins that family; directories group families, not kinds.
+`docs/` root holds the index, general rules, current guides and references, and standalone pages. A file moves into its family directory; directories group families, not kinds.
 
 | Path | Holds | Does not hold |
 |---|---|---|

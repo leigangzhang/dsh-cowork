@@ -14,6 +14,7 @@
  *   node tools/check-invariants.mjs --changed BASE  run only checks reading changed paths
  */
 
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,6 +43,12 @@ import {
   styleGuardProblems,
 } from './check-ui-style.mjs'
 import { noteErrors } from './note-errors.mjs'
+import { orchestrationLintProblems } from './orchestration-lint.mjs'
+import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
+import { kiEvidenceProblems } from './ki-evidence.mjs'
+import { restatementProblems } from './restatement-check.mjs'
+import { closeoutRecordProblems, localCloseoutProblems } from './closeout-verify.mjs'
+import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -261,6 +268,141 @@ function projectRuleErrors(config) {
   return errors
 }
 
+/** Whether one repo-relative path is an existing regular file. */
+function isFile(rel) {
+  try {
+    return statSync(resolve(root, rel)).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** Every git-tracked path, or null when git cannot list the tree. */
+function trackedPaths() {
+  try {
+    const listed = execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    return new Set(listed.split('\0').filter(Boolean))
+  } catch {
+    return null
+  }
+}
+
+/** The current HEAD, or undefined when git cannot resolve it. */
+function currentHead() {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    return undefined
+  }
+}
+
+/** The semantic comparison between the source and the installed web profile. */
+function installedProfile() {
+  try {
+    const result = applyProfile({ check: true })
+    return { status: result.status, path: result.path }
+  } catch (error) {
+    return { status: 'unreadable', path: undefined, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * The `orchestration-lint` verdict over the live orchestration assets.
+ *
+ * @returns {{problems: string[], notes: string[]}} Verdict and non-blocking notes.
+ */
+function orchestrationLint() {
+  const assets = iterFiles(root, ['.agents/orchestration/**']).map(([path, text]) => ({ path, text }))
+  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/orchestration/profiles/') && /\.ya?ml$/u.test(asset.path))
+  const stageTemplate = assets.find((asset) => asset.path === '.agents/orchestration/stages/TEMPLATE.md')?.text
+  const packageJson = JSON.parse(read('package.json'))
+  const workflowNames = readdirSync(resolve(root, '.github/workflows'))
+  const result = orchestrationLintProblems({
+    assets,
+    profileAssets,
+    stageTemplate,
+    yaml: { parseYaml: parseYamlSubset },
+    catalogues: {
+      packageScripts: packageJson.scripts ?? {},
+      gateIds: GATES.map((gate) => gate.id),
+      aggregates: Object.keys(MODES),
+      workflowNames,
+      fileExists: exists,
+      installedProfile: installedProfile(),
+    },
+  })
+  return result
+}
+
+/** The `standing-links` verdict over the live standing documents. */
+function standingLinks() {
+  const docs = STANDING_DOCS.map((path) => ({ path, text: read(path) }))
+  return { problems: standingLinkProblems(docs), notes: [] }
+}
+
+/**
+ * The `ki-evidence` verdict over the live known-issue table.
+ *
+ * `npm run check:clean` runs the conventions from a copy without `.git`, so the
+ * tracked-path probe is genuinely unavailable there; that is reported as
+ * not-applicable instead of a violation. Every checkout and CI run has git, so
+ * the strict comparison is what normally runs.
+ */
+function kiEvidence() {
+  const tracked = trackedPaths()
+  if (tracked === null) {
+    return { problems: [], notes: ['ki-evidence: git-tracked paths are unavailable here; committed-evidence check not-applicable'] }
+  }
+  return {
+    problems: kiEvidenceProblems({
+      text: read('docs/KNOWN_ISSUES.md'),
+      path: 'docs/KNOWN_ISSUES.md',
+      fileExists: isFile,
+      isTracked: (rel) => tracked.has(rel),
+    }),
+    notes: [],
+  }
+}
+
+/** The restatement verdict over the live current-state tree. */
+function restatement() {
+  const history = ['docs/plan/', '.agents/notes/', 'docs/postmortem/']
+  const files = iterFiles(root, ['AGENTS.md', 'README.md', 'docs/*.md', 'docs/subsystems/*.md', '.agents/orchestration/**'])
+    .filter(([path]) => !history.some((prefix) => path.startsWith(prefix)))
+    .map(([path, text]) => ({ path, text }))
+  return { problems: restatementProblems(files), notes: [] }
+}
+
+/** The `closeout-verify` verdict over local generated records. */
+function closeoutVerify() {
+  const result = localCloseoutProblems({ root, headSha: currentHead() })
+  if (!result.applicable) {
+    return { problems: [], notes: ['closeout-verify: not-applicable (no local closeout records)'] }
+  }
+  return {
+    problems: result.problems,
+    notes: [`closeout-verify: ${String(result.records.length)} local record(s) verified against their ledgers and session projections`],
+  }
+}
+
+/** The named gates in output order. */
+const NAMED_GATES = Object.freeze([
+  ['orchestration-lint', orchestrationLint],
+  ['standing-links', standingLinks],
+  ['ki-evidence', kiEvidence],
+  ['restatement', restatement],
+  ['closeout-verify', closeoutVerify],
+])
+
 /** Missing standing pointers in AGENTS.md, README.md, and docs/README.md. */
 function missingPointerErrors() {
   const errors = []
@@ -288,7 +430,7 @@ function missingReadmePointers(readme) {
 
 function missingIndexPointers(index) {
   const errors = []
-  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', 'plan/v0.2/design/README.md', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
+  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
     if (!hasIndexPointer(index, token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
@@ -1287,6 +1429,295 @@ function pointerAcceptanceSelfTest() {
   return failed === 0
 }
 
+/** Negative controls for the V0.5 K7 gates. */
+function v05GateSelfTestCases() {
+  return [
+    ...orchestrationLintSelfTestCases(),
+    ...standingLinkSelfTestCases(),
+    ...kiEvidenceSelfTestCases(),
+    ...restatementSelfTestCases(),
+    ...closeoutSelfTestCases(),
+  ]
+}
+
+/** A synthetic orchestration catalogue every reference resolves against. */
+function lintCatalogues() {
+  return {
+    packageScripts: { check: 'x', 'check:self-test': 'x', 'gates': 'x', 'review:marker': 'x' },
+    gateIds: ['check', 'self-test'],
+    aggregates: ['pr'],
+    workflowNames: ['ci.yml'],
+    fileExists: (rel) => rel === 'scripts/dev/heavy-lock.mjs',
+  }
+}
+
+/** The five required stage fields in order. */
+const STAGE_FIELDS_TEXT = ['目标', '输入', '预先授权的动作', '完成检查', '报告格式'].map((field) => `### ${field}\n\nbody`).join('\n\n')
+
+/** Negative controls for the orchestration lint. */
+function orchestrationLintSelfTestCases() {
+  const valid = { assets: [], stageTemplate: STAGE_FIELDS_TEXT, catalogues: lintCatalogues() }
+  return [
+    {
+      name: 'orchestration-lint: a missing stage field is red',
+      fail: () => orchestrationLintProblems({ ...valid, stageTemplate: '### 目标\n\n### 输入\n' })
+        .problems.some((problem) => problem.includes('预先授权的动作')),
+    },
+    {
+      name: 'orchestration-lint: a reordered stage field is red',
+      fail: () => orchestrationLintProblems({ ...valid, stageTemplate: '### 输入\n\n### 目标\n\n### 预先授权的动作\n\n### 完成检查\n\n### 报告格式\n' })
+        .problems.some((problem) => problem.includes('appears before')),
+    },
+    {
+      name: 'orchestration-lint: an unknown package script is red',
+      fail: () => orchestrationLintProblems({
+        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'run `npm run no-such-script`' }],
+        catalogues: lintCatalogues(),
+      }).problems.some((problem) => problem.includes('no-such-script')),
+    },
+    {
+      name: 'orchestration-lint: a missing node target is red',
+      fail: () => orchestrationLintProblems({
+        assets: [{ path: '.agents/orchestration/dispatcher.md', text: 'run `node scripts/orchestration/missing.mjs`' }],
+        catalogues: lintCatalogues(),
+      }).problems.some((problem) => problem.includes('missing.mjs')),
+    },
+    {
+      name: 'orchestration-lint: an unknown workflow is red',
+      fail: () => orchestrationLintProblems({
+        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'see `.github/workflows/nope.yml`' }],
+        catalogues: lintCatalogues(),
+      }).problems.some((problem) => problem.includes('nope.yml')),
+    },
+    {
+      name: 'orchestration-lint: an unknown gate aggregate is red',
+      fail: () => orchestrationLintProblems({
+        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'run `npm run gates -- nowhere`' }],
+        catalogues: lintCatalogues(),
+      }).problems.some((problem) => problem.includes('nowhere')),
+    },
+    {
+      name: 'orchestration-lint: a credential-shaped value is red without echoing it',
+      fail: () => {
+        const secret = `sk-${'a'.repeat(24)}`
+        const problems = orchestrationLintProblems({
+          assets: [{ path: '.agents/orchestration/profiles/x.yml', text: `token: ${secret}` }],
+          catalogues: lintCatalogues(),
+        }).problems
+        return problems.some((problem) => problem.includes('credential-shaped')) && !problems.some((problem) => problem.includes(secret))
+      },
+    },
+    {
+      name: 'orchestration-lint: a protocol over the captain or member limit is red',
+      fail: () => {
+        const longCaptain = `- id: agent-teams\n  config:\n    profiles:\n      p:\n        protocol: |\n          【队长】${'队'.repeat(241)}\n          【成员】x\n`
+        const longMember = `- id: agent-teams\n  config:\n    profiles:\n      p:\n        protocol: |\n          【队长】短\n          【成员】${'成'.repeat(401)}\n`
+        const captainProblems = orchestrationLintProblems({
+          assets: [],
+          profileAssets: [{ path: '.agents/orchestration/profiles/x.yml', text: longCaptain }],
+          yaml: { parseYaml: parseYamlSubset },
+          catalogues: lintCatalogues(),
+        }).problems
+        const memberProblems = orchestrationLintProblems({
+          assets: [],
+          profileAssets: [{ path: '.agents/orchestration/profiles/x.yml', text: longMember }],
+          yaml: { parseYaml: parseYamlSubset },
+          catalogues: lintCatalogues(),
+        }).problems
+        return captainProblems.some((problem) => problem.includes('captain section')) && memberProblems.some((problem) => problem.includes('member sees'))
+      },
+    },
+    {
+      name: 'orchestration-lint: profile drift is a note by default and red only in strict mode',
+      fail: () => {
+        const input = {
+          assets: [],
+          catalogues: { ...lintCatalogues(), installedProfile: { status: 'mismatch', path: '/tmp/cordis.patch.yml' } },
+        }
+        const lenient = orchestrationLintProblems(input)
+        const strict = orchestrationLintProblems({ ...input, catalogues: { ...input.catalogues, strictProfile: true } })
+        return lenient.problems.length === 0
+          && lenient.notes.some((note) => note.includes('not blocking'))
+          && strict.problems.some((problem) => problem.includes('differs from the source'))
+          && orchestrationLintProblems({
+            ...input,
+            catalogues: { ...lintCatalogues(), installedProfile: { status: 'missing-file', path: '/tmp/x.yml' } },
+          }).notes.some((note) => note.includes('not-applicable'))
+      },
+    },
+  ]
+}
+
+/** Negative controls for the standing-document gate. */
+function standingLinkSelfTestCases() {
+  return [
+    {
+      name: 'standing-links: a version-plan link is red',
+      fail: () => standingLinkProblems([{ path: 'AGENTS.md', text: '[old](./docs/plan/v0.3/handoff/X.md)' }])
+        .some((problem) => problem.includes('frozen version plan')),
+    },
+    {
+      name: 'standing-links: plan/README.md is allowed and a status word is red',
+      fail: () => standingLinkProblems([{ path: 'docs/AGENTS.md', text: '[current](./plan/README.md)' }]).length === 0
+        && standingLinkProblems([{ path: 'README.md', text: 'This is 待实现.' }])
+          .some((problem) => problem.includes('待实现')),
+    },
+  ]
+}
+
+/** The known-issue table fixture for the evidence gate. */
+function kiTable(status, evidence) {
+  return [
+    '| id | 问题 | 影响 | 因果 / 背景 | 归属与状态 | 首次出现 | 重估触发条件 |',
+    '|---|---|---|---|---|---|---|',
+    `| KI-1 | p | i | ${evidence} | ${status} | d | t |`,
+  ].join('\n')
+}
+
+/** Negative controls for the known-issue evidence gate. */
+function kiEvidenceSelfTestCases() {
+  const probe = (text, tracked) => kiEvidenceProblems({
+    text,
+    path: 'docs/KNOWN_ISSUES.md',
+    fileExists: () => true,
+    isTracked: (rel) => tracked.includes(rel),
+  })
+  return [
+    {
+      name: 'ki-evidence: a closed row whose only link is untracked is red',
+      fail: () => probe(kiTable('已解决（PR #1）', 'evidence: [note](../tests/tmp.md)'), [])
+        .some((problem) => problem.includes('untracked file')),
+    },
+    {
+      name: 'ki-evidence: a closed row with a tracked link or a run id is green, and an open row needs none',
+      fail: () => probe(kiTable('已解决（PR #1）', 'evidence: [note](../tests/x.md)'), ['tests/x.md']).length === 0
+        && probe(kiTable('已解决（PR #1）', 'run `gh run view 123456789`'), []).length === 0
+        && probe(kiTable('保持（未修）', 'no evidence link'), []).length === 0,
+    },
+    {
+      name: 'ki-evidence: a transferred row is not treated as closed',
+      fail: () => probe(kiTable('M5；已转计划', 'no link'), []).length === 0,
+    },
+  ]
+}
+
+/** Negative controls for the restatement gate. */
+function restatementSelfTestCases() {
+  return [
+    {
+      name: 'restatement: a copied pre-push command list is red',
+      fail: () => restatementProblems([{
+        path: 'AGENTS.md',
+        text: 'Run `npm run change-scope -- --base origin/main` then `npm run gates -- pr --base origin/main`.\n',
+      }]).some((problem) => problem.includes('pre-push-selection')),
+    },
+    {
+      name: 'restatement: the owning skill is exempt',
+      fail: () => restatementProblems([{
+        path: '.agents/skills/pre-push-checks/SKILL.md',
+        text: 'Run `npm run change-scope -- --base origin/main` then `npm run gates -- pr --base origin/main`.\n',
+      }]).length === 0,
+    },
+    {
+      name: 'restatement: a retry count outside the root hard rule is red and a pointer is green',
+      fail: () => restatementProblems([{ path: 'docs/agent-teams.md', text: 'After one honest retry, stop.\n' }])
+        .some((problem) => problem.includes('retry-count'))
+        && restatementProblems([{ path: 'docs/agent-teams.md', text: 'Follow the root hard rule when a command fails.\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: secret handling copied into the orchestration layer is red',
+      fail: () => restatementProblems([{ path: '.agents/orchestration/profiles/x.yml', text: '不读取或回显 .env、secrets/、私钥\n' }])
+        .some((problem) => problem.includes('secret-handling')),
+    },
+  ]
+}
+
+/** A synthetic gate ledger for the closeout controls. */
+const CLOSEOUT_LEDGER = {
+  runId: 'run-1',
+  mode: 'pr',
+  identity: { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40) },
+  summary: { totalMs: 1000, passed: ['check', 'self-test'], reused: [], failed: [], skipped: [], notSelected: [] },
+}
+
+/** A synthetic closeout record that matches CLOSEOUT_LEDGER. */
+function closeoutRecord() {
+  return {
+    formatVersion: 1,
+    stage: 'K7',
+    headSha: 'a'.repeat(40),
+    baseSha: 'b'.repeat(40),
+    runs: [{
+      runId: 'run-1',
+      ledger: '.dsh-cowork/gates/run-1.json',
+      mode: 'pr',
+      totalMs: 1000,
+      passed: 2,
+      reused: 0,
+      failed: 0,
+      skipped: 0,
+      notSelected: 0,
+    }],
+    sessions: [{ id: 'session-x', tokens: 100, steps: 4 }],
+    totals: { totalMs: 1000, failed: 0, tokens: 100, steps: 4 },
+    commands: { gates: 'npm run gates -- report --since b', sessionCost: 'npm run session:cost -- --session session-x' },
+  }
+}
+
+/** The cost row that matches the synthetic closeout session. */
+const CLOSEOUT_COST = { id: 'session-x', missing: false, tokens: 100, steps: 4, avgContextTokens: 25, contextPressureTokens: 10 }
+
+/** Verify one synthetic record. */
+function closeoutProblems(record, cost = CLOSEOUT_COST) {
+  return closeoutRecordProblems({
+    record,
+    ledgers: new Map([[CLOSEOUT_LEDGER.runId, CLOSEOUT_LEDGER]]),
+    costs: new Map([['session-x', cost]]),
+  })
+}
+
+/** Negative controls for the closeout verifier. */
+function closeoutSelfTestCases() {
+  return [
+    {
+      name: 'closeout-verify: a matching record is green',
+      fail: () => closeoutProblems(closeoutRecord()).length === 0,
+    },
+    {
+      name: 'closeout-verify: a wrong failure count is red',
+      fail: () => {
+        const record = closeoutRecord()
+        record.runs[0].failed = 1
+        record.totals.failed = 1
+        return closeoutProblems(record).some((problem) => problem.includes('failed=1') && problem.includes('ledger says 0'))
+      },
+    },
+    {
+      name: 'closeout-verify: a wrong token count is red',
+      fail: () => {
+        const record = closeoutRecord()
+        record.sessions[0].tokens = 99
+        record.totals.tokens = 99
+        return closeoutProblems(record).some((problem) => problem.includes('tokens=99') && problem.includes('session:cost says 100'))
+      },
+    },
+    {
+      name: 'closeout-verify: a missing session projection is red',
+      fail: () => closeoutProblems(closeoutRecord(), { id: 'session-x', missing: true })
+        .some((problem) => problem.includes('missing from the projection cache')),
+    },
+    {
+      name: 'closeout-verify: a record bound to another head is red',
+      fail: () => closeoutRecordProblems({
+        record: closeoutRecord(),
+        ledgers: new Map([[CLOSEOUT_LEDGER.runId, CLOSEOUT_LEDGER]]),
+        costs: new Map([['session-x', CLOSEOUT_COST]]),
+        expectedHead: 'c'.repeat(40),
+      }).some((problem) => problem.includes('but HEAD is')),
+    },
+  ]
+}
+
 function projectSelfTest() {
   const cases = [
     ...e2eSelfTestCases(),
@@ -1301,6 +1732,7 @@ function projectSelfTest() {
     ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
     ...pointerSelfTestCases(),
+    ...v05GateSelfTestCases(),
   ]
   const casesOk = runProjectSelfTestCases(cases)
   const pointerOk = pointerAcceptanceSelfTest()
@@ -1480,6 +1912,17 @@ if (!args.changed) {
     violations += projectErrors.length
   } else {
     console.log('PASS project-rules')
+  }
+  for (const [id, check] of NAMED_GATES) {
+    const { problems, notes } = check()
+    if (problems.length > 0) {
+      console.log(`FAIL ${id}`)
+      for (const problem of problems) console.log(`  ${problem}`)
+      violations += problems.length
+      continue
+    }
+    for (const note of notes) console.log(`NOTE ${note}`)
+    console.log(`PASS ${id}`)
   }
   const catalogErrors = await e2eErrors()
   if (catalogErrors.length > 0) {

@@ -1,0 +1,194 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  PROTOCOL_LIMITS,
+  STAGE_FIELDS,
+  orchestrationLintProblems,
+  profileDriftProblems,
+  protocolProblems,
+  referenceProblems,
+  secretProblems,
+  stageFieldProblems,
+} from '../../tools/orchestration-lint.mjs'
+import { parseYamlSubset } from '../../scripts/orchestration/apply-profile.mjs'
+import { GATES, MODES } from '../../tools/gates/graph.mjs'
+
+/**
+ * The `orchestration-lint` guard.
+ *
+ * The stage template, dispatcher prompt, and AgentTeams profile are read by a
+ * model at dispatch time, so a field the dispatcher forgets to fill, a command
+ * or gate id that does not exist, an overlong protocol, and a pasted credential
+ * are invisible until a run goes wrong. The pure rules run on synthetic inputs
+ * here, on the live orchestration assets, and through the CLI that `npm run
+ * check` executes, so the gate is proven against both its counterexamples and
+ * the tree it judges.
+ */
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '../..')
+const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
+
+/** Regular files below a repository-relative directory, sorted. */
+function walk(rel) {
+  const listed = []
+  for (const entry of readdirSync(resolve(root, rel), { withFileTypes: true })) {
+    const path = `${rel}/${entry.name}`
+    if (entry.isDirectory()) listed.push(...walk(path))
+    else listed.push(path)
+  }
+  return listed.sort()
+}
+
+/** One profile asset carrying a single protocol under the installed entry id. */
+function profileAsset(protocol) {
+  return {
+    path: '.agents/orchestration/profiles/agent-teams.patch.yml',
+    text: `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        protocol: "${protocol}"\n`,
+  }
+}
+
+/** The names the live workspace actually declares. */
+function liveCatalogues() {
+  const packageJson = JSON.parse(read('package.json'))
+  return {
+    packageScripts: packageJson.scripts ?? {},
+    gateIds: GATES.map((gate) => gate.id),
+    aggregates: Object.keys(MODES),
+    workflowNames: readdirSync(resolve(root, '.github/workflows')),
+    fileExists: (rel) => existsSync(resolve(root, rel)),
+  }
+}
+
+test('the live stage template carries the five fields in order', () => {
+  const problems = stageFieldProblems(read('.agents/orchestration/stages/TEMPLATE.md'))
+  assert.deepEqual(problems, [])
+  assert.deepEqual(STAGE_FIELDS, ['目标', '输入', '预先授权的动作', '完成检查', '报告格式'])
+})
+
+test('a stage template missing, repeating, or reordering a field is red', () => {
+  const valid = `${STAGE_FIELDS.map((field) => `### ${field}\n\nbody`).join('\n\n')}\n`
+  assert.deepEqual(stageFieldProblems(valid), [])
+
+  const missing = valid.replace('### 预先授权的动作\n\nbody\n\n', '')
+  assert.match(stageFieldProblems(missing).join('\n'), /missing the required field "预先授权的动作"/u)
+
+  const repeated = `${valid}\n### 报告格式\n\nagain\n`
+  assert.match(stageFieldProblems(repeated).join('\n'), /repeats the required field "报告格式" 2 times/u)
+
+  const reordered = `### 输入\n\nbody\n\n${valid.replace('### 输入\n\nbody\n\n', '')}`
+  assert.match(stageFieldProblems(reordered).join('\n'), /field "输入" appears before "目标"/u)
+})
+
+test('an asset that names a command, workflow, or gate the repository does not have is red', () => {
+  const catalogues = {
+    packageScripts: { check: 'node tools/check-invariants.mjs', gates: 'node tools/gates/cli.mjs' },
+    gateIds: ['check'],
+    aggregates: ['pr'],
+    workflowNames: ['ci.yml'],
+    fileExists: (rel) => rel === 'tools/check-invariants.mjs',
+  }
+  assert.deepEqual(referenceProblems([{
+    path: '.agents/orchestration/stages/TEMPLATE.md',
+    text: 'npm run check\nnode tools/check-invariants.mjs\n.github/workflows/ci.yml\nnpm run gates -- pr\nnpm run gates -- report\ngates:pr/check\n',
+  }], catalogues), [])
+
+  const problems = referenceProblems([{
+    path: '.agents/orchestration/stages/TEMPLATE.md',
+    text: 'npm run ghost\nnode tools/ghost.mjs\n.github/workflows/ghost.yml\nnpm run gates -- all\ngates:ghost/check\ngates:pr/ghost\n',
+  }], catalogues).join('\n')
+  assert.match(problems, /npm run ghost is not a declared package script/u)
+  assert.match(problems, /node tools\/ghost\.mjs does not exist/u)
+  assert.match(problems, /workflow ghost\.yml does not exist/u)
+  assert.match(problems, /npm run gates -- all names no declared aggregate/u)
+  assert.match(problems, /gates:ghost names no declared aggregate/u)
+  assert.match(problems, /gates:pr\/ghost names no declared gate/u)
+})
+
+test('a credential-shaped value is reported by file, line, and kind without echoing it', () => {
+  const providerKey = ['sk', 'x'.repeat(24)].join('-')
+  const githubToken = ['ghp', 'y'.repeat(32)].join('_')
+  const problems = secretProblems([{
+    path: '.agents/orchestration/profiles/agent-teams.patch.yml',
+    text: `model: deepseek-flash\nkey: ${providerKey}\ntoken: ${githubToken}\n`,
+  }])
+  assert.equal(problems.length, 2)
+  assert.match(problems[0], /agent-teams\.patch\.yml:2: contains a credential-shaped value \(provider key\)/u)
+  assert.match(problems[1], /agent-teams\.patch\.yml:3: contains a credential-shaped value \(GitHub token\)/u)
+  for (const problem of problems) {
+    assert.ok(!problem.includes(providerKey) && !problem.includes(githubToken), 'a check log must not contain the value')
+  }
+  assert.deepEqual(secretProblems([{ path: 'x.md', text: 'npm run check\n' }]), [])
+})
+
+test('a protocol longer than the plugin shows is red for the captain and for the member', () => {
+  const captainOnly = protocolProblems([profileAsset('a'.repeat(PROTOCOL_LIMITS.captain + 1))], { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(captainOnly, new RegExp(`captain section is ${String(PROTOCOL_LIMITS.captain + 1)} chars; the captain sees only ${String(PROTOCOL_LIMITS.captain)}`, 'u'))
+  assert.doesNotMatch(captainOnly, /a member sees only/u)
+
+  const memberOnlyProtocol = `${'a'.repeat(PROTOCOL_LIMITS.captain)}【成员】${'b'.repeat(PROTOCOL_LIMITS.member)}`
+  const memberOnly = protocolProblems([profileAsset(memberOnlyProtocol)], { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(memberOnly, new RegExp(`protocol is ${String(memberOnlyProtocol.length)} chars; a member sees only ${String(PROTOCOL_LIMITS.member)}`, 'u'))
+  assert.doesNotMatch(memberOnly, /captain section/u)
+
+  assert.match(protocolProblems([{ path: 'x.yml', text: '- id: agent-teams\n  config:\n    profiles: [unterminated\n' }], { parseYaml: parseYamlSubset }).join('\n'), /cannot parse profiles/u)
+})
+
+test('the repository profile stays inside the visible protocol limit', () => {
+  const asset = { path: '.agents/orchestration/profiles/agent-teams.patch.yml', text: read('.agents/orchestration/profiles/agent-teams.patch.yml') }
+  assert.deepEqual(protocolProblems([asset], { parseYaml: parseYamlSubset }), [])
+})
+
+test('installed profile drift is a note by default and a problem only in strict mode', () => {
+  assert.deepEqual(profileDriftProblems(undefined, false), { problems: [], notes: [] })
+
+  const missing = profileDriftProblems({ status: 'missing-file', path: '/home/user/cordis.patch.yml' }, false)
+  assert.deepEqual(missing.problems, [])
+  assert.match(missing.notes[0], /drift check not-applicable/u)
+
+  const consistent = profileDriftProblems({ status: 'consistent', path: '/home/user/cordis.patch.yml' }, false)
+  assert.deepEqual(consistent.problems, [])
+  assert.match(consistent.notes[0], /matches the source/u)
+
+  const lenient = profileDriftProblems({ status: 'mismatch', path: '/home/user/cordis.patch.yml' }, false)
+  assert.deepEqual(lenient.problems, [])
+  assert.match(lenient.notes[0], /reported, not blocking/u)
+
+  const strict = profileDriftProblems({ status: 'mismatch', path: '/home/user/cordis.patch.yml' }, true)
+  assert.deepEqual(strict.notes, [])
+  assert.match(strict.problems[0], /differs from the source/u)
+})
+
+test('the live orchestration assets resolve against the real catalogues', () => {
+  const assets = walk('.agents/orchestration').map((path) => ({ path, text: read(path) }))
+  const result = orchestrationLintProblems({
+    assets,
+    profileAssets: assets.filter((asset) => asset.path.startsWith('.agents/orchestration/profiles/') && /\.ya?ml$/u.test(asset.path)),
+    stageTemplate: assets.find((asset) => asset.path === '.agents/orchestration/stages/TEMPLATE.md')?.text,
+    yaml: { parseYaml: parseYamlSubset },
+    catalogues: liveCatalogues(),
+  })
+  assert.deepEqual(result.problems, [])
+})
+
+test('the aggregation reports every rule at once', () => {
+  const result = orchestrationLintProblems({
+    assets: [{ path: 'a.md', text: 'npm run ghost\n' }],
+    stageTemplate: '### 目标\n\nbody\n',
+    catalogues: { packageScripts: {}, gateIds: [], aggregates: [], workflowNames: [], installedProfile: { status: 'mismatch', path: '/x' } },
+  })
+  assert.equal(result.problems.length, 5)
+  assert.match(result.problems.join('\n'), /missing the required field "输入"/u)
+  assert.match(result.problems.join('\n'), /npm run ghost is not a declared package script/u)
+  assert.match(result.notes[0], /reported, not blocking/u)
+})
+
+test('the CLI prints a PASS for orchestration-lint on this tree', () => {
+  const result = spawnSync(process.execPath, ['tools/check-invariants.mjs'], { cwd: root, encoding: 'utf8', timeout: 180_000 })
+  assert.equal(result.error, undefined)
+  assert.match(result.stdout, /^PASS orchestration-lint$/m)
+  assert.doesNotMatch(result.stdout, /^FAIL orchestration-lint$/m)
+})

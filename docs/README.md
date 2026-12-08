@@ -8,7 +8,7 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | What the product is made of, how a request flows, where new behavior goes | [architecture.md](architecture.md) |
 | One subsystem's vocabulary, data structures, state machine, and wiring | [subsystems/README.md](subsystems/README.md); routing, topic, work item, inbox, artifact, context, decision and handoff each have a page |
 | Which version is current, and where its plans and records are | [plan/README.md](plan/README.md) |
-| A feature's design intent, research, and template assets | [plan/v0.2/design/README.md](plan/v0.2/design/README.md) |
+| A feature's design intent, research, and template assets | [plan/README.md](plan/README.md) (the current version's `design/`) |
 | How to set up, build, and link the package locally | [development.md](development.md) |
 | How to change the UI: rules, components, geometry, states | [client-ui-write](../.agents/skills/client-ui-write/SKILL.md) and its [references](../.agents/skills/client-ui-write/references/cowork-ui.md) |
 | How a UI change is judged: impact scope, evidence, findings, verdict | [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) and its [cases](../.agents/skills/client-ui-review/references/review-cases.md) |
