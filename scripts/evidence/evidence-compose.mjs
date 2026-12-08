@@ -47,7 +47,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { evidenceSummary, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
+import { evidenceSummary, hostMatrixWarnings, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
@@ -988,7 +988,9 @@ export function composeReport({ catalog, lanes, identity }) {
 
 /**
  * Read the run, validate it, compose the report, validate its structure, and
- * write it.
+ * write it. A matrix whose floor and latest rows name one binary is printed as a
+ * `WARNING` line: the report is still valid, but it is not dual-version evidence
+ * (KI-95).
  *
  * @param {object} input
  * @param {string} [input.cwd] Repository root.
@@ -1036,6 +1038,7 @@ export async function composeReleaseEvidence({
   renameSync(temporary, target)
   log(`RECORDED ${outPath}`)
   log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
+  for (const warning of hostMatrixWarnings(report.hosts)) log(`WARNING ${warning}`)
   return report
 }
 

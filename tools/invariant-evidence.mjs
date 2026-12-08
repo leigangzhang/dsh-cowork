@@ -829,6 +829,34 @@ export function hostMatrixProblems(hosts, { required = false } = {}) {
 }
 
 /**
+ * Warnings a recorded host matrix carries but that must not block a release.
+ *
+ * `binarySha256` is the SHA-256 of the configured path, so two equal values mean
+ * floor and latest resolved the same binary. Both roles then booted the same
+ * host: their lanes still ran, but they cannot prove a newer host is compatible.
+ * Emitting this warning keeps two identical rows from reading as a dual-version
+ * pass; the release gate reports it and the recorder prints it (KI-95), while
+ * the blocker set stays unchanged so a same-binary record is still usable.
+ *
+ * @param {unknown} hosts Parsed `hosts` field.
+ * @returns {string[]} Warning messages; empty when the roles used different binaries.
+ */
+export function hostMatrixWarnings(hosts) {
+  if (!Array.isArray(hosts)) return []
+  const byRole = new Map()
+  for (const row of hosts) {
+    if (row !== null && typeof row === 'object' && !Array.isArray(row) && HOST_ROLES.includes(row.role)) byRole.set(row.role, row)
+  }
+  const floor = byRole.get('floor')
+  const latest = byRole.get('latest')
+  if (floor === undefined || latest === undefined) return []
+  if (typeof floor.binarySha256 !== 'string' || typeof latest.binarySha256 !== 'string') return []
+  if (floor.binarySha256 !== latest.binarySha256) return []
+  const version = typeof floor.version === 'string' ? floor.version : 'unknown version'
+  return [`host matrix: floor and latest are the same binary (${version}, binarySha256 ${floor.binarySha256.slice(0, 12)}…); this is not dual-version evidence and does not prove newest-host compatibility (KI-95)`]
+}
+
+/**
  * Shape problems in one `hosts[]` row; records the role it claims in `seen` so
  * the caller can report a missing or duplicated role.
  *

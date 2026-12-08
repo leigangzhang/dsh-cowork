@@ -7,7 +7,7 @@
 - heavy 有三个入口：同仓库 `agent/*` PR 的 CI 成功后由 `workflow_run` 自动触发，维护者给同仓库 PR 加 `heavy` label，或用 `workflow_dispatch` 手动触发。fork PR 永远跳过 self-hosted job。
 - workflow 在目标 `HEAD_SHA` 上发布 `heavy-gate` commit status 和 `heavy-gate-result` display check；`heavy-result.json` 记录 head、base、current main、diff SHA-256、porcelain、每个命令的退出码，以及观测性 coverage gap 报告的有界文本。
 - 结果 publisher、pre-run 身份记录和 docs-only classifier 都从本地 checkout 的 `refs/remotes/origin/main` 导出到临时目录后执行，不执行 PR checkout 里的同名脚本；PR checkout 只用于测试命令和 git 身份读取。
-- `gate-artifact` 现在是唯一 required context；docs-only PR 豁免 heavy，其他 PR 需要同 head 的 `heavy-gate` success 才能通过。
+- `gate-artifact` 现在是唯一 required context；docs-only 与 core-only PR 豁免 heavy，其他 PR 需要同 head 的 `heavy-gate` success 才能通过。
 - ruleset 仍不直接要求 `heavy-gate`。它是 `gate-artifact` 的输入，不是第二个 required check。
 - 新 commit 必须在新的 head 上重新产生结果；旧 status 不会自动迁移。
 - heavy 不继承 runner 用户的 npm registry 镜像：workflow 固定使用 `https://registry.npmjs.org`，并把 npm cache 放在 `$HOME/.cache/dsh-cowork/npm`。同一 runner 用户会复用 cache；新增依赖或首次冷装仍会下载。cache 超过 2 GiB 时会在下一次安装前清空。
@@ -26,7 +26,7 @@ heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
 - 负向控制：把 `DSH_BIN_FLOOR` 指向低于地板或不可执行的二进制，再以 `DSH_HOST_ROLE=floor DSH_HOST_SMOKE_STRICT=1` 跑 `npm run test:host-smoke`，会以非零退出并报出 `expected >=0.2.1-rc.2 (package.json engines.dsh)`。
 - 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；其它车道（browser、budget、live）始终用 `latest`。
 - 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。
-- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）：矩阵机制与证据仍然成立，但无法证明新版本兼容；限制与发版前要求见 KNOWN_ISSUES KI-95。
+- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 `evidence:compose` 与 `verify:release` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
 - 本地录制示例（路径按机器替换）：
 
 ```sh
@@ -37,6 +37,11 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 ```
 
 ## 触发方式
+
+自动运行会在安装依赖前读取分类结果：docs-only 与 core-only 的 head 只做 refresh、checkout、base、classify 和 `Decide the heavy scope`，随后跳过 Node/依赖/cache 步骤、`gates heavy` 与 publisher。job 以 success 结束，`Decide the heavy scope` 写一条 notice 和 step summary 说明原因；`gate-artifact` 对这两类 PR 本来就不要求 `heavy-gate`（E7 的豁免），所以跳过不会让门禁变红。core-only 的判定在 `scripts/ci/classify-change.mjs`，host 接线、`package.json`/`package-lock.json`/`cordis.patch.yml` 或分类失败都会回到完整 aggregate。
+
+`workflow_dispatch` 是显式请求，默认仍跑完整 aggregate（C1 建立的手动入口）。要在默认分支还不带新逻辑时验证自动路径，传 `-f scope=auto`：dispatch 会像自动 run 一样按分类结果短路。`pull_request_target` 的 `heavy` label 也视为显式请求，总是跑完整 aggregate。
+
 
 自动触发在 workflow 文件进入默认分支后才会生效；首次落地前用 `workflow_dispatch` 验证。
 
@@ -53,6 +58,8 @@ gh workflow run heavy.yml \
   --ref agent/<topic> \
   -f repo_path="$HOME/Workspace/dsh-cowork"
 ```
+
+验证 core-only 短路时加 `-f base=<包含 workflow 改动的 head-sha> -f scope=auto`，并把 core-only 提交留在临时分支上；默认 `scope=full` 不受分类结果影响。
 
 `--ref` 决定手动运行的 `HEAD_SHA`。workflow 先从 `repo_path` 对应的 checkout fetch `refs/heads/*` 到 `refs/remotes/origin/*`，并记录 `refs/remotes/origin/main` 的 SHA；不传 `base` 时用这个 SHA 与 `HEAD_SHA` 的 merge-base，显式传 `-f base=<branch-or-sha>` 时在同一个 checkout 中解析成固定 SHA。`repo_path` 必须指向包含 `.git`、且 `origin` 指向仓库的本地 checkout；workflow 再从本地 clone 目标 head，不下载任何 action。这样自动触发的同仓库 PR head 不要求事先手工更新本地 checkout，base 也不会取到本地未刷新的 `main` 分支。
 
@@ -103,7 +110,7 @@ gh api "repos/leigangzhang/dsh-cowork/commits/$HEAD_SHA/check-runs" \
 - base 同时是 head 和 current main 的祖先；
 - 用 base..head 重新计算的 diff SHA-256 与 summary 一致。
 
-docs-only PR 由可信 main 树里的共享 path classifier 判定；判定为 docs-only 时 heavy workflow 只做 refresh、checkout、base、classify，不安装依赖、不跑测试、不发布 heavy 结果。任何一项不满足，`gate-artifact` 都会 blocked 并给出具名原因。`Heavy Comment` 在 Heavy 完成后用 `workflow_dispatch` 触发 `Policy V2`，由唯一 gate publisher 重算 required status；`Policy V2` 不再直接监听 `Heavy`。
+docs-only 与 core-only PR 由可信 main 树里的共享 path classifier 判定；判定为 docs-only 或 core-only 时 heavy workflow 只做 refresh、checkout、base、classify 和 scope 决策，不安装依赖、不跑测试、不发布 heavy 结果。分类失败不会被当作豁免。任何一项不满足，`gate-artifact` 都会 blocked 并给出具名原因。`Heavy Comment` 在 Heavy 完成后用 `workflow_dispatch` 触发 `Policy V2`，由唯一 gate publisher 重算 required status；`Policy V2` 不再直接监听 `Heavy`。
 
 ## 判定绿色周期
 
@@ -119,7 +126,7 @@ docs-only PR 由可信 main 树里的共享 path classifier 判定；判定为 d
 
 因为 `heavy-gate` 不在 ruleset 中，回滚不需要改规则：
 
-1. 回退 `.github/workflows/heavy.yml`、`.github/workflows/heavy-comment.yml`、`.github/workflows/gate-artifact-v2.yml`、`scripts/ci/publish-gate.mjs`、`scripts/ci/publish-heavy.mjs`、`scripts/ci/resolve-heavy-pr.mjs`、`scripts/ci/publish-heavy-comment.mjs` 或相关测试；
+1. 回退 `.github/workflows/heavy.yml`、`.github/workflows/heavy-comment.yml`、`.github/workflows/gate-artifact-v2.yml`、`scripts/ci/publish-gate.mjs`、`scripts/ci/publish-heavy.mjs`、`scripts/ci/resolve-heavy-pr.mjs`、`scripts/ci/publish-heavy-comment.mjs` 或相关测试；core-only 短路本身回退 `heavy.yml` 的 `Decide the heavy scope` 与 `scope` 输入；若要按 KI-94 回退整个豁免，还要回退 `publish-gate.mjs` 的 core-only 分支并保留 nightly；
 2. 在同一 head 上重新运行 publisher 会原地覆盖 `heavy-gate` status；摘要与 gap 评论分别按 marker 原地更新；
 3. 如果只需撤销某个错误状态，重新 dispatch 该 head，不要删除 ruleset。
 
