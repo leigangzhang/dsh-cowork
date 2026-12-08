@@ -16,6 +16,8 @@
  *   node dsh-orch.mjs create  <WS> <request.json>    sc.create(request)
  *   node dsh-orch.mjs prompt  <WS> <sessionId> <text-file> [requestId]
  *   node dsh-orch.mjs cancel  <WS> <request.json>    sc.cancel(request)
+ *   node dsh-orch.mjs permission <WS> <sessionId> <preset>
+ *                                                    set one session's permission preset
  *
  * `where` deliberately does not return the host's argv: a full process command
  * line must not be printed. `DSH_HOST_ENTRY` overrides the module path used to
@@ -40,6 +42,9 @@ const CONNECT_TIMEOUT_MS = 10_000
 
 /** Upper bound for `inspect --events`. */
 const MAX_EVENT_TAIL = 200
+
+/** Preset names the host may expose; a name is a plain slug, never an expression. */
+const PERMISSION_PRESET = /^[a-z0-9][a-z0-9-]*$/u
 
 /** A failure that names its process exit code. */
 export class OrchestrationError extends Error {
@@ -130,6 +135,9 @@ function hostEntryExpression() {
 /**
  * Locate the root Context and keep its sessionController on `globalThis.__orchSC`.
  *
+ * The root itself stays on `globalThis.__orchRoot` for commands that need a
+ * service the session controller does not expose, such as `permissionPresets`.
+ *
  * @param {(method: string, params?: object) => Promise<any>} send Connection sender.
  */
 export async function bindSessionController(send) {
@@ -145,6 +153,7 @@ export async function bindSessionController(send) {
     objectId: objects.result.objects.objectId,
     functionDeclaration: `function () {
       const root = this.find((context) => context.root)
+      globalThis.__orchRoot = root
       globalThis.__orchSC = root?.reflect?.get('sessionController')
       return typeof globalThis.__orchSC?.prompt === 'function'
     }`,
@@ -168,6 +177,7 @@ export async function callController(wsUrl, body) {
     await bindSessionController(send)
     return await evaluateInHost(send, `(async () => {
       const sc = globalThis.__orchSC
+      const root = globalThis.__orchRoot
       const signal = new AbortController().signal
       ${body}
     })()`)
@@ -194,6 +204,66 @@ export function buildPromptRequest(input) {
     mode: 'queue',
     content: [{ type: 'text', text: input.text }],
   }
+}
+
+/**
+ * Build the in-host expression for the `permission` command.
+ *
+ * The host's `permissionPresets` service owns the write path: `apply` records
+ * the durable preset and moves the sandbox and approval knobs. The approval
+ * callback appends the same `approval/policy` event the service's own `set`
+ * path uses; the host exposes no session-level approval setter that takes a
+ * bare session. The readback is the `permissions` projection value the Web UI
+ * shows, so a call that resolved to `custom` is refused instead of reported as
+ * applied.
+ *
+ * @param {string} sessionId Target session id.
+ * @param {string} preset Configured preset name, such as `workspace-write` or `danger-full-access`.
+ * @returns {string} Expression evaluated with `sc` and `root` in scope.
+ */
+export function buildPermissionExpression(sessionId, preset) {
+  if (typeof sessionId !== 'string' || sessionId === '') throw new OrchestrationError('sessionId is required', EXIT.usage)
+  if (typeof preset !== 'string' || !PERMISSION_PRESET.test(preset)) {
+    throw new OrchestrationError('preset must be a lowercase preset name such as workspace-write or danger-full-access', EXIT.usage)
+  }
+  const id = JSON.stringify(sessionId)
+  const name = JSON.stringify(preset)
+  return `
+    const presets = root.get('permissionPresets')
+    if (presets === undefined) throw new Error('permissionPresets service is not mounted in this host')
+    const sessions = root.get('sessions')
+    const session = sessions?.get(${id})
+    if (session === undefined) throw new Error('session not found: ' + ${id})
+    presets.apply(session, ${name}, (policy) => { session.append('approval/policy', { policy }) })
+    const projections = root.get('sessionProjections')
+    const currentValue = projections?.snapshot(session, ['permissions'])?.values?.permissions?.currentValue ?? null
+    return { sessionId: ${id}, preset: ${name}, currentValue }`
+}
+
+/**
+ * Refuse a permission result that did not land on the requested preset.
+ *
+ * `currentValue` is the effective value the projection reports. A host whose
+ * knobs match no configured preset reports `custom`, and a write that silently
+ * failed must not be read as success.
+ *
+ * @param {any} result Value returned by the in-host expression.
+ * @param {string} preset Preset the caller requested.
+ * @returns {any} The result, unchanged.
+ */
+export function assertPermissionApplied(result, preset) {
+  if (result === null || typeof result !== 'object') {
+    throw new OrchestrationError('permission call returned no value', EXIT.callFailed)
+  }
+  const applied = result.preset
+  const current = result.currentValue
+  if (applied !== preset || current !== preset) {
+    throw new OrchestrationError(
+      `permission preset not applied: requested ${preset}, preset ${String(applied)}, current ${String(current)}`,
+      EXIT.callFailed,
+    )
+  }
+  return result
 }
 
 /**
@@ -319,7 +389,7 @@ function report(error) {
 }
 
 /** The one usage line every missing-command error carries. */
-const COMMANDS = 'commands: targets | where | list | inspect | create | prompt | cancel'
+const COMMANDS = 'commands: targets | where | list | inspect | create | prompt | cancel | permission'
 
 /** Require one positional argument or fail with the command's usage line. */
 function requireArg(args, index, usage) {
@@ -363,6 +433,14 @@ const HANDLERS = Object.freeze({
     const wsUrl = requireArg(args, 0, 'usage: cancel <WS> <request.json>')
     const requestFile = requireArg(args, 1, 'usage: cancel <WS> <request.json>')
     return callController(wsUrl, `return await sc.cancel(${JSON.stringify(readRequestFile(requestFile))})`)
+  },
+  async permission(args) {
+    const usage = 'usage: permission <WS> <sessionId> <preset>'
+    const wsUrl = requireArg(args, 0, usage)
+    const sessionId = requireArg(args, 1, usage)
+    const preset = requireArg(args, 2, usage)
+    const result = await callController(wsUrl, buildPermissionExpression(sessionId, preset))
+    return assertPermissionApplied(result, preset)
   },
 })
 
