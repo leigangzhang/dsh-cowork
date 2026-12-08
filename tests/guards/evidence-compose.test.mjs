@@ -270,6 +270,74 @@ test('host lanes compose one row per role and refuse a missing or disagreeing ho
   }
 })
 
+/**
+ * Write the four matrix lanes on one run, recording the binary each role ran.
+ *
+ * The existing `e2e` results are kept so the catalog's e2e check stays measured;
+ * the remaining matrix lanes need only their host block for composition.
+ *
+ * @param {{dir: string, runId: string, identity: object}} fixture Fixture repository.
+ * @param {string} floorBinary SHA-256 the floor role recorded.
+ * @param {string} latestBinary SHA-256 the latest role recorded.
+ */
+function writeHostLanes(fixture, floorBinary, latestBinary) {
+  const existing = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+  const lane = (gateId, role, binary) => writeLaneResult({
+    cwd: fixture.dir,
+    gateId,
+    runId: fixture.runId,
+    identity: fixture.identity,
+    command: commandLine(`node scripts/evidence/${gateId}.mjs`),
+    results: existing.get(gateId)?.results ?? { checks: [] },
+    host: { role, version: '0.2.1-rc.2', binarySha256: binary },
+  })
+  lane('e2e', 'latest', latestBinary)
+  lane('host-smoke', 'latest', latestBinary)
+  lane('e2e-floor', 'floor', floorBinary)
+  lane('host-smoke-floor', 'floor', floorBinary)
+}
+
+/** Compose one fixture run and return the recorded log lines. */
+async function composeLogs(fixture) {
+  const logs = []
+  await composeReleaseEvidence({
+    cwd: fixture.dir,
+    runId: fixture.runId,
+    outPath: 'tests/acceptance/evidence/release.json',
+    pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+    hostVersion: () => 'dsh-fixture',
+    catalogDigest: async () => 'd'.repeat(64),
+    log: (message) => logs.push(message),
+  })
+  return logs
+}
+
+test('compose warns when both roles recorded the same binary', async () => {
+  const fixture = fixtureRepo()
+  try {
+    writeHostLanes(fixture, 'a'.repeat(64), 'a'.repeat(64))
+    const logs = await composeLogs(fixture)
+    const warning = logs.find((line) => line.startsWith('WARNING host matrix:'))
+    assert.ok(warning !== undefined, logs.join('\n'))
+    assert.match(warning, /floor and latest are the same binary/u)
+    assert.match(warning, /not dual-version evidence/u)
+    assert.match(warning, /KI-95/u)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('compose stays quiet when the roles recorded different binaries', async () => {
+  const fixture = fixtureRepo()
+  try {
+    writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
+    const logs = await composeLogs(fixture)
+    assert.equal(logs.some((line) => line.includes('WARNING host matrix:')), false, logs.join('\n'))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
 test('requiredLanes adds transcripts only when a passing check cites one', () => {
   assert.deepEqual(requiredLanes(CATALOG), [...REQUIRED_LANES])
   const withTranscript = structuredClone(CATALOG)

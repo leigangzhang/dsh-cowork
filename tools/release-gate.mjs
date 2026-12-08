@@ -21,7 +21,7 @@
  */
 
 import { RELEASE_LANES as GRAPH_RELEASE_LANES } from './gates/graph.mjs'
-import { computedInvariantStatus, evidenceSummary, hostMatrixProblems } from './invariant-evidence.mjs'
+import { computedInvariantStatus, evidenceSummary, hostMatrixProblems, hostMatrixWarnings } from './invariant-evidence.mjs'
 import { isNonEmptyString } from './invariant-rules.mjs'
 
 /** The release-gate report format version. */
@@ -139,7 +139,7 @@ export function invariantGateRows(catalog, report) {
  * The full release-gate decision.
  *
  * @param {{ catalog: object, report: object|null }} input Parsed catalog and report.
- * @returns {{ summary: object, rows: Array<object>, blockers: string[], lanes: Array<object> }} Decision.
+ * @returns {{ summary: object, rows: Array<object>, blockers: string[], lanes: Array<object>, warnings: string[] }} Decision.
  */
 export function releaseGateReport({ catalog, report }) {
   const rows = invariantGateRows(catalog, report)
@@ -152,7 +152,11 @@ export function releaseGateReport({ catalog, report }) {
     // from a run that skipped the floor host can never pass this gate.
     ...(report === null ? [] : hostMatrixProblems(report.hosts, { required: true })),
   ]
-  return { summary: evidenceSummary(catalog, report), rows, blockers, lanes: coverage.lanes }
+  // A matrix recorded against one binary passes the shape and role rules but
+  // cannot prove newest-host compatibility; report that as a warning, never as
+  // an unqualified dual-version pass (KI-95).
+  const warnings = report === null ? [] : hostMatrixWarnings(report.hosts)
+  return { summary: evidenceSummary(catalog, report), rows, blockers, lanes: coverage.lanes, warnings }
 }
 
 // ---------------------------------------------------------------------------
