@@ -132,6 +132,13 @@ function writeDecision(path, decision, report) {
   console.log(`WROTE ${path}`)
 }
 
+/** The PASS-line suffix that keeps a host matrix warning on the conclusion line. */
+function passWarningSuffix(decision) {
+  return decision.warnings.length === 0
+    ? ''
+    : ` (${String(decision.warnings.length)} host matrix warning: not dual-version evidence)`
+}
+
 /** Render and write the decision, returning the exit code. */
 function judge(values) {
   if (!verifyEvidence()) {
@@ -147,10 +154,7 @@ function judge(values) {
     console.error(`FAIL verify:release: ${String(decision.blockers.length)} release blocker(s)`)
     return 1
   }
-  const warningSuffix = decision.warnings.length === 0
-    ? ''
-    : ` (${String(decision.warnings.length)} host matrix warning: not dual-version evidence)`
-  console.log(`PASS verify:release: every critical/high invariant holds and every blocking lane ran${warningSuffix}`)
+  console.log(`PASS verify:release: every critical/high invariant holds and every blocking lane ran${passWarningSuffix(decision)}`)
   return 0
 }
 
