@@ -10,16 +10,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BASH_TOOL_NAME,
+  DISPATCHER_EXECUTION_MARKER,
   REVIEW_DISPATCH_TOOL_NAME,
   contextCapDenial,
   contextLevel,
   extractStageId,
   formatTokens,
+  isDispatcherExecutionTitle,
   protectedActionOf,
   runtimeContextLine,
+  selectContextLimits,
 } from '../../../src/domains/context/context-cap.ts'
 
 const LIMITS = Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 })
+const DISPATCHER_EXECUTION_LIMITS = Object.freeze({ handoffTokens: 450_000, stopTokens: 500_000 })
 
 /** The line for one sample, with a fixed session and stage unless overridden. */
 function line(usedTokens, overrides = {}) {
@@ -109,6 +113,28 @@ test('extractStageId reads the stage-shaped token and rejects version shapes', (
   assert.equal(extractStageId('runtime context'), undefined)
   assert.equal(extractStageId(''), undefined)
   assert.equal(extractStageId(undefined), undefined)
+})
+
+test('the 【执行】 title marker selects the larger pair and nothing else does', () => {
+  assert.equal(DISPATCHER_EXECUTION_MARKER, '【执行】')
+  assert.equal(isDispatcherExecutionTitle('【执行】C2 fallow 进门禁图 (V0.5)'), true)
+  assert.equal(isDispatcherExecutionTitle('C2 fallow 进门禁图 (V0.5)'), false)
+  assert.equal(isDispatcherExecutionTitle(''), false)
+  assert.equal(isDispatcherExecutionTitle(undefined), false)
+  assert.equal(selectContextLimits(true, LIMITS, DISPATCHER_EXECUTION_LIMITS), DISPATCHER_EXECUTION_LIMITS)
+  assert.equal(selectContextLimits(false, LIMITS, DISPATCHER_EXECUTION_LIMITS), LIMITS)
+  const limits = selectContextLimits(true, LIMITS, DISPATCHER_EXECUTION_LIMITS)
+  assert.equal(contextLevel(449_999, limits), 'normal')
+  assert.equal(contextLevel(450_000, limits), 'handoff')
+  assert.equal(contextLevel(499_999, limits), 'handoff')
+  assert.equal(contextLevel(500_000, limits), 'stop')
+  // The marker and the stage id live in the same title and are read separately.
+  const title = '【执行】C2 fallow 进门禁图 (V0.5)'
+  assert.equal(extractStageId(title), 'C2')
+  const text = line(460_000, { stageId: extractStageId(title), limits })
+  assert.match(text, /阶段 C2/u)
+  assert.match(text, /交接线 450,000 · 停止线 500,000/u)
+  assert.match(text, /已过交接线/u)
 })
 
 test('a git push in any shell segment is the push action', () => {

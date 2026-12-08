@@ -1,6 +1,6 @@
 /**
- * Read one session's context pressure and stage id from the host's
- * session-projection snapshot.
+ * Read one session's context pressure, stage id, and dispatcher-execution
+ * marker from the host's session-projection snapshot.
  *
  * The module is the single reader shared by the runtime-context line and the
  * tool guard, so both report the same number. It holds no cache and writes
@@ -15,7 +15,7 @@
  * sample as unknown and the guard allows the call, because a missing meter must
  * not turn every push into a refusal.
  */
-import { extractStageId } from '../domains/context/context-cap.js'
+import { extractStageId, isDispatcherExecutionTitle } from '../domains/context/context-cap.js'
 
 /** The projection keys this module reads; one snapshot serves both facts. */
 const CONTEXT_KEYS = ['contextPressure', 'title'] as const
@@ -41,6 +41,8 @@ export interface SessionContextReading {
   readonly usedTokens: number | undefined
   /** Stage id from the session title; absent when the title carries none or no title exists. */
   readonly stageId: string | undefined
+  /** Whether the title marks a dispatcher-mode execution session. */
+  readonly dispatcherExecution: boolean
 }
 
 /** Failures-only logger; a read must never break prompt assembly or a tool call. */
@@ -102,6 +104,12 @@ function stageIdOf(values: Readonly<Record<string, unknown>> | undefined): strin
   return typeof title === 'string' ? extractStageId(title) : undefined
 }
 
+/** Whether one snapshot's title marks a dispatcher-mode execution session. */
+function dispatcherExecutionOf(values: Readonly<Record<string, unknown>> | undefined): boolean {
+  const title = values?.title
+  return isDispatcherExecutionTitle(typeof title === 'string' ? title : undefined)
+}
+
 /** The context pressure the host's token meter reports for one session. */
 export function readUsedTokens(
   projections: SessionProjectionsPort | undefined,
@@ -111,7 +119,7 @@ export function readUsedTokens(
   return usedTokensOf(readValues(projections, session, deps))
 }
 
-/** Read both context facts from one snapshot. */
+/** Read the pressure, the stage id, and the dispatcher-execution marker from one snapshot. */
 export function readSessionContext(
   projections: SessionProjectionsPort | undefined,
   session: SessionContextSession,
@@ -121,5 +129,6 @@ export function readSessionContext(
   return {
     usedTokens: usedTokensOf(values),
     stageId: stageIdOf(values),
+    dispatcherExecution: dispatcherExecutionOf(values),
   }
 }

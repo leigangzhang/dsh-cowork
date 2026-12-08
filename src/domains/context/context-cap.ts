@@ -20,6 +20,17 @@ export interface ContextLimits {
   readonly stopTokens: number
 }
 
+/**
+ * Marker the dispatcher puts in a stage session's title.
+ *
+ * The larger cap belongs to dispatcher-mode execution sessions, not to the
+ * dispatcher itself: the dispatcher renames every stage session it creates so
+ * the title carries `【执行】` next to the stage id. Every other session — the
+ * dispatcher, an AgentTeam captain or member, a single session — keeps the
+ * default caps, and a missing title is never widened.
+ */
+export const DISPATCHER_EXECUTION_MARKER = '【执行】'
+
 /** Position of one usage sample against the two limits. */
 export type ContextLevel = 'normal' | 'handoff' | 'stop'
 
@@ -129,6 +140,27 @@ export function contextLevel(usedTokens: number | undefined, limits: ContextLimi
   if (usedTokens >= limits.stopTokens) return 'stop'
   if (usedTokens >= limits.handoffTokens) return 'handoff'
   return 'normal'
+}
+
+/** Whether one session title marks a dispatcher-mode execution session. */
+export function isDispatcherExecutionTitle(title: string | undefined): boolean {
+  return typeof title === 'string' && title.includes(DISPATCHER_EXECUTION_MARKER)
+}
+
+/**
+ * Pick the cap pair one session runs against.
+ *
+ * Only a session whose title carries {@link DISPATCHER_EXECUTION_MARKER} gets
+ * the larger pair; the dispatcher itself, an AgentTeam session, a single
+ * session, and an unmarked stage session keep the default pair. The default is
+ * the fallback, so a missing or unexpected title never widens a session.
+ */
+export function selectContextLimits(
+  dispatcherExecution: boolean,
+  defaultLimits: ContextLimits,
+  dispatcherExecutionLimits: ContextLimits,
+): ContextLimits {
+  return dispatcherExecution ? dispatcherExecutionLimits : defaultLimits
 }
 
 /**

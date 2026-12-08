@@ -372,14 +372,24 @@ export function apply(ctx: Context, config: Config): void {
   // runtime-context line and the stop-line guard share this one reading, so
   // both report the same number. Both capabilities are optional host services:
   // a host without them keeps loading, and the line reports the sample as
-  // unknown instead of inventing one.
+  // unknown instead of inventing one. The two cap pairs travel together: the
+  // title marker selects one, and both consumers must see the same pair.
   const sessionProjections = hostService<SessionProjectionsPort>(ctx, 'sessionProjections')
+  const defaultLimits = {
+    handoffTokens: settings.context.handoffTokens,
+    stopTokens: settings.context.stopTokens,
+  }
+  const dispatcherExecutionLimits = {
+    handoffTokens: settings.context.executionHandoffTokens,
+    stopTokens: settings.context.executionStopTokens,
+  }
 
   if (typeof toolsService?.guard === 'function') {
     ctx.effect(() => toolsService.guard!(createArtifactWriteGuard(artifactPresence)), 'dsh-cowork: artifact tool guard')
     ctx.effect(
       () => toolsService.guard!(createContextCapGuard({
-        limits: settings.context,
+        limits: defaultLimits,
+        dispatcherExecutionLimits,
         projections: sessionProjections,
         log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
       })),
@@ -625,7 +635,8 @@ export function apply(ctx: Context, config: Config): void {
       const registration = registerRuntimeContext(
         { context: (contribution) => runtimeContextService.context(contribution) },
         {
-          limits: settings.context,
+          limits: defaultLimits,
+          dispatcherExecutionLimits,
           projections: sessionProjections,
           log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
         },

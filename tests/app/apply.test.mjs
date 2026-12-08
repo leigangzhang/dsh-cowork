@@ -504,6 +504,20 @@ test('an inconsistent context cap configuration fails startup before any registr
   assert.equal(host.fetchRoutes.size, 0)
   assert.equal(CONFIG_DEFAULTS.context.handoffTokens, 300_000)
   assert.equal(CONFIG_DEFAULTS.context.stopTokens, 400_000)
+  assert.equal(CONFIG_DEFAULTS.context.executionHandoffTokens, 450_000)
+  assert.equal(CONFIG_DEFAULTS.context.executionStopTokens, 500_000)
+})
+
+test('an inconsistent dispatcher cap configuration fails startup', () => {
+  const host = makeHost()
+  assert.throws(
+    () => apply(host.ctx, config({
+      context: { executionHandoffTokens: 600_000, executionStopTokens: 500_000 },
+    })),
+    /context\.executionStopTokens \(500000\) must be greater than context\.executionHandoffTokens \(600000\)/,
+  )
+  assert.deepEqual(host.effects, [])
+  assert.deepEqual(host.tools, [])
 })
 
 test('the runtime context line registers once and carries the configured limits', async () => {

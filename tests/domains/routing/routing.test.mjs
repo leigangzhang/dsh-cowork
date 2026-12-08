@@ -465,8 +465,14 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
     // M10.1: the isolation and reviewer settings carry their own defaults.
     isolation: { provider: 'clone' },
     reviewer: { reclaim: 'after-verdict' },
-    // V0.5 K5: the context caps default to the 300k/400k handoff and stop lines.
-    context: { handoffTokens: 300_000, stopTokens: 400_000 },
+    // V0.5 K5: the execution caps default to 300k/400k and the dispatcher pair
+    // to 450k/500k; only the dispatcher stage id selects the second pair.
+    context: {
+      handoffTokens: 300_000,
+      stopTokens: 400_000,
+      executionHandoffTokens: 450_000,
+      executionStopTokens: 500_000,
+    },
     // V0.5 K6: the execution guard is on and every wait is bounded.
     execution: {
       guard: true,
