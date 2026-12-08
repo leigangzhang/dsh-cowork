@@ -1,7 +1,7 @@
 /**
  * The cowork tool assembly (M10.4b): registration orchestration only.
  *
- * The twenty-six tools live in their domain modules:
+ * The twenty-nine tools live in their domain modules:
  *
  * - `project-tools.ts` — project_init, project_status
  * - `route-tools.ts` — route
@@ -14,13 +14,17 @@
  * - `memory-tools.ts` — memory_write, memory_search
  * - `artifact.ts` — artifact_create, artifact_comments, artifact_reply,
  *   artifact_attach
+ * - `wait.ts` — wait
+ * - `approval.ts` — approval_list, approval_decide
  *
  * The registration order is part of the public surface (PLAN-V0.2 §5.7):
  * project_init, project_status, route, topic_create, thread_create,
  * topic_list, thread_list, handoff, topic_resolve, topic_report,
  * decision_propose, authorization_request, notices, user_review_request,
  * request_question, request_plan, work_item_create, review_request,
- * review_verdict, memory_write, memory_search, checkout_merge.
+ * review_verdict, memory_write, memory_search, checkout_merge, artifact_create,
+ * artifact_comments, artifact_reply, artifact_attach, wait, approval_list,
+ * approval_decide.
  *
  * Host services arrive through `CoworkToolDeps`; nothing throws across the tool
  * boundary, and the review tools keep receiving their helpers by injection so
@@ -48,6 +52,8 @@ import {
   toJson,
 } from '../platform/tool-runtime.js'
 import { registerTopicTools } from '../tools/topic.js'
+import { registerWaitTools } from '../tools/wait.js'
+import { registerApprovalTools } from '../tools/approval.js'
 
 /** The tool-registry slice of the plugin context. */
 interface ToolHost {
@@ -55,7 +61,7 @@ interface ToolHost {
 }
 
 /**
- * Register the twenty-six cowork tools and return their disposers. The caller owns
+ * Register the twenty-nine cowork tools and return their disposers. The caller owns
  * the effect scope; this function only composes the domain registrars, in the
  * documented order (the review tools before memory, merge last).
  */
@@ -80,6 +86,8 @@ export function registerCoworkTools(ctx: unknown, deps: CoworkToolDeps): Array<(
     ...registerMemoryTools(host, deps),
     ...registerCheckoutTools(host, deps),
     ...registerArtifactTools(host, deps),
+    ...registerWaitTools(host, deps),
+    ...registerApprovalTools(host, deps),
   ]
   return disposers
 }

@@ -302,6 +302,26 @@
       "lane": "unit"
     },
     {
+      "path": "src/domains/context/approvals.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/context/context-cap.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/context/denied-requests.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/context/execution-policy.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/context/wait.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/domains/isolation/checkout-teardown.ts",
       "lane": "unit"
     },
@@ -454,6 +474,22 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/context-cap-guard.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/execution-guard.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/execution-wiring.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/github-command.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/llm-port.ts",
       "lane": "unit"
     },
@@ -467,6 +503,14 @@
     },
     {
       "path": "src/platform/presets.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/runtime-context.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/session-context.ts",
       "lane": "unit"
     },
     {
@@ -487,6 +531,10 @@
     },
     {
       "path": "src/platform/topic-events.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/wait-ports.ts",
       "lane": "unit"
     },
     {
@@ -534,6 +582,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/tools/approval.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/tools/artifact.ts",
       "lane": "unit"
     },
@@ -563,6 +615,10 @@
     },
     {
       "path": "src/tools/topic.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/tools/wait.ts",
       "lane": "unit"
     }
   ]

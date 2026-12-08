@@ -10,7 +10,7 @@ Read this before deciding who executes a change, creating a team, or taking a ta
 | Who executes | one session | one fresh session per stage; the dispatcher never writes code | the captain designs the DAG, members execute, an independent reviewer decides |
 | Context cap | 300k: hand off and continue fresh | 300k: the stage hands over; the next stage starts fresh | 300k: rotate the member; 400k: no push, PR, or review dispatch |
 | Waiting | one event at a time | events wake the dispatcher | plugin scheduling |
-| Authorization | ask inline, one action per approval | the stage template pre-authorizes; the rest goes to you | profile tool policies; a boundary crossing is refused |
+| Authorization | ask inline, one action per approval | the stage template pre-authorizes routine actions; the dispatcher decides inside it and sends only exceptions to you | profile tool policies; a boundary crossing is refused |
 | Do not use | work likely to exceed one context window | a single stage | parallelism below two, a task smaller than one session, shared mutable state |
 
 The cap is 300,000 tokens of context to hand over and 400,000 to stop, for the captain too. Parallel work is permission, not an obligation: coupled ownership, or a second writer waiting on the first, runs serially.
@@ -19,26 +19,24 @@ The cap is 300,000 tokens of context to hand over and 400,000 to stop, for the c
 
 - **Completion is the gate aggregate.** The aggregate is `npm run gates -- pr --base <verified-base>`; [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) selects it or a narrower lane, and a narrower run is not a green claim for the whole change.
 - **One delivery order.** Branch → local checks and evidence → PR → independent review → fixes → one evidence recording → delta confirmation on the final HEAD → the user's merge. A later commit invalidates the earlier evidence and the review it supported.
-- **A handoff is the next session's input.** It carries what is done and not done, the evidence location, open questions, the HEAD, changed paths, commands with exit codes, and open findings; a reader continues without the transcript.
-- **Stop or wait on an event, not a clock.** Stop at the context cap, after a second identical failure, or before an action the user has not authorized; report what ran and what did not. A wait over two minutes ends the turn: one background `gh run watch <id> --exit-status`, a message handoff, or a terminal task state; `sleep` and status polls cost a model step each.
-- **Numbers come from their source.** Closeout counts, durations, and tokens come from the task ledger and `npm run session:cost -- --team <name>`; a session never self-reports its cost.
+- **A handoff is the next session's input.** It carries what is done and not done, the evidence location, open questions, the HEAD, the changed paths, the commands with exit codes, and the open findings; a reader continues without the transcript.
+- **Stop or wait on an event, not a clock.** Stop at the context cap, after a second identical failure, or before an action the user has not authorized; report what ran and what did not. A wait over two minutes ends the turn: `cowork_wait` (GitHub run, PR checks, session event), one background `gh run watch <id>`, a handoff, or a terminal task state. The guard refuses `sleep`, polling loops, and direct `gh run rerun`; reruns go through `npm run gates -- heavy:rerun <runId>`, counted, with one-time approval on the second.
+- **Numbers come from their source.** Closeout counts, durations, and tokens come from the task ledger and `npm run session:cost -- --team <name>`; an executing session never self-reports its cost.
 - **Parallel branches need disjoint ownership.** Inside one wave of the current [plan](./plan/README.md), one worktree per writer, the merge order written down before the work starts, and the last merger records the evidence.
 
 ## Single session
 
-Use one session for one PR that ends within a few hours with you present for approvals: read the owning documents, take one `agent/<topic>` branch, work, run the gate aggregate, open the PR, request one independent review (a subagent counts), and address the findings. At 300k it writes the handoff and continues fresh; at 400k it stops.
+Use one session for one PR that ends within a few hours with you present for approvals: read the owning documents, take one `agent/<topic>` branch, work, run the gate aggregate, open the PR, request one independent review (a reviewer subagent counts), and address the findings. At 300k it writes the handoff; at 400k it stops. The plugin injects the stage id, usage and both lines into each step's context and refuses `git push`, `gh pr create`, and review dispatch at the stop line ([context](subsystems/context.md)).
 
 ## Dispatcher and execution sessions
 
-The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read full transcripts; it verifies a stage report against the repository or command output at the stage boundary only.
+The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read transcripts; it verifies a stage report against the repository or command output at the stage boundary only.
 
-- Discover the host inspector, create one fresh top-level session per stage, and deliver the stage task with the scripts in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md), which owns the flags and exit codes; `cwd` is the root containing `.git`, never a worktree, and the stage task names the worktree to `cd` into. The five fields and their fixed order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md).
-- Observe with `inspect <WS> <sessionId>` or `node scripts/orchestration/event-watch.mjs`, never by `sleep` polling; event-watch prompts only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 300k/400k.
-- At 300k the stage writes its handoff and the next stage starts a fresh session; at 400k no push, PR, or review dispatch. An approval is the user's answer, forwarded verbatim; the dispatcher grants nothing itself.
+Each stage runs in a fresh top-level session created from the project root; the stage task names the worktree. Load [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md) before dispatching: it owns creation, observation, the approval boundary, and the merge handoff. The five stage fields and their order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md); the prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
 
 ## AgentTeam
 
-Three red lines reject a team: parallelism below two, a member's work smaller than one full session, and tasks sharing mutable state.
+Three red lines reject a team: parallelism below two, a member's work smaller than one session, and tasks sharing mutable state.
 
 ### Choose the profile
 
@@ -55,7 +53,7 @@ Profiles supply roles, models, effort, tool policies, and a short protocol. Choo
 | One write scope per script, dedicated acceptance | `refactor-fanout` |
 | One-off task, fixed executor/judge split | `ad-hoc` |
 
-Create the team with `approval: "automatic"` only under the user's standing request to start immediately, and state the roster and DAG in the reply; a slash directive that stages the plan for Web approval instead contradicts it. Automatic approval does not authorize merging, publishing, or deployment.
+Create it with `approval: "automatic"` only under the user's standing request to start immediately, and state the roster and DAG in the reply; a slash directive that stages the plan for Web approval contradicts it. Automatic approval does not authorize merging, publishing, or deployment.
 
 ### Build the DAG
 
@@ -91,8 +89,8 @@ Create a worktree before dispatch, put its path in the task, and require all wor
 - A member report is evidence, not fact: the captain rechecks critical claims against the artifact or command output.
 - `review` and `requirements` complete only with `verdict=pass`; `needs_revision` and `reject` fail with findings naming a relative path, a line, and the required fix.
 - Batch findings into one repair. A behavior change restarts `integration-ready`, then verification and review; a comments-or-docs repair runs `npm run check` and a delta review.
-- PR open starts review on the current head, and a new commit needs a new verdict. When a gate fails, decide whether the contract or the code is wrong; amend an unsatisfiable contract, never bypass it or rerun identical evidence.
-- Read-only is a tool policy, not a prompt sentence: `readonly` has no shell, `verify-only` runs commands but must not edit, commit, or push, and neither is assigned a write task. The plugin does not enforce the assignment yet, so the captain checks the route; `verify-only` is not a sandbox.
+- PR open starts review: delivery creates an independent review on the current head; a new commit needs a new verdict. When a gate fails, decide whether the contract or the code is wrong; amend an unsatisfiable contract, never bypass it or rerun identical evidence.
+- Read-only is a tool policy, not a prompt sentence: `readonly` has no shell, `verify-only` runs commands but must not edit, commit, or push, and neither is assigned a write task. The execution guard refuses a delegated session without visible `write`/`edit` when it writes, commits, or pushes, failing open without `tools.schemas`; the captain checks the route. `verify-only` is not a sandbox: `bash -c` is outside the shell scanner.
 - Heavy channels serialize on the machine lock ([heavy-run.md](./heavy-run.md)); a temporary worktree must not write shared git identity, so it sets `user.name` and `user.email` per command and checks each new commit's author.
 - UI evidence: a rendered change needs `npm run test:browser` at the verified head; [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) owns the impact scope and finding format. A visual checker answers numbered yes/no questions with screenshots, and the reviewer folds the answers into its verdict.
 - Panel evidence: check host health and the overview endpoint first, reuse one session, cap a check at ten browser calls, and never edit live `.dsh-cowork` data.
@@ -112,6 +110,6 @@ Closeout records are generated, not typed: `npm run closeout:record -- --stage <
 
 ## When it fails
 
-- After a repeated identical failure, stop and diagnose with [failure-triage](../.agents/skills/failure-triage/SKILL.md); the root hard rule owns the retry limit.
+- Diagnose a repeated identical failure with [failure-triage](../.agents/skills/failure-triage/SKILL.md); the root hard rule owns the retry limit.
 - A red gate is reported red: name the failing check and what was tried; never disable it, weaken it, or claim green. If the contract cannot be met honestly, amend it and record why.
 - Missing authorization stops the work and produces a question with options; an approval answers only the question asked, not a retry, a wider scope, or a merge.

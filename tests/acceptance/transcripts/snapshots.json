@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "decision": ".agents/notes/implemented/testing/2026-12-01-seams-transcripts-state-models.md",
-  "reason": "E11 修复：收紧 RANDOM_ID，避免 run_in_background 等稳定 schema 键被误写成 <id>；用既有 V4 决策记录重录全文快照。",
-  "updatedAt": "2026-12-04T10:57:46.384Z",
+  "decision": ".agents/notes/implemented/architecture/2026-12-07-execution-point-interception.md",
+  "reason": "K6 adds cowork_wait and the two approval tools, so the captured tool surface and prompt bytes move; re-record the full transcript snapshots against the N5-4 execution-point record.",
+  "updatedAt": "2026-12-08T05:49:29.778Z",
   "dshVersion": "0.2.1-rc.2",
   "pluginVersion": "0.2.1",
   "presets": {
@@ -14,6 +14,14 @@
         {
           "name": "ask_user_question",
           "schemaSha256": "58adb302897a1b16a7e4d88d63edd4726ba151499741a4c4ab16fa170cb462a5"
+        },
+        {
+          "name": "cowork_approval_decide",
+          "schemaSha256": "04106a8ee9ffbf08c6ec0a68a6f00dc797b0d2af1be99649eb8ff13f70694489"
+        },
+        {
+          "name": "cowork_approval_list",
+          "schemaSha256": "da52f2de603190c59dbe92f9fc9d169e2ecc69854fdf6ec5791a8064df0dca8a"
         },
         {
           "name": "cowork_artifact_attach",
@@ -114,6 +122,10 @@
         {
           "name": "cowork_user_review_request",
           "schemaSha256": "472b96122a47638b7147c05a68aa33345438ec4da627ff7c02ab927b199abd3c"
+        },
+        {
+          "name": "cowork_wait",
+          "schemaSha256": "874e2c848880e69ca1589ee5c7611d0708aa5f5bcbfcc66ae4f6eb63486db343"
         },
         {
           "name": "cowork_work_item_create",
@@ -143,6 +155,14 @@
           "schemaSha256": "1007875978ab22a475f9e80fd339ca7b2bb7364938f727fa9f3ec862b5bec29e"
         },
         {
+          "name": "cowork_approval_decide",
+          "schemaSha256": "04106a8ee9ffbf08c6ec0a68a6f00dc797b0d2af1be99649eb8ff13f70694489"
+        },
+        {
+          "name": "cowork_approval_list",
+          "schemaSha256": "da52f2de603190c59dbe92f9fc9d169e2ecc69854fdf6ec5791a8064df0dca8a"
+        },
+        {
           "name": "cowork_artifact_attach",
           "schemaSha256": "18f01033a35e01db79da596067bf3de2a607db44be316d1b725b704ce69f95ce"
         },
@@ -241,6 +261,10 @@
         {
           "name": "cowork_user_review_request",
           "schemaSha256": "472b96122a47638b7147c05a68aa33345438ec4da627ff7c02ab927b199abd3c"
+        },
+        {
+          "name": "cowork_wait",
+          "schemaSha256": "874e2c848880e69ca1589ee5c7611d0708aa5f5bcbfcc66ae4f6eb63486db343"
         },
         {
           "name": "cowork_work_item_create",
@@ -306,6 +330,14 @@
           "schemaSha256": "1007875978ab22a475f9e80fd339ca7b2bb7364938f727fa9f3ec862b5bec29e"
         },
         {
+          "name": "cowork_approval_decide",
+          "schemaSha256": "04106a8ee9ffbf08c6ec0a68a6f00dc797b0d2af1be99649eb8ff13f70694489"
+        },
+        {
+          "name": "cowork_approval_list",
+          "schemaSha256": "da52f2de603190c59dbe92f9fc9d169e2ecc69854fdf6ec5791a8064df0dca8a"
+        },
+        {
           "name": "cowork_artifact_attach",
           "schemaSha256": "18f01033a35e01db79da596067bf3de2a607db44be316d1b725b704ce69f95ce"
         },
@@ -404,6 +436,10 @@
         {
           "name": "cowork_user_review_request",
           "schemaSha256": "472b96122a47638b7147c05a68aa33345438ec4da627ff7c02ab927b199abd3c"
+        },
+        {
+          "name": "cowork_wait",
+          "schemaSha256": "874e2c848880e69ca1589ee5c7611d0708aa5f5bcbfcc66ae4f6eb63486db343"
         },
         {
           "name": "cowork_work_item_create",

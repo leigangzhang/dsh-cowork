@@ -38,6 +38,45 @@ export interface ReviewerConfig {
   reclaim: string
 }
 
+/**
+ * Context-pressure caps every session runs against (PLAN-V0.5 K5).
+ *
+ * `docs/agent-teams.md` owns what the two lines mean; this table owns the
+ * numbers the hook reads, so a deployment can move them without a code change.
+ */
+export interface ContextConfig {
+  /** Tokens at which the session should write its handoff and continue fresh. */
+  handoffTokens: number
+  /** Tokens at which `git push`, `gh pr create`, and review dispatch are refused. */
+  stopTokens: number
+}
+
+/**
+ * Wait bounds and cadence for `cowork_wait` (PLAN-V0.5 K6).
+ *
+ * A wait is always bounded: `defaultTimeoutMs` is used when the caller omits
+ * `timeoutMs`, `maxTimeoutMs` clamps it, `intervalMs` is the in-process probe
+ * cadence, and `commandTimeoutMs` bounds one `gh` call inside a probe.
+ */
+export interface WaitConfig {
+  defaultTimeoutMs: number
+  maxTimeoutMs: number
+  intervalMs: number
+  commandTimeoutMs: number
+}
+
+/** Execution-point guard switches and wait bounds (PLAN-V0.5 K6). */
+export interface ExecutionConfig {
+  /** Enable the sleep/polling and direct-rerun refusals. */
+  guard: boolean
+  /** Reject an identical request the same session already had denied (PC9). */
+  duplicateDenials: boolean
+  /** Enforce the no-write rule for a delegated read-only member (PC15). */
+  readOnlyMembers: boolean
+  /** `cowork_wait` bounds; every wait is capped by these numbers. */
+  wait: WaitConfig
+}
+
 /** Plugin configuration; every field has a working default. */
 export interface Config {
   /** Repository the plugin writes under; defaults to this plugin's package root. */
@@ -73,6 +112,10 @@ export interface Config {
   isolation: IsolationConfig
   /** Reviewer lifecycle (PLAN §5.4). */
   reviewer: ReviewerConfig
+  /** Context-pressure caps every session runs against (PLAN-V0.5 K5). */
+  context: ContextConfig
+  /** Execution-point guard switches and wait bounds (PLAN-V0.5 K6). */
+  execution: ExecutionConfig
 }
 
 /**
@@ -99,6 +142,18 @@ export const CONFIG_DEFAULTS: Readonly<Config> = Object.freeze({
   }),
   isolation: Object.freeze({ provider: DEFAULT_ISOLATION_PROVIDER }),
   reviewer: Object.freeze({ reclaim: DEFAULT_REVIEWER_RECLAIM }),
+  context: Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 }),
+  execution: Object.freeze({
+    guard: true,
+    duplicateDenials: true,
+    readOnlyMembers: true,
+    wait: Object.freeze({
+      defaultTimeoutMs: 60_000,
+      maxTimeoutMs: 900_000,
+      intervalMs: 2_000,
+      commandTimeoutMs: 30_000,
+    }),
+  }),
 })
 
 const defaults = CONFIG_DEFAULTS
@@ -126,7 +181,94 @@ export const Config: z<Config> = z.object({
   reviewer: z.object({
     reclaim: z.string().default(defaults.reviewer.reclaim),
   }),
+  context: z.object({
+    handoffTokens: z.number().min(1).default(defaults.context.handoffTokens),
+    stopTokens: z.number().min(1).default(defaults.context.stopTokens),
+  }),
+  execution: z.object({
+    guard: z.boolean().default(defaults.execution.guard),
+    duplicateDenials: z.boolean().default(defaults.execution.duplicateDenials),
+    readOnlyMembers: z.boolean().default(defaults.execution.readOnlyMembers),
+    wait: z.object({
+      defaultTimeoutMs: z.number().min(1_000).default(defaults.execution.wait.defaultTimeoutMs),
+      maxTimeoutMs: z.number().min(1_000).default(defaults.execution.wait.maxTimeoutMs),
+      intervalMs: z.number().min(100).default(defaults.execution.wait.intervalMs),
+      commandTimeoutMs: z.number().min(1_000).default(defaults.execution.wait.commandTimeoutMs),
+    }),
+  }),
 })
+
+/**
+ * The context caps, defaulted and validated as one contract.
+ *
+ * A stop line at or below the handoff line would either never warn or refuse
+ * before the handoff, so the configuration is refused instead of picking a
+ * winner at runtime. The two caps stay one function so the rule has one home.
+ */
+function normalizeContextConfig(context: Partial<ContextConfig> | null | undefined): ContextConfig {
+  const handoffTokens = context?.handoffTokens ?? defaults.context.handoffTokens
+  const stopTokens = context?.stopTokens ?? defaults.context.stopTokens
+  if (
+    !Number.isFinite(handoffTokens)
+    || !Number.isFinite(stopTokens)
+    || handoffTokens <= 0
+    || stopTokens <= handoffTokens
+  ) {
+    throw new Error(
+      `cowork: context.stopTokens (${String(stopTokens)}) must be greater than `
+        + `context.handoffTokens (${String(handoffTokens)}), both positive`,
+    )
+  }
+  return { handoffTokens, stopTokens }
+}
+
+/** Fill one wait block from the single defaults table. */
+function waitConfigOf(
+  wait: Partial<WaitConfig> | null | undefined,
+): WaitConfig {
+  return {
+    defaultTimeoutMs: wait?.defaultTimeoutMs ?? defaults.execution.wait.defaultTimeoutMs,
+    maxTimeoutMs: wait?.maxTimeoutMs ?? defaults.execution.wait.maxTimeoutMs,
+    intervalMs: wait?.intervalMs ?? defaults.execution.wait.intervalMs,
+    commandTimeoutMs: wait?.commandTimeoutMs ?? defaults.execution.wait.commandTimeoutMs,
+  }
+}
+
+/**
+ * Refuse a wait window that cannot be satisfied.
+ *
+ * A maximum below the default would make the documented default unreachable,
+ * and a zero-length interval would turn the wait into a busy loop; both are
+ * configuration errors, refused at startup instead of picked apart at runtime.
+ */
+function assertWaitWindow(wait: WaitConfig): void {
+  if (!Number.isFinite(wait.maxTimeoutMs) || wait.maxTimeoutMs < wait.defaultTimeoutMs || wait.defaultTimeoutMs < 1_000) {
+    throw new Error(
+      `cowork: execution.wait.maxTimeoutMs (${String(wait.maxTimeoutMs)}) must be at least `
+        + `execution.wait.defaultTimeoutMs (${String(wait.defaultTimeoutMs)}), both at least 1000`,
+    )
+  }
+  if (!Number.isFinite(wait.intervalMs) || wait.intervalMs < 100) {
+    throw new Error(`cowork: execution.wait.intervalMs (${String(wait.intervalMs)}) must be at least 100`)
+  }
+  if (!Number.isFinite(wait.commandTimeoutMs) || wait.commandTimeoutMs < 1_000) {
+    throw new Error(`cowork: execution.wait.commandTimeoutMs (${String(wait.commandTimeoutMs)}) must be at least 1000`)
+  }
+}
+
+/** The execution settings, defaulted and validated as one contract. */
+function normalizeExecutionConfig(
+  execution: (Partial<ExecutionConfig> & { wait?: Partial<WaitConfig> | null }) | null | undefined,
+): ExecutionConfig {
+  const wait = waitConfigOf(execution?.wait)
+  assertWaitWindow(wait)
+  return {
+    guard: execution?.guard ?? defaults.execution.guard,
+    duplicateDenials: execution?.duplicateDenials ?? defaults.execution.duplicateDenials,
+    readOnlyMembers: execution?.readOnlyMembers ?? defaults.execution.readOnlyMembers,
+    wait,
+  }
+}
 
 /**
  * Fill every omitted configuration field from {@link CONFIG_DEFAULTS}.
@@ -140,6 +282,8 @@ export function normalizeConfig(
     routing?: Partial<RoutingConfig> | null
     isolation?: Partial<IsolationConfig> | null
     reviewer?: Partial<ReviewerConfig> | null
+    context?: Partial<ContextConfig> | null
+    execution?: (Partial<ExecutionConfig> & { wait?: Partial<WaitConfig> | null }) | null
   },
 ): Config {
   return {
@@ -164,5 +308,7 @@ export function normalizeConfig(
     reviewer: {
       reclaim: config.reviewer?.reclaim ?? defaults.reviewer.reclaim,
     },
+    context: normalizeContextConfig(config.context),
+    execution: normalizeExecutionConfig(config.execution),
   }
 }

@@ -51,6 +51,34 @@
       ]
     },
     {
+      "id": "runtime-context",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-HOST"
+      ],
+      "summary": "A real master session renamed through the host Remote API receives a per-step runtime-context snapshot naming its id, stage, sample, and both configured limits; the second request reports the sample the first response produced and warns at the handoff line.",
+      "covers": [
+        "tool:cowork_project_status",
+        "preset:cowork-master"
+      ]
+    },
+    {
+      "id": "interception",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-HOST"
+      ],
+      "summary": "A real topic-preset session is refused a sleep command and a direct gh run rerun, allows quoted sleep data, gets a bounded timeout from cowork_wait, and the scripted dispatcher lists, allows once, and cannot reuse one approval.",
+      "covers": [
+        "tool:cowork_wait",
+        "tool:cowork_approval_list",
+        "tool:cowork_approval_decide",
+        "preset:cowork-topic"
+      ]
+    },
+    {
       "id": "topic-panel",
       "mode": "keyless",
       "env": "default",

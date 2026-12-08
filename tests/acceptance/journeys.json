@@ -158,28 +158,38 @@
       "steps": [
         "插件注册工具、面板路由与预设",
         "按角色挂载工具集",
-        "生成预设提示词，且只描述工具有能力做到的事"
+        "生成预设提示词，且只描述工具有能力做到的事",
+        "每次请求前注入运行时上下文行（会话 id、阶段 id、上下文用量、两条上限）"
       ],
       "outcomes": [
         "插件在临时 profile 中启动并健康",
         "每种角色只看到需要的工具",
-        "预设描述的能力都有对应工具支持"
+        "预设描述的能力都有对应工具支持",
+        "运行时上下文行的阶段 id 来自会话标题，上限来自插件配置"
       ],
       "invariants": ["INV-COMM-1", "INV-COST-1"],
       "paths": [
         "src/app/**",
+        "src/domains/context/**",
         "src/index.ts",
+        "src/platform/context-cap-guard.ts",
         "src/platform/llm-port.ts",
         "src/platform/preset-visibility.ts",
         "src/platform/presets.ts",
+        "src/platform/runtime-context.ts",
+        "src/platform/execution-*.ts",
+        "src/platform/github-command.ts",
         "src/platform/session-*.ts",
         "src/platform/tool-*.ts",
         "src/platform/topic-events.ts",
+        "src/platform/wait-ports.ts",
         "src/platform/workspace-repair.ts",
         "src/panel/api*.ts",
         "src/panel/probe-model.ts",
         "src/dev/panel-probe.ts",
-        "src/tools/project.ts"
+        "src/tools/project.ts",
+        "src/tools/wait.ts",
+        "src/tools/approval.ts"
       ],
       "requiredEnvs": ["default"],
       "source": "docs/plan/v0.2/PLAN.md"

@@ -391,9 +391,9 @@ test('apply registers the business surface and dispose releases every effect', a
   assert.equal(host.fetchRoutes.size, PANEL_PATHS.length)
   assert.deepEqual(
     host.listeners.map((entry) => entry.name).sort(),
-    ['agent/created', 'session/disposed', 'session/event', 'session/event'],
+    ['agent/created', 'session/disposed', 'session/event', 'session/event', 'tools/pre-execute'],
   )
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
   assert.equal(host.presets.length, 3)
   assert.equal(host.info.at(-1), `[${PLUGIN}] cowork tools, presets, and panel ready`)
 
@@ -404,6 +404,7 @@ test('apply registers the business surface and dispose releases every effect', a
     host.effects.map((entry) => entry.label).sort(),
     [
       'dsh-cowork: agent created fan-out',
+      'dsh-cowork: denied-call recorder',
       'dsh-cowork: annotation prompt',
       'dsh-cowork: artifact dispatch dispose',
       'dsh-cowork: artifact dispatch events',
@@ -462,7 +463,7 @@ test('enableDevRoutes adds the loopback health route only on request', async () 
   }
   // The business surface is unchanged by the dev gate; only the topic
   // lifecycle listener remains after the M12 event feed retired.
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
   assert.equal(host.listeners.filter((entry) => entry.name === 'session/event').length, 2)
 })
 
@@ -470,17 +471,116 @@ test('a host with tools.guard gets the artifact editing guard and releases it', 
   const host = makeHost({ guard: true })
   apply(host.ctx, config())
   await settle()
-  assert.equal(host.guards.length, 1)
+  assert.equal(host.guards.length, 3)
   assert.equal(typeof host.guards[0], 'function')
+  assert.equal(typeof host.guards[1], 'function')
+  assert.equal(typeof host.guards[2], 'function')
   assert.ok(host.effects.some((entry) => entry.label === 'dsh-cowork: artifact tool guard'))
+  assert.ok(host.effects.some((entry) => entry.label === 'dsh-cowork: context cap guard'))
   // No active presence: the guard allows a write through.
   assert.equal(host.guards[0]({
     name: 'write',
     arguments: { file_path: '/repo/README.md' },
     agent: { session: { header: { cwd: '/repo' } } },
   }), undefined)
+  // No token meter: the cap guard fails open and leaves the call alone.
+  assert.equal(host.guards[1]({
+    name: 'bash',
+    arguments: { command: 'git push' },
+    agent: { session: { id: 'session-master' } },
+  }), undefined)
   await disposeAll(host)
   assert.deepEqual(host.guards, [])
+})
+
+test('an inconsistent context cap configuration fails startup before any registration', () => {
+  const host = makeHost()
+  assert.throws(
+    () => apply(host.ctx, config({ context: { handoffTokens: 400_000, stopTokens: 300_000 } })),
+    /context\.stopTokens \(300000\) must be greater than context\.handoffTokens \(400000\)/,
+  )
+  assert.deepEqual(host.effects, [])
+  assert.deepEqual(host.tools, [])
+  assert.equal(host.fetchRoutes.size, 0)
+  assert.equal(CONFIG_DEFAULTS.context.handoffTokens, 300_000)
+  assert.equal(CONFIG_DEFAULTS.context.stopTokens, 400_000)
+})
+
+test('the runtime context line registers once and carries the configured limits', async () => {
+  const contributions = []
+  const services = {
+    systemPrompt: {
+      context(contribution) {
+        contributions.push(contribution)
+        return () => {}
+      },
+    },
+    sessionProjections: {
+      snapshot() {
+        return {
+          asOfSeq: 9,
+          values: { title: 'K5 运行时上下文', contextPressure: { projectedTokens: 312_345 } },
+        }
+      },
+    },
+  }
+  const host = makeHost({ services })
+  apply(host.ctx, config({ context: { handoffTokens: 123, stopTokens: 456 } }))
+  await settle()
+
+  assert.equal(contributions.length, 1)
+  assert.equal(contributions[0].name, 'cowork:runtime-context')
+  assert.equal(contributions[0].required, true)
+  assert.equal(contributions[0].interpolate, false)
+  const text = contributions[0].text({
+    agent: { id: 'agent-1', session: { id: 'session-abc' } },
+  })
+  assert.match(text, /会话 session-abc/u)
+  assert.match(text, /阶段 K5/u)
+  assert.match(text, /已用上下文 312,345 tokens/u)
+  assert.match(text, /交接线 123 · 停止线 456/u)
+  assert.match(text, /已过停止线/u)
+
+  await disposeAll(host)
+})
+
+test('a host that refuses the runtime context keeps loading and reports it', async () => {
+  const services = {
+    systemPrompt: {
+      context() {
+        throw new Error('dynamic context "cowork:runtime-context" is already registered')
+      },
+    },
+  }
+  const host = makeHost({ services })
+  apply(host.ctx, config())
+  await settle()
+  assert.ok(host.warn.some((line) => line.includes('runtime context line disabled')))
+  assert.ok(host.warn.some((line) => line.includes('runtime context registration failed')))
+  await disposeAll(host)
+})
+
+test('the context cap guard refuses the three actions at the stop line through apply', async () => {
+  const services = {
+    sessionProjections: {
+      snapshot() {
+        return { asOfSeq: 9, values: { contextPressure: { pressureTokens: 450_000 } } }
+      },
+    },
+  }
+  const host = makeHost({ guard: true, services })
+  apply(host.ctx, config())
+  await settle()
+  const guard = host.guards[1]
+  const exec = { name: 'bash', arguments: { command: 'git push' }, agent: { session: { id: 'session-abc' } } }
+  assert.match(guard(exec), /已到停止线 400,000/u)
+  assert.match(guard({ ...exec, arguments: { command: 'gh pr create' } }), /gh pr create 被拒绝/u)
+  assert.match(
+    guard({ name: 'cowork_review_request', arguments: {}, agent: exec.agent }),
+    /派评审（cowork_review_request） 被拒绝/u,
+  )
+  assert.equal(guard({ ...exec, arguments: { command: 'git status' } }), undefined)
+  await disposeAll(host)
 })
 
 /* ------------------------------------------------------------------ */
@@ -541,7 +641,7 @@ test('a programming failure in the repair pass is logged and never fails startup
   assert.ok(failure, 'the repair catch arm must be reported')
   assert.ok(failure.startsWith(`[${PLUGIN}] workspace repair failed: `), failure)
   // The rest of the assembly mounted despite the failed pass.
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
 })
 
 /* ------------------------------------------------------------------ */
@@ -556,7 +656,7 @@ test('a host without remoteExportList keeps the internal presets and logs the fa
   const fallback = host.warn.find((line) => line.includes('internal preset entries stay visible:'))
   assert.ok(fallback, 'the fail-open path must be reported')
   assert.match(fallback, /agentPresets\.remoteExportList is unavailable/)
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
   // The effect returned a usable disposer even though hiding failed.
   await disposeAll(host)
   assert.equal(host.tools.length, 0)
@@ -673,7 +773,7 @@ test('a duplicate memory section is skipped and reported once per agent', async 
       host.warn.some((line) => line.includes('memory section registration failed for agent agent-duplicate')),
       true,
     )
-    assert.equal(host.tools.length, 26)
+    assert.equal(host.tools.length, 29)
   })
 })
 
@@ -738,7 +838,7 @@ test('a duplicate annotation section is skipped and reported once per agent', as
     host.warn.some((line) => line.includes('annotation section registration failed for agent agent-duplicate-annotation')),
     true,
   )
-  assert.equal(host.tools.length, 26)
+  assert.equal(host.tools.length, 29)
 })
 
 /* ------------------------------------------------------------------ */

@@ -28,6 +28,11 @@ import { registerMemoryPrompt } from '../platform/memory-prompt.js'
 import type { MemoryPromptAgent, MemoryPromptDeps, MemoryPromptHost, MemoryRender } from '../platform/memory-prompt.js'
 import { registerAnnotationPrompt } from '../platform/annotation-prompt.js'
 import type { AnnotationPromptHost } from '../platform/annotation-prompt.js'
+import { registerRuntimeContext } from '../platform/runtime-context.js'
+import type { RuntimeContextPromptHost } from '../platform/runtime-context.js'
+import { createContextCapGuard } from '../platform/context-cap-guard.js'
+import { installExecutionPoint } from '../platform/execution-wiring.js'
+import type { SessionProjectionsPort } from '../platform/session-context.js'
 import { registerPresets } from '../platform/presets.js'
 import { HIDDEN_PRESET_IDS, hidePresetsFromRoster } from '../platform/preset-visibility.js'
 import type { PresetRosterService } from '../platform/preset-visibility.js'
@@ -362,9 +367,35 @@ export function apply(ctx: Context, config: Config): void {
   const toolsService = (ctx as unknown as {
     tools?: { guard?: (guard: (execution: never) => string | undefined) => () => void }
   }).tools
+
+  // K5: the token meter is the host's own `contextPressure` projection; the
+  // runtime-context line and the stop-line guard share this one reading, so
+  // both report the same number. Both capabilities are optional host services:
+  // a host without them keeps loading, and the line reports the sample as
+  // unknown instead of inventing one.
+  const sessionProjections = hostService<SessionProjectionsPort>(ctx, 'sessionProjections')
+
   if (typeof toolsService?.guard === 'function') {
     ctx.effect(() => toolsService.guard!(createArtifactWriteGuard(artifactPresence)), 'dsh-cowork: artifact tool guard')
+    ctx.effect(
+      () => toolsService.guard!(createContextCapGuard({
+        limits: settings.context,
+        projections: sessionProjections,
+        log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+      })),
+      'dsh-cowork: context cap guard',
+    )
   }
+
+  // K6: the execution guard, the refused-call observer, and the two seams
+  // `cowork_wait` reads. The module owns their effects; `apply` passes them to
+  // the tool dependency bag below. It is installed after the K5 guards so the
+  // earlier denial order stays the one the existing evidence pinned.
+  const executionPoint = installExecutionPoint(
+    ctx,
+    settings.execution,
+    (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+  )
 
   const coworkDeps: CoworkToolDeps = {
     sessionController: assembly.sessionController,
@@ -387,6 +418,12 @@ export function apply(ctx: Context, config: Config): void {
     currentModelRoute: hostCurrentModelRoute(ctx),
     notices: noticeRuntime,
     artifactRuntime: { runtimeFor: (repoPath) => artifactRuntimes.runtimeFor(repoPath) },
+    // K6: the wait tool's two outside inputs and its configured bounds. The
+    // event port is the plugin's own host subscription; the `gh` port is one
+    // bounded spawn per probe.
+    github: executionPoint.github,
+    sessionEvents: executionPoint.sessionEvents,
+    wait: executionPoint.wait,
   }
 
   // M11 panel: four read routes and six write routes over the host connection
@@ -576,6 +613,33 @@ export function apply(ctx: Context, config: Config): void {
     }
     return () => registration.dispose()
   }, 'dsh-cowork: annotation prompt')
+
+  // K5: every session gets one runtime-context line with its id, stage, and
+  // pressure. It is a runtime context (a dynamic user-role snapshot the host
+  // re-materializes only when the text changes), not a static section: the
+  // values move every step, and a section would invalidate the system prompt
+  // on each assembly. A host without `systemPrompt.context` keeps loading.
+  const runtimeContextService = hostService<RuntimeContextPromptHost>(ctx, 'systemPrompt')
+  if (runtimeContextService !== undefined && typeof runtimeContextService.context === 'function') {
+    ctx.effect(() => {
+      const registration = registerRuntimeContext(
+        { context: (contribution) => runtimeContextService.context(contribution) },
+        {
+          limits: settings.context,
+          projections: sessionProjections,
+          log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+        },
+      )
+      if (!registration.registered()) {
+        ctx.logger?.warn?.(`[${PLUGIN_NAME}] runtime context line disabled: the host refused the registration`)
+      }
+      return () => registration.dispose()
+    }, 'dsh-cowork: runtime context')
+  } else {
+    // An older host without the runtime-context registry keeps loading; the
+    // line is an enhancement, so this is not a startup warning.
+    ctx.logger?.info?.(`[${PLUGIN_NAME}] host exposes no systemPrompt.context; runtime context line disabled`)
+  }
 
   ctx.logger?.info?.(`[${PLUGIN_NAME}] cowork tools, presets, and panel ready`)
 }
