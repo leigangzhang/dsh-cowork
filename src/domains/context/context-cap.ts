@@ -163,6 +163,36 @@ export function selectContextLimits(
   return dispatcherExecution ? dispatcherExecutionLimits : defaultLimits
 }
 
+/** The four configured cap numbers, structurally mirrored from `context` config. */
+export interface ContextCapConfig {
+  readonly handoffTokens: number
+  readonly stopTokens: number
+  readonly executionHandoffTokens: number
+  readonly executionStopTokens: number
+}
+
+/** The two cap pairs a host runs: the default pair and the `【执行】` pair. */
+export interface ContextLimitPairs {
+  readonly defaultLimits: ContextLimits
+  readonly dispatcherExecutionLimits: ContextLimits
+}
+
+/**
+ * Build both cap pairs from the plugin configuration.
+ *
+ * The assembly has a byte budget, and one constructor keeps the two pairs from
+ * drifting apart when a config key moves.
+ */
+export function contextLimitsFor(config: ContextCapConfig): ContextLimitPairs {
+  return {
+    defaultLimits: { handoffTokens: config.handoffTokens, stopTokens: config.stopTokens },
+    dispatcherExecutionLimits: {
+      handoffTokens: config.executionHandoffTokens,
+      stopTokens: config.executionStopTokens,
+    },
+  }
+}
+
 /**
  * Remove quoted spans so a word inside data is not mistaken for a command.
  *

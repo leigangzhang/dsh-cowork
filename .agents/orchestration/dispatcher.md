@@ -11,7 +11,7 @@
 - 不写代码，不改仓库文件，不跑会改动状态的 git/gh 命令，不跑重负载命令，不建 AgentTeam。
 - 不在阶段进行中替执行会话做决定；阶段报告是证据，不是事实。
 - 只在阶段边界做只读复核，不读执行会话的完整记录。读状态取有界摘要：最后若干条事件的类型和时间、上下文占用、未决审批、正在运行的后台作业。
-- 调度会话自己的上下文受 30 万 / 40 万限制；调度模式下的执行会话（标题带 `【执行】`）受 45 万 / 50 万限制。规则写在 `docs/agent-teams.md` 的「Rules that hold in every mode」。
+- 调度会话自己的上下文受 30 万 / 40 万限制；调度模式下的执行会话（标题带 `【执行】`）受 45 万 / 50 万限制；单会话与 AgentTeam 仍是 30 万 / 40 万。
 - 同一 host 最多两个重执行会话（AgentTeam 根、cowork master、上下文超过 10 万的会话说重）。第 3 个起分配到第二 host（`127.0.0.1:3081`，经 SSH 隧道到另一台机器的 web profile）或等待；两 host 各自独立的 session store，同一会话不得在两边同时打开；主 host footprint 到 2.5–3GB 后不再开新会话。第二 host 没有同 commit 的仓库、同 profile/插件或可隧道的 inspector 时，串行执行。
 - 一次只派一个阶段；同一时刻只有一个执行会话在工作，除非用户明确要求并行。
 
@@ -48,7 +48,8 @@
 1. 写 `create.json`：`{"cwd":"<项目根绝对路径>","agentPreset":"cordis"}`。`cwd` 是含 `.git` 的仓库根，不是 worktree：DSH 的文件沙箱以会话工作区为界，`.git` 在 workspace 内时 git add/commit/push 只需要普通的 workspace-write；把 cwd 设成 worktree，`.git` 文件指向父仓库的 `.git/worktrees/...`，git 写操作反而要 danger-full-access 审批。worktree 路径写进阶段任务的「输入」，由执行会话自己 `cd` 进入。不要传 `sessionId`，不要用 fork、子代理或 AgentTeam 成员代替执行会话。
 2. `node scripts/orchestration/dsh-orch.mjs create <WS> create.json`，记下返回的 `sessionId`。
 3. 用 `list` 或 `inspect` 确认它是普通顶层会话：`parentSessionId` 为空，`origin` 不是 `subagent`，cwd 是项目根（不是 worktree）。
-4. 立刻把标题改成 `【执行】<stage id> <名称>`：`node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】C2 fallow 进门禁图 (V0.5)'`。`【执行】` 是选择 45 万 / 50 万上限的唯一开关，阶段 id 仍用于运行时上下文行；没有标记的 stage 会话按 30 万 / 40 万执行。调度会话自己的标题不标记。
+4. 立刻把标题改成 `【执行】<stage id> <名称>`：`node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】C2 fallow 进门禁图 (V0.5)'`。只有标题里的 `【执行】` 选择 45 万 / 50 万这一对上限，阶段 id 只用于运行时上下文行；没有标记的 stage 会话按 30 万 / 40 万执行。调度会话自己的标题不标记。
+   标题是协调边界，不是授权边界：只由调度会话执行 rename。执行会话自行改成 `【执行】…` 属于越权；用 dispatch log 里登记的标题对比当前标题来检测，发现后改回 `<stage id> …`、按 30 万 / 40 万处理，并记录这次漂移。
 5. 可选：先派一条探测任务，让它只回答工具列表、cwd、权限模式和审批策略。答案不符就停下报告用户，不降级到其他会话类型。
 
 ## 四、派一个阶段

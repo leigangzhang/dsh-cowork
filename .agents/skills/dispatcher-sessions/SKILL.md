@@ -19,7 +19,8 @@ A dispatcher runs one stage after another in fresh top-level DSH sessions. It ow
 
 - Create a normal top-level session with `cwd` set to the project root containing `.git`, never to a worktree, and `agentPreset: "cordis"`. A worktree sets the session's file-sandbox boundary outside the parent `.git`, so every git write needs a danger-full-access approval; the project root keeps git inside the workspace and the stage task names the worktree to `cd` into.
 - Put the branch, base commit, worktree path, required reading, pre-authorized actions, completion check, and report format in the stage task. Fill the template; do not restate the root `AGENTS.md` rules.
-- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. Title it immediately with `node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】<stage id> <name>'`: the `【执行】` marker is the only switch that selects the 450k/500k cap pair, and the stage id stays for the runtime line. One stage per session; at 450k the stage writes a handoff, at 500k it stops. The dispatcher's own session keeps 300k/400k.
+- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. Title it immediately with `node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】<stage id> <name>'`: only the `【执行】` title marker selects the second cap pair; the stage id is separate and only feeds the runtime line. One stage per session; at 450k the stage writes a handoff, at 500k it stops. The dispatcher's own session keeps 300k/400k.
+- The marker is a coordination boundary, not an authorization boundary: only the dispatcher renames a stage session. A session renaming itself to `【执行】…` is out of scope; detect it by comparing the current title with the title the dispatcher recorded for that stage, roll back by renaming to `<stage id> …` and treating the session as 300k/400k, and record the drift in the dispatch log.
 
 ### Dispatch and track
 
@@ -50,7 +51,7 @@ Every mode defaults to `workspace-write` with approval `ask`. Super mode is `dan
 
 - Single session: the owner types `/permission danger-full-access`; record the reason, the exact scope, and how to switch back.
 - Dispatcher: set it on the execution session with `node scripts/orchestration/dsh-orch.mjs permission <WS> <sessionId> danger-full-access`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
-- AgentTeam: set the captain's session to super; members are delegated children and inherit `danger-full-access` (the child pins approval `never` when the parent preset is `auto` or `danger-full-access`). Do not set each member separately.
+- AgentTeam: set the captain's session to super; members are delegated children expected to inherit `danger-full-access` — unverified until the C6 run records it; the host pins approval `never` only for a child of a stored `auto` preset. Do not set each member separately.
 
 Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode never covers a merge, deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — narrow the command first. It does not bypass host approval; it removes the repeated prompt, which is why the scope is written before the switch. At the stage end, switch back to `workspace-write` or close the session, and record both the switch and the switch back.
 
@@ -65,7 +66,7 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 ### Host budget
 
 - At most two heavy execution sessions per host. An AgentTeam root session, a cowork master session, and any session above 100k context are heavy; the third heavy stage goes to the second host or waits, and coupled work serializes.
-- The second host listens on `127.0.0.1:3081` over an SSH tunnel to the second machine's web profile (launcher with an 8GB heap, a LaunchAgent, and the `dsh-web-3081-token` helper). It qualifies only with a clone at the same commit, the same profile and plugins, owner credentials, and a tunnelable inspector.
+- The second host listens on `127.0.0.1:3081` over an SSH tunnel to the second machine's web profile (one example: a launcher with an 8GB heap, a LaunchAgent, and an owner-provided token helper; the helper's name is machine-side and not part of this repository). It qualifies only with a clone at the same commit, the same profile and plugins, owner credentials, and a tunnelable inspector.
 - The hosts keep independent session stores; never open the same session on both. Record the host, WS, workspace path, and token for each stage.
 - The main host opens no new session once its footprint reaches 2.5–3GB. With no usable second host, run stages serially instead of overloading one host.
 

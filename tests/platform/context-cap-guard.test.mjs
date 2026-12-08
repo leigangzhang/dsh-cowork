@@ -100,15 +100,16 @@ test('an unknown sample fails open instead of refusing every action', () => {
 })
 
 test('a 【执行】-titled session keeps pushing past 400,000 and stops at 500,000', () => {
-  const dispatcherExecution = { projections: projectionsOf(400_000, '【执行】C2 fallow 进门禁图 (V0.5)') }
-  assert.equal(reasonAt(400_000, 'bash', { command: 'git push' }, dispatcherExecution), undefined)
-  assert.equal(reasonAt(500_000, 'bash', { command: 'gh pr create' }, dispatcherExecution), undefined)
-  const reason = reasonAt(500_000, 'bash', { command: 'git push' }, {
+  const atHandoff = { projections: projectionsOf(400_000, '【执行】C2 fallow 进门禁图 (V0.5)') }
+  assert.equal(reasonAt(400_000, 'bash', { command: 'git push' }, atHandoff), undefined)
+  const atStop = {
     projections: projectionsOf(500_000, '【执行】C2 fallow 进门禁图 (V0.5)'),
-  })
-  assert.match(reason, /已到停止线 500,000/u)
-  assert.match(reason, /当前 500,000 tokens/u)
-  assert.match(reason, /git push 被拒绝/u)
+  }
+  assert.match(reasonAt(500_000, 'bash', { command: 'gh pr create' }, atStop), /gh pr create 被拒绝/u)
+  const push = reasonAt(500_000, 'bash', { command: 'git push' }, atStop)
+  assert.match(push, /已到停止线 500,000/u)
+  assert.match(push, /当前 500,000 tokens/u)
+  assert.match(push, /git push 被拒绝/u)
 })
 
 test('an unmarked stage session keeps the default stop line', () => {

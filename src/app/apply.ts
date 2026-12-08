@@ -24,6 +24,7 @@ import type { Config } from './config.js'
 import { registerDevSurfaces } from './dev-surfaces.js'
 import { MEMORY_FILES, MEMORY_KINDS, memoryFilePath, parseMemoryFile, renderMemoryBlock } from '../domains/memory/memory.js'
 import type { MemoryInjectInput } from '../domains/memory/memory.js'
+import { contextLimitsFor } from '../domains/context/context-cap.js'
 import { registerMemoryPrompt } from '../platform/memory-prompt.js'
 import type { MemoryPromptAgent, MemoryPromptDeps, MemoryPromptHost, MemoryRender } from '../platform/memory-prompt.js'
 import { registerAnnotationPrompt } from '../platform/annotation-prompt.js'
@@ -370,19 +371,10 @@ export function apply(ctx: Context, config: Config): void {
 
   // K5: the token meter is the host's own `contextPressure` projection; the
   // runtime-context line and the stop-line guard share this one reading, so
-  // both report the same number. Both capabilities are optional host services:
-  // a host without them keeps loading, and the line reports the sample as
-  // unknown instead of inventing one. The two cap pairs travel together: the
-  // title marker selects one, and both consumers must see the same pair.
+  // both report the same number. A host without it reports the sample as
+  // unknown instead of inventing one.
   const sessionProjections = hostService<SessionProjectionsPort>(ctx, 'sessionProjections')
-  const defaultLimits = {
-    handoffTokens: settings.context.handoffTokens,
-    stopTokens: settings.context.stopTokens,
-  }
-  const dispatcherExecutionLimits = {
-    handoffTokens: settings.context.executionHandoffTokens,
-    stopTokens: settings.context.executionStopTokens,
-  }
+  const { defaultLimits, dispatcherExecutionLimits } = contextLimitsFor(settings.context)
 
   if (typeof toolsService?.guard === 'function') {
     ctx.effect(() => toolsService.guard!(createArtifactWriteGuard(artifactPresence)), 'dsh-cowork: artifact tool guard')
