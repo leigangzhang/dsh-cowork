@@ -83,19 +83,19 @@ test('a running session with no new event for the stall window wakes the dispatc
   })], createWatchState(), { now: NOW }), [])
 })
 
-test('context thresholds warn at 300k and block at 400k', () => {
+test('context thresholds warn at 450k and block at 500k', () => {
   const state = createWatchState()
   const warn = evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_WARN + 1 })], state, { now: NOW })
   assert.equal(warn.length, 1)
-  assert.equal(warn[0].kind, 'context-300k')
+  assert.equal(warn[0].kind, 'context-450k')
   const stop = evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_STOP + 1 })], state, { now: NOW })
   assert.equal(stop.length, 1)
-  assert.equal(stop[0].kind, 'context-400k')
+  assert.equal(stop[0].kind, 'context-500k')
   assert.deepEqual(evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_STOP + 1 })], state, { now: NOW }), [])
   evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_WARN - 1 })], state, { now: NOW })
   const again = evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_WARN + 1 })], state, { now: NOW })
   assert.equal(again.length, 1)
-  assert.equal(again[0].kind, 'context-300k')
+  assert.equal(again[0].kind, 'context-450k')
 })
 
 test('unknown context pressure is not reported as zero or over the cap', () => {

@@ -1,20 +1,25 @@
 /**
  * Behavior tests for the shared session-context reader.
  *
- * The subject is the mapping from the host's projection snapshot to the two
- * facts the runtime line and the tool guard consume. A fake registry pins
- * precedence, validation, the single-snapshot read, missing capabilities, and
- * containment; no host boots.
+ * The subject is the mapping from the host's projection snapshot to the facts
+ * the runtime line and the tool guard consume. A fake registry pins precedence,
+ * validation, the single-snapshot read, missing capabilities, and containment;
+ * no host boots.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import '../support/ts-hook.mjs'
 
-const { readSessionContext, readUsedTokens } = await import(
+const { readSessionContext } = await import(
   '../../src/platform/session-context.ts'
 )
 
 const SESSION = Object.freeze({ id: 'session-abc' })
+
+/** The pressure one reading reports; the reader exposes it through the full reading. */
+function readUsedTokens(projections, session = SESSION, deps) {
+  return readSessionContext(projections, session, deps).usedTokens
+}
 
 /** A projection registry whose snapshot values (or thrower) the test supplies. */
 function projectionsOf(values) {
@@ -82,15 +87,32 @@ test('the stage id comes from the folded session title', () => {
   assert.equal(stageOf(undefined), undefined)
 })
 
-test('readSessionContext reads both facts from one snapshot', () => {
+test('the dispatcher-execution marker comes from the same title', () => {
+  const markedOf = (title) => readSessionContext(projectionsOf({ title }), SESSION).dispatcherExecution
+  assert.equal(markedOf('【执行】C2 fallow 进门禁图 (V0.5)'), true)
+  assert.equal(markedOf('C2 fallow 进门禁图 (V0.5)'), false)
+  assert.equal(markedOf(''), false)
+  assert.equal(readSessionContext(projectionsOf({}), SESSION).dispatcherExecution, false)
+  assert.equal(readSessionContext(undefined, SESSION).dispatcherExecution, false)
+})
+
+test('readSessionContext reads every fact from one snapshot', () => {
   const projections = projectionsOf({
     contextPressure: { projectedTokens: 310_000 },
     title: 'S2 heavy 修复',
   })
-  assert.deepEqual(readSessionContext(projections, SESSION), { usedTokens: 310_000, stageId: 'S2' })
+  assert.deepEqual(readSessionContext(projections, SESSION), {
+    usedTokens: 310_000,
+    stageId: 'S2',
+    dispatcherExecution: false,
+  })
   assert.equal(projections.calls.length, 1)
 })
 
 test('a missing registry yields an explicit unknown reading', () => {
-  assert.deepEqual(readSessionContext(undefined, SESSION), { usedTokens: undefined, stageId: undefined })
+  assert.deepEqual(readSessionContext(undefined, SESSION), {
+    usedTokens: undefined,
+    stageId: undefined,
+    dispatcherExecution: false,
+  })
 })

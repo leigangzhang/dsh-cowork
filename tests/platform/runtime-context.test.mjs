@@ -16,6 +16,7 @@ const {
 } = await import('../../src/platform/runtime-context.ts')
 
 const LIMITS = Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 })
+const DISPATCHER_EXECUTION_LIMITS = Object.freeze({ handoffTokens: 450_000, stopTokens: 500_000 })
 
 /** A fake host that records contributions and returns a controllable disposer. */
 function fakeHost(options = {}) {
@@ -56,7 +57,7 @@ const SESSION = Object.freeze({ id: 'session-abc' })
 
 test('the contribution is required, non-interpolated, and sorted after host context', () => {
   const { host, contributions } = fakeHost()
-  const registration = registerRuntimeContext(host, { limits: LIMITS })
+  const registration = registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS })
   assert.equal(registration.registered(), true)
   assert.equal(contributions.length, 1)
   assert.equal(contributions[0].name, COWORK_RUNTIME_CONTEXT_NAME)
@@ -71,6 +72,7 @@ test('the provider renders the session id, stage, sample, and both limits', () =
   const { host, contributions } = fakeHost()
   registerRuntimeContext(host, {
     limits: LIMITS,
+    dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS,
     projections: projectionsOf({
       title: 'K5 运行时上下文',
       contextPressure: { projectedTokens: 312_345 },
@@ -86,9 +88,41 @@ test('the provider renders the session id, stage, sample, and both limits', () =
   assert.match(text, /已过交接线/u)
 })
 
+test('a 【执行】 title renders the larger caps and no other title does', () => {
+  const dispatcherExecution = fakeHost()
+  registerRuntimeContext(dispatcherExecution.host, {
+    limits: LIMITS,
+    dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS,
+    projections: projectionsOf({
+      title: '【执行】C2 fallow 进门禁图 (V0.5)',
+      contextPressure: { projectedTokens: 460_000 },
+    }),
+  })
+  const dispatcherExecutionText = providerOf(dispatcherExecution.contributions)({ agent: { id: 'agent-1', session: SESSION } })
+  assert.match(dispatcherExecutionText, /阶段 C2/u)
+  assert.match(dispatcherExecutionText, /交接线 450,000/u)
+  assert.match(dispatcherExecutionText, /停止线 500,000/u)
+  assert.match(dispatcherExecutionText, /已过交接线/u)
+  assert.doesNotMatch(dispatcherExecutionText, /已过停止线/u)
+
+  const execution = fakeHost()
+  registerRuntimeContext(execution.host, {
+    limits: LIMITS,
+    dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS,
+    projections: projectionsOf({
+      title: 'K5 运行时上下文',
+      contextPressure: { projectedTokens: 460_000 },
+    }),
+  })
+  const executionText = providerOf(execution.contributions)({ agent: { id: 'agent-1', session: SESSION } })
+  assert.match(executionText, /交接线 300,000/u)
+  assert.match(executionText, /停止线 400,000/u)
+  assert.match(executionText, /已过停止线/u)
+})
+
 test('an assembly without an agent contributes nothing', () => {
   const { host, contributions } = fakeHost()
-  registerRuntimeContext(host, { limits: LIMITS })
+  registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS })
   const provider = providerOf(contributions)
   assert.equal(provider({}), '')
   assert.equal(provider({ agent: undefined }), '')
@@ -96,7 +130,7 @@ test('an assembly without an agent contributes nothing', () => {
 
 test('an empty session id falls back to the agent identity', () => {
   const { host, contributions } = fakeHost()
-  registerRuntimeContext(host, { limits: LIMITS })
+  registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS })
   const text = providerOf(contributions)({ agent: { id: 'agent-fallback', session: { id: '' } } })
   assert.match(text, /会话 agent-fallback/u)
   assert.match(text, /已用上下文 未知（宿主未上报）/u)
@@ -105,7 +139,7 @@ test('an empty session id falls back to the agent identity', () => {
 
 test('dispose releases the contribution and stops rendering', () => {
   const { host, contributions } = fakeHost()
-  const registration = registerRuntimeContext(host, { limits: LIMITS })
+  const registration = registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS })
   const provider = providerOf(contributions)
   assert.match(provider({ agent: { id: 'agent-1', session: SESSION } }), /cowork:runtime-context/u)
   registration.dispose()
@@ -119,6 +153,7 @@ test('a host refusal is logged, reported, and does not throw', () => {
   const { host } = fakeHost({ throwOnRegister: true })
   const registration = registerRuntimeContext(host, {
     limits: LIMITS,
+    dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS,
     log: (message) => messages.push(message),
   })
   assert.equal(registration.registered(), false)
@@ -131,7 +166,7 @@ test('a host refusal is logged, reported, and does not throw', () => {
 test('a host that returns no disposer is a logged refusal', () => {
   const messages = []
   const { host } = fakeHost({ releaseUndefined: true })
-  const registration = registerRuntimeContext(host, { limits: LIMITS, log: (message) => messages.push(message) })
+  const registration = registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS, log: (message) => messages.push(message) })
   assert.equal(registration.registered(), false)
   assert.match(messages[0], /returned no disposer/u)
 })
@@ -139,7 +174,7 @@ test('a host that returns no disposer is a logged refusal', () => {
 test('a failing disposer is logged instead of escaping teardown', () => {
   const messages = []
   const { host } = fakeHost({ throwOnDispose: true })
-  const registration = registerRuntimeContext(host, { limits: LIMITS, log: (message) => messages.push(message) })
+  const registration = registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS, log: (message) => messages.push(message) })
   assert.equal(registration.registered(), true)
   registration.dispose()
   assert.equal(registration.registered(), false)
@@ -153,7 +188,7 @@ test('a non-Error rejection is rendered as text, not swallowed', () => {
       throw 'plain failure'
     },
   }
-  registerRuntimeContext(host, { limits: LIMITS, log: (message) => messages.push(message) })
+  registerRuntimeContext(host, { limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS, log: (message) => messages.push(message) })
   assert.match(messages[0], /plain failure/u)
   assert.equal(messages[0].includes('Error'), false, 'a string rejection is not wrapped in an Error')
 })

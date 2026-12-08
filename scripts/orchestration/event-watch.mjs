@@ -14,7 +14,9 @@
  * then exits so the dispatcher decides what happens next.
  *
  * Anomalies: a new `turn/end`, a pending approval, 20 minutes without a new
- * event while the session is still running, context at 300k, context at 400k.
+ * event while the session is still running, context at 450k, context at 500k.
+ * The watched sessions are dispatcher-mode execution sessions, which carry the
+ * larger cap pair; the dispatcher's own 300k/400k pair is not watched here.
  *
  * Usage:
  *   node event-watch.mjs --ws <WS> --session <id> [--session <id>] --dispatcher <id>
@@ -37,10 +39,10 @@ import { parseArgs } from 'node:util'
 import { OrchestrationError, buildPromptRequest, callController } from './dsh-orch.mjs'
 
 /** Context pressure that asks the stage to hand over. */
-export const CONTEXT_WARN = 300_000
+export const CONTEXT_WARN = 450_000
 
 /** Context pressure that stops push, PR, and review dispatch. */
-export const CONTEXT_STOP = 400_000
+export const CONTEXT_STOP = 500_000
 
 /** Process exit codes: 0 reported, 2 usage, 3 failure, 4 watch timeout. */
 export const WATCH_EXIT = Object.freeze({ ok: 0, usage: 2, failed: 3, timeout: 4 })
@@ -170,7 +172,7 @@ function contextAlerts(snapshot, previous) {
   if (level === previous.contextLevel) return []
   previous.contextLevel = level
   const stop = level === 'stop'
-  return [alertOf(stop ? 'context-400k' : 'context-300k', stop ? 'blocker' : 'warning', snapshot.sessionId, `context pressure ${String(pressure)} tokens`)]
+  return [alertOf(stop ? 'context-500k' : 'context-450k', stop ? 'blocker' : 'warning', snapshot.sessionId, `context pressure ${String(pressure)} tokens`)]
 }
 
 /** Report one stall per silent running stretch. */

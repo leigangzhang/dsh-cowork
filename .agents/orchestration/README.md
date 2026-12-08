@@ -32,6 +32,30 @@ node scripts/orchestration/apply-profile.mjs --profile all
 
 | 脚本 | 用途 |
 |---|---|
-| `dsh-orch.mjs` | 通过宿主 Node inspector 调用 `sessionController`：`targets`、`where`、`list`、`inspect`、`create`、`prompt`、`cancel`。 |
+| `dsh-orch.mjs` | 通过宿主 Node inspector 调用 `sessionController`：`targets`、`where`、`list`、`inspect`、`create`、`rename`、`prompt`、`cancel`、`permission`。`rename` 把 stage 会话标题写成 `【执行】<stage id> …`；`permission` 设置并回读会话权限 preset。 |
 | `apply-profile.mjs` | 比较或安装 `profiles/agent-teams.patch.yml`。 |
-| `event-watch.mjs` | 有界观察执行会话，只在 `turn/end`、审批挂起、20 分钟无新事件、上下文到 30 万/40 万时给调度会话发一条有界摘要。宿主目前没有会话事件订阅，所以是轮询实现；宿主提供订阅后重估。 |
+| `event-watch.mjs` | 有界观察 stage 执行会话，只在 `turn/end`、审批挂起、20 分钟无新事件、上下文到 45 万/50 万（`context-450k`/`context-500k`）时给调度会话发一条有界摘要。宿主目前没有会话事件订阅，所以是轮询实现；宿主提供订阅后重估。 |
+
+## 选择 profile
+
+profile 决定角色、模型、effort、工具策略和 protocol；按工作形态选：
+
+| 工作形态 | profile |
+|---|---|
+| 并行只读审计或调研 | `audit-parallel` |
+| 实现 + 独立验证 + verdict | `impl-review` |
+| 两三个写入域不相交的实现 | `impl-review-parallel`、`impl-review-triangle` |
+| 分层重构，写入域不重叠 | `refactor-parallel` |
+| 同一个失败的竞争解释 | `debug-hypotheses` |
+| 给队长的改动配第二双眼睛 | `pair-review` |
+| 每个脚本一个写入域，专门验收 | `refactor-fanout` |
+| 一次性任务，固定执行/判定分工 | `ad-hoc` |
+
+只有用户明确要求立即启动时才用 `approval: "automatic"` 建队，并在回复里写明 roster 与 DAG；把计划停在 Web 审批的斜杠指令与它冲突。automatic 不授权合并、发布或部署。
+
+## 工具策略与插件限制
+
+- `.agent-teams/` 的状态文件明文保存消息与任务输出：不放密钥和个人数据。
+- 内联 `plan` 每个任务五个字段；质量契约需要 `create_task`，质量门禁 profile 需要 `taskPlanning: captain`。
+- 最多 16 个 profile、32 个种子任务；队长看到的 protocol 是 240 字，成员 400 字，必须在截断后仍然成立的规则写进工具契约或 `docs/agent-teams.md`。
+- 重叠检测只覆盖 `implementation` 与 `repair`；同文件并发写没有其他保护。

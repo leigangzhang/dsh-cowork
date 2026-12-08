@@ -7,15 +7,16 @@
  * can turn the denial back into permission. The guard protects the three
  * actions that cost a turn or leave a record behind — `git push`, `gh pr
  * create`, and dispatching an independent reviewer — once the session's
- * provider-reported context reaches the stop limit.
+ * provider-reported context reaches its stop limit: the larger pair for a
+ * dispatcher-mode execution session, the default pair otherwise.
  *
  * The guard fails open on purpose: a host without the token meter, or a
  * projection read that throws, reports no sample, and a missing meter must not
  * brick every push. The runtime-context line says "unknown" in that case.
  */
-import { contextCapDenial, contextLevel, protectedActionOf } from '../domains/context/context-cap.js'
+import { contextCapDenial, contextLevel, protectedActionOf, selectContextLimits } from '../domains/context/context-cap.js'
 import type { ContextLimits } from '../domains/context/context-cap.js'
-import { readUsedTokens } from './session-context.js'
+import { readSessionContext } from './session-context.js'
 import type { SessionContextSession, SessionProjectionsPort } from './session-context.js'
 
 /** The slice of one pending tool call the guard reads. */
@@ -27,7 +28,10 @@ export interface ContextCapGuardExecution {
 
 /** Injected limits and the shared session reader. */
 export interface ContextCapGuardDeps {
+  /** Default caps: every session without the dispatcher-execution marker. */
   readonly limits: ContextLimits
+  /** Caps the `【执行】` title marker selects. */
+  readonly dispatcherExecutionLimits: ContextLimits
   readonly projections?: SessionProjectionsPort
   log?(message: string): void
 }
@@ -53,10 +57,11 @@ export function createContextCapGuard(
       if (action === null) return undefined
       const session = execution.agent?.session
       if (session === undefined) return undefined
-      const usedTokens = readUsedTokens(deps.projections, session, deps)
-      if (usedTokens === undefined) return undefined
-      if (contextLevel(usedTokens, deps.limits) !== 'stop') return undefined
-      return contextCapDenial(action, { usedTokens, limits: deps.limits })
+      const reading = readSessionContext(deps.projections, session, deps)
+      if (reading.usedTokens === undefined) return undefined
+      const limits = selectContextLimits(reading.dispatcherExecution, deps.limits, deps.dispatcherExecutionLimits)
+      if (contextLevel(reading.usedTokens, limits) !== 'stop') return undefined
+      return contextCapDenial(action, { usedTokens: reading.usedTokens, limits })
     } catch (error) {
       // The pipeline turns a throwing guard into a failed tool call; a broken
       // reading must not make every protected action impossible.

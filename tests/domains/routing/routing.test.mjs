@@ -417,6 +417,7 @@ test('src/domains/routing/routing.ts reads no clock, no randomness, and no I/O',
 })
 
 const { Config, normalizeConfig } = await import('../../../src/app/apply.ts')
+const { contextLimitsFor } = await import('../../../src/domains/context/context-cap.ts')
 
 test('the Config schema defaults match PLAN-V0.2 §5.10', () => {
   const parsed = Config({})
@@ -465,8 +466,15 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
     // M10.1: the isolation and reviewer settings carry their own defaults.
     isolation: { provider: 'clone' },
     reviewer: { reclaim: 'after-verdict' },
-    // V0.5 K5: the context caps default to the 300k/400k handoff and stop lines.
-    context: { handoffTokens: 300_000, stopTokens: 400_000 },
+    // V0.5 K5: the default caps are 300k/400k and the second pair is
+    // 450k/500k; only the 【执行】 title marker selects the second pair, and
+    // the stage id is separate.
+    context: {
+      handoffTokens: 300_000,
+      stopTokens: 400_000,
+      executionHandoffTokens: 450_000,
+      executionStopTokens: 500_000,
+    },
     // V0.5 K6: the execution guard is on and every wait is bounded.
     execution: {
       guard: true,
@@ -518,4 +526,21 @@ test('normalizeConfig keeps explicit execution settings and rejects an impossibl
     () => normalizeConfig({ execution: { wait: { commandTimeoutMs: 10 } } }),
     /commandTimeoutMs \(10\) must be at least 1000/u,
   )
+})
+
+test('the context config builds both cap pairs and keeps them separate', () => {
+  const pairs = contextLimitsFor(normalizeConfig({}).context)
+  assert.deepEqual(pairs.defaultLimits, { handoffTokens: 300_000, stopTokens: 400_000 })
+  assert.deepEqual(pairs.dispatcherExecutionLimits, {
+    handoffTokens: 450_000,
+    stopTokens: 500_000,
+  })
+  const custom = contextLimitsFor({
+    handoffTokens: 10,
+    stopTokens: 20,
+    executionHandoffTokens: 30,
+    executionStopTokens: 40,
+  })
+  assert.deepEqual(custom.defaultLimits, { handoffTokens: 10, stopTokens: 20 })
+  assert.deepEqual(custom.dispatcherExecutionLimits, { handoffTokens: 30, stopTokens: 40 })
 })

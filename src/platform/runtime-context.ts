@@ -1,6 +1,8 @@
 /**
  * Per-session runtime-context line: the session id, the stage id, the used
  * context, and the handoff/stop limits, re-evaluated at every prompt assembly.
+ * The title also selects the caps: the larger pair for a dispatcher-mode
+ * execution session, the default pair otherwise.
  *
  * DSH models a runtime context as a dynamic contribution materialized as a
  * durable user-role snapshot, not a static prompt section. That is the right
@@ -12,7 +14,7 @@
  * The module depends only on structural ports, so it is unit-testable without
  * a running host; the plugin wires the real services in src/app/apply.ts.
  */
-import { runtimeContextLine } from '../domains/context/context-cap.js'
+import { runtimeContextLine, selectContextLimits } from '../domains/context/context-cap.js'
 import type { ContextLimits } from '../domains/context/context-cap.js'
 import { readSessionContext } from './session-context.js'
 import type { SessionContextSession, SessionProjectionsPort } from './session-context.js'
@@ -48,7 +50,10 @@ export interface RuntimeContextPromptHost {
 
 /** Injected limits and the shared session reader. */
 export interface RuntimeContextDeps {
+  /** Default caps: every session without the dispatcher-execution marker. */
   readonly limits: ContextLimits
+  /** Caps the `【执行】` title marker selects. */
+  readonly dispatcherExecutionLimits: ContextLimits
   readonly projections?: SessionProjectionsPort
   log?(message: string): void
 }
@@ -89,7 +94,7 @@ export function registerRuntimeContext(
       sessionId: session.id === '' ? agent.id : session.id,
       stageId: reading.stageId,
       usedTokens: reading.usedTokens,
-      limits: deps.limits,
+      limits: selectContextLimits(reading.dispatcherExecution, deps.limits, deps.dispatcherExecutionLimits),
     })
   }
 

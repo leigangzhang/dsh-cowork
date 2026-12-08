@@ -41,14 +41,20 @@ export interface ReviewerConfig {
 /**
  * Context-pressure caps every session runs against (PLAN-V0.5 K5).
  *
- * `docs/agent-teams.md` owns what the two lines mean; this table owns the
- * numbers the hook reads, so a deployment can move them without a code change.
+ * `docs/agent-teams.md` owns what the lines mean; this table owns the numbers
+ * the hook reads, so a deployment can move them without a code change. Two
+ * pairs exist because a dispatcher-mode execution session rotates later than
+ * every other session; the title marker selects the second pair.
  */
 export interface ContextConfig {
   /** Tokens at which the session should write its handoff and continue fresh. */
   handoffTokens: number
   /** Tokens at which `git push`, `gh pr create`, and review dispatch are refused. */
   stopTokens: number
+  /** Handoff line for a dispatcher-mode execution session; others keep `handoffTokens`. */
+  executionHandoffTokens: number
+  /** Stop line for a dispatcher-mode execution session; others keep `stopTokens`. */
+  executionStopTokens: number
 }
 
 /**
@@ -142,7 +148,12 @@ export const CONFIG_DEFAULTS: Readonly<Config> = Object.freeze({
   }),
   isolation: Object.freeze({ provider: DEFAULT_ISOLATION_PROVIDER }),
   reviewer: Object.freeze({ reclaim: DEFAULT_REVIEWER_RECLAIM }),
-  context: Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 }),
+  context: Object.freeze({
+    handoffTokens: 300_000,
+    stopTokens: 400_000,
+    executionHandoffTokens: 450_000,
+    executionStopTokens: 500_000,
+  }),
   execution: Object.freeze({
     guard: true,
     duplicateDenials: true,
@@ -184,6 +195,8 @@ export const Config: z<Config> = z.object({
   context: z.object({
     handoffTokens: z.number().min(1).default(defaults.context.handoffTokens),
     stopTokens: z.number().min(1).default(defaults.context.stopTokens),
+    executionHandoffTokens: z.number().min(1).default(defaults.context.executionHandoffTokens),
+    executionStopTokens: z.number().min(1).default(defaults.context.executionStopTokens),
   }),
   execution: z.object({
     guard: z.boolean().default(defaults.execution.guard),
@@ -199,15 +212,13 @@ export const Config: z<Config> = z.object({
 })
 
 /**
- * The context caps, defaulted and validated as one contract.
+ * Refuse a cap pair whose stop line is not above its handoff line.
  *
  * A stop line at or below the handoff line would either never warn or refuse
  * before the handoff, so the configuration is refused instead of picking a
- * winner at runtime. The two caps stay one function so the rule has one home.
+ * winner at runtime.
  */
-function normalizeContextConfig(context: Partial<ContextConfig> | null | undefined): ContextConfig {
-  const handoffTokens = context?.handoffTokens ?? defaults.context.handoffTokens
-  const stopTokens = context?.stopTokens ?? defaults.context.stopTokens
+function assertContextCapPair(handoffKey: string, stopKey: string, handoffTokens: number, stopTokens: number): void {
   if (
     !Number.isFinite(handoffTokens)
     || !Number.isFinite(stopTokens)
@@ -215,11 +226,27 @@ function normalizeContextConfig(context: Partial<ContextConfig> | null | undefin
     || stopTokens <= handoffTokens
   ) {
     throw new Error(
-      `cowork: context.stopTokens (${String(stopTokens)}) must be greater than `
-        + `context.handoffTokens (${String(handoffTokens)}), both positive`,
+      `cowork: context.${stopKey} (${String(stopTokens)}) must be greater than `
+        + `context.${handoffKey} (${String(handoffTokens)}), both positive`,
     )
   }
-  return { handoffTokens, stopTokens }
+}
+
+/**
+ * The context caps, defaulted and validated as one contract.
+ *
+ * The default pair and the dispatcher-mode execution pair are separate: only
+ * the session whose title carries the `【执行】` marker selects the second one.
+ * Each pair stays one function so the rule has one home.
+ */
+function normalizeContextConfig(context: Partial<ContextConfig> | null | undefined): ContextConfig {
+  const handoffTokens = context?.handoffTokens ?? defaults.context.handoffTokens
+  const stopTokens = context?.stopTokens ?? defaults.context.stopTokens
+  const executionHandoffTokens = context?.executionHandoffTokens ?? defaults.context.executionHandoffTokens
+  const executionStopTokens = context?.executionStopTokens ?? defaults.context.executionStopTokens
+  assertContextCapPair('handoffTokens', 'stopTokens', handoffTokens, stopTokens)
+  assertContextCapPair('executionHandoffTokens', 'executionStopTokens', executionHandoffTokens, executionStopTokens)
+  return { handoffTokens, stopTokens, executionHandoffTokens, executionStopTokens }
 }
 
 /** Fill one wait block from the single defaults table. */

@@ -24,6 +24,7 @@ import type { Config } from './config.js'
 import { registerDevSurfaces } from './dev-surfaces.js'
 import { MEMORY_FILES, MEMORY_KINDS, memoryFilePath, parseMemoryFile, renderMemoryBlock } from '../domains/memory/memory.js'
 import type { MemoryInjectInput } from '../domains/memory/memory.js'
+import { contextLimitsFor } from '../domains/context/context-cap.js'
 import { registerMemoryPrompt } from '../platform/memory-prompt.js'
 import type { MemoryPromptAgent, MemoryPromptDeps, MemoryPromptHost, MemoryRender } from '../platform/memory-prompt.js'
 import { registerAnnotationPrompt } from '../platform/annotation-prompt.js'
@@ -370,16 +371,17 @@ export function apply(ctx: Context, config: Config): void {
 
   // K5: the token meter is the host's own `contextPressure` projection; the
   // runtime-context line and the stop-line guard share this one reading, so
-  // both report the same number. Both capabilities are optional host services:
-  // a host without them keeps loading, and the line reports the sample as
+  // both report the same number. A host without it reports the sample as
   // unknown instead of inventing one.
   const sessionProjections = hostService<SessionProjectionsPort>(ctx, 'sessionProjections')
+  const { defaultLimits, dispatcherExecutionLimits } = contextLimitsFor(settings.context)
 
   if (typeof toolsService?.guard === 'function') {
     ctx.effect(() => toolsService.guard!(createArtifactWriteGuard(artifactPresence)), 'dsh-cowork: artifact tool guard')
     ctx.effect(
       () => toolsService.guard!(createContextCapGuard({
-        limits: settings.context,
+        limits: defaultLimits,
+        dispatcherExecutionLimits,
         projections: sessionProjections,
         log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
       })),
@@ -625,7 +627,8 @@ export function apply(ctx: Context, config: Config): void {
       const registration = registerRuntimeContext(
         { context: (contribution) => runtimeContextService.context(contribution) },
         {
-          limits: settings.context,
+          limits: defaultLimits,
+          dispatcherExecutionLimits,
           projections: sessionProjections,
           log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
         },

@@ -12,11 +12,17 @@ import '../support/ts-hook.mjs'
 const { createContextCapGuard } = await import('../../src/platform/context-cap-guard.ts')
 
 const LIMITS = Object.freeze({ handoffTokens: 300_000, stopTokens: 400_000 })
+const DISPATCHER_EXECUTION_LIMITS = Object.freeze({ handoffTokens: 450_000, stopTokens: 500_000 })
 
 /** A projection registry reporting one pressure sample through the snapshot face. */
-function projectionsOf(tokens) {
+function projectionsOf(tokens, title) {
   return {
-    snapshot: () => ({ values: { contextPressure: { projectedTokens: tokens } } }),
+    snapshot: () => ({
+      values: {
+        ...(title === undefined ? {} : { title }),
+        contextPressure: { projectedTokens: tokens },
+      },
+    }),
   }
 }
 
@@ -29,6 +35,7 @@ function execOf(name, args, session = { id: 'session-abc' }) {
 function reasonAt(tokens, name, args, options = {}) {
   const guard = createContextCapGuard({
     limits: options.limits ?? LIMITS,
+    dispatcherExecutionLimits: options.dispatcherExecutionLimits ?? DISPATCHER_EXECUTION_LIMITS,
     projections: options.projections ?? projectionsOf(tokens),
     log: options.log,
   })
@@ -92,6 +99,26 @@ test('an unknown sample fails open instead of refusing every action', () => {
   assert.equal(reasonAt(0, 'bash', { command: 'git push' }, { projections: broken }), undefined)
 })
 
+test('a 【执行】-titled session keeps pushing past 400,000 and stops at 500,000', () => {
+  const atHandoff = { projections: projectionsOf(400_000, '【执行】C2 fallow 进门禁图 (V0.5)') }
+  assert.equal(reasonAt(400_000, 'bash', { command: 'git push' }, atHandoff), undefined)
+  const atStop = {
+    projections: projectionsOf(500_000, '【执行】C2 fallow 进门禁图 (V0.5)'),
+  }
+  assert.match(reasonAt(500_000, 'bash', { command: 'gh pr create' }, atStop), /gh pr create 被拒绝/u)
+  const push = reasonAt(500_000, 'bash', { command: 'git push' }, atStop)
+  assert.match(push, /已到停止线 500,000/u)
+  assert.match(push, /当前 500,000 tokens/u)
+  assert.match(push, /git push 被拒绝/u)
+})
+
+test('an unmarked stage session keeps the default stop line', () => {
+  const reason = reasonAt(400_000, 'bash', { command: 'git push' }, {
+    projections: projectionsOf(400_000, 'K5 运行时上下文'),
+  })
+  assert.match(reason, /已到停止线 400,000/u)
+})
+
 test('a call without a session owner is allowed', () => {
   assert.equal(reasonAt(900_000, 'bash', { command: 'git push' }, { session: null }), undefined)
 })
@@ -100,6 +127,7 @@ test('the guard fails open and logs when its own reading throws', () => {
   const messages = []
   const guard = createContextCapGuard({
     limits: LIMITS,
+    dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS,
     projections: {
       snapshot() {
         throw new Error('registry exploded')
@@ -115,7 +143,7 @@ test('the guard fails open and logs when its own reading throws', () => {
 
 test('a call that cannot even be inspected is allowed and logged', () => {
   const messages = []
-  const guard = createContextCapGuard({ limits: LIMITS, log: (message) => messages.push(message) })
+  const guard = createContextCapGuard({ limits: LIMITS, dispatcherExecutionLimits: DISPATCHER_EXECUTION_LIMITS, log: (message) => messages.push(message) })
   const throwingError = {
     get name() {
       throw new Error('name getter broke')

@@ -8,52 +8,45 @@ Read this before deciding who executes a change, creating a team, or taking a ta
 |---|---|---|---|
 | Fits when | one PR, a few hours, you are present for approvals | several stages over half a day or more, you are not always present | two or more independent write or review lines with no shared mutable state |
 | Who executes | one session | one fresh session per stage; the dispatcher never writes code | the captain designs the DAG, members execute, an independent reviewer decides |
-| Context cap | 300k: hand off and continue fresh | 300k: the stage hands over; the next stage starts fresh | 300k: rotate the member; 400k: no push, PR, or review dispatch |
+| Context cap | 300k/400k | dispatcher 300k/400k; a `【执行】` stage session 450k/500k | 300k/400k |
 | Waiting | one event at a time | events wake the dispatcher | plugin scheduling |
 | Authorization | ask inline, one action per approval | the stage template pre-authorizes routine actions; the dispatcher decides inside it and sends only exceptions to you | profile tool policies; a boundary crossing is refused |
 | Do not use | work likely to exceed one context window | a single stage | parallelism below two, a task smaller than one session, shared mutable state |
 
-The cap is 300,000 tokens of context to hand over and 400,000 to stop, for the captain too. Parallel work is permission, not an obligation: coupled ownership, or a second writer waiting on the first, runs serially.
+The default cap is 300,000 tokens to hand over and 400,000 to stop — for a single session, the dispatcher itself, the captain, and every member. A dispatcher-mode execution session marks `【执行】` in its title and runs 450,000/500,000; the marker is the only switch, so an unmarked or missing title keeps the default. Parallel work is permission, not an obligation: coupled ownership, or a second writer waiting on the first, runs serially.
 
 ## Rules that hold in every mode
 
 - **Completion is the gate aggregate.** The aggregate is `npm run gates -- pr --base <verified-base>`; [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) selects it or a narrower lane, and a narrower run is not a green claim for the whole change.
-- **One delivery order.** Branch → local checks and evidence → PR → independent review → fixes → one evidence recording → delta confirmation on the final HEAD → the user's merge. A later commit invalidates the earlier evidence and the review it supported.
+- **One delivery order.** Branch → local checks and evidence → PR → independent review → fixes → one evidence recording → delta confirmation on the final HEAD → the user's merge. A later commit invalidates that evidence and review.
 - **A handoff is the next session's input.** It carries what is done and not done, the evidence location, open questions, the HEAD, the changed paths, the commands with exit codes, and the open findings; a reader continues without the transcript.
 - **Stop or wait on an event, not a clock.** Stop at the context cap, after a second identical failure, or before an action the user has not authorized; report what ran and what did not. A wait over two minutes ends the turn: `cowork_wait` (GitHub run, PR checks, session event), one background `gh run watch <id>`, a handoff, or a terminal task state. The guard refuses `sleep`, polling loops, and direct `gh run rerun`; reruns go through `npm run gates -- heavy:rerun <runId>`, counted, with one-time approval on the second.
-- **Numbers come from their source.** Closeout counts, durations, and tokens come from the task ledger and `npm run session:cost -- --team <name>`; an executing session never self-reports its cost.
+- **Numbers come from their source.** Counts, durations, and tokens come from the task ledger and `npm run session:cost -- --team <name>`; an executing session never self-reports its cost.
 - **Parallel branches need disjoint ownership.** Inside one wave of the current [plan](./plan/README.md), one worktree per writer, the merge order written down before the work starts, and the last merger records the evidence.
+- **A base advance is rechecked, not re-reviewed.** When `main` moves, compare reviewed paths with its new hunks: no overlap means recheck and pre-merge only. Overlap or conflict means `git merge origin/main` (never rebase), rerun the affected checks, and delta-review at the new head the conflict resolution plus the new hunks touching reviewed paths, naming the last full-review head on the first line; that head needs a new gate artifact and verdict. Resume the original execution session while it is idle and below its stop line; open a new one only past that line, when unavailable, or when the sync outgrows its scope ([dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review)).
+- **Two heavy execution sessions per host at most.** The third goes to the second host (`127.0.0.1:3081`, its own session store) or waits; neither opens the other's session, and a host at a 2.5–3GB footprint takes none ([host budget](../.agents/skills/dispatcher-sessions/SKILL.md#host-budget)).
+
+## Permission modes
+
+Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: it removes the per-call prompt, not the sandbox, so only an owner-authorized stage may use it, with exact paths, commands, and an end condition in the task; switch back or close the session at the stage end. Single session: `/permission danger-full-access`. Dispatcher: `dsh-orch permission <WS> <sessionId> <preset>`, then read `permissions.currentValue` back. AgentTeam: the captain takes super; members inherit it as delegated children, approval fixed `never`.
 
 ## Single session
 
-Use one session for one PR that ends within a few hours with you present for approvals: read the owning documents, take one `agent/<topic>` branch, work, run the gate aggregate, open the PR, request one independent review (a reviewer subagent counts), and address the findings. At 300k it writes the handoff; at 400k it stops. The plugin injects the stage id, usage and both lines into each step's context and refuses `git push`, `gh pr create`, and review dispatch at the stop line ([context](subsystems/context.md)).
+Use one session for one PR that ends within a few hours with you present for approvals: read the owning documents, take one `agent/<topic>` branch, work, run the gate aggregate, open the PR, request one independent review (a reviewer subagent counts), then address findings. At 300k it writes the handoff; at 400k it stops. Each step's context carries the stage id, usage, and both lines; the guard refuses `git push`, `gh pr create`, and review dispatch at the stop line ([context](subsystems/context.md)).
 
 ## Dispatcher and execution sessions
 
-The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It does not write code and does not read transcripts; it verifies a stage report against the repository or command output at the stage boundary only.
+The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It writes no code and reads no transcripts; it verifies a stage report only at the stage boundary.
 
-Each stage runs in a fresh top-level session created from the project root; the stage task names the worktree. Load [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md) before dispatching: it owns creation, observation, the approval boundary, and the merge handoff. The five stage fields and their order come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md); the prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
+Each stage runs in a fresh top-level session created from the project root; the task names the worktree. Title it `【执行】<stage id> …` so it runs 450k/500k; the dispatcher stays 300k/400k. Load [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md) before dispatching: it owns creation, observation, the approval boundary, and the merge handoff. The five stage fields come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md); the prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
 
 ## AgentTeam
 
-Three red lines reject a team: parallelism below two, a member's work smaller than one session, and tasks sharing mutable state.
+Three red lines reject a team: parallelism below two, a member task smaller than one session, and shared mutable state.
 
 ### Choose the profile
 
-Profiles supply roles, models, effort, tool policies, and a short protocol. Choose by the shape of the work:
-
-| Work shape | Profile |
-|---|---|
-| Parallel read-only audit or research | `audit-parallel` |
-| Implementation, independent verification, a verdict | `impl-review` |
-| Two or three implementations with disjoint write scopes | `impl-review-parallel`, `impl-review-triangle` |
-| Layered refactor, non-overlapping write scopes | `refactor-parallel` |
-| Competing explanations for one failure | `debug-hypotheses` |
-| A second pair of eyes on the captain's change | `pair-review` |
-| One write scope per script, dedicated acceptance | `refactor-fanout` |
-| One-off task, fixed executor/judge split | `ad-hoc` |
-
-Create it with `approval: "automatic"` only under the user's standing request to start immediately, and state the roster and DAG in the reply; a slash directive that stages the plan for Web approval contradicts it. Automatic approval does not authorize merging, publishing, or deployment.
+Profiles supply roles, models, effort, tool policies, and a short protocol; the work-shape table, plugin limits, and automatic-approval rule live in [.agents/orchestration/README.md](../.agents/orchestration/README.md).
 
 ### Build the DAG
 
@@ -99,14 +92,7 @@ Create a worktree before dispatch, put its path in the task, and require all wor
 
 `delivery` records integration-ready times, marker wait, E2E attempts, gate runs, injections, artifact identity, and failure causes; the task ledger and `session:cost` are the source, and evidence is never fabricated or coverage lowered to hit a target. Leftovers are fixed in scope or recorded in [KNOWN_ISSUES](./KNOWN_ISSUES.md) with owner and exit condition. No per-step handoff, result, or decision files, and no leftovers in the PR body.
 
-Closeout records are generated, not typed: `npm run closeout:record -- --stage <id> --run <runId> --session <id>` writes `.dsh-cowork/closeout/<stage>.json` from the gate ledgers and `session:cost`; `node tools/closeout-verify.mjs --record <path> --head <sha>` fails on an edited count or token. The directory is gitignored, so `npm run check` reports records `not-applicable` in CI.
-
-### Tool policies and plugin limits
-
-- `.agent-teams/` state holds messages and task outputs in plain text: never put a secret or personal data there.
-- An inline `plan` takes five fields per task; a quality contract needs `create_task`, and a quality-gate profile needs `taskPlanning: captain`.
-- At most 16 profiles and 32 seeded tasks; the captain sees 240 characters of a protocol and a member 400, so a rule that must survive truncation belongs in a tool contract or here.
-- Overlap detection covers only `implementation` and `repair`; same-file concurrent writes are otherwise unprotected.
+Closeout records are generated, not typed: `npm run closeout:record` writes `.dsh-cowork/closeout/<stage>.json` from the gate ledgers and `session:cost`, and `node tools/closeout-verify.mjs --record <path> --head <sha>` fails on an edited count or token. CI reports records `not-applicable`.
 
 ## When it fails
 

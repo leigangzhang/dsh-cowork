@@ -74,11 +74,12 @@ flowchart TD
 每个会话的每一步都会收到一行 `【cowork:runtime-context】`，由 [context-cap.ts](../../src/domains/context/context-cap.ts) 渲染，经 [runtime-context.ts](../../src/platform/runtime-context.ts) 注册到宿主 `systemPrompt.context`。它是 DSH 的 runtime context：宿主把它物化为 user-role 动态快照，文本变化才重新落一条；它不修改静态 system prompt，也不随 prompt 缓存失效而重写。
 
 - 行内字段：会话 id、阶段 id、已用上下文、交接线、停止线，以及当前档位（正常 / 已过交接线 / 已过停止线）。
-- 上限来自 `config.context.handoffTokens` / `stopTokens`（[config.ts](../../src/app/config.ts)），默认 300,000 / 400,000，是本仓库唯一的事实源；`stopTokens` 必须大于 `handoffTokens`，否则插件启动即失败。
+- 上限有两对，都来自 `config.context`（[config.ts](../../src/app/config.ts)）：默认 `handoffTokens` / `stopTokens`（300,000 / 400,000）用于单会话、调度会话自身和 AgentTeam；调度模式执行会话用 `executionHandoffTokens` / `executionStopTokens`（450,000 / 500,000）。两对都必须为正且 stop > handoff，否则插件启动即失败。
+- 选择只看会话标题：标题含 `【执行】` 标记时用 450,000 / 500,000，其余（含无标题、无标记）一律 fail-safe 到 300,000 / 400,000。标记由调度会话在 `rename` 时写入；runtime-context 行与 guard 读同一个 `readSessionContext`（[session-context.ts](../../src/platform/session-context.ts)），显示与拦截不会分叉。
 - 阶段 id 来自会话标题，取标题里第一个 `K5`/`S2` 形状的 token（`V0.5` 这类版本形状不算）；标题里没有就写「未设置」。生产来源是调度会话通过 `sessionController.rename` 设置会话标题。
 - 已用上下文读宿主 `sessionProjections.snapshot` 的 `contextPressure` 视图：优先 `projectedTokens`（下一次请求的预估），回退 `pressureTokens`；宿主未上报时写「未知」。
-- 30 万只提示先写交接、换新会话，动作仍放行；40 万时 [context-cap-guard.ts](../../src/platform/context-cap-guard.ts) 经 `tools.guard` 拒绝 `git push`、`gh pr create` 与 `cowork_review_request`，拒绝文案给出「先写交接、换新会话后重试」。读不到样本或读取抛错时守卫 fail-open 并记日志。执行点还叠加了 K6 的四类拒绝，见第 7 节。
-- 边界 299,999 / 300,000 / 399,999 / 400,000 由 [context-cap.test.mjs](../../tests/domains/context/context-cap.test.mjs) 与 [context-cap-guard.test.mjs](../../tests/platform/context-cap-guard.test.mjs) 固定；真实宿主上的行内容与样本变化由 e2e 场景 `runtime-context` 证明。
+- 默认 30 万只提示先写交接、换新会话，动作仍放行；40 万时 [context-cap-guard.ts](../../src/platform/context-cap-guard.ts) 经 `tools.guard` 拒绝 `git push`、`gh pr create` 与 `cowork_review_request`，拒绝文案给出「先写交接、换新会话后重试」。`【执行】` 会话对应 45 万 / 50 万。读不到样本或读取抛错时守卫 fail-open 并记日志。执行点还叠加了 K6 的四类拒绝，见第 7 节。
+- 两套边界（299,999 / 300,000 / 399,999 / 400,000 与 449,999 / 450,000 / 499,999 / 500,000）分别由 [context-cap.test.mjs](../../tests/domains/context/context-cap.test.mjs) 与 [context-cap-guard.test.mjs](../../tests/platform/context-cap-guard.test.mjs) 固定；真实宿主上的行内容与样本变化由 e2e 场景 `runtime-context` 证明。
 
 ## 4. 上下文的上行与下行
 
