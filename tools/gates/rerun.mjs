@@ -186,14 +186,28 @@ function rerunWithGh(runId, spawn) {
 }
 
 /**
+ * The error outcome when the round's approval was decided by its requester.
+ *
+ * This is the executor's second line of defense: `cowork_approval_decide`
+ * already rejects a self-decision, and a hand-edited ledger row must not fund a
+ * rerun either.
+ */
+function selfDecisionError(approval) {
+  if (approval.state !== 'approved') return undefined
+  if (approval.requestedBy === undefined || approval.decidedBy !== approval.requestedBy) return undefined
+  return {
+    status: 'error',
+    message: `approval ${approval.id} was decided by its requester (${approval.requestedBy}); a self-decision cannot release a rerun`,
+  }
+}
+
+/**
  * The approval clearance for one attempt.
  *
  * Below the direct limit no approval is involved. Above it the current round's
  * row decides: a pending/rejected row stops the attempt, an approved row is
  * spent here (before `gh`) so one grant can never fund two reruns, and a
- * consumed row opens a new round. A row decided by its own requester is refused
- * as a second line of defense: `cowork_approval_decide` already rejects a
- * self-decision, and the executor must not honor a hand-edited one.
+ * consumed row opens a new round. A self-decided row is an error, not a grant.
  */
 function clearanceFor(repoPath, action, reruns, now) {
   if (reruns < HEAVY_RERUN_DIRECT_LIMIT) return { status: 'ready' }
@@ -203,12 +217,8 @@ function clearanceFor(repoPath, action, reruns, now) {
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error) }
   }
-  if (approval.state === 'approved' && approval.requestedBy !== undefined && approval.decidedBy === approval.requestedBy) {
-    return {
-      status: 'error',
-      message: `approval ${approval.id} was decided by its requester (${approval.requestedBy}); a self-decision cannot release a rerun`,
-    }
-  }
+  const selfDecision = selfDecisionError(approval)
+  if (selfDecision !== undefined) return selfDecision
   if (approval.state === 'approved') {
     try {
       consumeApproval(repoPath, approval.id, now)

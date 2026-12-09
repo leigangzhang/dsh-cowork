@@ -22,7 +22,7 @@ import {
   emptyApprovalLedger,
   parseApprovalLedger,
 } from '../domains/context/approvals.js'
-import type { ApprovalLedgerDocument, ApprovalState } from '../domains/context/approvals.js'
+import type { ApprovalDecisionResult, ApprovalLedgerDocument, ApprovalState } from '../domains/context/approvals.js'
 import { isDelegatedSessionHeader } from '../domains/context/execution-policy.js'
 import { readTextIfPresent, withProjectLock, writeJsonAtomic } from '../store/atomic-json.js'
 import { findProjectRoot } from '../store/project-store.js'
@@ -72,6 +72,32 @@ function decisionCallerFailure(exec: unknown, deps: CoworkToolDeps): ToolFailure
   return failure(
     APPROVAL_ERROR_CODES.callerNotAllowed,
     'this session may not decide an approval: an execution session and an AgentTeam member stay behind the dispatcher. Report the pending approval and the action it binds to the dispatcher or the user.',
+  )
+}
+
+
+/** The self-decision failure for one row, or `undefined`. */
+function selfDecisionFailure(
+  ledger: ApprovalLedgerDocument,
+  requestId: string,
+  sessionId: string,
+): ToolFailure | undefined {
+  const row = ledger.requests.find((request) => request.id === requestId)
+  if (row?.requestedBy === undefined || row.requestedBy !== sessionId) return undefined
+  return failure(
+    APPROVAL_ERROR_CODES.selfDecision,
+    `approval ${requestId} was requested by this session; the requester cannot decide its own approval. Hand the request to another session or the user.`,
+  )
+}
+
+/** The failure for a decision the ledger refuses. */
+function decisionFailure(requestId: string, decided: Extract<ApprovalDecisionResult, { ok: false }>): ToolFailure {
+  if (decided.problem === 'not-found') {
+    return failure('approval/not-found', `no approval ${requestId} in ${APPROVALS_RELATIVE_PATH}`)
+  }
+  return failure(
+    'approval/already-decided',
+    `approval ${requestId} is already ${decided.record?.state ?? 'decided'}; one approval cannot be decided or reused twice`,
   )
 }
 
@@ -197,27 +223,14 @@ export function registerApprovalTools(ctx: unknown, deps: CoworkToolDeps): Array
           if (isFailure(ledger)) return ledger
           // PC4: one decision answers one request, and the requester cannot
           // answer its own request; otherwise the dispatcher boundary collapses.
-          const row = ledger.requests.find((request) => request.id === requestId)
-          if (row?.requestedBy !== undefined && row.requestedBy === caller.sessionId) {
-            return failure(
-              APPROVAL_ERROR_CODES.selfDecision,
-              `approval ${requestId} was requested by this session; the requester cannot decide its own approval. Hand the request to another session or the user.`,
-            )
-          }
+          const selfDecision = selfDecisionFailure(ledger, requestId, caller.sessionId)
+          if (selfDecision !== undefined) return selfDecision
           const decided = decideApproval(ledger, requestId, decision, {
             at: clock().toISOString(),
             by: caller.sessionId,
             ...(note === undefined ? {} : { note }),
           })
-          if (!decided.ok) {
-            if (decided.problem === 'not-found') {
-              return failure('approval/not-found', `no approval ${requestId} in ${APPROVALS_RELATIVE_PATH}`)
-            }
-            return failure(
-              'approval/already-decided',
-              `approval ${requestId} is already ${decided.record?.state ?? 'decided'}; one approval cannot be decided or reused twice`,
-            )
-          }
+          if (!decided.ok) return decisionFailure(requestId, decided)
           await writeJsonAtomic(files.filePath, decided.document)
           return success({ root: files.root, file: APPROVALS_RELATIVE_PATH, approval: approvalSummary(decided.record) })
         })

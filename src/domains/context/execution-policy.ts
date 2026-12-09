@@ -569,15 +569,56 @@ function touchesApprovalLedger(segment: ShellSegment): boolean {
   return segment.words.some((word) => word.includes(APPROVAL_LEDGER_PATH))
 }
 
+/** One command rule: the finding it reports and whether the segments match it. */
+type CommandFindingRule = readonly [
+  SupervisedFinding,
+  (segments: readonly ShellSegment[], cwd: string | undefined) => boolean,
+]
+
+/**
+ * The command rules in reporting order.
+ *
+ * A command that matches several rules reports the most consequential one: the
+ * approval ledger and credentials first, then destructive filesystem and
+ * service operations, then host control, then merge and history operations.
+ */
+const COMMAND_FINDING_RULES: readonly CommandFindingRule[] = Object.freeze([
+  ['approval-ledger', (segments) => segments.some(touchesApprovalLedger)],
+  ['secret-path', (segments) => segments.some((segment) => segment.words.some(mentionsSecret))],
+  ['outside-removal', (segments, cwd) => segments.some((segment) => recursiveRemoveTargets(segment)?.some(
+    (target) => escapesWorkingDirectory(target, cwd),
+  ) === true)],
+  ['service-control', (segments) => segments.some((segment) => {
+    const verb = commandVerb(segment.words)
+    return verb !== undefined && SERVICE_COMMANDS.has(verb)
+  })],
+  ['host-inspector', (segments) => segments.some(connectsToInspector)],
+  ['orchestrator', (segments) => segments.some(runsOrchestrator)],
+  ['pr-merge', (segments) => segments.some(mergesPullRequest)],
+  ['gh-api-mutation', (segments) => segments.some(mutatesGhApi)],
+  ['force-push', (segments) => segments.some((segment) => {
+    const push = gitPushArguments(segment)
+    return push !== null && forcesPush(push)
+  })],
+  ['branch-delete', (segments) => segments.some(deletesBranch)],
+  ['published-reset', (segments) => segments.some(resetsPublishedRef)],
+])
+
+/** The finding one file-tool path carries, or `null`. */
+function filePathFinding(toolName: string, args: unknown): SupervisedFinding | null {
+  const filePath = filePathOf(toolName, args)
+  if (filePath === null) return null
+  if (filePath.includes(APPROVAL_LEDGER_PATH)) return 'approval-ledger'
+  return isSecretPath(filePath) ? 'secret-path' : null
+}
+
 /**
  * The hard refusal one call would trigger in a supervised session, or `null`.
  *
  * Only a `【执行】` session or a delegated member is supervised; every other
  * session passes unchanged, so the dispatcher and the user keep their own
- * powers. Findings are ordered so a command that matches several rules reports
- * the most consequential one: the approval ledger and credentials first, then
- * destructive filesystem and service operations, then host control, then merge
- * and history operations.
+ * powers. The file tools are judged on their path, the shell on its command
+ * text; the rule table owns the ordered findings and their predicates.
  */
 export function supervisedFindingOf(
   toolName: string,
@@ -586,33 +627,14 @@ export function supervisedFindingOf(
   cwd?: string,
 ): SupervisedFinding | null {
   if (!subject.dispatcherExecution && !subject.delegatedMember) return null
-  const filePath = filePathOf(toolName, args)
-  if (filePath !== null) {
-    if (filePath.includes(APPROVAL_LEDGER_PATH)) return 'approval-ledger'
-    if (isSecretPath(filePath)) return 'secret-path'
-  }
+  const fileFinding = filePathFinding(toolName, args)
+  if (fileFinding !== null) return fileFinding
   const command = bashCommandOf(toolName, args)
   if (command === null) return null
   const segments = shellSegments(command)
-  if (segments.some(touchesApprovalLedger)) return 'approval-ledger'
-  if (segments.some((segment) => segment.words.some(mentionsSecret))) return 'secret-path'
-  if (segments.some((segment) => recursiveRemoveTargets(segment)?.some(
-    (target) => escapesWorkingDirectory(target, cwd),
-  ) === true)) return 'outside-removal'
-  if (segments.some((segment) => {
-    const verb = commandVerb(segment.words)
-    return verb !== undefined && SERVICE_COMMANDS.has(verb)
-  })) return 'service-control'
-  if (segments.some(connectsToInspector)) return 'host-inspector'
-  if (segments.some(runsOrchestrator)) return 'orchestrator'
-  if (segments.some(mergesPullRequest)) return 'pr-merge'
-  if (segments.some(mutatesGhApi)) return 'gh-api-mutation'
-  if (segments.some((segment) => {
-    const push = gitPushArguments(segment)
-    return push !== null && forcesPush(push)
-  })) return 'force-push'
-  if (segments.some(deletesBranch)) return 'branch-delete'
-  if (segments.some(resetsPublishedRef)) return 'published-reset'
+  for (const [finding, matches] of COMMAND_FINDING_RULES) {
+    if (matches(segments, cwd)) return finding
+  }
   return null
 }
 

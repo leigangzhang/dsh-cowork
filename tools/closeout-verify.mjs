@@ -371,17 +371,18 @@ export function parsePermissionLog(text) {
   return { entries, problems }
 }
 
+/** Whether one required permission-log text field is missing. */
+function missingText(value) {
+  return typeof value !== 'string' || value === ''
+}
+
 /** The shape problem of one permission-log entry, or `null`. */
 function permissionLogEntryProblem(value, line) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return `permission log line ${String(line)} is not an object`
   }
-  if (typeof value.at !== 'string' || value.at === '') return `permission log line ${String(line)} has no at`
-  if (typeof value.sessionId !== 'string' || value.sessionId === '') {
-    return `permission log line ${String(line)} has no sessionId`
-  }
-  if (typeof value.newValue !== 'string' || value.newValue === '') {
-    return `permission log line ${String(line)} has no newValue`
+  for (const field of ['at', 'sessionId', 'newValue']) {
+    if (missingText(value[field])) return `permission log line ${String(line)} has no ${field}`
   }
   return null
 }

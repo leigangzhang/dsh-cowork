@@ -19,20 +19,17 @@ function execOf(name, args, options = {}) {
   return { name, arguments: args, agent: options.agent ?? { id: session.id, session } }
 }
 
+/** The optional guard seams a test may inject. */
+const GUARD_SEAMS = ['schemas', 'duplicateDenials', 'waitGuard', 'rerunGuard', 'readOnlyMembers', 'supervisedSessions', 'projections']
+
 /** Build a guard with one refusal memory and optional seams. */
 function guardOf(options = {}) {
   const denied = options.denied ?? new DeniedRequestStore()
-  const guard = createExecutionGuard({
-    denied,
-    ...(options.schemas === undefined ? {} : { schemas: options.schemas }),
-    ...(options.duplicateDenials === undefined ? {} : { duplicateDenials: options.duplicateDenials }),
-    ...(options.waitGuard === undefined ? {} : { waitGuard: options.waitGuard }),
-    ...(options.rerunGuard === undefined ? {} : { rerunGuard: options.rerunGuard }),
-    ...(options.readOnlyMembers === undefined ? {} : { readOnlyMembers: options.readOnlyMembers }),
-    ...(options.supervisedSessions === undefined ? {} : { supervisedSessions: options.supervisedSessions }),
-    ...(options.projections === undefined ? {} : { projections: options.projections }),
-    log: options.log ?? (() => {}),
-  })
+  const deps = { denied, log: options.log ?? (() => {}) }
+  for (const seam of GUARD_SEAMS) {
+    if (options[seam] !== undefined) deps[seam] = options[seam]
+  }
+  const guard = createExecutionGuard(deps)
   return { guard, denied }
 }
 
