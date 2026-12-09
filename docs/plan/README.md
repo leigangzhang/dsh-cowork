@@ -1,13 +1,14 @@
 # 计划与记录索引
 
-当前版本：V0.5（进行中）→ [plan/v0.5/PLAN.md](v0.5/PLAN.md)。
+当前版本：V0.6（未开始）→ [plan/v0.6/PLAN.md](v0.6/PLAN.md)；派单入口见 [V06_HANDOFF.md](v0.6/handoff/V06_HANDOFF.md)。
 
 版本目录收纳该版的计划、契约、设计过程与交接记录；版本结束后冻结，不再作为当前权威。下面是各版本的入口与历史记录索引。
 
 | 版本 | 状态 | 计划 | 契约 |
 |---|---|---|---|
-| V0.5 | 当前 | [PLAN.md](v0.5/PLAN.md) | [contract.md](v0.5/contract.md) |
+| V0.6 | 当前 | [PLAN.md](v0.6/PLAN.md) | — |
 | V0.7 | 未开始 | [PLAN.md](v0.7/PLAN.md) | — |
+| V0.5 | 已交付 | [PLAN.md](v0.5/PLAN.md) | [contract.md](v0.5/contract.md) |
 | V0.4 | 已交付 | [PLAN.md](v0.4/PLAN.md) | — |
 | V0.3 | 已交付 | [PLAN.md](v0.3/PLAN.md) | — |
 | V0.2 | 已交付 | [PLAN.md](v0.2/PLAN.md) | — |
@@ -22,6 +23,12 @@
 | 主题页 v2 前后端实现 | [TOPIC_PAGE_HANDOFF.md](./v0.2/handoff/TOPIC_PAGE_HANDOFF.md) |
 | 右侧栏收件箱实现 | [TOPIC_INBOX_HANDOFF.md](./v0.2/handoff/TOPIC_INBOX_HANDOFF.md) |
 | 工作项页前后端实现（阶段 0–5 已交付） | [WORK_ITEM_HANDOFF.md](./v0.2/handoff/WORK_ITEM_HANDOFF.md) · [WORK_ITEM_RESULT.md](./v0.2/handoff/WORK_ITEM_RESULT.md) |
+
+## V0.6 去留、变异测试与过渡（S1、T1–T6、M1–M3、X1–X3，2026-12-09）
+
+| 范围 | 记录 |
+|---|---|
+| 状态快照、派单顺序与每步派单卡 | [V06_HANDOFF.md](./v0.6/handoff/V06_HANDOFF.md) |
 
 ## V0.4 工程步骤（E1–E16，2026-12-03）
 

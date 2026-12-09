@@ -51,6 +51,10 @@
       "reason": "PLAN V0.5: K1–K8 and C1–C6 cleanup of V0.4's exposed problems, the Agent instruction and orchestration rebuild, execution-point interception, and this version's acceptance; internal contributor plan, not user-facing guidance"
     },
     {
+      "pattern": "docs/plan/v0.6/PLAN.md",
+      "reason": "PLAN V0.6: S1, T1–T6, M1–M3, X1–X3 — disposition of the suspended R-series redesign, mutation testing, and the transition from V0.5 to the V0.7 migration; internal contributor plan, not user-facing guidance"
+    },
+    {
       "pattern": "docs/plan/v0.7/PLAN.md",
       "reason": "PLAN V0.7: L0–L14 migration of the Super-Agent prototype from dsh-cowork-lab — PR split, gates, visual baselines, and prerequisites on V0.5/V0.6; internal contributor plan, not user-facing guidance"
     },
