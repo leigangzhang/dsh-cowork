@@ -52,6 +52,7 @@ export const ERROR_CODES = {
 export const TOPIC_ERROR_CODES = {
   routeBriefTooLong: 'route/brief-too-long',
   routeArgsConflict: 'route/args-conflict',
+  routeProfileRequired: 'route/profile-required',
   topicNotFound: 'topic/not-found',
   topicTitleRequired: 'topic/title-required',
   topicInvalidOwnedPaths: 'topic/invalid-owned-paths',

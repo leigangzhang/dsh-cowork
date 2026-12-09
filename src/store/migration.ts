@@ -284,15 +284,18 @@ function migrateV1Document(index: Record<string, unknown>, cancelInFlightReviews
     projectId: v1.projectId,
     masterSessionId: v1.masterSessionId,
     createdAt: v1.createdAt,
-    // A migrated project has no route history yet; both targets start null
-    // (PLAN-V0.2 §5.3). The read path normalizes the same way, so old v2
-    // documents that lack the fields stay readable without a migration.
+    // A migrated project has no focus yet (PLAN-V0.2 §5.3). The read path
+    // normalizes the same way, so old v2 documents that lack the field stay
+    // readable without a migration. `lastRouteTopicId` was retired by v0.6 T3
+    // and is dropped even when a hand-edited v1 document carries it.
     masterFocusTopicId: null,
-    lastRouteTopicId: null,
     topics,
     workItems: [],
   }
-  for (const [key, value] of documentExtras) migrated[key] = value
+  for (const [key, value] of documentExtras) {
+    if (key === 'lastRouteTopicId') continue
+    migrated[key] = value
+  }
 
   return {
     document: migrated as unknown as ProjectIndexV2,

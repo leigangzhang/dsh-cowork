@@ -133,7 +133,7 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 ### T3. R8 路由阶段 1
 
 - 目标：最近一次路由复用被删除、焦点改为加分、新建主题必须带画像，四条路由复现消失，PR 合并。
-- 输入：分支 `agent/v06-t3-routing-stage1`；读计划 §7 T3；参考克隆 `r8-fix` @ `66f6a7e`（`c1e744e` + 修复，基点 `cb2db62`）；预评审摘录：`wave1-prereviews.md` 的「#101 R8 stage 1a」；`docs/subsystems/routing.md`；`.agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md`。
+- 输入：分支 `agent/v06-t3-routing-stage1`；读计划 §7 T3；参考克隆 `r8-fix` @ `66f6a7e`（`c1e744e` + 修复，基点 `cb2db62`）；预评审摘录：`wave1-prereviews.md` 的「#101 R8 stage 1a」；`docs/subsystems/routing.md`；`.agents/notes/implemented/architecture/2026-11-30-routing-delivery-rules.md`。
 - 预先授权：通用授权；允许 `npm run transcripts:record -- --decision <本步记录路径> --reason <一句话>`；允许 `npm run test:e2e:live`（key 存在时）。
 - 完成检查：
   - `npm run gates -- pr --base origin/main` → exit 0。

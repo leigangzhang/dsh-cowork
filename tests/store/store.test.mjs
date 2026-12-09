@@ -163,9 +163,9 @@ test('initIndex creates the index once and never replaces the master', async () 
       projectId: 'github.com-owner-repo',
       masterSessionId: 'session-master',
       createdAt: CREATED_AT,
-      // M9.1 route targets: a fresh index has no focus and no route history.
+      // M9.1 route target: a fresh index has no focus. v0.6 T3 retired the
+      // previous-route field.
       masterFocusTopicId: null,
-      lastRouteTopicId: null,
       topics: [],
       workItems: [],
     })

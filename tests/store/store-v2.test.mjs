@@ -517,7 +517,7 @@ test('a failed migration write leaves the v1 index and its backup untouched', as
   })
 })
 
-test('initIndex writes both routing targets as null', async () => {
+test('initIndex writes the focus target as null and no retired route target', async () => {
   await withTempDir(async (repoPath) => {
     const store = new ProjectStore({ repoPath, clock: clockAt(CREATED_AT), projectId: 'p' })
     const { created } = await store.initIndex('session-master')
@@ -525,11 +525,11 @@ test('initIndex writes both routing targets as null', async () => {
 
     const onDisk = JSON.parse(await readFile(store.indexFile, 'utf8'))
     assert.equal(onDisk.masterFocusTopicId, null)
-    assert.equal(onDisk.lastRouteTopicId, null)
+    assert.equal('lastRouteTopicId' in onDisk, false)
 
     const document = await store.readIndexDocument()
     assert.equal(document.masterFocusTopicId, null)
-    assert.equal(document.lastRouteTopicId, null)
+    assert.equal('lastRouteTopicId' in document, false)
   })
 })
 
@@ -943,7 +943,7 @@ test('readIndexDocument returns a validated v2 document with defaulted routing t
     await seedV2Index(store, topics)
 
     const document = await store.readIndexDocument()
-    assert.deepEqual(document, v2Index(topics, { masterFocusTopicId: null, lastRouteTopicId: null }))
+    assert.deepEqual(document, v2Index(topics, { masterFocusTopicId: null }))
   })
 })
 
@@ -1020,8 +1020,8 @@ test('mutateIndexDocument returning null writes nothing', async () => {
     const document = await store.mutateIndexDocument(() => null)
 
     // The lock-read document is normalised even when nothing is written, so a
-    // mutator always sees the canonical shape (routing targets defaulted).
-    assert.deepEqual(document, v2Index([topicV2()], { masterFocusTopicId: null, lastRouteTopicId: null }))
+    // mutator always sees the canonical shape (the focus target defaulted).
+    assert.deepEqual(document, v2Index([topicV2()], { masterFocusTopicId: null }))
     assert.equal(await readFile(store.indexFile, 'utf8'), original)
     assert.equal((await stat(store.indexFile)).mtimeMs, before)
     assert.equal(existsSync(store.backupFile), false)

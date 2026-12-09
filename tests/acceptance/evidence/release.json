@@ -1205,11 +1205,11 @@
       "env": "unit-store",
       "status": "passing",
       "evidence": [
-        "tests/tools/route.test.mjs#layer 1 reuses the focus topic and never calls the model"
+        "tests/tools/route.test.mjs#focus adds one point to a structured candidate and never calls the model"
       ],
       "negativeControl": {
         "kind": "mutation",
-        "expectedFailure": "'create' !== 'reuse'",
+        "expectedFailure": "score=6",
         "passed": true,
         "evidence": "tests/acceptance/negative/route-focus.test.mjs exited 0 and printed the fragment"
       }
@@ -1263,22 +1263,6 @@
       }
     },
     {
-      "id": "route-new-e2e",
-      "invariant": "INV-ROUTE-1",
-      "lane": "keyless-e2e",
-      "env": "default",
-      "status": "passing",
-      "evidence": [
-        "e2e:master-chain#route created a new topic"
-      ],
-      "negativeControl": {
-        "kind": "fault",
-        "expectedFailure": "route created a new topic",
-        "passed": true,
-        "evidence": "EXPECTED-FAILURE master-chain: master-chain: route created a new topic (reuse) (exit 1)"
-      }
-    },
-    {
       "id": "route-resolved-match",
       "invariant": "INV-ROUTE-1",
       "lane": "unit",
@@ -1308,38 +1292,6 @@
         "expectedFailure": "route related reuse stays in the structured layer",
         "passed": true,
         "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route related reuse stays in the structured layer (action=create reason=layer2:no-candidates) (exit 1)"
-      }
-    },
-    {
-      "id": "route-resolved-match-e2e",
-      "invariant": "INV-ROUTE-1",
-      "lane": "keyless-e2e",
-      "env": "default",
-      "status": "passing",
-      "evidence": [
-        "e2e:route-delivery#route resolved match creates a new topic instead of messaging the archived one"
-      ],
-      "negativeControl": {
-        "kind": "fault",
-        "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
-        "passed": true,
-        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-f65505f6-7138-4988-8503-f3dc86d4d9f5) (exit 1)"
-      }
-    },
-    {
-      "id": "route-live-unrelated",
-      "invariant": "INV-ROUTE-1",
-      "lane": "live",
-      "env": "live",
-      "status": "passing",
-      "evidence": [
-        "live:live-route-unrelated#route-live-unrelated"
-      ],
-      "negativeControl": {
-        "kind": "fault",
-        "expectedFailure": "route-live-unrelated",
-        "passed": true,
-        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: route-live-unrelated ({\"routeEvents\":[{\"type\":\"route-reused\",\"topicId\":\"session-control-recent\"}],\"recentTopicId\":\"session-control-recent\"}) (exit 1)"
       }
     },
     {
@@ -1647,61 +1599,105 @@
         "passed": true,
         "evidence": "EXPECTED-FAILURE merge-conflict: merge-conflict: the conflicting merge is refused (true) (exit 1)"
       }
-    }
-  ],
-  "reproductions": [
-    {
-      "id": "route-last-route-fallback",
-      "invariant": "INV-ROUTE-1",
-      "lane": "unit",
-      "env": "unit-store",
-      "evidence": [
-        "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
-      ],
-      "expectedFailure": "加个边界测试",
-      "passed": true,
-      "matched": true,
-      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
     },
     {
       "id": "route-last-route-misroute",
       "invariant": "INV-ROUTE-1",
-      "lane": "keyless-e2e",
-      "env": "default",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
       "evidence": [
-        "e2e:route-delivery#an unrelated intent reuses the last route target"
+        "tests/tools/route.test.mjs#an unrelated intent is not reused to the previous route target"
       ],
-      "expectedFailure": "last-route",
-      "passed": true,
-      "matched": true,
-      "detail": "the scenario passes and the cited check captured the failure fragment"
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "'reuse' !== 'create'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-last-route-misroute.test.mjs exited 0 and printed the fragment"
+      }
     },
     {
       "id": "route-title",
       "invariant": "INV-ROUTE-2",
-      "lane": "keyless-e2e",
+      "lane": "unit",
       "env": "default",
+      "status": "passing",
       "evidence": [
-        "e2e:route-delivery#route automatic title is truncated to 24 code points"
+        "tests/tools/route.test.mjs#a routed topic stores the master-supplied title unchanged"
       ],
-      "expectedFailure": "truncated",
-      "passed": true,
-      "matched": true,
-      "detail": "the scenario passes and the cited check captured the failure fragment"
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "'BILLING EXPORT RETRY'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-title.test.mjs exited 0 and printed the fragment"
+      }
     },
     {
       "id": "route-created-topic-profile",
       "invariant": "INV-ROUTE-2",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/route.test.mjs#a routed topic stores the master-supplied scope and ownedPaths"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "'wrong'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/route-created-topic-profile.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "route-live-unrelated",
+      "invariant": "INV-ROUTE-1",
+      "lane": "live",
+      "env": "live",
+      "status": "passing",
+      "evidence": [
+        "live:live-route-unrelated#route-live-unrelated"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route-live-unrelated",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: route-live-unrelated ({\"routeEvents\":[{\"type\":\"route-reused\",\"topicId\":\"session-control-recent\"}],\"recentTopicId\":\"session-control-recent\"}) (exit 1)"
+      }
+    },
+    {
+      "id": "route-new-e2e",
+      "invariant": "INV-ROUTE-1",
       "lane": "keyless-e2e",
       "env": "default",
+      "status": "passing",
       "evidence": [
-        "e2e:route-delivery#route created topic has an empty profile"
+        "e2e:master-chain#route created a new topic"
       ],
-      "expectedFailure": "empty profile",
-      "passed": true,
-      "matched": true,
-      "detail": "the scenario passes and the cited check captured the failure fragment"
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route created a new topic",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE master-chain: master-chain: route created a new topic (reuse) (exit 1)"
+      }
     },
+    {
+      "id": "route-resolved-match-e2e",
+      "invariant": "INV-ROUTE-1",
+      "lane": "keyless-e2e",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "e2e:route-delivery#route resolved match creates a new topic instead of messaging the archived one"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-f65505f6-7138-4988-8503-f3dc86d4d9f5) (exit 1)"
+      }
+    }
+  ],
+  "reproductions": [
     {
       "id": "merge-main-refused",
       "invariant": "INV-FLOW-1",
@@ -2121,9 +2117,9 @@
   "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 1,
-      "violated": 11,
-      "unverified": 2
+      "holds": 2,
+      "violated": 9,
+      "unverified": 3
     },
     "bySeverity": {
       "critical": {
@@ -2133,12 +2129,12 @@
       },
       "high": {
         "holds": 0,
-        "violated": 7,
-        "unverified": 0
+        "violated": 6,
+        "unverified": 1
       },
       "medium": {
-        "holds": 0,
-        "violated": 2,
+        "holds": 1,
+        "violated": 1,
         "unverified": 0
       },
       "low": {
