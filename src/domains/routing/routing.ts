@@ -254,28 +254,16 @@ function stripFollowUpWords(intent: string): string {
   return rest
 }
 
-/** Whether a stripped intent still contains a two-character subject token. */
+/**
+ * Whether a stripped intent still contains a two-character subject token.
+ *
+ * {@link tokenize} already yields whole lowercase ASCII words and two-character
+ * CJK bigrams (a lone CJK character stays one character), so the test reduces
+ * to "a token of two or more characters that is not a filler word".
+ */
 function hasSubjectToken(rest: string): boolean {
   const fillers: ReadonlySet<string> = new Set(ROUTE_FOLLOW_UP_WORDS)
-  let ascii = ''
-  let cjkRun = 0
-  for (let i = 0; i <= rest.length; i += 1) {
-    const code = i < rest.length ? rest.charCodeAt(i) : -1
-    if (code !== -1 && isAsciiAlnum(code)) {
-      ascii += rest[i]
-      cjkRun = 0
-      continue
-    }
-    if (ascii.length >= 2 && !fillers.has(ascii)) return true
-    ascii = ''
-    if (code !== -1 && isCjkIdeograph(code)) {
-      cjkRun += 1
-      if (cjkRun >= 2) return true
-      continue
-    }
-    cjkRun = 0
-  }
-  return false
+  return tokenize(rest).some((token) => token.length >= 2 && !fillers.has(token))
 }
 
 /** Normalize a path for containment checks; intent text uses either slash. */
