@@ -32,6 +32,7 @@ import type { MemoryIo } from '../domains/memory/memory.js'
 import type { PresetRegistryPort } from './presets.js'
 import { SessionSlice } from './session-slice.js'
 import type { SessionSlicePorts } from './session-slice.js'
+import type { SessionProjectionsPort } from './session-context.js'
 import type { LlmRoutingPort } from '../domains/routing/router-model.js'
 import { ProjectStore, StoreError, findProjectRoot } from '../store/project-store.js'
 import { archiveTopicRecord } from '../domains/topic/topic.js'
@@ -129,6 +130,8 @@ export interface CoworkToolDeps {
   sleep?: (ms: number) => Promise<void>
   /** Wait bounds and cadence, read from the plugin config by the assembly. */
   wait?: WaitSettings
+  /** Host session projection snapshot; absent means "cannot read a title". */
+  sessionProjections?: SessionProjectionsPort
 }
 
 

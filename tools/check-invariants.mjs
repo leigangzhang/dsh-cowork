@@ -47,7 +47,7 @@ import { orchestrationLintProblems } from './orchestration-lint.mjs'
 import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { restatementProblems } from './restatement-check.mjs'
-import { closeoutRecordProblems, localCloseoutProblems } from './closeout-verify.mjs'
+import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
 import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -1714,6 +1714,31 @@ function closeoutSelfTestCases() {
         costs: new Map([['session-x', CLOSEOUT_COST]]),
         expectedHead: 'c'.repeat(40),
       }).some((problem) => problem.includes('but HEAD is')),
+    },
+    {
+      name: 'closeout-verify: a session left at danger-full-access is red until it closes',
+      fail: () => {
+        const entry = {
+          at: '2026-12-09T05:20:00.000Z',
+          sessionId: 'session-x',
+          title: '【执行】K7 x',
+          previousValue: 'workspace-write',
+          newValue: 'danger-full-access',
+          stageId: 'K7',
+          caller: 'session-dispatcher',
+        }
+        const open = permissionLogProblems([entry], ['session-x'])
+          .some((problem) => problem.includes('left at danger-full-access'))
+        const switchedBack = permissionLogProblems(
+          [entry, { ...entry, at: '2026-12-09T06:00:00.000Z', newValue: 'workspace-write' }],
+          ['session-x'],
+        )
+        const archived = permissionLogProblems(
+          [entry, { ...entry, at: '2026-12-09T06:00:00.000Z', title: null, previousValue: null, newValue: 'archived' }],
+          ['session-x'],
+        )
+        return open && switchedBack.length === 0 && archived.length === 0
+      },
     },
   ]
 }

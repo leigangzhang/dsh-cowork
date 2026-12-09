@@ -11,7 +11,13 @@
  *    (PC6);
  * 3. **direct rerun**: a direct `gh run rerun` is refused and points at
  *    `npm run gates -- heavy:rerun <id>` (PC5);
- * 4. **read-only member**: a session that the host itself marks as a subagent
+ * 4. **supervised session**: a `【执行】` session, or a delegated AgentTeam
+ *    member, may not merge, force-push, rewrite a published ref, delete a
+ *    branch, remove paths outside its working directory, touch credentials or
+ *    the machine's service config, connect to the host inspector, run the
+ *    orchestrator, or write the approval ledger. Those actions belong to the
+ *    dispatcher or the user; the rule is a text scan, not a sandbox.
+ * 5. **read-only member**: a session that the host itself marks as a subagent
  *    and whose visible tool set has no `write`/`edit` may not write files,
  *    commit, or push (PC15). The signal is the public session header
  *    (`origin`/`delegationDepth`) plus the public `tools.schemas(scope)` view;
@@ -28,19 +34,26 @@ import {
   bashCommandOf,
   directRerunDenial,
   directRerunOfCommand,
+  isDelegatedSessionHeader,
   readOnlyDenial,
   repeatedDenial,
+  supervisedDenial,
+  supervisedFindingOf,
   waitDenial,
   waitFindingOfCommand,
   writeFindingOfCommand,
 } from '../domains/context/execution-policy.js'
 import type { DeniedRequestStore } from '../domains/context/denied-requests.js'
+import { readSessionContext } from './session-context.js'
+import type { SessionProjectionsPort } from './session-context.js'
 
 /** The slice of one session header the guard reads; all fields are public host facts. */
 export interface ExecutionGuardHeader {
   readonly origin?: 'subagent'
   readonly delegationDepth?: number
   readonly parentSession?: string
+  /** The session's working directory, used for the outside-worktree removal rule. */
+  readonly cwd?: string
 }
 
 /** The slice of one DSH session the guard reads. */
@@ -82,6 +95,10 @@ export interface ExecutionGuardDeps {
   readonly rerunGuard?: boolean
   /** When false, a read-only member may write. Defaults to true. */
   readonly readOnlyMembers?: boolean
+  /** When false, a supervised session's hard refusals pass. Defaults to true. */
+  readonly supervisedSessions?: boolean
+  /** The host's session-projection snapshot; absent means "cannot read a title". */
+  readonly projections?: SessionProjectionsPort
   log?(message: string): void
 }
 
@@ -108,15 +125,11 @@ function sessionIdOf(execution: { readonly agent?: ExecutionGuardAgent }): strin
 /**
  * Whether the host marks this session as a delegated member.
  *
- * Both fields are part of the public `SessionHeader`; `origin: 'subagent'` is
- * set for delegated sessions and `delegationDepth` counts the hops. A session
- * with neither is a normal top-level session and is never treated as a member.
+ * Both fields are part of the public `SessionHeader`; the domain helper owns the
+ * decision so the approval tool reads the same facts the same way.
  */
 function isDelegatedSession(session: ExecutionGuardSession): boolean {
-  const header = session.header
-  if (header === undefined) return false
-  if (header.origin === 'subagent') return true
-  return typeof header.delegationDepth === 'number' && header.delegationDepth > 0
+  return isDelegatedSessionHeader(session.header)
 }
 
 /**
@@ -193,6 +206,31 @@ function commandRefusal(
   return waitRefusal(command, deps) ?? rerunRefusal(command, deps)
 }
 
+/**
+ * The hard refusal for a supervised session, if this call is one of them.
+ *
+ * The title marker is read from the host's `title` projection and the member
+ * fact from the public header; a host without the projection reads no marker and
+ * the session stays unsupervised (fail open). The session's `cwd` bounds the
+ * recursive-removal rule.
+ */
+function supervisedRefusal(
+  execution: ExecutionGuardExecution,
+  deps: ExecutionGuardDeps,
+): string | undefined {
+  if (deps.supervisedSessions === false) return undefined
+  const session = execution.agent?.session
+  if (session === undefined) return undefined
+  const reading = readSessionContext(deps.projections, session, deps)
+  const subject = {
+    dispatcherExecution: reading.dispatcherExecution,
+    delegatedMember: isDelegatedSession(session),
+  }
+  if (!subject.dispatcherExecution && !subject.delegatedMember) return undefined
+  const finding = supervisedFindingOf(execution.name, execution.arguments, subject, session.header?.cwd)
+  return finding === null ? undefined : supervisedDenial(finding)
+}
+
 /** The read-only member refusal for one call, if the public signal marks it. */
 function memberRefusal(
   execution: ExecutionGuardExecution,
@@ -218,6 +256,8 @@ export function createExecutionGuard(
       const command = bashCommandOf(execution.name, execution.arguments)
       const commandReason = commandRefusal(execution, command, deps)
       if (commandReason !== undefined) return recordRefusal(execution, deps, commandReason)
+      const supervisedReason = supervisedRefusal(execution, deps)
+      if (supervisedReason !== undefined) return recordRefusal(execution, deps, supervisedReason)
       const memberReason = memberRefusal(execution, command, deps)
       if (memberReason !== undefined) return recordRefusal(execution, deps, memberReason)
       return undefined

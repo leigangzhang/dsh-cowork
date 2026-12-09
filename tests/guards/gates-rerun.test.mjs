@@ -127,6 +127,30 @@ test('a dispatcher approval releases exactly one second rerun', async () => {
   })
 })
 
+test('an approval decided by its own requester cannot release a rerun', async () => {
+  await withRepo(async (repo) => {
+    run(repo, '123', spawnOf(OK))
+    const blocked = run(repo, '123', spawnOf(OK))
+    // `cowork_approval_decide` refuses this decision; the executor also refuses
+    // a hand-edited row so a self-approval never funds a second run.
+    const path = join(repo, APPROVALS_RELATIVE_PATH)
+    const document = JSON.parse(await readFile(path, 'utf8'))
+    const row = document.requests.find((candidate) => candidate.id === blocked.requestId)
+    row.state = 'approved'
+    row.decidedAt = NOW.toISOString()
+    row.decidedBy = row.requestedBy
+    await writeFile(path, `${JSON.stringify(document, null, 2)}\n`)
+
+    const gh = spawnOf(OK)
+    const result = run(repo, '123', gh)
+    assert.equal(result.status, 'error')
+    assert.match(result.message, /decided by its requester/u)
+    assert.equal(gh.calls.length, 0)
+    const after = JSON.parse(await readFile(path, 'utf8'))
+    assert.equal(after.requests.find((candidate) => candidate.id === blocked.requestId).state, 'approved')
+  })
+})
+
 test('an approval for one run id does not release another run id', async () => {
   await withRepo(async (repo) => {
     run(repo, '111', spawnOf(OK))

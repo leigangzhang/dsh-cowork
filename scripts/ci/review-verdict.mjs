@@ -101,6 +101,59 @@ export function parseReviewVerdict(input) {
   return marker
 }
 
+/** The phrase a dispatcher writes when it reposts a review session's verdict. */
+const REPOST_PHRASE = /转贴/u
+
+/** The source declaration a repost must carry: the review session id on its own line. */
+const REPOST_SOURCE = /转贴自[ \t]+(session-[A-Za-z0-9-]+)/u
+
+/**
+ * The warning one review body carries for a repost without its source, or null.
+ *
+ * The convention is that a read-only reviewer's verdict, reposted by the
+ * dispatcher, names the session it came from: `转贴自 <会话 id>`. The gate cannot
+ * prove who posted a review (one account authors them all), so this is a text
+ * warning, not a refusal: it catches the declared-but-sourceless case and leaves
+ * an undeclared repost to review.
+ *
+ * @param {string} body Review body.
+ * @returns {string|null} The warning, or null when the body is not a repost or names its source.
+ */
+export function repostProvenanceWarning(body) {
+  const text = String(body ?? '')
+  if (!REPOST_PHRASE.test(text)) return null
+  if (REPOST_SOURCE.test(text)) return null
+  return 'review repost does not name its source session; write 「转贴自 <会话 id>」 in the review body'
+}
+
+/** The commit one GitHub review object was submitted against. */
+function reviewHeadOf(review) {
+  return review?.commit_id ?? review?.commitId
+}
+
+/**
+ * The provenance warnings for the marked reviews on one head.
+ *
+ * A review that carries no verdict marker is not this check's subject. The
+ * caller prints the warnings and keeps the gate decision unchanged: a warning
+ * must not fail a review that is otherwise valid.
+ *
+ * @param {object[]} reviews GitHub review objects.
+ * @param {string} [headSha] PR head; when given, only reviews for that commit are judged.
+ * @returns {string[]} One warning per marked repost that omits its source.
+ */
+export function reviewProvenanceWarnings(reviews, headSha) {
+  const warnings = []
+  for (const review of Array.isArray(reviews) ? reviews : []) {
+    if (headSha !== undefined && reviewHeadOf(review) !== headSha) continue
+    const body = String(review?.body ?? '')
+    if (scanMarkers(body).length === 0) continue
+    const warning = repostProvenanceWarning(body)
+    if (warning !== null) warnings.push(`review ${String(review?.id ?? '<unknown>')}: ${warning}`)
+  }
+  return warnings
+}
+
 /**
  * Collect the well-formed marker comments in one review body, in body order.
  *

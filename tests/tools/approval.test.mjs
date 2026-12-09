@@ -214,3 +214,76 @@ test('an unreadable ledger path is reported as a write failure', async () => {
     assert.equal(decided.error.code, 'approval/write-failed')
   })
 })
+
+/* ------------------------------------------------------------------ */
+/* PC4 — a decision is not self-service                                 */
+/* ------------------------------------------------------------------ */
+
+/** A projections seam reporting one session title. */
+function titleProjections(title) {
+  return { snapshot: () => ({ values: { title } }) }
+}
+
+/** One pending row requested by a session id. */
+function selfRequested(overrides = {}) {
+  return pendingRow({ requestedBy: 'session-self', ...overrides })
+}
+
+test('a requester cannot decide its own approval', async () => {
+  await withRepo(async (repo) => {
+    const path = await seed(repo, [selfRequested()])
+    const result = await toolsAt().decide.execute(
+      { requestId: 'appr-a', decision: 'allow-once' },
+      execAt(repo, 'session-self'),
+    )
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'approval/self-decision')
+    const stored = JSON.parse(await readFile(path, 'utf8'))
+    assert.equal(stored.requests[0].state, 'pending', 'a refused self-decision must not consume the row')
+  })
+})
+
+test('an execution-titled session cannot decide an approval', async () => {
+  await withRepo(async (repo) => {
+    const path = await seed(repo, [pendingRow()])
+    const tools = toolsAt({ sessionProjections: titleProjections('【执行】S2 完全授权模式加固 (V0.6)') })
+    const result = await tools.decide.execute(
+      { requestId: 'appr-a', decision: 'allow-once' },
+      execAt(repo, 'session-exec'),
+    )
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'approval/caller-not-allowed')
+    assert.match(result.error.message, /execution session/u)
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).requests[0].state, 'pending')
+  })
+})
+
+test('a delegated AgentTeam member cannot decide an approval', async () => {
+  await withRepo(async (repo) => {
+    await seed(repo, [pendingRow()])
+    const member = {
+      agent: { id: 'session-member', session: { id: 'session-member', header: { cwd: repo, origin: 'subagent', delegationDepth: 1 } } },
+    }
+    const result = await toolsAt().decide.execute({ requestId: 'appr-a', decision: 'allow-once' }, member)
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'approval/caller-not-allowed')
+  })
+})
+
+test('a normal dispatcher still decides when the title projection is absent or unreadable', async () => {
+  await withRepo(async (repo) => {
+    const path = await seed(repo, [pendingRow(), pendingRow({ id: 'appr-b' })])
+    const missing = await toolsAt().decide.execute({ requestId: 'appr-a', decision: 'allow-once' }, execAt(repo))
+    assert.equal(missing.ok, true)
+    const throwing = toolsAt({
+      sessionProjections: {
+        snapshot() {
+          throw new Error('no projection service')
+        },
+      },
+    })
+    const unreadable = await throwing.decide.execute({ requestId: 'appr-b', decision: 'allow-once' }, execAt(repo))
+    assert.equal(unreadable.ok, true)
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).requests[1].state, 'approved')
+  })
+})

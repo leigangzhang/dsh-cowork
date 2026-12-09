@@ -8,14 +8,22 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   EXIT,
   OrchestrationError,
+  PERMISSION_LOG_RELATIVE_PATH,
+  appendPermissionLog,
   assertPermissionApplied,
   buildPermissionExpression,
   buildPromptRequest,
   buildRenameRequest,
+  formatPermissionLogLine,
+  permissionLogEntry,
   runCommand,
+  stageIdOfTitle,
 } from '../../scripts/orchestration/dsh-orch.mjs'
 
 test('an unknown command reports the command list with the usage code', async () => {
@@ -55,7 +63,9 @@ test('the permission expression applies the preset and reads the projection back
   assert.match(expression, /root\.reflect\.get\('sessionProjections'\)/u)
   assert.match(expression, /snapshot\(session, \['permissions'\]\)/u)
   assert.match(expression, /permissions\?\.currentValue/u)
-  assert.match(expression, /return \{ sessionId: "session-abc", preset: "danger-full-access", currentValue \}/u)
+  assert.match(expression, /snapshot\(session, \['title'\]\)/u)
+  assert.match(expression, /previousValue/u)
+  assert.match(expression, /return \{ sessionId: "session-abc", preset: "danger-full-access", title, previousValue, currentValue \}/u)
 })
 
 test('a permission result must report the requested preset as current', () => {
@@ -93,4 +103,67 @@ test('a prompt request carries one queued text block and a stable id', () => {
     content: [{ type: 'text', text: 'do the stage' }],
   })
   assert.throws(() => buildPromptRequest({ sessionId: '', text: 'x' }), /sessionId is required/u)
+})
+
+/* ------------------------------------------------------------------ */
+/* The permission audit log                                             */
+/* ------------------------------------------------------------------ */
+
+test('a permission entry carries the seven audit fields in order', () => {
+  const entry = permissionLogEntry({
+    at: '2026-12-09T05:20:00.000Z',
+    sessionId: 'session-exec',
+    title: '【执行】S2 完全授权模式加固 (V0.6)',
+    previousValue: 'workspace-write',
+    newValue: 'danger-full-access',
+    caller: 'session-dispatcher',
+  })
+  assert.deepEqual(entry, {
+    at: '2026-12-09T05:20:00.000Z',
+    sessionId: 'session-exec',
+    title: '【执行】S2 完全授权模式加固 (V0.6)',
+    previousValue: 'workspace-write',
+    newValue: 'danger-full-access',
+    stageId: 'S2',
+    caller: 'session-dispatcher',
+  })
+  assert.equal(stageIdOfTitle('K5 运行时上下文与上限 hook (V0.5)'), 'K5')
+  assert.equal(stageIdOfTitle('no stage here'), null)
+  assert.equal(stageIdOfTitle(undefined), null)
+})
+
+test('an archive entry records nulls for the facts a closed session cannot report', () => {
+  const entry = permissionLogEntry({
+    at: '2026-12-09T06:00:00.000Z',
+    sessionId: 'session-exec',
+    newValue: 'archived',
+  })
+  assert.equal(entry.title, null)
+  assert.equal(entry.previousValue, null)
+  assert.equal(entry.stageId, null)
+  assert.equal(entry.caller, 'unknown')
+  assert.equal(formatPermissionLogLine(entry), `${JSON.stringify(entry)}\n`)
+})
+
+test('appending one entry writes one JSONL line under the repository', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'cowork-perm-log-'))
+  try {
+    const entry = permissionLogEntry({
+      at: '2026-12-09T05:20:00.000Z',
+      sessionId: 'session-exec',
+      title: '【执行】S2 x',
+      previousValue: 'workspace-write',
+      newValue: 'danger-full-access',
+      caller: 'session-dispatcher',
+    })
+    const first = appendPermissionLog(repo, entry)
+    appendPermissionLog(repo, { ...entry, at: '2026-12-09T06:00:00.000Z', newValue: 'workspace-write' })
+    assert.equal(first, join(repo, ...PERMISSION_LOG_RELATIVE_PATH.split('/')))
+    const lines = (await readFile(first, 'utf8')).trim().split('\n')
+    assert.equal(lines.length, 2)
+    assert.equal(JSON.parse(lines[0]).newValue, 'danger-full-access')
+    assert.equal(JSON.parse(lines[1]).newValue, 'workspace-write')
+  } finally {
+    await rm(repo, { recursive: true, force: true })
+  }
 })

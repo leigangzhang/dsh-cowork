@@ -73,6 +73,18 @@ test('a host with tools.guard gets the execution guard and the recorder', () => 
   )
 })
 
+test('the wiring hands the session projection to the guard for the title marker', () => {
+  const host = makeHost({})
+  const sessionProjections = { snapshot: () => ({ values: { title: '【执行】S2 x' } }) }
+  installExecutionPoint(host.ctx, { ...SETTINGS, sessionProjections }, () => {})
+  const execution = {
+    name: 'bash',
+    arguments: { command: 'gh pr merge 1 --merge' },
+    agent: { session: { id: 's', header: { cwd: '/repo' } } },
+  }
+  assert.match(host.guards[0](execution), /gh pr merge` 被拒绝/u)
+})
+
 test('a host without tools.guard still gets the seams and the observer', () => {
   const host = makeHost({ tools: null })
   const point = installExecutionPoint(host.ctx, SETTINGS, () => {})

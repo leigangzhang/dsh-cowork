@@ -81,7 +81,8 @@
 - 执行会话出现的审批提示，调度会话不代答，也不把用户的普通回复伪造成审批结果；通知用户到 Web GUI 的对应会话处理。
 - 用户给出书面决定后，原话转发给同一个执行会话：第一行写「【用户原话转发】」，后面一字不改，不加自己的判断。
 - 调度会话不授予任何仓库变量、开关、合并、重跑、刷新基线或安装软件的许可。
-- 超级权限（`danger-full-access` + approval `never`）只用于用户明确授权的一个阶段：任务里写明越界路径与命令、覆盖的阶段和到期条件；用 `permission` 给执行会话设置并回读；不得用于合并、删除共享目录或 `rm -rf`、凭据，也不得为了解阻塞扩大命令。阶段结束切回 `workspace-write` 或结束会话，并记录两次切换。
+- 超级权限（`danger-full-access` + approval `never`）只用于用户明确授权的一个阶段。`danger-full-access` 去掉文件沙箱，`never` 去掉宿主审批；之后只剩插件的执行点拦截与任务文字两道约束，不是沙箱。任务里写明越界路径与命令、覆盖的阶段和到期条件；用 `permission <WS> <sessionId> <preset> <本会话 id>` 设置并回读，每次调用写入 `.dsh-cowork/orchestration/permission-log.jsonl`。不得用于合并、删除共享目录或 `rm -rf`、凭据，也不得为了解阻塞扩大命令。阶段结束切回 `workspace-write`；会话已关闭则记 `archived`。AgentTeam 在真实成员会话验证 PC15 与继承之前不使用超级权限。
+- 自动合并只在用户当次授权里点名允许时进行，条件见 [dispatcher-sessions 技能「调度会话自动合并」](../skills/dispatcher-sessions/SKILL.md#auto-merge-by-the-dispatcher-调度会话自动合并)；提高预算/阈值/覆盖率下限、删除或放宽检查、改 `docs/KNOWN_ISSUES.md` 人工决策行、评审结论不是评审会话自己发布的 PR 一律交用户。
 
 ## 七、阶段边界复核
 

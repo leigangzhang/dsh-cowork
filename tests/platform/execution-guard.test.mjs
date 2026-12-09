@@ -19,19 +19,25 @@ function execOf(name, args, options = {}) {
   return { name, arguments: args, agent: options.agent ?? { id: session.id, session } }
 }
 
+/** The optional guard seams a test may inject. */
+const GUARD_SEAMS = ['schemas', 'duplicateDenials', 'waitGuard', 'rerunGuard', 'readOnlyMembers', 'supervisedSessions', 'projections']
+
 /** Build a guard with one refusal memory and optional seams. */
 function guardOf(options = {}) {
   const denied = options.denied ?? new DeniedRequestStore()
-  const guard = createExecutionGuard({
-    denied,
-    ...(options.schemas === undefined ? {} : { schemas: options.schemas }),
-    ...(options.duplicateDenials === undefined ? {} : { duplicateDenials: options.duplicateDenials }),
-    ...(options.waitGuard === undefined ? {} : { waitGuard: options.waitGuard }),
-    ...(options.rerunGuard === undefined ? {} : { rerunGuard: options.rerunGuard }),
-    ...(options.readOnlyMembers === undefined ? {} : { readOnlyMembers: options.readOnlyMembers }),
-    log: options.log ?? (() => {}),
-  })
+  const deps = { denied, log: options.log ?? (() => {}) }
+  for (const seam of GUARD_SEAMS) {
+    if (options[seam] !== undefined) deps[seam] = options[seam]
+  }
+  const guard = createExecutionGuard(deps)
   return { guard, denied }
+}
+
+/** A projections seam that reports one session title. */
+function titleProjections(title) {
+  return {
+    snapshot: () => ({ values: { title } }),
+  }
 }
 
 /** A delegated session header; both public fields mark a member. */
@@ -255,6 +261,81 @@ test('the recorder never changes or swallows the host decision', async () => {
     }),
     /downstream listener failed/u,
   )
+})
+
+/* ------------------------------------------------------------------ */
+/* Supervised sessions: title marker and delegated members              */
+/* ------------------------------------------------------------------ */
+
+test('a 【执行】 session title selects the hard refusals', () => {
+  const { guard } = guardOf({ projections: titleProjections('【执行】S2 完全授权模式加固 (V0.6)') })
+  const session = { id: 'session-exec', header: { cwd: '/repo' } }
+  const reason = guard(execOf('bash', { command: 'gh pr merge 12 --merge' }, { session }))
+  assert.match(reason, /gh pr merge` 被拒绝/u)
+  assert.match(reason, /调度会话/u)
+  assert.equal(guard(execOf('bash', { command: 'git status' }, { session })), undefined)
+})
+
+test('a session without the title marker keeps the full surface', () => {
+  const { guard } = guardOf({ projections: titleProjections('S2 完全授权模式加固 (V0.6)') })
+  const session = { id: 'session-plain', header: { cwd: '/repo' } }
+  assert.equal(guard(execOf('bash', { command: 'gh pr merge 12 --merge' }, { session })), undefined)
+})
+
+test('a delegated member gets the hard refusals without a title', () => {
+  const { guard } = guardOf({ schemas: () => [...VERIFY_ONLY_TOOLS, { name: 'write' }, { name: 'edit' }] })
+  const reason = guard(execOf('bash', { command: 'git push --force origin agent/x' }, { session: memberSession() }))
+  assert.match(reason, /强制推送/u)
+  assert.match(reason, /调度会话|用户/u)
+})
+
+test('the hard refusals read the session cwd for the removal boundary', () => {
+  const { guard } = guardOf({ projections: titleProjections('【执行】S2 x') })
+  const session = { id: 'session-exec', header: { cwd: '/repo/worktree' } }
+  assert.match(guard(execOf('bash', { command: 'rm -rf /tmp/outside' }, { session })), /工作目录以外/u)
+  assert.equal(guard(execOf('bash', { command: 'rm -rf dist' }, { session })), undefined)
+})
+
+test('the file tools refuse the approval ledger and credential paths in a supervised session', () => {
+  const { guard } = guardOf({ projections: titleProjections('【执行】S2 x') })
+  const session = { id: 'session-exec', header: { cwd: '/repo' } }
+  assert.match(guard(execOf('write', { file_path: '/repo/.dsh-cowork/gates/approvals.json' }, { session })), /approval/u)
+  assert.match(guard(execOf('read', { file_path: '/repo/.env' }, { session })), /凭据/u)
+})
+
+test('a throwing title projection fails open and logs', () => {
+  const messages = []
+  const { guard } = guardOf({
+    projections: {
+      snapshot() {
+        throw new Error('no projection service')
+      },
+    },
+    log: (message) => messages.push(message),
+  })
+  const session = { id: 'session-exec', header: { cwd: '/repo' } }
+  assert.equal(guard(execOf('bash', { command: 'gh pr merge 12 --merge' }, { session })), undefined)
+  assert.ok(messages.some((message) => message.includes('session projection snapshot failed')))
+})
+
+test('the supervised switch disables the hard refusals only', () => {
+  const { guard } = guardOf({
+    projections: titleProjections('【执行】S2 x'),
+    supervisedSessions: false,
+  })
+  const session = { id: 'session-exec', header: { cwd: '/repo' } }
+  assert.equal(guard(execOf('bash', { command: 'gh pr merge 12 --merge' }, { session })), undefined)
+  assert.match(guard(execOf('bash', { command: 'sleep 60' }, { session })), /sleep 等待/u)
+})
+
+test('a supervised member still gets the read-only rule for its own writes', () => {
+  const { guard } = guardOf({
+    projections: titleProjections('member'),
+    schemas: () => VERIFY_ONLY_TOOLS,
+  })
+  const session = memberSession()
+  assert.match(guard(execOf('bash', { command: 'git commit -m done' }, { session })), /只读\/verify-only 成员/u)
+  assert.match(guard(execOf('bash', { command: 'gh pr merge 1' }, { session })), /gh pr merge` 被拒绝/u)
 })
 
 /* ------------------------------------------------------------------ */
