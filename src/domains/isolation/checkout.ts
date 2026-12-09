@@ -159,6 +159,14 @@ export function workItemCheckoutPaths(repoPath: string, workItemId: string): Wor
   }
 }
 
+/**
+ * Default bound, in milliseconds, on one merge's wait for the cross-process
+ * merge lock (PLAN-V0.6 §7 T2). `Config.merge.lockWaitMs` owns the configured
+ * value; the domain exports the number so the schema default and the tool
+ * fallback cannot disagree.
+ */
+export const DEFAULT_MERGE_LOCK_WAIT_MS = 120_000
+
 /** Stable error codes callers can branch on without parsing messages. */
 export const CHECKOUT_ERROR = {
   notFound: 'checkout/not-found',
@@ -169,6 +177,7 @@ export const CHECKOUT_ERROR = {
   dirty: 'checkout/dirty',
   mergeConflict: 'checkout/merge-conflict',
   mergeFailed: 'checkout/merge-failed',
+  mergeBusy: 'checkout/merge-busy',
   gitFailed: 'checkout/git-failed',
 } as const
 

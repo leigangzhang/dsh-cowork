@@ -5,18 +5,21 @@
  * Both keep their business rules in the domain modules (`src/domains/isolation/work-item.ts`,
  * `src/domains/isolation/checkout.ts`, `src/domains/review/review-request.ts`) and this file only orchestrates:
  * role gates, the canonical index reads/writes, the review request lookup, the
- * merge serialization, and the after-merge teardown. The merge never moves the
- * repository branch: it merges into whatever branch is checked out, and the
+ * cross-process merge lock, and the after-merge teardown. The merge never moves
+ * the repository branch: it merges into whatever branch is checked out, and the
  * protected default branches are refused so `main`/`master` stay human-owned.
  */
 import { randomUUID } from 'node:crypto'
-import { readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { buildActivityEvent } from '../store/activity.js'
+import { DIR_MODE, readTextIfPresent } from '../store/atomic-json.js'
 import {
   CHECKOUT_ERROR,
+  DEFAULT_MERGE_LOCK_WAIT_MS,
   inspectCheckout,
   mergeCheckout,
   removeCheckout,
@@ -76,28 +79,65 @@ function trimmedArg(value: unknown): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// serial merge queue
+// cross-process merge lock
 // ---------------------------------------------------------------------------
 
-/** Tail of the in-process merge queue. */
-let mergeQueue: Promise<unknown> = Promise.resolve()
+/**
+ * File handed to `withFileLock` for the merge lock, relative to the repository
+ * root. The primitive writes its `<pid>\n` holder record to this path plus
+ * `.lock` (`.dsh-cowork/merge.lock.lock`). It is separate from the store
+ * writer lock: a merge holds this lock for its whole run and takes the store
+ * lock inside it for each write, never the other way round.
+ */
+const MERGE_LOCK_RELATIVE_PATH = join('.dsh-cowork', 'merge.lock')
+/** Message prefix of the lock primitive's acquisition timeout (it carries no code). */
+const LOCK_TIMEOUT_PREFIX = 'atomic-write: timed out waiting for the writer lock'
+
+/** The holder pid a lock record names, or null when the record is absent or incomplete. */
+async function readMergeLockHolder(recordPath: string): Promise<number | null> {
+  const record = await readTextIfPresent(recordPath)
+  const match = record === undefined ? null : /^(\d+)\n$/.exec(record)
+  return match === null ? null : Number(match[1])
+}
+
+/** The refusal for a merge lock that stayed held for the whole wait. */
+function mergeBusyFailure(repoPath: string, recordPath: string, waitMs: number, holderPid: number | null): ToolFailure {
+  const holder = holderPid === null ? 'another process' : `process pid ${holderPid}`
+  return failure(
+    CHECKOUT_ERROR.mergeBusy,
+    `${holder} held the merge lock of ${repoPath} (${recordPath}) for the whole ${waitMs} ms wait; `
+      + 'retry after that merge finishes. A lock whose holder exited is taken over automatically; '
+      + 'a record naming a live process that is not merging must be removed by hand',
+    { repoPath, lockPath: recordPath, holderPid, waitMs },
+  )
+}
 
 /**
- * Serialize merge operations inside this process: every `cowork_checkout_merge`
- * call runs through this chain, so two merges never interleave their gate and
- * git steps. The chain is not poisoned by a failed merge (a rejected operation
- * still lets the next one run), and the returned promise is the operation's own
- * result. Cross-process serialization is explicitly not promised (M10 risk).
- *
- * Exported so the ordering rule itself can be tested with plain promises.
+ * Run one whole merge (preconditions, gate, `git merge`, state writes,
+ * teardown) while holding the repository's cross-process merge lock, so two
+ * merges of one repository never interleave, whether they run in one process
+ * or several. A contender waits up to `waitMs` with the primitive's polling
+ * back-off; a holder whose pid no longer exists (`ESRCH`) is taken over, and
+ * any other holder, including this process itself, is waited for. A wait that
+ * expires returns `checkout/merge-busy` with the recorded holder pid; every
+ * other error, including one the operation throws, propagates after the lock
+ * is released. PIDs are compared on this host only, so the repository must be
+ * on a local disk.
  */
-export function serializeMerge<T>(operation: () => Promise<T>): Promise<T> {
-  const run = mergeQueue.then(operation, operation)
-  mergeQueue = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
+async function withMergeLock<T>(repoPath: string, waitMs: number, operation: () => Promise<T>): Promise<T | ToolFailure> {
+  const lockFile = join(repoPath, MERGE_LOCK_RELATIVE_PATH)
+  await mkdir(dirname(lockFile), { recursive: true, mode: DIR_MODE })
+  let entered = false
+  try {
+    return await withFileLock(lockFile, () => {
+      entered = true
+      return operation()
+    }, { waitMs })
+  } catch (error) {
+    if (entered || !(error instanceof Error) || !error.message.startsWith(LOCK_TIMEOUT_PREFIX)) throw error
+    const recordPath = `${lockFile}.lock`
+    return mergeBusyFailure(repoPath, recordPath, waitMs, await readMergeLockHolder(recordPath))
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -603,24 +643,25 @@ export function registerCheckoutTools(ctx: unknown, deps: CheckoutToolDeps): Arr
         const message = trimmedArg(args.message)
 
         // The protected-branch rule is a property of the tool, not of one path:
-        // the plugin never writes main/master, whichever clone it merges.
-        const probe = await currentBranch(gitDeps, opened.repoPath)
-        if (probe.error !== null) {
-          return toJson(failure(
-            ERROR_CODES.checkoutGitFailed,
-            `cannot read the current branch of ${opened.repoPath}: ${probe.error}`,
-            { repoPath: opened.repoPath },
-          ))
-        }
-        if (probe.branch === null || PROTECTED_BRANCHES.includes(probe.branch)) {
-          return toJson(protectedBranchFailure(opened.repoPath, probe.branch))
-        }
-
-        const result = await serializeMerge(() =>
-          workItemId !== null
+        // the plugin never writes main/master, whichever clone it merges. It is
+        // checked inside the merge lock so the branch cannot change between the
+        // check and the merge through another merge.
+        const result = await withMergeLock(opened.repoPath, deps.mergeLockWaitMs ?? DEFAULT_MERGE_LOCK_WAIT_MS, async () => {
+          const probe = await currentBranch(gitDeps, opened.repoPath)
+          if (probe.error !== null) {
+            return failure(
+              ERROR_CODES.checkoutGitFailed,
+              `cannot read the current branch of ${opened.repoPath}: ${probe.error}`,
+              { repoPath: opened.repoPath },
+            )
+          }
+          if (probe.branch === null || PROTECTED_BRANCHES.includes(probe.branch)) {
+            return protectedBranchFailure(opened.repoPath, probe.branch)
+          }
+          return workItemId !== null
             ? mergeWorkItem({ opened, deps, gitDeps, workItemId, message })
-            : mergeLegacyThread({ opened, deps, gitDeps, threadId: threadId as string, message }),
-        )
+            : mergeLegacyThread({ opened, deps, gitDeps, threadId: threadId as string, message })
+        })
         return toJson(result)
       } catch (error) {
         return toJson(mapError(error))

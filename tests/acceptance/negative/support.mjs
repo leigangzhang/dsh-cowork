@@ -105,6 +105,17 @@ const MUTATIONS = {
       },
     ],
   },
+  'merge-cross-process-lock': {
+    description: 'The merge lock primitive is bypassed, so a merge runs while another process holds the lock, a timeout returns success, and a dead holder\'s record is never taken over.',
+    sites: [{
+      file: 'src/tools/isolation.ts',
+      from: `    return await withFileLock(lockFile, () => {
+      entered = true
+      return operation()
+    }, { waitMs })`,
+      to: `    return await operation()`,
+    }],
+  },
   'merge-conflict': {
     description: 'A conflicting merge is reported as a generic merge failure instead of checkout/merge-conflict.',
     sites: [{

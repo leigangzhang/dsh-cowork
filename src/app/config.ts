@@ -9,6 +9,7 @@
 import z from '@deepseek-ai/schemastery'
 import { DEFAULT_ISOLATION_PROVIDER, DEFAULT_REVIEWER_RECLAIM } from '../platform/tool-runtime.js'
 import { DEFAULT_IDLE_AFTER_MS, DEFAULT_RESOLVE_AFTER_MS } from '../domains/topic/topic.js'
+import { DEFAULT_MERGE_LOCK_WAIT_MS } from '../domains/isolation/checkout.js'
 
 /** The third routing layer's knobs (PLAN-V0.2 §5.10, M9.1). */
 export interface RoutingConfig {
@@ -30,6 +31,17 @@ export interface RoutingConfig {
 export interface IsolationConfig {
   /** Provider that creates an isolated work item; unknown values fail the tool. */
   provider: string
+}
+
+/** Cross-process merge lock settings (PLAN-V0.6 §7 T2). */
+export interface MergeConfig {
+  /**
+   * How long a merge waits for another merge of the same repository before it
+   * returns `checkout/merge-busy`. A holder whose process exited is taken over,
+   * so this bound only covers a live holder (a long merge, another host, or a
+   * reused pid).
+   */
+  lockWaitMs: number
 }
 
 /** Reviewer lifecycle settings (PLAN-V0.2 §5.4); M10 supports one value. */
@@ -118,6 +130,8 @@ export interface Config {
   isolation: IsolationConfig
   /** Reviewer lifecycle (PLAN §5.4). */
   reviewer: ReviewerConfig
+  /** Cross-process merge lock bounds (PLAN-V0.6 §7 T2). */
+  merge: MergeConfig
   /** Context-pressure caps every session runs against (PLAN-V0.5 K5). */
   context: ContextConfig
   /** Execution-point guard switches and wait bounds (PLAN-V0.5 K6). */
@@ -148,6 +162,7 @@ export const CONFIG_DEFAULTS: Readonly<Config> = Object.freeze({
   }),
   isolation: Object.freeze({ provider: DEFAULT_ISOLATION_PROVIDER }),
   reviewer: Object.freeze({ reclaim: DEFAULT_REVIEWER_RECLAIM }),
+  merge: Object.freeze({ lockWaitMs: DEFAULT_MERGE_LOCK_WAIT_MS }),
   context: Object.freeze({
     handoffTokens: 300_000,
     stopTokens: 400_000,
@@ -191,6 +206,9 @@ export const Config: z<Config> = z.object({
   }),
   reviewer: z.object({
     reclaim: z.string().default(defaults.reviewer.reclaim),
+  }),
+  merge: z.object({
+    lockWaitMs: z.number().min(1).default(defaults.merge.lockWaitMs),
   }),
   context: z.object({
     handoffTokens: z.number().min(1).default(defaults.context.handoffTokens),
@@ -297,6 +315,11 @@ function normalizeExecutionConfig(
   }
 }
 
+/** Fill one merge block from the single defaults table. */
+function normalizeMergeConfig(merge: Partial<MergeConfig> | null | undefined): MergeConfig {
+  return { lockWaitMs: merge?.lockWaitMs ?? defaults.merge.lockWaitMs }
+}
+
 /**
  * Fill every omitted configuration field from {@link CONFIG_DEFAULTS}.
  *
@@ -309,6 +332,7 @@ export function normalizeConfig(
     routing?: Partial<RoutingConfig> | null
     isolation?: Partial<IsolationConfig> | null
     reviewer?: Partial<ReviewerConfig> | null
+    merge?: Partial<MergeConfig> | null
     context?: Partial<ContextConfig> | null
     execution?: (Partial<ExecutionConfig> & { wait?: Partial<WaitConfig> | null }) | null
   },
@@ -335,6 +359,7 @@ export function normalizeConfig(
     reviewer: {
       reclaim: config.reviewer?.reclaim ?? defaults.reviewer.reclaim,
     },
+    merge: normalizeMergeConfig(config.merge),
     context: normalizeContextConfig(config.context),
     execution: normalizeExecutionConfig(config.execution),
   }

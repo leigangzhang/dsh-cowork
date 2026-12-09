@@ -1647,6 +1647,28 @@
         "passed": true,
         "evidence": "EXPECTED-FAILURE merge-conflict: merge-conflict: the conflicting merge is refused (true) (exit 1)"
       }
+    },
+    {
+      "id": "merge-cross-process-lock",
+      "invariant": "INV-SAFE-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/isolation/work-item-merge.test.mjs#two real processes merging one work item at the same time run one at a time",
+        "tests/domains/isolation/work-item-merge.test.mjs#a merge waits for another process holding the merge lock and starts after its state is written",
+        "tests/domains/isolation/work-item-merge.test.mjs#a merge held off past its wait returns checkout/merge-busy with the holder pid",
+        "tests/domains/isolation/work-item-merge.test.mjs#a merge takes over the lock of a process killed while holding it",
+        "tests/domains/isolation/work-item-merge.test.mjs#a lock record left by an exited process is taken over at once",
+        "tests/domains/isolation/work-item-merge.test.mjs#an incomplete lock record is never taken over and is reported without a holder pid",
+        "tests/domains/isolation/work-item-merge.test.mjs#the protected-branch precondition is checked inside the merge lock"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "the merge waits while another process holds the lock",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/merge-cross-process-lock.test.mjs exited 0 and printed the fragment"
+      }
     }
   ],
   "reproductions": [
