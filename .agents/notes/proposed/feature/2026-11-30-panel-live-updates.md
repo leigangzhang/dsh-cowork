@@ -14,7 +14,7 @@ Class: feature
 - 路由新建主题 C 后，主题列表也没有出现 C；
 - 验收卡片要等重新打开面板才出现。
 
-用户看到的是过期状态，可能据此做出错误判断，例如以为主题还没建、重复发需求。这违反了不变量 `INV-UI-2`（[验证框架](../testing/2026-11-30-invariant-first-verification.md)）。
+用户看到的是过期状态，可能据此做出错误判断，例如以为主题还没建、重复发需求。这违反了不变量 `INV-UI-2`（[验证框架](../../implemented/testing/2026-12-01-verification-contract.md)）。
 
 ## Proposal
 
@@ -40,7 +40,7 @@ Class: feature
 - [A2] 客户端在合并窗口内收到多条通知时，只重新读取一次受影响的部分 — `tests`
 - [A3] browser lane：master 路由新建主题后，无需点刷新，主题在 2 秒内出现在列表中；用户评审请求创建后，卡片在 2 秒内出现在收件箱 — `browser`
 - [A4] browser lane：模拟 SSE 断开后，面板显示断开提示，并改为轮询；重连后停止轮询 — `browser`
-- [A5] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-UI-2` 由 `violated` 转为 `holds`，并且它在 `default` 环境中的检查（包括 2 秒预算）全部通过 — `tests`
+- [A5] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-UI-2` 由 `violated` 转为 `holds`，并且它在 `default` 环境中的检查（包括 2 秒预算）全部通过 — `tests`
 
 ## Risks
 

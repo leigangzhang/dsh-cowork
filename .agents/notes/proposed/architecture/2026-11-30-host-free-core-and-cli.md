@@ -47,7 +47,7 @@ Class: architecture
 - [A3] `host-port.ts` 是 `src/` 中唯一声明宿主能力类型的模块；端口契约测试在 host-smoke 的临时 profile 上通过 — `packaging`
 - [A4] `cowork status --json` 和 `cowork_project_status` 对同一夹具输出等价的主题与工作项集合；`cowork merge` 在门禁拒绝时返回与工具相同的错误码 — `tests`
 - [A5] 打包后的 tarball 中 `bin/cowork` 可执行，在没有安装 DSH 的临时目录中 `cowork status` 退出码为 0 — `packaging`
-- [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-COST-1` 由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
+- [A6] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-COST-1` 由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
 
 ## Risks
 

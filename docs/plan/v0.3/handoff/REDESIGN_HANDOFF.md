@@ -18,13 +18,13 @@
 | 步骤 | 内容 | 依据 | 详细交接 |
 |---|---|---|---|
 | R0 | 宿主与沙箱探针 | 无决策记录；结论写进结果文档，并按需修改 R1、R3、R4、R5、R7、R8、R9 提案 | [REDESIGN_R0_PROBE_HANDOFF.md](./REDESIGN_R0_PROBE_HANDOFF.md) |
-| F | 以产品不变量为先的验证框架：不变量目录、真实默认环境、接缝检查、live 回放、发现回流 | [testing 提案](../../../../.agents/notes/proposed/testing/2026-11-30-invariant-first-verification.md) | R0 完成后编写；R1 是它的第 1、2 阶段 |
+| F | 以产品不变量为先的验证框架：不变量目录、真实默认环境、接缝检查、live 回放、发现回流 | [testing 提案](../../../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md) | R0 完成后编写；R1 是它的第 1、2 阶段 |
 | R1 | 核心闭环验收矩阵 | [testing 提案](../../../../.agents/notes/proposed/testing/2026-11-30-core-loop-acceptance-matrix.md) | [REDESIGN_R1_ACCEPTANCE_HANDOFF.md](./REDESIGN_R1_ACCEPTANCE_HANDOFF.md) |
 | R2 | 事件日志作为事实来源 | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md) | R1 完成后编写 |
 | R3 | 宿主无关核心、宿主端口、CLI | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-host-free-core-and-cli.md) | R2 第 2 阶段后编写 |
 | R4 | 用户验收门禁与手动 AI 复核 | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md) | R0、R1 完成后编写 |
 | R5 | 跨进程合并锁 | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-cross-process-merge-queue.md) | R1 完成后编写 |
-| R6 | 证据与版本号解绑、heavy 按宿主集成面收窄 | [process 提案](../../../../.agents/notes/proposed/process/2026-11-30-risk-tiered-gates.md) | R1 完成后编写 |
+| R6 | 证据与版本号解绑、heavy 按宿主集成面收窄 | [process 提案](../../../../.agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md) | R1 完成后编写 |
 | R7 | client bundle 压缩与按需加载 | [simplification 提案](../../../../.agents/notes/proposed/simplification/2026-11-30-client-bundle-slimming.md) | R0 完成后编写 |
 | R8 | 路由先判断后投递，去掉「最近一次路由」 | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md) | R1 完成后编写 |
 | R9 | 每个主题一个独立分支，验收后合并到 main | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md) | R0、R1 完成后编写 |

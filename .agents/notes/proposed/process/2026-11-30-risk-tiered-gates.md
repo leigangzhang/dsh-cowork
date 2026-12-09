@@ -1,1 +1,0 @@
-../../implemented/process/2026-11-30-risk-tiered-gates.md

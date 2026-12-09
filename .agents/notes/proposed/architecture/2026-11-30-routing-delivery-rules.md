@@ -54,7 +54,7 @@ Class: architecture
 - [A3] 非显式路由在 `needs_choice` 时不投递任何 prompt；master 随后带 `topicId` 再调用时才投递 — `tests`
 - [A4] 主题交接后，改动路径的公共前缀被合并进 `ownedPaths`；下一条涉及这些路径的需求在第 2 层命中该主题 — `tests`
 - [A5] keyless E2E 新增 `route-unrelated-intent`：连续两条无关需求产生两个主题，第一个主题不会收到第二条需求 — `e2e`
-- [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-ROUTE-1`、`INV-ROUTE-2` 由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
+- [A6] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-ROUTE-1`、`INV-ROUTE-2` 由 `violated`（或 `unverified`）转为 `holds`，并且它们在 `default` 环境中的检查全部通过 — `tests`
 - [A7] 改投时按 `requestId` 找到排队项并调用 `session/updateQueue` 的 `remove`；`session/queue-item-not-found` 时改为在原主题追加说明 — `tests`
 - [A8] keyless E2E 断言被撤回的消息没有进入模型调用（用延迟回包的脚本化模型复现 P7） — `e2e`
 
