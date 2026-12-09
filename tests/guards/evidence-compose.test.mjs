@@ -41,7 +41,7 @@ const CATALOG = {
     severity: 'high',
     statement: 'fixture statement',
     rationale: 'fixture rationale',
-    owner: ['R1'],
+    owner: ['v0.6/T2'],
     decisions: [],
     sources: [],
     journeys: [],

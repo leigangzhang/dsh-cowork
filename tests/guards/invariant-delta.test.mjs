@@ -17,7 +17,7 @@ function invariant(overrides = {}) {
     id: 'INV-A-1',
     severity: 'high',
     status: 'holds',
-    owner: ['R8'],
+    owner: ['v0.6/T3'],
     sources: ['L1'],
     journeys: ['J-A'],
     checks: [{

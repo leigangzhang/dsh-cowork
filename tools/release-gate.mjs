@@ -168,15 +168,15 @@ function selfTestCatalog() {
   const check = (id) => ({ id, lane: 'unit', env: 'default', state: 'passing', description: 'd', evidence: ['tests/a.test.mjs#a works'] })
   return {
     invariants: [
-      { id: 'INV-CRIT-1', severity: 'critical', owner: ['R9'], sources: ['L2'], checks: [check('critical-check')], reproductions: [] },
-      { id: 'INV-HIGH-1', severity: 'high', owner: ['R8'], sources: ['L1'], checks: [check('high-check')], reproductions: [] },
-      { id: 'INV-MED-1', severity: 'medium', owner: ['R10'], sources: ['L3'], nextAction: 'R10 fixes it', checks: [check('medium-check')], reproductions: [] },
+      { id: 'INV-CRIT-1', severity: 'critical', owner: ['v0.6/T6'], sources: ['L2'], checks: [check('critical-check')], reproductions: [] },
+      { id: 'INV-HIGH-1', severity: 'high', owner: ['v0.6/T3'], sources: ['L1'], checks: [check('high-check')], reproductions: [] },
+      { id: 'INV-MED-1', severity: 'medium', owner: ['v0.7/L10'], sources: ['L3'], nextAction: 'v0.7/L10 fixes it', checks: [check('medium-check')], reproductions: [] },
       {
         id: 'INV-LOW-1',
         severity: 'low',
-        owner: ['R12'],
+        owner: ['v0.6/T4'],
         sources: ['L10'],
-        nextAction: 'R12 removes the duplicate record',
+        nextAction: 'v0.6/T4 removes the duplicate record',
         checks: [check('low-check')],
         reproductions: [{ id: 'low-repro', lane: 'unit', env: 'default', evidence: ['tests/a.test.mjs#a works'], expectedFailure: 'a works' }],
       },

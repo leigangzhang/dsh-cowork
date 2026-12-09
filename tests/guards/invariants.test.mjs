@@ -117,6 +117,10 @@ test('every contract rule rejects its synthetic counterexample', () => {
   assert.ok(cases.length >= 60, `expected a negative control per rule, found ${cases.length}`)
   for (const testCase of cases) {
     const problems = invariantCatalogProblems(syntheticInvariantContract(testCase.mutate))
+    if (testCase.accept === true) {
+      assert.deepEqual(problems, [], `${testCase.name} was not accepted: ${JSON.stringify(problems)}`)
+      continue
+    }
     assert.ok(
       problems.some((problem) => testCase.pattern.test(problem)),
       `${testCase.name} did not go red: ${JSON.stringify(problems)}`,

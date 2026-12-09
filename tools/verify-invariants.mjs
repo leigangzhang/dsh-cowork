@@ -198,8 +198,10 @@ function reconProblems(catalog) {
 /** The self-test suites and their negative-control outcomes. */
 function selfTestSuites() {
   const graphCases = graphSelfTestCases()
+  const invariantCases = invariantSelfTestCases()
+  const namedInvariantCases = invariantCases.filter((testCase) => testCase.named === true).map((testCase) => testCase.name)
   return [
-    { label: 'invariant-rules', cases: invariantSelfTestCases(), failures: invariantSelfTestFailures() },
+    { label: 'invariant-rules', cases: invariantCases, failures: invariantSelfTestFailures(), detail: namedInvariantCases },
     { label: 'recon-dispositions', cases: reconSelfTestCases(), failures: reconSelfTestFailures() },
     { label: 'release-gate-rules', cases: releaseGateSelfTestCases(), failures: releaseGateSelfTestFailures() },
     { label: 'gate-graph', cases: graphCases, failures: graphSelfTestFailures(), detail: graphCases.map((testCase) => testCase.name) },

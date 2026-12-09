@@ -1,6 +1,6 @@
-# Proposal: 用一张可执行的核心闭环验收矩阵约束后续重构
+# Rejected: 用一张可执行的核心闭环验收矩阵约束后续重构
 
-Status: proposed
+Status: rejected
 Date: 2026-11-30
 Class: testing
 
@@ -70,3 +70,9 @@ R2–R7 会改动存储、模块边界、评审和合并。没有一张按分支
 2. 写入个人主页项目的观察。
 3. 补 `route-resolved-match` 和 `merge-conflict`。
 4. 补 `restart-recovery`（按 R0 P6 的改动清单扩展 `tests/e2e/support/` 与 runner）。
+
+## Why rejected
+
+被 V0.3 取代。V1 把「系统对用户承诺了什么」登记成 `tests/acceptance/invariants.json` 的 `check`，V5 用核心产品旅程与 keyless E2E 覆盖本提案第 2 点的闭环分支；矩阵不再单独建文件，否则同一事实有两个归宿。第 5 点的守卫由 `tools/invariant-catalog.mjs` 的检查规则承担：`evidence` 引用的文件与用例必须存在，`level: none` 由 `state: missing` 加 `ki` 表达。第 3 点补齐的路由、合并冲突与重启恢复场景由 V5 的旅程场景承担。
+
+裁决依据 V0.6 §1 第三问：与 V0.3 的不变量契约冲突。要让本提案重新成立，需要指出某个闭环分支既挂不到现有不变量、也没有任何旅程覆盖，并说明它为什么不能写成一条 `check`。

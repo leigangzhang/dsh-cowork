@@ -7,7 +7,7 @@
       "rationale": "违反时，一条无关需求被投进上一个主题并被照做，同一件事在两个分支上各做一次，投递无法撤回（L1）；一个主题承接多件互不相关的事（H7）。",
       "severity": "high",
       "owner": [
-        "R8"
+        "v0.6/T3"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md",
@@ -181,10 +181,10 @@
           "id": "route-last-route-fallback",
           "lane": "unit",
           "env": "unit-store",
-          "description": "第 1 层复用最近一次路由的目标；该用例断言的正是 L1 误投的成因。R8 交付时删除或改写。",
+          "description": "第 1 层复用最近一次路由的目标；该用例断言的正是 L1 误投的成因。v0.6/T3 交付时删除或改写。",
           "expectedFailure": "加个边界测试",
           "owner": [
-            "R8"
+            "v0.6/T3"
           ],
           "source": "plan",
           "evidence": [
@@ -195,10 +195,10 @@
           "id": "route-last-route-misroute",
           "lane": "keyless-e2e",
           "env": "default",
-          "description": "上一次路由之后，一条与主题无关、也没有新主题信号的需求仍被投给最近一次路由的目标，投递无法撤回（L1）。R8 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "上一次路由之后，一条与主题无关、也没有新主题信号的需求仍被投给最近一次路由的目标，投递无法撤回（L1）。v0.6/T3 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "last-route",
           "owner": [
-            "R8"
+            "v0.6/T3"
           ],
           "source": "livetest",
           "evidence": [
@@ -213,7 +213,7 @@
       "rationale": "违反时，主题标题是截断的原话，与 master 的说法不一致；路由新建的主题没有 scope 和 ownedPaths，第 2 层结构化匹配无从命中，只剩最近一次路由（L8、H8）。",
       "severity": "medium",
       "owner": [
-        "R8"
+        "v0.6/T3"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md"
@@ -230,7 +230,7 @@
         "user-flow"
       ],
       "status": "violated",
-      "nextAction": "R8 落地路由画像（完整标题、scope、ownedPaths）后，把 route-title 与 route-created-topic-profile 从 reproduction 转为 passing，不放宽断言。",
+      "nextAction": "v0.6/T3 落地路由画像（完整标题、scope、ownedPaths）后，把 route-title 与 route-created-topic-profile 从 reproduction 转为 passing，不放宽断言。",
       "checks": [
         {
           "id": "route-title",
@@ -256,10 +256,10 @@
           "id": "route-title",
           "lane": "keyless-e2e",
           "env": "default",
-          "description": "路由新建主题的标题被截断为 24 个码点，与 master 的完整说法不一致（H8）。R8 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "路由新建主题的标题被截断为 24 个码点，与 master 的完整说法不一致（H8）。v0.6/T3 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "truncated",
           "owner": [
-            "R8"
+            "v0.6/T3"
           ],
           "source": "homepage",
           "evidence": [
@@ -270,10 +270,10 @@
           "id": "route-created-topic-profile",
           "lane": "keyless-e2e",
           "env": "default",
-          "description": "路由新建的主题 scope 与 ownedPaths 都为空，第 2 层结构化匹配无从命中（L8）。R8 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "路由新建的主题 scope 与 ownedPaths 都为空，第 2 层结构化匹配无从命中（L8）。v0.6/T3 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "empty profile",
           "owner": [
-            "R8"
+            "v0.6/T3"
           ],
           "source": "livetest",
           "evidence": [
@@ -288,11 +288,12 @@
       "rationale": "违反时，普通单分支仓库的合并一律被拒绝，用户只能自己执行 git merge，后续工作项叠在未合并的分支上（L2）；主题直接在 main 上提交，评审与合并环节形同虚设（H5）。",
       "severity": "critical",
       "owner": [
-        "R9"
+        "v0.6/T6",
+        "v0.7/L7"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md",
-        ".agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+        ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
       ],
       "sources": [
         "L2",
@@ -341,10 +342,10 @@
           "id": "merge-main-refused",
           "lane": "unit",
           "env": "default",
-          "description": "主仓库停在 main 时合并一律以受保护分支拒绝；该用例守护的是将被 R9 推翻的设计（L2）。同一用例在 INV-SAFE-1 的 merge-protected 中仍是现行证据；R9 交付时两行一起更新。",
+          "description": "主仓库停在 main 时合并一律以受保护分支拒绝；该用例守护的是将被 v0.6/T6 推翻的设计（L2）。同一用例在 INV-SAFE-1 的 merge-protected 中仍是现行证据；v0.6/T6 交付时两行一起更新。",
           "expectedFailure": "checkout/protected-branch",
           "owner": [
-            "R9"
+            "v0.6/T6"
           ],
           "source": "plan",
           "evidence": [
@@ -355,10 +356,10 @@
           "id": "merge-on-main",
           "lane": "keyless-e2e",
           "env": "default",
-          "description": "在只有 main 的默认仓库中，评审通过并交接的工作项合并被拒绝：main 是受保护目标，工作项停在 reviewing、main 不动。这是当前行为的 reproduction，不是 passing 承诺；R9 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "在只有 main 的默认仓库中，评审通过并交接的工作项合并被拒绝：main 是受保护目标，工作项停在 reviewing、main 不动。这是当前行为的 reproduction，不是 passing 承诺；v0.6/T6 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "checkout/protected-branch",
           "owner": [
-            "R9"
+            "v0.6/T6"
           ],
           "source": "plan",
           "evidence": [
@@ -369,10 +370,10 @@
           "id": "review-shared-tree",
           "lane": "unit",
           "env": "default",
-          "description": "主题直接在主仓库工作树上提交，共享树评审以 workItemId:null 被接受，评审通过后没有可合并的工作项（H5）。R9 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "主题直接在主仓库工作树上提交，共享树评审以 workItemId:null 被接受，评审通过后没有可合并的工作项（H5）。v0.7/L7 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "shared work tree",
           "owner": [
-            "R9"
+            "v0.7/L7"
           ],
           "source": "homepage",
           "evidence": [
@@ -383,10 +384,10 @@
           "id": "review-initial-commit",
           "lane": "unit",
           "env": "default",
-          "description": "新仓库的第一个提交以空树哈希 4b825dc… 作为 baseCommit 请求评审，工具返回 review/request-invalid 且 baseFound:false（H10）。R9 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "新仓库的第一个提交以空树哈希 4b825dc… 作为 baseCommit 请求评审，工具返回 review/request-invalid 且 baseFound:false（H10）。v0.6/T6 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "baseFound:false",
           "owner": [
-            "R9"
+            "v0.6/T6"
           ],
           "source": "homepage",
           "evidence": [
@@ -397,10 +398,10 @@
           "id": "review-initial-commit-e2e",
           "lane": "keyless-e2e",
           "env": "default-uninitialized",
-          "description": "真实宿主在未初始化目录完成首次使用并建立第一个提交后，主题克隆该提交并以空树 baseCommit 请求评审；工具返回 review/request-invalid、baseFound:false，且不创建 reviewer（H10）。R9 接受空树 base 后删除本行并把同名检查恢复为 passing。同一缺陷的 unit 证据见 review-initial-commit。",
+          "description": "真实宿主在未初始化目录完成首次使用并建立第一个提交后，主题克隆该提交并以空树 baseCommit 请求评审；工具返回 review/request-invalid、baseFound:false，且不创建 reviewer（H10）。v0.6/T6 接受空树 base 后删除本行并把同名检查恢复为 passing。同一缺陷的 unit 证据见 review-initial-commit。",
           "expectedFailure": "baseFound:false",
           "owner": [
-            "R9"
+            "v0.6/T6"
           ],
           "source": "homepage",
           "evidence": [
@@ -415,10 +416,10 @@
       "rationale": "违反时，reviewer 被中止后评审请求永久 pending，没有取消、超时或重新发起的入口，主题的 reviewStatus 与 awaitingReview 互相矛盾（H2）。",
       "severity": "high",
       "owner": [
-        "R4"
+        "v0.7/L14"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+        ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
       ],
       "sources": [
         "H2"
@@ -515,10 +516,10 @@
           "id": "restart-review-pending",
           "lane": "keyless-e2e",
           "env": "default",
-          "description": "评审请求 pending 时宿主重启（reviewer 回合仍在运行）：重启后请求文件仍是 pending、主题 reviewStatus 仍是 pending、没有 verdict、reviewer 会话不再运行，产品没有恢复或终止这条请求的路径（KI-74）。R4 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "评审请求 pending 时宿主重启（reviewer 回合仍在运行）：重启后请求文件仍是 pending、主题 reviewStatus 仍是 pending、没有 verdict、reviewer 会话不再运行，产品没有恢复或终止这条请求的路径（KI-74）。v0.7/L14 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "still pending",
           "owner": [
-            "R4"
+            "v0.7/L14"
           ],
           "source": "plan",
           "ki": "KI-74",
@@ -530,10 +531,10 @@
           "id": "review-reviewer-aborted",
           "lane": "keyless-e2e",
           "env": "default",
-          "description": "reviewer 回合被用户取消后，评审请求永久 pending；主题 reviewStatus 仍是 pending 而 awaitingReview 已是 false，reviewer 会话未归档，也没有取消、超时或重新发起入口（H2、KI-75）。R4 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "reviewer 回合被用户取消后，评审请求永久 pending；主题 reviewStatus 仍是 pending 而 awaitingReview 已是 false，reviewer 会话未归档，也没有取消、超时或重新发起入口（H2、KI-75）。v0.7/L14 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "awaitingReview false",
           "owner": [
-            "R4"
+            "v0.7/L14"
           ],
           "source": "homepage",
           "ki": "KI-75",
@@ -549,12 +550,11 @@
       "rationale": "违反时，模型只能手工改状态文件来放弃工作项（L5）；用户验收通过后工作项仍是 active，主题可以带着已验收未合并的工作项被直接归档（L6）；误点归档无法撤销（H11）。",
       "severity": "high",
       "owner": [
-        "R2",
-        "R4"
+        "v0.7/L14"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md",
-        ".agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+        ".agents/notes/rejected/architecture/2026-11-30-event-log-source-of-truth.md",
+        ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
       ],
       "sources": [
         "L5",
@@ -647,10 +647,10 @@
           "id": "workitem-abandon-missing",
           "lane": "unit",
           "env": "unit-store",
-          "description": "工作项只能通过外部改写文件进入 abandoned：词表接受该状态，但没有任何工具或面板动作产生它（L5）。R2 交付后删除本行并补放弃动作的 passing 检查。",
+          "description": "工作项只能通过外部改写文件进入 abandoned：词表接受该状态，但没有任何工具或面板动作产生它（L5）。v0.7/L14 交付后删除本行并补放弃动作的 passing 检查。",
           "expectedFailure": "no public producer sets a work item to abandoned",
           "owner": [
-            "R2"
+            "v0.7/L14"
           ],
           "source": "plan",
           "evidence": [
@@ -661,11 +661,10 @@
           "id": "acceptance-does-not-advance-workitem",
           "lane": "unit",
           "env": "unit-store",
-          "description": "评审通过后工作项停在 reviewing，用户验收不把它推进到 merged，主题仍可带着未合并工作项归档（L6）。R2/R4 交付后删除本行并把 workitem-status-after-acceptance 恢复为 passing。",
+          "description": "评审通过后工作项停在 reviewing，用户验收不把它推进到 merged，主题仍可带着未合并工作项归档（L6）。v0.7/L14 交付后删除本行并把 workitem-status-after-acceptance 恢复为 passing。",
           "expectedFailure": "acceptance does not advance it to merged",
           "owner": [
-            "R2",
-            "R4"
+            "v0.7/L14"
           ],
           "source": "plan",
           "evidence": [
@@ -676,11 +675,10 @@
           "id": "topic-archive-undo",
           "lane": "seam",
           "env": "default",
-          "description": "通过真实面板客户端与真实 resolve 路由归档一个带未合并工作项的主题：一次请求直接生效，响应没有确认或撤销字段，工作项仍停在 reviewing（H11、L6）。浏览器层的视觉确认由 V7 的 topic-archive-undo browser check 负责；V7 或 R4 补上确认/撤销后删除本行。",
+          "description": "通过真实面板客户端与真实 resolve 路由归档一个带未合并工作项的主题：一次请求直接生效，响应没有确认或撤销字段，工作项仍停在 reviewing（H11、L6）。浏览器层的视觉确认由 V7 的 topic-archive-undo browser check 负责；V7 或 v0.7/L14 补上确认/撤销后删除本行。",
           "expectedFailure": "no confirmation",
           "owner": [
-            "R2",
-            "R4"
+            "v0.7/L14"
           ],
           "source": "homepage",
           "evidence": [
@@ -691,11 +689,10 @@
           "id": "topic-archive-undo-browser",
           "lane": "browser",
           "env": "browser",
-          "description": "真实 Chromium 点击归档带未合并工作项的主题：一次菜单动作直接生效，没有确认或撤销界面（H11）。R4 交付后删除本行并把同名 browser passing 检查恢复。",
+          "description": "真实 Chromium 点击归档带未合并工作项的主题：一次菜单动作直接生效，没有确认或撤销界面（H11）。v0.7/L14 交付后删除本行并把同名 browser passing 检查恢复。",
           "expectedFailure": "no confirmation",
           "owner": [
-            "R2",
-            "R4"
+            "v0.7/L14"
           ],
           "source": "homepage",
           "evidence": [
@@ -710,10 +707,10 @@
       "rationale": "违反时，模型绕过插件的锁和校验直接改写 index.json，留下不一致的记录（status: abandoned 而 abandonedAt: null），插件无从察觉（L5）。",
       "severity": "high",
       "owner": [
-        "R2"
+        "v0.7/L6"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-event-log-source-of-truth.md"
+        ".agents/notes/rejected/architecture/2026-11-30-event-log-source-of-truth.md"
       ],
       "sources": [
         "L5"
@@ -742,10 +739,10 @@
           "id": "external-edit-undetected",
           "lane": "unit",
           "env": "unit-store",
-          "description": "外部直接改写 index.json 后，插件读回不一致记录且不写检测事件（L5）。R2 交付后删除本行并把 state-external-edit-detected 恢复为 passing。",
+          "description": "外部直接改写 index.json 后，插件读回不一致记录且不写检测事件（L5）。v0.7/L6 交付后删除本行并把 state-external-edit-detected 恢复为 passing。",
           "expectedFailure": "undetected",
           "owner": [
-            "R2"
+            "v0.7/L6"
           ],
           "source": "plan",
           "evidence": [
@@ -760,10 +757,10 @@
       "rationale": "违反时，主区停在别的主题时点击卡片的「通过」返回 403 inbox/not-member，英文错误原文显示在卡片下方，只能切回 master 才能操作（L3）。",
       "severity": "high",
       "owner": [
-        "R10"
+        "v0.7/L10"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-inbox-user-actor.md"
+        ".agents/notes/rejected/architecture/2026-11-30-inbox-user-actor.md"
       ],
       "sources": [
         "L3"
@@ -830,10 +827,10 @@
           "id": "inbox-actor",
           "lane": "seam",
           "env": "unit-store",
-          "description": "主区停在别的主题时，收件箱卡片以主区会话身份提交，收件箱接口返回 403 inbox/not-member（L3）。R10 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "主区停在别的主题时，收件箱卡片以主区会话身份提交，收件箱接口返回 403 inbox/not-member（L3）。v0.7/L10 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "inbox/not-member",
           "owner": [
-            "R10"
+            "v0.7/L10"
           ],
           "source": "plan",
           "evidence": [
@@ -844,10 +841,10 @@
           "id": "inbox-actor-browser",
           "lane": "browser",
           "env": "browser",
-          "description": "主区停在另一个活动会话时，收件箱卡片以该会话身份提交，真实面板返回 403 inbox/not-member 且卡片保持 pending（L3）。R10 交付后删除本行并恢复同名 browser passing 检查。",
+          "description": "主区停在另一个活动会话时，收件箱卡片以该会话身份提交，真实面板返回 403 inbox/not-member 且卡片保持 pending（L3）。v0.7/L10 交付后删除本行并恢复同名 browser passing 检查。",
           "expectedFailure": "inbox/not-member",
           "owner": [
-            "R10"
+            "v0.7/L10"
           ],
           "source": "plan",
           "evidence": [
@@ -862,10 +859,10 @@
       "rationale": "违反时，master 新建主题后面板仍显示「这个项目还没有主题」，用户必须手动刷新，可能据此重复发需求（L7）。",
       "severity": "medium",
       "owner": [
-        "R11"
+        "v0.7/L10"
       ],
       "decisions": [
-        ".agents/notes/proposed/feature/2026-11-30-panel-live-updates.md",
+        ".agents/notes/rejected/feature/2026-11-30-panel-live-updates.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -879,7 +876,7 @@
         "nonfunctional"
       ],
       "status": "violated",
-      "nextAction": "R11 落地面板实时更新后，把 panel-live-refresh 从 reproduction 转为同名 passing 检查；panel-refresh-budget 等 refreshMs 样本，不用 API 耗时冒充。",
+      "nextAction": "v0.7/L10 落地面板实时更新后，把 panel-live-refresh 从 reproduction 转为同名 passing 检查；panel-refresh-budget 等 refreshMs 样本，不用 API 耗时冒充。",
       "checks": [
         {
           "id": "panel-live-refresh",
@@ -908,10 +905,10 @@
           "id": "panel-live-refresh-browser",
           "lane": "browser",
           "env": "browser",
-          "description": "另一个活动会话写入收件箱状态后，当前主区在 3 秒观察窗内仍显示旧状态，只能切换会话或手动刷新才更新（L7）。R11 交付后删除本行并恢复 panel-live-refresh 为 passing。",
+          "description": "另一个活动会话写入收件箱状态后，当前主区在 3 秒观察窗内仍显示旧状态，只能切换会话或手动刷新才更新（L7）。v0.7/L10 交付后删除本行并恢复 panel-live-refresh 为 passing。",
           "expectedFailure": "no auto refresh",
           "owner": [
-            "R11"
+            "v0.7/L10"
           ],
           "source": "plan",
           "evidence": [
@@ -926,7 +923,7 @@
       "rationale": "违反时，master 承诺「结果回来后我再同步给你」，但通知通道不可用、master 不会被唤醒（H3）；master 的叙述与事实不符（L9）。",
       "severity": "high",
       "owner": [
-        "R12"
+        "v0.6/T4"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md",
@@ -977,10 +974,10 @@
           "id": "master-no-unsolicited-followup",
           "lane": "transcript",
           "env": "default",
-          "description": "master 预设提示词承诺「Review verdicts still arrive as messages」，但当前宿主没有该通知通道（H3、L9）。R12 交付后删除本行并把 preset-promises-match-tools 恢复为 passing。",
+          "description": "master 预设提示词承诺「Review verdicts still arrive as messages」，但当前宿主没有该通知通道（H3、L9）。v0.6/T4 交付后删除本行并把 preset-promises-match-tools 恢复为 passing。",
           "expectedFailure": "verdicts still arrive as messages",
           "owner": [
-            "R12"
+            "v0.6/T4"
           ],
           "source": "plan",
           "evidence": [
@@ -995,7 +992,7 @@
       "rationale": "违反时，用户在已有讨论串里回复后，派发批次里是回复 id，回复工具只接受根批注 id，模型连续失败，派发以 failed 结束（H1、L4）。",
       "severity": "high",
       "owner": [
-        "R13"
+        "v0.6/T5"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-user-input-delivery-contract.md",
@@ -1048,10 +1045,10 @@
           "id": "artifact-reply-in-thread",
           "lane": "seam",
           "env": "unit-store",
-          "description": "用户在已有讨论串里回复后，派发批次只带回复 id；回复工具只接受根线程 id，模型没有可用的 id，回合结束后批次以 artifact/reply-missing 失败（H1、L4）。R13 交付后删除本行并把同名检查恢复为 passing。",
+          "description": "用户在已有讨论串里回复后，派发批次只带回复 id；回复工具只接受根线程 id，模型没有可用的 id，回合结束后批次以 artifact/reply-missing 失败（H1、L4）。v0.6/T5 交付后删除本行并把同名检查恢复为 passing。",
           "expectedFailure": "artifact/reply-missing",
           "owner": [
-            "R13"
+            "v0.6/T5"
           ],
           "source": "plan",
           "evidence": [
@@ -1066,10 +1063,10 @@
       "rationale": "违反时，每次请求挂载约 70 个工具、约 67–80 KB 的 schema；reviewer 能看到合并与路由工具，master 能看到 dev_* 工具（H4、L11）。",
       "severity": "low",
       "owner": [
-        "R3"
+        "v0.7/L8"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-host-free-core-and-cli.md",
+        ".agents/notes/rejected/architecture/2026-11-30-host-free-core-and-cli.md",
         ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
@@ -1085,7 +1082,7 @@
         "model"
       ],
       "status": "violated",
-      "nextAction": "R3/R12 按角色裁剪工具后，把 tools-by-role 从 missing 转为 passing；tool-schema-bytes 的预算随工具数显式调整，不先放宽。",
+      "nextAction": "v0.7/L8 按角色裁剪工具后，把 tools-by-role 从 missing 转为 passing；tool-schema-bytes 的预算随工具数显式调整，不先放宽。",
       "checks": [
         {
           "id": "tools-by-role",
@@ -1122,10 +1119,10 @@
           "id": "role-tool-isolation",
           "lane": "transcript",
           "env": "default",
-          "description": "reviewer 会话仍能看到合并与路由工具（H4、L11）。transcript 以真实宿主的工具集为证据；R3 交付后删除本行并把 tools-by-role 恢复为 passing。",
+          "description": "reviewer 会话仍能看到合并与路由工具（H4、L11）。transcript 以真实宿主的工具集为证据；v0.7/L8 交付后删除本行并把 tools-by-role 恢复为 passing。",
           "expectedFailure": "cowork_checkout_merge",
           "owner": [
-            "R3"
+            "v0.7/L8"
           ],
           "source": "plan",
           "evidence": [
@@ -1140,7 +1137,7 @@
       "rationale": "违反时，空项目上打开面板要等将近一秒，而响应体只有几百字节（L12）。",
       "severity": "low",
       "owner": [
-        "V8"
+        "v0.3/V8"
       ],
       "decisions": [
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md",
@@ -1193,7 +1190,7 @@
       "rationale": "违反时，每次交付产生两条几乎相同的 topic-reported 活动，收件箱多数是进度通知，验收卡片把同一段摘要显示两遍（H9、L10）。",
       "severity": "low",
       "owner": [
-        "R12"
+        "v0.6/T4"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md",
@@ -1211,7 +1208,7 @@
         "user-flow"
       ],
       "status": "unverified",
-      "nextAction": "budget lane 已按真实宿主登记每次交付 2 条 topic-reported；R12 修复后把 target 1 变成 passing，不先放宽数字。",
+      "nextAction": "budget lane 已按真实宿主登记每次交付 2 条 topic-reported；v0.6/T4 修复后把 target 1 变成 passing，不先放宽数字。",
       "checks": [
         {
           "id": "delivery-single-progress-record",
@@ -1259,8 +1256,8 @@
       "rationale": "违反时，未经验收的改动进入 main，或者一次失败的合并让主仓库停在合并中途。",
       "severity": "critical",
       "owner": [
-        "R5",
-        "R9"
+        "v0.6/T2",
+        "v0.6/T6"
       ],
       "decisions": [
         ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md",
@@ -1277,7 +1274,7 @@
         "cross-process"
       ],
       "status": "unverified",
-      "nextAction": "V6 已在 e2e-work 变体上补出冲突保留现场的真实宿主检查（merge-conflict-e2e）；merge-cross-process 依赖 R5 的跨进程合并队列或宿主级项目锁（KI-26），merge-protected、merge-gate 与 merge-conflict 仍证明单进程保护。",
+      "nextAction": "V6 已在 e2e-work 变体上补出冲突保留现场的真实宿主检查（merge-conflict-e2e）；merge-cross-process 依赖 v0.6/T2 的跨进程合并锁或宿主级项目锁（KI-26），merge-protected、merge-gate 与 merge-conflict 仍证明单进程保护。",
       "checks": [
         {
           "id": "merge-protected",

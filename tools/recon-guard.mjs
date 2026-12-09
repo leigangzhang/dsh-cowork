@@ -12,7 +12,7 @@
  * guard tests, and `--self-test` judge the same rules.
  */
 
-import { addProblems, isNonEmptyString, isObject, rule, ruleProblems } from './invariant-rules.mjs'
+import { OWNER, addProblems, isNonEmptyString, isObject, rule, ruleProblems } from './invariant-rules.mjs'
 
 /** A reconnaissance finding id: `H1` or `L14`. */
 export const RECON_FINDING_ID = /^[HL]\d+$/u
@@ -20,8 +20,11 @@ export const RECON_FINDING_ID = /^[HL]\d+$/u
 /** A known-issue id: `KI-1`. */
 export const KI_ID = /^KI-\d+$/u
 
-/** A deferred owner step: `R2` through `R13`. */
-export const DEFERRED_STEP_ID = /^R(?:[2-9]|1[0-3])$/u
+/**
+ * A deferred owner step, in the same `v0.<minor>/<step>` form as an invariant
+ * owner. The retired `R2`–`R13` labels no longer name a step that will run.
+ */
+export const DEFERRED_STEP_ID = OWNER
 
 /** The dispositions file format version. */
 export const DISPOSITIONS_FORMAT_VERSION = 1
@@ -134,7 +137,7 @@ function dispositionRefProblems(row, issues, label) {
   }
   if (row.kind === 'deferred') {
     return ruleProblems(label, [
-      rule(DEFERRED_STEP_ID.test(String(row.ref)), 'a deferred disposition must reference the owning R2–R13 step'),
+      rule(DEFERRED_STEP_ID.test(String(row.ref)), 'a deferred disposition must reference the owning v0.<minor>/<step>'),
     ])
   }
   return row.ref === undefined || row.ref === null
@@ -298,10 +301,11 @@ export function reconSelfTestCases() {
     { name: 'dangling finding source', mutate: (input) => input.catalog.invariants[1].sources.push('L7'), pattern: /INV-A-2: source L7 is not a finding/u },
     { name: 'dangling ki source', mutate: (input) => input.catalog.invariants[1].sources.push('KI-9'), pattern: /KI-9 is not in docs\/KNOWN_ISSUES/u },
     { name: 'missing ki disposition target', mutate: (input) => { disposition(input)[0] = { finding: 'L1', kind: 'known-issue', ref: 'KI-9', reason: 'r' } }, pattern: /KI KI-9 is not in/u },
-    { name: 'deferred without a step', mutate: (input) => { disposition(input)[0] = { finding: 'L1', kind: 'deferred', ref: 'R99', reason: 'r' } }, pattern: /deferred disposition must reference/u },
+    { name: 'deferred with a retired R step', mutate: (input) => { disposition(input)[0] = { finding: 'L1', kind: 'deferred', ref: 'R99', reason: 'r' } }, pattern: /deferred disposition must reference/u },
+    { name: 'deferred with a malformed step', mutate: (input) => { disposition(input)[0] = { finding: 'L1', kind: 'deferred', ref: 'v0.6', reason: 'r' } }, pattern: /deferred disposition must reference/u },
     { name: 'reasonless disposition', mutate: (input) => { disposition(input)[0].reason = '' }, pattern: /L1: reason is required/u },
     { name: 'unknown kind', mutate: (input) => { disposition(input)[0].kind = 'later' }, pattern: /kind must be one of/u },
-    { name: 'extra ref on no-defect', mutate: (input) => { disposition(input)[0].ref = 'R8' }, pattern: /must not carry a ref/u },
+    { name: 'extra ref on no-defect', mutate: (input) => { disposition(input)[0].ref = 'v0.6/T3' }, pattern: /must not carry a ref/u },
     { name: 'duplicate recon finding', mutate: (input) => { input.reconDocs.push({ path: 'docs/plan/OTHER_RECON.md', text: '| L1 | x |\n' }) }, pattern: /L1: duplicated/u },
     { name: 'no recon findings', mutate: (input) => { input.reconDocs[0].text = '| id | x |\n|---|---|\n' }, pattern: /declares no H\/L findings/u },
     { name: 'missing dispositions file', mutate: (input) => { input.dispositions = null }, pattern: /dispositions.json is missing/u },

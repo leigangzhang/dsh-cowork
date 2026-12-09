@@ -33,6 +33,7 @@ import {
   isStringArray,
   oneOf,
   ownerList,
+  ownerTargetProblems,
   rule,
   ruleProblems,
 } from './invariant-rules.mjs'
@@ -191,7 +192,7 @@ function severityRule(invariant) {
  * @returns {string | null} A problem, or null when the list is valid.
  */
 function ownerRule(invariant) {
-  return rule(ownerList(invariant.owner), 'owner must be a non-empty array of R<n> or V<n>')
+  return rule(ownerList(invariant.owner), 'owner must be a non-empty array of v0.<minor>/<step>')
 }
 
 /**
@@ -357,6 +358,7 @@ function invariantBodyProblems(invariant, ids) {
   addProblems(problems, rowsProblems(invariant.id, invariant, ids))
   addProblems(problems, uiBrowserEvidenceProblems(invariant.id, invariant))
   addProblems(problems, invariantReferenceProblems(invariant, ids))
+  addProblems(problems, ownerTargetProblems(invariant.owner, ids.ctx.readText).map((problem) => `${invariant.id}: ${problem}`))
   const sources = isStringArray(invariant.sources) ? invariant.sources : []
   const owner = isStringArray(invariant.owner) ? invariant.owner : []
   addProblems(problems, statusProblems(invariant.id, invariant, sources, owner, ids.ctx.defaultEnvIds, ids.ctx.evidence))

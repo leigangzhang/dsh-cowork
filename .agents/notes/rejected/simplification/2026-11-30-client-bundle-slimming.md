@@ -1,6 +1,6 @@
-# Proposal: 压缩 client bundle，重型查看器按需加载
+# Rejected: 压缩 client bundle，重型查看器按需加载
 
-Status: proposed
+Status: rejected
 Date: 2026-11-30
 Class: simplification
 
@@ -46,3 +46,9 @@ Class: simplification
 - **压缩会让宿主报错时的堆栈难以阅读。** 开发构建可以用 `DSH_COWORK_SOURCEMAP=1` 获取 sourcemap，发布包不带。
 - **懒加载闭包与主闭包必须版本一致。** 路由要以插件版本或构建哈希作为 URL 的一部分，避免浏览器缓存拿到旧的闭包。
 - **宿主加载器未来如果改为原生支持代码分割**，第 3 点的自建加载桩应该被替换掉。
+
+## Why rejected
+
+并入 V0.7 L10。§4.8 的按需加载与构建守卫由 L10 实施，本提案的压缩、sourcemap 开关修正、产物加载检查与主闭包体积上限作为 L10 的参考。
+
+裁决依据 V0.6 §1 第二问：V0.7 L10 重做面板路由与前端产物加载，构建脚本的产物路径随 lab 迁入改变；在 V0.6 先改一遍构建脚本，会在 L10 立刻被改写。要让本提案重新成立，需要证明 L10 的加载方案不覆盖压缩或懒加载，或者某个体积回归必须在 L10 之前就阻断。

@@ -26,6 +26,7 @@ import {
   isStringArray,
   oneOf,
   ownerList,
+  ownerTargetProblems,
   registersTest,
   rule,
   ruleProblems,
@@ -799,9 +800,10 @@ function reproductionProblems(label, reproduction, ctx) {
     reproductionLaneRule(reproduction),
     rule(isNonEmptyString(reproduction.description), 'description is required'),
     rule(isNonEmptyString(reproduction.expectedFailure), 'expectedFailure is required'),
-    rule(ownerList(reproduction.owner), 'owner must be a non-empty array of R<n> or V<n>'),
+    rule(ownerList(reproduction.owner), 'owner must be a non-empty array of v0.<minor>/<step>'),
     reproductionKiRule(reproduction),
   ])
+  addProblems(problems, ownerTargetProblems(reproduction.owner, ctx.readText).map((problem) => `${label}: ${problem}`))
   if (!ctx.envIds.has(reproduction.env)) problems.push(`${label}: env ${String(reproduction.env)} is not registered in environments.json`)
   return addProblems(problems, reproductionEvidenceProblems(label, reproduction, ctx))
 }
