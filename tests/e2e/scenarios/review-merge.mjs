@@ -156,6 +156,8 @@ export async function runReviewMerge(ctx) {
         intent: 'Prove the independent review and merge path',
         brief: 'Review the work item and merge it.',
         forceCreate: true,
+        title: 'Review merge E2E topic',
+        scope: 'Owns the review merge E2E work',
       })
     }
     if (prompt.includes('cowork_checkout_merge')) {
@@ -170,7 +172,7 @@ export async function runReviewMerge(ctx) {
   await ctx.promptForTool(masterId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
   const routed = await ctx.promptForTool(
     masterId,
-    'Call cowork_route exactly once with these arguments (JSON): {"intent":"Prove the independent review and merge path","brief":"Review the work item and merge it.","forceCreate":true}',
+    'Call cowork_route exactly once with these arguments (JSON): {"intent":"Prove the independent review and merge path","brief":"Review the work item and merge it.","forceCreate":true,"title":"Review merge E2E topic","scope":"Owns the review merge E2E work"}',
     'cowork_route',
   )
   const topicId = routed.payload?.topicId

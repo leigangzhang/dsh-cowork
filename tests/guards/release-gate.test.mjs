@@ -95,7 +95,11 @@ test('a single-binary host matrix is a warning, never an unqualified dual-versio
 
 test('a medium invariant without an owner or exit path becomes a blocker', () => {
   const broken = structuredClone(catalog)
-  const medium = broken.invariants.find((invariant) => invariant.severity === 'medium')
+  // A holds invariant is not a blocker to start with, so pick one the gate
+  // must already treat as open before the owner/exit-path rule is removed.
+  const medium = broken.invariants.find(
+    (invariant) => invariant.severity === 'medium' && invariant.status !== 'holds',
+  )
   assert.ok(medium !== undefined)
   delete medium.nextAction
   medium.sources = medium.sources.filter((source) => !/^KI-\d+$/u.test(source))

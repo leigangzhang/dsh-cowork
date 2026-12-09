@@ -34,7 +34,7 @@ function routeToolCall(ctx, routedTarget) {
   if (ctx.fault('route-new-e2e') && routedTarget !== null) {
     return tool('cowork_route', { intent: ROUTED_INTENT, brief: ROUTED_BRIEF, topicId: routedTarget })
   }
-  return tool('cowork_route', { intent: ROUTED_INTENT, brief: ROUTED_BRIEF, forceCreate: true })
+  return tool('cowork_route', { intent: ROUTED_INTENT, brief: ROUTED_BRIEF, forceCreate: true, title: 'Routed E2E topic', scope: 'Owns the routed E2E brief' })
 }
 
 /**
@@ -165,14 +165,16 @@ export async function runMasterChain(ctx) {
 
   const routed = await ctx.promptForTool(
     masterId,
-    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: ROUTED_INTENT, brief: ROUTED_BRIEF, forceCreate: true })}`,
+    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: ROUTED_INTENT, brief: ROUTED_BRIEF, forceCreate: true, title: 'Routed E2E topic', scope: 'Owns the routed E2E brief' })}`,
     'cowork_route',
   )
   ctx.check('route created a new topic', routed.payload?.action === 'create', String(routed.payload?.action))
   const routedTopicId = routed.payload?.topicId
   index = await ctx.waitUntil('three topics and the routed target in the index', async () => {
     const current = await ctx.index()
-    return current?.topics.length === 3 && current.lastRouteTopicId === routedTopicId ? current : undefined
+    return current?.topics.length === 3 && current.topics.some((topic) => topic.topicId === routedTopicId)
+      ? current
+      : undefined
   })
   ctx.check('the routed topic is a real session id', index.topics.some((topic) => topic.topicId === routedTopicId), String(routedTopicId))
   const routedTopic = index.topics.find((topic) => topic.topicId === routedTopicId)

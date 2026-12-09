@@ -88,7 +88,6 @@ export function makeDocument(overrides = {}) {
     masterSessionId: MASTER,
     createdAt: CREATED_AT,
     masterFocusTopicId: null,
-    lastRouteTopicId: null,
     topics: [makeTopic()],
     workItems: [],
     ...overrides,

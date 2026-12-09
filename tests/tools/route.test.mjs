@@ -123,27 +123,26 @@ function routeTool(deps) {
 
 const promptText = (call) => call.content[0].text
 
-test('layer 1 reuses the focus topic and never calls the model', async () => {
+test('focus adds one point to a structured candidate and never calls the model', async () => {
   await withRepo(async (repoPath) => {
     const port = llmPort(() => '{"topicId":null,"confidence":0.1}')
-    await seedProject(repoPath, [topic({ topicId: 'session-focus', title: 'focus topic' })], {
+    await seedProject(repoPath, [topic({ topicId: 'session-focus', title: '修复路由' })], {
       overrides: { masterFocusTopicId: 'session-focus' },
     })
     const deps = fakeDeps({ llmRoutingPort: port })
-    const result = await routeTool(deps).execute({ intent: '继续' }, fakeExec('session-master', repoPath))
+    const result = await routeTool(deps).execute({ intent: '修复路由' }, fakeExec('session-master', repoPath))
 
     assert.equal(result.ok, true)
     assert.equal(result.action, 'reuse')
     assert.equal(result.topicId, 'session-focus')
+    assert.equal(result.reason, 'layer2:top-candidate(score=7,margin=7)')
     assert.equal(result.modelUsed, false)
-    assert.equal(port.calls.length, 0, 'the first layer must not touch the model')
+    assert.equal(port.calls.length, 0, 'the focus bonus must not call the model')
     assert.equal(deps.promptCalls.length, 1)
     assert.equal(deps.promptCalls[0].sessionId, 'session-focus')
-    assert.equal(promptText(deps.promptCalls[0]), '继续')
+    assert.equal(promptText(deps.promptCalls[0]), '修复路由')
 
     const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
-    const document = await store.readIndexDocument()
-    assert.equal(document.lastRouteTopicId, 'session-focus')
     const activity = await store.readActivity()
     assert.ok(activity.events.some((event) => event.type === 'route-reused' && event.topicId === 'session-focus'))
     // Reuse is not an assignment: the card already exists, so no 1:1 notice is
@@ -154,19 +153,50 @@ test('layer 1 reuses the focus topic and never calls the model', async () => {
   })
 })
 
-test('layer 1 falls back to the last route target and appends a brief to the prompt', async () => {
+test('an unrelated intent is not reused to the previous route target', async () => {
   await withRepo(async (repoPath) => {
     const port = llmPort(() => '{"topicId":null,"confidence":0.1}')
-    await seedProject(repoPath, [topic({ topicId: 'session-last', title: 'last topic' })], {
-      overrides: { lastRouteTopicId: 'session-last' },
-    })
+    await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'static homepage' })])
     const deps = fakeDeps({ llmRoutingPort: port })
-    const result = await routeTool(deps).execute({ intent: '继续', brief: '加个边界测试' }, fakeExec('session-master', repoPath))
+    const route = routeTool(deps)
+
+    const first = await route.execute(
+      { intent: '做静态主页', topicId: 'session-a' },
+      fakeExec('session-master', repoPath),
+    )
+    assert.equal(first.action, 'reuse')
+
+    const second = await route.execute({
+      intent: '写 tools/wordcount.py 的字数统计',
+      title: 'Word count tool',
+      scope: 'Owns the word count script',
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(second.ok, true)
+    assert.equal(second.action, 'create', 'the previous route target is not a locality fallback')
+    assert.notEqual(second.topicId, 'session-a')
+    assert.equal(port.calls.length, 0)
+
+    const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
+    const document = await store.readIndexDocument()
+    assert.equal('lastRouteTopicId' in document, false, 'the retired index field is never written')
+  })
+})
+
+test('a routed topic appends a brief to the prompt when reusing', async () => {
+  await withRepo(async (repoPath) => {
+    const port = llmPort(() => '{"topicId":null,"confidence":0.1}')
+    await seedProject(repoPath, [topic({ topicId: 'session-a', title: '修复路由' })])
+    const deps = fakeDeps({ llmRoutingPort: port })
+    const result = await routeTool(deps).execute(
+      { intent: '修复路由', brief: '加个边界测试' },
+      fakeExec('session-master', repoPath),
+    )
 
     assert.equal(result.action, 'reuse')
-    assert.equal(result.topicId, 'session-last')
+    assert.equal(result.topicId, 'session-a')
     assert.equal(port.calls.length, 0)
-    assert.equal(promptText(deps.promptCalls[0]), '继续\n\n加个边界测试')
+    assert.equal(promptText(deps.promptCalls[0]), '修复路由\n\n加个边界测试')
   })
 })
 
@@ -175,7 +205,11 @@ test('layer 2 reuses a clear structured winner', async () => {
     const port = llmPort(() => '{"topicId":null,"confidence":0.1}')
     await seedProject(repoPath, [topic({ topicId: 'session-a', title: '修复路由' })])
     const deps = fakeDeps({ llmRoutingPort: port })
-    const result = await routeTool(deps).execute({ intent: '修复路由' }, fakeExec('session-master', repoPath))
+    const result = await routeTool(deps).execute({
+      intent: '修复路由',
+      title: 'Fix routing',
+      scope: 'Owns the routing fix',
+    }, fakeExec('session-master', repoPath))
 
     assert.equal(result.action, 'reuse')
     assert.equal(result.topicId, 'session-a')
@@ -193,11 +227,16 @@ test('a no-hit route creates a topic with the cowork-topic preset and both activ
     const deps = fakeDeps({ llmRoutingPort: port })
     const result = await routeTool(deps).execute({
       intent: '写一个全新的部署脚本 alpha',
+      title: 'Deploy script',
+      scope: 'Owns the new deployment script',
+      ownedPaths: ['tools/deploy.sh'],
     }, fakeExec('session-master', repoPath))
 
     assert.equal(result.action, 'create')
     assert.equal(port.calls.length, 0)
-    assert.ok(Array.from(result.title).length <= 24)
+    assert.equal(result.title, 'Deploy script')
+    assert.equal(result.scope, 'Owns the new deployment script')
+    assert.deepEqual(result.ownedPaths, ['tools/deploy.sh'])
     assert.equal(deps.createCalls.length, 1)
     assert.equal(deps.createCalls[0].agentPreset, 'cowork-topic')
     assert.equal(deps.promptCalls.length, 1)
@@ -207,8 +246,11 @@ test('a no-hit route creates a topic with the cowork-topic preset and both activ
 
     const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
     const document = await store.readIndexDocument()
-    assert.equal(document.lastRouteTopicId, result.topicId)
-    assert.ok(document.topics.some((entry) => entry.topicId === result.topicId))
+    assert.equal('lastRouteTopicId' in document, false)
+    const createdTopic = document.topics.find((entry) => entry.topicId === result.topicId)
+    assert.equal(createdTopic.title, 'Deploy script')
+    assert.equal(createdTopic.scope, 'Owns the new deployment script')
+    assert.deepEqual(createdTopic.ownedPaths, ['tools/deploy.sh'])
     const activity = await store.readActivity()
     const types = activity.events.map((event) => event.type)
     assert.ok(types.includes('topic-created'))
@@ -228,6 +270,121 @@ test('a no-hit route creates a topic with the cowork-topic preset and both activ
     )
     assert.ok(ledger.notices.every((row) => row.noticeId === created.eventId))
     assert.ok(ledger.notices.every((row) => row.status === 'pending'), 'B mode stays pending')
+  })
+})
+
+test('a routed topic stores the master-supplied title unchanged', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [])
+    const deps = fakeDeps()
+    const result = await routeTool(deps).execute({
+      intent: 'Start the billing export work',
+      title: 'Billing export retry',
+      scope: 'Owns the billing export retry',
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(result.action, 'create')
+    assert.equal(result.title, 'Billing export retry')
+
+    const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
+    const document = await store.readIndexDocument()
+    const created = document.topics.find((entry) => entry.topicId === result.topicId)
+    assert.equal(created.title, 'Billing export retry', 'the topic keeps the exact master title')
+  })
+})
+
+test('a routed topic stores the master-supplied scope and ownedPaths', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [])
+    const deps = fakeDeps()
+    const first = await routeTool(deps).execute({
+      intent: 'Start the billing export retry work',
+      title: 'Billing export retry',
+      scope: 'Owns the billing export retry pipeline',
+      ownedPaths: ['tools/billing.py'],
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(first.action, 'create')
+    assert.equal(first.scope, 'Owns the billing export retry pipeline')
+    assert.deepEqual(first.ownedPaths, ['tools/billing.py'])
+
+    const store = new ProjectStore({ repoPath, clock: () => new Date(NOW_ISO) })
+    const document = await store.readIndexDocument()
+    const created = document.topics.find((entry) => entry.topicId === first.topicId)
+    assert.equal(created.scope, 'Owns the billing export retry pipeline')
+    assert.deepEqual(created.ownedPaths, ['tools/billing.py'])
+
+    const second = await routeTool(deps).execute(
+      { intent: 'billing export retry 的后续' },
+      fakeExec('session-master', repoPath),
+    )
+    assert.equal(second.action, 'reuse', 'the new profile is a structured signal for the next intent')
+    assert.equal(second.topicId, first.topicId)
+  })
+})
+
+test('creating without a title or scope fails with route/profile-required and creates nothing', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [])
+    const deps = fakeDeps()
+
+    const missingScope = await routeTool(deps).execute({
+      intent: 'Start a billing export job',
+      title: 'Billing export',
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(missingScope.ok, false)
+    assert.equal(missingScope.error.code, TOPIC_ERROR_CODES.routeProfileRequired)
+    assert.deepEqual(missingScope.error.details.missing, ['scope'])
+
+    const missingTitle = await routeTool(deps).execute({
+      intent: 'Start a billing export job',
+      scope: 'Owns the billing export',
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(missingTitle.ok, false)
+    assert.equal(missingTitle.error.code, TOPIC_ERROR_CODES.routeProfileRequired)
+    assert.deepEqual(missingTitle.error.details.missing, ['title'])
+    assert.equal(deps.createCalls.length, 0, 'no session is created without a profile')
+    assert.equal(deps.promptCalls.length, 0, 'nothing is prompted without a profile')
+  })
+})
+
+test('invalid ownedPaths fails with topic/invalid-owned-paths and creates nothing', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [])
+    const deps = fakeDeps()
+    const result = await routeTool(deps).execute({
+      intent: 'Start a billing export job',
+      title: 'Billing export',
+      scope: 'Owns the billing export',
+      ownedPaths: [''],
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, TOPIC_ERROR_CODES.topicInvalidOwnedPaths)
+    assert.equal(deps.createCalls.length, 0)
+    assert.equal(deps.promptCalls.length, 0)
+  })
+})
+
+test('a short follow-up with no subject fails with route/profile-required', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'billing export' })], {
+      overrides: { masterFocusTopicId: 'session-a' },
+    })
+    const deps = fakeDeps()
+    const result = await routeTool(deps).execute({
+      intent: '继续',
+      title: 'ignored',
+      scope: 'ignored',
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, TOPIC_ERROR_CODES.routeProfileRequired)
+    assert.equal(result.error.details.focusTopicId, 'session-a')
+    assert.equal(deps.createCalls.length, 0)
+    assert.equal(deps.promptCalls.length, 0, 'the focus topic is not a fallback for a bare follow-up')
   })
 })
 
@@ -263,7 +420,11 @@ test('a model choice of null creates a new topic', async () => {
       topic({ topicId: 'session-b', title: 'alpha beta' }),
     ])
     const deps = fakeDeps({ llmRoutingPort: port })
-    const result = await routeTool(deps).execute({ intent: 'alpha beta' }, fakeExec('session-master', repoPath))
+    const result = await routeTool(deps).execute({
+      intent: 'alpha beta',
+      title: 'Alpha beta',
+      scope: 'Owns the alpha beta work',
+    }, fakeExec('session-master', repoPath))
 
     assert.equal(result.action, 'create')
     assert.equal(result.modelUsed, true)
@@ -368,6 +529,8 @@ test('an explicit resolved topic returns resolved_match and never prompts the ol
     const result = await routeTool(deps).execute({
       intent: '继续旧主题的工作',
       topicId: 'session-old',
+      title: 'Revived invoice preview',
+      scope: 'Owns the revived invoice preview',
     }, fakeExec('session-master', repoPath))
 
     assert.equal(result.action, 'resolved_match')
@@ -405,8 +568,8 @@ test('an explicit missing topic, an over-long brief, and forceCreate+topicId fai
 
 test('route activity details are bounded and never contain the intent', async () => {
   await withRepo(async (repoPath) => {
-    const secretIntent = 'very secret intent that must not be stored'
-    await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'secret work' })], {
+    const secretIntent = 'secret work'
+    await seedProject(repoPath, [topic({ topicId: 'session-a', title: secretIntent })], {
       overrides: { masterFocusTopicId: 'session-a' },
     })
     const deps = fakeDeps()
@@ -434,6 +597,8 @@ test('forceCreate skips the locality layers', async () => {
     const result = await routeTool(deps).execute({
       intent: 'alpha beta',
       forceCreate: true,
+      title: 'Alpha beta',
+      scope: 'Owns the alpha beta work',
     }, fakeExec('session-master', repoPath))
 
     assert.equal(result.action, 'create')
@@ -490,7 +655,10 @@ test('cowork_route settles a >24h silent focus topic to idle before reuse (A5 re
     ], { overrides: { masterFocusTopicId: 'session-idle' } })
     const deps = fakeDeps()
 
-    const result = await routeTool(deps).execute({ intent: '继续这个主题' }, fakeExec('session-master', repoPath))
+    const result = await routeTool(deps).execute(
+      { intent: '继续 idle focus topic 的工作' },
+      fakeExec('session-master', repoPath),
+    )
 
     assert.equal(result.ok, true)
     assert.equal(result.action, 'reuse')
@@ -534,6 +702,8 @@ test('cowork_route force-creates beside a four-day silent topic and never archiv
     const result = await routeTool(deps).execute({
       intent: '一个全新的任务',
       forceCreate: true,
+      title: '全新的任务',
+      scope: 'Owns the new task',
     }, fakeExec('session-master', repoPath))
 
     assert.equal(result.ok, true)
@@ -629,7 +799,8 @@ test('a failed route activity write never rolls the reuse back', async () => {
     await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'alpha beta' })], {
       overrides: { masterFocusTopicId: 'session-a' },
     })
-    // The activity sink is unusable; the index write that precedes it stands.
+    // The activity sink is unusable; the prompt already stands and reuse has no
+    // index write to roll back.
     await mkdir(join(repoPath, '.dsh-cowork', 'activity.jsonl'), { recursive: true })
 
     const result = await routeTool(fakeDeps()).execute({ intent: 'alpha beta' }, fakeExec('session-master', repoPath))
@@ -657,7 +828,12 @@ test('a failed index write after creating the session archives it and reports th
     }
     try {
       const result = await routeTool(deps).execute(
-        { intent: 'a brand new subject', forceCreate: true },
+        {
+          intent: 'a brand new subject',
+          forceCreate: true,
+          title: 'A brand new subject',
+          scope: 'Owns the brand new subject',
+        },
         fakeExec('session-master', repoPath),
       )
 
@@ -685,7 +861,12 @@ test('a failed index write archives the fresh session when the host accepts it',
     }
     try {
       const result = await routeTool(deps).execute(
-        { intent: 'a brand new subject', forceCreate: true },
+        {
+          intent: 'a brand new subject',
+          forceCreate: true,
+          title: 'A brand new subject',
+          scope: 'Owns the brand new subject',
+        },
         fakeExec('session-master', repoPath),
       )
 

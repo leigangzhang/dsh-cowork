@@ -432,7 +432,6 @@ export class ProjectStore {
         masterSessionId,
         createdAt: this.now().toISOString(),
         masterFocusTopicId: null,
-        lastRouteTopicId: null,
         topics: [],
         workItems: [],
       }
