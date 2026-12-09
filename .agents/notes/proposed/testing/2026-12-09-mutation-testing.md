@@ -66,7 +66,7 @@ V0.6 的 G3 要求「变异测试可用且能失败」。今天仓库里只有 1
   },
   "summary": {
     "mutants": 310, "killed": 234, "survived": 76,
-    "equivalent": 34, "timeout": 0, "invalid": 0, "durationMs": 133570
+    "equivalent": 25, "timeout": 0, "invalid": 0, "durationMs": 133570
   },
   "mutants": [{
     "id": "src/domains/routing/routing.ts#12",
@@ -88,13 +88,13 @@ V0.6 的 G3 要求「变异测试可用且能失败」。今天仓库里只有 1
   "formatVersion": 1,
   "updatedAt": "2026-12-09",
   "floors": {
-    "src/domains/routing/routing.ts": { "score": 91.7, "mutants": 169, "killed": 155 }
+    "src/domains/routing/routing.ts": { "score": 87.6, "mutants": 177, "killed": 155 }
   },
   "equivalent": [{
     "file": "src/domains/routing/routing.ts",
-    "operator": "comparison-boundary",
+    "operator": "condition-false",
     "fingerprint": "3c1f0a9e5b7d2a64",
-    "reason": "code 是整数 UTF-16 码元，code >= 0x61 与 code > 0x60 同义"
+    "reason": "room 为 0 时循环条件 additions.length >= room 立即成立，删除 room <= 0 守卫后仍返回 topic"
   }],
   "invariantOwnerFiles": []
 }
@@ -125,12 +125,12 @@ V0.6 的 G3 要求「变异测试可用且能失败」。今天仓库里只有 1
 
 | 方案 | 变异数 | 总时长 | 存活数 | 等价变异数 / 比例 | 每变异测试文件数 | 外推全量（38 文件 / 1.43 万行） |
 |---|---|---|---|---|---|---|
-| A 自有引擎 | 310 | 133.6 s | 76 | 34 / 11.0%（占全部）；44.7% 占存活 | 1.37 | 约 39 分钟（×17.6） |
-| B StrykerJS | 397（669 生成，272 按配置忽略） | 284 s | 85（另有 1 个超时，计为杀死） | 30 / 7.6%（占全部）；35.3% 占存活 | 2.00 | 约 83 分钟（按 B 自身密度）；按 A 的 310 条计约 65 分钟 |
+| A 自有引擎 | 310 | 133.6 s | 76 | 25 / 8.1%（占全部）；32.9% 占存活 | 1.37 | 约 39 分钟（×17.6） |
+| B StrykerJS | 397（669 生成，272 按配置忽略） | 284 s | 85（另有 1 个超时，计为杀死） | 21 / 5.3%（占全部）；24.7% 占存活 | 2.00 | 约 83 分钟（按 B 自身密度）；按 A 的 310 条计约 65 分钟 |
 
-方案 A 的分数：`routing.ts` 155/169 = 91.7%，`router-model.ts` 79/107 = 73.8%，合计 234/276 = 84.8%。34 条等价变异按类别是：整数码元边界（8）、空值守卫被下游等值判断吸收（12）、排序比较器在 topicId 唯一前提下的相等分支（3）、`tokenize` 已去重后仍 `known.add`（1）、其余等价（10，含循环末次 NaN 迭代 1、`truncate` 的 1 字符/预算分支 4、promise 已 settle 后的定时器与监听器清理 4、空候选数组的长度比较 1）。42 条非等价存活是真实的测试缺口，例如排序比较器的分数分支、`runnerUp === undefined` 与 `margin >= ROUTE_MARGIN` 边界、`truncate` 的 `maxChars` 边界、可选链与缺省值路径。两个文件没有 `??`，所以 `nullish-fallback` 这一算子的成本未被本次探针覆盖。
+方案 A 的分数：`routing.ts` 155/177 = 87.6%，`router-model.ts` 79/108 = 73.1%，合计 234/285 = 82.1%，非等价存活 51 条。25 条等价变异按类别是：空值守卫被下游等值判断吸收（12）、排序比较器在 topicId 唯一前提下的相等分支（3）、`tokenize` 已去重后仍 `known.add`（1）、其余等价（9，含循环末次 NaN 迭代 1、`truncate` 的 1 字符/预算分支 4、promise 已 settle 后的定时器与监听器清理 3、空候选数组的长度比较 1）。51 条非等价存活是真实的测试缺口，例如排序比较器的分数分支、`runnerUp === undefined` 与 `margin >= ROUTE_MARGIN` 边界、`truncate` 的 `maxChars` 边界、可选链与缺省值路径，以及 8 个码元边界删点（`>= X → > X`、`<= X → < X` 排除边界码点；测试没有覆盖 0x30/0x39、U+3400/U+4DBF、U+4E00/U+9FFF、U+F900/U+FAFF）。两个文件没有 `??`，所以 `nullish-fallback` 这一算子的成本未被本次探针覆盖。
 
-方案 B 的原始分数 312/397 = 78.6%，扣除 30 条等价后 312/367 = 85.0%，与 A 的等价后分数接近，差别在成本。B 的 30 条等价是：整数码元边界 10、被下游吸收的守卫 10、promise 已 settle 之后的定时器/监听器清理 6、其余 4（`known.add`、`{ once: true }`、排序相等分支、循环末次 NaN 迭代）。
+方案 B 的原始分数 312/397 = 78.6%，扣除 21 条等价后 312/376 = 83.0%，与 A 的 82.1% 接近，差别在成本。B 的 21 条等价是：被下游吸收的守卫 10、`confidence` 的类型检查被 `Number.isFinite` 吸收 1、promise 已 settle 之后的定时器/监听器清理 4（含 `{ once: true }`）、常量等价 3（`candidates.length > 0 → true`、`candidates.length >= 0`、`room < 0`）、其余 3（`known.add`、排序相等分支、循环末次 NaN 迭代）。
 
 方案 B 的算子集与 A 不完全相同，这是它的实际限制而不是配置遗漏：
 
