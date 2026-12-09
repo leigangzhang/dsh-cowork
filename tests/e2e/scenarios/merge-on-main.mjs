@@ -92,7 +92,7 @@ function masterTurn(state, prompt, toolResults) {
   if (toolResults.length > 0) return text('Step complete.')
   if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
   if (prompt.includes('cowork_route')) {
-    return tool('cowork_route', { intent: INTENT, brief: 'Review the work item, then merge it into main.', forceCreate: true })
+    return tool('cowork_route', { intent: INTENT, brief: 'Review the work item, then merge it into main.', forceCreate: true, title: 'Merge on main E2E topic', scope: 'Owns the merge-on-main E2E work' })
   }
   if (prompt.includes('cowork_checkout_merge')) return tool('cowork_checkout_merge', { workItemId: state.workItem.workItemId })
   return text('No scripted step matched this prompt.')
@@ -113,7 +113,7 @@ async function openProject(ctx, state) {
   await ctx.promptForTool(masterId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
   const routed = await ctx.promptForTool(
     masterId,
-    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: INTENT, brief: 'Review the work item, then merge it into main.', forceCreate: true })}`,
+    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: INTENT, brief: 'Review the work item, then merge it into main.', forceCreate: true, title: 'Merge on main E2E topic', scope: 'Owns the merge-on-main E2E work' })}`,
     'cowork_route',
   )
   const topicId = routed.payload?.topicId

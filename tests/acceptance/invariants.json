@@ -26,7 +26,7 @@
         "model"
       ],
       "status": "unverified",
-      "nextAction": "T3 已删除四条复现并在单元层证明：上一次路由不再复用、焦点只加分、无主题主语的短追问与缺画像的新建返回 route/profile-required。剩余证据缺口（新检查 route-profile-e2e 标 blocked）：route-delivery/master-chain 场景仍按旧调用（不带 title/scope）断言，按任务约束本阶段不改 tests/e2e/**；live 路由评测未在本机重跑（缺 DEEPSEEK_API_KEY），route-live-unrelated 保留上一次记录。下一步：更新两个 E2E 场景并重录 keyless 与 live 证据，再把本不变量改为 holds。",
+      "nextAction": "T3 已删除四条复现并在单元层证明：上一次路由不再复用、焦点只加分、无主题主语的短追问与缺画像的新建返回 route/profile-required；keyless e2e 在本 head 通过（route-delivery 覆盖画像与无关需求新建）。剩余证据缺口：本 head 的 record-lane release evidence 尚未重录（route-profile-e2e blocked），live 路由评测未在本机重跑（缺 DEEPSEEK_API_KEY），route-live-unrelated 保留上一次记录。下一步：重录 keyless/live 证据，再把本不变量改为 holds。",
       "checks": [
         {
           "id": "route-focus",
@@ -180,7 +180,7 @@
           "lane": "keyless-e2e",
           "env": "default",
           "state": "blocked",
-          "description": "T3 的画像规则（新建主题必须带 title/scope，无主语短追问返回 route/profile-required）还没有 keyless 场景：route-delivery 与 master-chain 仍按不带画像的旧调用断言，本阶段按任务约束不改 tests/e2e/**。退出条件：更新两个场景并新增针对 profile-required / 画像落盘的 keyless 检查。",
+          "description": "T3 的画像规则（新建主题必须带 title/scope，无主语短追问返回 route/profile-required）已由 route-delivery 的新检查覆盖，keyless e2e 在本 head 通过；本行保持 blocked 表示这个 head 的 release evidence 尚未重录（本阶段只跑 keyless e2e，不跑 record lane）。退出条件：在 record lane 重录 keyless/live 证据后删除本行或改为 passing。",
           "evidence": [],
           "source": "plan"
         },

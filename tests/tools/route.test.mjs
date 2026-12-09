@@ -350,6 +350,24 @@ test('creating without a title or scope fails with route/profile-required and cr
   })
 })
 
+test('invalid ownedPaths fails with topic/invalid-owned-paths and creates nothing', async () => {
+  await withRepo(async (repoPath) => {
+    await seedProject(repoPath, [])
+    const deps = fakeDeps()
+    const result = await routeTool(deps).execute({
+      intent: 'Start a billing export job',
+      title: 'Billing export',
+      scope: 'Owns the billing export',
+      ownedPaths: [''],
+    }, fakeExec('session-master', repoPath))
+
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, TOPIC_ERROR_CODES.topicInvalidOwnedPaths)
+    assert.equal(deps.createCalls.length, 0)
+    assert.equal(deps.promptCalls.length, 0)
+  })
+})
+
 test('a short follow-up with no subject fails with route/profile-required', async () => {
   await withRepo(async (repoPath) => {
     await seedProject(repoPath, [topic({ topicId: 'session-a', title: 'billing export' })], {

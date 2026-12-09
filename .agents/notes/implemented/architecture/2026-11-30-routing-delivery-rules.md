@@ -54,7 +54,7 @@ Class: architecture
 - 没有主语的短追问现在是错误而不是新主题。master 要么补上主语重试，要么显式传 `topicId` 继续某个主题；焦点主题不再是隐式兜底。
 - 本阶段没有 `needs_choice`，非显式路由的结果仍然直接投递；画像随交接更新与误投撤回由 V0.7 L4 承接。V0.7 L4 的路由器复用同一套阈值与画像规则。
 - 旧调用仍可以传超长标题，由 `routeCreateTitle` 按词边界截断；正常调用应传不超过 24 码点的标题。
-- 仓库里的 keyless E2E 场景尚未按新参数改写（`tests/e2e/**` 不在本阶段范围）。目录新增 `route-profile-e2e` 并标为 blocked，记录画像规则缺少 keyless 证据；旧场景的检查保留上一次记录。更新场景并重录 keyless/live 证据后，`INV-ROUTE-1` 才能改为 `holds`。
+- 仓库里的 keyless E2E 场景已按新参数改写：`cowork_route` 的创建调用补上 `title`/`scope`，`route-delivery` 断言标题与画像落盘、无关需求新建，`master-chain` 不再等待已删除的 `lastRouteTopicId`。keyless e2e 在本 head 通过。目录里的 `route-profile-e2e` 保持 blocked，只表示这个 head 的 release evidence 尚未重录；live 路由评测仍未重跑。重录 keyless/live 证据后，`INV-ROUTE-1` 才能改为 `holds`。
 
 ## Testing
 
@@ -63,4 +63,4 @@ Class: architecture
 - [A3] 焦点只给候选加 1 分，不单独复用，也不调用模型。用例在 tests/tools/route.test.mjs 与 tests/domains/routing/routing.test.mjs；负向控制 tests/acceptance/negative/route-focus.test.mjs。 — `tests`
 - [A4] 新建主题的标题原样来自 master，scope 与 ownedPaths 落盘并可被下一次结构化匹配使用。用例在 tests/tools/route.test.mjs；负向控制 tests/acceptance/negative/route-title.test.mjs 与 route-created-topic-profile.test.mjs。 — `tests`
 - [A5] 无主题主语的短追问不新建、不回落到焦点。用例在 tests/domains/routing/routing.test.mjs 的 profile-guard 块与 tests/tools/route.test.mjs。 — `tests`
-- [A6] 未覆盖：新增的 route-profile-e2e 在本阶段标 blocked（keyless 场景未改）；live 的 route-live-unrelated 未在本机重跑，缺 `DEEPSEEK_API_KEY`。 — `tests`
+- [A6] keyless E2E 已覆盖：route-delivery 的「route stores the master-supplied title」「route created topic keeps the master profile」「an unrelated intent creates a new topic」，以及 master-chain 的创建调用；本机 `npm run test:e2e` 通过。live 的 route-live-unrelated 未在本机重跑，缺 `DEEPSEEK_API_KEY`；route-profile-e2e 保持 blocked 指 release evidence 尚未重录。 — `tests`

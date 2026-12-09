@@ -41,8 +41,8 @@ const MUTATIONS = {
     description: 'The focus bonus is disabled, so a matched focus topic loses the extra point the check pins.',
     sites: [{
       file: 'src/domains/routing/routing.ts',
-      from: "  if (topic.topicId === focusTopicId && reasons.some((reason) => reason !== 'recency')) {",
-      to: '  if (false) {',
+      from: "    if (topic.topicId === focusTopicId && candidate.reasons.some((reason) => reason !== 'recency')) {",
+      to: '    if (false) {',
     }],
   },
   'route-last-route-misroute': {
@@ -64,7 +64,7 @@ const MUTATIONS = {
   'route-created-topic-profile': {
     description: 'A routed topic stores a placeholder scope, so the new profile is not usable for matching.',
     sites: [{
-      file: 'src/tools/route.ts',
+      file: 'src/tools/topic.ts',
       from: '    scope: input.scope,',
       to: "    scope: 'wrong',",
     }],

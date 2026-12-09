@@ -39,7 +39,7 @@ import { TOPIC_PRESET_ID } from '../platform/presets.js'
 import { ACTIVITY_MAX_EVENTS } from '../store/schema.js'
 import type { TopicRecordV2 } from '../store/schema.js'
 import type { CoworkToolDeps, ProjectRuntime } from '../platform/tool-runtime.js'
-import type { JsonValue } from '../platform/tool-model.js'
+import type { JsonValue, ToolFailure } from '../platform/tool-model.js'
 import {
   BRIEF_MAX_CHARS,
   archiveTopic,
@@ -197,7 +197,7 @@ async function recordAuthorizationRequest(input: {
 }
 
 /** One canonical topic created by `cowork_topic_create` or `cowork_route`. */
-function newTopicRecord(input: {
+export function newTopicRecord(input: {
   topicId: string
   title: string
   scope: string
@@ -235,7 +235,7 @@ function newTopicRecord(input: {
 }
 
 /** Normalize/validate `ownedPaths`: non-empty trimmed strings, first occurrence wins. */
-function ownedPathsOf(value: unknown): string[] | null {
+export function ownedPathsOf(value: unknown): string[] | null {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) return null
   const seen = new Set<string>()
@@ -249,6 +249,43 @@ function ownedPathsOf(value: unknown): string[] | null {
     paths.push(path)
   }
   return paths
+}
+
+/**
+ * Append one freshly created topic to the canonical index. A failed write means
+ * the session exists without its topic: archive it so no half topic is left
+ * behind, and return the failure with the cleanup result. `null` means the
+ * index write succeeded.
+ */
+export async function appendTopicToIndex(
+  opened: ProjectRuntime,
+  topic: TopicRecordV2,
+  sessionId: string,
+): Promise<ToolFailure | null> {
+  try {
+    await opened.store.mutateIndexDocument((document) => ({
+      ...document,
+      topics: [...document.topics, topic],
+    }))
+    return null
+  } catch (error) {
+    let archived = false
+    let archiveError: string | null = null
+    try {
+      await opened.slice.archiveSession(sessionId)
+      archived = true
+    } catch (cleanupError) {
+      archiveError = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+    }
+    const mapped = mapError(error)
+    return failure(mapped.error.code, mapped.error.message, {
+      ...(typeof mapped.error.details === 'object' && mapped.error.details !== null
+        ? (mapped.error.details as Record<string, unknown>)
+        : {}),
+      topicId: sessionId,
+      cleanup: { archived, error: archiveError },
+    })
+  }
 }
 
 /** The shared execute of `cowork_topic_create` and its deprecated alias. */
@@ -297,31 +334,8 @@ async function createTopic(args: Record<string, unknown>, exec: unknown, deps: C
       now,
     })
 
-    try {
-      await opened.store.mutateIndexDocument((document) => ({
-        ...document,
-        topics: [...document.topics, topic],
-      }))
-    } catch (error) {
-      // The session exists but the index does not: archive it so a failed
-      // creation leaves no half topic behind, and report the cleanup.
-      let archived = false
-      let archiveError: string | null = null
-      try {
-        await opened.slice.archiveSession(created.sessionId)
-        archived = true
-      } catch (cleanupError) {
-        archiveError = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-      }
-      const mapped = mapError(error)
-      return toJson(failure(mapped.error.code, mapped.error.message, {
-        ...(typeof mapped.error.details === 'object' && mapped.error.details !== null
-          ? (mapped.error.details as Record<string, unknown>)
-          : {}),
-        topicId: created.sessionId,
-        cleanup: { archived, error: archiveError },
-      }))
-    }
+    const persisted = await appendTopicToIndex(opened, topic, created.sessionId)
+    if (persisted !== null) return toJson(persisted)
 
     // Assignment is itself a 1:1 event: one master message and one topic card.
     await recordNoticeEvent(opened.store, buildActivityEvent({

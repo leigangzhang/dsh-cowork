@@ -32,7 +32,7 @@ export async function runHostRestart(ctx) {
     if (toolResults.length > 0) return text('Step complete.')
     if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
     if (prompt.includes('cowork_route')) {
-      return tool('cowork_route', { intent: INTENT, brief: 'Write one digest, then wait for the restart.', forceCreate: true })
+      return tool('cowork_route', { intent: INTENT, brief: 'Write one digest, then wait for the restart.', forceCreate: true, title: 'Host restart E2E topic', scope: 'Owns the host restart E2E work' })
     }
     if (prompt.includes('cowork_project_status')) return tool('cowork_project_status', {})
     return text('No scripted step matched this prompt.')
@@ -43,7 +43,7 @@ export async function runHostRestart(ctx) {
   await ctx.promptForTool(masterId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
   const routed = await ctx.promptForTool(
     masterId,
-    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: INTENT, brief: 'Write one digest, then wait for the restart.', forceCreate: true })}`,
+    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: INTENT, brief: 'Write one digest, then wait for the restart.', forceCreate: true, title: 'Host restart E2E topic', scope: 'Owns the host restart E2E work' })}`,
     'cowork_route',
   )
   const topicId = routed.payload?.topicId

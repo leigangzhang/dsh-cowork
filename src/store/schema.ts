@@ -331,16 +331,22 @@ function normalizeThreadV1(thread: unknown): unknown {
   }
 }
 
-/** Schema problems of a v1 project index document. */
-export function projectIndexV1Problems(index: unknown): string[] {
-  if (!isRecord(index)) return ['index must be a JSON object']
+/** The envelope fields every project index version shares. */
+function indexEnvelopeProblems(index: Record<string, unknown>, version: number): string[] {
   const problems: string[] = []
-  if (index.version !== INDEX_VERSION_V1) problems.push(`index.version must be ${INDEX_VERSION_V1}`)
+  if (index.version !== version) problems.push(`index.version must be ${version}`)
   if (!isNonEmptyString(index.projectId)) problems.push('index.projectId must be a non-empty string')
   if (!isNonEmptyString(index.masterSessionId)) {
     problems.push('index.masterSessionId must be a non-empty string')
   }
   if (!isIsoDate(index.createdAt)) problems.push('index.createdAt must be an ISO 8601 timestamp')
+  return problems
+}
+
+/** Schema problems of a v1 project index document. */
+export function projectIndexV1Problems(index: unknown): string[] {
+  if (!isRecord(index)) return ['index must be a JSON object']
+  const problems = indexEnvelopeProblems(index, INDEX_VERSION_V1)
   if (!Array.isArray(index.threads)) {
     problems.push('index.threads must be an array')
   } else {
@@ -460,13 +466,7 @@ function normalizeTopicV2(topic: unknown): unknown {
 /** Schema problems of a v2 project index document. */
 export function projectIndexV2Problems(index: unknown): string[] {
   if (!isRecord(index)) return ['index must be a JSON object']
-  const problems: string[] = []
-  if (index.version !== INDEX_VERSION_V2) problems.push(`index.version must be ${INDEX_VERSION_V2}`)
-  if (!isNonEmptyString(index.projectId)) problems.push('index.projectId must be a non-empty string')
-  if (!isNonEmptyString(index.masterSessionId)) {
-    problems.push('index.masterSessionId must be a non-empty string')
-  }
-  if (!isIsoDate(index.createdAt)) problems.push('index.createdAt must be an ISO 8601 timestamp')
+  const problems = indexEnvelopeProblems(index, INDEX_VERSION_V2)
   // Absent is legal (older v2 documents predate the routing target); a present
   // value must be null or a non-empty id. Anything else fails closed.
   if (

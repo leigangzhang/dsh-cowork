@@ -73,7 +73,7 @@ function inboxKindChecks(ctx, results) {
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runTopicPanel(ctx) {
   let topicResolveArgs = null
-  let routeArgs = { intent: TOPIC_INTENT, brief: TOPIC_BRIEF }
+  let routeArgs = { intent: TOPIC_INTENT, brief: TOPIC_BRIEF, title: 'Panel E2E topic', scope: 'Owns the panel E2E work' }
   ctx.model.setHandler(({ role, prompt, toolResults }) => {
     if (role === 'topic') {
       if (toolResults.length > 0) return text('Step complete.')
@@ -134,7 +134,7 @@ export async function runTopicPanel(ctx) {
   await ctx.promptForTool(masterId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
   const routed = await ctx.promptForTool(
     masterId,
-    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: TOPIC_INTENT, brief: TOPIC_BRIEF })}`,
+    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: TOPIC_INTENT, brief: TOPIC_BRIEF, title: 'Panel E2E topic', scope: 'Owns the panel E2E work' })}`,
     'cowork_route',
   )
   const topicId = routed.payload?.topicId
@@ -280,6 +280,8 @@ export async function runTopicPanel(ctx) {
     intent: 'Follow up after the resolved panel topic',
     topicId,
     brief: 'Resolved follow-up brief.',
+    title: 'Resolved follow-up topic',
+    scope: 'Owns the resolved follow-up work',
   }
   const followUp = await ctx.promptForTool(
     masterId,

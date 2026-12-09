@@ -34,7 +34,7 @@ function masterTurn(prompt, toolResults) {
   if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
   if (prompt.includes('cowork_project_status')) return tool('cowork_project_status', {})
   if (prompt.includes('cowork_route')) {
-    return tool('cowork_route', { intent: INTENT, brief: BRIEF, forceCreate: true })
+    return tool('cowork_route', { intent: INTENT, brief: BRIEF, forceCreate: true, title: 'First use E2E topic', scope: 'Owns the first use E2E work' })
   }
   return text('No scripted step matched this prompt.')
 }
@@ -285,7 +285,7 @@ export async function runFirstUse(ctx) {
 
   const routed = await ctx.promptForTool(
     masterId,
-    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: INTENT, brief: BRIEF, forceCreate: true })}`,
+    `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({ intent: INTENT, brief: BRIEF, forceCreate: true, title: 'First use E2E topic', scope: 'Owns the first use E2E work' })}`,
     'cowork_route',
   )
   const topicId = routed.payload?.topicId

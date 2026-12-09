@@ -242,12 +242,21 @@ function hasNewTopicSignal(intent: string): boolean {
  * "继续 写部署脚本" and "fix the router" do.
  */
 function hasRouteSubject(intent: string): boolean {
+  return hasSubjectToken(stripFollowUpWords(intent))
+}
+
+/** Remove new-topic signals and subjectless follow-up phrases from an intent. */
+function stripFollowUpWords(intent: string): string {
   let rest = intent.toLowerCase()
   const phrases = [...ROUTE_NEW_TOPIC_SIGNALS, ...ROUTE_FOLLOW_UP_PHRASES]
     .sort((left, right) => right.length - left.length)
   for (const phrase of phrases) rest = rest.replaceAll(phrase, ' ')
-  const fillers: ReadonlySet<string> = new Set(ROUTE_FOLLOW_UP_WORDS)
+  return rest
+}
 
+/** Whether a stripped intent still contains a two-character subject token. */
+function hasSubjectToken(rest: string): boolean {
+  const fillers: ReadonlySet<string> = new Set(ROUTE_FOLLOW_UP_WORDS)
   let ascii = ''
   let cjkRun = 0
   for (let i = 0; i <= rest.length; i += 1) {
@@ -280,7 +289,6 @@ function scoreTopic(
   intentText: string,
   intentTokens: ReadonlySet<string>,
   nowMs: number,
-  focusTopicId: string | null,
 ): RouteCandidate {
   const reasons: string[] = []
   let score = 0
@@ -329,13 +337,6 @@ function scoreTopic(
     reasons.push('recency')
   }
 
-  // Focus is a bonus, never a candidate: it only lifts a topic layer 2 already
-  // matched, so an unrelated intent still finds nothing.
-  if (topic.topicId === focusTopicId && reasons.some((reason) => reason !== 'recency')) {
-    score += FOCUS_BONUS
-    reasons.push('focus')
-  }
-
   return { topicId: topic.topicId, title: topic.title, score, reasons }
 }
 
@@ -356,7 +357,13 @@ function rankCandidates(
   const scored: RouteCandidate[] = []
   for (const topic of topics) {
     if (topic.status === 'resolved') continue
-    const candidate = scoreTopic(topic, intentText, intentTokens, nowMs, focusTopicId)
+    const candidate = scoreTopic(topic, intentText, intentTokens, nowMs)
+    // Focus is a bonus, never a candidate: it only lifts a topic layer 2 has
+    // already matched, so an unrelated intent still finds nothing.
+    if (topic.topicId === focusTopicId && candidate.reasons.some((reason) => reason !== 'recency')) {
+      candidate.score += FOCUS_BONUS
+      candidate.reasons.push('focus')
+    }
     if (candidate.reasons.some((reason) => reason !== 'recency' && reason !== 'focus')) scored.push(candidate)
   }
   scored.sort((left, right) => {
