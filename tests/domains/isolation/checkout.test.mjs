@@ -28,7 +28,7 @@ import {
 // specifiers, which Node's type stripping does not retry as `.ts`; this test
 // installs the same small resolve hook the other tool tests use.
 
-const { registerCheckoutTools, serializeMerge } = await import('../../../src/tools/isolation.ts')
+const { registerCheckoutTools } = await import('../../../src/tools/isolation.ts')
 const { ProjectStore } = await import('../../../src/store/project-store.ts')
 
 /** A real temporary repository root; cleanup is registered on the test. */
@@ -1129,37 +1129,4 @@ test('the merge tool is master only', async (t) => {
 
   assert.equal(result.ok, false)
   assert.equal(result.error.code, 'role/forbidden')
-})
-
-test('serializeMerge runs merges in order and survives a rejected operation', async () => {
-  const order = []
-  let releaseFirst
-  const firstGate = new Promise((resolve) => { releaseFirst = resolve })
-
-  const first = serializeMerge(async () => {
-    order.push('first:start')
-    await firstGate
-    order.push('first:end')
-    return 'first'
-  })
-  await Promise.resolve()
-  const second = serializeMerge(async () => {
-    order.push('second:start')
-    return 'second'
-  })
-  await Promise.resolve()
-  await Promise.resolve()
-  assert.deepEqual(order, ['first:start'], 'the second merge waits for the first')
-
-  releaseFirst()
-  assert.equal(await first, 'first')
-  assert.equal(await second, 'second')
-  assert.deepEqual(order, ['first:start', 'first:end', 'second:start'])
-
-  // A rejected merge does not poison the queue.
-  await assert.rejects(
-    serializeMerge(async () => { throw new Error('merge refused') }),
-    /merge refused/,
-  )
-  assert.equal(await serializeMerge(async () => 'after-failure'), 'after-failure')
 })

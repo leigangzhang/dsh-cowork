@@ -158,7 +158,6 @@
     "ROUTE_THRESHOLD",
     "ROUTING_MODEL_ERROR_MAX_CHARS",
     "ROUTING_MODEL_PROMPT_MAX_CHARS",
-    "serializeMerge",
     "shortTopicId",
     "splitLines",
     "STATUS_ACTIVITY_LIMIT",
