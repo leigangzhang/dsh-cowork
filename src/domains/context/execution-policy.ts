@@ -42,10 +42,8 @@ export interface DelegatedHeaderFacts {
 /**
  * Whether one public session header marks a delegated member.
  *
- * `origin: 'subagent'` is set for delegated sessions and `delegationDepth`
- * counts the hops; either field marks the session. A session with neither is a
- * normal top-level session and is never treated as a member. The two fields are
- * the same public facts the read-only-member rule reads, so one helper owns the
+ * `origin: 'subagent'` or a positive `delegationDepth` marks the session; a
+ * header with neither is a normal top-level session. One helper owns the
  * decision for the guard and the approval tool.
  */
 export function isDelegatedSessionHeader(header: DelegatedHeaderFacts | undefined): boolean {
@@ -576,11 +574,9 @@ type CommandFindingRule = readonly [
 ]
 
 /**
- * The command rules in reporting order.
- *
- * A command that matches several rules reports the most consequential one: the
- * approval ledger and credentials first, then destructive filesystem and
- * service operations, then host control, then merge and history operations.
+ * The command rules in reporting order: a command that matches several rules
+ * reports the most consequential one, from the approval ledger and credentials
+ * to host control and then merge or history operations.
  */
 const COMMAND_FINDING_RULES: readonly CommandFindingRule[] = Object.freeze([
   ['approval-ledger', (segments) => segments.some(touchesApprovalLedger)],
@@ -616,9 +612,8 @@ function filePathFinding(toolName: string, args: unknown): SupervisedFinding | n
  * The hard refusal one call would trigger in a supervised session, or `null`.
  *
  * Only a `【执行】` session or a delegated member is supervised; every other
- * session passes unchanged, so the dispatcher and the user keep their own
- * powers. The file tools are judged on their path, the shell on its command
- * text; the rule table owns the ordered findings and their predicates.
+ * session passes unchanged. File tools are judged on their path, the shell on
+ * its command text, and the rule table owns the ordered predicates.
  */
 export function supervisedFindingOf(
   toolName: string,
