@@ -13,7 +13,7 @@ Class: architecture
 - **自相矛盾的要求造成噪音（H9、L10）。** `TOPIC_PERSONA` 同时要求「用 `cowork_topic_report` 报告进度」和「完成或阻塞时必须调用 `cowork_handoff`」。两者都会写 `topic-reported`，所以每次交付产生两条几乎相同的记录。
 - **描述过时的规则。** `MASTER_PERSONA` 写着「never merges into main」，`TOPIC_PERSONA` 写着「自己请求独立评审」；R4、R9 落地后，这些句子会直接误导模型。现在没有任何检查能发现这类过时。
 
-对应的不变量是 `INV-COMM-1`（系统不承诺它做不到的事）和 `INV-NOISE-1`（一次交付只产生一条进度记录），见[验证框架](../testing/2026-11-30-invariant-first-verification.md)。
+对应的不变量是 `INV-COMM-1`（系统不承诺它做不到的事）和 `INV-NOISE-1`（一次交付只产生一条进度记录），见[验证框架](../../implemented/testing/2026-12-01-verification-contract.md)。
 
 ## Proposal
 
@@ -58,7 +58,7 @@ Class: architecture
 - [A2] 在每一种能力组合下，承诺守卫断言：能力为假时绑定短语不出现；预设点名的工具都挂载在对应角色上；没有一个事件被两条语句同时要求上报。每条规则都有一个合成反例证明守卫会失败 — `tests`
 - [A3] master 的 `cowork:status` 提示段内容与夹具项目的实际状态一致；快照未变时，提示段内容在两轮之间逐字节相同 — `tests`
 - [A4] 一次交付只产生一条 `topic-reported` 活动：先 report、后 handoff 摘要相同时，两者被合并 — `tests`
-- [A5] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-COMM-1` 和 `INV-NOISE-1` 由 `violated` 转为 `holds`；`INV-COMM-1` 的 live 回放观察（master 不承诺回头同步、数量陈述与状态段一致）记入发版记录 — `tests`
+- [A5] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-COMM-1` 和 `INV-NOISE-1` 由 `violated` 转为 `holds`；`INV-COMM-1` 的 live 回放观察（master 不承诺回头同步、数量陈述与状态段一致）记入发版记录 — `tests`
 
 ## Risks
 
