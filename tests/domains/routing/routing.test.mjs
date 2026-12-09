@@ -435,6 +435,7 @@ test('the Config schema defaults match PLAN-V0.2 §5.10', () => {
     timeoutMs: 2_000,
     maxTokens: 256,
   })
+  assert.equal(parsed.merge.lockWaitMs, 120_000, 'a merge waits two minutes for the cross-process lock by default')
 })
 
 test('the Config schema keeps explicit values and fills nested defaults', () => {
@@ -466,6 +467,8 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
     // M10.1: the isolation and reviewer settings carry their own defaults.
     isolation: { provider: 'clone' },
     reviewer: { reclaim: 'after-verdict' },
+    // V0.6 T2: a merge waits two minutes for the cross-process lock.
+    merge: { lockWaitMs: 120_000 },
     // V0.5 K5: the default caps are 300k/400k and the second pair is
     // 450k/500k; only the 【执行】 title marker selects the second pair, and
     // the stage id is separate.

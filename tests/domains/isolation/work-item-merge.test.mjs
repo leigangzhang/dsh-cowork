@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import '../../support/ts-hook.mjs'
 
 /**
@@ -15,7 +17,8 @@ import '../../support/ts-hook.mjs'
  * `work-item-create.test.mjs`.
  */
 const { nodeGitRunner } = await import('../../../src/domains/isolation/checkout.ts')
-const { registerCheckoutTools, registerWorkItemTools } = await import('../../../src/tools/isolation.ts')
+const isolationTools = await import('../../../src/tools/isolation.ts')
+const { registerCheckoutTools, registerWorkItemTools } = isolationTools
 const { ProjectStore } = await import('../../../src/store/project-store.ts')
 const {
   buildReviewRequestRecord,
@@ -921,4 +924,270 @@ test('a dirty legacy thread clone is refused without merging or changing the ind
   assert.equal(existsSync(join(clonePath, 'legacy.ts')), true, 'the clone keeps the uncommitted work')
   const index = await store.readIndex()
   assert.equal(index.threads[0].status, 'done', 'the index is unchanged')
+})
+
+
+// --- the cross-process merge lock (R5, v0.6/T2) --------------------------------
+
+/** The pid record of the merge lock: `merge.lock` plus the primitive's `.lock`. */
+function mergeLockRecord(repo) {
+  return join(repo, '.dsh-cowork', 'merge.lock.lock')
+}
+
+/** The two-child harness that runs one merge per OS process. */
+const MERGE_CHILD = fileURLToPath(new URL('../../support/merge-child.mjs', import.meta.url))
+
+/**
+ * Start one merge in its own process and wait until it is ready to contend.
+ * The child blocks on stdin after registering the tool, so the caller releases
+ * two children at the same instant.
+ */
+function spawnMergeChild(t, repo, extraArgs = []) {
+  const child = spawn(process.execPath, [MERGE_CHILD, repo, 'wi-1', ...extraArgs], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  })
+  const exited = once(child, 'exit')
+  let stdout = ''
+  let stderr = ''
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+  const ready = new Promise((resolve, reject) => {
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+      if (stdout.includes('READY')) resolve()
+    })
+    child.on('error', reject)
+    child.on('exit', (code) => {
+      if (!stdout.includes('READY')) reject(new Error(`merge child exited before READY (${String(code)}): ${stderr}`))
+    })
+  })
+  return {
+    async start() {
+      await ready
+      child.stdin.write('go\n')
+    },
+    async result() {
+      await ready
+      const [code, signal] = await exited
+      assert.equal(code, 0, `merge child failed (${String(signal)}): ${stderr}`)
+      const line = stdout.split('\n').find((entry) => entry.startsWith('RESULT '))
+      assert.ok(line !== undefined, `merge child printed no RESULT line: ${stdout}\n${stderr}`)
+      return JSON.parse(line.slice('RESULT '.length))
+    },
+  }
+}
+
+/** The lock primitive the tool uses, resolved for a child process. */
+const ATOMIC_WRITE_URL = import.meta.resolve('@deepseek-ai/dsh-atomic-write')
+
+/**
+ * A separate node process that holds the merge lock through the same primitive
+ * until it reads a command: `release`, or `commit` to first write a commit on
+ * the repository's checked-out branch (standing in for another merge's state).
+ */
+const LOCK_HOLDER_SOURCE = `
+const [url, lockFile, repo] = process.argv.slice(1)
+const { withFileLock } = await import(url)
+const { execFileSync } = await import('node:child_process')
+await withFileLock(lockFile, async () => {
+  process.stdout.write('held\\n')
+  const command = await new Promise((resolve) => process.stdin.once('data', (data) => resolve(String(data).trim())))
+  if (command === 'commit') execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'holder state'], { cwd: repo })
+}, { waitMs: 5000 })
+process.stdin.pause()
+`
+
+/** Spawn a lock holder and resolve once it holds the merge lock. */
+async function spawnLockHolder(t, repo) {
+  const child = spawn(
+    process.execPath,
+    ['--input-type=module', '-e', LOCK_HOLDER_SOURCE, ATOMIC_WRITE_URL, join(repo, '.dsh-cowork', 'merge.lock'), repo],
+    { stdio: ['pipe', 'pipe', 'inherit'] },
+  )
+  const exited = once(child, 'exit')
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  })
+  let output = ''
+  for await (const chunk of child.stdout) {
+    output += String(chunk)
+    if (output.includes('held')) break
+  }
+  assert.match(output, /held/, 'the holder acquired the merge lock')
+  return {
+    pid: child.pid,
+    async finish(command) {
+      child.stdin.write(`${command}\n`)
+      const [code] = await exited
+      assert.equal(code, 0, 'the holder released the lock and exited cleanly')
+    },
+    async kill() {
+      child.kill('SIGKILL')
+      await exited
+    },
+  }
+}
+
+/** Track whether a promise settled, without awaiting it. */
+function track(promise) {
+  const state = { settled: false, promise }
+  promise.then(() => { state.settled = true }, () => { state.settled = true })
+  return state
+}
+
+/** Wait a fixed time; used only to prove that a merge has NOT progressed. */
+function pause(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+test('two real processes merging one work item at the same time run one at a time', async (t) => {
+  const { repo, base, clone } = await seedMergeableProject(t)
+  // The first merge parks in this hook while it writes its commit, so the two
+  // processes are demonstrably inside the merge at the same time without a lock.
+  writeFileSync(join(repo, '.git', 'hooks', 'pre-merge-commit'), '#!/bin/sh\nsleep 0.4\n')
+  chmodSync(join(repo, '.git', 'hooks', 'pre-merge-commit'), 0o755)
+
+  const first = spawnMergeChild(t, repo)
+  const second = spawnMergeChild(t, repo)
+  await Promise.all([first.start(), second.start()])
+  const results = await Promise.all([first.result(), second.result()])
+
+  const merged = results.filter((result) => result.ok)
+  const refused = results.filter((result) => !result.ok)
+  assert.equal(merged.length, 1, JSON.stringify(results))
+  assert.equal(refused.length, 1, JSON.stringify(results))
+  assert.equal(refused[0].error.code, 'workitem/not-ready', 'the second process saw the first merge\'s state')
+  assert.equal(gitSync(repo, ['rev-list', '--merges', '--count', `HEAD`]), '1', 'exactly one merge commit')
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD^1']), base)
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD^2']), clone.head)
+  assert.equal(existsSync(mergeLockRecord(repo)), false, 'the last merge released the lock')
+})
+
+test('the in-process serializeMerge queue is gone; merges serialize on the cross-process lock', () => {
+  assert.equal('serializeMerge' in isolationTools, false)
+})
+
+test('a merge waits for another process holding the merge lock and starts after its state is written', async (t) => {
+  const { repo, base, clone } = await seedMergeableProject(t)
+  const { deps } = toolDeps()
+  const tools = registerToolSet(deps)
+  const holder = await spawnLockHolder(t, repo)
+
+  const merge = track(tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo)))
+  await pause(400)
+
+  assert.equal(merge.settled, false, 'the merge waits while another process holds the lock')
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD']), base, 'the repository is untouched while waiting')
+  assert.equal(readFileSync(mergeLockRecord(repo), 'utf8'), `${holder.pid}\n`)
+
+  await holder.finish('commit')
+  const result = await merge.promise
+
+  assert.equal(result.ok, true, JSON.stringify(result))
+  const holderCommit = gitSync(repo, ['log', '--format=%H', '--grep=holder state', '-n', '1'])
+  assert.notEqual(holderCommit, '')
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD^1']), holderCommit, 'the merge started on top of the holder state')
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD^2']), clone.head)
+  assert.equal(existsSync(mergeLockRecord(repo)), false, 'the merge released its lock')
+})
+
+test('a merge held off past its wait returns checkout/merge-busy with the holder pid', async (t) => {
+  const { repo, base, clone, store } = await seedMergeableProject(t)
+  const { deps } = toolDeps({ extra: { mergeLockWaitMs: 150 } })
+  const tools = registerToolSet(deps)
+  const holder = await spawnLockHolder(t, repo)
+
+  const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
+
+  // This message is the mutation control's declared fragment: it fires on the
+  // first assertion, before any timing-sensitive observation, and its absence
+  // under the mutation would mean the merge ran while a live process held the lock.
+  assert.equal(result.ok, false, 'a held-off merge must not run while a live process holds the merge lock')
+  assert.equal(result.error.code, 'checkout/merge-busy')
+  assert.deepEqual(result.error.details, {
+    repoPath: repo,
+    lockPath: mergeLockRecord(repo),
+    holderPid: holder.pid,
+    waitMs: 150,
+  })
+  assert.match(result.error.message, new RegExp(`pid ${holder.pid}`))
+  assert.match(result.error.message, /retry/i)
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD']), base, 'nothing was merged')
+  assert.equal(existsSync(clone.path), true)
+  assert.equal((await store.readIndexDocument()).workItems[0].status, 'reviewing')
+
+  // The refusal does not poison the lock: once the holder is done, the merge runs.
+  await holder.finish('release')
+  const retried = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
+  assert.equal(retried.ok, true, JSON.stringify(retried))
+})
+
+test('a merge takes over the lock of a process killed while holding it', async (t) => {
+  const { repo } = await seedMergeableProject(t)
+  const { deps } = toolDeps({ extra: { mergeLockWaitMs: 5000 } })
+  const tools = registerToolSet(deps)
+  const holder = await spawnLockHolder(t, repo)
+  await holder.kill()
+  assert.equal(readFileSync(mergeLockRecord(repo), 'utf8'), `${holder.pid}\n`, 'the killed holder left its record behind')
+
+  const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
+
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(existsSync(join(repo, 'work.ts')), true)
+  assert.equal(existsSync(mergeLockRecord(repo)), false)
+})
+
+test('a lock record left by an exited process is taken over at once', async (t) => {
+  const { repo } = await seedMergeableProject(t)
+  const exited = spawnSync(process.execPath, ['-e', ''])
+  assert.equal(exited.status, 0)
+  writeFileSync(mergeLockRecord(repo), `${exited.pid}\n`)
+  const { deps } = toolDeps({ extra: { mergeLockWaitMs: 5000 } })
+  const tools = registerToolSet(deps)
+
+  const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
+
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(existsSync(mergeLockRecord(repo)), false)
+})
+
+test('an incomplete lock record is never taken over and is reported without a holder pid', async (t) => {
+  const { repo, base } = await seedMergeableProject(t)
+  writeFileSync(mergeLockRecord(repo), '')
+  const { deps } = toolDeps({ extra: { mergeLockWaitMs: 100 } })
+  const tools = registerToolSet(deps)
+
+  const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
+
+  assert.equal(result.ok, false, 'an unproven lock record must keep the merge refused')
+  assert.equal(result.error.code, 'checkout/merge-busy')
+  assert.equal(result.error.details.holderPid, null)
+  assert.equal(gitSync(repo, ['rev-parse', 'HEAD']), base)
+  assert.equal(readFileSync(mergeLockRecord(repo), 'utf8'), '', 'the unproven lock is left for its owner or an operator')
+})
+
+test('the protected-branch precondition is checked inside the merge lock', async (t) => {
+  const { repo } = await seedMergeableProject(t)
+  const mainBefore = gitSync(repo, ['rev-parse', 'main'])
+  const { deps } = toolDeps()
+  const tools = registerToolSet(deps)
+  const holder = await spawnLockHolder(t, repo)
+
+  const merge = track(tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo)))
+  await pause(200)
+  assert.equal(merge.settled, false)
+  // While the merge waits, the repository moves to a protected branch.
+  gitSync(repo, ['checkout', '-q', 'main'])
+  await holder.finish('release')
+  const result = await merge.promise
+
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'checkout/protected-branch')
+  assert.equal(gitSync(repo, ['rev-parse', 'main']), mainBefore, 'main is unchanged')
+  assert.equal(existsSync(join(repo, 'work.ts')), false)
+  assert.equal(existsSync(mergeLockRecord(repo)), false)
 })

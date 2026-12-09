@@ -112,6 +112,8 @@ export interface CoworkToolDeps {
   isolationProvider?: string
   /** Reviewer reclaim mode; defaults to {@link DEFAULT_REVIEWER_RECLAIM}. */
   reviewerReclaim?: string
+  /** How long one merge waits for the cross-process merge lock; config `merge.lockWaitMs`. */
+  mergeLockWaitMs?: number
   /** Third-layer model routing settings (M9.2). */
   routing?: RoutingSettings
   /** Host LLM port for the third routing layer; absent means "unavailable". */

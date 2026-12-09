@@ -413,6 +413,7 @@ export function apply(ctx: Context, config: Config): void {
     idleAfterMs: settings.idleAfterMs,
     isolationProvider: settings.isolation.provider,
     reviewerReclaim: settings.reviewer.reclaim,
+    mergeLockWaitMs: settings.merge.lockWaitMs,
     routing: settings.routing,
     // M9.3b: the only host LLM entry point. Missing services leave the third
     // layer on its structured fallback; they never fail a route.

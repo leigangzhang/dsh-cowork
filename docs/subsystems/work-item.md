@@ -17,6 +17,7 @@
 - `cowork_work_item_create`（[src/tools/isolation.ts](../../src/tools/isolation.ts)）走 [src/domains/isolation/work-item.ts](../../src/domains/isolation/work-item.ts) 的创建流程：解析目标路径、检出分支、写 clone、最后写索引记录；任何一步失败都不留下半条记录。
 - 合并前先过 `mergeGate`（[src/domains/review/review-request.ts](../../src/domains/review/review-request.ts)）：评审请求必须是 `pass`，被审范围必须对应当前工作项，`baseCommit` 必须仍是仓库 HEAD 的祖先，工作项必须处于 `reviewing`，clone 必须干净。任一条件不满足就返回稳定错误码，不做任何 git 写。
 - `cowork_checkout_merge` 把工作项分支合入当前检出的工作树，并拒绝受保护的默认分支；**从不合入 main**。默认分支由人工关闭。
+- 整个合并（分支探测、受保护分支检查、合并门禁、`git merge`、状态写入与清理）持有跨进程文件锁 `<repo>/.dsh-cowork/merge.lock`，持锁 pid 记在同级 `merge.lock.lock`；获取顺序固定为「合并锁 → store 写锁」，任何路径都不反过来。另一进程持锁时最多等待 `merge.lockWaitMs`（[src/app/config.ts](../../src/app/config.ts)，默认 120000 ms）；超时返回 `checkout/merge-busy`，details 带 `repoPath`、`lockPath`、`holderPid`（记录不可读时为 null）与 `waitMs`。只在持锁进程已不存在（`ESRCH`）时接管；pid 只在本机有效，跨主机或跨 PID 命名空间不受保护，记录指向一个存活但并未合并的进程时要等到上限后人工删除 `merge.lock.lock`。
 - 合并成功后工作项转 `merged`，活动流记 `work-item-merged`；失败按错误类型留在原状态，可重试。
 
 ## 接线与边界

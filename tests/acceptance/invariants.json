@@ -1274,7 +1274,7 @@
         "cross-process"
       ],
       "status": "unverified",
-      "nextAction": "V6 已在 e2e-work 变体上补出冲突保留现场的真实宿主检查（merge-conflict-e2e）；merge-cross-process 依赖 v0.6/T2 的跨进程合并锁或宿主级项目锁（KI-26），merge-protected、merge-gate 与 merge-conflict 仍证明单进程保护。",
+      "nextAction": "跨进程文件锁已在单元层证明（merge-cross-process-lock：两个真实子进程互斥、SIGKILL 接管、checkout/merge-busy）；剩余的是跨主机/跨 PID 命名空间，两个真实宿主共享仓库仍无法在不改产品的前提下稳定构造（项目索引只有一个 masterSessionId，第二个宿主须 takeOver 才能通过 master 门禁），由 v0.7/L7 的每主题克隆与 MergeHost 承接，merge-cross-process 保持 blocked。merge-protected、merge-gate、merge-conflict 与 merge-conflict-e2e 仍证明单进程与冲突保护。",
       "checks": [
         {
           "id": "merge-protected",
@@ -1344,11 +1344,33 @@
           "source": "plan"
         },
         {
+          "id": "merge-cross-process-lock",
+          "lane": "unit",
+          "env": "unit-integration",
+          "state": "passing",
+          "description": "合并全程持有跨进程合并锁 .dsh-cowork/merge.lock：两个真实进程并发合并同一仓库时一个先完成、另一个看到它的状态；持锁者未完成时合并等待，等待超时返回 checkout/merge-busy 并带 holderPid、lockPath、waitMs；持锁进程被 SIGKILL 或记录指向已退出进程时接管；记录不完整时既不接管也不误报 pid；受保护分支在锁内检查（R5，PLAN-V0.6 §7 T2）。",
+          "evidence": [
+            "tests/domains/isolation/work-item-merge.test.mjs#two real processes merging one work item at the same time run one at a time",
+            "tests/domains/isolation/work-item-merge.test.mjs#a merge waits for another process holding the merge lock and starts after its state is written",
+            "tests/domains/isolation/work-item-merge.test.mjs#a merge held off past its wait returns checkout/merge-busy with the holder pid",
+            "tests/domains/isolation/work-item-merge.test.mjs#a merge takes over the lock of a process killed while holding it",
+            "tests/domains/isolation/work-item-merge.test.mjs#a lock record left by an exited process is taken over at once",
+            "tests/domains/isolation/work-item-merge.test.mjs#an incomplete lock record is never taken over and is reported without a holder pid",
+            "tests/domains/isolation/work-item-merge.test.mjs#the protected-branch precondition is checked inside the merge lock"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "锁原语被绕过，合并直接运行：另一进程持锁时等待用例看到合并立即开始、超时用例成功、SIGKILL 记录不再被清理。",
+            "expectedFailure": "a held-off merge must not run while a live process holds the merge lock"
+          },
+          "source": "plan"
+        },
+        {
           "id": "merge-cross-process",
           "lane": "keyless-e2e",
           "env": "default",
           "state": "blocked",
-          "description": "两个进程同时合并同一仓库时 main 保持一致（KI-26）。V6 无法在不改产品的前提下稳定构造：项目索引只记录一个 masterSessionId，第二个真实宿主的会话必须先 takeOver 才能通过 master 门禁，而 takeOver 会让第一个宿主失去合并权限；两个并发宿主也不能共享同一 DSH_HOME。退出条件：R5 提供跨进程合并队列或宿主级项目锁，并让两个真实宿主可同时作为合并方；届时新增 keyless-e2e 检查并删除本行。",
+          "description": "两个宿主进程同时合并同一仓库时 main 保持一致（KI-26 剩余的跨主机部分）。跨进程文件锁已由 merge-cross-process-lock 在单元层证明；真实双宿主仍无法在不改产品的前提下稳定构造：项目索引只记录一个 masterSessionId，第二个真实宿主的会话必须先 takeOver 才能通过 master 门禁，而 takeOver 会让第一个宿主失去合并权限；两个并发宿主也不能共享同一 DSH_HOME。退出条件改为 V0.7 L7 的双宿主场景：L7 给每个主题一个克隆并把合并交给 MergeHost，届时用两个真实宿主共享仓库构造 keyless-e2e 检查并删除本行。",
           "evidence": [],
           "source": "ki",
           "ki": "KI-26"
