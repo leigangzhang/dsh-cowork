@@ -1519,6 +1519,23 @@
       }
     },
     {
+      "id": "artifact-reply-in-thread",
+      "invariant": "INV-COMM-2",
+      "lane": "seam",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/acceptance/seams/artifact-reply.test.mjs#a user reply inside an existing thread is delivered and answered with any id of that thread",
+        "tests/acceptance/seams/artifact-reply.test.mjs#a reply naming a thread outside the in-flight batch is refused"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "a reply id inside the thread must be accepted",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/artifact-reply-in-thread.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
       "id": "artifact-reply-live",
       "invariant": "INV-COMM-2",
       "lane": "live",
@@ -1933,19 +1950,6 @@
       "detail": "master prompt promises \"verdicts still arrive as messages\""
     },
     {
-      "id": "artifact-reply-in-thread",
-      "invariant": "INV-COMM-2",
-      "lane": "seam",
-      "env": "unit-store",
-      "evidence": [
-        "tests/acceptance/seams/artifact-reply.test.mjs#a reply inside a thread is dispatched under an id the reply tool refuses, and the batch fails"
-      ],
-      "expectedFailure": "artifact/reply-missing",
-      "passed": true,
-      "matched": true,
-      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
-    },
-    {
       "id": "role-tool-isolation",
       "invariant": "INV-COST-1",
       "lane": "transcript",
@@ -2143,8 +2147,8 @@
   "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 1,
-      "violated": 11,
+      "holds": 2,
+      "violated": 10,
       "unverified": 2
     },
     "bySeverity": {
@@ -2154,8 +2158,8 @@
         "unverified": 1
       },
       "high": {
-        "holds": 0,
-        "violated": 7,
+        "holds": 1,
+        "violated": 6,
         "unverified": 0
       },
       "medium": {

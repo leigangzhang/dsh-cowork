@@ -359,40 +359,71 @@ function replyInputOf(args: { readonly artifactId: string; readonly commentIds?:
   return { artifactId, body, commentIds }
 }
 
-/** The first reply id that is not a root thread, or null. */
-function unknownRootId(commentIds: readonly string[], rootIds: ReadonlySet<string>): string | null {
-  for (const commentId of commentIds) {
-    if (!rootIds.has(commentId)) return commentId
+/** Map every annotation event id (a thread root or a reply) to its thread. */
+function threadRootsOf(events: readonly CommentEventV1[]): Map<string, string> {
+  const roots = new Map<string, string>()
+  for (const event of events) {
+    if (event.type === 'create' || event.type === 'reply') roots.set(event.commentId, event.threadId)
   }
-  return null
+  return roots
 }
 
-/** The first reply id outside the in-flight batch, or null. */
-function outsideBatchId(commentIds: readonly string[], batchIds: readonly string[]): string | null {
+/**
+ * Normalize the reply's ids to the thread roots they name.
+ *
+ * The model may pass the batch's trigger id (the user's comment or reply) or
+ * the root id it read from `cowork_artifact_comments`; both denote the same
+ * thread. Ids are de-duplicated so naming one thread twice still writes one
+ * reply.
+ *
+ * @param commentIds - the ids the model passed
+ * @param roots - comment id → thread root for this work item
+ * @returns the distinct thread roots, or a failure for an unknown id
+ */
+function replyThreadsOf(
+  commentIds: readonly string[],
+  roots: ReadonlyMap<string, string>,
+): string[] | ToolFailure {
+  const threads: string[] = []
   for (const commentId of commentIds) {
-    if (!batchIds.includes(commentId)) return commentId
+    const threadId = roots.get(commentId)
+    if (threadId === undefined) return failure('artifact/not-found', `unknown comment thread: ${commentId}`)
+    if (!threads.includes(threadId)) threads.push(threadId)
   }
-  return null
+  return threads
 }
 
 /**
  * Prove the reply names known threads and, on a dispatch host, an in-flight
  * batch: a settled batch must not be revived by a late reply.
+ *
+ * The batch carries the root ids of its comments, so an id from anywhere inside
+ * a delivered thread is accepted while a thread outside the batch is still
+ * refused.
+ *
+ * @param scope - the resolved caller, project, and runtime
+ * @param artifactId - the work item being replied to
+ * @param commentIds - the ids the model passed
+ * @returns the distinct thread roots, or the failure envelope
  */
-async function replyTargetFailure(scope: ArtifactToolScope, artifactId: string, commentIds: readonly string[]): Promise<ToolFailure | null> {
-  const roots = await scope.runtime.store.readComments(artifactId)
-  const rootIds = new Set(roots.filter((event) => event.type === 'create').map((event) => event.commentId))
-  const unknown = unknownRootId(commentIds, rootIds)
-  if (unknown !== null) return failure('artifact/not-found', `unknown comment thread: ${unknown}`)
-  const batch = scope.runtime.dispatch?.inFlightFor(artifactId) ?? null
+async function replyThreadsFor(
+  scope: ArtifactToolScope,
+  artifactId: string,
+  commentIds: readonly string[],
+): Promise<string[] | ToolFailure> {
+  const events = await scope.runtime.store.readComments(artifactId)
+  const threads = replyThreadsOf(commentIds, threadRootsOf(events))
+  if (isFailure(threads)) return threads
+  const dispatch = scope.runtime.dispatch
+  if (dispatch === null) return threads
+  const batch = dispatch.inFlightFor(artifactId)
   if (batch === null) {
-    return scope.runtime.dispatch === null
-      ? null
-      : failure('artifact/dispatch-not-found', 'no in-flight annotation batch is waiting for a reply')
+    return failure('artifact/dispatch-not-found', 'no in-flight annotation batch is waiting for a reply')
   }
-  const outside = outsideBatchId(commentIds, batch.commentIds)
-  return outside === null
-    ? null
+  const allowed = new Set(batch.threadIds ?? [])
+  const outside = threads.find((threadId) => !allowed.has(threadId))
+  return outside === undefined
+    ? threads
     : failure('artifact/anchor-invalid', `reply ids must belong to the in-flight annotation batch: ${outside}`)
 }
 
@@ -422,21 +453,23 @@ async function replyAttachmentsOf(
 
 /** The reply events one batch writes; the first carries the attachments. */
 function replyEventsOf(
-  input: ReplyInput,
+  artifactId: string,
+  threads: readonly string[],
+  body: string,
   sessionId: string,
   attachments: readonly AttachmentRefV1[],
   now: Date,
 ): CommentEventV1[] {
-  return input.commentIds.map((commentId, index) => ({
+  return threads.map((threadId, index) => ({
     version: ARTIFACT_COMMENT_VERSION,
     eventId: `comment-event-${randomUUID()}`,
-    artifactId: input.artifactId,
+    artifactId,
     commentId: `comment-${randomUUID()}`,
-    threadId: commentId,
+    threadId,
     type: 'reply',
     author: 'model',
     sessionId,
-    body: input.body,
+    body,
     createdAt: now.toISOString(),
     ...(index === 0 && attachments.length > 0 ? { attachments } : {}),
   }))
@@ -520,8 +553,8 @@ async function replyArtifact(scope: ArtifactToolScope, args: {
   if (isFailure(input)) return input
   const record = await ownedRecordOf(scope, input.artifactId, 'reply')
   if (isFailure(record)) return record
-  const targetFailure = await replyTargetFailure(scope, input.artifactId, input.commentIds)
-  if (targetFailure !== null) return targetFailure
+  const threads = await replyThreadsFor(scope, input.artifactId, input.commentIds)
+  if (isFailure(threads)) return threads
   const attachments = await replyAttachmentsOf(
     scope.runtime,
     input.artifactId,
@@ -529,7 +562,7 @@ async function replyArtifact(scope: ArtifactToolScope, args: {
   )
   if (isFailure(attachments)) return attachments
   const now = nowOf(deps)
-  const events = replyEventsOf(input, scope.caller.sessionId, attachments, now)
+  const events = replyEventsOf(input.artifactId, threads, input.body, scope.caller.sessionId, attachments, now)
   const committed = await commitReplies(scope.runtime, input.artifactId, events, attachments, now)
   for (const event of committed.events) scope.runtime.events.publish(event)
   const dispatchId = await markBatchReplied(scope.runtime, input.artifactId)
