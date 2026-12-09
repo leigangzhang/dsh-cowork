@@ -1,5 +1,7 @@
 # R2–R13 conformance to the V2 verification contract
 
+> 2026-12-09 superseded：本表已由 V0.6 T1 的裁决取代，见 [R 系列去留与不变量归属](../../../../.agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md)。下表保留当时的 disposition 与指向提案的链接，不再作为执行入口。
+
 - 日期：2026-12-02
 - 上级计划：[PLAN-V0.3](../PLAN.md)
 - 输入：[REDESIGN_HANDOFF](./REDESIGN_HANDOFF.md)（2026-12-01 superseded）、[R1 侦察](./REDESIGN_R1_HOMEPAGE_RECON.md)、各步骤提案

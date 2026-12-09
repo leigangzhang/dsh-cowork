@@ -8,6 +8,8 @@
 本文件只规定顺序、依赖、通用执行规则和停点。每一步要做什么、怎样才算完成，以对应的决策记录提案为准；不要在这里复述它们的内容。
 
 > **2026-12-01 superseded：** 验证安排已由 [PLAN-V0.3](../PLAN.md) 取代。F、R1 不再执行；R2–R13 暂停，直到各自按 PLAN-V0.3 重新基线化。旧提案、draft 和分支不合并进新工作流；本文件保留 R0 与后续产品讨论的历史。
+>
+> **2026-12-09 superseded：** R1–R13、F2、F3、F5 的去留已由 V0.6 T1 裁决，见 [R 系列去留与不变量归属](../../../../.agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md)；下表的提案链接随之指向 `rejected/` 或保留在 `proposed/`。
 
 ## 目标
 
