@@ -146,6 +146,26 @@ function unionThreadIds(first: readonly string[], second: readonly string[]): st
   return [...new Set([...first, ...second])]
 }
 
+/**
+ * Whether a new batch may extend the newest queued batch of its session.
+ *
+ * Merging requires the same work item, a still-queued head, room under the
+ * per-batch comment cap, and a pending merge window; a flush that already
+ * started owns the queue head.
+ */
+function canMergeIntoBatch(
+  newest: QueueEntry | undefined,
+  input: { readonly record: ArtifactRecordV1; readonly commentIds: readonly string[] },
+  maxComments: number,
+  windowPending: boolean,
+): newest is QueueEntry {
+  if (newest === undefined) return false
+  return newest.dispatch.artifactId === input.record.artifactId
+    && newest.dispatch.state === 'queued'
+    && newest.dispatch.commentIds.length + input.commentIds.length <= maxComments
+    && windowPending
+}
+
 /** One queued batch plus the record and comments it carries. */
 interface QueueEntry {
   dispatch: DispatchBatch
@@ -260,13 +280,7 @@ export class ArtifactDispatcher {
     const queue = this.queues.get(sessionId) ?? []
     const projectCount = [...this.queues.values()].reduce((total, entries) => total + entries.length, 0)
     const newest = queue[queue.length - 1]
-    if (
-      newest !== undefined
-      && newest.dispatch.artifactId === input.record.artifactId
-      && newest.dispatch.state === 'queued'
-      && newest.dispatch.commentIds.length + input.commentIds.length <= this.maxComments
-      && this.timerFor(`flush:${sessionId}`) !== undefined
-    ) {
+    if (canMergeIntoBatch(newest, input, this.maxComments, this.timerFor(`flush:${sessionId}`) !== undefined)) {
       const seen = new Set(newest.dispatch.commentIds)
       const ids = [...newest.dispatch.commentIds]
       for (const commentId of input.commentIds) {
