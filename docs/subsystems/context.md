@@ -147,14 +147,17 @@ sequenceDiagram
 
 ## 7. 执行点拦截：等待、审批与只读成员
 
-K6 把这些规则从提示词移到工具执行点。四类拒绝都在 [execution-guard.ts](../../src/platform/execution-guard.ts) 里，按顺序检查；整条守卫 fail-open，读不到信号或自身抛错时记日志放行。
+K6 把这些规则从提示词移到工具执行点。五类拒绝都在 [execution-guard.ts](../../src/platform/execution-guard.ts) 里，按顺序检查；整条守卫 fail-open，读不到信号或自身抛错时记日志放行。
 
 | 规则 | 拒绝对象 | 契约 |
 |---|---|---|
 | 重复被拒 | 同一会话里工具名与规范化参数都与上次被拒请求相同 | PC9 |
 | 等待 | `sleep` 命令、含 sleep 的轮询循环 | PC6 |
 | 直接重跑 | 直接 `gh run rerun` | PC5 |
+| 受监督会话 | 标题带 `【执行】` 的会话或委派成员：合并、强制推送、重置已发布 ref、删分支、工作目录外或 `.dsh-cowork` 下的递归删除、凭据路径、`launchctl`/`systemctl`/`crontab`、宿主 inspector、`dsh-orch`、审批账本 | S2 |
 | 只读成员 | 委派会话没有 `write`/`edit` 时写文件、`git commit`、`git push` | PC15 |
+
+**受监督会话。** 标题标记来自宿主 `title` projection，成员事实来自公开 header（`origin: 'subagent'` 或 `delegationDepth > 0`）；普通会话与调度会话不受影响。拒绝文案以 `【cowork:execution-policy】` 开头，给出原因并把「交给调度会话或用户」写成替代动作。规则是命令文本匹配，不是沙箱：`bash -c`、运行时拼接、引号内程序都在其边界之外，可被刻意绕过的残余风险登记为 KI-96。`cowork_approval_decide` 另外拒绝自批（`approval/self-decision`）与受监督会话调用（`approval/caller-not-allowed`）；`gates heavy:rerun` 也拒绝由请求者自己批准的账本行。
 
 `cowork_wait`（[wait.ts](../../src/tools/wait.ts)）是等待的替代：`target` 为 `github-run`、`pr-checks` 或 `session-event`，在工具内按 `execution.wait.intervalMs` 轮询，结果或超时作为普通结果返回；`timeoutMs` 默认 60 秒、上限 15 分钟，单次 `gh` 调用 30 秒、输出 4 MiB。GitHub 目标用 `gh run view --json status,conclusion` 与 `gh pr checks --json bucket,…`；会话目标走插件的 `session/event` 订阅。超时是 `state: "timeout"`，不是工具错误。
 

@@ -20,7 +20,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { classifyPaths, changedPaths as classifierChangedPaths } from './classify-change.mjs'
 import { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
-import { parseReviewMarker, ReviewMarkerError } from './review-verdict.mjs'
+import { parseReviewMarker, ReviewMarkerError, reviewProvenanceWarnings } from './review-verdict.mjs'
 import { validatePrMetadata } from './pr-metadata.mjs'
 
 /** Required commit-status context. Never changes with policy mode. */
@@ -685,6 +685,11 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
     } catch (error) {
       modernReviewError = error instanceof Error ? error.message : String(error)
     }
+    // A read-only reviewer's verdict, reposted by the dispatcher, must name the
+    // session it came from. The check warns and never changes the decision: one
+    // account authors every review, so who posted it is not provable here.
+    const provenanceWarnings = reviewProvenanceWarnings(reviews, head)
+    for (const warning of provenanceWarnings) process.stderr.write(`publish-gate: WARNING ${warning}\n`)
 
     let metadataError = null
     try {
@@ -792,6 +797,7 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
         reviewer: modernReview.reviewer,
         model: modernReview.model,
       },
+      provenanceWarnings,
     })
     const requiredPublished = await publishGateStatus({
       ...statusContext,

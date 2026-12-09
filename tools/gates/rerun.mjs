@@ -191,7 +191,9 @@ function rerunWithGh(runId, spawn) {
  * Below the direct limit no approval is involved. Above it the current round's
  * row decides: a pending/rejected row stops the attempt, an approved row is
  * spent here (before `gh`) so one grant can never fund two reruns, and a
- * consumed row opens a new round.
+ * consumed row opens a new round. A row decided by its own requester is refused
+ * as a second line of defense: `cowork_approval_decide` already rejects a
+ * self-decision, and the executor must not honor a hand-edited one.
  */
 function clearanceFor(repoPath, action, reruns, now) {
   if (reruns < HEAVY_RERUN_DIRECT_LIMIT) return { status: 'ready' }
@@ -200,6 +202,12 @@ function clearanceFor(repoPath, action, reruns, now) {
     approval = requestApproval(repoPath, action, now)
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error) }
+  }
+  if (approval.state === 'approved' && approval.requestedBy !== undefined && approval.decidedBy === approval.requestedBy) {
+    return {
+      status: 'error',
+      message: `approval ${approval.id} was decided by its requester (${approval.requestedBy}); a self-decision cannot release a rerun`,
+    }
   }
   if (approval.state === 'approved') {
     try {

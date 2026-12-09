@@ -6,7 +6,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { closeoutRecordProblems, localCloseoutProblems } from '../../tools/closeout-verify.mjs'
+import {
+  PERMISSION_LOG_RELATIVE_PATH,
+  closeoutRecordProblems,
+  localCloseoutProblems,
+  parsePermissionLog,
+  permissionLogProblems,
+} from '../../tools/closeout-verify.mjs'
 
 /**
  * The `closeout-verify` guard.
@@ -155,6 +161,90 @@ test('the CLI verifies the fixture and fails on an edited copy', async () => {
     assert.equal(bad.status, 1)
     assert.match(bad.stdout, /FAIL closeout-verify/u)
     assert.match(bad.stdout, /records failed=1 but the ledger says 0/u)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/* ------------------------------------------------------------------ */
+/* The permission log                                                   */
+/* ------------------------------------------------------------------ */
+
+/** One permission-log entry in the shape `dsh-orch permission` writes. */
+function permissionEntry(overrides = {}) {
+  return {
+    at: '2026-12-09T05:20:00.000Z',
+    sessionId: 'session-k7',
+    title: '【执行】K7 记录闸门与 headless session:cost (V0.5)',
+    previousValue: 'workspace-write',
+    newValue: 'danger-full-access',
+    stageId: 'K7',
+    caller: 'session-dispatcher',
+    ...overrides,
+  }
+}
+
+test('a session left at danger-full-access fails the closeout', () => {
+  const left = permissionLogProblems([permissionEntry()], ['session-k7'])
+  assert.equal(left.length, 1)
+  assert.match(left[0], /session-k7 was left at danger-full-access/u)
+  assert.match(left[0], /switch it back to workspace-write or record it as archived/u)
+})
+
+test('only the last entry per session counts, and both closing records pass', () => {
+  const switchedBack = permissionLogProblems([
+    permissionEntry(),
+    permissionEntry({ at: '2026-12-09T06:00:00.000Z', previousValue: 'danger-full-access', newValue: 'workspace-write' }),
+  ], ['session-k7'])
+  assert.deepEqual(switchedBack, [])
+
+  const archived = permissionLogProblems([
+    permissionEntry(),
+    permissionEntry({ at: '2026-12-09T06:00:00.000Z', title: null, previousValue: null, newValue: 'archived' }),
+  ], ['session-k7'])
+  assert.deepEqual(archived, [])
+
+  const reopened = permissionLogProblems([
+    permissionEntry(),
+    permissionEntry({ at: '2026-12-09T06:00:00.000Z', newValue: 'workspace-write' }),
+    permissionEntry({ at: '2026-12-09T07:00:00.000Z', newValue: 'danger-full-access' }),
+  ], ['session-k7'])
+  assert.equal(reopened.length, 1, 'a session switched back and reopened must be checked again')
+})
+
+test('sessions the closeout record does not list are not audited', () => {
+  assert.deepEqual(permissionLogProblems([permissionEntry({ sessionId: 'session-other' })], ['session-k7']), [])
+  assert.deepEqual(permissionLogProblems([], ['session-k7']), [])
+})
+
+test('a malformed permission-log line is a problem, not a skipped row', () => {
+  const parsed = parsePermissionLog([
+    'not json',
+    JSON.stringify({ at: '2026-12-09T05:20:00.000Z', newValue: 'danger-full-access' }),
+    JSON.stringify({ at: '2026-12-09T05:20:00.000Z', sessionId: 'session-k7' }),
+    JSON.stringify(permissionEntry()),
+    '',
+  ].join('\n'))
+  assert.equal(parsed.entries.length, 1)
+  assert.equal(parsed.problems.length, 3)
+  assert.match(parsed.problems[0], /^permission log line 1 is not JSON/u)
+  assert.equal(parsed.problems[1], 'permission log line 2 has no sessionId')
+  assert.equal(parsed.problems[2], 'permission log line 3 has no newValue')
+})
+
+test('a local closeout with a super-mode session left open is red until it closes', async () => {
+  const dir = await closeoutHome()
+  try {
+    await mkdir(join(dir, '.dsh-cowork', 'orchestration'), { recursive: true })
+    const log = join(dir, ...PERMISSION_LOG_RELATIVE_PATH.split('/'))
+    await writeFile(log, `${JSON.stringify(permissionEntry())}\n`)
+    const open = localCloseoutProblems({ root: dir, headSha: fixtureRecord().headSha, projcacheDir: projcache() })
+    assert.equal(open.problems.length, 1)
+    assert.match(open.problems[0], /left at danger-full-access/u)
+
+    await writeFile(log, `${JSON.stringify(permissionEntry())}\n${JSON.stringify(permissionEntry({ at: '2026-12-09T06:00:00.000Z', newValue: 'workspace-write' }))}\n`)
+    const closed = localCloseoutProblems({ root: dir, headSha: fixtureRecord().headSha, projcacheDir: projcache() })
+    assert.deepEqual(closed.problems, [])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

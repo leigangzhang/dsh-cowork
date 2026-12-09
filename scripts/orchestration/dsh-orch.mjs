@@ -18,19 +18,30 @@
  *                                                    sc.rename(request)
  *   node dsh-orch.mjs prompt  <WS> <sessionId> <text-file> [requestId]
  *   node dsh-orch.mjs cancel  <WS> <request.json>    sc.cancel(request)
- *   node dsh-orch.mjs permission <WS> <sessionId> <preset>
+ *   node dsh-orch.mjs permission <WS> <sessionId> <preset> [caller]
  *                                                    set one session's permission preset
+ *                                                    and append the audit line
+ *   node dsh-orch.mjs permission <WS> <sessionId> archived [caller]
+ *                                                    log that the session was closed
+ *                                                    instead of switched back
  *
  * `where` deliberately does not return the host's argv: a full process command
  * line must not be printed. `DSH_HOST_ENTRY` overrides the module path used to
  * load Cordis inside the host when `where` reports it as unresolved.
  *
+ * Every `permission` call appends one JSON line to
+ * `.dsh-cowork/orchestration/permission-log.jsonl` (time, session id, title,
+ * previous value, new value, stage id, caller). The closeout check reads that
+ * log: a session set to `danger-full-access` must end with `workspace-write` or
+ * `archived` before the run closes. `archived` writes only the log line and does
+ * not touch the host, because a closed session cannot be inspected.
+ *
  * Exit codes: 0 ok, 1 usage or connection error, 2 sessionController not found,
  * 3 call failed.
  */
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Stable process exit codes for the CLI. */
@@ -47,6 +58,15 @@ const MAX_EVENT_TAIL = 200
 
 /** Preset names the host may expose; a name is a plain slug, never an expression. */
 const PERMISSION_PRESET = /^[a-z0-9][a-z0-9-]*$/u
+
+/** Repository-relative permission audit log; the closeout check reads it. */
+export const PERMISSION_LOG_RELATIVE_PATH = '.dsh-cowork/orchestration/permission-log.jsonl'
+
+/** The `archived` pseudo-preset: log-only, never applied to the host. */
+const ARCHIVED_PRESET = 'archived'
+
+/** The stage id the dispatch convention puts in a session title, such as `S2`. */
+const STAGE_ID = /(?:^|[^A-Za-z0-9])([A-Z]{1,2}\d{1,2})(?![0-9A-Za-z]|\.\d)/u
 
 /** A failure that names its process exit code. */
 export class OrchestrationError extends Error {
@@ -255,10 +275,61 @@ export function buildPermissionExpression(sessionId, preset) {
     const sessions = root.reflect.get('sessions')
     const session = sessions?.get(${id})
     if (session === undefined) throw new Error('session not found: ' + ${id})
-    presets.apply(session, ${name}, (policy) => { session.append('approval/policy', { policy }) })
     const projections = root.reflect.get('sessionProjections')
-    const currentValue = projections?.snapshot(session, ['permissions'])?.values?.permissions?.currentValue ?? null
-    return { sessionId: ${id}, preset: ${name}, currentValue }`
+    const title = projections?.snapshot(session, ['title'])?.values?.title ?? null
+    const currentPermission = () => projections?.snapshot(session, ['permissions'])?.values?.permissions?.currentValue ?? null
+    const previousValue = currentPermission()
+    presets.apply(session, ${name}, (policy) => { session.append('approval/policy', { policy }) })
+    const currentValue = currentPermission()
+    return { sessionId: ${id}, preset: ${name}, title, previousValue, currentValue }`
+}
+
+/** The stage id one session title carries, or `null` when it carries none. */
+export function stageIdOfTitle(title) {
+  if (typeof title !== 'string') return null
+  return STAGE_ID.exec(title)?.[1] ?? null
+}
+
+/**
+ * One permission-log entry, with the field order the closeout check documents.
+ *
+ * `previousValue` is read from the host before the apply and `newValue` is the
+ * requested preset, so an interrupted call still leaves both sides visible.
+ * `title` and `previousValue` are `null` for the `archived` log-only action,
+ * where the session is already closed and cannot be inspected.
+ *
+ * @param {{at: string, sessionId: string, title?: string|null, previousValue?: string|null, newValue: string, caller?: string}} input
+ * @returns {{at: string, sessionId: string, title: string|null, previousValue: string|null, newValue: string, stageId: string|null, caller: string}} Log entry.
+ */
+export function permissionLogEntry(input) {
+  return {
+    at: input.at,
+    sessionId: input.sessionId,
+    title: typeof input.title === 'string' ? input.title : null,
+    previousValue: typeof input.previousValue === 'string' ? input.previousValue : null,
+    newValue: input.newValue,
+    stageId: stageIdOfTitle(input.title),
+    caller: typeof input.caller === 'string' && input.caller !== '' ? input.caller : 'unknown',
+  }
+}
+
+/** Serialize one entry as one JSONL line. */
+export function formatPermissionLogLine(entry) {
+  return `${JSON.stringify(entry)}\n`
+}
+
+/**
+ * Append one entry to the repository's permission log.
+ *
+ * @param {string} root Repository root.
+ * @param {object} entry Entry from {@link permissionLogEntry}.
+ * @returns {string} The absolute log path.
+ */
+export function appendPermissionLog(root, entry) {
+  const path = join(resolve(root), ...PERMISSION_LOG_RELATIVE_PATH.split('/'))
+  mkdirSync(dirname(path), { recursive: true })
+  appendFileSync(path, formatPermissionLogLine(entry), 'utf8')
+  return path
 }
 
 /**
@@ -463,12 +534,39 @@ const HANDLERS = Object.freeze({
     return callController(wsUrl, `return await sc.cancel(${JSON.stringify(readRequestFile(requestFile))})`)
   },
   async permission(args) {
-    const usage = 'usage: permission <WS> <sessionId> <preset>'
+    const usage = 'usage: permission <WS> <sessionId> <preset> [caller]'
     const wsUrl = requireArg(args, 0, usage)
     const sessionId = requireArg(args, 1, usage)
     const preset = requireArg(args, 2, usage)
+    const caller = args[3]
+    const at = new Date().toISOString()
+    if (preset === ARCHIVED_PRESET) {
+      // The session is closed, so there is nothing to inspect: this action only
+      // records that the run ended the super-mode session by closing it.
+      const entry = permissionLogEntry({ at, sessionId, previousValue: null, title: null, newValue: preset, caller })
+      const path = appendPermissionLog(process.cwd(), entry)
+      return { sessionId, preset, log: { path, entry } }
+    }
     const result = await callController(wsUrl, buildPermissionExpression(sessionId, preset))
-    return assertPermissionApplied(result, preset)
+    assertPermissionApplied(result, preset)
+    const entry = permissionLogEntry({
+      at,
+      sessionId,
+      title: result.title,
+      previousValue: result.previousValue,
+      newValue: preset,
+      caller,
+    })
+    let path
+    try {
+      path = appendPermissionLog(process.cwd(), entry)
+    } catch (error) {
+      throw new OrchestrationError(
+        `permission applied but the audit log could not be written: ${error instanceof Error ? error.message : String(error)}`,
+        EXIT.callFailed,
+      )
+    }
+    return { ...result, log: { path, entry } }
   },
 })
 

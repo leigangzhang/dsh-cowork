@@ -47,13 +47,13 @@ The host currently has no API for one session to answer another session's approv
 
 ### Permission modes
 
-Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: it removes the per-call prompt, not the host's sandbox boundary, so the risk moves into the task text. Use it only for one stage the owner explicitly authorized.
+Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: `danger-full-access` removes the file sandbox and `never` removes host approval prompts, so only the plugin's execution-point refusals and the task text constrain the session. That is two text-level constraints, not a boundary: the mode never widens what the task authorized.
 
 - Single session: the owner types `/permission danger-full-access`; record the reason, the exact scope, and how to switch back.
-- Dispatcher: set it on the execution session with `node scripts/orchestration/dsh-orch.mjs permission <WS> <sessionId> danger-full-access`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
-- AgentTeam: set the captain's session to super; members are delegated children. Every delegated child is pinned to approval `never` regardless of the parent preset; only an `auto` or `danger-full-access` parent passes its preset identity down. That `danger-full-access` inheritance is expected but unverified until the C6 run records it. Do not set each member separately.
+- Dispatcher: `node scripts/orchestration/dsh-orch.mjs permission <WS> <sessionId> danger-full-access <dispatcher session id>`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
+- AgentTeam: do not use super mode. The captain and members run under `workspace-write`; `danger-full-access` inheritance to delegated children and the PC15 member refusal are expected but unverified until a real member session records them (C6). Never set each member separately.
 
-Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode never covers a merge, deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — narrow the command first. It does not bypass host approval; it removes the repeated prompt, which is why the scope is written before the switch. At the stage end, switch back to `workspace-write` or close the session, and record both the switch and the switch back.
+Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode never covers a merge, deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — the execution guard refuses those at the tool call, and the refusal names the dispatcher as the alternative. At the stage end, switch back with `permission <WS> <sessionId> workspace-write <caller>`; when the session is closed instead, record it with `permission <WS> <sessionId> archived <caller>`, which writes only the log line. Every call appends one line to `.dsh-cowork/orchestration/permission-log.jsonl` (time, session id, title, previous value, new value, stage id, caller), and the closeout check fails when a session the run lists still ends at `danger-full-access`.
 
 ### Baseline sync and delta review
 
@@ -74,7 +74,29 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 
 - Merge only on an explicit user instruction, and treat a high-sensitivity path (tools, guards, e2e, workflows, testing policy, skills) as needing its own approval. A stage's completion is not merge authorization.
 - Review the current head with an independent reviewer. A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `gate-artifact` on the final head. Merge with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and `Policy Base`.
+- The verdict is published by the review session. A read-only reviewer that cannot post it has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`; `gate-artifact` warns when a marked repost omits that line even though it does not fail the gate.
 - Roll back by reverting the merge commit through a PR; never reset or rewrite pushed history.
+
+### Auto-merge by the dispatcher (调度会话自动合并)
+
+This section is the only exception to the manual-merge rule, and it is narrower than a blank check.
+
+- **Precondition.** The user names auto-merge in the current authorization for this run. "The stage did not forbid it", a previous run's permission, or a green gate is not that authorization; without the sentence, every merge stays manual.
+- **Conditions on the current head.** `pr-gate` success; `heavy-gate` success for a non-docs change; `gate-artifact` success; an independent review verdict `pass` whose marker head equals the current head, with no open finding; `gh pr view <n> --json mergeable` reports `MERGEABLE`. A new commit resets every condition.
+- **Hand it to the owner instead** when the PR raises any budget, threshold, coverage floor, or score floor; deletes or relaxes a check; changes a `docs/KNOWN_ISSUES.md` row marked 人工决策; or its verdict was not published by the review session itself (a repost missing `转贴自 <会话 id>`).
+- Merge with `gh pr merge --merge` (never `--auto`, never admin), record the merge commit in the dispatch log, and confirm `Policy Base` on the new `main`. Nothing here authorizes a branch deletion, a force push, or a revert of the merge.
+
+### Dispatch log
+
+One human-readable log per run, at `.dsh-cowork/orchestration/<run-id>/dispatch-log.md` (gitignored). It records the narrative the permission log cannot:
+
+- header: run id, date, host pid and inspector WS, repository root;
+- a stage table: stage id, session id, title, branch, worktree, PR, final head, review marker head, merge commit, status;
+- decisions: timestamp, what was decided, why, and who decided it;
+- permission switches: time, session, old → new value, caller (the machine-readable copy is `permission-log.jsonl`; the log never replaces it);
+- exceptions and approvals: the exact action the owner approved, when, and its scope; a failed check or blocked lane with the reason.
+
+The permission log is the auditable half and the closeout check reads it; the dispatch log is where a reader learns why.
 
 ### Report
 

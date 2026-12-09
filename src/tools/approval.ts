@@ -23,15 +23,57 @@ import {
   parseApprovalLedger,
 } from '../domains/context/approvals.js'
 import type { ApprovalLedgerDocument, ApprovalState } from '../domains/context/approvals.js'
+import { isDelegatedSessionHeader } from '../domains/context/execution-policy.js'
 import { readTextIfPresent, withProjectLock, writeJsonAtomic } from '../store/atomic-json.js'
 import { findProjectRoot } from '../store/project-store.js'
 import { failure, success } from '../platform/tool-model.js'
 import type { CallerIdentity, ToolFailure } from '../platform/tool-model.js'
 import { callerOf, isFailure, mapError, renderJson, toJson } from '../platform/tool-runtime.js'
 import type { CoworkToolDeps } from '../platform/tool-runtime.js'
+import { readSessionContext } from '../platform/session-context.js'
 
 /** Repository-relative ledger path; the CLI owns the same location. */
 export const APPROVALS_RELATIVE_PATH = '.dsh-cowork/gates/approvals.json'
+
+/** Stable wire codes for a decision the caller is not allowed to make. */
+export const APPROVAL_ERROR_CODES = Object.freeze({
+  /** The row's `requestedBy` is the calling session. */
+  selfDecision: 'approval/self-decision',
+  /** A `【执行】` session or a delegated member may not decide an approval. */
+  callerNotAllowed: 'approval/caller-not-allowed',
+})
+
+/** The slice of one caller session header the decision rule reads. */
+interface ApprovalCallerSession {
+  readonly id: string
+  readonly header?: { readonly origin?: 'subagent'; readonly delegationDepth?: number }
+}
+
+/** The caller's session from the host envelope, when it has one. */
+function callerSessionOf(exec: unknown): ApprovalCallerSession | undefined {
+  const session = (exec as { agent?: { session?: unknown } } | null)?.agent?.session
+  return typeof session === 'object' && session !== null ? session as ApprovalCallerSession : undefined
+}
+
+/**
+ * Why this caller may not decide an approval, or `undefined`.
+ *
+ * The dispatcher owns approval decisions. A `【执行】` stage session and a
+ * delegated AgentTeam member are the supervised sessions the execution guard
+ * already treats as untrusted for merges and host control; letting them decide
+ * here would make the ledger self-service. The title marker comes from the
+ * host's `title` projection, the member fact from the public header.
+ */
+function decisionCallerFailure(exec: unknown, deps: CoworkToolDeps): ToolFailure | undefined {
+  const session = callerSessionOf(exec)
+  if (session === undefined) return undefined
+  const reading = readSessionContext(deps.sessionProjections, session, deps)
+  if (!reading.dispatcherExecution && !isDelegatedSessionHeader(session.header)) return undefined
+  return failure(
+    APPROVAL_ERROR_CODES.callerNotAllowed,
+    'this session may not decide an approval: an execution session and an AgentTeam member stay behind the dispatcher. Report the pending approval and the action it binds to the dispatcher or the user.',
+  )
+}
 
 /** The project writer lock the tools already share. */
 const WRITE_LOCK_RELATIVE_PATH = '.dsh-cowork/.write.lock'
@@ -141,6 +183,8 @@ export function registerApprovalTools(ctx: unknown, deps: CoworkToolDeps): Array
     execute: async (args, exec) => {
       const caller = callerOf(exec)
       if (isFailure(caller)) return toJson(caller)
+      const callerFailure = decisionCallerFailure(exec, deps)
+      if (callerFailure !== undefined) return toJson(callerFailure)
       const requestId = typeof args.requestId === 'string' ? args.requestId.trim() : ''
       if (requestId === '') return toJson(failure('approval/invalid', 'requestId must not be empty'))
       // The parameter schema fixes the two decisions.
@@ -151,6 +195,15 @@ export function registerApprovalTools(ctx: unknown, deps: CoworkToolDeps): Array
         const outcome = await withProjectLock(files.lockPath, async () => {
           const ledger = await readLedger(files.filePath)
           if (isFailure(ledger)) return ledger
+          // PC4: one decision answers one request, and the requester cannot
+          // answer its own request; otherwise the dispatcher boundary collapses.
+          const row = ledger.requests.find((request) => request.id === requestId)
+          if (row?.requestedBy !== undefined && row.requestedBy === caller.sessionId) {
+            return failure(
+              APPROVAL_ERROR_CODES.selfDecision,
+              `approval ${requestId} was requested by this session; the requester cannot decide its own approval. Hand the request to another session or the user.`,
+            )
+          }
           const decided = decideApproval(ledger, requestId, decision, {
             at: clock().toISOString(),
             by: caller.sessionId,

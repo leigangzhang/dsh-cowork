@@ -4,7 +4,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { parseReviewMarker, parseReviewVerdict } from '../../scripts/ci/review-verdict.mjs'
+import {
+  parseReviewMarker,
+  parseReviewVerdict,
+  repostProvenanceWarning,
+  reviewProvenanceWarnings,
+} from '../../scripts/ci/review-verdict.mjs'
 import { validatePrMetadata } from '../../scripts/ci/pr-metadata.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -168,4 +173,36 @@ test('the replacement publisher is the only one after the legacy workflow retire
   for (const use of uses) {
     assert.match(use, /^[^@]+@[0-9a-f]{40}$/, `action is not pinned to a commit SHA: ${use}`)
   }
+})
+
+/* ------------------------------------------------------------------ */
+/* Verdict provenance                                                   */
+/* ------------------------------------------------------------------ */
+
+/** A v2 passing marker for the fixture head. */
+const markedBody = `Reviewed.\n<!-- review-verdict:v2 head=${head} base=${'1'.repeat(40)} diffSha=${'2'.repeat(64)} verdict=pass reviewer=agentteam model=deepseek-v4-pro -->`
+
+test('a repost that names its source session passes the warning check', () => {
+  const body = `转贴自 session-1234\n${markedBody}`
+  assert.equal(repostProvenanceWarning(body), null)
+})
+
+test('a repost without a source is warned about, a direct review is not', () => {
+  assert.match(repostProvenanceWarning(`转贴自\n${markedBody}`), /does not name its source session/u)
+  assert.match(repostProvenanceWarning(`转贴\n${markedBody}`), /does not name its source session/u)
+  assert.equal(repostProvenanceWarning(markedBody), null)
+})
+
+test('the gate warns only for marked reviews on the current head', () => {
+  const reviews = [
+    { id: 1, commit_id: head, body: `转贴\n${markedBody}` },
+    { id: 2, commit_id: 'f'.repeat(40), body: `转贴\n${markedBody}` },
+    { id: 3, commit_id: head, body: `转贴自 session-1\n${markedBody}` },
+    { id: 4, commit_id: head, body: 'a review without a marker' },
+  ]
+  const warnings = reviewProvenanceWarnings(reviews, head)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /^review 1: /u)
+  assert.match(warnings[0], /转贴自/u)
+  assert.deepEqual(reviewProvenanceWarnings(null, head), [])
 })

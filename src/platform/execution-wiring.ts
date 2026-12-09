@@ -15,6 +15,7 @@ import { createDeniedRecorder, createExecutionGuard } from './execution-guard.js
 import type { ExecutionGuardAgent } from './execution-guard.js'
 import { DeniedRequestStore } from '../domains/context/denied-requests.js'
 import { createGitHubCommandPort } from './github-command.js'
+import type { SessionProjectionsPort } from './session-context.js'
 import type { GitHubCommandPort, SessionEventPort, WaitSessionEvent, WaitSettings } from './wait-ports.js'
 
 /** The execution switches the wiring reads, structurally (no composition-root import). */
@@ -23,6 +24,8 @@ export interface ExecutionPointSettings {
   readonly duplicateDenials: boolean
   readonly readOnlyMembers: boolean
   readonly wait: WaitSettings
+  /** The host session projection snapshot; absent means "cannot read a title". */
+  readonly sessionProjections?: SessionProjectionsPort
 }
 
 /** The tool-registry slice the wiring reads. */
@@ -92,6 +95,8 @@ export function installExecutionPoint(
         waitGuard: settings.guard,
         rerunGuard: settings.guard,
         readOnlyMembers: settings.readOnlyMembers,
+        supervisedSessions: settings.guard,
+        ...(settings.sessionProjections === undefined ? {} : { projections: settings.sessionProjections }),
         log,
       })),
       'dsh-cowork: execution guard',

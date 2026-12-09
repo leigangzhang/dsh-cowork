@@ -15,6 +15,11 @@
  * it at the stage boundary. `npm run check` verifies any such local records and
  * prints an explicit `not-applicable` when none exist; CI has none.
  *
+ * The same local pass audits the permission log. Every `dsh-orch permission`
+ * call appends one line; a session the run listed in the record and left at
+ * `danger-full-access` makes the record red until the run switches it back to
+ * `workspace-write` or records it as `archived`.
+ *
  * The pure half is exported for `check-invariants.mjs`, `closeout-record.mjs`,
  * and the guard test. The CLI verifies one record:
  *   node tools/closeout-verify.mjs --record <path> [--head <sha>]
@@ -35,6 +40,12 @@ const SHA = /^[0-9a-f]{40}$/iu
 
 /** The directory that owns local closeout records. */
 export const CLOSEOUT_HOME = ['.dsh-cowork', 'closeout']
+
+/** Repository-relative permission audit log, written by `dsh-orch permission`. */
+export const PERMISSION_LOG_RELATIVE_PATH = '.dsh-cowork/orchestration/permission-log.jsonl'
+
+/** The permission value that leaves a session fully authorized. */
+const DANGER_FULL_ACCESS = 'danger-full-access'
 
 /** Ledger summary lists counted per gate run, in output order. */
 const RUN_LIST_FIELDS = Object.freeze(['passed', 'reused', 'failed', 'skipped', 'notSelected'])
@@ -70,6 +81,7 @@ function isCommitId(value) {
  * @param {Map<string, object>} [input.ledgers] Parsed gate ledgers by run id.
  * @param {Map<string, object>} [input.costs] Cost rows by session id (`readSessionCost` shape).
  * @param {string} [input.expectedHead] HEAD that must equal the recorded head.
+ * @param {object[]} [input.permissionEntries] Parsed permission-log entries, when the caller read the log.
  * @returns {string[]} One problem per mismatch, missing source, or malformed field.
  */
 export function closeoutRecordProblems(input) {
@@ -84,6 +96,9 @@ export function closeoutRecordProblems(input) {
   problems.push(...runProblems(record, input.ledgers ?? new Map()))
   problems.push(...sessionProblems(record, input.costs ?? new Map()))
   problems.push(...totalProblems(record))
+  if (Array.isArray(input.permissionEntries)) {
+    problems.push(...permissionLogProblems(input.permissionEntries, record.sessions.map((session) => session.id)))
+  }
   return problems
 }
 
@@ -303,11 +318,101 @@ function localRecordProblems(path, input) {
   if (read.error !== undefined) return [`${path}: ${read.error}`]
   try {
     const sources = loadSources(read.value, input)
-    return closeoutRecordProblems({ record: read.value, ...sources, expectedHead: input.headSha })
-      .map((problem) => `${path}: ${problem}`)
+    const permission = readPermissionLog(input.root, input.fileExists)
+    return [
+      ...closeoutRecordProblems({
+        record: read.value,
+        ...sources,
+        expectedHead: input.headSha,
+        permissionEntries: permission.entries,
+      }),
+      ...permission.problems,
+    ].map((problem) => `${path}: ${problem}`)
   } catch (error) {
     return [`${path}: ${error instanceof Error ? error.message : String(error)}`]
   }
+}
+
+/** Read the permission log under one root, with an injectable file probe. */
+function readPermissionLog(root, fileExists) {
+  const path = join(root, ...PERMISSION_LOG_RELATIVE_PATH.split('/'))
+  const exists = fileExists ?? ((candidate) => existsSync(candidate))
+  if (!exists(path)) return { entries: [], problems: [] }
+  return parsePermissionLog(readFileSync(path, 'utf8'))
+}
+
+/**
+ * Parse the permission log's JSONL text.
+ *
+ * A malformed line is a problem, not a skipped row: the log is the audit trail,
+ * and dropping a line would let a running session disappear from the check.
+ *
+ * @param {string} text File contents.
+ * @returns {{entries: object[], problems: string[]}} Parsed entries and line problems.
+ */
+export function parsePermissionLog(text) {
+  const entries = []
+  const problems = []
+  const lines = String(text ?? '').split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (line.trim() === '') continue
+    let value
+    try {
+      value = JSON.parse(line)
+    } catch (error) {
+      problems.push(`permission log line ${String(index + 1)} is not JSON: ${error instanceof Error ? error.message : String(error)}`)
+      continue
+    }
+    const problem = permissionLogEntryProblem(value, index + 1)
+    if (problem === null) entries.push(value)
+    else problems.push(problem)
+  }
+  return { entries, problems }
+}
+
+/** The shape problem of one permission-log entry, or `null`. */
+function permissionLogEntryProblem(value, line) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return `permission log line ${String(line)} is not an object`
+  }
+  if (typeof value.at !== 'string' || value.at === '') return `permission log line ${String(line)} has no at`
+  if (typeof value.sessionId !== 'string' || value.sessionId === '') {
+    return `permission log line ${String(line)} has no sessionId`
+  }
+  if (typeof value.newValue !== 'string' || value.newValue === '') {
+    return `permission log line ${String(line)} has no newValue`
+  }
+  return null
+}
+
+/**
+ * Permission-log problems for one closeout.
+ *
+ * Only the sessions the closeout record lists are audited, so a parallel run's
+ * still-open session does not fail another run's closeout. The last entry per
+ * session counts; the log is append-only, so file order is time order. A
+ * session whose last change is `danger-full-access` is red until the run
+ * switches it back to `workspace-write` or records it as `archived`.
+ *
+ * @param {object[]} entries Parsed entries in file order.
+ * @param {string[]} sessionIds Session ids the closeout record lists.
+ * @returns {string[]} One problem per session left in super mode.
+ */
+export function permissionLogProblems(entries, sessionIds) {
+  const wanted = new Set(sessionIds)
+  const last = new Map()
+  for (const entry of entries) {
+    if (wanted.has(entry.sessionId)) last.set(entry.sessionId, entry)
+  }
+  const problems = []
+  for (const [sessionId, entry] of last) {
+    if (entry.newValue !== DANGER_FULL_ACCESS) continue
+    problems.push(
+      `session ${sessionId} was left at ${DANGER_FULL_ACCESS} (last change ${entry.at}, title ${String(entry.title ?? '<none>')}); switch it back to workspace-write or record it as archived`,
+    )
+  }
+  return problems
 }
 
 /** Parse a JSON file as a value or a read error. */
@@ -396,12 +501,17 @@ function cliCosts(record, cacheDir) {
 export function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const values = parseCli(argv)
   const record = readJson(resolve(cwd, values.record))
-  const problems = closeoutRecordProblems({
-    record,
-    ledgers: cliLedgers(record, cwd),
-    costs: cliCosts(record, values.projcache ?? projcacheDir()),
-    expectedHead: values.head,
-  })
+  const permission = readPermissionLog(cwd)
+  const problems = [
+    ...closeoutRecordProblems({
+      record,
+      ledgers: cliLedgers(record, cwd),
+      costs: cliCosts(record, values.projcache ?? projcacheDir()),
+      expectedHead: values.head,
+      permissionEntries: permission.entries,
+    }),
+    ...permission.problems,
+  ]
   if (problems.length === 0) {
     console.log(`PASS closeout-verify: ${record.stage} at ${record.headSha} (${String(record.runs.length)} run(s), ${String(record.sessions.length)} session(s))`)
     return 0

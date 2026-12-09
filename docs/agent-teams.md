@@ -28,7 +28,7 @@ The default cap is 300,000 tokens to hand over and 400,000 to stop — for a sin
 
 ## Permission modes
 
-Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: it removes the per-call prompt, not the sandbox, so only an owner-authorized stage may use it, with exact paths, commands, and an end condition in the task; switch back or close the session at the stage end. Single session: `/permission danger-full-access`. Dispatcher: `dsh-orch permission <WS> <sessionId> <preset>`, then read `permissions.currentValue` back. AgentTeam: the captain takes super; members inherit it as delegated children, approval fixed `never`.
+Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` + `never`: the preset removes the file sandbox, `never` removes host approvals, leaving only the plugin's execution-point refusals and the task text. Only an owner-authorized stage uses it, with exact paths, commands, and an end condition; switch back or close at the end. Single session: `/permission danger-full-access`. Dispatcher: `dsh-orch permission <WS> <sessionId> <preset> <caller>` appends to `permission-log.jsonl`; read `permissions.currentValue`. AgentTeam: no super mode until a member session verifies PC15 and inheritance.
 
 ## Single session
 

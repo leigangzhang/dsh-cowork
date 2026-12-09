@@ -15,9 +15,12 @@ const {
   canonicalArguments,
   directRerunDenial,
   directRerunOfCommand,
+  isDelegatedSessionHeader,
   readOnlyDenial,
   repeatedDenial,
   requestFingerprint,
+  supervisedDenial,
+  supervisedFindingOf,
   waitDenial,
   waitFindingOfCommand,
   writeFindingOfCommand,
@@ -187,4 +190,206 @@ test('only a bash call carries a command', () => {
   assert.equal(bashCommandOf('bash', {}), null)
   assert.equal(bashCommandOf('write', { command: 'ls' }), null)
   assert.equal(bashCommandOf('bash', null), null)
+})
+
+/* ------------------------------------------------------------------ */
+/* Supervised sessions: the hard refusals                               */
+/* ------------------------------------------------------------------ */
+
+/** The subject of a `【执行】` session or a delegated member. */
+const SUPERVISED = { dispatcherExecution: true, delegatedMember: false }
+const MEMBER = { dispatcherExecution: false, delegatedMember: true }
+const NORMAL = { dispatcherExecution: false, delegatedMember: false }
+
+/** The finding of one bash command in a supervised session. */
+const findingOf = (command, subject = SUPERVISED, cwd = '/repo') => supervisedFindingOf(
+  'bash',
+  { command },
+  subject,
+  cwd,
+)
+
+/** The finding of one file-tool call in a supervised session. */
+const fileFindingOf = (toolName, args, subject = SUPERVISED) => supervisedFindingOf(toolName, args, subject, '/repo')
+
+test('a normal session is never subject to the hard refusals', () => {
+  for (const command of [
+    'gh pr merge 12 --merge',
+    'git push --force origin agent/x',
+    'rm -rf /tmp/anything',
+    'cat .env',
+    'launchctl kickstart gui/501/x',
+    'curl 127.0.0.1:9230/json/list',
+    'node scripts/orchestration/dsh-orch.mjs list ws://x',
+    'git reset --hard origin/main',
+  ]) {
+    assert.equal(findingOf(command, NORMAL), null, command)
+  }
+  assert.equal(fileFindingOf('read', { file_path: '/repo/.env' }, NORMAL), null)
+})
+
+test('both supervised markers activate the hard refusals', () => {
+  assert.equal(findingOf('gh pr merge 12 --merge', MEMBER), 'pr-merge')
+  assert.equal(findingOf('git push -f origin agent/x', MEMBER), 'force-push')
+})
+
+test('a delegated member is the public header fact, and depth 0 is not a member', () => {
+  assert.equal(isDelegatedSessionHeader(undefined), false)
+  assert.equal(isDelegatedSessionHeader({}), false)
+  assert.equal(isDelegatedSessionHeader({ origin: 'subagent' }), true)
+  assert.equal(isDelegatedSessionHeader({ delegationDepth: 0 }), false)
+  assert.equal(isDelegatedSessionHeader({ delegationDepth: 2 }), true)
+})
+
+test('merging a pull request is refused', () => {
+  assert.equal(findingOf('gh pr merge 12 --merge'), 'pr-merge')
+  assert.equal(findingOf('gh -R owner/repo pr merge 12'), 'pr-merge')
+  assert.equal(findingOf('echo start && gh pr merge 12'), 'pr-merge')
+  assert.equal(findingOf('gh pr view 12'), null)
+  assert.equal(findingOf('gh pr checks 12'), null)
+  assert.equal(findingOf('echo "gh pr merge 12"'), null)
+})
+
+test('a mutating gh api call is refused', () => {
+  assert.equal(findingOf('gh api -X PUT /repos/o/r/pulls/1/merge'), 'gh-api-mutation')
+  assert.equal(findingOf('gh api --method=DELETE /repos/o/r/git/refs/heads/x'), 'gh-api-mutation')
+  assert.equal(findingOf('gh api -XDELETE /repos/o/r/git/refs/heads/x'), 'gh-api-mutation')
+  assert.equal(findingOf('gh api -X POST /repos/o/r/pulls/1/merges'), 'gh-api-mutation')
+  assert.equal(findingOf('gh api /repos/o/r/pulls/1'), null)
+  assert.equal(findingOf('gh api -X GET /repos/o/r/pulls/1'), null)
+})
+
+test('force pushes are refused while an ordinary push passes', () => {
+  for (const command of [
+    'git push --force origin agent/x',
+    'git push -f origin agent/x',
+    'git push --force-with-lease origin agent/x',
+    'git push --force-with-lease=agent/x:abc origin agent/x',
+    'git push origin +agent/x',
+  ]) {
+    assert.equal(findingOf(command), 'force-push', command)
+  }
+  assert.equal(findingOf('git push origin agent/x'), null)
+  assert.equal(findingOf('git push --follow-tags origin agent/x'), null)
+  assert.equal(findingOf('echo "git push --force"'), null)
+})
+
+test('branch deletion is refused, through the local or the remote form', () => {
+  for (const command of [
+    'git branch -D agent/x',
+    'git branch --delete agent/x',
+    'git push origin --delete agent/x',
+    'git push -d origin agent/x',
+    'git push origin :agent/x',
+  ]) {
+    assert.equal(findingOf(command), 'branch-delete', command)
+  }
+  assert.equal(findingOf('git branch -d agent/x'), null)
+  assert.equal(findingOf('git branch --list'), null)
+  assert.equal(findingOf('git push origin agent/x'), null)
+})
+
+test('a hard reset to a published ref is refused while a local reset passes', () => {
+  for (const command of [
+    'git reset --hard origin/main',
+    'git reset --hard main',
+    'git reset --hard master',
+    'git reset --hard @{u}',
+  ]) {
+    assert.equal(findingOf(command), 'published-reset', command)
+  }
+  assert.equal(findingOf('git reset --hard'), null)
+  assert.equal(findingOf('git reset --hard abc1234'), null)
+  assert.equal(findingOf('git reset --soft origin/main'), null)
+})
+
+test('a recursive removal outside the working directory is refused', () => {
+  assert.equal(findingOf('rm -rf /tmp/x'), 'outside-removal')
+  assert.equal(findingOf('rm -rf ~/Library/x'), 'outside-removal')
+  assert.equal(findingOf('rm -rf $HOME/x'), 'outside-removal')
+  assert.equal(findingOf('rm -r ../other'), 'outside-removal')
+  assert.equal(findingOf('rm -rf .'), 'outside-removal')
+  assert.equal(findingOf('rm -rf /repo/.dsh-cowork/worktrees/other'), 'outside-removal')
+  assert.equal(findingOf('rm -rf dist node_modules'), null)
+  assert.equal(findingOf('rm -r -- -weird-dir'), null)
+  assert.equal(findingOf('rm -f /tmp/x'), null)
+  assert.equal(findingOf('rm --recursive /tmp/x'), 'outside-removal')
+  // No working directory: relative targets stay allowed, absolute and `..` do not.
+  assert.equal(supervisedFindingOf('bash', { command: 'rm -rf /tmp/x' }, SUPERVISED), 'outside-removal')
+  assert.equal(supervisedFindingOf('bash', { command: 'rm -rf ../x' }, SUPERVISED), 'outside-removal')
+  assert.equal(supervisedFindingOf('bash', { command: 'rm -rf dist' }, SUPERVISED), null)
+})
+
+test('secret paths are refused on the shell and on the file tools', () => {
+  for (const command of [
+    'cat .env',
+    'cat .env.local',
+    'cat ~/.ssh/config',
+    'cat /Users/ray/.dsh/config.yml',
+    'prisma --file=.env',
+    'cp credentials.json out',
+  ]) {
+    assert.equal(findingOf(command), 'secret-path', command)
+  }
+  assert.equal(findingOf('cat .env.example'), null)
+  assert.equal(findingOf('cat README.md'), null)
+  assert.equal(findingOf('ls .dsh-cowork/worktrees'), null)
+  assert.equal(fileFindingOf('read', { file_path: '/repo/.env' }), 'secret-path')
+  assert.equal(fileFindingOf('write', { path: '/home/u/.ssh/authorized_keys' }), 'secret-path')
+  assert.equal(fileFindingOf('edit', { file_path: '/repo/src/x.ts' }), null)
+  assert.equal(fileFindingOf('read', null), null)
+  assert.equal(fileFindingOf('read', {}), null)
+  assert.equal(fileFindingOf('bash', { file_path: '/repo/.env' }), null)
+})
+
+test('service control is refused', () => {
+  assert.equal(findingOf('launchctl kickstart gui/501/x'), 'service-control')
+  assert.equal(findingOf('systemctl restart nginx'), 'service-control')
+  assert.equal(findingOf('crontab -e'), 'service-control')
+  assert.equal(findingOf('echo launchctl'), null)
+})
+
+test('connecting to the host inspector or a debug socket is refused', () => {
+  assert.equal(findingOf('curl 127.0.0.1:9230/json/list'), 'host-inspector')
+  assert.equal(findingOf('curl localhost:9230/json/list'), 'host-inspector')
+  assert.equal(findingOf('node -e "ws://127.0.0.1:9230/devtools/page/x"'), 'host-inspector')
+  assert.equal(findingOf('echo wss://host.example/socket'), 'host-inspector')
+  assert.equal(findingOf('curl https://api.github.com'), null)
+})
+
+test('running the host orchestrator is refused', () => {
+  assert.equal(findingOf('node scripts/orchestration/dsh-orch.mjs list ws'), 'orchestrator')
+  assert.equal(findingOf('dsh-orch list ws'), 'orchestrator')
+  assert.equal(findingOf('echo dsh-orchestra'), null)
+  assert.equal(findingOf('node scripts/orchestration/event-watch.mjs'), null)
+})
+
+test('the approval ledger is refused on every path that reaches it', () => {
+  assert.equal(findingOf('cat .dsh-cowork/gates/approvals.json'), 'approval-ledger')
+  assert.equal(fileFindingOf('write', { file_path: '/repo/.dsh-cowork/gates/approvals.json' }), 'approval-ledger')
+  assert.equal(fileFindingOf('read', { path: '.dsh-cowork/gates/approvals.json' }), 'approval-ledger')
+  assert.equal(findingOf('cat .dsh-cowork/gates/heavy-reruns.json'), null)
+})
+
+test('the most consequential finding wins when a command matches several rules', () => {
+  assert.equal(findingOf('rm -rf ~/.ssh'), 'secret-path')
+  assert.equal(findingOf('gh api -X PUT /repos/o/r/git/refs/heads/main'), 'gh-api-mutation')
+  assert.equal(findingOf('git push --force origin main'), 'force-push')
+  assert.equal(findingOf('git push --force --delete origin agent/x'), 'force-push')
+})
+
+test('every hard refusal names the reason and the dispatcher alternative', () => {
+  const findings = [
+    'pr-merge', 'gh-api-mutation', 'force-push', 'published-reset', 'branch-delete',
+    'outside-removal', 'secret-path', 'service-control', 'host-inspector', 'orchestrator', 'approval-ledger',
+  ]
+  for (const finding of findings) {
+    const denial = supervisedDenial(finding)
+    assert.match(denial, /^【cowork:execution-policy】/u, finding)
+    assert.match(denial, /被拒绝/u, finding)
+    assert.match(denial, /调度会话|用户/u, finding)
+  }
+  assert.match(supervisedDenial('pr-merge'), /合并 PR/u)
+  assert.match(supervisedDenial('secret-path'), /\.env/u)
+  assert.match(supervisedDenial('orchestrator'), /dsh-orch\.mjs/u)
 })

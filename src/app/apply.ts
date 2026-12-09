@@ -395,7 +395,7 @@ export function apply(ctx: Context, config: Config): void {
   // earlier denial order stays the one the existing evidence pinned.
   const executionPoint = installExecutionPoint(
     ctx,
-    settings.execution,
+    { ...settings.execution, sessionProjections },
     (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
   )
 
@@ -426,6 +426,7 @@ export function apply(ctx: Context, config: Config): void {
     github: executionPoint.github,
     sessionEvents: executionPoint.sessionEvents,
     wait: executionPoint.wait,
+    sessionProjections,
   }
 
   // M11 panel: four read routes and six write routes over the host connection
