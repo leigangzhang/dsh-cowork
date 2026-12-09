@@ -42,8 +42,14 @@ export const CONTROL_KIND_BY_LANE = {
   budget: 'budget-fixture',
 }
 
-/** A responsible proposal step, e.g. `R8` or `V8`. */
-export const OWNER = /^(?:R\d+|V\d+)$/
+/**
+ * A responsible plan step: `v0.<minor>/<step id>`, e.g. `v0.6/T2` or `v0.3/V8`.
+ *
+ * The step id is an uppercase letter, a number, and at most one lowercase
+ * suffix (`L2b`). PLAN-V0.6 §4.2 owns the format; the retired `R<n>` and bare
+ * `V<n>` forms are rejected so an owner always names the version it belongs to.
+ */
+export const OWNER = /^v0\.(\d+)\/([A-Z]\d+[a-z]?)$/
 /** A reconnaissance finding id, e.g. `H1` or `L12`. */
 export const FINDING = /^[A-Z]\d+$/
 /** A known-issue row id, e.g. `KI-26`. */
@@ -70,6 +76,61 @@ export const oneOf = (value, allowed) => allowed.includes(value)
 export const hasHeading = (text, heading) => text.split('\n').some((line) => line.trim() === heading)
 export const ownerList = (value) => isNonEmptyStringArray(value) && value.every((name) => OWNER.test(name))
 export const rule = (ok, message) => (ok ? null : message)
+
+/**
+ * The version plan an owner names, or null when the owner is malformed.
+ *
+ * @param {string} owner Declared owner.
+ * @returns {string | null} Repo-relative `PLAN.md` path.
+ */
+export function ownerPlanPath(owner) {
+  const match = OWNER.exec(String(owner))
+  return match === null ? null : `docs/plan/v0.${match[1]}/PLAN.md`
+}
+
+/**
+ * The step id an owner names, or null when the owner is malformed.
+ *
+ * @param {string} owner Declared owner.
+ * @returns {string | null} Step id such as `T2`.
+ */
+export function ownerStepId(owner) {
+  const match = OWNER.exec(String(owner))
+  return match === null ? null : match[2]
+}
+
+/**
+ * Problems in well-formed owners that name no step in their version plan.
+ *
+ * Malformed names stay with {@link ownerList}; this rule only judges names that
+ * already match `OWNER`, so one bad value is reported once. PLAN-V0.6 G2 wants
+ * every owner to point at a step that exists, which a shape check cannot prove.
+ *
+ * @param {unknown} value Declared owner list.
+ * @param {(path: string) => string} readText Repo-relative file reader.
+ * @returns {string[]} One message per missing plan or missing step heading.
+ */
+export function ownerTargetProblems(value, readText) {
+  if (!Array.isArray(value)) return []
+  const problems = []
+  for (const name of value) {
+    if (!isNonEmptyString(name) || !OWNER.test(name)) continue
+    const plan = ownerPlanPath(name)
+    let text = null
+    try {
+      text = readText(plan)
+    } catch {
+      text = null
+    }
+    if (typeof text !== 'string') {
+      problems.push(`owner ${name} needs ${plan}, which does not exist`)
+      continue
+    }
+    const step = ownerStepId(name)
+    if (!new RegExp(`^###\\s+${step}\\.`, 'm').test(text)) problems.push(`owner ${name} names no step ${step} in ${plan}`)
+  }
+  return problems
+}
 
 /**
  * Apply a list of field rules to one record.

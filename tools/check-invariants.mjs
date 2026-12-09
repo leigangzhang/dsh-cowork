@@ -932,7 +932,7 @@ const EVIDENCE_REPORT = {
   reproductions: [],
   live: null,
   budgets: null,
-  notRun: [{ lane: 'live', reason: 'V8' }, { lane: 'budgets', reason: 'V8' }],
+  notRun: [{ lane: 'live', reason: 'v0.3/V8' }, { lane: 'budgets', reason: 'v0.3/V8' }],
   summary: {
     invariants: { holds: 1, violated: 0, unverified: 0 },
     bySeverity: {

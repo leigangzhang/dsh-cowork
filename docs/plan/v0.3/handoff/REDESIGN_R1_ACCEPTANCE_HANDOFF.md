@@ -2,7 +2,7 @@
 
 - 日期：2026-11-30
 - 上级交接：[REDESIGN_HANDOFF.md](./REDESIGN_HANDOFF.md)
-- 依据：[核心闭环验收矩阵提案](../../../../.agents/notes/proposed/testing/2026-11-30-core-loop-acceptance-matrix.md)
+- 依据：[核心闭环验收矩阵提案](../../../../.agents/notes/rejected/testing/2026-11-30-core-loop-acceptance-matrix.md)
 - 分支：`agent/redesign-r1-acceptance`
 - 前置：R0 已合并（P6 的结论决定 `restart-recovery` 能否在本步实现）；阶段 2 的输入见 [个人主页项目侦察记录](./REDESIGN_R1_HOMEPAGE_RECON.md)
 - 产出：矩阵文件、守卫测试、两到三个新 keyless 场景、`docs/plan/v0.3/handoff/REDESIGN_R1_RESULT.md`

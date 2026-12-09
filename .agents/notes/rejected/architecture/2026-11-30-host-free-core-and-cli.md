@@ -1,6 +1,6 @@
-# Proposal: 宿主无关的核心层、单一宿主端口与 cowork CLI
+# Rejected: 宿主无关的核心层、单一宿主端口与 cowork CLI
 
-Status: proposed
+Status: rejected
 Date: 2026-11-30
 Class: architecture
 
@@ -61,3 +61,9 @@ Class: architecture
 2. `host-port.ts`，把 `apply.ts` 中的宿主适配集中到这里，并加上端口契约测试。
 3. CLI 的 `status` 与 `merge`。
 4. CLI 的 `matrix`（依赖 R1）。
+
+## Why rejected
+
+核心与端口并入 V0.7 L3/L4：lab 的 `core/` 与 `ports/` 是同一意图的定稿实现，迁入时由 L3 迁协议、L4 迁核心与调度层。CLI 放弃：它依赖一个在 V0.7 之前不存在的宿主无关核心，且与 lab 的宿主端口重复。角色工具隔离转给 L8 的 `TOOL_ACCESS`。
+
+裁决依据 V0.6 §1 第二、四问：V0.7 L4 之后核心层由 lab 重写，本提案的 `host-port.ts` 与 CLI 会与新核心并存或立刻被删除；从零重做 CLI 超过一个会话，而它在 V0.6 没有使用者。要让 CLI 重新提出，需要先有 V0.7 之后的宿主无关核心，并给出至少一个不依赖宿主的真实使用场景。

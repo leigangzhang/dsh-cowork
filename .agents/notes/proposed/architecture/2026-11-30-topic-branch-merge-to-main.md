@@ -27,7 +27,7 @@ Class: architecture
    - 范围是 `merge-base(main, 主题分支)..主题分支 HEAD`；
    - 插件校验 clone 的工作区是干净的，并且提交都在主题分支上。
    
-   门禁规则由 [R4 提案](2026-11-30-tiered-review-isolated-reviewer.md) 规定：只承认用户的 `pass`。
+   门禁规则由 [R4 提案](../../rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md) 规定：只承认用户的 `pass`。
 4. **合并到 main。**
    - **触发**：用户验收通过后，用户在收件箱卡片上点「合并到 main」，或者 master 调用 `cowork_checkout_merge`。
    - **执行**：在主仓库执行 `git merge --no-ff cowork/topic-…`，合并后 `main` 指向新的合并提交。
