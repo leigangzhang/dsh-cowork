@@ -18,7 +18,7 @@ R2–R7 会改动存储、模块边界、评审和合并。没有一张按分支
 
 ## Proposal
 
-> 2026-11-30 补充：矩阵的存放形式以 [不变量验证框架](2026-11-30-invariant-first-verification.md) 为准。矩阵的每一行是 `tests/acceptance/invariants.json` 中某条不变量下的一项 `check`，不再单独建立 `core-loop-matrix.json`。下文的字段（`branch`、`evidence`、`level`、`source`）对应 `check` 的字段；`level` 只是该行证据强度的摘要，完整通道以 `check.lane` 为准，`none` 表示还没有任何 `lane` 的检查；守卫规则由框架提案统一规定。
+> 2026-11-30 补充：矩阵的存放形式以 [不变量验证框架](../../implemented/testing/2026-12-01-verification-contract.md) 为准。矩阵的每一行是 `tests/acceptance/invariants.json` 中某条不变量下的一项 `check`，不再单独建立 `core-loop-matrix.json`。下文的字段（`branch`、`evidence`、`level`、`source`）对应 `check` 的字段；`level` 只是该行证据强度的摘要，完整通道以 `check.lane` 为准，`none` 表示还没有任何 `lane` 的检查；守卫规则由框架提案统一规定。
 
 1. **新增矩阵行**：每行一个闭环分支，作为 `tests/acceptance/invariants.json` 中对应不变量下的一项 `check`，字段包括：
    - `id`

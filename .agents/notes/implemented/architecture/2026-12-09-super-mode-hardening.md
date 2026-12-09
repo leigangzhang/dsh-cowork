@@ -21,7 +21,7 @@ V0.5 的完全授权运行（执行会话 `danger-full-access` + approval `never
 - **AgentTeam 不使用完全授权模式。** 在真实成员会话验证 PC15 与 `danger-full-access` 继承之前，技能与 docs/agent-teams.md 写明队长与成员都跑 `workspace-write`。
 - **调度日志定位置与字段。** dispatcher-sessions 技能新增「Dispatch log」：位置 `.dsh-cowork/orchestration/<run-id>/dispatch-log.md`；字段为运行头（run id、日期、宿主 pid 与 inspector WS、仓库根）、阶段表（阶段、会话、标题、分支、worktree、PR、最终 head、评审 marker head、合并提交、状态）、决定（时间、内容、原因、决定人）、权限切换（时间、会话、旧值→新值、调用者）、例外与批准（动作、时间、范围）以及失败检查。机器可读的权限记录仍是 `permission-log.jsonl`。
 - **KI-49 与预算夹具。** [KNOWN_ISSUES.md](../../../../docs/KNOWN_ISSUES.md) 的 KI-49 改为 29 个工具、21433 B，并写明 K6 的第三次提高未经人工决策、本步补记；`evidence-compose.test.mjs` 与 `evidence-gate.test.mjs` 的 `schemaBudgetBytes` 夹具同步到 21433 并注释为冻结样本。
-- **残余风险。** 命令文本匹配可被 `bash -c`、命令替换、运行时拼接、编码或 alias 绕过，`rm -rf` 边界取会话 cwd 而不是本步 worktree，也没有网络层；登记为 KI-96，重估条件是宿主提供按会话的命令或网络策略。
+- **残余风险。** 命令文本匹配可被 `bash -c`、命令替换、运行时拼接、编码或 alias 绕过，`rm -rf` 边界取会话 cwd 而不是本步 worktree，也没有网络层；登记为 KI-97，重估条件是宿主提供按会话的命令或网络策略。
 
 ## Invariant impact
 
@@ -31,7 +31,7 @@ V0.5 的完全授权运行（执行会话 `danger-full-access` + approval `never
 
 **只写进 prompt 与任务文字。** 否决：V0.5 的问题正是规则只在文字里；执行会话不改文字也能绕开，且没有失败证据。
 
-**在宿主侧做按会话的沙箱或命令策略。** 不可行：宿主只提供公开 `ctx.tools.guard` 与 `tools.schemas(scope)`，没有按会话的命令或网络策略 API；S2 只能做文本扫描，并把残余风险登记为 KI-96。
+**在宿主侧做按会话的沙箱或命令策略。** 不可行：宿主只提供公开 `ctx.tools.guard` 与 `tools.schemas(scope)`，没有按会话的命令或网络策略 API；S2 只能做文本扫描，并把残余风险登记为 KI-97。
 
 **把自批交给评审或人工复核。** 否决：审批是一次不可见的单行决定，没有第二个观察者；在工具执行点拒绝才会有可验证的错误码与负向用例。
 
@@ -42,7 +42,7 @@ V0.5 的完全授权运行（执行会话 `danger-full-access` + approval `never
 ## Consequences
 
 - 完全授权模式仍可授权使用，但最危险的动作在执行点被拒；误拦的收窄入口是拒绝文案、测试反例与 `execution.guard` 开关，不整体关闭拦截。
-- 文本扫描的边界与残余风险见 KI-96；任何文档不得把它描述成沙箱。
+- 文本扫描的边界与残余风险见 KI-97；任何文档不得把它描述成沙箱。
 - `permission-log.jsonl` 是本地运行证据（gitignored），`closeout-verify` 只在存在本地收尾记录时读取它；CI 仍是 `not-applicable`。
 - `cowork_approval_decide` 的行为变了：执行会话与委派成员此前理论上可以自批，现在返回 `approval/self-decision` 或 `approval/caller-not-allowed`；`gates heavy:rerun` 对自批账本行报错。
 - 自动合并仍然默认关闭：只有用户在当次授权里点名允许才生效，且把提高阈值/放宽检查/人工决策行/转贴评审排除在外。

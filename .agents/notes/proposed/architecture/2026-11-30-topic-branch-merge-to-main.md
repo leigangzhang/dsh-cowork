@@ -63,7 +63,7 @@ Class: architecture
 - [A4] 合并冲突时 `main` 保持不变，主仓库不处于合并中途，冲突文件被投回主题 — `tests`
 - [A5] 主题会话期间主仓库 `main` 出现非合并提交时，收件箱出现 `direct-change` 知会卡片 — `tests`
 - [A6] keyless E2E：`review-merge` 场景改为「主题在自己的分支上提交 → 用户验收通过 → 合并到 `main`」，并断言主题之后继续在同一分支上工作 — `e2e`
-- [A7] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-FLOW-1` 转为 `holds`；`INV-SAFE-1` 在插件开始改动 `main` 之后仍保持 `holds`；两者在 `default` 环境中的检查全部通过 — `tests`
+- [A7] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-FLOW-1` 转为 `holds`；`INV-SAFE-1` 在插件开始改动 `main` 之后仍保持 `holds`；两者在 `default` 环境中的检查全部通过 — `tests`
 
 ## Risks
 

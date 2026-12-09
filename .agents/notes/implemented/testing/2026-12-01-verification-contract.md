@@ -61,6 +61,8 @@ proposed/implemented 模板在 `## Proposal` / `## Decision` 之后、`## Altern
 
 **一次性重写所有旧提案。** 旧提案正文是历史输入，复杂合并会引入未经复核的事实；本步骤只标记 superseded，未来提案执行时再按新模板补影响。
 
+**保留框架提案作为独立文件。** 该框架由 V1–V9 全部落地，[V3 证据生命周期](2026-12-01-evidence-lifecycle-and-failure-proof.md)、[V4 接缝与 transcript](2026-12-01-seams-transcripts-state-models.md)、[V8 live 与预算](2026-12-02-live-model-and-budgets.md)、[V9 发布报告](../process/2026-12-02-release-report-and-enforcement.md) 分别承接其证据、接缝、预算与回流部分；继续保留 `proposed/testing/2026-11-30-invariant-first-verification.md` 会让读者把它当成未决提案。提案在 V0.6 S1（2026-12-09）删除，落地轨迹以 V1–V9 的记录与 [PLAN-V0.3](../../../../docs/plan/v0.3/PLAN.md) 为准。
+
 ## Consequences
 
 - 14 个不变量 ID 保持稳定；每条都有 severity、owner、sources、journeys、reach 和 checks。

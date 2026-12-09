@@ -1,6 +1,6 @@
 # 计划与记录索引
 
-当前版本：V0.6（未开始）→ [plan/v0.6/PLAN.md](v0.6/PLAN.md)；派单入口见 [V06_HANDOFF.md](v0.6/handoff/V06_HANDOFF.md)。
+当前版本：V0.6（进行中）→ [plan/v0.6/PLAN.md](v0.6/PLAN.md)；派单入口见 [V06_HANDOFF.md](v0.6/handoff/V06_HANDOFF.md)。
 
 版本目录收纳该版的计划、契约、设计过程与交接记录；版本结束后冻结，不再作为当前权威。下面是各版本的入口与历史记录索引。
 
@@ -13,6 +13,19 @@
 | V0.3 | 已交付 | [PLAN.md](v0.3/PLAN.md) | — |
 | V0.2 | 已交付 | [PLAN.md](v0.2/PLAN.md) | — |
 | V0.1 | 已交付 | [PLAN.md](v0.1/PLAN.md) | — |
+
+## V0.5 收尾记录（G1–G6，2026-12-08）
+
+V0.5 的 C6 收尾记录在 PR [#157](https://github.com/leigangzhang/dsh-cowork/pull/157) 正文；G1–G6 的对应记录如下。
+
+| 完成标准 | 收尾记录 |
+|---|---|
+| G1 一处归属与分层加载 | K1 见 PR [#144](https://github.com/leigangzhang/dsh-cowork/pull/144)，K2 见 PR [#145](https://github.com/leigangzhang/dsh-cowork/pull/145)；N5-1 未单独立决策记录 |
+| G2 编排资产进仓 | [编排资产进仓](../../.agents/notes/implemented/process/2026-12-07-orchestration-assets-in-repo.md)（N5-3，PR #148） |
+| G3 执行点拦截 | [三种运行模式与上下文上限](../../.agents/notes/implemented/process/2026-12-07-three-run-modes-and-context-cap.md)（N5-2）、[执行点拦截](../../.agents/notes/implemented/architecture/2026-12-07-execution-point-interception.md)（N5-4，PR #152）；16 条过程契约的负向用例见 C6 记录 |
+| G4 记录可回查 | [记录闸门](../../.agents/notes/implemented/testing/2026-12-07-record-gates.md)（N5-5，PR #150） |
+| G5 流水线与发版前 | [fallow 进门禁图](../../.agents/notes/implemented/testing/2026-12-08-fallow-gate-graph.md)（N5-7，PR #153）；C3 的样本见 [KI-94](../KNOWN_ISSUES.md)；N5-6（C1）未单独立决策记录 |
+| G6 验收运行 | C6 记录见 PR [#157](https://github.com/leigangzhang/dsh-cowork/pull/157)：功能与规则通过，G6 的上下文轮换与上限未达标；V0.5 §8.2 规定 C6 默认不记 |
 
 本索引保存 handoff、result 和 recon 记录；下面的表按功能与阶段列出它们。
 

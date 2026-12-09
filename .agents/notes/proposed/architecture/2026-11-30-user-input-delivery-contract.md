@@ -17,7 +17,7 @@ Class: architecture
 
 用户的消息就这样被吞掉，只在主题摘要里留下一段错误文字。在个人主页项目中这件事发生过一次，在新的测试项目中两分钟内就复现了。
 
-派发器和回复工具各自都有单元测试，接缝处却没有。这是[验证框架](../testing/2026-11-30-invariant-first-verification.md)中 `seam` 通道要解决的问题。对应的不变量是 `INV-COMM-2`：用户发出的每条消息，要么得到回应，要么明确失败并且可以重试。
+派发器和回复工具各自都有单元测试，接缝处却没有。这是[验证框架](../../implemented/testing/2026-12-01-verification-contract.md)中 `seam` 通道要解决的问题。对应的不变量是 `INV-COMM-2`：用户发出的每条消息，要么得到回应，要么明确失败并且可以重试。
 
 ## Proposal
 
@@ -60,7 +60,7 @@ Class: architecture
 - [A3] `retryable: false` 的失败在面板上不提供重试，并显示「插件未能投递」；批注类失败在讨论串中写入系统回复 — `browser`
 - [A4] 超过回应期限的输入被标记为 `failed`（`timeout`），并且可以重试 — `tests`
 - [A5] keyless E2E `artifact-chain` 增加「用户在讨论串内回复 → 模型回复」这一步 — `e2e`
-- [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-COMM-2` 由 `violated` 转为 `holds`，并且它在 `default` 环境中的检查全部通过 — `tests`
+- [A6] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-COMM-2` 由 `violated` 转为 `holds`，并且它在 `default` 环境中的检查全部通过 — `tests`
 
 ## Risks
 

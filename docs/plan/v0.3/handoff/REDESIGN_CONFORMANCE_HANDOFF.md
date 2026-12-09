@@ -15,7 +15,7 @@ PLAN-V0.3 取代了旧 F/R1 的验证安排，并暂停 R2–R13，直到各自�
 | R3 | [宿主无关核心、宿主端口、CLI](../../../../.agents/notes/proposed/architecture/2026-11-30-host-free-core-and-cli.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-COST-1` 的 lane 与负控、跨进程旅程声明 |
 | R4 | [用户验收门禁与手动 AI 复核](../../../../.agents/notes/proposed/architecture/2026-11-30-tiered-review-isolated-reviewer.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-FLOW-2`/`INV-SAFE-1` 的 review 生命周期 check、reviewer 只读边界 |
 | R5 | [跨进程合并锁](../../../../.agents/notes/proposed/architecture/2026-11-30-cross-process-merge-queue.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-SAFE-1` 的 `merge-cross-process` 从 blocked 转 passing 的退出条件 |
-| R6 | [证据与版本号解绑、heavy 收窄](../../../../.agents/notes/proposed/process/2026-11-30-risk-tiered-gates.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、release 层级与 `verify:release` 的兼容说明、不得放宽既有阻塞 lane |
+| R6 | [证据与版本号解绑、heavy 收窄](../../../../.agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、release 层级与 `verify:release` 的兼容说明、不得放宽既有阻塞 lane |
 | R7 | [client bundle 压缩与按需加载](../../../../.agents/notes/proposed/simplification/2026-11-30-client-bundle-slimming.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-PERF-1`/`INV-UI-2` 的 budget 指标与样本 |
 | R8 | [路由先判断后投递](../../../../.agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-ROUTE-1`/`INV-ROUTE-2` 的 live/keyless 证据更新、reproduction 退出条件 |
 | R9 | [主题独立分支与合并到 main](../../../../.agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-FLOW-1` 的 default 合并旅程、冲突/初始提交 repro 的退出条件 |

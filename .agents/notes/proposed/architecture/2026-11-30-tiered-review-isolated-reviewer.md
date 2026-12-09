@@ -73,7 +73,7 @@ Class: architecture
 - [A5] 手动复核把 reviewer 结论写进 `advice`，不改变 `status`；reviewer 被中止时 `advice` 记为 `aborted`，会话被归档，请求仍可由用户决定 — `tests`
 - [A6] 配置的检查在一次性 checkout 中运行，结果附在卡片上，checkout 随后被删除；请求中的 `verification` 永远不会被执行 — `tests`
 - [A7] keyless E2E：`review-merge` 场景改为「主题提交待验收 → 面板中用户通过 → master 合并」；新增 `review-assist` 场景：用户触发复核，意见出现在卡片上，请求状态不变 — `e2e`
-- [A8] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-FLOW-2` 由 `violated`（或 `unverified`）转为 `holds`；`INV-FLOW-3` 的 L6 部分（验收通过后工作项状态推进，不再停留在 `active`）与 R2 的 L5 部分一起使该不变量转为 `holds`；两者在 `default` 环境中的检查全部通过 — `tests`
+- [A8] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-FLOW-2` 由 `violated`（或 `unverified`）转为 `holds`；`INV-FLOW-3` 的 L6 部分（验收通过后工作项状态推进，不再停留在 `active`）与 R2 的 L5 部分一起使该不变量转为 `holds`；两者在 `default` 环境中的检查全部通过 — `tests`
 
 ## Risks
 

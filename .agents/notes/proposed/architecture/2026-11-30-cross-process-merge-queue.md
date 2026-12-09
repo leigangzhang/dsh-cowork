@@ -47,7 +47,7 @@ Class: architecture
 - [A3] 等待超时时返回 `checkout/merge-busy`，details 中有持锁者 pid（由实现从传入 `withFileLock` 的路径加 `.lock` 后的记录文件读出） — `source`
 - [A4] 合并前置条件（R9 第 4 点：主仓库检出 `main`、工作区干净、`headCommit` 未变）在锁内检查：测试在等锁期间切换主仓库分支或弄脏工作区，合并以对应的前置条件错误结束，而不会在错误的状态下合并 — `tests`
 - [A5] `serializeMerge` 已从源码中删除，`tests/support/public-surface.mjs` 和导出基线同步更新 — `source`
-- [A6] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-SAFE-1` 保持 `holds`，并且新增的跨进程检查挂在它之下 — `tests`
+- [A6] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-SAFE-1` 保持 `holds`，并且新增的跨进程检查挂在它之下 — `tests`
 
 ## Risks
 

@@ -386,7 +386,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 
 ### E7. 风险分层的 heavy
 
-**提案类**：process。**手册**：第 12 章“第三关”，第 15 章“你自己已经指出的问题”、路线 ⑥。执行 [risk-tiered-gates](../../../.agents/notes/proposed/process/2026-11-30-risk-tiered-gates.md) 提案的第 2、3 点（第 1 点已由 V0.3 V3 用 `release.json` 解决）。
+**提案类**：process。**手册**：第 12 章“第三关”，第 15 章“你自己已经指出的问题”、路线 ⑥。执行 [risk-tiered-gates](../../../.agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md) 提案的第 2、3 点（第 1 点已由 V0.3 V3 用 `release.json` 解决）。
 
 **实现**
 

@@ -10,7 +10,7 @@ Cowork 面板把宿主传入的当前会话 `sessionId`（`CoworkPanel({ session
 
 于是，主区停在主题 A 时，用户在面板中点主题 B 卡片上的「通过」，会得到 403 `inbox/not-member`（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L3）。卡片上的按钮仍然可以点，英文原始错误直接显示在卡片下方；用户必须先切回 master，才能操作。
 
-成员校验本来是为了防止**模型会话**越权，例如一个主题查看或处理别的主题的计划。面板上的点击来自用户本人，却被套用了同一条规则。这违反了不变量 `INV-UI-1`（[验证框架](../testing/2026-11-30-invariant-first-verification.md)）：用户在任何视图下都应该能处理任何卡片。
+成员校验本来是为了防止**模型会话**越权，例如一个主题查看或处理别的主题的计划。面板上的点击来自用户本人，却被套用了同一条规则。这违反了不变量 `INV-UI-1`（[验证框架](../../implemented/testing/2026-12-01-verification-contract.md)）：用户在任何视图下都应该能处理任何卡片。
 
 ## Proposal
 
@@ -40,7 +40,7 @@ Cowork 面板把宿主传入的当前会话 `sessionId`（`CoworkPanel({ session
 - [A2] 模型工具的成员校验不变：主题 A 的会话调用工具处理主题 B 的请求，仍然返回 `inbox/not-member` — `tests`
 - [A3] `sessionId` 不属于该项目时，面板路由拒绝请求；目标对象不属于该项目时，同样拒绝 — `tests`
 - [A4] browser lane：主区停在主题 A，点击主题 B 卡片的「通过」，卡片状态更新，界面上不出现原始英文错误 — `browser`
-- [A5] [不变量目录](../testing/2026-11-30-invariant-first-verification.md)中的 `INV-UI-1` 由 `violated` 转为 `holds`，并且它在 `default` 环境中的检查全部通过 — `tests`
+- [A5] [不变量目录](../../implemented/testing/2026-12-01-verification-contract.md)中的 `INV-UI-1` 由 `violated` 转为 `holds`，并且它在 `default` 环境中的检查全部通过 — `tests`
 
 ## Risks
 
