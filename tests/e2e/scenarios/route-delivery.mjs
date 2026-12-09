@@ -2,10 +2,9 @@
  * E2E scenario `route-delivery`: the routing journey on a real host.
  *
  * A master session routes related work into a topic whose profile matches,
- * routes an explicit archived target into a new topic, records the automatic
- * title and empty profile of a routed topic, and reuses the previous route for
- * an unrelated intent. The first two checks are passing evidence; the last
- * three pin current wrong behaviour (H8, L8, L1) as reproductions.
+ * routes an explicit archived target into a new topic, creates a topic with a
+ * master-supplied title and profile, and creates (rather than reuses) for an
+ * unrelated intent. Every check pins current passing behaviour (H8, L8, L1).
  *
  * The faults registered for this scenario only rewrite the fixture index before
  * the affected route: they never change product code and never invert an
@@ -21,9 +20,6 @@ export const routeDeliveryId = 'route-delivery'
 /** Faults this scenario can inject at the fixture-repository boundary. */
 export const routeDeliveryFaults = ['route-related-reuse', 'route-resolved-match-e2e']
 
-/** The automatic title keeps the product's 24-code-point bound (H8). */
-const TITLE_MAX_CHARS = 24
-
 const RELATED_TITLE = 'Billing export pipeline'
 const RELATED_SCOPE = 'Owns the billing export job'
 const RELATED_PATH = 'tools/billing.py'
@@ -31,7 +27,14 @@ const RELATED_INTENT = 'Extend tools/billing.py with a billing export retry'
 const RELATED_BRIEF = 'Extend the billing export job with a retry.'
 const ARCHIVED_TITLE = 'Archived invoice preview'
 const ARCHIVED_INTENT = 'Revive the archived invoice preview work'
-const LONG_INTENT = 'Implement a deliberately long feature title that exceeds the cap'
+const ARCHIVED_NEW_TITLE = 'Revived invoice preview'
+const ARCHIVED_NEW_SCOPE = 'Owns the revived invoice preview work'
+const NEW_TITLE = 'Long feature E2E'
+const NEW_SCOPE = 'Owns the long feature E2E work'
+const NEW_PATH = 'tools/features.py'
+const NEW_BRIEF = 'Implement the long feature E2E title.'
+const UNRELATED_TITLE = 'Consumer survey E2E'
+const UNRELATED_SCOPE = 'Owns the consumer survey E2E work'
 const UNRELATED_INTENT = 'Check consumer satisfaction survey results'
 
 /**
@@ -97,16 +100,6 @@ async function routeMaster(ctx, masterId, args) {
     `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify(args)}`,
     'cowork_route',
   )
-}
-
-/**
- * The expected automatic title of the long intent: the first 24 code points.
- *
- * @param {string} intent The routed intent.
- * @returns {string} The title the product should write.
- */
-function expectedAutomaticTitle(intent) {
-  return Array.from(intent.replace(/\s+/gu, ' ').trim()).slice(0, TITLE_MAX_CHARS).join('').trim()
 }
 
 /**
@@ -182,7 +175,12 @@ async function assertResolvedMatch(ctx, masterId, archivedId) {
   if (ctx.fault('route-resolved-match-e2e')) {
     await patchIndexTopic(ctx.fixture.path, archivedId, resolutionPatch(false))
   }
-  const routed = await routeMaster(ctx, masterId, { intent: ARCHIVED_INTENT, topicId: archivedId })
+  const routed = await routeMaster(ctx, masterId, {
+    intent: ARCHIVED_INTENT,
+    topicId: archivedId,
+    title: ARCHIVED_NEW_TITLE,
+    scope: ARCHIVED_NEW_SCOPE,
+  })
   const payload = routed.payload ?? {}
   ctx.check(
     'route resolved match creates a new topic instead of messaging the archived one',
@@ -195,58 +193,58 @@ async function assertResolvedMatch(ctx, masterId, archivedId) {
 }
 
 /**
- * Route the long intent as a new topic and record its automatic title (H8).
+ * Route a new topic with a master-supplied profile and assert both the title
+ * and the stored scope/ownedPaths survive (H8, L8).
  *
  * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @returns {Promise<{ topicId: string }>} The created topic.
  */
-async function assertAutomaticTitle(ctx, masterId) {
-  const routed = await routeMaster(ctx, masterId, { intent: LONG_INTENT, brief: LONG_INTENT, forceCreate: true })
+async function assertStoredProfile(ctx, masterId) {
+  const routed = await routeMaster(ctx, masterId, {
+    intent: 'Implement the long feature title E2E scenario',
+    brief: NEW_BRIEF,
+    forceCreate: true,
+    title: NEW_TITLE,
+    scope: NEW_SCOPE,
+    ownedPaths: [NEW_PATH],
+  })
   const payload = routed.payload ?? {}
-  const expected = expectedAutomaticTitle(LONG_INTENT)
   ctx.check(
-    'route automatic title is truncated to 24 code points',
-    payload.title === expected,
-    `truncated title=${JSON.stringify(String(payload.title))} expected=${JSON.stringify(expected)}`,
+    'route stores the master-supplied title',
+    payload.title === NEW_TITLE,
+    `title=${JSON.stringify(String(payload.title))} expected=${JSON.stringify(NEW_TITLE)}`,
+  )
+  const index = await ctx.index()
+  const topic = index?.topics.find((entry) => entry.topicId === payload.topicId)
+  ctx.check(
+    'route created topic keeps the master profile',
+    topic !== undefined && topic.scope === NEW_SCOPE && topic.ownedPaths.includes(NEW_PATH),
+    `profile: scope=${JSON.stringify(topic?.scope)} ownedPaths=${JSON.stringify(topic?.ownedPaths)}`,
   )
   return { topicId: String(payload.topicId) }
 }
 
 /**
- * Record the routed topic's empty profile (L8).
- *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
- * @param {string} topicId The routed topic.
- * @returns {Promise<void>}
- */
-async function assertEmptyProfile(ctx, topicId) {
-  const index = await ctx.index()
-  const topic = index?.topics.find((entry) => entry.topicId === topicId)
-  ctx.check(
-    'route created topic has an empty profile',
-    topic !== undefined && topic.scope === '' && topic.ownedPaths.length === 0,
-    `empty profile check: scope=${JSON.stringify(topic?.scope)} ownedPaths=${JSON.stringify(topic?.ownedPaths)}`,
-  )
-}
-
-/**
- * Route an unrelated intent and record the last-route reuse (L1).
+ * Route an unrelated intent and assert it creates a new topic (L1): the
+ * previous route target is not a locality fallback.
  *
  * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
- * @param {string} lastTopicId The topic the previous route selected.
+ * @param {string} previousTopicId The topic the previous route selected.
  * @returns {Promise<void>}
  */
-async function assertUnrelatedLastRoute(ctx, masterId, lastTopicId) {
-  const routed = await routeMaster(ctx, masterId, { intent: UNRELATED_INTENT })
+async function assertUnrelatedCreatesTopic(ctx, masterId, previousTopicId) {
+  const routed = await routeMaster(ctx, masterId, {
+    intent: UNRELATED_INTENT,
+    title: UNRELATED_TITLE,
+    scope: UNRELATED_SCOPE,
+  })
   const payload = routed.payload ?? {}
   ctx.check(
-    'an unrelated intent reuses the last route target',
-    payload.action === 'reuse'
-      && payload.topicId === lastTopicId
-      && String(payload.reason).includes('last-route'),
-    `action=${String(payload.action)} topic=${String(payload.topicId)} reason=${String(payload.reason)}`,
+    'an unrelated intent creates a new topic',
+    payload.action === 'create' && payload.topicId !== previousTopicId,
+    `action=${String(payload.action)} topic=${String(payload.topicId)} previous=${previousTopicId}`,
   )
 }
 
@@ -279,7 +277,6 @@ export async function runRouteDelivery(ctx) {
   await archiveTopic(ctx, masterId, archivedId)
   await assertResolvedMatch(ctx, masterId, archivedId)
 
-  const automatic = await assertAutomaticTitle(ctx, masterId)
-  await assertEmptyProfile(ctx, automatic.topicId)
-  await assertUnrelatedLastRoute(ctx, masterId, automatic.topicId)
+  const routedProfile = await assertStoredProfile(ctx, masterId)
+  await assertUnrelatedCreatesTopic(ctx, masterId, routedProfile.topicId)
 }

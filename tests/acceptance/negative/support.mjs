@@ -38,11 +38,35 @@ const root = resolve(here, '../../..')
 /** @type {Record<string, UnitMutation>} */
 const MUTATIONS = {
   'route-focus': {
-    description: 'Layer 1 stops reusing the focus topic, so a non-new-topic intent falls through to scoring and creates a topic.',
+    description: 'The focus bonus is disabled, so a matched focus topic loses the extra point the check pins.',
     sites: [{
       file: 'src/domains/routing/routing.ts',
-      from: "    if (focus !== null) return reuseDecision(focus, 'layer1:focus-topic')",
-      to: '    if (focus !== null) { void focus /* mutation: layer 1 focus reuse disabled */ }',
+      from: "    if (topic.topicId === focusTopicId && candidate.reasons.some((reason) => reason !== 'recency')) {",
+      to: '    if (false) {',
+    }],
+  },
+  'route-last-route-misroute': {
+    description: 'An empty layer-2 result reuses the first topic, restoring the previous-route misroute under another name.',
+    sites: [{
+      file: 'src/domains/routing/routing.ts',
+      from: "      ? { action: 'create', reason: 'layer2:no-candidates', candidates: [] }",
+      to: "      ? { action: 'reuse', topicId: topics[0]?.topicId ?? 'missing', reason: 'layer2:no-candidates', candidates: [] }",
+    }],
+  },
+  'route-title': {
+    description: 'A routed topic uppercases the master-supplied title instead of storing it unchanged.',
+    sites: [{
+      file: 'src/domains/routing/routing.ts',
+      from: '  if (codePoints.length <= TOPIC_TITLE_MAX_CHARS) return collapsed',
+      to: '  if (codePoints.length <= TOPIC_TITLE_MAX_CHARS) return collapsed.toUpperCase()',
+    }],
+  },
+  'route-created-topic-profile': {
+    description: 'A routed topic stores a placeholder scope, so the new profile is not usable for matching.',
+    sites: [{
+      file: 'src/tools/topic.ts',
+      from: '    scope: input.scope,',
+      to: "    scope: 'wrong',",
     }],
   },
   'route-structured': {

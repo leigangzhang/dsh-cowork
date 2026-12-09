@@ -3,13 +3,17 @@
  * to the canonical v2 index, the project lock, and the topic sessions.
  *
  * Responsibilities kept here: the read-point lifecycle evaluation, explicit
- * `topicId` handling, the three decision layers, the v2 writes
- * (`lastRouteTopicId`, new topic, activity), the bounded payload, and the
- * correction write path M11 will call from the panel. The pure rules stay in
- * `src/domains/routing/routing.ts`, the single LLM call in `src/domains/routing/router-model.ts`, and the host
- * `llm` service is injected through `src/app/apply.ts`; a missing or failing model
- * degrades to the structured candidates and never throws.
+ * `topicId` handling, the three decision layers, the v2 writes (new topic and
+ * activity), the bounded payload, and the correction write path M11 will call
+ * from the panel. The pure rules stay in
+ * `src/domains/routing/routing.ts`, the single LLM call in
+ * `src/domains/routing/router-model.ts`, and the host `llm` service is injected
+ * through `src/app/apply.ts`; a missing or failing model degrades to the
+ * structured candidates and never throws.
  *
+ * Creating a topic needs a master-supplied title and scope; without them the
+ * call fails with `route/profile-required` before any session exists. An
+ * automatic route whose intent names no subject fails the same way.
  * `resolved` topics are never prompted: an explicit resolved `topicId` returns
  * `resolved_match`, creates a new topic, and sends the intent to the new one.
  */
@@ -17,21 +21,21 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { assignmentNotice, buildActivityEvent } from '../store/activity.js'
 import { TOPIC_PRESET_ID } from '../platform/presets.js'
+import { appendTopicToIndex, newTopicRecord, ownedPathsOf } from './topic.js'
 import {
   applyRouteCorrection,
   decideExplicitRoute,
   decideRoute,
   routeCreateTitle,
-  withRouteTargets,
 } from '../domains/routing/routing.js'
 import type { RouteCandidate, RouteDecision } from '../domains/routing/routing.js'
 import { recommendWithModel } from '../domains/routing/router-model.js'
 import type { ModelCandidate, ModelOutcome, RoutingModelConfig } from '../domains/routing/router-model.js'
 import type { ProjectStore } from '../store/project-store.js'
-import type { ActivityEvent, ProjectIndexV2, TopicRecordV2 } from '../store/schema.js'
+import type { ActivityEvent, ProjectIndexV2 } from '../store/schema.js'
 import { DEFAULT_IDLE_AFTER_MS } from '../domains/topic/topic.js'
-import type { CoworkToolDeps } from '../platform/tool-runtime.js'
-import type { JsonValue } from '../platform/tool-model.js'
+import type { CoworkToolDeps, ProjectRuntime } from '../platform/tool-runtime.js'
+import type { JsonValue, ToolFailure } from '../platform/tool-model.js'
 import {
   BRIEF_MAX_CHARS,
   callerOf,
@@ -156,40 +160,140 @@ async function recordRouteActivity(store: ProjectStore, event: ActivityEvent): P
   }
 }
 
-/** Build one canonical topic for a route-created session. */
-function newRouteTopic(input: {
-  topicId: string
-  title: string
-  cwd: string
+/** The bounded candidate payload the route response and activity carry. */
+type BoundedRouteCandidates = ReturnType<typeof boundedCandidates>
+
+interface CreateRoutedTopicInput {
+  opened: ProjectRuntime
+  deps: CoworkToolDeps
   now: Date
-}): TopicRecordV2 {
-  const stamp = input.now.toISOString()
-  return {
-    topicId: input.topicId,
-    title: input.title,
-    status: 'active',
-    awaitingReview: false,
-    blocked: false,
-    blockedReason: null,
-    blockedFromStatus: null,
-    blockedAt: null,
-    authorization: null,
-    scope: '',
-    ownedPaths: [],
-    aliases: [],
-    digest: '',
-    cwd: input.cwd,
-    legacyCheckoutPath: null,
-    createdAt: stamp,
-    updatedAt: stamp,
-    lastActiveAt: stamp,
-    lastDeliveryConfirmedAt: null,
-    resolvedAt: null,
-    resolvedBy: null,
-    latestReviewRequestId: null,
-    reviewStatus: null,
-    reviewerSessionId: null,
+  decision: RouteDecision
+  candidates: BoundedRouteCandidates
+  modelUsed: boolean
+  modelError: string | undefined
+  confidence: number | null
+  resolvedMatch: RouteDecision['resolvedMatch']
+  requestedTitle: string
+  requestedScope: string
+  ownedPathsValue: unknown
+  brief: string
+  intent: string
+}
+
+/** The profile a route-created topic stores. */
+interface RouteProfile {
+  title: string
+  scope: string
+  ownedPaths: string[]
+}
+
+/**
+ * Validate the master-supplied profile for a create. A partial profile is a
+ * failure, not a topic; an over-long title is the legacy fallback and is cut at
+ * a word boundary.
+ */
+function routeProfileOf(input: CreateRoutedTopicInput): RouteProfile | ToolFailure {
+  const missingProfile = [
+    ...(input.requestedTitle === '' ? ['title'] : []),
+    ...(input.requestedScope === '' ? ['scope'] : []),
+  ]
+  if (missingProfile.length > 0) {
+    return failure(
+      TOPIC_ERROR_CODES.routeProfileRequired,
+      `creating a topic needs a master-supplied ${missingProfile.join(' and ')}; nothing was created`,
+      {
+        reason: input.decision.reason,
+        candidates: input.candidates,
+        missing: missingProfile,
+      },
+    )
   }
+  const ownedPaths = ownedPathsOf(input.ownedPathsValue)
+  if (ownedPaths === null) {
+    return failure(
+      TOPIC_ERROR_CODES.topicInvalidOwnedPaths,
+      'ownedPaths must be an array of non-empty strings',
+    )
+  }
+  return {
+    title: routeCreateTitle(input.requestedTitle),
+    scope: input.requestedScope,
+    ownedPaths,
+  }
+}
+
+/**
+ * Create one topic session, write the index and the two activities, then prompt
+ * the new session. The caller has already decided that this route creates or
+ * resolves; a missing profile is reported before any session exists.
+ */
+async function createRoutedTopic(input: CreateRoutedTopicInput): Promise<JsonValue> {
+  const { opened, deps, now, decision, candidates } = input
+  const { modelUsed, modelError, confidence, resolvedMatch } = input
+  const profile = routeProfileOf(input)
+  if (isFailure(profile)) return toJson(profile)
+  const { title, scope, ownedPaths } = profile
+  const created = await opened.slice.createThread({
+    repoPath: opened.repoPath,
+    subject: title,
+    presetId: TOPIC_PRESET_ID,
+  })
+  const topic = newTopicRecord({
+    topicId: created.sessionId,
+    title,
+    scope,
+    ownedPaths,
+    cwd: opened.repoPath,
+    now,
+  })
+
+  const persisted = await appendTopicToIndex(opened, topic, created.sessionId)
+  if (persisted !== null) return toJson(persisted)
+
+  // The assignment event is shared with `cowork_topic_create`: one master
+  // message and one topic card, written through the notice ledger.
+  await recordNoticeEvent(opened.store, buildActivityEvent({
+    type: 'topic-created',
+    topicId: topic.topicId,
+    summary: `created topic ${truncateText(title, 80)}`,
+    details: {
+      ...routeDetails(decision, modelUsed, confidence),
+      notice: assignmentNotice(topic, input.brief !== '' ? input.brief : input.intent),
+    },
+  }, now), now, deps.notices, opened.repoPath)
+  await recordRouteActivity(opened.store, buildActivityEvent({
+    type: 'route-created',
+    topicId: topic.topicId,
+    summary: `created topic ${truncateText(title, 80)} for the intent`,
+    details: routeDetails(decision, modelUsed, confidence),
+  }, now))
+
+  const promptText = boundedPrompt(
+    input.brief !== ''
+      ? input.brief
+      : buildThreadBrief({
+        repoPath: opened.repoPath,
+        subject: title,
+        topicId: topic.topicId,
+        intent: input.intent,
+      }),
+  )
+  const prompted = await opened.slice.promptSession(topic.topicId, promptText)
+
+  return toJson(success({
+    action: decision.action === 'resolved_match' ? 'resolved_match' : 'create',
+    topicId: topic.topicId,
+    title,
+    scope: topic.scope,
+    ownedPaths: topic.ownedPaths,
+    ...(resolvedMatch === undefined ? {} : { resolvedMatch }),
+    reason: decision.reason,
+    candidates,
+    modelUsed,
+    ...(modelError === undefined ? {} : { modelError }),
+    prompted: prompted.accepted,
+    topic: topicView(topic),
+  }))
 }
 
 /** The bound on one prompt (brief or generated opener). */
@@ -223,6 +327,8 @@ async function route(
       `brief must be at most ${BRIEF_MAX_CHARS} characters`,
     ))
   }
+  const requestedTitle = typeof args.title === 'string' ? args.title.trim() : ''
+  const requestedScope = typeof args.scope === 'string' ? args.scope.trim() : ''
 
   try {
     const opened = await openProject(caller, deps)
@@ -255,7 +361,6 @@ async function route(
       decision = decideRoute(intent, document.topics, {
         nowMs: now.getTime(),
         focusTopicId: document.masterFocusTopicId ?? null,
-        lastRouteTopicId: document.lastRouteTopicId ?? null,
       })
     }
 
@@ -278,6 +383,20 @@ async function route(
     const resolvedMatch = decision.action === 'resolved_match' ? decision.resolvedMatch : undefined
     const candidates = boundedCandidates(decision.candidates)
 
+    if (decision.action === 'profile_required') {
+      // R8 §2: no subject means no title or scope to create a topic from, and
+      // the focus topic is not a fallback. Nothing is created or prompted.
+      return toJson(failure(
+        TOPIC_ERROR_CODES.routeProfileRequired,
+        'intent names no subject to route or to title a new topic; restate the request with its subject, pass topicId to continue an existing topic, or pass title and scope to create one',
+        {
+          reason: decision.reason,
+          candidates,
+          focusTopicId: document.masterFocusTopicId ?? null,
+        },
+      ))
+    }
+
     if (decision.action === 'reuse') {
       // The router only returns ids drawn from `document.topics`, so the typed
       // lookup cannot miss; a miss would be a router contract bug, not a
@@ -285,9 +404,6 @@ async function route(
       const target = document.topics.find((entry) => entry.topicId === decision.topicId)!
       const promptText = boundedPrompt(brief === '' ? intent : `${intent}\n\n${brief}`)
       const prompted = await opened.slice.promptSession(target.topicId, promptText)
-      await opened.store.mutateIndexDocument((current) =>
-        withRouteTargets(current, { lastRouteTopicId: target.topicId }),
-      )
       // Reusing a topic is not an assignment: the topic card already exists, so
       // the design's "分配" event does not fire and no notice is written.
       await recordRouteActivity(opened.store, buildActivityEvent({
@@ -309,88 +425,24 @@ async function route(
       }))
     }
 
-    // create / resolved_match: one session, one canonical write, then the prompt.
-    const title = routeCreateTitle(intent)
-    const created = await opened.slice.createThread({
-      repoPath: opened.repoPath,
-      subject: title,
-      presetId: TOPIC_PRESET_ID,
-    })
-    const topic = newRouteTopic({
-      topicId: created.sessionId,
-      title,
-      cwd: opened.repoPath,
+    // create / resolved_match: validate the profile, then create the session,
+    // write the index and both activities, and prompt it.
+    return createRoutedTopic({
+      opened,
+      deps,
       now,
-    })
-
-    try {
-      await opened.store.mutateIndexDocument((current) =>
-        withRouteTargets(
-          { ...current, topics: [...current.topics, topic] },
-          { lastRouteTopicId: topic.topicId },
-        ),
-      )
-    } catch (error) {
-      let archived = false
-      let archiveError: string | null = null
-      try {
-        await opened.slice.archiveSession(created.sessionId)
-        archived = true
-      } catch (cleanupError) {
-        archiveError = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-      }
-      const mapped = mapError(error)
-      return toJson(failure(mapped.error.code, mapped.error.message, {
-        ...(typeof mapped.error.details === 'object' && mapped.error.details !== null
-          ? (mapped.error.details as Record<string, unknown>)
-          : {}),
-        topicId: created.sessionId,
-        cleanup: { archived, error: archiveError },
-      }))
-    }
-
-    // The assignment event is shared with `cowork_topic_create`: one master
-    // message and one topic card, written through the notice ledger.
-    await recordNoticeEvent(opened.store, buildActivityEvent({
-      type: 'topic-created',
-      topicId: topic.topicId,
-      summary: `created topic ${truncateText(title, 80)}`,
-      details: {
-        ...routeDetails(decision, modelUsed, confidence),
-        notice: assignmentNotice(topic, brief !== '' ? brief : intent),
-      },
-    }, now), now, deps.notices, opened.repoPath)
-    await recordRouteActivity(opened.store, buildActivityEvent({
-      type: 'route-created',
-      topicId: topic.topicId,
-      summary: `created topic ${truncateText(title, 80)} for the intent`,
-      details: routeDetails(decision, modelUsed, confidence),
-    }, now))
-
-    const promptText = boundedPrompt(
-      brief !== ''
-        ? brief
-        : buildThreadBrief({
-          repoPath: opened.repoPath,
-          subject: title,
-          topicId: topic.topicId,
-          intent,
-        }),
-    )
-    const prompted = await opened.slice.promptSession(topic.topicId, promptText)
-
-    return toJson(success({
-      action: decision.action === 'resolved_match' ? 'resolved_match' : 'create',
-      topicId: topic.topicId,
-      title,
-      ...(resolvedMatch === undefined ? {} : { resolvedMatch }),
-      reason: decision.reason,
+      decision,
       candidates,
       modelUsed,
-      ...(modelError === undefined ? {} : { modelError }),
-      prompted: prompted.accepted,
-      topic: topicView(topic),
-    }))
+      modelError,
+      confidence,
+      resolvedMatch,
+      requestedTitle,
+      requestedScope,
+      ownedPathsValue: args.ownedPaths,
+      brief,
+      intent,
+    })
   } catch (error) {
     return toJson(mapError(error))
   }
@@ -446,15 +498,19 @@ export function registerRouteTools(ctx: unknown, deps: CoworkToolDeps): Array<()
   disposers.push(host.tools.register(defineTool({
     name: 'cowork_route',
     description:
-      'Route a user intent to an existing topic, or create a new topic when nothing matches. Applies the three-layer router (focus/last route, structured match, bounded model fallback), never asks the user to choose, and never messages a resolved topic. Master only.',
+      'Route an intent to a topic or create one. Focus only adds a point; previous routes are never reused. Creating needs title and scope. Master only.',
     parameters: {
       intent: { type: 'string', required: true, description: 'What the user wants, verbatim.' },
-      topicId: { type: 'string', description: 'Explicit target topic. A resolved target creates a new topic and reports resolvedMatch.' },
-      brief: {
-        type: 'string',
-        description: `Optional note appended to the reuse prompt or used as the new topic brief (max ${BRIEF_MAX_CHARS} characters).`,
+      topicId: { type: 'string', description: 'Explicit target; a resolved topic creates a new one.' },
+      title: { type: 'string', description: 'Title, at most 24 code points.' },
+      scope: { type: 'string', description: 'New topic scope.' },
+      ownedPaths: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Paths the new topic owns.',
       },
-      forceCreate: { type: 'boolean', description: 'Skip the first two layers and create a new topic; cannot be combined with topicId.' },
+      brief: { type: 'string', description: 'Optional note for the prompt or new-topic brief.' },
+      forceCreate: { type: 'boolean', description: 'Create without scoring; not with topicId.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     execute: (args, exec) => route(args, exec, deps),

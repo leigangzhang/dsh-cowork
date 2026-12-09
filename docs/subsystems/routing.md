@@ -7,7 +7,7 @@
 `cowork_route` 只由 master 调用。它先执行一次生命周期读取点（把空闲/已解决状态结算掉），再做三层判断。
 
 ```
- master: cowork_route({ intent, topicId?, brief?, forceCreate? })
+ master: cowork_route({ intent, topicId?, title?, scope?, ownedPaths?, brief?, forceCreate? })
    │  intent 去空白后为空 → route/intent-required
    ▼
  生命周期读取点（idle / active 结算）
@@ -18,10 +18,10 @@
  │    └─ 其他 → reuse（跳过打分与新建信号）
  ├─ forceCreate（不能与 topicId 同用）→ create
  └─ 否则
-      ├─ 第一层：意图带“新建/另开”等信号 → 跳过；否则 focusTopicId → lastRouteTopicId
-      │    （只接受 active/idle；resolved 不参与）
+      ├─ 意图带“新建/另开”等信号 → create（不加焦点分）
       ├─ 第二层：对非 resolved 主题打分
       │    ownedPaths / aliases 命中 +3，title / scope 命中 +2，digest 命中 +1，最近活动 +0.5
+      │    焦点主题出现在候选中时 +1；焦点本身不构成候选
       │    ├─ 榜首 ≥ 4 且领先次名 ≥ 1 → reuse
       │    ├─ 榜首 < 4 → create
       │    └─ 其他（近平局）→ needs_model
@@ -29,18 +29,21 @@
            ├─ 模型可用 → reuse/create（选择即执行，不弹窗）
            └─ 关闭/超时/失败 → 最高结构化候选过底线则 reuse，否则 create
    ▼
- create: 新建 cowork-topic 会话 + 索引主题 + brief
+ create: 需要 title（≤ 24 码点）与 scope → 新建 cowork-topic 会话 + 索引主题 + brief
+         intent 没有主题主语 → route/profile-required，不新建、不投递
  reuse : 把意图（与可选 brief）投给主题会话
 ```
 
-- 三层与常量：第一层是会话局部性，第二层是结构化匹配，第三层是模型兜底（[src/domains/routing/routing.ts](../../src/domains/routing/routing.ts#L29-L52)、[decideRoute](../../src/domains/routing/routing.ts#L305)）。模型参数默认超时 2 秒、`maxTokens` 256、尽量关闭推理；`routing.enabled=false` 时直接走结构化回退（[PLAN-V0.2 §5.3](../plan/v0.2/PLAN.md#53-路由)）。
-- 新建标题取意图前 24 个字符；主题 id 就是新会话的 session id。新主题写两条活动：`topic-created` 与 `route-created`。
+- 三层与常量：第一层只处理显式 `topicId`；第二层是结构化匹配，焦点主题是加分项；第三层是模型兜底（[src/domains/routing/routing.ts](../../src/domains/routing/routing.ts)、[decideRoute](../../src/domains/routing/routing.ts)）。模型参数默认超时 2 秒、`maxTokens` 256、尽量关闭推理；`routing.enabled=false` 时直接走结构化回退（[PLAN-V0.2 §5.3](../plan/v0.2/PLAN.md#53-路由)）。
+- 上一次路由的目标不再参与路由；索引里没有这个字段。焦点（`masterFocusTopicId`）只加 1 分，不会单独决定复用。
+- 新建主题必须由 master 给出 `title` 与 `scope`（可选 `ownedPaths`）；缺任一返回 `route/profile-required`，不创建会话。`title` 由 master 概括，超过 24 码点时按词边界截断（旧调用兜底）；主题 id 就是新会话的 session id。新主题写两条活动：`topic-created` 与 `route-created`。
+- 没有主题主语的短追问（如“继续”“ok”“好的，继续吧”）在会新建时返回 `route/profile-required`，既不新建，也不回落到焦点主题。
 - `resolved_match` 的语义是“旧主题不再接收”：插件为意图新建主题并返回 `resolvedMatch`，不 prompt 旧主题。
 - 选错由面板“移动到其他主题”纠正：把原意图的 token 追加到目标主题的 `aliases`，写 `route-corrected` 活动；不是删除或重写已有别名（见 §6）。
 
 ```mermaid
 flowchart TD
-  A["master: cowork_route(intent, topicId?, brief?, forceCreate?)"] --> B{"intent 非空?"}
+  A["master: cowork_route(intent, topicId?, title?, scope?, forceCreate?)"] --> B{"intent 非空?"}
   B -- 否 --> B1["route/intent-required"]
   B -- 是 --> C["生命周期读取点"]
   C --> D{"显式 topicId?"}
@@ -50,20 +53,22 @@ flowchart TD
   F -- 是 --> F1["resolved_match: 新建主题 + resolvedMatch"]
   F -- 否 --> G["reuse"]
   D -- 否 --> H{"forceCreate?"}
-  H -- 是 --> I["create"]
-  H -- 否 --> J{"第一层命中 focus/lastRoute?"}
-  J -- 是 --> G
-  J -- 否 --> K["第二层打分（resolved 排除）"]
+  H -- 是 --> I{"title 与 scope 齐全?"}
+  H -- 否 --> J{"意图带新建信号?"}
+  J -- 是 --> I
+  J -- 否 --> K["第二层打分（resolved 排除；焦点 +1）"]
   K --> L{"榜首 ≥ 4 且领先 ≥ 1?"}
   L -- 是 --> G
   L -- 否 --> M{"榜首 < 4?"}
-  M -- 是 --> I
   M -- 否 --> N["第三层模型（1–3 候选）"]
   N --> O{"模型给出选择?"}
   O -- 是 --> G
-  O -- 否 --> P{"最高候选过底线?"}
-  P -- 是 --> G
-  P -- 否 --> I
+  O -- 否 --> I
+  M -- 是 --> I
+  I -- 否 --> P1["route/profile-required"]
+  I -- 是 --> P{"意图有主题主语?"}
+  P -- 否 --> P1
+  P -- 是 --> Q["create"]
 ```
 
 ## 2. 工作项、评审请求、verdict 与合并
@@ -141,7 +146,7 @@ sequenceDiagram
 
 | 写者 | 写入 |
 |---|---|
-| `cowork_route` | `lastRouteTopicId`；create 时新增主题行、`topic-created` + `route-created` 活动 |
+| `cowork_route` | create 时新增主题行、`topic-created` + `route-created` 活动；reuse 只写 `route-reused` |
 | `cowork_topic_create` | 主题行、`topic-created` 活动 |
 | `cowork_work_item_create` | 工作项行、clone、`work-item-created` 活动 |
 | `cowork_review_request` | 请求文件（pending）、主题 `awaitingReview/reviewStatus/latestReviewRequestId/reviewerSessionId`、工作项 `reviewing`、`review-requested` 活动 |

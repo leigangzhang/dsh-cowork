@@ -10,7 +10,7 @@
         "v0.6/T3"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md",
+        ".agents/notes/implemented/architecture/2026-11-30-routing-delivery-rules.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -25,21 +25,22 @@
         "user-flow",
         "model"
       ],
-      "status": "violated",
+      "status": "unverified",
+      "nextAction": "T3 已删除四条复现并在单元层证明：上一次路由不再复用、焦点只加分、无主题主语的短追问与缺画像的新建返回 route/profile-required；keyless e2e 在本 head 通过（route-delivery 覆盖画像与无关需求新建）。剩余证据缺口：本 head 的 record-lane release evidence 尚未重录（route-profile-e2e blocked），live 路由评测未在本机重跑（缺 DEEPSEEK_API_KEY），route-live-unrelated 保留上一次记录。下一步：重录 keyless/live 证据，再把本不变量改为 holds。",
       "checks": [
         {
           "id": "route-focus",
           "lane": "unit",
           "env": "unit-store",
           "state": "passing",
-          "description": "会话局部性命中焦点主题，不调用模型。种子行，记录 2026-11-30 的现有行为；R8 交付时改写（焦点改为第 2 层加分项）。",
+          "description": "焦点主题出现在结构化候选中时加 1 分，焦点本身不决定复用，也不调用模型（R8 第 2 条）。",
           "evidence": [
-            "tests/tools/route.test.mjs#layer 1 reuses the focus topic and never calls the model"
+            "tests/tools/route.test.mjs#focus adds one point to a structured candidate and never calls the model"
           ],
           "negativeControl": {
             "kind": "mutation",
-            "description": "层 1 不再复用焦点主题，测试必须看到 create 而不是 reuse。",
-            "expectedFailure": "'create' !== 'reuse'"
+            "description": "去掉焦点加分，测试必须看到结构化得分少 1 分（score=6 而不是 7）。",
+            "expectedFailure": "score=6"
           },
           "source": "plan"
         },
@@ -88,6 +89,22 @@
             "kind": "mutation",
             "description": "路由新建主题改用 master 预设，测试必须看到预设不一致。",
             "expectedFailure": "+ 'cowork-master'"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "route-last-route-misroute",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "上一次路由之后，一条与该主题画像无关的需求不会被复用到上一次的目标（L1）：索引不再保存上一次路由，第 2 层也找不到它。",
+          "evidence": [
+            "tests/tools/route.test.mjs#an unrelated intent is not reused to the previous route target"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "第 2 层空结果时改为复用第一个主题，恢复“上一次路由”的误投。",
+            "expectedFailure": "'reuse' !== 'create'"
           },
           "source": "plan"
         },
@@ -159,6 +176,15 @@
           "source": "plan"
         },
         {
+          "id": "route-profile-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "T3 的画像规则（新建主题必须带 title/scope，无主语短追问返回 route/profile-required）已由 route-delivery 的新检查覆盖，keyless e2e 在本 head 通过；本行保持 blocked 表示这个 head 的 release evidence 尚未重录（本阶段只跑 keyless e2e，不跑 record lane）。退出条件：在 record lane 重录 keyless/live 证据后删除本行或改为 passing。",
+          "evidence": [],
+          "source": "plan"
+        },
+        {
           "id": "route-live-unrelated",
           "lane": "live",
           "env": "live",
@@ -176,36 +202,7 @@
           "source": "livetest"
         }
       ],
-      "reproductions": [
-        {
-          "id": "route-last-route-fallback",
-          "lane": "unit",
-          "env": "unit-store",
-          "description": "第 1 层复用最近一次路由的目标；该用例断言的正是 L1 误投的成因。v0.6/T3 交付时删除或改写。",
-          "expectedFailure": "加个边界测试",
-          "owner": [
-            "v0.6/T3"
-          ],
-          "source": "plan",
-          "evidence": [
-            "tests/tools/route.test.mjs#layer 1 falls back to the last route target and appends a brief to the prompt"
-          ]
-        },
-        {
-          "id": "route-last-route-misroute",
-          "lane": "keyless-e2e",
-          "env": "default",
-          "description": "上一次路由之后，一条与主题无关、也没有新主题信号的需求仍被投给最近一次路由的目标，投递无法撤回（L1）。v0.6/T3 交付后删除本行并把同名检查恢复为 passing。",
-          "expectedFailure": "last-route",
-          "owner": [
-            "v0.6/T3"
-          ],
-          "source": "livetest",
-          "evidence": [
-            "e2e:route-delivery#an unrelated intent reuses the last route target"
-          ]
-        }
-      ]
+      "reproductions": []
     },
     {
       "id": "INV-ROUTE-2",
@@ -216,7 +213,7 @@
         "v0.6/T3"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-routing-delivery-rules.md"
+        ".agents/notes/implemented/architecture/2026-11-30-routing-delivery-rules.md"
       ],
       "sources": [
         "L8",
@@ -229,58 +226,42 @@
         "state",
         "user-flow"
       ],
-      "status": "violated",
-      "nextAction": "v0.6/T3 落地路由画像（完整标题、scope、ownedPaths）后，把 route-title 与 route-created-topic-profile 从 reproduction 转为 passing，不放宽断言。",
+      "status": "holds",
       "checks": [
         {
           "id": "route-title",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
-          "description": "新建主题的标题完整可读，并与 master 的回复一致（H8、L8）。",
-          "evidence": [],
+          "state": "passing",
+          "description": "新建主题的标题来自 master，完整可读并原样落盘，不是截断的原话（H8、L8）。",
+          "evidence": [
+            "tests/tools/route.test.mjs#a routed topic stores the master-supplied title unchanged"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "路由把 master 给的短标题改成大写，测试必须看到标题不一致。",
+            "expectedFailure": "'BILLING EXPORT RETRY'"
+          },
           "source": "homepage"
         },
         {
           "id": "route-created-topic-profile",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
+          "state": "passing",
           "description": "路由新建的主题带有可用于第 2 层匹配的 scope 与 ownedPaths（L8）。",
-          "evidence": [],
+          "evidence": [
+            "tests/tools/route.test.mjs#a routed topic stores the master-supplied scope and ownedPaths"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "新建主题的 scope 被写成占位值，测试必须看到画像不再是 master 给的那句。",
+            "expectedFailure": "'wrong'"
+          },
           "source": "livetest"
         }
       ],
-      "reproductions": [
-        {
-          "id": "route-title",
-          "lane": "keyless-e2e",
-          "env": "default",
-          "description": "路由新建主题的标题被截断为 24 个码点，与 master 的完整说法不一致（H8）。v0.6/T3 交付后删除本行并把同名检查恢复为 passing。",
-          "expectedFailure": "truncated",
-          "owner": [
-            "v0.6/T3"
-          ],
-          "source": "homepage",
-          "evidence": [
-            "e2e:route-delivery#route automatic title is truncated to 24 code points"
-          ]
-        },
-        {
-          "id": "route-created-topic-profile",
-          "lane": "keyless-e2e",
-          "env": "default",
-          "description": "路由新建的主题 scope 与 ownedPaths 都为空，第 2 层结构化匹配无从命中（L8）。v0.6/T3 交付后删除本行并把同名检查恢复为 passing。",
-          "expectedFailure": "empty profile",
-          "owner": [
-            "v0.6/T3"
-          ],
-          "source": "livetest",
-          "evidence": [
-            "e2e:route-delivery#route created topic has an empty profile"
-          ]
-        }
-      ]
+      "reproductions": []
     },
     {
       "id": "INV-FLOW-1",

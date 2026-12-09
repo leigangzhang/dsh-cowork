@@ -40,7 +40,7 @@
       "journeys": [
         "J-ROUTE"
       ],
-      "summary": "A real master session routes related work into an existing profiled topic, routes an explicit archived target into a new topic, records the automatic title and empty profile of a routed topic, and reuses the previous route for an unrelated intent.",
+      "summary": "A real master session routes related work into an existing profiled topic, routes an explicit archived target into a new topic, stores the master-supplied title and profile of a new topic, and creates a new topic for an unrelated intent.",
       "covers": [
         "tool:cowork_route",
         "tool:cowork_topic_create",

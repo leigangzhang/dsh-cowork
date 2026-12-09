@@ -134,6 +134,8 @@ export async function runReviewRevision(ctx) {
         intent: 'Prove the review revision and rejection branch',
         brief: 'Revise the work item when the review asks for it.',
         forceCreate: true,
+        title: 'Review revision E2E topic',
+        scope: 'Owns the review revision E2E work',
       })
     }
     return text('No scripted step matched this prompt.')
@@ -144,7 +146,7 @@ export async function runReviewRevision(ctx) {
   await ctx.promptForTool(masterId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
   const routed = await ctx.promptForTool(
     masterId,
-    'Call cowork_route exactly once with these arguments (JSON): {"intent":"Prove the review revision and rejection branch","brief":"Revise the work item when the review asks for it.","forceCreate":true}',
+    'Call cowork_route exactly once with these arguments (JSON): {"intent":"Prove the review revision and rejection branch","brief":"Revise the work item when the review asks for it.","forceCreate":true,"title":"Review revision E2E topic","scope":"Owns the review revision E2E work"}',
     'cowork_route',
   )
   const topicId = routed.payload.topicId

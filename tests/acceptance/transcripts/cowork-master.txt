@@ -732,19 +732,34 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
 {
   "properties": {
     "brief": {
-      "description": "Optional note appended to the reuse prompt or used as the new topic brief (max 2000 characters).",
+      "description": "Optional note for the prompt or new-topic brief.",
       "type": "string"
     },
     "forceCreate": {
-      "description": "Skip the first two layers and create a new topic; cannot be combined with topicId.",
+      "description": "Create without scoring; not with topicId.",
       "type": "boolean"
     },
     "intent": {
       "description": "What the user wants, verbatim.",
       "type": "string"
     },
+    "ownedPaths": {
+      "description": "Paths the new topic owns.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "scope": {
+      "description": "New topic scope.",
+      "type": "string"
+    },
+    "title": {
+      "description": "Title, at most 24 code points.",
+      "type": "string"
+    },
     "topicId": {
-      "description": "Explicit target topic. A resolved target creates a new topic and reports resolvedMatch.",
+      "description": "Explicit target; a resolved topic creates a new one.",
       "type": "string"
     }
   },

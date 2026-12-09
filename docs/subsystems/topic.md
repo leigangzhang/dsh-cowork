@@ -11,7 +11,7 @@
 - `blockedReason`：`authorization` / `handoff` / `conflict`；`blockedFromStatus` 记录解除阻塞后恢复的状态。
 - `authorization`：一条待处理的授权请求（`requestId`、`summary`、`requestedAt`），非空即 `blockedReason === 'authorization'`。
 - `latestReviewRequestId`、`reviewStatus`、`reviewerSessionId`：最新一次评审的指针与状态。
-- `masterFocusTopicId`、`lastRouteTopicId` 存在项目索引上，记录面板焦点与上一次路由结果。
+- `masterFocusTopicId` 存在项目索引上，记录面板焦点；路由只在第 2 层给它加 1 分。
 
 ## 生命周期
 
