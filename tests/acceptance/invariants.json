@@ -1361,7 +1361,7 @@
           "negativeControl": {
             "kind": "mutation",
             "description": "锁原语被绕过，合并直接运行：另一进程持锁时等待用例看到合并立即开始、超时用例成功、SIGKILL 记录不再被清理。",
-            "expectedFailure": "the merge waits while another process holds the lock"
+            "expectedFailure": "a held-off merge must not run while a live process holds the merge lock"
           },
           "source": "plan"
         },

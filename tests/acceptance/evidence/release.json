@@ -1665,7 +1665,7 @@
       ],
       "negativeControl": {
         "kind": "mutation",
-        "expectedFailure": "the merge waits while another process holds the lock",
+        "expectedFailure": "a held-off merge must not run while a live process holds the merge lock",
         "passed": true,
         "evidence": "tests/acceptance/negative/merge-cross-process-lock.test.mjs exited 0 and printed the fragment"
       }

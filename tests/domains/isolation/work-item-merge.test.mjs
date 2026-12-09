@@ -1103,7 +1103,10 @@ test('a merge held off past its wait returns checkout/merge-busy with the holder
 
   const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
 
-  assert.equal(result.ok, false)
+  // This message is the mutation control's declared fragment: it fires on the
+  // first assertion, before any timing-sensitive observation, and its absence
+  // under the mutation would mean the merge ran while a live process held the lock.
+  assert.equal(result.ok, false, 'a held-off merge must not run while a live process holds the merge lock')
   assert.equal(result.error.code, 'checkout/merge-busy')
   assert.deepEqual(result.error.details, {
     repoPath: repo,
@@ -1160,7 +1163,7 @@ test('an incomplete lock record is never taken over and is reported without a ho
 
   const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
 
-  assert.equal(result.ok, false)
+  assert.equal(result.ok, false, 'an unproven lock record must keep the merge refused')
   assert.equal(result.error.code, 'checkout/merge-busy')
   assert.equal(result.error.details.holderPid, null)
   assert.equal(gitSync(repo, ['rev-parse', 'HEAD']), base)
