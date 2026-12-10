@@ -242,11 +242,6 @@ function assertConflictEnvelope(ctx, payload) {
   )
   ctx.check('the conflict reports the unconsumed file total', conflict?.details?.conflictFilesTotal === 1, String(conflict?.details?.conflictFilesTotal))
   ctx.check('the conflict keeps the work item reviewing', conflict?.details?.status === 'reviewing', String(conflict?.details?.status))
-  ctx.check(
-    'the conflict files are delivered back to the topic',
-    conflict?.details?.topicDelivered === true,
-    String(conflict?.details?.topicDeliveryError),
-  )
 }
 
 /** Assert the clone, the `main` ref, and the repository are untouched. */
@@ -288,6 +283,11 @@ export async function runMergeConflict(ctx) {
   await handoffTopic(ctx, topicId)
   const payload = await mergeAndRefuse(ctx, masterId, state)
   assertConflictEnvelope(ctx, payload)
+  ctx.check(
+    'the conflict files are delivered back to the topic',
+    payload.error?.details?.topicDelivered === true,
+    String(payload.error?.details?.topicDeliveryError),
+  )
   await assertRepositoryAfterConflict(ctx, state)
   await assertIndexAfterConflict(ctx, state)
 }
