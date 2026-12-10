@@ -24,10 +24,14 @@ jobs:
   heavy-nightly:
     name: heavy-nightly
     runs-on: [self-hosted, heavy]
-    # `mutation-full` is a full-scope mutation run on one machine; the plan
-    # budgets it at tens of minutes, so the nightly needs more headroom than a
-    # PR heavy run. It is report-only in M2 (PLAN-V0.6 §4.4).
-    timeout-minutes: 150
+    # The nightly runs the heavy aggregate plus `mutation-full`, one full-scope
+    # mutation sweep on one machine. The 2026-12-09 partial run measured 66
+    # minutes for 2,679 of 6,452 mutants, projecting 130-165 minutes for the
+    # sweep; 240 leaves 75+ minutes of margin for the heavy lanes on either side
+    # of it. It is report-only in M2 (PLAN-V0.6 §4.4); the user accepted the
+    # longer runtime on 2026-12-10 instead of shrinking the scope or switching
+    # engines.
+    timeout-minutes: 240
     env:
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
