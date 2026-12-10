@@ -310,7 +310,7 @@ export async function runMutation(options = {}) {
   const { summary, perFile } = summarizeMutants(classified)
   summary.durationMs = Date.now() - config.startedMs
   const ledger = assembleLedger({ config, scope, selection, summary, perFile, classified, concurrency })
-  const problems = mutationGateProblems({ baseline: config.baseline, perFile })
+  const problems = mutationGateProblems({ baseline: config.baseline, perFile, changedOnly: config.base !== null })
   const ledgerPath = config.writeLedger ? writeLedgerFile({ ledgerDir: config.ledgerDir, ledger }) : null
   return { ledger, ledgerPath, problems, exitCode: problems.length === 0 ? 0 : 1 }
 }

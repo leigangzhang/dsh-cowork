@@ -278,9 +278,9 @@
       "evidence": [
         "gates:pr/mutation",
         "gates:nightly/mutation-full",
-        "read each surviving mutant and each equivalent registration's reason; the gate only reports until M3a"
+        "read each surviving mutant and each equivalent registration's reason; the changed-line gate blocks on invariant-owner survivors and the full gate blocks below each file's floor"
       ],
-      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate runs on every PR and the full run on the nightly backstop; both are report-only until M3a fills the floors and the invariant-owner list, and every equivalent registration is a reviewed exception with an exit condition."
+      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate runs on every PR and is red when an invariant-owner file keeps a survivor; the full run on the nightly backstop is red below a file's floor. Every equivalent registration is a reviewed exception with an exit condition."
     }
   ],
   "checks": [

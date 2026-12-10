@@ -1,8 +1,153 @@
 {
   "formatVersion": 1,
-  "updatedAt": "2026-12-09",
-  "floors": {},
+  "updatedAt": "2026-12-10",
+  "floors": {
+    "src/domains/isolation/checkout-teardown.ts": {
+      "score": 100,
+      "mutants": 20,
+      "killed": 20
+    },
+    "src/domains/isolation/checkout.ts": {
+      "score": 81.5,
+      "mutants": 222,
+      "killed": 181
+    },
+    "src/domains/isolation/work-item.ts": {
+      "score": 90.4,
+      "mutants": 219,
+      "killed": 198
+    },
+    "src/domains/requests/authorization-decision.ts": {
+      "score": 95.1,
+      "mutants": 265,
+      "killed": 252
+    },
+    "src/domains/requests/request-lifecycle.ts": {
+      "score": 95,
+      "mutants": 139,
+      "killed": 132
+    },
+    "src/domains/requests/request-open.ts": {
+      "score": 96,
+      "mutants": 50,
+      "killed": 48
+    },
+    "src/domains/requests/request-schema.ts": {
+      "score": 92.4,
+      "mutants": 643,
+      "killed": 594
+    },
+    "src/domains/requests/request-support.ts": {
+      "score": 84.2,
+      "mutants": 19,
+      "killed": 16
+    },
+    "src/domains/review/review-request.ts": {
+      "score": 82,
+      "mutants": 615,
+      "killed": 504
+    },
+    "src/domains/routing/router-model.ts": {
+      "score": 71.7,
+      "mutants": 127,
+      "killed": 91
+    },
+    "src/domains/routing/routing.ts": {
+      "score": 83.5,
+      "mutants": 188,
+      "killed": 157
+    },
+    "src/store/activity.ts": {
+      "score": 78.4,
+      "mutants": 51,
+      "killed": 40
+    },
+    "src/store/artifact-schema.ts": {
+      "score": 92.7,
+      "mutants": 248,
+      "killed": 230
+    },
+    "src/store/artifact-store.ts": {
+      "score": 92.3,
+      "mutants": 196,
+      "killed": 181
+    },
+    "src/store/atomic-json.ts": {
+      "score": 84.6,
+      "mutants": 13,
+      "killed": 11
+    },
+    "src/store/inbox.ts": {
+      "score": 96,
+      "mutants": 50,
+      "killed": 48
+    },
+    "src/store/migration.ts": {
+      "score": 94.4,
+      "mutants": 162,
+      "killed": 153
+    },
+    "src/store/notice-store.ts": {
+      "score": 100,
+      "mutants": 24,
+      "killed": 24
+    },
+    "src/store/project-store.ts": {
+      "score": 82.6,
+      "mutants": 362,
+      "killed": 299
+    },
+    "src/store/request-store.ts": {
+      "score": 78.3,
+      "mutants": 83,
+      "killed": 65
+    },
+    "src/store/schema.ts": {
+      "score": 93.1,
+      "mutants": 605,
+      "killed": 563
+    }
+  },
   "equivalent": [],
   "floorExceptions": [],
-  "invariantOwnerFiles": []
+  "invariantOwnerFiles": [
+    "src/domains/artifact/anchor.ts",
+    "src/domains/artifact/attachments.ts",
+    "src/domains/artifact/errors.ts",
+    "src/domains/artifact/merge.ts",
+    "src/domains/artifact/paths.ts",
+    "src/domains/artifact/state.ts",
+    "src/domains/context/approvals.ts",
+    "src/domains/context/context-cap.ts",
+    "src/domains/context/denied-requests.ts",
+    "src/domains/context/execution-policy.ts",
+    "src/domains/context/wait.ts",
+    "src/domains/isolation/checkout-teardown.ts",
+    "src/domains/isolation/checkout.ts",
+    "src/domains/isolation/work-item.ts",
+    "src/domains/memory/memory.ts",
+    "src/domains/notices/delivery.ts",
+    "src/domains/notices/notices.ts",
+    "src/domains/requests/authorization-decision.ts",
+    "src/domains/requests/request-lifecycle.ts",
+    "src/domains/requests/request-open.ts",
+    "src/domains/requests/request-schema.ts",
+    "src/domains/requests/request-service.ts",
+    "src/domains/requests/request-support.ts",
+    "src/domains/review/review-request.ts",
+    "src/domains/routing/router-model.ts",
+    "src/domains/routing/routing.ts",
+    "src/domains/topic/handoff.ts",
+    "src/domains/topic/topic.ts",
+    "src/store/activity.ts",
+    "src/store/artifact-schema.ts",
+    "src/store/artifact-store.ts",
+    "src/store/atomic-json.ts",
+    "src/store/inbox.ts",
+    "src/store/migration.ts",
+    "src/store/notice-store.ts",
+    "src/store/project-store.ts",
+    "src/store/request-store.ts",
+    "src/store/schema.ts"
+  ]
 }

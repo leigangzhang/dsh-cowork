@@ -353,19 +353,33 @@ test('the ratchet allows raising and blocks an unexplained lowering or a removal
   assert.deepEqual(baseline.ratchetProblems({ base, head: { floors: {}, floorExceptions: [] }, fileExists: () => false }), [])
 })
 
-test('the gate verdict names a floor breach and an invariant-owner survivor', () => {
+test('the gate verdict splits the full and changed-line aggregates', () => {
   const baselineFile = {
     floors: { 'src/a.ts': { score: 90, mutants: 10, killed: 9 } },
     invariantOwnerFiles: ['src/b.ts'],
   }
+  // Full run: a floor breach is red; an owner survivor alone is not, because a
+  // complete run enforces the owner's floor, not the owner rule.
   assert.deepEqual(baseline.mutationGateProblems({
     baseline: baselineFile,
     perFile: { 'src/a.ts': { score: 90, survived: 0 }, 'src/b.ts': { score: 50, survived: 1 } },
-  }), ['src/b.ts: 1 surviving mutant(s) on an invariant-owner file'])
+  }), [])
   assert.equal(baseline.mutationGateProblems({
     baseline: baselineFile,
     perFile: { 'src/a.ts': { score: 85, survived: 0 } },
   }).length, 1)
+  // Changed-line run: the owner survivor is red; a floor breach is not,
+  // because a partial score is not comparable to the whole-file floor.
+  assert.deepEqual(baseline.mutationGateProblems({
+    baseline: baselineFile,
+    perFile: { 'src/a.ts': { score: 90, survived: 0 }, 'src/b.ts': { score: 50, survived: 1 } },
+    changedOnly: true,
+  }), ['src/b.ts: 1 surviving mutant(s) on an invariant-owner file'])
+  assert.deepEqual(baseline.mutationGateProblems({
+    baseline: baselineFile,
+    perFile: { 'src/a.ts': { score: 10, survived: 0 } },
+    changedOnly: true,
+  }), [])
   assert.deepEqual(baseline.mutationGateProblems({ baseline: baselineFile, perFile: {} }), [])
 })
 
@@ -672,11 +686,12 @@ test('the CLI parser and report helpers expose the documented shapes', () => {
   assert.equal(cli.isMain(undefined), false)
 })
 
-test('the two self-test counterexamples reproduce on demand', () => {
+test('the three self-test counterexamples reproduce on demand', () => {
   assert.equal(selfTest.syntheticSurvivalProbe(), true)
+  assert.equal(selfTest.invariantOwnerGateProbe(), true)
   assert.equal(selfTest.floorRatchetProbe(), true)
   const cases = selfTest.mutationSelfTestCases()
-  assert.equal(cases.length, 2)
+  assert.equal(cases.length, 3)
   assert.ok(cases.every((entry) => entry.fail() === true))
 })
 
