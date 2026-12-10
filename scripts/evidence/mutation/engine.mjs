@@ -27,7 +27,7 @@ import {
 } from './project.mjs'
 
 /** The default M2 scope: the domain and store trees M1 §4 names. */
-export const DEFAULT_FILE_PATTERNS = Object.freeze(['src/domains/**/*.ts', 'src/store/**/*.ts'])
+export const DEFAULT_FILE_PATTERNS = Object.freeze(['src/domains/**', 'src/store/**'])
 
 /** The default test glob; `--tests` replaces it for the lab run. */
 export const DEFAULT_TEST_PATTERNS = Object.freeze(['tests/**'])
@@ -42,7 +42,7 @@ const TIMEOUT_RATIO = 3
 const TIMEOUT_SLACK_MS = 2_000
 
 /** The default worker count: leave the machine room for the test children. */
-const MAX_WORKERS = 6
+const MAX_WORKERS = 8
 
 /**
  * The ledger id: the UTC start stamp M1 §5 uses, with `:` and fractional
@@ -59,13 +59,14 @@ export function mutationRunId(now = new Date()) {
  * The worker count for one run.
  *
  * The heavy lock already guarantees this is the only heavy job on the machine;
- * four workers keep the CPU busy without starving the test child processes.
+ * the pool keeps the CPU busy without starving the test child processes, and the
+ * ledger records the worker count because timings are not comparable across it.
  *
  * @param {number} [availableCpus] CPU count, injectable for tests.
  * @returns {number} Worker count.
  */
 export function defaultConcurrency(availableCpus = cpus().length) {
-  return Math.max(1, Math.min(MAX_WORKERS, availableCpus - 2))
+  return Math.max(1, Math.min(MAX_WORKERS, availableCpus - 1))
 }
 
 /**

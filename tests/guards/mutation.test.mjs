@@ -371,8 +371,8 @@ test('the gate verdict names a floor breach and an invariant-owner survivor', ()
 
 test('mutationRunId, defaultConcurrency, and mutantTimeoutMs have one documented value', () => {
   assert.equal(engine.mutationRunId(new Date('2026-12-09T14:54:40.068Z')), '2026-12-09T14-54-40Z')
-  assert.equal(engine.defaultConcurrency(20), 6)
-  assert.equal(engine.defaultConcurrency(10), 6)
+  assert.equal(engine.defaultConcurrency(20), 8)
+  assert.equal(engine.defaultConcurrency(10), 8)
   assert.equal(engine.defaultConcurrency(2), 1)
   assert.equal(engine.mutantTimeoutMs(0), 2000)
   assert.equal(engine.mutantTimeoutMs(1000), 5000)
