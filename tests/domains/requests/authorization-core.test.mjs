@@ -131,6 +131,9 @@ function fakeStore(initial = projectDocument(), options = {}) {
     },
     async mutateIndexDocumentUnlocked(mutator) {
       calls.mutations += 1
+      if (options.mutateThrowsBeforeApply === true) {
+        throw new Error(options.mutateError ?? 'store/invalid: lock failed before the mutation')
+      }
       const base = options.mutateSees === undefined ? current : options.mutateSees(current)
       const next = mutator(base)
       if (options.mutateThrowsAfterApply === true && calls.mutations === 1) {
@@ -374,7 +377,8 @@ test('post-commit activity and notice failures are logged, never rolled back', a
   assert.equal(outcome.changed, true)
   assert.equal(outcome.noticeId, 'event-auth-1')
   assert.deepEqual(calls.appends, ['authorization-resolved', 'request-resolved'])
-  assert.ok(logs.some((line) => line.includes('activity not recorded')), logs.join('\n'))
+  assert.ok(logs.some((line) => line.startsWith('panel authorization: activity not recorded')), logs.join('\n'))
+  assert.equal(logs.some((line) => line.includes('notice null was not updated')), false, logs.join('\n'))
   assert.ok(logs.some((line) => line.includes('notice event-auth-1 was not updated')), logs.join('\n'))
   assert.ok(logs.some((line) => line.includes('settled, activity not recorded')), logs.join('\n'))
 })
@@ -398,4 +402,383 @@ test('settling a card on its own logs a failed request-resolved activity', async
 
   assert.equal(outcome, 'settled')
   assert.ok(logs.some((line) => line.includes('settled, activity not recorded')), logs.join('\n'))
+})
+
+test('a replay reads only the resolved event of this topic and request', async () => {
+  const resolved = (overrides = {}) => ({
+    eventId: 'event-auth-decided',
+    time: NOW_ISO,
+    type: 'authorization-resolved',
+    topicId: TOPIC,
+    summary: 'authorization resolved',
+    details: { topicId: TOPIC, requestId: REQUEST_ID, noticeId: 'notice-mine', decision: 'allow' },
+    ...overrides,
+  })
+  const activity = [
+    resolved({
+      eventId: 'event-wrong-type',
+      type: 'authorization-requested',
+      details: { topicId: TOPIC, requestId: REQUEST_ID, noticeId: 'notice-wrong-type', decision: 'allow' },
+    }),
+    resolved({
+      eventId: 'event-other-topic',
+      topicId: 'topic-other',
+      details: { topicId: 'topic-other', requestId: REQUEST_ID, noticeId: 'notice-other-topic', decision: 'deny' },
+    }),
+    resolved({
+      eventId: 'event-other-request',
+      details: { topicId: TOPIC, requestId: 'req-other', noticeId: 'notice-other-request', decision: 'deny' },
+    }),
+    resolved({
+      eventId: 'event-bad-decision',
+      details: { topicId: TOPIC, requestId: REQUEST_ID, noticeId: 'notice-bad-decision', decision: 'maybe' },
+    }),
+    resolved({ eventId: 'event-mine' }),
+  ]
+  const { store, calls } = fakeStore(projectDocument(pendingTopic({ authorization: null })), { activity })
+
+  const outcome = await resolveAuthorizationDecision(coreInput(store))
+
+  assert.equal(outcome.changed, false)
+  assert.equal(outcome.decision, 'allow')
+  assert.equal(outcome.noticeId, 'notice-mine')
+  assert.equal(calls.mutations, 0)
+})
+
+test('a replay keeps only a string notice id', async () => {
+  const { store } = fakeStore(projectDocument(pendingTopic({ authorization: null })), {
+    activity: [{
+      eventId: 'event-auth-decided',
+      time: NOW_ISO,
+      type: 'authorization-resolved',
+      topicId: TOPIC,
+      summary: 'authorization resolved',
+      details: { topicId: TOPIC, requestId: REQUEST_ID, noticeId: 123, decision: 'allow' },
+    }],
+  })
+
+  const outcome = await resolveAuthorizationDecision(coreInput(store))
+
+  assert.equal(outcome.changed, false)
+  assert.equal(outcome.noticeId, null)
+})
+
+test('a recovery refuses a card that is not this topic\'s pending authorization', async () => {
+  const requested = {
+    eventId: 'event-requested',
+    time: NOW_ISO,
+    type: 'authorization-requested',
+    topicId: TOPIC,
+    summary: 'asked',
+    details: { topicId: TOPIC, requestId: REQUEST_ID, notice: {} },
+  }
+  const card = pendingCard()
+  const notThisAuthorization = [
+    { ...card, kind: 'user-review' },
+    { ...card, topicId: 'topic-other' },
+    { ...card, status: 'allowed' },
+  ]
+  for (const record of notThisAuthorization) {
+    const { store, calls } = fakeStore(projectDocument(pendingTopic({
+      authorization: null,
+      blockedReason: 'handoff',
+      blockedFromStatus: 'active',
+    })), { activity: [requested] })
+
+    await assert.rejects(
+      resolveAuthorizationDecision(coreInput(store, { requestCard: fakeCard(record) })),
+      (error) => error.code === 'authorization/not-found',
+    )
+    assert.equal(calls.mutations, 0, `the refusal for kind ${record.kind} and topic ${record.topicId} writes nothing`)
+  }
+})
+
+test('a decision updates this request\'s own authorization notice', async () => {
+  const requested = (eventId, requestId) => ({
+    eventId,
+    time: NOW_ISO,
+    type: 'authorization-requested',
+    topicId: TOPIC,
+    summary: 'asked',
+    details: { topicId: TOPIC, requestId, notice: {} },
+  })
+  const { store } = fakeStore(projectDocument(), {
+    activity: [requested('event-other', 'req-other'), requested('event-mine', REQUEST_ID)],
+  })
+
+  const outcome = await resolveAuthorizationDecision(coreInput(store, { requestCard: fakeCard() }))
+
+  assert.equal(outcome.changed, true)
+  assert.equal(outcome.noticeId, 'event-mine')
+})
+
+test('a pending authorization for another request is refused before the write lock', async () => {
+  const topic = pendingTopic({
+    authorization: { requestId: 'req-other', summary: 'another ask', requestedAt: NOW_ISO },
+  })
+  const { store, calls } = fakeStore(projectDocument(topic))
+
+  await assert.rejects(
+    resolveAuthorizationDecision(coreInput(store)),
+    (error) => error.code === 'authorization/mismatch',
+  )
+  assert.equal(calls.mutations, 0)
+})
+
+test('a session that is neither master nor topic is refused before the write lock', async () => {
+  const { store, calls } = fakeStore()
+
+  await assert.rejects(
+    resolveAuthorizationDecision(coreInput(store, { sessionId: 'session-intruder' })),
+    (error) => error.code === 'authorization/not-allowed',
+  )
+  assert.equal(calls.mutations, 0)
+})
+
+test('a write failure before the snapshot never restores the index', async () => {
+  const { store, calls } = fakeStore(projectDocument(), {
+    mutateThrowsBeforeApply: true,
+    mutateError: 'store/invalid: lock failed before the mutation',
+  })
+
+  await assert.rejects(
+    resolveAuthorizationDecision(coreInput(store, { requestCard: fakeCard() })),
+    /lock failed before the mutation/,
+  )
+  assert.equal(calls.mutations, 1, 'a failure before the snapshot has nothing to restore')
+})
+
+test('a failed write that did not land is not restored', async () => {
+  const { store, calls } = fakeStore(projectDocument(), {
+    mutateThrowsAfterApply: true,
+    mutateError: 'store/invalid: directory fsync failed',
+  })
+
+  await assert.rejects(
+    resolveAuthorizationDecision(coreInput(store, { requestCard: fakeCard() })),
+    /directory fsync failed/,
+  )
+  assert.equal(calls.mutations, 1, 'the index still shows the pending authorization, so nothing is restored')
+})
+
+test('deciding one topic leaves the other topics untouched', async () => {
+  const other = {
+    ...pendingTopic(),
+    topicId: 'session-other',
+    authorization: { requestId: 'req-9', summary: 'other ask', requestedAt: NOW_ISO },
+  }
+  const { store } = fakeStore(projectDocument(pendingTopic(), { topics: [pendingTopic(), other] }))
+
+  const outcome = await resolveAuthorizationDecision(coreInput(store, { requestCard: fakeCard() }))
+
+  assert.equal(outcome.changed, true)
+  assert.equal(outcome.document.topics.length, 2)
+  const untouched = outcome.document.topics.find((topic) => topic.topicId === 'session-other')
+  assert.equal(untouched.authorization.requestId, 'req-9')
+})
+
+test('a decision whose card stays pending reports it as absent with the card record', async () => {
+  const card = fakeCard()
+  const fake = fakeStore()
+  const outcome = await resolveAuthorizationDecision(coreInput(fake.store, {
+    requestCard: card,
+    settleCard: () => null,
+  }))
+
+  assert.equal(outcome.cardSettled, 'absent')
+  assert.equal(outcome.cardRecord, card.current)
+  assert.deepEqual(fake.calls.appends, ['authorization-resolved'], 'an unchanged card writes no resolution row')
+})
+
+test('a card that changed status between read and write is not settled', async () => {
+  const base = pendingCard()
+  const racingCard = {
+    async read() {
+      return base
+    },
+    async updateUnlocked(_requestId, mutator) {
+      return mutator({ ...base, status: 'allowed' })
+    },
+  }
+  const outcome = await resolveAuthorizationDecision(coreInput(fakeStore().store, { requestCard: racingCard }))
+
+  assert.equal(outcome.cardSettled, 'absent')
+  assert.equal(outcome.cardRecord, null)
+})
+
+test('settleAuthorizationRequestRecord settles inside the card write lock', async () => {
+  const base = pendingCard()
+  const steps = []
+  const card = {
+    async read() {
+      return base
+    },
+    async withWriteLock(operation) {
+      steps.push('lock')
+      return operation()
+    },
+    async updateUnlocked(_requestId, mutator) {
+      steps.push('update')
+      return mutator(base)
+    },
+  }
+
+  const outcome = await settleAuthorizationRequestRecord({
+    store: fakeStore().store,
+    repoPath: '/repo',
+    topicId: TOPIC,
+    requestId: REQUEST_ID,
+    decision: 'allow',
+    now: NOW,
+    promptedAt: NOW_ISO,
+    promptError: null,
+    requestCard: card,
+    log: () => {},
+  })
+
+  assert.equal(outcome, 'settled')
+  assert.deepEqual(steps, ['lock', 'update'])
+})
+
+test('a denied decision records an empty notice id and a deny action', async () => {
+  const fake = fakeStore()
+
+  const outcome = await resolveAuthorizationDecision(coreInput(fake.store, {
+    requestCard: fakeCard(),
+    decision: 'deny',
+  }))
+
+  assert.equal(outcome.noticeId, null)
+  const decided = fake.activity.find((event) => event.type === 'authorization-resolved')
+  assert.equal(decided.details.noticeId, '')
+  const settled = fake.activity.find((event) => event.type === 'request-resolved')
+  assert.equal(settled.details.action, 'deny')
+})
+
+test('a decision without a card appends only the authorization event', async () => {
+  const fake = fakeStore()
+
+  const outcome = await resolveAuthorizationDecision(coreInput(fake.store, { requestCard: fakeCard(null) }))
+
+  assert.equal(outcome.cardSettled, 'absent')
+  assert.deepEqual(fake.calls.appends, ['authorization-resolved'])
+  assert.deepEqual(fake.logs, [])
+})
+
+test('a decision waiting on a resolved topic settles nothing', async () => {
+  const base = pendingCard()
+  const updates = []
+  const card = {
+    async read() {
+      return base
+    },
+    async updateUnlocked() {
+      updates.push('write')
+      return null
+    },
+  }
+  const { store } = fakeStore(projectDocument(), {
+    mutateSees: (document) => ({
+      ...document,
+      topics: document.topics.map((topic) => ({ ...topic, status: 'resolved' })),
+    }),
+  })
+
+  await assert.rejects(
+    resolveAuthorizationDecision(coreInput(store, { requestCard: card })),
+    (error) => error.code === 'authorization/not-found',
+  )
+  assert.deepEqual(updates, [])
+})
+
+test('a decision without a prompt session reports no prompt at all', async () => {
+  const outcome = await resolveAuthorizationDecision(coreInput(fakeStore().store, { requestCard: fakeCard() }))
+
+  assert.equal(outcome.prompted, false)
+  assert.equal(outcome.promptText, null)
+  assert.equal(outcome.promptError, null)
+})
+
+test('the topic session deciding its own authorization is not prompted', async () => {
+  const prompts = []
+  const outcome = await resolveAuthorizationDecision(coreInput(fakeStore().store, {
+    requestCard: fakeCard(),
+    sessionId: TOPIC,
+    promptSession: async (...args) => {
+      prompts.push(args)
+      return { accepted: true }
+    },
+  }))
+
+  assert.deepEqual(prompts, [])
+  assert.equal(outcome.prompted, false)
+})
+
+test('an accepted prompt clears the error and is not returned as deferred text', async () => {
+  const outcome = await resolveAuthorizationDecision(coreInput(fakeStore().store, {
+    requestCard: fakeCard(),
+    promptSession: async () => ({ accepted: true }),
+  }))
+
+  assert.equal(outcome.prompted, true)
+  assert.equal(outcome.promptError, null)
+  assert.equal(outcome.promptText, null)
+})
+
+test('a decision with a requested event updates its notice and kicks the notices', async () => {
+  const requested = {
+    eventId: 'event-mine',
+    time: NOW_ISO,
+    type: 'authorization-requested',
+    topicId: TOPIC,
+    summary: 'asked',
+    details: { topicId: TOPIC, requestId: REQUEST_ID, notice: {} },
+  }
+  const updates = []
+  const noticePort = {
+    capabilities: () => ({ supported: true, actions: true, updates: true }),
+    append: async () => 'delivered',
+    update: async (sessionId, noticeId, patch) => {
+      updates.push({ sessionId, noticeId, patch })
+      return 'delivered'
+    },
+  }
+  const kicks = []
+  const logs = []
+  const { store } = fakeStore(projectDocument(), { activity: [requested] })
+
+  const outcome = await resolveAuthorizationDecision(coreInput(store, {
+    requestCard: fakeCard(),
+    noticePort,
+    kickNotices: (repoPath) => kicks.push(repoPath),
+    log: (message) => logs.push(message),
+  }))
+
+  assert.equal(outcome.noticeId, 'event-mine')
+  assert.ok(updates.length >= 1)
+  assert.deepEqual([...new Set(updates.map((update) => update.noticeId))], ['event-mine'])
+  assert.deepEqual(kicks, ['/repo'])
+  assert.equal(logs.some((line) => line.includes('was not updated')), false, logs.join('\n'))
+})
+
+test('a decision without a requested event never touches the notice channel', async () => {
+  const updates = []
+  const noticePort = {
+    capabilities: () => ({ supported: true, actions: true, updates: true }),
+    append: async () => 'delivered',
+    update: async (...args) => {
+      updates.push(args)
+      return 'delivered'
+    },
+  }
+  const logs = []
+  const outcome = await resolveAuthorizationDecision(coreInput(fakeStore().store, {
+    requestCard: fakeCard(),
+    noticePort,
+    log: (message) => logs.push(message),
+  }))
+
+  assert.equal(outcome.noticeId, null)
+  assert.deepEqual(updates, [])
+  assert.equal(logs.some((line) => line.includes('notice')), false, logs.join('\n'))
 })

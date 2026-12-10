@@ -475,7 +475,8 @@ test('openRequestTarget guards the stored path', async () => {
         requestId: 'req-1',
         openWorkspacePath: async () => {},
       })),
-      (error) => error.code === 'inbox/path-missing',
+      (error) => error.code === 'inbox/path-missing'
+        && /carries no openable file/.test(error.message),
     )
     await assert.rejects(
       service.openRequestTarget(openInput(repoPath, store, {
@@ -495,7 +496,8 @@ test('openRequestTarget reports an unsupported host instead of faking success', 
     await seedRequest(repoPath, store, { kind: 'plan', payload: { planPath: 'docs/plan.md' } })
     await assert.rejects(
       service.openRequestTarget(openInput(repoPath, store, { requestId: 'req-1' })),
-      (error) => error.code === 'inbox/open-unsupported',
+      (error) => error.code === 'inbox/open-unsupported'
+        && /no desktop file browser/.test(error.message),
     )
     await assert.rejects(
       service.openRequestTarget(openInput(repoPath, store, {
@@ -506,7 +508,8 @@ test('openRequestTarget reports an unsupported host instead of faking success', 
     )
     await assert.rejects(
       service.openRequestTarget(openInput(repoPath, store, { openWorkspacePath: async () => {} })),
-      (error) => error.code === 'inbox/path-missing',
+      (error) => error.code === 'inbox/path-missing'
+        && /exactly one of requestId and noticeId is required/.test(error.message),
     )
   })
 })
@@ -842,4 +845,54 @@ test('membership refusals name the topic or the absence of one', async () => {
     () => assertMember(document, 'session-other', null),
     (error) => error.code === 'inbox/not-member' && error.message.includes('no topic'),
   )
+})
+
+test('openRequestTarget accepts a stored file exactly at the byte cap', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic()])
+    await mkdir(join(repoPath, 'docs'), { recursive: true })
+    await writeFile(join(repoPath, 'docs', 'exact.md'), 'x'.repeat(OPEN_FILE_MAX_BYTES))
+    await seedRequest(repoPath, store, { kind: 'plan', payload: { planPath: 'docs/exact.md' } })
+    const opened = []
+    await service.openRequestTarget(openInput(repoPath, store, {
+      requestId: 'req-1',
+      openWorkspacePath: async (file) => { opened.push(file) },
+    }))
+    assert.deepEqual(opened, [await realpath(join(repoPath, 'docs', 'exact.md'))])
+  })
+})
+
+test('openRequestTarget refuses a notice whose proposal path is not usable text', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic()])
+    const cases = [['event-number', 42], ['event-blank', '   ']]
+    for (const [eventId, proposalPath] of cases) {
+      await store.appendActivity({
+        eventId,
+        time: NOW_ISO,
+        type: 'decision-proposed',
+        topicId: TOPIC,
+        summary: 'proposed decision',
+        details: { topicId: TOPIC, proposalId: 'p-1', proposalPath },
+      })
+      await assert.rejects(
+        service.openRequestTarget(openInput(repoPath, store, {
+          noticeId: eventId,
+          openWorkspacePath: async () => {},
+        })),
+        (error) => error.code === 'inbox/path-missing'
+          && /carries no openable file/.test(error.message),
+        eventId,
+      )
+    }
+  })
+})
+
+test('messageOf and clipText keep a plain string and cut by code point', async () => {
+  const { messageOf, clipText } = await import('../../../src/domains/requests/request-support.ts')
+  assert.equal(messageOf(new Error('boom')), 'boom')
+  assert.equal(messageOf('plain failure'), 'plain failure')
+  assert.equal(clipText('abcdef', 3), 'abc')
+  assert.equal(clipText('abc', 3), 'abc')
+  assert.equal(clipText('😀😀😀', 2), '😀😀')
 })

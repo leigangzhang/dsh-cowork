@@ -412,6 +412,142 @@
       "reason": "the min() second operand is always larger than next.length + 32 for the two fixed message templates, so changing it never changes the reserve",
       "reviewedBy": "m3a-continuation",
       "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "c8f1cf7638fb3f96",
+      "reason": "an empty id still fails the /^[A-Za-z0-9_-]+$/ character check, so relaxing the length guard cannot accept it",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "isRequestId stops checking the character set, or the id regex starts accepting an empty string"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-true",
+      "fingerprint": "30be849a5fcfef4b",
+      "reason": "answerCoversQuestion is true only when a selection exists or free text covers the question, so the guarded \"has no answer\" push cannot fire for a covered answer",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "answerCoversQuestion can return true while selected is empty and the text is blank"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-true",
+      "fingerprint": "fab290d8c1b19d4c",
+      "reason": "actionForStatus returns null for an unknown status, so the terminal-action check inside the \"known status\" guard adds no problem when the status is unknown",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "actionForStatus starts mapping an unknown status to an action"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-true",
+      "fingerprint": "3e54c2b3caf17f94",
+      "reason": "JSON.parse only throws Error subclasses, so forcing the Error branch of the catch message keeps the same text",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "parseRequestRecordText stops parsing JSON or starts replacing thrown values"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-false",
+      "fingerprint": "f226576342822527",
+      "reason": "a resolution property holding undefined serializes away, so both branches persist the same JSON bytes and expose resolution as undefined",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "record persistence keeps undefined properties or a reader distinguishes an own property from a missing one"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "d1ebe68110863c6b",
+      "reason": "a validated topic record carries either null or an authorization object, so the undefined fallback cannot change the precheck",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "the index schema allows a topic record with an absent authorization property"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "condition-false",
+      "fingerprint": "4995e2c05550345d",
+      "reason": "cardOutcomeOf is called only with the non-null card already read under the lock, so its null branch is unreachable",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "a caller passes a null card to cardOutcomeOf"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "delete-guard",
+      "fingerprint": "0cbc8654f4d438bb",
+      "reason": "cardOutcomeOf is called only with the non-null card already read under the lock, so deleting its null guard has no effect",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "a caller passes a null card to cardOutcomeOf"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "condition-false",
+      "fingerprint": "9ffed300cc023647",
+      "reason": "the write path only returns a card whose mutator saw a pending record and replaced it with a terminal resolution, so a written card is never pending",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "settleCardInLock can write a card that keeps status pending"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "delete-guard",
+      "fingerprint": "dacfcc4934f06734",
+      "reason": "the write path only returns a card whose mutator saw a pending record and replaced it with a terminal resolution, so the pending branch is unreachable",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "settleCardInLock can write a card that keeps status pending"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "357f159483a27e30",
+      "reason": "a validated topic record carries either null or an authorization object, so the undefined fallback inside the lock cannot change the decision",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "the index schema allows a topic record with an absent authorization property"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "4bb7d4f9ce2a7e2b",
+      "reason": "applyResolution treats a null comment exactly like an absent one, so both pass no comment into the persisted resolution or the reply",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "applyResolution starts distinguishing a null comment from an absent one"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "condition-true",
+      "fingerprint": "4200692a31bf4a99",
+      "reason": "re-reading the record after the terminal write returns the same persisted bytes when no prompt was attempted, so the extra read is invisible",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "the in-lock record and the re-read record can differ when no prompt was attempted"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "condition-true",
+      "fingerprint": "277aeb7f309e8cc7",
+      "reason": "re-reading the settled authorization card returns the same persisted bytes when no prompt was attempted, so the extra read is invisible",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "the in-lock settled card and the re-read card can differ when no prompt was attempted"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "4440d1a80032459a",
+      "reason": "a validated terminal record always carries a non-empty resolutionMessage, so the fallback headline branch is unreachable",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "the record schema allows a terminal record without a stored reply"
+    },
+    {
+      "file": "src/domains/requests/request-support.ts",
+      "operator": "condition-false",
+      "fingerprint": "0775b0e4805fba06",
+      "reason": "slice(0, limit) returns the whole string when it is at most limit code points, so both clipText branches produce the same text",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "clipText starts appending a cut marker or slicing a different range"
+    },
+    {
+      "file": "src/domains/requests/request-support.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "fcf757fb9be46ac0",
+      "reason": "at exactly the limit both the slice branch and the whole-text branch return the full string",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "clipText starts appending a cut marker at the boundary"
     }
   ],
   "floorExceptions": [],
