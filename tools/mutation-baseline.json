@@ -108,7 +108,312 @@
       "killed": 563
     }
   },
-  "equivalent": [],
+  "equivalent": [
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "condition-false",
+      "fingerprint": "0775b0e4805fba06",
+      "reason": "slice(0, limit) returns the whole string when points.length <= limit, so both branches produce the same text",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "condition-false",
+      "fingerprint": "1728b9f5b4743a4d",
+      "reason": "the empty-run guard is a no-op: cut() with limit 0 already returns the empty string through the slice branch",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "delete-guard",
+      "fingerprint": "9e1e0b75521b1498",
+      "reason": "the empty relative path means the candidate is the root; the fall-through startsWith/!isAbsolute checks also return true for it",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "condition-false",
+      "fingerprint": "9f87664a766586fc",
+      "reason": "the empty relative path means the candidate is the root; the fall-through startsWith/!isAbsolute checks also return true for it",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "delete-guard",
+      "fingerprint": "e2e116a3c66e64c1",
+      "reason": "the empty-run guard is a no-op: cut() with limit 0 already returns the empty string through the slice branch",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "condition-true",
+      "fingerprint": "f65672627f8845b2",
+      "reason": "an incomplete verification row always makes the input invalid, and the row list is never read on a refusal",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "f680acac1ea66943",
+      "reason": "the empty-run guard is a no-op: cut() with limit 0 already returns the empty string through the slice branch",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "fcf757fb9be46ac0",
+      "reason": "slice(0, limit) returns the whole string when points.length === limit, so both branches produce the same text",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "delete-guard",
+      "fingerprint": "241ff9dfaca6359d",
+      "reason": "the empty ASCII-run guard is a no-op: push(\"\") returns early and the buffer is already empty",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "condition-false",
+      "fingerprint": "1aa4344c99c9dce1",
+      "reason": "the empty ASCII-run guard is a no-op: push(\"\") returns early and the buffer is already empty",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "delete-guard",
+      "fingerprint": "9a4f42a718c49dfd",
+      "reason": "the empty CJK-run guard is a no-op: push(\"\") returns early and the buffer is already empty",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "condition-false",
+      "fingerprint": "fff08bbd784ebce8",
+      "reason": "the empty CJK-run guard is a no-op: push(\"\") returns early and the buffer is already empty",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "05f859bcf6d5b3b7",
+      "reason": "the extra loop step reads charCodeAt(length) as NaN, which flushes empty runs and pushes nothing",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "delete-guard",
+      "fingerprint": "bf5fcbc0542bc4c7",
+      "reason": "topic ids are unique in a valid index, so the equal-id comparator branch never fires",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "condition-false",
+      "fingerprint": "c882ec975a01c029",
+      "reason": "topic ids are unique in a valid index, so the equal-id comparator branch never fires",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "fac5d7e30ffed50c",
+      "reason": "topic ids are unique in a valid index, so the equal-id comparator branch never fires",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "delete-guard",
+      "fingerprint": "5cf5da2af1ea26ed",
+      "reason": "with room 0 the loop breaks before any alias is added and the function returns the same topic",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "condition-false",
+      "fingerprint": "c219e832540af669",
+      "reason": "with room 0 the loop breaks before any alias is added and the function returns the same topic",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "a861460cec16b1c0",
+      "reason": "with room 0 the loop breaks before any alias is added and the function returns the same topic",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "delete-call",
+      "fingerprint": "50f4d095c1eff441",
+      "reason": "tokenize already de-duplicates, so a known token cannot repeat inside one correction",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-true",
+      "fingerprint": "70aab69f398b9ac1",
+      "reason": "the guarded calls (rmSync, mkdirSync) throw Error, so the non-Error string branch is unreachable",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-false",
+      "fingerprint": "76917d6d706a8c84",
+      "reason": "the guarded calls (rmSync, mkdirSync) throw Error, so the non-Error string branch is unreachable",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-true",
+      "fingerprint": "5316268770e7811e",
+      "reason": "a missing checkout resolves to its own in-root path through canonicalPath, so the exists check cannot change the guard outcome",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-true",
+      "fingerprint": "f399e8d54f1af078",
+      "reason": "execFile reports errors as Error objects with an optional numeric code; the fall-through returns 1 in both shapes",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "logical",
+      "fingerprint": "1c46a95a000f11e0",
+      "reason": "execFile reports errors as non-null objects, so the short-circuit only differs for values the callback never produces",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "logical",
+      "fingerprint": "a2bcc4e30549ac76",
+      "reason": "execFile reports errors as non-null objects, so the short-circuit only differs for values the callback never produces",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "fd873417706f236e",
+      "reason": "execFile with utf8 encoding always supplies string streams on success",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "a84a224809dcc680",
+      "reason": "execFile with utf8 encoding always supplies string streams on success",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-true",
+      "fingerprint": "bb0afacb1b3c4df9",
+      "reason": "execFile with utf8 encoding always supplies a string stdout on the error path too",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "delete-guard",
+      "fingerprint": "e2e116a3c66e64c1",
+      "reason": "cut() is only called with the positive view caps, and slice(0, limit) already returns the whole string within the bound",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "condition-false",
+      "fingerprint": "1728b9f5b4743a4d",
+      "reason": "cut() is only called with the positive view caps, and slice(0, limit) already returns the whole string within the bound",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "f680acac1ea66943",
+      "reason": "cut() is only called with the positive view caps, and slice(0, limit) already returns the whole string within the bound",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "condition-false",
+      "fingerprint": "0775b0e4805fba06",
+      "reason": "slice(0, limit) returns the whole string when points.length <= limit, so both branches produce the same text",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "fcf757fb9be46ac0",
+      "reason": "slice(0, limit) returns the whole string at the boundary, so both branches produce the same text",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/store/activity.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "fcf757fb9be46ac0",
+      "reason": "slice(0, limit) returns the whole string at the boundary, so both branches produce the same text",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "condition-false",
+      "fingerprint": "67cf20c6f5d6c36d",
+      "reason": "the first brief line is capped at 500 characters while the push budget is over 7000, so its separator value cannot change whether the line fits",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "arithmetic",
+      "fingerprint": "82a8b28b5fdbff80",
+      "reason": "the min() second operand is always larger than next.length + 32 for the two fixed message templates, so changing it never changes the reserve",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
+    },
+    {
+      "file": "src/domains/review/review-request.ts",
+      "operator": "arithmetic",
+      "fingerprint": "48db158fda46e950",
+      "reason": "the min() second operand is always larger than next.length + 32 for the two fixed message templates, so changing it never changes the reserve",
+      "reviewedBy": "m3a-continuation",
+      "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
+    }
+  ],
   "floorExceptions": [],
   "invariantOwnerFiles": [
     "src/domains/artifact/anchor.ts",

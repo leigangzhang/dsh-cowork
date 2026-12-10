@@ -426,3 +426,36 @@ test('a prompt whose delivery facts cannot be persisted is still reported and lo
     assert.ok(logs.some((line) => /delivery was not recorded/.test(line)), logs.join('\n'))
   })
 })
+
+test('a pending-card scan keeps only the topic authorization request', async () => {
+  const { findPendingAuthorizationRequest } = await import('../../../src/domains/requests/request-lifecycle.ts')
+  const { buildRequestRecord } = await import('../../../src/domains/requests/request-schema.ts')
+  await withRepo(async (repoPath) => {
+    const store = new RequestStore({ repoPath })
+    const build = (requestId, overrides = {}) => buildRequestRecord({
+      requestId,
+      projectId: 'example.com/acme/repo',
+      topicId: TOPIC,
+      kind: 'authorization',
+      title: 'Inbox backend',
+      payload: { summary: 'may I push?' },
+      now: NOW,
+      ...overrides,
+    })
+    await store.create(build('req-other', { topicId: 'session-other' }))
+    await store.create(build('req-review', { kind: 'user-review', payload: { purpose: 'review it' } }))
+    await store.create(build('req-resolved'))
+    await store.update('req-resolved', (current) => applyResolution(current, {
+      status: 'allowed',
+      resolvedBy: 'user',
+      now: NOW,
+    }))
+
+    assert.equal(await findPendingAuthorizationRequest({ repoPath, topicId: TOPIC }), null)
+
+    await store.create(build('req-pending'))
+    const found = await findPendingAuthorizationRequest({ repoPath, topicId: TOPIC })
+    assert.equal(found.requestId, 'req-pending')
+    assert.equal(found.kind, 'authorization')
+  })
+})

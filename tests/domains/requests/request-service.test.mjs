@@ -802,3 +802,44 @@ test('settleAuthorizationRequestRecord never rewrites a conflicting or foreign c
     assert.deepEqual(await readRequest(repoPath), beforeConflict, 'a settled card is immutable')
   })
 })
+
+test('an authorization deny resolves as denied and says so in the prompt', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [pendingAuthorization()])
+    await seedRequest(repoPath, store, {
+      kind: 'authorization',
+      payload: { summary: 'may I push?' },
+    })
+    await store.appendActivity({
+      eventId: 'event-auth-1',
+      time: NOW_ISO,
+      type: 'authorization-requested',
+      topicId: TOPIC,
+      summary: 'requested authorization: may I push?',
+      details: { topicId: TOPIC, requestId: 'req-1', notice: { kind: 'authorization', title: 'T', summary: 'may I push?', targets: ['master', 'topic'], actions: ['allow', 'deny'], status: 'pending' } },
+    })
+    const host = fakeHost()
+    const outcome = await service.resolveRequest(resolveInput(repoPath, store, host, { action: 'deny' }))
+    assert.equal(outcome.record.status, 'denied')
+    assert.equal(outcome.prompted, true)
+    assert.equal(host.prompts.length, 1)
+    assert.match(host.prompts[0].text, /授权请求已拒绝/)
+    const { events } = await store.readActivity()
+    assert.equal(events.find((event) => event.type === 'authorization-resolved').details.decision, 'deny')
+  })
+})
+
+test('membership refusals name the topic or the absence of one', async () => {
+  const { assertMember } = await import('../../../src/domains/requests/request-support.ts')
+  const document = { masterSessionId: MASTER, topics: [topic()] }
+  assert.doesNotThrow(() => assertMember(document, MASTER, TOPIC))
+  assert.doesNotThrow(() => assertMember(document, TOPIC, TOPIC))
+  assert.throws(
+    () => assertMember(document, 'session-other', TOPIC),
+    (error) => error.code === 'inbox/not-member' && error.message.includes('topic session-topic'),
+  )
+  assert.throws(
+    () => assertMember(document, 'session-other', null),
+    (error) => error.code === 'inbox/not-member' && error.message.includes('no topic'),
+  )
+})

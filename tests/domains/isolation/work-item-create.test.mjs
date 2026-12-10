@@ -803,3 +803,52 @@ test('captureWorkItemHead reports a row removed before its head is written', asy
   assert.match(result.message, /disappeared/)
   assert.equal(state.document.workItems.length, 1, 'a null mutation never rewrites the document')
 })
+
+test('captureWorkItemHead describes an empty stderr by the exit code', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(failed('', 4))
+  const { store } = fakeStore(projectDocument({ workItems: [storedWorkItem(repo)] }))
+
+  const result = await captureWorkItemHead(
+    { runGit: git.runGit, store, now: () => UPDATED_AT },
+    { repoPath: repo, workItemId: 'wi-1' },
+  )
+
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'checkout/git-failed')
+  assert.match(result.message, /git exited with code 4/)
+  assert.equal(result.details.exitCode, 4)
+})
+
+test('captureWorkItemHead carries a non-empty stderr into the refusal', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(failed('fatal: head unreadable'))
+  const { store } = fakeStore(projectDocument({ workItems: [storedWorkItem(repo)] }))
+
+  const result = await captureWorkItemHead(
+    { runGit: git.runGit, store, now: () => UPDATED_AT },
+    { repoPath: repo, workItemId: 'wi-1' },
+  )
+
+  assert.equal(result.ok, false)
+  assert.match(result.message, /fatal: head unreadable/)
+  assert.equal(result.details.stderr, 'fatal: head unreadable')
+})
+
+test('captureWorkItemHead rewrites only the captured row', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(ok(`${HEAD}\n`))
+  const first = storedWorkItem(repo)
+  const second = storedWorkItem(repo, { workItemId: 'wi-2' })
+  const { store, state } = fakeStore(projectDocument({ workItems: [first, second] }))
+
+  const result = await captureWorkItemHead(
+    { runGit: git.runGit, store, now: () => UPDATED_AT },
+    { repoPath: repo, workItemId: 'wi-1' },
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(state.document.workItems[0].headCommit, HEAD)
+  assert.equal(state.document.workItems[1].headCommit, BASE)
+  assert.equal(state.document.workItems[1].updatedAt, CREATED_AT.toISOString())
+})

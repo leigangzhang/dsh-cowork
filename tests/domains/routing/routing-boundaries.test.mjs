@@ -4,6 +4,7 @@ import '../../support/ts-hook.mjs'
 import { makeTopicFixture } from '../../support/inbox-fixtures.mjs'
 import {
   TOPIC_TITLE_MAX_CHARS,
+  applyRouteCorrection,
   decideRoute,
   routeCreateTitle,
   tokenize,
@@ -117,4 +118,18 @@ test('routeCreateTitle keeps an exactly-capped title with a word boundary intact
 test('routeCreateTitle hard-cuts a title without a space', () => {
   const longWord = 'x'.repeat(TOPIC_TITLE_MAX_CHARS + 6)
   assert.equal(routeCreateTitle(longWord), longWord.slice(0, TOPIC_TITLE_MAX_CHARS))
+})
+
+test('a new-topic signal is removed longest-first so no subject survives it', () => {
+  // '新开' is a prefix of '新开一个'; removing the short phrase first would leave
+  // '一个', which tokenizes as a two-character subject and wrongly creates.
+  assert.equal(decideRoute('新开一个', [], { nowMs: NOW_MS, focusTopicId: null }).action, 'profile_required')
+  assert.equal(decideRoute('新开', [], { nowMs: NOW_MS, focusTopicId: null }).action, 'profile_required')
+})
+
+test('a correction with a full alias list returns the topic unchanged', () => {
+  const aliases = Array.from({ length: 50 }, (_, index) => `alias-${index}`)
+  const full = topic({ aliases })
+  assert.equal(applyRouteCorrection(full, 'deploy the router'), full)
+  assert.deepEqual(applyRouteCorrection(full, 'deploy the router').aliases, aliases)
 })
