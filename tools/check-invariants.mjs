@@ -1770,20 +1770,22 @@ function projectSelfTest() {
 
 /** Run the project-rule cases plus the hygiene controls, reporting every red miss. */
 function runProjectSelfTestCases(cases) {
-  let failed = 0
-  for (const testCase of cases) {
-    if (!testCase.fail()) {
-      console.error(`self-test failed: project rule "${testCase.name}" did not go red`)
-      failed += 1
-      continue
-    }
-    // The mutation counterexamples are end-to-end engine probes, not one-line
-    // assertions; print their names so the run shows what it proved.
-    if (testCase.print === true) console.log(`PASS project-rule: ${testCase.name}`)
-  }
+  let failed = cases.filter((testCase) => !casePasses(testCase)).length
   failed += hygieneSelfTestFailures()
   if (failed > 0) return false
   console.log(`PASS project-rules: ${cases.length + HYGIENE_RULES.length * 2} negative controls`)
+  return true
+}
+
+/** Run one project-rule counterexample and report its verdict. */
+function casePasses(testCase) {
+  if (!testCase.fail()) {
+    console.error(`self-test failed: project rule "${testCase.name}" did not go red`)
+    return false
+  }
+  // The mutation counterexamples are end-to-end engine probes, not one-line
+  // assertions; print their names so the run shows what it proved.
+  if (testCase.print === true) console.log(`PASS project-rule: ${testCase.name}`)
   return true
 }
 
