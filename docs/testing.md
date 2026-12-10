@@ -13,6 +13,7 @@ How dsh-cowork decides that something is verified.
 | Built artifact | `npm run test:host-smoke` | Packed `lib/` installs, boots, serves health, refuses an unauthenticated call | Package, bundle, build, or registration changes |
 | Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, panel routes | `tests/e2e/**`, e2e scripts, version change |
 | Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95; missing identity fails preflight | Before release evidence |
+| Mutation | `npm run test:mutation` | A changed-line mutant is killed or registered equivalent; floors report only until M3a ([M1 decision](../.agents/notes/implemented/testing/2026-12-09-mutation-testing.md)) | `src/domains/**`, `src/store/**` on PRs; full scope nightly |
 | Release gate | `npm run verify:release` | Recorded blocking lanes; critical/high hold; medium/low owned | Before release, after evidence changes |
 | Seam | `npm test` | Real producer/consumer; only host, model, network, clock replaced | Seams and every seam check |
 | Transcript | `npm run transcripts:check` | Real-host prompts and tool schemas match the normalized decision-bound snapshots | Transcript capture |
@@ -69,7 +70,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 `test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing `coverage/unit.*` and `coverage/browser.*` reports without rerunning a lane or rebuilding `lib/`. `pr`, `record`, and `heavy` set `DSH_COVERAGE_MERGE_ONLY=1`, so their layered gate merges the `unit-coverage` and `browser` gates instead of rerunning either.
 
-`record` replay time is the ledger's `summary.totalMs`; it reruns `build` (release-build's `lib/` is the starting artifact), static gates, `typecheck`, `unit-coverage`, `layered`, `negative`, `budget`, `release-build`, and `compose`; host lanes reuse, `transcripts` reruns; keep `coverage/` sidecars.
+`record` replay time is the ledger's `summary.totalMs`; it reruns the static gates, `typecheck`, `unit-coverage`, `layered`, `negative`, `budget`, `release-build`, and `compose` (the release build starts from `lib/`); host lanes reuse and `transcripts` reruns.
 
 `lib/` is gitignored. After changing `src/`, build before packaging, browser, or host smoke; no hash detects a stale build.
 
@@ -77,7 +78,7 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 
 `test:e2e` packs `lib/`, boots a temporary host, and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are a static ledger; `--fault <id>` expects the named check to fail, and `verify:negative` runs every control or one `--shard <i>/<n>` slice. `--mode live` needs `DEEPSEEK_API_KEY`, `DEEPSEEK_MODE`, and `DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three trials and records model, tokens, latency, and cost; a below-threshold scenario fails.
 
-`transcripts:check` boots a host and, per preset, compares full text and hashes. [<preset>.txt](../tests/acceptance/transcripts/) holds the normalized system prompt and tool schemas in name order as canonical JSON; [snapshots.json](../tests/acceptance/transcripts/snapshots.json) keeps prompt/tool hashes. Repository, temporary, and DSH home paths, versions, timestamps, random ids, and ports become fixed markers, and credential shapes are redacted. Drift fails with a unified diff (line numbers and context) until `transcripts:record --decision <path> --reason <text>` accepts it; each text file is capped at `MAX_TRANSCRIPT_TEXT_BYTES` (512 KiB), a missing `dsh` fails, and `npm run check` runs the structure and cap without a host.
+`transcripts:check` boots a host and, per preset, compares full text and hashes. [<preset>.txt](../tests/acceptance/transcripts/) holds the normalized system prompt and tool schemas in name order as canonical JSON; [snapshots.json](../tests/acceptance/transcripts/snapshots.json) keeps prompt/tool hashes. Paths, versions, timestamps, ids, and ports become fixed markers; credentials are redacted. Drift fails with a unified diff (line numbers and context) until `transcripts:record --decision <path> --reason <text>` accepts it; each text file is capped at `MAX_TRANSCRIPT_TEXT_BYTES` (512 KiB), a missing `dsh` fails, and `npm run check` runs the structure and cap without a host.
 
 `test:browser` packs the same artifact and drives the real right sidebar in one Chromium context. Missing `dsh` or Chromium prints a named skip; `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
 
@@ -90,7 +91,6 @@ The unit loader strips TypeScript in line-preserving mode; every `src` file must
 - Coverage merging is a set union; the guard requires identical LCOV at one and six workers.
 - Line attribution is exact: the loader is strip-only and a two-line fixture proves it.
 - Every guard needs a negative control: `check:self-test` proves synthetic violations go red, and every `passing` check declares one that `verify:negative` executes.
-- Structural guards carry theirs in the owning test: [architecture](../tests/guards/architecture.test.mjs) feeds a bad graph, [typecheck-policy](../tests/guards/typecheck-policy.test.mjs) an unused local, and [source-budget](../tests/guards/source-budget.test.mjs) synthetic entries.
 
 ## Blocking and observational lanes
 

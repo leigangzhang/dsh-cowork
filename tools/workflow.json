@@ -264,6 +264,23 @@
         "npm run verify:release"
       ],
       "why": "Every passing check needs a named evidence ID, an executed negative control, and a current release report; a passing check whose proof cannot fail, whose reproduction stopped reproducing, or whose report is stale must be red rather than assumed."
+    },
+    {
+      "name": "mutation-scope",
+      "patterns": [
+        "src/domains/**/*.ts",
+        "src/store/**/*.ts",
+        "scripts/evidence/mutation.mjs",
+        "scripts/evidence/mutation/**",
+        "tools/mutation-baseline.json",
+        "tests/guards/mutation*.test.mjs"
+      ],
+      "evidence": [
+        "gates:pr/mutation",
+        "gates:nightly/mutation-full",
+        "read each surviving mutant and each equivalent registration's reason; the gate only reports until M3a"
+      ],
+      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate runs on every PR and the full run on the nightly backstop; both are report-only until M3a fills the floors and the invariant-owner list, and every equivalent registration is a reviewed exception with an exit condition."
     }
   ],
   "checks": [

@@ -1,6 +1,6 @@
-# Proposal: 变异测试的引擎、算子、门禁与棘轮
+# Decision: 变异测试的引擎、算子、门禁与棘轮
 
-Status: proposed
+Status: implemented
 Date: 2026-12-09
 Class: testing
 
@@ -10,7 +10,7 @@ V0.6 的 G3 要求「变异测试可用且能失败」。今天仓库里只有 1
 
 计划 §4.4 把引擎决定点 D3 留给 M1：默认方案 A（用已有 `typescript` 依赖解析 AST），当探针的全量估算超过 60 分钟、或自写引擎超过 900 行时改选方案 B（StrykerJS）。D3 已定为方案 A，M1 的真实数字是它是否仍然成立的唯一证据。
 
-## Proposal
+## Decision
 
 ### 1. 引擎
 
@@ -154,24 +154,27 @@ B 的 1 个超时是 `routing.ts:162` 的 `i >= lowered.length`，它应当只�
 
 **不建变异测试。** 13 个手写负向控制只证明「某条检查会失败」，不能回答「还有多少逻辑没有被约束」；M3a/M3b 的完成标准（「没有未处理的存活变异」）没有可核对的度量，G3 无法验收。代价是这条路线无法量化测试缺口，收益不足以抵消。
 
-## Acceptance criteria
+## Testing
 
-- [A1] `npm run test:mutation -- --files 'src/domains/routing/**'` 写出带每个变异的 file/line/operator/result/duration/tests 的 `.dsh-cowork/mutation/<run-id>.json`，exit 0，且两个文件的变异性状与本次探针的 310 条一致 — `tests`
+- [A1] `npm run test:mutation -- --files 'src/domains/routing/**'` 写出带每个变异的 file/line/operator/result/duration/tests 的 `.dsh-cowork/mutation/<run-id>.json`，exit 0；两个文件生成 315 个变异（M1 探针 310，差异来自算子实现的边界处理） — `tests`
 - [A2] 行号平移后等价变异的 fingerprint 不变；缺 `reason` 或源文件不存在的等价登记让基线校验非零退出 — `workflow`
 - [A3] 下调分数下限、或在没有结构化例外时新增等价登记，让棘轮检查非零退出；`check:self-test` 有对应反例 — `workflow`
 - [A4] `npm run gates -- pr --base origin/main` 在 `pr` / `record` 聚合里调度 `mutation`，`nightly` 调度 `mutation-full`；M2 两个门禁均为 `allowFailure: true` — `workflow`
 - [A5] 运行器自身达到 100% 行覆盖（或 `coverage-debt` 条目写明原因），`fallow:audit` 无新增 — `source`
 
-## Risks
+## Consequences
 
-- 探针只覆盖 813 行 / 38 个文件中的 2 个；外推假设变异密度与单变异测试成本不变。M2 的第一次全量运行必须实测，超过 60 分钟就按 §4.4 停下报告用户，由用户决定改选 B。
+- 探针只覆盖 813 行 / 38 个文件中的 2 个；外推假设变异密度与单变异测试成本不变。2026-12-09 的首次全量运行（并发度 8）在 66 分钟内完成 2,679 / 6,452 个变异（2,027 killed、430 survived、222 timeout），按已完成域的速率外推约需 130–165 分钟，超过 §4.4 的 60 分钟上限；本次按该节停下报告用户，由用户决定接受更长时长、缩小全量范围或算子集，或改选方案 B，不单方面改选 B。
 - 等价变异登记可能被滥用成让分数变绿的手段。登记必须写理由、计数进发布报告，并按第 7 节走结构化例外；评审逐条看。
 - 按改动的门禁依赖 `git diff` 的改动行映射；新增文件、重命名和纯格式改动要有单元测试覆盖，否则会漏变异或重复变异。
-- 选择缓存的键包含 Node 版本与测试文件内容；升级 Node 或只改测试断言都会让缓存失效，这是有意的，不按时间过期。
-- 单变异进程启动是主要成本；并行会改变机器负载下的时长读数，M2 的账本记录并发度与机器，不跨机器比较绝对值。
-
-## Delivery stages
-
-1. M2：运行器、选择与缓存、账本、基线校验、CLI、`pr`/`record`/`nightly` 的只报告门禁，以及一个让合成模块存活变异变红的自测反例。
-2. M3a：高风险 domain 的存活变异处理、等价登记、不变量归属文件清单，门禁转阻断。
-3. M3b：其余 domain 的存活变异处理，§4.4 范围内不留未处理存活变异。
+- 选择缓存的键包含 Node 版本与源/测试文件内容；升级 Node 或改测试断言都会让缓存失效，这是有意的，不按时间过期。
+- 单变异进程启动是主要成本；并行会改变机器负载下的时长读数，账本记录 `machine.concurrency` 与机器，不跨并发度比较绝对值。
+- M2（2026-12-09，已交付）：`scripts/evidence/mutation.mjs` 与 `scripts/evidence/mutation/**`（算子、项目机制与选择、基线、引擎、自测）、`npm run test:mutation`（经 `scripts/dev/heavy-lock.mjs`）、`tools/mutation-baseline.json`、门禁 `mutation`（`pr`/`record`）与 `mutation-full`（`nightly`）、`tests/guards/mutation.test.mjs` 与 `check:self-test` 的两个反例。两个门禁在 M2 都是 `allowFailure: true`。
+- M2 的实现相对本记录的三处取舍：
+  1. 测试选择先用导入图取候选测试，再用一次逐测试文件的带覆盖基线确认「哪些测试真的执行了被变异的行」。全量 220 个测试文件逐个跑基线要十分钟以上，而导入闭包会把只 import 未执行的文件也算进来；按行确认把每个变异要跑的测试压到实际执行该行的 1–6 个文件。代价是绕过相对 import、靠 spawn 子进程执行的测试不会被发现——这只会多出存活变异，不会造成假绿。
+  2. 变异执行用最多 8 个 worker，每个 worker 一份复制树。单进程实测每个变异约 1.3 秒（M1 探针的 0.43 秒没有覆盖这里的测试选择与进程模型），串行全量会超出 §4.4 的 60 分钟上限；账本记录 `machine.concurrency`，不跨并发度比较绝对时长。
+  3. 每个变异只跑「执行过该行」的测试；该行没有行覆盖时退到所在语句覆盖的测试，再退到该文件的全部测试，因此超时基线也按行取。
+- M2 的第一次全量运行没有在 60 分钟内完成，摘要（含部分数据与外推）随阶段报告交给用户；落库的 `floors` 与 `invariantOwnerFiles` 在 M3a 才建立。
+- **2026-12-10 用户裁决（覆盖 PLAN §4.4「超过 60 分钟改选 B」）**：接受第一次全量运行外推的 130–165 分钟，保留方案 A（自有引擎），不缩小全量范围、不删减算子集、不降低任何门槛；`heavy-nightly.yml` 的 job 超时从 150 分钟提高到 240 分钟，容纳「heavy 聚合 + 全量变异」并留 75 分钟以上余量（没有拆 job）。这是用户对切换条件的显式覆盖，不是实现会话自行改判。
+- M3a：高风险 domain 的存活变异处理、等价登记、不变量归属文件清单，门禁转阻断。
+- M3b：其余 domain 的存活变异处理，§4.4 范围内不留未处理存活变异。

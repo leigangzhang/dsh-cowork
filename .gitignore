@@ -5,6 +5,8 @@ coverage/
 *.tsbuildinfo
 *.tgz
 .dsh-cowork/
+# Mutation ledgers are per-run local data, never committed.
+.dsh-cowork/mutation/
 heavy-result.json
 .DS_Store
 .env
