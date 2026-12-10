@@ -548,6 +548,38 @@
       "reason": "at exactly the limit both the slice branch and the whole-text branch return the full string",
       "reviewedBy": "m3a-continuation-3",
       "exitWhen": "clipText starts appending a cut marker at the boundary"
+    },
+    {
+      "file": "src/store/artifact-schema.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "108de713d56fedfe",
+      "reason": "every count() caller uses the default fallback 0, so a zero value and a rejected zero value both yield 0",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "a caller passes a non-zero fallback to count()"
+    },
+    {
+      "file": "src/store/artifact-schema.ts",
+      "operator": "delete-guard",
+      "fingerprint": "0ed68a513aa6d3af",
+      "reason": "both parseAttachments call sites collapse a null result and an empty array to the same absent attachments field",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "a caller starts distinguishing null from an empty attachment array"
+    },
+    {
+      "file": "src/store/artifact-schema.ts",
+      "operator": "condition-false",
+      "fingerprint": "b2639e0125088674",
+      "reason": "both parseAttachments call sites collapse a null result and an empty array to the same absent attachments field",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "a caller starts distinguishing null from an empty attachment array"
+    },
+    {
+      "file": "src/store/activity.ts",
+      "operator": "condition-false",
+      "fingerprint": "0775b0e4805fba06",
+      "reason": "slice(0, limit) returns the whole string when it is at most limit code points, so both clip branches produce the same text",
+      "reviewedBy": "m3a-continuation-3",
+      "exitWhen": "clip starts appending a cut marker or slicing a different range"
     }
   ],
   "floorExceptions": [],

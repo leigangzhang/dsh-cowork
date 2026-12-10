@@ -68,6 +68,9 @@ test('a repeated report merges only inside the 30-second window', () => {
   const older = report('2026-11-10T08:59:29.999Z', 'same')
   assert.equal(repeatedTopicReport(previous, older), null)
 
+  const sameInstant = report('2026-11-10T08:59:30.000Z', 'same')
+  assert.equal(repeatedTopicReport(previous, sameInstant)?.eventId, previous[0].eventId)
+
   assert.equal(repeatedTopicReport(previous, report(inside.time, 'other')), null)
   assert.equal(repeatedTopicReport(previous, report(inside.time, 'same', 'blocked')), null)
 })
