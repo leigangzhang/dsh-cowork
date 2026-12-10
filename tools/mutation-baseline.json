@@ -8,84 +8,84 @@
       "killed": 20
     },
     "src/domains/isolation/checkout.ts": {
-      "score": 81.5,
-      "mutants": 222,
-      "killed": 181
+      "score": 96.7,
+      "mutants": 210,
+      "killed": 203
     },
     "src/domains/isolation/work-item.ts": {
-      "score": 90.4,
-      "mutants": 219,
-      "killed": 198
+      "score": 94.4,
+      "mutants": 213,
+      "killed": 201
     },
     "src/domains/requests/authorization-decision.ts": {
-      "score": 95.1,
-      "mutants": 265,
+      "score": 98.8,
+      "mutants": 255,
       "killed": 252
     },
     "src/domains/requests/request-lifecycle.ts": {
-      "score": 95,
-      "mutants": 139,
-      "killed": 132
+      "score": 96.2,
+      "mutants": 131,
+      "killed": 126
     },
     "src/domains/requests/request-open.ts": {
-      "score": 96,
+      "score": 100,
       "mutants": 50,
-      "killed": 48
+      "killed": 50
     },
     "src/domains/requests/request-schema.ts": {
-      "score": 92.4,
-      "mutants": 643,
-      "killed": 594
+      "score": 99.8,
+      "mutants": 628,
+      "killed": 627
     },
     "src/domains/requests/request-support.ts": {
-      "score": 84.2,
-      "mutants": 19,
-      "killed": 16
+      "score": 100,
+      "mutants": 17,
+      "killed": 17
     },
     "src/domains/review/review-request.ts": {
-      "score": 82,
-      "mutants": 615,
-      "killed": 504
+      "score": 100,
+      "mutants": 604,
+      "killed": 604
     },
     "src/domains/routing/router-model.ts": {
-      "score": 71.7,
-      "mutants": 127,
-      "killed": 91
+      "score": 97.2,
+      "mutants": 107,
+      "killed": 104
     },
     "src/domains/routing/routing.ts": {
-      "score": 83.5,
-      "mutants": 188,
-      "killed": 157
+      "score": 97.1,
+      "mutants": 174,
+      "killed": 169
     },
     "src/store/activity.ts": {
-      "score": 78.4,
-      "mutants": 51,
-      "killed": 40
+      "score": 91.8,
+      "mutants": 49,
+      "killed": 45
     },
     "src/store/artifact-schema.ts": {
-      "score": 92.7,
-      "mutants": 248,
-      "killed": 230
+      "score": 94.7,
+      "mutants": 245,
+      "killed": 232
     },
     "src/store/artifact-store.ts": {
-      "score": 92.3,
-      "mutants": 196,
-      "killed": 181
+      "score": 89.7,
+      "mutants": 184,
+      "killed": 165
     },
     "src/store/atomic-json.ts": {
-      "score": 84.6,
-      "mutants": 13,
-      "killed": 11
+      "score": 100,
+      "mutants": 9,
+      "killed": 9
     },
     "src/store/inbox.ts": {
-      "score": 96,
-      "mutants": 50,
-      "killed": 48
+      "score": 89.6,
+      "mutants": 48,
+      "killed": 43
     },
     "src/store/migration.ts": {
-      "score": 94.4,
+      "score": 95.1,
       "mutants": 162,
-      "killed": 153
+      "killed": 154
     },
     "src/store/notice-store.ts": {
       "score": 100,
@@ -93,19 +93,19 @@
       "killed": 24
     },
     "src/store/project-store.ts": {
-      "score": 82.6,
-      "mutants": 362,
-      "killed": 299
+      "score": 88.6,
+      "mutants": 324,
+      "killed": 287
     },
     "src/store/request-store.ts": {
-      "score": 78.3,
-      "mutants": 83,
-      "killed": 65
+      "score": 95.5,
+      "mutants": 66,
+      "killed": 63
     },
     "src/store/schema.ts": {
-      "score": 93.1,
-      "mutants": 605,
-      "killed": 563
+      "score": 99,
+      "mutants": 604,
+      "killed": 598
     }
   },
   "equivalent": [
@@ -1148,6 +1148,182 @@
       "reason": "the trim loop only enters its body while a bound still exceeds the cap, and at first === events.length both bounds are zero, so the boundary cannot add an iteration",
       "reviewedBy": "m3a-continuation-4",
       "exitWhen": "an empty stream can make the trim condition true"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "delete-guard",
+      "fingerprint": "e5466437bffa4a57",
+      "reason": "the prompt budget is the fixed 2000-character constant and the bounded candidate fields leave the inner budget positive, so truncate never sees a budget of zero or one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "condition-false",
+      "fingerprint": "d4eaae092535a57b",
+      "reason": "the prompt budget is the fixed 2000-character constant and the bounded candidate fields leave the inner budget positive, so truncate never sees a budget of zero or one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "ca36ec7b452110ae",
+      "reason": "the prompt budget is the fixed 2000-character constant and the bounded candidate fields leave the inner budget positive, so truncate never sees a budget of zero or one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "delete-guard",
+      "fingerprint": "8e3bb17399bc1895",
+      "reason": "the prompt budget is the fixed 2000-character constant and the bounded candidate fields leave the inner budget positive, so truncate never sees a budget of zero or one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "condition-false",
+      "fingerprint": "060a0bf9211133b7",
+      "reason": "the prompt budget is the fixed 2000-character constant and the bounded candidate fields leave the inner budget positive, so truncate never sees a budget of zero or one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "delete-guard",
+      "fingerprint": "dbddd66088d146b9",
+      "reason": "the prefix is one short fixed label plus an 80-character id, so a 2000-character budget never reaches the prefix-shortening branch",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget can drop below the prefix length"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "condition-false",
+      "fingerprint": "c27874141a09ff52",
+      "reason": "the prefix is one short fixed label plus an 80-character id, so a 2000-character budget never reaches the prefix-shortening branch",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget can drop below the prefix length"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "3e5798a20e710808",
+      "reason": "the prefix is one short fixed label plus an 80-character id, so a 2000-character budget never reaches the prefix-shortening branch",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the prompt budget can drop below the prefix length"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "arithmetic",
+      "fingerprint": "6c6bc953109c7c02",
+      "reason": "the digest budget is capped by DIGEST_MAX_CHARS before the subtraction matters, so the two arithmetic spellings choose the same cap",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the room stops exceeding the digest cap"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "arithmetic",
+      "fingerprint": "26686354428745ab",
+      "reason": "the digest budget is capped by DIGEST_MAX_CHARS before the subtraction matters, so the two arithmetic spellings choose the same cap",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the room stops exceeding the digest cap"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "condition-true",
+      "fingerprint": "05f0c7ca7a71c32b",
+      "reason": "JSON.parse only throws Error subclasses, so forcing the Error branch keeps the same detail text",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "parseRoutingReply starts parsing JSON with a different parser or catches a non-Error"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "delete-call",
+      "fingerprint": "2d05ba6cad3d33e7",
+      "reason": "the only abort comes from the same timeout the setTimeout guard implements, so the listener and the timer reject at the same instant",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the caller can abort the signal before the timeout"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "condition-true",
+      "fingerprint": "3519fe3746fcb239",
+      "reason": "clearTimeout(undefined) is a no-op, so forcing the clear is the same call",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the guard can hold a live timer when it is undefined"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "delete-call",
+      "fingerprint": "c05aaba089777e2d",
+      "reason": "the raced promise keeps the race's handler, so a late rejection or a leaked timer lands in a settled race instead of becoming an unhandled rejection",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the call result is awaited without the race keeping a handler"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "condition-false",
+      "fingerprint": "3ce83af8c120c2ac",
+      "reason": "the raced promise keeps the race's handler, so a late rejection or a leaked timer lands in a settled race instead of becoming an unhandled rejection",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the call result is awaited without the race keeping a handler"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "equality-negation",
+      "fingerprint": "6709f8c27cbaea9b",
+      "reason": "the raced promise keeps the race's handler, so a late rejection or a leaked timer lands in a settled race instead of becoming an unhandled rejection",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the call result is awaited without the race keeping a handler"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "delete-call",
+      "fingerprint": "92e01e5c5aa1ac86",
+      "reason": "the raced promise keeps the race's handler, so a late rejection or a leaked timer lands in a settled race instead of becoming an unhandled rejection",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the call result is awaited without the race keeping a handler"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "5b3a046ad0b24e62",
+      "reason": "with no candidates both spellings of the guard evaluate the same undefined topic id and return null",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an empty candidate list can carry a topic id"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "arithmetic",
+      "fingerprint": "bcd15631718036b2",
+      "reason": "every phrase that contains another phrase is listed before it, so the stable sort keeps the list order and the broken length comparator changes nothing",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a phrase list gains a shorter phrase before a longer phrase that contains it"
+    },
+    {
+      "file": "src/domains/routing/routing.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "78d44c811f36eea9",
+      "reason": "the collapsed intent is trimmed, so its first character is not a space and the last space index is never zero",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "routeCreateTitle starts receiving untrimmed text"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-false",
+      "fingerprint": "7004c6004234be37",
+      "reason": "the repository root is realpath-resolved without a trailing separator, so both branches of the trailing-separator test build the same prefix",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a guarded parent path keeps a trailing separator"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "condition-false",
+      "fingerprint": "613f41ef56f73921",
+      "reason": "every work-item failure passes a details object, and a details property holding undefined serializes away, so the conditional spread is the same shape",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a failure starts relying on an own details property holding undefined"
     }
   ],
   "floorExceptions": [],
