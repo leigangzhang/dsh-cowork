@@ -88,15 +88,19 @@ const cut = (text, limit) => {
   return points.length <= limit ? text : points.slice(0, limit).join('')
 }
 
-/** The documented brief rule, re-stated so a changed implementation is red. */
-const expectedBrief = (request, previous) => {
-  const tail = [
-    'Read-only rules: do not modify implementation files, do not stage or commit, do not create or prompt other sessions, and do not merge.',
-    `When the review is finished, call cowork_review_verdict exactly once with requestId ${request.requestId}, verdict (${VERDICTS}), a summary, findings, and verification (the commands you actually ran). needs_revision and reject require at least one finding naming id, severity (${SEVERITIES}), problem, and requiredFix.`,
-  ].join('\n')
+/** The closing instructions the brief always keeps, whatever the body costs. */
+const briefTail = (request) => [
+  'Read-only rules: do not modify implementation files, do not stage or commit, do not create or prompt other sessions, and do not merge.',
+  `When the review is finished, call cowork_review_verdict exactly once with requestId ${request.requestId}, verdict (${VERDICTS}), a summary, findings, and verification (the commands you actually ran). needs_revision and reject require at least one finding naming id, severity (${SEVERITIES}), problem, and requiredFix.`,
+].join('\n')
+
+/**
+ * The budget writer: a line longer than the line bound is cut, and a line that
+ * does not fit the remaining body budget is dropped without ending the section.
+ */
+const briefWriter = (budget) => {
   const lines = []
   let used = 0
-  const budget = REVIEW_BRIEF_MAX_CHARS - tail.length - 1
   const push = (line) => {
     const text = cut(line, BRIEF_LINE_MAX)
     if (used + text.length + (lines.length === 0 ? 0 : 1) > budget) return false
@@ -104,6 +108,10 @@ const expectedBrief = (request, previous) => {
     lines.push(text)
     return true
   }
+  return { lines, push }
+}
+
+const pushBriefScope = (push, request) => {
   push(
     `You are the independent reviewer of cowork review request ${request.requestId} of topic ${request.topicId}`
       + `${request.workItemId === null ? ' (shared work tree)' : ` (work item ${request.workItemId})`}.`,
@@ -113,31 +121,49 @@ const expectedBrief = (request, previous) => {
     `Review range: base ${request.baseCommit} .. head ${request.headCommit}; ${request.changedPaths.length} changed file(s).`,
   )
   push(`Review path: ${request.path}${request.branch === null ? '' : ` (branch ${request.branch})`}.`)
+}
+
+const pushBriefChangedPaths = (push, request) => {
   if (request.changedPaths.length === 0) {
     push('Changed paths reported by git: none recorded.')
-  } else {
-    push('Changed paths reported by git (the review scope):')
-    for (const path of request.changedPaths.slice(0, BRIEF_PATHS_SHOWN)) {
-      if (!push(`- ${path}`)) break
-    }
-    if (request.changedPaths.length > BRIEF_PATHS_SHOWN) {
-      push(
-        `- ... and ${request.changedPaths.length - BRIEF_PATHS_SHOWN} more changed path(s); see git diff ${request.baseCommit}..${request.headCommit}.`,
-      )
-    }
+    return
   }
+  push('Changed paths reported by git (the review scope):')
+  for (const path of request.changedPaths.slice(0, BRIEF_PATHS_SHOWN)) {
+    if (!push(`- ${path}`)) break
+  }
+  if (request.changedPaths.length > BRIEF_PATHS_SHOWN) {
+    push(
+      `- ... and ${request.changedPaths.length - BRIEF_PATHS_SHOWN} more changed path(s); see git diff ${request.baseCommit}..${request.headCommit}.`,
+    )
+  }
+}
+
+const pushBriefVerification = (push, request) => {
   push('Verification the requester ran (re-run these yourself; do not trust them):')
   for (const row of request.verification.slice(0, BRIEF_ROWS_SHOWN)) {
     if (!push(`- ${row.command} (exit ${row.exitCode}): ${row.evidence}`)) break
   }
-  if (previous !== null) {
-    push(
-      `Previous review request ${previous.requestId} returned ${previous.status}: ${previous.summary ?? 'no summary recorded'}.`,
-    )
-    for (const finding of previous.findings.slice(0, BRIEF_FINDINGS_SHOWN)) {
-      if (!push(findingLine(finding))) break
-    }
+}
+
+const pushBriefPrevious = (push, previous) => {
+  if (previous === null) return
+  push(
+    `Previous review request ${previous.requestId} returned ${previous.status}: ${previous.summary ?? 'no summary recorded'}.`,
+  )
+  for (const finding of previous.findings.slice(0, BRIEF_FINDINGS_SHOWN)) {
+    if (!push(findingLine(finding))) break
   }
+}
+
+/** The documented brief rule, re-stated so a changed implementation is red. */
+const expectedBrief = (request, previous) => {
+  const tail = briefTail(request)
+  const { lines, push } = briefWriter(REVIEW_BRIEF_MAX_CHARS - tail.length - 1)
+  pushBriefScope(push, request)
+  pushBriefChangedPaths(push, request)
+  pushBriefVerification(push, request)
+  pushBriefPrevious(push, previous)
   return `${lines.join('\n')}\n${tail}`
 }
 
