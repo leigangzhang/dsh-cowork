@@ -577,3 +577,26 @@ test('a resolution answers block must be an array and is validated only under a 
   })
   assert.equal(problems.some((problem) => problem.startsWith('request.resolution answer')), false, problems.join('; '))
 })
+
+test('an unknown selected id is rendered by its own id in the prompt', () => {
+  const question = buildRequestRecord({
+    requestId: 'req-q',
+    projectId: 'example.com/acme/repo',
+    topicId: 'topic-1',
+    kind: 'question',
+    title: 'Inbox backend',
+    payload: questionPayload(),
+    now: NOW,
+  })
+  const answered = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', selected: ['o1'] }],
+  })
+  const crafted = {
+    ...answered,
+    resolution: { answers: [{ questionId: 'q1', selected: ['ghost'] }] },
+  }
+  assert.match(resolutionPrompt(crafted), /答：ghost/)
+})
