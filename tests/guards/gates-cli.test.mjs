@@ -155,9 +155,9 @@ test('main rejects an invalid graph and an unknown mode before running anything'
 test('--dry-run prints the selected gates and their layers for the real graph', async () => {
   const { code, out } = await runCli(['pr', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
-  assert.match(out, /gates pr \(dry run\): 12 selected, 0 not-selected, 0 skipped/u)
+  assert.match(out, /gates pr \(dry run\): 13 selected, 0 not-selected, 0 skipped/u)
   assert.match(out, /failFast=on max=\d+/u)
-  assert.match(out, /layer 0: check, self-test, invariant-delta, typecheck, code-health/u)
+  assert.match(out, /layer 0: check, self-test, invariant-delta, typecheck, code-health, build, mutation/u)
   assert.match(out, /layer 1: .*unit-coverage/u)
   assert.match(out, /layer 2: layered/u)
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
@@ -166,7 +166,7 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
 test('--dry-run ends record at compose and keeps the standalone verify step out', async () => {
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
-  assert.match(out, /gates record \(dry run\): 20 selected, 0 not-selected, 0 skipped/u)
+  assert.match(out, /gates record \(dry run\): 21 selected, 0 not-selected, 0 skipped/u)
   assert.match(out, /layer 2: layered, release-build/u)
   assert.match(out, /^layer 3: compose$/mu)
   assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
