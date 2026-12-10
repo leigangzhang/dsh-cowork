@@ -24,7 +24,7 @@ PLAN-V0.3 取代了旧 F/R1 的验证安排，并暂停 R2–R13，直到各自�
 | R10 | [面板操作以用户身份执行](../../../../.agents/notes/rejected/architecture/2026-11-30-inbox-user-actor.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-UI-1` 的 browser check 与负控 |
 | R11 | [面板主题与收件箱自动更新](../../../../.agents/notes/rejected/feature/2026-11-30-panel-live-updates.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-UI-2` 的 `panel-live-refresh` 恢复与 `refreshMs` budget 样本 |
 | R12 | [预设由能力清单生成](../../../../.agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-COMM-1`/`INV-NOISE-1` 的 transcript 与 budget 证据 |
-| R13 | [用户输入投递契约](../../../../.agents/notes/proposed/architecture/2026-11-30-user-input-delivery-contract.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-COMM-2` 的 seam/live reproduction 退出条件 |
+| R13 | [用户输入投递契约](../../../../.agents/notes/implemented/bug-fix/2026-11-30-user-input-delivery-contract.md) | 需按 V2 契约 rebaseline | `## Invariant impact`、`INV-COMM-2` 的 seam/live reproduction 退出条件 |
 
 ## 已离开本表的步骤
 
