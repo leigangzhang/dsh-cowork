@@ -33,7 +33,7 @@
 | R10 | 面板操作以用户身份执行 | [architecture 提案](../../../../.agents/notes/rejected/architecture/2026-11-30-inbox-user-actor.md) | F 完成后编写 |
 | R11 | 面板的主题和收件箱自动更新 | [feature 提案](../../../../.agents/notes/rejected/feature/2026-11-30-panel-live-updates.md) | F 完成后编写 |
 | R12 | 预设由能力清单生成，master 每轮看到权威状态 | [architecture 提案](../../../../.agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md) | R9 完成后编写 |
-| R13 | 用户输入的投递契约（含讨论串回复修复） | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-user-input-delivery-contract.md) | F 完成后编写 |
+| R13 | 用户输入的投递契约（含讨论串回复修复） | [bug-fix 记录](../../../../.agents/notes/implemented/bug-fix/2026-11-30-user-input-delivery-contract.md) | F 完成后编写 |
 
 ## 顺序与依赖
 

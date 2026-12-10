@@ -1,5 +1,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import '../support/ts-hook.mjs'
 import {
   artifactRuntime,
@@ -91,12 +93,22 @@ function comment(index = 1) {
   })
 }
 
+/** Every raw row of one work item's dispatch log, parsed without the store's parser. */
+async function rawDispatchRows(repoPath, artifactId = ARTIFACT) {
+  const file = join(repoPath, '.dsh-cowork', 'artifacts', artifactId, 'dispatch.jsonl')
+  const text = await readFile(file, 'utf8')
+  return text.split('\n').filter((line) => line.length > 0).map((line) => JSON.parse(line))
+}
+
 test('a queued batch becomes sent, then follows turn and tool events', async () => {
   await withRuntime(async ({ runtime, record, calls }) => {
     const dispatcher = runtime.dispatch
     assert.ok(dispatcher)
     const dispatch = await dispatcher.enqueue({ record, commentIds: ['comment-1'], comments: [comment(1)] })
     assert.equal(dispatch.state, 'queued')
+    // Thread ids are in-memory only: the returned record is the stored shape.
+    assert.equal('threadIds' in dispatch, false)
+    assert.deepEqual(dispatcher.threadIdsFor(dispatch.dispatchId), ['comment-1'])
     await waitUntil(() => calls.length === 1, 'prompt called')
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'sent')
     await dispatcher.onTurnStart('session-1')
@@ -141,12 +153,62 @@ test('two batches inside the merge window become one prompt', async () => {
     const second = await slow.enqueue({ record, commentIds: ['comment-2'], comments: [comment(2)] })
     assert.equal(second.dispatchId, first.dispatchId)
     assert.deepEqual(second.commentIds, ['comment-1', 'comment-2'])
+    assert.deepEqual(slow.threadIdsFor(second.dispatchId), ['comment-1', 'comment-2'])
     await waitUntil(() => calls.length === 1, 'one merged prompt')
     assert.match(calls[0].content[0].text, /annotation comment-1/)
     assert.match(calls[0].content[0].text, /annotation comment-2/)
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'merged batch sent')
     await waitUntil(async () => (await runtime.store.readRecord(ARTIFACT))?.activeDispatch?.state === 'sent', 'record reflects sent')
     slow.dispose()
+  })
+})
+
+test('a reply inside an existing thread records the thread root next to its trigger id', async () => {
+  await withRuntime(async ({ runtime, record }) => {
+    const dispatcher = new ArtifactDispatcher({
+      runtime,
+      prompt: { async prompt() { return { accepted: true } } },
+      windowMs: 60_000,
+      retryDelaysMs: [],
+      recoverOnCreate: false,
+    })
+    const reply = (index) => makeComment({
+      eventId: `comment-event-reply-${index}`,
+      commentId: `comment-reply-${index}`,
+      threadId: 'comment-1',
+      type: 'reply',
+      body: `reply ${index}`,
+    })
+    const first = await dispatcher.enqueue({ record, commentIds: ['comment-reply-1'], comments: [reply(1)] })
+    assert.deepEqual(first.commentIds, ['comment-reply-1'])
+    assert.deepEqual(dispatcher.threadIdsFor(first.dispatchId), ['comment-1'])
+    // A second reply in the same thread extends the batch without duplicating
+    // the thread root it already names.
+    const second = await dispatcher.enqueue({ record, commentIds: ['comment-reply-2'], comments: [reply(2)] })
+    assert.equal(second.dispatchId, first.dispatchId)
+    assert.deepEqual(second.commentIds, ['comment-reply-1', 'comment-reply-2'])
+    assert.deepEqual(dispatcher.threadIdsFor(second.dispatchId), ['comment-1'])
+    dispatcher.dispose()
+  })
+})
+
+test('thread ids never reach the dispatch log or the returned record', async () => {
+  await withRuntime(async ({ runtime, record, calls, repo }) => {
+    const dispatcher = runtime.dispatch
+    const dispatch = await dispatcher.enqueue({ record, commentIds: ['comment-1'], comments: [comment(1)] })
+    assert.equal('threadIds' in dispatch, false)
+    await waitUntil(() => calls.length === 1, 'prompt called')
+    await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'sent')
+    // In memory the in-flight batch still knows its thread for the reply tool.
+    assert.deepEqual(dispatcher.inFlightFor(ARTIFACT)?.threadIds, ['comment-1'])
+    assert.equal(await dispatcher.markReplied(dispatch.dispatchId), true)
+    assert.equal(dispatcher.threadIdsFor(dispatch.dispatchId), null)
+    const rows = await rawDispatchRows(repo.repoPath)
+    assert.deepEqual(rows.map((row) => row.state), ['queued', 'sent', 'replied'])
+    for (const row of rows) {
+      assert.equal('threadIds' in row, false, `dispatch row ${row.state} leaked threadIds`)
+      assert.deepEqual(Object.keys(row).sort(), Object.keys(dispatch).sort())
+    }
   })
 })
 
@@ -258,6 +320,9 @@ test('recovery turns an in-flight batch stale and reschedules a queued one', asy
     assert.equal(await second.recover(), 1)
     await waitUntil(() => calls.length === 1, 'queued batch rescheduled', 2_000)
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'rescheduled batch sent', 2_000)
+    // The queued log row predates batch thread ids; recovery derives them from
+    // the persisted comment events so the recovered batch can still be replied to.
+    assert.deepEqual(second.inFlightFor(ARTIFACT)?.threadIds, ['comment-2'])
     recovered.dispose()
     second.dispose()
   })

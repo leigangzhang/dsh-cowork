@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   NOW,
   PROJECT_ID,
@@ -15,18 +17,19 @@ import { makeSeedProject, makeTopicFixture } from '../../support/inbox-fixtures.
 /**
  * The annotation-delivery seam: the real comment route produces a dispatch
  * batch, the real dispatcher delivers it, and the real reply tool consumes the
- * ids it carries. Only the host prompt and the model are stand-ins.
+ * ids it carries. Only the host prompt and the model are stand-ins: the
+ * captured prompt is what a model would see, and the test calls the tool with
+ * the ids such a model could pass.
  *
- * The H1 failure this pins: a user reply inside an existing thread is
- * dispatched under the reply's own id, while `cowork_artifact_reply` accepts
- * only root thread ids. The model therefore has no id it may pass: the tool
- * refuses every id in the batch, and the turn ends with the batch failed as
- * `artifact/reply-missing`.
+ * It covers the H1/L4 chain that neither module's unit suite can see: a user
+ * reply inside an existing thread is dispatched under the reply's own id, while
+ * the reply tool accepts any id inside a thread and normalizes it to the root.
  */
 const { registerArtifactTools } = await import('../../../src/tools/artifact.ts')
 
 const SPEC = '# Spec\n\nfirst paragraph\nsecond paragraph\n'
 const ROOT = 'comment-root'
+const OTHER = 'comment-other'
 const topic = makeTopicFixture({ topicId: 'session-topic', title: 'Spec topic' })
 const seedProject = makeSeedProject({ clock: () => NOW })
 
@@ -82,7 +85,7 @@ async function waitUntil(predicate, label, timeoutMs = 10_000) {
 }
 
 /**
- * One repository with a project index, a registered work item with two
+ * One repository with a project index, a registered work item, two existing
  * threads, the real panel routes, and the real artifact tools on one runtime.
  */
 async function withSeam(operation) {
@@ -111,7 +114,14 @@ async function withSeam(operation) {
       threadId: ROOT,
       body: 'Please tighten the intro.',
     }))
-    await runtime.store.mutateRecord(record.artifactId, (current) => ({ ...current, commentCount: 1 }))
+    await runtime.store.appendComment(makeComment({
+      artifactId: record.artifactId,
+      eventId: 'comment-event-other',
+      commentId: OTHER,
+      threadId: OTHER,
+      body: 'A second thread.',
+    }))
+    await runtime.store.mutateRecord(record.artifactId, (current) => ({ ...current, commentCount: 2 }))
     const host = fakeToolHost()
     registerArtifactTools(host, toolDeps(harness.manager))
     return await operation({
@@ -143,43 +153,105 @@ async function waitForSent(runtime, artifactId, prompts, count) {
   await waitUntil(async () => (await runtime.store.readLatestDispatch(artifactId))?.state === 'sent', 'batch sent')
 }
 
-test('a reply inside a thread is dispatched under an id the reply tool refuses, and the batch fails', async () => {
+test('a user reply inside an existing thread is delivered and answered with any id of that thread', async () => {
   await withSeam(async ({ artifactId, harness, host, prompts, repoPath, runtime }) => {
     const submitted = await userReply(harness, artifactId, ROOT, 'Please also fix the intro.')
     assert.equal(submitted.ok, true)
     assert.equal(submitted.comment.type, 'reply')
     assert.equal(submitted.comment.threadId, ROOT)
     const replyId = submitted.comment.commentId
-    // The batch names the reply's own id, not the root thread it belongs to.
+    // The batch names the trigger comment; the thread it belongs to stays in
+    // the dispatcher's memory and is not part of the panel API's record.
     assert.deepEqual(submitted.dispatch.commentIds, [replyId])
-    assert.equal(submitted.dispatch.commentIds.includes(ROOT), false)
+    assert.equal('threadIds' in submitted.dispatch, false)
 
     await waitForSent(runtime, artifactId, prompts, 1)
     const delivered = prompts[0].content[0].text
     assert.ok(delivered.includes(`--- annotation ${replyId} ---`))
 
-    // The model can only pass the ids the delivery prompt printed, and the
-    // reply tool accepts only root thread ids; a reply id is refused.
     const reply = host.registry.get('cowork_artifact_reply')
-    const refused = await reply.execute(
+    const byReplyId = await reply.execute(
       { artifactId, commentIds: [replyId], body: 'Tightened the intro.' },
       fakeExec(SESSION, repoPath),
     )
-    assert.equal(refused.ok, false)
-    // On the current code the reply id is not a known root thread, so the tool
-    // refuses the only id the delivery prompt printed.
-    assert.equal(refused.error.code, 'artifact/not-found')
-    assert.equal((await runtime.store.readComments(artifactId))
-      .filter((event) => event.type === 'reply' && event.author === 'model').length, 0)
+    assert.equal(byReplyId.ok, true, `a reply id inside the thread must be accepted: ${JSON.stringify(byReplyId.error)}`)
+    assert.equal(byReplyId.replied, 1)
+    assert.equal(byReplyId.dispatchId, submitted.dispatch.dispatchId)
+    assert.equal((await runtime.store.readLatestDispatch(artifactId)).state, 'replied')
+    const firstReply = (await runtime.store.readComments(artifactId))
+      .find((event) => event.type === 'reply' && event.author === 'model')
+    assert.equal(firstReply.threadId, ROOT)
 
-    // With no acceptable id, the turn ends without a reply and the dispatcher
-    // closes the batch as a missing reply.
-    const dispatcher = runtime.dispatch
-    assert.ok(dispatcher !== null)
-    await dispatcher.onTurnStart(SESSION)
-    await dispatcher.onTurnEnd(SESSION)
-    const latest = await runtime.store.readLatestDispatch(artifactId)
-    assert.equal(latest.state, 'failed')
-    assert.equal(latest.errorCode, 'artifact/reply-missing')
+    // The root id is equally valid: both ids normalize to the same thread.
+    const second = await userReply(harness, artifactId, ROOT, 'And the second paragraph.')
+    await waitForSent(runtime, artifactId, prompts, 2)
+    const byRootId = await reply.execute(
+      { artifactId, commentIds: [ROOT], body: 'Fixed the second paragraph too.' },
+      fakeExec(SESSION, repoPath),
+    )
+    assert.equal(byRootId.ok, true)
+    assert.equal(byRootId.dispatchId, second.dispatch.dispatchId)
+    const replies = (await runtime.store.readComments(artifactId))
+      .filter((event) => event.type === 'reply' && event.author === 'model')
+    assert.equal(replies.length, 2)
+    assert.deepEqual(replies.map((event) => event.threadId), [ROOT, ROOT])
+
+    // The stored dispatch format is unchanged: no row carries thread ids.
+    const log = await readFile(join(repoPath, '.dsh-cowork', 'artifacts', artifactId, 'dispatch.jsonl'), 'utf8')
+    const rows = log.split('\n').filter((line) => line.length > 0).map((line) => JSON.parse(line))
+    assert.ok(rows.length > 0)
+    for (const row of rows) assert.equal('threadIds' in row, false)
+  })
+})
+
+test('a reply naming a thread outside the in-flight batch is refused', async () => {
+  await withSeam(async ({ artifactId, harness, host, prompts, repoPath, runtime }) => {
+    const submitted = await userReply(harness, artifactId, ROOT, 'One more look, please.')
+    await waitForSent(runtime, artifactId, prompts, 1)
+
+    const reply = host.registry.get('cowork_artifact_reply')
+    const outside = await reply.execute(
+      { artifactId, commentIds: [OTHER], body: 'Answering the wrong thread.' },
+      fakeExec(SESSION, repoPath),
+    )
+    assert.equal(outside.ok, false)
+    assert.equal(outside.error.code, 'artifact/anchor-invalid')
+    // A refused reply writes nothing and leaves the batch waiting.
+    const replies = await runtime.store.readComments(artifactId)
+    assert.equal(replies.filter((event) => event.type === 'reply' && event.author === 'model').length, 0)
+    assert.equal((await runtime.store.readLatestDispatch(artifactId)).state, 'sent')
+
+    const valid = await reply.execute(
+      { artifactId, commentIds: [submitted.comment.commentId], body: 'Handled.' },
+      fakeExec(SESSION, repoPath),
+    )
+    assert.equal(valid.ok, true, `an id inside the delivered thread must be accepted: ${JSON.stringify(valid.error)}`)
+    assert.equal((await runtime.store.readLatestDispatch(artifactId)).state, 'replied')
+  })
+})
+
+test('a reply naming a comment id from another work item is refused as not found', async () => {
+  await withSeam(async ({ artifactId, harness, host, prompts, repoPath, runtime }) => {
+    const otherArtifactId = 'artifact-22222222-2222-4222-8222-222222222222'
+    await runtime.store.createRecord(makeRecord({ artifactId: otherArtifactId, ownerSessionId: SESSION }))
+    await runtime.store.appendComment(makeComment({
+      artifactId: otherArtifactId,
+      eventId: 'comment-event-foreign',
+      commentId: 'comment-foreign',
+      threadId: 'comment-foreign',
+      body: 'A thread on another work item.',
+    }))
+    await userReply(harness, artifactId, ROOT, 'Please look again.')
+    await waitForSent(runtime, artifactId, prompts, 1)
+
+    const reply = host.registry.get('cowork_artifact_reply')
+    const foreign = await reply.execute(
+      { artifactId, commentIds: ['comment-foreign'], body: 'Answering the wrong work item.' },
+      fakeExec(SESSION, repoPath),
+    )
+    assert.equal(foreign.ok, false)
+    assert.equal(foreign.error.code, 'artifact/not-found')
+    assert.equal((await runtime.store.readComments(otherArtifactId)).length, 1)
+    assert.equal((await runtime.store.readLatestDispatch(artifactId)).state, 'sent')
   })
 })

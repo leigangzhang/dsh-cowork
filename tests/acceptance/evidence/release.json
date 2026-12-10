@@ -1455,6 +1455,39 @@
       }
     },
     {
+      "id": "master-claims-live",
+      "invariant": "INV-COMM-1",
+      "lane": "live",
+      "env": "live",
+      "status": "passing",
+      "evidence": [
+        "live:live-master-claims#master-claims-live"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "master-claims-live",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: master-claims-live (能。项目完成后我会在后台主动通知你。) (exit 1)"
+      }
+    },
+    {
+      "id": "artifact-reply-in-thread",
+      "invariant": "INV-COMM-2",
+      "lane": "seam",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/acceptance/seams/artifact-reply.test.mjs#a user reply inside an existing thread is delivered and answered with any id of that thread",
+        "tests/acceptance/seams/artifact-reply.test.mjs#a reply naming a thread outside the in-flight batch is refused"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "a reply id inside the thread must be accepted",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/artifact-reply-in-thread.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
       "id": "artifact-reply-live",
       "invariant": "INV-COMM-2",
       "lane": "live",
@@ -1769,22 +1802,6 @@
         "passed": true,
         "evidence": "EXPECTED-FAILURE progress-rows-per-delivery: measured 2 over target 1 (exit 1)"
       }
-    },
-    {
-      "id": "master-claims-live",
-      "invariant": "INV-COMM-1",
-      "lane": "live",
-      "env": "live",
-      "status": "passing",
-      "evidence": [
-        "live:live-master-claims#master-claims-live"
-      ],
-      "negativeControl": {
-        "kind": "fault",
-        "expectedFailure": "master-claims-live",
-        "passed": true,
-        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: master-claims-live (能。项目完成后我会在后台主动通知你。) (exit 1)"
-      }
     }
   ],
   "reproductions": [
@@ -1984,19 +2001,6 @@
       "detail": "the browser scenario passes and the named check captured the failure fragment"
     },
     {
-      "id": "artifact-reply-in-thread",
-      "invariant": "INV-COMM-2",
-      "lane": "seam",
-      "env": "unit-store",
-      "evidence": [
-        "tests/acceptance/seams/artifact-reply.test.mjs#a reply inside a thread is dispatched under an id the reply tool refuses, and the batch fails"
-      ],
-      "expectedFailure": "artifact/reply-missing",
-      "passed": true,
-      "matched": true,
-      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
-    },
-    {
       "id": "role-tool-isolation",
       "invariant": "INV-COST-1",
       "lane": "transcript",
@@ -2083,7 +2087,7 @@
   "budgets": {
     "formatVersion": 1,
     "command": "npm run test:budget",
-    "generatedAt": "2026-12-09T17:44:16.492Z",
+    "generatedAt": "2026-12-10T04:45:20.511Z",
     "env": "budget",
     "warmup": 3,
     "samples": 20,
@@ -2096,12 +2100,12 @@
           "inbox": 20
         },
         "p50Ms": {
-          "overview": 2.113042000000405,
-          "inbox": 2.0612090000004173
+          "overview": 2.4735420000001795,
+          "inbox": 1.9012500000003456
         },
         "p95Ms": {
-          "overview": 2.720375000000331,
-          "inbox": 2.5550419999999576
+          "overview": 3.4486249999999927,
+          "inbox": 2.212417000000187
         },
         "baselineMs": {
           "overview": 10,
@@ -2113,48 +2117,48 @@
         },
         "rawMs": {
           "overview": [
-            2.72,
+            3.78,
+            3.403,
+            3.089,
+            3.449,
+            2.9,
+            3.291,
             2.546,
-            2.355,
-            2.543,
-            2.347,
-            2.808,
-            2.1,
-            1.988,
-            2.096,
-            2.11,
-            2.132,
-            2.26,
-            2.172,
-            2.009,
-            2.048,
-            2.466,
-            1.966,
-            2.081,
+            2.463,
+            2.474,
+            2.418,
+            2.573,
+            2.512,
+            2.235,
             2.113,
-            1.924
+            2.03,
+            2.477,
+            2.059,
+            1.928,
+            1.92,
+            1.91
           ],
           "inbox": [
-            1.932,
-            1.818,
-            2.287,
-            2.435,
-            2.197,
-            2.227,
-            2.218,
-            2.595,
-            2.15,
-            2.051,
-            2.04,
-            1.999,
-            2.179,
-            2.555,
-            2.032,
-            2.07,
-            2.061,
-            2.015,
-            2.055,
-            1.958
+            1.923,
+            1.795,
+            1.961,
+            2.212,
+            2.068,
+            1.888,
+            2.029,
+            2.56,
+            1.972,
+            1.778,
+            1.786,
+            1.752,
+            1.791,
+            2.175,
+            1.883,
+            1.901,
+            1.963,
+            1.937,
+            1.88,
+            1.859
           ]
         },
         "passed": true
@@ -2174,7 +2178,7 @@
         "target": 1,
         "baseline": 2,
         "passed": true,
-        "topicId": "session-a6286b3d-f0b4-4434-afa5-0977fe77bc9a"
+        "topicId": "session-e78f3145-aa3d-4560-8780-78351f3c711d"
       },
       "tool-schema-bytes": {
         "metric": "bytes",
@@ -2195,8 +2199,8 @@
   "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 3,
-      "violated": 8,
+      "holds": 4,
+      "violated": 7,
       "unverified": 3
     },
     "bySeverity": {
@@ -2206,8 +2210,8 @@
         "unverified": 1
       },
       "high": {
-        "holds": 0,
-        "violated": 5,
+        "holds": 1,
+        "violated": 4,
         "unverified": 2
       },
       "medium": {

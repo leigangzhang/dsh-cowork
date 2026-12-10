@@ -148,6 +148,14 @@ const MUTATIONS = {
       to: '      code: CHECKOUT_ERROR.mergeFailed,',
     }],
   },
+  'artifact-reply-in-thread': {
+    description: 'A reply id inside a thread is no longer normalized to its root, so the batch check refuses an id that belongs to the delivered thread.',
+    sites: [{
+      file: 'src/tools/artifact.ts',
+      from: '    const threadId = roots.get(commentId)',
+      to: '    const threadId = commentId as string | undefined',
+    }],
+  },
   'topic-state-enumeration': {
     description: 'A resolved topic is reported as idle instead of "no change", so the test that enumerates the legal transitions sees a transition the module promises never happens.',
     sites: [{

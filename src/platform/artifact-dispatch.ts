@@ -11,6 +11,9 @@
  *   `replied`; a turn that ends without it is `failed`, never faked;
  * - a restart turns an in-flight `sent/thinking/working` batch into `stale`
  *   (no duplicate turn), and a still-`queued` batch is re-scheduled.
+ * - a batch remembers the root thread of every comment it carries, so a reply
+ *   written from inside a thread is accepted; those ids stay in the
+ *   dispatcher's memory and never enter the dispatch log or the panel API.
  *
  * The dispatcher talks to the runtime's store and event hub directly; the
  * session prompt and attachment bytes are injected ports so tests can drive
@@ -93,9 +96,79 @@ export interface ArtifactDispatcherOptions {
   readonly maxSettled?: number
 }
 
+/**
+ * One in-memory dispatch batch: the stored record plus the root thread ids of
+ * the comments it carries.
+ *
+ * `commentIds` names the trigger comments (they may be replies inside an
+ * existing thread); `threadIds` names the threads those comments belong to, so
+ * the reply tool accepts any id inside a thread and still validates it against
+ * this batch. `threadIds` lives only in memory: {@link toDispatchRecord} strips
+ * it before a row is persisted or returned, and recovery derives it again from
+ * the persisted comment events when it re-queues a `queued` row. An in-flight
+ * row found on restart turns `stale` and is never replied to, so it needs no
+ * thread ids.
+ */
+interface DispatchBatch extends DispatchRecordV1 {
+  readonly threadIds?: readonly string[]
+}
+
+/**
+ * The stored/public shape of one batch: every `DispatchRecordV1` field and
+ * nothing else, so in-memory fields such as `threadIds` never reach disk or
+ * the panel API.
+ */
+function toDispatchRecord(dispatch: DispatchRecordV1): DispatchRecordV1 {
+  return {
+    version: dispatch.version,
+    dispatchId: dispatch.dispatchId,
+    artifactId: dispatch.artifactId,
+    sessionId: dispatch.sessionId,
+    commentIds: [...dispatch.commentIds],
+    state: dispatch.state,
+    attempts: dispatch.attempts,
+    promptRequestId: dispatch.promptRequestId,
+    errorCode: dispatch.errorCode,
+    createdAt: dispatch.createdAt,
+    updatedAt: dispatch.updatedAt,
+  }
+}
+
+/** The distinct root thread ids of one batch's comment events, in first-seen order. */
+function threadIdsOf(comments: readonly CommentEventV1[]): string[] {
+  const ids = new Set<string>()
+  for (const comment of comments) ids.add(comment.threadId)
+  return [...ids]
+}
+
+/** Merge two thread-id lists, keeping first-seen order and dropping duplicates. */
+function unionThreadIds(first: readonly string[], second: readonly string[]): string[] {
+  return [...new Set([...first, ...second])]
+}
+
+/**
+ * Whether a new batch may extend the newest queued batch of its session.
+ *
+ * Merging requires the same work item, a still-queued head, room under the
+ * per-batch comment cap, and a pending merge window; a flush that already
+ * started owns the queue head.
+ */
+function canMergeIntoBatch(
+  newest: QueueEntry | undefined,
+  input: { readonly record: ArtifactRecordV1; readonly commentIds: readonly string[] },
+  maxComments: number,
+  windowPending: boolean,
+): newest is QueueEntry {
+  if (newest === undefined) return false
+  return newest.dispatch.artifactId === input.record.artifactId
+    && newest.dispatch.state === 'queued'
+    && newest.dispatch.commentIds.length + input.commentIds.length <= maxComments
+    && windowPending
+}
+
 /** One queued batch plus the record and comments it carries. */
 interface QueueEntry {
-  dispatch: DispatchRecordV1
+  dispatch: DispatchBatch
   record: ArtifactRecordV1
   comments: CommentEventV1[]
 }
@@ -142,7 +215,7 @@ export class ArtifactDispatcher {
   private readonly maxSettled: number
   private readonly semaphore: Semaphore
   private readonly queues = new Map<string, QueueEntry[]>()
-  private readonly active = new Map<string, DispatchRecordV1>()
+  private readonly active = new Map<string, DispatchBatch>()
   /** Terminal batches and their last record; later events cannot revive them. */
   private readonly settled = new Map<string, DispatchRecordV1>()
   private readonly timers = new Map<string, () => void>()
@@ -207,13 +280,7 @@ export class ArtifactDispatcher {
     const queue = this.queues.get(sessionId) ?? []
     const projectCount = [...this.queues.values()].reduce((total, entries) => total + entries.length, 0)
     const newest = queue[queue.length - 1]
-    if (
-      newest !== undefined
-      && newest.dispatch.artifactId === input.record.artifactId
-      && newest.dispatch.state === 'queued'
-      && newest.dispatch.commentIds.length + input.commentIds.length <= this.maxComments
-      && this.timerFor(`flush:${sessionId}`) !== undefined
-    ) {
+    if (canMergeIntoBatch(newest, input, this.maxComments, this.timerFor(`flush:${sessionId}`) !== undefined)) {
       const seen = new Set(newest.dispatch.commentIds)
       const ids = [...newest.dispatch.commentIds]
       for (const commentId of input.commentIds) {
@@ -222,16 +289,17 @@ export class ArtifactDispatcher {
         ids.push(commentId)
       }
       const byId = new Map([...newest.comments, ...input.comments].map((comment) => [comment.commentId, comment]))
-      const merged: DispatchRecordV1 = {
+      const merged: DispatchBatch = {
         ...newest.dispatch,
         commentIds: ids,
+        threadIds: unionThreadIds(newest.dispatch.threadIds ?? [], threadIdsOf(input.comments)),
         updatedAt: this.now().toISOString(),
       }
       newest.dispatch = merged
       newest.comments = ids.map((commentId) => byId.get(commentId)).filter((comment): comment is CommentEventV1 => comment !== undefined)
       this.active.set(merged.dispatchId, merged)
       await this.persist(merged)
-      return merged
+      return toDispatchRecord(merged)
     }
     if (queue.length >= this.maxQueuePerSession) {
       throw new ArtifactDomainError('artifact/dispatch-queue-full', `session queue holds ${String(queue.length)} batches`)
@@ -240,12 +308,13 @@ export class ArtifactDispatcher {
       throw new ArtifactDomainError('artifact/dispatch-queue-full', `project queue holds ${String(projectCount)} batches`)
     }
     const now = this.now()
-    const dispatch: DispatchRecordV1 = {
+    const dispatch: DispatchBatch = {
       version: 1,
       dispatchId: `dispatch-${randomUUID()}`,
       artifactId: input.record.artifactId,
       sessionId,
       commentIds: [...input.commentIds],
+      threadIds: threadIdsOf(input.comments),
       state: 'queued',
       attempts: 0,
       promptRequestId: `dispatch-${randomUUID()}`,
@@ -259,7 +328,7 @@ export class ArtifactDispatcher {
     this.active.set(dispatch.dispatchId, dispatch)
     await this.persist(dispatch)
     this.scheduleFlush(sessionId)
-    return dispatch
+    return toDispatchRecord(dispatch)
   }
 
   /**
@@ -384,15 +453,26 @@ export class ArtifactDispatcher {
     return true
   }
 
-  /** The dispatch a reply for one artifact should close (newest in flight). */
-  inFlightFor(artifactId: string): DispatchRecordV1 | null {
-    let found: DispatchRecordV1 | null = null
+  /**
+   * The dispatch a reply for one artifact should close (newest in flight),
+   * including the root thread ids of the comments it carries.
+   */
+  inFlightFor(artifactId: string): DispatchBatch | null {
+    let found: DispatchBatch | null = null
     for (const dispatch of this.active.values()) {
       if (dispatch.artifactId !== artifactId) continue
       if (dispatch.state !== 'sent' && dispatch.state !== 'thinking' && dispatch.state !== 'working') continue
       if (found === null || dispatch.createdAt > found.createdAt) found = dispatch
     }
     return found
+  }
+
+  /**
+   * The in-memory thread ids of one queued or in-flight batch, or null once it
+   * settled (or was never known). They are not part of the stored record.
+   */
+  threadIdsFor(dispatchId: string): readonly string[] | null {
+    return this.active.get(dispatchId)?.threadIds ?? null
   }
 
   /**
@@ -426,10 +506,14 @@ export class ArtifactDispatcher {
         } else if (dispatch.state === 'queued') {
           comments ??= await this.runtime.store.readComments(record.artifactId)
           const selected = comments.filter((comment) => dispatch.commentIds.includes(comment.commentId))
+          // The dispatch log never stores thread ids (they are in-memory only),
+          // so a re-queued batch derives them again from the persisted comment
+          // events, which name every comment's thread.
+          const recovered: DispatchBatch = { ...dispatch, threadIds: threadIdsOf(selected) }
           this.queues.set(dispatch.sessionId, [...(this.queues.get(dispatch.sessionId) ?? []), {
-            dispatch, record, comments: selected,
+            dispatch: recovered, record, comments: selected,
           }])
-          this.active.set(dispatch.dispatchId, dispatch)
+          this.active.set(recovered.dispatchId, recovered)
           changed += 1
         }
       }
@@ -642,7 +726,7 @@ export class ArtifactDispatcher {
     if (isTerminalDispatchState(state)) {
       this.awaitingTurn.delete(dispatch.dispatchId)
       this.turnOfDispatch.delete(dispatch.dispatchId)
-      this.settled.set(dispatch.dispatchId, { ...dispatch, state, errorCode, updatedAt: this.now().toISOString() })
+      this.settled.set(dispatch.dispatchId, toDispatchRecord({ ...dispatch, state, errorCode, updatedAt: this.now().toISOString() }))
       // Bound the retained terminal records; the newest 200 are enough for the
       // rare late event and never grow with the project.
       while (this.settled.size > this.maxSettled) {
@@ -671,11 +755,15 @@ export class ArtifactDispatcher {
     return updated
   }
 
-  /** One lock-scoped transaction for the dispatch row, record summary, and event. */
+  /**
+   * One lock-scoped transaction for the dispatch row, record summary, and event.
+   * The row is stripped to `DispatchRecordV1`: in-memory `threadIds` never
+   * reach the dispatch log.
+   */
   private async persist(dispatch: DispatchRecordV1): Promise<ArtifactEventV1> {
     const now = this.now()
     const result = await this.runtime.store.withLock(async () => {
-      await this.runtime.store.appendDispatchUnlocked(dispatch)
+      await this.runtime.store.appendDispatchUnlocked(toDispatchRecord(dispatch))
       await this.runtime.store.mutateRecordUnlocked(dispatch.artifactId, (record) => ({
         ...record,
         status: collaborationStatusFor(dispatch.state, record.status),

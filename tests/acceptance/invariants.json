@@ -997,7 +997,7 @@
         "v0.6/T5"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-user-input-delivery-contract.md",
+        ".agents/notes/implemented/bug-fix/2026-11-30-user-input-delivery-contract.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -1011,15 +1011,23 @@
         "user-flow",
         "cross-process"
       ],
-      "status": "violated",
+      "status": "holds",
       "checks": [
         {
           "id": "artifact-reply-in-thread",
           "lane": "seam",
           "env": "default",
-          "state": "missing",
-          "description": "用户在已有讨论串里回复后，模型能够回复（H1、L4）。接缝：批注 id 由派发器产生，由回复工具消费；两侧使用真实实现，只替换宿主和模型。",
-          "evidence": [],
+          "state": "passing",
+          "description": "用户在已有讨论串里回复后，模型能够回复（H1、L4）。接缝：批注 id 由派发器产生，由回复工具消费；两侧使用真实实现，只替换宿主和模型。回复工具接受线程内任意批注 id，归一到根线程后按批次的线程集合校验。",
+          "evidence": [
+            "tests/acceptance/seams/artifact-reply.test.mjs#a user reply inside an existing thread is delivered and answered with any id of that thread",
+            "tests/acceptance/seams/artifact-reply.test.mjs#a reply naming a thread outside the in-flight batch is refused"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "回复 id 不再归一到根线程：线程内的 id 被当作根 id，批次校验因找不到根而拒绝，两条证据都变红。",
+            "expectedFailure": "a reply id inside the thread must be accepted"
+          },
           "source": "homepage",
           "producer": "src/platform/artifact-dispatch.ts",
           "consumer": "src/tools/artifact.ts"
@@ -1042,22 +1050,7 @@
           "source": "livetest"
         }
       ],
-      "reproductions": [
-        {
-          "id": "artifact-reply-in-thread",
-          "lane": "seam",
-          "env": "unit-store",
-          "description": "用户在已有讨论串里回复后，派发批次只带回复 id；回复工具只接受根线程 id，模型没有可用的 id，回合结束后批次以 artifact/reply-missing 失败（H1、L4）。v0.6/T5 交付后删除本行并把同名检查恢复为 passing。",
-          "expectedFailure": "artifact/reply-missing",
-          "owner": [
-            "v0.6/T5"
-          ],
-          "source": "plan",
-          "evidence": [
-            "tests/acceptance/seams/artifact-reply.test.mjs#a reply inside a thread is dispatched under an id the reply tool refuses, and the batch fails"
-          ]
-        }
-      ]
+      "reproductions": []
     },
     {
       "id": "INV-COST-1",
