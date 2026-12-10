@@ -47,7 +47,7 @@ test('a scope token that the intent lacks adds no score or reason', () => {
     topicId: 'topic-a',
     title: 'Store v2',
     scope: 'billing invoices',
-    digest: '',
+    digest: 'billing audit',
     ownedPaths: [],
     aliases: [],
   })()
@@ -55,6 +55,7 @@ test('a scope token that the intent lacks adds no score or reason', () => {
   const decision = decideRoute('update billing', [topic], CONTEXT)
 
   assert.deepEqual(decision.candidates[0].reasons.filter((reason) => reason.startsWith('scope:')), ['scope:billing'])
+  assert.deepEqual(decision.candidates[0].reasons.filter((reason) => reason.startsWith('digest:')), ['digest:billing'])
 })
 
 test('a topic id that exactly fills its slot is not truncated', () => {

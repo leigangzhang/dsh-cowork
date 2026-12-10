@@ -39,6 +39,14 @@ test('a stored upload is only reachable through a safe attachment id', async () 
   })
 })
 
+test('a valid artifact directory without a record file is skipped, not reported corrupt', async () => {
+  await withStore(async (store) => {
+    await mkdir(join(store.root, ARTIFACT), { recursive: true })
+
+    assert.deepEqual(await store.listRecords(), { records: [], corrupt: [], total: 0 })
+  })
+})
+
 test('a store path whose parent is a file lists nothing instead of throwing', async () => {
   await withStore(async (store, repo) => {
     await repo.write('.dsh-cowork', 'not a directory')
