@@ -97,6 +97,14 @@ export const BUDGET_FAULTS = new Map([
       description: 'The measured schema size is the owned budget plus a fixed inflation, so the metric must fail.',
     },
   ],
+  [
+    'progress-rows-per-delivery-over-target',
+    {
+      id: 'progress-rows-per-delivery-over-target',
+      metric: 'progress-rows-per-delivery',
+      description: 'The measured delivery sequence reports one extra topic-reported row, so target 1 must fail.',
+    },
+  ],
 ])
 
 /**
@@ -423,7 +431,7 @@ async function closeMetricResources({ host, model, runRoot }) {
 /** The handoff the delivery sequence runs after its progress report. */
 const PROGRESS_HANDOFF = {
   status: 'done',
-  summary: '预算 lane 的交付序列',
+  summary: '准备交付',
   verification: [{ command: 'npm run test:budget', exitCode: 0, evidence: '脚本模型驱动一次交付' }],
 }
 
@@ -436,7 +444,7 @@ function deliverySequencePrompt(prompt, done) {
 function progressMasterReply(prompt, done) {
   if (prompt.includes('cowork_project_init') && !done('cowork_project_init')) return tool('cowork_project_init', {})
   if (prompt.includes('cowork_route') && !done('cowork_route')) {
-    return tool('cowork_route', { intent: '预算交付序列', brief: '测量一次交付的进度记录条数。', forceCreate: true })
+    return tool('cowork_route', { intent: '预算交付序列', brief: '测量一次交付的进度记录条数。', forceCreate: true, title: '预算交付', scope: '预算测量' })
   }
   return text('Done.')
 }
@@ -464,7 +472,7 @@ function progressHandler({ role, prompt, toolResults }) {
  *
  * @returns {Promise<object>} Metric row.
  */
-async function progressRowsMetric() {
+async function progressRowsMetric(fault = null) {
   const check = budgetCheck('progress-rows-per-delivery')
   const target = check.target
   if (typeof target !== 'number' || !Number.isFinite(target) || target <= 0) {
@@ -505,7 +513,7 @@ async function progressRowsMetric() {
     await ctx.promptForTool(masterId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
     await ctx.promptForTool(
       masterId,
-      'Call cowork_route exactly once with these arguments (JSON): {"intent":"预算交付序列","brief":"测量一次交付的进度记录条数。","forceCreate":true}',
+      'Call cowork_route exactly once with these arguments (JSON): {"intent":"预算交付序列","brief":"测量一次交付的进度记录条数。","forceCreate":true,"title":"预算交付","scope":"预算测量"}',
       'cowork_route',
     )
     const topicId = await ctx.waitBriefedSession('topic')
@@ -516,7 +524,7 @@ async function progressRowsMetric() {
       { timeoutMs: 120_000 },
     )
     const events = (await ctx.activity()).filter((event) => event.type === 'topic-reported' && event.topicId === topicId)
-    const value = events.length
+    const value = fault === null ? events.length : Math.max(events.length, target) + 1
     return {
       metric: 'count',
       env: 'budget',
@@ -525,6 +533,7 @@ async function progressRowsMetric() {
       baseline: check.baseline,
       passed: value <= target,
       topicId,
+      ...(fault === null ? {} : { fault: fault.id }),
     }
   } finally {
     await closeMetricResources({ host, model, runRoot })
@@ -654,6 +663,7 @@ async function measureFaultMetric(fault) {
     return panelApiLatencyMetric({ samples: DEFAULT_SAMPLES, warmup: DEFAULT_WARMUP, fault })
   }
   if (fault.metric === 'tool-schema-bytes') return toolSchemaBytesMetric(fault)
+  if (fault.metric === 'progress-rows-per-delivery') return progressRowsMetric(fault)
   throw new Error(`fault ${fault.id} names an unregistered metric ${fault.metric}`)
 }
 

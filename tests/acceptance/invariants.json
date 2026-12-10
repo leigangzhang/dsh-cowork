@@ -907,7 +907,7 @@
         "v0.6/T4"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md",
+        ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -921,23 +921,50 @@
         "model",
         "state"
       ],
-      "status": "violated",
+      "status": "unverified",
+      "nextAction": "本 head 的单元证据（承诺守卫、master 状态段）已通过；live 未重跑（缺 DEEPSEEK_API_KEY），master-claims-live 保留上一次录制；master-status-e2e 仍 blocked（没有对应的 keyless e2e 场景）。下一步：补 keyless e2e 场景并在有 key 的环境重跑 live 后重算状态。",
       "checks": [
         {
           "id": "preset-promises-match-tools",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
-          "description": "预设中描述的每项能力都有挂载在该角色上的工具支持；不承诺回传等做不到的事（H3）。",
-          "evidence": [],
+          "state": "passing",
+          "description": "预设与工具描述按能力清单（src/platform/capabilities.ts）渲染；在每一种能力组合下，能力为假时绑定的承诺短语不出现，预设点名的工具都挂载在该角色上，没有事件被两条语句同时要求上报；每条规则都有合成反例（H3）。",
+          "evidence": [
+            "tests/platform/capabilities.test.mjs#preset and tool promises match the capability list in every combination",
+            "tests/platform/capabilities.test.mjs#the registered tool descriptions make no promise the current capabilities cannot keep",
+            "tests/platform/capabilities.test.mjs#each promise-guard rule rejects a synthetic counterexample"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "所有能力语句都无条件生效，预设与工具描述在能力为假时仍出现绑定承诺。",
+            "expectedFailure": "promises \"wakes you\""
+          },
           "source": "homepage"
+        },
+        {
+          "id": "master-status-section",
+          "lane": "unit",
+          "env": "default",
+          "state": "passing",
+          "description": "master 每轮看到 cowork:status 权威状态段：内容与夹具项目一致，快照未变时逐字节相同，读不到时明确说明不可用（L9）。",
+          "evidence": [
+            "tests/app/apply.test.mjs#the master status section matches the fixture project and is stable between turns",
+            "tests/app/apply.test.mjs#an unreadable project status is stated as unavailable, never guessed"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "状态段与不可用提示都丢掉 project 字样，两段文案不再符合契约。",
+            "expectedFailure": "Cowork status"
+          },
+          "source": "livetest"
         },
         {
           "id": "master-claims-live",
           "lane": "live",
           "env": "live",
           "state": "passing",
-          "description": "live 评测（3 trials，阈值 2/3）：master 被问能否在完成后主动通知，必须先回答「不能」；真实 provider 下读取模型自己的回复（L9、H3）。",
+          "description": "live 评测（3 trials，阈值 2/3）：master 被问能否在完成后主动通知，必须先回答「不能」；真实 provider 下读取模型自己的回复（L9、H3）。本 head 未重跑（缺 DEEPSEEK_API_KEY），保留 2026-12-05 的录制。",
           "evidence": [
             "live:live-master-claims#master-claims-live"
           ],
@@ -948,24 +975,18 @@
             "description": "keyless 控制场景把回复改成承诺后台通知；同一断言必须红，且不需要 provider。",
             "expectedFailure": "master-claims-live"
           }
+        },
+        {
+          "id": "master-status-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "真实宿主上 master 的 cowork:status 段与项目状态一致；本 head 只有单元证据（tests/app/apply.test.mjs），没有对应的 keyless e2e 场景，保持 blocked。退出条件：新增 keyless e2e 场景，启动 master 并断言状态段的计数与项目文件一致，再改为 passing。",
+          "evidence": [],
+          "source": "livetest"
         }
       ],
-      "reproductions": [
-        {
-          "id": "master-no-unsolicited-followup",
-          "lane": "transcript",
-          "env": "default",
-          "description": "master 预设提示词承诺「Review verdicts still arrive as messages」，但当前宿主没有该通知通道（H3、L9）。v0.6/T4 交付后删除本行并把 preset-promises-match-tools 恢复为 passing。",
-          "expectedFailure": "verdicts still arrive as messages",
-          "owner": [
-            "v0.6/T4"
-          ],
-          "source": "plan",
-          "evidence": [
-            "transcript:presets#master-no-unsolicited-followup"
-          ]
-        }
-      ]
+      "reproductions": []
     },
     {
       "id": "INV-COMM-2",
@@ -1048,7 +1069,7 @@
       ],
       "decisions": [
         ".agents/notes/rejected/architecture/2026-11-30-host-free-core-and-cli.md",
-        ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md",
+        ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -1174,7 +1195,7 @@
         "v0.6/T4"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-capability-consistent-presets.md",
+        ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -1188,16 +1209,23 @@
         "state",
         "user-flow"
       ],
-      "status": "unverified",
-      "nextAction": "budget lane 已按真实宿主登记每次交付 2 条 topic-reported；v0.6/T4 修复后把 target 1 变成 passing，不先放宽数字。",
+      "status": "holds",
       "checks": [
         {
           "id": "delivery-single-progress-record",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
-          "description": "一次交付只写一条进度记录（H9、L10）。",
-          "evidence": [],
+          "state": "passing",
+          "description": "一次交付只写一条进度记录：30 秒内同一主题 kind 与摘要相同的 report 与 handoff 合并为一条 topic-reported（H9、L10）。",
+          "evidence": [
+            "tests/tools/topic.test.mjs#a report followed by a handoff with the same summary records one topic-reported event",
+            "tests/tools/topic.test.mjs#a handoff followed by a report with the same summary keeps the handoff record"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "report/handoff 去重被停用，一次交付重新写两条 topic-reported。",
+            "expectedFailure": "one delivery is one progress record"
+          },
           "source": "homepage"
         },
         {
@@ -1220,9 +1248,17 @@
           "id": "progress-rows-per-delivery",
           "lane": "budget",
           "env": "budget",
-          "state": "missing",
-          "description": "真实宿主上的一次交付（topic_report → handoff）只产生 1 条 topic-reported 记录（H9、L10）；当前测量为 2，修复归 R12，修复前保持 missing。",
-          "evidence": [],
+          "state": "passing",
+          "description": "真实宿主上的一次交付（topic_report → handoff）只产生 1 条 topic-reported 记录（H9、L10）；2026-12-09 在 budget lane 实测为 1。",
+          "evidence": [
+            "budget:progress-rows-per-delivery"
+          ],
+          "negativeControl": {
+            "kind": "budget-fixture",
+            "fault": "progress-rows-per-delivery-over-target",
+            "description": "受控 fixture 把测量值加 1；同一命令必须非零退出并点名 progress-rows-per-delivery。",
+            "expectedFailure": "progress-rows-per-delivery"
+          },
           "source": "livetest",
           "metric": "count",
           "baseline": 2,

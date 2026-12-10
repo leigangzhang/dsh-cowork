@@ -156,6 +156,37 @@ const MUTATIONS = {
       to: "  if (topic.status === 'resolved') return { kind: 'idle', topic }",
     }],
   },
+  'preset-promises-match-tools': {
+    description: 'Every capability statement becomes active, so a persona asserts the notice channel and the automatic reviewer while the capability list says neither holds.',
+    sites: [{
+      file: 'src/platform/capabilities.ts',
+      from: '      ([key, value]) => capabilities[key as keyof Capabilities] === value,',
+      to: '      () => true,',
+    }],
+  },
+  'delivery-single-progress-record': {
+    description: 'The report/handoff dedupe is disabled, so one delivery appends two topic-reported rows again.',
+    sites: [{
+      file: 'src/store/activity.ts',
+      from: '  return same ? latest : null',
+      to: '  return null',
+    }],
+  },
+  'master-status-section': {
+    description: 'Both status prefixes lose the "project" word, so the readable snapshot and the unavailable notice stop matching their contracts.',
+    sites: [
+      {
+        file: 'src/platform/memory-prompt.ts',
+        from: "'Cowork project status (authoritative:",
+        to: "'Cowork status (authoritative:",
+      },
+      {
+        file: 'src/platform/memory-prompt.ts',
+        from: '`Cowork project status is unavailable',
+        to: '`Cowork status is unavailable',
+      },
+    ],
+  },
   'workitem-status-consistency': {
     description: 'A reviewing work item stops counting as in flight, so the status-consistency test sees a topic that looks idle while a review is outstanding.',
     sites: [{

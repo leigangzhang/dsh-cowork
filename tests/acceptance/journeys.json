@@ -45,6 +45,8 @@
         "src/domains/topic/**",
         "src/domains/memory/**",
         "src/platform/memory-prompt.ts",
+        "src/platform/project-memory.ts",
+        "src/platform/project-status.ts",
         "src/tools/topic.ts",
         "src/tools/memory.ts"
       ],
@@ -173,6 +175,7 @@
         "src/domains/context/**",
         "src/index.ts",
         "src/platform/context-cap-guard.ts",
+        "src/platform/capabilities.ts",
         "src/platform/llm-port.ts",
         "src/platform/preset-visibility.ts",
         "src/platform/presets.ts",

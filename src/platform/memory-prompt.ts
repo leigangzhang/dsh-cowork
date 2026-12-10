@@ -1,5 +1,7 @@
 /**
- * Per-agent system-prompt section that injects the project memory block.
+ * Per-agent system-prompt sections: the project memory block (`cowork:memory`,
+ * master and topic) and the master's authoritative project snapshot
+ * (`cowork:status`, R12).
  *
  * The module owns no host or filesystem code: `registerMemoryPrompt` takes
  * structural ports (`MemoryPromptHost` / `MemoryPromptDeps`), so filtering,
@@ -10,6 +12,8 @@
  * is what makes memory written *after* the agent was created show up without
  * re-registering the section. The digest cache keeps the produced text stable
  * (and the assembly byte-identical) while the rendered memory has not changed.
+ * The status section uses the same per-agent registration and cache; only its
+ * name, order, preset filter, and render port differ.
  */
 
 /** Section id shared by every cowork agent preset; one section per agent. */
@@ -79,8 +83,24 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** What distinguishes one cowork prompt section from another. */
+interface SectionSpec {
+  name: string
+  order: number
+  presets: readonly string[]
+  /** Word used in log lines: `memory` or `status`. */
+  label: string
+}
+
+/** The IO one section needs; `render` is the memory or status port. */
+interface SectionDeps {
+  resolveProjectRoot(cwd: string): string | null
+  render(repoPath: string): MemoryRender | null
+  log?(message: string): void
+}
+
 /**
- * Register the memory section for every current and future cowork agent.
+ * Register one section for every current and future agent of `spec.presets`.
  *
  * Order matters: the listener is attached before `listAgents()` is drained, so
  * an agent created between the two calls cannot be missed.
@@ -89,9 +109,10 @@ function describeError(error: unknown): string {
  * second plugin instance, or a hot reload that left the old section in place)
  * is counted, logged, and does not stop the remaining agents.
  */
-export function registerMemoryPrompt(
+function registerSection(
   host: MemoryPromptHost,
-  deps: MemoryPromptDeps,
+  spec: SectionSpec,
+  deps: SectionDeps,
 ): MemoryPromptRegistration {
   const registeredIds: string[] = []
   const sectionDisposers: Array<() => void> = []
@@ -121,7 +142,7 @@ export function registerMemoryPrompt(
       try {
         releaseSection()
       } catch (error) {
-        deps.log?.(`cowork: memory section disposer failed: ${describeError(error)}`)
+        deps.log?.(`cowork: ${spec.label} section disposer failed: ${describeError(error)}`)
       }
     }
     registeredIds.length = 0
@@ -136,7 +157,7 @@ export function registerMemoryPrompt(
 
     const header = agent.session?.header
     const preset = header?.agentPreset
-    if (typeof preset !== 'string' || !COWORK_MEMORY_PRESETS.includes(preset)) return
+    if (typeof preset !== 'string' || !spec.presets.includes(preset)) return
 
     const cwd = header?.cwd
     if (typeof cwd !== 'string' || cwd.trim().length === 0) return
@@ -157,12 +178,12 @@ export function registerMemoryPrompt(
     let cachedText = ''
     const provider = (_context: unknown): string => {
       if (disposed) return ''
-      const render = deps.renderMemory(projectRoot)
+      const render = deps.render(projectRoot)
       if (render === null) {
-        // No memory block right now (project index gone, memory file
-        // unreadable, or every entry filtered out). Drop the cache: keeping it
-        // would let a later render whose digest happens to equal the stale one
-        // return the old text after the memory had already disappeared.
+        // No block right now (project index gone, memory file unreadable, or
+        // every entry filtered out). Drop the cache: keeping it would let a
+        // later render whose digest happens to equal the stale one return the
+        // old text after the memory had already disappeared.
         cachedDigest = null
         cachedText = ''
         return ''
@@ -176,19 +197,19 @@ export function registerMemoryPrompt(
     attempted.add(agent.id)
     try {
       const releaseSection = agent.ctx.systemPrompt.section({
-        name: COWORK_MEMORY_SECTION,
-        order: COWORK_MEMORY_ORDER,
+        name: spec.name,
+        order: spec.order,
         interpolate: false,
         text: provider,
       })
       if (typeof releaseSection !== 'function') {
-        throw new Error(`${COWORK_MEMORY_SECTION}: section() returned no disposer`)
+        throw new Error(`${spec.name}: section() returned no disposer`)
       }
       sectionDisposers.push(releaseSection)
       registeredIds.push(agent.id)
     } catch (error) {
       duplicateAgents.add(agent.id)
-      deps.log?.(`cowork: memory section registration failed for agent ${agent.id}: ${describeError(error)}`)
+      deps.log?.(`cowork: ${spec.label} section registration failed for agent ${agent.id}: ${describeError(error)}`)
     }
   }
 
@@ -204,4 +225,139 @@ export function registerMemoryPrompt(
     registered: () => registeredIds.slice(),
     duplicateSkipped: () => duplicateAgents.size,
   }
+}
+
+/**
+ * Register the memory section for every current and future cowork agent of
+ * {@link COWORK_MEMORY_PRESETS}.
+ *
+ * @param host Agent registry port.
+ * @param deps Project lookup, memory render, and log ports.
+ * @returns The registration handle.
+ */
+export function registerMemoryPrompt(
+  host: MemoryPromptHost,
+  deps: MemoryPromptDeps,
+): MemoryPromptRegistration {
+  return registerSection(
+    host,
+    { name: COWORK_MEMORY_SECTION, order: COWORK_MEMORY_ORDER, presets: COWORK_MEMORY_PRESETS, label: 'memory' },
+    {
+      resolveProjectRoot: (cwd) => deps.resolveProjectRoot(cwd),
+      render: (repoPath) => deps.renderMemory(repoPath),
+      log: deps.log,
+    },
+  )
+}
+
+/** Section id of the master's project snapshot. */
+export const COWORK_STATUS_SECTION = 'cowork:status'
+
+/** After project memory: the snapshot is the latest fact, read last. */
+export const COWORK_STATUS_ORDER = 910
+
+/** Only the master states project counts; topics read `cowork_project_status`. */
+const COWORK_STATUS_PRESETS: readonly string[] = ['cowork-master']
+
+/** Upper bound of the rendered snapshot, in code points. */
+export const STATUS_MAX_CHARS = 1500
+
+/** Most titles one status line lists before `+N more`. */
+const STATUS_TITLES_PER_LINE = 10
+
+/** Most code points of one activity summary in the snapshot. */
+const STATUS_ACTIVITY_MAX_CHARS = 160
+
+/** Most code points of the reason an unavailable snapshot quotes. */
+const STATUS_ERROR_MAX_CHARS = 300
+
+/** Topic statuses in display order. */
+const STATUS_ORDER = ['active', 'idle', 'resolved'] as const
+
+/** Everything the master's status section states, read from the project files. */
+export interface StatusSnapshot {
+  readonly topics: readonly { readonly title: string; readonly status: string; readonly blocked: boolean }[]
+  /** Request records that are not terminal yet. */
+  readonly pendingRequests: number
+  /** Work items whose topic passed review and that are neither merged nor abandoned. */
+  readonly acceptedUnmerged: readonly { readonly title: string; readonly branch: string }[]
+  /** The newest activity events, oldest first; the caller bounds the count. */
+  readonly recentActivity: readonly { readonly time: string; readonly summary: string }[]
+}
+
+/** Cut text to at most `limit` code points, marking the cut with `…`. */
+function clipText(text: string, limit: number): string {
+  const points = Array.from(text)
+  return points.length <= limit ? text : `${points.slice(0, limit - 1).join('')}…`
+}
+
+/** One `- <status>: "a", "b" [blocked]` line, bounded to ten titles. */
+function topicLine(status: string, topics: StatusSnapshot['topics']): string {
+  const titles = topics.map((topic) => `"${topic.title}"${topic.blocked ? ' [blocked]' : ''}`)
+  const shown = titles.slice(0, STATUS_TITLES_PER_LINE)
+  const more = titles.length - shown.length
+  return `- ${status}: ${shown.join(', ')}${more > 0 ? `, +${more} more` : ''}`
+}
+
+/** The text lines of one readable snapshot. */
+function statusLines(snapshot: StatusSnapshot): string[] {
+  const byStatus = STATUS_ORDER.map((status) => [status, snapshot.topics.filter((topic) => topic.status === status)] as const)
+  const blocked = snapshot.topics.filter((topic) => topic.blocked).length
+  const lines = [
+    'Cowork project status (authoritative: state topic counts and statuses only from this section).',
+    `Topics: ${byStatus.map(([status, topics]) => `${topics.length} ${status}`).join(', ')}; ${blocked} blocked.`,
+    ...byStatus.filter(([, topics]) => topics.length > 0).map(([status, topics]) => topicLine(status, topics)),
+    `Pending inbox requests: ${snapshot.pendingRequests}.`,
+    snapshot.acceptedUnmerged.length === 0
+      ? 'Accepted but not merged: none.'
+      : `Accepted but not merged: ${snapshot.acceptedUnmerged.map((item) => `"${item.title}" (${item.branch})`).join(', ')}.`,
+  ]
+  if (snapshot.recentActivity.length === 0) return [...lines, 'Recent activity (oldest first): none.']
+  return [
+    ...lines,
+    'Recent activity (oldest first):',
+    ...snapshot.recentActivity.map((event) => `- ${event.time} ${clipText(event.summary, STATUS_ACTIVITY_MAX_CHARS)}`),
+  ]
+}
+
+/**
+ * Render the master's status section text. Deterministic: the same snapshot
+ * gives the same bytes, so an unchanged project keeps the prompt cache hit
+ * (the caller digests the text for {@link MemoryRender}). `{ error }` renders an explicit "unavailable" line that tells the
+ * master not to state counts, instead of an empty section it could fill in.
+ *
+ * @param snapshot The project snapshot, or the reason it could not be read.
+ * @returns The bounded section text.
+ */
+export function renderStatusSnapshot(snapshot: StatusSnapshot | { readonly error: string }): string {
+  return 'error' in snapshot
+    ? `Cowork project status is unavailable (${clipText(snapshot.error, STATUS_ERROR_MAX_CHARS)}). Do not state topic counts or statuses; call cowork_project_status instead.`
+    : clipText(statusLines(snapshot).join('\n'), STATUS_MAX_CHARS)
+}
+
+/** Injected IO of the status section; `renderStatus` reads the project synchronously. */
+export interface StatusPromptDeps {
+  resolveProjectRoot(cwd: string): string | null
+  renderStatus(repoPath: string): MemoryRender | null
+  log?(message: string): void
+}
+
+/**
+ * Register the `cowork:status` section for every current and future master
+ * agent. The provider re-renders the snapshot on every prompt assembly.
+ *
+ * @param host Agent registry port.
+ * @param deps Project lookup, status render, and log ports.
+ * @returns The registration handle.
+ */
+export function registerStatusPrompt(host: MemoryPromptHost, deps: StatusPromptDeps): MemoryPromptRegistration {
+  return registerSection(
+    host,
+    { name: COWORK_STATUS_SECTION, order: COWORK_STATUS_ORDER, presets: COWORK_STATUS_PRESETS, label: 'status' },
+    {
+      resolveProjectRoot: (cwd) => deps.resolveProjectRoot(cwd),
+      render: (repoPath) => deps.renderStatus(repoPath),
+      log: deps.log,
+    },
+  )
 }

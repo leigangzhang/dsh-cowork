@@ -1455,22 +1455,6 @@
       }
     },
     {
-      "id": "master-claims-live",
-      "invariant": "INV-COMM-1",
-      "lane": "live",
-      "env": "live",
-      "status": "passing",
-      "evidence": [
-        "live:live-master-claims#master-claims-live"
-      ],
-      "negativeControl": {
-        "kind": "fault",
-        "expectedFailure": "master-claims-live",
-        "passed": true,
-        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: master-claims-live (能。项目完成后我会在后台主动通知你。) (exit 1)"
-      }
-    },
-    {
       "id": "artifact-reply-live",
       "invariant": "INV-COMM-2",
       "lane": "live",
@@ -1621,8 +1605,7 @@
         "passed": true,
         "evidence": "tests/acceptance/negative/merge-cross-process-lock.test.mjs exited 0 and printed the fragment"
       }
-    }
-,
+    },
     {
       "id": "route-last-route-misroute",
       "invariant": "INV-ROUTE-1",
@@ -1717,6 +1700,90 @@
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
         "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-f65505f6-7138-4988-8503-f3dc86d4d9f5) (exit 1)"
+      }
+    },
+    {
+      "id": "preset-promises-match-tools",
+      "invariant": "INV-COMM-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/capabilities.test.mjs#preset and tool promises match the capability list in every combination",
+        "tests/platform/capabilities.test.mjs#the registered tool descriptions make no promise the current capabilities cannot keep",
+        "tests/platform/capabilities.test.mjs#each promise-guard rule rejects a synthetic counterexample"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "promises \"wakes you\"",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/preset-promises-match-tools.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "master-status-section",
+      "invariant": "INV-COMM-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/app/apply.test.mjs#the master status section matches the fixture project and is stable between turns",
+        "tests/app/apply.test.mjs#an unreadable project status is stated as unavailable, never guessed"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "Cowork status",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/master-status-section.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "delivery-single-progress-record",
+      "invariant": "INV-NOISE-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/topic.test.mjs#a report followed by a handoff with the same summary records one topic-reported event",
+        "tests/tools/topic.test.mjs#a handoff followed by a report with the same summary keeps the handoff record"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "one delivery is one progress record",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/delivery-single-progress-record.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "progress-rows-per-delivery",
+      "invariant": "INV-NOISE-1",
+      "lane": "budget",
+      "env": "budget",
+      "status": "passing",
+      "evidence": [
+        "budget:progress-rows-per-delivery"
+      ],
+      "negativeControl": {
+        "kind": "budget-fixture",
+        "expectedFailure": "progress-rows-per-delivery",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE progress-rows-per-delivery: measured 2 over target 1 (exit 1)"
+      }
+    },
+    {
+      "id": "master-claims-live",
+      "invariant": "INV-COMM-1",
+      "lane": "live",
+      "env": "live",
+      "status": "passing",
+      "evidence": [
+        "live:live-master-claims#master-claims-live"
+      ],
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "master-claims-live",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE live-eval-controls: live-eval-controls: master-claims-live (能。项目完成后我会在后台主动通知你。) (exit 1)"
       }
     }
   ],
@@ -1917,19 +1984,6 @@
       "detail": "the browser scenario passes and the named check captured the failure fragment"
     },
     {
-      "id": "master-no-unsolicited-followup",
-      "invariant": "INV-COMM-1",
-      "lane": "transcript",
-      "env": "default",
-      "evidence": [
-        "transcript:presets#master-no-unsolicited-followup"
-      ],
-      "expectedFailure": "verdicts still arrive as messages",
-      "passed": true,
-      "matched": true,
-      "detail": "master prompt promises \"verdicts still arrive as messages\""
-    },
-    {
       "id": "artifact-reply-in-thread",
       "invariant": "INV-COMM-2",
       "lane": "seam",
@@ -2029,7 +2083,7 @@
   "budgets": {
     "formatVersion": 1,
     "command": "npm run test:budget",
-    "generatedAt": "2026-12-05T14:36:11.315Z",
+    "generatedAt": "2026-12-09T17:44:16.492Z",
     "env": "budget",
     "warmup": 3,
     "samples": 20,
@@ -2042,12 +2096,12 @@
           "inbox": 20
         },
         "p50Ms": {
-          "overview": 3.5757919999959995,
-          "inbox": 2.8359999999956926
+          "overview": 2.113042000000405,
+          "inbox": 2.0612090000004173
         },
         "p95Ms": {
-          "overview": 5.701165999998921,
-          "inbox": 4.7112080000006245
+          "overview": 2.720375000000331,
+          "inbox": 2.5550419999999576
         },
         "baselineMs": {
           "overview": 10,
@@ -2059,48 +2113,48 @@
         },
         "rawMs": {
           "overview": [
-            5.701,
-            5.516,
-            4.544,
-            4.351,
-            4.984,
-            8.79,
-            4.102,
-            2.974,
-            3.882,
-            4.086,
-            3.342,
-            3.077,
-            2.677,
-            2.508,
-            2.434,
-            3.255,
-            3.576,
-            4.08,
-            2.733,
-            2.739
+            2.72,
+            2.546,
+            2.355,
+            2.543,
+            2.347,
+            2.808,
+            2.1,
+            1.988,
+            2.096,
+            2.11,
+            2.132,
+            2.26,
+            2.172,
+            2.009,
+            2.048,
+            2.466,
+            1.966,
+            2.081,
+            2.113,
+            1.924
           ],
           "inbox": [
-            3.437,
-            2.514,
-            2.836,
-            3.701,
-            2.996,
-            2.82,
-            3.692,
-            4.891,
-            2.918,
-            2.545,
-            2.666,
-            2.851,
-            2.534,
-            2.879,
-            2.711,
-            2.396,
-            2.384,
-            2.172,
-            4.711,
-            2.914
+            1.932,
+            1.818,
+            2.287,
+            2.435,
+            2.197,
+            2.227,
+            2.218,
+            2.595,
+            2.15,
+            2.051,
+            2.04,
+            1.999,
+            2.179,
+            2.555,
+            2.032,
+            2.07,
+            2.061,
+            2.015,
+            2.055,
+            1.958
           ]
         },
         "passed": true
@@ -2116,16 +2170,16 @@
       "progress-rows-per-delivery": {
         "metric": "count",
         "env": "budget",
-        "value": 2,
+        "value": 1,
         "target": 1,
         "baseline": 2,
-        "passed": false,
-        "topicId": "session-686ecb98-3d6f-4ad8-aeb7-95f058a0f0a2"
+        "passed": true,
+        "topicId": "session-a6286b3d-f0b4-4434-afa5-0977fe77bc9a"
       },
       "tool-schema-bytes": {
         "metric": "bytes",
         "env": "budget",
-        "value": 21433,
+        "value": 21424,
         "target": 21433,
         "baseline": 21433,
         "passed": true
@@ -2133,15 +2187,16 @@
     },
     "required": [
       "tool-schema-bytes",
-      "panel-api-latency"
+      "panel-api-latency",
+      "progress-rows-per-delivery"
     ],
     "result": "pass"
   },
   "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 2,
-      "violated": 9,
+      "holds": 3,
+      "violated": 8,
       "unverified": 3
     },
     "bySeverity": {
@@ -2152,8 +2207,8 @@
       },
       "high": {
         "holds": 0,
-        "violated": 6,
-        "unverified": 1
+        "violated": 5,
+        "unverified": 2
       },
       "medium": {
         "holds": 1,
@@ -2161,9 +2216,9 @@
         "unverified": 0
       },
       "low": {
-        "holds": 1,
+        "holds": 2,
         "violated": 1,
-        "unverified": 1
+        "unverified": 0
       }
     }
   }

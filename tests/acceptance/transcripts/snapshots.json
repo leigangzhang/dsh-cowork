@@ -1,15 +1,15 @@
 {
   "formatVersion": 1,
-  "decision": ".agents/notes/implemented/architecture/2026-11-30-routing-delivery-rules.md",
-  "reason": "T3 路由阶段 1：新建主题需 title/scope，删除最近路由，topic 预设补画像漂移提醒",
-  "updatedAt": "2026-12-09T16:42:16.655Z",
+  "decision": ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
+  "reason": "T4 R12 阶段 1a：预设按能力清单渲染，master 增加 cowork:status 权威状态段，cowork_topic_report 描述随通知能力变化",
+  "updatedAt": "2026-12-09T17:41:27.006Z",
   "dshVersion": "0.2.1-rc.2",
   "pluginVersion": "0.2.1",
   "presets": {
     "cowork-master": {
       "role": "master",
-      "promptSha256": "e752b2b514588d4feb467d4524ef64caff01d48ebc0a0bcbb85e0899b93f0f6c",
-      "promptLength": 4316,
+      "promptSha256": "dadcbafa4621b9fa68e2f4f4072f69ccad578814eeafff437a748d950af2d99e",
+      "promptLength": 4703,
       "tools": [
         {
           "name": "ask_user_question",
@@ -143,8 +143,8 @@
     },
     "cowork-topic": {
       "role": "topic",
-      "promptSha256": "b5c4f672d0f33c028bfe0c65405a3e17baeba5fb9ebf679f0b2d2734219a815c",
-      "promptLength": 6341,
+      "promptSha256": "a60bff799dd6a375ee4b3fd49ed49a727236aa53b2ccafd45cc0ae1a8ba85bdb",
+      "promptLength": 6271,
       "tools": [
         {
           "name": "ask_user_question",

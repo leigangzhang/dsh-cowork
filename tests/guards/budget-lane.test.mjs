@@ -43,7 +43,7 @@ test('a latency summary fails when p95 crosses the target', () => {
 })
 
 test('every passing budget check has a registered over-budget fault', () => {
-  assert.deepEqual([...BUDGET_FAULTS.keys()].sort(), ['panel-api-latency-over-budget', 'tool-schema-bytes-over-budget'])
+  assert.deepEqual([...BUDGET_FAULTS.keys()].sort(), ['panel-api-latency-over-budget', 'progress-rows-per-delivery-over-target', 'tool-schema-bytes-over-budget'])
   for (const fault of BUDGET_FAULTS.values()) {
     assert.equal(typeof fault.metric, 'string')
     assert.ok(fault.metric.length > 0)

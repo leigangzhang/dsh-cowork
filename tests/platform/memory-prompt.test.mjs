@@ -5,7 +5,12 @@ import {
   COWORK_MEMORY_ORDER,
   COWORK_MEMORY_PRESETS,
   COWORK_MEMORY_SECTION,
+  COWORK_STATUS_ORDER,
+  COWORK_STATUS_SECTION,
+  STATUS_MAX_CHARS,
   registerMemoryPrompt,
+  registerStatusPrompt,
+  renderStatusSnapshot,
 } from '../../src/platform/memory-prompt.ts'
 
 const SOURCE_URL = new URL('../../src/platform/memory-prompt.ts', import.meta.url)
@@ -473,4 +478,130 @@ test('source stays pure: no fs and no host imports', () => {
   assert.doesNotMatch(source, /from\s+['"]@deepseek-ai\//)
   assert.doesNotMatch(source, /from\s+['"]\.{1,2}\//)
   assert.doesNotMatch(source, /\bimport\s*\(/)
+})
+
+/* ------------------------------------------------------------------ */
+/* cowork:status (R12 A3)                                              */
+/* ------------------------------------------------------------------ */
+
+const SNAPSHOT = {
+  topics: [
+    { title: 'parser', status: 'active', blocked: false },
+    { title: 'schema', status: 'idle', blocked: true },
+    { title: 'docs', status: 'active', blocked: false },
+    { title: 'old', status: 'resolved', blocked: false },
+  ],
+  pendingRequests: 2,
+  acceptedUnmerged: [{ title: 'parser', branch: 'cowork/parser' }],
+  recentActivity: [
+    { time: '2026-11-01T00:00:00.000Z', summary: 'created topic parser' },
+    { time: '2026-11-01T00:01:00.000Z', summary: 'topic reported progress: lexer done' },
+  ],
+}
+
+test('the status snapshot states counts, titles, inbox, unmerged branches, and recent activity', () => {
+  const render = renderStatusSnapshot(SNAPSHOT)
+  assert.equal(render, [
+    'Cowork project status (authoritative: state topic counts and statuses only from this section).',
+    'Topics: 2 active, 1 idle, 1 resolved; 1 blocked.',
+    '- active: "parser", "docs"',
+    '- idle: "schema" [blocked]',
+    '- resolved: "old"',
+    'Pending inbox requests: 2.',
+    'Accepted but not merged: "parser" (cowork/parser).',
+    'Recent activity (oldest first):',
+    '- 2026-11-01T00:00:00.000Z created topic parser',
+    '- 2026-11-01T00:01:00.000Z topic reported progress: lexer done',
+  ].join('\n'))
+  // Same snapshot, same bytes: the prompt cache stays a hit.
+  assert.equal(renderStatusSnapshot(structuredClone(SNAPSHOT)), render)
+  assert.notEqual(renderStatusSnapshot({ ...SNAPSHOT, pendingRequests: 3 }), render)
+})
+
+test('an empty project renders explicit zeros instead of omitting lines', () => {
+  const render = renderStatusSnapshot({ topics: [], pendingRequests: 0, acceptedUnmerged: [], recentActivity: [] })
+  assert.equal(render, [
+    'Cowork project status (authoritative: state topic counts and statuses only from this section).',
+    'Topics: 0 active, 0 idle, 0 resolved; 0 blocked.',
+    'Pending inbox requests: 0.',
+    'Accepted but not merged: none.',
+    'Recent activity (oldest first): none.',
+  ].join('\n'))
+})
+
+test('the status snapshot is bounded however many topics and events it holds', () => {
+  const topics = Array.from({ length: 40 }, (_, index) => ({ title: `topic ${index} ${'t'.repeat(60)}`, status: 'active', blocked: false }))
+  const render = renderStatusSnapshot({
+    ...SNAPSHOT,
+    topics,
+    recentActivity: [{ time: '2026-11-01T00:00:00.000Z', summary: 'x'.repeat(500) }],
+  })
+  assert.ok(Array.from(render).length <= STATUS_MAX_CHARS)
+  assert.match(render, /Topics: 40 active/)
+  assert.match(render, /\+30 more/, 'a status lists at most ten titles')
+  const long = renderStatusSnapshot({
+    ...SNAPSHOT,
+    topics: topics.map((entry) => ({ ...entry, title: `${entry.title}${'L'.repeat(200)}` })),
+  })
+  assert.equal(Array.from(long).length, STATUS_MAX_CHARS, 'an oversized snapshot is cut to the bound')
+  assert.ok(long.endsWith('…'))
+  const activityLine = renderStatusSnapshot({ ...SNAPSHOT, recentActivity: [{ time: 't', summary: 'y'.repeat(500) }] })
+    .split('\n').at(-1)
+  assert.ok(Array.from(activityLine).length <= 200, 'one activity summary is clipped')
+})
+
+test('an unavailable status tells the master not to state counts', () => {
+  const render = renderStatusSnapshot({ error: 'index.json is invalid' })
+  assert.equal(
+    render,
+    'Cowork project status is unavailable (index.json is invalid). Do not state topic counts or statuses; call cowork_project_status instead.',
+  )
+})
+
+test('the status section registers for the master only and renders through its port', () => {
+  const master = fakeAgent({ id: 'master', preset: 'cowork-master' })
+  const topic = fakeAgent({ id: 'topic', preset: 'cowork-topic' })
+  const host = fakeHost([master.agent, topic.agent])
+  const renders = []
+  let value = { text: renderStatusSnapshot(SNAPSHOT), digest: 'd1' }
+  const deps = {
+    resolveProjectRoot: (cwd) => cwd,
+    renderStatus(repoPath) {
+      renders.push(repoPath)
+      return value
+    },
+  }
+
+  const registration = registerStatusPrompt(host.host, deps)
+
+  assert.deepEqual(registration.registered(), ['master'])
+  assert.equal(topic.sections.length, 0, 'a topic session gets no master status')
+  assert.equal(master.sections[0].input.name, COWORK_STATUS_SECTION)
+  assert.equal(master.sections[0].input.order, COWORK_STATUS_ORDER)
+  assert.equal(COWORK_STATUS_SECTION, 'cowork:status')
+  const provider = providerOf(master.sections)
+  assert.equal(provider({}), value.text)
+  assert.equal(provider({}), value.text)
+  assert.deepEqual(renders, ['/work/app', '/work/app'], 'the snapshot is recomputed every turn')
+  value = null
+  assert.equal(provider({}), '')
+  registration.dispose()
+  assert.equal(master.sections[0].active, false)
+})
+
+test('a failed status section registration is logged with its own name', () => {
+  const master = fakeAgent({
+    id: 'master',
+    onSection: () => {
+      throw new Error('cowork:status: already registered')
+    },
+  })
+  const logs = []
+  const registration = registerStatusPrompt(fakeHost([master.agent]).host, {
+    resolveProjectRoot: (cwd) => cwd,
+    renderStatus: () => null,
+    log: (message) => logs.push(message),
+  })
+  assert.equal(registration.duplicateSkipped(), 1)
+  assert.deepEqual(logs, ['cowork: status section registration failed for agent master: cowork:status: already registered'])
 })

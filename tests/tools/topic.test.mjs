@@ -557,6 +557,114 @@ test('cowork_topic_report validates its input and refuses non-topic callers', as
   })
 })
 
+/** The `topic-reported` rows of the activity stream, oldest first. */
+async function reportedEvents(store) {
+  return (await store.readActivity()).events.filter((event) => event.type === 'topic-reported')
+}
+
+test('a report followed by a handoff with the same summary records one topic-reported event', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic({ topicId: 'session-thread', status: 'active' })])
+    const deps = fakeDeps()
+    const registry = tools(deps)
+    const exec = fakeExec('session-thread', repoPath)
+
+    const reported = await registry.get('cowork_topic_report').execute({ summary: 'shipped the parser' }, exec)
+    assert.equal(reported.ok, true)
+    assert.equal(reported.noticed, true)
+    deps.nowMs += 29_000
+    const handedOff = await registry.get('cowork_handoff').execute({
+      status: 'done',
+      summary: 'shipped the parser',
+      verification: HANDOFF_VERIFICATION,
+    }, exec)
+
+    assert.equal(handedOff.ok, true)
+    const events = await reportedEvents(store)
+    assert.equal(events.length, 1, 'one delivery is one progress record')
+    assert.equal(handedOff.noticed, false, 'the merged handoff writes no second notice')
+    assert.equal(handedOff.duplicateOf, events[0].eventId)
+    assert.equal((await store.readNotices()).notices.length, 2, 'still one ledger row per target')
+    // The handoff itself is still committed: audit file and delivery time.
+    assert.equal((await store.listHandoffs()).length, 1)
+    const document = await store.readIndexDocument()
+    assert.equal(document.topics[0].lastDeliveryConfirmedAt, new Date(deps.nowMs).toISOString())
+  })
+})
+
+test('a handoff followed by a report with the same summary keeps the handoff record', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic({ topicId: 'session-thread', status: 'active' })])
+    const deps = fakeDeps()
+    const registry = tools(deps)
+    const exec = fakeExec('session-thread', repoPath)
+
+    await registry.get('cowork_handoff').execute({
+      status: 'blocked',
+      summary: 'waiting on the schema decision',
+      verification: HANDOFF_VERIFICATION,
+    }, exec)
+    deps.nowMs += 5_000
+    const reported = await registry.get('cowork_topic_report').execute(
+      { summary: 'waiting on the schema decision', kind: 'blocked' },
+      exec,
+    )
+    assert.equal(reported.ok, true)
+    assert.equal(reported.noticed, false)
+    const events = await reportedEvents(store)
+    assert.equal(events.length, 1)
+    assert.equal(reported.duplicateOf, events[0].eventId)
+    assert.equal(events[0].time, NOW_ISO, 'the earlier handoff row stays the record')
+  })
+})
+
+test('reports outside the window, with another summary, or another kind stay separate', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic({ topicId: 'session-thread', status: 'active' })])
+    const deps = fakeDeps()
+    const registry = tools(deps)
+    const exec = fakeExec('session-thread', repoPath)
+    const report = registry.get('cowork_topic_report')
+
+    await report.execute({ summary: 'step one' }, exec)
+    deps.nowMs += 30_001
+    const late = await report.execute({ summary: 'step one' }, exec)
+    assert.equal(late.noticed, true, 'past 30 seconds a repeat is a new event')
+    assert.equal(late.duplicateOf, undefined)
+    deps.nowMs += 1_000
+    await report.execute({ summary: 'step two' }, exec)
+    deps.nowMs += 1_000
+    const handedOff = await registry.get('cowork_handoff').execute({
+      status: 'blocked',
+      summary: 'step two',
+      verification: HANDOFF_VERIFICATION,
+    }, exec)
+    assert.equal(handedOff.noticed, true, 'a block after progress is a different event')
+    assert.equal((await reportedEvents(store)).length, 4)
+  })
+})
+
+test('an unreadable activity stream fails the report before any write', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic({ topicId: 'session-thread', status: 'idle', digest: 'old' })])
+    await mkdir(join(repoPath, '.dsh-cowork', 'activity.jsonl'), { recursive: true })
+    const registry = tools(fakeDeps())
+    const exec = fakeExec('session-thread', repoPath)
+
+    const reported = await registry.get('cowork_topic_report').execute({ summary: 'new' }, exec)
+    assert.equal(reported.ok, false)
+    const handedOff = await registry.get('cowork_handoff').execute({
+      status: 'done',
+      summary: 'new',
+      verification: HANDOFF_VERIFICATION,
+    }, exec)
+    assert.equal(handedOff.ok, false)
+    const document = await store.readIndexDocument()
+    assert.equal(document.topics[0].digest, 'old', 'nothing was committed')
+    assert.equal((await store.listHandoffs()).length, 0)
+  })
+})
+
 test('cowork_decision_propose stores the proposal file and reports one event', async () => {
   await withRepo(async (repoPath) => {
     const store = await seedProject(repoPath, [topic({ topicId: 'session-thread' })])
