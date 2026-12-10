@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import '../support/ts-hook.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeSeedProject, makeTopicFixture, withRepo } from '../support/inbox-fixtures.mjs'
+import { makeSeedProject, makeSeedRequest, makeTopicFixture, withRepo } from '../support/inbox-fixtures.mjs'
 import { PANEL_PATHS } from '../support/public-surface.mjs'
 
 // Loading the hook through the fixture above is enough only for the modules the
@@ -28,6 +28,7 @@ const { apply, createOpenWorkspacePathPort, OPEN_WORKSPACE_PATH_TIMEOUT_MS } = a
 )
 const contract = await import('../../src/panel/api-contract.ts')
 const { CONFIG_DEFAULTS } = await import('../../src/app/config.ts')
+const { buildActivityEvent } = await import('../../src/store/activity.ts')
 
 const PLUGIN = 'dsh-project-cowork'
 const HOST = '127.0.0.1:3080'
@@ -414,6 +415,7 @@ test('apply registers the business surface and dispose releases every effect', a
       'dsh-cowork: hide internal presets',
       'dsh-cowork: notice dispatcher',
       'dsh-cowork: project memory prompt',
+      'dsh-cowork: project status prompt',
       'dsh-cowork: topic lifecycle events',
       'dsh-cowork: workspace repair',
       ...PANEL_PATHS.map((path) => `dsh-cowork: panel route ${path}`),
@@ -704,6 +706,9 @@ function memoryAgent(id, cwd, { sectionThrows = false, preset = 'cowork-master' 
   }
 }
 
+/** The memory sections one recorded agent received (a master also gets `cowork:status`). */
+const memoryOf = (recorder) => recorder.sections.filter((section) => section.name === 'cowork:memory')
+
 test('the memory section renders the project block and refreshes it when a file changes', async () => {
   await withRepo(async (repoPath) => {
     await seedEmptyProject(repoPath)
@@ -716,8 +721,8 @@ test('the memory section renders the project block and refreshes it when a file 
     const host = makeHost({ agents: [recorder.agent] })
     apply(host.ctx, config())
 
-    assert.equal(recorder.sections.length, 1)
-    const render = recorder.sections[0].text
+    assert.equal(memoryOf(recorder).length, 1)
+    const render = memoryOf(recorder)[0].text
     const expected = `Project memory for ${repoPath}:\n\n### constraints\n\n## Use pnpm\n\nRun pnpm only.\n\n(来源: notes; 2026-01-01T00:00:00.000Z)`
     assert.equal(render(), expected)
     // Unchanged memory renders the identical block, so the digest-keyed cache
@@ -747,8 +752,8 @@ test('an unreadable memory file disables injection for that prompt', async () =>
     const host = makeHost({ agents: [recorder.agent] })
     apply(host.ctx, config())
 
-    assert.equal(recorder.sections.length, 1)
-    assert.equal(recorder.sections[0].text(), '')
+    assert.equal(memoryOf(recorder).length, 1)
+    assert.equal(memoryOf(recorder)[0].text(), '')
   })
 })
 
@@ -765,8 +770,8 @@ test('an installed project with empty memory files renders no section', async ()
     const host = makeHost({ agents: [recorder.agent] })
     apply(host.ctx, config())
 
-    assert.equal(recorder.sections.length, 1)
-    assert.equal(recorder.sections[0].text(), '')
+    assert.equal(memoryOf(recorder).length, 1)
+    assert.equal(memoryOf(recorder)[0].text(), '')
   })
 })
 
@@ -788,6 +793,96 @@ test('a duplicate memory section is skipped and reported once per agent', async 
       true,
     )
     assert.equal(host.tools.length, 29)
+  })
+})
+
+/* ------------------------------------------------------------------ */
+/* Project status (R12 A3)                                              */
+/* ------------------------------------------------------------------ */
+
+/** The `cowork:status` provider one recorded agent received. */
+function statusOf(recorder) {
+  const sections = recorder.sections.filter((section) => section.name === 'cowork:status')
+  assert.equal(sections.length, 1, 'exactly one status section')
+  return sections[0].text
+}
+
+test('the master status section matches the fixture project and is stable between turns', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [
+      topic({ topicId: 'topic-parser', title: 'parser', status: 'active', reviewStatus: 'pass' }),
+      topic({
+        topicId: 'topic-schema',
+        title: 'schema',
+        status: 'active',
+        blocked: true,
+        blockedReason: 'handoff',
+        blockedFromStatus: 'idle',
+        blockedAt: '2026-11-01T00:00:00.000Z',
+      }),
+      topic({ topicId: 'topic-old', title: 'old', status: 'resolved', resolvedAt: '2026-11-01T00:00:00.000Z', resolvedBy: 'user' }),
+    ], {
+      workItems: [
+        { workItemId: 'wi-parser', topicId: 'topic-parser', path: join(repoPath, 'wi'), branch: 'cowork/parser', baseCommit: 'a', headCommit: 'b', status: 'reviewing', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' },
+        { workItemId: 'wi-old', topicId: 'topic-parser', path: join(repoPath, 'wi-old'), branch: 'cowork/merged', baseCommit: 'a', headCommit: 'b', status: 'merged', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' },
+      ],
+    })
+    const seedRequest = makeSeedRequest({ now: new Date('2026-11-01T00:00:00.000Z'), topic: topic({ topicId: 'topic-schema', title: 'schema', cwd: repoPath }) })
+    await seedRequest(repoPath, store, { kind: 'user-review', payload: { purpose: 'check the schema' } })
+    for (let minute = 0; minute < 6; minute += 1) {
+      await store.appendActivity(buildActivityEvent(
+        { type: 'topic-reported', topicId: 'topic-parser', summary: `step ${minute}` },
+        new Date(Date.UTC(2026, 10, 2, 0, minute)),
+      ))
+    }
+
+    const master = memoryAgent('agent-master-status', repoPath)
+    const topicAgent = memoryAgent('agent-topic-status', repoPath, { preset: 'cowork-topic' })
+    const host = makeHost({ agents: [master.agent, topicAgent.agent] })
+    apply(host.ctx, config())
+
+    assert.equal(topicAgent.sections.some((section) => section.name === 'cowork:status'), false)
+    const render = statusOf(master)
+    const expected = [
+      'Cowork project status (authoritative: state topic counts and statuses only from this section).',
+      'Topics: 2 active, 0 idle, 1 resolved; 1 blocked.',
+      '- active: "parser", "schema" [blocked]',
+      '- resolved: "old"',
+      'Pending inbox requests: 1.',
+      'Accepted but not merged: "parser" (cowork/parser).',
+      'Recent activity (oldest first):',
+      ...[1, 2, 3, 4, 5].map((minute) => `- 2026-11-02T00:0${minute}:00.000Z step ${minute}`),
+    ].join('\n')
+    assert.equal(render(), expected)
+    assert.equal(render(), expected, 'an unchanged project renders byte-identical text')
+
+    await store.appendActivity(buildActivityEvent(
+      { type: 'topic-reported', topicId: 'topic-parser', summary: 'step 6' },
+      new Date(Date.UTC(2026, 10, 2, 0, 6)),
+    ))
+    assert.match(render(), /step 6$/, 'a new event shows on the next turn')
+    await disposeAll(host)
+    assert.equal(render(), '', 'a disposed section renders nothing')
+  })
+})
+
+test('an unreadable project status is stated as unavailable, never guessed', async () => {
+  await withRepo(async (repoPath) => {
+    await seedEmptyProject(repoPath)
+    const master = memoryAgent('agent-master-broken', repoPath)
+    const host = makeHost({ agents: [master.agent] })
+    apply(host.ctx, config())
+    const render = statusOf(master)
+    assert.match(render(), /^Cowork project status \(authoritative/)
+
+    await mkdir(join(repoPath, '.dsh-cowork', 'requests', 'bad.json'), { recursive: true })
+    assert.match(render(), /^Cowork project status is unavailable \(.*EISDIR.*\)\. Do not state topic counts/)
+
+    await writeFile(join(repoPath, '.dsh-cowork', 'index.json'), '{"version":2}', 'utf8')
+    assert.match(render(), /^Cowork project status is unavailable \(project index is invalid: .*\)/)
+
+    await writeFile(join(repoPath, '.dsh-cowork', 'index.json'), '{', 'utf8')
+    assert.match(render(), /^Cowork project status is unavailable \(/)
   })
 })
 

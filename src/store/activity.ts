@@ -117,6 +117,30 @@ export function topicReportedActivity(
   }, now)
 }
 
+/** How long an identical report and handoff of one topic count as one delivery. */
+const REPORT_MERGE_WINDOW_MS = 30_000
+
+/**
+ * The earlier `topic-reported` event that `event` repeats, or null (R12,
+ * `INV-NOISE-1`). A repeat is the topic's newest `topic-reported` event when
+ * it carries the same kind and clipped summary and is at most 30 seconds
+ * older: a progress report followed by the handoff of the same result is one
+ * delivery, so the caller appends nothing and keeps the earlier row. The row
+ * format is unchanged; a merge only skips an append.
+ *
+ * @param previous Activity events, oldest first, read before `event` was built.
+ * @param event The `topic-reported` event about to be recorded.
+ * @returns The event it repeats, or null when it is a new delivery.
+ */
+export function repeatedTopicReport(previous: readonly ActivityEvent[], event: ActivityEvent): ActivityEvent | null {
+  const latest = previous.findLast((entry) => entry.type === 'topic-reported' && entry.topicId === event.topicId)
+  if (latest === undefined) return null
+  const gap = Date.parse(event.time) - Date.parse(latest.time)
+  if (gap < 0 || gap > REPORT_MERGE_WINDOW_MS) return null
+  const same = latest.details.kind === event.details.kind && latest.details.summary === event.details.summary
+  return same ? latest : null
+}
+
 /** The `decision-proposed` event of one decision proposal. */
 export function decisionProposedActivity(
   topic: TopicRecordV2,

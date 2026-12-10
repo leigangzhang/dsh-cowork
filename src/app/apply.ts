@@ -1,14 +1,13 @@
 /**
  * dsh-project-cowork host plugin entry point.
  *
- * This module assembles the business surface — the panel API, the twenty-six
- * cowork tools, the three presets, and the project-memory and annotation prompt
- * sections — and starts the opt-in dev surface when `Config.enableDevRoutes` is
- * true. The configuration schema and its one defaults table live in
+ * This module assembles the business surface — the panel API, the cowork
+ * tools, the three presets, and the project-memory, master-status, and
+ * annotation prompt sections — and starts the opt-in dev surface when
+ * `Config.enableDevRoutes` is true. The configuration schema and its one defaults table live in
  * `src/app/config.ts`; the dev route (loopback health) lives in
  * `src/app/dev-surfaces.ts`.
  */
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,11 +21,11 @@ export { Config, normalizeConfig } from './config.js'
 import { CONFIG_DEFAULTS, normalizeConfig } from './config.js'
 import type { Config } from './config.js'
 import { registerDevSurfaces } from './dev-surfaces.js'
-import { MEMORY_FILES, MEMORY_KINDS, memoryFilePath, parseMemoryFile, renderMemoryBlock } from '../domains/memory/memory.js'
-import type { MemoryInjectInput } from '../domains/memory/memory.js'
 import { contextLimitsFor } from '../domains/context/context-cap.js'
-import { registerMemoryPrompt } from '../platform/memory-prompt.js'
-import type { MemoryPromptAgent, MemoryPromptDeps, MemoryPromptHost, MemoryRender } from '../platform/memory-prompt.js'
+import { registerMemoryPrompt, registerStatusPrompt } from '../platform/memory-prompt.js'
+import type { MemoryPromptAgent, MemoryPromptDeps, MemoryPromptHost } from '../platform/memory-prompt.js'
+import { renderProjectMemory } from '../platform/project-memory.js'
+import { renderProjectStatus } from '../platform/project-status.js'
 import { registerAnnotationPrompt } from '../platform/annotation-prompt.js'
 import type { AnnotationPromptHost } from '../platform/annotation-prompt.js'
 import { registerRuntimeContext } from '../platform/runtime-context.js'
@@ -133,33 +132,6 @@ function projectStoreAt(registry: HostWorkspaceRegistry, repoPath: string): Proj
     clock: () => new Date(),
     archiveSession: (sessionId, options) => registry.archiveSession(sessionId, options),
   })
-}
-
-/**
- * Render the project memory block for one repository.
- *
- * Synchronous by contract: the system-prompt provider is synchronous, so the
- * three files are read with `readFileSync`. A missing file is empty memory; any
- * other read failure disables injection for this prompt rather than quoting a
- * half-read file. The digest is the sha1 of the rendered text, which is what
- * lets the section cache its output until the memory actually changes.
- */
-function renderProjectMemory(repoPath: string): MemoryRender | null {
-  const inputs: MemoryInjectInput[] = []
-  for (const kind of MEMORY_KINDS) {
-    let content = ''
-    try {
-      content = readFileSync(memoryFilePath(repoPath, kind), 'utf8')
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') return null
-    }
-    inputs.push({ kind, entries: parseMemoryFile(kind, MEMORY_FILES[kind], content).entries })
-  }
-  const block = renderMemoryBlock(inputs)
-  if (block.text === '') return null
-  const text = `Project memory for ${repoPath}:\n\n${block.text}`
-  return { text, digest: createHash('sha1').update(text).digest('hex') }
 }
 
 /**
@@ -599,6 +571,17 @@ export function apply(ctx: Context, config: Config): void {
     }
     return () => registration.dispose()
   }, 'dsh-cowork: project memory prompt')
+
+  // R12: the master reads its authoritative project snapshot from the
+  // `cowork:status` section, re-rendered every turn and released with the fiber.
+  ctx.effect(() => {
+    const registration = registerStatusPrompt(promptSectionHost, {
+      resolveProjectRoot: (cwd) => findProjectRootSync(cwd),
+      renderStatus: (repoPath) => renderProjectStatus(repoPath),
+      log: (message) => ctx.logger?.warn?.(message),
+    })
+    return () => registration.dispose()
+  }, 'dsh-cowork: project status prompt')
 
   // M13: the durable annotation rules ride the cowork-topic system prompt at
   // order 950 (after project memory), so the delivered user message stays a

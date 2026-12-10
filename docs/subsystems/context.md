@@ -60,7 +60,7 @@ flowchart TD
   T -.->|"不共享对话历史"| R
 ```
 
-## 2. 记忆注入
+## 2. 记忆与 master 状态注入
 
 `cowork:memory` 是 agent 作用域的 system prompt 段落，`order=900`（[memory-prompt.ts](../../src/platform/memory-prompt.ts#L19)）。注册条件是 preset 为 `cowork-master` 或 `cowork-topic`，且会话 cwd 向上能找到 `.dsh-cowork/index.json`；reviewer 不注入（[COWORK_MEMORY_PRESETS](../../src/platform/memory-prompt.ts#L28)、[注册点](../../src/platform/memory-prompt.ts#L93-L145)）。
 
@@ -68,6 +68,8 @@ flowchart TD
 - 渲染顺序、整条拼接与截断的实现在 [renderMemoryBlock](../../src/domains/memory/memory.ts#L434)；预算与截断规则以 [PLAN.md](../plan/v0.1/PLAN.md) §5.5 为准。
 - 注入块之外的旧条目不会被自动拼入，用 `cowork_memory_search` 检索（[searchMemory](../../src/domains/memory/memory.ts#L477)）。
 - 记忆按仓库根渲染；隔离工作项里的 clone 不改变注入来源。
+
+`cowork:status` 是 master 专用的第二个段落（`order=910`，只注册给 `cowork-master`），复用同一套每 agent 注册与 digest 缓存。内容由 [project-status.ts](../../src/platform/project-status.ts) 每轮同步读取：各状态主题数量与标题、待处理收件箱数量、已验收未合并的分支、最近 5 条活动；上限 1500 码点。快照不变时逐字节相同；读取或校验失败时显示 `status unavailable`，并要求 master 不要陈述数量、改用 `cowork_project_status`。topic 与 reviewer 不注入这一段。
 
 ## 3. 运行时上下文与上下文上限
 
@@ -97,7 +99,7 @@ flowchart TD
 
 - `cowork_handoff(done)`：写审计文件，更新主题 `digest`（摘要，≤200 字）与 `lastDeliveryConfirmedAt`，写一条 `topic-reported` 事件和对应通知；**不 prompt master**。
 - `cowork_handoff(blocked)`：置 `blocked` 标记并记住阻塞前的状态，写一条 `topic-reported` 事件和对应通知；不写收件箱，不 prompt master。
-- `cowork_topic_report` / `cowork_decision_propose` / `cowork_authorization_request`：写活动和通知账本；`authorization_request` 会把主题置为待授权阻塞；都不唤醒 master。
+- `cowork_topic_report` / `cowork_decision_propose` / `cowork_authorization_request`：写活动和通知账本；`authorization_request` 会把主题置为待授权阻塞；都不唤醒 master。同一主题 30 秒内 `kind` 与截断摘要相同的 report 与 handoff 合并为一条 `topic-reported`，后一次调用返回 `noticed: false` 与 `duplicateOf`，不再追加活动或通知。
 - 评审 `pass`（有工作项）：写 `merge-needed` 收件箱，master 被唤醒后决定是否合并；`reject`：主题置 blocked，写 `review-reject` 收件箱。
 - 收件箱仍是唯一会启动 master 一轮对话的推送：多条待办合并成一批（≤5 条），投递成功写 `deliveredAt`，失败保留并由 `cowork_project_status` 重放（[deliverInbox](../../src/platform/tool-runtime.ts#L178)、[inbox.ts](../../src/store/inbox.ts#L17-L30)）。
 - master 不接收完整 handoff、评审请求或 findings 文本；它读 `cowork_project_status` / `cowork_topic_list` 的有界摘要、收件箱、活动尾部，以及 `cowork_notices` 的通知摘要。

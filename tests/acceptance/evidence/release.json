@@ -1638,8 +1638,7 @@
         "passed": true,
         "evidence": "tests/acceptance/negative/merge-cross-process-lock.test.mjs exited 0 and printed the fragment"
       }
-    }
-,
+    },
     {
       "id": "route-last-route-misroute",
       "invariant": "INV-ROUTE-1",
@@ -1734,6 +1733,74 @@
         "expectedFailure": "route resolved match creates a new topic instead of messaging the archived one",
         "passed": true,
         "evidence": "EXPECTED-FAILURE route-delivery: route-delivery: route resolved match creates a new topic instead of messaging the archived one (action=reuse match=undefined topic=session-f65505f6-7138-4988-8503-f3dc86d4d9f5) (exit 1)"
+      }
+    },
+    {
+      "id": "preset-promises-match-tools",
+      "invariant": "INV-COMM-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/capabilities.test.mjs#preset and tool promises match the capability list in every combination",
+        "tests/platform/capabilities.test.mjs#the registered tool descriptions make no promise the current capabilities cannot keep",
+        "tests/platform/capabilities.test.mjs#each promise-guard rule rejects a synthetic counterexample"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "promises \"wakes you\"",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/preset-promises-match-tools.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "master-status-section",
+      "invariant": "INV-COMM-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/app/apply.test.mjs#the master status section matches the fixture project and is stable between turns",
+        "tests/app/apply.test.mjs#an unreadable project status is stated as unavailable, never guessed"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "Cowork status",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/master-status-section.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "delivery-single-progress-record",
+      "invariant": "INV-NOISE-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/tools/topic.test.mjs#a report followed by a handoff with the same summary records one topic-reported event",
+        "tests/tools/topic.test.mjs#a handoff followed by a report with the same summary keeps the handoff record"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "one delivery is one progress record",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/delivery-single-progress-record.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "progress-rows-per-delivery",
+      "invariant": "INV-NOISE-1",
+      "lane": "budget",
+      "env": "budget",
+      "status": "passing",
+      "evidence": [
+        "budget:progress-rows-per-delivery"
+      ],
+      "negativeControl": {
+        "kind": "budget-fixture",
+        "expectedFailure": "progress-rows-per-delivery",
+        "passed": true,
+        "evidence": "EXPECTED-FAILURE progress-rows-per-delivery: measured 2 over target 1 (exit 1)"
       }
     }
   ],
@@ -1934,19 +2001,6 @@
       "detail": "the browser scenario passes and the named check captured the failure fragment"
     },
     {
-      "id": "master-no-unsolicited-followup",
-      "invariant": "INV-COMM-1",
-      "lane": "transcript",
-      "env": "default",
-      "evidence": [
-        "transcript:presets#master-no-unsolicited-followup"
-      ],
-      "expectedFailure": "verdicts still arrive as messages",
-      "passed": true,
-      "matched": true,
-      "detail": "master prompt promises \"verdicts still arrive as messages\""
-    },
-    {
       "id": "role-tool-isolation",
       "invariant": "INV-COST-1",
       "lane": "transcript",
@@ -2033,7 +2087,7 @@
   "budgets": {
     "formatVersion": 1,
     "command": "npm run test:budget",
-    "generatedAt": "2026-12-05T14:36:11.315Z",
+    "generatedAt": "2026-12-10T04:45:20.511Z",
     "env": "budget",
     "warmup": 3,
     "samples": 20,
@@ -2046,12 +2100,12 @@
           "inbox": 20
         },
         "p50Ms": {
-          "overview": 3.5757919999959995,
-          "inbox": 2.8359999999956926
+          "overview": 2.4735420000001795,
+          "inbox": 1.9012500000003456
         },
         "p95Ms": {
-          "overview": 5.701165999998921,
-          "inbox": 4.7112080000006245
+          "overview": 3.4486249999999927,
+          "inbox": 2.212417000000187
         },
         "baselineMs": {
           "overview": 10,
@@ -2063,48 +2117,48 @@
         },
         "rawMs": {
           "overview": [
-            5.701,
-            5.516,
-            4.544,
-            4.351,
-            4.984,
-            8.79,
-            4.102,
-            2.974,
-            3.882,
-            4.086,
-            3.342,
-            3.077,
-            2.677,
-            2.508,
-            2.434,
-            3.255,
-            3.576,
-            4.08,
-            2.733,
-            2.739
+            3.78,
+            3.403,
+            3.089,
+            3.449,
+            2.9,
+            3.291,
+            2.546,
+            2.463,
+            2.474,
+            2.418,
+            2.573,
+            2.512,
+            2.235,
+            2.113,
+            2.03,
+            2.477,
+            2.059,
+            1.928,
+            1.92,
+            1.91
           ],
           "inbox": [
-            3.437,
-            2.514,
-            2.836,
-            3.701,
-            2.996,
-            2.82,
-            3.692,
-            4.891,
-            2.918,
-            2.545,
-            2.666,
-            2.851,
-            2.534,
-            2.879,
-            2.711,
-            2.396,
-            2.384,
-            2.172,
-            4.711,
-            2.914
+            1.923,
+            1.795,
+            1.961,
+            2.212,
+            2.068,
+            1.888,
+            2.029,
+            2.56,
+            1.972,
+            1.778,
+            1.786,
+            1.752,
+            1.791,
+            2.175,
+            1.883,
+            1.901,
+            1.963,
+            1.937,
+            1.88,
+            1.859
           ]
         },
         "passed": true
@@ -2120,16 +2174,16 @@
       "progress-rows-per-delivery": {
         "metric": "count",
         "env": "budget",
-        "value": 2,
+        "value": 1,
         "target": 1,
         "baseline": 2,
-        "passed": false,
-        "topicId": "session-686ecb98-3d6f-4ad8-aeb7-95f058a0f0a2"
+        "passed": true,
+        "topicId": "session-e78f3145-aa3d-4560-8780-78351f3c711d"
       },
       "tool-schema-bytes": {
         "metric": "bytes",
         "env": "budget",
-        "value": 21433,
+        "value": 21424,
         "target": 21433,
         "baseline": 21433,
         "passed": true
@@ -2137,15 +2191,16 @@
     },
     "required": [
       "tool-schema-bytes",
-      "panel-api-latency"
+      "panel-api-latency",
+      "progress-rows-per-delivery"
     ],
     "result": "pass"
   },
   "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 3,
-      "violated": 8,
+      "holds": 4,
+      "violated": 7,
       "unverified": 3
     },
     "bySeverity": {
@@ -2156,8 +2211,8 @@
       },
       "high": {
         "holds": 1,
-        "violated": 5,
-        "unverified": 1
+        "violated": 4,
+        "unverified": 2
       },
       "medium": {
         "holds": 1,
@@ -2165,9 +2220,9 @@
         "unverified": 0
       },
       "low": {
-        "holds": 1,
+        "holds": 2,
         "violated": 1,
-        "unverified": 1
+        "unverified": 0
       }
     }
   }

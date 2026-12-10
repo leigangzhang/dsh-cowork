@@ -474,6 +474,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/capabilities.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/context-cap-guard.ts",
       "lane": "unit"
     },
@@ -503,6 +507,14 @@
     },
     {
       "path": "src/platform/presets.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/project-memory.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/project-status.ts",
       "lane": "unit"
     },
     {

@@ -17,7 +17,9 @@
  * one ledger row per target, no batching, no inbox for new topic events. A
  * `done`/`blocked` handoff keeps its audit file and topic state but reports via
  * `topic-reported` instead of waking the master with an inbox prompt. The inbox
- * keeps only the pre-existing merge/review/cross-topic events.
+ * keeps only the pre-existing merge/review/cross-topic events. A report and a
+ * handoff of the same result within 30 seconds are one delivery and leave one
+ * `topic-reported` row (R12, `INV-NOISE-1`).
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -28,8 +30,11 @@ import {
   authorizationRequestedActivity,
   buildActivityEvent,
   decisionProposedActivity,
+  repeatedTopicReport,
   topicReportedActivity,
 } from '../store/activity.js'
+import { CAPABILITIES, activeStatements } from '../platform/capabilities.js'
+import type { Capabilities, CapabilityStatement } from '../platform/capabilities.js'
 import { buildHandoffRecord, validateHandoff } from '../domains/topic/handoff.js'
 import { noticeSummaries } from '../domains/notices/notices.js'
 import { AUTHORIZATION_COMMAND_MAX_CHARS, REQUEST_SUMMARY_MAX_CHARS } from '../panel/inbox-contract.js'
@@ -37,7 +42,7 @@ import { createRequest, findPendingAuthorizationRequest } from '../domains/reque
 import { REQUEST_TOOL_ERROR_CODES } from './request.js'
 import { TOPIC_PRESET_ID } from '../platform/presets.js'
 import { ACTIVITY_MAX_EVENTS } from '../store/schema.js'
-import type { TopicRecordV2 } from '../store/schema.js'
+import type { ActivityEvent, TopicRecordV2 } from '../store/schema.js'
 import type { CoworkToolDeps, ProjectRuntime } from '../platform/tool-runtime.js'
 import type { JsonValue, ToolFailure } from '../platform/tool-model.js'
 import {
@@ -414,6 +419,47 @@ async function openCallerTopic(
   return { opened, topic }
 }
 
+/** Activity events a report or handoff reads to find the report it may repeat. */
+const REPORT_LOOKBACK_EVENTS = 20
+
+/**
+ * Record one `topic-reported` event unless it repeats the topic's previous
+ * report (R12, `INV-NOISE-1`): a report and a handoff of the same result are
+ * one delivery, so the repeat appends no activity row and no notice and names
+ * the row that stands for both in `duplicateOf`.
+ */
+async function recordTopicReport(
+  opened: ProjectRuntime,
+  previous: readonly ActivityEvent[],
+  event: ActivityEvent,
+  now: Date,
+  deps: CoworkToolDeps,
+): Promise<{ noticed: boolean; duplicateOf?: string }> {
+  const repeated = repeatedTopicReport(previous, event)
+  if (repeated !== null) return { noticed: false, duplicateOf: repeated.eventId }
+  return { noticed: await recordNoticeEvent(opened.store, event, now, deps.notices, opened.repoPath) }
+}
+
+/** Statement table of the `cowork_topic_report` description. */
+const REPORT_DESCRIPTION: readonly CapabilityStatement[] = [
+  { text: 'Report topic progress (or a block); a finished result goes to cowork_handoff.' },
+  { text: 'Updates the digest and activity time and notifies the master once per event.', when: { noticeChannel: true } },
+  { text: 'Updates the digest and activity time; one notice per target; the master is not woken.', when: { noticeChannel: false } },
+  { text: 'Topic only.' },
+]
+
+/**
+ * The `cowork_topic_report` description. Whether a report wakes the master
+ * depends on {@link Capabilities.noticeChannel}, so that sentence is a
+ * capability statement rendered against `capabilities`.
+ *
+ * @param capabilities Capability record (default: the current {@link CAPABILITIES}).
+ * @returns The tool description.
+ */
+export function topicReportDescription(capabilities: Capabilities = CAPABILITIES): string {
+  return activeStatements(REPORT_DESCRIPTION, capabilities).map((statement) => statement.text).join(' ')
+}
+
 /**
  * M10 handoff semantics, extended by the topic page: validate → write the audit
  * file → update the canonical topic → record one `topic-reported` event and its
@@ -441,6 +487,9 @@ async function handoff(args: Record<string, unknown>, exec: unknown, deps: Cowor
     if (topic.status === 'resolved') {
       return toJson(failure(TOPIC_ERROR_CODES.topicNotFound, `topic ${caller.sessionId} is archived`))
     }
+    // Read before any write, so an unreadable stream fails the handoff with
+    // nothing committed; the events decide whether this repeats a report.
+    const previous = (await opened.store.readActivity(REPORT_LOOKBACK_EVENTS)).events
     const now = nowOf(deps)
     const nowMs = now.getTime()
     const validation = validateHandoff({
@@ -501,14 +550,14 @@ async function handoff(args: Record<string, unknown>, exec: unknown, deps: Cowor
       summary: record.summary,
       kind: record.status === 'blocked' ? 'blocked' : 'progress',
     }, now)
-    const notified = await recordNoticeEvent(opened.store, event, now, deps.notices, opened.repoPath)
+    const recorded = await recordTopicReport(opened, previous, event, now, deps)
 
     return toJson(success({
       status: record.status,
       filePath: file.filePath,
       record,
       topic: topicView(updated),
-      noticed: notified,
+      ...recorded,
     }))
   } catch (error) {
     return toJson(mapError(error))
@@ -539,6 +588,7 @@ async function reportTopic(args: Record<string, unknown>, exec: unknown, deps: C
     if (opened.topic.status === 'resolved') {
       return toJson(failure(TOPIC_ERROR_CODES.topicNotFound, `topic ${caller.sessionId} is archived`))
     }
+    const previous = (await opened.opened.store.readActivity(REPORT_LOOKBACK_EVENTS)).events
     const now = nowOf(deps)
     const nowMs = now.getTime()
     let updated: TopicRecordV2 | null = null
@@ -558,8 +608,8 @@ async function reportTopic(args: Record<string, unknown>, exec: unknown, deps: C
       return toJson(failure(TOPIC_ERROR_CODES.topicNotFound, `topic ${caller.sessionId} changed while reporting`))
     }
     const event = topicReportedActivity(updated, { summary, kind }, now)
-    const notified = await recordNoticeEvent(opened.opened.store, event, now, deps.notices, opened.opened.repoPath)
-    return toJson(success({ topic: topicView(updated), summary: truncateText(summary, 200), kind, noticed: notified }))
+    const recorded = await recordTopicReport(opened.opened, previous, event, now, deps)
+    return toJson(success({ topic: topicView(updated), summary: truncateText(summary, 200), kind, ...recorded }))
   } catch (error) {
     return toJson(mapError(error))
   }
@@ -881,7 +931,7 @@ export function registerTopicTools(ctx: unknown, deps: CoworkToolDeps): Array<()
   disposers.push(host.tools.register(defineTool({
     name: 'cowork_handoff',
     description:
-      'Report this topic result to the master: status blocked or done, a summary, and the verification you ran. Topic only; a topic that stops without this has not finished. Request reviews separately with cowork_review_request.',
+      'Record this topic result: status blocked or done, a summary, and the verification you ran. Topic only; a topic that stops without this has not finished. Request reviews separately with cowork_review_request.',
     parameters: {
       status: {
         type: 'string',
@@ -929,8 +979,7 @@ export function registerTopicTools(ctx: unknown, deps: CoworkToolDeps): Array<()
   // 7) cowork_topic_report — one progress/blocked event, one notice per target.
   disposers.push(host.tools.register(defineTool({
     name: 'cowork_topic_report',
-    description:
-      'Report progress on this topic (or report it blocked) without handing off. Updates the digest and activity time and notifies the master once per event. Topic only.',
+    description: topicReportDescription(),
     parameters: {
       summary: { type: 'string', required: true, description: `What happened, in one line (max ${TOPIC_SUMMARY_MAX_CHARS} characters).` },
       kind: {
