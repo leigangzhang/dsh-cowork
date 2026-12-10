@@ -16,7 +16,7 @@ test('heavy nightly runs daily on main and reports failures as one labeled issue
   assert.match(workflow, /^permissions:\n  contents: read\n  issues: write$/m)
   assert.match(workflow, /^concurrency:\n  group: heavy-nightly\n  cancel-in-progress: false$/m)
   assert.match(workflow, /^    runs-on: \[self-hosted, heavy\]$/m)
-  assert.match(workflow, /timeout-minutes: 90/)
+  assert.match(workflow, /timeout-minutes: 150/)
   assert.match(workflow, /run: npm run gates -- nightly --base origin\/main/)
   assert.match(workflow, /DSH_BIN_LATEST: \/Users\/ray\/bin\/dsh/)
   assert.match(workflow, /DSH_BIN_FLOOR: \/Users\/ray\/bin\/dsh/)

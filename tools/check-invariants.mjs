@@ -49,6 +49,8 @@ import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { restatementProblems } from './restatement-check.mjs'
 import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
 import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
+import { baselineProblems as mutationBaselineProblems } from '../scripts/evidence/mutation/baseline.mjs'
+import { mutationSelfTestCases } from '../scripts/evidence/mutation/self-test.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -253,6 +255,7 @@ function unnamedAggregateProblems(mentioned) {
 function projectRuleErrors(config) {
   const errors = transcriptSnapshotErrors()
   errors.push(...coverageFloorDebtProblems(root))
+  errors.push(...mutationBaselineProblems({ path: resolve(root, 'tools/mutation-baseline.json'), root }))
   errors.push(...gateEvidenceProblems(config.surfaces))
   errors.push(...gatesDocProblems(read('docs/testing.md')))
   errors.push(...missingPointerErrors())
@@ -1748,6 +1751,7 @@ function projectSelfTest() {
     ...e2eSelfTestCases(),
     ...releaseEvidenceSelfTestCases(),
     ...coverageFloorSelfTestCases(),
+    ...mutationSelfTestCases(),
     ...gateEvidenceSelfTestCases(),
     ...gatesDocSelfTestCases(),
     ...noteErrorsSelfTestCases(),
@@ -1771,7 +1775,11 @@ function runProjectSelfTestCases(cases) {
     if (!testCase.fail()) {
       console.error(`self-test failed: project rule "${testCase.name}" did not go red`)
       failed += 1
+      continue
     }
+    // The mutation counterexamples are end-to-end engine probes, not one-line
+    // assertions; print their names so the run shows what it proved.
+    if (testCase.print === true) console.log(`PASS project-rule: ${testCase.name}`)
   }
   failed += hygieneSelfTestFailures()
   if (failed > 0) return false

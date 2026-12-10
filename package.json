@@ -107,7 +107,9 @@
     "pack:check": "node scripts/release/pack-check.mjs",
     "prepack": "npm run build && npm run pack:check",
     "prepublishOnly": "npm run typecheck && npm test",
-    "release": "npm publish --access public"
+    "release": "npm publish --access public",
+    "test:mutation": "node scripts/dev/heavy-lock.mjs -- node scripts/evidence/mutation.mjs",
+    "test:mutation:coverage": "node --experimental-test-coverage --test-coverage-include='scripts/evidence/mutation.mjs' --test-coverage-include='scripts/evidence/mutation/**' --test tests/guards/mutation.test.mjs"
   },
   "exports": {
     ".": {

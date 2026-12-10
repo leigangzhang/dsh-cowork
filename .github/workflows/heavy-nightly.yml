@@ -24,7 +24,10 @@ jobs:
   heavy-nightly:
     name: heavy-nightly
     runs-on: [self-hosted, heavy]
-    timeout-minutes: 90
+    # `mutation-full` is a full-scope mutation run on one machine; the plan
+    # budgets it at tens of minutes, so the nightly needs more headroom than a
+    # PR heavy run. It is report-only in M2 (PLAN-V0.6 §4.4).
+    timeout-minutes: 150
     env:
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
