@@ -115,11 +115,11 @@
     {
       "id": "review-merge",
       "mode": "keyless",
-      "env": "e2e-work",
+      "env": "default",
       "journeys": [
         "J-WORK-ITEM"
       ],
-      "summary": "A topic commits an isolated work item, requests an independent review, the reviewer session runs its own check and passes it, the topic hands off, and the master merges the reviewed range without moving main.",
+      "summary": "A topic commits an isolated work item, requests an independent review, the reviewer session runs its own check and passes it, the topic hands off, and the master merges the reviewed range into main.",
       "covers": [
         "tool:cowork_handoff",
         "tool:cowork_review_request",
@@ -260,11 +260,11 @@
     {
       "id": "merge-conflict",
       "mode": "keyless",
-      "env": "e2e-work",
+      "env": "default",
       "journeys": [
         "J-WORK-ITEM"
       ],
-      "summary": "In the work-branch variant a topic commits an isolated work item that edits the same README line as the integration branch; the review passes and the master's merge reports checkout/merge-conflict. The clone is kept, main and the integration branch keep their heads, the repository is clean, and the work item stays reviewing.",
+      "summary": "In the default main-only repository a topic commits an isolated work item that edits the same README line as a later concurrent change on main; the review passes and the master's merge reports checkout/merge-conflict. The clone is kept, main keeps the head it had when the merge started, the repository is clean, and the work item stays reviewing.",
       "covers": [
         "tool:cowork_project_init",
         "tool:cowork_route",
@@ -290,7 +290,7 @@
         "J-ROUTE",
         "J-WORK-ITEM"
       ],
-      "summary": "A master initializes a project in a directory with no git repository, the panel overview and project status read it, and the user then makes the first commit. A routed topic clones that commit and requests a review from the empty tree base; the tool refuses the range with baseFound:false and creates no reviewer.",
+      "summary": "A master initializes a project in a directory with no git repository, the panel overview and project status read it, and the user then makes the first commit. A routed topic clones that commit and requests a review from the empty tree base; the tool accepts the range, the whole first commit is the reviewed scope, and a reviewer session is created.",
       "covers": [
         "tool:cowork_project_init",
         "tool:cowork_project_status",
@@ -301,7 +301,8 @@
         "preset:cowork-master",
         "preset:cowork-topic",
         "topic-status:active",
-        "work-item-status:active"
+        "work-item-status:active",
+        "review-status:pending"
       ]
     },
     {
@@ -311,7 +312,7 @@
       "journeys": [
         "J-WORK-ITEM"
       ],
-      "summary": "In the default main-only repository a topic commits an isolated work item, the review passes, the topic hands off, and the master's merge is refused because main is protected; main stays at its head and the work item is not merged. This is a reproduction of the missing accepted-work path, not passing evidence.",
+      "summary": "In the default main-only repository a topic commits an isolated work item, the review passes, the topic hands off, and the master's merge advances main by one --no-ff merge commit. The reviewed file is on main, the clone is gone, and the work item is merged; the fault lands a conflicting commit on main and the merge assertion must fail.",
       "covers": [
         "tool:cowork_work_item_create",
         "tool:cowork_review_request",
@@ -321,7 +322,8 @@
         "preset:cowork-reviewer",
         "review-status:pending",
         "review-status:pass",
-        "work-item-status:reviewing"
+        "work-item-status:reviewing",
+        "work-item-status:merged"
       ]
     },
     {

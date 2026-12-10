@@ -102,12 +102,19 @@ const MUTATIONS = {
     }],
   },
   'merge-protected': {
-    description: 'The protected-branch rule is disabled, so the plugin merges into main.',
-    sites: [{
-      file: 'src/tools/isolation.ts',
-      from: '        if (probe.branch === null || PROTECTED_BRANCHES.includes(probe.branch)) {',
-      to: '        if (false) {',
-    }],
+    description: 'The merge-target and clean-work-tree preconditions are disabled, so the plugin merges into a branch that is not main and carries uncommitted changes.',
+    sites: [
+      {
+        file: 'src/tools/isolation.ts',
+        from: '          if (probe.branch !== MERGE_TARGET_BRANCH) return mergeTargetFailure(opened.repoPath, probe.branch)',
+        to: '          if (false) { /* mutated: accept any checkout */ }',
+      },
+      {
+        file: 'src/tools/isolation.ts',
+        from: '          if (!repository.clean) return repositoryDirtyFailure(opened.repoPath, repository.entries)',
+        to: '          if (false) { /* mutated: accept a dirty work tree */ }',
+      },
+    ],
   },
   'merge-gate': {
     description: 'The review, head, and dirty-worktree gates are bypassed, so every refusal test sees a merge that should not happen.',

@@ -29,7 +29,7 @@
 | R6 | 证据与版本号解绑、heavy 按宿主集成面收窄 | [process 提案](../../../../.agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md) | R1 完成后编写 |
 | R7 | client bundle 压缩与按需加载 | [simplification 提案](../../../../.agents/notes/rejected/simplification/2026-11-30-client-bundle-slimming.md) | R0 完成后编写 |
 | R8 | 路由先判断后投递，去掉「最近一次路由」 | [architecture 提案](../../../../.agents/notes/implemented/architecture/2026-11-30-routing-delivery-rules.md) | R1 完成后编写 |
-| R9 | 每个主题一个独立分支，验收后合并到 main | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md) | R0、R1 完成后编写 |
+| R9 | 每个主题一个独立分支，验收后合并到 main | [architecture 提案](../../../../.agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md) | R0、R1 完成后编写 |
 | R10 | 面板操作以用户身份执行 | [architecture 提案](../../../../.agents/notes/rejected/architecture/2026-11-30-inbox-user-actor.md) | F 完成后编写 |
 | R11 | 面板的主题和收件箱自动更新 | [feature 提案](../../../../.agents/notes/rejected/feature/2026-11-30-panel-live-updates.md) | F 完成后编写 |
 | R12 | 预设由能力清单生成，master 每轮看到权威状态 | [architecture 提案](../../../../.agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md) | R9 完成后编写 |

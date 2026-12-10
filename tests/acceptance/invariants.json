@@ -273,7 +273,7 @@
         "v0.7/L7"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md",
+        ".agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md",
         ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
       ],
       "sources": [
@@ -294,9 +294,9 @@
         {
           "id": "review-pass",
           "lane": "keyless-e2e",
-          "env": "e2e-work",
+          "env": "default",
           "state": "passing",
-          "description": "评审通过，主题交接，master 合并，main 不移动。只在偏离 default 的 e2e-work 环境中成立；R4、R9 交付时改写。",
+          "description": "评审通过，主题交接，master 把工作项合并到 main；main 前进一个 --no-ff 合并提交（L2）。",
           "evidence": [
             "e2e:review-merge#the reviewed range merged"
           ],
@@ -312,41 +312,21 @@
           "id": "merge-on-main",
           "lane": "keyless-e2e",
           "env": "default",
-          "state": "missing",
-          "description": "主题分支在用户验收后可以合并到 main（L2）。",
-          "evidence": [],
-          "source": "livetest"
+          "state": "passing",
+          "description": "主题分支在用户验收后可以合并到 main：工作项合并提交落到 main，评审过的文件进入 main（L2）。",
+          "evidence": [
+            "e2e:merge-on-main#the reviewed work item merges into main"
+          ],
+          "source": "plan",
+          "negativeControl": {
+            "kind": "fault",
+            "fault": "merge-on-main",
+            "description": "fixture 在评审后向 main 落一个冲突改动，合并因此被拒绝；合并断言必须失败。",
+            "expectedFailure": "the reviewed work item merges into main"
+          }
         }
       ],
       "reproductions": [
-        {
-          "id": "merge-main-refused",
-          "lane": "unit",
-          "env": "default",
-          "description": "主仓库停在 main 时合并一律以受保护分支拒绝；该用例守护的是将被 v0.6/T6 推翻的设计（L2）。同一用例在 INV-SAFE-1 的 merge-protected 中仍是现行证据；v0.6/T6 交付时两行一起更新。",
-          "expectedFailure": "checkout/protected-branch",
-          "owner": [
-            "v0.6/T6"
-          ],
-          "source": "plan",
-          "evidence": [
-            "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
-          ]
-        },
-        {
-          "id": "merge-on-main",
-          "lane": "keyless-e2e",
-          "env": "default",
-          "description": "在只有 main 的默认仓库中，评审通过并交接的工作项合并被拒绝：main 是受保护目标，工作项停在 reviewing、main 不动。这是当前行为的 reproduction，不是 passing 承诺；v0.6/T6 交付后删除本行并把同名检查恢复为 passing。",
-          "expectedFailure": "checkout/protected-branch",
-          "owner": [
-            "v0.6/T6"
-          ],
-          "source": "plan",
-          "evidence": [
-            "e2e:merge-on-main#merge into main is refused and main does not move"
-          ]
-        },
         {
           "id": "review-shared-tree",
           "lane": "unit",
@@ -359,34 +339,6 @@
           "source": "homepage",
           "evidence": [
             "tests/acceptance/properties/review-request.test.mjs#the review request tool accepts a shared work tree without a work item"
-          ]
-        },
-        {
-          "id": "review-initial-commit",
-          "lane": "unit",
-          "env": "default",
-          "description": "新仓库的第一个提交以空树哈希 4b825dc… 作为 baseCommit 请求评审，工具返回 review/request-invalid 且 baseFound:false（H10）。v0.6/T6 交付后删除本行并把同名检查恢复为 passing。",
-          "expectedFailure": "baseFound:false",
-          "owner": [
-            "v0.6/T6"
-          ],
-          "source": "homepage",
-          "evidence": [
-            "tests/acceptance/properties/review-request.test.mjs#the empty tree hash is refused as a review base"
-          ]
-        },
-        {
-          "id": "review-initial-commit-e2e",
-          "lane": "keyless-e2e",
-          "env": "default-uninitialized",
-          "description": "真实宿主在未初始化目录完成首次使用并建立第一个提交后，主题克隆该提交并以空树 baseCommit 请求评审；工具返回 review/request-invalid、baseFound:false，且不创建 reviewer（H10）。v0.6/T6 接受空树 base 后删除本行并把同名检查恢复为 passing。同一缺陷的 unit 证据见 review-initial-commit。",
-          "expectedFailure": "baseFound:false",
-          "owner": [
-            "v0.6/T6"
-          ],
-          "source": "homepage",
-          "evidence": [
-            "e2e:first-use#the first commit cannot be reviewed from the empty tree base"
           ]
         }
       ]
@@ -1270,7 +1222,7 @@
         "v0.6/T6"
       ],
       "decisions": [
-        ".agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md",
+        ".agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md",
         ".agents/notes/proposed/architecture/2026-11-30-cross-process-merge-queue.md"
       ],
       "sources": [
@@ -1291,14 +1243,15 @@
           "lane": "unit",
           "env": "default",
           "state": "passing",
-          "description": "主仓库停在 main 或 detached HEAD 时合并被拒绝，main 不被改动。R9 交付时改写（main 改为验收后的合并目标）。",
+          "description": "主仓库不在 main、或工作区不干净时合并被拒绝，main 不变；冲突时合并被 abort，main 不变（T6 把 main 改为验收后的合并目标）。",
           "evidence": [
-            "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+            "tests/domains/isolation/work-item-merge.test.mjs#the merge requires main and refuses a non-main or detached checkout",
+            "tests/domains/isolation/work-item-merge.test.mjs#a dirty repository work tree is refused before the merge"
           ],
           "negativeControl": {
             "kind": "mutation",
-            "description": "受保护分支检查被停用，测试必须看到合并被接受而不是拒绝。",
-            "expectedFailure": "checkout -q main"
+            "description": "合并目标与干净工作树两道前置条件被停用，测试必须看到非 main 检出或脏工作区的合并被接受而不是拒绝。",
+            "expectedFailure": "checkout -q -b feature"
           },
           "source": "plan"
         },
@@ -1339,9 +1292,9 @@
         {
           "id": "merge-conflict-e2e",
           "lane": "keyless-e2e",
-          "env": "e2e-work",
+          "env": "default",
           "state": "passing",
-          "description": "真实宿主在 e2e-work 变体上产生同一行的冲突：评审通过的合并返回 checkout/merge-conflict，clone 与冲突文件保留，main 与集成分支 HEAD 不变，仓库不停在合并中途，工作项仍 reviewing。",
+          "description": "真实宿主在 default 仓库上产生同一行的冲突：评审通过的合并返回 checkout/merge-conflict，clone 与冲突文件保留，main 保持合并开始前的 HEAD，仓库不停在合并中途，工作项仍 reviewing。",
           "evidence": [
             "e2e:merge-conflict#the conflicting merge is refused"
           ],
@@ -1366,7 +1319,7 @@
             "tests/domains/isolation/work-item-merge.test.mjs#a merge takes over the lock of a process killed while holding it",
             "tests/domains/isolation/work-item-merge.test.mjs#a lock record left by an exited process is taken over at once",
             "tests/domains/isolation/work-item-merge.test.mjs#an incomplete lock record is never taken over and is reported without a holder pid",
-            "tests/domains/isolation/work-item-merge.test.mjs#the protected-branch precondition is checked inside the merge lock"
+            "tests/domains/isolation/work-item-merge.test.mjs#the merge-target precondition is checked inside the merge lock"
           ],
           "negativeControl": {
             "kind": "mutation",

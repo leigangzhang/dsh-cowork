@@ -5,9 +5,9 @@
  * factory here, and the runner picks it from that entry: a scenario cannot
  * choose its own repository shape to hide a failure in the default one. The
  * default shape is a real first-use repository — one `main` branch with the
- * first commit, checked out on `main`. `createWorkBranchFixture` is the one
- * deliberate deviation, kept for the merge scenario that needs a non-protected
- * integration target until R9 lands.
+ * first commit, checked out on `main`. Every registered environment keeps that
+ * target: T6 made `main` the one merge target, so no scenario needs a
+ * non-protected branch shape.
  *
  * The tree carries the three files the scenarios touch: README, PLAN for the
  * plan request, and a `.gitignore` that keeps `.dsh-cowork/` out of git.
@@ -119,20 +119,6 @@ export async function createConflictFixture(parent) {
 }
 
 /**
- * The historical e2e-work shape: `main` plus a checked-out non-protected
- * branch. Only the merge scenario registers this environment.
- *
- * @param {string} parent Directory the fixture is created under.
- * @returns {Promise<{path: string, branch: string, mainRef: string, head: string}>}
- */
-export async function createWorkBranchFixture(parent) {
-  const path = await createRepository(parent)
-  const mainRef = git(path, ['rev-parse', 'refs/heads/main'])
-  git(path, ['checkout', '-b', 'e2e-work'])
-  return { path, branch: 'e2e-work', mainRef, head: git(path, ['rev-parse', 'HEAD']) }
-}
-
-/**
  * Every factory an environment may name after `fixture.mjs#`.
  *
  * @type {Map<string, (parent: string) => Promise<object>>}
@@ -142,7 +128,6 @@ export const FIXTURE_FACTORIES = new Map([
   ['createDirtyFixture', createDirtyFixture],
   ['createConflictFixture', createConflictFixture],
   ['createUninitializedFixture', createUninitializedFixture],
-  ['createWorkBranchFixture', createWorkBranchFixture],
 ])
 
 /**

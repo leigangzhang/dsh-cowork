@@ -44,11 +44,7 @@ function gitSync(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
-/**
- * A real temporary repository with one commit on `main` and an `integration`
- * branch checked out: the tool merges into the checked-out branch, and main is
- * protected, so every merge test starts here.
- */
+/** A real temporary repository whose one commit is checked out on `main`. */
 function initGitProject(t) {
   const repo = makeRepo(t)
   gitSync(repo, ['init', '-q'])
@@ -58,7 +54,6 @@ function initGitProject(t) {
   writeFileSync(join(repo, 'app.ts'), 'export const value = 1\n')
   gitSync(repo, ['add', '.gitignore', 'app.ts'])
   gitSync(repo, ['commit', '-q', '-m', 'base'])
-  gitSync(repo, ['checkout', '-q', '-b', 'integration'])
   return { repo, base: gitSync(repo, ['rev-parse', 'HEAD']) }
 }
 
@@ -457,8 +452,7 @@ test('a passed work item merges into the current branch and is torn down', async
   assert.equal(result.cleanup.workspaceId, 'workspace-1')
   assert.equal(result.workItem.status, 'merged')
 
-  // The merge landed on the checked-out branch, not on main.
-  assert.equal(gitSync(repo, ['rev-parse', '--abbrev-ref', 'HEAD']), 'integration')
+  assert.equal(gitSync(repo, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main')
   assert.equal(existsSync(join(repo, 'work.ts')), true)
   assert.throws(() => gitSync(repo, ['rev-parse', '--verify', 'refs/heads/cowork/wi-1']))
 
@@ -517,19 +511,30 @@ test('a dirty work-item clone is refused before the merge', async (t) => {
   assert.equal(existsSync(join(repo, 'work.ts')), false)
 })
 
-test('main and a detached HEAD are protected merge targets', async (t) => {
-  for (const checkout of [['checkout', '-q', 'main'], ['checkout', '-q', '--detach']]) {
-    const { repo } = await seedMergeableProject(t)
+test('the merge requires main and refuses a non-main or detached checkout', async (t) => {
+  for (const checkout of [['checkout', '-q', '-b', 'feature'], ['checkout', '-q', '--detach']]) {
+    const { repo, base } = await seedMergeableProject(t)
     gitSync(repo, checkout)
-    const { deps } = toolDeps()
-    const tools = registerToolSet(deps)
-
-    const result = await tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
-
+    const result = await registerToolSet(toolDeps().deps).merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
     assert.equal(result.ok, false, checkout.join(' '))
-    assert.equal(result.error.code, 'checkout/protected-branch')
+    assert.equal(result.error.code, 'checkout/main-required')
+    assert.equal(result.error.details.requiredBranch, 'main')
+    assert.equal(gitSync(repo, ['rev-parse', 'main']), base, 'main is unchanged')
     assert.equal(existsSync(join(repo, 'work.ts')), false)
   }
+})
+
+test('a dirty repository work tree is refused before the merge', async (t) => {
+  const { repo, clone } = await seedMergeableProject(t)
+  const mainBefore = gitSync(repo, ['rev-parse', 'main'])
+  writeFileSync(join(repo, 'app.ts'), 'export const value = 2\n')
+  const result = await registerToolSet(toolDeps().deps).merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo))
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'checkout/dirty')
+  assert.deepEqual(result.error.details.entries, [' M app.ts'])
+  assert.equal(gitSync(repo, ['rev-parse', 'main']), mainBefore, 'main is unchanged')
+  assert.equal(existsSync(join(repo, 'work.ts')), false, 'nothing was merged')
+  assert.equal(existsSync(clone.path), true, 'the clone stays')
 })
 
 test('a conflicting merge keeps the clone and reports the conflict files', async (t) => {
@@ -1170,7 +1175,7 @@ test('an incomplete lock record is never taken over and is reported without a ho
   assert.equal(readFileSync(mergeLockRecord(repo), 'utf8'), '', 'the unproven lock is left for its owner or an operator')
 })
 
-test('the protected-branch precondition is checked inside the merge lock', async (t) => {
+test('the merge-target precondition is checked inside the merge lock', async (t) => {
   const { repo } = await seedMergeableProject(t)
   const mainBefore = gitSync(repo, ['rev-parse', 'main'])
   const { deps } = toolDeps()
@@ -1180,13 +1185,13 @@ test('the protected-branch precondition is checked inside the merge lock', async
   const merge = track(tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo)))
   await pause(200)
   assert.equal(merge.settled, false)
-  // While the merge waits, the repository moves to a protected branch.
-  gitSync(repo, ['checkout', '-q', 'main'])
+  // While the merge waits, the repository leaves main.
+  gitSync(repo, ['checkout', '-q', '-b', 'feature'])
   await holder.finish('release')
   const result = await merge.promise
 
   assert.equal(result.ok, false)
-  assert.equal(result.error.code, 'checkout/protected-branch')
+  assert.equal(result.error.code, 'checkout/main-required')
   assert.equal(gitSync(repo, ['rev-parse', 'main']), mainBefore, 'main is unchanged')
   assert.equal(existsSync(join(repo, 'work.ts')), false)
   assert.equal(existsSync(mergeLockRecord(repo)), false)

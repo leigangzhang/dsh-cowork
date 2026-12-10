@@ -931,7 +931,7 @@ function gitSync(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
-/** A real repository whose `integration` branch is checked out (main is protected). */
+/** A real repository checked out on `main`; the legacy merge targets main. */
 function initLegacyProject(t) {
   const repo = makeRepo(t)
   gitSync(repo, ['init', '-q'])
@@ -941,7 +941,6 @@ function initLegacyProject(t) {
   writeFileSync(join(repo, 'app.ts'), 'export const value = 1\n')
   gitSync(repo, ['add', '.gitignore', 'app.ts'])
   gitSync(repo, ['commit', '-q', '-m', 'base'])
-  gitSync(repo, ['checkout', '-q', '-b', 'integration'])
   return { repo, base: gitSync(repo, ['rev-parse', 'HEAD']) }
 }
 
@@ -1074,7 +1073,7 @@ test('a legacy thread clone with a passed review merges and is torn down', async
   assert.equal(result.thread.checkoutPath, null)
   assert.equal(result.thread.status, 'done')
 
-  assert.equal(gitSync(repo, ['rev-parse', '--abbrev-ref', 'HEAD']), 'integration')
+  assert.equal(gitSync(repo, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main')
   assert.equal(existsSync(join(repo, 'legacy.ts')), true)
   assert.equal(existsSync(clonePath), false)
   assert.throws(() => gitSync(repo, ['rev-parse', '--verify', 'refs/heads/cowork/legacy-1']))
@@ -1104,19 +1103,55 @@ test('a legacy thread without a passed review is refused, with or without a reas
   }
 })
 
-test('a legacy thread clone on main is refused as a protected branch', async (t) => {
+test('a legacy thread merge is refused when the repository is not on main', async (t) => {
   const { repo, base } = initLegacyProject(t)
   const clonePath = makeLegacyClone(repo, 'legacy-1', base)
   await seedLegacyStore(repo, legacyTopic(repo, { legacyCheckoutPath: clonePath }))
-  gitSync(repo, ['checkout', '-q', 'main'])
+  gitSync(repo, ['checkout', '-q', '-b', 'feature'])
   const { deps } = legacyDeps()
 
   const result = await registerMergeTool(deps).execute({ threadId: 'legacy-1' }, toolExec('session-master', repo))
 
   assert.equal(result.ok, false)
-  assert.equal(result.error.code, 'checkout/protected-branch')
-  assert.equal(result.error.details.branch, 'main')
+  assert.equal(result.error.code, 'checkout/main-required')
+  assert.equal(result.error.details.branch, 'feature')
   assert.equal(existsSync(join(repo, 'legacy.ts')), false)
+})
+
+test('a failed repository status probe is reported as checkout/git-failed', async (t) => {
+  const { repo, base } = initLegacyProject(t)
+  const clonePath = makeLegacyClone(repo, 'legacy-1', base)
+  await seedLegacyStore(repo, legacyTopic(repo, { legacyCheckoutPath: clonePath }))
+  const runGit = async (args, cwd) => args[0] === 'status' && args[1] === '--porcelain'
+    ? { code: 128, stdout: '', stderr: 'status refused' }
+    : nodeGitRunner(args, cwd)
+  const { deps } = legacyDeps({ extra: { runGit } })
+
+  const result = await registerMergeTool(deps).execute({ threadId: 'legacy-1' }, toolExec('session-master', repo))
+
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'checkout/git-failed')
+  assert.match(result.error.message, /status refused/)
+  assert.equal(existsSync(join(repo, 'legacy.ts')), false, 'nothing was merged')
+})
+
+test('a conflict whose topic message is refused still reports the conflict', async (t) => {
+  const { repo, base } = initLegacyProject(t)
+  const clonePath = makeLegacyClone(repo, 'legacy-1', base)
+  await seedLegacyStore(repo, legacyTopic(repo, { legacyCheckoutPath: clonePath }))
+  writeFileSync(join(repo, 'legacy.ts'), 'export const legacy = 2\n')
+  gitSync(repo, ['add', 'legacy.ts'])
+  gitSync(repo, ['commit', '-q', '-m', 'conflicting change'])
+  const prompt = async () => ({ accepted: false, requestId: 'prompt-1' })
+  const { deps } = legacyDeps({ extra: { sessionController: { list: async () => ({ items: [] }), prompt } } })
+
+  const result = await registerMergeTool(deps).execute({ threadId: 'legacy-1' }, toolExec('session-master', repo))
+
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'checkout/merge-conflict')
+  assert.equal(result.error.details.status, 'blocked')
+  assert.equal(result.error.details.topicDelivered, false)
+  assert.match(String(result.error.details.topicDeliveryError), /did not accept/)
 })
 
 test('the merge tool is master only', async (t) => {

@@ -83,7 +83,7 @@ export const M10_ERROR_CODES = {
   workItemCreateFailed: 'workitem/create-failed',
   workItemCleanupFailed: 'workitem/cleanup-failed',
   workItemNotReady: 'workitem/not-ready',
-  checkoutProtectedBranch: 'checkout/protected-branch',
+  checkoutMainRequired: 'checkout/main-required',
   checkoutHeadMismatch: 'checkout/head-mismatch',
 } as const
 

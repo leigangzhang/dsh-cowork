@@ -88,6 +88,28 @@ const COMMIT_PATTERN = /^[0-9a-f]{4,64}$/i
 /** Control characters a path must never carry. */
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 
+/**
+ * Git's well-known empty tree id. The first commit of a repository has no
+ * parent commit, so a review of that commit uses this tree as its base; the
+ * tools accept it wherever a base commit is expected (T6, H10).
+ */
+export const EMPTY_TREE_BASE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+/** Shortest prefix accepted for the empty tree id; git treats shorter ones as ambiguous. */
+const EMPTY_TREE_MIN_PREFIX = 7
+
+/**
+ * Whether a review base is the empty tree standing in for the first commit's
+ * parent. The value is untrusted input, so a prefix is matched against the one
+ * known id instead of being resolved as an object.
+ *
+ * @param value A `baseCommit` argument or a stored record's base.
+ * @returns True when {@link EMPTY_TREE_BASE} is exactly that value or a prefix of it.
+ */
+export function isEmptyTreeBase(value: string): boolean {
+  const normalized = value.toLowerCase()
+  return normalized.length >= EMPTY_TREE_MIN_PREFIX && EMPTY_TREE_BASE.startsWith(normalized)
+}
+
 // ---------------------------------------------------------------------------
 // shapes
 // ---------------------------------------------------------------------------

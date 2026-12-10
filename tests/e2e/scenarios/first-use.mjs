@@ -4,10 +4,9 @@
  *
  * The master initializes the project, the panel overview and project status read
  * the new project, and the user then creates the first commit. A routed topic
- * clones that first commit and tries to request a review of it from the empty
- * tree base: the tool refuses the range (`review/request-invalid`,
- * `baseFound:false`) and creates no reviewer (H10). That refusal is current
- * wrong behaviour, recorded as a reproduction, not passing evidence.
+ * clones that first commit and requests a review from the empty tree base; the
+ * request is accepted, the whole first commit is the reviewed range, and a
+ * reviewer session is created (T6, H10).
  */
 
 import { existsSync } from 'node:fs'
@@ -23,7 +22,7 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const INTENT = 'Start a project in an empty directory and review its first commit'
 const BRIEF = 'Wait for the repository, then prepare a work item review.'
 
-/** The two scripted personas; the first-use flow creates no reviewer. */
+/** The scripted personas; the reviewer gets no scripted verdict in this flow. */
 function emptyState() {
   return { workItem: null, reviewArgs: null }
 }
@@ -49,7 +48,7 @@ function topicTurn(state, prompt, toolResults) {
 
 /** The scripted reply for one persona. */
 function scriptedReply(state, role, prompt, toolResults) {
-  if (role === 'reviewer') return text('The first-use scenario expects no reviewer turn.')
+  if (role === 'reviewer') return text('The first-use scenario observes the reviewer session without voting.')
   return role === 'topic' ? topicTurn(state, prompt, toolResults) : masterTurn(prompt, toolResults)
 }
 
@@ -187,7 +186,7 @@ async function assertProjectSurvivesFirstCommit(ctx, masterId, index) {
  * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {object} state Shared work-item facts.
  * @param {string} topicId Topic id.
- * @returns {Promise<object>} The refused tool payload.
+ * @returns {Promise<object>} The accepted tool payload.
  */
 async function reviewFirstCommit(ctx, state, topicId) {
   const created = await ctx.promptForTool(topicId, 'Call cowork_work_item_create exactly once with no arguments.', 'cowork_work_item_create')
@@ -213,60 +212,47 @@ async function reviewFirstCommit(ctx, state, topicId) {
     topicId,
     `Call cowork_review_request exactly once with these arguments (JSON): ${JSON.stringify(state.reviewArgs)}`,
     'cowork_review_request',
-    { acceptError: true, expectOk: false },
   )
 }
 
-/** The predicates the refused empty-tree range satisfies (H10). */
-function refusalPredicates(payload) {
-  const error = payload?.error
+/** The predicates the accepted empty-tree range satisfies. */
+function acceptancePredicates(payload) {
+  const changedPaths = Array.isArray(payload?.changedPaths) ? payload.changedPaths : []
   return [
-    payload?.ok === false,
-    error?.code === 'review/request-invalid',
-    error?.details?.baseFound === false,
-    error?.details?.headFound === true,
-  ]
-}
-
-/** The predicates that prove the refused range created no reviewer and no file. */
-function refusalSideEffectPredicates(ctx, reviews) {
-  return [
-    ctx.model.calls.filter((call) => call.role === 'reviewer').length === 0,
-    reviews.length === 0,
+    payload?.ok === true,
+    payload?.status === 'pending',
+    payload?.baseCommit === EMPTY_TREE,
+    changedPaths.includes('README.md'),
+    payload?.changedPathsTotal === 3,
+    typeof payload?.reviewerSessionId === 'string' && payload.reviewerSessionId !== '',
   ]
 }
 
 /**
- * Assert the empty-tree base is refused and leaves no request or reviewer.
+ * Assert the empty-tree base is accepted and leaves one pending request.
  *
  * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
- * @param {object} refused Refused tool payload.
+ * @param {object} accepted Accepted tool payload.
  * @param {string} topicId Topic id.
  * @returns {Promise<void>}
  */
-async function assertFirstCommitRefused(ctx, refused, topicId) {
-  const error = refused.payload?.error
+async function assertFirstCommitAccepted(ctx, accepted, topicId) {
+  const payload = accepted.payload
   ctx.check(
-    'the first commit cannot be reviewed from the empty tree base',
-    refusalPredicates(refused.payload).every(Boolean),
-    `code=${String(error?.code)}; baseFound:${String(error?.details?.baseFound)}; headFound:${String(error?.details?.headFound)}`,
+    'the first commit is reviewed from the empty tree base',
+    acceptancePredicates(payload).every(Boolean),
+    `status=${String(payload?.status)}; base=${String(payload?.baseCommit)}; changed=${String(payload?.changedPathsTotal)}; reviewer=${String(payload?.reviewerSessionId)}`,
   )
   const reviews = await ctx.reviews()
-  const sideEffects = refusalSideEffectPredicates(ctx, reviews)
-  ctx.check(
-    'the refused first-commit review creates no reviewer',
-    sideEffects[0],
-    `reviewer turns=${String(ctx.model.calls.filter((call) => call.role === 'reviewer').length)}`,
-  )
-  ctx.check('the refused first-commit review writes no request file', sideEffects[1], `review files=${String(reviews.length)}`)
+  ctx.check('the first-commit review writes one request file', reviews.length === 1, `review files=${String(reviews.length)}`)
   const topic = (await ctx.index())?.topics.find((entry) => entry.topicId === topicId)
-  const unblocked = [
-    topic?.reviewStatus !== 'pending',
-    topic?.awaitingReview === false,
+  const pending = [
+    topic?.reviewStatus === 'pending',
+    topic?.awaitingReview === true,
   ]
   ctx.check(
-    'the refused first-commit review leaves the topic unblocked',
-    unblocked.every(Boolean),
+    'the first-commit review leaves the topic awaiting the verdict',
+    pending.every(Boolean),
     `reviewStatus=${String(topic?.reviewStatus)} awaitingReview=${String(topic?.awaitingReview)}`,
   )
 }
@@ -294,6 +280,6 @@ export async function runFirstUse(ctx) {
     ctx.model.calls.find((call) => call.sessionId === topicId && call.role === 'topic'))
   await ctx.client.waitIdle(topicId, {})
 
-  const refused = await reviewFirstCommit(ctx, state, topicId)
-  await assertFirstCommitRefused(ctx, refused, topicId)
+  const accepted = await reviewFirstCommit(ctx, state, topicId)
+  await assertFirstCommitAccepted(ctx, accepted, topicId)
 }

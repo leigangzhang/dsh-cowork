@@ -5,9 +5,9 @@
  * Both keep their business rules in the domain modules (`src/domains/isolation/work-item.ts`,
  * `src/domains/isolation/checkout.ts`, `src/domains/review/review-request.ts`) and this file only orchestrates:
  * role gates, the canonical index reads/writes, the review request lookup, the
- * cross-process merge lock, and the after-merge teardown. The merge never moves
- * the repository branch: it merges into whatever branch is checked out, and the
- * protected default branches are refused so `main`/`master` stay human-owned.
+ * cross-process merge lock, and the after-merge teardown. The merge target is
+ * `main`, and only a passed review of the current head may move it: the plugin
+ * never commits directly to `main` and refuses any other merge target (T6, R9).
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir } from 'node:fs/promises'
@@ -17,6 +17,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { buildActivityEvent } from '../store/activity.js'
 import { DIR_MODE, readTextIfPresent } from '../store/atomic-json.js'
+import { attemptDelivery } from '../domains/notices/delivery.js'
 import {
   CHECKOUT_ERROR,
   DEFAULT_MERGE_LOCK_WAIT_MS,
@@ -34,6 +35,7 @@ import {
 } from '../domains/isolation/checkout-teardown.js'
 import {
   checkLegacyThreadMerge,
+  isEmptyTreeBase,
   mergeGate,
   parseReviewRequestRecord,
   reviewRequestFileName,
@@ -58,12 +60,16 @@ import type { ToolFailure } from '../platform/tool-model.js'
 import { captureWorkItemHead, createWorkItem, markWorkItem, workItemView } from '../domains/isolation/work-item.js'
 import type { WorkItemView } from '../domains/isolation/work-item.js'
 
-/** Branch names the plugin refuses to merge into; closing them is the human's step. */
-const PROTECTED_BRANCHES: readonly string[] = ['main', 'master']
+/** The one branch accepted work may be merged into; it must be checked out. */
+const MERGE_TARGET_BRANCH = 'main'
+/** Repository files the plugin owns; they never make the work tree dirty. */
+const PROJECT_STATE_PATHS = '.dsh-cowork/'
 /** Directory the review request files live in, relative to the repository root. */
 const REVIEWS_RELATIVE_DIR = join('.dsh-cowork', 'reviews')
 /** Most conflict files one merge failure lists; the count is reported beside it. */
 const CONFLICT_FILES_SHOWN = 100
+/** Most dirty entries one refused merge lists. */
+const DIRTY_ENTRIES_SHOWN = 20
 
 /** The git runner one tool call uses (tests inject a fake, production the node runner). */
 type GitDeps = { runGit: GitRunner }
@@ -141,7 +147,7 @@ async function withMergeLock<T>(repoPath: string, waitMs: number, operation: () 
 }
 
 // ---------------------------------------------------------------------------
-// branch protection and review-request lookup
+// merge target and review-request lookup
 // ---------------------------------------------------------------------------
 
 /** Result of reading the repository's checked-out branch. */
@@ -160,14 +166,69 @@ async function currentBranch(deps: GitDeps, repoPath: string): Promise<BranchPro
   return { branch: branch === '' || branch === 'HEAD' ? null : branch, error: null }
 }
 
-/** The refusal that keeps `main`/`master` (and a detached HEAD) human-owned. */
-function protectedBranchFailure(repoPath: string, branch: string | null): ToolFailure {
+/** The refusal when the repository is not checked out on the merge target. */
+function mergeTargetFailure(repoPath: string, branch: string | null): ToolFailure {
+  const where = branch === null ? 'on a detached or unknown HEAD' : `checked out on ${branch}`
   return failure(
-    M10_ERROR_CODES.checkoutProtectedBranch,
-    `refusing to merge into ${branch === null ? 'a detached or unknown branch' : `the protected branch ${branch}`} of ${repoPath}; `
-      + 'check out the integration branch first — the plugin never moves main/master, a human closes it',
-    { repoPath, branch },
+    M10_ERROR_CODES.checkoutMainRequired,
+    `refusing to merge in ${repoPath}: the repository is ${where}, not on ${MERGE_TARGET_BRANCH}; `
+      + `check out ${MERGE_TARGET_BRANCH} — the plugin merges accepted work into ${MERGE_TARGET_BRANCH} only`,
+    { repoPath, branch, requiredBranch: MERGE_TARGET_BRANCH },
   )
+}
+
+/** Result of reading the repository's own work tree state. */
+interface RepositoryProbe {
+  clean: boolean
+  entries: string[]
+  error: string | null
+}
+
+/**
+ * The repository work tree state, ignoring the plugin's own `.dsh-cowork/`
+ * state. An uncommitted change anywhere else would be carried into the merge
+ * commit or block it, so the merge refuses before any git write.
+ *
+ * @param deps The git runner for this call.
+ * @param repoPath Repository root.
+ * @returns The dirty entries (bounded), or why git could not report them.
+ */
+async function repositoryState(deps: GitDeps, repoPath: string): Promise<RepositoryProbe> {
+  const args = ['status', '--porcelain', '--', '.', `:(exclude)${PROJECT_STATE_PATHS}`]
+  const result = await deps.runGit(args, repoPath)
+  if (result.code !== 0) {
+    return {
+      clean: false,
+      entries: [],
+      error: result.stderr.trim() === '' ? `exit ${result.code}` : result.stderr.trim(),
+    }
+  }
+  const entries = result.stdout
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '')
+  return { clean: entries.length === 0, entries: entries.slice(0, DIRTY_ENTRIES_SHOWN), error: null }
+}
+
+/** The refusal when the repository work tree is not clean. */
+function repositoryDirtyFailure(repoPath: string, entries: readonly string[]): ToolFailure {
+  return failure(
+    CHECKOUT_ERROR.dirty,
+    `the repository work tree of ${repoPath} has uncommitted changes; commit or discard them before merging into ${MERGE_TARGET_BRANCH}`,
+    { repoPath, entries },
+  )
+}
+
+/**
+ * The message sent back to the topic after an aborted conflicting merge: the
+ * conflict files it must resolve in its clone before requesting another review.
+ */
+function mergeConflictMessage(details: Record<string, unknown>): string {
+  const workItemId = typeof details.workItemId === 'string' ? details.workItemId : 'the work item'
+  const files = Array.isArray(details.conflictFiles) ? details.conflictFiles.map(String) : []
+  const total = typeof details.conflictFilesTotal === 'number' ? details.conflictFilesTotal : files.length
+  return `Merging ${workItemId} into ${MERGE_TARGET_BRANCH} conflicted in ${total} file(s): ${files.join(', ')}. `
+    + `${MERGE_TARGET_BRANCH} did not change. Resolve the conflict in your clone, commit, and request another review.`
 }
 
 /**
@@ -343,6 +404,30 @@ interface WorkItemMergeInput {
   message: string | null
 }
 
+/** Whether the reviewed base is an ancestor of the head, or why git failed. */
+type AncestryProbe =
+  | { ok: true }
+  | { ok: false; exitCode: number; detail: string }
+
+/**
+ * Ask git whether the reviewed base is an ancestor of the head. The empty tree
+ * stands in for the parent of a repository's first commit: it cannot be
+ * resolved by `merge-base`, and it is an ancestor of every commit.
+ */
+async function reviewedBaseAncestry(
+  gitDeps: GitDeps,
+  baseCommit: string,
+  headCommit: string,
+  cwd: string,
+): Promise<AncestryProbe> {
+  if (isEmptyTreeBase(baseCommit)) return { ok: true }
+  const result = await gitDeps.runGit(['merge-base', '--is-ancestor', baseCommit, headCommit], cwd)
+  if (result.code === 0) return { ok: true }
+  if (result.code === 1) return { ok: false, exitCode: 1, detail: '' }
+  return { ok: false, exitCode: result.code, detail: result.stderr.trim() || `exit ${result.code}` }
+}
+
+
 /** Merge one work item and report either the merge or a stable refusal. */
 async function mergeWorkItem(input: WorkItemMergeInput): Promise<{ ok: true } & Record<string, unknown> | ToolFailure> {
   const { opened, deps, gitDeps, workItemId, message } = input
@@ -416,21 +501,20 @@ async function mergeWorkItem(input: WorkItemMergeInput): Promise<{ ok: true } & 
 
   // The ancestry check runs in the clone: the reviewed head may not exist in the
   // repository yet (the merge fetches the branch), so only the clone knows both.
-  const ancestor = await gitDeps.runGit(
-    ['merge-base', '--is-ancestor', sameHead.baseCommit, headCommit],
-    workItem.path,
-  )
-  if (ancestor.code !== 0 && ancestor.code !== 1) {
+  // The empty tree stands in for the parent of a repository's first commit, so
+  // it is an ancestor of every commit and cannot be resolved by merge-base.
+  const ancestor = await reviewedBaseAncestry(gitDeps, sameHead.baseCommit, headCommit, workItem.path)
+  if (!ancestor.ok && ancestor.exitCode !== 1) {
     return failure(
       ERROR_CODES.checkoutGitFailed,
-      `git merge-base --is-ancestor failed in ${workItem.path}: ${ancestor.stderr.trim() || `exit ${ancestor.code}`}`,
-      { workItemId, exitCode: ancestor.code },
+      `git merge-base --is-ancestor failed in ${workItem.path}: ${ancestor.detail}`,
+      { workItemId, exitCode: ancestor.exitCode },
     )
   }
   const gate = mergeGate({
     request: sameHead,
     headCommit,
-    baseIsAncestor: ancestor.code === 0,
+    baseIsAncestor: ancestor.ok,
     workItemStatus: workItem.status,
     workTreeClean: !inspected.dirty,
   })
@@ -450,6 +534,7 @@ async function mergeWorkItem(input: WorkItemMergeInput): Promise<{ ok: true } & 
       return failure(merged.code, merged.message, {
         ...merged.details,
         workItemId,
+        topicId: workItem.topicId,
         status: workItem.status,
         conflictFiles: files.slice(0, CONFLICT_FILES_SHOWN),
         conflictFilesTotal: files.length,
@@ -569,6 +654,8 @@ async function mergeLegacyThread(input: {
       return failure(merged.code, merged.message, {
         ...merged.details,
         threadId,
+        // The legacy thread id is the v2 topic session id.
+        topicId: threadId,
         status: 'blocked',
         thread: statusUpdate.thread === null ? null : threadView(statusUpdate.thread),
         ...(statusUpdate.error === null ? {} : { statusUpdateError: statusUpdate.error }),
@@ -602,6 +689,31 @@ async function mergeLegacyThread(input: {
 }
 
 /**
+ * After an aborted conflicting merge, hand the conflict files back to the
+ * topic that owns the work item. Best effort: the conflict is the real answer,
+ * so a refused prompt is reported beside it (`topicDelivered:false`) instead of
+ * replacing it, and a topic that cannot be found is not an error.
+ */
+async function notifyMergeConflict(
+  opened: ProjectRuntime,
+  result: ({ ok: true } & Record<string, unknown>) | ToolFailure,
+): Promise<({ ok: true } & Record<string, unknown>) | ToolFailure> {
+  if (!isFailure(result) || result.error.code !== CHECKOUT_ERROR.mergeConflict) return result
+  const details = (result.error.details ?? {}) as Record<string, unknown>
+  const topicId = typeof details.topicId === 'string' ? details.topicId : null
+  if (topicId === null) return result
+  const wake = await attemptDelivery(async () => {
+    const prompted = await opened.slice.promptSession(topicId, mergeConflictMessage(details))
+    if (!prompted.accepted) throw new Error('the host did not accept the merge-conflict message')
+  })
+  return failure(result.error.code, result.error.message, {
+    ...details,
+    topicDelivered: wake.delivered,
+    topicDeliveryError: wake.delivered ? null : wake.error,
+  })
+}
+
+/**
  * Register `cowork_checkout_merge` (master only): the M10 work-item merge with
  * the deprecated thread clone as a compatibility alias. `workItemId` wins when
  * both are passed; `allowUnreviewed`/`overrideReason` no longer exist — a merge
@@ -615,7 +727,7 @@ export function registerCheckoutTools(ctx: unknown, deps: CheckoutToolDeps): Arr
   disposers.push(host.tools.register(defineTool({
     name: 'cowork_checkout_merge',
     description:
-      'Merge one isolated work item (preferred) or a legacy thread clone into the branch the repository currently has checked out, then tear the clone down. Master only. Requires a passed review of the same head commit; main/master are protected and never moved by the plugin.',
+      'Merge one isolated work item (preferred) or a legacy thread clone into main, then tear the clone down. Master only. Requires a passed review of the same head commit, a clean main checkout, and a passed merge gate; the plugin never commits directly to main.',
     parameters: {
       workItemId: { type: 'string', description: 'Work item to merge. Preferred; when both ids are given this one wins.' },
       threadId: { type: 'string', description: 'Deprecated: the legacy thread clone to merge when no workItemId is given.' },
@@ -642,10 +754,10 @@ export function registerCheckoutTools(ctx: unknown, deps: CheckoutToolDeps): Arr
         }
         const message = trimmedArg(args.message)
 
-        // The protected-branch rule is a property of the tool, not of one path:
-        // the plugin never writes main/master, whichever clone it merges. It is
-        // checked inside the merge lock so the branch cannot change between the
-        // check and the merge through another merge.
+        // The merge preconditions are properties of the tool, not of one path,
+        // and they are checked inside the merge lock so the branch and work
+        // tree cannot change between the check and the merge through another
+        // merge. Accepted work moves main; any other target is refused.
         const result = await withMergeLock(opened.repoPath, deps.mergeLockWaitMs ?? DEFAULT_MERGE_LOCK_WAIT_MS, async () => {
           const probe = await currentBranch(gitDeps, opened.repoPath)
           if (probe.error !== null) {
@@ -655,14 +767,21 @@ export function registerCheckoutTools(ctx: unknown, deps: CheckoutToolDeps): Arr
               { repoPath: opened.repoPath },
             )
           }
-          if (probe.branch === null || PROTECTED_BRANCHES.includes(probe.branch)) {
-            return protectedBranchFailure(opened.repoPath, probe.branch)
+          if (probe.branch !== MERGE_TARGET_BRANCH) return mergeTargetFailure(opened.repoPath, probe.branch)
+          const repository = await repositoryState(gitDeps, opened.repoPath)
+          if (repository.error !== null) {
+            return failure(
+              ERROR_CODES.checkoutGitFailed,
+              `cannot read the work tree state of ${opened.repoPath}: ${repository.error}`,
+              { repoPath: opened.repoPath },
+            )
           }
+          if (!repository.clean) return repositoryDirtyFailure(opened.repoPath, repository.entries)
           return workItemId !== null
             ? mergeWorkItem({ opened, deps, gitDeps, workItemId, message })
             : mergeLegacyThread({ opened, deps, gitDeps, threadId: threadId as string, message })
         })
-        return toJson(result)
+        return toJson(await notifyMergeConflict(opened, result))
       } catch (error) {
         return toJson(mapError(error))
       }

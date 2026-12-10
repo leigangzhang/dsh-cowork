@@ -1,18 +1,14 @@
 /**
- * E2E scenario `merge-conflict`: a reviewed work item conflicts with the
- * integration branch.
+ * E2E scenario `merge-conflict`: a reviewed work item conflicts with main.
  *
- * The fixture is the registered `e2e-work` variant because the merge tool
- * refuses `main` and a real conflict needs a non-protected merge target. The
- * topic creates an isolated work item, the harness commits the same README line
- * on both the clone and the fixture's checked-out branch, the reviewer passes
- * the clone, the topic hands off, and the master's merge must report
- * `checkout/merge-conflict`. The clone is kept, both `main` and the integration
- * branch keep their heads, the repository is clean rather than mid-merge, and
- * the work item stays reviewing.
+ * The topic creates an isolated work item, the harness commits the same README
+ * line on both the clone and `main`, the reviewer passes the clone, the topic
+ * hands off, and the master's merge must report `checkout/merge-conflict`. The
+ * clone is kept, `main` keeps the head it had when the merge started, the
+ * repository is clean rather than mid-merge, and the work item stays reviewing.
  *
- * The fault skips the integration-branch edit so the same merge succeeds; the
- * refusal assertion must then fail (the negative control).
+ * The fault skips the `main` edit so the same merge succeeds; the refusal
+ * assertion must then fail (the negative control).
  */
 
 import {
@@ -30,7 +26,7 @@ export const mergeConflictId = 'merge-conflict'
 export const mergeConflictFaults = ['merge-conflict-e2e']
 
 const FILE_NAME = 'README.md'
-const INTEGRATION_README = '# dsh-cowork E2E fixture (integration branch edit)'
+const CONCURRENT_README = '# dsh-cowork E2E fixture (main side edit)'
 const WORK_ITEM_README = '# dsh-cowork E2E fixture (work item edit)'
 const INTENT = 'Prove the merge conflict keeps the clone and the branch'
 const BRIEF = 'Review the conflicting work item and merge it.'
@@ -46,7 +42,7 @@ function emptyState() {
   return {
     workItem: null,
     reviewedHead: null,
-    integrationHead: null,
+    mainBeforeMerge: null,
     reviewerRequestId: null,
   }
 }
@@ -144,7 +140,7 @@ async function bootProject(ctx) {
 
 /**
  * Create the work item and put the conflicting edits on both sides. The fault
- * skips the integration edit, so the same merge would succeed.
+ * skips the main edit, so the same merge would succeed.
  *
  * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {object} state Shared work-item facts.
@@ -164,11 +160,11 @@ async function prepareConflict(ctx, state, topicId) {
   state.reviewedHead = await commitFile(state.workItem.path, FILE_NAME, WORK_ITEM_README, 'test: edit the work item side')
   ctx.check('the clone moved past its base', state.reviewedHead !== state.workItem.baseCommit, `${state.workItem.baseCommit} -> ${state.reviewedHead}`)
   if (!ctx.fault('merge-conflict-e2e')) {
-    state.integrationHead = await commitFile(ctx.fixture.path, FILE_NAME, INTEGRATION_README, 'test: edit the integration branch side')
+    state.mainBeforeMerge = await commitFile(ctx.fixture.path, FILE_NAME, CONCURRENT_README, 'test: a concurrent change lands on main')
     ctx.check(
-      'the integration branch moved past the clone base',
-      state.integrationHead !== state.workItem.baseCommit,
-      `${state.workItem.baseCommit} -> ${state.integrationHead}`,
+      'main moved past the clone base',
+      state.mainBeforeMerge !== state.workItem.baseCommit,
+      `${state.workItem.baseCommit} -> ${state.mainBeforeMerge}`,
     )
   }
   await ctx.client.waitIdle(topicId, {})
@@ -248,7 +244,7 @@ function assertConflictEnvelope(ctx, payload) {
   ctx.check('the conflict keeps the work item reviewing', conflict?.details?.status === 'reviewing', String(conflict?.details?.status))
 }
 
-/** Assert the clone, both branch refs, and the repository are untouched. */
+/** Assert the clone, the `main` ref, and the repository are untouched. */
 async function assertRepositoryAfterConflict(ctx, state) {
   const cloneEdit = await readText(`${state.workItem.path}/${FILE_NAME}`)
   ctx.check(
@@ -256,17 +252,11 @@ async function assertRepositoryAfterConflict(ctx, state) {
     cloneEdit?.trim() === WORK_ITEM_README,
     cloneEdit === undefined ? 'clone removed' : `clone README=${JSON.stringify(cloneEdit.trim())}`,
   )
-  const integrationHead = readGitHead(ctx.fixture.path)
-  ctx.check(
-    'the integration branch did not move',
-    integrationHead === state.integrationHead,
-    integrationHead === state.integrationHead ? 'branch unchanged' : `${state.integrationHead} -> ${integrationHead}`,
-  )
   const mainHead = readGitHead(ctx.fixture.path, 'refs/heads/main')
   ctx.check(
-    'main did not move',
-    mainHead === ctx.fixture.mainRef,
-    mainHead === ctx.fixture.mainRef ? 'main unchanged' : `${ctx.fixture.mainRef} -> ${mainHead}`,
+    'main did not move during the merge',
+    mainHead === state.mainBeforeMerge,
+    mainHead === state.mainBeforeMerge ? 'main unchanged' : `${state.mainBeforeMerge} -> ${mainHead}`,
   )
   const status = readGitStatus(ctx.fixture.path)
   ctx.check('the project repository is clean after the aborted merge', status === '', status === '' ? 'clean' : status)
@@ -293,6 +283,11 @@ export async function runMergeConflict(ctx) {
   await handoffTopic(ctx, topicId)
   const payload = await mergeAndRefuse(ctx, masterId, state)
   assertConflictEnvelope(ctx, payload)
+  ctx.check(
+    'the conflict files are delivered back to the topic',
+    payload.error?.details?.topicDelivered === true,
+    String(payload.error?.details?.topicDeliveryError),
+  )
   await assertRepositoryAfterConflict(ctx, state)
   await assertIndexAfterConflict(ctx, state)
 }

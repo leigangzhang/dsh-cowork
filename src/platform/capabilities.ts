@@ -23,7 +23,11 @@ export interface Capabilities {
    * woken by a topic report or handoff.
    */
   readonly noticeChannel: boolean
-  /** The plugin may merge accepted work into `main`; false until T6 lands. */
+  /**
+   * The plugin may merge accepted work into `main` under the merge
+   * preconditions (checked-out `main`, clean work tree, reviewed head, passed
+   * gate); false while it refuses every merge into the default branch.
+   */
   readonly mergeToMain: boolean
   /**
    * How a model review starts. `manual`: the topic asks for it with
@@ -41,7 +45,7 @@ export interface Capabilities {
 /** The capabilities of the host this plugin runs on today. */
 export const CAPABILITIES: Capabilities = Object.freeze({
   noticeChannel: false,
-  mergeToMain: false,
+  mergeToMain: true,
   modelReviewer: 'manual',
   queuedPromptCancel: true,
 })
