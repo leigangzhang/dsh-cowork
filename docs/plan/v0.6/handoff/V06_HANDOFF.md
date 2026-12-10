@@ -166,7 +166,7 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 ### T6. R9 阶段 1：合并到 main 与首提交基线
 
 - 目标：允许在前置条件下合并到 `main`，首提交可以请求评审，`merge-on-main` 在 default 环境的 keyless E2E 为 passing。
-- 输入：分支 `agent/v06-t6-merge-to-main`，基于 T2 合并后的 `main`；读计划 §7 T6；`.agents/notes/proposed/architecture/2026-11-30-topic-branch-merge-to-main.md` 第 4 条；lab `src/core/merge-flow.ts`、`src/core/merge-permit.ts`（只读，对照前置条件）；`tests/acceptance/reproductions/` 中 `merge-on-main`、`review-initial-commit` 的复现。
+- 输入：分支 `agent/v06-t6-merge-to-main`，基于 T2 合并后的 `main`；读计划 §7 T6；`.agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md` 第 4 条；lab `src/core/merge-flow.ts`、`src/core/merge-permit.ts`（只读，对照前置条件）；`tests/acceptance/reproductions/` 中 `merge-on-main`、`review-initial-commit` 的复现。
 - 预先授权：通用授权；允许运行 `npm run test:e2e`；允许把 T4 的 `mergeToMain` 改为 true 并重录 transcripts。
 - 完成检查：
   - `npm run gates -- pr --base origin/main` → exit 0。

@@ -43,6 +43,10 @@ const MASTER_STATEMENTS: readonly CapabilityStatement[] = [
   { text: 'Never use dev_* tools, host-management tools, or plugin-management tools from a master session: they change the environment and are not part of cowork work.' },
   { text: 'Call cowork_checkout_merge only when the topic reviewStatus is pass: the plugin refuses an unreviewed range.' },
   { text: 'The plugin never merges into main: a human closes the default branch.', when: { mergeToMain: false } },
+  {
+    text: 'After the user accepts a topic result, merge its reviewed work item into main with cowork_checkout_merge; the repository must be checked out on main and clean, and the plugin refuses any other merge target.',
+    when: { mergeToMain: true },
+  },
   { text: 'Review verdicts still arrive as messages; blocked and progress reports are read with cowork_notices (the topic page is the user-facing view), and do not poll or wait silently. On pass, merge the work item when it has a clone (cowork_checkout_merge) or accept the shared-tree work; on reject, report that the topic is blocked and decide whether to replan. A needs_revision verdict goes back to the topic, which requests its own next review.' },
   {
     text: 'You are not woken when a topic finishes or blocks: tell the user the result will appear in the topic session and the Cowork panel, and never promise to follow up or relay the result later.',

@@ -60,6 +60,15 @@ export const FAULTS = new Map([
     },
   ],
   [
+    'merge-on-main',
+    {
+      id: 'merge-on-main',
+      scenario: 'merge-on-main',
+      check: 'the reviewed work item merges into main',
+      description: 'A conflicting commit lands on main after the review, so the merge is refused with checkout/merge-conflict; the merge assertion must see the refusal and fail.',
+    },
+  ],
+  [
     'review-needs-revision',
     {
       id: 'review-needs-revision',

@@ -21,7 +21,7 @@ Class: architecture
 
 2026-11-30 用户决定：评审属于用户，而不是流程内的自动步骤。具体有两点：
 
-- **A**：主题必须在隔离环境中工作。用户在同日稍后收紧为「所有主题会话都在独立分支上工作，再合并到 `main`」，具体规则见 [R9](../../proposed/architecture/2026-11-30-topic-branch-merge-to-main.md)。
+- **A**：主题必须在隔离环境中工作。用户在同日稍后收紧为「所有主题会话都在独立分支上工作，再合并到 `main`」，具体规则见 [R9](../../implemented/architecture/2026-11-30-topic-branch-merge-to-main.md)。
 - **B**：模型 reviewer 保留，作为用户手动触发的辅助工具。
 
 ## Proposal
@@ -36,7 +36,7 @@ Class: architecture
    - `pass`：写入 `merge-needed`，合并对象是主题分支（见 R9）；
    - `reject`：主题 blocked。
 3. **合并门禁。** `mergeGate` 只承认 `decidedBy: "user"` 的 `pass`。旧请求文件中由模型 reviewer 写入的 `pass` 继续有效，只用于迁移兼容。
-4. **工作区规则（决定 A，2026-11-30 收紧）。** 所有主题都在自己的分支上工作，以主题分支为单位提交验收，合并目标是 `main`。这些规则由 [主题分支提案（R9）](../../proposed/architecture/2026-11-30-topic-branch-merge-to-main.md) 规定，本提案只负责验收门禁。主仓库上出现的直接改动以 `direct-change` 知会卡片告知用户，只有「已查看」一个动作，不参与门禁。
+4. **工作区规则（决定 A，2026-11-30 收紧）。** 所有主题都在自己的分支上工作，以主题分支为单位提交验收，合并目标是 `main`。这些规则由 [主题分支提案（R9）](../../implemented/architecture/2026-11-30-topic-branch-merge-to-main.md) 规定，本提案只负责验收门禁。主仓库上出现的直接改动以 `direct-change` 知会卡片告知用户，只有「已查看」一个动作，不参与门禁。
 5. **确定性检查作为附件。** 新增项目配置 `Config.review.checks`：一组 `{ id, command: string[], timeoutMs }`，命令只来自配置，永远不来自请求。
    - 插件收到待验收请求后，在 `.dsh-cowork/reviews/<requestId>/checkout`（从 `headCommit` 做 `clone --local`）中运行这些检查，把结果附在卡片上，然后删除这个 checkout。
    - 检查结果不会自动改变请求状态。没有配置检查时跳过这一步。

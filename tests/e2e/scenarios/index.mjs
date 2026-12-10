@@ -19,7 +19,7 @@ import { liveMasterClaimsId, runLiveMasterClaims, liveMasterClaimsTimeoutMs } fr
 import { liveRouteUnrelatedId, runLiveRouteUnrelated, liveRouteUnrelatedTimeoutMs } from './live-route-unrelated.mjs'
 import { masterChainFaults, masterChainId, runMasterChain } from './master-chain.mjs'
 import { mergeConflictFaults, mergeConflictId, runMergeConflict } from './merge-conflict.mjs'
-import { mergeOnMainId, runMergeOnMain } from './merge-on-main.mjs'
+import { mergeOnMainFaults, mergeOnMainId, runMergeOnMain } from './merge-on-main.mjs'
 import { restartReviewPendingId, runRestartReviewPending } from './restart-review-pending.mjs'
 import { reviewAbortFaults, reviewAbortId, runReviewAbort } from './review-abort.mjs'
 import { reviewMergeFaults, reviewMergeId, runReviewMerge } from './review-merge.mjs'
@@ -47,7 +47,7 @@ export const SCENARIOS = new Map([
   [liveRouteUnrelatedId, { id: liveRouteUnrelatedId, run: runLiveRouteUnrelated, timeoutMs: liveRouteUnrelatedTimeoutMs }],
   [masterChainId, { id: masterChainId, run: runMasterChain, faults: masterChainFaults }],
   [mergeConflictId, { id: mergeConflictId, run: runMergeConflict, faults: mergeConflictFaults }],
-  [mergeOnMainId, { id: mergeOnMainId, run: runMergeOnMain }],
+  [mergeOnMainId, { id: mergeOnMainId, run: runMergeOnMain, faults: mergeOnMainFaults }],
   [restartReviewPendingId, { id: restartReviewPendingId, run: runRestartReviewPending }],
   [reviewAbortId, { id: reviewAbortId, run: runReviewAbort, faults: reviewAbortFaults }],
   [reviewMergeId, { id: reviewMergeId, run: runReviewMerge, faults: reviewMergeFaults }],

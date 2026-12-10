@@ -31,6 +31,8 @@ import {
   buildReviewRequestRecord,
   checkPreviousRequest,
   deriveReviewOutcome,
+  EMPTY_TREE_BASE,
+  isEmptyTreeBase,
   parseReviewRequestRecord,
   reviewRequestFileName,
   reviewRequestFilePath,
@@ -108,10 +110,37 @@ type RangeCheck =
   | { ok: false; failure: ToolFailure }
 
 /**
+ * Refuse a base that is not an ancestor of the head, or a git failure while
+ * asking. The empty tree cannot be resolved by `merge-base` and is an ancestor
+ * of every commit, so it never fails this check.
+ */
+async function ancestryFailure(
+  git: GitRunner,
+  path: string,
+  baseCommit: string,
+  headCommit: string,
+): Promise<ToolFailure | null> {
+  if (isEmptyTreeBase(baseCommit)) return null
+  const args = ['merge-base', '--is-ancestor', baseCommit, headCommit]
+  const ancestry = await git(args, path)
+  if (ancestry.code === 0) return null
+  if (ancestry.code === 1) {
+    return failure(
+      M10_ERROR_CODES.reviewBaseNotAncestor,
+      `baseCommit ${baseCommit} is not an ancestor of headCommit ${headCommit}`,
+      { baseCommit, headCommit },
+    )
+  }
+  return gitFailure(args, path, ancestry)
+}
+
+/**
  * The deterministic request checks that need git, run before any session or
  * file exists: the two commits resolve, they differ, base is head's ancestor,
  * the reviewed path is clean, the range has a diff, and a caller-supplied
- * changedPaths agrees with what git derives.
+ * changedPaths agrees with what git derives. The empty tree stands in for the
+ * parent of a repository's first commit: it resolves to no commit, is an
+ * ancestor of every commit, and `git diff` accepts it directly.
  */
 async function checkRequestRange(
   git: GitRunner,
@@ -120,7 +149,8 @@ async function checkRequestRange(
   headInput: string,
   givenChangedPaths: unknown,
 ): Promise<RangeCheck> {
-  const baseCommit = await commitAt(git, path, baseInput)
+  const emptyBase = isEmptyTreeBase(baseInput)
+  const baseCommit = emptyBase ? EMPTY_TREE_BASE : await commitAt(git, path, baseInput)
   const headCommit = await commitAt(git, path, headInput)
   if (baseCommit === null || headCommit === null) {
     return {
@@ -141,19 +171,8 @@ async function checkRequestRange(
       }),
     }
   }
-  const ancestryArgs = ['merge-base', '--is-ancestor', baseCommit, headCommit]
-  const ancestry = await git(ancestryArgs, path)
-  if (ancestry.code === 1) {
-    return {
-      ok: false,
-      failure: failure(
-        M10_ERROR_CODES.reviewBaseNotAncestor,
-        `baseCommit ${baseCommit} is not an ancestor of headCommit ${headCommit}`,
-        { baseCommit, headCommit },
-      ),
-    }
-  }
-  if (ancestry.code !== 0) return { ok: false, failure: gitFailure(ancestryArgs, path, ancestry) }
+  const notAncestor = await ancestryFailure(git, path, baseCommit, headCommit)
+  if (notAncestor !== null) return { ok: false, failure: notAncestor }
 
   const statusArgs = ['status', '--porcelain']
   const status = await git(statusArgs, path)

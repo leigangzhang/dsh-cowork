@@ -4,8 +4,8 @@
  * A topic creates an isolated work item, the harness commits one file into the
  * clone, and the freshly created reviewer session
  * runs its own read-only check and records a pass verdict. The topic then hands
- * off, the master merges the reviewed range, and the scenario asserts the merged
- * work item, the untouched `main` ref and the removed clone.
+ * off, the master merges the reviewed range into `main`, and the scenario
+ * asserts the merged work item, the advanced `main` ref and the removed clone.
  */
 
 import { commitFile, readText, readGitHead } from '../support/fixture.mjs'
@@ -46,9 +46,9 @@ async function waitForPass(ctx, reviewRequestId, topicId, workItem) {
 }
 
 /**
- * Merge the reviewed range and assert the merged work item, the untouched main
- * ref, and the moved integration branch. The negative-control fault lands a
- * conflicting commit on the merge target first.
+ * Merge the reviewed range and assert the merged work item, the advanced `main`
+ * ref, and the removed clone. The negative-control fault lands a conflicting
+ * commit on `main` first.
  *
  * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
@@ -57,7 +57,7 @@ async function waitForPass(ctx, reviewRequestId, topicId, workItem) {
  */
 async function mergeReviewedRange(ctx, masterId, workItem) {
   if (ctx.fault('review-pass')) {
-    await commitFile(ctx.fixture.path, FILE_NAME, 'concurrent merge target change', 'fault: a concurrent change lands on the merge target')
+    await commitFile(ctx.fixture.path, FILE_NAME, 'concurrent merge target change', 'fault: a concurrent change lands on main')
   }
   const mergeAttempt = await ctx.promptForTool(
     masterId,
@@ -70,6 +70,7 @@ async function mergeReviewedRange(ctx, masterId, workItem) {
     mergeAttempt.payload?.ok === true,
     JSON.stringify(mergeAttempt.payload?.error ?? mergeAttempt.payload?.ok),
   )
+  if (mergeAttempt.payload?.ok !== true) return
   const merged = await ctx.waitUntil('the merged work item', async () => {
     const index = await ctx.index()
     const item = index?.workItems.find((entry) => entry.workItemId === workItem.workItemId)
@@ -77,9 +78,8 @@ async function mergeReviewedRange(ctx, masterId, workItem) {
   })
   ctx.check('the work item is merged', merged.status === 'merged', String(merged.status))
   ctx.check('the merged clone was removed', !(await readText(`${workItem.path}/README.md`)), 'clone still present')
-  ctx.check('the merged file is on the integration branch', (await ctx.readText(FILE_NAME))?.trim() === FILE_CONTENT, 'missing')
-  ctx.check('main did not move', readGitHead(ctx.fixture.path, 'refs/heads/main') === ctx.fixture.mainRef, 'main moved')
-  ctx.check('the integration branch moved', readGitHead(ctx.fixture.path) !== ctx.fixture.head, 'branch did not move')
+  ctx.check('the merged file is on main', (await ctx.readText(FILE_NAME))?.trim() === FILE_CONTENT, 'missing')
+  ctx.check('main moved to the merge commit', readGitHead(ctx.fixture.path) !== ctx.fixture.head, 'main did not move')
 }
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */

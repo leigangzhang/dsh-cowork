@@ -144,7 +144,7 @@ const personaOf = (definitions, id) =>
 test('the capability list records the current host facts', () => {
   assert.deepEqual({ ...CAPABILITIES }, {
     noticeChannel: false,
-    mergeToMain: false,
+    mergeToMain: true,
     modelReviewer: 'manual',
     queuedPromptCancel: true,
   })
@@ -239,6 +239,8 @@ test('the master persona follows the notice channel and points at the status sec
   assert.match(quiet, /cowork:status/)
   assert.match(persona({ ...CAPABILITIES, mergeToMain: false }), /never merges into main/)
   assert.doesNotMatch(persona({ ...CAPABILITIES, mergeToMain: true }), /never merges into main/)
+  assert.match(persona({ ...CAPABILITIES, mergeToMain: true }), /merge its reviewed work item into main/)
+  assert.doesNotMatch(persona({ ...CAPABILITIES, mergeToMain: false }), /merge its reviewed work item into main/)
 })
 
 test('the topic persona reports progress and handoff through one entry each', () => {

@@ -1298,7 +1298,7 @@
       "id": "review-pass",
       "invariant": "INV-FLOW-1",
       "lane": "keyless-e2e",
-      "env": "e2e-work",
+      "env": "default",
       "status": "passing",
       "evidence": [
         "e2e:review-merge#the reviewed range merged"
@@ -1558,11 +1558,12 @@
       "env": "default",
       "status": "passing",
       "evidence": [
-        "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
+        "tests/domains/isolation/work-item-merge.test.mjs#the merge requires main and refuses a non-main or detached checkout",
+        "tests/domains/isolation/work-item-merge.test.mjs#a dirty repository work tree is refused before the merge"
       ],
       "negativeControl": {
         "kind": "mutation",
-        "expectedFailure": "checkout -q main",
+        "expectedFailure": "checkout -q -b feature",
         "passed": true,
         "evidence": "tests/acceptance/negative/merge-protected.test.mjs exited 0 and printed the fragment"
       }
@@ -1605,7 +1606,7 @@
       "id": "merge-conflict-e2e",
       "invariant": "INV-SAFE-1",
       "lane": "keyless-e2e",
-      "env": "e2e-work",
+      "env": "default",
       "status": "passing",
       "evidence": [
         "e2e:merge-conflict#the conflicting merge is refused"
@@ -1630,7 +1631,7 @@
         "tests/domains/isolation/work-item-merge.test.mjs#a merge takes over the lock of a process killed while holding it",
         "tests/domains/isolation/work-item-merge.test.mjs#a lock record left by an exited process is taken over at once",
         "tests/domains/isolation/work-item-merge.test.mjs#an incomplete lock record is never taken over and is reported without a holder pid",
-        "tests/domains/isolation/work-item-merge.test.mjs#the protected-branch precondition is checked inside the merge lock"
+        "tests/domains/isolation/work-item-merge.test.mjs#the merge-target precondition is checked inside the merge lock"
       ],
       "negativeControl": {
         "kind": "mutation",
@@ -1802,35 +1803,25 @@
         "passed": true,
         "evidence": "EXPECTED-FAILURE progress-rows-per-delivery: measured 2 over target 1 (exit 1)"
       }
-    }
-  ],
-  "reproductions": [
-    {
-      "id": "merge-main-refused",
-      "invariant": "INV-FLOW-1",
-      "lane": "unit",
-      "env": "default",
-      "evidence": [
-        "tests/domains/isolation/work-item-merge.test.mjs#main and a detached HEAD are protected merge targets"
-      ],
-      "expectedFailure": "checkout/protected-branch",
-      "passed": true,
-      "matched": true,
-      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
     },
     {
       "id": "merge-on-main",
       "invariant": "INV-FLOW-1",
       "lane": "keyless-e2e",
       "env": "default",
+      "status": "passing",
       "evidence": [
-        "e2e:merge-on-main#merge into main is refused and main does not move"
+        "e2e:merge-on-main#the reviewed work item merges into main"
       ],
-      "expectedFailure": "checkout/protected-branch",
-      "passed": true,
-      "matched": true,
-      "detail": "the scenario passes and the cited check captured the failure fragment"
-    },
+      "negativeControl": {
+        "kind": "fault",
+        "expectedFailure": "the reviewed work item merges into main",
+        "passed": true,
+        "evidence": "node scripts/evidence/e2e.mjs --fault merge-on-main exited non-zero and named the check"
+      }
+    }
+  ],
+  "reproductions": [
     {
       "id": "review-shared-tree",
       "invariant": "INV-FLOW-1",
@@ -1843,32 +1834,6 @@
       "passed": true,
       "matched": true,
       "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
-    },
-    {
-      "id": "review-initial-commit",
-      "invariant": "INV-FLOW-1",
-      "lane": "unit",
-      "env": "default",
-      "evidence": [
-        "tests/acceptance/properties/review-request.test.mjs#the empty tree hash is refused as a review base"
-      ],
-      "expectedFailure": "baseFound:false",
-      "passed": true,
-      "matched": true,
-      "detail": "1 evidence test(s) pass and the assertion text contains the fragment"
-    },
-    {
-      "id": "review-initial-commit-e2e",
-      "invariant": "INV-FLOW-1",
-      "lane": "keyless-e2e",
-      "env": "default-uninitialized",
-      "evidence": [
-        "e2e:first-use#the first commit cannot be reviewed from the empty tree base"
-      ],
-      "expectedFailure": "baseFound:false",
-      "passed": true,
-      "matched": true,
-      "detail": "the scenario passes and the cited check captured the failure fragment"
     },
     {
       "id": "restart-review-pending",

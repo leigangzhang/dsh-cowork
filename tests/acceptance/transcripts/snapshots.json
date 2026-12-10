@@ -1,15 +1,15 @@
 {
   "formatVersion": 1,
-  "decision": ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
-  "reason": "T4 R12 阶段 1a：预设按能力清单渲染，master 增加 cowork:status 权威状态段，cowork_topic_report 描述随通知能力变化",
-  "updatedAt": "2026-12-09T17:41:27.006Z",
+  "decision": ".agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md",
+  "reason": "T6 R9 阶段 1：mergeToMain 翻为 true，master 预设陈述合并到 main 的前置条件，cowork_checkout_merge 描述改为 main 唯一目标",
+  "updatedAt": "2026-12-10T05:24:42.049Z",
   "dshVersion": "0.2.1-rc.2",
   "pluginVersion": "0.2.1",
   "presets": {
     "cowork-master": {
       "role": "master",
-      "promptSha256": "dadcbafa4621b9fa68e2f4f4072f69ccad578814eeafff437a748d950af2d99e",
-      "promptLength": 4703,
+      "promptSha256": "59a10250fe6ec05f3b5e20b6418584d8ab722b74857c7fa34af2b684323b262d",
+      "promptLength": 4840,
       "tools": [
         {
           "name": "ask_user_question",

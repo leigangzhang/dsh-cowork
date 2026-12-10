@@ -559,7 +559,7 @@ test('M10.1 adds every M10 wire code in one table', () => {
     workItemCreateFailed: 'workitem/create-failed',
     workItemCleanupFailed: 'workitem/cleanup-failed',
     workItemNotReady: 'workitem/not-ready',
-    checkoutProtectedBranch: 'checkout/protected-branch',
+    checkoutMainRequired: 'checkout/main-required',
     checkoutHeadMismatch: 'checkout/head-mismatch',
   })
   // Every code this module can return is in a central table: the M10 one, or

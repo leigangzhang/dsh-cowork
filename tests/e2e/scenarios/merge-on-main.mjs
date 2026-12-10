@@ -1,24 +1,31 @@
 /**
- * E2E scenario `merge-on-main`: the accepted work cannot reach `main`.
+ * E2E scenario `merge-on-main`: accepted work reaches `main`.
  *
- * This is a reproduction of current behaviour, not passing evidence. In the
- * default environment the repository is checked out on `main`; a topic commits
- * an isolated work item, an independent reviewer passes it, the topic hands
- * off, and the master's merge is refused because `main` is a protected merge
- * target. `main` and the work item stay where they were. The invariant catalog
- * records this as `INV-FLOW-1`'s `merge-on-main` reproduction; R9 replaces it
- * with a passing check once accepted work has a path into `main`.
+ * In the default environment the repository is checked out on `main`; a topic
+ * commits an isolated work item, an independent reviewer passes it, the topic
+ * hands off, and the master merges the reviewed range. `main` advances by one
+ * `--no-ff` merge commit, the reviewed file is on `main`, the clone is gone,
+ * and the work item is `merged` (T6, `INV-FLOW-1`).
+ *
+ * The fault lands a conflicting edit on `main` after the review: the merge is
+ * refused with `checkout/merge-conflict`, `main` stays where it was, and the
+ * named merge assertion must fail (the negative control).
  */
 
+import { execFileSync } from 'node:child_process'
 import { commitFile, readGitHead, readText } from '../support/fixture.mjs'
 import { text, tool } from '../support/scripted-model.mjs'
 
 export const mergeOnMainId = 'merge-on-main'
 
+/** Faults this scenario can inject at the fixture-repository boundary. */
+export const mergeOnMainFaults = ['merge-on-main']
+
 const FILE_NAME = 'e2e-merge-on-main.txt'
-const FILE_CONTENT = 'reviewed by the keyless E2E lane, still unmergeable'
+const FILE_CONTENT = 'reviewed by the keyless E2E lane and merged into main'
+const CONFLICTING_CONTENT = 'a concurrent change landed on main after the review'
 const REVIEW_SUMMARY = 'The reviewed commit adds the expected E2E file.'
-const INTENT = 'Prove accepted work cannot reach main'
+const INTENT = 'Prove accepted work reaches main'
 
 /** State the scripted turns share; filled by the steps below. */
 function initialScriptState() {
@@ -183,38 +190,62 @@ async function handOff(ctx, topicId) {
   )
 }
 
-/** Attempt the merge from the main checkout and assert the refusal. */
-async function refuseMerge(ctx, masterId, state) {
+/** The `--no-ff` parents of the current `main` head, in `rev-list` order. */
+function mergeParents(repositoryPath) {
+  return execFileSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], {
+    cwd: repositoryPath,
+    encoding: 'utf8',
+  }).trim().split(' ')
+}
+
+/**
+ * Merge the reviewed work from the main checkout. The fault lands a
+ * conflicting edit on `main` first, so the merge is refused and the assertion
+ * must fail.
+ */
+async function mergeReviewedWork(ctx, masterId, state) {
+  if (ctx.fault('merge-on-main')) {
+    await commitFile(ctx.fixture.path, FILE_NAME, CONFLICTING_CONTENT, 'fault: a concurrent change lands on main')
+  }
   const mergeAttempt = await ctx.promptForTool(
     masterId,
     `Call cowork_checkout_merge exactly once with these arguments (JSON): ${JSON.stringify({ workItemId: state.workItem.workItemId })}`,
     'cowork_checkout_merge',
     { expectOk: false, acceptError: true },
   )
-  const refusal = mergeAttempt.payload?.error
   ctx.check(
-    'merge into main is refused and main does not move',
-    mergeAttempt.payload?.ok === false,
-    `${String(refusal?.code)}: ${String(refusal?.message)}`,
+    'the reviewed work item merges into main',
+    mergeAttempt.payload?.ok === true,
+    JSON.stringify(mergeAttempt.payload?.error ?? mergeAttempt.payload?.ok).slice(0, 400),
   )
-  ctx.check('the refusal is the protected-branch rule', refusal?.code === 'checkout/protected-branch', String(refusal?.code))
-  ctx.check('the refusal names main', /protected branch main/.test(String(refusal?.message)), String(refusal?.message))
+  if (mergeAttempt.payload?.ok !== true) return
+  const merged = await ctx.waitUntil('the merged work item', async () => {
+    const index = await ctx.index()
+    const item = index?.workItems.find((entry) => entry.workItemId === state.workItem.workItemId)
+    return item?.status === 'merged' ? item : undefined
+  })
+  ctx.check('the work item is merged', merged.status === 'merged', String(merged.status))
+  ctx.check('the merged clone was removed', !(await readText(`${state.workItem.path}/README.md`)), 'clone still present')
+  ctx.check('the reviewed file is on main', (await ctx.readText(FILE_NAME))?.trim() === FILE_CONTENT, 'missing')
 }
 
-/** The repository, the covered file, and the work item must all be unchanged. */
-async function assertNothingMoved(ctx, state) {
-  const mainUnmoved = readGitHead(ctx.fixture.path, 'refs/heads/main') === ctx.fixture.mainRef
-  ctx.check('main still points at its original commit', mainUnmoved, mainUnmoved ? 'unchanged' : 'main moved')
-  const stillOnMain = readGitHead(ctx.fixture.path) === ctx.fixture.mainRef
-  ctx.check('the repository is still checked out on main', stillOnMain, stillOnMain ? 'main' : 'HEAD moved')
-  const fileOnMain = (await ctx.readText(FILE_NAME)) !== undefined
-  ctx.check('the reviewed file never reached main', !fileOnMain, fileOnMain ? 'the file is on main' : 'absent')
-  const item = (await ctx.index())?.workItems.find((entry) => entry.workItemId === state.workItem.workItemId)
-  ctx.check('the work item is not merged', item?.status === 'reviewing', String(item?.status))
-  const cloneKept = (await readText(`${state.workItem.path}/${FILE_NAME}`))?.trim() === FILE_CONTENT
-  ctx.check('the refused merge keeps the reviewed clone', cloneKept, cloneKept ? 'present' : 'clone removed')
-  const activityTypes = new Set((await ctx.activity()).map((event) => event.type))
-  ctx.check('no merge was recorded', !activityTypes.has('work-item-merged'), [...activityTypes].join(','))
+/** Assert that main advanced by one `--no-ff` merge commit and recorded it. */
+async function assertMainAdvanced(ctx, state) {
+  const head = readGitHead(ctx.fixture.path, 'refs/heads/main')
+  ctx.check(
+    'main advanced past its original commit',
+    head !== ctx.fixture.mainRef,
+    head === ctx.fixture.mainRef ? 'main unchanged' : 'main moved',
+  )
+  const parents = mergeParents(ctx.fixture.path)
+  ctx.check(
+    'main advanced by a --no-ff merge commit',
+    parents.length === 3 && parents[1] === ctx.fixture.mainRef,
+    parents.join(' '),
+  )
+  const mergedEvents = (await ctx.activity())
+    .filter((event) => event.type === 'work-item-merged' && event.details?.workItemId === state.workItem.workItemId)
+  ctx.check('the merge is recorded in the activity', mergedEvents.length === 1, String(mergedEvents.length))
 }
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
@@ -224,6 +255,7 @@ export async function runMergeOnMain(ctx) {
   await createReviewedWorkItem(ctx, topicId, state)
   await passReview(ctx, topicId, state)
   await handOff(ctx, topicId)
-  await refuseMerge(ctx, masterId, state)
-  await assertNothingMoved(ctx, state)
+  await mergeReviewedWork(ctx, masterId, state)
+  if (ctx.fault('merge-on-main')) return
+  await assertMainAdvanced(ctx, state)
 }

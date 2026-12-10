@@ -23,20 +23,10 @@
       ]
     },
     {
-      "id": "e2e-work",
-      "fidelity": "variant",
-      "description": "创建 main 与第一个提交后检出非受保护分支 e2e-work，main 只作为祖先引用。",
-      "reason": "合并工具拒绝把工作项合并进 main 或 detached HEAD，review-merge 场景需要一个非受保护分支作为合并目标。真实仓库停在 main 上，所以这里绿色的合并路径在 default 中不可用（L2）；R9 交付后复核该环境是否还需要。",
-      "fixture": "tests/e2e/support/fixture.mjs#createWorkBranchFixture",
-      "sources": [
-        "tests/e2e/support/fixture.mjs"
-      ]
-    },
-    {
       "id": "unit-integration",
       "fidelity": "test-only",
-      "description": "合并单元测试的临时仓库：main 上一个提交，然后检出 integration 分支作为合并目标。",
-      "reason": "与 e2e-work 同因：main 是受保护的合并目标，合并路径只能在非 main 分支上运行；临时仓库由测试文件自己创建，不是产品环境的入口。",
+      "description": "合并单元测试的临时仓库：main 上一个提交，主仓库检出 main，合并目标是 main。",
+      "reason": "测试自建临时仓库并检出 main；T6 起合并目标只能是 main，不再需要偏离 default 的分支形态。",
       "fixture": "tests/domains/isolation/work-item-merge.test.mjs",
       "sources": [
         "tests/domains/isolation/work-item-merge.test.mjs"

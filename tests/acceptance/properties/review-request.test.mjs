@@ -7,15 +7,16 @@ import { join } from 'node:path'
 import { makeSeedProject, makeTopicFixture, withRepo } from '../../support/inbox-fixtures.mjs'
 
 /**
- * Characterization tests for the review-request lifecycle's current wrong
- * behaviour. H5: a topic commits on the shared working tree, so a review with
- * `workItemId: null` is accepted and there is nothing to merge afterwards.
- * H10: the first commit of a new repository is offered with the empty tree hash
- * as its base and the tool refuses it before any reviewer exists.
+ * Characterization and acceptance tests for the review-request lifecycle.
+ * H5: a topic commits on the shared working tree, so a review with
+ * `workItemId: null` is accepted and there is nothing to merge afterwards —
+ * still a reproduction owned by V0.7 L7. The review of a repository's first
+ * commit takes the empty tree as its base and is accepted (T6, H10).
  *
  * The tool and the store are real; only the host session ports and the clock are
- * replaced. Both cases are registered as reproductions, so a green test is the
- * defect still reproducing.
+ * replaced. The shared-tree case is registered as a reproduction, so a green
+ * test there is the defect still reproducing; the first-commit case is passing
+ * evidence.
  */
 
 const { registerReviewTools } = await import('../../../src/tools/review.ts')
@@ -166,7 +167,7 @@ test('the review request tool accepts a shared work tree without a work item', a
   }, 'cowork-property-review-')
 })
 
-test('the empty tree hash is refused as a review base', async () => {
+test('the empty tree hash is accepted as the review base of the first commit', async () => {
   await withRepo(async (repositoryPath) => {
     initRepository(repositoryPath)
     const headCommit = await commit(repositoryPath, 'README.md', '# first commit', 'init')
@@ -175,12 +176,12 @@ test('the empty tree hash is refused as a review base', async () => {
 
     const result = await request.execute(requestInput(repositoryPath, EMPTY_TREE, headCommit), fakeExec(TOPIC, repositoryPath))
 
-    assert.equal(result.ok, false, 'the first commit cannot be reviewed from the empty tree')
-    assert.equal(result.error.code, 'review/request-invalid', String(result.error.code))
-    assert.equal(result.error.details.baseFound, false, 'baseFound:false names the empty tree base')
-    assert.equal(result.error.details.headFound, true, 'the head commit itself resolves')
-    assert.deepEqual(slice.calls, [], 'a refused range creates no reviewer')
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(result.baseCommit, EMPTY_TREE, 'the empty tree is stored as the base')
+    assert.equal(result.status, 'pending', 'the first commit can be reviewed from the empty tree base')
+    assert.deepEqual(result.changedPaths, ['.gitignore', 'README.md'], 'the whole first commit is the reviewed range')
     const document = await store.readIndexDocument()
-    assert.equal(document.topics[0].awaitingReview, false, 'a refused range leaves the topic unchanged')
+    assert.equal(document.topics[0].awaitingReview, true, 'the topic waits for its first review')
+    assert.deepEqual(slice.calls.map((call) => call.type), ['create', 'prompt'], 'a real reviewer was created and briefed')
   }, 'cowork-property-review-')
 })
