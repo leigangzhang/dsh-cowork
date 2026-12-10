@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import '../support/ts-hook.mjs'
@@ -126,5 +126,54 @@ test('a project without a remote hashes its path as the identity', async () => {
     assert.match(index.projectId, /^[0-9a-f]{16}$|^[A-Za-z0-9._/-]+$/u)
     const dirs = await readdir(join(repoPath, '.dsh-cowork'))
     assert.ok(dirs.includes('index.json'))
+  })
+})
+
+test('initIndex re-checks under the lock and keeps the first concurrent writer', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: () => new Date(CREATED_AT) })
+    const indexFile = join(repoPath, '.dsh-cowork', 'index.json')
+    const realHasIndex = store.hasIndex.bind(store)
+    let calls = 0
+    // The first probe sees no index; the second runs under the writer lock,
+    // where another writer has just committed its own index.
+    store.hasIndex = async () => {
+      calls += 1
+      if (calls === 1) return false
+      if (calls === 2) {
+        await mkdir(join(repoPath, '.dsh-cowork'), { recursive: true })
+        await writeFile(indexFile, `${JSON.stringify({
+          version: 2,
+          projectId: 'p',
+          masterSessionId: 'session-early',
+          createdAt: CREATED_AT,
+          masterFocusTopicId: null,
+          topics: [],
+          workItems: [],
+        })}\n`)
+      }
+      return realHasIndex()
+    }
+
+    const result = await store.initIndex('session-late')
+
+    assert.equal(result.created, false)
+    assert.equal(result.index.masterSessionId, 'session-early')
+    assert.equal((await store.readIndexDocument()).masterSessionId, 'session-early')
+  })
+})
+
+test('a thread added without review fields is written with null, not omitted', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: () => new Date(CREATED_AT) })
+    await store.initIndex('session-master')
+    await store.addThread(thread())
+
+    const onDisk = JSON.parse(await readFile(store.indexFile, 'utf8'))
+    const topic = onDisk.topics[0]
+    for (const field of ['reviewStatus', 'reviewRequestedAt', 'reviewedAt', 'reviewerSessionId', 'latestReviewPath']) {
+      assert.equal(Object.hasOwn(topic, field), true, `${field} must be written`)
+      assert.equal(topic[field], null, field)
+    }
   })
 })

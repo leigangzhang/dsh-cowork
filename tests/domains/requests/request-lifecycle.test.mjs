@@ -13,7 +13,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chmod, unlink } from 'node:fs/promises'
-import { unlinkSync } from 'node:fs'
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   fakeHost,
@@ -594,6 +594,130 @@ test('a mismatched authorization is reported as resolved, not as an internal cod
       service.resolveRequest(resolveInput(repoPath, store, host, { requestId: 'req-2', action: 'allow' })),
       (error) => error.code === 'inbox/request-resolved'
         && /no longer holds authorization req-2/.test(error.message),
+    )
+    assert.deepEqual(host.prompts, [])
+  })
+})
+
+test('a refused prompt on an authorization decision returns the card with its recorded error', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [pendingAuthorization()])
+    await seedRequest(repoPath, store, { kind: 'authorization', payload: { summary: 'may I push?' } })
+    const host = fakeHost({ accepted: false })
+
+    const outcome = await service.resolveRequest(resolveInput(repoPath, store, host, { action: 'allow' }))
+
+    assert.equal(outcome.changed, true)
+    assert.equal(outcome.prompted, false)
+    assert.equal(outcome.promptError, 'the host refused the queue prompt')
+    assert.equal(outcome.record.delivery.lastError, 'the host refused the queue prompt',
+      'the delivered-but-refused authorization card reports its persisted delivery error')
+  })
+})
+
+test('an authorization card deleted while its prompt is delivered still returns the settled card', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [pendingAuthorization()])
+    await seedRequest(repoPath, store, { kind: 'authorization', payload: { summary: 'may I push?' } })
+    const cardPath = join(repoPath, '.dsh-cowork', 'requests', `${REQUEST_ID}.json`)
+    const outcome = await service.resolveRequest(resolveInput(repoPath, store, fakeHost(), {
+      action: 'allow',
+      promptSession: async () => {
+        unlinkSync(cardPath)
+        return { accepted: true }
+      },
+    }))
+
+    assert.equal(outcome.changed, true)
+    assert.notEqual(outcome.record, null, 'a card that vanished before the follow-up read falls back to the settled record')
+    assert.equal(outcome.record.status, 'allowed')
+  })
+})
+
+test('a resolved request deleted while its prompt is delivered still returns the settled card', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic()])
+    await seedRequest(repoPath, store, { kind: 'user-review', payload: { purpose: 'review' } })
+    const cardPath = join(repoPath, '.dsh-cowork', 'requests', `${REQUEST_ID}.json`)
+    const outcome = await service.resolveRequest(resolveInput(repoPath, store, fakeHost(), {
+      action: 'pass',
+      promptSession: async () => {
+        unlinkSync(cardPath)
+        return { accepted: true }
+      },
+    }))
+
+    assert.equal(outcome.changed, true)
+    assert.notEqual(outcome.record, null)
+    assert.equal(outcome.record.status, 'passed')
+  })
+})
+
+test('a request resolved between its read and the locked write replays without a second row or prompt', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [topic()])
+    await seedRequest(repoPath, store, { kind: 'user-review', payload: { purpose: 'review' } })
+    const host = fakeHost()
+    const cardPath = join(repoPath, '.dsh-cowork', 'requests', `${REQUEST_ID}.json`)
+    let rewritten = false
+    // The member guard reads this document between the card read and the locked
+    // write; rewriting the card there is another writer's terminal write landing
+    // in the window that the declined-mutator result has to survive.
+    const document = {
+      get masterSessionId() {
+        if (!rewritten) {
+          rewritten = true
+          const pending = JSON.parse(readFileSync(cardPath, 'utf8'))
+          writeFileSync(cardPath, JSON.stringify(applyResolution(pending, {
+            status: 'passed',
+            resolvedBy: 'user',
+            now: NOW,
+          })))
+        }
+        return MASTER
+      },
+      topics: [topic()],
+    }
+
+    const outcome = await service.resolveRequest(resolveInput(repoPath, store, host, { action: 'pass', document }))
+
+    assert.equal(outcome.changed, false, 'the losing call replays instead of applying again')
+    assert.equal(outcome.prompted, false)
+    assert.equal(outcome.record.status, 'passed')
+    assert.deepEqual(host.prompts, [], 'a replay never wakes the topic a second time')
+    const { events } = await store.readActivity()
+    assert.equal(events.filter((event) => event.type === 'request-resolved').length, 0,
+      'a replay never writes a second resolved row')
+  })
+})
+
+test('a decision refused by the store permission rethrows its own code, not a resolution error', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [pendingAuthorization()], { master: 'session-other' })
+    await seedRequest(repoPath, store, { kind: 'authorization', payload: { summary: 'may I push?' } })
+    const host = fakeHost()
+
+    await assert.rejects(
+      service.resolveRequest(resolveInput(repoPath, store, host, { action: 'allow' })),
+      (error) => error.code === 'authorization/not-allowed',
+    )
+    assert.deepEqual(host.prompts, [])
+  })
+})
+
+test('a store failure that only mimics an authorization code is not mapped to a resolution error', async () => {
+  await withRepo(async (repoPath) => {
+    const store = await seedProject(repoPath, [pendingAuthorization()])
+    await seedRequest(repoPath, store, { kind: 'authorization', payload: { summary: 'may I push?' } })
+    const host = fakeHost()
+    const broken = Object.create(store)
+    broken.readIndexDocument = async () => {
+      throw Object.assign(new Error('index read exploded'), { code: 'authorization/not-found' })
+    }
+
+    await assert.rejects(
+      service.resolveRequest(resolveInput(repoPath, broken, host, { action: 'allow' })),
+      (error) => error.message === 'index read exploded',
     )
     assert.deepEqual(host.prompts, [])
   })

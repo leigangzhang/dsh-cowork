@@ -600,3 +600,24 @@ test('an unknown selected id is rendered by its own id in the prompt', () => {
   }
   assert.match(resolutionPrompt(crafted), /答：ghost/)
 })
+
+test('a free-text-only answer is named once in the reply, without an empty option separator', () => {
+  const question = buildRequestRecord({
+    requestId: 'req-q',
+    projectId: 'example.com/acme/repo',
+    topicId: 'topic-1',
+    kind: 'question',
+    title: 'Inbox backend',
+    payload: questionPayload(),
+    now: NOW,
+  })
+  const answered = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', text: 'hello' }],
+  })
+
+  assert.equal(answered.resolutionMessage, '已回答全部问题。答案：第1题：hello')
+})
+

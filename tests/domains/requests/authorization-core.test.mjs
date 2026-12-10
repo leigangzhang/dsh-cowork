@@ -782,3 +782,48 @@ test('a decision without a requested event never touches the notice channel', as
   assert.deepEqual(updates, [])
   assert.equal(logs.some((line) => line.includes('notice')), false, logs.join('\n'))
 })
+
+test('a recovery whose card is already gone reports not-found instead of a null-card crash', async () => {
+  const requested = {
+    eventId: 'event-requested',
+    time: NOW_ISO,
+    type: 'authorization-requested',
+    topicId: TOPIC,
+    summary: 'asked',
+    details: { topicId: TOPIC, requestId: REQUEST_ID, notice: {} },
+  }
+  const { store, calls } = fakeStore(projectDocument(pendingTopic({
+    authorization: null,
+    blockedReason: 'handoff',
+    blockedFromStatus: 'active',
+  })), { activity: [requested] })
+
+  await assert.rejects(
+    resolveAuthorizationDecision(coreInput(store, { requestCard: fakeCard(null) })),
+    (error) => error instanceof Error
+      && error.code === 'authorization/not-found'
+      && /no pending authorization req-1 on session-topic/.test(error.message),
+  )
+  assert.equal(calls.mutations, 0, 'a missing card never releases the topic')
+})
+
+test('a deny settled through the record API appends the deny action', async () => {
+  const fake = fakeStore(projectDocument())
+
+  const outcome = await settleAuthorizationRequestRecord({
+    store: fake.store,
+    repoPath: '/repo',
+    topicId: TOPIC,
+    requestId: REQUEST_ID,
+    decision: 'deny',
+    now: NOW,
+    promptedAt: null,
+    promptError: null,
+    requestCard: fakeCard(),
+    log: () => {},
+  })
+
+  assert.equal(outcome, 'settled')
+  const settled = fake.activity.find((event) => event.type === 'request-resolved')
+  assert.equal(settled.details.action, 'deny')
+})

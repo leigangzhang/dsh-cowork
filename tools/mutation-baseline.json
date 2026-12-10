@@ -580,6 +580,574 @@
       "reason": "slice(0, limit) returns the whole string when it is at most limit code points, so both clip branches produce the same text",
       "reviewedBy": "m3a-continuation-3",
       "exitWhen": "clip starts appending a cut marker or slicing a different range"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "logical",
+      "fingerprint": "c502dd2c1f0d2238",
+      "reason": "the topic check is re-run by cardStillPending inside the write lock with the same card fields; a fall-through ends in the same authorization/not-found before any write",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the recovery stops re-checking the card topic under the write lock, or a card can change its topicId between the precheck and the lock"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "logical",
+      "fingerprint": "4aac059225d08975",
+      "reason": "the pending-status check is re-run by cardStillPending inside the write lock with the same card fields; a fall-through ends in the same authorization/not-found before any write",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the recovery stops re-checking the card status under the write lock, or a card can revert from a terminal status to pending between the precheck and the lock"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "delete-guard",
+      "fingerprint": "cf4af3cbb0b8f402",
+      "reason": "restoreIndex is only reached while a snapshot exists: the transaction guard checks snapshot !== null and the card-failure call runs after the mutator captured it, so the null-target branch is unreachable",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "restoreIndex gains a call site that can run before mutateIndexDocumentUnlocked assigned the snapshot"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "condition-false",
+      "fingerprint": "f2a303cc9e2f52df",
+      "reason": "restoreIndex is only reached while a snapshot exists: the transaction guard checks snapshot !== null and the card-failure call runs after the mutator captured it, so the null-target branch is unreachable",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "restoreIndex gains a call site that can run before mutateIndexDocumentUnlocked assigned the snapshot"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "logical",
+      "fingerprint": "95a00d2690e06657",
+      "reason": "replacing only the outer || parses as !applied || (next === null && next.status !== status); !applied already covers the replay and conflict paths, and an applied write always returns a record whose status is the requested one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "RequestStore.update starts returning a null or differently-statused record after an applied mutator"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "condition-false",
+      "fingerprint": "4e75cf3e14dc2333",
+      "reason": "resolutionPrompt already answers a record without a resolution block with record.resolutionMessage ?? resolutionMessage(record.status), so driving both ternary branches through it returns the same text",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "resolutionPrompt stops falling back for a record without a resolution block"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "ff3afa7fd040d65b",
+      "reason": "attemptDelivery returns a non-null error string whenever delivered is false, so the fallback message after ?? is never read",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "attemptDelivery can report delivered: false with a null error"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "27fdf85b5dbb77d9",
+      "reason": "truncateSummary returns the empty string for a non-string, so removing the ?? '' fallback for an empty questions list yields the same summary",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "truncateSummary starts stringifying its argument instead of returning '' for a non-string"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "delete-guard",
+      "fingerprint": "e0d7664b16eff66e",
+      "reason": "answerProblems rejects an answer list that does not cover every question, on both build and parse, so a validated record always has a byQuestion entry for every question and the guard is never taken",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a validated record can carry an answers list that omits a question"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-false",
+      "fingerprint": "ab4afd698837d844",
+      "reason": "answerProblems rejects an answer list that does not cover every question, on both build and parse, so a validated record always has a byQuestion entry for every question and the guard is never taken",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a validated record can carry an answers list that omits a question"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "dcbf8d7e523e201e",
+      "reason": "applyResolution validates every answer before the record exists and rejects a selected id that no option names, so the id fallback inside answerSummaryOf is unreachable",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a resolution message can be built from answers that name an option the question does not carry"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-true",
+      "fingerprint": "7384b81a92a76e6d",
+      "reason": "an answer with neither a selection nor free text is refused by answerProblems before a record can be built, so labels and text are never both empty here",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an answer that covers no question can reach answerSummaryOf"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "ff29105cb4a9b2b6",
+      "reason": "an answer with neither a selection nor free text is refused by answerProblems before a record can be built, so labels and text are never both empty here",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an answer that covers no question can reach answerSummaryOf"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-false",
+      "fingerprint": "2b0b2e9cc3537929",
+      "reason": "when extras is empty the false branch joins an empty list onto the headline, so both branches return the identical text",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the empty-extras branch starts adding punctuation or a separator on its own"
+    },
+    {
+      "file": "src/domains/requests/request-schema.ts",
+      "operator": "condition-true",
+      "fingerprint": "c2f8546907c71573",
+      "reason": "with no answers the forced assignment stores undefined, which serializes away and reads back as undefined, so the persisted resolution block is unchanged",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "resolution persistence keeps an own answers property holding undefined, or a reader distinguishes it from a missing one"
+    },
+    {
+      "file": "src/domains/requests/request-lifecycle.ts",
+      "operator": "condition-false",
+      "fingerprint": "62aca44768ea60b6",
+      "reason": "forcing the else branch passes comment: null, which applyResolution and resolutionMessage both treat exactly like an omitted comment, so the written record and reply are unchanged",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a non-string comment starts distinguishing an explicit null from an absent value"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "7769d29234b5d450",
+      "reason": "for a document that passed projectIndexV1Problems the migration only throws MigrationError, so the guard that rethrows other errors cannot see one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "migrateV1ToV2 starts throwing a non-MigrationError for a validated v1 document"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "72c359c1d4157d3c",
+      "reason": "for a document that passed projectIndexV1Problems the migration only throws MigrationError, so the guard that rethrows other errors cannot see one",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "migrateV1ToV2 starts throwing a non-MigrationError for a validated v1 document"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "8f15506cc5777262",
+      "reason": "dropping the pre-lock shortcut only takes the lock, and the under-lock hasIndex re-check returns the same index with created false",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the under-lock re-check starts returning created true or a different index"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "49f3d6bfb758d8fb",
+      "reason": "the writer lock and the atomic writers create the project directory themselves, so this mkdir only repeats an existing directory",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "c7b44b58dfe3d9c2",
+      "reason": "re-binding to the master already recorded writes the same document bytes, so skipping the write is only an optimization",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the write path starts changing a field the shortcut skips"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "8d85519735a22497",
+      "reason": "re-binding to the master already recorded writes the same document bytes, so skipping the write is only an optimization",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the write path starts changing a field the shortcut skips"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "f1dee608d0ac80ce",
+      "reason": "the v2 normalizer fills an omitted review field with null before the document is written or compared, so dropping the ?? null default cannot produce a partial index",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the v2 schema starts keeping an omitted review field undefined"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "3eefed5335da4ec6",
+      "reason": "the v2 normalizer fills an omitted review field with null before the document is written or compared, so dropping the ?? null default cannot produce a partial index",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the v2 schema starts keeping an omitted review field undefined"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "nullish-fallback",
+      "fingerprint": "4e53b12f2678bccb",
+      "reason": "the v2 normalizer fills an omitted review field with null before the document is written or compared, so dropping the ?? null default cannot produce a partial index",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the v2 schema starts keeping an omitted review field undefined"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "b7782050813fd0b0",
+      "reason": "the listed file names are already sorted and encode thread and timestamp in a sortable order, so the id tie-break reproduces the same order for equal timestamps",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the file name stops encoding the thread id and the timestamp in a sortable order"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "d1ce384662837174",
+      "reason": "resolve(repoPath, filePath) returns an absolute filePath unchanged, so forcing the resolve branch keeps the same target",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "path resolution starts rebasing absolute paths"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "d2bd3f118508ccfd",
+      "reason": "the writer lock and the atomic writers create the project directory themselves, so this mkdir only repeats an existing directory",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "c749f984ca92913c",
+      "reason": "the writer lock and the atomic writers create the project directory themselves, so this mkdir only repeats an existing directory",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "361d2101198266d6",
+      "reason": "the directory fsync is crash durability; it has no observable effect on a completed atomic write in a running process",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the store gains a durability or crash-recovery assertion"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "logical",
+      "fingerprint": "e97192204ecce305",
+      "reason": "a cancelled review produces one pending archive per topic, so a failure matching either field matches the same topic's entry",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "one topic can carry two pending reviewer archives"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "08ae7e151cbb90a8",
+      "reason": "an empty remote normalizes to the empty string and the caller falls back to the path hash, so keeping or returning it is the same identity",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an empty remote starts being treated as a usable identity"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "73bc4fb3caebdf2d",
+      "reason": "an empty remote normalizes to the empty string and the caller falls back to the path hash, so keeping or returning it is the same identity",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an empty remote starts being treated as a usable identity"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "eed9c06ca49d15dc",
+      "reason": "an empty remote normalizes to the empty string and the caller falls back to the path hash, so keeping or returning it is the same identity",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an empty remote starts being treated as a usable identity"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "0ece8fbd43976e4c",
+      "reason": "an empty host contributes an empty segment whose leading separator is stripped by the trailing cleanup, so the joined id is identical",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the cleanup stops removing leading separators"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "9461949bc688420c",
+      "reason": "when the start path is a file the walk still reaches its directory on the next iteration, so skipping the step-up only adds one probe",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the walk stops ascending from the start path"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "7c22949e06944930",
+      "reason": "an error the guard would rethrow is raised again by the first read below the same path, so the caller sees the same code",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the walk can proceed successfully after an uninspectable start path"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "3de0f1ee23153cb1",
+      "reason": "an error the guard would rethrow is raised again by the first read below the same path, so the caller sees the same code",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the walk can proceed successfully after an uninspectable start path"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "0bcfd456278d5123",
+      "reason": "when the start path is a file the walk still reaches its directory on the next iteration, so skipping the step-up only adds one probe",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the walk stops ascending from the start path"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "82b462ab741bf228",
+      "reason": "slice(0, cap) over fewer than cap names returns every name, so forcing the slice branch selects the same files",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the cap starts trimming below its bound"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "b10c1bb53704a15b",
+      "reason": "the records arrive in request-id order, so skipping the id tie-break keeps that order for equal timestamps",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "records stop arriving in request-id order"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "logical",
+      "fingerprint": "2ab5819ebb047e87",
+      "reason": "delta is NaN only for an unparseable updatedAt, which requestRecordProblems rejects before a record reaches the sort",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the scan starts sorting records that skipped validation"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "b4300acc9759c1cb",
+      "reason": "the boundary only changes the answer for equal ids, and one directory cannot hold two files for the same request id",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "one directory can hold two files for the same request id"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "a98e17743786cb82",
+      "reason": "the boundary only changes the answer for equal ids, and one directory cannot hold two files for the same request id",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "one directory can hold two files for the same request id"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "ade6be554292f61b",
+      "reason": "the records arrive in request-id order, so skipping the id tie-break keeps that order for equal timestamps",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "records stop arriving in request-id order"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "01dc8d46a8f56e28",
+      "reason": "the records arrive in request-id order, so skipping the id tie-break keeps that order for equal timestamps",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "records stop arriving in request-id order"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "5bccdb69445d4e6b",
+      "reason": "the writer lock and the atomic writers create the project directory themselves, so this mkdir only repeats an existing directory",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "047848b28d8a5628",
+      "reason": "updateUnlocked reads the record through read(), which already rejects an unsafe request id",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "updateUnlocked stops reading through the guarded read"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "82272d95bf3b7e63",
+      "reason": "updateUnlocked reads the record through read(), which already rejects an unsafe request id",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "updateUnlocked stops reading through the guarded read"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "logical",
+      "fingerprint": "4ce8b04c5c0f8827",
+      "reason": "the mutator re-checks the record's topic and status inside the lock, so widening the pre-filter only adds a declined update",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the mutator stops re-checking the record's topic and status"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "22082a5d4e69a1c5",
+      "reason": "readTextIfPresent only throws Error instances from the filesystem, so the non-Error branch of the message keeps the same text",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the read can throw a non-Error"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "36821a8122a9e561",
+      "reason": "a missing file still yields null from read(), and the scan only sees names readdir just returned",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the scan starts reporting a file that vanished between the listing and the read"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "delete-guard",
+      "fingerprint": "9b16acb6813c3f8f",
+      "reason": "a missing file still yields null from read(), and the scan only sees names readdir just returned",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the scan starts reporting a file that vanished between the listing and the read"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "c77c87165d915efe",
+      "reason": "the writer lock and the atomic writers create the project directory themselves, so this mkdir only repeats an existing directory",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "ae30d6eeb8e913a8",
+      "reason": "an upload or an appended log row does not add or remove an artifact directory, so the inventory the cache serves is unchanged",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an upload or a log append starts changing the artifact directory listing"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "77818122fa1e0355",
+      "reason": "any stat error the wider branch swallows is raised again by the directory read on the same path, so listRecords still fails with the same code",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the directory read can succeed after stat failed on the same path"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "cef3798c2ad7674d",
+      "reason": "the scan receives directory entries in name order on the supported filesystems, and the artifact-id tie-break reproduces that order",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the store scans a filesystem that returns directory entries in another order"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "ddcd9b712b0d9ab8",
+      "reason": "the atomic writer creates the missing parent directory itself, so the explicit mkdir repeats it",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "56f036b4a74e41b0",
+      "reason": "slice(-cap) returns the whole list when it holds at most cap rows",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the slice start index stops clamping to the first row"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "97192fc8b78e610f",
+      "reason": "slice(-cap) returns the whole list when it holds at most cap rows",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the slice start index stops clamping to the first row"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "de768d97a98565dd",
+      "reason": "slice(-cap) returns the whole list when it holds at most cap rows",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the slice start index stops clamping to the first row"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "99504d2742938077",
+      "reason": "slice(-cap) returns the whole list when it holds at most cap rows",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the slice start index stops clamping to the first row"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "delete-call",
+      "fingerprint": "3a24381e08088c2b",
+      "reason": "the atomic writer creates the missing parent directory itself, so the explicit mkdir repeats it",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/artifact-store.ts",
+      "operator": "condition-false",
+      "fingerprint": "d8244eb14999af88",
+      "reason": "a blank line reaches parseJson, which returns null for it, and the row is skipped without being pushed",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the row parser starts accepting a blank line"
+    },
+    {
+      "file": "src/store/atomic-json.ts",
+      "operator": "delete-call",
+      "fingerprint": "3fa491fb1d0c3fbb",
+      "reason": "handle.sync is crash durability; a completed atomic write is already visible to readers without it",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a durability or crash-recovery assertion observes the missing fsync"
+    },
+    {
+      "file": "src/store/atomic-json.ts",
+      "operator": "delete-call",
+      "fingerprint": "341b438f34f70007",
+      "reason": "closing the directory handle releases a descriptor; the handle is not read from and no assertion observes the leak",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "a test starts asserting descriptor release"
+    },
+    {
+      "file": "src/store/atomic-json.ts",
+      "operator": "delete-call",
+      "fingerprint": "1c397d2da7d56e20",
+      "reason": "the atomic writer creates the missing parent directory itself, so the explicit mkdir repeats it",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the atomic writer stops creating the missing parent directory"
+    },
+    {
+      "file": "src/store/atomic-json.ts",
+      "operator": "delete-call",
+      "fingerprint": "405c0755056b03fe",
+      "reason": "the directory fsync is crash durability; it has no observable effect on a completed atomic write in a running process",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the store gains a durability or crash-recovery assertion"
+    },
+    {
+      "file": "src/store/inbox.ts",
+      "operator": "delete-guard",
+      "fingerprint": "cde5115a285be802",
+      "reason": "with no pending items the delivery loop does not run and flush returns the same empty result",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "flush starts doing work after the empty check"
+    },
+    {
+      "file": "src/store/inbox.ts",
+      "operator": "condition-false",
+      "fingerprint": "d7dfef33d8651607",
+      "reason": "with no pending items the delivery loop does not run and flush returns the same empty result",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "flush starts doing work after the empty check"
+    },
+    {
+      "file": "src/store/schema.ts",
+      "operator": "comparison-boundary",
+      "fingerprint": "23041b9f0635e3b0",
+      "reason": "the trim loop only enters its body while a bound still exceeds the cap, and at first === events.length both bounds are zero, so the boundary cannot add an iteration",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "an empty stream can make the trim condition true"
     }
   ],
   "floorExceptions": [],
