@@ -174,6 +174,8 @@
 
 **2026-12-10 修订（M5，N6-9）。** timeout 先复核、仍超时才算杀死；下限只由 `--floors-from` 从全量已复核账本生成；按改动门禁对 base 执行棘轮；等价登记带类别。现行规则在 `tests/mutation.md`。
 
+**2026-12-11 修订。** V0.7 L14 会删的文件只测量、不补测试，不计入 G3、M3b 的「全部处理」；见 [V06_HANDOFF §9](handoff/V06_HANDOFF.md)。
+
 ### 4.5 lab 验收与冻结前整改（X0、X1）
 
 **X0 lab 验收与问题收集。** 用户运行 lab demo，审完待 Review 的功能点；需要改后端的问题登记为 lab issue，在 lab 里修完。X0 结束的标志是这批 issue 全部关闭、lab `npm run check` 与 `npm run e2e` 全绿。X0 期间 lab 仍可改功能；X0 结束即停止加新功能（D5）。
@@ -436,9 +438,7 @@ M3a 后先立标准、再复核：M4 把测试规则拆到 `tests/`，M5 统一 
 
 ### M3b. 存活变异处理：其余 domain
 
-- 处理其余 domain 的存活变异，规则同 M3a。
-- 处理完的文件纳入全量门禁的分数下限；它们若被某个 critical / high 不变量的证据执行到，也纳入按改动的阻断。
-- M3b 结束时 §4.4 范围内没有未处理的存活变异。
+处理其余 domain 的存活变异，规则同 M3a；范围与完成检查见 [V06_HANDOFF.md](handoff/V06_HANDOFF.md) 的 M3b 卡。
 
 ### X0. lab 验收与问题收集
 

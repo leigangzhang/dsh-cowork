@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,6 +41,17 @@ test('writeJsonAtomic writes 0600 JSON with one trailing newline', async () => {
     assert.equal(text, '{\n  "version": 2,\n  "topics": []\n}\n')
     assert.equal((await stat(file)).mode & 0o777, FILE_MODE)
     assert.equal((await stat(join(dir, '.dsh-cowork'))).mode & 0o777, DIR_MODE)
+  })
+})
+
+test('writeJsonAtomic releases the descriptor it opens for the directory fsync', { skip: process.platform === 'win32' }, async () => {
+  await withTmp(async (dir) => {
+    const descriptors = () => readdirSync('/dev/fd').length
+    const before = descriptors()
+    for (let index = 0; index < 20; index += 1) await writeJsonAtomic(join(dir, 'counter.json'), index)
+    // Every write fsyncs the parent directory; a handle left open adds one
+    // descriptor per write. Two spare descriptors cover the runner itself.
+    assert.ok(descriptors() - before <= 2, `descriptors grew from ${before} to ${descriptors()}`)
   })
 })
 
