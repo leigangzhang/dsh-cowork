@@ -3,11 +3,13 @@
  * structured exceptions a lowered floor needs, and the invariant-owner file
  * list M3a adds later.
  *
- * `tools/mutation-baseline.json` is committed data; the runner never writes it.
+ * `tools/mutation-baseline.json` is committed data; a run never writes it, and
+ * only `--floors-from <ledger> --write` (`floorsFromLedger`) proposes floors.
  * Three separate verdicts read it: `npm run check` runs the static half
- * (`baselineProblems`), a review or heavy lane can run the ratchet half against
- * a base ref (`ratchetProblems`), and one run's per-file results are judged by
- * `mutationGateProblems`. M2 ships empty `floors`, so both gates report only.
+ * (`baselineProblems`), a changed-line run compares it with its base ref
+ * (`ratchetProblems`), and one run's per-file results are judged by
+ * `mutationGateProblems`. [tests/mutation.md](../../../tests/mutation.md) owns
+ * the rules these functions enforce.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -26,6 +28,16 @@ export const EMPTY_BASELINE = Object.freeze({
 
 /** The exception kinds a lowered floor may declare (M1 §7). */
 export const FLOOR_EXCEPTION_KINDS = Object.freeze(['measurement-noise', 'test-debt'])
+
+/**
+ * The reasons a mutant may be registered equivalent. `unclassified` marks a
+ * registration made before categories existed; a new registration must name a
+ * real category, which `ratchetProblems` enforces against the base.
+ */
+export const EQUIVALENT_CATEGORIES = Object.freeze(['semantic-identity', 'redundant-guard', 'unreachable-branch', 'unclassified'])
+
+/** The category only a pre-existing registration may keep. */
+export const UNCLASSIFIED = 'unclassified'
 
 /** The date shape `updatedAt` must use. */
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u
@@ -175,6 +187,7 @@ function equivalentProblems(label, equivalent, exists) {
     const problems = [
       ...(isText(entry.file) && exists(file) ? [] : [`${label}: equivalent entry names ${file}, which does not exist`]),
       ...registrationIdentityProblems(label, file, entry),
+      ...(EQUIVALENT_CATEGORIES.includes(entry.category) ? [] : [`${label}: equivalent entry for ${file} needs category ${EQUIVALENT_CATEGORIES.join(', ')}`]),
       ...reviewFieldProblems(label, 'equivalent entry', file, entry),
     ]
     const key = `${file}\0${String(entry.operator)}\0${String(entry.fingerprint)}`
@@ -255,7 +268,8 @@ function ownerFileProblems(label, files, exists) {
 
 /**
  * The ratchet problems between a base baseline and the current one: a floor may
- * only rise, and a lowered floor needs a matching structured exception.
+ * only rise, a lowered floor needs a matching structured exception, and an
+ * equivalent registration the base does not have must name a real category.
  *
  * @param {{base: object, head: object, fileExists?: (rel: string) => boolean}} options Comparison.
  * @returns {string[]} One message per illegal change.
@@ -264,10 +278,68 @@ export function ratchetProblems({ base, head, fileExists = () => true }) {
   const baseFloors = base?.floors ?? {}
   const headFloors = head?.floors ?? {}
   const exceptions = Array.isArray(head?.floorExceptions) ? head.floorExceptions : []
-  return Object.entries(baseFloors).flatMap(([file, baseFloor]) => {
+  const floorProblemsList = Object.entries(baseFloors).flatMap(([file, baseFloor]) => {
     if (!fileExists(file)) return []
     return floorChangeProblems({ file, baseFloor, headFloor: headFloors[file], exceptions })
   })
+  return [...floorProblemsList, ...newEquivalentProblems(base, head)]
+}
+
+/** A registration key that ignores everything but the mutant it names. */
+function registrationKey(entry) {
+  return `${String(entry?.file)}\0${String(entry?.operator)}\0${String(entry?.fingerprint)}`
+}
+
+/** The new equivalent registrations that kept the legacy category. */
+function newEquivalentProblems(base, head) {
+  const known = new Set((Array.isArray(base?.equivalent) ? base.equivalent : []).map(registrationKey))
+  return (Array.isArray(head?.equivalent) ? head.equivalent : [])
+    .filter((entry) => entry?.category === UNCLASSIFIED && !known.has(registrationKey(entry)))
+    .map((entry) => `${String(entry.file)}: a new equivalent registration (${String(entry.operator)} ${String(entry.fingerprint)}) needs a category other than ${UNCLASSIFIED}`)
+}
+
+/**
+ * The floors one full-scope ledger supports, merged into the committed ones.
+ *
+ * A floor counts a mutant as detected when it was killed or still timed out
+ * after the recheck, the same rule the run's own score uses. A floor only
+ * rises: a lower ledger value is reported as `kept` and leaves the floor
+ * unchanged, because lowering needs a structured exception a person writes.
+ * A changed-line ledger, or one whose timeouts were not rechecked, is refused.
+ *
+ * @param {{baseline: object, ledger: object}} input Committed baseline and one run ledger.
+ * @returns {{floors: Record<string, object>, changes: Array<{file: string, from: number | null, to: number, kept: boolean}>, problems: string[]}} Merged floors.
+ */
+export function floorsFromLedger({ baseline, ledger }) {
+  const current = isObject(baseline?.floors) ? baseline.floors : {}
+  const problems = ledgerFloorProblems(ledger)
+  if (problems.length > 0) return { floors: current, changes: [], problems }
+  const floors = { ...current }
+  const changes = []
+  for (const [file, row] of Object.entries(ledger.perFile)) {
+    const mutants = row.mutants - row.equivalent
+    const killed = row.killed + row.timeout
+    const next = { score: scoreOf({ mutants, killed }), mutants, killed }
+    const floor = current[file]
+    if (floor === undefined || next.score > floor.score) {
+      floors[file] = next
+      changes.push({ file, from: floor === undefined ? null : floor.score, to: next.score, kept: false })
+    } else if (next.score < floor.score) {
+      changes.push({ file, from: floor.score, to: next.score, kept: true })
+    }
+  }
+  const sorted = Object.fromEntries(Object.entries(floors).sort(([left], [right]) => left.localeCompare(right)))
+  return { floors: sorted, changes, problems: [] }
+}
+
+/** Why one ledger cannot set floors. */
+function ledgerFloorProblems(ledger) {
+  if (!isObject(ledger) || !isObject(ledger.perFile) || !Array.isArray(ledger.mutants)) return ['the ledger needs perFile and mutants']
+  const problems = []
+  if (ledger.mode !== 'files') problems.push('a changed-line ledger scores only the changed lines; set floors from a full-scope run')
+  const unchecked = ledger.mutants.filter((mutant) => mutant.status === 'timeout' && mutant.recheckedFrom === undefined).length
+  if (unchecked > 0) problems.push(`${String(unchecked)} timeout(s) were not rechecked; rerun without --no-recheck`)
+  return problems
 }
 
 /** The illegal-change messages for one file's floor. */

@@ -105,6 +105,20 @@ export function removeProjectCopy(copyRoot) {
 }
 
 /**
+ * One file's text at a git ref, or null when the ref has no such file.
+ *
+ * @param {{cwd: string, ref: string, path: string}} input Repository, ref, and repository-relative path.
+ * @returns {string | null} File text at `ref`.
+ * @throws {Error} When `ref` does not name a commit.
+ */
+export function gitShowText({ cwd, ref, path }) {
+  const commit = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd, stdio: 'ignore' })
+  if (commit.status !== 0) throw new Error(`${ref} does not resolve to a commit`)
+  const shown = spawnSync('git', ['show', `${ref}:${path}`], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return shown.status === 0 ? shown.stdout : null
+}
+
+/**
  * The inclusive new-file line ranges a base ref changed in one file.
  *
  * @param {{cwd: string, base: string, file: string}} options Git query.

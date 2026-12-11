@@ -2,8 +2,8 @@
 /**
  * `npm run test:mutation`: the mutation-testing CLI.
  *
- * M1's decision record owns the engine, the operators, the selection rule, the
- * ledger schema, and the gate table; this file owns only the command line.
+ * [tests/mutation.md](../../tests/mutation.md) owns the scope, statuses, score,
+ * baseline, gates, and ratchet; this file owns only the command line.
  *
  * Usage:
  *   npm run test:mutation                              # full M2 scope
@@ -11,6 +11,8 @@
  *   npm run test:mutation -- --base origin/main         # changed lines only
  *   npm run test:mutation -- --root <lab> --tests 'tests/**'
  *   npm run test:mutation -- --json .dsh-cowork/gates/<run>/mutation.json
+ *   npm run test:mutation -- --concurrency 6 --no-recheck
+ *   npm run test:mutation -- --floors-from .dsh-cowork/mutation/<run-id>.json [--write]
  *
  * Every run writes `.dsh-cowork/mutation/<run-id>.json`. The command exits 0
  * when no file is below its baseline floor (full runs) and no invariant-owner
@@ -19,23 +21,26 @@
  * block.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { floorsFromLedger, readMutationBaseline } from './mutation/baseline.mjs'
 import { DEFAULT_FILE_PATTERNS, DEFAULT_TEST_PATTERNS, runMutation } from './mutation/engine.mjs'
 
 const USAGE = [
   'usage: node scripts/evidence/mutation.mjs [--files <glob>]... [--base <ref>]',
   '                                            [--root <path>] [--tests <glob>]...',
-  '                                            [--json <path>]',
+  '                                            [--json <path>] [--concurrency <n>] [--no-recheck]',
+  '       node scripts/evidence/mutation.mjs --floors-from <ledger> [--write] [--root <path>]',
 ].join('\n')
 
 /**
  * Parse the mutation CLI flags.
  *
  * @param {string[]} argv Arguments after the script path.
- * @returns {{files: string[], tests: string[], base?: string, root?: string, json?: string, help: boolean}} Parsed flags.
+ * @returns {{files: string[], tests: string[], base?: string, root?: string, json?: string, concurrency?: number, recheck: boolean, floorsFrom?: string, write: boolean, help: boolean}} Parsed flags.
+ * @throws {Error} When `--concurrency` is not a positive integer.
  */
 export function parseMutationArgs(argv) {
   const { values } = parseArgs({
@@ -46,11 +51,19 @@ export function parseMutationArgs(argv) {
       root: { type: 'string' },
       tests: { type: 'string', multiple: true },
       json: { type: 'string' },
+      concurrency: { type: 'string' },
+      'no-recheck': { type: 'boolean', default: false },
+      'floors-from': { type: 'string' },
+      write: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
     strict: true,
   })
-  return values
+  const { concurrency, 'no-recheck': noRecheck, 'floors-from': floorsFrom, ...rest } = values
+  const parsed = { ...rest, recheck: !noRecheck, ...(floorsFrom === undefined ? {} : { floorsFrom }) }
+  if (concurrency === undefined) return parsed
+  if (!/^[1-9]\d*$/u.test(concurrency)) throw new Error(`--concurrency needs a positive integer, got ${concurrency}`)
+  return { ...parsed, concurrency: Number(concurrency) }
 }
 
 /**
@@ -77,7 +90,7 @@ export function summaryLine(summary) {
   const seconds = (summary.durationMs / 1000).toFixed(1)
   return `PASS test:mutation: ${String(summary.mutants)} mutants, ${String(summary.killed)} killed, `
     + `${String(summary.survived)} survived, ${String(summary.equivalent)} equivalent, `
-    + `${String(summary.timeout)} timeout, ${String(summary.invalid)} invalid `
+    + `${String(summary.timeout)} timeout (${String(summary.rechecked ?? 0)} rechecked), ${String(summary.invalid)} invalid `
     + `(${summary.score.toFixed(1)}% on ${String(denominator)} mutants) in ${seconds}s`
 }
 
@@ -100,11 +113,14 @@ export async function main(argv, io = {}) {
       log(USAGE)
       return 0
     }
+    if (values.floorsFrom !== undefined) return proposeFloors({ values, now: io.now ?? new Date(), log, error })
     const result = await runMutation({
       root: resolve(values.root ?? process.cwd()),
       filePatterns: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
       testPatterns: (values.tests ?? []).length > 0 ? values.tests : [...DEFAULT_TEST_PATTERNS],
       base: values.base ?? null,
+      concurrency: values.concurrency ?? null,
+      recheckTimeouts: values.recheck,
       now: io.now,
       log: (line) => log(line),
     })
@@ -133,6 +149,42 @@ function reportRun({ values, result, log, error }) {
     log(`NOTE ${String(result.ledger.staleEquivalent.length)} registered equivalent(s) matched no mutant; remove or re-register them`)
   }
   if (result.ledgerPath !== null) log(`ledger: ${result.ledgerPath}`)
+  return 0
+}
+
+/**
+ * `--floors-from`: merge one full-scope ledger's floors into the baseline.
+ *
+ * Without `--write` the command only prints the changes. A floor never drops:
+ * a lower ledger value is printed as kept, because lowering needs a structured
+ * exception a person writes.
+ *
+ * @param {{values: object, now: Date, log: (line: string) => void, error: (line: string) => void}} input Parsed flags and sinks.
+ * @returns {number} Exit code.
+ */
+function proposeFloors({ values, now, log, error }) {
+  const root = resolve(values.root ?? process.cwd())
+  const baselinePath = resolve(root, 'tools', 'mutation-baseline.json')
+  const baseline = readMutationBaseline(baselinePath)
+  const ledger = JSON.parse(readFileSync(resolve(values.floorsFrom), 'utf8'))
+  const { floors, changes, problems } = floorsFromLedger({ baseline, ledger })
+  if (problems.length > 0) {
+    for (const problem of problems) error(`FAIL test:mutation --floors-from: ${problem}`)
+    return 1
+  }
+  for (const change of changes) {
+    const from = change.from === null ? 'new' : String(change.from)
+    log(change.kept
+      ? `KEEP  ${change.file}: ledger ${String(change.to)} is below the floor ${from}; lowering needs a floorException`
+      : `RAISE ${change.file}: ${from} -> ${String(change.to)}`)
+  }
+  if (!values.write) {
+    log(`${String(changes.filter((change) => !change.kept).length)} floor change(s); pass --write to update ${baselinePath}`)
+    return 0
+  }
+  const updatedAt = now.toISOString().slice(0, 10)
+  writeFileSync(baselinePath, `${JSON.stringify({ ...baseline, updatedAt, floors }, null, 2)}\n`)
+  log(`wrote ${baselinePath}`)
   return 0
 }
 

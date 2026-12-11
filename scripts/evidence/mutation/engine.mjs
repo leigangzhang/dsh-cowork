@@ -10,10 +10,10 @@
  */
 
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
-import { mutationGateProblems, readMutationBaseline, scoreOf } from './baseline.mjs'
+import { EMPTY_BASELINE, mutationGateProblems, ratchetProblems, readMutationBaseline, scoreOf } from './baseline.mjs'
 import { applyMutation, collectMutants, hasParseErrors, inChangedLines, parseSource } from './operators.mjs'
 import {
   buildSelection,
@@ -22,6 +22,7 @@ import {
   copyProject,
   filesMatching,
   gitChangedLineRanges,
+  gitShowText,
   machineFacts,
   removeProjectCopy,
 } from './project.mjs'
@@ -43,6 +44,15 @@ const TIMEOUT_SLACK_MS = 2_000
 
 /** The default worker count: leave the machine room for the test children. */
 const MAX_WORKERS = 8
+
+/**
+ * The floor under a rechecked timeout. A mutant that still runs out of a full
+ * minute with almost no other load is a hang the tests detect, not load noise.
+ */
+const RECHECK_MIN_TIMEOUT_MS = 60_000
+
+/** The workers that recheck timeouts: few, so the recheck does not recreate the load. */
+const RECHECK_WORKERS = 2
 
 /**
  * The ledger id: the UTC start stamp M1 §5 uses, with `:` and fractional
@@ -157,21 +167,25 @@ export function baselineForMutant(selection, mutant) {
 }
 
 /**
- * Signal one process group, forgiving an already-empty group.
+ * Signal one process group, forgiving a group that can no longer be signalled.
  *
  * A timed-out test runner may have exited between the timer firing and the
- * signal arriving; that is not an error. Every other failure is rethrown so a
- * broken sweep is visible instead of silently leaking child processes.
+ * signal arriving (`ESRCH`), or on macOS its group may already belong to a
+ * process the runner may not signal once the leader is gone (`EPERM`); neither
+ * is a broken sweep, and the mutant is still classified as a timeout. Every
+ * other failure is rethrown so a broken sweep is visible instead of silently
+ * leaking child processes.
  *
  * @param {number} pid Process group leader pid.
  * @param {string} signal Signal name.
+ * @param {(pid: number, signal: string) => void} [kill] Signal sender, injectable for tests.
  * @returns {void}
  */
-export function killGroup(pid, signal) {
+export function killGroup(pid, signal, kill = (target, name) => process.kill(target, name)) {
   try {
-    process.kill(-pid, signal)
+    kill(-pid, signal)
   } catch (error) {
-    if (error?.code !== 'ESRCH') throw error
+    if (error?.code !== 'ESRCH' && error?.code !== 'EPERM') throw error
   }
 }
 
@@ -250,11 +264,27 @@ export function mutantTimeoutMs(baselineMs) {
 }
 
 /**
+ * The timeout a rechecked mutant gets: twice its first timeout, never below a
+ * minute. A timeout override (tests) is doubled instead, so a fixture that
+ * forces a short timeout stays short.
+ *
+ * @param {number} baselineMs Baseline duration of the selected tests.
+ * @param {number | null} [overrideMs] The run's timeout override.
+ * @returns {number} Timeout in milliseconds.
+ */
+export function recheckTimeoutMs(baselineMs, overrideMs = null) {
+  if (overrideMs !== null) return overrideMs * 2
+  return Math.max(RECHECK_MIN_TIMEOUT_MS, mutantTimeoutMs(baselineMs) * 2)
+}
+
+/**
  * Summarise classified mutants into the ledger shape.
  *
  * `mutants` is every generated mutant in scope; the score denominator removes
- * the registered equivalents. A timeout counts as killed but stays listed
- * separately, and an invalid mutant (a mutation that no longer parses) stays in
+ * the registered equivalents. A timeout counts as detected but stays listed
+ * separately; a run rechecks every timeout first (`recheckTimeouts`), so one
+ * that remains is a hang, not load noise. `rechecked` counts the mutants the
+ * recheck ran. An invalid mutant (a mutation that no longer parses) stays in
  * the denominator because the operator table itself has to be fixed.
  *
  * @param {object[]} mutants Classified mutants.
@@ -262,7 +292,7 @@ export function mutantTimeoutMs(baselineMs) {
  */
 export function summarizeMutants(mutants) {
   const perFile = {}
-  const summary = { mutants: mutants.length, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, durationMs: 0, mutantDurationMs: 0, score: 100 }
+  const summary = { mutants: mutants.length, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, durationMs: 0, mutantDurationMs: 0, score: 100 }
   for (const mutant of mutants) {
     const row = perFile[mutant.file] ?? { mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, durationMs: 0 }
     perFile[mutant.file] = row
@@ -270,6 +300,7 @@ export function summarizeMutants(mutants) {
     row[mutant.status] += 1
     row.durationMs += mutant.durationMs
     summary[mutant.status] += 1
+    if (mutant.recheckedFrom !== undefined) summary.rechecked += 1
     summary.mutantDurationMs += mutant.durationMs
   }
   for (const row of Object.values(perFile)) {
@@ -293,6 +324,8 @@ export function summarizeMutants(mutants) {
  * @param {string | null} [options.baselinePath] Baseline path (default: `<root>/tools/mutation-baseline.json`).
  * @param {string | null} [options.ledgerDir] Ledger dir (default: `<root>/.dsh-cowork/mutation`).
  * @param {number | null} [options.timeoutMs] Timeout override, for tests.
+ * @param {boolean} [options.recheckTimeouts] Rerun every timeout with fewer workers and a longer timeout (default true).
+ * @param {number | null} [options.recheckTimeoutMs] Recheck timeout override, for tests.
  * @param {string} [options.nodeVersion] Node version for the selection key.
  * @param {Date} [options.now] Clock.
  * @param {(line: string) => void} [options.log] Progress sink.
@@ -310,7 +343,10 @@ export async function runMutation(options = {}) {
   const { summary, perFile } = summarizeMutants(classified)
   summary.durationMs = Date.now() - config.startedMs
   const ledger = assembleLedger({ config, scope, selection, summary, perFile, classified, concurrency })
-  const problems = mutationGateProblems({ baseline: config.baseline, perFile, changedOnly: config.base !== null })
+  const problems = [
+    ...mutationGateProblems({ baseline: config.baseline, perFile, changedOnly: config.base !== null }),
+    ...baseRatchetProblems(config),
+  ]
   const ledgerPath = config.writeLedger ? writeLedgerFile({ ledgerDir: config.ledgerDir, ledger }) : null
   return { ledger, ledgerPath, problems, exitCode: problems.length === 0 ? 0 : 1 }
 }
@@ -347,6 +383,20 @@ function resolveMutationConfig(options) {
   }
 }
 
+/**
+ * The ratchet verdict of a changed-line run: the committed baseline against the
+ * one at the base ref. A full run has no base and returns nothing.
+ *
+ * @param {object} config Resolved configuration.
+ * @returns {string[]} Ratchet problems.
+ */
+function baseRatchetProblems(config) {
+  if (config.base === null) return []
+  const text = gitShowText({ cwd: config.root, ref: config.base, path: 'tools/mutation-baseline.json' })
+  const base = text === null ? EMPTY_BASELINE : JSON.parse(text)
+  return ratchetProblems({ base, head: config.baseline, fileExists: (file) => existsSync(join(config.root, file)) })
+}
+
 /** The selection a run with nothing to mutate carries. */
 function emptySelection() {
   return { selection: {}, baselineMs: {}, lineSelection: {}, lineBaseline: {}, cacheHit: false }
@@ -379,16 +429,19 @@ async function classifyScope({ config, options, scope, selection }) {
     : Math.max(1, Math.min(options.concurrency ?? defaultConcurrency(), scope.runnable.length))
   const copies = Array.from({ length: concurrency }, () => copyProject({ root: config.root }))
   try {
+    const timeoutMs = options.timeoutMs ?? null
     const classified = await classifyMutants({
       mutants: scope.inScope,
       equivalent: scope.equivalent,
       selection,
       copies,
-      timeoutMs: options.timeoutMs ?? null,
+      timeoutFor: (mutant) => timeoutMs ?? mutantTimeoutMs(baselineForMutant(selection, mutant)),
       concurrency,
       log: config.log,
     })
-    return { classified, concurrency }
+    if (options.recheckTimeouts === false) return { classified, concurrency }
+    const rechecked = await recheckTimeouts({ classified, selection, copies, timeoutMs, recheckMs: options.recheckTimeoutMs ?? null, log: config.log })
+    return { classified: rechecked, concurrency }
   } finally {
     for (const copyRoot of copies) removeProjectCopy(copyRoot)
   }
@@ -443,12 +496,50 @@ function selectTests({ root, runnable, testPatterns, ledgerDir, options, log }) 
 }
 
 /**
+ * Rerun every timed-out mutant with at most two workers and a longer timeout.
+ *
+ * Under a loaded machine the first pass turns slow tests into timeouts (M2
+ * recorded 743 of 6,452, M3a 664 of 4,301 at eight workers). A rechecked
+ * mutant takes the recheck's status; one that still times out is a hang the
+ * tests detect. Every rechecked row keeps `recheckedFrom: 'timeout'`.
+ *
+ * @param {object} input Recheck input.
+ * @param {object[]} input.classified Mutants after the first pass.
+ * @param {object} input.selection Test selection.
+ * @param {string[]} input.copies Worker copies.
+ * @param {number | null} [input.timeoutMs] The run's timeout override.
+ * @param {number | null} [input.recheckMs] The recheck's own timeout override.
+ * @param {(line: string) => void} [input.log] Progress sink.
+ * @returns {Promise<object[]>} Mutants in the same order, timeouts reclassified.
+ */
+export async function recheckTimeouts({ classified, selection, copies, timeoutMs = null, recheckMs = null, log = () => {} }) {
+  const indices = classified.flatMap((mutant, index) => (mutant.status === 'timeout' ? [index] : []))
+  if (indices.length === 0) return classified
+  const concurrency = Math.min(RECHECK_WORKERS, copies.length)
+  log(`recheck    ${String(indices.length)} timeout(s) with ${String(concurrency)} worker(s)`)
+  const retried = await classifyMutants({
+    mutants: indices.map((index) => classified[index]),
+    equivalent: new Set(),
+    selection,
+    copies,
+    timeoutFor: (mutant) => recheckMs ?? recheckTimeoutMs(baselineForMutant(selection, mutant), timeoutMs),
+    concurrency,
+    log,
+  })
+  const result = [...classified]
+  indices.forEach((index, position) => {
+    result[index] = { ...retried[position], recheckedFrom: 'timeout' }
+  })
+  return result
+}
+
+/**
  * Run every in-scope mutant across the worker copies, or mark it equivalent.
  *
  * @param {object} input Classification inputs.
  * @returns {Promise<object[]>} Mutants with `status`, `durationMs`, and `tests`.
  */
-async function classifyMutants({ mutants, equivalent, selection, copies, timeoutMs, concurrency, log }) {
+async function classifyMutants({ mutants, equivalent, selection, copies, timeoutFor, concurrency, log }) {
   const results = new Array(mutants.length)
   let next = 0
   const take = () => {
@@ -458,7 +549,7 @@ async function classifyMutants({ mutants, equivalent, selection, copies, timeout
   }
   const worker = async (copyRoot) => {
     for (let index = take(); index < mutants.length; index = take()) {
-      results[index] = await classifyOne({ mutant: mutants[index], equivalent, selection, copyRoot, timeoutMs, log })
+      results[index] = await classifyOne({ mutant: mutants[index], equivalent, selection, copyRoot, timeoutFor, log })
     }
   }
   await Promise.all(copies.slice(0, concurrency).map((copyRoot) => worker(copyRoot)))
@@ -471,7 +562,7 @@ async function classifyMutants({ mutants, equivalent, selection, copies, timeout
  * @param {object} input Classification input.
  * @returns {Promise<object>} Classified mutant.
  */
-async function classifyOne({ mutant, equivalent, selection, copyRoot, timeoutMs, log }) {
+async function classifyOne({ mutant, equivalent, selection, copyRoot, timeoutFor, log }) {
   if (equivalent.has(equivalentKey(mutant))) {
     log(`equivalent ${mutant.file}:${String(mutant.line)} ${mutant.operator}`)
     return { ...mutant, status: 'equivalent', durationMs: 0, tests: [] }
@@ -481,8 +572,7 @@ async function classifyOne({ mutant, equivalent, selection, copyRoot, timeoutMs,
     log(`survived   ${mutant.file}:${String(mutant.line)} ${mutant.operator} (no test executes this line)`)
     return { ...mutant, status: 'survived', durationMs: 0, tests: [] }
   }
-  const timeout = timeoutMs ?? mutantTimeoutMs(baselineForMutant(selection, mutant))
-  const { status, durationMs } = await runMutant({ copyRoot, mutant, testFiles: tests, timeoutMs: timeout })
+  const { status, durationMs } = await runMutant({ copyRoot, mutant, testFiles: tests, timeoutMs: timeoutFor(mutant) })
   log(`${status.padEnd(10)} ${mutant.file}:${String(mutant.line)} ${mutant.operator} ${String(durationMs)}ms`)
   return { ...mutant, status, durationMs, tests }
 }
@@ -518,6 +608,7 @@ function ledgerMutant(mutant) {
     operator: mutant.operator,
     fingerprint: mutant.fingerprint,
     status: mutant.status,
+    ...(mutant.recheckedFrom === undefined ? {} : { recheckedFrom: mutant.recheckedFrom }),
     durationMs: mutant.durationMs,
     tests: mutant.tests,
   }
