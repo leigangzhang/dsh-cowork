@@ -214,19 +214,26 @@ export function mutationSwitchSelfTestCases() {
   ]
 }
 
-/**
- * Failures in the off and on switch behavior, including the selection the
- * runner uses for `--dry-run`.
- *
- * @returns {string[]} One message per failed check.
- */
-export function mutationSwitchSelfTestFailures() {
+/** The gate ids the runner selects for one mode and switch build. */
+function selectedGateIds(modes, mode) {
+  return selectGates({ ...GRAPH, modes }, mode).gates.map((gate) => gate.id)
+}
+
+/** Failures for the off build: no aggregate or dry-run selection gains a gate. */
+function offBuildFailures(off) {
   const failures = []
-  const off = buildModes(false)
-  const on = buildModes(true)
   for (const [mode, ids] of Object.entries(off)) {
     if (ids.some(isMutationGate)) failures.push(`buildModes(false) schedules a mutation gate in ${mode}`)
+    if (selectedGateIds(off, mode).some(isMutationGate)) {
+      failures.push(`dry-run selection schedules a mutation gate in ${mode} while off`)
+    }
   }
+  return failures
+}
+
+/** Failures for the on build: every mapped aggregate gains exactly its gate. */
+function onBuildFailures(on) {
+  const failures = []
   for (const [mode, expected] of Object.entries(EXPECTED_MUTATION_MODES)) {
     if (!on[mode]?.includes(expected)) {
       failures.push(`buildModes(true) does not schedule ${expected} in ${mode}`)
@@ -234,19 +241,36 @@ export function mutationSwitchSelfTestFailures() {
     }
     const extra = on[mode].filter(isMutationGate).filter((id) => id !== expected)
     if (extra.length > 0) failures.push(`buildModes(true) schedules unexpected ${extra.join(', ')} in ${mode}`)
+    if (!selectedGateIds(on, mode).includes(expected)) {
+      failures.push(`dry-run selection misses ${expected} in ${mode} while on`)
+    }
   }
+  return failures
+}
+
+/** Failures for the declared gate ids the switch depends on. */
+function declarationFailures() {
+  const failures = []
   for (const id of MUTATION_GATE_IDS) {
     if (!GATES.some((gate) => gate.id === id)) failures.push(`mutation gate ${id} is not declared`)
   }
+  return failures
+}
+
+/**
+ * Failures in the off and on switch behavior, including the selection the
+ * runner uses for `--dry-run`.
+ *
+ * @returns {string[]} One message per failed check.
+ */
+export function mutationSwitchSelfTestFailures() {
+  const failures = [
+    ...offBuildFailures(buildModes(false)),
+    ...onBuildFailures(buildModes(true)),
+    ...declarationFailures(),
+  ]
   if (JSON.stringify(MODES) !== JSON.stringify(buildModes(MUTATION_GATES_ENABLED))) {
     failures.push('the committed MODES map is not the build of the committed switch')
-  }
-  const selected = (modes, mode) => selectGates({ ...GRAPH, modes }, mode).gates.map((gate) => gate.id)
-  for (const mode of Object.keys(off)) {
-    if (selected(off, mode).some(isMutationGate)) failures.push(`dry-run selection schedules a mutation gate in ${mode} while off`)
-  }
-  for (const [mode, expected] of Object.entries(EXPECTED_MUTATION_MODES)) {
-    if (!selected(on, mode).includes(expected)) failures.push(`dry-run selection misses ${expected} in ${mode} while on`)
   }
   return failures
 }

@@ -218,6 +218,57 @@ function gateMarkerProblems(entry, name, mode, gate) {
 /** The mutation gate ids the switch owns, taken from its mode map. */
 const MUTATION_GATE_IDS = new Set(Object.values(MUTATION_MODE_GATES).flat())
 
+/** A gate list for the switch problem messages. */
+function describeGateList(ids, emptyLabel) {
+  return ids.length === 0 ? emptyLabel : ids.join(', ')
+}
+
+/**
+ * Problems with one switch mapping: the aggregate exists, the gate is declared,
+ * and the on/off builds actually move it.
+ *
+ * @param {string} mode Aggregate named by the switch.
+ * @param {readonly string[]} ids Gates the switch maps to that aggregate.
+ * @param {{on: object, off: object, modes: object}} builds Both builds and the committed modes.
+ * @returns {string[]} Problems in mapping order.
+ */
+function mutationMappingProblems(mode, ids, builds) {
+  return [
+    ...mutationMappingAggregateProblems(mode, builds.modes),
+    ...ids.flatMap((id) => mutationMappingGateProblems(mode, id, builds)),
+  ]
+}
+
+/** The problem for a switched aggregate that the graph does not declare. */
+function mutationMappingAggregateProblems(mode, modes) {
+  return Object.hasOwn(modes, mode) ? [] : [`mutation switch maps aggregate "${mode}", which is not declared`]
+}
+
+/** The problems for one switched gate in the on and off builds. */
+function mutationMappingGateProblems(mode, id, { on, off }) {
+  const problems = []
+  if (!GATE_IDS.has(id)) problems.push(`mutation switch maps unknown gate "${id}"`)
+  if (!on[mode]?.includes(id)) problems.push(`buildModes(true) does not schedule ${id} in ${mode}`)
+  if (off[mode]?.includes(id)) problems.push(`buildModes(false) schedules ${id} in ${mode}`)
+  return problems
+}
+
+/** Problems with the mutation members of one aggregate map. */
+function mutationAggregateProblems(enabled, modes) {
+  return Object.entries(modes).flatMap(([mode, ids]) => mutationAggregateProblemsFor(mode, ids, enabled))
+}
+
+/** The problem for one aggregate's mutation members, or none. */
+function mutationAggregateProblemsFor(mode, ids, enabled) {
+  const scheduled = ids.filter((id) => MUTATION_GATE_IDS.has(id))
+  const expected = enabled ? (MUTATION_MODE_GATES[mode] ?? []) : []
+  if (scheduled.join(',') === expected.join(',')) return []
+  return [
+    `aggregate "${mode}" schedules ${describeGateList(scheduled, 'no mutation gate')}, `
+    + `expected ${describeGateList(expected, 'none')}`,
+  ]
+}
+
 /**
  * Problems with the mutation switch and the aggregates it drives.
  *
@@ -230,27 +281,13 @@ const MUTATION_GATE_IDS = new Set(Object.values(MUTATION_MODE_GATES).flat())
  * @returns {string[]} One message per inconsistent switch or aggregate.
  */
 function mutationSwitchProblems({ enabled = MUTATION_GATES_ENABLED, modes = MODES } = {}) {
-  const problems = []
-  if (typeof enabled !== 'boolean') {
-    problems.push('MUTATION_GATES_ENABLED must be a boolean')
-  }
+  const problems = typeof enabled === 'boolean' ? [] : ['MUTATION_GATES_ENABLED must be a boolean']
   const on = buildModes(true)
   const off = buildModes(false)
   for (const [mode, ids] of Object.entries(MUTATION_MODE_GATES)) {
-    if (!Object.hasOwn(modes, mode)) problems.push(`mutation switch maps aggregate "${mode}", which is not declared`)
-    for (const id of ids) {
-      if (!GATE_IDS.has(id)) problems.push(`mutation switch maps unknown gate "${id}"`)
-      if (!on[mode]?.includes(id)) problems.push(`buildModes(true) does not schedule ${id} in ${mode}`)
-      if (off[mode]?.includes(id)) problems.push(`buildModes(false) schedules ${id} in ${mode}`)
-    }
+    problems.push(...mutationMappingProblems(mode, ids, { on, off, modes }))
   }
-  for (const mode of Object.keys(modes)) {
-    const scheduled = modes[mode].filter((id) => MUTATION_GATE_IDS.has(id))
-    const expected = enabled ? [...(MUTATION_MODE_GATES[mode] ?? [])] : []
-    if (scheduled.join(',') !== expected.join(',')) {
-      problems.push(`aggregate "${mode}" schedules ${scheduled.length === 0 ? 'no mutation gate' : scheduled.join(', ')}, expected ${expected.length === 0 ? 'none' : expected.join(', ')}`)
-    }
-  }
+  problems.push(...mutationAggregateProblems(enabled, modes))
   if (JSON.stringify(modes) !== JSON.stringify(buildModes(enabled))) {
     problems.push('MODES is not buildModes(MUTATION_GATES_ENABLED); keep aggregate lists behind the mutation switch')
   }
