@@ -634,9 +634,18 @@
     {
       "file": "src/domains/requests/authorization-decision.ts",
       "operator": "logical",
+      "fingerprint": "c502dd2c1f0d2238",
+      "category": "semantic-identity",
+      "reason": "replacing the middle || with && parses as A || (B && C) || D; the only card this lets through is a non-authorization pending card on the same topic, which then fails cardStillPending under the write lock (authorization-decision.ts:366) and the recordedDecision fallback (:418) raises the same authorization/not-found",
+      "reviewedBy": "m3c-independent-review",
+      "exitWhen": "the recovery stops re-checking the card topic under the write lock, or a card can change its topicId between the precheck and the lock"
+    },
+    {
+      "file": "src/domains/requests/authorization-decision.ts",
+      "operator": "logical",
       "fingerprint": "4aac059225d08975",
       "category": "semantic-identity",
-      "reason": "replacing the last || with && parses as A || B || (C && D); a card it lets through still fails cardStillPending under the write lock (authorization-decision.ts:366) and the recordedDecision fallback (:418) raises the same authorization/not-found",
+      "reason": "replacing the last || with && parses as A || B || (C && D); the cards this lets through fail cardStillPending under the write lock (authorization-decision.ts:366) and recordedDecision (:418) raises the same authorization/not-found",
       "reviewedBy": "m3c-independent-review",
       "exitWhen": "the recovery stops re-checking the card status under the write lock, or a card can revert from a terminal status to pending between the precheck and the lock"
     },
