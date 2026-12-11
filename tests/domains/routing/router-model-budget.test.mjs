@@ -98,6 +98,13 @@ test('an over-long intent is cut to the documented cap before the candidates', (
   assert.equal(buildRoutingUserPrompt(intent, [longCandidate(0)]), expectedPrompt(intent, [longCandidate(0)]))
 })
 
+test('three candidates with an over-long intent keep the documented digest budget', () => {
+  // With three candidates the per-line budget is small enough that the digest
+  // budget comes from the remaining room, below DIGEST_MAX_CHARS.
+  const intent = `  ${'long intent words '.repeat(100)}  `
+  assert.equal(buildRoutingUserPrompt(intent, candidates()), expectedPrompt(intent, candidates()))
+})
+
 test('a long topic id is cut to the documented cap', () => {
   const candidate = { ...longCandidate(0), topicId: 't'.repeat(TOPIC_ID_MAX_CHARS + 40) }
   assert.equal(buildRoutingUserPrompt('route me', [candidate]), expectedPrompt('route me', [candidate]))
