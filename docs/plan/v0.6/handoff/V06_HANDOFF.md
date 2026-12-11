@@ -1,6 +1,6 @@
 # V0.6 交接：R 系列去留、变异测试与迁回前过渡
 
-- 日期：2026-12-09；2026-12-10 追加 M4、M5、M3c 的状态（§8）与派单卡
+- 日期：2026-12-09；2026-12-10 追加 M4、M5、M3c 的状态（§8）与派单卡；2026-12-11 加 §9（迁回会失效的变异投入），按它修订 M3c、M3b、X2 卡
 - 读者：执行 V0.6 的调度会话；派单时把对应的派单卡复制进阶段任务
 - 计划：[PLAN-V0.6](../PLAN.md) 拥有范围、步骤、验收与决定点；本文件只给开工时的状态快照、派单顺序与每步的派单卡，不复述计划里的规则
 - 派单格式：[阶段模板](../../../../.agents/orchestration/stages/TEMPLATE.md)；回报格式：[调度会话提示词第八节](../../../../.agents/orchestration/dispatcher.md)
@@ -238,8 +238,8 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 - 输入：分支 `agent/v06-m3c-mutation-audit`，基于 M5 合并后的 `main`；读计划 §7「M4、M5、M3c」、`tests/mutation.md`、`test-gaps` 技能、N6-9；M3a 报告的两项非阻断缺口；账本 `2026-12-11T00-55-08Z` 与 `2026-12-10T22-01-35Z`（在 `.dsh-cowork/worktrees/v06-m3a/.dsh-cowork/mutation/`）。
 - 预先授权：通用授权；heavy 锁内的变异运行。
 - 完成检查：
-  - 155 条 `unclassified` 逐条处理：归入三类之一并补足理由，或删除登记并改为补测试或 `test-debt` 例外；`grep -c '"category": "unclassified"' tools/mutation-baseline.json` → 0，否则逐条写明保留原因。
-  - 最终 head 上默认参数运行 M3a 范围（`--files` 分五个参数）→ exit 0，`survived = 0`，`summary.rechecked` 等于首轮 timeout 数；报告时长。
+  - 155 条 `unclassified` 中，退役候选文件（§9：`store/inbox.ts` 2 条、`store/request-store.ts` 16 条、`store/artifact-store.ts` 10 条、`store/artifact-schema.ts` 3 条，共 31 条，按 `main` @ `4a8a108` 的基线计）保持 `unclassified`，PR 里写一句保留原因「V0.7 L14 退役候选」即可，不逐条归类。其余 124 条逐条处理：归入三类之一并补足理由，或删除登记并改为补测试或 `test-debt` 例外；`grep -c '"category": "unclassified"' tools/mutation-baseline.json` → 31，否则逐条写明保留原因。
+  - 最终 head 上默认参数运行 M3a 范围（`--files` 分五个参数）→ exit 0，`summary.rechecked` 等于首轮 timeout 数；报告时长。退役候选以外的文件 `survived = 0`；退役候选文件的存活变异不补测试，PR 里单列数量；下限因此低于现有值时用 `test-debt` 例外（`exitWhen`：V0.7 L14 删除该文件）。
   - `npm run test:mutation -- --floors-from <最终账本> --write`；`git diff tools/mutation-baseline.json` 只有上调或新增，否则有匹配的 `floorExceptions`。
   - `npm run test:coverage`、`npm run gates -- pr --base origin/main` → exit 0。
 - 评审重点：抽样亲手应用被新测试针对的变异，确认测试失败；逐条读新类别的理由；`reviewedBy` 只由评审者填写。
@@ -247,11 +247,11 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 
 ### M3b. 存活变异处理：其余 domain
 
-- 目标：其余 domain 的存活变异全部处理，§4.4 范围内无未处理存活变异；判定标准按 `tests/mutation.md`。
+- 目标：`context`、`memory`、`notices`、`topic` 的存活变异全部处理，判定标准按 `tests/mutation.md`。`artifact` 是退役候选（§9），只测量并由账本生成下限，存活变异不补测试、不登记等价，PR 里单列数量。
 - 输入：分支 `agent/v06-m3b-mutation-rest`，基于 M3c 合并后的 `main`（§8 里基于 `a16755e` 的旧工作树作废）；读计划 §7 M3b、`tests/mutation.md`、`test-gaps` 技能；M3c 合并后的基线文件。
 - 预先授权：通用授权。
 - 完成检查：
-  - `npm run test:mutation` 全量 → 无未处理存活变异，timeout 已复核，分数不低于基线下限。
+  - `npm run test:mutation -- --files 'src/domains/context/**' --files 'src/domains/memory/**' --files 'src/domains/notices/**' --files 'src/domains/topic/**' --files 'src/domains/artifact/**'` → timeout 已复核；`artifact` 以外无未处理存活变异；分数不低于基线下限。不再跑默认范围全量：M3a 范围的下限由 M3c 的最终账本给出，本步没有改那些文件。
   - 下限由 `--floors-from <最终账本> --write` 生成；新等价登记都有 `unclassified` 以外的类别，`reviewedBy` 是独立评审者。
   - `npm run test:coverage` → exit 0。
   - `npm run gates -- pr --base origin/main` → exit 0。
@@ -282,7 +282,7 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 
 ### X2. V0.7 计划修订
 
-- 目标：PLAN-V0.7 按 V0.6 计划 §7 X2 的八项修订合并。
+- 目标：PLAN-V0.7 按 V0.6 计划 §7 X2 的八项修订合并，另加 §9.3 一项。
 - 输入：分支 `agent/v06-x2-v07-revision`；读计划 §7 X2；T1 决策记录；X1 的冻结标签与重计的数字；M2 的门禁名。
 - 预先授权：通用授权。
 - 完成检查：
@@ -323,3 +323,30 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 
 这几个工作树是在 Linux VM 里创建、再改回 Mac 路径的；不要在 VM 里运行 `git worktree prune`。开工前用 `git -C /Users/ray/Workspace/dsh-cowork worktree list` 与 `gh pr view 169 170 --json headRefOid,isDraft` 复核这张表。
 
+## 9. 迁回会失效的变异投入（2026-12-11）
+
+依据计划 §4.4 的 2026-12-11 修订：V0.7 L14 会删除的文件，在 V0.6 不为它补测试或归类等价。
+
+### 9.1 退役候选
+
+| 文件 | 依据 |
+|---|---|
+| `src/domains/artifact/**` | V0.7 §6.3 的 L14 行点名；L5 的 `document` 取代同一能力 |
+| `src/store/inbox.ts`、`src/store/request-store.ts` | V0.7 §6.3 的 L14 行点名；§4.3 lab 收件箱取代 `request inbox` |
+| `src/store/artifact-store.ts`、`src/store/artifact-schema.ts` | `artifact` 的存储；L14 迁移 artifacts 数据后随 `artifact` 删除（按 D1 推定） |
+
+其余文件（含 `src/domains/requests/**`、`src/store/migration.ts`）不是退役候选，按 `tests/mutation.md` 照常处理。V0.7 L0 的迁回决策记录若增删退役文件，以它为准并回改本表。
+
+### 9.2 对退役候选的做法
+
+- 照常测量并由账本生成下限，让 L14 之前的回退仍被 `mutation-full` 发现；测量顺带在 M3c、M3b 的运行里完成，不单独跑全量。
+- 不补新测试，不把 `unclassified` 登记重新归类，存活变异留着，PR 里单列数量。账本使下限低于现有值时，用 `test-debt` 例外下调，`exitWhen` 写「V0.7 L14 删除该文件」。
+- 已在 `invariantOwnerFiles` 里的仍受按改动门禁约束：L14 之前改这些文件的 PR 照常处理改动行上的存活变异。
+
+### 9.3 X2 的增项：V0.7 的变异测试规则
+
+X2 在 V0.7 计划里新增「变异测试」一节，写清迁回期间的三条规则：
+
+1. **迁入代码当步定下限。** L4、L5、L6 在同一 PR 里对新目录跑 `--files` 全量（含复核），处理存活变异后用 `--floors-from --write` 生成下限；新 high 不变量的归属文件加进 `invariantOwnerFiles`。没有下限的文件不会让 `mutation-full` 变红（`mutationGateProblems` 只比较已有下限），不这样做迁入代码实际只报告。
+2. **删除与改名写明下限去向。** `ratchetProblems` 跳过已不存在的文件，删除或改名会让下限静默消失。改名时把下限与等价登记的 `file` 改到新路径（`fingerprint` 不含路径，仍有效）；L14 的 PR 附下限退役表。需要时另开高敏感 PR，给基线加 `retiredFloors` 并让棘轮检查它。
+3. **全量运行分片。** lab `src/core` 与现有 domain + store 同一量级，迁入后全量时长约翻倍；`mutation-full` 按目录分片或轮转。`tests/mutation.md`「账本必须是全量范围」改为「目标范围的全量运行」，与 `floorsFromLedger` 只拒绝按改动账本的实现一致。
