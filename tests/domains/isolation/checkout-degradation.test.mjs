@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import '../../support/ts-hook.mjs'
 import {
   CHECKOUT_ERROR,
+  CHECKOUT_ROOT_RELATIVE,
   STDERR_DETAIL_LIMIT,
   createCheckout,
   inspectCheckout,
@@ -183,4 +184,47 @@ test('nodeGitRunner reports a successful command with both streams', async (t) =
   assert.equal(result.code, 0)
   assert.match(result.stdout, /^git version/)
   assert.equal(result.stderr, '')
+})
+
+test('createCheckout reports the raw directory-failure message, without an Error prefix', async (t) => {
+const repo = makeRepo(t)
+const root = join(repo, CHECKOUT_ROOT_RELATIVE)
+mkdirSync(dirname(root), { recursive: true })
+// A file where the checkout root belongs: mkdir rejects it with EEXIST.
+writeFileSync(root, 'not a directory')
+const git = fakeGit(ok('abc123\n'))
+
+const result = await createCheckout({ runGit: git.runGit }, { repoPath: repo, threadId: 't40' })
+
+assert.equal(result.ok, false)
+assert.equal(result.code, CHECKOUT_ERROR.createFailed)
+assert.match(result.message, /cannot create checkout directory/)
+assert.match(result.message, /EEXIST|ENOTDIR/)
+assert.doesNotMatch(result.message, /: Error:/)
+assert.match(result.details.reason, /EEXIST|ENOTDIR/)
+assert.doesNotMatch(result.details.reason, /^Error: /)
+})
+
+test('a cleanup that cannot remove the checkout reports the raw filesystem message', async (t) => {
+const repo = makeRepo(t)
+const root = join(repo, CHECKOUT_ROOT_RELATIVE)
+const target = join(root, 't41')
+const git = fakeGit(ok('abc123\n'), () => {
+  // The clone lands, then the root turns read-only so the cleanup rm fails.
+  mkdirSync(target, { recursive: true })
+  chmodSync(root, 0o555)
+  return failed('', 'fatal: clone failed')
+})
+
+try {
+  const result = await createCheckout({ runGit: git.runGit }, { repoPath: repo, threadId: 't41' })
+
+  assert.equal(result.ok, false)
+  assert.equal(result.code, CHECKOUT_ERROR.createFailed)
+  assert.equal(typeof result.details.cleanupError, 'string')
+  assert.match(result.details.cleanupError, /EACCES|EPERM|permission denied/i)
+  assert.doesNotMatch(result.details.cleanupError, /^Error: /)
+} finally {
+  chmodSync(root, 0o755)
+}
 })
