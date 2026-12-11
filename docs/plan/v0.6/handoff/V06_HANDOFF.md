@@ -1,6 +1,6 @@
 # V0.6 交接：R 系列去留、变异测试与迁回前过渡
 
-- 日期：2026-12-09
+- 日期：2026-12-09；2026-12-10 追加 M4、M5、M3c 的状态（§8）与派单卡
 - 读者：执行 V0.6 的调度会话；派单时把对应的派单卡复制进阶段任务
 - 计划：[PLAN-V0.6](../PLAN.md) 拥有范围、步骤、验收与决定点；本文件只给开工时的状态快照、派单顺序与每步的派单卡，不复述计划里的规则
 - 派单格式：[阶段模板](../../../../.agents/orchestration/stages/TEMPLATE.md)；回报格式：[调度会话提示词第八节](../../../../.agents/orchestration/dispatcher.md)
@@ -50,7 +50,7 @@
 | 2 | T1；M1；X0 → X1 改名段（lab） | 三者并行 | T2–T5、M2 |
 | 3 | T2、T3、T4、T5 | 并行；合并顺序 T2 → T3 → T5 → T4 | T6（等 T2） |
 | 4 | M2；T6 | 并行；合并顺序 M2 → T6 | M3a |
-| 5 | M3a → M3b；X1 其余段（含第 7–9 项） | 两条线并行 | X2 |
+| 5 | M3a → M4 → M5 → M3c → M3b；X1 其余段（含第 7–9 项） | 两条线并行；变异线串行 | X2 |
 | 6 | X2 → X3 | 串行 | V0.7 L0 |
 
 一个步骤报告 `blocked` 时，不阻塞与它文件不相交的步骤；阻塞的是依赖它的步骤。
@@ -207,13 +207,52 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
   - `npm run gates -- pr --base origin/main` → exit 0。
 - 备注：高敏感（基线文件在 `tools/**`），合并前用户批准。
 
+### M4. 测试文档重构
+
+- 目标：PR #169 合并。`docs/testing.md` 只留通用规则，验证契约在 `tests/acceptance.md`，变异规则在 `tests/mutation.md`；不改任何规则。
+- 输入：分支 `agent/testing-docs-layout`，head `a5b4886`，基于 `a16755e`；读计划 §7「M4、M5、M3c」；PR 描述的「Test design」（逐句比对，剩 7 处有意差异）。
+- 预先授权：通用授权；只在评审 finding 需要时改这个分支。
+- 完成检查：
+  - `npm run check:self-test`、`npm run check:clean` → exit 0。
+  - `npm run gates -- pr --base origin/main` → exit 0（改了 `tools/workflow.json` 与 `tests/**`，不属于 docs-only）。
+  - CI 的 `unit`、`code-health`、`pr-gate`、`pre-merge` 与 head 绑定的 `heavy-gate` 为绿，`gate-artifact` 为绿。
+- 评审重点：旧 `docs/testing.md` 的每句话是否都在新位置；`tests/<lane>.md` 这一位置、三个预算调整是否成立。
+- 备注：高敏感（`tools/**`），合并前用户批准；`gh pr merge --merge`。
+
+### M5. 变异判定标准与工具
+
+- 目标：PR #170 合并。timeout 复核、按改动门禁的棘轮、等价类别、`--floors-from`、`test-gaps` 技能与决策记录 N6-9 生效。
+- 输入：分支 `agent/mutation-standard`，head `f04187e`（含 M4 的提交）；读计划 §4.4 的 2026-12-10 修订与 §7「M4、M5、M3c」；`tests/mutation.md`；决策记录 `.agents/notes/implemented/testing/2026-12-10-mutation-timeout-recheck-and-equivalence-standard.md`；PR 描述的「Not run」与「Evidence」。
+- 预先授权：通用授权；`gh pr ready 170`；heavy 锁内的定向变异运行。
+- 完成检查：
+  - `npm run check:self-test` → exit 0，输出含 4 条 `mutation:` 反例；`npm run check:clean` → exit 0。
+  - `npm run gates -- pr --base origin/main` → exit 0。这是 `mutation` 门禁里对 base 的棘轮第一次真实运行，155 条 `unclassified` 应被接受。
+  - `npm run test:mutation -- --files 'src/store/schema.ts' --files 'src/store/inbox.ts'`（默认参数，开跑前确认 `/tmp/dsh-cowork-heavy.lock` 不存在）→ exit 0；报告时长、`summary.rechecked`、复核后的 killed / timeout / survived、两个文件的分数与下限。接着 `npm run test:mutation -- --floors-from <该账本>`（不带 `--write`），输出贴进 PR。
+  - CI 与 head 绑定的 `heavy-gate` 为绿，`gate-artifact` 为绿。
+- 评审重点：`recheckTimeouts` 与 `classifyScope`；`ratchetProblems` 的新登记规则；基线迁移只加了 `category`；`tests/mutation.md` 的类别与不接受的理由；决策记录的数字能否从账本复算。评审按 `test-gaps` 与 `code-review` 的变异条目执行。
+- 备注：M4 先合并；M4 以 `--merge` 合并后本 PR 的 head 不变，不需要 rebase，评审仍有效；若要解决冲突，head 变了就重新评审。定向运行若有文件低于下限，停下报告，补测试或例外放到 M3c，不在本 PR 下调。高敏感，合并前用户批准。
+
+### M3c. M3a 范围按新标准复核
+
+- 目标：M3a 范围（`isolation`、`review`、`routing`、`requests`、`store`）满足 `tests/mutation.md` 的完成判定。
+- 输入：分支 `agent/v06-m3c-mutation-audit`，基于 M5 合并后的 `main`；读计划 §7「M4、M5、M3c」、`tests/mutation.md`、`test-gaps` 技能、N6-9；M3a 报告的两项非阻断缺口；账本 `2026-12-11T00-55-08Z` 与 `2026-12-10T22-01-35Z`（在 `.dsh-cowork/worktrees/v06-m3a/.dsh-cowork/mutation/`）。
+- 预先授权：通用授权；heavy 锁内的变异运行。
+- 完成检查：
+  - 155 条 `unclassified` 逐条处理：归入三类之一并补足理由，或删除登记并改为补测试或 `test-debt` 例外；`grep -c '"category": "unclassified"' tools/mutation-baseline.json` → 0，否则逐条写明保留原因。
+  - 最终 head 上默认参数运行 M3a 范围（`--files` 分五个参数）→ exit 0，`survived = 0`，`summary.rechecked` 等于首轮 timeout 数；报告时长。
+  - `npm run test:mutation -- --floors-from <最终账本> --write`；`git diff tools/mutation-baseline.json` 只有上调或新增，否则有匹配的 `floorExceptions`。
+  - `npm run test:coverage`、`npm run gates -- pr --base origin/main` → exit 0。
+- 评审重点：抽样亲手应用被新测试针对的变异，确认测试失败；逐条读新类别的理由；`reviewedBy` 只由评审者填写。
+- 备注：高敏感（基线）；与 M3b 都改基线文件，串行 M3c → M3b；全量运行（含复核）可能超过 3 小时，见 §7。
+
 ### M3b. 存活变异处理：其余 domain
 
-- 目标：其余 domain 的存活变异全部处理，§4.4 范围内无未处理存活变异。
-- 输入：分支 `agent/v06-m3b-mutation-rest`，基于 M3a 合并后的 `main`；读计划 §7 M3b；M3a 合并后的基线文件。
+- 目标：其余 domain 的存活变异全部处理，§4.4 范围内无未处理存活变异；判定标准按 `tests/mutation.md`。
+- 输入：分支 `agent/v06-m3b-mutation-rest`，基于 M3c 合并后的 `main`（§8 里基于 `a16755e` 的旧工作树作废）；读计划 §7 M3b、`tests/mutation.md`、`test-gaps` 技能；M3c 合并后的基线文件。
 - 预先授权：通用授权。
 - 完成检查：
-  - `npm run test:mutation` 全量 → 无未处理存活变异，分数不低于基线下限。
+  - `npm run test:mutation` 全量 → 无未处理存活变异，timeout 已复核，分数不低于基线下限。
+  - 下限由 `--floors-from <最终账本> --write` 生成；新等价登记都有 `unclassified` 以外的类别，`reviewedBy` 是独立评审者。
   - `npm run test:coverage` → exit 0。
   - `npm run gates -- pr --base origin/main` → exit 0。
 - 备注：高敏感，合并前用户批准。
@@ -267,5 +306,20 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 
 - 任一 T 步骤发现参考代码依赖的前提在当前 `main` 上已不成立（例如函数已被 V0.5 重写），先报告，由调度会话决定按计划 §11 改判，不在执行会话里扩大范围。
 - `invariant-delta` 报 holds 回退或证据丢失。
-- 变异全量运行超过 2 小时，或机器负载使其他 heavy 运行排队超过 30 分钟。
+- 变异全量运行（含 timeout 复核）超过 4 小时，或机器负载使其他 heavy 运行排队超过 30 分钟。M3a 的全范围运行已约 2.5 小时，复核再加时长，原 2 小时上限于 2026-12-10 放宽（N6-9）。
 - lab 在 D5 生效后出现计划 §4.5 以外的提交。
+
+## 8. 2026-12-10 追加步骤的起点
+
+| 项 | 值 |
+|---|---|
+| `main` | `a16755e`（PR #168，M3a 合并） |
+| M4 | PR #169，`agent/testing-docs-layout` @ `a5b4886`，工作树 `.dsh-cowork/worktrees/testing-docs` |
+| M5 | PR #170（draft），`agent/mutation-standard` @ `f04187e`，工作树 `.dsh-cowork/worktrees/mutation-std` |
+| 已运行 | 在 Linux、Node 22.23.5 的工作树副本上：两者 `npm run check`、`check:self-test` exit 0；M5 另有 `typecheck` exit 0、`tests/guards/mutation.test.mjs` 40/40 |
+| 未运行 | 两者的 `gates -- pr`、`check:clean`、CI 与 heavy 结果、独立评审；M5 的定向变异运行 |
+| M3b | 工作树 `.dsh-cowork/worktrees/v06-m3b` 基于 `a16755e`，未派单；`.dsh-cowork/orchestration/v06-w2-w4/M3b-task.md` 按旧标准写成，派单前按本文件的 M3b 卡重写 |
+| 调度 | W4 调度会话 `session-55ec624b-…` 于 2026-12-10 20:14 由用户暂停 |
+
+这几个工作树是在 Linux VM 里创建、再改回 Mac 路径的；不要在 VM 里运行 `git worktree prune`。开工前用 `git -C /Users/ray/Workspace/dsh-cowork worktree list` 与 `gh pr view 169 170 --json headRefOid,isDraft` 复核这张表。
+
