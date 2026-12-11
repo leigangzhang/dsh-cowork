@@ -18,14 +18,14 @@
       "killed": 212
     },
     "src/domains/requests/authorization-decision.ts": {
-      "score": 98.8,
+      "score": 100,
       "mutants": 255,
-      "killed": 252
+      "killed": 255
     },
     "src/domains/requests/request-lifecycle.ts": {
-      "score": 96.2,
+      "score": 100,
       "mutants": 131,
-      "killed": 126
+      "killed": 131
     },
     "src/domains/requests/request-open.ts": {
       "score": 100,
@@ -33,8 +33,8 @@
       "killed": 50
     },
     "src/domains/requests/request-schema.ts": {
-      "score": 99.8,
-      "mutants": 628,
+      "score": 100,
+      "mutants": 627,
       "killed": 627
     },
     "src/domains/requests/request-support.ts": {
@@ -48,19 +48,19 @@
       "killed": 604
     },
     "src/domains/routing/router-model.ts": {
-      "score": 97.2,
-      "mutants": 107,
-      "killed": 104
+      "score": 99.1,
+      "mutants": 106,
+      "killed": 105
     },
     "src/domains/routing/routing.ts": {
-      "score": 97.1,
+      "score": 100,
       "mutants": 174,
-      "killed": 169
+      "killed": 174
     },
     "src/store/activity.ts": {
-      "score": 91.8,
+      "score": 100,
       "mutants": 49,
-      "killed": 45
+      "killed": 49
     },
     "src/store/artifact-schema.ts": {
       "score": 94.7,
@@ -73,9 +73,9 @@
       "killed": 165
     },
     "src/store/atomic-json.ts": {
-      "score": 100,
-      "mutants": 9,
-      "killed": 9
+      "score": 91.7,
+      "mutants": 12,
+      "killed": 11
     },
     "src/store/inbox.ts": {
       "score": 89.6,
@@ -83,9 +83,9 @@
       "killed": 43
     },
     "src/store/migration.ts": {
-      "score": 95.1,
+      "score": 100,
       "mutants": 162,
-      "killed": 154
+      "killed": 162
     },
     "src/store/notice-store.ts": {
       "score": 100,
@@ -93,9 +93,9 @@
       "killed": 24
     },
     "src/store/project-store.ts": {
-      "score": 88.6,
-      "mutants": 324,
-      "killed": 287
+      "score": 99.4,
+      "mutants": 328,
+      "killed": 326
     },
     "src/store/request-store.ts": {
       "score": 100,
@@ -103,9 +103,9 @@
       "killed": 63
     },
     "src/store/schema.ts": {
-      "score": 99,
+      "score": 100,
       "mutants": 604,
-      "killed": 598
+      "killed": 604
     }
   },
   "equivalent": [
@@ -1442,7 +1442,17 @@
       "exitWhen": "request files can carry a requestId that differs from their file name, or the comparator starts serving records that are not collected in file-name order"
     }
   ],
-  "floorExceptions": [],
+  "floorExceptions": [
+    {
+      "file": "src/store/atomic-json.ts",
+      "from": 100,
+      "to": 91.7,
+      "kind": "test-debt",
+      "reason": "the remaining survivor deletes the explicit fsyncDirectory call that makes a completed write durable across a crash (2026-12-11T12-56-05Z); deleting it changes nothing observable in a running process, and the standard forbids registering crash-only differences as equivalent",
+      "exitWhen": "a fault-injectable fs boundary or a crash-recovery assertion observes the directory fsync, or the atomic writer starts providing durability itself",
+      "reviewedBy": "m3c-independent-review"
+    }
+  ],
   "invariantOwnerFiles": [
     "src/domains/artifact/anchor.ts",
     "src/domains/artifact/attachments.ts",
