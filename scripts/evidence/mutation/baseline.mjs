@@ -280,25 +280,35 @@ function floorChangeProblems({ file, baseFloor, headFloor, exceptions }) {
 }
 
 /**
- * The gate verdict for one run: a file below its floor, or an invariant-owner
- * file with a surviving mutant.
+ * The gate verdict for one run. The two aggregates enforce different halves of
+ * PLAN-V0.6 §4.4:
  *
- * M2 ships empty `floors` and `invariantOwnerFiles`, so this reports nothing;
- * M3a fills both and flips the graph gates from report-only to blocking.
+ * - a changed-line run (`changedOnly`) blocks on a surviving mutant in an
+ *   invariant-owner file; per-file floors do not apply because the score of a
+ *   partial run counts only the changed lines and is not comparable to the
+ *   whole-file floor;
+ * - a full run blocks on a file below its floor. M3a/M3b raise an invariant
+ *   owner's floor to 100, so the full gate catches its survivors through the
+ *   floor instead of the owner rule.
  *
- * @param {{baseline: object, perFile: Record<string, {score: number, survived: number}>}} input Run result.
+ * M2 shipped empty `floors` and `invariantOwnerFiles`, so this reported
+ * nothing; M3a fills both and flips the graph gates to blocking.
+ *
+ * @param {{baseline: object, perFile: Record<string, {score: number, survived: number}>, changedOnly?: boolean}} input Run result.
  * @returns {string[]} One message per violation.
  */
-export function mutationGateProblems({ baseline, perFile }) {
+export function mutationGateProblems({ baseline, perFile, changedOnly = false }) {
   const floors = baseline?.floors ?? {}
   const owners = new Set(Array.isArray(baseline?.invariantOwnerFiles) ? baseline.invariantOwnerFiles : [])
   return Object.entries(perFile).flatMap(([file, result]) => {
     const problems = []
-    const floor = floors[file]
-    if (floor !== undefined && result.score < floor.score) {
-      problems.push(`${file}: mutation score ${String(result.score)} is below the floor ${String(floor.score)}`)
+    if (!changedOnly) {
+      const floor = floors[file]
+      if (floor !== undefined && result.score < floor.score) {
+        problems.push(`${file}: mutation score ${String(result.score)} is below the floor ${String(floor.score)}`)
+      }
     }
-    if (owners.has(file) && result.survived > 0) {
+    if (changedOnly && owners.has(file) && result.survived > 0) {
       problems.push(`${file}: ${String(result.survived)} surviving mutant(s) on an invariant-owner file`)
     }
     return problems

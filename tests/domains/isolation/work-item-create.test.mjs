@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import '../../support/ts-hook.mjs'
 
 /**
@@ -387,6 +387,60 @@ test('createWorkItem maps a failed clone to create-failed and reports the cleanu
   assert.equal(state.events.length, 0)
 })
 
+test('createWorkItem reports a clone it could not remove after a failed clone', async (t) => {
+  const repo = makeRepo(t)
+  const paths = workItemCheckoutPaths(repo, 'wi-1')
+  const root = dirname(paths.path)
+  mkdirSync(root, { recursive: true })
+  const git = makeGit(ok(`${BASE}\n`), ({ args }) => {
+    mkdirSync(args[3], { recursive: true })
+    chmodSync(root, 0o555)
+    return failed('fatal: clone failed')
+  })
+  const { store, state } = fakeStore(projectDocument())
+
+  try {
+    const result = await createWorkItem(depsFor(store, git), {
+      repoPath: repo,
+      topicId: 'session-topic',
+      workItemId: 'wi-1',
+      isolationProvider: 'clone',
+    })
+
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'workitem/create-failed')
+    assert.equal(result.details.cleanup.attempted, true)
+    assert.match(result.details.cleanup.error, /EACCES|permission denied/i)
+    assert.equal(existsSync(paths.path), true)
+    assert.equal(state.mutations, 0)
+  } finally {
+    chmodSync(root, 0o755)
+  }
+})
+
+test('createWorkItem reports a checkout that never ran git with an unattempted cleanup', async (t) => {
+  const repo = makeRepo(t)
+  // A regular file where `.dsh-cowork` must be makes the checkout directory
+  // mkdir fail before any git command, so nothing was cloned to clean up.
+  writeFileSync(join(repo, '.dsh-cowork'), 'not a directory')
+  const git = makeGit(ok(`${BASE}\n`))
+  const { store, state } = fakeStore(projectDocument())
+
+  const result = await createWorkItem(depsFor(store, git), {
+    repoPath: repo,
+    topicId: 'session-topic',
+    workItemId: 'wi-1',
+    isolationProvider: 'clone',
+  })
+
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'workitem/create-failed')
+  assert.deepEqual(result.details.cleanup, { attempted: false, error: null })
+  assert.equal(git.calls.length, 1, 'only the base-ref probe ran')
+  assert.equal(state.mutations, 0)
+  assert.equal(state.events.length, 0)
+})
+
 test('createWorkItem cleans up when the work-item branch cannot be created', async (t) => {
   const repo = makeRepo(t)
   const paths = workItemCheckoutPaths(repo, 'wi-1')
@@ -514,6 +568,7 @@ test('createWorkItem rolls back the record and clone when the activity write fai
   assert.equal(result.code, 'workitem/create-failed')
   assert.match(result.details.activityError, /activity sink full/)
   assert.deepEqual(result.details.cleanup, { removed: true, branchDeleted: true, error: null })
+  assert.equal('rollbackErrors' in result.details, false)
   assert.deepEqual(state.document.workItems, [])
   assert.equal(state.events.length, 0)
   assert.equal(state.mutations, 2)
@@ -547,6 +602,32 @@ test('createWorkItem reports cleanup-failed when the activity rollback is itself
   assert.match(result.details.rollbackErrors[0], /cannot rewrite/)
   assert.match(result.details.rollbackErrors[1], /cannot delete branch/)
   assert.equal(state.events.length, 0)
+})
+
+test('createWorkItem reports cleanup-failed when the record cannot be built and the clone cannot be removed', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(
+    ok(`${BASE}\n`),
+    cloneOk(),
+    ok(''),
+    ok('refs/heads/cowork/wi-1\n'),
+    failed('error: cannot delete branch'),
+  )
+  const { store, state } = fakeStore(projectDocument())
+
+  const result = await createWorkItem(depsFor(store, git, { now: () => new Date(Number.NaN) }), {
+    repoPath: repo,
+    topicId: 'session-topic',
+    workItemId: 'wi-1',
+    isolationProvider: 'clone',
+  })
+
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'workitem/cleanup-failed')
+  assert.match(result.message, /cannot build the work-item record/)
+  assert.match(result.details.cleanup.error, /cannot delete branch/)
+  assert.deepEqual(state.document.workItems, [])
+  assert.equal(state.mutations, 0)
 })
 
 test('createWorkItem refuses a blank topic id before reading the index or git', async (t) => {
@@ -802,4 +883,53 @@ test('captureWorkItemHead reports a row removed before its head is written', asy
   assert.equal(result.code, 'workitem/not-found')
   assert.match(result.message, /disappeared/)
   assert.equal(state.document.workItems.length, 1, 'a null mutation never rewrites the document')
+})
+
+test('captureWorkItemHead describes an empty stderr by the exit code', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(failed('', 4))
+  const { store } = fakeStore(projectDocument({ workItems: [storedWorkItem(repo)] }))
+
+  const result = await captureWorkItemHead(
+    { runGit: git.runGit, store, now: () => UPDATED_AT },
+    { repoPath: repo, workItemId: 'wi-1' },
+  )
+
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'checkout/git-failed')
+  assert.match(result.message, /git exited with code 4/)
+  assert.equal(result.details.exitCode, 4)
+})
+
+test('captureWorkItemHead carries a non-empty stderr into the refusal', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(failed('fatal: head unreadable'))
+  const { store } = fakeStore(projectDocument({ workItems: [storedWorkItem(repo)] }))
+
+  const result = await captureWorkItemHead(
+    { runGit: git.runGit, store, now: () => UPDATED_AT },
+    { repoPath: repo, workItemId: 'wi-1' },
+  )
+
+  assert.equal(result.ok, false)
+  assert.match(result.message, /fatal: head unreadable/)
+  assert.equal(result.details.stderr, 'fatal: head unreadable')
+})
+
+test('captureWorkItemHead rewrites only the captured row', async (t) => {
+  const repo = makeRepo(t)
+  const git = makeGit(ok(`${HEAD}\n`))
+  const first = storedWorkItem(repo)
+  const second = storedWorkItem(repo, { workItemId: 'wi-2' })
+  const { store, state } = fakeStore(projectDocument({ workItems: [first, second] }))
+
+  const result = await captureWorkItemHead(
+    { runGit: git.runGit, store, now: () => UPDATED_AT },
+    { repoPath: repo, workItemId: 'wi-1' },
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(state.document.workItems[0].headCommit, HEAD)
+  assert.equal(state.document.workItems[1].headCommit, BASE)
+  assert.equal(state.document.workItems[1].updatedAt, CREATED_AT.toISOString())
 })

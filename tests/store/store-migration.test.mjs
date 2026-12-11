@@ -935,3 +935,62 @@ test('a v2 document passes through unchanged in both modes', () => {
     assert.deepEqual(report.archiveFailures, [])
   }
 })
+
+test('a blocked v1 thread keeps the status it resumes from', () => {
+  const topic = topicOf(threadV1({ status: 'blocked' }))
+
+  assert.equal(topic.blocked, true)
+  assert.equal(topic.blockedReason, 'handoff')
+  assert.equal(topic.blockedFromStatus, 'active')
+})
+
+test('an appended view thread derives blockedFromStatus from its own status', () => {
+  const base = indexV2([topicV2({ topicId: 'topic-a' })])
+  const appended = (threadId, status) => ({
+    threadId,
+    subject: `appended ${status}`,
+    status,
+    cwd: '/repo',
+    checkoutPath: null,
+    createdAt: CREATED_AT,
+    updatedAt: LATER_AT,
+    lastHandoffAt: null,
+    reviewStatus: null,
+    reviewRequestedAt: null,
+    reviewedAt: null,
+    reviewerSessionId: null,
+    latestReviewPath: null,
+  })
+  const view = legacyViewOf(base)
+  view.threads.push(appended('session-blocked', 'blocked'), appended('session-active', 'active'))
+
+  const topics = applyLegacyView(base, view).topics
+
+  assert.equal(topics[1].blockedFromStatus, 'active')
+  assert.equal(topics[2].blockedFromStatus, null)
+})
+
+test('a v1 document whose threads value is not a list fails the schema, not a crash', () => {
+  const error = migrationErrorOf({ ...indexV1(), threads: 'nope' })
+
+  assert.equal(error.code, 'migration/invalid')
+})
+
+test('a v1 thread entry that is not an object fails the schema, not a crash', () => {
+  for (const entry of [null, 'nope', 5]) {
+    const error = migrationErrorOf(indexV1([threadV1({ status: 'active' }), entry]))
+    assert.equal(error.code, 'migration/invalid', String(entry))
+  }
+})
+
+test('a duplicated legacy thread id keeps the first thread', () => {
+  const base = indexV2([topicV2({ topicId: 'topic-a' })])
+  const view = legacyViewOf(base)
+  const first = view.threads[0]
+  view.threads = [first, { ...first, subject: 'a later duplicate' }]
+
+  const topics = applyLegacyView(base, view).topics
+
+  assert.equal(topics.length, 1)
+  assert.equal(topics[0].title, first.subject)
+})

@@ -13,9 +13,10 @@
  *   npm run test:mutation -- --json .dsh-cowork/gates/<run>/mutation.json
  *
  * Every run writes `.dsh-cowork/mutation/<run-id>.json`. The command exits 0
- * when no file is below its baseline floor and no invariant-owner file keeps a
- * survivor; M2 ships empty floors and an empty owner list, so both `mutation`
- * graph gates are report-only until M3a fills them.
+ * when no file is below its baseline floor (full runs) and no invariant-owner
+ * file keeps a surviving mutant (changed-line runs), per PLAN-V0.6 §4.4. M3a
+ * filled both parts of the baseline and made the two `mutation` graph gates
+ * block.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs'

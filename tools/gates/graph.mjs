@@ -415,14 +415,16 @@ export const GATES = Object.freeze([
     inputs: ['tests/e2e/**'],
     testGate: true,
   }),
-  // Mutation testing reports and never blocks until M3a fills the baseline
-  // floors and the invariant-owner list (PLAN-V0.6 §4.4, D4). The changed-line
-  // gate runs inside `pr`/`record`; the full run is nightly-only because it
-  // costs tens of minutes. `reuse: 'never'` on purpose: a mutation result
-  // depends on the `{base}` ref for the changed-line gate and on every test file
-  // for the full one, and a reusable gate that hashed `tests/**` would break the
-  // V9 replay rule (only `typecheck` and `unit-coverage` may rerun there).
-  gate('mutation', '变异测试（按改动，只报告）', {
+  // Mutation testing blocks since M3a filled the baseline floors and the
+  // invariant-owner list (PLAN-V0.6 §4.4, D4). The changed-line gate runs inside
+  // `pr`/`record` and is red when an invariant-owner file keeps a survivor; the
+  // full run is nightly-only because it costs tens of minutes and is red when a
+  // file's score falls below its floor. `reuse: 'never'` on purpose: a mutation
+  // result depends on the `{base}` ref for the changed-line gate and on every
+  // test file for the full one, and a reusable gate that hashed `tests/**` would
+  // break the V9 replay rule (only `typecheck` and `unit-coverage` may rerun
+  // there).
+  gate('mutation', '变异测试（按改动）', {
     args: ['run', 'test:mutation', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/mutation.json'],
     resource: 'host',
     reach: ['state'],
@@ -432,10 +434,9 @@ export const GATES = Object.freeze([
       'tests/**', 'package.json', 'package-lock.json',
     ],
     reuse: 'never',
-    allowFailure: true,
     testGate: true,
   }),
-  gate('mutation-full', '变异测试（全量，只报告）', {
+  gate('mutation-full', '变异测试（全量）', {
     args: ['run', 'test:mutation', '--', '--json', '.dsh-cowork/gates/{runId}/mutation-full.json'],
     resource: 'host',
     reach: ['state'],
@@ -445,7 +446,6 @@ export const GATES = Object.freeze([
       'tests/**', 'package.json', 'package-lock.json',
     ],
     reuse: 'never',
-    allowFailure: true,
     testGate: true,
   }),
 ])

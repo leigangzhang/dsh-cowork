@@ -499,6 +499,13 @@ test('v2 normalization marks a legacy blocked topic as a handoff block', () => {
   delete idle.blockedReason
   delete idle.blockedFromStatus
   assert.equal(normalizeProjectIndexV2(indexV2([idle])).topics[0].blockedFromStatus, 'idle')
+
+  // Only the two statuses a block can be resumed from are recorded; a topic that
+  // settled under another status has no restore point, so the field stays null.
+  const settled = topicV2({ blocked: true, status: 'resolved' })
+  delete settled.blockedReason
+  delete settled.blockedFromStatus
+  assert.equal(normalizeProjectIndexV2(indexV2([settled])).topics[0].blockedFromStatus, null)
 })
 
 test('v2 normalization derives a pending authorization into the authorization reason', () => {

@@ -14,9 +14,12 @@ import '../support/ts-hook.mjs'
 const { ProjectStore } = await import('../../src/store/project-store.ts')
 const {
   buildActivityEvent,
+  decisionProposedActivity,
+  repeatedTopicReport,
   requestCreatedActivity,
   requestResolvedActivity,
   statusChangedActivity,
+  topicReportedActivity,
   topicReopenedActivity,
 } = await import('../../src/store/activity.ts')
 
@@ -255,4 +258,27 @@ test('the request activity rows carry the request facts and no notice descriptor
   )
   assert.equal(voided.details.action, null)
   assert.equal(voided.details.status, 'void')
+})
+
+test('a reported topic says whether it is blocked or progressing', () => {
+  const topic = topicV2()
+
+  assert.equal(
+    topicReportedActivity(topic, { summary: 'waiting on a decision', kind: 'blocked' }, NOW).summary,
+    'topic blocked: waiting on a decision',
+  )
+  assert.equal(
+    topicReportedActivity(topic, { summary: 'porting the inbox', kind: 'progress' }, NOW).summary,
+    'topic reported progress: porting the inbox',
+  )
+})
+
+test('a report only merges with a topic-reported row of the same topic', () => {
+  const topic = topicV2()
+  const otherTopic = topicV2({ topicId: 'session-b' })
+  const event = topicReportedActivity(topic, { summary: 'same result', kind: 'progress' }, NOW)
+  const decision = decisionProposedActivity(topic, { proposalId: 'p1', title: 'T', summary: 'S' }, NOW)
+  const otherReport = topicReportedActivity(otherTopic, { summary: 'same result', kind: 'progress' }, NOW)
+
+  assert.equal(repeatedTopicReport([decision, otherReport], event), null)
 })

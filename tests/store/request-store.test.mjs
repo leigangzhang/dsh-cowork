@@ -242,7 +242,7 @@ test('an unreadable request file is skipped and logged, never fatal', async () =
     assert.equal(scan.scanned, 2)
     assert.equal(scan.skipped, 1)
     assert.equal(logs.length, 1)
-    assert.match(logs[0], /req-directory\.json was skipped: unreadable \(/)
+    assert.match(logs[0], /req-directory\.json was skipped: unreadable \(EISDIR/)
     assert.equal(await store.read('req-directory'), null)
   })
 })
@@ -257,5 +257,44 @@ test('two concurrent voids withdraw a pending request only once', async () => {
     ])
     assert.equal(first.length + second.length, 1, 'the lock-scoped re-read sees the first void')
     assert.equal((await store.read('req-1')).status, 'void')
+  })
+})
+
+test('a scan of exactly the file cap is complete, not truncated', async () => {
+  await withRepo(async (repoPath) => {
+    const store = new RequestStore({ repoPath })
+    for (let index = 0; index < INBOX_MAX_REQUEST_FILES; index += 1) {
+      await store.create(record(`req-${String(index).padStart(3, '0')}`))
+    }
+
+    const scan = await store.readAll()
+
+    assert.equal(scan.scanned, INBOX_MAX_REQUEST_FILES)
+    assert.equal(scan.truncated, false)
+  })
+})
+
+test('two requests with the same updatedAt are ordered by request id', async () => {
+  await withRepo(async (repoPath) => {
+    const store = new RequestStore({ repoPath })
+    await store.create(record('req-b'))
+    await store.create(record('req-a'))
+
+    const scan = await store.readAll()
+
+    assert.deepEqual(scan.records.map((row) => row.requestId), ['req-a', 'req-b'])
+  })
+})
+
+test('an unsafe request id never reads or writes another file', async () => {
+  await withRepo(async (repoPath) => {
+    const store = new RequestStore({ repoPath })
+    await mkdir(store.requestsDir, { recursive: true })
+    const outside = join(store.requestsDir, '..', 'outside.json')
+    await writeFile(outside, JSON.stringify(record('req-outside')))
+
+    assert.equal(await store.read('../outside'), null)
+    assert.equal(await store.updateUnlocked('../outside', (current) => ({ ...current, title: 'hijacked' })), null)
+    assert.equal(JSON.parse(await readFile(outside, 'utf8')).title, 'Inbox backend')
   })
 })

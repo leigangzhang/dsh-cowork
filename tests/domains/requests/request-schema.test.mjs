@@ -408,6 +408,7 @@ test('parseRequestRecordText round-trips and refuses damaged documents', () => {
   assert.equal(parsed.record.requestId, 'req-1')
   assert.equal(parseRequestRecordText('{not json').ok, false)
   assert.match(parseRequestRecordText('{not json').problems[0], /invalid JSON/)
+  assert.equal(parseRequestRecordText('{not json').problems[0].includes('SyntaxError'), false)
   const invalid = parseRequestRecordText(JSON.stringify({ ...record(), status: 'passed' }))
   assert.equal(invalid.ok, false)
 })
@@ -425,6 +426,7 @@ test('ids, file names, comments and repo-relative paths are guarded', () => {
   assert.equal(normalizeComment('  '), null)
   assert.equal(normalizeComment('  why  '), 'why')
   assert.equal(normalizeComment(3), 'invalid')
+  assert.equal(normalizeComment('x'.repeat(2000)), 'x'.repeat(2000))
   assert.equal(normalizeComment('x'.repeat(2001)), 'invalid')
 
   assert.equal(isRepoRelativePosixPath('docs/plan.md', PLAN_PATH_MAX_CHARS), true)
@@ -460,3 +462,162 @@ test('buildRequestRecord refuses an invalid input instead of persisting it', () 
     RequestSchemaError,
   )
 })
+
+test('a resolved record reports an empty reply message', () => {
+  const resolved = applyResolution(record(), { status: 'passed', resolvedBy: 'user', now: NOW })
+  assert.deepEqual(requestRecordProblems({ ...resolved, resolutionMessage: '' }), [
+    `request.resolutionMessage must be a non-empty string of at most ${RESOLUTION_MESSAGE_MAX_CHARS} characters once resolved`,
+  ])
+})
+
+test('a question without entries has an empty default summary and a report', () => {
+  assert.equal(defaultSummary('question', { questions: [] }), '')
+})
+
+test('the reply summary names each answered question with its text once', () => {
+  const question = buildRequestRecord({
+    requestId: 'req-q',
+    projectId: 'example.com/acme/repo',
+    topicId: 'topic-1',
+    kind: 'question',
+    title: 'Inbox backend',
+    payload: questionPayload(),
+    now: NOW,
+  })
+  const answered = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', selected: ['o1'], text: 'yes please' }],
+  })
+  assert.equal(answered.resolutionMessage, '已回答全部问题。答案：第1题：yes、yes please')
+
+  const selectedOnly = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', selected: ['o1'] }],
+  })
+  assert.equal(selectedOnly.resolutionMessage, '已回答全部问题。答案：第1题：yes')
+})
+
+test('the wake-up prompt lists the stored answers and the comment only when present', () => {
+  const question = buildRequestRecord({
+    requestId: 'req-q',
+    projectId: 'example.com/acme/repo',
+    topicId: 'topic-1',
+    kind: 'question',
+    title: 'Inbox backend',
+    payload: questionPayload(),
+    now: NOW,
+  })
+  const answered = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', selected: ['o1'] }],
+  })
+  const prompt = resolutionPrompt(answered)
+  assert.match(prompt, /第1题：Ship it\?/)
+  assert.match(prompt, /答：yes/)
+  assert.equal(prompt.includes('备注：'), false)
+
+  const freeText = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', text: 'hello' }],
+  })
+  assert.match(resolutionPrompt(freeText), /答：hello/)
+
+  const commented = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', selected: ['o1'] }],
+    comment: 'ship it',
+  })
+  assert.match(resolutionPrompt(commented), /备注：ship it/)
+})
+
+test('a stored answers block on a review record is ignored by the prompt', () => {
+  const resolved = applyResolution(record(), { status: 'passed', resolvedBy: 'user', now: NOW })
+  const crafted = { ...resolved, resolution: { answers: [{ questionId: 'q1', selected: ['o1'] }] } }
+  assert.equal(resolutionPrompt(crafted), '主题「Inbox backend」已通过评审。')
+})
+
+test('an empty answer list leaves no resolution block on the record', () => {
+  const resolved = applyResolution(record(), {
+    status: 'passed',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [],
+  })
+  assert.equal(resolved.resolution, undefined)
+})
+
+test('a resolution answers block must be an array and is validated only under a valid payload', () => {
+  const base = {
+    ...record(),
+    kind: 'question',
+    status: 'answered',
+    resolutionMessage: '已回答全部问题。',
+    resolvedAt: NOW_ISO,
+    resolvedBy: 'user',
+    payload: { questions: [{ id: 'q1', prompt: 'Ship it?', mode: 'single', options: [{ id: 'o1', label: 'yes' }] }] },
+  }
+  assert.ok(
+    requestRecordProblems({ ...base, resolution: { answers: 'nope' } })
+      .some((problem) => problem.includes('request.resolution.answers must be an array of answers')),
+  )
+  const invalidPayload = { ...base, payload: { questions: [] } }
+  const problems = requestRecordProblems({
+    ...invalidPayload,
+    resolution: { answers: [{ questionId: 'ghost', selected: ['o1'] }] },
+  })
+  assert.equal(problems.some((problem) => problem.startsWith('request.resolution answer')), false, problems.join('; '))
+})
+
+test('an unknown selected id is rendered by its own id in the prompt', () => {
+  const question = buildRequestRecord({
+    requestId: 'req-q',
+    projectId: 'example.com/acme/repo',
+    topicId: 'topic-1',
+    kind: 'question',
+    title: 'Inbox backend',
+    payload: questionPayload(),
+    now: NOW,
+  })
+  const answered = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', selected: ['o1'] }],
+  })
+  const crafted = {
+    ...answered,
+    resolution: { answers: [{ questionId: 'q1', selected: ['ghost'] }] },
+  }
+  assert.match(resolutionPrompt(crafted), /答：ghost/)
+})
+
+test('a free-text-only answer is named once in the reply, without an empty option separator', () => {
+  const question = buildRequestRecord({
+    requestId: 'req-q',
+    projectId: 'example.com/acme/repo',
+    topicId: 'topic-1',
+    kind: 'question',
+    title: 'Inbox backend',
+    payload: questionPayload(),
+    now: NOW,
+  })
+  const answered = applyResolution(question, {
+    status: 'answered',
+    resolvedBy: 'user',
+    now: NOW,
+    answers: [{ questionId: 'q1', text: 'hello' }],
+  })
+
+  assert.equal(answered.resolutionMessage, '已回答全部问题。答案：第1题：hello')
+})
+

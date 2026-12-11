@@ -296,8 +296,15 @@ test('an archive failure is recorded without letting the migration claim success
       throw new Error('host refused to archive')
     }
     const scenarios = [
-      { name: 'throwing port', port: throwingPort, message: /host refused to archive/ },
-      { name: 'no port', port: undefined, message: /no archiveSession port/ },
+      { name: 'throwing port', port: throwingPort, message: /^host refused to archive$/ },
+      {
+        name: 'port that throws text',
+        port: async () => {
+          throw 'host refused as text'
+        },
+        message: /^host refused as text$/,
+      },
+      { name: 'no port', port: undefined, message: /^no archiveSession port is wired into ProjectStore$/ },
     ]
     for (const [index, scenario] of scenarios.entries()) {
       const store = new ProjectStore({

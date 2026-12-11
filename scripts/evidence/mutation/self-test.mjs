@@ -93,6 +93,27 @@ export function syntheticSurvivalProbe() {
 }
 
 /**
+ * Prove the changed-line gate fails only for an invariant owner's survivor.
+ *
+ * The synthetic survivor is the same shape the engine produces for a changed
+ * line: one survived mutant in a file whose evidence test belongs to a
+ * critical/high invariant. A full run is green on the same row because it
+ * enforces floors, not the owner rule (PLAN-V0.6 §4.4).
+ *
+ * @returns {boolean} True when the owner survivor is red and its clean and
+ *   full-run counterparts are green.
+ */
+export function invariantOwnerGateProbe() {
+  const baselineFile = { floors: {}, invariantOwnerFiles: ['src/mod.ts'] }
+  const survivors = { 'src/mod.ts': { score: 50, survived: 1 } }
+  const clean = { 'src/mod.ts': { score: 100, survived: 0 } }
+  const blocked = mutationGateProblems({ baseline: baselineFile, perFile: survivors, changedOnly: true }).length > 0
+  const cleanPasses = mutationGateProblems({ baseline: baselineFile, perFile: clean, changedOnly: true }).length === 0
+  const fullRunUsesFloors = mutationGateProblems({ baseline: baselineFile, perFile: survivors }).length === 0
+  return blocked && cleanPasses && fullRunUsesFloors
+}
+
+/**
  * Prove the floor ratchet: lowering needs a matching structured exception.
  *
  * @returns {boolean} True when the illegal lowering is red and the documented one is green.
@@ -119,16 +140,21 @@ export function floorRatchetProbe() {
 }
 
 /**
- * The two counterexamples, in the shape `check-invariants --self-test` runs.
+ * The three counterexamples, in the shape `check-invariants --self-test` runs.
  *
  * @returns {Array<{name: string, fail: () => boolean}>} Self-test cases.
  */
 export function mutationSelfTestCases() {
   return [
     {
-      name: 'mutation: a test that only calls the module leaves mutants alive and the gate goes red',
+      name: 'mutation: a test that only calls the module leaves mutants alive and the full gate goes red',
       print: true,
       fail: () => syntheticSurvivalProbe(),
+    },
+    {
+      name: 'mutation: a surviving mutant on an invariant-owner file turns the changed-line gate red',
+      print: true,
+      fail: () => invariantOwnerGateProbe(),
     },
     {
       name: 'mutation: a lowered floor without a structured exception is red',

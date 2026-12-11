@@ -217,6 +217,8 @@ test('rebindMaster refuses a missing index without creating the project director
     const store = new ProjectStore({ repoPath, clock: clockAt(CREATED_AT), projectId: 'p' })
     await rejectsStore(store.rebindMaster('session-new'), 'store/not-found', store.indexFile)
     assert.equal(await store.hasIndex(), false)
+    assert.equal(await stat(store.projectDir).then(() => 'present', (error) => error.code), 'ENOENT',
+      'the failed rebind must not create the project directory')
     assert.deepEqual(await readdir(store.projectDir).catch(() => []), [])
     await rejectsStore(store.rebindMaster('   '), 'store/invalid', 'masterSessionId')
   })
@@ -680,6 +682,11 @@ test('projectIdFor prefers a normalized origin remote and hashes the path otherw
     // An origin that is not a parseable URL yields no identity; the path hash wins.
     await git(['remote', 'set-url', 'origin', 'https://'])
     assert.equal(await projectIdFor(repoPath), expected)
+
+    // A local-path origin is not an scp-like remote: it is unparseable, so the
+    // path hash wins instead of entering the scp branch.
+    await git(['remote', 'set-url', 'origin', '../sibling-repo'])
+    assert.equal(await projectIdFor(repoPath), expected)
   })
 
   // A directory that is not a repository at all falls back to the path hash.
@@ -882,5 +889,44 @@ test('latestReviews reports the newest review per thread and degrades unreadable
     // A missing pointer and a missing file both mean "no review".
     const empty = await store.latestReviews([{ threadId: 'session-a', latestReviewPath: join(repoPath, 'gone.json') }])
     assert.deepEqual(empty, [])
+  })
+})
+
+test('a JSON null project index is corrupt, not a crash', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: clockAt(CREATED_AT), projectId: 'p' })
+    await mkdir(store.projectDir, { recursive: true })
+    await writeFile(store.indexFile, 'null\n')
+
+    await rejectsStore(store.readIndexDocument(), 'store/corrupt', store.indexFile)
+  })
+})
+
+test('a v1 index that fails the schema is refused before the migration prefix', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: clockAt(CREATED_AT), projectId: 'p' })
+    await mkdir(store.projectDir, { recursive: true })
+    await writeFile(store.indexFile, JSON.stringify({
+      version: 1,
+      projectId: 'project-1',
+      masterSessionId: 'session-master',
+      createdAt: CREATED_AT,
+      threads: [{
+        threadId: 'session-a',
+        status: 'new',
+        cwd: '/repo',
+        checkoutPath: null,
+        createdAt: CREATED_AT,
+        updatedAt: CREATED_AT,
+      }],
+    }))
+
+    await assert.rejects(store.readIndexDocument(), (error) => {
+      assert.equal(error.code, 'store/corrupt')
+      assert.match(error.message, /index\.threads\[0\]\.subject/)
+      assert.equal(error.message.includes('migration/invalid'), false,
+        'the schema problems are reported by the reader, not by the migration')
+      return true
+    })
   })
 })
