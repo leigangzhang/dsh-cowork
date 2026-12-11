@@ -287,7 +287,7 @@ test('the static baseline check rejects every malformed field it owns', () => {
     formatVersion: 1,
     updatedAt: '2026-12-09',
     floors: { 'src/a.ts': floor },
-    equivalent: [{ file: 'src/a.ts', operator: 'logical', fingerprint: '0123456789abcdef', reason: 'r', reviewedBy: 'x', exitWhen: 'y' }],
+    equivalent: [{ file: 'src/a.ts', operator: 'logical', fingerprint: '0123456789abcdef', category: 'redundant-guard', reason: 'r', reviewedBy: 'x', exitWhen: 'y' }],
     floorExceptions: [{ file: 'src/a.ts', from: 95, to: 90, kind: 'test-debt', reason: 'r', reviewedBy: 'x', exitWhen: 'y' }],
     invariantOwnerFiles: ['src/a.ts'],
   }
@@ -306,6 +306,9 @@ test('the static baseline check rejects every malformed field it owns', () => {
   assert.ok(check({ ...valid, equivalent: [3] }).some((problem) => problem.includes('every equivalent entry must be an object')))
   assert.ok(check({ ...valid, equivalent: [{ ...valid.equivalent[0], operator: 'nope' }] }).some((problem) => problem.includes('unknown operator')))
   assert.ok(check({ ...valid, equivalent: [{ ...valid.equivalent[0], fingerprint: 'xyz' }] }).some((problem) => problem.includes('hex fingerprint')))
+  assert.ok(check({ ...valid, equivalent: [{ ...valid.equivalent[0], category: undefined }] }).some((problem) => problem.includes('needs category')))
+  assert.ok(check({ ...valid, equivalent: [{ ...valid.equivalent[0], category: 'hard-to-test' }] }).some((problem) => problem.includes('needs category')))
+  assert.deepEqual(check({ ...valid, equivalent: [{ ...valid.equivalent[0], category: 'unclassified' }] }), [])
   assert.ok(check({ ...valid, equivalent: [{ ...valid.equivalent[0], reason: ' ' }] }).some((problem) => problem.includes('non-empty reason')))
   assert.ok(check({ ...valid, equivalent: [valid.equivalent[0], { ...valid.equivalent[0] }] }).some((problem) => problem.includes('duplicate equivalent registration')))
   assert.ok(check({ ...valid, floorExceptions: {} }).some((problem) => problem.includes('floorExceptions must be an array')))
@@ -353,6 +356,50 @@ test('the ratchet allows raising and blocks an unexplained lowering or a removal
   assert.deepEqual(baseline.ratchetProblems({ base, head: { floors: {}, floorExceptions: [] }, fileExists: () => false }), [])
 })
 
+test('the ratchet lets a base registration stay unclassified but refuses a new one', () => {
+  const carried = { file: 'src/a.ts', operator: 'logical', fingerprint: '0123456789abcdef', category: 'unclassified' }
+  const fresh = { ...carried, fingerprint: 'fedcba9876543210' }
+  const base = { floors: {}, equivalent: [carried] }
+  assert.deepEqual(baseline.ratchetProblems({ base, head: { floors: {}, equivalent: [carried] } }), [])
+  assert.deepEqual(baseline.ratchetProblems({ base, head: { floors: {}, equivalent: [carried, fresh] } }), [
+    'src/a.ts: a new equivalent registration (logical fedcba9876543210) needs a category other than unclassified',
+  ])
+  assert.deepEqual(baseline.ratchetProblems({ base, head: { floors: {}, equivalent: [carried, { ...fresh, category: 'semantic-identity' }] } }), [])
+  assert.deepEqual(baseline.ratchetProblems({ base: {}, head: {} }), [])
+})
+
+test('floorsFromLedger raises and adds floors, keeps a higher floor, and refuses an unusable ledger', () => {
+  const ledger = {
+    mode: 'files',
+    perFile: {
+      'src/b.ts': { mutants: 12, killed: 9, survived: 0, equivalent: 2, timeout: 1 },
+      'src/a.ts': { mutants: 10, killed: 8, survived: 2, equivalent: 0, timeout: 0 },
+      'src/c.ts': { mutants: 4, killed: 2, survived: 2, equivalent: 0, timeout: 0 },
+    },
+    mutants: [{ status: 'timeout', recheckedFrom: 'timeout' }, { status: 'killed' }],
+  }
+  const committed = { floors: { 'src/a.ts': { score: 70, mutants: 10, killed: 7 }, 'src/c.ts': { score: 75, mutants: 4, killed: 3 } } }
+  const { floors, changes, problems } = baseline.floorsFromLedger({ baseline: committed, ledger })
+  assert.deepEqual(problems, [])
+  assert.deepEqual(Object.keys(floors), ['src/a.ts', 'src/b.ts', 'src/c.ts'])
+  assert.deepEqual(floors['src/a.ts'], { score: 80, mutants: 10, killed: 8 })
+  assert.deepEqual(floors['src/b.ts'], { score: 100, mutants: 10, killed: 10 })
+  assert.deepEqual(floors['src/c.ts'], committed.floors['src/c.ts'])
+  assert.deepEqual(changes, [
+    { file: 'src/b.ts', from: null, to: 100, kept: false },
+    { file: 'src/a.ts', from: 70, to: 80, kept: false },
+    { file: 'src/c.ts', from: 75, to: 50, kept: true },
+  ])
+  assert.deepEqual(baseline.floorsFromLedger({ baseline: committed, ledger: { ...ledger, mode: 'base' } }).problems, [
+    'a changed-line ledger scores only the changed lines; set floors from a full-scope run',
+  ])
+  assert.deepEqual(baseline.floorsFromLedger({ baseline: committed, ledger: { ...ledger, mutants: [{ status: 'timeout' }] } }).problems, [
+    '1 timeout(s) were not rechecked; rerun without --no-recheck',
+  ])
+  assert.deepEqual(baseline.floorsFromLedger({ baseline: {}, ledger: null }).problems, ['the ledger needs perFile and mutants'])
+  assert.deepEqual(baseline.floorsFromLedger({ baseline: {}, ledger: { mode: 'files', perFile: {}, mutants: [] } }).floors, {})
+})
+
 test('the gate verdict splits the full and changed-line aggregates', () => {
   const baselineFile = {
     floors: { 'src/a.ts': { score: 90, mutants: 10, killed: 9 } },
@@ -390,20 +437,23 @@ test('mutationRunId, defaultConcurrency, and mutantTimeoutMs have one documented
   assert.equal(engine.defaultConcurrency(2), 1)
   assert.equal(engine.mutantTimeoutMs(0), 2000)
   assert.equal(engine.mutantTimeoutMs(1000), 5000)
+  assert.equal(engine.recheckTimeoutMs(0), 60_000)
+  assert.equal(engine.recheckTimeoutMs(20_000), 124_000)
+  assert.equal(engine.recheckTimeoutMs(20_000, 400), 800)
 })
 
 test('summarizeMutants removes equivalents from the denominator and keeps timeout and invalid separate', () => {
   const { summary, perFile } = engine.summarizeMutants([
     { file: 'src/a.ts', status: 'killed', durationMs: 3 },
-    { file: 'src/a.ts', status: 'timeout', durationMs: 2 },
+    { file: 'src/a.ts', status: 'timeout', durationMs: 2, recheckedFrom: 'timeout' },
     { file: 'src/a.ts', status: 'equivalent', durationMs: 0 },
     { file: 'src/b.ts', status: 'invalid', durationMs: 0 },
   ])
-  assert.deepEqual(summary, { mutants: 4, killed: 1, survived: 0, equivalent: 1, timeout: 1, invalid: 1, durationMs: 0, mutantDurationMs: 5, score: 66.7 })
+  assert.deepEqual(summary, { mutants: 4, killed: 1, survived: 0, equivalent: 1, timeout: 1, invalid: 1, rechecked: 1, durationMs: 0, mutantDurationMs: 5, score: 66.7 })
   assert.equal(perFile['src/a.ts'].score, 100)
   assert.equal(perFile['src/b.ts'].score, 0)
   assert.deepEqual(engine.summarizeMutants([]).summary, {
-    mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, durationMs: 0, mutantDurationMs: 0, score: 100,
+    mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, durationMs: 0, mutantDurationMs: 0, score: 100,
   })
 })
 
@@ -539,7 +589,33 @@ test('a mutant that loops forever is reported as a timeout, not as a survivor', 
   try {
     const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 400 })
     assert.ok(result.ledger.summary.timeout > 0)
-    assert.ok(result.ledger.mutants.some((mutant) => mutant.status === 'timeout'))
+    const timeouts = result.ledger.mutants.filter((mutant) => mutant.status === 'timeout')
+    assert.ok(timeouts.length > 0)
+    // A hang survives the recheck as a timeout and says it was rechecked.
+    assert.ok(timeouts.every((mutant) => mutant.recheckedFrom === 'timeout'))
+    assert.equal(result.ledger.summary.rechecked, result.ledger.mutants.filter((mutant) => mutant.recheckedFrom !== undefined).length)
+    const unchecked = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 400, recheckTimeouts: false })
+    assert.ok(unchecked.ledger.summary.timeout > 0)
+    assert.equal(unchecked.ledger.summary.rechecked, 0)
+    assert.ok(unchecked.ledger.mutants.every((mutant) => mutant.recheckedFrom === undefined))
+  } finally {
+    removeProject(root)
+  }
+})
+
+test('a timeout caused by a too-short first pass is rechecked into its real status', async () => {
+  const root = makeProject({
+    'src/classify.ts': "export function classify(value: number): string {\n  if (value > 0) return 'positive'\n  return 'other'\n}\n",
+    'tests/classify.test.mjs': testFile("test('classifies', async () => { const { classify } = await import('../src/classify.ts'); assert.equal(classify(1), 'positive'); assert.equal(classify(0), 'other') })"),
+  })
+  try {
+    // 1 ms cannot even start `node --test`, so the first pass times out every
+    // mutant; the recheck gets a real timeout and must find the true status.
+    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 1, recheckTimeoutMs: 30_000 })
+    assert.ok(result.ledger.mutants.length > 0)
+    assert.equal(result.ledger.summary.timeout, 0)
+    assert.equal(result.ledger.summary.rechecked, result.ledger.mutants.length)
+    assert.ok(result.ledger.mutants.every((mutant) => mutant.status === 'killed' && mutant.recheckedFrom === 'timeout'))
   } finally {
     removeProject(root)
   }
@@ -579,7 +655,7 @@ test('an empty scope writes a zero ledger and succeeds without a copy', async ()
     const result = await engine.runMutation({ root, filePatterns: ['lib/**'], testPatterns: ['tests/**'] })
     assert.equal(result.exitCode, 0)
     assert.deepEqual(result.ledger.summary, {
-      mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, durationMs: result.ledger.summary.durationMs, mutantDurationMs: 0, score: 100,
+      mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, durationMs: result.ledger.summary.durationMs, mutantDurationMs: 0, score: 100,
     })
     assert.deepEqual(result.ledger.perFile, {})
     assert.equal(result.ledger.selectionCacheHit, false)
@@ -613,6 +689,39 @@ test('changed-line mode mutates only the lines a base ref changed', async () => 
     assert.equal(result.ledger.base, 'HEAD')
     assert.ok(result.ledger.summary.mutants > 0)
     assert.ok(result.ledger.mutants.every((mutant) => mutant.line === 2))
+  } finally {
+    removeProject(root)
+  }
+})
+
+test('a changed-line run refuses a floor lowered against the base baseline', async () => {
+  const floors = (score, killed) => JSON.stringify({
+    formatVersion: 1,
+    updatedAt: '2026-12-10',
+    floors: { 'src/classify.ts': { score, mutants: 10, killed } },
+    equivalent: [],
+    floorExceptions: [],
+    invariantOwnerFiles: [],
+  })
+  const root = makeProject({
+    'src/classify.ts': 'export function positive(value: number): boolean {\n  return value > 0\n}\n',
+    'tests/classify.test.mjs': testFile("test('sign', async () => { const { positive } = await import('../src/classify.ts'); assert.equal(positive(1), true); assert.equal(positive(0), false) })"),
+    'tools/mutation-baseline.json': floors(90, 9),
+  })
+  try {
+    assert.equal(git(root, 'init').status, 0)
+    git(root, 'config', 'user.email', 'guard@example.test')
+    git(root, 'config', 'user.name', 'guard')
+    assert.equal(git(root, 'add', '.').status, 0)
+    assert.equal(git(root, 'commit', '-m', 'base').status, 0)
+    const unchanged = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
+    assert.deepEqual(unchanged.problems, [])
+    writeFileSync(join(root, 'tools', 'mutation-baseline.json'), floors(80, 8))
+    const lowered = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
+    assert.deepEqual(lowered.problems, ['src/classify.ts: the floor was lowered from 90 to 80 without a structured floorException'])
+    assert.equal(lowered.exitCode, 1)
+    assert.equal(project.gitShowText({ cwd: root, ref: 'HEAD', path: 'tools/missing.json' }), null)
+    assert.throws(() => project.gitShowText({ cwd: root, ref: 'no-such-ref', path: 'tools/mutation-baseline.json' }), /does not resolve to a commit/u)
   } finally {
     removeProject(root)
   }
@@ -679,19 +788,31 @@ test('the CLI parser and report helpers expose the documented shapes', () => {
   assert.equal(parsed.root, '/tmp/x')
   assert.deepEqual(parsed.tests, ['t/**'])
   assert.equal(parsed.json, 'out.json')
+  assert.equal(parsed.recheck, true)
+  assert.equal(parsed.write, false)
+  assert.equal(parsed.concurrency, undefined)
+  const tuned = cli.parseMutationArgs(['--concurrency', '6', '--no-recheck', '--floors-from', 'ledger.json', '--write'])
+  assert.equal(tuned.concurrency, 6)
+  assert.equal(tuned.recheck, false)
+  assert.equal(tuned.floorsFrom, 'ledger.json')
+  assert.equal(tuned.write, true)
+  assert.throws(() => cli.parseMutationArgs(['--concurrency', '0']), /positive integer/u)
+  assert.throws(() => cli.parseMutationArgs(['--concurrency', 'six']), /positive integer/u)
   assert.deepEqual(cli.fileScoreLines({ 'src/a.ts': { score: 90, mutants: 10, killed: 9, survived: 1, equivalent: 0 } }), ['   90.0%  src/a.ts (9/10)'])
   assert.ok(cli.summaryLine({ mutants: 10, killed: 8, survived: 2, equivalent: 0, timeout: 0, invalid: 0, score: 80, durationMs: 1500 }).includes('80.0% on 10 mutants'))
+  assert.ok(cli.summaryLine({ mutants: 10, killed: 8, survived: 0, equivalent: 0, timeout: 2, invalid: 0, rechecked: 3, score: 100, durationMs: 1500 }).includes('2 timeout (3 rechecked)'))
   assert.equal(cli.isMain(join(REPO_ROOT, 'scripts', 'evidence', 'mutation.mjs')), true)
   assert.equal(cli.isMain(join(REPO_ROOT, 'package.json')), false)
   assert.equal(cli.isMain(undefined), false)
 })
 
-test('the three self-test counterexamples reproduce on demand', () => {
+test('the four self-test counterexamples reproduce on demand', () => {
   assert.equal(selfTest.syntheticSurvivalProbe(), true)
   assert.equal(selfTest.invariantOwnerGateProbe(), true)
   assert.equal(selfTest.floorRatchetProbe(), true)
+  assert.equal(selfTest.equivalentCategoryProbe(), true)
   const cases = selfTest.mutationSelfTestCases()
-  assert.equal(cases.length, 3)
+  assert.equal(cases.length, 4)
   assert.ok(cases.every((entry) => entry.fail() === true))
 })
 
@@ -716,4 +837,57 @@ test('a source file no test imports contributes surviving mutants with no tests'
 test('killGroup ignores a vanished process group and rethrows a real failure', () => {
   assert.doesNotThrow(() => engine.killGroup(999_999_999, 'SIGKILL'))
   assert.throws(() => engine.killGroup(999_999_999, 'NOT-A-SIGNAL'), (error) => error.code === 'ERR_UNKNOWN_SIGNAL')
+})
+
+test('killGroup treats EPERM as a group it can no longer signal, and signals the group', () => {
+  const sent = []
+  const failWith = (code) => () => {
+    throw Object.assign(new Error(code), { code })
+  }
+  assert.doesNotThrow(() => engine.killGroup(42, 'SIGKILL', failWith('EPERM')))
+  assert.doesNotThrow(() => engine.killGroup(42, 'SIGKILL', failWith('ESRCH')))
+  assert.throws(() => engine.killGroup(42, 'SIGKILL', failWith('EINVAL')), (error) => error.code === 'EINVAL')
+  engine.killGroup(42, 'SIGTERM', (pid, signal) => sent.push([pid, signal]))
+  assert.deepEqual(sent, [[-42, 'SIGTERM']])
+})
+
+test('the CLI proposes floors from a ledger, writes them only on --write, and refuses a changed-line ledger', async () => {
+  const lines = []
+  const errors = []
+  const io = { log: (line) => lines.push(line), error: (line) => errors.push(line), now: new Date('2026-12-11T00:00:00Z') }
+  const committed = {
+    formatVersion: 1,
+    updatedAt: '2026-12-10',
+    floors: { 'src/a.ts': { score: 70, mutants: 10, killed: 7 }, 'src/c.ts': { score: 75, mutants: 4, killed: 3 } },
+    equivalent: [],
+    floorExceptions: [],
+    invariantOwnerFiles: [],
+  }
+  const ledger = {
+    mode: 'files',
+    perFile: {
+      'src/a.ts': { mutants: 10, killed: 9, survived: 1, equivalent: 0, timeout: 0 },
+      'src/c.ts': { mutants: 4, killed: 2, survived: 2, equivalent: 0, timeout: 0 },
+    },
+    mutants: [],
+  }
+  const root = makeProject({ 'tools/mutation-baseline.json': JSON.stringify(committed), 'run.json': JSON.stringify(ledger), 'base.json': JSON.stringify({ ...ledger, mode: 'base' }) })
+  try {
+    assert.equal(await cli.main(['--root', root, '--floors-from', join(root, 'run.json')], io), 0)
+    assert.ok(lines.includes('RAISE src/a.ts: 70 -> 90'))
+    assert.ok(lines.includes('KEEP  src/c.ts: ledger 50 is below the floor 75; lowering needs a floorException'))
+    assert.ok(lines.some((line) => line.startsWith('1 floor change(s); pass --write')))
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'tools', 'mutation-baseline.json'), 'utf8')), committed)
+
+    assert.equal(await cli.main(['--root', root, '--floors-from', join(root, 'run.json'), '--write'], io), 0)
+    const written = JSON.parse(readFileSync(join(root, 'tools', 'mutation-baseline.json'), 'utf8'))
+    assert.equal(written.updatedAt, '2026-12-11')
+    assert.deepEqual(written.floors['src/a.ts'], { score: 90, mutants: 10, killed: 9 })
+    assert.deepEqual(written.floors['src/c.ts'], committed.floors['src/c.ts'])
+
+    assert.equal(await cli.main(['--root', root, '--floors-from', join(root, 'base.json')], io), 1)
+    assert.ok(errors.some((line) => line.startsWith('FAIL test:mutation --floors-from: a changed-line ledger')))
+  } finally {
+    removeProject(root)
+  }
 })

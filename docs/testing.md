@@ -85,6 +85,14 @@ Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test
 
 A flaky test is not fixed by a longer timeout, retry, or weaker assertion: find the state dependency and synchronize on it. Only a transient provider failure may be retried.
 
+## Test gaps
+
+An uncovered line, a surviving mutant, and an unexplained timeout are one signal: code runs without a test that constrains it. Handle it in this order: add a test that asserts owned behavior and watch it fail for the gap; delete code that cannot run; record an exception that says why the gap is acceptable and when it ends; stop and report when the gap is a behavior defect. A fixture that is hard to build justifies test debt, never an equivalence or an ignore marker. The procedure is [test-gaps](../.agents/skills/test-gaps/SKILL.md); the mutation categories and the timeout recheck are in [tests/mutation.md](../tests/mutation.md).
+
+## Ratchets and exceptions
+
+Every committed numeric floor (unit and browser coverage, latency budgets, mutation scores) only rises. Lowering a floor or accepting a known gap needs a structured entry in that floor's exception file: a kind, a `reason`, and an exit condition (`exitWhen`, or `exitCondition` in the e2e debt file). The files are [coverage-debt.json](../tools/coverage-debt.json), [coverage-browser-floor-debt.json](../tools/coverage-browser-floor-debt.json), the [e2e debt](../tests/e2e/coverage-debt.json), and the `floorExceptions` and `equivalent` lists of [mutation-baseline.json](../tools/mutation-baseline.json); each owning check rejects a malformed entry. A reviewer other than the author judges whether a reason holds ([rationale](../.agents/notes/implemented/testing/2026-12-03-ratchet-rules.md)).
+
 ## Evidence per change
 
 Run `npm run change-scope -- --base <verified-base>` and record the identity with `npm run gate-artifact -- --base <verified-base>`; [docs/agent-teams.md](agent-teams.md) owns artifact reuse and scope reconciliation. [tools/workflow.json](../tools/workflow.json) maps each changed path to an evidence marker: `gates:<mode>` means run that aggregate, and `gates:<mode>/<gate>` means the named gate inside it. A marker is a promise about the graph, so it never restates a command list; prose notes beside a marker name the part a gate cannot judge.

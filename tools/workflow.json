@@ -355,10 +355,12 @@
         "## Determinism",
         "## Blocking and observational lanes",
         "## Flake policy",
+        "## Test gaps",
+        "## Ratchets and exceptions",
         "## Evidence per change"
       ],
       "minBodyLines": 1,
-      "why": "The testing strategy needs one home, and that home needs tiers, commands, determinism, lane severity, flake disposition, and the evidence map."
+      "why": "The testing strategy needs one home, and that home needs tiers, commands, determinism, lane severity, flake disposition, test-gap handling, ratchets and exceptions, and the evidence map."
     },
     {
       "id": "testing-budget",
@@ -366,8 +368,8 @@
       "patterns": [
         "docs/testing.md"
       ],
-      "maxWords": 1550,
-      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings."
+      "maxWords": 1760,
+      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings; 1,760 words fit the shared test-gap and ratchet rules added beside the tiers."
     },
     {
       "id": "test-lane-rules-budget",
@@ -384,7 +386,7 @@
       "patterns": [
         "tests/mutation.md"
       ],
-      "maxLines": 80,
+      "maxLines": 110,
       "why": "The mutation rules are read on every survivor, timeout, or baseline change; a Chinese page uses a line ceiling because words undercount it."
     },
     {

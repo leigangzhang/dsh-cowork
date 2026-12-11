@@ -1,9 +1,9 @@
 /**
  * The mutation operators: parse one TypeScript source file into AST mutants.
  *
- * M1's decision record (`.agents/notes/implemented/testing/2026-12-09-mutation-testing.md`
- * §2) owns the operator table and the exclusions; this module only implements
- * it. Every mutant names the node it replaces, so the ledger can record the
+ * The operator table and its exclusions (M1 decision record §2, rules in
+ * [tests/mutation.md](../../../tests/mutation.md)) are implemented here.
+ * Every mutant names the node it replaces, so the ledger can record the
  * exact file/line/column and the changed-line filter can decide whether to run
  * it.
  *

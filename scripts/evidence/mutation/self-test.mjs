@@ -1,6 +1,5 @@
 /**
- * The two negative controls `npm run check:self-test` runs for the mutation
- * gate.
+ * The negative controls `npm run check:self-test` runs for the mutation gate.
  *
  * They are deliberately end-to-end where it matters:
  *
@@ -9,8 +8,11 @@
  *    a 100% floor. Proving this with a pure function would only prove arithmetic;
  *    running the engine proves the classifier cannot mistake "executed" for
  *    "constrained".
- * 2. A floor lowered without a structured exception must fail the ratchet, and
+ * 2. A survivor on an invariant-owner file must turn the changed-line gate red.
+ * 3. A floor lowered without a structured exception must fail the ratchet, and
  *    the same floor with a matching exception must pass it.
+ * 4. A new equivalent registration must name a category; one carried over from
+ *    the base may keep `unclassified`.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -18,7 +20,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mutationGateProblems, ratchetProblems } from './baseline.mjs'
+import { UNCLASSIFIED, mutationGateProblems, ratchetProblems } from './baseline.mjs'
 
 /** The repository root that owns the TS loader the synthetic test imports. */
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
@@ -140,7 +142,24 @@ export function floorRatchetProbe() {
 }
 
 /**
- * The three counterexamples, in the shape `check-invariants --self-test` runs.
+ * Prove that a new equivalent registration cannot skip classification.
+ *
+ * @returns {boolean} True when the new unclassified entry is red and the carried and classified ones are green.
+ */
+export function equivalentCategoryProbe() {
+  const entry = { file: 'src/a.ts', operator: 'logical', fingerprint: '0123456789abcdef', reason: 'r', reviewedBy: 'x', exitWhen: 'y' }
+  const carried = { ...entry, category: UNCLASSIFIED }
+  const fresh = { ...entry, fingerprint: 'fedcba9876543210', category: UNCLASSIFIED }
+  const classified = { ...fresh, category: 'redundant-guard' }
+  const base = { floors: {}, equivalent: [carried] }
+  const newIsRed = ratchetProblems({ base, head: { floors: {}, equivalent: [carried, fresh] } }).some((problem) => problem.includes('needs a category'))
+  const carriedIsGreen = ratchetProblems({ base, head: { floors: {}, equivalent: [carried] } }).length === 0
+  const classifiedIsGreen = ratchetProblems({ base, head: { floors: {}, equivalent: [carried, classified] } }).length === 0
+  return newIsRed && carriedIsGreen && classifiedIsGreen
+}
+
+/**
+ * The four counterexamples, in the shape `check-invariants --self-test` runs.
  *
  * @returns {Array<{name: string, fail: () => boolean}>} Self-test cases.
  */
@@ -160,6 +179,11 @@ export function mutationSelfTestCases() {
       name: 'mutation: a lowered floor without a structured exception is red',
       print: true,
       fail: () => floorRatchetProbe(),
+    },
+    {
+      name: 'mutation: a new equivalent registration without a category is red',
+      print: true,
+      fail: () => equivalentCategoryProbe(),
     },
   ]
 }
