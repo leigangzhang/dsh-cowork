@@ -98,8 +98,8 @@
       "killed": 287
     },
     "src/store/request-store.ts": {
-      "score": 95.5,
-      "mutants": 66,
+      "score": 100,
+      "mutants": 63,
       "killed": 63
     },
     "src/store/schema.ts": {
@@ -1340,6 +1340,14 @@
       "reason": "spreading { baseRef: undefined } is behaviorally identical because createCheckout resolves input.baseRef ?? 'HEAD'; an absent baseRef still falls back to the default ref",
       "reviewedBy": "m3a-continuation-4",
       "exitWhen": "createCheckout stops applying the ?? DEFAULT_BASE_REF fallback, or the input object is observed before that fallback"
+    },
+    {
+      "file": "src/store/request-store.ts",
+      "operator": "condition-true",
+      "fingerprint": "cbf275d7f009d8d2",
+      "reason": "the id tie-break's tests are exhaustive for distinct ids: left<right returns -1 and left>right returns 1 either way, so forcing the second test true only changes the result for two equal request ids, which one request directory cannot hold because each file is named after its id",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "request files can carry a requestId that differs from their file name, or the comparator starts serving records that are not collected in file-name order"
     }
   ],
   "floorExceptions": [],
