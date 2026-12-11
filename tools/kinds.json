@@ -57,7 +57,8 @@
         "docs/heavy-run.md",
         "docs/development.md",
         ".agents/skills/client-ui-write/references/cowork-ui.md",
-        ".agents/skills/client-ui-review/references/review.md"
+        ".agents/skills/client-ui-review/references/review.md",
+        "tests/mutation.md"
       ]
     },
     {
@@ -102,6 +103,7 @@
       "kind": "reference",
       "patterns": [
         "docs/KNOWN_ISSUES.md",
+        "tests/acceptance.md",
         "docs/subsystems/*.md",
         ".agents/skills/client-ui-write/references/*.md",
         ".agents/skills/client-ui-review/references/*.md",

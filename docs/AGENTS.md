@@ -10,12 +10,12 @@ Every document gets one kind; the kind fixes its skeleton and its reader. The ki
 
 | kind | It answers | Not its job |
 |---|---|---|
-| guide ([README.md](../README.md), this file, [testing.md](testing.md), [architecture.md](architecture.md), [agent-teams.md](agent-teams.md)) | One learning path, or one current rule | Restating the homes it links to |
+| guide ([README.md](../README.md), this file, [testing.md](testing.md), [architecture.md](architecture.md), [agent-teams.md](agent-teams.md), [tests/mutation.md](../tests/mutation.md)) | One learning path, or one current rule | Restating the homes it links to |
 | standing-rules ([AGENTS.md](../AGENTS.md), [src/AGENTS.md](../src/AGENTS.md), [tests/AGENTS.md](../tests/AGENTS.md)) | The rules an agent obeys in every task under that scope | Explanations and examples |
 | index ([docs/README.md](README.md) and the other index pages) | Where to find what | Any rule or fact of its own |
 | plan ([plan/README.md](./plan/README.md) indexes them) | One version's scope, milestones, acceptance, and record directory | Delivered behavior |
 | contract (the current version's `contract.md`, indexed by [plan/README.md](./plan/README.md)) | What one version must hold, and the lane that verifies each obligation | The checks themselves |
-| reference ([glossary.md](glossary.md), [subsystems/](subsystems/README.md)) | A current fact looked up by name or term | Teaching paths, rationale |
+| reference ([glossary.md](glossary.md), [subsystems/](subsystems/README.md), [tests/acceptance.md](../tests/acceptance.md)) | A current fact looked up by name or term | Teaching paths, rationale |
 | record ([.agents/notes/](../.agents/notes/README.md) and the version records) | One decision, design, review, delivery, or handoff | Current-state rules |
 | skill ([.agents/skills/](../.agents/skills/README.md)) | When to do what | Validation logic and contracts |
 | template (`*/TEMPLATE.md`) | What a record should look like | Real content |
@@ -38,6 +38,7 @@ To add a kind, supply its skeleton, home, and mapping check, then declare it in 
 | `docs/plan/v0.x/` | that version's `PLAN.md`, `contract.md`, `design/`, and `handoff/`, frozen when it closes | another version's files, or current rules |
 | `.agents/skills/client-ui-write/references/`, `.agents/skills/client-ui-review/references/` | UI rules, product facts, review method and cases | replication history or current product contracts |
 | `docs/postmortem/` | postmortem records, their index and template | decisions, handoffs, or test strategy |
+| `tests/<lane>.md` | one test lane's rules that depend on its own data files | the testing strategy, or conventions for test code |
 
 Do not create `guides/` or `references/` directories: those are document kinds, not families. `docs/plan/v0.x/` is the exception — one version family holding its plan, contract, design, and handoff. When a standalone file gains a sibling, move both and update links and [tools/publish.json](../tools/publish.json) together. The `docs-layout` guard rejects root records, records outside `docs/plan/v*/handoff/`, designs outside `docs/plan/v*/design/<feature>/`, and files under the removed `docs/design/`, `docs/ui/`, and `docs/handoff*` pools. Raw discussion stays in `.dsh-cowork/discussion/` (gitignored).
 

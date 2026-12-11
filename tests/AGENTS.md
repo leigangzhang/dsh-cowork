@@ -1,6 +1,6 @@
 # tests/ rules
 
-Rules that hold only when changing code under `tests/`. The always-loaded rules are in the root [AGENTS.md](../AGENTS.md); the test strategy — tiers, determinism, lane severity, evidence per change — is [docs/testing.md](../docs/testing.md). This file adds the directory conventions that strategy assumes.
+Rules that hold only when changing code under `tests/`. The always-loaded rules are in the root [AGENTS.md](../AGENTS.md); the test strategy — tiers, determinism, lane severity, evidence per change — is [docs/testing.md](../docs/testing.md). This file adds the directory conventions that strategy assumes; lane rules that depend on their own data files live beside them in [acceptance.md](acceptance.md) and [mutation.md](mutation.md).
 
 ## Composition
 

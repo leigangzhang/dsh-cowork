@@ -142,6 +142,7 @@
       "patterns": [
         "tools/publish.json",
         "docs/**/*.md",
+        "tests/*.md",
         "README.md"
       ],
       "evidence": [
@@ -339,8 +340,8 @@
       "patterns": [
         "docs/AGENTS.md"
       ],
-      "maxWords": 1430,
-      "why": "The documentation standard is directory-loaded context, so it is a word budget. Relocate, then condense, then raise the number and say why. The kept rules fit 1,430 words; the numbers themselves live in these budget checks."
+      "maxWords": 1460,
+      "why": "The documentation standard is directory-loaded context, so it is a word budget. Relocate, then condense, then raise the number and say why. The kept rules fit 1,460 words after tests/<lane>.md joined the kind and layout tables; the numbers themselves live in these budget checks."
     },
     {
       "id": "testing-policy",
@@ -365,8 +366,26 @@
       "patterns": [
         "docs/testing.md"
       ],
-      "maxWords": 1900,
-      "why": "The testing policy is standing context on every test change, so it carries a ceiling."
+      "maxWords": 1550,
+      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings."
+    },
+    {
+      "id": "test-lane-rules-budget",
+      "kind": "budget",
+      "patterns": [
+        "tests/acceptance.md"
+      ],
+      "maxWords": 650,
+      "why": "The verification contract is read on every catalog, evidence, or transcript change, so it carries a ceiling like the testing policy it splits from."
+    },
+    {
+      "id": "test-lane-rules-zh-budget",
+      "kind": "budget",
+      "patterns": [
+        "tests/mutation.md"
+      ],
+      "maxLines": 80,
+      "why": "The mutation rules are read on every survivor, timeout, or baseline change; a Chinese page uses a line ceiling because words undercount it."
     },
     {
       "id": "agent-teams-structure",
