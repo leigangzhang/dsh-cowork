@@ -44,7 +44,7 @@ Class: testing
 ## Consequences
 
 - 一次运行的时长随 timeout 数量增加。按 `2026-12-10T22-01-35Z`（8 个 worker、664 个 timeout）估算，复核在全是噪声时约 96 分钟、全是挂起时约 351 分钟；按 `2026-12-11T00-55-08Z`（6 个 worker、58 个）估算约 4–58 分钟。估算用同文件已杀死变异的中位时长，未经实测。nightly 的全量时长若明显超过 4 小时，重估默认并发。
-- 换成新口径后，nightly 是否仍然达到下限，取决于复核结果。按 `2026-12-11T00-55-08Z` 只算 killed 的下界，只有两个文件可能低于下限：`src/store/schema.ts`（16 个 timeout 中至少 10 个要在复核后仍被发现）和 `src/store/inbox.ts`（5 个中至少 1 个）；其余文件只算 killed 已经达到下限。低于下限时按 [tests/mutation.md](../../../../tests/mutation.md) 处理，不静默下调。
+- 换成新口径后，nightly 是否仍然达到下限，取决于复核结果。按 `2026-12-11T00-55-08Z` 只算 killed 的下界：`src/store/schema.ts` 是 588/604（97.4%，下限 99），16 个 timeout 中至少 10 个要在复核后仍被发现；`src/store/inbox.ts` 是 43/48（89.6%，下限 89.6），已经等于下限，5 个 timeout 一个都不必在复核后仍被发现。该账本里 `src/store/request-store.ts` 另有 1 个存活变异（killed 63/64，98.4%，下限 100）；它在该账本之后由定向账本 `2026-12-11T03-36-20Z` 登记为等价（83 mutants、63 killed、0 survived、20 equivalent），基线分母回到 63、分数 100，且没有 timeout，复核与它无关。其余文件只算 killed 均达到下限。低于下限时按 [tests/mutation.md](../../../../tests/mutation.md) 处理，不静默下调。
 - 155 条 `unclassified` 等价仍未审计；下一次处理该文件的阶段负责归类或删除。
 - 门禁不能判断 `reason` 是否成立，也不能判断 `reviewedBy` 是否独立；这两点靠 `code-review` 的变异条目约束。
 - `ratchetProblems` 只在按改动运行时执行；不跑 `gates -- pr` 或 `record` 的改动不受棘轮约束。
