@@ -30,7 +30,7 @@ import {
   selfTest as engineSelfTest,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
-import { GATES, MODES } from './gates/graph.mjs'
+import { buildModes, GATES, MODES, MUTATION_GATES_ENABLED, MUTATION_MODE_GATES } from './gates/graph.mjs'
 import { coverageFloorDebtProblems, debtFileProblems } from './coverage-floors.mjs'
 import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
 import { releaseEvidenceProblems } from './invariant-evidence.mjs'
@@ -215,6 +215,48 @@ function gateMarkerProblems(entry, name, mode, gate) {
   return []
 }
 
+/** The mutation gate ids the switch owns, taken from its mode map. */
+const MUTATION_GATE_IDS = new Set(Object.values(MUTATION_MODE_GATES).flat())
+
+/**
+ * Problems with the mutation switch and the aggregates it drives.
+ *
+ * `MODES` must be exactly `buildModes(MUTATION_GATES_ENABLED)`, the on build
+ * must add the mapped gate to each aggregate, and the off build must add none.
+ * Checking both builds keeps a hand edit to an aggregate list from silently
+ * bypassing the switch while it is off.
+ *
+ * @param {{enabled?: boolean, modes?: Record<string, readonly string[]>}} [input] Overrides for negative controls.
+ * @returns {string[]} One message per inconsistent switch or aggregate.
+ */
+function mutationSwitchProblems({ enabled = MUTATION_GATES_ENABLED, modes = MODES } = {}) {
+  const problems = []
+  if (typeof enabled !== 'boolean') {
+    problems.push('MUTATION_GATES_ENABLED must be a boolean')
+  }
+  const on = buildModes(true)
+  const off = buildModes(false)
+  for (const [mode, ids] of Object.entries(MUTATION_MODE_GATES)) {
+    if (!Object.hasOwn(modes, mode)) problems.push(`mutation switch maps aggregate "${mode}", which is not declared`)
+    for (const id of ids) {
+      if (!GATE_IDS.has(id)) problems.push(`mutation switch maps unknown gate "${id}"`)
+      if (!on[mode]?.includes(id)) problems.push(`buildModes(true) does not schedule ${id} in ${mode}`)
+      if (off[mode]?.includes(id)) problems.push(`buildModes(false) schedules ${id} in ${mode}`)
+    }
+  }
+  for (const mode of Object.keys(modes)) {
+    const scheduled = modes[mode].filter((id) => MUTATION_GATE_IDS.has(id))
+    const expected = enabled ? [...(MUTATION_MODE_GATES[mode] ?? [])] : []
+    if (scheduled.join(',') !== expected.join(',')) {
+      problems.push(`aggregate "${mode}" schedules ${scheduled.length === 0 ? 'no mutation gate' : scheduled.join(', ')}, expected ${expected.length === 0 ? 'none' : expected.join(', ')}`)
+    }
+  }
+  if (JSON.stringify(modes) !== JSON.stringify(buildModes(enabled))) {
+    problems.push('MODES is not buildModes(MUTATION_GATES_ENABLED); keep aggregate lists behind the mutation switch')
+  }
+  return problems
+}
+
 /**
  * Problems with the aggregate names `docs/testing.md` names.
  *
@@ -256,6 +298,7 @@ function projectRuleErrors(config) {
   const errors = transcriptSnapshotErrors()
   errors.push(...coverageFloorDebtProblems(root))
   errors.push(...mutationBaselineProblems({ path: resolve(root, 'tools/mutation-baseline.json'), root }))
+  errors.push(...mutationSwitchProblems())
   errors.push(...gateEvidenceProblems(config.surfaces))
   errors.push(...gatesDocProblems(read('docs/testing.md')))
   errors.push(...missingPointerErrors())
@@ -1268,6 +1311,26 @@ function gatesDocSelfTestCases() {
   ]
 }
 
+/** Negative controls for the mutation switch and its aggregate wiring. */
+function mutationSwitchSelfTestCases() {
+  return [
+    {
+      name: 'mutation switch: a hand-added gate while off is red',
+      fail: () => mutationSwitchProblems({ enabled: false, modes: { ...MODES, pr: [...MODES.pr, 'mutation'] } })
+        .some((problem) => problem.includes('aggregate "pr" schedules mutation')),
+    },
+    {
+      name: 'mutation switch: an on state without its gates is red',
+      fail: () => mutationSwitchProblems({ enabled: true, modes: MODES })
+        .some((problem) => problem.includes('aggregate "pr" schedules no mutation gate')),
+    },
+    {
+      name: 'mutation switch: the committed graph is green',
+      fail: () => mutationSwitchProblems().length === 0,
+    },
+  ]
+}
+
 /** Negative controls for the decision-record lifecycle rules. */
 function noteErrorsSelfTestCases() {
   return [
@@ -1754,6 +1817,7 @@ function projectSelfTest() {
     ...mutationSelfTestCases(),
     ...gateEvidenceSelfTestCases(),
     ...gatesDocSelfTestCases(),
+    ...mutationSwitchSelfTestCases(),
     ...noteErrorsSelfTestCases(),
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),

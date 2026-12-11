@@ -71,20 +71,31 @@
 
 下限只由 `--floors-from <账本> --write` 生成：账本必须是全量范围、复核过 timeout；命令只上调或新增下限，账本值更低时保留原下限并打印 `KEEP`。
 
+## 门禁状态
+
+变异门禁**默认关闭**：`pr` 与 `record` 不调度 `mutation`，`nightly` 不调度 `mutation-full`。原因是按改动运行对每个 PR 都过重，全量运行可能超过 nightly 的超时上限。引擎、算子、[tools/mutation-baseline.json](../tools/mutation-baseline.json) 与 `npm run test:mutation` 全部保留，仍可手动运行。
+
+开关是 [graph.mjs](../tools/gates/graph.mjs) 的具名常量 `MUTATION_GATES_ENABLED`（当前 `false`），聚合列表由 `buildModes` 按 `MUTATION_MODE_GATES` 生成。重开只改这一个常量：`pr`、`record` 恢复 `mutation`，`nightly` 恢复 `mutation-full`，阻断语义随之恢复。不跑变异也能验证状态：
+
+- 关闭时：`npm run gates -- pr --dry-run` 和 `-- record --dry-run` 不含 `mutation`，`-- nightly --dry-run` 不含 `mutation-full`；
+- 打开时：三者恢复列出对应门禁。
+
+`npm run check` 校验开关、`buildModes` 与 `MODES` 的一致性；`npm run check:self-test` 覆盖关闭与打开两种状态。
+
 ## 门禁
+
+下表是开关打开时的调度与红的条件。两个门禁都定义在 [graph.mjs](../tools/gates/graph.mjs)，`reuse: 'never'`；按改动的运行不比较下限，因为部分运行的分数与整文件下限不可比。
 
 | 门禁 | 聚合 | 红的条件 |
 |---|---|---|
 | `mutation`（按改动，`--base {base}`） | `pr`、`record` | 不变量归属文件的改动行上有存活变异；或基线相对 base 违反棘轮 |
 | `mutation-full`（全量） | `nightly` | 任一文件的账本分数低于它的下限 |
 
-两个门禁都定义在 [graph.mjs](../tools/gates/graph.mjs)，`reuse: 'never'`；按改动的运行不比较下限，因为部分运行的分数与整文件下限不可比。
-
 ## 棘轮
 
 - 分数下限只能上调。下调必须带结构化例外 `{ file, from, to, kind: 'measurement-noise' | 'test-debt', reason, exitWhen, reviewedBy }`；删除仍存在的源文件的下限也不允许。`measurement-noise` 必须附复核账本的 run id。
 - 新登记的等价必须有 `unclassified` 以外的类别。
-- 两条都由按改动门禁对 base 的 `ratchetProblems` 执行；`npm run check` 只校验结构。等价数量计入发布报告，新增登记由评审逐条看。
+- 两条都由按改动运行（`npm run test:mutation -- --base <ref>`，无论经门禁还是手动）的 `ratchetProblems` 执行；`npm run check` 只校验结构。等价数量计入发布报告，新增登记由评审逐条看。
 
 ## 完成判定
 

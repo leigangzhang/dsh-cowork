@@ -20,7 +20,12 @@ import { invariantCatalogProblems } from './invariant-catalog.mjs'
 import { BUDGET_FAULTS } from '../scripts/evidence/budget.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
 import { reconDispositionProblems, reconSelfTestCases, reconSelfTestFailures } from './recon-guard.mjs'
-import { graphSelfTestCases, graphSelfTestFailures } from './gates/self-test.mjs'
+import {
+  graphSelfTestCases,
+  graphSelfTestFailures,
+  mutationSwitchSelfTestCases,
+  mutationSwitchSelfTestFailures,
+} from './gates/self-test.mjs'
 import { releaseGateSelfTestCases, releaseGateSelfTestFailures } from './release-gate.mjs'
 import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
 import { browserManifestProblems, scenarioCheckLedger as browserCheckLedger } from '../tests/browser/support/checks.mjs'
@@ -198,6 +203,7 @@ function reconProblems(catalog) {
 /** The self-test suites and their negative-control outcomes. */
 function selfTestSuites() {
   const graphCases = graphSelfTestCases()
+  const mutationSwitchCases = mutationSwitchSelfTestCases()
   const invariantCases = invariantSelfTestCases()
   const namedInvariantCases = invariantCases.filter((testCase) => testCase.named === true).map((testCase) => testCase.name)
   return [
@@ -205,6 +211,7 @@ function selfTestSuites() {
     { label: 'recon-dispositions', cases: reconSelfTestCases(), failures: reconSelfTestFailures() },
     { label: 'release-gate-rules', cases: releaseGateSelfTestCases(), failures: releaseGateSelfTestFailures() },
     { label: 'gate-graph', cases: graphCases, failures: graphSelfTestFailures(), detail: graphCases.map((testCase) => testCase.name) },
+    { label: 'mutation-switch', cases: mutationSwitchCases, failures: mutationSwitchSelfTestFailures(), detail: mutationSwitchCases.map((testCase) => testCase.name) },
   ]
 }
 
