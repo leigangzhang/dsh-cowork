@@ -23,6 +23,14 @@
       "reason": "directory-bound standing rules for tests: behavior assertions, coverage ownership, determinism, negative controls and the source/artifact plane split; loaded only under tests/"
     },
     {
+      "pattern": "tests/acceptance.md",
+      "reason": "verification-contract rules beside the invariant, environment, and evidence files they govern; contributor reference, not user-facing guidance"
+    },
+    {
+      "pattern": "tests/mutation.md",
+      "reason": "mutation-testing rules beside the tests they judge: scope, scoring, baseline, gates, and ratchet; contributor guidance, not user-facing"
+    },
+    {
       "pattern": "docs/architecture.md",
       "reason": "cross-subsystem behavior map for contributors: composition, lifecycle, extension points, and where new behavior goes; internal orientation, not user-facing guidance"
     },
