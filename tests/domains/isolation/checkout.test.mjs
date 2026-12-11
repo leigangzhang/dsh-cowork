@@ -191,6 +191,8 @@ test('createCheckout rejects a checkout path that realpath resolves outside the 
 
   assert.equal(result.ok, false)
   assert.equal(result.code, CHECKOUT_ERROR.pathGuard)
+  assert.equal(result.details.targetId, 'escape')
+  assert.equal(result.details.rootRelative, CHECKOUT_ROOT_RELATIVE)
   assert.equal(git.calls.length, 0)
 })
 
@@ -226,8 +228,34 @@ test('createCheckout cleans up when the branch checkout fails', async (t) => {
   assert.equal(result.code, CHECKOUT_ERROR.createFailed)
   assert.equal(result.details.branch, 'cowork/t6')
   assert.match(result.message, /fatal: invalid reference/)
+  assert.equal('cleanupError' in result.details, false)
   assert.equal(existsSync(target), false)
   assert.equal(git.calls.length, 3)
+})
+
+test('createCheckout reports a branch-checkout clone it could not remove', async (t) => {
+  const repo = makeRepo(t)
+  const root = join(repo, CHECKOUT_ROOT_RELATIVE)
+  const target = join(root, 't6b')
+  mkdirSync(root, { recursive: true })
+  const git = fakeGit(ok('abc123\n'), ({ args }) => {
+    mkdirSync(args[3], { recursive: true })
+    // The clone directory exists when `git checkout -b` fails; a read-only
+    // parent makes the failure cleanup itself fail.
+    chmodSync(root, 0o555)
+    return ok('')
+  }, failed('fatal: invalid reference: abc123'))
+  try {
+    const result = await createCheckout({ runGit: git.runGit }, { repoPath: repo, threadId: 't6b' })
+
+    assert.equal(result.ok, false)
+    assert.equal(result.code, CHECKOUT_ERROR.createFailed)
+    assert.equal(result.details.branch, 'cowork/t6b')
+    assert.match(result.details.cleanupError, /EACCES|permission denied/i)
+    assert.equal(existsSync(target), true, 'the failed cleanup leaves the directory behind')
+  } finally {
+    chmodSync(root, 0o755)
+  }
 })
 
 test('createCheckout reports a clone it created but could not remove', async (t) => {
@@ -593,6 +621,8 @@ test('removeCheckout reports gitFailed when the checkout directory cannot be rem
     assert.equal(result.ok, false)
     assert.equal(result.code, CHECKOUT_ERROR.gitFailed)
     assert.match(result.message, /cannot remove/)
+    assert.match(result.message, /EACCES|permission denied/i)
+    assert.doesNotMatch(result.message, /: Error:/)
     assert.equal(result.details.path, paths.path)
   } finally {
     chmodSync(root, 0o755)

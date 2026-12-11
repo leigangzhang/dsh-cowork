@@ -682,6 +682,11 @@ test('projectIdFor prefers a normalized origin remote and hashes the path otherw
     // An origin that is not a parseable URL yields no identity; the path hash wins.
     await git(['remote', 'set-url', 'origin', 'https://'])
     assert.equal(await projectIdFor(repoPath), expected)
+
+    // A local-path origin is not an scp-like remote: it is unparseable, so the
+    // path hash wins instead of entering the scp branch.
+    await git(['remote', 'set-url', 'origin', '../sibling-repo'])
+    assert.equal(await projectIdFor(repoPath), expected)
   })
 
   // A directory that is not a repository at all falls back to the path hash.

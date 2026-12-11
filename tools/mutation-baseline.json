@@ -8,14 +8,14 @@
       "killed": 20
     },
     "src/domains/isolation/checkout.ts": {
-      "score": 96.7,
-      "mutants": 210,
-      "killed": 203
+      "score": 100,
+      "mutants": 209,
+      "killed": 209
     },
     "src/domains/isolation/work-item.ts": {
-      "score": 94.4,
-      "mutants": 213,
-      "killed": 201
+      "score": 100,
+      "mutants": 212,
+      "killed": 212
     },
     "src/domains/requests/authorization-decision.ts": {
       "score": 98.8,
@@ -1324,6 +1324,22 @@
       "reason": "every work-item failure passes a details object, and a details property holding undefined serializes away, so the conditional spread is the same shape",
       "reviewedBy": "m3a-continuation-4",
       "exitWhen": "a failure starts relying on an own details property holding undefined"
+    },
+    {
+      "file": "src/domains/isolation/checkout.ts",
+      "operator": "condition-true",
+      "fingerprint": "70f548e50bd7a220",
+      "reason": "fs.rmSync only throws Error instances, so forcing the instanceof check true yields error.message, the same text the real check produces; the String(error) branch is unreachable through this call",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "the removal starts calling a primitive that can throw a non-Error value, or the message is read from a different source"
+    },
+    {
+      "file": "src/domains/isolation/work-item.ts",
+      "operator": "condition-false",
+      "fingerprint": "80117a22426eb39f",
+      "reason": "spreading { baseRef: undefined } is behaviorally identical because createCheckout resolves input.baseRef ?? 'HEAD'; an absent baseRef still falls back to the default ref",
+      "reviewedBy": "m3a-continuation-4",
+      "exitWhen": "createCheckout stops applying the ?? DEFAULT_BASE_REF fallback, or the input object is observed before that fallback"
     }
   ],
   "floorExceptions": [],

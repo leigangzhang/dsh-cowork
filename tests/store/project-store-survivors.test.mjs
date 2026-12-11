@@ -2,12 +2,13 @@
  * Behavior that only a full watch of the project store's read/write pairs
  * reaches: a sparse thread patch, a multi-thread update, the notice error
  * mapping, review ordering by the record's own timestamp, a stale review path,
- * the one-time migration backup, a missing start path for the root walk, and a
- * handoff delivered by its repository-relative path.
+ * a repository-relative review pointer, the one-time migration backup, a
+ * missing start path for the root walk, and a handoff delivered by its
+ * repository-relative path.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import '../support/ts-hook.mjs'
@@ -168,6 +169,25 @@ test('latestReviews prefers the newest file over a stale index pointer', async (
   })
 })
 
+test('a review pointer relative to the repository root still resolves', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: () => NOW })
+    await store.initIndex('session-master')
+    const written = await store.writeReview(review({ verdict: 'pass' }))
+    // Move the record out of the reviews directory so the index pointer is the
+    // only place `latestReviews` can find it, and store the pointer relative.
+    const keptPath = join(repoPath, 'kept', 'session-a-1.json')
+    await mkdir(join(repoPath, 'kept'), { recursive: true })
+    await rename(written.filePath, keptPath)
+
+    const rows = await store.latestReviews([{ threadId: 'session-a', latestReviewPath: 'kept/session-a-1.json' }])
+
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].verdict, 'pass')
+    assert.equal(rows[0].filePath, 'kept/session-a-1.json')
+  })
+})
+
 test('a second migration keeps the one pristine v1 backup', async () => {
   await withTempDir(async (repoPath) => {
     const store = new ProjectStore({ repoPath, clock: () => NOW })
@@ -195,6 +215,20 @@ test('finding the project root tolerates a start path that does not exist', asyn
 
     assert.equal(await findProjectRoot(missing), repoPath)
     assert.equal(findProjectRootSync(missing), repoPath)
+  })
+})
+
+test('finding the project root tolerates a start path below a regular file', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: () => NOW })
+    await store.initIndex('session-master')
+    // A path component that is a file makes `stat` fail with ENOTDIR, which is
+    // "no index here", not a reason to stop the walk.
+    const belowFile = join(repoPath, 'plain.txt', 'deeper')
+    await writeFile(join(repoPath, 'plain.txt'), 'not a directory')
+
+    assert.equal(await findProjectRoot(belowFile), repoPath)
+    assert.equal(findProjectRootSync(belowFile), repoPath)
   })
 })
 
