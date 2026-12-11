@@ -1,9 +1,9 @@
 # dsh-cowork PLAN-V0.6：R 系列去留、变异测试与迁回前过渡
 
-- 文档状态：V0.6，工程程序计划；2026-12-09 初稿
+- 文档状态：V0.6，工程程序计划；2026-12-09 初稿；2026-12-10 加 M4、M5、M3c
 - 日期：2026-12-09
 - 关系：产品范围仍由 [V0.2 计划](../v0.2/PLAN.md) 拥有；不变量、证据与发布门禁的契约由 [V0.3 计划](../v0.3/PLAN.md) 拥有；交付协议与门禁图由 [V0.4 计划](../v0.4/PLAN.md) 拥有，[V0.5 计划](../v0.5/PLAN.md) 的指令、编排与执行点拦截优先。本文件只拥有三件事：V0.3 暂停的核心重构 R1–R13（含 F2、F3、F5）的去留与落地；变异测试；V0.5 收尾到 [V0.7 计划](../v0.7/PLAN.md) 开工之间的过渡步骤
-- 执行方式：S1、S2、T1–T6、M1、M2、M3a、M3b、X0–X3，每一步一个会话、一个 `agent/v06-<id>-<slug>` 分支和一个 PR（X0、X1 在 lab 仓库按 lab 规则交付）；按 §6 的波次执行；派单卡见 [V06_HANDOFF.md](handoff/V06_HANDOFF.md)
+- 执行方式：S1、S2、T1–T6、M1、M2、M3a、M4、M5、M3c、M3b、X0–X3，每一步一个会话、一个 `agent/v06-<id>-<slug>` 分支和一个 PR（X0、X1 在 lab 仓库按 lab 规则交付）；按 §6 的波次执行；派单卡见 [V06_HANDOFF.md](handoff/V06_HANDOFF.md)
 - 依据：本仓库 `main` @ `da901d2`；lab `main` @ `4cee524`；`invariants.json` 当日快照；R 系列提案与遗留实现（位置见 [V06_HANDOFF.md](handoff/V06_HANDOFF.md) §1、§5）
 
 ## 1. 决策与优先级
@@ -147,16 +147,7 @@
 
 **与现有负向控制的关系。** 现有 13 个 `kind = mutation` 的负向控制是手写单点变异，证明一条检查能失败，保留为有名字的回归；变异测试回答被测代码里有多少逻辑没有测试约束。两者共用复制树机制（[negative-controls.mjs](../../../scripts/evidence/negative-controls.mjs)）。
 
-**引擎（M1 决定，决定点 D3）。**
-
-| 方案 | 做法 | 优点 | 代价 |
-|---|---|---|---|
-| A 自有引擎（默认） | 用已有的 `typescript` 开发依赖解析 AST，按算子表生成变异，复用复制树机制，用 `node --test` 只跑相关测试 | 不加依赖；直接支持 `ts-hook` 加载的 TS 源码与本仓库的测试布局；能接入门禁图的 `inputs` 复用 | 自写约 600–900 行，需要自己的 100% 覆盖与自测 |
-| B StrykerJS | `@stryker-mutator/core` + command runner | 成熟的算子与报告 | `node:test` 无原生 runner，command runner 每个变异跑整套测试，全量时长可能不可接受；新增较大的依赖树 |
-
-M1 用两种方案各跑一个 domain（建议 `src/domains/routing/`）取数字：变异数、总时长、存活数、误报（等价变异比例）。方案 A 的全量估算超过 60 分钟，或代码超过 900 行，就改选 B。
-
-**算子（方案 A 首批）。** 比较边界（`<`↔`<=`、`>`↔`>=`）、相等取反（`===`↔`!==`）、逻辑（`&&`↔`||`、去掉 `!`）、条件替换为 `true` / `false`、算术（`+`↔`-`）、布尔返回值翻转、删除提前返回的守卫语句（`if (...) return ...`）、删除无返回值的调用语句（如 `await append(...)`）、去掉可选链兜底（`?? x`）。不变异：类型、JSDoc、日志与错误消息文本、`import` / `export`。
+**引擎与算子。** M1 选方案 A（自有引擎，用 `typescript` 解析 AST、复用复制树、`node --test` 只跑相关测试）而非 StrykerJS；对比数字、切换条件与算子表见 [M1 决策](../../../.agents/notes/implemented/testing/2026-12-09-mutation-testing.md)。
 
 **测试选择。** 对每个源文件，用一次带覆盖的基线运行得到「哪些测试文件执行到它」，结果按输入哈希缓存（与门禁通道复用同一规则）；每个变异只跑这些测试，超时取基线时长 × 3 + 2 秒，超时计为杀死并单列。
 
@@ -168,11 +159,7 @@ M1 用两种方案各跑一个 domain（建议 `src/domains/routing/`）取数�
 | V0.7 起 | 迁入的 `src/domains/plan/**`、`src/domains/document/**`、`src/protocol/**` 中的函数 | 随 L4、L5 自动纳入 |
 | 以后再定 | `src/platform/**`、`src/tools/**` 的纯函数部分 | 不在本版 |
 
-**账本与基线。**
-
-- 每次运行写 `.dsh-cowork/mutation/<run-id>.json`（gitignored）：每个变异的文件、行列、算子、结果、耗时、执行的测试。
-- `tools/mutation-baseline.json`（入库）：逐文件分数下限，和等价变异清单 `{ file, operator, fingerprint, reason }`；`fingerprint` 由算子与所在 AST 片段的规范化文本计算，行号变化不失效。
-- 分数下限只能上调；下调或新增等价登记必须写理由，按 E8 的规则走结构化例外（[ratchet-rules](../../../.agents/notes/implemented/testing/2026-12-03-ratchet-rules.md)）。
+**账本与基线。** 每次运行写 gitignored 账本 `.dsh-cowork/mutation/<run-id>.json`；`tools/mutation-baseline.json` 入库，存逐文件分数下限与等价清单（`fingerprint` 不随行号失效）。下限只升，下调与等价登记走 E8 的结构化例外（[ratchet-rules](../../../.agents/notes/implemented/testing/2026-12-03-ratchet-rules.md)）。
 
 **门禁。**
 
@@ -184,6 +171,8 @@ M1 用两种方案各跑一个 domain（建议 `src/domains/routing/`）取数�
 「不变量归属文件」= 某个 critical / high 不变量的检查证据所在测试直接执行到的源文件，由 M3a 生成清单并写进基线文件。
 
 **发布报告。** 按不变量列出变异分数，只报告，不改 holds 的计算。
+
+**2026-12-10 修订（M5，N6-9）。** timeout 先复核、仍超时才算杀死；下限只由 `--floors-from` 从全量已复核账本生成；按改动门禁对 base 执行棘轮；等价登记带类别。现行规则在 `tests/mutation.md`。
 
 ### 4.5 lab 验收与冻结前整改（X0、X1）
 
@@ -216,7 +205,10 @@ M1 用两种方案各跑一个 domain（建议 `src/domains/routing/`）取数�
 | M1 | 变异测试方案与探针 | 方案对比数字、决策记录（proposed） | 否 | — |
 | M2 | 变异测试运行器与门禁 | `scripts/evidence/mutation.mjs`、`npm run test:mutation`、门禁图通道、基线、自测反例 | 是（`tools/**`、`.github/**`、`docs/testing.md`） | M1、T1 |
 | M3a | 存活变异处理：高风险 domain | `isolation`、`review`、`routing`、`requests`、`store` 的新测试与等价登记、不变量归属文件清单、门禁转阻断 | 是（`tools/**` 基线） | M2、T2–T6 |
-| M3b | 存活变异处理：其余 domain | 其余 domain 的新测试与等价登记，纳入阻断范围 | 是（`tools/**` 基线） | M3a |
+| M4 | 测试文档重构（PR #169） | `tests/acceptance.md`、`tests/mutation.md`，只搬不改 | 是（`tools/**`） | M3a |
+| M5 | 变异判定标准（PR #170） | timeout 复核、棘轮入门禁、等价类别、N6-9 | 是 | M4 |
+| M3c | M3a 范围按新标准复核 | 155 条 `unclassified` 归类、账本生成下限 | 是（基线） | M5 |
+| M3b | 存活变异处理：其余 domain | 其余 domain 的新测试与等价登记，纳入阻断范围 | 是（`tools/**` 基线） | M3c |
 | X0 | lab 验收与问题收集 | lab demo 验收结论、后端 issue 全部关闭 | 否（lab 仓库） | 无 |
 | X1 | lab 冻结前整改（改名段 + 其余段） | lab `freeze/v0.7` 标签 | 否（lab 仓库） | X0；第 7 项还依赖 M2 |
 | X2 | V0.7 计划修订 | PLAN-V0.7 修订、KI-95 计划 | 否 | T1、X1、M2 |
@@ -234,7 +226,7 @@ flowchart LR
   T2 --> T6
   M1 --> M2
   T1 --> M2
-  M2 --> M3a --> M3b
+  M2 --> M3a --> M4 --> M5 --> M3c --> M3b
   T2 & T3 & T4 & T5 & T6 --> M3a
   X0 --> X1
   M2 --> X1
@@ -254,7 +246,7 @@ X0、X1 在 lab 仓库，不依赖本仓库的步骤，可以从 W1 开始；X1 
 | W1 | T1 ‖ M1 ‖ X0 → X1 改名段（lab） | T1 | M1 不入库或只入 proposed 记录；X0、X1 在另一个仓库 |
 | W2 | T2 ‖ T3 ‖ T4 ‖ T5 | T2 → T3 → T5 → T4 | 文件所有权不相交（§6.3）；T4 最大，最后合 |
 | W3 | T6 ‖ M2 | M2 → T6 | M2 高敏感需批准，先合；T6 合并时变异通道已在，只报告 |
-| W4 | M3a → M3b；X1 其余段（含第 7–9 项） | M3a → M3b | M3a 在全部 T 步骤之后取基线，避免基线马上过期 |
+| W4 | M3a → M4 → M5 → M3c → M3b；X1 其余段（含第 7–9 项） | 同左，串行 | M3a 在全部 T 步骤之后取基线，避免基线马上过期 |
 | W5 | X2 → X3 | 串行 | X2 需要 T1 的去留表、X1 的冻结标签和 M2 的门禁名 |
 
 需要真实宿主或 live 的步骤（T2、T3、T4、T6）独占 heavy；同一时刻只派一个这样的录制。任何波次都可以退化为串行。
@@ -274,7 +266,8 @@ X0、X1 在 lab 仓库，不依赖本仓库的步骤，可以从 W1 开始；X1 
 | T5 | `src/platform/artifact-dispatch.ts`、`src/tools/artifact.ts`、`tests/platform/artifact-dispatch.test.mjs`、`tests/acceptance/seams/**` 中的输入投递 seam、`tests/tools/artifact.test.mjs` |
 | T6 | `src/tools/isolation.ts`（T2 之后）、`src/domains/review/**`、`src/domains/isolation/checkout.ts`、对应测试、`tests/e2e/**` 中的 `merge-on-main` 场景 |
 | M2 | `scripts/evidence/mutation*.mjs`、`tools/gates/**`、`tools/workflow.json`、`tools/mutation-baseline.json`、`.github/workflows/{heavy,heavy-nightly}.yml`、`docs/testing.md`、`tests/guards/mutation*.test.mjs`、`.gitignore` |
-| M3a、M3b | `tests/**`（新增用例）、`tools/mutation-baseline.json`；两步按 domain 划分，不同时进行 |
+| M3a、M3c、M3b | `tests/**`（新增用例）、`tools/mutation-baseline.json`；按 domain 划分，不同时进行 |
+| M4、M5 | 见各自 PR；均改 `tools/**`，与上一行串行 |
 | X0、X1 | lab 仓库 |
 | X2 | `docs/plan/v0.7/PLAN.md`、`docs/KNOWN_ISSUES.md`（KI-95 行） |
 | X3 | `docs/plan/README.md`、`docs/plan/v0.6/PLAN.md`（只改文档状态行） |
@@ -437,6 +430,10 @@ V0.5 的完全授权运行（执行会话 `danger-full-access` + approval `never
 - 发布报告加按不变量的变异分数段（只报告）。
 - 超出单会话上下文时按轮换规则换会话，仍是一个 PR。
 
+### M4、M5、M3c. 变异测试的判定标准
+
+M3a 后先立标准、再复核：M4 把测试规则拆到 `tests/`，M5 统一 timeout 与等价口径，M3c 按新标准复核 M3a 范围。各步的目标、输入与完成检查见 [V06_HANDOFF.md](handoff/V06_HANDOFF.md) 的派单卡与 §8。
+
 ### M3b. 存活变异处理：其余 domain
 
 - 处理其余 domain 的存活变异，规则同 M3a。
@@ -510,6 +507,7 @@ V0.5 的完全授权运行（执行会话 `danger-full-access` + approval `never
 | N6-6 | 合并到 main 与首提交基线 | architecture | T6 | 提案 `topic-branch-merge-to-main.md` 改写为 implemented（阶段 1），阶段 2 指向 V0.7 L7 |
 | N6-7 | 变异测试 | testing | M1、M2 | M1 写 proposed，M2 改写为 implemented；M3a、M3b 只更新事实 |
 | N6-8 | 完全授权模式加固：执行会话硬拒绝、审批不能自批、权限审计、自动合并规则 | architecture | S2 | 补充 V0.5 N5-4（执行点拦截） |
+| N6-9 | 变异 timeout 复核与等价类别 | testing | M5 | 替换 N6-7 的分数口径与棘轮执行方式 |
 
 S1、X0–X3 默认不记。
 
@@ -564,3 +562,4 @@ npm run change-scope -- --base <verified-base>
 | D4 | 变异门禁何时阻断 | M3a 合并后，只对不变量归属文件阻断按改动行的运行 | M2 开工前 |
 | D5 | lab 停止加新功能的生效日 | **已定（2026-12-09）**：X0 结束即生效；X0 由用户先验收 lab demo、提出后端 issue | — |
 | D6 | 第一波 PR 与远程分支、本地克隆的处理 | PR 关闭并留评论；远程分支删除；克隆保留到 V0.6 结束后由用户清理 | T1 合并后 |
+| D7 | 变异 timeout 与等价口径 | **已定（2026-12-10）**：复核后仍超时才算发现；等价分三类；M5 前不重跑全量 | — |
