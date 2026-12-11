@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { main, parseGatesArgs } from '../../tools/gates/cli.mjs'
-import { GRAPH } from '../../tools/gates/graph.mjs'
+import { GRAPH, MODES } from '../../tools/gates/graph.mjs'
 
 /**
  * The `npm run gates` command line: argument parsing, dry-run plans, ledger
@@ -155,18 +155,27 @@ test('main rejects an invalid graph and an unknown mode before running anything'
 test('--dry-run prints the selected gates and their layers for the real graph', async () => {
   const { code, out } = await runCli(['pr', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
-  assert.match(out, /gates pr \(dry run\): 13 selected, 0 not-selected, 0 skipped/u)
+  assert.match(out, new RegExp(`gates pr \\(dry run\\): ${MODES.pr.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(out, /failFast=on max=\d+/u)
-  assert.match(out, /layer 0: check, self-test, invariant-delta, typecheck, code-health, build, mutation/u)
+  const prLayerZero = MODES.pr.filter((id) => ['check', 'self-test', 'invariant-delta', 'typecheck', 'code-health', 'build', 'mutation'].includes(id))
+  assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
   assert.match(out, /layer 1: .*unit-coverage/u)
   assert.match(out, /layer 2: layered/u)
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
 })
 
+test('--dry-run follows the mutation switch for pr, record, and nightly', async () => {
+  for (const [mode, gate] of [['pr', 'mutation'], ['record', 'mutation'], ['nightly', 'mutation-full']]) {
+    const { code, out } = await runCli([mode, '--dry-run'], { cwd: root })
+    assert.equal(code, 0)
+    assert.equal(out.includes(gate), MODES[mode].includes(gate), `${mode} dry-run must mirror MODES for ${gate}`)
+  }
+})
+
 test('--dry-run ends record at compose and keeps the standalone verify step out', async () => {
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
-  assert.match(out, /gates record \(dry run\): 21 selected, 0 not-selected, 0 skipped/u)
+  assert.match(out, new RegExp(`gates record \\(dry run\\): ${MODES.record.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(out, /layer 2: layered, release-build/u)
   assert.match(out, /^layer 3: compose$/mu)
   assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')

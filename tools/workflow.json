@@ -277,11 +277,10 @@
         "tests/guards/mutation*.test.mjs"
       ],
       "evidence": [
-        "gates:pr/mutation",
-        "gates:nightly/mutation-full",
-        "read each surviving mutant and each equivalent registration's reason; the changed-line gate blocks on invariant-owner survivors and the full gate blocks below each file's floor"
+        "mutation gates are off by default; run `npm run test:mutation` (or `npm run test:mutation -- --base <verified-base>`) and read the ledger; tests/mutation.md#门禁状态 owns the switch",
+        "read each surviving mutant and each equivalent registration's reason; when MUTATION_GATES_ENABLED is true the changed-line gate blocks on invariant-owner survivors and the full gate blocks below each file's floor"
       ],
-      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate runs on every PR and is red when an invariant-owner file keeps a survivor; the full run on the nightly backstop is red below a file's floor. Every equivalent registration is a reviewed exception with an exit condition."
+      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The scheduled gates are off by default because the changed-line run is heavy for every PR and the full run can exceed the nightly timeout; re-enabling the switch restores the PR and nightly blocking semantics. Every equivalent registration is a reviewed exception with an exit condition."
     }
   ],
   "checks": [
