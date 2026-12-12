@@ -20,7 +20,7 @@
 | `npm run test:mutation -- merge <账本>... [--plan <path>]` | 校验每个变异恰好一次后合并分片账本 |
 | `npm run mutation:cache -- sync <host>` | 经 rsync/SSH 双向并集合并两机缓存 |
 | `npm run mutation:cache -- pull` | 从孤立分支 `baseline/mutation` 取缺失缓存（分支由 M7 的 nightly collect 写入） |
-| `--concurrency <n>` | 首轮并发，默认 `min(8, CPU 数 − 1)` |
+| `--concurrency <n>` | 首轮并发，默认 `min(6, CPU 数 − 1)`（2026-12-12 两台 10 核机器的定标结果：8/10 并发首轮 timeout 明显上升且更慢） |
 | `--no-recheck` | 不复核 timeout；这样的账本不能用来定下限，只用于诊断 |
 | `--json <path>` | 另存一份账本副本，供门禁读取 |
 | `npm run test:mutation -- --floors-from <账本> [--write]` | 用一份冷全量账本提出下限；不带 `--write` 只打印 |

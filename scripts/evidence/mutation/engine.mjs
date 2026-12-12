@@ -57,8 +57,13 @@ const TIMEOUT_RATIO = 3
 /** How much slack the timeout adds on top of the scaled baseline. */
 const TIMEOUT_SLACK_MS = 2_000
 
-/** The default worker count: leave the machine room for the test children. */
-const MAX_WORKERS = 8
+/**
+ * The default worker count. The 2026-12-12 calibration on two 10-core Macs
+ * (requests + store sample, 43 mutants) chose 6: at 8 and 10 the first pass
+ * reported 13 and 17 timeouts and the recheck made the run slower, while 6
+ * reported none and finished fastest.
+ */
+const MAX_WORKERS = 6
 
 /**
  * The floor under a rechecked timeout. A mutant that still runs out of a full
