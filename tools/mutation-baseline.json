@@ -2,6 +2,61 @@
   "formatVersion": 1,
   "updatedAt": "2026-12-12",
   "floors": {
+    "src/domains/artifact/anchor.ts": {
+      "score": 75.8,
+      "mutants": 264,
+      "killed": 200
+    },
+    "src/domains/artifact/attachments.ts": {
+      "score": 80,
+      "mutants": 100,
+      "killed": 80
+    },
+    "src/domains/artifact/errors.ts": {
+      "score": 75,
+      "mutants": 4,
+      "killed": 3
+    },
+    "src/domains/artifact/merge.ts": {
+      "score": 84.3,
+      "mutants": 223,
+      "killed": 188
+    },
+    "src/domains/artifact/paths.ts": {
+      "score": 96.6,
+      "mutants": 59,
+      "killed": 57
+    },
+    "src/domains/artifact/state.ts": {
+      "score": 100,
+      "mutants": 28,
+      "killed": 28
+    },
+    "src/domains/context/approvals.ts": {
+      "score": 100,
+      "mutants": 79,
+      "killed": 79
+    },
+    "src/domains/context/context-cap.ts": {
+      "score": 100,
+      "mutants": 51,
+      "killed": 51
+    },
+    "src/domains/context/denied-requests.ts": {
+      "score": 100,
+      "mutants": 22,
+      "killed": 22
+    },
+    "src/domains/context/execution-policy.ts": {
+      "score": 99.8,
+      "mutants": 475,
+      "killed": 474
+    },
+    "src/domains/context/wait.ts": {
+      "score": 100,
+      "mutants": 33,
+      "killed": 33
+    },
     "src/domains/isolation/checkout-teardown.ts": {
       "score": 100,
       "mutants": 20,
@@ -16,6 +71,21 @@
       "score": 100,
       "mutants": 212,
       "killed": 212
+    },
+    "src/domains/memory/memory.ts": {
+      "score": 100,
+      "mutants": 217,
+      "killed": 217
+    },
+    "src/domains/notices/delivery.ts": {
+      "score": 100,
+      "mutants": 21,
+      "killed": 21
+    },
+    "src/domains/notices/notices.ts": {
+      "score": 99.7,
+      "mutants": 355,
+      "killed": 354
     },
     "src/domains/requests/authorization-decision.ts": {
       "score": 100,
@@ -56,6 +126,16 @@
       "score": 100,
       "mutants": 174,
       "killed": 174
+    },
+    "src/domains/topic/handoff.ts": {
+      "score": 100,
+      "mutants": 107,
+      "killed": 107
+    },
+    "src/domains/topic/topic.ts": {
+      "score": 100,
+      "mutants": 56,
+      "killed": 56
     },
     "src/store/activity.ts": {
       "score": 100,
@@ -1937,6 +2017,24 @@
       "reason": "one survivor deletes removeAbortListener() in callPort's finally (router-model.ts:307); the listener stays on the per-call AbortSignal, which has no observer after the race settles, so the leak is not observable in-process (2026-12-11T12-56-05Z)",
       "exitWhen": "callPort exposes its AbortSignal or listener list, or the listener starts producing an observable rejection",
       "reviewedBy": "m3c-review-2026-12-12"
+    },
+    {
+      "file": "src/domains/context/execution-policy.ts",
+      "from": 100,
+      "to": 99.8,
+      "kind": "test-debt",
+      "reason": "one survivor widens the comment-skip bound `state.index + 1 < state.command.length` by one (execution-policy.ts:187:22 arithmetic, fingerprint bfd2ae657a44a000); the loop only advances the index and never appends to a word, so no segment differs, and the other ordinal on the same statement (column 78) is non-equivalent and killed by the scanner boundary tests (2026-12-12T14-54-04Z). An equivalent registration matches by file/operator/fingerprint, so registering this position would silently exempt the killed ordinal",
+      "exitWhen": "the comment skip appends to the word or the scan stops bounding the index by command.length; or equivalent registrations gain ordinal-level matching, so the equivalent position can be registered without exempting the killed one",
+      "reviewedBy": "pending-independent-review"
+    },
+    {
+      "file": "src/domains/notices/notices.ts",
+      "from": 100,
+      "to": 99.7,
+      "kind": "test-debt",
+      "reason": "one survivor deletes this.chains.clear() in dispose (notices.ts:647:5 delete-call, fingerprint 11b31f453d03955a, 2026-12-12T14-54-04Z); the chain map is private, drain returns Promise.resolve() as soon as disposed is set so no public call reads the retained entries, and each entry is removed on settle by the clear closure. Only retained references and GC differ, which an in-process assertion cannot observe without reading the private field",
+      "exitWhen": "dispose exposes or awaits its retained chains, or drain keeps consulting the chain map after disposal so a public call can observe the retention",
+      "reviewedBy": "pending-independent-review"
     }
   ],
   "invariantOwnerFiles": [
