@@ -156,6 +156,21 @@ test('review files are ordered by the record timestamp, not the thread id', asyn
   })
 })
 
+test('review files tie-break equal timestamps in locale order, not file-name code-unit order', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: () => NOW })
+    await store.initIndex('session-master')
+    const upper = await store.writeReview(review({ threadId: 'B', createdAt: EARLIER }))
+    const lower = await store.writeReview(review({ threadId: 'a', createdAt: EARLIER }))
+    const expected = [upper.fileName, lower.fileName].sort((left, right) => left.localeCompare(right))
+    assert.equal(expected[0], lower.fileName, 'this case needs locale and code-unit order to differ')
+
+    const files = await store.listReviews()
+
+    assert.deepEqual(files.map((file) => file.fileName), expected)
+  })
+})
+
 test('latestReviews prefers the newest file over a stale index pointer', async () => {
   await withTempDir(async (repoPath) => {
     const store = new ProjectStore({ repoPath, clock: () => NOW })
@@ -239,8 +254,16 @@ test('finding the project root rethrows a start path that cannot be inspected', 
     const loop = join(repoPath, 'loop')
     await symlink(loop, loop)
 
-    await assert.rejects(findProjectRoot(loop), (error) => error.code === 'ELOOP')
-    assert.throws(() => findProjectRootSync(loop), (error) => error.code === 'ELOOP')
+    await assert.rejects(findProjectRoot(loop), (error) => {
+      assert.equal(error.code, 'ELOOP')
+      assert.equal(error.path, loop, 'the start path error must not be replaced by the index path')
+      return true
+    })
+    assert.throws(() => findProjectRootSync(loop), (error) => {
+      assert.equal(error.code, 'ELOOP')
+      assert.equal(error.path, loop)
+      return true
+    })
   })
 })
 

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import '../support/ts-hook.mjs'
@@ -160,6 +162,34 @@ test('initIndex re-checks under the lock and keeps the first concurrent writer',
     assert.equal(result.created, false)
     assert.equal(result.index.masterSessionId, 'session-early')
     assert.equal((await store.readIndexDocument()).masterSessionId, 'session-early')
+  })
+})
+
+test('an initialized initIndex returns without waiting for the writer lock', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: () => new Date(CREATED_AT) })
+    await store.initIndex('session-master')
+
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    const holder = withFileLock(store.lockFile, () => gate)
+    const pending = store.initIndex('session-master')
+    try {
+      // Wait until the holder owns the lock, then ask for the existing index.
+      const lockPath = `${store.lockFile}.lock`
+      for (let attempts = 0; attempts < 200 && !existsSync(lockPath); attempts += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      const created = await Promise.race([
+        pending.then((result) => result.created),
+        new Promise((resolve) => setTimeout(() => resolve('blocked'), 250)),
+      ])
+      assert.equal(created, false, 'the pre-lock shortcut answers while the writer lock is held')
+    } finally {
+      release()
+      await holder
+      await pending.catch(() => null)
+    }
   })
 })
 

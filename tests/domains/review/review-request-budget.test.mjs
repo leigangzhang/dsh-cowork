@@ -196,6 +196,40 @@ const expectedTopicMessage = (record, opener, next) => {
   return cut([...body, next].join('\n'), REVIEW_MESSAGE_MAX_CHARS)
 }
 
+test('a brief keeps the last line that fits its body budget exactly', () => {
+  // The body budget counts one newline between lines. A row whose length is
+  // exactly `budget - used - 1` still fits; one character more does not. The
+  // long final changed path is sized so the row starts exactly at that
+  // boundary, which is where the first-line separator accounting must not drift.
+  const prefix = '- node --test (exit 0): '
+  const rowLength = 400
+  const evidence = 'e'.repeat(rowLength - prefix.length)
+  const longPath = (length) => `src/${'d'.repeat(length)}.ts`
+  for (let count = 1; count <= 60; count += 1) {
+    const shortPaths = Array.from({ length: count - 1 }, () => longPath(230))
+    const draft = (paths) => ({
+      ...answered({}, requestScope({ branch: null, changedPaths: paths })),
+      verification: [{ command: 'node --test', exitCode: 0, evidence }],
+    })
+    const probe = draft([...shortPaths, longPath(230)])
+    const tail = briefTail(probe)
+    const budget = REVIEW_BRIEF_MAX_CHARS - tail.length - 1
+    const { lines, push } = briefWriter(budget)
+    pushBriefScope(push, probe)
+    pushBriefChangedPaths(push, probe)
+    push('Verification the requester ran (re-run these yourself; do not trust them):')
+    const usedBase = lines.join('\n').length
+    const pathLength = 230 + ((budget - 1 - rowLength) - usedBase)
+    if (pathLength < 1 || pathLength > 480) continue
+
+    const request = draft([...shortPaths, longPath(pathLength)])
+    const brief = buildReviewBrief({ request })
+
+    assert.equal(brief, expectedBrief(request, null), `path count ${count}`)
+    assert.ok(brief.includes(`${prefix}${evidence}`), `path count ${count} keeps the exactly fitting row`)
+  }
+})
+
 test('the maximal brief matches the documented budget rule exactly', () => {
   const paths = Array.from({ length: BRIEF_PATHS_SHOWN + 5 }, (_, index) => `src/very/deep/path/f-${index}.ts`)
   const rows = Array.from({ length: BRIEF_ROWS_SHOWN + 3 }, (_, index) => ({
