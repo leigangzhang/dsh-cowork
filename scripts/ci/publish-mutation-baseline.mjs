@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { cliSinks } from '../cli-entry.mjs'
 import { mutationCacheDir, unionCopy } from '../evidence/mutation/cache.mjs'
 
 /** The orphan branch this script is the only writer of. */
@@ -382,7 +383,12 @@ export function ledgerPublishProblems(ledger) {
   if (ledger.mode !== 'files') problems.push('a changed-line ledger is not a full run')
   if (ledger.complete !== true) problems.push('the ledger is partial')
   if (typeof ledger.shard?.index === 'number') problems.push('a shard ledger must be merged first')
-  if (!Array.isArray(ledger.mutants) || ledger.mutants.length === 0) problems.push('the ledger has no mutant rows')
+  if (!Array.isArray(ledger.mutants) || ledger.mutants.length === 0) {
+    problems.push('the ledger has no mutant rows')
+  } else {
+    const warm = ledger.mutants.filter((row) => row.source === 'cache').length
+    if (warm > 0) problems.push(`${String(warm)} mutant row(s) came from the cache; the branch records a cold full run`)
+  }
   return problems
 }
 
@@ -394,8 +400,7 @@ export function ledgerPublishProblems(ledger) {
  * @returns {number} Exit code.
  */
 export function main(argv = process.argv.slice(2), io = {}) {
-  const log = io.log ?? ((line) => console.log(line))
-  const error = io.error ?? ((line) => console.error(line))
+  const { log, error } = cliSinks(io)
   try {
     const values = parsePublishArgs(argv, io.environment ?? process.env)
     if (values.help) {

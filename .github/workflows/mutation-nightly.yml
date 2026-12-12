@@ -123,6 +123,7 @@ jobs:
       # macbook has no usable GitHub link, so the worktree arrives over the same
       # LAN channel as the cache and the shard plan.
       - name: Stage the worktree on the peer
+        id: peer
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -130,6 +131,9 @@ jobs:
           ssh "$PEER_HOST" 'mkdir -p .cache/dsh-cowork/mutation'
           rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" \
             "$PEER_HOST:.cache/dsh-cowork/mutation/repo/"
+          # The per-run drops live on both machines; prune the peer's copies on
+          # the same 30-day window plan uses for its own.
+          ssh "$PEER_HOST" 'find .cache/dsh-cowork/mutation/nightly -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true'
 
       - name: Copy the worktree into this job
         run: |
@@ -226,7 +230,7 @@ jobs:
             echo "- head: \`$GITHUB_SHA\`"
             echo "- run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- staged from: \`$LOCAL_REPO\`"
-            echo "- peer staging: \`${{ steps.stage.conclusion }}\`"
+            echo "- peer staging: \`${{ steps.peer.outcome }}\`"
             echo "- peer cache sync: \`${{ steps.sync.outcome }}\`"
             echo "- peer: \`$PEER_HOST\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -503,6 +507,9 @@ jobs:
             [ "$drift" = "0" ] || fail "cache drift: $drift verdict(s) differ from the pre-run cache"
           else
             fail "cache check: no drift report"
+          fi
+          if [ "${MERGE_EXIT:-1}" = "0" ] && [ "$FLOORS_OUTCOME" != "success" ]; then
+            fail "floors: ${FLOORS_OUTCOME:-unknown}"
           fi
           [ "$PUBLISH_OUTCOME" = "success" ] || fail "baseline publish: $PUBLISH_OUTCOME"
           {

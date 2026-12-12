@@ -271,3 +271,11 @@ test('gitAuthArgs only decorates an http remote with a token', () => {
   assert.match(args[1], /^http\.extraheader=AUTHORIZATION: basic /u)
   assert.deepEqual(baseline.gitAuthArgs('/tmp/remote.git', { GITHUB_TOKEN: 'tok' }), [])
 })
+
+test('the publisher refuses a ledger whose rows came from the cache', () => {
+  const warm = mergedLedger([row({ envHash: 'env-a', index: 0 }), { ...row({ index: 1 }), source: 'cache' }])
+  const problems = baseline.ledgerPublishProblems(warm)
+  assert.ok(problems.some((problem) => problem.includes('came from the cache')), 'a warm row is not a cold full-run record')
+  const cold = mergedLedger([row({ envHash: 'env-a', index: 0 })])
+  assert.deepEqual(baseline.ledgerPublishProblems(cold), [])
+})

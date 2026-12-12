@@ -99,6 +99,20 @@ test('the matrix splits the sweep into six slices with the two-machine fan-out',
   assert.match(shards, /if: steps\.run\.outcome == 'failure'/u, 'a crashed slice still fails the job')
 })
 
+test('the peer staging step reports its own outcome and prunes the peer run drops', () => {
+  const plan = jobBlock(workflow, 'plan')
+  assert.match(plan, /- name: Stage the worktree on the peer\n        id: peer\n/u, 'the peer step carries an id so the summary can name its outcome')
+  assert.ok(plan.includes('steps.peer.outcome'), 'the summary reports the peer staging outcome, not the local stage')
+  assert.ok(!plan.includes('steps.stage.conclusion'), 'the local stage conclusion is not the peer staging outcome')
+  assert.match(plan, /find \.cache\/dsh-cowork\/mutation\/nightly -mindepth 1 -maxdepth 1 -type d -mtime \+30/u, 'the peer keeps the same 30-day window')
+})
+
+test('a failing floors step fails the night and the envHash check cannot be skipped', () => {
+  const collect = jobBlock(workflow, 'collect')
+  assert.match(collect, /FLOORS_OUTCOME/u, 'the floors outcome is declared and consumed')
+  assert.match(collect, /fail "floors: \$\{FLOORS_OUTCOME/u, 'a failed floors step is part of the night verdict')
+})
+
 test('the run worktree is staged from the local checkout over the LAN, never fetched from GitHub', () => {
   const plan = jobBlock(workflow, 'plan')
   assert.match(plan, /LOCAL_REPO/u, 'plan reads the local checkout named by repo_path')

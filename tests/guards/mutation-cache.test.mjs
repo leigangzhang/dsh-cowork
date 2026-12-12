@@ -752,3 +752,56 @@ test('the snapshot and verify commands write their reports and fail only on drif
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a real cold run records envHash on every judged row, so the snapshot check compares it', async () => {
+  const root = oneModuleProject()
+  try {
+    const result = await runEngine(root, { noCacheRead: true })
+    const rows = result.ledger.mutants
+    const equivalents = rows.filter((row) => row.status === 'equivalent')
+    assert.ok(
+      rows.every((row) => row.status === 'equivalent' || typeof row.envHash === 'string'),
+      'every judged row carries the file-environment hash the cache key was built from',
+    )
+    const snapshot = cacheCli.buildSnapshot({ cacheDir: join(root, 'cache') })
+    const report = cacheCli.compareWithSnapshot({ ledger: result.ledger, snapshot })
+    assert.equal(report.skipped, equivalents.length)
+    assert.equal(report.compared, rows.length - equivalents.length)
+    assert.equal(report.missing, 0, 'the cold run persisted every judged verdict')
+    assert.equal(report.drift, 0)
+    // A different verdict under the same key must be reported as drift; this is
+    // the failure the nightly files an issue for.
+    const judged = rows.find((row) => row.status !== 'equivalent')
+    assert.notEqual(judged, undefined)
+    const cacheDir = join(root, 'cache')
+    const key = cache.mutantResultKey({
+      envHash: judged.envHash,
+      operator: judged.operator,
+      fingerprint: judged.fingerprint,
+      ordinal: judged.ordinal,
+    })
+    assert.equal(cache.writeMutantResult({
+      cacheDir,
+      envHash: judged.envHash,
+      key,
+      entry: {
+        file: judged.file,
+        operator: judged.operator,
+        fingerprint: judged.fingerprint,
+        ordinal: judged.ordinal,
+        status: judged.status === 'killed' ? 'survived' : 'killed',
+        durationMs: 0,
+        tests: [],
+        killer: null,
+      },
+    }), true)
+    const tampered = cacheCli.buildSnapshot({ cacheDir })
+    const drifted = cacheCli.compareWithSnapshot({ ledger: result.ledger, snapshot: tampered })
+    assert.equal(drifted.drift, 1)
+    assert.equal(drifted.drifts[0].file, judged.file)
+    assert.equal(drifted.drifts[0].cached, judged.status === 'killed' ? 'survived' : 'killed')
+    assert.equal(drifted.drifts[0].cold, judged.status)
+  } finally {
+    removeProject(root)
+  }
+})

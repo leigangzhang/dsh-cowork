@@ -49,3 +49,20 @@ export function runRenderer(importMetaUrl, render, label) {
     process.exitCode = 1
   }
 }
+
+/**
+ * The standard output sinks of a command's `main`.
+ *
+ * Both entry conventions below and the newer `main(argv, io)` commands resolve
+ * the same default sinks; keeping it here stops each script from repeating the
+ * two fallbacks and lets tests capture stdout and stderr independently.
+ *
+ * @param {{log?: (line: string) => void, error?: (line: string) => void}} [io] Caller sinks.
+ * @returns {{log: (line: string) => void, error: (line: string) => void}} Resolved sinks.
+ */
+export function cliSinks(io = {}) {
+  return {
+    log: io.log ?? ((line) => console.log(line)),
+    error: io.error ?? ((line) => console.error(line)),
+  }
+}
