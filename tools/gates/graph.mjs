@@ -73,22 +73,26 @@ export const RELEASE_LANES = Object.freeze([
 /**
  * Whether the changed-line mutation gate joins the default aggregates.
  *
- * Off by default: the changed-line run is too heavy for every PR. Flip this
- * constant to `true` to schedule `mutation` in `pr`, `record`, and `heavy`
+ * On by default: the changed-line run is part of the PR evidence, and it blocks
+ * when an invariant-owner file keeps a survivor on a changed line. Set this
+ * constant to `false` to take `mutation` out of `pr`, `record`, and `heavy`
  * again; no aggregate list changes. The full-scope run has no graph aggregate
  * in either state: `.github/workflows/mutation-nightly.yml` shards it across
  * two machines and its collect job enforces the per-file floors from the
  * merged cold ledger (design record §5.2). The engine, the baseline, and
  * `npm run test:mutation` stay available in either state.
  */
-export const MUTATION_GATES_ENABLED = false
+export const MUTATION_GATES_ENABLED = true
 
 /**
  * The mutation gates each aggregate gets while the switch is on.
  *
  * Kept beside the switch so the on/off difference is reviewable in one place:
- * `mutationGatesFor` returns an empty list when the switch is off. `heavy` is
- * the channel a pull request runs, so the changed-line gate has to join it and
+ * `mutationGatesFor` returns an empty list when the switch is off, and
+ * `buildModes` removes these ids from the on-shape lists in `BASE_MODES`. A
+ * gate's scheduling position therefore stays beside the other gates, and
+ * `record` keeps the `pr` prefix and its final `compose`. `heavy` is the
+ * channel a pull request runs, so the changed-line gate has to join it and
  * not only the local `pr` aggregate; there it reads the machine-wide cache, so
  * a branch update re-executes only the mutants the new diff affects.
  */
@@ -497,10 +501,13 @@ export const GATES = Object.freeze([
 export const STANDALONE_GATES = Object.freeze(['verify'])
 
 /**
- * The aggregate gate lists before the mutation switch appends its gates.
+ * The aggregate gate lists in their on-switch shape.
  *
- * `buildModes` is the only builder of the scheduled lists, so the off and on
- * states cannot drift from each other or from the switch.
+ * The mutation gates sit where they run: after `layered` in `pr` and `record`
+ * (so `record` keeps the `pr` prefix and still ends at `compose`) and after
+ * `layered` in `heavy`, ahead of the observation channels. `buildModes` is the
+ * only builder of the scheduled lists and removes them when the switch is off,
+ * so the off and on states cannot drift from each other or from the switch.
  */
 const BASE_MODES = Object.freeze({
   quick: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck']),
@@ -517,6 +524,7 @@ const BASE_MODES = Object.freeze({
     'transcripts',
     'browser',
     'layered',
+    'mutation',
   ]),
   record: Object.freeze([
     'check',
@@ -531,6 +539,7 @@ const BASE_MODES = Object.freeze({
     'transcripts',
     'browser',
     'layered',
+    'mutation',
     'host-smoke-floor',
     'e2e-floor',
     'negative',
@@ -550,6 +559,7 @@ const BASE_MODES = Object.freeze({
     'transcripts',
     'browser',
     'layered',
+    'mutation',
     'coverage-gaps',
     'e2e-bash',
   ]),
@@ -584,10 +594,10 @@ const BASE_MODES = Object.freeze({
  */
 export function buildModes(enabled = MUTATION_GATES_ENABLED) {
   return Object.freeze(Object.fromEntries(
-    Object.entries(BASE_MODES).map(([mode, ids]) => [
-      mode,
-      Object.freeze([...ids, ...mutationGatesFor(mode, enabled)]),
-    ]),
+    Object.entries(BASE_MODES).map(([mode, ids]) => {
+      const switched = new Set(enabled ? [] : mutationGatesFor(mode, true))
+      return [mode, Object.freeze(ids.filter((id) => !switched.has(id)))]
+    }),
   ))
 }
 
@@ -600,8 +610,9 @@ export function buildModes(enabled = MUTATION_GATES_ENABLED) {
  *
  * `record` runs the whole `pr` aggregate, including `layered`, plus its own
  * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why
- * `verify` is not part of it. The mutation gates are appended by the switch
- * (`MUTATION_GATES_ENABLED`), so the lists here stay the non-mutation shape.
+ * `verify` is not part of it. The mutation gates sit in `BASE_MODES` and are
+ * filtered out by the switch when it is off (`MUTATION_GATES_ENABLED`), so the
+ * lists here carry the on shape.
  */
 export const MODES = buildModes()
 

@@ -274,7 +274,7 @@ function mutationAggregateProblemsFor(mode, ids, enabled) {
  * Problems with the mutation switch and the aggregates it drives.
  *
  * `MODES` must be exactly `buildModes(MUTATION_GATES_ENABLED)`, the on build
- * must add the mapped gate to each aggregate, and the off build must add none.
+ * must carry the mapped gate in each aggregate, and the off build must drop it.
  * Checking both builds keeps a hand edit to an aggregate list from silently
  * bypassing the switch while it is off.
  *
@@ -1390,15 +1390,16 @@ function gatesDocSelfTestCases() {
 
 /** Negative controls for the mutation switch and its aggregate wiring. */
 function mutationSwitchSelfTestCases() {
+  const off = buildModes(false)
   return [
     {
       name: 'mutation switch: a hand-added gate while off is red',
-      fail: () => mutationSwitchProblems({ enabled: false, modes: { ...MODES, pr: [...MODES.pr, 'mutation'] } })
+      fail: () => mutationSwitchProblems({ enabled: false, modes: { ...off, pr: [...off.pr, 'mutation'] } })
         .some((problem) => problem.includes('aggregate "pr" schedules mutation')),
     },
     {
       name: 'mutation switch: an on state without its gates is red',
-      fail: () => mutationSwitchProblems({ enabled: true, modes: MODES })
+      fail: () => mutationSwitchProblems({ enabled: true, modes: off })
         .some((problem) => problem.includes('aggregate "pr" schedules no mutation gate')),
     },
     {
