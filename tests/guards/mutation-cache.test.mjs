@@ -185,9 +185,10 @@ test('the cold journal ignores malformed lines, resumes entries, and resets afte
     assert.equal(resumed.entries.get('k1').status, 'killed')
     assert.equal(resumed.entries.get('k2').status, 'survived')
     cache.completeProgress(identity)
-    const completed = cache.readProgress(identity)
-    assert.equal(completed.complete, true)
-    assert.equal(completed.entries.size, 0)
+    assert.equal(cache.readProgress(identity).complete, true)
+    cache.clearProgress(identity)
+    assert.equal(cache.readProgress(identity).complete, false)
+    assert.equal(cache.readProgress(identity).entries.size, 0)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

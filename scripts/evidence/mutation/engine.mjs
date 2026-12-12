@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { EMPTY_BASELINE, mutationGateProblems, ratchetProblems, readMutationBaseline, scoreOf } from './baseline.mjs'
 import {
   appendProgress,
+  clearProgress,
   completeProgress,
   hashParts,
   isCacheable,
@@ -709,9 +710,7 @@ function isFinalProgress(entry) {
  * @returns {Promise<{classified: object[], concurrency: number, complete: boolean}>} Classified mutants and worker count.
  */
 async function classifyScope({ config, options, scope, selection, environmentHashes }) {
-  const progress = config.noCacheRead
-    ? readProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
-    : { complete: false, entries: new Map() }
+  const progress = coldProgress(config)
   const { classified, pending } = resolveKnownVerdicts({ config, scope, environmentHashes, progress, log: config.log })
   if (pending.length === 0) {
     const complete = classified.every(Boolean)
@@ -761,6 +760,21 @@ async function classifyScope({ config, options, scope, selection, environmentHas
   } finally {
     for (const copyRoot of copies) removeProjectCopy(copyRoot)
   }
+}
+
+/**
+ * The cold-run journal to resume, resetting one from an already completed run.
+ *
+ * @param {object} config Resolved configuration.
+ * @returns {{complete: boolean, entries: Map<string, object>}} Journal.
+ */
+function coldProgress(config) {
+  if (!config.noCacheRead) return { complete: false, entries: new Map() }
+  const identity = { cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) }
+  const progress = readProgress(identity)
+  if (!progress.complete) return progress
+  clearProgress(identity)
+  return { complete: false, entries: new Map() }
 }
 
 /**

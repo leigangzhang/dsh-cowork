@@ -21,6 +21,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -254,6 +255,17 @@ export function completeProgress({ cacheDir, sha, scopeKey }) {
   const path = progressPath({ cacheDir, sha, scopeKey })
   mkdirSync(dirname(path), { recursive: true })
   appendFileSync(path, `${JSON.stringify({ complete: true })}\n`)
+}
+
+/**
+ * Remove one completed journal, so a new cold run does not resume a finished
+ * run's entries behind its `complete` marker.
+ *
+ * @param {{cacheDir: string, sha: string, scopeKey: string}} input Journal identity.
+ * @returns {void}
+ */
+export function clearProgress({ cacheDir, sha, scopeKey }) {
+  rmSync(progressPath({ cacheDir, sha, scopeKey }), { force: true })
 }
 
 /**
