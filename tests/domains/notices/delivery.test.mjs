@@ -104,6 +104,21 @@ test('a wait that itself rejects stops the sequence with that error', async () =
   assert.deepEqual(result, { attempts: 1, delivered: false, error: 'timer broke' })
 })
 
+test('a retry without an explicit delay schedule falls back to zero wait', async () => {
+  let calls = 0
+  const delays = []
+  const result = await attemptDelivery(async () => {
+    calls += 1
+    if (calls === 1) throw new Error('first attempt failed')
+    return 'duplicate'
+  }, {
+    maxAttempts: 2,
+    sleep: async (ms) => { delays.push(ms) },
+  })
+  assert.deepEqual(result, { attempts: 2, delivered: true, error: null })
+  assert.deepEqual(delays, [0], 'no schedule means no wait')
+})
+
 test('retryDelaySchedule repeats the last delay and shrinks with the budget', () => {
   assert.deepEqual(retryDelaySchedule(1, [1000]), [])
   assert.deepEqual(retryDelaySchedule(3, [1000, 5000]), [1000, 5000])

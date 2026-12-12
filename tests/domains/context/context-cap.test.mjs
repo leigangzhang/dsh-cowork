@@ -103,6 +103,13 @@ test('session ids are flattened and bounded, so one field cannot forge the next'
   assert.doesNotMatch(long, new RegExp('a'.repeat(130), 'u'))
 })
 
+test('a long session id is cut at exactly the 120-character bound', () => {
+  const text = line(10, { sessionId: 'session-' + 'a'.repeat(200) })
+  // 120 characters total, so the id keeps 112 `a`s and no more.
+  assert.match(text, new RegExp(`会话 session-${'a'.repeat(112)}`, 'u'))
+  assert.doesNotMatch(text, new RegExp('a'.repeat(113), 'u'))
+})
+
 test('extractStageId reads the stage-shaped token and rejects version shapes', () => {
   assert.equal(extractStageId('K5 运行时上下文与上限 hook'), 'K5')
   assert.equal(extractStageId('实现 S2 heavy 修复'), 'S2')

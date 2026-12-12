@@ -67,6 +67,17 @@ test('the session table is bounded', () => {
   assert.equal(DENIED_SESSIONS >= 2, true)
 })
 
+test('re-recording a refusal makes it the newest, so the oldest different request is evicted', () => {
+  const store = new DeniedRequestStore(2, 2)
+  store.record('session-a', 'bash', { command: 'one' }, 'one')
+  store.record('session-a', 'bash', { command: 'two' }, 'two')
+  store.record('session-a', 'bash', { command: 'one' }, 'one again')
+  store.record('session-a', 'bash', { command: 'three' }, 'three')
+  assert.equal(store.find('session-a', 'bash', { command: 'one' })?.reason, 'one again', 'the refreshed request survives')
+  assert.equal(store.find('session-a', 'bash', { command: 'two' }), undefined, 'the stale request is evicted')
+  assert.equal(store.find('session-a', 'bash', { command: 'three' })?.reason, 'three')
+})
+
 test('re-recording the same request replaces its reason without growing', () => {
   const store = new DeniedRequestStore(4, 4)
   store.record('session-a', 'bash', { command: 'x' }, 'first')

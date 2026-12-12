@@ -275,6 +275,52 @@ test('the lifecycle functions never mutate their input', () => {
   assert.deepEqual(input, snapshot)
 })
 
+test('an idle topic exactly at the idle threshold returns to active', () => {
+  // The idle-to-active rule is inclusive at the threshold: only an active
+  // topic needs strictly more than the window to fall idle.
+  const idle = topicV2({ status: 'idle', lastActiveAt: ago(IDLE_AFTER_MS) })
+  const changed = evaluateTopicLifecycle(idle, context())
+  assert.equal(changed.kind, 'active')
+  assert.equal(changed.topic.status, 'active')
+})
+
+test('unblockTopic clears a stale reason even when the blocked flag is already false', () => {
+  const stale = topicV2({
+    status: 'idle',
+    blocked: false,
+    blockedReason: 'handoff',
+    blockedFromStatus: 'idle',
+    updatedAt: ago(HOUR),
+  })
+  const released = unblockTopic(stale, NOW_MS)
+  assert.equal(released.blockedReason, null)
+  assert.equal(released.blockedFromStatus, null)
+  assert.equal(released.status, 'idle', 'the recorded restore point still applies')
+  assert.equal(released.updatedAt, NOW_ISO)
+})
+
+test('unblockTopic keeps a resolved status and a missing restore point', () => {
+  const resolved = topicV2({
+    status: 'resolved',
+    blocked: true,
+    blockedReason: 'handoff',
+    blockedFromStatus: 'active',
+  })
+  const releasedResolved = unblockTopic(resolved, NOW_MS)
+  assert.equal(releasedResolved.status, 'resolved', 'releasing a flag never reopens an archived topic')
+  assert.equal(releasedResolved.blocked, false)
+
+  const noRestore = topicV2({
+    status: 'idle',
+    blocked: true,
+    blockedReason: 'handoff',
+    blockedFromStatus: null,
+  })
+  const releasedNoRestore = unblockTopic(noRestore, NOW_MS)
+  assert.equal(releasedNoRestore.status, 'idle', 'a missing restore point falls back to the current status')
+  assert.equal(releasedNoRestore.blocked, false)
+})
+
 test('the module exposes no hidden state machine', () => {
   assert.deepEqual(Object.keys(topicModule).sort(), [
     'DEFAULT_IDLE_AFTER_MS',

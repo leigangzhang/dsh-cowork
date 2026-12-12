@@ -118,6 +118,26 @@ test('the newest row for an action is the one presented', () => {
   assert.equal(approvalForAction(document, 'heavy-rerun:123')?.id, 'appr-new')
 })
 
+test('a decision without a decider or a note leaves those fields absent', () => {
+  const decided = decideApproval(ledgerOf(pendingRow()), 'appr-a', 'reject', { at: 'now' })
+  assert.equal(decided.ok, true)
+  // Absent optional metadata stays off the row instead of becoming an
+  // explicit `undefined`, so the record round-trips through JSON unchanged.
+  assert.equal('decidedBy' in decided.record, false)
+  assert.equal('note' in decided.record, false)
+})
+
+test('spending one grant leaves the other pending and approved rows untouched', () => {
+  const document = ledgerOf(
+    pendingRow({ id: 'appr-a', action: 'heavy-rerun:123' }),
+    pendingRow({ id: 'appr-b', action: 'heavy-rerun:456', state: 'approved', decidedAt: '2026-12-07T11:00:00.000Z' }),
+  )
+  const spent = consumeApproval(document, 'appr-b', '2026-12-07T12:00:00.000Z')
+  assert.equal(spent.document.requests[0].id, 'appr-a')
+  assert.equal(spent.document.requests[0].state, 'pending', 'the unrelated request is not touched')
+  assert.equal(spent.document.requests[1].state, 'consumed')
+})
+
 test('a summary keeps only the dispatcher-facing fields', () => {
   const summary = approvalSummary(pendingRow({ decidedAt: undefined }))
   assert.deepEqual(summary, {
@@ -127,4 +147,39 @@ test('a summary keeps only the dispatcher-facing fields', () => {
     requestedAt: '2026-12-07T10:00:00.000Z',
     requestedBy: 'gates:heavy:rerun',
   })
+})
+
+test('a summary omits absent optional fields and keeps the present ones', () => {
+  const bare = {
+    id: 'appr-a',
+    action: 'heavy-rerun:123',
+    toolName: 'bash',
+    argumentsHash: 'a'.repeat(64),
+    state: 'pending',
+    requestedAt: '2026-12-07T10:00:00.000Z',
+  }
+  assert.deepEqual(approvalSummary(bare), {
+    id: 'appr-a',
+    action: 'heavy-rerun:123',
+    state: 'pending',
+    requestedAt: '2026-12-07T10:00:00.000Z',
+  })
+
+  assert.deepEqual(
+    approvalSummary({
+      ...bare,
+      requestedBy: 'session-dispatcher',
+      decidedAt: '2026-12-07T11:00:00.000Z',
+      note: 'one rerun',
+    }),
+    {
+      id: 'appr-a',
+      action: 'heavy-rerun:123',
+      state: 'pending',
+      requestedAt: '2026-12-07T10:00:00.000Z',
+      requestedBy: 'session-dispatcher',
+      decidedAt: '2026-12-07T11:00:00.000Z',
+      note: 'one rerun',
+    },
+  )
 })
