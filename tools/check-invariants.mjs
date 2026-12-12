@@ -51,8 +51,6 @@ import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } 
 import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
 import { baselineProblems as mutationBaselineProblems } from '../scripts/evidence/mutation/baseline.mjs'
 import { mutationSelfTestCases } from '../scripts/evidence/mutation/self-test.mjs'
-import { collectMutants } from '../scripts/evidence/mutation/operators.mjs'
-import { filesMatching } from '../scripts/evidence/mutation/project.mjs'
 import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/evidence/mutation/shards.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -335,25 +333,36 @@ function unnamedAggregateProblems(mentioned) {
 }
 
 /**
- * Prove the shard planner partitions the real mutation scope exactly once.
+ * Prove the shard planner partitions a representative scope exactly once.
  *
  * A runtime shard plan is gitignored and depends on the previous ledger, so
- * `npm run check` cannot read "the" plan. It can prove the planner's contract on
- * the committed scope: every generated mutant lands in exactly one shard, and a
- * forced heavy file is split instead of loading one shard with all of it.
+ * `npm run check` cannot read "the" plan, and the clean-tree check has no
+ * `node_modules` to parse TypeScript. The check therefore validates the
+ * planner's contract on the committed file list with a deterministic mutant
+ * shape: every mutant lands in exactly one shard, and a forced heavy file is
+ * split instead of loading one shard with all of it. `plan` validates the real
+ * scope before it writes a plan.
  *
  * @returns {string[]} One message per violation.
  */
 function mutationShardProblems() {
-  const patterns = ['src/domains/**', 'src/store/**']
-  const files = filesMatching(root, patterns).filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'))
-  const perFile = files.map((file) => [file, collectMutants({ file, source: readFileSync(join(root, file), 'utf8') })])
-  const mutants = assignOrdinals(perFile.flatMap(([, fileMutants]) => fileMutants))
-  if (mutants.length === 0) return ['mutation scope is empty; the shard check needs at least one mutant']
-  const scope = { files: patterns, tests: ['tests/**'] }
+  const files = iterFiles(root, ['src/domains/**', 'src/store/**'])
+    .map(([rel]) => rel)
+    .filter((rel) => rel.endsWith('.ts') && !rel.endsWith('.d.ts'))
+  if (files.length === 0) return ['mutation scope is empty; the shard check needs at least one file']
+  const mutants = assignOrdinals(files.flatMap((file, fileIndex) => {
+    const count = fileIndex === 0 ? 20 : 3
+    return Array.from({ length: count }, (_, index) => ({
+      file,
+      operator: 'logical',
+      fingerprint: `${String(fileIndex).padStart(8, '0')}${String(index).padStart(8, '0')}`,
+      line: index + 1,
+      column: 1,
+    }))
+  }))
+  const scope = { files: ['src/domains/**', 'src/store/**'], tests: ['tests/**'] }
   const equal = buildShardPlan({ mutants, shards: 4, scope, sha: 'check', previousLedger: null, now: new Date(0) })
-  const [heavyFile] = perFile.reduce((best, row) => (row[1].length > best[1].length ? row : best))
-  const durations = Object.fromEntries(files.map((file) => [file, file === heavyFile ? 10_000_000 : 1]))
+  const durations = Object.fromEntries(files.map((file, index) => [file, index === 0 ? 10_000_000 : 1]))
   const forced = buildShardPlan({ mutants, shards: 4, durations, scope, sha: 'check', previousLedger: null, now: new Date(0) })
   return [
     ...validateShardPlan({ plan: equal, mutants }),
