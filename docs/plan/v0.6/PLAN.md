@@ -243,7 +243,7 @@ X0、X1 在 lab 仓库，不依赖本仓库的步骤，可以从 W1 开始；X1 
 | W1 | T1 ‖ M1 ‖ X0 → X1 改名段（lab） | T1 | M1 不入库或只入 proposed 记录；X0、X1 在另一个仓库 |
 | W2 | T2 ‖ T3 ‖ T4 ‖ T5 | T2 → T3 → T5 → T4 | 文件所有权不相交（§6.3）；T4 最大，最后合 |
 | W3 | T6 ‖ M2 | M2 → T6 | M2 高敏感需批准，先合；T6 合并时变异通道已在，只报告 |
-| W4 | M3a → M4 → M5 → M3c → M6 → M3b ‖ M7；X1 其余段（含第 7–9 项） | M3a → … → M6 → M3b → M7 | M3a 在全部 T 步骤之后取基线；M3b 用 M6 的缓存；M7 在 M3b 之后重开门禁 |
+| W4 | M3a → M4 → M5 → M3c ‖ M6 → M3b ‖ M7；X1 其余段（含第 7–9 项） | M3c → M6 → M3b；M7 在 M6 之后 | M3b 用 M6 的缓存；M7 不重开门禁，D9 在 M3b 之后 |
 | W5 | X2 → X3 | 串行 | X2 需要 T1 的去留表、X1 的冻结标签和 M2 的门禁名 |
 
 需要真实宿主或 live 的步骤（T2、T3、T4、T6）独占 heavy；同一时刻只派一个这样的录制。任何波次都可以退化为串行。
@@ -557,4 +557,4 @@ npm run change-scope -- --base <verified-base>
 | D6 | 第一波 PR 与远程分支、本地克隆的处理 | PR 关闭并留评论；远程分支删除；克隆保留到 V0.6 结束后由用户清理 | T1 合并后 |
 | D7 | 变异 timeout 与等价口径 | **已定（2026-12-10）**：复核后仍超时才算发现；等价分三类；M5 前不重跑全量 | — |
 | D8 | 变异 nightly 在哪里、怎么跑 | **已定（2026-12-12）**：mac-mini 与 macbook 两台 self-hosted runner 分片，每晚 PST 02:00–06:00 冷全量；不用托管 runner | — |
-| D9 | 是否重开 `MUTATION_GATES_ENABLED` | M7 合并时由用户批准；不批准则只交付 nightly | M7 |
+| D9 | 是否重开 `MUTATION_GATES_ENABLED` | M3b 合并后由用户批准；M7 只交付 nightly | M3b 之后 |

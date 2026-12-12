@@ -50,7 +50,7 @@
 | 2 | T1；M1；X0 → X1 改名段（lab） | 三者并行 | T2–T5、M2 |
 | 3 | T2、T3、T4、T5 | 并行；合并顺序 T2 → T3 → T5 → T4 | T6（等 T2） |
 | 4 | M2；T6 | 并行；合并顺序 M2 → T6 | M3a |
-| 5 | M3a → M4 → M5 → M3c → M6 → M3b → M7；X1 其余段（含第 7–9 项） | 两条线并行；变异线串行（M6 不依赖 M3c，可先派） | X2 |
+| 5 | M3a → M4 → M5 → M3c 收尾 ‖ M6 → M3b ‖ M7；X1 其余段（含第 7–9 项） | M3c 收尾与 M6 并行，M3b 与 M7 并行；合并顺序 M3c → M6 → M3b，M7 在 M6 之后 | X2 |
 | 6 | X2 → X3 | 串行 | V0.7 L0 |
 
 一个步骤报告 `blocked` 时，不阻塞与它文件不相交的步骤；阻塞的是依赖它的步骤。
@@ -277,17 +277,17 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 ### M7. 两机 nightly 与 PR 增量门禁
 
 - 前提（用户完成）：macbook 已按设计记录 §5.3 注册为带 `mutation` 标签的 self-hosted runner，mac-mini 的 runner 也带 `mutation` 标签；两机定时唤醒；两机之间免密 SSH。
-- 目标：设计记录 §5 落地。`mutation-nightly.yml` 在两台机器上分片冷全量（cron `5 10 * * *`，deadline 本地 05:45）；heavy-nightly 移出 PST 02:00–06:00；`mutation-full` 由新 workflow 执行；`mutation`（按改动）在 heavy 通道带缓存运行；`docs/heavy-run.md` 写唤醒与 runner 维护步骤；`tests/mutation.md` 门禁状态段同步。D9 获批时重开 `MUTATION_GATES_ENABLED`。
+- 目标：设计记录 §5 落地。`mutation-nightly.yml` 在两台机器上分片冷全量（cron `5 10 * * *`，deadline 本地 05:45）；heavy-nightly 移出 PST 02:00–06:00；`mutation-full` 由新 workflow 执行；`mutation`（按改动）在 heavy 通道带缓存运行的接线就绪；`docs/heavy-run.md` 写唤醒与 runner 维护步骤；`tests/mutation.md` 门禁状态段同步。`MUTATION_GATES_ENABLED` 保持 `false`，重开是 M3b 之后的 D9。
 - 输入：分支 `agent/v06-m7-mutation-nightly`，基于 M6（与 M3b，若已合并）之后的 `main`；读设计记录 §5、`.github/workflows/heavy-nightly.yml`、`tools/gates/graph.mjs`、`docs/heavy-run.md`。
 - 预先授权：通用授权；`gh workflow run mutation-nightly.yml --ref <本步分支>`；`gh run view`、`gh run rerun --failed`。
 - 完成检查：
   - 手动触发一次：两台机器各领到分片；`merge` 产出完整账本；collect 推送孤立分支 `baseline/mutation` 并按结果开或关工单。
   - 连续 3 晚在本地 05:45 前完成，PR 附每晚两机墙钟与分片分布；有一晚 macbook 离线时，mac-mini 独自完成，或按 deadline 产出部分账本并开工单。
   - 缓存核对的漂移数为 0；不为 0 时逐条写原因与对应的输入登记。
-  - `npm run gates -- nightly --dry-run` 不再列出 `mutation-full`；D9 获批时 `-- pr --dry-run` 列出 `mutation`。
+  - `npm run gates -- nightly --dry-run` 不再列出 `mutation-full`；临时把开关改为 `true` 时 `-- pr --dry-run` 列出带缓存的 `mutation`，改回后 `cmp` 一致。
   - `npm run check:self-test` → exit 0。
 - 评审重点：workflow 只由 `schedule` 与 `workflow_dispatch` 触发，fork PR 不会在 self-hosted 上运行；收口 job `if: always()`；孤立分支只由 collect 写；heavy-nightly 的新时间不与窗口重叠。
-- 备注：高敏感（`.github/**`、`tools/gates/**`），合并前用户批准；D9 单独批准。
+- 备注：高敏感（`.github/**`、`tools/gates/**`），合并前用户批准。与 M3b 文件不相交，可以并行。
 
 ### X0. lab 验收与问题收集
 
@@ -390,11 +390,12 @@ X2 在 V0.7 计划里新增「变异测试」一节，写清迁回期间的三�
 |---|---|
 | `main` | `461f329`（PR #173 合并后；变异门禁默认关闭） |
 | 变异门禁 | `MUTATION_GATES_ENABLED = false`；重开由 M7 与 D9 决定 |
-| M3c | 已合并（PR #173，head `f9c3b67` 收尾）；账本 `2026-12-11T12-56-05Z`（4,301 个变异，217.9 分钟，首轮 timeout 537，复核后 34） |
-| M6 | PR #175；已 rebase 到 `461f329` |
+| M3c | 已合并（PR #173，head `f9c3b67` 收尾）；账本 `2026-12-11T12-56-05Z`（4,301 个变异，217.9 分钟，首轮 timeout 537 全部复核，34 个仍为 timeout，4 个存活） |
+| M6 | PR #175，分支 `agent/v06-m6-mutation-cache`，已 rebase 到 `461f329`；#173 先合并，本节编号保持 §10 |
 | macbook runner | 未确认是否注册；M7 的前提，按设计记录 §5.3 由用户完成 |
 | heavy-nightly | cron `27 9 * * *`（UTC），上限 240 分钟，会延伸进 PST 02:00–06:00 窗口；M7 移开 |
 | 夜间窗口 | PST 02:00–06:00 两机空闲（用户 2026-12-12 确认）；窗口内不派需要 heavy 的任务 |
 
 开工前复核：`git -C /Users/ray/Workspace/dsh-cowork rev-parse origin/main`、`gh pr view 173 --json state,headRefOid`，以及 GitHub 仓库 Settings → Actions → Runners 里两台机器的标签。
+
 
