@@ -712,54 +712,74 @@ function isFinalProgress(entry) {
 async function classifyScope({ config, options, scope, selection, environmentHashes }) {
   const progress = coldProgress(config)
   const { classified, pending } = resolveKnownVerdicts({ config, scope, environmentHashes, progress, log: config.log })
-  if (pending.length === 0) {
-    const complete = classified.every(Boolean)
-    if (complete && config.noCacheRead) completeProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
-    return { classified: classified.filter(Boolean), concurrency: 1, complete }
-  }
+  if (pending.length === 0) return knownVerdictsResult({ config, classified })
   const concurrency = Math.max(1, Math.min(options.concurrency ?? defaultConcurrency(), pending.length))
   const copies = Array.from({ length: concurrency }, () => copyProject({ root: config.root }))
   try {
-    const scaler = createTimeoutScaler()
-    const timeoutMs = options.timeoutMs ?? null
-    const timeoutFor = createTimeoutFor({ selection, timeoutMs, scaler, adaptive: config.adaptiveTimeout })
-    const record = (entry) => recordVerdict({ config, environmentHashes, classified, scaler, selection, entry })
-    const first = await classifyMutants({
-      entries: pending,
-      equivalent: scope.equivalent,
-      selection,
-      copies,
-      timeoutFor,
-      concurrency,
-      log: config.log,
-      deadlineAt: config.deadlineAt,
-      isolation: config.testIsolation,
-      compileCache: config.compileCache,
-      onClassified: record,
-    })
-    if (first.stopped) return { classified: classified.filter(Boolean), concurrency, complete: false }
-    if (options.recheckTimeouts === false) {
-      const unchecked = classified.filter(Boolean)
-      return { classified: unchecked, concurrency, complete: unchecked.length === scope.inScope.length }
-    }
-    const recheck = await recheckTimeouts({
-      classified,
-      selection,
-      copies,
-      timeoutMs,
-      recheckMs: options.recheckTimeoutMs ?? null,
-      log: config.log,
-      deadlineAt: config.deadlineAt,
-      isolation: config.testIsolation,
-      compileCache: config.compileCache,
-      onRechecked: record,
-    })
-    const complete = !recheck.stopped && recheck.classified.filter(Boolean).length === scope.inScope.length
-    if (complete && config.noCacheRead) completeProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
-    return { classified: recheck.classified.filter(Boolean), concurrency, complete }
+    return await runTwoPasses({ config, options, scope, selection, environmentHashes, classified, pending, copies, concurrency })
   } finally {
     for (const copyRoot of copies) removeProjectCopy(copyRoot)
   }
+}
+
+/** The result when every mutant already had a final verdict. */
+function knownVerdictsResult({ config, classified }) {
+  const complete = classified.every(Boolean)
+  if (complete && config.noCacheRead) markColdComplete(config)
+  return { classified: classified.filter(Boolean), concurrency: 1, complete }
+}
+
+/**
+ * Run the first pass, then the unchanged timeout recheck, sharing one
+ * classified array and one scaler.
+ */
+async function runTwoPasses({ config, options, scope, selection, environmentHashes, classified, pending, copies, concurrency }) {
+  const scaler = createTimeoutScaler()
+  const timeoutMs = options.timeoutMs ?? null
+  const record = (entry) => recordVerdict({ config, environmentHashes, classified, scaler, selection, entry })
+  const first = await classifyMutants({
+    entries: pending,
+    equivalent: scope.equivalent,
+    selection,
+    copies,
+    timeoutFor: createTimeoutFor({ selection, timeoutMs, scaler, adaptive: config.adaptiveTimeout }),
+    concurrency,
+    log: config.log,
+    deadlineAt: config.deadlineAt,
+    isolation: config.testIsolation,
+    compileCache: config.compileCache,
+    onClassified: record,
+  })
+  if (first.stopped) return { classified: classified.filter(Boolean), concurrency, complete: false }
+  if (options.recheckTimeouts === false) {
+    const unchecked = classified.filter(Boolean)
+    return { classified: unchecked, concurrency, complete: unchecked.length === scope.inScope.length }
+  }
+  return recheckPass({ config, options, scope, selection, classified, copies, timeoutMs, record, concurrency })
+}
+
+/** The timeout recheck, which uses the plain baseline and never the scaler. */
+async function recheckPass({ config, options, scope, selection, classified, copies, timeoutMs, record, concurrency }) {
+  const recheck = await recheckTimeouts({
+    classified,
+    selection,
+    copies,
+    timeoutMs,
+    recheckMs: options.recheckTimeoutMs ?? null,
+    log: config.log,
+    deadlineAt: config.deadlineAt,
+    isolation: config.testIsolation,
+    compileCache: config.compileCache,
+    onRechecked: record,
+  })
+  const complete = !recheck.stopped && recheck.classified.filter(Boolean).length === scope.inScope.length
+  if (complete && config.noCacheRead) markColdComplete(config)
+  return { classified: recheck.classified.filter(Boolean), concurrency, complete }
+}
+
+/** Mark the cold journal complete after a finished run. */
+function markColdComplete(config) {
+  completeProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
 }
 
 /**

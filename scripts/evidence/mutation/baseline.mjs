@@ -343,13 +343,27 @@ export function floorsFromLedger({ baseline, ledger }) {
  */
 function ledgerFloorProblems(ledger) {
   if (!isObject(ledger) || !isObject(ledger.perFile) || !Array.isArray(ledger.mutants)) return ['the ledger needs perFile and mutants']
+  return [
+    ...ledgerShapeProblems(ledger),
+    ...ledgerContentProblems(ledger.mutants),
+  ]
+}
+
+/** The run-shape reasons one ledger cannot set floors. */
+function ledgerShapeProblems(ledger) {
   const problems = []
   if (ledger.mode !== 'files') problems.push('a changed-line ledger scores only the changed lines; set floors from a full-scope run')
   if (ledger.complete === false) problems.push('a partial ledger (complete: false) cannot set floors')
   if (typeof ledger.shard?.index === 'number') problems.push('a shard ledger is not a full run; merge the shards first')
-  const cached = ledger.mutants.filter((mutant) => mutant.source === 'cache').length
+  return problems
+}
+
+/** The per-mutant reasons one ledger cannot set floors. */
+function ledgerContentProblems(mutants) {
+  const problems = []
+  const cached = mutants.filter((mutant) => mutant.source === 'cache').length
   if (cached > 0) problems.push(`${String(cached)} mutant(s) came from the cache; a floor needs a cold full run (--no-cache-read)`)
-  const unchecked = ledger.mutants.filter((mutant) => mutant.status === 'timeout' && mutant.recheckedFrom === undefined).length
+  const unchecked = mutants.filter((mutant) => mutant.status === 'timeout' && mutant.recheckedFrom === undefined).length
   if (unchecked > 0) problems.push(`${String(unchecked)} timeout(s) were not rechecked; rerun without --no-recheck`)
   return problems
 }

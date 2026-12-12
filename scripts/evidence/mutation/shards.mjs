@@ -181,30 +181,56 @@ export function buildShardPlan({ mutants, shards: count, durations = {}, scope, 
  * @returns {string[]} One message per violation.
  */
 export function validateShardPlan({ plan, mutants = null }) {
-  const problems = []
-  const planned = Array.isArray(plan.mutants) ? plan.mutants : []
   if (!Array.isArray(plan.shards) || plan.shards.length === 0) return ['the plan has no shards']
+  const problems = []
   const seen = new Set()
   const seenIndex = new Set()
   for (const shard of plan.shards) {
-    if (!Number.isSafeInteger(shard.index) || shard.index < 0 || shard.index >= plan.shards.length) {
-      problems.push(`shard ${String(shard.index)} is outside 0..${String(plan.shards.length - 1)}`)
-    }
-    if (seenIndex.has(shard.index)) problems.push(`shard ${String(shard.index)} appears twice`)
-    seenIndex.add(shard.index)
-    for (const mutant of shard.mutants ?? []) {
-      const key = identityKey(mutant)
-      if (seen.has(key)) problems.push(`${mutant.file}: mutant ${key} appears in more than one shard`)
-      seen.add(key)
-    }
+    problems.push(...shardIndexProblems({ shard, total: plan.shards.length, seenIndex }))
+    problems.push(...shardMutantProblems({ shard, seen }))
   }
-  if (seenIndex.size !== plan.shards.length) problems.push('the plan does not name every shard index')
+  problems.push(...missingShardIndexProblems({ seenIndex, total: plan.shards.length }))
+  const planned = Array.isArray(plan.mutants) ? plan.mutants : []
+  problems.push(...planCoverageProblems({ planned, seen }))
+  if (mutants !== null) return [...problems, ...validateScopeMatches({ planned, mutants })]
+  return problems
+}
+
+/** The index problems of one shard. */
+function shardIndexProblems({ shard, total, seenIndex }) {
+  const problems = []
+  if (!Number.isSafeInteger(shard.index) || shard.index < 0 || shard.index >= total) {
+    problems.push(`shard ${String(shard.index)} is outside 0..${String(total - 1)}`)
+  }
+  if (seenIndex.has(shard.index)) problems.push(`shard ${String(shard.index)} appears twice`)
+  seenIndex.add(shard.index)
+  return problems
+}
+
+/** The duplicate-mutant problems of one shard. */
+function shardMutantProblems({ shard, seen }) {
+  const problems = []
+  for (const mutant of shard.mutants ?? []) {
+    const key = identityKey(mutant)
+    if (seen.has(key)) problems.push(`${mutant.file}: mutant ${key} appears in more than one shard`)
+    seen.add(key)
+  }
+  return problems
+}
+
+/** Whether every shard index `0..total-1` appears exactly once. */
+function missingShardIndexProblems({ seenIndex, total }) {
+  return seenIndex.size === total ? [] : ['the plan does not name every shard index']
+}
+
+/** Whether every planned mutant is assigned exactly once. */
+function planCoverageProblems({ planned, seen }) {
   const plannedKeys = new Set(planned.map(identityKey))
+  const problems = []
   for (const key of seen) if (!plannedKeys.has(key)) problems.push(`${key}: a shard names a mutant outside the plan`)
   for (const mutant of planned) {
     if (!seen.has(identityKey(mutant))) problems.push(`${mutant.file}: planned mutant ${identityKey(mutant)} is in no shard`)
   }
-  if (mutants !== null) return [...problems, ...validateScopeMatches({ planned, mutants })]
   return problems
 }
 
@@ -250,35 +276,52 @@ export function mergeShardLedgers({ plan, ledgers }) {
   if (ledgers.length !== expected) problems.push(`expected ${String(expected)} shard ledger(s), got ${String(ledgers.length)}`)
   const indices = new Set()
   const rows = new Map()
-  for (const ledger of ledgers) {
-    if (ledger?.complete !== true) problems.push(`ledger ${String(ledger?.runId)} is partial (complete is false)`)
-    const index = ledger?.shard?.index
-    if (!Number.isSafeInteger(index) || index < 0 || index >= expected) {
-      problems.push(`ledger ${String(ledger?.runId)} has no valid shard index`)
-    } else if (indices.has(index)) {
-      problems.push(`shard ${String(index)} has more than one ledger`)
-    } else {
-      indices.add(index)
-    }
-    for (const mutant of Array.isArray(ledger?.mutants) ? ledger.mutants : []) {
-      const key = identityKey(mutant)
-      if (rows.has(key)) problems.push(`${mutant.file}: mutant ${key} appears in more than one ledger`)
-      rows.set(key, mutant)
-    }
-  }
+  for (const ledger of ledgers) ledgerIntoRows({ ledger, expected, indices, rows, problems })
   for (let index = 0; index < expected; index += 1) {
     if (!indices.has(index)) problems.push(`shard ${String(index)} is missing`)
   }
+  problems.push(...mergedCoverageProblems({ plan, rows }))
+  return { rows: plannedOrder(plan, rows), problems }
+}
+
+/** Fold one shard ledger into the merged rows, reporting its own problems. */
+function ledgerIntoRows({ ledger, expected, indices, rows, problems }) {
+  if (ledger?.complete !== true) problems.push(`ledger ${String(ledger?.runId)} is partial (complete is false)`)
+  problems.push(...shardLedgerIndexProblems({ index: ledger?.shard?.index, expected, indices }))
+  for (const mutant of Array.isArray(ledger?.mutants) ? ledger.mutants : []) {
+    const key = identityKey(mutant)
+    if (rows.has(key)) problems.push(`${mutant.file}: mutant ${key} appears in more than one ledger`)
+    rows.set(key, mutant)
+  }
+}
+
+/** The index problem of one shard ledger, recording a valid unique index. */
+function shardLedgerIndexProblems({ index, expected, indices }) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= expected) {
+    return ['a shard ledger has no valid shard index']
+  }
+  if (indices.has(index)) return [`shard ${String(index)} has more than one ledger`]
+  indices.add(index)
+  return []
+}
+
+/** The coverage problems between the plan and the merged rows. */
+function mergedCoverageProblems({ plan, rows }) {
+  const problems = []
   const planKeys = new Set((plan.mutants ?? []).map(identityKey))
   for (const mutant of plan.mutants ?? []) {
     if (!rows.has(identityKey(mutant))) problems.push(`${mutant.file}: planned mutant ${identityKey(mutant)} is missing from the merged shards`)
   }
   for (const key of rows.keys()) if (!planKeys.has(key)) problems.push(`${key}: a shard ledger has a mutant outside the plan`)
-  const ordered = (plan.mutants ?? []).flatMap((mutant) => {
+  return problems
+}
+
+/** The merged rows in plan order. */
+function plannedOrder(plan, rows) {
+  return (plan.mutants ?? []).flatMap((mutant) => {
     const row = rows.get(identityKey(mutant))
     return row === undefined ? [] : [row]
   })
-  return { rows: ordered, problems }
 }
 
 /**

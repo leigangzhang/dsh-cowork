@@ -228,33 +228,47 @@ export async function main(argv, io = {}) {
       log(USAGE)
       return 0
     }
-    const root = resolve(values.root ?? process.cwd())
-    const command = values.positionals[0]
-    if (command === 'plan') return planCommand({ values, root, now: io.now ?? new Date(), log, error })
-    if (command === 'merge') return mergeCommand({ values, root, now: io.now ?? new Date(), log, error })
-    if (values.floorsFrom !== undefined) return proposeFloors({ values, now: io.now ?? new Date(), log, error })
-    const shard = loadShard({ values, root })
-    const result = await runMutation({
-      root,
-      filePatterns: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
-      testPatterns: (values.tests ?? []).length > 0 ? values.tests : [...DEFAULT_TEST_PATTERNS],
-      base: values.base ?? null,
-      concurrency: values.concurrency ?? null,
-      recheckTimeouts: values.recheck,
-      now: io.now,
-      log: (line) => log(line),
-      noCacheRead: values.noCacheRead,
-      cacheDir: values.cacheDir,
-      adaptiveTimeout: values.adaptiveTimeout,
-      deadlineAt: values.deadlineAt,
-      shard,
-      testIsolation: values.testIsolation ?? null,
-      compileCache: values.compileCache ?? null,
-    })
-    return reportRun({ values, result, log, error })
+    return await dispatchCommand({ values, io, log, error })
   } catch (thrown) {
     error(`FAIL test:mutation: ${thrown instanceof Error ? thrown.message : String(thrown)}`)
     return 1
+  }
+}
+
+/** Dispatch one parsed command to its handler. */
+async function dispatchCommand({ values, io, log, error }) {
+  const root = resolve(values.root ?? process.cwd())
+  const command = values.positionals[0]
+  if (command === 'plan') return planCommand({ values, root, now: io.now ?? new Date(), log, error })
+  if (command === 'merge') return mergeCommand({ values, root, now: io.now ?? new Date(), log, error })
+  if (values.floorsFrom !== undefined) return proposeFloors({ values, now: io.now ?? new Date(), log, error })
+  return runCommand({ values, root, io, log, error })
+}
+
+/** Run one mutation scope and report it. */
+async function runCommand({ values, root, io, log, error }) {
+  const result = await runMutation(runOptions({ values, root, io }))
+  return reportRun({ values, result, log, error })
+}
+
+/** The `runMutation` options named by one parsed command line. */
+function runOptions({ values, root, io }) {
+  return {
+    root,
+    filePatterns: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
+    testPatterns: (values.tests ?? []).length > 0 ? values.tests : [...DEFAULT_TEST_PATTERNS],
+    base: values.base ?? null,
+    concurrency: values.concurrency ?? null,
+    recheckTimeouts: values.recheck,
+    now: io.now,
+    log: (line) => (io.log ?? console.log)(line),
+    noCacheRead: values.noCacheRead,
+    cacheDir: values.cacheDir,
+    adaptiveTimeout: values.adaptiveTimeout,
+    deadlineAt: values.deadlineAt,
+    shard: loadShard({ values, root }),
+    testIsolation: values.testIsolation ?? null,
+    compileCache: values.compileCache ?? null,
   }
 }
 
@@ -295,21 +309,15 @@ function currentHead(root) {
  * @returns {number} Exit code.
  */
 function planCommand({ values, root, now, log, error }) {
-  if (values.shards === undefined) throw new Error('plan needs --shards <n>')
-  const scope = mutationScopeForPlan({
-    root,
-    filePatterns: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
-    base: values.base ?? null,
-  })
-  const previousLedger = values.from === undefined ? latestLedger(root) : resolve(values.from)
-  const durations = previousLedger === null ? {} : readDurations(previousLedger)
+  const options = planOptions({ values, root })
+  const scope = mutationScopeForPlan({ root, filePatterns: options.files, base: options.base })
   const plan = buildShardPlan({
     mutants: scope.inScope,
-    shards: values.shards,
-    durations,
-    scope: { files: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS], base: values.base ?? null },
+    shards: options.shards,
+    durations: options.durations,
+    scope: { files: options.files, base: options.base },
     sha: currentHead(root),
-    previousLedger,
+    previousLedger: options.previousLedger,
     now,
   })
   const problems = validateShardPlan({ plan, mutants: scope.inScope })
@@ -318,7 +326,25 @@ function planCommand({ values, root, now, log, error }) {
     for (const problem of problems) error(`FAIL test:mutation plan: ${problem}`)
     return 1
   }
-  const outPath = resolve(values.out ?? join(root, ...DEFAULT_PLAN_PATH))
+  return writeShardPlan({ plan, outPath: options.outPath, log })
+}
+
+/** The scope and ledger inputs of one `plan` command. */
+function planOptions({ values, root }) {
+  if (values.shards === undefined) throw new Error('plan needs --shards <n>')
+  const previousLedger = values.from === undefined ? latestLedger(root) : resolve(values.from)
+  return {
+    shards: values.shards,
+    files: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
+    base: values.base ?? null,
+    previousLedger,
+    durations: previousLedger === null ? {} : readDurations(previousLedger),
+    outPath: resolve(values.out ?? join(root, ...DEFAULT_PLAN_PATH)),
+  }
+}
+
+/** Write one shard plan and print its shard sizes. */
+function writeShardPlan({ plan, outPath, log }) {
   mkdirSync(dirname(outPath), { recursive: true })
   writeFileSync(outPath, `${JSON.stringify(plan, null, 2)}\n`)
   for (const shard of plan.shards) {
@@ -366,31 +392,38 @@ function readDurations(path) {
  * @returns {number} Exit code.
  */
 function mergeCommand({ values, root, now, log, error }) {
-  const ledgerPaths = values.positionals.slice(1).map((path) => resolve(path))
-  if (ledgerPaths.length === 0) throw new Error('merge needs at least one shard ledger')
-  const planPath = resolve(values.plan ?? join(root, ...DEFAULT_PLAN_PATH))
-  const plan = JSON.parse(readFileSync(planPath, 'utf8'))
-  const ledgers = ledgerPaths.map((path) => JSON.parse(readFileSync(path, 'utf8')))
+  const { plan, ledgers, ledgerPaths } = readMergeInputs({ values, root })
   const { rows, problems } = mergeShardLedgers({ plan, ledgers })
-  const gate = problems.length === 0 ? mergedProblems({ root, rows }) : []
-  if (problems.length > 0) {
-    for (const problem of problems) error(`FAIL test:mutation merge: ${problem}`)
-    return 1
-  }
-  const baseline = readMutationBaseline(join(root, 'tools', 'mutation-baseline.json'))
+  if (problems.length > 0) return reportProblems({ problems, error, prefix: 'FAIL test:mutation merge:' })
+  const gate = mergedProblems({ root, rows })
   const { summary, perFile } = summarizeMutants(rows)
   summary.durationMs = ledgers.reduce((sum, ledger) => sum + (Number(ledger.durationMs) || 0), 0)
-  const ledger = mergedLedger({ plan, ledgers, ledgerPaths, rows, summary, perFile, baseline, now })
+  const ledger = mergedLedger({ plan, ledgers, ledgerPaths, rows, summary, perFile, baseline: readMutationBaseline(join(root, 'tools', 'mutation-baseline.json')), now })
   const outPath = writeLedgerFile({ root, ledger })
   if (values.json !== undefined) writeJsonMirror(values.json, ledger, log)
   for (const line of fileScoreLines(perFile)) log(line)
-  if (gate.length > 0) {
-    for (const problem of gate) error(`FAIL test:mutation merge: ${problem}`)
-    return 1
-  }
+  if (gate.length > 0) return reportProblems({ problems: gate, error, prefix: 'FAIL test:mutation merge:' })
   log(summaryLine(summary))
   log(`ledger: ${outPath}`)
   return 0
+}
+
+/** The plan and shard ledgers one `merge` command names. */
+function readMergeInputs({ values, root }) {
+  const ledgerPaths = values.positionals.slice(1).map((path) => resolve(path))
+  if (ledgerPaths.length === 0) throw new Error('merge needs at least one shard ledger')
+  const planPath = resolve(values.plan ?? join(root, ...DEFAULT_PLAN_PATH))
+  return {
+    plan: JSON.parse(readFileSync(planPath, 'utf8')),
+    ledgers: ledgerPaths.map((path) => JSON.parse(readFileSync(path, 'utf8'))),
+    ledgerPaths,
+  }
+}
+
+/** Print one list of problems and return the failure exit code. */
+function reportProblems({ problems, error, prefix }) {
+  for (const problem of problems) error(`${prefix} ${problem}`)
+  return 1
 }
 
 /**
