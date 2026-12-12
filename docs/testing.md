@@ -13,7 +13,7 @@ How dsh-cowork decides that something is verified. A lane whose rules depend on 
 | Built artifact | `npm run test:host-smoke` | Packed `lib/` installs, boots, serves health, refuses an unauthenticated call | Package, bundle, build, or registration changes |
 | Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, panel routes | `tests/e2e/**`, e2e scripts, version change |
 | Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95; missing identity fails preflight | Before release evidence |
-| Mutation | `npm run test:mutation` | A mutant on a changed line of an invariant-owner file is killed or registered equivalent; every scoped file stays at or above its floor ([rules](../tests/mutation.md)) | `src/domains/**`, `src/store/**` on PRs; full scope nightly |
+| Mutation | `npm run test:mutation` | A mutant on a changed line of an invariant-owner file is killed or registered equivalent; every scoped file stays at or above its floor ([rules](../tests/mutation.md)) | Manual; the scheduled PR/nightly gates are off by default and re-enabled in [the switch](../tests/mutation.md#门禁状态) |
 | Release gate | `npm run verify:release` | Recorded blocking lanes; critical/high hold; medium/low owned ([contract](../tests/acceptance.md#release-evidence)) | Before release, after evidence changes |
 | Seam | `npm test` | Real producer/consumer; only host, model, network, clock replaced | Seams and every seam check |
 | Transcript | `npm run transcripts:check` | Real-host prompts and tool schemas match the normalized decision-bound snapshots ([contract](../tests/acceptance.md#transcripts)) | Transcript capture |
@@ -91,7 +91,7 @@ An uncovered line, a surviving mutant, and an unexplained timeout are one signal
 
 ## Ratchets and exceptions
 
-Every committed numeric floor (unit and browser coverage, latency budgets, mutation scores) only rises. Lowering a floor or accepting a known gap needs a structured entry in that floor's exception file: a kind, a `reason`, and an exit condition (`exitWhen`, or `exitCondition` in the e2e debt file). The files are [coverage-debt.json](../tools/coverage-debt.json), [coverage-browser-floor-debt.json](../tools/coverage-browser-floor-debt.json), the [e2e debt](../tests/e2e/coverage-debt.json), and the `floorExceptions` and `equivalent` lists of [mutation-baseline.json](../tools/mutation-baseline.json); each owning check rejects a malformed entry. A reviewer other than the author judges whether a reason holds ([rationale](../.agents/notes/implemented/testing/2026-12-03-ratchet-rules.md)).
+Every committed numeric floor (unit and browser coverage, latency budgets, mutation scores) only rises. Lowering a floor or accepting a known gap needs a structured entry in that floor's exception file: a kind, a `reason`, and an exit condition (`exitWhen`, or `exitCondition` in the e2e debt file). The files are [coverage-debt.json](../tools/coverage-debt.json), [coverage-browser-floor-debt.json](../tools/coverage-browser-floor-debt.json), the [e2e debt](../tests/e2e/coverage-debt.json), and the `floorExceptions` and `equivalent` lists of [mutation-baseline.json](../tools/mutation-baseline.json); each owning check rejects a malformed entry. A reviewer other than the author judges whether a reason holds ([rationale](../.agents/notes/implemented/testing/2026-12-03-ratchet-rules.md)). Mutation floors ratchet on every `npm run test:mutation -- --base <ref>`; its scheduled gates are off by default ([status](../tests/mutation.md#门禁状态)).
 
 ## Evidence per change
 

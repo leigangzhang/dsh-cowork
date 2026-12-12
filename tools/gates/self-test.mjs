@@ -9,9 +9,15 @@
  * reuse rules (a reusable gate without inputs, an exclusive reusable gate, an
  * escaping input glob, and an unknown reuse policy). The `budget` lane is
  * exclusive and therefore covered by the same reusable-exclusive rule.
+ *
+ * The same suite proves the mutation switch in both states: the off build must
+ * schedule no mutation gate, and the on build must restore `mutation` in
+ * `pr`/`record` and `mutation-full` in `nightly` in the same selection the
+ * runner prints for `--dry-run`.
  */
 
-import { validateGraph } from './runner.mjs'
+import { buildModes, GATES, GRAPH, MODES, MUTATION_GATES_ENABLED } from './graph.mjs'
+import { selectGates, validateGraph } from './runner.mjs'
 
 /**
  * A minimal valid graph the counterexamples mutate.
@@ -176,6 +182,95 @@ export function graphSelfTestFailures() {
     validateGraph(syntheticGateGraph())
   } catch (error) {
     failures.push(`the synthetic gate graph is not valid: ${error.message}`)
+  }
+  return failures
+}
+
+/** The mutation gate each aggregate must gain when the switch is on. */
+const EXPECTED_MUTATION_MODES = Object.freeze({
+  pr: 'mutation',
+  record: 'mutation',
+  nightly: 'mutation-full',
+})
+
+/** The gate ids the mutation switch owns. */
+const MUTATION_GATE_IDS = Object.freeze(['mutation', 'mutation-full'])
+
+/** Whether one gate id belongs to the mutation switch. */
+const isMutationGate = (id) => MUTATION_GATE_IDS.includes(id)
+
+/**
+ * The mutation-switch cases `npm run check:self-test` reports.
+ *
+ * @returns {Array<{name: string}>} Case names.
+ */
+export function mutationSwitchSelfTestCases() {
+  return [
+    { name: 'switch off schedules no mutation gate' },
+    { name: 'switch on schedules mutation in pr and record' },
+    { name: 'switch on schedules mutation-full in nightly' },
+    { name: 'the committed aggregate map is the committed switch build' },
+    { name: 'the mutation gate declarations survive the switch' },
+  ]
+}
+
+/** The gate ids the runner selects for one mode and switch build. */
+function selectedGateIds(modes, mode) {
+  return selectGates({ ...GRAPH, modes }, mode).gates.map((gate) => gate.id)
+}
+
+/** Failures for the off build: no aggregate or dry-run selection gains a gate. */
+function offBuildFailures(off) {
+  const failures = []
+  for (const [mode, ids] of Object.entries(off)) {
+    if (ids.some(isMutationGate)) failures.push(`buildModes(false) schedules a mutation gate in ${mode}`)
+    if (selectedGateIds(off, mode).some(isMutationGate)) {
+      failures.push(`dry-run selection schedules a mutation gate in ${mode} while off`)
+    }
+  }
+  return failures
+}
+
+/** Failures for the on build: every mapped aggregate gains exactly its gate. */
+function onBuildFailures(on) {
+  const failures = []
+  for (const [mode, expected] of Object.entries(EXPECTED_MUTATION_MODES)) {
+    if (!on[mode]?.includes(expected)) {
+      failures.push(`buildModes(true) does not schedule ${expected} in ${mode}`)
+      continue
+    }
+    const extra = on[mode].filter(isMutationGate).filter((id) => id !== expected)
+    if (extra.length > 0) failures.push(`buildModes(true) schedules unexpected ${extra.join(', ')} in ${mode}`)
+    if (!selectedGateIds(on, mode).includes(expected)) {
+      failures.push(`dry-run selection misses ${expected} in ${mode} while on`)
+    }
+  }
+  return failures
+}
+
+/** Failures for the declared gate ids the switch depends on. */
+function declarationFailures() {
+  const failures = []
+  for (const id of MUTATION_GATE_IDS) {
+    if (!GATES.some((gate) => gate.id === id)) failures.push(`mutation gate ${id} is not declared`)
+  }
+  return failures
+}
+
+/**
+ * Failures in the off and on switch behavior, including the selection the
+ * runner uses for `--dry-run`.
+ *
+ * @returns {string[]} One message per failed check.
+ */
+export function mutationSwitchSelfTestFailures() {
+  const failures = [
+    ...offBuildFailures(buildModes(false)),
+    ...onBuildFailures(buildModes(true)),
+    ...declarationFailures(),
+  ]
+  if (JSON.stringify(MODES) !== JSON.stringify(buildModes(MUTATION_GATES_ENABLED))) {
+    failures.push('the committed MODES map is not the build of the committed switch')
   }
   return failures
 }

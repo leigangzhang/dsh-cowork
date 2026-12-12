@@ -10,14 +10,23 @@ import {
   HOST_MATRIX_GATES,
   HOST_ROLES,
   MODES,
+  MUTATION_GATES_ENABLED,
+  MUTATION_MODE_GATES,
   RELEASE_LANES,
   RESOURCES,
   STANDALONE_GATES,
+  buildModes,
   defaultFailFast,
 } from '../../tools/gates/graph.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
 import { validateGraph } from '../../tools/gates/runner.mjs'
-import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '../../tools/gates/self-test.mjs'
+import {
+  graphSelfTestCases,
+  graphSelfTestFailures,
+  mutationSwitchSelfTestCases,
+  mutationSwitchSelfTestFailures,
+  syntheticGateGraph,
+} from '../../tools/gates/self-test.mjs'
 
 /**
  * The gate graph declaration owned by `tools/gates/graph.mjs`.
@@ -348,9 +357,11 @@ test('every gate command is an existing npm script', () => {
   assert.equal(packageJson.scripts.gates, 'node tools/gates/cli.mjs')
 })
 
-test('MODES declares the seven aggregates the plan names', () => {
+test('MODES declares the seven aggregates and follows the mutation switch', () => {
   assert.deepEqual(Object.keys(MODES).sort(), [...MODE_NAMES].sort())
+  assert.deepEqual(MODES, buildModes(MUTATION_GATES_ENABLED), 'MODES is the committed switch build')
   const known = new Set(GATES.map((gate) => gate.id))
+  const mutationGates = new Set(Object.values(MUTATION_MODE_GATES).flat())
   const scheduled = new Set()
   for (const [mode, ids] of Object.entries(MODES)) {
     assert.ok(ids.length > 0, `${mode} is empty`)
@@ -359,18 +370,47 @@ test('MODES declares the seven aggregates the plan names', () => {
       scheduled.add(id)
     }
   }
+  for (const [mode, ids] of Object.entries(MUTATION_MODE_GATES)) {
+    for (const id of ids) {
+      assert.equal(MODES[mode].includes(id), MUTATION_GATES_ENABLED, `${mode} must follow MUTATION_GATES_ENABLED for ${id}`)
+    }
+  }
   for (const id of STANDALONE_GATES) {
     assert.ok(known.has(id), `standalone gate ${id} is not declared`)
     assert.ok(!scheduled.has(id), `standalone gate ${id} must not join an aggregate`)
   }
+  const heldBySwitch = MUTATION_GATES_ENABLED ? [] : [...mutationGates]
   assert.deepEqual(
-    [...scheduled, ...STANDALONE_GATES].sort(),
+    [...scheduled, ...STANDALONE_GATES, ...heldBySwitch].sort(),
     [...known].sort(),
-    'every declared gate is scheduled by an aggregate or declared standalone',
+    'every declared gate is scheduled by an aggregate, declared standalone, or held by the mutation switch',
   )
   assert.deepEqual(MODES['pre-merge'], ['check', 'unit-coverage'])
   assert.ok(MODES.heavy.includes('layered'))
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
+})
+
+test('the mutation switch schedules its gates in the on build and none in the off build', () => {
+  const off = buildModes(false)
+  const on = buildModes(true)
+  for (const ids of Object.values(off)) {
+    assert.ok(!ids.includes('mutation') && !ids.includes('mutation-full'), 'the off build schedules no mutation gate')
+  }
+  for (const [mode, gates] of Object.entries(MUTATION_MODE_GATES)) {
+    for (const id of gates) assert.ok(on[mode].includes(id), `the on build schedules ${id} in ${mode}`)
+  }
+  assert.deepEqual(mutationSwitchSelfTestCases().map((testCase) => testCase.name), [
+    'switch off schedules no mutation gate',
+    'switch on schedules mutation in pr and record',
+    'switch on schedules mutation-full in nightly',
+    'the committed aggregate map is the committed switch build',
+    'the mutation gate declarations survive the switch',
+  ])
+  assert.deepEqual(mutationSwitchSelfTestFailures(), [])
+  const verifySource = readFileSync(resolve(root, 'tools/verify-invariants.mjs'), 'utf8')
+  assert.match(verifySource, /mutationSwitchSelfTestCases/u)
+  assert.match(verifySource, /mutationSwitchSelfTestFailures/u)
+  assert.match(verifySource, /label: 'mutation-switch'/u)
 })
 
 test('record is exactly the pr aggregate plus the record-only lanes', () => {

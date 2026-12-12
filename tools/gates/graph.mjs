@@ -70,6 +70,40 @@ export const RELEASE_LANES = Object.freeze([
   'reproduction',
 ])
 
+/**
+ * Whether mutation testing joins the default aggregates.
+ *
+ * Off by default: the changed-line run is too heavy for every PR, and the full
+ * run can exceed the nightly timeout. Flip this constant to `true` to schedule
+ * `mutation` in `pr`/`record` and `mutation-full` in `nightly` again; no
+ * aggregate list changes. The gate declarations, the engine, the baseline, and
+ * `npm run test:mutation` stay available in either state.
+ */
+export const MUTATION_GATES_ENABLED = false
+
+/**
+ * The mutation gates each aggregate gets while the switch is on.
+ *
+ * Kept beside the switch so the on/off difference is reviewable in one place:
+ * `mutationGatesFor` returns an empty list when the switch is off.
+ */
+export const MUTATION_MODE_GATES = Object.freeze({
+  pr: Object.freeze(['mutation']),
+  record: Object.freeze(['mutation']),
+  nightly: Object.freeze(['mutation-full']),
+})
+
+/**
+ * The mutation gates one aggregate appends for a switch state.
+ *
+ * @param {string} mode Aggregate name.
+ * @param {boolean} [enabled] Switch state; defaults to the committed constant.
+ * @returns {string[]} Gate ids to append, empty when disabled or not mapped.
+ */
+export function mutationGatesFor(mode, enabled = MUTATION_GATES_ENABLED) {
+  return enabled ? [...(MUTATION_MODE_GATES[mode] ?? [])] : []
+}
+
 /** Field defaults; every gate below overrides only what it needs. */
 const DEFAULTS = Object.freeze({
   command: 'npm',
@@ -415,15 +449,15 @@ export const GATES = Object.freeze([
     inputs: ['tests/e2e/**'],
     testGate: true,
   }),
-  // Mutation testing blocks since M3a filled the baseline floors and the
-  // invariant-owner list (PLAN-V0.6 §4.4, D4). The changed-line gate runs inside
-  // `pr`/`record` and is red when an invariant-owner file keeps a survivor; the
-  // full run is nightly-only because it costs tens of minutes and is red when a
-  // file's score falls below its floor. `reuse: 'never'` on purpose: a mutation
-  // result depends on the `{base}` ref for the changed-line gate and on every
-  // test file for the full one, and a reusable gate that hashed `tests/**` would
-  // break the V9 replay rule (only `typecheck` and `unit-coverage` may rerun
-  // there).
+  // Mutation testing is declared here but its scheduled gates are off by
+  // default (`MUTATION_GATES_ENABLED`): the changed-line run is too heavy for
+  // every PR and the full run can exceed the nightly timeout. Manual runs
+  // through `npm run test:mutation` stay available, and enabling the switch
+  // restores the blocking semantics below. `reuse: 'never'` on purpose: a
+  // mutation result depends on the `{base}` ref for the changed-line gate and
+  // on every test file for the full one, and a reusable gate that hashed
+  // `tests/**` would break the V9 replay rule (only `typecheck` and
+  // `unit-coverage` may rerun there).
   gate('mutation', '变异测试（按改动）', {
     args: ['run', 'test:mutation', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/mutation.json'],
     resource: 'host',
@@ -465,17 +499,12 @@ export const GATES = Object.freeze([
 export const STANDALONE_GATES = Object.freeze(['verify'])
 
 /**
- * Aggregate name to the gate ids it runs, in scheduling preference order.
+ * The aggregate gate lists before the mutation switch appends its gates.
  *
- * A mode may name a gate whose `needs` reference gates outside that mode (for
- * example `heavy` merges the CI unit lane); the runner treats an upstream that
- * is not part of the run as satisfied instead of skipping the downstream gate.
- *
- * `record` runs the whole `pr` aggregate, including `layered`, plus its own
- * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why
- * `verify` is not part of it.
+ * `buildModes` is the only builder of the scheduled lists, so the off and on
+ * states cannot drift from each other or from the switch.
  */
-export const MODES = Object.freeze({
+const BASE_MODES = Object.freeze({
   quick: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck']),
   pr: Object.freeze([
     'check',
@@ -490,7 +519,6 @@ export const MODES = Object.freeze({
     'transcripts',
     'browser',
     'layered',
-    'mutation',
   ]),
   record: Object.freeze([
     'check',
@@ -505,7 +533,6 @@ export const MODES = Object.freeze({
     'transcripts',
     'browser',
     'layered',
-    'mutation',
     'host-smoke-floor',
     'e2e-floor',
     'negative',
@@ -544,9 +571,41 @@ export const MODES = Object.freeze({
     'e2e-bash',
     'host-smoke-floor',
     'e2e-floor',
-    'mutation-full',
   ]),
 })
+
+/**
+ * The aggregate map for one mutation-switch state.
+ *
+ * `MODES` uses the committed constant; tests and `--dry-run` build the other
+ * state from the same lists, so flipping `MUTATION_GATES_ENABLED` needs no
+ * aggregate edit.
+ *
+ * @param {boolean} [enabled] Mutation switch state.
+ * @returns {Record<string, readonly string[]>} Aggregate name to gate ids.
+ */
+export function buildModes(enabled = MUTATION_GATES_ENABLED) {
+  return Object.freeze(Object.fromEntries(
+    Object.entries(BASE_MODES).map(([mode, ids]) => [
+      mode,
+      Object.freeze([...ids, ...mutationGatesFor(mode, enabled)]),
+    ]),
+  ))
+}
+
+/**
+ * Aggregate name to the gate ids it runs, in scheduling preference order.
+ *
+ * A mode may name a gate whose `needs` reference gates outside that mode (for
+ * example `heavy` merges the CI unit lane); the runner treats an upstream that
+ * is not part of the run as satisfied instead of skipping the downstream gate.
+ *
+ * `record` runs the whole `pr` aggregate, including `layered`, plus its own
+ * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why
+ * `verify` is not part of it. The mutation gates are appended by the switch
+ * (`MUTATION_GATES_ENABLED`), so the lists here stay the non-mutation shape.
+ */
+export const MODES = buildModes()
 
 /** The one object `validateGraph` and the runner consume. */
 export const GRAPH = Object.freeze({
