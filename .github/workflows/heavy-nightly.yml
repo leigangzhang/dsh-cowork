@@ -2,14 +2,17 @@ name: Heavy Nightly
 
 # Nightly backstop for the risk-tiered heavy gate (PLAN-V0.4 §7 E7): core-only
 # and docs-only PRs skip heavy, so `main` itself must prove the host lanes still
-# pass. Runs at 09:27 UTC daily, away from the Live evaluation schedule at
-# 03:17 UTC; dispatch it by hand after a fix instead of waiting for the next
-# night. A failed run opens or updates one `heavy-nightly` issue; a passing run
-# comments the recovery and closes that issue, so an open issue always means the
-# current `main` is red.
+# pass. Runs at 15:05 UTC daily (07:05 PST / 08:05 PDT), away from the Live
+# evaluation schedule at 03:17 UTC and after the local 02:00-06:00 mutation
+# window closes; dispatch it by hand after a fix instead of waiting for the next
+# night. The full mutation sweep is not part of this aggregate any more: M7
+# moved it to `.github/workflows/mutation-nightly.yml`, so this job runs only the
+# heavy lanes and the floor host matrix. A failed run opens or updates one
+# `heavy-nightly` issue; a passing run comments the recovery and closes that
+# issue, so an open issue always means the current `main` is red.
 on:
   schedule:
-    - cron: '27 9 * * *'
+    - cron: '5 15 * * *'
   workflow_dispatch:
 
 permissions:
@@ -24,13 +27,11 @@ jobs:
   heavy-nightly:
     name: heavy-nightly
     runs-on: [self-hosted, heavy]
-    # The nightly runs the heavy aggregate plus `mutation-full`, one full-scope
-    # mutation sweep on one machine. The 2026-12-09 partial run measured 66
-    # minutes for 2,679 of 6,452 mutants, projecting 130-165 minutes for the
-    # sweep; 240 leaves 75+ minutes of margin for the heavy lanes on either side
-    # of it. It is report-only in M2 (PLAN-V0.6 §4.4); the user accepted the
-    # longer runtime on 2026-12-10 instead of shrinking the scope or switching
-    # engines.
+    # The cap covers the heavy aggregate plus the floor host matrix on a
+    # machine that may still be finishing the mutation nightly's collect step.
+    # It no longer has to cover a mutation sweep: M7 moved the full-scope run to
+    # `mutation-nightly.yml`, and `nightly` schedules no mutation gate in either
+    # switch state.
     timeout-minutes: 240
     env:
       GIT_AUTHOR_NAME: github-actions[bot]

@@ -644,3 +644,164 @@ test('pull extracts missing files from the orphan branch', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+/** Write one cacheable verdict and return its key. */
+function writeResult(cacheDir, envHash, row) {
+  const key = cache.mutantResultKey({ envHash, operator: row.operator, fingerprint: row.fingerprint, ordinal: row.ordinal })
+  assert.equal(cache.writeMutantResult({ cacheDir, envHash, key, entry: row }), true)
+  return key
+}
+
+/** One ledger row shaped like the engine's `ledgerMutant`. */
+function ledgerRow(row) {
+  return { file: row.file, line: 1, operator: row.operator, fingerprint: row.fingerprint, ordinal: row.ordinal, status: row.status, source: 'run', envHash: row.envHash }
+}
+
+test('the snapshot indexes the pre-run cache and the drift check is clean on equal verdicts', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mutation-cache-snapshot-'))
+  try {
+    const cacheDir = join(root, 'cache')
+    const first = { file: 'src/a.ts', operator: 'boolean-literal', fingerprint: 'f1', ordinal: 0, status: 'killed', envHash: 'env-a' }
+    const second = { file: 'src/a.ts', operator: 'boolean-literal', fingerprint: 'f2', ordinal: 0, status: 'survived', envHash: 'env-a' }
+    writeResult(cacheDir, 'env-a', first)
+    writeResult(cacheDir, 'env-a', second)
+    // A file that is not a current-format verdict must not enter the index.
+    mkdirSync(join(cacheDir, 'results', 'env-a'), { recursive: true })
+    writeFileSync(join(cacheDir, 'results', 'env-a', 'broken.json'), '{"formatVersion":0}')
+    const snapshot = cacheCli.buildSnapshot({ cacheDir, now: new Date('2026-12-12T10:00:00Z') })
+    assert.equal(snapshot.formatVersion, cacheCli.SNAPSHOT_FORMAT)
+    assert.equal(snapshot.entries.length, 2)
+    assert.deepEqual(snapshot.entries.map((entry) => entry.status).sort(), ['killed', 'survived'])
+    const ledger = {
+      runId: 'run-1',
+      mutants: [
+        ledgerRow(first),
+        ledgerRow(second),
+        { ...ledgerRow({ ...first, status: 'equivalent', envHash: undefined }) },
+      ],
+    }
+    const report = cacheCli.compareWithSnapshot({ ledger, snapshot })
+    assert.equal(report.compared, 2)
+    assert.equal(report.drift, 0)
+    assert.equal(report.missing, 0)
+    assert.equal(report.skipped, 1, 'an equivalent row has no cache key and is not compared')
+    assert.deepEqual(report.drifts, [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the drift check reports a status change and an unknown file environment', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mutation-cache-drift-'))
+  try {
+    const cacheDir = join(root, 'cache')
+    const killed = { file: 'src/a.ts', operator: 'boolean-literal', fingerprint: 'f1', ordinal: 0, status: 'killed', envHash: 'env-a' }
+    writeResult(cacheDir, 'env-a', killed)
+    const snapshot = cacheCli.buildSnapshot({ cacheDir })
+    const ledger = {
+      runId: 'run-2',
+      mutants: [
+        ledgerRow({ ...killed, status: 'survived' }),
+        ledgerRow({ ...killed, fingerprint: 'f-other', envHash: 'env-unknown' }),
+      ],
+    }
+    const report = cacheCli.compareWithSnapshot({ ledger, snapshot })
+    assert.equal(report.compared, 1)
+    assert.equal(report.missing, 1)
+    assert.equal(report.drift, 1)
+    const [drift] = report.drifts
+    assert.equal(drift.file, 'src/a.ts')
+    assert.equal(drift.line, 1)
+    assert.equal(drift.operator, 'boolean-literal')
+    assert.equal(drift.fingerprint, 'f1')
+    assert.equal(drift.ordinal, 0)
+    assert.equal(drift.envHash, 'env-a')
+    assert.equal(drift.cached, 'killed')
+    assert.equal(drift.cold, 'survived')
+    assert.equal(typeof drift.cachedAt, 'string')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the snapshot and verify commands write their reports and fail only on drift', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mutation-cache-verify-'))
+  try {
+    const cacheDir = join(root, 'cache')
+    const killed = { file: 'src/b.ts', operator: 'equality', fingerprint: 'f9', ordinal: 0, status: 'killed', envHash: 'env-b' }
+    writeResult(cacheDir, 'env-b', killed)
+    const snapshotPath = join(root, 'snapshot.json')
+    const lines = []
+    assert.equal(cacheCli.main(['snapshot', '--cache-dir', cacheDir, '--out', snapshotPath], { log: (line) => lines.push(line) }), 0)
+    assert.ok(lines[0].startsWith('snapshot: 1 cache entries'))
+    assert.equal(JSON.parse(readFileSync(snapshotPath, 'utf8')).entries.length, 1)
+    const cleanLedger = join(root, 'clean.json')
+    writeFileSync(cleanLedger, JSON.stringify({ runId: 'clean', mutants: [ledgerRow(killed)] }))
+    const reportPath = join(root, 'report.json')
+    assert.equal(cacheCli.main(['verify', '--ledger', cleanLedger, '--snapshot', snapshotPath, '--out', reportPath], { log: () => {} }), 0)
+    assert.equal(JSON.parse(readFileSync(reportPath, 'utf8')).drift, 0)
+    const driftedLedger = join(root, 'drifted.json')
+    writeFileSync(driftedLedger, JSON.stringify({ runId: 'drifted', mutants: [ledgerRow({ ...killed, status: 'survived' })] }))
+    const driftLines = []
+    assert.equal(cacheCli.main(['verify', '--ledger', driftedLedger, '--snapshot', snapshotPath], { log: (line) => driftLines.push(line) }), 1)
+    assert.ok(driftLines.some((line) => line.startsWith('DRIFT src/b.ts:1 equality f9#0: cache killed, cold survived')))
+    assert.ok(driftLines.some((line) => line.includes('drift 1')))
+    assert.throws(() => cacheCli.main(['verify', '--snapshot', snapshotPath], { log: () => {} }), /verify needs --ledger and --snapshot/u)
+    assert.throws(() => cacheCli.main(['snapshot'], { log: () => {} }), /snapshot needs --out/u)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a real cold run records envHash on every judged row, so the snapshot check compares it', async () => {
+  const root = oneModuleProject()
+  try {
+    const result = await runEngine(root, { noCacheRead: true })
+    const rows = result.ledger.mutants
+    const equivalents = rows.filter((row) => row.status === 'equivalent')
+    assert.ok(
+      rows.every((row) => row.status === 'equivalent' || typeof row.envHash === 'string'),
+      'every judged row carries the file-environment hash the cache key was built from',
+    )
+    const snapshot = cacheCli.buildSnapshot({ cacheDir: join(root, 'cache') })
+    const report = cacheCli.compareWithSnapshot({ ledger: result.ledger, snapshot })
+    assert.equal(report.skipped, equivalents.length)
+    assert.equal(report.compared, rows.length - equivalents.length)
+    assert.equal(report.missing, 0, 'the cold run persisted every judged verdict')
+    assert.equal(report.drift, 0)
+    // A different verdict under the same key must be reported as drift; this is
+    // the failure the nightly files an issue for.
+    const judged = rows.find((row) => row.status !== 'equivalent')
+    assert.notEqual(judged, undefined)
+    const cacheDir = join(root, 'cache')
+    const key = cache.mutantResultKey({
+      envHash: judged.envHash,
+      operator: judged.operator,
+      fingerprint: judged.fingerprint,
+      ordinal: judged.ordinal,
+    })
+    assert.equal(cache.writeMutantResult({
+      cacheDir,
+      envHash: judged.envHash,
+      key,
+      entry: {
+        file: judged.file,
+        operator: judged.operator,
+        fingerprint: judged.fingerprint,
+        ordinal: judged.ordinal,
+        status: judged.status === 'killed' ? 'survived' : 'killed',
+        durationMs: 0,
+        tests: [],
+        killer: null,
+      },
+    }), true)
+    const tampered = cacheCli.buildSnapshot({ cacheDir })
+    const drifted = cacheCli.compareWithSnapshot({ ledger: result.ledger, snapshot: tampered })
+    assert.equal(drifted.drift, 1)
+    assert.equal(drifted.drifts[0].file, judged.file)
+    assert.equal(drifted.drifts[0].cached, judged.status === 'killed' ? 'survived' : 'killed')
+    assert.equal(drifted.drifts[0].cold, judged.status)
+  } finally {
+    removeProject(root)
+  }
+})

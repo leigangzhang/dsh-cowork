@@ -122,6 +122,38 @@ docs-only 与 core-only PR 由可信 main 树里的共享 path classifier 判定
 - `base` 仍是 head 的祖先，`currentMain` 已记录；
 - 新 commit 后旧 status 不能沿用，必须自动或手动重新产生。
 
+## 变异 nightly 与两机 runner
+
+[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在 mac-mini（runner `dsh-cowork-local`，标签 `self-hosted`、`macOS`、`ARM64`、`heavy`、`mutation`）与 macbook（runner `macbook-mutation`，标签 `self-hosted`、`macOS`、`ARM64`、`mutation`）上每晚分片跑一次冷全量的变异测试。它只由 `schedule`（cron `5 10 * * *`，本地 02:05 / 03:05）与 `workflow_dispatch` 触发，fork PR 不会在 self-hosted 上运行。变异规则见 [tests/mutation.md](../tests/mutation.md)。
+
+- 窗口：本地 02:00–06:00 留给两台机器。每片的 deadline 是当晚本地 05:45，到点写部分账本并开工单，不会跑进上午。
+- 角色：`plan` 与 `collect` 钉在 mac-mini（`runs-on: [self-hosted, mutation, heavy]`，标签交集只匹配 mac-mini）；分片矩阵 `runs-on: [self-hosted, mutation]`，两台机器各接一片，`max-parallel: 2`。
+- 取码：job 不从 GitHub 拉仓库。2026-12-12 实测两机到 GitHub 的浅 fetch 只有 2–6 KB/s，而两机 LAN 约 19 MB/s。plan 从 mac-mini 的本地 checkout（dispatch 输入 `repo_path`，默认 `/Users/ray/Workspace/dsh-cowork`）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 从本机 stage 复制进工作区。
+- plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook。
+- shards：checkout 当晚 sha、`npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`。
+- collect（`if: always()`）：同步缓存、取回 macbook 的账本、`merge` 并判下限、用运行前快照核对漂移、推孤立分支 `baseline/mutation`、开关 `mutation-nightly` 工单。
+- 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。macbook 离线本身不判红，但会让 mac-mini 独自跑完或产出部分账本。
+
+### 两机维护
+
+1. runner 作为 launchd 服务运行：`cd ~/actions-runners/dsh-cowork && ./svc.sh status`；不在线时 `./svc.sh start`。mac-mini 的 runner 需要 `heavy` 与 `mutation` 两个标签，macbook 只需要 `mutation`。
+2. 唤醒：两台机器各执行 `sudo pmset repeat wakeorpoweron MTWRFSU 01:55:00`，排在 cron 之前。macbook 接电源并 `sudo pmset -c sleep 0`（只在电源下禁用休眠）；合盖或电池供电仍可能掉线。
+3. Runner 的 PATH 必须解析到 `.node-version` 的同一版本：macbook 的 `~/actions-runners/dsh-cowork/.env` 里 `PATH=` 以 `node-v22.22.1/bin` 开头。每个 job 先跑 `test "$(node --version)" = "v$(cat .node-version)"`，不符会在第一分钟失败。
+4. 免密 SSH：mac-mini → macbook（`~/.ssh/config` 的 `Host macbook`）供 `mutation:cache sync`、plan 分发和 collect 取账本使用；`ssh macbook true` 应无口令成功且 host key 在 `known_hosts`。collect 只在 mac-mini 上运行，反向 SSH 不需要。
+5. 缓存目录：`~/.cache/dsh-cowork/mutation/{results,selection}` 两机各一份，由 collect 并集同步；`nightly/<run-id>/` 存当晚的 plan、快照、分片账本与漂移报告，保留 30 天。
+6. 提交身份：collect 用固定 `github-actions[bot]` 身份推 `baseline/mutation`。该分支是生成数据，缓存里的 `key` 是高熵哈希，个人全局 gitleaks hook 会把它当成疑似密钥；publisher 只在这条子进程链里把 `GIT_CONFIG_GLOBAL` 指向空配置，项目仓库自己的 hook 不受影响。
+7. `heavy-nightly` 已移到 `5 15 * * *`（本地 07:05 / 08:05），不与变异窗口重叠，也不再跑变异全量。
+
+### 排查
+
+- 列出运行：`gh run list --workflow=mutation-nightly.yml --limit 5 --json databaseId,status,conclusion,headSha,createdAt`。
+- 每晚结果：run 的 step summary 有分片表（runner、退出码、变异数、分钟数）与 merge / floors / 漂移日志；工单正文与 summary 相同。
+- 只有一片失败：`gh run rerun <run-id> --failed`；同一 sha 的冷跑有进度日志，重跑只补未完成的变异。
+- 孤立分支：`git ls-remote origin baseline/mutation`；换机或新 worktree 用 `npm run mutation:cache -- pull` 取缺失缓存。
+- `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha；dispatch 一个未合并的分支时传 `-f repo_path=<该分支的本地 worktree>`。
+- 分片在 macbook 失败先确认 `node --version` 是 22.22.1，以及 `~/.cache/dsh-cowork/mutation/repo` 是否被 plan rsync 到位（macbook 离线时 plan 的 peer staging 是 `skipped`）。
+- macbook 首次 `npm ci` 冷装慢时，先从 mac-mini `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/` 预热；2026-12-12 演练里缓存命中后单 shard 从复制到跑完是 78 秒。
+
 ## 回滚
 
 因为 `heavy-gate` 不在 ruleset 中，回滚不需要改规则：

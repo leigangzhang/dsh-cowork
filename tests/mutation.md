@@ -19,7 +19,9 @@
 | `npm run test:mutation -- --shard <k>/<n> [--plan <path>]` | 只跑计划中的第 k 片，写分片账本 |
 | `npm run test:mutation -- merge <账本>... [--plan <path>]` | 校验每个变异恰好一次后合并分片账本 |
 | `npm run mutation:cache -- sync <host>` | 经 rsync/SSH 双向并集合并两机缓存 |
-| `npm run mutation:cache -- pull` | 从孤立分支 `baseline/mutation` 取缺失缓存（分支由 M7 的 nightly collect 写入） |
+| `npm run mutation:cache -- pull` | 从孤立分支 `baseline/mutation` 取缺失缓存（只有 nightly collect 写这个分支） |
+| `npm run mutation:cache -- snapshot --out <path>` | 把本机缓存写成运行前索引，nightly 的 plan 用它核对漂移 |
+| `npm run mutation:cache -- verify --ledger <账本> --snapshot <快照>` | 逐键比较冷跑账本与运行前索引；状态不同即漂移，打印每条并非零退出 |
 | `--concurrency <n>` | 首轮并发，默认 `min(6, CPU 数 − 1)`（2026-12-12 两台 10 核机器的定标结果：8/10 并发首轮 timeout 明显上升且更慢） |
 | `--no-recheck` | 不复核 timeout；这样的账本不能用来定下限，只用于诊断 |
 | `--json <path>` | 另存一份账本副本，供门禁读取 |
@@ -45,6 +47,15 @@
 - `--shard` 只运行计划中的一片；分片账本 `complete: true` 且带 `shard: { index, total }`。
 - `merge` 要求片数、片号齐全且各片 `complete`，然后按计划顺序合并；缺一片、重复一片、多一个变异或少一个变异都非零退出。合并后的账本才是下限与全量门禁的输入。
 - `tools/mutation-baseline.json` 的数值只能由冷全量（或合并后的冷全量）账本经 `--floors-from --write` 生成。
+
+## nightly（两机）
+
+- [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`（cron `5 10 * * *`，PST 02:05 / PDT 03:05）与 `workflow_dispatch` 触发；fork PR 不会在 self-hosted 上运行。每片在当晚本地 05:45 前结束。
+- job 不从 GitHub 取仓库：plan 从 mac-mini 本地 checkout 取当晚 sha（本地已有对象就跳过 fetch），把 worktree rsync 给 macbook，每片从本机 stage 复制。之后 plan 合并两机缓存、快照运行前索引、`plan --shards 6` 写本次 run 的 plan，经 SSH 交给 macbook。
+- 矩阵 6 片、`max-parallel: 2`：每片 checkout 当晚 sha，经 `npm run test:mutation` 拿机器级 heavy 锁，跑 `--shard k/6 --plan <本次 plan> --no-cache-read --deadline-at <当晚 05:45>`；结果写本机缓存，账本与运行信息落到 `~/.cache/dsh-cowork/mutation/nightly/<run>/`。
+- collect（mac-mini，`if: always()`）再同步缓存并取回 macbook 的账本，`merge` 得完整账本（缺片、重复、部分账本都失败）并判下限；`mutation:cache verify` 用运行前快照逐键比较冷跑结果，漂移非零即开工单，逐条列出缓存状态、冷跑状态与来源文件。
+- 只有 collect 写孤立分支 `baseline/mutation`：`results/`、`selection/` 并集复制，加 `ledger/latest.json`、`manifest.json` 与 `manifest/<日期>.json`；14 天内没有 manifest 引用的 `results/<envHash>` 被清理，`mutation:cache pull` 从这两个缓存目录取缺失条目。
+- 分片缺失、merge 不过、下限跌破、漂移非零或推分支失败时开或更新 `mutation-nightly` 工单，恢复后评论并关闭；macbook 离线时 mac-mini 独自跑，到 05:45 未完成的片写部分账本并开工单。
 
 ## 状态与分数
 
@@ -98,23 +109,24 @@
 
 ## 门禁状态
 
-变异门禁**默认关闭**：`pr` 与 `record` 不调度 `mutation`，`nightly` 不调度 `mutation-full`。原因是按改动运行对每个 PR 都过重，全量运行可能超过 nightly 的超时上限。引擎、算子、[tools/mutation-baseline.json](../tools/mutation-baseline.json) 与 `npm run test:mutation` 全部保留，仍可手动运行。
+变异门禁**默认关闭**：`pr`、`record` 与 `heavy` 不调度 `mutation`。原因是按改动运行对每个 PR 都过重。全量运行不在门禁图里：[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在两台机器上分片执行，collect 用合并后的冷账本判下限（见「nightly」）。引擎、算子、[tools/mutation-baseline.json](../tools/mutation-baseline.json) 与 `npm run test:mutation` 全部保留，仍可手动运行。
 
-开关是 [graph.mjs](../tools/gates/graph.mjs) 的具名常量 `MUTATION_GATES_ENABLED`（当前 `false`），聚合列表由 `buildModes` 按 `MUTATION_MODE_GATES` 生成。重开只改这一个常量：`pr`、`record` 恢复 `mutation`，`nightly` 恢复 `mutation-full`，阻断语义随之恢复。不跑变异也能验证状态：
+开关是 [graph.mjs](../tools/gates/graph.mjs) 的具名常量 `MUTATION_GATES_ENABLED`（当前 `false`），聚合列表由 `buildModes` 按 `MUTATION_MODE_GATES` 生成。重开只改这一个常量：`pr`、`record`、`heavy` 恢复 `mutation`；PR 由 heavy 通道执行，读机器级缓存，`--deadline-minutes 15`，超时以退出码 3 报红。`nightly` 在两种状态下都不含变异门禁。不跑变异也能验证状态：
 
-- 关闭时：`npm run gates -- pr --dry-run` 和 `-- record --dry-run` 不含 `mutation`，`-- nightly --dry-run` 不含 `mutation-full`；
-- 打开时：三者恢复列出对应门禁。
+- 关闭时：`npm run gates -- pr --dry-run`、`-- record --dry-run` 与 `-- heavy --dry-run` 不含 `mutation`，`-- nightly --dry-run` 不含任何变异门禁；
+- 打开时：`pr`、`record`、`heavy` 恢复列出 `mutation`。
 
 `npm run check` 校验开关、`buildModes` 与 `MODES` 的一致性；`npm run check:self-test` 覆盖关闭与打开两种状态。
 
 ## 门禁
 
-下表是开关打开时的调度与红的条件。两个门禁都定义在 [graph.mjs](../tools/gates/graph.mjs)，`reuse: 'never'`；按改动的运行不比较下限，因为部分运行的分数与整文件下限不可比。
+下表是开关打开时 `mutation` 的调度与红的条件，定义在 [graph.mjs](../tools/gates/graph.mjs)，`reuse: 'never'`；按改动的运行不比较下限，因为部分运行的分数与整文件下限不可比。
 
 | 门禁 | 聚合 | 红的条件 |
 |---|---|---|
-| `mutation`（按改动，`--base {base}`） | `pr`、`record` | 不变量归属文件的改动行上有存活变异；或基线相对 base 违反棘轮 |
-| `mutation-full`（全量） | `nightly` | 任一文件的账本分数低于它的下限 |
+| `mutation`（按改动，`--base {base}`，heavy 通道） | `pr`、`record`、`heavy` | 不变量归属文件的改动行上有存活变异；或基线相对 base 违反棘轮 |
+
+全量的下限判定不经过门禁图：`merge` 对合并后的冷账本逐文件比较 `floors`，低于下限即非零退出；nightly 的 collect 用它判绿。
 
 ## 棘轮
 

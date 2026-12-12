@@ -30,6 +30,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { cliSinks } from '../cli-entry.mjs'
 import { floorsFromLedger, mutationGateProblems, readMutationBaseline } from './mutation/baseline.mjs'
 import {
   DEADLINE_EXIT_CODE,
@@ -220,8 +221,7 @@ export function summaryLine(summary) {
  * @returns {Promise<number>} Exit code.
  */
 export async function main(argv, io = {}) {
-  const log = io.log ?? ((line) => console.log(line))
-  const error = io.error ?? ((line) => console.error(line))
+  const { log, error } = cliSinks(io)
   try {
     const values = parseMutationArgs(argv)
     if (values.help) {

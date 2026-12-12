@@ -645,13 +645,13 @@ function resolveKnownVerdicts({ config, scope, environmentHashes, progress, log 
     if (!config.noCacheRead) {
       const cached = readMutantResult({ cacheDir: config.cacheDir, envHash: identity.envHash, key: identity.key })
       if (cached !== null) {
-        classified[index] = { ...mutant, ...cachedRow(cached), source: 'cache' }
+        classified[index] = { ...mutant, ...cachedRow(cached), source: 'cache', envHash: identity.envHash }
         return
       }
     }
     const resumed = progress.entries.get(identity.key)
     if (resumed !== undefined) {
-      classified[index] = { ...mutant, ...resumed, source: 'run', resumed: true }
+      classified[index] = { ...mutant, ...resumed, source: 'run', resumed: true, envHash: identity.envHash }
       return
     }
     pending.push({ index, mutant, identity })
@@ -827,9 +827,15 @@ function createTimeoutFor({ selection, timeoutMs, scaler, adaptive }) {
  */
 function recordVerdict({ config, environmentHashes, classified, scaler, selection, entry }) {
   const { index, mutant, identity, outcome } = entry
-  classified[index] = { ...mutant, ...outcome, source: 'run' }
+  const resolved = identity ?? cacheIdentity({ environmentHashes, mutant })
+  classified[index] = {
+    ...mutant,
+    ...outcome,
+    source: 'run',
+    ...(resolved === null ? {} : { envHash: resolved.envHash }),
+  }
   scaler.record({ baselineMs: baselineForMutant(selection, mutant), durationMs: outcome.durationMs, status: outcome.status })
-  persistVerdict({ config, identity: identity ?? cacheIdentity({ environmentHashes, mutant }) ?? { envHash: null, key: null }, mutant, outcome })
+  persistVerdict({ config, identity: resolved ?? { envHash: null, key: null }, mutant, outcome })
 }
 
 /**
@@ -1042,6 +1048,11 @@ function ledgerMutant(mutant) {
     ordinal: mutant.ordinal,
     status: mutant.status,
     source: mutant.source ?? 'run',
+    // The file environment that produced this verdict. The nightly cache check
+    // compares these rows with the cache entries captured before the run, so it
+    // needs the hash the cache key was built from. Equivalent mutants never read
+    // or write the result cache, so they carry no hash.
+    ...(mutant.envHash === undefined ? {} : { envHash: mutant.envHash }),
     ...(mutant.resumed === true ? { resumed: true } : {}),
     ...(mutant.killer === undefined || mutant.killer === null ? {} : { killer: mutant.killer }),
     ...(mutant.recheckedFrom === undefined ? {} : { recheckedFrom: mutant.recheckedFrom }),

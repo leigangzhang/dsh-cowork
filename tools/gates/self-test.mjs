@@ -12,8 +12,9 @@
  *
  * The same suite proves the mutation switch in both states: the off build must
  * schedule no mutation gate, and the on build must restore `mutation` in
- * `pr`/`record` and `mutation-full` in `nightly` in the same selection the
- * runner prints for `--dry-run`.
+ * `pr`/`record`/`heavy` in the same selection the runner prints for
+ * `--dry-run`. The full-scope run is not an aggregate in either state; the
+ * mutation nightly workflow owns it, so no build may schedule it.
  */
 
 import { buildModes, GATES, GRAPH, MODES, MUTATION_GATES_ENABLED } from './graph.mjs'
@@ -190,11 +191,11 @@ export function graphSelfTestFailures() {
 const EXPECTED_MUTATION_MODES = Object.freeze({
   pr: 'mutation',
   record: 'mutation',
-  nightly: 'mutation-full',
+  heavy: 'mutation',
 })
 
 /** The gate ids the mutation switch owns. */
-const MUTATION_GATE_IDS = Object.freeze(['mutation', 'mutation-full'])
+const MUTATION_GATE_IDS = Object.freeze(['mutation'])
 
 /** Whether one gate id belongs to the mutation switch. */
 const isMutationGate = (id) => MUTATION_GATE_IDS.includes(id)
@@ -207,10 +208,9 @@ const isMutationGate = (id) => MUTATION_GATE_IDS.includes(id)
 export function mutationSwitchSelfTestCases() {
   return [
     { name: 'switch off schedules no mutation gate' },
-    { name: 'switch on schedules mutation in pr and record' },
-    { name: 'switch on schedules mutation-full in nightly' },
+    { name: 'switch on schedules mutation in pr, record, and heavy' },
     { name: 'the committed aggregate map is the committed switch build' },
-    { name: 'the mutation gate declarations survive the switch' },
+    { name: 'the mutation gate declaration survives the switch' },
   ]
 }
 

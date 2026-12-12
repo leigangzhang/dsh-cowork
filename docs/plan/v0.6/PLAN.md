@@ -82,7 +82,7 @@
 ### G3. 变异测试可用且能失败
 
 - `npm run test:mutation` 存在，经机器锁运行，输出账本；`check:self-test` 有合成反例证明「不断言的测试」会留下存活变异并让门禁变红。
-- 门禁图有 `mutation` 与 `mutation-full` 通道：默认关闭，开关打开后恢复按改动与全量调度及阻断（[状态](../../../tests/mutation.md#门禁状态)）。
+- 门禁图有 `mutation`（按改动）通道：默认关闭，开关打开后在 `pr`、`record`、`heavy` 恢复调度与阻断；全量运行由 [mutation-nightly.yml](../../../.github/workflows/mutation-nightly.yml) 分片执行，collect 用合并后的冷账本判下限（[状态](../../../tests/mutation.md#门禁状态)）。
 - `src/domains/**`、`src/store/**` 有逐文件分数基线；每个存活变异要么被新测试杀死，要么登记为等价变异并写理由。
 
 ### G4. 过渡完成
