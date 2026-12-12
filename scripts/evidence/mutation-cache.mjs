@@ -175,20 +175,27 @@ export function cacheEntries(cacheDir) {
   return entries.sort((left, right) => left.key.localeCompare(right.key))
 }
 
-/** One cache entry, or null when the file is not a current-format verdict. */
+/**
+ * One cache entry, or null when the file is not a current-format verdict.
+ *
+ * The cache is local generated data: the writer always emits the full entry, so
+ * this only rejects a foreign or truncated file instead of coaxing defaults out
+ * of every field.
+ */
 function cacheEntryOf({ cacheDir, envHash, name }) {
+  const key = name.slice(0, -'.json'.length)
   const parsed = readJson(join(cacheDir, 'results', envHash, name))
   if (parsed === null || typeof parsed !== 'object') return null
-  if (parsed.formatVersion !== CACHE_FORMAT || typeof parsed.key !== 'string' || parsed.key !== name.slice(0, -'.json'.length)) return null
+  if (parsed.formatVersion !== CACHE_FORMAT || parsed.key !== key || typeof parsed.envHash !== 'string') return null
   return {
-    envHash: typeof parsed.envHash === 'string' ? parsed.envHash : envHash,
-    key: parsed.key,
-    file: typeof parsed.file === 'string' ? parsed.file : '',
-    operator: typeof parsed.operator === 'string' ? parsed.operator : '',
-    fingerprint: typeof parsed.fingerprint === 'string' ? parsed.fingerprint : '',
-    ordinal: typeof parsed.ordinal === 'number' ? parsed.ordinal : 0,
-    status: typeof parsed.status === 'string' ? parsed.status : '',
-    writtenAt: typeof parsed.writtenAt === 'string' ? parsed.writtenAt : null,
+    envHash: parsed.envHash,
+    key,
+    file: parsed.file,
+    operator: parsed.operator,
+    fingerprint: parsed.fingerprint,
+    ordinal: parsed.ordinal,
+    status: parsed.status,
+    writtenAt: parsed.writtenAt,
   }
 }
 

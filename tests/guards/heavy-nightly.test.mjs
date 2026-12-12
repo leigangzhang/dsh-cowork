@@ -12,7 +12,9 @@ const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml
 
 test('heavy nightly runs daily on main and reports failures as one labeled issue', () => {
   assert.match(workflow, /^name: Heavy Nightly$/m)
-  assert.match(workflow, /^on:\n  schedule:\n    - cron: '27 9 \* \* \*'\n  workflow_dispatch:$/m)
+  // 15:05 UTC is 07:05 PST / 08:05 PDT: after the local 02:00-06:00 mutation
+  // window, which mutation-nightly.yml owns (see mutation-nightly-workflow.test).
+  assert.match(workflow, /^on:\n  schedule:\n    - cron: '5 15 \* \* \*'\n  workflow_dispatch:$/m)
   assert.match(workflow, /^permissions:\n  contents: read\n  issues: write$/m)
   assert.match(workflow, /^concurrency:\n  group: heavy-nightly\n  cancel-in-progress: false$/m)
   assert.match(workflow, /^    runs-on: \[self-hosted, heavy\]$/m)
