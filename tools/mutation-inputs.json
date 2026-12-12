@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "why": "Paths a candidate test uses through fs or spawn, so the import graph cannot see them. Any change here invalidates the mutation result cache for every file; keep the list short and only add a path when a mutant verdict actually depends on it.",
+  "inputs": [
+    "tests/support/merge-child.mjs",
+    "tests/fixtures/closeout/ledger.json",
+    "tests/fixtures/closeout/projcache/session-k7.json",
+    "tests/fixtures/closeout/record.json"
+  ]
+}

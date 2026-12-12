@@ -1,6 +1,6 @@
 # 变异测试
 
-变异测试的现行规则：范围、命令、状态与分数、存活变异与等价的判定、timeout 复核、基线、门禁、棘轮和完成判定。为什么选自写引擎、算子表的取舍与探针数字见[决策记录](../.agents/notes/implemented/testing/2026-12-09-mutation-testing.md)；本页与代码不一致时以代码为准，并在同一改动里修正本页。处理存活变异与 timeout 的操作步骤见 [test-gaps](../.agents/skills/test-gaps/SKILL.md)。
+变异测试的现行规则：范围、命令、缓存与续跑、分片、状态与分数、存活变异与等价的判定、timeout 复核、基线、门禁、棘轮和完成判定。为什么选自写引擎、算子表的取舍与探针数字见[决策记录](../.agents/notes/implemented/testing/2026-12-09-mutation-testing.md)；本页与代码不一致时以代码为准，并在同一改动里修正本页。处理存活变异与 timeout 的操作步骤见 [test-gaps](../.agents/skills/test-gaps/SKILL.md)。
 
 ## 范围
 
@@ -10,17 +10,41 @@
 
 | 命令 | 作用 |
 |---|---|
-| `npm run test:mutation` | 默认范围全量 |
+| `npm run test:mutation` | 默认范围全量；读本机结果缓存 |
 | `npm run test:mutation -- --files '<glob>'` | 指定文件；可重复传，`--files` 不支持 `{a,b}` 花括号 |
 | `npm run test:mutation -- --base <ref>` | 只变异相对 `<ref>` 改动的行，并对 `<ref>` 的基线做棘轮检查 |
-| `--concurrency <n>` | 首轮并发，默认 `min(8, CPU 数 − 1)` |
+| `npm run test:mutation -- --no-cache-read` | 冷跑：忽略结果缓存；进度日志仍可用于同 sha 续跑 |
+| `npm run test:mutation -- --deadline-minutes <n>` / `--deadline-at <ISO>` | 到点停止派发；写 `complete: false` 的部分账本并退出 3 |
+| `npm run test:mutation -- plan --shards <n> [--from <账本>]` | 按上一份账本的逐文件耗时做 LPT 分配，写 `.dsh-cowork/mutation/shard-plan.json` |
+| `npm run test:mutation -- --shard <k>/<n> [--plan <path>]` | 只跑计划中的第 k 片，写分片账本 |
+| `npm run test:mutation -- merge <账本>... [--plan <path>]` | 校验每个变异恰好一次后合并分片账本 |
+| `npm run mutation:cache -- sync <host>` | 经 rsync/SSH 双向并集合并两机缓存 |
+| `npm run mutation:cache -- pull` | 从孤立分支 `baseline/mutation` 取缺失缓存（分支由 M7 的 nightly collect 写入） |
+| `--concurrency <n>` | 首轮并发，默认 `min(6, CPU 数 − 1)`（2026-12-12 两台 10 核机器的定标结果：8/10 并发首轮 timeout 明显上升且更慢） |
 | `--no-recheck` | 不复核 timeout；这样的账本不能用来定下限，只用于诊断 |
 | `--json <path>` | 另存一份账本副本，供门禁读取 |
-| `npm run test:mutation -- --floors-from <账本> [--write]` | 用一份全量账本提出下限；不带 `--write` 只打印 |
+| `npm run test:mutation -- --floors-from <账本> [--write]` | 用一份冷全量账本提出下限；不带 `--write` 只打印 |
 
-- 每个变异只跑基线覆盖证明会执行到被变异语句的测试文件（选择缓存 `.dsh-cowork/mutation/selection-cache.json`）。
-- 每次运行写账本 `.dsh-cowork/mutation/<run-id>.json`（gitignored），记录实际并发；不同并发的时长不可比较。
+- 每个变异只跑基线覆盖证明会执行到被变异语句的测试文件。
+- 每次运行写账本 `.dsh-cowork/mutation/<run-id>.json`（gitignored），逐条带 `source: run | cache` 与 `ordinal`。
 - 不用 `/tmp` 下的旁路脚本代替上面的命令：账本、下限和复核都必须能由仓库里的命令复现。
+
+## 缓存与续跑
+
+- 结果缓存在 `~/.cache/dsh-cowork/mutation/{results,selection}/`，同机所有 worktree、会话与 runner 共用；`DSH_MUTATION_CACHE` 可改根目录。每个变异一个 JSON 文件，写入用临时文件加 rename。
+- 文件环境哈希 `E(file)` 覆盖引擎格式版本与算子表、`.node-version`、`package-lock.json`、`tsconfig.json`、源文件、该文件每个候选测试的导入闭包，以及 [tools/mutation-inputs.json](../tools/mutation-inputs.json)（测试通过 fs 或 spawn 使用、import 图看不到的路径）。任一输入变化，该文件的全部变异失效。
+- 变异键是 `H(E(file), operator, fingerprint, ordinal)`；`ordinal` 是同一文件里相同 fingerprint 的出现序号。
+- 只缓存复核后的最终状态：`invalid`、未复核的首轮 timeout、`--no-recheck` 的结果都不入缓存。每个判定后立即写缓存；热跑执行数为 0。
+- 冷跑（`--no-cache-read`）按 sha 与范围写进度日志；中途被杀后同一 sha 再跑同一命令，只补未完成的变异。成功完成后日志标记完成，下一次冷跑重新执行全部。
+- 选择缓存按测试文件拆分，键覆盖选择格式、Node 版本、覆盖范围、该测试的导入闭包与全局输入；只有键变了的测试重跑覆盖基线。
+
+## 分片与合并
+
+- `plan` 按上一份账本的逐文件耗时降序分配；单个文件超过总量的 `1/n` 时按 `ordinal` 区间拆开。没有上一份账本时按变异数加权。
+- 计划的并集必须等于范围且两两不相交；`npm run check` 在真实范围上校验这条契约，`plan` 写盘前也校验一次。
+- `--shard` 只运行计划中的一片；分片账本 `complete: true` 且带 `shard: { index, total }`。
+- `merge` 要求片数、片号齐全且各片 `complete`，然后按计划顺序合并；缺一片、重复一片、多一个变异或少一个变异都非零退出。合并后的账本才是下限与全量门禁的输入。
+- `tools/mutation-baseline.json` 的数值只能由冷全量（或合并后的冷全量）账本经 `--floors-from --write` 生成。
 
 ## 状态与分数
 
@@ -32,7 +56,8 @@
 | `equivalent` | 命中基线里登记的等价变异，不运行 |
 | `invalid` | 变异后无法解析，属于算子缺陷，留在分母里 |
 
-- 首轮超时是 `max(2s, 所选测试基线时长 × 3 + 2s)`。首轮结束后，运行用 2 个 worker、`max(60s, 首轮超时 × 2)` 重跑每个 timeout，按重跑结果定状态；被重跑的变异在账本里带 `recheckedFrom: "timeout"`，`summary.rechecked` 是重跑数。
+- 子进程加 `--test-concurrency=1`，避免每个 `node --test` 再按文件起子进程造成过订阅。
+- 首轮超时是 `max(2s, 所选测试基线时长 × 放大系数 × 3 + 2s)`；放大系数取最近已判定变异 `实测时长 ÷ 基线` 的滑动中位数，至少 8 个样本后生效，上限 4。首轮结束后，运行用 2 个 worker、`max(60s, 首轮超时 × 2)` 重跑每个 timeout，按重跑结果定状态；被重跑的变异在账本里带 `recheckedFrom: "timeout"`，`summary.rechecked` 是重跑数。复核不采用放大系数。
 - 分数 = `(killed + timeout) / (mutants − equivalent)`。账本分数、门禁和下限用同一个公式；下限的 `killed` 同样计入复核后的 timeout。
 
 ## 存活变异的处置
@@ -69,7 +94,7 @@
 - `floorExceptions`：下调下限的结构化例外，见「棘轮」。
 - `invariantOwnerFiles`：某个 critical / high 不变量的检查证据测试直接执行到的源文件。
 
-下限只由 `--floors-from <账本> --write` 生成：账本必须是全量范围、复核过 timeout；命令只上调或新增下限，账本值更低时保留原下限并打印 `KEEP`。
+下限只由 `--floors-from <账本> --write` 生成：账本必须是全量范围、`complete: true`、复核过 timeout，且不含 `source: cache` 的变异（分片账本要先 `merge`）；命令只上调或新增下限，账本值更低时保留原下限并打印 `KEEP`。
 
 ## 门禁状态
 

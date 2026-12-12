@@ -272,8 +272,10 @@
         "src/domains/**/*.ts",
         "src/store/**/*.ts",
         "scripts/evidence/mutation.mjs",
+        "scripts/evidence/mutation-cache.mjs",
         "scripts/evidence/mutation/**",
         "tools/mutation-baseline.json",
+        "tools/mutation-inputs.json",
         "tests/guards/mutation*.test.mjs"
       ],
       "evidence": [
@@ -385,8 +387,8 @@
       "patterns": [
         "tests/mutation.md"
       ],
-      "maxLines": 110,
-      "why": "The mutation rules are read on every survivor, timeout, or baseline change; a Chinese page uses a line ceiling because words undercount it."
+      "maxLines": 160,
+      "why": "The mutation rules are read on every survivor, timeout, cache, shard, or baseline change; a Chinese page uses a line ceiling because words undercount it. M6 added the cache, resume, shard, and two-machine sync rules."
     },
     {
       "id": "agent-teams-structure",

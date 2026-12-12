@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UNCLASSIFIED, mutationGateProblems, ratchetProblems } from './baseline.mjs'
+import { assignOrdinals, buildShardPlan, validateShardPlan } from './shards.mjs'
 
 /** The repository root that owns the TS loader the synthetic test imports. */
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
@@ -79,7 +80,7 @@ export function syntheticSurvivalProbe() {
       '--files', 'src/**',
       '--tests', 'tests/**',
       '--json', jsonPath,
-    ], { encoding: 'utf8', timeout: 180_000 })
+    ], { encoding: 'utf8', timeout: 180_000, env: { ...process.env, DSH_MUTATION_CACHE: join(root, 'cache') } })
     if (result.status !== 0) return false
     const ledger = JSON.parse(readFileSync(jsonPath, 'utf8'))
     const row = ledger.perFile['src/mod.ts']
@@ -159,7 +160,29 @@ export function equivalentCategoryProbe() {
 }
 
 /**
- * The four counterexamples, in the shape `check-invariants --self-test` runs.
+ * Prove the shard validator rejects a plan that drops or duplicates a mutant.
+ *
+ * @returns {boolean} True when the partition is accepted and both broken plans are red.
+ */
+export function shardPartitionProbe() {
+  const mutants = assignOrdinals(Array.from({ length: 8 }, (_, index) => ({
+    file: index < 6 ? 'src/heavy.ts' : 'src/light.ts',
+    operator: 'logical',
+    fingerprint: `f${String(index)}`,
+    line: index + 1,
+    column: 1,
+  })))
+  const plan = buildShardPlan({ mutants, shards: 2, durations: { 'src/heavy.ts': 1000, 'src/light.ts': 1 }, scope: { files: ['src/**'] }, sha: 'self-test', previousLedger: null, now: new Date(0) })
+  const good = validateShardPlan({ plan, mutants }).length === 0
+  const duplicated = { ...plan, shards: [...plan.shards, { ...plan.shards[0], index: 2 }] }
+  const dropped = { ...plan, shards: plan.shards.slice(1) }
+  return good
+    && validateShardPlan({ plan: duplicated, mutants }).length > 0
+    && validateShardPlan({ plan: dropped, mutants }).length > 0
+}
+
+/**
+ * The five counterexamples, in the shape `check-invariants --self-test` runs.
  *
  * @returns {Array<{name: string, fail: () => boolean}>} Self-test cases.
  */
@@ -184,6 +207,11 @@ export function mutationSelfTestCases() {
       name: 'mutation: a new equivalent registration without a category is red',
       print: true,
       fail: () => equivalentCategoryProbe(),
+    },
+    {
+      name: 'mutation: a shard plan that drops or duplicates a mutant is red',
+      print: true,
+      fail: () => shardPartitionProbe(),
     },
   ]
 }

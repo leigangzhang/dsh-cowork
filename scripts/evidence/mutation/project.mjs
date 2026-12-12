@@ -9,13 +9,15 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { cpus } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { patternMatches } from '../../../tools/doc-gate-engine.mjs'
+import { ENGINE_FORMAT, hashParts, readSelectionEntry, writeSelectionEntry } from './cache.mjs'
+import { MUTATION_OPERATORS } from './operator-names.mjs'
 import { parseDiffLineRanges } from './operators.mjs'
 import { parseLcov } from '../coverage-lcov.mjs'
 
@@ -151,69 +153,115 @@ function trackedAt({ cwd, file }) {
   return spawnSync('git', ['ls-files', '--error-unmatch', '--', file], { cwd, stdio: 'ignore' }).status === 0
 }
 
-/**
- * The whole-run selection cache key.
- *
- * The gate-reuse rule hashes every input's content: the coverage include, the
- * Node version (line-preserving type stripping is version-dependent), every
- * in-scope source file, and every candidate test file. A single changed input
- * invalidates the mapping, which is the intended trade: rebuilding it requires
- * running every test file again.
- *
- * @param {{nodeVersion: string, root: string, sourceFiles: string[], testFiles: string[]}} input Key inputs.
- * @returns {string} SHA-256 hex digest.
- */
 /** Bump when the selection algorithm changes; it is part of the cache key. */
-const SELECTION_FORMAT = 2
+export const SELECTION_FORMAT = 3
+
+/** The repository files the engine's decision rules depend on. */
+const ENVIRONMENT_FILES = Object.freeze(['.node-version', 'package-lock.json', 'tsconfig.json'])
+
+/** The global input registry: paths a test uses without importing. */
+export const MUTATION_INPUTS_PATH = 'tools/mutation-inputs.json'
 
 /**
- * The whole-run selection cache key.
+ * Read the global input registry.
  *
- * The gate-reuse rule hashes every input's content: the selection format, the
- * coverage include, the Node version (line-preserving type stripping is
- * version-dependent), every in-scope source file, and every candidate test
- * file. A single changed input invalidates the mapping, which is the intended
- * trade: rebuilding it requires running the candidate tests again.
- *
- * @param {{nodeVersion: string, root: string, sourceFiles: string[], testFiles: string[]}} input Key inputs.
- * @returns {string} SHA-256 hex digest.
+ * @param {string} root Absolute repository root.
+ * @returns {{raw: string | null, files: string[]}} Registry text and registered paths.
+ * @throws {Error} When the registry exists but is not a JSON object with an `inputs` array.
  */
-export function selectionCacheKey({ nodeVersion, root, sourceFiles, testFiles }) {
-  const hash = createHash('sha256').update(`v${String(SELECTION_FORMAT)}\0${nodeVersion}\0${COVERAGE_INCLUDE}\0`)
-  for (const [kind, files] of [['source', sourceFiles], ['test', testFiles]]) {
-    for (const file of [...files].sort()) {
-      hash.update(`${kind}\0${file}\0${createHash('sha256').update(readFileSync(join(root, file))).digest('hex')}\0`)
-    }
+export function loadMutationInputs(root) {
+  const path = join(root, MUTATION_INPUTS_PATH)
+  if (!existsSync(path)) return { raw: null, files: [] }
+  const raw = readFileSync(path, 'utf8')
+  const parsed = JSON.parse(raw)
+  if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.inputs)) {
+    throw new Error(`${MUTATION_INPUTS_PATH}: expected an object with an inputs array`)
   }
-  return hash.digest('hex')
+  return { raw, files: parsed.inputs.map(String) }
 }
 
 /**
- * Read a cached selection when its key still matches.
+ * The digest of one file's bytes, or a stable marker when it is absent.
  *
- * @param {string | null} cachePath Cache file path, or null to disable caching.
- * @param {string} key Current key.
- * @returns {{selection: Record<string, string[]>, baselineMs: Record<string, number>, lineSelection: Record<string, Record<string, string[]>>, lineBaseline: Record<string, Record<string, number>>} | null} Cached value.
+ * @param {string} root Absolute repository root.
+ * @param {string} file Repository-relative path.
+ * @returns {string} Hex digest or `missing`.
  */
-function readSelectionCache(cachePath, key) {
-  if (cachePath === null || !existsSync(cachePath)) return null
-  let parsed
-  try {
-    parsed = JSON.parse(readFileSync(cachePath, 'utf8'))
-  } catch {
-    return null
-  }
-  return parsed?.key === key ? cacheValue(parsed) : null
+function fileDigest(root, file) {
+  const path = join(root, file)
+  if (!existsSync(path) || !statSync(path).isFile()) return 'missing'
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
 }
 
-/** The four maps a cache entry carries, with missing fields defaulted. */
-function cacheValue(parsed) {
-  return {
-    selection: parsed.selection ?? {},
-    baselineMs: parsed.baselineMs ?? {},
-    lineSelection: parsed.lineSelection ?? {},
-    lineBaseline: parsed.lineBaseline ?? {},
+/**
+ * The digest of every file reachable from one test file through relative imports.
+ *
+ * @param {string} root Absolute repository root.
+ * @param {string} testFile Repository-relative test path.
+ * @returns {string} Hex digest.
+ */
+export function testClosureHash(root, testFile) {
+  const closure = importClosure(resolve(root, testFile))
+  const parts = []
+  for (const absolute of [...closure].sort()) {
+    const rel = toRelativePath(root, absolute)
+    parts.push(rel, fileDigest(root, rel))
   }
+  return hashParts(parts)
+}
+
+/**
+ * The digest of the global input registry and every file it names.
+ *
+ * @param {string} root Absolute repository root.
+ * @param {{raw: string | null, files: string[]}} inputs Loaded registry.
+ * @returns {string} Hex digest.
+ */
+export function inputsDigest(root, inputs) {
+  const parts = ['registry', inputs.raw ?? 'missing']
+  for (const file of [...inputs.files].sort()) parts.push(file, fileDigest(root, file))
+  return hashParts(parts)
+}
+
+/**
+ * The per-test selection cache key: format, Node version, coverage scope, this
+ * test's import closure, and the global inputs.
+ *
+ * @param {{nodeVersion: string, closureHash: string, inputsHash: string}} input Key inputs.
+ * @returns {string} Hex key.
+ */
+export function selectionKey({ nodeVersion, closureHash, inputsHash }) {
+  return hashParts([`v${String(SELECTION_FORMAT)}`, nodeVersion, COVERAGE_INCLUDE, closureHash, inputsHash])
+}
+
+/**
+ * The file environment hash `E(file)` of design record §4.1.
+ *
+ * It covers the engine format and operator table, the repository environment
+ * files, the source itself, every candidate test's import closure, and the
+ * global input registry. A change to any of them invalidates every mutant of
+ * the file, which is the documented per-file invalidation granularity.
+ *
+ * @param {{root: string, file: string, testFiles: string[], inputs: {raw: string | null, files: string[]}}} input Query.
+ * @returns {string} Hex digest.
+ */
+export function fileEnvironmentHash({ root, file, testFiles, inputs }) {
+  const parts = [
+    `engine:${String(ENGINE_FORMAT)}`,
+    `operators:${MUTATION_OPERATORS.join(',')}`,
+    'source',
+    file,
+    fileDigest(root, file),
+    'inputs',
+    inputsDigest(root, inputs),
+  ]
+  for (const environmentFile of ENVIRONMENT_FILES) {
+    parts.push('environment', environmentFile, fileDigest(root, environmentFile))
+  }
+  for (const testFile of [...testFiles].sort()) {
+    parts.push('test', testFile, testClosureHash(root, testFile))
+  }
+  return hashParts(parts)
 }
 
 /**
@@ -363,7 +411,7 @@ function isRegularFile(path) {
  * @param {string} file Absolute starting file.
  * @returns {Set<string>} Absolute reachable files, starting file included.
  */
-function importClosure(file) {
+export function importClosure(file) {
   const seen = new Set()
   const stack = [file]
   while (stack.length > 0) {
@@ -404,68 +452,115 @@ export function candidateTests({ root, sourceFiles, testFiles }) {
   return Object.fromEntries(selected)
 }
 
-export function buildSelection({ root, sourceFiles, testFiles, candidates, nodeVersion = process.version, cachePath = null, log = () => {}, baselineTimeoutMs = BASELINE_TEST_TIMEOUT_MS }) {
-  const key = selectionCacheKey({ nodeVersion, root, sourceFiles, testFiles })
-  const cached = readSelectionCache(cachePath, key)
-  if (cached !== null) {
-    log(`SELECTION cache hit (${sourceFiles.length} source files)`)
-    return { ...cached, cacheHit: true }
-  }
+/**
+ * Build the selection from per-test cache entries.
+ *
+ * Each test owns a cache key over its own import closure, so a changed test
+ * re-runs its baseline only; every other test keeps its cached lines and
+ * duration. A cold run (`noCacheRead`) still reads fresh coverage but writes it
+ * back, because a cold run must execute, not merely avoid reading.
+ *
+ * @param {object} input Selection inputs.
+ * @param {string} input.root Absolute repository root.
+ * @param {string[]} input.sourceFiles In-scope source files.
+ * @param {string[]} input.testFiles Candidate test files.
+ * @param {Record<string, string[]>} input.candidates Candidate tests per source file.
+ * @param {string} [input.nodeVersion] Node version for the key.
+ * @param {string | null} [input.cacheDir] Cache root, or null to disable caching.
+ * @param {{raw: string | null, files: string[]}} [input.inputs] Global input registry.
+ * @param {boolean} [input.noCacheRead] Ignore existing selection entries.
+ * @param {(line: string) => void} [input.log] Progress sink.
+ * @param {number} [input.baselineTimeoutMs] Baseline test timeout.
+ * @returns {{selection: Record<string, string[]>, baselineMs: Record<string, number>, lineSelection: Record<string, Record<string, string[]>>, lineBaseline: Record<string, Record<string, number>>, cacheHit: boolean, hits: number, candidates: Record<string, string[]>}} Selection.
+ */
+export function buildSelection({
+  root,
+  sourceFiles,
+  testFiles,
+  candidates,
+  nodeVersion = process.version,
+  cacheDir = null,
+  inputs = { raw: null, files: [] },
+  noCacheRead = false,
+  log = () => {},
+  baselineTimeoutMs = BASELINE_TEST_TIMEOUT_MS,
+}) {
   const candidateUnion = [...new Set(Object.values(candidates).flat())].sort()
-  log(`SELECTION baseline over ${candidateUnion.length} of ${testFiles.length} test files`)
-  const rows = collectRows({ root, candidateUnion, sourceFiles, baselineTimeoutMs })
-  const selection = Object.fromEntries([...rows.fileTests].map(([file, tests]) => [file, [...tests]]))
-  const linesByFile = linesBySource(rows.lineTests)
-  const lineMsByFile = linesBySource(rows.lineBaseline)
-  const baseline = Object.fromEntries(rows.baselineMs)
-  if (cachePath !== null) {
-    mkdirSync(dirname(cachePath), { recursive: true })
-    const payload = { formatVersion: SELECTION_FORMAT, key, selection, baselineMs: baseline, lineSelection: linesByFile, lineBaseline: lineMsByFile }
-    writeFileSync(cachePath, `${JSON.stringify(payload)}\n`)
+  log(`SELECTION candidates: ${String(candidateUnion.length)} of ${String(testFiles.length)} test files`)
+  const inputsHash = inputsDigest(root, inputs)
+  const rows = emptyRows(sourceFiles)
+  let hits = 0
+  for (const testFile of candidateUnion) {
+    const key = selectionKey({ nodeVersion, closureHash: testClosureHash(root, testFile), inputsHash })
+    const cached = cacheDir === null || noCacheRead ? null : readSelectionEntry({ cacheDir, key })
+    if (cached !== null) {
+      hits += 1
+      mergeTestLines({ rows, testFile, lines: cached.lines, durationMs: cached.durationMs })
+      continue
+    }
+    const run = baselineTestRun({ root, testFile, timeoutMs: baselineTimeoutMs })
+    const lines = executedLinesBySource(root, run.lines)
+    if (cacheDir !== null) writeSelectionEntry({ cacheDir, key, testFile, lines, durationMs: run.durationMs })
+    mergeTestLines({ rows, testFile, lines, durationMs: run.durationMs })
   }
-  return { selection, baselineMs: baseline, lineSelection: linesByFile, lineBaseline: lineMsByFile, cacheHit: false }
+  if (hits > 0) log(`SELECTION cache hit for ${String(hits)} of ${String(candidateUnion.length)} test files`)
+  return {
+    selection: Object.fromEntries([...rows.fileTests].map(([file, tests]) => [file, [...tests]])),
+    baselineMs: Object.fromEntries(rows.baselineMs),
+    lineSelection: linesBySource(rows.lineTests),
+    lineBaseline: linesBySource(rows.lineBaseline),
+    cacheHit: candidateUnion.length > 0 && hits === candidateUnion.length,
+    hits,
+    candidates,
+  }
 }
 
-/**
- * Run the candidate baseline and fold each test's executed lines into the four
- * maps the selection needs. Kept apart from `buildSelection` so each function
- * stays inside the repository's complexity ceilings.
- *
- * @param {{root: string, candidateUnion: string[], sourceFiles: string[], baselineTimeoutMs: number}} input Baseline query.
- * @returns {{fileTests: Map<string, Set<string>>, baselineMs: Map<string, number>, lineTests: Map<string, Map<number, string[]>>, lineBaseline: Map<string, Map<number, number>>}} Rows.
- */
-function collectRows({ root, candidateUnion, sourceFiles, baselineTimeoutMs }) {
-  const rows = {
+/** The empty per-source rows `buildSelection` folds tests into. */
+function emptyRows(sourceFiles) {
+  return {
     inScope: new Set(sourceFiles),
     fileTests: new Map(sourceFiles.map((file) => [file, new Set()])),
     baselineMs: new Map(sourceFiles.map((file) => [file, 0])),
     lineTests: new Map(sourceFiles.map((file) => [file, new Map()])),
     lineBaseline: new Map(sourceFiles.map((file) => [file, new Map()])),
   }
-  for (const testFile of candidateUnion) {
-    const { lines, durationMs } = baselineTestRun({ root, testFile, timeoutMs: baselineTimeoutMs })
-    for (const [absolute, covered] of lines) mergeCoveredLines({ root, rows, testFile, absolute, covered, durationMs })
+}
+
+/**
+ * Convert one LCOV run's absolute coverage map to repo-relative sorted lines.
+ *
+ * @param {string} root Absolute repository root.
+ * @param {Map<string, Set<number>>} lines Absolute path to covered lines.
+ * @returns {Record<string, number[]>} Relative path to sorted lines.
+ */
+function executedLinesBySource(root, lines) {
+  const out = {}
+  for (const [absolute, covered] of lines) {
+    out[toRelativePath(root, absolute)] = [...covered].sort((left, right) => left - right)
   }
-  return rows
+  return out
 }
 
-/** Fold one test's coverage of one source file into the selection rows. */
-function mergeCoveredLines({ root, rows, testFile, absolute, covered, durationMs }) {
-  const rel = toRelativePath(root, absolute)
-  if (!rows.inScope.has(rel)) return
-  rows.fileTests.get(rel).add(testFile)
-  rows.baselineMs.set(rel, rows.baselineMs.get(rel) + durationMs)
-  for (const line of covered) mergeCoveredLine({ rows, rel, line, testFile, durationMs })
-}
-
-/** Fold one covered line into the line-level selection and its baseline. */
-function mergeCoveredLine({ rows, rel, line, testFile, durationMs }) {
-  const byLine = rows.lineTests.get(rel)
-  const tests = byLine.get(line) ?? []
-  tests.push(testFile)
-  byLine.set(line, tests)
-  const baselineByLine = rows.lineBaseline.get(rel)
-  baselineByLine.set(line, (baselineByLine.get(line) ?? 0) + durationMs)
+/**
+ * Fold one test's painted lines and duration into the selection rows.
+ *
+ * @param {{rows: object, testFile: string, lines: Record<string, number[]>, durationMs: number}} input Fold input.
+ * @returns {void}
+ */
+function mergeTestLines({ rows, testFile, lines, durationMs }) {
+  for (const [rel, covered] of Object.entries(lines)) {
+    if (!rows.inScope.has(rel)) continue
+    rows.fileTests.get(rel).add(testFile)
+    rows.baselineMs.set(rel, rows.baselineMs.get(rel) + durationMs)
+    const byLine = rows.lineTests.get(rel)
+    const baselineByLine = rows.lineBaseline.get(rel)
+    for (const line of covered) {
+      const tests = byLine.get(line) ?? []
+      tests.push(testFile)
+      byLine.set(line, tests)
+      baselineByLine.set(line, (baselineByLine.get(line) ?? 0) + durationMs)
+    }
+  }
 }
 
 /** Render a `Map<file, Map<number, T>>` as the ledger's JSON shape. */
