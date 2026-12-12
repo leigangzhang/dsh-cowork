@@ -51,7 +51,7 @@
 ## nightly（两机）
 
 - [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`（cron `5 10 * * *`，PST 02:05 / PDT 03:05）与 `workflow_dispatch` 触发；fork PR 不会在 self-hosted 上运行。每片在当晚本地 05:45 前结束。
-- plan（mac-mini）先 `mutation:cache sync` 合并两机缓存并快照运行前索引，再 `plan --shards 6` 写本次 run 的 plan，经 SSH 交给 macbook。
+- job 不从 GitHub 取仓库：plan 从 mac-mini 本地 checkout 取当晚 sha（本地已有对象就跳过 fetch），把 worktree rsync 给 macbook，每片从本机 stage 复制。之后 plan 合并两机缓存、快照运行前索引、`plan --shards 6` 写本次 run 的 plan，经 SSH 交给 macbook。
 - 矩阵 6 片、`max-parallel: 2`：每片 checkout 当晚 sha，经 `npm run test:mutation` 拿机器级 heavy 锁，跑 `--shard k/6 --plan <本次 plan> --no-cache-read --deadline-at <当晚 05:45>`；结果写本机缓存，账本与运行信息落到 `~/.cache/dsh-cowork/mutation/nightly/<run>/`。
 - collect（mac-mini，`if: always()`）再同步缓存并取回 macbook 的账本，`merge` 得完整账本（缺片、重复、部分账本都失败）并判下限；`mutation:cache verify` 用运行前快照逐键比较冷跑结果，漂移非零即开工单，逐条列出缓存状态、冷跑状态与来源文件。
 - 只有 collect 写孤立分支 `baseline/mutation`：`results/`、`selection/` 并集复制，加 `ledger/latest.json`、`manifest.json` 与 `manifest/<日期>.json`；14 天内没有 manifest 引用的 `results/<envHash>` 被清理，`mutation:cache pull` 从这两个缓存目录取缺失条目。

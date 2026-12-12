@@ -99,6 +99,20 @@ test('the matrix splits the sweep into six slices with the two-machine fan-out',
   assert.match(shards, /if: steps\.run\.outcome == 'failure'/u, 'a crashed slice still fails the job')
 })
 
+test('the run worktree is staged from the local checkout over the LAN, never fetched from GitHub', () => {
+  const plan = jobBlock(workflow, 'plan')
+  assert.match(plan, /LOCAL_REPO/u, 'plan reads the local checkout named by repo_path')
+  assert.ok(plan.includes('git clone --no-hardlinks --quiet "$LOCAL_REPO" "$stage"'), 'the stage is a local clone')
+  assert.ok(plan.includes('cat-file -e "$GITHUB_SHA^{commit}"'), 'the fetch is skipped when the commit is already local')
+  assert.ok(plan.includes('rsync -a --delete'), 'the worktree reaches macbook over rsync/SSH')
+  assert.ok(plan.includes('"$PEER_HOST:.cache/dsh-cowork/mutation/repo/"'), 'the peer stage lives beside the cache')
+  assert.ok(!/git clone [^\n]*github\.com/u.test(workflow), 'no job clones the repository from GitHub')
+  for (const job of ['shards', 'collect']) {
+    assert.match(jobBlock(workflow, job), /Copy the staged worktree into this job/u)
+    assert.match(jobBlock(workflow, job), /the run worktree (?:did not reach|is missing)/u)
+  }
+})
+
 test('a slice needs the plan the plan job delivers over SSH', () => {
   const plan = jobBlock(workflow, 'plan')
   assert.ok(plan.includes('scp -q'), 'the plan reaches macbook over SSH')

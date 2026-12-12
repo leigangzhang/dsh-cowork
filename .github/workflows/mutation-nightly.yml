@@ -2,30 +2,35 @@ name: Mutation Nightly
 
 # Two-machine nightly mutation sweep (PLAN-V0.6 M7, design record §5.2).
 #
-# `plan` (mac-mini) syncs the two caches, snapshots the pre-run cache index,
-# builds the shard plan, and hands the plan to both machines. `shards` runs one
-# cold slice per matrix job on whichever `mutation` runner is free; each slice
-# checkouts the run commit, takes the machine-wide heavy lock through
-# `npm run test:mutation`, writes verdicts to the local cache, and drops its
-# ledger for `collect`. `collect` (mac-mini, always) syncs both caches, merges
-# the shard ledgers, checks the merged ledger against the pre-run cache index,
-# pushes the cache to the orphan branch `baseline/mutation`, and opens or closes
-# one `mutation-nightly` issue. The per-file floors are enforced by `merge`,
-# which is where the old `mutation-full` gate judgment now lives.
+# `plan` (mac-mini) prepares the run worktree at the run sha from the local
+# checkout, stages it on macbook over the LAN, then syncs the two caches,
+# snapshots the pre-run cache index, builds the shard plan, and hands the plan
+# to both machines. `shards` runs one cold slice per matrix job on whichever
+# `mutation` runner is free; each slice copies the staged worktree, takes the
+# machine-wide heavy lock through `npm run test:mutation`, writes verdicts to
+# the local cache, and drops its ledger for `collect`. `collect` (mac-mini,
+# always) syncs both caches, merges the shard ledgers, checks the merged ledger
+# against the pre-run cache index, pushes the cache to the orphan branch
+# `baseline/mutation`, and opens or closes one `mutation-nightly` issue. The
+# per-file floors are enforced by `merge`, which is where the old
+# `mutation-full` gate judgment now lives.
 #
 # Only `schedule` and `workflow_dispatch` trigger this workflow: a pull request
 # never runs self-hosted code. The schedule takes effect once this file is on
-# the default branch; before that, dispatch it by hand.
+# the default branch; before that it cannot be dispatched either (GitHub only
+# resolves workflows that exist on the default branch).
 #
 # Cron `5 10 * * *` is 02:05 PST / 03:05 PDT. The window the user reserved for
-# the two machines is 02:00–06:00 local, and every shard stops at the next local
-# 05:45 (`--deadline-at`), so a slow night leaves a partial ledger and a filed
-# issue instead of running into the morning.
+# the two machines is 02:00–06:00 local, and one absolute deadline (the next
+# local 05:45, fixed by `plan`) stops every slice; a slow night leaves a partial
+# ledger and a filed issue instead of running into the morning.
 #
-# No step uses `uses:`: the heavy runner's action download is the slow/unstable
-# step documented in docs/heavy-run.md, so the workspace is cloned with `git`
-# and the plan arrives over the machines' passwordless SSH. The runner ships
-# `git`, `gh`, and the pinned Node.
+# The jobs never fetch the repository from GitHub, and no step uses `uses:`.
+# Both machines reach GitHub at single-digit KB/s while their LAN link moves
+# tens of MB/s, so `plan` reads the local checkout on mac-mini (the heavy
+# workflow's `repo_path` convention), then rsyncs the worktree to macbook; each
+# job copies it from that machine-local stage. The heavy runner's action-archive
+# download is the other documented slow step (docs/heavy-run.md).
 on:
   schedule:
     - cron: '5 10 * * *'
@@ -35,6 +40,10 @@ on:
         description: SSH host of the other machine (its runner label is `mutation`)
         required: false
         default: macbook
+      repo_path:
+        description: Local checkout on mac-mini that owns the run commit
+        required: false
+        default: /Users/ray/Workspace/dsh-cowork
 
 permissions:
   contents: read
@@ -46,6 +55,7 @@ concurrency:
 env:
   npm_config_registry: https://registry.npmjs.org
   PEER_HOST: ${{ inputs.peer_host || 'macbook' }}
+  LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}
   # 6 slices: two machines, three rounds each; one machine alone still fits the
   # window because a round is roughly the full sweep divided by six.
   SHARDS: '6'
@@ -55,9 +65,9 @@ jobs:
     name: plan
     # mac-mini carries both the `heavy` and `mutation` labels; `mutation` alone
     # would also match macbook. The plan and collect jobs own the cache hub, the
-    # peer sync, and the orphan-branch push, so they stay on mac-mini.
+    # peer staging, and the orphan-branch push, so they stay on mac-mini.
     runs-on: [self-hosted, mutation, heavy]
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
@@ -66,27 +76,70 @@ jobs:
     outputs:
       deadline: ${{ steps.deadline.outputs.deadline }}
     steps:
-      - name: Check out the run commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.sha }}
+      - name: Resolve the run paths
+        id: paths
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init --quiet .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          if ! git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 origin "$HEAD_SHA"; then
-            # A commit that is not the tip of a ref must still be reachable from
-            # one; retry the run's ref and require the same sha, never a newer one.
-            git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 origin "$GITHUB_REF"
-            test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" || {
-              echo "::error::$GITHUB_REF no longer names $HEAD_SHA"
-              exit 1
-            }
+          run_dir="$HOME/.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
+          mkdir -p "$run_dir"
+          echo "run_dir=$run_dir" >> "$GITHUB_OUTPUT"
+          # Per-run drops hold ledgers and metadata; 30 days are enough to audit
+          # a night and keep the cache directory from growing without bound.
+          find "$(dirname "$run_dir")" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
+
+      # The run worktree comes from the local checkout, not from GitHub: a
+      # shallow fetch of this repository measured single-digit KB/s on both
+      # machines, while the LAN link between them moves tens of MB/s. The fetch
+      # is skipped when the commit is already there, which is the normal case
+      # for a scheduled run whose commit the checkout already has.
+      - name: Stage the run worktree from the local checkout
+        id: stage
+        run: |
+          set -euo pipefail
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          test -d "$LOCAL_REPO/.git" || {
+            echo "::error::no local checkout at $LOCAL_REPO"
+            exit 1
+          }
+          if ! git -C "$LOCAL_REPO" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+            git -C "$LOCAL_REPO" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
           fi
-          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          git -C "$LOCAL_REPO" cat-file -e "$GITHUB_SHA^{commit}" || {
+            echo "::error::$GITHUB_SHA is not in $LOCAL_REPO after the fetch"
+            exit 1
+          }
+          if [ ! -d "$stage/.git" ]; then
+            mkdir -p "$(dirname "$stage")"
+            git clone --no-hardlinks --quiet "$LOCAL_REPO" "$stage"
+          fi
+          git -C "$stage" fetch --no-tags "$LOCAL_REPO" '+refs/remotes/origin/*:refs/remotes/origin/*' 2>/dev/null || true
+          git -C "$stage" checkout --quiet --force --detach "$GITHUB_SHA"
+          git -C "$stage" clean -ffdxq -e node_modules -e .dsh-cowork
+          test "$(git -C "$stage" rev-parse HEAD)" = "$GITHUB_SHA" || {
+            echo "::error::the staged worktree is not at $GITHUB_SHA"
+            exit 1
+          }
+
+      # macbook has no usable GitHub link, so the worktree arrives over the same
+      # LAN channel as the cache and the shard plan.
+      - name: Stage the worktree on the peer
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          ssh "$PEER_HOST" 'mkdir -p .cache/dsh-cowork/mutation'
+          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" \
+            "$PEER_HOST:.cache/dsh-cowork/mutation/repo/"
+
+      - name: Copy the worktree into this job
+        run: |
+          set -euo pipefail
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" "$GITHUB_WORKSPACE/"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA" || {
+            echo "::error::the copied worktree is not at $GITHUB_SHA"
+            exit 1
+          }
 
       - name: Verify the runner Node version
         run: test "$(node --version)" = "v$(cat .node-version)"
@@ -105,18 +158,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
-
-      - name: Resolve the run paths
-        id: paths
-        run: |
-          set -euo pipefail
-          root="$HOME/.cache/dsh-cowork/mutation/nightly"
-          run_dir="$root/$GITHUB_RUN_ID"
-          mkdir -p "$run_dir"
-          # Per-run drops hold ledgers and metadata; 30 days are enough to audit
-          # a night and keep the cache directory from growing without bound.
-          find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
-          echo "run_dir=$run_dir" >> "$GITHUB_OUTPUT"
 
       # One deadline for the whole night, fixed when the plan runs: a scheduled
       # night stops every slice at the same local 05:45, even when a slice only
@@ -184,8 +225,9 @@ jobs:
             echo ""
             echo "- head: \`$GITHUB_SHA\`"
             echo "- run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- cache snapshot: \`${{ steps.paths.outputs.run_dir }}/snapshot.json\`"
-            echo "- peer sync: \`${{ steps.sync.outcome }}\`"
+            echo "- staged from: \`$LOCAL_REPO\`"
+            echo "- peer staging: \`${{ steps.stage.conclusion }}\`"
+            echo "- peer cache sync: \`${{ steps.sync.outcome }}\`"
             echo "- peer: \`$PEER_HOST\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -202,25 +244,21 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - name: Check out the run commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.sha }}
+      # The stage is machine-local: plan created it on mac-mini and rsynced it to
+      # macbook before this job was scheduled.
+      - name: Copy the staged worktree into this job
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init --quiet .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          if ! git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 origin "$HEAD_SHA"; then
-            git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 origin "$GITHUB_REF"
-            test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" || {
-              echo "::error::$GITHUB_REF no longer names $HEAD_SHA"
-              exit 1
-            }
-          fi
-          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          test -d "$stage/.git" || {
+            echo "::error::the run worktree did not reach this machine ($stage)"
+            exit 1
+          }
+          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" "$GITHUB_WORKSPACE/"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA" || {
+            echo "::error::the staged worktree is not at $GITHUB_SHA"
+            exit 1
+          }
 
       - name: Verify the runner Node version
         run: test "$(node --version)" = "v$(cat .node-version)"
@@ -311,25 +349,19 @@ jobs:
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
-      - name: Check out the run commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.sha }}
+      - name: Copy the staged worktree into this job
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init --quiet .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          if ! git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 origin "$HEAD_SHA"; then
-            git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 origin "$GITHUB_REF"
-            test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" || {
-              echo "::error::$GITHUB_REF no longer names $HEAD_SHA"
-              exit 1
-            }
-          fi
-          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          test -d "$stage/.git" || {
+            echo "::error::the run worktree is missing on this machine ($stage)"
+            exit 1
+          }
+          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" "$GITHUB_WORKSPACE/"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA" || {
+            echo "::error::the staged worktree is not at $GITHUB_SHA"
+            exit 1
+          }
 
       - name: Verify the runner Node version
         run: test "$(node --version)" = "v$(cat .node-version)"
