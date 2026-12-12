@@ -274,15 +274,17 @@
         "scripts/evidence/mutation.mjs",
         "scripts/evidence/mutation-cache.mjs",
         "scripts/evidence/mutation/**",
+        "scripts/ci/publish-mutation-baseline.mjs",
+        ".github/workflows/mutation-nightly.yml",
         "tools/mutation-baseline.json",
         "tools/mutation-inputs.json",
         "tests/guards/mutation*.test.mjs"
       ],
       "evidence": [
         "mutation gates are off by default; run `npm run test:mutation` (or `npm run test:mutation -- --base <verified-base>`) and read the ledger; tests/mutation.md#门禁状态 owns the switch",
-        "read each surviving mutant and each equivalent registration's reason; when MUTATION_GATES_ENABLED is true the changed-line gate blocks on invariant-owner survivors and the full gate blocks below each file's floor"
+        "read each surviving mutant and each equivalent registration's reason; when MUTATION_GATES_ENABLED is true the changed-line gate blocks on invariant-owner survivors, and the nightly workflow's collect job blocks when the merged cold ledger falls below a file's floor"
       ],
-      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The scheduled gates are off by default because the changed-line run is heavy for every PR and the full run can exceed the nightly timeout; re-enabling the switch restores the PR and nightly blocking semantics. Every equivalent registration is a reviewed exception with an exit condition."
+      "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate is off by default because the run is heavy for every PR; the full-scope run is not an aggregate at all, because mutation-nightly.yml shards it across the two machines and enforces the floors from the merged ledger. Re-enabling the switch restores the PR blocking semantics. Every equivalent registration is a reviewed exception with an exit condition."
     }
   ],
   "checks": [

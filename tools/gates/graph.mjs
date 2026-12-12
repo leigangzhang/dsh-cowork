@@ -71,12 +71,14 @@ export const RELEASE_LANES = Object.freeze([
 ])
 
 /**
- * Whether mutation testing joins the default aggregates.
+ * Whether the changed-line mutation gate joins the default aggregates.
  *
- * Off by default: the changed-line run is too heavy for every PR, and the full
- * run can exceed the nightly timeout. Flip this constant to `true` to schedule
- * `mutation` in `pr`/`record` and `mutation-full` in `nightly` again; no
- * aggregate list changes. The gate declarations, the engine, the baseline, and
+ * Off by default: the changed-line run is too heavy for every PR. Flip this
+ * constant to `true` to schedule `mutation` in `pr`, `record`, and `heavy`
+ * again; no aggregate list changes. The full-scope run has no graph aggregate
+ * in either state: `.github/workflows/mutation-nightly.yml` shards it across
+ * two machines and its collect job enforces the per-file floors from the
+ * merged cold ledger (design record §5.2). The engine, the baseline, and
  * `npm run test:mutation` stay available in either state.
  */
 export const MUTATION_GATES_ENABLED = false
@@ -85,12 +87,15 @@ export const MUTATION_GATES_ENABLED = false
  * The mutation gates each aggregate gets while the switch is on.
  *
  * Kept beside the switch so the on/off difference is reviewable in one place:
- * `mutationGatesFor` returns an empty list when the switch is off.
+ * `mutationGatesFor` returns an empty list when the switch is off. `heavy` is
+ * the channel a pull request runs, so the changed-line gate has to join it and
+ * not only the local `pr` aggregate; there it reads the machine-wide cache, so
+ * a branch update re-executes only the mutants the new diff affects.
  */
 export const MUTATION_MODE_GATES = Object.freeze({
   pr: Object.freeze(['mutation']),
   record: Object.freeze(['mutation']),
-  nightly: Object.freeze(['mutation-full']),
+  heavy: Object.freeze(['mutation']),
 })
 
 /**
@@ -449,29 +454,22 @@ export const GATES = Object.freeze([
     inputs: ['tests/e2e/**'],
     testGate: true,
   }),
-  // Mutation testing is declared here but its scheduled gates are off by
-  // default (`MUTATION_GATES_ENABLED`): the changed-line run is too heavy for
-  // every PR and the full run can exceed the nightly timeout. Manual runs
-  // through `npm run test:mutation` stay available, and enabling the switch
-  // restores the blocking semantics below. `reuse: 'never'` on purpose: a
-  // mutation result depends on the `{base}` ref for the changed-line gate and
-  // on every test file for the full one, and a reusable gate that hashed
-  // `tests/**` would break the V9 replay rule (only `typecheck` and
-  // `unit-coverage` may rerun there).
+  // The changed-line mutation gate is declared here but scheduled only while
+  // `MUTATION_GATES_ENABLED` is on. It keeps the result cache: the cache root
+  // is machine-wide, so a rerun after a branch update executes only the
+  // mutants the new diff affects. `--deadline-minutes 15` is the PR self-limit
+  // from the M7 design record §5.1; the engine writes a partial ledger and
+  // exits 3 when the deadline hits, which fails the gate instead of passing it.
+  // `reuse: 'never'` on purpose: a mutation result depends on the `{base}` ref,
+  // and a reusable gate that hashed `tests/**` would break the V9 replay rule
+  // (only `typecheck` and `unit-coverage` may rerun there). The full-scope run
+  // is not a graph gate: `.github/workflows/mutation-nightly.yml` owns it.
   gate('mutation', '变异测试（按改动）', {
-    args: ['run', 'test:mutation', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/mutation.json'],
-    resource: 'host',
-    reach: ['state'],
-    inputs: [
-      'scripts/evidence/mutation.mjs', 'scripts/evidence/mutation/**',
-      'tools/mutation-baseline.json', 'src/domains/**', 'src/store/**',
-      'tests/**', 'package.json', 'package-lock.json',
+    args: [
+      'run', 'test:mutation', '--',
+      '--base', '{base}', '--deadline-minutes', '15',
+      '--json', '.dsh-cowork/gates/{runId}/mutation.json',
     ],
-    reuse: 'never',
-    testGate: true,
-  }),
-  gate('mutation-full', '变异测试（全量）', {
-    args: ['run', 'test:mutation', '--', '--json', '.dsh-cowork/gates/{runId}/mutation-full.json'],
     resource: 'host',
     reach: ['state'],
     inputs: [

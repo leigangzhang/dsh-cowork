@@ -164,12 +164,15 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
 })
 
-test('--dry-run follows the mutation switch for pr, record, and nightly', async () => {
-  for (const [mode, gate] of [['pr', 'mutation'], ['record', 'mutation'], ['nightly', 'mutation-full']]) {
+test('--dry-run follows the mutation switch for pr, record, heavy, and nightly', async () => {
+  for (const [mode, gate] of [['pr', 'mutation'], ['record', 'mutation'], ['heavy', 'mutation']]) {
     const { code, out } = await runCli([mode, '--dry-run'], { cwd: root })
     assert.equal(code, 0)
     assert.equal(out.includes(gate), MODES[mode].includes(gate), `${mode} dry-run must mirror MODES for ${gate}`)
   }
+  const nightly = await runCli(['nightly', '--dry-run'], { cwd: root })
+  assert.equal(nightly.code, 0)
+  assert.ok(!nightly.out.includes('mutation'), 'nightly never lists a mutation gate; the mutation workflow owns the full run')
 })
 
 test('--dry-run ends record at compose and keeps the standalone verify step out', async () => {

@@ -390,21 +390,25 @@ test('MODES declares the seven aggregates and follows the mutation switch', () =
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
 })
 
-test('the mutation switch schedules its gates in the on build and none in the off build', () => {
+test('the mutation switch schedules its gate in the on build and none in the off build', () => {
   const off = buildModes(false)
   const on = buildModes(true)
   for (const ids of Object.values(off)) {
-    assert.ok(!ids.includes('mutation') && !ids.includes('mutation-full'), 'the off build schedules no mutation gate')
+    assert.ok(!ids.includes('mutation'), 'the off build schedules no mutation gate')
   }
   for (const [mode, gates] of Object.entries(MUTATION_MODE_GATES)) {
     for (const id of gates) assert.ok(on[mode].includes(id), `the on build schedules ${id} in ${mode}`)
   }
+  // The full-scope run is not an aggregate in either state: the mutation
+  // nightly workflow shards it and its collect job owns the floor judgment.
+  for (const build of [off, on]) {
+    assert.ok(!build.nightly.some((id) => id.startsWith('mutation')), 'nightly never schedules a mutation gate')
+  }
   assert.deepEqual(mutationSwitchSelfTestCases().map((testCase) => testCase.name), [
     'switch off schedules no mutation gate',
-    'switch on schedules mutation in pr and record',
-    'switch on schedules mutation-full in nightly',
+    'switch on schedules mutation in pr, record, and heavy',
     'the committed aggregate map is the committed switch build',
-    'the mutation gate declarations survive the switch',
+    'the mutation gate declaration survives the switch',
   ])
   assert.deepEqual(mutationSwitchSelfTestFailures(), [])
   const verifySource = readFileSync(resolve(root, 'tools/verify-invariants.mjs'), 'utf8')
