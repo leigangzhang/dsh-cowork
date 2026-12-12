@@ -109,7 +109,8 @@
     "prepublishOnly": "npm run typecheck && npm test",
     "release": "npm publish --access public",
     "test:mutation": "node scripts/dev/heavy-lock.mjs -- node scripts/evidence/mutation.mjs",
-    "test:mutation:coverage": "node --experimental-test-coverage --test-coverage-include='scripts/evidence/mutation.mjs' --test-coverage-include='scripts/evidence/mutation/**' --test tests/guards/mutation.test.mjs"
+    "mutation:cache": "node scripts/evidence/mutation-cache.mjs",
+    "test:mutation:coverage": "node --experimental-test-coverage --test-coverage-include='scripts/evidence/mutation.mjs' --test-coverage-include='scripts/evidence/mutation-cache.mjs' --test-coverage-include='scripts/evidence/mutation/**' --test tests/guards/mutation.test.mjs tests/guards/mutation-cache.test.mjs"
   },
   "exports": {
     ".": {

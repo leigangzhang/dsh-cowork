@@ -3,48 +3,70 @@
  * `npm run test:mutation`: the mutation-testing CLI.
  *
  * [tests/mutation.md](../../tests/mutation.md) owns the scope, statuses, score,
- * baseline, gates, and ratchet; this file owns only the command line.
+ * baseline, cache, shard, gates, and ratchet; this file owns only the command
+ * line.
  *
  * Usage:
- *   npm run test:mutation                              # full M2 scope
+ *   npm run test:mutation                              # full scope, cache on
  *   npm run test:mutation -- --files 'src/domains/routing/**'
  *   npm run test:mutation -- --base origin/main         # changed lines only
  *   npm run test:mutation -- --root <lab> --tests 'tests/**'
  *   npm run test:mutation -- --json .dsh-cowork/gates/<run>/mutation.json
  *   npm run test:mutation -- --concurrency 6 --no-recheck
+ *   npm run test:mutation -- --no-cache-read
+ *   npm run test:mutation -- --deadline-minutes 15
+ *   npm run test:mutation -- plan --shards 4
+ *   npm run test:mutation -- --shard 1/4
+ *   npm run test:mutation -- merge .dsh-cowork/mutation/<a>-s0.json ...
  *   npm run test:mutation -- --floors-from .dsh-cowork/mutation/<run-id>.json [--write]
  *
- * Every run writes `.dsh-cowork/mutation/<run-id>.json`. The command exits 0
- * when no file is below its baseline floor (full runs) and no invariant-owner
- * file keeps a surviving mutant (changed-line runs), per PLAN-V0.6 §4.4. M3a
- * filled both parts of the baseline and made the two `mutation` graph gates
- * block.
+ * Every run writes `.dsh-cowork/mutation/<run-id>.json`; a deadline run writes
+ * `complete: false` and exits 3, and a shard plan/merge never writes the
+ * committed baseline.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { floorsFromLedger, readMutationBaseline } from './mutation/baseline.mjs'
-import { DEFAULT_FILE_PATTERNS, DEFAULT_TEST_PATTERNS, runMutation } from './mutation/engine.mjs'
+import { floorsFromLedger, mutationGateProblems, readMutationBaseline } from './mutation/baseline.mjs'
+import {
+  DEADLINE_EXIT_CODE,
+  DEFAULT_FILE_PATTERNS,
+  DEFAULT_TEST_PATTERNS,
+  mutationRunId,
+  mutationScopeForPlan,
+  runMutation,
+  summarizeMutants,
+} from './mutation/engine.mjs'
+import { buildShardPlan, mergeShardLedgers, validateShardPlan } from './mutation/shards.mjs'
 
 const USAGE = [
   'usage: node scripts/evidence/mutation.mjs [--files <glob>]... [--base <ref>]',
   '                                            [--root <path>] [--tests <glob>]...',
   '                                            [--json <path>] [--concurrency <n>] [--no-recheck]',
+  '                                            [--no-cache-read] [--deadline-minutes <n> | --deadline-at <iso>]',
+  '       node scripts/evidence/mutation.mjs plan --shards <n> [--from <ledger>] [--out <plan>]',
+  '       node scripts/evidence/mutation.mjs --shard <k>/<n> [--plan <plan>]',
+  '       node scripts/evidence/mutation.mjs merge <ledger>... [--plan <plan>]',
   '       node scripts/evidence/mutation.mjs --floors-from <ledger> [--write] [--root <path>]',
 ].join('\n')
 
+/** The default shard plan path, under the gitignored mutation ledger dir. */
+const DEFAULT_PLAN_PATH = ['.dsh-cowork', 'mutation', 'shard-plan.json']
+
 /**
- * Parse the mutation CLI flags.
+ * Parse the mutation CLI flags and subcommand positionals.
  *
  * @param {string[]} argv Arguments after the script path.
- * @returns {{files: string[], tests: string[], base?: string, root?: string, json?: string, concurrency?: number, recheck: boolean, floorsFrom?: string, write: boolean, help: boolean}} Parsed flags.
- * @throws {Error} When `--concurrency` is not a positive integer.
+ * @returns {{files: string[], tests: string[], base?: string, root?: string, json?: string, concurrency?: number, recheck: boolean, floorsFrom?: string, write: boolean, help: boolean, noCacheRead: boolean, cacheDir?: string, adaptiveTimeout: boolean, deadlineAt: number | null, shard?: {index: number, total: number}, plan?: string, positionals: string[], shards?: number, from?: string, out?: string, testIsolation?: string, compileCache?: string}} Parsed flags.
+ * @throws {Error} When a numeric flag, a shard, or a deadline is invalid.
  */
 export function parseMutationArgs(argv) {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: argv,
+    allowPositionals: true,
     options: {
       files: { type: 'string', multiple: true },
       base: { type: 'string' },
@@ -56,14 +78,107 @@ export function parseMutationArgs(argv) {
       'floors-from': { type: 'string' },
       write: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
+      'no-cache-read': { type: 'boolean', default: false },
+      'no-adaptive-timeout': { type: 'boolean', default: false },
+      'cache-dir': { type: 'string' },
+      'deadline-minutes': { type: 'string' },
+      'deadline-at': { type: 'string' },
+      shard: { type: 'string' },
+      plan: { type: 'string' },
+      shards: { type: 'string' },
+      from: { type: 'string' },
+      out: { type: 'string' },
+      'test-isolation': { type: 'string' },
+      'compile-cache': { type: 'string' },
     },
     strict: true,
   })
-  const { concurrency, 'no-recheck': noRecheck, 'floors-from': floorsFrom, ...rest } = values
-  const parsed = { ...rest, recheck: !noRecheck, ...(floorsFrom === undefined ? {} : { floorsFrom }) }
+  const {
+    concurrency,
+    'no-recheck': noRecheck,
+    'floors-from': floorsFrom,
+    'no-cache-read': noCacheRead,
+    'no-adaptive-timeout': noAdaptiveTimeout,
+    'cache-dir': cacheDir,
+    'deadline-minutes': deadlineMinutes,
+    'deadline-at': deadlineAt,
+    plan,
+    shards,
+    from,
+    out,
+    'test-isolation': testIsolation,
+    'compile-cache': compileCache,
+    ...rest
+  } = values
+  const parsed = {
+    ...rest,
+    recheck: !noRecheck,
+    noCacheRead,
+    adaptiveTimeout: !noAdaptiveTimeout,
+    positionals,
+    ...(floorsFrom === undefined ? {} : { floorsFrom }),
+    ...(cacheDir === undefined ? {} : { cacheDir }),
+    ...(plan === undefined ? {} : { plan }),
+    ...(from === undefined ? {} : { from }),
+    ...(out === undefined ? {} : { out }),
+    ...(testIsolation === undefined ? {} : { testIsolation }),
+    ...(compileCache === undefined ? {} : { compileCache }),
+    ...(shards === undefined ? {} : { shards: positiveInteger(shards, '--shards') }),
+    ...(values.shard === undefined ? {} : { shard: parseShard(values.shard) }),
+    ...deadlineOf(deadlineMinutes, deadlineAt),
+  }
   if (concurrency === undefined) return parsed
-  if (!/^[1-9]\d*$/u.test(concurrency)) throw new Error(`--concurrency needs a positive integer, got ${concurrency}`)
-  return { ...parsed, concurrency: Number(concurrency) }
+  return { ...parsed, concurrency: positiveInteger(concurrency, '--concurrency') }
+}
+
+/**
+ * Parse one positive integer flag.
+ *
+ * @param {string} value CLI value.
+ * @param {string} flag Flag name for the error.
+ * @returns {number} Parsed value.
+ * @throws {Error} When the value is not a positive integer.
+ */
+function positiveInteger(value, flag) {
+  if (!/^[1-9]\d*$/u.test(value)) throw new Error(`${flag} needs a positive integer, got ${value}`)
+  return Number(value)
+}
+
+/**
+ * Parse `--shard <k>/<n>` into a zero-based index and its total.
+ *
+ * @param {string} value CLI value.
+ * @returns {{index: number, total: number}} Shard selection.
+ * @throws {Error} When the value is malformed or the index is out of range.
+ */
+export function parseShard(value) {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(value)
+  if (match === null) throw new Error(`--shard needs <k>/<n>, got ${value}`)
+  const index = Number(match[1]) - 1
+  const total = Number(match[2])
+  if (index >= total) throw new Error(`--shard ${value}: k must not exceed n`)
+  return { index, total }
+}
+
+/**
+ * Resolve the deadline flags into one absolute millisecond timestamp.
+ *
+ * @param {string | undefined} minutes `--deadline-minutes` value.
+ * @param {string | undefined} at `--deadline-at` value.
+ * @returns {{deadlineAt: number | null}} Deadline.
+ * @throws {Error} When both flags are given or one is invalid.
+ */
+function deadlineOf(minutes, at) {
+  if (minutes !== undefined && at !== undefined) throw new Error('pass only one of --deadline-minutes and --deadline-at')
+  if (minutes !== undefined) {
+    const parsed = Number(minutes)
+    if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`--deadline-minutes needs a non-negative number, got ${minutes}`)
+    return { deadlineAt: Date.now() + parsed * 60_000 }
+  }
+  if (at === undefined) return { deadlineAt: null }
+  const parsed = Date.parse(at)
+  if (Number.isNaN(parsed)) throw new Error(`--deadline-at needs an ISO timestamp, got ${at}`)
+  return { deadlineAt: parsed }
 }
 
 /**
@@ -113,9 +228,14 @@ export async function main(argv, io = {}) {
       log(USAGE)
       return 0
     }
+    const root = resolve(values.root ?? process.cwd())
+    const command = values.positionals[0]
+    if (command === 'plan') return planCommand({ values, root, now: io.now ?? new Date(), log, error })
+    if (command === 'merge') return mergeCommand({ values, root, now: io.now ?? new Date(), log, error })
     if (values.floorsFrom !== undefined) return proposeFloors({ values, now: io.now ?? new Date(), log, error })
+    const shard = loadShard({ values, root })
     const result = await runMutation({
-      root: resolve(values.root ?? process.cwd()),
+      root,
       filePatterns: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
       testPatterns: (values.tests ?? []).length > 0 ? values.tests : [...DEFAULT_TEST_PATTERNS],
       base: values.base ?? null,
@@ -123,12 +243,214 @@ export async function main(argv, io = {}) {
       recheckTimeouts: values.recheck,
       now: io.now,
       log: (line) => log(line),
+      noCacheRead: values.noCacheRead,
+      cacheDir: values.cacheDir,
+      adaptiveTimeout: values.adaptiveTimeout,
+      deadlineAt: values.deadlineAt,
+      shard,
+      testIsolation: values.testIsolation ?? null,
+      compileCache: values.compileCache ?? null,
     })
     return reportRun({ values, result, log, error })
   } catch (thrown) {
     error(`FAIL test:mutation: ${thrown instanceof Error ? thrown.message : String(thrown)}`)
     return 1
   }
+}
+
+/**
+ * Load the shard plan named by `--shard`, verifying its total.
+ *
+ * @param {{values: object, root: string}} input Parsed flags and repository root.
+ * @returns {{index: number, total: number, plan: object, planPath: string} | null} Shard selection.
+ * @throws {Error} When the plan is missing, malformed, or names another shard count.
+ */
+function loadShard({ values, root }) {
+  if (values.shard === undefined) return null
+  const planPath = resolve(values.plan ?? join(root, ...DEFAULT_PLAN_PATH))
+  const plan = JSON.parse(readFileSync(planPath, 'utf8'))
+  if (!Array.isArray(plan.shards) || plan.shards.length !== values.shard.total) {
+    throw new Error(`${planPath}: the plan has ${String(plan.shards?.length)} shard(s), but --shard names ${String(values.shard.total)}`)
+  }
+  const head = currentHead(root)
+  if (plan.sha !== head) throw new Error(`${planPath}: the plan was made for ${String(plan.sha)}, but HEAD is ${head}`)
+  return { ...values.shard, plan, planPath }
+}
+
+/**
+ * The current commit, or `no-git` outside a repository.
+ *
+ * @param {string} root Repository root.
+ * @returns {string} Commit sha.
+ */
+function currentHead(root) {
+  const shown = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' })
+  return shown.status === 0 ? shown.stdout.trim() : 'no-git'
+}
+
+/**
+ * `plan --shards <n>`: build the shard plan from the previous ledger's timings.
+ *
+ * @param {{values: object, root: string, now: Date, log: (line: string) => void, error: (line: string) => void}} input Command input.
+ * @returns {number} Exit code.
+ */
+function planCommand({ values, root, now, log, error }) {
+  if (values.shards === undefined) throw new Error('plan needs --shards <n>')
+  const scope = mutationScopeForPlan({
+    root,
+    filePatterns: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS],
+    base: values.base ?? null,
+  })
+  const previousLedger = values.from === undefined ? latestLedger(root) : resolve(values.from)
+  const durations = previousLedger === null ? {} : readDurations(previousLedger)
+  const plan = buildShardPlan({
+    mutants: scope.inScope,
+    shards: values.shards,
+    durations,
+    scope: { files: (values.files ?? []).length > 0 ? values.files : [...DEFAULT_FILE_PATTERNS], base: values.base ?? null },
+    sha: currentHead(root),
+    previousLedger,
+    now,
+  })
+  const problems = validateShardPlan({ plan, mutants: scope.inScope })
+  /* node:coverage ignore next 4 */
+  if (problems.length > 0) {
+    for (const problem of problems) error(`FAIL test:mutation plan: ${problem}`)
+    return 1
+  }
+  const outPath = resolve(values.out ?? join(root, ...DEFAULT_PLAN_PATH))
+  mkdirSync(dirname(outPath), { recursive: true })
+  writeFileSync(outPath, `${JSON.stringify(plan, null, 2)}\n`)
+  for (const shard of plan.shards) {
+    log(`shard ${String(shard.index + 1)}/${String(plan.shards.length)}: ${String(shard.mutants.length)} mutant(s), ${String(shard.files.length)} file(s), ~${(shard.estimatedDurationMs / 60_000).toFixed(1)} min`)
+  }
+  log(`plan: ${outPath}`)
+  return 0
+}
+
+/**
+ * The newest ledger under the mutation ledger directory, or null.
+ *
+ * @param {string} root Repository root.
+ * @returns {string | null} Absolute ledger path.
+ */
+function latestLedger(root) {
+  const directory = join(root, '.dsh-cowork', 'mutation')
+  let names
+  try {
+    names = readdirSync(directory).filter((name) => name.endsWith('.json') && !name.includes('-merged'))
+  } catch {
+    return null
+  }
+  const newest = names
+    .map((name) => ({ path: join(directory, name), mtime: statSync(join(directory, name)).mtimeMs }))
+    .sort((left, right) => right.mtime - left.mtime)[0]
+  return newest === undefined ? null : newest.path
+}
+
+/**
+ * The per-file durations of one ledger.
+ *
+ * @param {string} path Ledger path.
+ * @returns {Record<string, number>} File to summed duration.
+ */
+function readDurations(path) {
+  const ledger = JSON.parse(readFileSync(path, 'utf8'))
+  return Object.fromEntries(Object.entries(ledger.perFile ?? {}).map(([file, row]) => [file, Number(row.durationMs) || 0]))
+}
+
+/**
+ * `merge <ledger>...`: verify the shards partition the plan, then score them.
+ *
+ * @param {{values: object, root: string, now: Date, log: (line: string) => void, error: (line: string) => void}} input Command input.
+ * @returns {number} Exit code.
+ */
+function mergeCommand({ values, root, now, log, error }) {
+  const ledgerPaths = values.positionals.slice(1).map((path) => resolve(path))
+  if (ledgerPaths.length === 0) throw new Error('merge needs at least one shard ledger')
+  const planPath = resolve(values.plan ?? join(root, ...DEFAULT_PLAN_PATH))
+  const plan = JSON.parse(readFileSync(planPath, 'utf8'))
+  const ledgers = ledgerPaths.map((path) => JSON.parse(readFileSync(path, 'utf8')))
+  const { rows, problems } = mergeShardLedgers({ plan, ledgers })
+  const gate = problems.length === 0 ? mergedProblems({ root, rows }) : []
+  if (problems.length > 0) {
+    for (const problem of problems) error(`FAIL test:mutation merge: ${problem}`)
+    return 1
+  }
+  const baseline = readMutationBaseline(join(root, 'tools', 'mutation-baseline.json'))
+  const { summary, perFile } = summarizeMutants(rows)
+  summary.durationMs = ledgers.reduce((sum, ledger) => sum + (Number(ledger.durationMs) || 0), 0)
+  const ledger = mergedLedger({ plan, ledgers, ledgerPaths, rows, summary, perFile, baseline, now })
+  const outPath = writeLedgerFile({ root, ledger })
+  if (values.json !== undefined) writeJsonMirror(values.json, ledger, log)
+  for (const line of fileScoreLines(perFile)) log(line)
+  if (gate.length > 0) {
+    for (const problem of gate) error(`FAIL test:mutation merge: ${problem}`)
+    return 1
+  }
+  log(summaryLine(summary))
+  log(`ledger: ${outPath}`)
+  return 0
+}
+
+/**
+ * The gate verdict of a merged ledger: every file is now whole.
+ *
+ * @param {{root: string, rows: object[]}} input Merge input.
+ * @returns {string[]} Problems.
+ */
+function mergedProblems({ root, rows }) {
+  const baseline = readMutationBaseline(join(root, 'tools', 'mutation-baseline.json'))
+  const { perFile } = summarizeMutants(rows)
+  return mutationGateProblems({ baseline, perFile })
+}
+
+/**
+ * Build the merged ledger row from its shard ledgers.
+ *
+ * @param {{plan: object, ledgers: object[], ledgerPaths: string[], rows: object[], summary: object, perFile: object, baseline: object, now: Date}} input Merge input.
+ * @returns {object} Merged ledger.
+ */
+function mergedLedger({ plan, ledgers, ledgerPaths, rows, summary, perFile, baseline, now }) {
+  const startedAt = ledgers.map((ledger) => Date.parse(ledger.startedAt)).filter((time) => !Number.isNaN(time))
+  const present = new Set(rows.map((row) => `${row.file}\0${row.operator}\0${row.fingerprint}`))
+  return {
+    formatVersion: 2,
+    runId: `${mutationRunId(now)}-merged`,
+    mode: 'files',
+    base: null,
+    startedAt: (startedAt.length === 0 ? new Date() : new Date(Math.min(...startedAt))).toISOString(),
+    finishedAt: new Date().toISOString(),
+    durationMs: summary.durationMs,
+    complete: true,
+    deadline: null,
+    shard: { index: null, total: plan.shards.length, plan: ledgerPaths },
+    cache: { dir: null, hits: 0, resumed: 0, executed: 0 },
+    scope: { files: plan.scope?.files ?? [], tests: plan.scope?.tests ?? [], filesScanned: plan.scope?.filesScanned ?? 0, mutantsInScope: rows.length },
+    machine: { platform: process.platform, arch: process.arch, cpus: 0, concurrency: 0 },
+    selection: {},
+    selectionCacheHit: false,
+    summary,
+    perFile,
+    staleEquivalent: (Array.isArray(baseline.equivalent) ? baseline.equivalent : [])
+      .filter((entry) => !present.has(`${entry.file}\0${entry.operator}\0${entry.fingerprint}`))
+      .map(({ file, operator, fingerprint }) => ({ file, operator, fingerprint })),
+    mutants: rows,
+  }
+}
+
+/**
+ * Write one ledger under `.dsh-cowork/mutation/`.
+ *
+ * @param {{root: string, ledger: object}} input Ledger and root.
+ * @returns {string} Ledger path.
+ */
+function writeLedgerFile({ root, ledger }) {
+  const directory = join(root, '.dsh-cowork', 'mutation')
+  mkdirSync(directory, { recursive: true })
+  const path = join(directory, `${ledger.runId}.json`)
+  writeFileSync(path, `${JSON.stringify(ledger, null, 2)}\n`)
+  return path
 }
 
 /**
@@ -143,6 +465,11 @@ function reportRun({ values, result, log, error }) {
   if (result.problems.length > 0) {
     for (const problem of result.problems) error(`FAIL test:mutation: ${problem}`)
     return 1
+  }
+  if (result.complete === false) {
+    log(`PARTIAL test:mutation: ${String(result.ledger.summary.mutants)} mutant(s) judged before the deadline; rerun the same command to continue`)
+    if (result.ledgerPath !== null) log(`ledger: ${result.ledgerPath}`)
+    return DEADLINE_EXIT_CODE
   }
   log(summaryLine(result.ledger.summary))
   if (result.ledger.staleEquivalent.length > 0) {

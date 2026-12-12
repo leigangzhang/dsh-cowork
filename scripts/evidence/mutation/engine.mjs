@@ -9,23 +9,37 @@
  * reader compares these timings with a serial run.
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
 import { EMPTY_BASELINE, mutationGateProblems, ratchetProblems, readMutationBaseline, scoreOf } from './baseline.mjs'
+import {
+  appendProgress,
+  completeProgress,
+  hashParts,
+  isCacheable,
+  mutantResultKey,
+  mutationCacheDir,
+  readMutantResult,
+  readProgress,
+  writeMutantResult,
+} from './cache.mjs'
 import { applyMutation, collectMutants, hasParseErrors, inChangedLines, parseSource } from './operators.mjs'
 import {
   buildSelection,
   candidateTests,
   childEnvironment,
   copyProject,
+  fileEnvironmentHash,
   filesMatching,
   gitChangedLineRanges,
   gitShowText,
+  loadMutationInputs,
   machineFacts,
   removeProjectCopy,
 } from './project.mjs'
+import { assignOrdinals, identityKey, shardMutants, validateShardPlan } from './shards.mjs'
 
 /** The default M2 scope: the domain and store trees M1 §4 names. */
 export const DEFAULT_FILE_PATTERNS = Object.freeze(['src/domains/**', 'src/store/**'])
@@ -53,6 +67,18 @@ const RECHECK_MIN_TIMEOUT_MS = 60_000
 
 /** The workers that recheck timeouts: few, so the recheck does not recreate the load. */
 const RECHECK_WORKERS = 2
+
+/** The exit code of a run stopped by its own deadline with a partial ledger. */
+export const DEADLINE_EXIT_CODE = 3
+
+/** How many recent mutant durations the adaptive timeout follows. */
+const ADAPTIVE_WINDOW = 64
+
+/** How many samples before the adaptive timeout leaves the baseline alone. */
+const ADAPTIVE_MIN_SAMPLES = 8
+
+/** The largest factor the adaptive timeout may apply, so a hang cannot inflate it forever. */
+const ADAPTIVE_MAX_FACTOR = 4
 
 /**
  * The ledger id: the UTC start stamp M1 §5 uses, with `:` and fractional
@@ -190,17 +216,78 @@ export function killGroup(pid, signal, kill = (target, name) => process.kill(tar
 }
 
 /**
+ * The arguments of one child test process.
+ *
+ * `--test-concurrency=1` is the design record's first fix for the first-pass
+ * timeouts: the parent already runs several mutants at once, so a child that
+ * also forks one process per test file oversubscribes the machine. The probe
+ * flags stay opt-in because each one is enabled only after its per-key results
+ * match a normal run.
+ *
+ * @param {{testFiles: string[], isolation?: string | null}} input Child options.
+ * @returns {string[]} Node arguments.
+ */
+export function testChildArgs({ testFiles, isolation = null }) {
+  const args = ['--test', '--test-concurrency=1', '--test-reporter=dot']
+  if (isolation !== null) args.push(`--experimental-test-isolation=${isolation}`)
+  return [...args, ...testFiles]
+}
+
+/**
+ * The median of a numeric sample, or 0 for an empty one.
+ *
+ * @param {number[]} values Samples.
+ * @returns {number} Median.
+ */
+export function median(values) {
+  if (values.length === 0) return 0
+  const sorted = [...values].sort((left, right) => left - right)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
+}
+
+/**
+ * A sliding-median multiplier for the first-pass timeout.
+ *
+ * Under load a normal mutant takes several times its unloaded baseline; the
+ * first pass then reports a slow test as a timeout, and the recheck has to run
+ * it again. The scaler follows the recent measured/baseline ratio so the first
+ * pass stops wasting a full timeout on load. The recheck rule is untouched: it
+ * still uses the plain baseline and a full minute.
+ *
+ * @param {{window?: number, minSamples?: number, maxFactor?: number}} [options] Scaler shape.
+ * @returns {{record: (sample: {baselineMs: number, durationMs: number, status: string}) => void, factor: () => number, samples: () => number[]}} Scaler.
+ */
+export function createTimeoutScaler({ window = ADAPTIVE_WINDOW, minSamples = ADAPTIVE_MIN_SAMPLES, maxFactor = ADAPTIVE_MAX_FACTOR } = {}) {
+  const samples = []
+  return {
+    record({ baselineMs, durationMs, status }) {
+      if (status === 'timeout' || baselineMs <= 0 || durationMs <= 0) return
+      samples.push(durationMs / baselineMs)
+      if (samples.length > window) samples.shift()
+    },
+    factor() {
+      if (samples.length < minSamples) return 1
+      return Math.min(maxFactor, Math.max(1, median(samples)))
+    },
+    samples: () => [...samples],
+  }
+}
+
+/**
  * Run a set of test files against one copy and classify the outcome.
  *
- * @param {{copyRoot: string, testFiles: string[], timeoutMs: number}} options Child run.
+ * @param {{copyRoot: string, testFiles: string[], timeoutMs: number, isolation?: string | null, compileCache?: string | null}} options Child run.
  * @returns {Promise<{status: string, exitCode: number | null, durationMs: number}>} Outcome.
  */
-function runSelectedTests({ copyRoot, testFiles, timeoutMs }) {
+function runSelectedTests({ copyRoot, testFiles, timeoutMs, isolation = null, compileCache = null }) {
   return new Promise((resolveRun) => {
     const started = Date.now()
-    const child = spawn(process.execPath, ['--test', '--test-reporter=dot', ...testFiles], {
+    const environment = childEnvironment()
+    if (compileCache !== null) environment.NODE_COMPILE_CACHE = compileCache
+    const child = spawn(process.execPath, testChildArgs({ testFiles, isolation }), {
       cwd: copyRoot,
-      env: childEnvironment(),
+      env: environment,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -233,9 +320,11 @@ function runSelectedTests({ copyRoot, testFiles, timeoutMs }) {
  * @param {object} options.mutant Mutant record.
  * @param {string[]} options.testFiles Selected tests, relative to the copy.
  * @param {number} options.timeoutMs Child timeout.
+ * @param {string | null} [options.isolation] Test isolation probe.
+ * @param {string | null} [options.compileCache] Node compile-cache probe.
  * @returns {Promise<{status: string, durationMs: number}>} Outcome.
  */
-async function runMutant({ copyRoot, mutant, testFiles, timeoutMs }) {
+async function runMutant({ copyRoot, mutant, testFiles, timeoutMs, isolation = null, compileCache = null }) {
   const path = join(copyRoot, mutant.file)
   const original = readFileSync(path, 'utf8')
   const mutated = applyMutation(original, mutant)
@@ -246,7 +335,7 @@ async function runMutant({ copyRoot, mutant, testFiles, timeoutMs }) {
   if (hasParseErrors(parseSource(mutant.file, mutated))) return { status: 'invalid', durationMs: 0 }
   writeFileSync(path, mutated)
   try {
-    return await runSelectedTests({ copyRoot, testFiles, timeoutMs })
+    return await runSelectedTests({ copyRoot, testFiles, timeoutMs, isolation, compileCache })
   } finally {
     writeFileSync(path, original)
   }
@@ -266,7 +355,8 @@ export function mutantTimeoutMs(baselineMs) {
 /**
  * The timeout a rechecked mutant gets: twice its first timeout, never below a
  * minute. A timeout override (tests) is doubled instead, so a fixture that
- * forces a short timeout stays short.
+ * forces a short timeout stays short. The adaptive scaler does not apply here:
+ * the recheck deliberately runs without load.
  *
  * @param {number} baselineMs Baseline duration of the selected tests.
  * @param {number | null} [overrideMs] The run's timeout override.
@@ -292,7 +382,7 @@ export function recheckTimeoutMs(baselineMs, overrideMs = null) {
  */
 export function summarizeMutants(mutants) {
   const perFile = {}
-  const summary = { mutants: mutants.length, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, durationMs: 0, mutantDurationMs: 0, score: 100 }
+  const summary = { mutants: mutants.length, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, executed: 0, cacheHits: 0, resumed: 0, durationMs: 0, mutantDurationMs: 0, score: 100 }
   for (const mutant of mutants) {
     const row = perFile[mutant.file] ?? { mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, durationMs: 0 }
     perFile[mutant.file] = row
@@ -301,6 +391,9 @@ export function summarizeMutants(mutants) {
     row.durationMs += mutant.durationMs
     summary[mutant.status] += 1
     if (mutant.recheckedFrom !== undefined) summary.rechecked += 1
+    if (mutant.source === 'cache') summary.cacheHits += 1
+    else if (['killed', 'survived', 'timeout'].includes(mutant.status) && mutant.resumed !== true) summary.executed += 1
+    if (mutant.resumed === true) summary.resumed += 1
     summary.mutantDurationMs += mutant.durationMs
   }
   for (const row of Object.values(perFile)) {
@@ -335,20 +428,22 @@ export function summarizeMutants(mutants) {
  */
 export async function runMutation(options = {}) {
   const config = resolveMutationConfig(options)
-  const scope = buildMutationScope(config)
-  const selection = scope.runnable.length === 0
-    ? emptySelection()
-    : selectTests({ root: config.root, runnable: scope.runnable, testPatterns: config.testPatterns, ledgerDir: config.ledgerDir, options, log: config.log })
-  const { classified, concurrency } = await classifyScope({ config, options, scope, selection })
-  const { summary, perFile } = summarizeMutants(classified)
+  const scope = applyShardScope({ config, scope: buildMutationScope(config) })
+  const selection = scope.runnable.length === 0 ? emptySelection() : selectTests({ config, options, scope })
+  const environmentHashes = resolveEnvironmentHashes({ config, runnable: scope.runnable, selection })
+  const outcome = await classifyScope({ config, options, scope, selection, environmentHashes })
+  const { summary, perFile } = summarizeMutants(outcome.classified)
   summary.durationMs = Date.now() - config.startedMs
-  const ledger = assembleLedger({ config, scope, selection, summary, perFile, classified, concurrency })
-  const problems = [
-    ...mutationGateProblems({ baseline: config.baseline, perFile, changedOnly: config.base !== null }),
-    ...baseRatchetProblems(config),
-  ]
+  const ledger = assembleLedger({ config, scope, selection, summary, perFile, classified: outcome.classified, concurrency: outcome.concurrency, complete: outcome.complete })
+  const problems = outcome.complete && config.shard === null
+    ? [
+      ...mutationGateProblems({ baseline: config.baseline, perFile, changedOnly: config.base !== null }),
+      ...baseRatchetProblems(config),
+    ]
+    : []
   const ledgerPath = config.writeLedger ? writeLedgerFile({ ledgerDir: config.ledgerDir, ledger }) : null
-  return { ledger, ledgerPath, problems, exitCode: problems.length === 0 ? 0 : 1 }
+  const exitCode = outcome.complete ? (problems.length === 0 ? 0 : 1) : DEADLINE_EXIT_CODE
+  return { ledger, ledgerPath, problems, exitCode, complete: outcome.complete }
 }
 
 /**
@@ -369,9 +464,11 @@ function resolveMutationConfig(options) {
     ledgerDir = join(root, '.dsh-cowork', 'mutation'),
     baselinePath = join(root, 'tools', 'mutation-baseline.json'),
   } = options
+  const shard = options.shard ?? null
   return {
     root,
     startedMs: Date.now(),
+    sha: gitHead(root),
     filePatterns,
     testPatterns,
     base,
@@ -380,7 +477,44 @@ function resolveMutationConfig(options) {
     writeLedger,
     ledgerDir,
     baseline: readMutationBaseline(baselinePath),
+    cacheDir: options.cacheDir ?? mutationCacheDir(),
+    noCacheRead: options.noCacheRead === true || options.recheckTimeouts === false,
+    deadlineAt: options.deadlineAt ?? null,
+    shard,
+    adaptiveTimeout: options.adaptiveTimeout !== false,
+    selectionCache: options.selectionCache !== false,
+    testIsolation: options.testIsolation ?? null,
+    compileCache: options.compileCache ?? null,
+    inputs: loadMutationInputs(root),
+    runId: shard === null ? mutationRunId(now) : `${mutationRunId(now)}-s${String(shard.index)}`,
   }
+}
+
+/**
+ * The current commit's sha, or `no-git` outside a repository.
+ *
+ * @param {string} root Repository root.
+ * @returns {string} Commit sha.
+ */
+function gitHead(root) {
+  const shown = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' })
+  return shown.status === 0 ? shown.stdout.trim() : 'no-git'
+}
+
+/**
+ * The identity of one cold run's journal: its sha plus its scope and shard.
+ *
+ * @param {object} config Resolved configuration.
+ * @returns {string} Hex scope key.
+ */
+function coldScopeKey(config) {
+  return hashParts([
+    config.filePatterns.join(','),
+    config.testPatterns.join(','),
+    config.base ?? 'none',
+    String(config.shard?.index ?? 'all'),
+    String(config.shard?.total ?? 1),
+  ])
 }
 
 /**
@@ -399,7 +533,7 @@ function baseRatchetProblems(config) {
 
 /** The selection a run with nothing to mutate carries. */
 function emptySelection() {
-  return { selection: {}, baselineMs: {}, lineSelection: {}, lineBaseline: {}, cacheHit: false }
+  return { selection: {}, baselineMs: {}, lineSelection: {}, lineBaseline: {}, cacheHit: false, hits: 0, candidates: {} }
 }
 
 /**
@@ -410,7 +544,7 @@ function emptySelection() {
  */
 function buildMutationScope(config) {
   const sourceFiles = scopeFiles({ root: config.root, patterns: config.filePatterns })
-  const mutants = sourceFiles.flatMap((file) => collectMutants({ file, source: readFileSync(join(config.root, file), 'utf8') }))
+  const mutants = assignOrdinals(sourceFiles.flatMap((file) => collectMutants({ file, source: readFileSync(join(config.root, file), 'utf8') })))
   const inScope = config.base === null ? mutants : mutantsByChangedLines({ root: config.root, base: config.base, mutants })
   const equivalent = new Set((Array.isArray(config.baseline.equivalent) ? config.baseline.equivalent : []).map((entry) => equivalentKey(entry)))
   const runnable = inScope.filter((mutant) => !equivalent.has(equivalentKey(mutant)))
@@ -418,57 +552,272 @@ function buildMutationScope(config) {
 }
 
 /**
+ * The full scope `plan --shards` assigns, without running any mutant.
+ *
+ * @param {{root: string, filePatterns: string[], base?: string | null, baselinePath?: string}} input Scope query.
+ * @returns {object} Scope with ordinals.
+ */
+export function mutationScopeForPlan({ root, filePatterns, base = null, baselinePath = join(root, 'tools', 'mutation-baseline.json') }) {
+  return buildMutationScope({ root, filePatterns, base, baseline: readMutationBaseline(baselinePath) })
+}
+
+/**
+ * Restrict one scope to the planned shard, refusing a plan that does not match
+ * the scope: a shard silently missing or duplicating a mutant would make the
+ * merged run lie about the score.
+ *
+ * @param {{config: object, scope: object}} input Config and full scope.
+ * @returns {object} Scope restricted to the shard.
+ * @throws {Error} When the plan does not partition this scope exactly.
+ */
+function applyShardScope({ config, scope }) {
+  if (config.shard === null) return scope
+  const problems = validateShardPlan({ plan: config.shard.plan, mutants: scope.mutants })
+  if (problems.length > 0) throw new Error(`shard plan does not match the scope: ${problems[0]}`)
+  const selected = new Set(shardMutants({ plan: config.shard.plan, index: config.shard.index, mutants: scope.inScope }).map(identityKey))
+  const inScope = scope.inScope.filter((mutant) => selected.has(identityKey(mutant)))
+  return { ...scope, inScope, runnable: scope.runnable.filter((mutant) => selected.has(identityKey(mutant))) }
+}
+
+/**
+ * The environment hash of every file that has a runnable mutant.
+ *
+ * @param {{config: object, runnable: object[], selection: object}} input Query.
+ * @returns {Map<string, string>} File to `E(file)`.
+ */
+function resolveEnvironmentHashes({ config, runnable, selection }) {
+  const hashes = new Map()
+  for (const file of new Set(runnable.map((mutant) => mutant.file))) {
+    hashes.set(file, fileEnvironmentHash({
+      root: config.root,
+      file,
+      testFiles: selection.candidates[file] ?? [],
+      inputs: config.inputs,
+    }))
+  }
+  return hashes
+}
+
+/**
+ * The cache identity of one mutant.
+ *
+ * @param {{environmentHashes: Map<string, string>, mutant: object}} input Query.
+ * @returns {{envHash: string, key: string} | null} Identity, or null without an environment hash.
+ */
+function cacheIdentity({ environmentHashes, mutant }) {
+  const envHash = environmentHashes.get(mutant.file)
+  if (envHash === undefined) return null
+  return {
+    envHash,
+    key: mutantResultKey({ envHash, operator: mutant.operator, fingerprint: mutant.fingerprint, ordinal: mutant.ordinal }),
+  }
+}
+
+/**
+ * Resolve the already-final verdicts: the shared cache, then a cold run's
+ * journal, then the mutants that still have to run.
+ *
+ * @param {{config: object, scope: object, environmentHashes: Map<string, string>, progress: {entries: Map<string, object>}}} input Resolve input.
+ * @returns {{classified: Array<object | undefined>, pending: object[]}} Rows and the mutants left to run.
+ */
+function resolveKnownVerdicts({ config, scope, environmentHashes, progress, log = () => {} }) {
+  const classified = new Array(scope.inScope.length)
+  const pending = []
+  scope.inScope.forEach((mutant, index) => {
+    if (scope.equivalent.has(equivalentKey(mutant))) {
+      log(`equivalent ${mutant.file}:${String(mutant.line)} ${mutant.operator}`)
+      classified[index] = { ...mutant, status: 'equivalent', durationMs: 0, tests: [] }
+      return
+    }
+    const identity = cacheIdentity({ environmentHashes, mutant })
+    /* node:coverage ignore next 4 */
+    if (identity === null) {
+      pending.push({ index, mutant, identity })
+      return
+    }
+    if (!config.noCacheRead) {
+      const cached = readMutantResult({ cacheDir: config.cacheDir, envHash: identity.envHash, key: identity.key })
+      if (cached !== null) {
+        classified[index] = { ...mutant, ...cachedRow(cached), source: 'cache' }
+        return
+      }
+    }
+    const resumed = progress.entries.get(identity.key)
+    if (resumed !== undefined) {
+      classified[index] = { ...mutant, ...resumed, source: 'run', resumed: true }
+      return
+    }
+    pending.push({ index, mutant, identity })
+  })
+  return { classified, pending }
+}
+
+/** The ledger fields a cached or journal row contributes. */
+function cachedRow(entry) {
+  return {
+    status: entry.status,
+    durationMs: typeof entry.durationMs === 'number' ? entry.durationMs : 0,
+    tests: Array.isArray(entry.tests) ? entry.tests : [],
+    killer: entry.killer ?? null,
+    ...(entry.recheckedFrom === undefined ? {} : { recheckedFrom: entry.recheckedFrom }),
+  }
+}
+
+/**
+ * Write one final verdict to the result cache (when cacheable) and, on a cold
+ * run, append it to the journal so a killed cold run can finish the same sha.
+ *
+ * @param {{config: object, identity: object, mutant: object, outcome: object}} input Verdict.
+ * @returns {void}
+ */
+function persistVerdict({ config, identity, mutant, outcome }) {
+  if (identity.envHash === null) return
+  const entry = {
+    file: mutant.file,
+    operator: mutant.operator,
+    fingerprint: mutant.fingerprint,
+    ordinal: mutant.ordinal,
+    status: outcome.status,
+    durationMs: outcome.durationMs,
+    tests: outcome.tests ?? [],
+    killer: outcome.killer ?? null,
+    ...(outcome.recheckedFrom === undefined ? {} : { recheckedFrom: outcome.recheckedFrom }),
+    machine: machineFacts(),
+    runId: config.runId,
+  }
+  if (isCacheable(entry)) writeMutantResult({ cacheDir: config.cacheDir, envHash: identity.envHash, key: identity.key, entry })
+  if (config.noCacheRead && isFinalProgress(entry)) {
+    appendProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config), key: identity.key, entry })
+  }
+}
+
+/**
+ * Whether a verdict is final enough for the cold-run journal. An unrechecked
+ * timeout is not: it still needs the recheck the next run must perform.
+ *
+ * @param {object} entry Verdict.
+ * @returns {boolean} True for every status except a plain first-pass timeout.
+ */
+function isFinalProgress(entry) {
+  return entry.status !== 'timeout' || entry.recheckedFrom !== undefined
+}
+
+/**
  * Run the whole scope across the worker copies, cleaning every copy afterwards.
  *
- * @param {{config: object, options: object, scope: object, selection: object}} input Run input.
- * @returns {Promise<{classified: object[], concurrency: number}>} Classified mutants and worker count.
+ * @param {{config: object, options: object, scope: object, selection: object, environmentHashes: Map<string, string>}} input Run input.
+ * @returns {Promise<{classified: object[], concurrency: number, complete: boolean}>} Classified mutants and worker count.
  */
-async function classifyScope({ config, options, scope, selection }) {
-  const concurrency = scope.runnable.length === 0
-    ? 1
-    : Math.max(1, Math.min(options.concurrency ?? defaultConcurrency(), scope.runnable.length))
+async function classifyScope({ config, options, scope, selection, environmentHashes }) {
+  const progress = config.noCacheRead
+    ? readProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
+    : { complete: false, entries: new Map() }
+  const { classified, pending } = resolveKnownVerdicts({ config, scope, environmentHashes, progress, log: config.log })
+  if (pending.length === 0) {
+    const complete = classified.every(Boolean)
+    if (complete && config.noCacheRead) completeProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
+    return { classified: classified.filter(Boolean), concurrency: 1, complete }
+  }
+  const concurrency = Math.max(1, Math.min(options.concurrency ?? defaultConcurrency(), pending.length))
   const copies = Array.from({ length: concurrency }, () => copyProject({ root: config.root }))
   try {
+    const scaler = createTimeoutScaler()
     const timeoutMs = options.timeoutMs ?? null
-    const classified = await classifyMutants({
-      mutants: scope.inScope,
+    const timeoutFor = createTimeoutFor({ selection, timeoutMs, scaler, adaptive: config.adaptiveTimeout })
+    const record = (entry) => recordVerdict({ config, environmentHashes, classified, scaler, selection, entry })
+    const first = await classifyMutants({
+      entries: pending,
       equivalent: scope.equivalent,
       selection,
       copies,
-      timeoutFor: (mutant) => timeoutMs ?? mutantTimeoutMs(baselineForMutant(selection, mutant)),
+      timeoutFor,
       concurrency,
       log: config.log,
+      deadlineAt: config.deadlineAt,
+      isolation: config.testIsolation,
+      compileCache: config.compileCache,
+      onClassified: record,
     })
-    if (options.recheckTimeouts === false) return { classified, concurrency }
-    const rechecked = await recheckTimeouts({ classified, selection, copies, timeoutMs, recheckMs: options.recheckTimeoutMs ?? null, log: config.log })
-    return { classified: rechecked, concurrency }
+    if (first.stopped) return { classified: classified.filter(Boolean), concurrency, complete: false }
+    if (options.recheckTimeouts === false) {
+      const unchecked = classified.filter(Boolean)
+      return { classified: unchecked, concurrency, complete: unchecked.length === scope.inScope.length }
+    }
+    const recheck = await recheckTimeouts({
+      classified,
+      selection,
+      copies,
+      timeoutMs,
+      recheckMs: options.recheckTimeoutMs ?? null,
+      log: config.log,
+      deadlineAt: config.deadlineAt,
+      isolation: config.testIsolation,
+      compileCache: config.compileCache,
+      onRechecked: record,
+    })
+    const complete = !recheck.stopped && recheck.classified.filter(Boolean).length === scope.inScope.length
+    if (complete && config.noCacheRead) completeProgress({ cacheDir: config.cacheDir, sha: config.sha, scopeKey: coldScopeKey(config) })
+    return { classified: recheck.classified.filter(Boolean), concurrency, complete }
   } finally {
     for (const copyRoot of copies) removeProjectCopy(copyRoot)
   }
 }
 
 /**
+ * The timeout function of the first pass: the explicit override, or the
+ * baseline scaled by the current load sample.
+ *
+ * @param {{selection: object, timeoutMs: number | null, scaler: object, adaptive: boolean}} input Query.
+ * @returns {(mutant: object) => number} Timeout in milliseconds.
+ */
+function createTimeoutFor({ selection, timeoutMs, scaler, adaptive }) {
+  return (mutant) => {
+    if (timeoutMs !== null) return timeoutMs
+    const baseline = baselineForMutant(selection, mutant)
+    return mutantTimeoutMs(adaptive ? baseline * scaler.factor() : baseline)
+  }
+}
+
+/**
+ * Record one finished mutant: copy the row into the classified array, feed the
+ * scaler, and persist the final verdict.
+ *
+ * @param {{config: object, environmentHashes: Map<string, string>, classified: object[], scaler: object, selection: object, entry: {index: number, mutant: object, identity: object, outcome: object}}} input Finished mutant.
+ * @returns {void}
+ */
+function recordVerdict({ config, environmentHashes, classified, scaler, selection, entry }) {
+  const { index, mutant, identity, outcome } = entry
+  classified[index] = { ...mutant, ...outcome, source: 'run' }
+  scaler.record({ baselineMs: baselineForMutant(selection, mutant), durationMs: outcome.durationMs, status: outcome.status })
+  persistVerdict({ config, identity: identity ?? cacheIdentity({ environmentHashes, mutant }) ?? { envHash: null, key: null }, mutant, outcome })
+}
+
+/**
  * Assemble the ledger one run writes.
  *
- * @param {{config: object, scope: object, selection: object, summary: object, perFile: object, classified: object[]}} input Ledger input.
+ * @param {{config: object, scope: object, selection: object, summary: object, perFile: object, classified: object[], concurrency: number, complete: boolean}} input Ledger input.
  * @returns {object} Ledger.
  */
-function assembleLedger({ config, scope, selection, summary, perFile, classified, concurrency }) {
+function assembleLedger({ config, scope, selection, summary, perFile, classified, concurrency, complete }) {
   return {
-    formatVersion: 1,
-    runId: mutationRunId(config.now),
+    formatVersion: 2,
+    runId: config.runId,
     mode: config.base === null ? 'files' : 'base',
     base: config.base,
     startedAt: new Date(config.startedMs).toISOString(),
     finishedAt: new Date().toISOString(),
     durationMs: Date.now() - config.startedMs,
-    scope: { files: config.filePatterns, tests: config.testPatterns, filesScanned: scope.sourceFiles.length, mutantsInScope: scope.mutants.length },
+    complete,
+    deadline: config.deadlineAt === null ? null : { at: new Date(config.deadlineAt).toISOString(), reached: !complete },
+    shard: config.shard === null ? null : { index: config.shard.index, total: config.shard.total, plan: config.shard.planPath ?? null },
+    cache: { dir: config.cacheDir, hits: summary.cacheHits, resumed: summary.resumed, executed: summary.executed },
+    scope: { files: config.filePatterns, tests: config.testPatterns, filesScanned: scope.sourceFiles.length, mutantsInScope: scope.inScope.length },
     machine: { ...machineFacts(), concurrency },
     selection: selection.selection,
     selectionCacheHit: selection.cacheHit,
     summary,
     perFile,
-    staleEquivalent: registeredStale(config.baseline, classified),
+    staleEquivalent: config.shard === null ? registeredStale(config.baseline, classified) : [],
     mutants: classified.map(ledgerMutant),
   }
 }
@@ -477,21 +826,23 @@ function assembleLedger({ config, scope, selection, summary, perFile, classified
  * Build the per-line baseline selection for the files that still have runnable
  * mutants.
  *
- * @param {object} input Selection inputs.
+ * @param {{config: object, options: object, scope: object}} input Selection inputs.
  * @returns {object} Selection with `selection`, `baselineMs`, `lineSelection`, `lineBaseline`, and `cacheHit`.
  */
-function selectTests({ root, runnable, testPatterns, ledgerDir, options, log }) {
-  const sourceFiles = [...new Set(runnable.map((mutant) => mutant.file))]
-  const testFiles = filesMatching(root, testPatterns).filter((file) => /\.test\.(?:mjs|js|ts)$/u.test(file))
-  const candidates = candidateTests({ root, sourceFiles, testFiles })
+function selectTests({ config, options, scope }) {
+  const sourceFiles = [...new Set(scope.runnable.map((mutant) => mutant.file))]
+  const testFiles = filesMatching(config.root, config.testPatterns).filter((file) => /\.test\.(?:mjs|js|ts)$/u.test(file))
+  const candidates = candidateTests({ root: config.root, sourceFiles, testFiles })
   return buildSelection({
-    root,
+    root: config.root,
     sourceFiles,
     testFiles,
     candidates,
     nodeVersion: options.nodeVersion ?? process.version,
-    cachePath: options.selectionCache === false ? null : join(ledgerDir, 'selection-cache.json'),
-    log,
+    cacheDir: config.cacheDir,
+    inputs: config.inputs,
+    noCacheRead: config.noCacheRead || !config.selectionCache,
+    log: config.log,
   })
 }
 
@@ -509,51 +860,89 @@ function selectTests({ root, runnable, testPatterns, ledgerDir, options, log }) 
  * @param {string[]} input.copies Worker copies.
  * @param {number | null} [input.timeoutMs] The run's timeout override.
  * @param {number | null} [input.recheckMs] The recheck's own timeout override.
+ * @param {number | null} [input.deadlineAt] Absolute deadline in milliseconds.
+ * @param {string | null} [input.isolation] Test isolation probe.
+ * @param {string | null} [input.compileCache] Node compile-cache probe.
  * @param {(line: string) => void} [input.log] Progress sink.
- * @returns {Promise<object[]>} Mutants in the same order, timeouts reclassified.
+ * @param {(entry: {index: number, mutant: object, outcome: object}) => void} [input.onRechecked] Callback per rechecked mutant.
+ * @returns {Promise<{classified: object[], stopped: boolean}>} Mutants in the same order, timeouts reclassified.
  */
-export async function recheckTimeouts({ classified, selection, copies, timeoutMs = null, recheckMs = null, log = () => {} }) {
+export async function recheckTimeouts({
+  classified,
+  selection,
+  copies,
+  timeoutMs = null,
+  recheckMs = null,
+  log = () => {},
+  deadlineAt = null,
+  isolation = null,
+  compileCache = null,
+  onRechecked = () => {},
+}) {
   const indices = classified.flatMap((mutant, index) => (mutant.status === 'timeout' ? [index] : []))
-  if (indices.length === 0) return classified
+  if (indices.length === 0) return { classified, stopped: false }
   const concurrency = Math.min(RECHECK_WORKERS, copies.length)
   log(`recheck    ${String(indices.length)} timeout(s) with ${String(concurrency)} worker(s)`)
-  const retried = await classifyMutants({
-    mutants: indices.map((index) => classified[index]),
+  const result = [...classified]
+  const run = await classifyMutants({
+    entries: indices.map((index) => ({ index, mutant: classified[index] })),
     equivalent: new Set(),
     selection,
     copies,
     timeoutFor: (mutant) => recheckMs ?? recheckTimeoutMs(baselineForMutant(selection, mutant), timeoutMs),
     concurrency,
     log,
+    deadlineAt,
+    isolation,
+    compileCache,
+    onClassified: ({ index, mutant, outcome }) => {
+      const row = { ...mutant, ...outcome, recheckedFrom: 'timeout' }
+      result[index] = row
+      onRechecked({ index, mutant, outcome: row })
+    },
   })
-  const result = [...classified]
-  indices.forEach((index, position) => {
-    result[index] = { ...retried[position], recheckedFrom: 'timeout' }
-  })
-  return result
+  return { classified: result, stopped: run.stopped }
 }
 
 /**
- * Run every in-scope mutant across the worker copies, or mark it equivalent.
+ * Run every pending mutant across the worker copies until the pool is empty or
+ * the deadline stops new dispatch. Every taken mutant finishes, so a partial
+ * run never records a half-run child.
  *
  * @param {object} input Classification inputs.
- * @returns {Promise<object[]>} Mutants with `status`, `durationMs`, and `tests`.
+ * @returns {Promise<{stopped: boolean}>} Whether mutants were left unrun.
  */
-async function classifyMutants({ mutants, equivalent, selection, copies, timeoutFor, concurrency, log }) {
-  const results = new Array(mutants.length)
+async function classifyMutants({
+  entries,
+  equivalent,
+  selection,
+  copies,
+  timeoutFor,
+  concurrency,
+  log,
+  deadlineAt = null,
+  isolation = null,
+  compileCache = null,
+  onClassified = () => {},
+}) {
   let next = 0
   const take = () => {
-    const index = next
+    const position = next
     next += 1
-    return index
+    return position
   }
   const worker = async (copyRoot) => {
-    for (let index = take(); index < mutants.length; index = take()) {
-      results[index] = await classifyOne({ mutant: mutants[index], equivalent, selection, copyRoot, timeoutFor, log })
+    for (;;) {
+      if (deadlineAt !== null && Date.now() >= deadlineAt) return
+      const position = take()
+      if (position >= entries.length) return
+      const { index, mutant } = entries[position]
+      const outcome = await classifyOne({ mutant, selection, copyRoot, timeoutFor, log, isolation, compileCache })
+      onClassified({ index, mutant, outcome })
     }
   }
   await Promise.all(copies.slice(0, concurrency).map((copyRoot) => worker(copyRoot)))
-  return results
+  return { stopped: next < entries.length }
 }
 
 /**
@@ -562,19 +951,22 @@ async function classifyMutants({ mutants, equivalent, selection, copies, timeout
  * @param {object} input Classification input.
  * @returns {Promise<object>} Classified mutant.
  */
-async function classifyOne({ mutant, equivalent, selection, copyRoot, timeoutFor, log }) {
-  if (equivalent.has(equivalentKey(mutant))) {
-    log(`equivalent ${mutant.file}:${String(mutant.line)} ${mutant.operator}`)
-    return { ...mutant, status: 'equivalent', durationMs: 0, tests: [] }
-  }
+async function classifyOne({ mutant, selection, copyRoot, timeoutFor, log, isolation, compileCache }) {
   const tests = testsForMutant(selection, mutant)
   if (tests.length === 0) {
     log(`survived   ${mutant.file}:${String(mutant.line)} ${mutant.operator} (no test executes this line)`)
     return { ...mutant, status: 'survived', durationMs: 0, tests: [] }
   }
-  const { status, durationMs } = await runMutant({ copyRoot, mutant, testFiles: tests, timeoutMs: timeoutFor(mutant) })
+  const { status, durationMs } = await runMutant({
+    copyRoot,
+    mutant,
+    testFiles: tests,
+    timeoutMs: timeoutFor(mutant),
+    isolation,
+    compileCache,
+  })
   log(`${status.padEnd(10)} ${mutant.file}:${String(mutant.line)} ${mutant.operator} ${String(durationMs)}ms`)
-  return { ...mutant, status, durationMs, tests }
+  return { ...mutant, status, durationMs, tests, killer: status === 'killed' && tests.length === 1 ? tests[0] : null }
 }
 
 /**
@@ -607,7 +999,11 @@ function ledgerMutant(mutant) {
     endColumn: mutant.endColumn,
     operator: mutant.operator,
     fingerprint: mutant.fingerprint,
+    ordinal: mutant.ordinal,
     status: mutant.status,
+    source: mutant.source ?? 'run',
+    ...(mutant.resumed === true ? { resumed: true } : {}),
+    ...(mutant.killer === undefined || mutant.killer === null ? {} : { killer: mutant.killer }),
     ...(mutant.recheckedFrom === undefined ? {} : { recheckedFrom: mutant.recheckedFrom }),
     durationMs: mutant.durationMs,
     tests: mutant.tests,

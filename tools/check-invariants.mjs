@@ -51,6 +51,9 @@ import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } 
 import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
 import { baselineProblems as mutationBaselineProblems } from '../scripts/evidence/mutation/baseline.mjs'
 import { mutationSelfTestCases } from '../scripts/evidence/mutation/self-test.mjs'
+import { collectMutants } from '../scripts/evidence/mutation/operators.mjs'
+import { filesMatching } from '../scripts/evidence/mutation/project.mjs'
+import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/evidence/mutation/shards.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -331,10 +334,38 @@ function unnamedAggregateProblems(mentioned) {
   return problems
 }
 
+/**
+ * Prove the shard planner partitions the real mutation scope exactly once.
+ *
+ * A runtime shard plan is gitignored and depends on the previous ledger, so
+ * `npm run check` cannot read "the" plan. It can prove the planner's contract on
+ * the committed scope: every generated mutant lands in exactly one shard, and a
+ * forced heavy file is split instead of loading one shard with all of it.
+ *
+ * @returns {string[]} One message per violation.
+ */
+function mutationShardProblems() {
+  const patterns = ['src/domains/**', 'src/store/**']
+  const files = filesMatching(root, patterns).filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'))
+  const perFile = files.map((file) => [file, collectMutants({ file, source: readFileSync(join(root, file), 'utf8') })])
+  const mutants = assignOrdinals(perFile.flatMap(([, fileMutants]) => fileMutants))
+  if (mutants.length === 0) return ['mutation scope is empty; the shard check needs at least one mutant']
+  const scope = { files: patterns, tests: ['tests/**'] }
+  const equal = buildShardPlan({ mutants, shards: 4, scope, sha: 'check', previousLedger: null, now: new Date(0) })
+  const [heavyFile] = perFile.reduce((best, row) => (row[1].length > best[1].length ? row : best))
+  const durations = Object.fromEntries(files.map((file) => [file, file === heavyFile ? 10_000_000 : 1]))
+  const forced = buildShardPlan({ mutants, shards: 4, durations, scope, sha: 'check', previousLedger: null, now: new Date(0) })
+  return [
+    ...validateShardPlan({ plan: equal, mutants }),
+    ...validateShardPlan({ plan: forced, mutants }),
+  ]
+}
+
 function projectRuleErrors(config) {
   const errors = transcriptSnapshotErrors()
   errors.push(...coverageFloorDebtProblems(root))
   errors.push(...mutationBaselineProblems({ path: resolve(root, 'tools/mutation-baseline.json'), root }))
+  errors.push(...mutationShardProblems())
   errors.push(...mutationSwitchProblems())
   errors.push(...gateEvidenceProblems(config.surfaces))
   errors.push(...gatesDocProblems(read('docs/testing.md')))

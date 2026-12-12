@@ -332,11 +332,23 @@ export function floorsFromLedger({ baseline, ledger }) {
   return { floors: sorted, changes, problems: [] }
 }
 
-/** Why one ledger cannot set floors. */
+/**
+ * Why one ledger cannot set floors: it must be a complete, cold, full-scope
+ * run. A cached verdict is refused because a floor is the one number that must
+ * come from an executed run; a shard ledger is refused because the merged
+ * ledger is the unit the floors describe.
+ *
+ * @param {object} ledger Run ledger.
+ * @returns {string[]} One message per reason.
+ */
 function ledgerFloorProblems(ledger) {
   if (!isObject(ledger) || !isObject(ledger.perFile) || !Array.isArray(ledger.mutants)) return ['the ledger needs perFile and mutants']
   const problems = []
   if (ledger.mode !== 'files') problems.push('a changed-line ledger scores only the changed lines; set floors from a full-scope run')
+  if (ledger.complete === false) problems.push('a partial ledger (complete: false) cannot set floors')
+  if (typeof ledger.shard?.index === 'number') problems.push('a shard ledger is not a full run; merge the shards first')
+  const cached = ledger.mutants.filter((mutant) => mutant.source === 'cache').length
+  if (cached > 0) problems.push(`${String(cached)} mutant(s) came from the cache; a floor needs a cold full run (--no-cache-read)`)
   const unchecked = ledger.mutants.filter((mutant) => mutant.status === 'timeout' && mutant.recheckedFrom === undefined).length
   if (unchecked > 0) problems.push(`${String(unchecked)} timeout(s) were not rechecked; rerun without --no-recheck`)
   return problems

@@ -449,11 +449,11 @@ test('summarizeMutants removes equivalents from the denominator and keeps timeou
     { file: 'src/a.ts', status: 'equivalent', durationMs: 0 },
     { file: 'src/b.ts', status: 'invalid', durationMs: 0 },
   ])
-  assert.deepEqual(summary, { mutants: 4, killed: 1, survived: 0, equivalent: 1, timeout: 1, invalid: 1, rechecked: 1, durationMs: 0, mutantDurationMs: 5, score: 66.7 })
+  assert.deepEqual(summary, { mutants: 4, killed: 1, survived: 0, equivalent: 1, timeout: 1, invalid: 1, rechecked: 1, executed: 2, cacheHits: 0, resumed: 0, durationMs: 0, mutantDurationMs: 5, score: 66.7 })
   assert.equal(perFile['src/a.ts'].score, 100)
   assert.equal(perFile['src/b.ts'].score, 0)
   assert.deepEqual(engine.summarizeMutants([]).summary, {
-    mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, durationMs: 0, mutantDurationMs: 0, score: 100,
+    mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, executed: 0, cacheHits: 0, resumed: 0, durationMs: 0, mutantDurationMs: 0, score: 100,
   })
 })
 
@@ -473,35 +473,39 @@ test('testsForMutant prefers the exact line, then the statement, then the file',
   assert.equal(engine.baselineForMutant({}, { file: 'src/a.ts', line: 1 }), 0)
 })
 
-test('the selection cache rebuilds once, then hits, and ignores a malformed cache file', () => {
+test('the per-test selection cache rebuilds once, then hits, and ignores a malformed entry', () => {
   const root = makeProject({
     'src/a.ts': 'export const a = 1\n',
     'tests/a.test.mjs': testFile("test('a', async () => { const { a } = await import('../src/a.ts'); assert.equal(a, 1) })"),
   })
-  const cachePath = join(root, '.cache', 'selection.json')
+  const cacheDir = join(root, '.cache')
   try {
-    const first = project.buildSelection({
+    const options = {
       root,
       sourceFiles: ['src/a.ts'],
       testFiles: ['tests/a.test.mjs'],
       candidates: { 'src/a.ts': ['tests/a.test.mjs'] },
-      cachePath,
-    })
+      cacheDir,
+    }
+    const first = project.buildSelection(options)
     assert.equal(first.cacheHit, false)
     assert.deepEqual(first.selection, { 'src/a.ts': ['tests/a.test.mjs'] })
     assert.deepEqual(first.lineSelection['src/a.ts']['1'], ['tests/a.test.mjs'])
-    const second = project.buildSelection({
-      root,
-      sourceFiles: ['src/a.ts'],
-      testFiles: ['tests/a.test.mjs'],
-      candidates: { 'src/a.ts': ['tests/a.test.mjs'] },
-      cachePath,
-    })
+    const second = project.buildSelection(options)
     assert.equal(second.cacheHit, true)
-    writeFileSync(cachePath, 'not json')
-    const rebuilt = project.buildSelection({ root, sourceFiles: [], testFiles: [], candidates: {}, cachePath })
+    assert.equal(second.hits, 1)
+    const key = project.selectionKey({
+      nodeVersion: process.version,
+      closureHash: project.testClosureHash(root, 'tests/a.test.mjs'),
+      inputsHash: project.inputsDigest(root, { raw: null, files: [] }),
+    })
+    writeFileSync(join(cacheDir, 'selection', `${key}.json`), 'not json')
+    const rebuilt = project.buildSelection(options)
     assert.equal(rebuilt.cacheHit, false)
-    assert.deepEqual(rebuilt.selection, {})
+    assert.deepEqual(rebuilt.selection, { 'src/a.ts': ['tests/a.test.mjs'] })
+    const empty = project.buildSelection({ root, sourceFiles: [], testFiles: [], candidates: {}, cacheDir })
+    assert.equal(empty.cacheHit, false)
+    assert.deepEqual(empty.selection, {})
   } finally {
     removeProject(root)
   }
@@ -540,7 +544,7 @@ test('an asserting test kills every mutant of a small module', async () => {
     'tests/classify.test.mjs': testFile("test('classifies', async () => { const { classify } = await import('../src/classify.ts'); assert.equal(classify(1), 'positive'); assert.equal(classify(0), 'other'); assert.equal(classify(-1), 'other') })"),
   })
   try {
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
     assert.equal(result.exitCode, 0)
     assert.ok(result.ledger.summary.mutants > 0)
     assert.equal(result.ledger.summary.survived, 0)
@@ -548,7 +552,7 @@ test('an asserting test kills every mutant of a small module', async () => {
     assert.equal(result.ledger.mode, 'files')
     assert.ok(result.ledger.mutants.every((mutant) => mutant.tests.length > 0))
     assert.ok(result.ledgerPath !== null && existsSync(result.ledgerPath))
-    assert.equal(JSON.parse(readFileSync(result.ledgerPath, 'utf8')).formatVersion, 1)
+    assert.equal(JSON.parse(readFileSync(result.ledgerPath, 'utf8')).formatVersion, 2)
   } finally {
     removeProject(root)
   }
@@ -560,7 +564,7 @@ test('a test that only calls the module leaves mutants alive and the floor rejec
     'tests/classify.test.mjs': testFile("test('calls only', async () => { const { classify } = await import('../src/classify.ts'); classify(1); classify(-1) })"),
   })
   try {
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
     assert.ok(result.ledger.summary.survived > 0)
     assert.equal(result.ledger.summary.killed, 0)
     const floorFile = {
@@ -572,7 +576,7 @@ test('a test that only calls the module leaves mutants alive and the floor rejec
       invariantOwnerFiles: [],
     }
     writeFileSync(join(root, 'tools', 'mutation-baseline.json'), JSON.stringify(floorFile))
-    const gated = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
+    const gated = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
     assert.equal(gated.exitCode, 1)
     assert.equal(gated.problems.length, 1)
     assert.ok(gated.problems[0].includes('below the floor 100'))
@@ -587,14 +591,14 @@ test('a mutant that loops forever is reported as a timeout, not as a survivor', 
     'tests/count.test.mjs': testFile("test('counts', async () => { const { countDown } = await import('../src/count.ts'); assert.equal(countDown(3), 0) })"),
   })
   try {
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 400 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 400 })
     assert.ok(result.ledger.summary.timeout > 0)
     const timeouts = result.ledger.mutants.filter((mutant) => mutant.status === 'timeout')
     assert.ok(timeouts.length > 0)
     // A hang survives the recheck as a timeout and says it was rechecked.
     assert.ok(timeouts.every((mutant) => mutant.recheckedFrom === 'timeout'))
     assert.equal(result.ledger.summary.rechecked, result.ledger.mutants.filter((mutant) => mutant.recheckedFrom !== undefined).length)
-    const unchecked = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 400, recheckTimeouts: false })
+    const unchecked = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 400, recheckTimeouts: false })
     assert.ok(unchecked.ledger.summary.timeout > 0)
     assert.equal(unchecked.ledger.summary.rechecked, 0)
     assert.ok(unchecked.ledger.mutants.every((mutant) => mutant.recheckedFrom === undefined))
@@ -611,7 +615,7 @@ test('a timeout caused by a too-short first pass is rechecked into its real stat
   try {
     // 1 ms cannot even start `node --test`, so the first pass times out every
     // mutant; the recheck gets a real timeout and must find the true status.
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 1, recheckTimeoutMs: 30_000 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 1, recheckTimeoutMs: 30_000 })
     assert.ok(result.ledger.mutants.length > 0)
     assert.equal(result.ledger.summary.timeout, 0)
     assert.equal(result.ledger.summary.rechecked, result.ledger.mutants.length)
@@ -640,7 +644,7 @@ test('registered equivalents are skipped and a stale registration is reported', 
       floorExceptions: [],
       invariantOwnerFiles: [],
     }))
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
     assert.equal(result.ledger.summary.equivalent, 1)
     assert.equal(result.ledger.staleEquivalent.length, 1)
     assert.equal(result.ledger.staleEquivalent[0].fingerprint, 'aaaaaaaaaaaaaaaa')
@@ -652,14 +656,14 @@ test('registered equivalents are skipped and a stale registration is reported', 
 test('an empty scope writes a zero ledger and succeeds without a copy', async () => {
   const root = makeProject({ 'src/classify.ts': 'export const a = 1\n' })
   try {
-    const result = await engine.runMutation({ root, filePatterns: ['lib/**'], testPatterns: ['tests/**'] })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['lib/**'], testPatterns: ['tests/**'] })
     assert.equal(result.exitCode, 0)
     assert.deepEqual(result.ledger.summary, {
-      mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, durationMs: result.ledger.summary.durationMs, mutantDurationMs: 0, score: 100,
+      mutants: 0, killed: 0, survived: 0, equivalent: 0, timeout: 0, invalid: 0, rechecked: 0, executed: 0, cacheHits: 0, resumed: 0, durationMs: result.ledger.summary.durationMs, mutantDurationMs: 0, score: 100,
     })
     assert.deepEqual(result.ledger.perFile, {})
     assert.equal(result.ledger.selectionCacheHit, false)
-    const noLedger = await engine.runMutation({ root, filePatterns: ['lib/**'], testPatterns: ['tests/**'], writeLedger: false })
+    const noLedger = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['lib/**'], testPatterns: ['tests/**'], writeLedger: false })
     assert.equal(noLedger.ledgerPath, null)
   } finally {
     removeProject(root)
@@ -684,7 +688,7 @@ test('changed-line mode mutates only the lines a base ref changed', async () => 
     assert.equal(git(root, 'add', '.').status, 0)
     assert.equal(git(root, 'commit', '-m', 'base').status, 0)
     writeFileSync(join(root, 'src', 'classify.ts'), "export function positive(value: number): boolean {\n  return value >= 0\n}\n\nexport function negative(value: number): boolean {\n  return value < 0\n}\n")
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
     assert.equal(result.ledger.mode, 'base')
     assert.equal(result.ledger.base, 'HEAD')
     assert.ok(result.ledger.summary.mutants > 0)
@@ -714,10 +718,10 @@ test('a changed-line run refuses a floor lowered against the base baseline', asy
     git(root, 'config', 'user.name', 'guard')
     assert.equal(git(root, 'add', '.').status, 0)
     assert.equal(git(root, 'commit', '-m', 'base').status, 0)
-    const unchanged = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
+    const unchanged = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
     assert.deepEqual(unchanged.problems, [])
     writeFileSync(join(root, 'tools', 'mutation-baseline.json'), floors(80, 8))
-    const lowered = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
+    const lowered = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], base: 'HEAD', timeoutMs: 5000 })
     assert.deepEqual(lowered.problems, ['src/classify.ts: the floor was lowered from 90 to 80 without a structured floorException'])
     assert.equal(lowered.exitCode, 1)
     assert.equal(project.gitShowText({ cwd: root, ref: 'HEAD', path: 'tools/missing.json' }), null)
@@ -741,7 +745,7 @@ test('the CLI help, a normal run, a floor failure, a stale registration, and an 
   try {
     const jsonPath = join(root, 'runs', 'mutation.json')
     lines.length = 0
-    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**', '--json', jsonPath], io), 0)
+    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**', '--cache-dir', join(root, '.cache'), '--json', jsonPath], io), 0)
     assert.ok(existsSync(jsonPath))
     assert.ok(lines.some((line) => line.startsWith('PASS test:mutation:')))
     assert.ok(lines.some((line) => line.includes('src/classify.ts')))
@@ -757,7 +761,7 @@ test('the CLI help, a normal run, a floor failure, a stale registration, and an 
     }))
     lines.length = 0
     errors.length = 0
-    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**'], io), 1)
+    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**', '--cache-dir', join(root, '.cache')], io), 1)
     assert.ok(errors.some((line) => line.includes('below the floor 100')))
 
     writeFileSync(join(root, 'tools', 'mutation-baseline.json'), JSON.stringify({
@@ -769,12 +773,12 @@ test('the CLI help, a normal run, a floor failure, a stale registration, and an 
       invariantOwnerFiles: [],
     }))
     lines.length = 0
-    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**'], io), 0)
+    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**', '--cache-dir', join(root, '.cache')], io), 0)
     assert.ok(lines.some((line) => line.startsWith('NOTE 1 registered equivalent')))
 
     writeFileSync(join(root, 'tools', 'mutation-baseline.json'), '{')
     errors.length = 0
-    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**'], io), 1)
+    assert.equal(await cli.main(['--root', root, '--files', 'src/**', '--tests', 'tests/**', '--cache-dir', join(root, '.cache')], io), 1)
     assert.ok(errors.some((line) => line.includes('FAIL test:mutation:') && line.includes('invalid JSON')))
   } finally {
     removeProject(root)
@@ -811,8 +815,9 @@ test('the four self-test counterexamples reproduce on demand', () => {
   assert.equal(selfTest.invariantOwnerGateProbe(), true)
   assert.equal(selfTest.floorRatchetProbe(), true)
   assert.equal(selfTest.equivalentCategoryProbe(), true)
+  assert.equal(selfTest.shardPartitionProbe(), true)
   const cases = selfTest.mutationSelfTestCases()
-  assert.equal(cases.length, 4)
+  assert.equal(cases.length, 5)
   assert.ok(cases.every((entry) => entry.fail() === true))
 })
 
@@ -823,7 +828,7 @@ test('a source file no test imports contributes surviving mutants with no tests'
     'tests/used.test.mjs': testFile("test('used', async () => { const { used } = await import('../src/used.ts'); assert.equal(used(1), true); assert.equal(used(0), false) })"),
   })
   try {
-    const result = await engine.runMutation({ root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
+    const result = await engine.runMutation({ cacheDir: join(root, '.cache'), root, filePatterns: ['src/**'], testPatterns: ['tests/**'], timeoutMs: 5000 })
     const lonely = result.ledger.mutants.filter((mutant) => mutant.file === 'src/lonely.ts')
     assert.ok(lonely.length > 0)
     assert.ok(lonely.every((mutant) => mutant.status === 'survived' && mutant.tests.length === 0))
