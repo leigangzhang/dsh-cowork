@@ -456,6 +456,27 @@ test('listHandoffs orders by createdAt, not by file name', async () => {
   })
 })
 
+test('listHandoffs tie-breaks equal timestamps in locale order, not file-name code-unit order', async () => {
+  await withTempDir(async (repoPath) => {
+    const store = new ProjectStore({ repoPath, clock: clockAt(CREATED_AT), projectId: 'p' })
+    await store.initIndex('session-master')
+    const upper = await store.writeHandoff(
+      handoff({ threadId: 'B', createdAt: '2026-11-05T03:00:07.000Z' }),
+      'B-tie.json',
+    )
+    const lower = await store.writeHandoff(
+      handoff({ threadId: 'a', createdAt: '2026-11-05T03:00:07.000Z' }),
+      'a-tie.json',
+    )
+    const expected = [upper.fileName, lower.fileName].sort((left, right) => left.localeCompare(right))
+    assert.equal(expected[0], lower.fileName, 'this case needs locale and code-unit order to differ')
+
+    const files = await store.listHandoffs()
+
+    assert.deepEqual(files.map((file) => file.fileName), expected)
+  })
+})
+
 test('listHandoffs and readHandoff surface a damaged handoff with its path', async () => {
   await withTempDir(async (repoPath) => {
     const store = new ProjectStore({ repoPath, clock: clockAt(CREATED_AT), projectId: 'p' })

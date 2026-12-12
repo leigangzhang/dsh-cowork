@@ -308,6 +308,62 @@ test('a port that throws synchronously falls back as a port error', async () => 
   assert.match(outcome.modelError, /^port-error: sync boom/)
 })
 
+test('a synchronously throwing port releases the guard timer and abort listener', async () => {
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const outcome = await recommendWithModel({
+      intent: INTENT,
+      candidates: makeCandidates(),
+      config: makeConfig({ timeoutMs: 25 }),
+      port: {
+        run() {
+          throw new Error('sync boom')
+        },
+      },
+    })
+    assert.match(outcome.modelError, /^port-error: sync boom/)
+    // Let both the unref'd abort timer and any guard timer reach their deadline.
+    await new Promise((resolve) => setTimeout(resolve, 125))
+    assert.deepEqual(unhandled, [], 'a late timeout rejection must not escape')
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+test('a completed call releases the ref\'d guard timer', async () => {
+  const timeouts = () => process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout').length
+  const before = timeouts()
+  const outcome = await recommendWithModel({
+    intent: INTENT,
+    candidates: makeCandidates(),
+    config: makeConfig({ timeoutMs: 1000 }),
+    port: recordingPort('{"topicId":"topic-a","confidence":0.8}'),
+  })
+  assert.equal(outcome.action, 'reuse')
+  assert.equal(timeouts(), before, 'the guard timer must not keep the process alive')
+})
+
+test('a non-Error JSON.parse failure keeps String(error) in the detail', async () => {
+  const originalParse = JSON.parse
+  JSON.parse = () => {
+    throw 'not-json'
+  }
+  try {
+    const outcome = await recommendWithModel({
+      intent: INTENT,
+      candidates: makeCandidates(),
+      config: makeConfig({ timeoutMs: 1000 }),
+      port: recordingPort('{"topicId":null,"confidence":0.5}'),
+    })
+    assert.equal(outcome.action, 'fallback')
+    assert.match(outcome.modelError, /^bad-json: not-json/)
+  } finally {
+    JSON.parse = originalParse
+  }
+})
+
 test('an abort surfaced as a TimeoutError is reported as a timeout', async () => {
   const port = recordingPort(() => {
     const error = new Error('aborted by the host')

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "updatedAt": "2026-12-11",
+  "updatedAt": "2026-12-12",
   "floors": {
     "src/domains/isolation/checkout-teardown.ts": {
       "score": 100,
@@ -63,14 +63,14 @@
       "killed": 49
     },
     "src/store/artifact-schema.ts": {
-      "score": 94.7,
+      "score": 100,
       "mutants": 245,
-      "killed": 232
+      "killed": 245
     },
     "src/store/artifact-store.ts": {
-      "score": 89.7,
-      "mutants": 184,
-      "killed": 165
+      "score": 100,
+      "mutants": 182,
+      "killed": 182
     },
     "src/store/atomic-json.ts": {
       "score": 91.7,
@@ -78,9 +78,9 @@
       "killed": 11
     },
     "src/store/inbox.ts": {
-      "score": 89.6,
+      "score": 100,
       "mutants": 48,
-      "killed": 43
+      "killed": 48
     },
     "src/store/migration.ts": {
       "score": 100,
@@ -188,7 +188,7 @@
       "category": "redundant-guard",
       "reason": "push() already rejects the empty token (routing.ts:188) and ascii is already \"\", so the deleted guard body adds nothing",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "push() stops rejecting an empty token, or cut() starts receiving a non-positive limit"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -197,7 +197,7 @@
       "category": "redundant-guard",
       "reason": "push() already rejects the empty token (routing.ts:188) and ascii is already \"\", so the forced branch adds nothing",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "push() stops rejecting an empty token, or cut() starts receiving a non-positive limit"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -206,7 +206,7 @@
       "category": "redundant-guard",
       "reason": "with cjk === \"\" the bigram loop (routing.ts:203) runs zero iterations and push(\"\") is rejected at routing.ts:188",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the bigram loop starts running for an empty cjk string, or push() stops rejecting an empty token"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -215,7 +215,7 @@
       "category": "redundant-guard",
       "reason": "with cjk === \"\" the bigram loop (routing.ts:203) runs zero iterations and push(\"\") is rejected at routing.ts:188",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the bigram loop starts running for an empty cjk string, or push() stops rejecting an empty token"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -224,7 +224,7 @@
       "category": "semantic-identity",
       "reason": "the extra loop step reads charCodeAt(length) as NaN, flushes two empty buffers, and pushes nothing",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the loop bound changes so the extra step reads a real character instead of NaN, or the empty flush starts pushing a token"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -233,7 +233,7 @@
       "category": "unreachable-branch",
       "reason": "the store write path rejects a duplicate threadId (project-store.ts:545), so a routing input never carries two topics with the same id",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the store write path stops rejecting duplicate thread ids"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -242,7 +242,7 @@
       "category": "unreachable-branch",
       "reason": "the store write path rejects a duplicate threadId (project-store.ts:545), so the equal-id branch is never entered",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the store write path stops rejecting duplicate thread ids"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -251,7 +251,7 @@
       "category": "unreachable-branch",
       "reason": "the store write path rejects a duplicate threadId (project-store.ts:545), so topic ids compared here are never equal",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the store write path stops rejecting duplicate thread ids"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -260,7 +260,7 @@
       "category": "semantic-identity",
       "reason": "with room <= 0 the loop first check (routing.ts:480) breaks before any alias is added, so the function returns the same topic",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the alias loop starts with a non-positive room and its first check stops breaking"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -269,7 +269,7 @@
       "category": "semantic-identity",
       "reason": "with room <= 0 the loop first check (routing.ts:480) breaks before any alias is added, so the function returns the same topic",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the alias loop starts with a non-positive room and its first check stops breaking"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -278,7 +278,7 @@
       "category": "semantic-identity",
       "reason": "at room === 0 the loop first check (routing.ts:480) breaks before any alias is added, so the function returns the same topic",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the alias loop starts with a non-positive room and its first check stops breaking"
     },
     {
       "file": "src/domains/routing/routing.ts",
@@ -287,7 +287,7 @@
       "category": "semantic-identity",
       "reason": "tokenize() never returns the same token twice, so skipping known.add(token) cannot let a duplicate through inside one correction",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "tokenize() starts returning the same token twice"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -296,7 +296,7 @@
       "category": "unreachable-branch",
       "reason": "both helpers receive only Error instances from realpathSync, rmSync and the execFile callback, so the non-Error String branch is never taken",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "realpathSync, rmSync, or the execFile callback starts passing a non-Error value into the helper"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -305,7 +305,7 @@
       "category": "semantic-identity",
       "reason": "a missing checkout resolves through canonicalPath() to resolve(join(rootPath, id)); the validated target id (checkout.ts:276) keeps that path under rootPath, so the guarded check cannot fail",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the validated target id stops keeping the canonical path under rootPath, or a missing checkout stops resolving to resolve(join(rootPath, id))"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -314,7 +314,7 @@
       "category": "unreachable-branch",
       "reason": "execFile calls back with a non-null Error object, and an object without a numeric code falls through to the same 1",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the execFile callback starts reporting failure with a null error or a non-numeric code"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -323,7 +323,7 @@
       "category": "unreachable-branch",
       "reason": "the execFile callback error is always a non-null object, so the || spelling only differs for values the callback never produces",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the execFile callback can pass a null error together with a non-zero code"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -332,7 +332,7 @@
       "category": "unreachable-branch",
       "reason": "the execFile callback error is always a non-null object, so the || spelling only differs for values the callback never produces",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the execFile callback can pass a null error together with a non-zero code"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -341,7 +341,7 @@
       "category": "semantic-identity",
       "reason": "with encoding utf8 execFile always supplies a string stdout and stderr on success, so the ?? \"\" fallback is never needed",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "execFile stops being called with encoding utf8, or a successful call can return undefined stdout"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -350,7 +350,7 @@
       "category": "semantic-identity",
       "reason": "with encoding utf8 execFile always supplies a string stderr on success, so the ?? \"\" fallback is never needed",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "execFile stops being called with encoding utf8, or a successful call can return undefined stderr"
     },
     {
       "file": "src/domains/isolation/checkout.ts",
@@ -359,7 +359,7 @@
       "category": "semantic-identity",
       "reason": "with encoding utf8 stdout is a string on the failure path too, so the typeof guard and its empty fallback agree",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the failure path can return a non-string stdout under encoding utf8"
     },
     {
       "file": "src/domains/isolation/work-item.ts",
@@ -368,7 +368,7 @@
       "category": "semantic-identity",
       "reason": "cut() is called only with the positive WORK_ITEM_VIEW_* caps (work-item.ts:206-209), and at limit 0 both spellings return the empty string",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "cut() starts being called with 0 or a negative limit (WORK_ITEM_VIEW_* caps stop being positive)"
     },
     {
       "file": "src/domains/isolation/work-item.ts",
@@ -377,7 +377,7 @@
       "category": "semantic-identity",
       "reason": "cut() is called only with the positive WORK_ITEM_VIEW_* caps, and at limit 0 the slice branch returns the empty string the deleted guard returns",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "cut() starts being called with 0 or a negative limit (WORK_ITEM_VIEW_* caps stop being positive)"
     },
     {
       "file": "src/domains/isolation/work-item.ts",
@@ -386,7 +386,7 @@
       "category": "semantic-identity",
       "reason": "cut() is called only with the positive WORK_ITEM_VIEW_* caps; at limit 0 the < and <= spellings both return the empty string",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "cut() starts being called with 0 or a negative limit (WORK_ITEM_VIEW_* caps stop being positive)"
     },
     {
       "file": "src/domains/isolation/work-item.ts",
@@ -395,7 +395,7 @@
       "category": "semantic-identity",
       "reason": "points.slice(0, limit) returns the whole text when points.length <= limit",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "trimPoints starts being called with limit > points.length, or slice stops returning the whole text there"
     },
     {
       "file": "src/domains/isolation/work-item.ts",
@@ -404,7 +404,7 @@
       "category": "semantic-identity",
       "reason": "at points.length === limit the slice branch returns the whole text",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the limit-equals-length boundary starts returning a different truncation (slice upper-bound semantics change)"
     },
     {
       "file": "src/store/activity.ts",
@@ -413,7 +413,7 @@
       "category": "semantic-identity",
       "reason": "at points.length === limit both branches return the whole text",
       "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the helper stops being called only with the documented positive limits, or the precondition (unique ids, Error-only throws, utf8 streams) stops holding"
+      "exitWhen": "the activity trim boundary starts returning a different tail when the limit equals points.length"
     },
     {
       "file": "src/domains/review/review-request.ts",
@@ -849,15 +849,6 @@
     },
     {
       "file": "src/store/project-store.ts",
-      "operator": "condition-true",
-      "fingerprint": "b7782050813fd0b0",
-      "category": "semantic-identity",
-      "reason": "listHandoffs and listReviews fill files in .sort()ed file-name order and the tie-break is the same file-name comparison, so returning 0 for equal timestamps keeps that order",
-      "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the file name stops encoding the thread id and the timestamp in a sortable order"
-    },
-    {
-      "file": "src/store/project-store.ts",
       "operator": "condition-false",
       "fingerprint": "d1ce384662837174",
       "category": "semantic-identity",
@@ -936,24 +927,6 @@
       "reason": "a file start path fails the index probe with ENOTDIR on the next iteration and steps to the same parent, so skipping dirname only adds one probe",
       "reviewedBy": "m3c-independent-review",
       "exitWhen": "the walk stops ascending from the start path"
-    },
-    {
-      "file": "src/store/project-store.ts",
-      "operator": "condition-false",
-      "fingerprint": "7c22949e06944930",
-      "category": "redundant-guard",
-      "reason": "an error the guard would rethrow is raised again by readTextIfPresent for the index below the same path (project-store.ts:1237, :1260)",
-      "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the walk can proceed successfully after an uninspectable start path"
-    },
-    {
-      "file": "src/store/project-store.ts",
-      "operator": "delete-guard",
-      "fingerprint": "3de0f1ee23153cb1",
-      "category": "redundant-guard",
-      "reason": "an error the guard would rethrow is raised again by readTextIfPresent for the index below the same path (project-store.ts:1237, :1260)",
-      "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the walk can proceed successfully after an uninspectable start path"
     },
     {
       "file": "src/store/project-store.ts",
@@ -1344,33 +1317,6 @@
     },
     {
       "file": "src/domains/routing/router-model.ts",
-      "operator": "condition-false",
-      "fingerprint": "3ce83af8c120c2ac",
-      "category": "semantic-identity",
-      "reason": "a leftover guard timer can only reject the already-settled race, which is a no-op",
-      "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the call result is awaited without the race keeping a handler"
-    },
-    {
-      "file": "src/domains/routing/router-model.ts",
-      "operator": "equality-negation",
-      "fingerprint": "6709f8c27cbaea9b",
-      "category": "semantic-identity",
-      "reason": "a leftover guard timer can only reject the already-settled race, which is a no-op",
-      "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the call result is awaited without the race keeping a handler"
-    },
-    {
-      "file": "src/domains/routing/router-model.ts",
-      "operator": "delete-call",
-      "fingerprint": "92e01e5c5aa1ac86",
-      "category": "semantic-identity",
-      "reason": "a leftover abort listener can only reject the already-settled race, and the signal is per call",
-      "reviewedBy": "m3c-independent-review",
-      "exitWhen": "the call result is awaited without the race keeping a handler"
-    },
-    {
-      "file": "src/domains/routing/router-model.ts",
       "operator": "comparison-boundary",
       "fingerprint": "5b3a046ad0b24e62",
       "category": "semantic-identity",
@@ -1450,6 +1396,24 @@
       "kind": "test-debt",
       "reason": "the remaining survivor deletes the explicit fsyncDirectory call that makes a completed write durable across a crash (2026-12-11T12-56-05Z); deleting it changes nothing observable in a running process, and the standard forbids registering crash-only differences as equivalent",
       "exitWhen": "a fault-injectable fs boundary or a crash-recovery assertion observes the directory fsync, or the atomic writer starts providing durability itself",
+      "reviewedBy": "m3c-independent-review"
+    },
+    {
+      "file": "src/store/project-store.ts",
+      "from": 100,
+      "to": 99.4,
+      "kind": "test-debt",
+      "reason": "two survivors delete the fsyncDirectory calls that make the migration backup and the activity stream durable across a crash (2026-12-11T12-56-05Z, project-store.ts:1050 and :1138); deleting them changes nothing observable in a running process, and the standard forbids registering crash-only differences as equivalent",
+      "exitWhen": "a fault-injectable fs boundary or a crash-recovery assertion observes those directory fsyncs, or the store stops owning durability itself",
+      "reviewedBy": "m3c-independent-review"
+    },
+    {
+      "file": "src/domains/routing/router-model.ts",
+      "from": 100,
+      "to": 99.1,
+      "kind": "test-debt",
+      "reason": "one survivor deletes removeAbortListener() in callPort's finally (router-model.ts:307); the listener stays on the per-call AbortSignal, which has no observer after the race settles, so the leak is not observable in-process (2026-12-11T12-56-05Z)",
+      "exitWhen": "callPort exposes its AbortSignal or listener list, or the listener starts producing an observable rejection",
       "reviewedBy": "m3c-independent-review"
     }
   ],
