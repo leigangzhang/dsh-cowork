@@ -115,7 +115,7 @@
       "fingerprint": "0775b0e4805fba06",
       "category": "semantic-identity",
       "reason": "points.slice(0, limit) returns every code point when points.length <= limit, so forcing the slice branch keeps the text",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -124,7 +124,7 @@
       "fingerprint": "1728b9f5b4743a4d",
       "category": "semantic-identity",
       "reason": "every cut() call passes a non-negative limit (500 for a brief or finding line, Math.max(value, 0) for the findings budget), and at limit 0 both spellings return the empty string",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -133,7 +133,7 @@
       "fingerprint": "9e1e0b75521b1498",
       "category": "semantic-identity",
       "reason": "for rel === \"\" the fall-through !rel.startsWith(\"..\") && !isAbsolute(rel) is true, so the deleted guard answer is reproduced",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -142,7 +142,7 @@
       "fingerprint": "9f87664a766586fc",
       "category": "semantic-identity",
       "reason": "for rel === \"\" the fall-through !rel.startsWith(\"..\") && !isAbsolute(rel) is true, so the forced branch answer is reproduced",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -151,7 +151,7 @@
       "fingerprint": "e2e116a3c66e64c1",
       "category": "semantic-identity",
       "reason": "cut() is called only with non-negative limits, and at limit 0 the slice branch returns the empty string the deleted guard returns",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -160,7 +160,7 @@
       "fingerprint": "f65672627f8845b2",
       "category": "unreachable-branch",
       "reason": "a malformed verification row always appends an error, and every caller discards the returned rows when errors is non-empty (review-request.ts:721, :824), so a pushed row is never read on a refusal",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -169,7 +169,7 @@
       "fingerprint": "f680acac1ea66943",
       "category": "semantic-identity",
       "reason": "cut() is called only with non-negative limits; at limit 0 the < spelling and the <= spelling both return the empty string",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -178,7 +178,7 @@
       "fingerprint": "fcf757fb9be46ac0",
       "category": "semantic-identity",
       "reason": "at points.length === limit the slice branch returns the whole text, the same value the ternary true branch returns",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the truncation helper or the verification refusal stops short-circuiting on the first error"
     },
     {
@@ -187,7 +187,7 @@
       "fingerprint": "241ff9dfaca6359d",
       "category": "redundant-guard",
       "reason": "push() already rejects the empty token (routing.ts:188) and ascii is already \"\", so the deleted guard body adds nothing",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "push() stops rejecting an empty token, or cut() starts receiving a non-positive limit"
     },
     {
@@ -196,7 +196,7 @@
       "fingerprint": "1aa4344c99c9dce1",
       "category": "redundant-guard",
       "reason": "push() already rejects the empty token (routing.ts:188) and ascii is already \"\", so the forced branch adds nothing",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "push() stops rejecting an empty token, or cut() starts receiving a non-positive limit"
     },
     {
@@ -205,7 +205,7 @@
       "fingerprint": "9a4f42a718c49dfd",
       "category": "redundant-guard",
       "reason": "with cjk === \"\" the bigram loop (routing.ts:203) runs zero iterations and push(\"\") is rejected at routing.ts:188",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the bigram loop starts running for an empty cjk string, or push() stops rejecting an empty token"
     },
     {
@@ -214,7 +214,7 @@
       "fingerprint": "fff08bbd784ebce8",
       "category": "redundant-guard",
       "reason": "with cjk === \"\" the bigram loop (routing.ts:203) runs zero iterations and push(\"\") is rejected at routing.ts:188",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the bigram loop starts running for an empty cjk string, or push() stops rejecting an empty token"
     },
     {
@@ -223,7 +223,7 @@
       "fingerprint": "05f859bcf6d5b3b7",
       "category": "semantic-identity",
       "reason": "the extra loop step reads charCodeAt(length) as NaN, flushes two empty buffers, and pushes nothing",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the loop bound changes so the extra step reads a real character instead of NaN, or the empty flush starts pushing a token"
     },
     {
@@ -232,7 +232,7 @@
       "fingerprint": "bf5fcbc0542bc4c7",
       "category": "unreachable-branch",
       "reason": "the store write path rejects a duplicate threadId (project-store.ts:545), so a routing input never carries two topics with the same id",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the store write path stops rejecting duplicate thread ids"
     },
     {
@@ -241,7 +241,7 @@
       "fingerprint": "c882ec975a01c029",
       "category": "unreachable-branch",
       "reason": "the store write path rejects a duplicate threadId (project-store.ts:545), so the equal-id branch is never entered",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the store write path stops rejecting duplicate thread ids"
     },
     {
@@ -250,7 +250,7 @@
       "fingerprint": "fac5d7e30ffed50c",
       "category": "unreachable-branch",
       "reason": "the store write path rejects a duplicate threadId (project-store.ts:545), so topic ids compared here are never equal",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the store write path stops rejecting duplicate thread ids"
     },
     {
@@ -259,7 +259,7 @@
       "fingerprint": "5cf5da2af1ea26ed",
       "category": "semantic-identity",
       "reason": "with room <= 0 the loop first check (routing.ts:480) breaks before any alias is added, so the function returns the same topic",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the alias loop starts with a non-positive room and its first check stops breaking"
     },
     {
@@ -268,7 +268,7 @@
       "fingerprint": "c219e832540af669",
       "category": "semantic-identity",
       "reason": "with room <= 0 the loop first check (routing.ts:480) breaks before any alias is added, so the function returns the same topic",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the alias loop starts with a non-positive room and its first check stops breaking"
     },
     {
@@ -277,7 +277,7 @@
       "fingerprint": "a861460cec16b1c0",
       "category": "semantic-identity",
       "reason": "at room === 0 the loop first check (routing.ts:480) breaks before any alias is added, so the function returns the same topic",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the alias loop starts with a non-positive room and its first check stops breaking"
     },
     {
@@ -286,7 +286,7 @@
       "fingerprint": "50f4d095c1eff441",
       "category": "semantic-identity",
       "reason": "tokenize() never returns the same token twice, so skipping known.add(token) cannot let a duplicate through inside one correction",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "tokenize() starts returning the same token twice"
     },
     {
@@ -295,7 +295,7 @@
       "fingerprint": "70aab69f398b9ac1",
       "category": "unreachable-branch",
       "reason": "both helpers receive only Error instances from realpathSync, rmSync and the execFile callback, so the non-Error String branch is never taken",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "realpathSync, rmSync, or the execFile callback starts passing a non-Error value into the helper"
     },
     {
@@ -304,7 +304,7 @@
       "fingerprint": "5316268770e7811e",
       "category": "semantic-identity",
       "reason": "a missing checkout resolves through canonicalPath() to resolve(join(rootPath, id)); the validated target id (checkout.ts:276) keeps that path under rootPath, so the guarded check cannot fail",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the validated target id stops keeping the canonical path under rootPath, or a missing checkout stops resolving to resolve(join(rootPath, id))"
     },
     {
@@ -313,7 +313,7 @@
       "fingerprint": "f399e8d54f1af078",
       "category": "unreachable-branch",
       "reason": "execFile calls back with a non-null Error object, and an object without a numeric code falls through to the same 1",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the execFile callback starts reporting failure with a null error or a non-numeric code"
     },
     {
@@ -322,7 +322,7 @@
       "fingerprint": "1c46a95a000f11e0",
       "category": "unreachable-branch",
       "reason": "the execFile callback error is always a non-null object, so the || spelling only differs for values the callback never produces",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the execFile callback can pass a null error together with a non-zero code"
     },
     {
@@ -331,7 +331,7 @@
       "fingerprint": "a2bcc4e30549ac76",
       "category": "unreachable-branch",
       "reason": "the execFile callback error is always a non-null object, so the || spelling only differs for values the callback never produces",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the execFile callback can pass a null error together with a non-zero code"
     },
     {
@@ -340,7 +340,7 @@
       "fingerprint": "fd873417706f236e",
       "category": "semantic-identity",
       "reason": "with encoding utf8 execFile always supplies a string stdout and stderr on success, so the ?? \"\" fallback is never needed",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "execFile stops being called with encoding utf8, or a successful call can return undefined stdout"
     },
     {
@@ -349,7 +349,7 @@
       "fingerprint": "a84a224809dcc680",
       "category": "semantic-identity",
       "reason": "with encoding utf8 execFile always supplies a string stderr on success, so the ?? \"\" fallback is never needed",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "execFile stops being called with encoding utf8, or a successful call can return undefined stderr"
     },
     {
@@ -358,7 +358,7 @@
       "fingerprint": "bb0afacb1b3c4df9",
       "category": "semantic-identity",
       "reason": "with encoding utf8 stdout is a string on the failure path too, so the typeof guard and its empty fallback agree",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the failure path can return a non-string stdout under encoding utf8"
     },
     {
@@ -367,7 +367,7 @@
       "fingerprint": "e2e116a3c66e64c1",
       "category": "semantic-identity",
       "reason": "cut() is called only with the positive WORK_ITEM_VIEW_* caps (work-item.ts:206-209), and at limit 0 both spellings return the empty string",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "cut() starts being called with 0 or a negative limit (WORK_ITEM_VIEW_* caps stop being positive)"
     },
     {
@@ -376,7 +376,7 @@
       "fingerprint": "1728b9f5b4743a4d",
       "category": "semantic-identity",
       "reason": "cut() is called only with the positive WORK_ITEM_VIEW_* caps, and at limit 0 the slice branch returns the empty string the deleted guard returns",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "cut() starts being called with 0 or a negative limit (WORK_ITEM_VIEW_* caps stop being positive)"
     },
     {
@@ -385,7 +385,7 @@
       "fingerprint": "f680acac1ea66943",
       "category": "semantic-identity",
       "reason": "cut() is called only with the positive WORK_ITEM_VIEW_* caps; at limit 0 the < and <= spellings both return the empty string",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "cut() starts being called with 0 or a negative limit (WORK_ITEM_VIEW_* caps stop being positive)"
     },
     {
@@ -394,7 +394,7 @@
       "fingerprint": "0775b0e4805fba06",
       "category": "semantic-identity",
       "reason": "points.slice(0, limit) returns the whole text when points.length <= limit",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "trimPoints starts being called with limit > points.length, or slice stops returning the whole text there"
     },
     {
@@ -403,7 +403,7 @@
       "fingerprint": "fcf757fb9be46ac0",
       "category": "semantic-identity",
       "reason": "at points.length === limit the slice branch returns the whole text",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the limit-equals-length boundary starts returning a different truncation (slice upper-bound semantics change)"
     },
     {
@@ -412,7 +412,7 @@
       "fingerprint": "fcf757fb9be46ac0",
       "category": "semantic-identity",
       "reason": "at points.length === limit both branches return the whole text",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the activity trim boundary starts returning a different tail when the limit equals points.length"
     },
     {
@@ -421,7 +421,7 @@
       "fingerprint": "67cf20c6f5d6c36d",
       "category": "unreachable-branch",
       "reason": "the check this mutant widens runs with lines.length === 0 only for the opener, whose template stays far below the 7000+ character budget, so counting one separator cannot change whether it fits",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
     },
     {
@@ -430,7 +430,7 @@
       "fingerprint": "82a8b28b5fdbff80",
       "category": "semantic-identity",
       "reason": "head stays under about 2400 characters (summary is capped at 2000), so REVIEW_MESSAGE_MAX_CHARS - head.length - 2 stays above next.length + 32 for both fixed next templates and min() takes the first operand before and after the mutated second operand",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
     },
     {
@@ -439,7 +439,7 @@
       "fingerprint": "48db158fda46e950",
       "category": "semantic-identity",
       "reason": "head stays under about 2400 characters (summary is capped at 2000), so the mutated second operand of min() remains above next.length + 32 and the reserve is unchanged",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the brief first line grows near the budget, or the message templates grow past the second min() operand"
     },
     {
@@ -448,7 +448,7 @@
       "fingerprint": "c8f1cf7638fb3f96",
       "category": "redundant-guard",
       "reason": "the /^[A-Za-z0-9_-]+$/ character check (request-schema.ts:98) already rejects the empty string",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "isRequestId stops checking the character set, or the id regex starts accepting an empty string"
     },
     {
@@ -457,7 +457,7 @@
       "fingerprint": "30be849a5fcfef4b",
       "category": "semantic-identity",
       "reason": "a covered answer carries a selection or non-empty text, so the inner selectedCount === 0 && !hasText refusal cannot fire for it",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "answerCoversQuestion can return true while selected is empty and the text is blank"
     },
     {
@@ -466,7 +466,7 @@
       "fingerprint": "fab290d8c1b19d4c",
       "category": "unreachable-branch",
       "reason": "actionForStatus returns null for a status outside the enum, so the terminal-action check adds no problem when the guard is forced open",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "actionForStatus starts mapping an unknown status to an action"
     },
     {
@@ -475,7 +475,7 @@
       "fingerprint": "3e54c2b3caf17f94",
       "category": "unreachable-branch",
       "reason": "JSON.parse throws only Error subclasses (SyntaxError), so the forced Error branch reads the same message",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "parseRequestRecordText stops parsing JSON or starts replacing thrown values"
     },
     {
@@ -484,7 +484,7 @@
       "fingerprint": "f226576342822527",
       "category": "semantic-identity",
       "reason": "a resolution property holding undefined serializes away and requestRecordProblems reads it as absent, so both spellings persist the same JSON",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "record persistence keeps undefined properties or a reader distinguishes an own property from a missing one"
     },
     {
@@ -493,7 +493,7 @@
       "fingerprint": "d1ebe68110863c6b",
       "category": "unreachable-branch",
       "reason": "a validated topic record carries authorization as null or an object, never undefined",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the index schema allows a topic record with an absent authorization property"
     },
     {
@@ -502,7 +502,7 @@
       "fingerprint": "4995e2c05550345d",
       "category": "unreachable-branch",
       "reason": "cardOutcomeOf runs only on the non-null card read at authorization-decision.ts:254 and the terminal card at :270, so its null branch is never entered",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a caller passes a null card to cardOutcomeOf"
     },
     {
@@ -511,7 +511,7 @@
       "fingerprint": "0cbc8654f4d438bb",
       "category": "unreachable-branch",
       "reason": "cardOutcomeOf runs only on a non-null card (authorization-decision.ts:254, :270), so the deleted null guard protects no reachable call",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a caller passes a null card to cardOutcomeOf"
     },
     {
@@ -520,7 +520,7 @@
       "fingerprint": "9ffed300cc023647",
       "category": "unreachable-branch",
       "reason": "the cards handed to cardOutcomeOf are non-pending (authorization-decision.ts:258) or terminal from the mutator (:270)",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "settleCardInLock can write a card that keeps status pending"
     },
     {
@@ -529,7 +529,7 @@
       "fingerprint": "dacfcc4934f06734",
       "category": "unreachable-branch",
       "reason": "a card reaches cardOutcomeOf only when it is non-pending (authorization-decision.ts:258) or after the mutator wrote the terminal status (:270)",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "settleCardInLock can write a card that keeps status pending"
     },
     {
@@ -538,7 +538,7 @@
       "fingerprint": "357f159483a27e30",
       "category": "unreachable-branch",
       "reason": "a validated topic record carries authorization as null or an object, never undefined",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the index schema allows a topic record with an absent authorization property"
     },
     {
@@ -547,7 +547,7 @@
       "fingerprint": "4bb7d4f9ce2a7e2b",
       "category": "semantic-identity",
       "reason": "applyResolution treats a null comment exactly like an absent one, so both shapes persist the same resolution and reply",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "applyResolution starts distinguishing a null comment from an absent one"
     },
     {
@@ -556,7 +556,7 @@
       "fingerprint": "4200692a31bf4a99",
       "category": "semantic-identity",
       "reason": "when no prompt was attempted the record was just written by this call, so re-reading returns the same bytes and the extra read is invisible",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the in-lock record and the re-read record can differ when no prompt was attempted"
     },
     {
@@ -565,7 +565,7 @@
       "fingerprint": "277aeb7f309e8cc7",
       "category": "semantic-identity",
       "reason": "when no prompt was attempted the settled card was just written by this call, so re-reading returns the same bytes",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the in-lock settled card and the re-read card can differ when no prompt was attempted"
     },
     {
@@ -574,7 +574,7 @@
       "fingerprint": "4440d1a80032459a",
       "category": "unreachable-branch",
       "reason": "a validated terminal record always carries a non-empty resolutionMessage",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the record schema allows a terminal record without a stored reply"
     },
     {
@@ -583,7 +583,7 @@
       "fingerprint": "0775b0e4805fba06",
       "category": "semantic-identity",
       "reason": "points.slice(0, limit) returns the whole text when points.length <= limit",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "clipText starts appending a cut marker or slicing a different range"
     },
     {
@@ -592,7 +592,7 @@
       "fingerprint": "fcf757fb9be46ac0",
       "category": "semantic-identity",
       "reason": "at points.length === limit the slice branch returns the whole text",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "clipText starts appending a cut marker at the boundary"
     },
     {
@@ -628,7 +628,7 @@
       "fingerprint": "0775b0e4805fba06",
       "category": "semantic-identity",
       "reason": "points.slice(0, limit) returns the whole text when points.length <= limit",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "clip starts appending a cut marker or slicing a different range"
     },
     {
@@ -637,7 +637,7 @@
       "fingerprint": "c502dd2c1f0d2238",
       "category": "semantic-identity",
       "reason": "replacing the middle || with && parses as A || (B && C) || D; the only card this lets through is a non-authorization pending card on the same topic, which then fails cardStillPending under the write lock (authorization-decision.ts:366) and the recordedDecision fallback (:418) raises the same authorization/not-found",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the recovery stops re-checking the card topic under the write lock, or a card can change its topicId between the precheck and the lock"
     },
     {
@@ -646,7 +646,7 @@
       "fingerprint": "4aac059225d08975",
       "category": "semantic-identity",
       "reason": "replacing the last || with && parses as A || B || (C && D); the cards this lets through fail cardStillPending under the write lock (authorization-decision.ts:366) and recordedDecision (:418) raises the same authorization/not-found",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the recovery stops re-checking the card status under the write lock, or a card can revert from a terminal status to pending between the precheck and the lock"
     },
     {
@@ -655,7 +655,7 @@
       "fingerprint": "cf4af3cbb0b8f402",
       "category": "unreachable-branch",
       "reason": "restoreIndex runs only after read assigned snapshot (authorization-decision.ts:397, :408), so target is never null when it is called",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "restoreIndex gains a call site that can run before mutateIndexDocumentUnlocked assigned the snapshot"
     },
     {
@@ -664,7 +664,7 @@
       "fingerprint": "f2a303cc9e2f52df",
       "category": "unreachable-branch",
       "reason": "restoreIndex runs only after read assigned snapshot (authorization-decision.ts:397, :408), so target is never null when it is called",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "restoreIndex gains a call site that can run before mutateIndexDocumentUnlocked assigned the snapshot"
     },
     {
@@ -673,7 +673,7 @@
       "fingerprint": "95a00d2690e06657",
       "category": "unreachable-branch",
       "reason": "replacing the last || with && parses as !applied || (next === null && next.status !== status); an applied write always stores the requested status (request-lifecycle.ts:247-253), so the two spellings enter the conflict branch together",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "RequestStore.update starts returning a null or differently-statused record after an applied mutator"
     },
     {
@@ -682,7 +682,7 @@
       "fingerprint": "4e75cf3e14dc2333",
       "category": "semantic-identity",
       "reason": "the false branch calls resolutionPrompt, which itself falls back to record.resolutionMessage ?? resolutionMessage(status) when resolution is undefined (request-schema.ts:617)",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "resolutionPrompt stops falling back for a record without a resolution block"
     },
     {
@@ -691,7 +691,7 @@
       "fingerprint": "ff3afa7fd040d65b",
       "category": "unreachable-branch",
       "reason": "attemptDelivery returns a non-null error string whenever delivered is false",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "attemptDelivery can report delivered: false with a null error"
     },
     {
@@ -700,7 +700,7 @@
       "fingerprint": "27fdf85b5dbb77d9",
       "category": "semantic-identity",
       "reason": "truncateSummary returns \"\" for a non-string (panel/api-contract.ts:563), so removing the ?? \"\" fallback yields the same summary",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "truncateSummary starts stringifying its argument instead of returning '' for a non-string"
     },
     {
@@ -709,7 +709,7 @@
       "fingerprint": "e0d7664b16eff66e",
       "category": "unreachable-branch",
       "reason": "answerProblems requires an answer for every question on build and parse, so a validated record always has a byQuestion entry for each question",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a validated record can carry an answers list that omits a question"
     },
     {
@@ -718,7 +718,7 @@
       "fingerprint": "ab4afd698837d844",
       "category": "unreachable-branch",
       "reason": "answerProblems requires an answer for every question on build and parse, so the byQuestion lookup always finds an entry",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a validated record can carry an answers list that omits a question"
     },
     {
@@ -727,7 +727,7 @@
       "fingerprint": "dcbf8d7e523e201e",
       "category": "unreachable-branch",
       "reason": "answerProblems rejects a selected id that no option names, so the option label lookup never misses",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a resolution message can be built from answers that name an option the question does not carry"
     },
     {
@@ -736,7 +736,7 @@
       "fingerprint": "7384b81a92a76e6d",
       "category": "unreachable-branch",
       "reason": "an answer with neither a selection nor free text is refused by answerProblems before a record can be built, so pieces is never empty here",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an answer that covers no question can reach answerSummaryOf"
     },
     {
@@ -745,7 +745,7 @@
       "fingerprint": "ff29105cb4a9b2b6",
       "category": "unreachable-branch",
       "reason": "an answer with neither a selection nor free text is refused by answerProblems, so pieces.length is never 0 here",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an answer that covers no question can reach answerSummaryOf"
     },
     {
@@ -754,7 +754,7 @@
       "fingerprint": "2b0b2e9cc3537929",
       "category": "semantic-identity",
       "reason": "with extras empty the false branch appends [].join(\"；\") = \"\", so both branches return the headline",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the empty-extras branch starts adding punctuation or a separator on its own"
     },
     {
@@ -763,7 +763,7 @@
       "fingerprint": "c2f8546907c71573",
       "category": "semantic-identity",
       "reason": "with no answers the forced assignment stores undefined, which serializes away and reads back as undefined, so the persisted resolution block is unchanged",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "resolution persistence keeps an own answers property holding undefined, or a reader distinguishes it from a missing one"
     },
     {
@@ -772,7 +772,7 @@
       "fingerprint": "62aca44768ea60b6",
       "category": "semantic-identity",
       "reason": "applyResolution treats a null comment exactly like an omitted one, so the omitted spread and the null spread write the same record",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a non-string comment starts distinguishing an explicit null from an absent value"
     },
     {
@@ -781,7 +781,7 @@
       "fingerprint": "7769d29234b5d450",
       "category": "unreachable-branch",
       "reason": "migrateV1ToV2 throws only MigrationError for a document that passed projectIndexV1Problems, so the rethrow guard never sees another error",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "migrateV1ToV2 starts throwing a non-MigrationError for a validated v1 document"
     },
     {
@@ -790,7 +790,7 @@
       "fingerprint": "72c359c1d4157d3c",
       "category": "unreachable-branch",
       "reason": "migrateV1ToV2 throws only MigrationError for a validated v1 document, so the forced-false guard changes no outcome",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "migrateV1ToV2 starts throwing a non-MigrationError for a validated v1 document"
     },
     {
@@ -799,7 +799,7 @@
       "fingerprint": "49f3d6bfb758d8fb",
       "category": "semantic-identity",
       "reason": "withProjectLock (atomic-json.ts:69) and writeFileAtomic create the missing project directory, so every ensureProjectDir call repeats an existing directory",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
     },
     {
@@ -808,7 +808,7 @@
       "fingerprint": "c7b44b58dfe3d9c2",
       "category": "semantic-identity",
       "reason": "re-binding to the already recorded master writes the same document bytes, so skipping the write is only an optimization",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the write path starts changing a field the shortcut skips"
     },
     {
@@ -817,7 +817,7 @@
       "fingerprint": "8d85519735a22497",
       "category": "semantic-identity",
       "reason": "rebinding the same masterSessionId produces the same document, so the early return and the write agree",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the write path starts changing a field the shortcut skips"
     },
     {
@@ -826,7 +826,7 @@
       "fingerprint": "f1dee608d0ac80ce",
       "category": "semantic-identity",
       "reason": "normalizeProjectIndexV2 fills an omitted review field with null before the document is written or compared",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the v2 schema starts keeping an omitted review field undefined"
     },
     {
@@ -835,7 +835,7 @@
       "fingerprint": "3eefed5335da4ec6",
       "category": "semantic-identity",
       "reason": "normalizeProjectIndexV2 fills an omitted review field with null before the document is written or compared",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the v2 schema starts keeping an omitted review field undefined"
     },
     {
@@ -844,7 +844,7 @@
       "fingerprint": "4e53b12f2678bccb",
       "category": "semantic-identity",
       "reason": "normalizeProjectIndexV2 fills an omitted review field with null before the document is written or compared",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the v2 schema starts keeping an omitted review field undefined"
     },
     {
@@ -853,7 +853,7 @@
       "fingerprint": "d1ce384662837174",
       "category": "semantic-identity",
       "reason": "resolve(repoPath, filePath) returns an absolute filePath unchanged, so forcing the resolve branch keeps the same target",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "path resolution starts rebasing absolute paths"
     },
     {
@@ -862,7 +862,7 @@
       "fingerprint": "d2bd3f118508ccfd",
       "category": "semantic-identity",
       "reason": "writeJsonAtomic creates the missing reviews directory for the record path, so the explicit mkdir repeats it",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
     },
     {
@@ -871,7 +871,7 @@
       "fingerprint": "c749f984ca92913c",
       "category": "semantic-identity",
       "reason": "ensureProjectDir duplicates the parent creation that withProjectLock and the atomic writers perform",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the lock or the atomic writer stops creating the missing parent directory"
     },
     {
@@ -880,7 +880,7 @@
       "fingerprint": "e97192204ecce305",
       "category": "unreachable-branch",
       "reason": "migrateV1ToV2 emits at most one pending archive per topic (migration.ts:265), so a failure topicId already identifies the same entry",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "one topic can carry two pending reviewer archives"
     },
     {
@@ -889,7 +889,7 @@
       "fingerprint": "08ae7e151cbb90a8",
       "category": "semantic-identity",
       "reason": "an empty remote returns undefined and projectIdFor falls back to the path hash either way (project-store.ts:1219)",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an empty remote starts being treated as a usable identity"
     },
     {
@@ -898,7 +898,7 @@
       "fingerprint": "73bc4fb3caebdf2d",
       "category": "semantic-identity",
       "reason": "normalizeRemoteUrl(\"\") reaches the URL parse failure and returns \"\" again, so the early return and the fall-through agree",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an empty remote starts being treated as a usable identity"
     },
     {
@@ -907,7 +907,7 @@
       "fingerprint": "eed9c06ca49d15dc",
       "category": "semantic-identity",
       "reason": "an empty remote reaches the URL parse failure and normalizeRemoteUrl returns \"\" again, so the deleted early return is reproduced",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an empty remote starts being treated as a usable identity"
     },
     {
@@ -916,7 +916,7 @@
       "fingerprint": "0ece8fbd43976e4c",
       "category": "semantic-identity",
       "reason": "an empty host contributes an empty segment whose separator the trailing cleanup strips, so the joined id is unchanged",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the cleanup stops removing leading separators"
     },
     {
@@ -925,7 +925,7 @@
       "fingerprint": "9461949bc688420c",
       "category": "semantic-identity",
       "reason": "a file start path fails the index probe with ENOTDIR on the next iteration and steps to the same parent, so skipping dirname only adds one probe",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the walk stops ascending from the start path"
     },
     {
@@ -934,7 +934,7 @@
       "fingerprint": "0bcfd456278d5123",
       "category": "semantic-identity",
       "reason": "a file start path fails the synchronous index probe on the next iteration and steps to the same parent, so skipping dirname only adds one probe",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the walk stops ascending from the start path"
     },
     {
@@ -1168,7 +1168,7 @@
       "fingerprint": "1c397d2da7d56e20",
       "category": "semantic-identity",
       "reason": "writeFileAtomic creates the missing parent with the same dirMode passed here, so the explicit mkdir repeats an existing directory",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the atomic writer stops creating the missing parent directory"
     },
     {
@@ -1195,7 +1195,7 @@
       "fingerprint": "23041b9f0635e3b0",
       "category": "unreachable-branch",
       "reason": "the trim loop enters its body only while a bound still exceeds its cap; at first === events.length both events.length - first and the accumulated bytes are 0, so the boundary cannot add an iteration",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an empty stream can make the trim condition true"
     },
     {
@@ -1204,7 +1204,7 @@
       "fingerprint": "e5466437bffa4a57",
       "category": "unreachable-branch",
       "reason": "truncate() receives only the documented positive caps; with the fixed 2000-character prompt budget the inner digest budget stays above 100, so maxChars is never <= 0",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
     },
     {
@@ -1213,7 +1213,7 @@
       "fingerprint": "d4eaae092535a57b",
       "category": "unreachable-branch",
       "reason": "truncate() receives only the documented positive caps, so the maxChars <= 0 branch the forced-false mutant changes is never entered",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
     },
     {
@@ -1222,7 +1222,7 @@
       "fingerprint": "ca36ec7b452110ae",
       "category": "unreachable-branch",
       "reason": "truncate() receives only the documented positive caps, so maxChars is never 0 and the boundary spelling cannot differ",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
     },
     {
@@ -1231,7 +1231,7 @@
       "fingerprint": "8e3bb17399bc1895",
       "category": "semantic-identity",
       "reason": "for maxChars === 1 the fall-through slice(0, 0) + \"…\" returns the same one-character marker",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
     },
     {
@@ -1240,7 +1240,7 @@
       "fingerprint": "060a0bf9211133b7",
       "category": "semantic-identity",
       "reason": "for maxChars === 1 the fall-through slice(0, 0) + \"…\" returns the same one-character marker",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget becomes configurable or the candidate field limits can shrink the inner budget to one character"
     },
     {
@@ -1249,7 +1249,7 @@
       "fingerprint": "dbddd66088d146b9",
       "category": "unreachable-branch",
       "reason": "the per-candidate budget is at least about 410 characters while the prefix is at most 92, so the shortening branch is never taken",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget can drop below the prefix length"
     },
     {
@@ -1258,7 +1258,7 @@
       "fingerprint": "c27874141a09ff52",
       "category": "unreachable-branch",
       "reason": "the budget always exceeds the prefix length (about 410 versus at most 92), so the forced-false branch keeps the same outcome",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget can drop below the prefix length"
     },
     {
@@ -1267,7 +1267,7 @@
       "fingerprint": "3e5798a20e710808",
       "category": "unreachable-branch",
       "reason": "the budget never reaches the prefix length, so the <= and < spellings select the same branch",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the prompt budget can drop below the prefix length"
     },
     {
@@ -1276,7 +1276,7 @@
       "fingerprint": "6c6bc953109c7c02",
       "category": "semantic-identity",
       "reason": "the digest budget always equals the room left after the prefix, title and scope, so a larger budget can only overflow the line, and the final truncate(line, budget) reproduces exactly the bytes the smaller budget produced",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the room stops exceeding the digest cap"
     },
     {
@@ -1285,7 +1285,7 @@
       "fingerprint": "26686354428745ab",
       "category": "semantic-identity",
       "reason": "the digest budget always equals the room left after the prefix, title and scope, so a larger budget can only overflow the line, and the final truncate(line, budget) reproduces exactly the bytes the smaller budget produced",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the room stops exceeding the digest cap"
     },
     {
@@ -1294,7 +1294,7 @@
       "fingerprint": "2d05ba6cad3d33e7",
       "category": "semantic-identity",
       "reason": "the only abort is AbortSignal.timeout own timer, which fires at the same timeoutMs as the guard timer, so both reject the same promise",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the caller can abort the signal before the timeout"
     },
     {
@@ -1303,7 +1303,7 @@
       "fingerprint": "3519fe3746fcb239",
       "category": "semantic-identity",
       "reason": "clearTimeout(undefined) is a no-op, so forcing the clear is the same call",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the guard can hold a live timer when it is undefined"
     },
     {
@@ -1312,7 +1312,7 @@
       "fingerprint": "c05aaba089777e2d",
       "category": "semantic-identity",
       "reason": "Promise.race attaches its own handler to call, so a late rejection lands in the settled race instead of becoming an unhandled rejection",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the call result is awaited without the race keeping a handler"
     },
     {
@@ -1321,7 +1321,7 @@
       "fingerprint": "5b3a046ad0b24e62",
       "category": "semantic-identity",
       "reason": "with no candidates candidates[0]?.topicId is undefined either way, so both spellings yield null",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "an empty candidate list can carry a topic id"
     },
     {
@@ -1330,7 +1330,7 @@
       "fingerprint": "bcd15631718036b2",
       "category": "semantic-identity",
       "reason": "the broken comparator still leaves every containing phrase before the phrase it contains (新开一个 before 新开; 这个主题 and 这个任务 before 这个; 那个主题 before 那个), so replaceAll over the two fixed lists yields the same residue for every intent",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a phrase list gains a shorter phrase before a longer phrase that contains it"
     },
     {
@@ -1339,7 +1339,7 @@
       "fingerprint": "78d44c811f36eea9",
       "category": "unreachable-branch",
       "reason": "collapsed is whitespace-folded and trimmed, so its first code point is not a space and the last space index is never 0",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "routeCreateTitle starts receiving untrimmed text"
     },
     {
@@ -1348,7 +1348,7 @@
       "fingerprint": "7004c6004234be37",
       "category": "semantic-identity",
       "reason": "rootPath comes from realpathSync through canonicalPath(), which never ends with the separator unless the filesystem root were the repository root; both branches build the same prefix",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a guarded parent path keeps a trailing separator"
     },
     {
@@ -1357,7 +1357,7 @@
       "fingerprint": "613f41ef56f73921",
       "category": "semantic-identity",
       "reason": "no consumer tests for the own key: the failure is read by property access and serialized as JSON, where an undefined details property is absent",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "a failure starts relying on an own details property holding undefined"
     },
     {
@@ -1366,7 +1366,7 @@
       "fingerprint": "70f548e50bd7a220",
       "category": "unreachable-branch",
       "reason": "rmSync throws Error instances only, so forcing the instanceof check true reads error.message, the same text the real check produces",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "the removal starts calling a primitive that can throw a non-Error value, or the message is read from a different source"
     },
     {
@@ -1375,7 +1375,7 @@
       "fingerprint": "80117a22426eb39f",
       "category": "semantic-identity",
       "reason": "createCheckout resolves input.baseRef ?? \"HEAD\" (checkout.ts:427), so passing { baseRef: undefined } is the same as omitting it",
-      "reviewedBy": "m3c-independent-review",
+      "reviewedBy": "m3c-review-2026-12-12",
       "exitWhen": "createCheckout stops applying the ?? DEFAULT_BASE_REF fallback, or the input object is observed before that fallback"
     },
     {
@@ -1396,7 +1396,7 @@
       "kind": "test-debt",
       "reason": "the remaining survivor deletes the explicit fsyncDirectory call that makes a completed write durable across a crash (2026-12-11T12-56-05Z); deleting it changes nothing observable in a running process, and the standard forbids registering crash-only differences as equivalent",
       "exitWhen": "a fault-injectable fs boundary or a crash-recovery assertion observes the directory fsync, or the atomic writer starts providing durability itself",
-      "reviewedBy": "m3c-independent-review"
+      "reviewedBy": "m3c-review-2026-12-12"
     },
     {
       "file": "src/store/project-store.ts",
@@ -1405,7 +1405,7 @@
       "kind": "test-debt",
       "reason": "two survivors delete the fsyncDirectory calls that make the migration backup and the activity stream durable across a crash (2026-12-11T12-56-05Z, project-store.ts:1050 and :1138); deleting them changes nothing observable in a running process, and the standard forbids registering crash-only differences as equivalent",
       "exitWhen": "a fault-injectable fs boundary or a crash-recovery assertion observes those directory fsyncs, or the store stops owning durability itself",
-      "reviewedBy": "m3c-independent-review"
+      "reviewedBy": "m3c-review-2026-12-12"
     },
     {
       "file": "src/domains/routing/router-model.ts",
@@ -1414,7 +1414,7 @@
       "kind": "test-debt",
       "reason": "one survivor deletes removeAbortListener() in callPort's finally (router-model.ts:307); the listener stays on the per-call AbortSignal, which has no observer after the race settles, so the leak is not observable in-process (2026-12-11T12-56-05Z)",
       "exitWhen": "callPort exposes its AbortSignal or listener list, or the listener starts producing an observable rejection",
-      "reviewedBy": "m3c-independent-review"
+      "reviewedBy": "m3c-review-2026-12-12"
     }
   ],
   "invariantOwnerFiles": [
