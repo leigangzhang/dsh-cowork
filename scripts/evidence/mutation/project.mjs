@@ -255,6 +255,9 @@ export function fileEnvironmentHash({ root, file, testFiles, inputs }) {
     'inputs',
     inputsDigest(root, inputs),
   ]
+  for (const environmentFile of ENVIRONMENT_FILES) {
+    parts.push('environment', environmentFile, fileDigest(root, environmentFile))
+  }
   for (const testFile of [...testFiles].sort()) {
     parts.push('test', testFile, testClosureHash(root, testFile))
   }

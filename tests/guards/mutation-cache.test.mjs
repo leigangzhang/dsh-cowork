@@ -352,6 +352,34 @@ test('--no-cache-read executes again but still writes the cache', async () => {
   }
 })
 
+test('changing an environment file invalidates every cached mutant of the file', async () => {
+  const root = oneModuleProject()
+  writeFileSync(join(root, '.node-version'), '22.0.0\n')
+  try {
+    const cold = await runEngine(root)
+    assert.equal(cold.ledger.summary.executed > 0, true)
+    writeFileSync(join(root, '.node-version'), '22.1.0\n')
+    const hot = await runEngine(root)
+    assert.equal(hot.ledger.summary.cacheHits, 0)
+    assert.equal(hot.ledger.summary.executed, cold.ledger.summary.executed)
+  } finally {
+    removeProject(root)
+  }
+})
+
+test('--no-recheck results are neither cached nor journaled', async () => {
+  const root = oneModuleProject()
+  try {
+    const unchecked = await runEngine(root, { recheckTimeouts: false })
+    assert.equal(unchecked.ledger.summary.cacheHits, 0)
+    const hot = await runEngine(root)
+    assert.equal(hot.ledger.summary.cacheHits, 0)
+    assert.equal(hot.ledger.summary.executed, unchecked.ledger.summary.executed)
+  } finally {
+    removeProject(root)
+  }
+})
+
 test('changing one source file reruns only that file', async () => {
   const root = twoModuleProject()
   try {

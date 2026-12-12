@@ -489,6 +489,7 @@ function resolveMutationConfig(options) {
     shard,
     adaptiveTimeout: options.adaptiveTimeout !== false,
     selectionCache: options.selectionCache !== false,
+    recheck: options.recheckTimeouts !== false,
     testIsolation: options.testIsolation ?? null,
     compileCache: options.compileCache ?? null,
     inputs: loadMutationInputs(root),
@@ -677,7 +678,7 @@ function cachedRow(entry) {
  * @returns {void}
  */
 function persistVerdict({ config, identity, mutant, outcome }) {
-  if (identity.envHash === null) return
+  if (identity.envHash === null || !config.recheck) return
   const entry = {
     file: mutant.file,
     operator: mutant.operator,
