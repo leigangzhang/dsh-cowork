@@ -152,6 +152,7 @@ docs-only 与 core-only PR 由可信 main 树里的共享 path classifier 判定
 - 孤立分支：`git ls-remote origin baseline/mutation`；换机或新 worktree 用 `npm run mutation:cache -- pull` 取缺失缓存。
 - `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha；dispatch 一个未合并的分支时传 `-f repo_path=<该分支的本地 worktree>`。
 - 分片在 macbook 失败先确认 `node --version` 是 22.22.1，以及 `~/.cache/dsh-cowork/mutation/repo` 是否被 plan rsync 到位（macbook 离线时 plan 的 peer staging 是 `skipped`）。
+- macbook 首次 `npm ci` 冷装慢时，先从 mac-mini `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/` 预热；2026-12-12 演练里缓存命中后单 shard 从复制到跑完是 78 秒。
 
 ## 回滚
 
