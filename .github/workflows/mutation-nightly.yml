@@ -502,11 +502,13 @@ jobs:
           [ "$PLAN_RESULT" = "success" ] || fail "plan job: $PLAN_RESULT"
           [ "$SHARD_RESULT" = "success" ] || fail "shard jobs: $SHARD_RESULT"
           [ "${MERGE_EXIT:-1}" = "0" ] || fail "merge: exit ${MERGE_EXIT:-none}"
-          if [ -f "$run_dir/drift.json" ]; then
-            drift="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; process.stdout.write(String(JSON.parse(readFileSync(process.argv[1], "utf8")).drift))' "$run_dir/drift.json")"
-            [ "$drift" = "0" ] || fail "cache drift: $drift verdict(s) differ from the pre-run cache"
-          else
-            fail "cache check: no drift report"
+          if [ "${MERGE_EXIT:-1}" = "0" ]; then
+            if [ ! -s "$run_dir/drift.json" ]; then
+              fail "cache check: no drift report (${DRIFT_OUTCOME:-unknown})"
+            else
+              drift="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; process.stdout.write(String(JSON.parse(readFileSync(process.argv[1], "utf8")).drift))' "$run_dir/drift.json")"
+              [ "$drift" = "0" ] || fail "cache drift: $drift verdict(s) differ from the pre-run cache"
+            fi
           fi
           if [ "${MERGE_EXIT:-1}" = "0" ] && [ "$FLOORS_OUTCOME" != "success" ]; then
             fail "floors: ${FLOORS_OUTCOME:-unknown}"
@@ -570,7 +572,7 @@ jobs:
         run: |
           set -uo pipefail
           existing="$(gh issue list --label mutation-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          if [ -f "$RUNNER_TEMP/nightly-failures.txt" ]; then
+          if [ -s "$RUNNER_TEMP/nightly-failures.txt" ]; then
             gh label create mutation-nightly --force --description 'Mutation nightly did not finish green' >/dev/null 2>&1 || true
             title="mutation-nightly: $(head -n 1 "$RUNNER_TEMP/nightly-failures.txt")"
             if [ -n "$existing" ]; then
@@ -592,7 +594,7 @@ jobs:
       - name: Fail the run when the night is not green
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/nightly-failures.txt" ]; then
+          if [ -s "$RUNNER_TEMP/nightly-failures.txt" ]; then
             echo "::error::mutation nightly is not green; see the mutation-nightly issue and the step summary"
             exit 1
           fi

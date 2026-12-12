@@ -107,10 +107,20 @@ test('the peer staging step reports its own outcome and prunes the peer run drop
   assert.match(plan, /find \.cache\/dsh-cowork\/mutation\/nightly -mindepth 1 -maxdepth 1 -type d -mtime \+30/u, 'the peer keeps the same 30-day window')
 })
 
+test('a green night leaves no failure marker, so it files no issue and fails nothing', () => {
+  // The summary step truncates the marker file on every run; both consumers
+  // must test its size, not its existence, or every green night would open an
+  // issue and fail itself.
+  assert.ok(!workflow.includes('-f "$RUNNER_TEMP/nightly-failures.txt"'), 'existence is true on a green night')
+  assert.equal((workflow.match(/-s "\$RUNNER_TEMP\/nightly-failures\.txt"/gu) ?? []).length, 2, 'the issue step and the final step both test size')
+})
+
 test('a failing floors step fails the night and the envHash check cannot be skipped', () => {
   const collect = jobBlock(workflow, 'collect')
   assert.match(collect, /FLOORS_OUTCOME/u, 'the floors outcome is declared and consumed')
   assert.match(collect, /fail "floors: \$\{FLOORS_OUTCOME/u, 'a failed floors step is part of the night verdict')
+  assert.match(collect, /if \[ "\$\{MERGE_EXIT:-1\}" = "0" \]; then\n            if \[ ! -s "\$run_dir\/drift\.json" \]/u, 'the cache check is gated on a successful merge')
+  assert.match(collect, /no drift report \(\$\{DRIFT_OUTCOME:-unknown\}\)/u, 'a missing report names the drift step outcome')
 })
 
 test('the run worktree is staged from the local checkout over the LAN, never fetched from GitHub', () => {
