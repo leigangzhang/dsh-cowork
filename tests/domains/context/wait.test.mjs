@@ -12,8 +12,8 @@ import '../../support/ts-hook.mjs'
 const { waitFor } = await import('../../../src/domains/context/wait.ts')
 
 /** A clock and delay pair that advances only when the loop delays. */
-function fakeTime() {
-  let now = 0
+function fakeTime(start = 0) {
+  let now = start
   const delays = []
   return {
     delays,
@@ -141,4 +141,103 @@ test('a non-finite timeout is treated as an immediate deadline', async () => {
   })
   assert.equal(outcome.state, 'timeout')
   assert.equal(outcome.attempts, 1)
+})
+
+test('a timeout outcome carries no error field and keeps the exact attempt count', async () => {
+  const clock = fakeTime()
+  const outcome = await waitFor({
+    probe: () => null,
+    now: clock.now,
+    delay: clock.delay,
+    timeoutMs: 0,
+    intervalMs: 1_000,
+  })
+  assert.deepEqual(outcome, { state: 'timeout', attempts: 1, elapsedMs: 0 })
+})
+
+test('a probe error keeps its exact message, and a thrown non-Error keeps its text', async () => {
+  const errorClock = fakeTime()
+  const fromError = await waitFor({
+    probe: async () => { throw new Error('boom') },
+    now: errorClock.now,
+    delay: errorClock.delay,
+    timeoutMs: 0,
+    intervalMs: 1_000,
+  })
+  assert.equal(fromError.error, 'boom')
+
+  const stringClock = fakeTime()
+  const fromString = await waitFor({
+    probe: async () => { throw 'port offline' },
+    now: stringClock.now,
+    delay: stringClock.delay,
+    timeoutMs: 0,
+    intervalMs: 1_000,
+  })
+  assert.equal(fromString.error, 'port offline')
+})
+
+test('a non-finite interval falls back to a 1 ms wait', async () => {
+  const clock = fakeTime()
+  const outcome = await waitFor({
+    probe: () => null,
+    now: clock.now,
+    delay: clock.delay,
+    timeoutMs: 2,
+    intervalMs: Number.NaN,
+  })
+  assert.equal(outcome.state, 'timeout')
+  assert.equal(outcome.attempts, 3)
+  assert.deepEqual(clock.delays, [1, 1])
+})
+
+test('elapsed time is the distance from the starting clock, not the sum of both ends', async () => {
+  const reachedClock = fakeTime(5_000)
+  const values = [null, 'done']
+  const reached = await waitFor({
+    probe: () => values.shift() ?? null,
+    now: reachedClock.now,
+    delay: reachedClock.delay,
+    timeoutMs: 10_000,
+    intervalMs: 1_000,
+  })
+  assert.equal(reached.elapsedMs, 1_000)
+
+  const timeoutClock = fakeTime(5_000)
+  const timedOut = await waitFor({
+    probe: () => null,
+    now: timeoutClock.now,
+    delay: timeoutClock.delay,
+    timeoutMs: 2_500,
+    intervalMs: 1_000,
+  })
+  assert.equal(timedOut.elapsedMs, 2_500)
+
+  const frozen = await waitFor({
+    probe: () => null,
+    now: () => 5_000,
+    delay: async () => {},
+    timeoutMs: 10_000,
+    intervalMs: 1_000,
+  })
+  assert.equal(frozen.state, 'error')
+  assert.equal(frozen.elapsedMs, 0)
+})
+
+test('a failed probe followed by a silent one keeps the first error', async () => {
+  const clock = fakeTime()
+  let calls = 0
+  const outcome = await waitFor({
+    probe: () => {
+      calls += 1
+      if (calls === 1) throw new Error('first probe failed')
+      return null
+    },
+    now: clock.now,
+    delay: clock.delay,
+    timeoutMs: 1_000,
+    intervalMs: 1_000,
+  })
+  assert.equal(outcome.state, 'error')
+  assert.equal(outcome.error, 'first probe failed')
 })

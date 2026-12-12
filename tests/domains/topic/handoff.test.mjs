@@ -82,6 +82,18 @@ test('validateHandoff reports every missing required field at once', () => {
   assert.deepEqual(fieldsOf(blank.errors), ['masterSessionId', 'subject', 'summary', 'threadId'])
 })
 
+test('a missing verification list is reported as required, not as the wrong type', () => {
+  for (const verification of [undefined, null]) {
+    const result = validateHandoff(input({ verification }))
+    assert.equal(result.ok, false)
+    assert.deepEqual(
+      result.errors.map((error) => [error.field, error.message]),
+      [['verification', 'verification is required']],
+      String(verification),
+    )
+  }
+})
+
 test('validateHandoff accepts only blocked|done and rejects awaiting_review and thread states', () => {
   for (const status of ['new', 'active', 'archived', 'awaiting', 'awaiting_review']) {
     const result = validateHandoff(input({ status }))
@@ -92,6 +104,12 @@ test('validateHandoff accepts only blocked|done and rejects awaiting_review and 
   assert.equal(validateHandoff(input({ status: 'blocked' })).ok, true)
   assert.equal(validateHandoff(input({ status: 'done' })).ok, true)
   assert.equal(validateHandoff(input({ status: undefined })).ok, false)
+
+  for (const status of [undefined, null]) {
+    const missing = validateHandoff(input({ status }))
+    assert.deepEqual(fieldsOf(missing.errors), ['status'], String(status))
+    assert.equal(missing.errors[0].message, 'status is required', 'an absent status is not the wrong type')
+  }
 
   assert.deepEqual(fieldsOf(validateHandoff(input({ verification: [] })).errors), ['verification'])
   assert.deepEqual(fieldsOf(validateHandoff(input({ verification: 'node --test' })).errors), ['verification'])
@@ -165,11 +183,14 @@ test('formatMasterMessage is readable text with the handoff facts, not JSON', ()
     'status: blocked',
     'subject: wire the store',
     'implemented the project store and its tests',
+    'verification:',
     'node --test tests/store.test.mjs (exit 0)',
     'pass 11',
     'node --test tests/handoff.test.mjs (exit 1)',
+    'changed paths:',
     'src/store/project-store.ts',
     'tests/store/store.test.mjs',
+    'open issues:',
     'worktree cleanup is manual',
     '/repo/.dsh-cowork/handoffs/h.json',
   ]) {
@@ -177,6 +198,11 @@ test('formatMasterMessage is readable text with the handoff facts, not JSON', ()
   }
   assert.ok(!message.includes('"version"'), 'message must not embed the record JSON')
   assert.ok(!message.includes('{'), 'message must not embed JSON braces')
+  assert.equal(
+    message.split('\n').filter((line) => line.trim() === '').length,
+    0,
+    'an empty evidence field adds no blank line',
+  )
 
   // Empty sections are omitted rather than rendered empty.
   const bare = formatMasterMessage(

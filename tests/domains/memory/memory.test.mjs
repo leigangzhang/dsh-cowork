@@ -569,3 +569,121 @@ test('loadMemory skips missing files and reports corrupt ones by name', async ()
   assert.match(loaded.issues[0].file, /facts\.md/)
   assert.equal(loaded.issues[0].line, 3)
 })
+
+// ---------------------------------------------------------------------------
+// Mutation-gap coverage: defensive inputs and ordering edges
+// ---------------------------------------------------------------------------
+
+test('validateMemoryEntry accepts only plain objects, not null or arrays', () => {
+  const fromNull = validateMemoryEntry('fact', null)
+  assert.equal(fromNull.ok, false)
+  assert.deepEqual(fromNull.issues.map((issue) => issue.field), ['title', 'text', 'source'])
+
+  const arrayWithFields = Object.assign(['ignored'], { title: 't', text: 'x', source: 's' })
+  const fromArray = validateMemoryEntry('fact', arrayWithFields)
+  assert.equal(fromArray.ok, false)
+  assert.deepEqual(fromArray.issues.map((issue) => issue.field), ['title', 'text', 'source'])
+})
+
+test('tokens that are not non-empty strings never score', () => {
+  const noisy = (text) => [text, 42, '', null]
+  const hits = searchMemory([searchable({ title: 'lock', text: '', source: 's' })], 'lock', { tokenize: noisy })
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].score, 3, 'only the real title token scores')
+})
+
+test('an unparseable timestamp sorts after a real one in either input order', () => {
+  const invalid = searchable({ title: 'lock invalid', text: 'x', createdAt: 'not-a-date' })
+  const valid = searchable({ title: 'lock valid', text: 'x', createdAt: ISO })
+  for (const input of [[invalid, valid], [valid, invalid]]) {
+    const hits = searchMemory(input, 'lock', { tokenize })
+    assert.deepEqual(hits.map((hit) => hit.title), ['lock valid', 'lock invalid'])
+  }
+})
+
+test('a non-finite budget falls back to the default instead of disabling truncation', () => {
+  const huge = entry({ title: 'huge', text: 'x'.repeat(20_000) })
+  const result = renderMemoryBlock([{ kind: 'fact', entries: [huge] }], Number.NaN)
+  assert.equal(result.truncated, true)
+  assert.equal(result.entryCount, 0)
+  assert.equal(result.text, '[memory truncated]')
+})
+
+test('hits are ordered by score descending even when the input arrives ascending', () => {
+  const low = searchable({ title: 'lock', text: '', source: 'low' })
+  const high = searchable({ title: 'lock lock', text: 'lock', source: 'high' })
+  const hits = searchMemory([low, high], 'lock', { tokenize })
+  assert.deepEqual(hits.map((hit) => hit.source), ['high', 'low'])
+})
+
+test('equal-scoring hits are ordered by title ascending in either input order', () => {
+  const aaa = searchable({ title: 'aaa', text: 'lock', source: 'a' })
+  const bbb = searchable({ title: 'bbb', text: 'lock', source: 'b' })
+  for (const input of [[bbb, aaa], [aaa, bbb]]) {
+    assert.deepEqual(searchMemory(input, 'lock', { tokenize }).map((hit) => hit.title), ['aaa', 'bbb'])
+  }
+})
+
+test('fully tied hits keep their input order', () => {
+  const first = searchable({ title: 'same', text: 'lock', source: 'first' })
+  const second = searchable({ title: 'same', text: 'lock', source: 'second' })
+  const third = searchable({ title: 'same', text: 'lock', source: 'third' })
+  const hits = searchMemory([first, second, third], 'lock', { tokenize })
+  assert.deepEqual(hits.map((hit) => hit.source), ['first', 'second', 'third'])
+})
+
+test('parseMemoryFile tolerates non-string content and reports a heading-less preamble', () => {
+  assert.deepEqual(parseMemoryFile('fact', 'facts.md', null), { entries: [], issues: [] })
+
+  const preamble = parseMemoryFile('fact', 'facts.md', 'plain preamble\nmore text\n')
+  assert.equal(preamble.entries.length, 0)
+  assert.equal(preamble.issues.length, 1)
+  assert.equal(preamble.issues[0].line, 1)
+})
+
+test('a bad timestamp is reported on the provenance line it came from', () => {
+  // The shape matches SOURCE_LINE; only Date.parse can tell month 13 is not a date.
+  const content = `${block('first', 'body')}\n\n## second\n\nbody\n\n(来源: s; 2026-13-45T99:99:99Z)\n`
+  const parsed = parseMemoryFile('fact', 'facts.md', content)
+  assert.equal(parsed.entries.length, 1)
+  assert.equal(parsed.issues.length, 1)
+  assert.equal(parsed.issues[0].line, 11)
+})
+
+test('a second entry in the same kind does not repeat the section heading', () => {
+  const result = renderMemoryBlock([{
+    kind: 'fact',
+    entries: [entry({ title: 'one', text: 'first' }), entry({ title: 'two', text: 'second' })],
+  }])
+  assert.equal((result.text.match(/### facts/gu) ?? []).length, 1)
+  assert.ok(result.text.indexOf('## two') > result.text.indexOf('## one'))
+})
+
+test('an entry whose tokens fill the budget exactly is not truncated', () => {
+  const one = entry({ title: 'exact', text: 'body' })
+  const chunk = `### facts\n\n${block('exact', 'body')}`
+  const budget = estimateTokens(chunk)
+  const result = renderMemoryBlock([{ kind: 'fact', entries: [one] }], budget)
+  assert.equal(result.truncated, false)
+  assert.equal(result.entryCount, 1)
+})
+
+test('searchMemory refuses a missing tokenizer or a non-string query without throwing', () => {
+  const entries = [searchable()]
+  assert.deepEqual(searchMemory(entries, 'lock', { tokenize: null }), [])
+  const split = (text) => text.split(' ')
+  assert.deepEqual(searchMemory(entries, 42, { tokenize: split }), [])
+})
+
+test('a corrupt file is reported before the new entry is validated', async () => {
+  const filePath = memoryFilePath(REPO, 'constraint')
+  const io = fakeIo({ [filePath]: '## broken\n\nbody without a provenance line\n' })
+  await assert.rejects(
+    () => appendMemoryEntry(io, REPO, 'constraint', { title: '', text: 'x', source: 's' }, () => new Date(ISO)),
+    (error) => {
+      assert.ok(error instanceof MemoryCorruptError)
+      return true
+    },
+  )
+  assert.deepEqual(io.calls.writes, [])
+})

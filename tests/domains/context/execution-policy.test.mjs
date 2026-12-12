@@ -393,3 +393,138 @@ test('every hard refusal names the reason and the dispatcher alternative', () =>
   assert.match(supervisedDenial('secret-path'), /\.env/u)
   assert.match(supervisedDenial('orchestrator'), /dsh-orch\.mjs/u)
 })
+
+/* ------------------------------------------------------------------ */
+/* Shell-scan edge cases pinned by mutation coverage                    */
+/* ------------------------------------------------------------------ */
+
+const { shellSegments } = await import('../../../src/domains/context/execution-policy.ts')
+
+/** The words of the one segment a simple command produces. */
+const wordsOf = (command) => shellSegments(command).map((segment) => segment.words)
+
+test('empty quoted data never becomes the command word', () => {
+  // An empty first word cannot name a program; the scanner reads the next word
+  // so a refused sleep is still refused.
+  assert.equal(waitFindingOfCommand('"" sleep 5'), 'sleep')
+  assert.equal(waitFindingOfCommand('command "" sleep 5'), 'sleep')
+})
+
+test('assignments and options before the command word are skipped', () => {
+  assert.equal(waitFindingOfCommand('FOO=bar sleep 5'), 'sleep')
+  assert.equal(waitFindingOfCommand('command --flag sleep 5'), 'sleep')
+  assert.equal(writeFindingOfCommand('FOO=bar git push'), 'git-push')
+})
+
+test('a trailing space after a recursive remove target does not invent a target', () => {
+  assert.equal(findingOf('rm -rf dist '), null)
+})
+
+test('an empty command has no segments', () => {
+  assert.deepEqual(shellSegments(''), [])
+})
+
+test('quoted data keeps its operators, and the closing quote ends the data', () => {
+  assert.equal(waitFindingOfCommand('echo "a; sleep 5"'), null)
+  assert.equal(waitFindingOfCommand('echo "x"; sleep 5'), 'sleep')
+})
+
+test('an escaped quote inside double quotes stays data', () => {
+  assert.equal(waitFindingOfCommand('echo "a\\"; sleep 5"'), null)
+  assert.deepEqual(wordsOf('echo "a\\'), [['echo', 'a\\']])
+})
+
+test('a backslash inside single quotes is literal', () => {
+  assert.equal(waitFindingOfCommand("echo 'a\\'; sleep 5"), 'sleep')
+})
+
+test('an escaped backtick inside double quotes does not switch quoting', () => {
+  assert.equal(waitFindingOfCommand('echo "a\\`"; sleep 5'), 'sleep')
+})
+
+test('an escaped space joins words, and a trailing backslash stays literal', () => {
+  assert.deepEqual(wordsOf('a\\ b'), [['a b']])
+  assert.deepEqual(wordsOf('a \\'), [['a', '\\']])
+})
+
+test('quote characters open a quoted span, not a word character', () => {
+  assert.deepEqual(wordsOf('"ab"'), [['ab']])
+  assert.deepEqual(wordsOf('echo hi #x'), [['echo', 'hi']])
+})
+
+test('a comment runs to the end of its line and then parsing continues', () => {
+  assert.equal(waitFindingOfCommand('echo hi # ; sleep 60'), null)
+  assert.equal(waitFindingOfCommand('echo hi # comment\nsleep 60'), 'sleep')
+})
+
+test('spaces and tabs split words', () => {
+  assert.deepEqual(wordsOf('echo\thi'), [['echo', 'hi']])
+})
+
+test('a non-gh command is never a direct rerun, and gh options keep their value', () => {
+  assert.equal(directRerunOfCommand('run rerun 1'), false)
+  assert.equal(directRerunOfCommand('gh -v run rerun 123'), true)
+})
+
+test('git short options other than -C/-c do not swallow the subcommand', () => {
+  assert.equal(writeFindingOfCommand('git -p commit'), 'git-commit')
+  assert.equal(writeFindingOfCommand('push'), null)
+})
+
+test('an unconditional command word does not hide a non-push git subcommand', () => {
+  assert.equal(findingOf('git tag -f v1'), null)
+  assert.equal(findingOf('git --force push origin agent/x'), null)
+  assert.equal(findingOf('push -f'), null)
+})
+
+test('a lone colon is not a remote branch deletion, and reset needs its git word', () => {
+  assert.equal(findingOf('git push origin :'), null)
+  assert.equal(findingOf('reset --hard origin/main'), null)
+})
+
+test('an -X flag with no method keeps scanning for the real method', () => {
+  assert.equal(findingOf('gh api -X DELETE /repos/o/r/x'), 'gh-api-mutation')
+})
+
+test('a word that contains a redirection it cannot parse is not a write', () => {
+  assert.equal(writeFindingOfCommand('printf %s --x=y>z'), null)
+})
+
+test('only sed and perl edit in place', () => {
+  assert.equal(writeFindingOfCommand('grep -i foo file'), null)
+  assert.equal(writeFindingOfCommand('sed s/a/b/ f'), null)
+})
+
+test('each in-place flag form is detected', () => {
+  assert.equal(writeFindingOfCommand('sed -i s/a/b/ f'), 'file-write')
+  assert.equal(writeFindingOfCommand('perl --in-place s/a/b/ f'), 'file-write')
+})
+
+test('an empty word is not a secret path, and an empty quoted word stays harmless', () => {
+  assert.equal(findingOf('echo ""'), null)
+  assert.equal(fileFindingOf('read', { file_path: '' }), null)
+})
+
+test('only a recursive remove is checked, even with a destructive-looking flag', () => {
+  assert.equal(findingOf('mv -rf /tmp/x'), null)
+})
+
+test('a recursive remove of a dash-prefixed escaping target after -- is refused', () => {
+  assert.equal(findingOf('rm -rf -- -x/../../outside'), 'outside-removal')
+})
+
+test('canonical arguments keep arrays as arrays', () => {
+  assert.equal(canonicalArguments([1, 2]), '[1,2]')
+})
+
+test('a short earlier reason is quoted verbatim, and a long one is cut to 399 characters', () => {
+  assert.match(repeatedDenial('bash', 'short reason'), /short reason/u)
+  assert.equal(repeatedDenial('bash', 'short reason').includes('…'), false)
+  const exact = repeatedDenial('bash', 'q'.repeat(400))
+  assert.equal(exact.includes('q'.repeat(400)), true, 'a reason exactly at the limit is not cut')
+  assert.equal(exact.includes('…'), false)
+
+  const long = repeatedDenial('bash', 'q'.repeat(600))
+  assert.equal(/q+/u.exec(long)[0].length, 399)
+  assert.equal(long.includes('q'.repeat(401)), false)
+})
