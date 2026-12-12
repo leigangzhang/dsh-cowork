@@ -1,6 +1,6 @@
 # V0.6 交接：R 系列去留、变异测试与迁回前过渡
 
-- 日期：2026-12-09；2026-12-10 追加 M4、M5、M3c 的状态（§8）与派单卡；2026-12-11 加 §9（迁回会失效的变异投入），按它修订 M3c、M3b、X2 卡
+- 日期：2026-12-09；2026-12-10 追加 M4、M5、M3c 的状态（§8）与派单卡；2026-12-11 加 §9（迁回会失效的变异投入），按它修订 M3c、M3b、X2 卡；2026-12-12 追加 M6、M7 的起点（§10）与派单卡
 - 读者：执行 V0.6 的调度会话；派单时把对应的派单卡复制进阶段任务
 - 计划：[PLAN-V0.6](../PLAN.md) 拥有范围、步骤、验收与决定点；本文件只给开工时的状态快照、派单顺序与每步的派单卡，不复述计划里的规则
 - 派单格式：[阶段模板](../../../../.agents/orchestration/stages/TEMPLATE.md)；回报格式：[调度会话提示词第八节](../../../../.agents/orchestration/dispatcher.md)
@@ -27,7 +27,7 @@
 - 同一时刻只派一个需要 heavy 的录制（T2、T3、T4、T6、M2 的全量运行）；重负载命令都经 `node scripts/dev/heavy-lock.mjs -- <命令>`，`package.json` 里已带锁的脚本直接用。
 - X0、X1 在 lab 仓库，用单独的执行会话，与本仓库的步骤并行；X0 由用户先验收 demo、给出 issue 清单后再派修复。lab 不走 PR 评审，调度会话在 X0、X1 各段结束时看证据（`npm run check`、`npm run e2e` 的输出与标签）。
 - 完全授权模式（执行会话 `danger-full-access` + approval `never`、调度会话自动合并）只有在 S2 合并后才可以使用；S2 本身用 `workspace-write` / approval `ask`。之后每次切到完全授权都要有用户当次的明确授权，阶段结束切回并由 `permission-log.jsonl` 核对。
-- 高敏感步骤（S2、T1、M2、M3a、M3b，以及动到 `tests/e2e/**` 的 T2、T6）合并前要用户明确批准。调度会话把 PR、head 与评审结论交给用户，不代为合并。
+- 高敏感步骤（S2、T1、M2、M3a、M3b、M6、M7，以及动到 `tests/e2e/**` 的 T2、T6）合并前要用户明确批准。调度会话把 PR、head 与评审结论交给用户，不代为合并。
 
 ## 3. 开工前要用户决定的事
 
@@ -50,7 +50,7 @@
 | 2 | T1；M1；X0 → X1 改名段（lab） | 三者并行 | T2–T5、M2 |
 | 3 | T2、T3、T4、T5 | 并行；合并顺序 T2 → T3 → T5 → T4 | T6（等 T2） |
 | 4 | M2；T6 | 并行；合并顺序 M2 → T6 | M3a |
-| 5 | M3a → M4 → M5 → M3c → M3b；X1 其余段（含第 7–9 项） | 两条线并行；变异线串行 | X2 |
+| 5 | M3a → M4 → M5 → M3c → M6 → M3b → M7；X1 其余段（含第 7–9 项） | 两条线并行；变异线串行（M6 不依赖 M3c，可先派） | X2 |
 | 6 | X2 → X3 | 串行 | V0.7 L0 |
 
 一个步骤报告 `blocked` 时，不阻塞与它文件不相交的步骤；阻塞的是依赖它的步骤。
@@ -257,6 +257,38 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
   - `npm run gates -- pr --base origin/main` → exit 0。
 - 备注：高敏感，合并前用户批准。
 
+### M6. 变异引擎缓存、续跑与分片
+
+- 目标：[设计记录](../design/mutation/incremental-and-sharding.md) §4 落地：逐变异结果缓存、按测试的选择缓存、自限时与续跑、`plan` / `--shard` / `merge`、两机缓存同步、子进程并发与首轮超时定标。不改 CI，不改 `tools/mutation-baseline.json` 的数值。
+- 输入：分支 `agent/v06-m6-mutation-cache`，基于当前 `main`；读设计记录 §2–§4、`tests/mutation.md`、M1 决策记录与 N6-9；M3c 账本 `2026-12-11T12-56-05Z`（`.dsh-cowork/worktrees/v06-m3c/.dsh-cowork/mutation/`）作为分片耗时与冷跑对照。
+- 预先授权：通用授权；heavy 锁内的变异运行；读写两台机器的 `~/.cache/dsh-cowork/mutation/`；经 SSH 在 macbook 上运行本卡的验收命令。定标运行只在 PST 02:00–06:00。
+- 完成检查：
+  - 同一 commit 先冷跑（`--no-cache-read`）、再热跑，逐键状态一致，热跑执行数为 0；两份账本的 run id 与执行数写进 PR。
+  - 改一个源文件后热跑，只执行受影响的文件；PR 附执行清单。
+  - 冷跑中途 `kill -9`，同一 sha 再跑一次能完成，结果与一次冷跑逐键一致。
+  - 4 片 `--shard` 加 `merge` 与单进程全量逐键一致；缺一片时 `merge` 非零退出。
+  - `mutation:cache sync` 之后，另一台机器热跑执行数为 0。
+  - `--floors-from` 拒绝含 `source: cache` 的账本；`--deadline-*` 到点以退出码 3 结束并写部分账本。
+  - 定标表：两台机器各自 c = 4 / 6 / 8 / 10 在 requests 与 store 上的总数、首轮 timeout 数、复核后 timeout 数、逐文件分数，以及选定的默认值。
+  - `npm run check:self-test`、`npm run test:mutation:coverage`（引擎 100% 行覆盖）、`npm run fallow:audit -- --base origin/main`、`npm run gates -- pr --base origin/main` → exit 0。
+- 评审重点：缓存键是否漏了测试会用到的输入（`tools/mutation-inputs.json`）；只缓存复核后的最终状态；ordinal 与 merge 的“恰好一次”；首轮超时自适应不改变复核规则；探针项只在逐键一致时启用。
+- 备注：高敏感（`tools/**`），合并前用户批准。`.dsh-cowork/orchestration/v06-w2-w4/mutation-chunks.mjs` 在本步之后不再使用。
+
+### M7. 两机 nightly 与 PR 增量门禁
+
+- 前提（用户完成）：macbook 已按设计记录 §5.3 注册为带 `mutation` 标签的 self-hosted runner，mac-mini 的 runner 也带 `mutation` 标签；两机定时唤醒；两机之间免密 SSH。
+- 目标：设计记录 §5 落地。`mutation-nightly.yml` 在两台机器上分片冷全量（cron `5 10 * * *`，deadline 本地 05:45）；heavy-nightly 移出 PST 02:00–06:00；`mutation-full` 由新 workflow 执行；`mutation`（按改动）在 heavy 通道带缓存运行；`docs/heavy-run.md` 写唤醒与 runner 维护步骤；`tests/mutation.md` 门禁状态段同步。D9 获批时重开 `MUTATION_GATES_ENABLED`。
+- 输入：分支 `agent/v06-m7-mutation-nightly`，基于 M6（与 M3b，若已合并）之后的 `main`；读设计记录 §5、`.github/workflows/heavy-nightly.yml`、`tools/gates/graph.mjs`、`docs/heavy-run.md`。
+- 预先授权：通用授权；`gh workflow run mutation-nightly.yml --ref <本步分支>`；`gh run view`、`gh run rerun --failed`。
+- 完成检查：
+  - 手动触发一次：两台机器各领到分片；`merge` 产出完整账本；collect 推送孤立分支 `baseline/mutation` 并按结果开或关工单。
+  - 连续 3 晚在本地 05:45 前完成，PR 附每晚两机墙钟与分片分布；有一晚 macbook 离线时，mac-mini 独自完成，或按 deadline 产出部分账本并开工单。
+  - 缓存核对的漂移数为 0；不为 0 时逐条写原因与对应的输入登记。
+  - `npm run gates -- nightly --dry-run` 不再列出 `mutation-full`；D9 获批时 `-- pr --dry-run` 列出 `mutation`。
+  - `npm run check:self-test` → exit 0。
+- 评审重点：workflow 只由 `schedule` 与 `workflow_dispatch` 触发，fork PR 不会在 self-hosted 上运行；收口 job `if: always()`；孤立分支只由 collect 写；heavy-nightly 的新时间不与窗口重叠。
+- 备注：高敏感（`.github/**`、`tools/gates/**`），合并前用户批准；D9 单独批准。
+
 ### X0. lab 验收与问题收集
 
 - 目标：用户验收 lab demo 后提出的后端 issue 全部在 lab 修复关闭，lab 全绿。
@@ -306,7 +338,8 @@ git -C /Users/ray/Workspace/dsh-cowork diff cb2db62 origin/agent/redesign-r8-rou
 
 - 任一 T 步骤发现参考代码依赖的前提在当前 `main` 上已不成立（例如函数已被 V0.5 重写），先报告，由调度会话决定按计划 §11 改判，不在执行会话里扩大范围。
 - `invariant-delta` 报 holds 回退或证据丢失。
-- 变异全量运行（含 timeout 复核）超过 4 小时，或机器负载使其他 heavy 运行排队超过 30 分钟。M3a 的全范围运行已约 2.5 小时，复核再加时长，原 2 小时上限于 2026-12-10 放宽（N6-9）。
+- 变异全量运行（含 timeout 复核）超过 4 小时，或机器负载使其他 heavy 运行排队超过 30 分钟。
+- M7 之后，变异 nightly 连续两晚在本地 05:45 前没有完成。M3a 的全范围运行已约 2.5 小时，复核再加时长，原 2 小时上限于 2026-12-10 放宽（N6-9）。
 - lab 在 D5 生效后出现计划 §4.5 以外的提交。
 
 ## 8. 2026-12-10 追加步骤的起点
@@ -350,3 +383,18 @@ X2 在 V0.7 计划里新增「变异测试」一节，写清迁回期间的三�
 1. **迁入代码当步定下限。** L4、L5、L6 在同一 PR 里对新目录跑 `--files` 全量（含复核），处理存活变异后用 `--floors-from --write` 生成下限；新 high 不变量的归属文件加进 `invariantOwnerFiles`。没有下限的文件不会让 `mutation-full` 变红（`mutationGateProblems` 只比较已有下限），不这样做迁入代码实际只报告。
 2. **删除与改名写明下限去向。** `ratchetProblems` 跳过已不存在的文件，删除或改名会让下限静默消失。改名时把下限与等价登记的 `file` 改到新路径（`fingerprint` 不含路径，仍有效）；L14 的 PR 附下限退役表。需要时另开高敏感 PR，给基线加 `retiredFloors` 并让棘轮检查它。
 3. **全量运行分片。** lab `src/core` 与现有 domain + store 同一量级，迁入后全量时长约翻倍；`mutation-full` 按目录分片或轮转。`tests/mutation.md`「账本必须是全量范围」改为「目标范围的全量运行」，与 `floorsFromLedger` 只拒绝按改动账本的实现一致。
+
+## 10. 2026-12-12 追加步骤的起点
+
+| 项 | 值 |
+|---|---|
+| `main` | `461f329`（PR #173 合并后；变异门禁默认关闭） |
+| 变异门禁 | `MUTATION_GATES_ENABLED = false`；重开由 M7 与 D9 决定 |
+| M3c | 已合并（PR #173，head `f9c3b67` 收尾）；账本 `2026-12-11T12-56-05Z`（4,301 个变异，217.9 分钟，首轮 timeout 537，复核后 34） |
+| M6 | PR #175；已 rebase 到 `461f329` |
+| macbook runner | 未确认是否注册；M7 的前提，按设计记录 §5.3 由用户完成 |
+| heavy-nightly | cron `27 9 * * *`（UTC），上限 240 分钟，会延伸进 PST 02:00–06:00 窗口；M7 移开 |
+| 夜间窗口 | PST 02:00–06:00 两机空闲（用户 2026-12-12 确认）；窗口内不派需要 heavy 的任务 |
+
+开工前复核：`git -C /Users/ray/Workspace/dsh-cowork rev-parse origin/main`、`gh pr view 173 --json state,headRefOid`，以及 GitHub 仓库 Settings → Actions → Runners 里两台机器的标签。
+
