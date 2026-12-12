@@ -1473,7 +1473,7 @@
       "fingerprint": "0ca12ea067c73e36",
       "category": "redundant-guard",
       "reason": "a resolved topic is already excluded by the idle branch (topic.ts:65) and the active branch (topic.ts:71); with neither status check matching, the function returns {kind:'none'} anyway, so the early return cannot change the result",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "evaluateTopicLifecycle gains a state other than active/idle, or a branch a resolved topic can enter"
     },
     {
@@ -1482,7 +1482,7 @@
       "fingerprint": "30a32b443f799a1a",
       "category": "redundant-guard",
       "reason": "a resolved topic is already excluded by the idle branch (topic.ts:65) and the active branch (topic.ts:71); with neither status check matching, the function returns {kind:'none'} anyway, so the early return cannot change the result",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "evaluateTopicLifecycle gains a state other than active/idle, or a branch a resolved topic can enter"
     },
     {
@@ -1491,7 +1491,7 @@
       "fingerprint": "b510caa5327ece30",
       "category": "semantic-identity",
       "reason": "an array index at or above length is undefined and the loop body skips undefined entries, so starting the backward scan at length+1 visits the same defined rows in the same order as starting at length-1",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the scan starts treating undefined entries as matches, or the requests array can be sparse"
     },
     {
@@ -1500,7 +1500,7 @@
       "fingerprint": "00024f8134734746",
       "category": "semantic-identity",
       "reason": "the code-point loop below adds the same characters when the flattened text is no longer than the cap: its break needs bounded.length + point.length > max, which cannot happen while flat.length <= max, so the early return is the same string",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "oneLine rewrites or normalizes characters after the loop, or the cap shrinks below the returned text"
     },
     {
@@ -1509,7 +1509,7 @@
       "fingerprint": "56fceadd44e95949",
       "category": "semantic-identity",
       "reason": "the code-point loop below adds the same characters when the flattened text is no longer than the cap: its break needs bounded.length + point.length > max, which cannot happen while flat.length <= max, so the early return is the same string",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "oneLine rewrites or normalizes characters after the loop, or the cap shrinks below the returned text"
     },
     {
@@ -1518,7 +1518,7 @@
       "fingerprint": "70b5b0ff0db99e96",
       "category": "semantic-identity",
       "reason": "at flat.length === max the loop still copies every code point (the break needs the running length plus one to exceed max), so the <= to < boundary produces the same bounded text",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the loop starts reserving a slot for a marker or cuts below max characters"
     },
     {
@@ -1527,7 +1527,7 @@
       "fingerprint": "e468555652d9bd74",
       "category": "semantic-identity",
       "reason": "the parameter type is string | undefined; for undefined RegExp.exec coerces it to the string 'undefined', which contains no stage token, so the guarded and unguarded paths both return undefined for every input the signature admits",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "extractStageId accepts a non-string title whose string coercion can contain a stage token"
     },
     {
@@ -1536,7 +1536,7 @@
       "fingerprint": "2955923ec1cd3bc4",
       "category": "semantic-identity",
       "reason": "the parameter type is string | undefined; for undefined RegExp.exec coerces it to the string 'undefined', which contains no stage token, so the guarded and unguarded paths both return undefined for every input the signature admits",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "extractStageId accepts a non-string title whose string coercion can contain a stage token"
     },
     {
@@ -1545,7 +1545,7 @@
       "fingerprint": "8384599fcb31fab5",
       "category": "semantic-identity",
       "reason": "an undefined usage sample compares false against both numeric limits, so the two comparisons below already fall through to 'normal'; the early return returns the same level",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the sample or the limits can hold non-numeric values whose comparison with undefined differs"
     },
     {
@@ -1554,7 +1554,7 @@
       "fingerprint": "e466f940fdef55ef",
       "category": "semantic-identity",
       "reason": "an undefined usage sample compares false against both numeric limits, so the two comparisons below already fall through to 'normal'; the early return returns the same level",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the sample or the limits can hold non-numeric values whose comparison with undefined differs"
     },
     {
@@ -1563,7 +1563,7 @@
       "fingerprint": "d3115746aa775a50",
       "category": "unreachable-branch",
       "reason": "the while condition guards a non-empty map: `size > sessions` with a non-negative session bound is true only when size >= 1, so Map.keys().next().value is never undefined and the break is defensive only",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the constructor accepts a negative session bound, or the deletion loop can run on an empty map"
     },
     {
@@ -1572,7 +1572,7 @@
       "fingerprint": "99a49feb0eda0408",
       "category": "redundant-guard",
       "reason": "the loop body breaks at delivery.ts:92 when attempts >= maxAttempts, so the while condition never admits an extra iteration; forcing it true cannot change the attempt sequence",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the break at delivery.ts:92 moves below the sleep or is removed"
     },
     {
@@ -1581,7 +1581,7 @@
       "fingerprint": "2334e3f31cc0d3f0",
       "category": "redundant-guard",
       "reason": "the loop body breaks at delivery.ts:92 when attempts >= maxAttempts, so widening the condition to <= cannot admit an extra iteration",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the break at delivery.ts:92 moves below the sleep or is removed"
     },
     {
@@ -1590,7 +1590,7 @@
       "fingerprint": "3b2cbebf58f000d5",
       "category": "unreachable-branch",
       "reason": "retryDelaySchedule always returns exactly maxAttempts-1 entries and sleep runs only while attempts < maxAttempts, so delays[attempts-1] is always defined and the fallback never fires",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the delay schedule stops having exactly maxAttempts-1 entries or the sleep index changes"
     },
     {
@@ -1599,7 +1599,7 @@
       "fingerprint": "f65672627f8845b2",
       "category": "semantic-identity",
       "reason": "readVerification's rows are only observable through a successful validateHandoff, and success requires every row well-formed; then the unconditional push adds the same rows, while with errors the rows are discarded",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "validateHandoff returns the parsed rows on failure, or a malformed row can coexist with ok: true"
     },
     {
@@ -1608,7 +1608,7 @@
       "fingerprint": "a073df6b5105f96a",
       "category": "unreachable-branch",
       "reason": "HandoffDraft.verification is a required array in the type, so a typed caller cannot pass a nullish value and the fallback is unreachable",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the draft type makes verification optional, or buildHandoffRecord is fed untyped input"
     },
     {
@@ -1617,7 +1617,7 @@
       "fingerprint": "f70b7bceeb24485b",
       "category": "redundant-guard",
       "reason": "when exactly one timestamp is unparseable the next comparison already produces the same sign: finite - (-Infinity) is +Infinity ('a after b') and -Infinity - finite is -Infinity ('a before b'), so the early return adds no ordering",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "timeOf stops returning -Infinity for unparseable values, or the comparison stops using the difference of times"
     },
     {
@@ -1626,7 +1626,7 @@
       "fingerprint": "c33ad800fea007f9",
       "category": "redundant-guard",
       "reason": "when exactly one timestamp is unparseable the next comparison already produces the same sign: finite - (-Infinity) is +Infinity ('a after b') and -Infinity - finite is -Infinity ('a before b'), so the early return adds no ordering",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "timeOf stops returning -Infinity for unparseable values, or the comparison stops using the difference of times"
     },
     {
@@ -1635,7 +1635,7 @@
       "fingerprint": "a1635721271b5651",
       "category": "semantic-identity",
       "reason": "the comparator only needs 'sorts before' from a stable sort; 0 and 1 both mean 'a does not sort before b', and the earlier a.title < b.title check already puts the smaller title first, so this spelling yields the same ascending, input-stable order (checked over every 4-title permutation)",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the hit order stops being produced by a stable sort, or the comparator output is read directly"
     },
     {
@@ -1644,7 +1644,7 @@
       "fingerprint": "03054d3ebd8c9aa9",
       "category": "semantic-identity",
       "reason": "the comparator only needs 'sorts before' from a stable sort; 0 and 1 both mean 'a does not sort before b', and the earlier a.title < b.title check already puts the smaller title first, so the forced-true form yields the same ascending, input-stable order (checked over every 4-title permutation)",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the hit order stops being produced by a stable sort, or the comparator output is read directly"
     },
     {
@@ -1653,7 +1653,7 @@
       "fingerprint": "3e0457fb4077ad4e",
       "category": "semantic-identity",
       "reason": "the comparator only needs 'sorts before' from a stable sort; 0 and 1 both mean 'a does not sort before b', and the earlier a.title < b.title check already puts the smaller title first, so the forced-false form yields the same ascending, input-stable order (checked over every 4-title permutation)",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the hit order stops being produced by a stable sort, or the comparator output is read directly"
     },
     {
@@ -1662,7 +1662,7 @@
       "fingerprint": "97fc3674ff205edc",
       "category": "semantic-identity",
       "reason": "distinct titles never take the >= boundary; for equal titles the earlier < branch returns first, and 0 and 1 both mean 'not before' in the stable sort, so the order is identical",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the hit order stops being produced by a stable sort, or equal titles must be ordered by something other than input position"
     },
     {
@@ -1671,7 +1671,7 @@
       "fingerprint": "9112ff4d9d5e20a1",
       "category": "redundant-guard",
       "reason": "lines[start] is the '## ' heading that opened the block, so its trim test is false before lastLine can fall below start; the loop stops at start in both spellings",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a block can start on a blank line, or the heading check moves"
     },
     {
@@ -1680,7 +1680,7 @@
       "fingerprint": "3812743017623099",
       "category": "semantic-identity",
       "reason": "with no query tokens every overlap is zero, so the scoring loop already drops every entry and returns an empty array; the early return is the same result",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a zero-score hit becomes included, or the scoring loop stops dropping zero scores"
     },
     {
@@ -1689,7 +1689,7 @@
       "fingerprint": "66ce74f507cc7e76",
       "category": "semantic-identity",
       "reason": "with no query tokens every overlap is zero, so the scoring loop already drops every entry and returns an empty array; the early return is the same result",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a zero-score hit becomes included, or the scoring loop stops dropping zero scores"
     },
     {
@@ -1698,7 +1698,7 @@
       "fingerprint": "3d76782ae229bb28",
       "category": "unreachable-branch",
       "reason": "validateMemoryEntry rejects control characters in title, text and source, so renderEntry always emits one single-line block; with the already issue-free existing body (checked above) the composed file re-parses without issues, so the re-parse check cannot fire",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "validation or renderMemoryEntry changes so a validated entry can compose a block that does not re-parse"
     },
     {
@@ -1707,7 +1707,7 @@
       "fingerprint": "c6e15ad976fc9865",
       "category": "unreachable-branch",
       "reason": "validateMemoryEntry rejects control characters in title, text and source, so renderEntry always emits one single-line block; with the already issue-free existing body (checked above) the composed file re-parses without issues, so the re-parse check cannot fire",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "validation or renderMemoryEntry changes so a validated entry can compose a block that does not re-parse"
     },
     {
@@ -1716,7 +1716,7 @@
       "fingerprint": "34248326dd1d2f7d",
       "category": "semantic-identity",
       "reason": "String.prototype.split always returns at least one element, so parts[parts.length - 1] is never missing and the fallback cannot be selected",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "basename starts receiving a non-string value or the split pattern changes"
     },
     {
@@ -1725,7 +1725,7 @@
       "fingerprint": "7d5fc1c4073566be",
       "category": "semantic-identity",
       "reason": "the second condition already stops the comment scan at the newline; the first condition only bounds the end of the string, where visiting one more character adds no word, so > and >= over the end produce the same words",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the newline check moves, or the loop body starts recording the scan position"
     },
     {
@@ -1734,7 +1734,7 @@
       "fingerprint": "a4a0b0db4960f266",
       "category": "semantic-identity",
       "reason": "both later redirection patterns require a '>' in the word, so a word without one cannot match and skipping it early changes nothing",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a redirection form without a literal '>' is added, or the patterns stop requiring it"
     },
     {
@@ -1743,7 +1743,7 @@
       "fingerprint": "8934b262ae47a23e",
       "category": "semantic-identity",
       "reason": "the descriptor form 2>&1 is also recognized by the attached pattern as target &1, which HARMLESS_REDIRECT_TARGET accepts, so the early skip and the attached path reach the same harmless verdict",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the harmless target set stops covering the descriptor form, or an fd duplication starts writing a file"
     },
     {
@@ -1752,7 +1752,7 @@
       "fingerprint": "33d4af756e67424a",
       "category": "semantic-identity",
       "reason": "an empty word reaches the same false result through the following checks: its basename is empty, it is not .env, .ssh, .dsh or a credential name, so both paths return false",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "an empty basename starts being treated as a secret"
     },
     {
@@ -1761,7 +1761,7 @@
       "fingerprint": "bf644efcc6d3b315",
       "category": "semantic-identity",
       "reason": "an empty word reaches the same false result through the following checks: its basename is empty, it is not .env, .ssh, .dsh or a credential name, so both paths return false",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "an empty basename starts being treated as a secret"
     },
     {
@@ -1770,7 +1770,7 @@
       "fingerprint": "55988ce205478321",
       "category": "redundant-guard",
       "reason": "gitPushArguments returns null unless the segment's subcommand is push (execution-policy.ts:487), and the ?? [] fallback below turns that null into an empty list, so the deletesBranch guard is redundant with it",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "gitPushArguments starts returning arguments for a non-push subcommand"
     },
     {
@@ -1779,7 +1779,7 @@
       "fingerprint": "199eebb9978b4391",
       "category": "redundant-guard",
       "reason": "gitPushArguments returns null unless the segment's subcommand is push (execution-policy.ts:487), and the ?? [] fallback below turns that null into an empty list, so the deletesBranch guard is redundant with it",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "gitPushArguments starts returning arguments for a non-push subcommand"
     },
     {
@@ -1788,7 +1788,7 @@
       "fingerprint": "692724a2dcbf73b0",
       "category": "unreachable-branch",
       "reason": "gitPushArguments is non-null whenever gitSubcommand is push: both read the same words and subcommand position, so the null case is excluded by the guard above",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the two helpers stop resolving the subcommand the same way"
     },
     {
@@ -1797,7 +1797,7 @@
       "fingerprint": "362fdffbbcaa9143",
       "category": "semantic-identity",
       "reason": "the plain -X spelling is handled by the earlier `word === '-X'` branch, so this startsWith branch only sees words longer than two characters and the > vs >= boundary is unreachable",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the equality branch is removed, or the attached form starts being accepted at length 2"
     },
     {
@@ -1806,7 +1806,7 @@
       "fingerprint": "fcf757fb9be46ac0",
       "category": "semantic-identity",
       "reason": "slicing the code-point array at its own length returns every point, so the < boundary and the <= condition return the same string exactly at the limit",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "clipping starts appending a marker or the slice length changes"
     },
     {
@@ -1815,7 +1815,7 @@
       "fingerprint": "0775b0e4805fba06",
       "category": "semantic-identity",
       "reason": "when the text is at or below the limit, slice(0, limit).join('') is the same string, so forcing the slice branch returns the input for every clip that should pass through unchanged",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the slice branch starts transforming the text (normalization, marker)"
     },
     {
@@ -1824,7 +1824,7 @@
       "fingerprint": "b27fc190be8c4880",
       "category": "unreachable-branch",
       "reason": "noticeDescriptorOf always writes an actions array (possibly empty) on the descriptor it returns, so descriptor.actions is never nullish at noticeFor and the default-actions table cannot be selected from an event",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a descriptor path reaches noticeFor without an actions field, or the defaults become reachable"
     },
     {
@@ -1833,7 +1833,7 @@
       "fingerprint": "b10c1bb53704a15b",
       "category": "semantic-identity",
       "reason": "the fallback only runs for zero or unparseable timestamps and orders equal keys by input position; returning 0/NaN for them leaves such keys in the same input order under the stable sort (checked over 60 mixed datasets)",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "trim starts relying on a non-stable sort, or the fallback orders by something other than input position"
     },
     {
@@ -1842,7 +1842,7 @@
       "fingerprint": "2ab5819ebb047e87",
       "category": "semantic-identity",
       "reason": "the fallback only runs for zero or unparseable timestamps and orders equal keys by input position; the widened condition returns 0/NaN for exactly those keys, which the stable sort leaves in the same input order (checked over 60 mixed datasets)",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "trim starts relying on a non-stable sort, or the fallback orders by something other than input position"
     },
     {
@@ -1851,7 +1851,7 @@
       "fingerprint": "98b04acc93e52cf0",
       "category": "semantic-identity",
       "reason": "the fallback only runs for zero or unparseable timestamps; a positive sum and the signed index difference both mean 'not before' in the stable sort, so equal keys keep their input order (checked over 60 mixed datasets)",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "trim starts relying on a non-stable sort, or the fallback returns a negative value for a later pair"
     },
     {
@@ -1860,7 +1860,7 @@
       "fingerprint": "acb7696e5bfb4d58",
       "category": "semantic-identity",
       "reason": "JSON.parse only throws SyntaxError, an Error, so the forced Error branch reads the same message that the original ternary reads",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the JSON parser can throw non-Error values"
     },
     {
@@ -1869,7 +1869,7 @@
       "fingerprint": "4f69b303a0ba125e",
       "category": "unreachable-branch",
       "reason": "recordNoticesForEvent returns before this row when event.topicId is null (notices.ts:390), so the ?? '' fallback cannot be selected on the path that reaches it",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the null-topic early return moves, or a row is built for a null topic"
     },
     {
@@ -1878,7 +1878,7 @@
       "fingerprint": "ee846f3e1cc62262",
       "category": "redundant-guard",
       "reason": "run() re-checks this.disposed before touching the store or the port (notices.ts:651), so skipping the drain guard cannot deliver after dispose",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the run guard is removed, or run can dereference the store before its check"
     },
     {
@@ -1887,7 +1887,7 @@
       "fingerprint": "285aeb7d342990cc",
       "category": "redundant-guard",
       "reason": "run() re-checks this.disposed before touching the store or the port (notices.ts:651), so the drain guard never being taken cannot deliver after dispose",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the run guard is removed, or run can dereference the store before its check"
     },
     {
@@ -1896,7 +1896,7 @@
       "fingerprint": "1740dc2c62b328b1",
       "category": "semantic-identity",
       "reason": "leaving the settled promise in chains still serializes later drains: the next drain chains on that already-resolved promise and runs immediately after it, so the cleanup condition only affects the map's size",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a stale chains entry can block or reorder a later drain"
     },
     {
@@ -1905,7 +1905,7 @@
       "fingerprint": "e41bee69ef748be5",
       "category": "semantic-identity",
       "reason": "dispose already clears each owned timer individually in the loop above (notices.ts:645), so clearing the set afterwards only drops already-cancelled handles",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the per-timer clearTimeout loop is removed, or a timer is tracked outside that set"
     },
     {
@@ -1914,7 +1914,7 @@
       "fingerprint": "3a3018b5a58d1e70",
       "category": "semantic-identity",
       "reason": "whenever the pending list is non-empty the record loop visits at least that row and sets changed in every branch (event missing, void, delivered, failed), so the write guard is always true on that path",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a pending row can be visited without setting changed"
     },
     {
@@ -1923,7 +1923,7 @@
       "fingerprint": "1dabfc6c960d4caf",
       "category": "semantic-identity",
       "reason": "a fired timer can no longer be cancelled, and dispose iterates the set with clearTimeout, so retaining the handle changes neither delivery nor disposal",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the timers set becomes observable, or dispose starts using set membership for something else"
     },
     {
@@ -1932,7 +1932,7 @@
       "fingerprint": "67bd96f722d17de1",
       "category": "semantic-identity",
       "reason": "adding undefined to the voided-id set cannot match any noticeId, so the unconditional add has no effect for archive events without the withdrawn id",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the set starts being inspected for undefined, or notice ids can be undefined"
     },
     {
@@ -1941,7 +1941,7 @@
       "fingerprint": "01af541469af2957",
       "category": "semantic-identity",
       "reason": "only events whose details carry a valid notice descriptor reach this line, and noticeDescriptorOf requires details to be a record, so the false branch cannot be selected",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "detailsById is filled before descriptor validation, or events without descriptors reach this line"
     },
     {
@@ -1950,7 +1950,7 @@
       "fingerprint": "84596295e5889ac3",
       "category": "unreachable-branch",
       "reason": "the same loop writes detailsById for every notice id it accepts before any continue, so every id in byId has an entry and the fallback never fires",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "a notice can enter byId without its details entry"
     },
     {
@@ -1959,7 +1959,7 @@
       "fingerprint": "10d73b7d66fa0918",
       "category": "semantic-identity",
       "reason": "notice ids are map keys, so the two ids being compared are never equal and the < vs <= boundary never changes the result",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "summaries can carry duplicate notice ids"
     },
     {
@@ -1968,7 +1968,7 @@
       "fingerprint": "68f0ff54e55de3bc",
       "category": "semantic-identity",
       "reason": "the comparator only distinguishes sorts-before (negative) from not-before (zero or positive) in the stable sort, and the earlier `left.noticeId < right.noticeId` branch already orders distinct ids, so the forced-true form produces the same id-ascending, input-stable order",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the comparator stops being consumed by a stable sort, or duplicate ids become possible"
     },
     {
@@ -1977,7 +1977,7 @@
       "fingerprint": "113c471c53e2f74a",
       "category": "semantic-identity",
       "reason": "the comparator only distinguishes sorts-before (negative) from not-before (zero or positive) in the stable sort, and the earlier `left.noticeId < right.noticeId` branch already orders distinct ids, so the forced-false form produces the same id-ascending, input-stable order",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "the comparator stops being consumed by a stable sort, or duplicate ids become possible"
     },
     {
@@ -1986,7 +1986,7 @@
       "fingerprint": "b595d7f566f17309",
       "category": "semantic-identity",
       "reason": "duplicate notice ids are impossible because they are map keys, so the >= boundary and the > condition only ever see distinct ids and return the same sign",
-      "reviewedBy": "pending-independent-review",
+      "reviewedBy": "deepseek-v4-pro-2026-12-12",
       "exitWhen": "summaries can carry duplicate notice ids"
     }
   ],
@@ -2025,7 +2025,7 @@
       "kind": "test-debt",
       "reason": "one survivor widens the comment-skip bound `state.index + 1 < state.command.length` by one (execution-policy.ts:187:22 arithmetic, fingerprint bfd2ae657a44a000); the loop only advances the index and never appends to a word, so no segment differs, and the other ordinal on the same statement (column 78) is non-equivalent and killed by the scanner boundary tests (2026-12-12T14-54-04Z). An equivalent registration matches by file/operator/fingerprint, so registering this position would silently exempt the killed ordinal",
       "exitWhen": "the comment skip appends to the word or the scan stops bounding the index by command.length; or equivalent registrations gain ordinal-level matching, so the equivalent position can be registered without exempting the killed one",
-      "reviewedBy": "pending-independent-review"
+      "reviewedBy": "deepseek-v4-pro-2026-12-12"
     },
     {
       "file": "src/domains/notices/notices.ts",
@@ -2034,7 +2034,7 @@
       "kind": "test-debt",
       "reason": "one survivor deletes this.chains.clear() in dispose (notices.ts:647:5 delete-call, fingerprint 11b31f453d03955a, 2026-12-12T14-54-04Z); the chain map is private, drain returns Promise.resolve() as soon as disposed is set so no public call reads the retained entries, and each entry is removed on settle by the clear closure. Only retained references and GC differ, which an in-process assertion cannot observe without reading the private field",
       "exitWhen": "dispose exposes or awaits its retained chains, or drain keeps consulting the chain map after disposal so a public call can observe the retention",
-      "reviewedBy": "pending-independent-review"
+      "reviewedBy": "deepseek-v4-pro-2026-12-12"
     }
   ],
   "invariantOwnerFiles": [
