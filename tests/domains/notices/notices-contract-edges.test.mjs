@@ -1,15 +1,12 @@
-import test from 'node:test'
-import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import '../../support/ts-hook.mjs'
 /**
  * Contract edges of the topic notice model: malformed stored documents, the
  * 1:1 target binding, wall-clock bounds, and summary ordering. The main
  * notices suite owns the happy paths and the dispatcher; this file pins the
  * behavior the mutation run does not otherwise reach.
  */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import '../../support/ts-hook.mjs'
 import { makeTopicFixture, withRepo } from '../../support/inbox-fixtures.mjs'
 
 const notices = await import('../../../src/domains/notices/notices.ts')
