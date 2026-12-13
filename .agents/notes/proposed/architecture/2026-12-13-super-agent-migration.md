@@ -55,6 +55,40 @@ lab 的 `freeze/v0.7`（提交 `ad1531a`，协议 `2.0.0`，2026-12-13）已定�
 - `MergeHost` 的结果类型只保留两种：成功 `{ commit }`、冲突 `{ conflicts }`；其他失败抛出并保留稳定错误码。
 - T2 / T6 的既有语义与锁序见 [跨进程合并队列](../../implemented/architecture/2026-11-30-cross-process-merge-queue.md) 与 [主题分支合并到 main](../../implemented/architecture/2026-11-30-topic-branch-merge-to-main.md)。
 
+### 5. 依赖告警（L2 调研结论）
+
+本步只读：不改 `package.json`、锁文件或依赖。取证在 worktree `v07-l2-deps`（`origin/main` = `ec95306`，2026-12-13）运行。
+
+**a. 本仓库的实际告警。** 本机 npm 的默认 registry `registry.npmmirror.com` 不实现 audit 端点（404 `NOT_IMPLEMENTED`）；改用 `npm audit --json --registry=https://registry.npmjs.org` 得到 17 条：1 critical、13 high、1 moderate、2 low。按锁文件从 `@excalidraw/excalidraw` 做可达性遍历，其中 13 条在这条链上：
+
+| 包 | 严重度 | 进入路径 | 今天的用法 |
+|---|---|---|---|
+| `@excalidraw/excalidraw@0.18.1` | moderate | 直接 devDependency | 画布查看器导入，构建时打进 `lib/client.js` |
+| `@excalidraw/mermaid-to-excalidraw@2.2.2` | high | Excalidraw 的依赖 | 我们的代码不导入；只能经 Excalidraw 自带的 Mermaid 对话框触达 |
+| `mermaid@11.17.2`、`katex@0.16.47` | low | ← `mermaid-to-excalidraw@2.2.2` | 间接 |
+| `@mermaid-js/parser@0.6.3`、`langium@3.3.1`、`chevrotain@11.0.3`、`@chevrotain/gast`、`@chevrotain/cst-dts-gen`、`lodash-es@4.17.21`、`dompurify@3.4.18` | high | ← `mermaid-to-excalidraw@2.2.2` 的传递依赖 | 间接 |
+| `nanoid@3.3.3`、`nanoid@4.0.2` | high | ← `excalidraw` / `mermaid-to-excalidraw` | 间接 |
+| `cross-spawn@7.0.6` | critical | ← `excalidraw` 的 `cross-env@7.0.3`（CLI） | 只在 Node 脚本里用，不进浏览器 bundle |
+
+另有 4 条 high 在 `zod@4.4.3` 链上（`@deepseek-ai/dsh-llm`、`dsh-sandbox-policy`、`dsh-session`），来自 devDependencies；`src/` 没有导入 zod，和 Excalidraw 无关，不属于本步的 L2b 决定，列为范围外发现。
+
+lab 在 2026-12-06 记录的是 12 条，来自同一类链。今天的 13 条多出 `cross-spawn`（critical）：`cross-env@7.0.3` 一直在 `0.18.1` 的依赖里，这是 advisory 库新增的条目，不是依赖树变化。
+
+**b. 上游修复与 API 影响。** `npm view @excalidraw/excalidraw dist-tags` 的 `latest` 是 `0.18.1`，发布于 2026-04-20；GitHub Releases 最新也是 `v0.18.1`（2026-04-21）。`next` 指向 `0.18.0-0d9da45`（2026-12-12 的 prerelease）：它已把 `@excalidraw/mermaid-to-excalidraw` 换成 `3.6.0`，但仍是 prerelease，且 `nanoid` 仍是 `3.3.8`（仍在 `<3.3.18` 的告警范围）。**没有可升级的稳定版本，所以「升级会不会改 API」没有可对比的对象。** 我们依赖的 0.18.1 API 是：`Excalidraw` 的 `initialData`、`viewModeEnabled`、`theme`、`validateEmbeddable`、`onChange`；`serializeAsJSON(elements, appState, files, 'local' | 'database')`（`data/json.d.ts`）；场景容器 `elements` / `appState` / `files`；暗色由组件的 `theme` 反相滤镜承担（L12b 才接，当前固定 `theme="light"`）。将来出现稳定新版本时按这四项重新比对，不假定兼容。
+
+**c. `mermaid-to-excalidraw` 的候选版本。** 最新是 `3.6.0`（2026-11-04），与 `@excalidraw/excalidraw@0.18.1` 匹配：lab `freeze/v0.7`（`ad1531a`）就是这个组合。子图可用：lab `?demo=live` 的 T3 图表种子含 `subgraph 宿主` / `subgraph 核心`，`e2e/diagram.spec.ts` 的「转为画布」用例在该组合上通过（X1 的 e2e 299/299）；lab P7 同时记录 `2.2.2` 解析子图报 `SubGraph element not found`，`3.6.0` 改用 pele 1.13.0（与预览渲染器同版本）且不再依赖 mermaid。**L12b 用 3.6.0。** 它不会移除 `0.18.1` 内嵌的 `2.2.2`，所以不减少上面 13 条；它只是不让新功能再叠一条 mermaid 解析链。
+
+**d. 外部输入边界。** 当前画布只渲染登记为工作项的本地 `.excalidraw` 文件；`parseCanvasScene` 只做 JSON 形状检查，`validateEmbeddable={false}` 让 `embeddableURLValidator` 对所有 URL 返回 false（0.18.1 `element/embeddable.ts:411`），文件里的 embeddable 不会加载第三方 frame，也没有网络请求。今天唯一可能触达 `2.2.2` 的路径是编辑模式下 Excalidraw 自带的 Mermaid 对话框（0.18.1 的 prod 构建含 `import('@excalidraw/mermaid-to-excalidraw')`），输入是用户在该对话框键入的文本。L12b 的「转为画布」输入是图表工作项的 Mermaid 源码；lab 允许用户编辑或粘贴这段源码，转换在浏览器本地完成，输出写本地 `.excalidraw`，全程无网络。边界是「用户可控的本地 Mermaid 文本」：解析器可能抛错或耗 CPU，没有远端输入，也没有把解析结果当 HTML 执行的路径。
+
+**结论：接受现状，不插入 L2b。** 升级没有目标版本，override 没有可测的同组合，现有代码路径也不把解析器暴露给远端输入。登记 KI-105，重估条件写在那里。L12b 仍按 `3.6.0` 引入转换能力；如果上游先发布稳定版，L12b 开工前按 KI-105 重估，不自动升级。
+
+被否方案：
+
+- **插入 L2b 升级 `@excalidraw/excalidraw`。** 没有 0.18.1 之后的稳定版本可升；把 `next` 的 prerelease 当升级目标，会让插件依赖一个没有发布说明的构建。
+- **用 `overrides` 把内嵌 `mermaid-to-excalidraw` 强升到 3.6.0。** 上游 master 已经在做这个迁移，不满足「长期不修」；lab 也没有在「0.18.1 + override」组合上测过画布，违反 §4.9 的前置条件。
+- **`npm audit fix` 升级传递依赖。** 那是锁文件漂移，不是 Excalidraw 升级；`nanoid` 的修复跨大版本，audit 给的建议是降级到 `0.17.6` 或 semver-major 变更，不能作为 L2b。
+- **在 L2b 里先加 `mermaid-to-excalidraw@3.6.0` 来「清掉告警」。** 3.6.0 不会移除 `0.18.1` 内嵌的 `2.2.2`，告警仍在；它属于 L12b 的功能依赖，不是告警修复。
+
 ## Invariant impact
 
 不新增产品不变量。本记录只固定迁回的落点、门禁路径与探针替代方案；L7 会改变合并实现，届时 `invariant-delta` 必须写明 `INV-SAFE-1`、`INV-FLOW-1` 由哪条检查保持或由哪条新不变量取代，写清之前不改合并实现。
