@@ -27,17 +27,17 @@ A dispatcher runs one stage after another in fresh top-level DSH sessions. It ow
 - Deliver the stage with `prompt`; `accepted: true` is the dispatch, not the result.
 - Observe with `scripts/orchestration/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 450k/500k (`context-450k`/`context-500k`). Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
 - `event-watch` exits 3 on a transient inspector error (`Promise was collected`, `Runtime.queryObjects timed out`); wrap it in a bounded retry (10 × 20s) and never read that exit as a finished stage. A host restart changes the WS and can leave a session unable to answer `permission`: rediscover the host, open a new session for the same stage, and log the old one `archived`.
-- Give each stage its own worktree under `.dsh-cowork/worktrees/<stage>` with `node_modules` symlinked to the project root; keep the session `cwd` at the project root (a worktree `cwd` turns every git write into a `danger-full-access` approval) and name the worktree in the task.
+- Give each stage its own worktree under `.dsh-cowork/worktrees/<stage>` with `node_modules` symlinked to the project root, so parallel stages never share a checkout.
 - At the stage boundary check the report against the repository: `git log`/`git status`, the PR state and head, `gh pr checks`, the gate status, and the review marker head. A stage report is evidence, not fact.
 
 ### Parallel waves
 
 When one wave runs stages in parallel, keep review and merge serial in the plan's merge order:
 
-- Each later stage stops when its PR is open and `pr-gate` is green — **before code review**, not after. Reviewing it earlier wastes the verdict once the previous merge moves `main`.
-- Review and merge one PR at a time in the documented order. A verdict binds one head; merging the next PR while a review is in flight is what makes a re-review look necessary.
+- Each later stage stops when its PR is open and `pr-gate` is green — **before code review**, not after. It waits for the earlier PRs to merge, so a review never lands on a head that a conflict resolution or a base sync will replace.
+- Review and merge one PR at a time in the documented order. A verdict binds one head; resolving conflicts or syncing the branch after a merge creates a new head and needs its own verdict.
 - A later round on the same PR is an **incremental** review: name the previous reviewed head on the first line and scope the review to `previousHead..head`.
-- A base advance alone is not a re-review; see [Baseline sync and delta review](#baseline-sync-and-delta-review). Only reviewed-path overlap needs `git merge origin/main` and a delta review at the new head.
+- A base advance without a conflict is not a re-review; see [Baseline sync and delta review](#baseline-sync-and-delta-review). Only reviewed-path overlap needs `git merge origin/main` and a delta review at the new head.
 
 ### Message delivery: queue or steer
 
