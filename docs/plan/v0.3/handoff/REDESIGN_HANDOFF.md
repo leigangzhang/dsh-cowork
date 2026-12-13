@@ -25,7 +25,7 @@
 | R2 | 事件日志作为事实来源 | [architecture 提案](../../../../.agents/notes/rejected/architecture/2026-11-30-event-log-source-of-truth.md) | R1 完成后编写 |
 | R3 | 宿主无关核心、宿主端口、CLI | [architecture 提案](../../../../.agents/notes/rejected/architecture/2026-11-30-host-free-core-and-cli.md) | R2 第 2 阶段后编写 |
 | R4 | 用户验收门禁与手动 AI 复核 | [architecture 提案](../../../../.agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md) | R0、R1 完成后编写 |
-| R5 | 跨进程合并锁 | [architecture 提案](../../../../.agents/notes/proposed/architecture/2026-11-30-cross-process-merge-queue.md) | R1 完成后编写 |
+| R5 | 跨进程合并锁 | [architecture 提案](../../../../.agents/notes/implemented/architecture/2026-11-30-cross-process-merge-queue.md) | R1 完成后编写 |
 | R6 | 证据与版本号解绑、heavy 按宿主集成面收窄 | [process 提案](../../../../.agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md) | R1 完成后编写 |
 | R7 | client bundle 压缩与按需加载 | [simplification 提案](../../../../.agents/notes/rejected/simplification/2026-11-30-client-bundle-slimming.md) | R0 完成后编写 |
 | R8 | 路由先判断后投递，去掉「最近一次路由」 | [architecture 提案](../../../../.agents/notes/implemented/architecture/2026-11-30-routing-delivery-rules.md) | R1 完成后编写 |
