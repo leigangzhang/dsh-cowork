@@ -67,6 +67,7 @@
         "docs/README.md",
         "docs/plan/README.md",
         "docs/plan/v0.2/design/README.md",
+        "docs/plan/v0.7/design/README.md",
         "docs/subsystems/README.md",
         "docs/postmortem/README.md",
         ".agents/skills/README.md"
