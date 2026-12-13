@@ -691,7 +691,7 @@
         "docs/KNOWN_ISSUES.md"
       ],
       "maxBytes": 57344,
-      "why": "The only list of open leftovers grows by one evidence-bearing row per review; 57,344 bytes is its ceiling after V0.7 L0 restored the facts the L0 condensation had removed (55,696 bytes on the reviewed L0 head). Raising it again needs the same measured justification."
+      "why": "The only list of open leftovers grows by one evidence-bearing row per review; 57,344 bytes is its ceiling after V0.7 L0 restored the facts the L0 condensation had removed (55,696 bytes at 04f5e95, where the restored rows were measured). Raising it again needs the same measured justification."
     },
     {
       "id": "no-ignored-evidence-links",
