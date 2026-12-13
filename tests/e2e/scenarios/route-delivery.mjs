@@ -25,6 +25,11 @@ const RELATED_SCOPE = 'Owns the billing export job'
 const RELATED_PATH = 'tools/billing.py'
 const RELATED_INTENT = 'Extend tools/billing.py with a billing export retry'
 const RELATED_BRIEF = 'Extend the billing export job with a retry.'
+// The related route supplies a profile as well: the normal path reuses the
+// profiled topic and ignores it, while the fault path forces a create, which
+// T3 refuses without a master-supplied title and scope.
+const RELATED_NEW_TITLE = 'Billing export retry'
+const RELATED_NEW_SCOPE = 'Owns the billing export retry work'
 const ARCHIVED_TITLE = 'Archived invoice preview'
 const ARCHIVED_INTENT = 'Revive the archived invoice preview work'
 const ARCHIVED_NEW_TITLE = 'Revived invoice preview'
@@ -136,7 +141,12 @@ async function assertRelatedReuse(ctx, masterId, topicId) {
   if (ctx.fault('route-related-reuse')) {
     await patchIndexTopic(ctx.fixture.path, topicId, resolutionPatch(true))
   }
-  const routed = await routeMaster(ctx, masterId, { intent: RELATED_INTENT, brief: RELATED_BRIEF })
+  const routed = await routeMaster(ctx, masterId, {
+    intent: RELATED_INTENT,
+    brief: RELATED_BRIEF,
+    title: RELATED_NEW_TITLE,
+    scope: RELATED_NEW_SCOPE,
+  })
   const payload = routed.payload ?? {}
   ctx.check(
     'route related reuse stays in the structured layer',
