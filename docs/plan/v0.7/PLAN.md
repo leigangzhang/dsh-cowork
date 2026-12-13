@@ -212,6 +212,8 @@ V0.6 的 S1–S2、T1–T6、M1–M7、X0–X1 已完成，X2 随本修订，X3 
 | KI-95 已有书面计划（取得第二个宿主版本的方式与时间点） | V0.6 X2 | L13 的真实宿主验收要写清覆盖了哪个宿主版本 |
 | 门禁图、`workflow.json`、`gate-artifact` 的接口与 Agent 调度规则在 V0.6 后稳定 | V0.6 | L9 往门禁图加 `visual`；§6.2 的波次按当时团队规则执行 |
 
+L0 于 2026-12-13 逐条核对，六条全部成立；命令、结果与 PR 号见 [L0_PREREQ_HANDOFF.md](./handoff/L0_PREREQ_HANDOFF.md)。
+
 KI-91 已在 V0.5 C3 关闭，不再作为条件；KI-94 转为 L3 的补记项（首个自动路径 core-only PR 的 push→gate-artifact 时长），不阻塞开工。
 
 不依赖 V0.6 出口、已经完成的：L0 的宿主探针（2026-12-12 提前做完）与 L1（PR #143）。
@@ -288,7 +290,7 @@ flowchart LR
 | P3 | 内嵌 Chromium 是否支持 CSS Custom Highlight 与容器查询 | **通过**：Chromium 152；Custom Highlight 自 105、容器查询自 106 | L11a、L12a | 无 |
 | P4 | 能否订阅审批事件并读到最近的工具调用 | **通过**：事件可订阅；`recentToolCalls` 要自建 `session/event` fold 与 `sessionQuery` 补种；`writtenPaths` 拿不到 bash 写的路径 | L7 | 适配器自建 fold；`forbid_path` 的 bash 缺口写进 L7 决策记录 |
 | P5 | 宿主 `MarkdownText` 的块级元素是否带 `data-source-line-start/end` | **不通过**：宿主不输出行锚点 | L12a | 文档标签自带 markdown-it 渲染，保留行锚点契约；宿主聊天消息的批注不做 |
-| P6 | T2、T6 的合并锁与合并到 main 能否直接作为 `MergeHost` 的实现 | **不通过**：锁与合并语义在 `cowork_checkout_merge` 工具内部，面向 checkout 分支；`MergeHost` 是非阻塞拿锁、合任意 head、返回冲突列表，需新平台层与 8 项对齐 | L7 | 抽锁原语为 lease，新增按 `expectedHead` 合并到 main 的 domain 函数（`src/domains/isolation/merge-main.ts`；`merge-lock.ts` 只放锁原语，`src/tools/isolation.ts` 改用它）；门禁 / 评审归属与触发者待用户确认（§12 D7） |
+| P6 | T2、T6 的合并锁与合并到 main 能否直接作为 `MergeHost` 的实现 | **不通过**：锁与合并语义在 `cowork_checkout_merge` 工具内部，面向 checkout 分支；`MergeHost` 是非阻塞拿锁、合任意 head、返回冲突列表，需新平台层与 8 项对齐 | L7 | 抽锁原语为 lease，新增按 `expectedHead` 合并到 main 的 domain 函数（`src/domains/isolation/merge-main.ts`；`merge-lock.ts` 只放锁原语，`src/tools/isolation.ts` 改用它）；门禁 / 评审归属与触发按 §12 D7 已定 |
 
 3. **迁回决策记录**：产物 `.agents/notes/proposed/architecture/<date>-super-agent-migration.md`（一份，覆盖目录映射、术语、KI-49、视觉通道、按需加载、依赖告警与上表结论）；四个不通过的探针各登记一行 KNOWN_ISSUES，归属写到 L7、L10、L12a、L12b；P4 的 bash 写路径缺口写进 L7 决策记录，不登记为探针失败。
 
@@ -478,7 +480,7 @@ npm run change-scope -- --base <verified-base>
 - heavy Mac 具备 `dsh`、Chromium；当前宿主只有 0.2.1-rc.2，第二个版本的取得方式与时间点见 KI-95 行；安装 Node ≥24.9 或改系统环境须用户批准。
 - 本计划不发版；L14 之后是否发 0.3.0 另行决定。
 
-决定点（2026-12-06 初定，2026-12-12、2026-12-13 增补）：
+决定点（2026-12-06 初定，2026-12-12、2026-12-13 增补；D7–D10 于 2026-12-13 按用户授权采用计划建议默认定稿）：
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
@@ -488,7 +490,7 @@ npm run change-scope -- --base <verified-base>
 | D4 | 截图基线是否用 Git LFS | **已定（2026-12-12 改）**：不用 LFS，基线不入 git，只保留本地；只做 darwin，不设 `visual-linux`；两台 Mac 用同一套本地目录同步 |
 | D5 | lab 的模拟宿主壳与内存适配器能否作为测试夹具进入 `tests/visual/harness/` | **已定**：保留，只在测试中加载 |
 | D6 | L1 暗色 bug 是否不等 V0.5、V0.6，现在单独修 | **已定**：现在修；已随本计划在 [PR #143](https://github.com/leigangzhang/dsh-cowork/pull/143) 交付 |
-| D7 | `MergeHost` 的门禁与评审由谁给、谁能触发合并 | **待用户确认**。建议默认：适配器从宿主评审与门禁账本填入 `MergeRequest`，保留宿主 `refused` 检查，两层都过才合并；触发仍走 `cowork_checkout_merge` 的 master 限制，lab 许可的主题自合并到 L14 放开；非冲突失败按抛出 |
-| D8 | 工作室挂在哪里 | **待用户确认**。建议默认：全局主面板 `main` 加 `sidebar.panellist`（P1）；若产品坚持与 Chat 并排的全局标签条，需要宿主新增主区标签槽，V0.7 不做 |
-| D9 | 画布字体怎么处理 | **待用户确认**。建议默认：只带拉丁字体（约 0.4 MB），中文手写体回退；保留 Xiaolai 需子集化实测，放宽 `pack:check` 预算需单独评审 |
-| D10 | 首屏入口上限是否提高 | **待用户确认**。建议默认：保持 4 MB；L10 按方案 A' 拆包后实测，若仍超出，登记 KI 并申请新上限，不先改数字 |
+| D7 | `MergeHost` 的门禁与评审由谁给、谁能触发合并 | **已定（2026-12-13 用户授权采用建议默认）**。建议默认：适配器从宿主评审与门禁账本填入 `MergeRequest`，保留宿主 `refused` 检查，两层都过才合并；触发仍走 `cowork_checkout_merge` 的 master 限制，lab 许可的主题自合并到 L14 放开；非冲突失败按抛出 |
+| D8 | 工作室挂在哪里 | **已定（2026-12-13 用户授权采用建议默认）**。建议默认：全局主面板 `main` 加 `sidebar.panellist`（P1）；若产品坚持与 Chat 并排的全局标签条，需要宿主新增主区标签槽，V0.7 不做 |
+| D9 | 画布字体怎么处理 | **已定（2026-12-13 用户授权采用建议默认）**。建议默认：只带拉丁字体（约 0.4 MB），中文手写体回退；保留 Xiaolai 需子集化实测，放宽 `pack:check` 预算需单独评审 |
+| D10 | 首屏入口上限是否提高 | **已定（2026-12-13 用户授权采用建议默认）**。建议默认：保持 4 MB；L10 按方案 A' 拆包后实测，若仍超出，登记 KI 并申请新上限，不先改数字 |

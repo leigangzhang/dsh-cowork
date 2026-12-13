@@ -1,13 +1,13 @@
 # 计划与记录索引
 
-当前版本：V0.6（进行中）→ [plan/v0.6/PLAN.md](v0.6/PLAN.md)；派单入口见 [V06_HANDOFF.md](v0.6/handoff/V06_HANDOFF.md)。
+当前版本：V0.7（进行中）→ [plan/v0.7/PLAN.md](v0.7/PLAN.md)；L0 的前置核对与探针结论见 [L0_PREREQ_HANDOFF.md](v0.7/handoff/L0_PREREQ_HANDOFF.md)，迁回决策见 [决策记录](../../.agents/notes/proposed/architecture/2026-12-13-super-agent-migration.md)。
 
 版本目录收纳该版的计划、契约、设计过程与交接记录；版本结束后冻结，不再作为当前权威。下面是各版本的入口与历史记录索引。
 
 | 版本 | 状态 | 计划 | 契约 |
 |---|---|---|---|
-| V0.6 | 当前 | [PLAN.md](v0.6/PLAN.md) | — |
-| V0.7 | 未开始 | [PLAN.md](v0.7/PLAN.md) | — |
+| V0.7 | 当前 | [PLAN.md](v0.7/PLAN.md) | — |
+| V0.6 | 已交付 | [PLAN.md](v0.6/PLAN.md) | — |
 | V0.5 | 已交付 | [PLAN.md](v0.5/PLAN.md) | [contract.md](v0.5/contract.md) |
 | V0.4 | 已交付 | [PLAN.md](v0.4/PLAN.md) | — |
 | V0.3 | 已交付 | [PLAN.md](v0.3/PLAN.md) | — |
