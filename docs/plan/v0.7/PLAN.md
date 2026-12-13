@@ -34,7 +34,7 @@
 
 | 指标 | 基线 | V0.7 目标 | 度量来源 |
 |---|---|---|---|
-| lab 规则与核心用例 | `freeze/v0.7`：1144 / 1144（`tests/rules` + `tests/core`，138 个文件） | 迁入后同一组期望值全部通过，条数不减 | `npm test` |
+| lab 规则与核心用例 | `freeze/v0.7`：1143 / 1143（`tests/rules` + `tests/core`，138 个文件），另有 ee194f02 场景 1 条（L13） | 迁入后同一组期望值全部通过，条数不减 | `npm test` |
 | 迁入模块的行覆盖 | lab：`src/core`、`src/protocol` 100% | 每个 owner 为 `unit` 的文件 100%，`coverage-debt.json` 仍为空 | `test:coverage` |
 | 迁入代码的复杂度新增项 | lab：超阈值 0 | `fallow:audit` 引入 0、恶化 0 | `code-health` job |
 | e2e 与截图 | `freeze/v0.7`：299 个 e2e 用例；216 张基线（darwin，约 23 MB，只在本地，不入 git） | 同一组脚本在本仓库全部通过；每个界面每种状态亮 / 暗 × 宽 / 窄齐全（darwin） | `visual`（darwin） |
@@ -98,7 +98,7 @@
 | `web/src/shared/**` | 不迁 | — | 它与本仓库 `src/client/ui/`、`theme.ts` 重复；迁回时改回直接导入，丢弃 lab 副本 |
 | `web/src/kit/kit-styles.ts` 的 `cwl-*` | 并入 `src/client/ui/styles.ts` | client | 与 `cwk-*` 合并，去掉重复规则 |
 | `skills/decision-record/` | `cordis.patch.yml` 声明的插件 skills | 插件资源 | 与 `.agents/notes/` 的模板测试一起迁 |
-| `tests/rules/*`、`tests/core/*`（138 个文件，1144 条） | `tests/domains/plan/*.test.mjs` 等 | unit | 只改语法与导入；期望值不变 |
+| `tests/rules/*`、`tests/core/*`（138 个文件，1143 条） | `tests/domains/plan/*.test.mjs` 等 | unit | 只改语法与导入；期望值不变 |
 | `e2e/*.spec.ts` | `tests/visual/**` | visual | spec 迁移；`__screenshots__/` 只在本地，不入 git（§4.7） |
 
 新增目录在 `tests/guards/architecture.test.mjs` 登记时，每条新规则同时加一个会被拒绝的合成坏图（高敏感，用户批准）。
@@ -122,7 +122,7 @@ D2 已定并在 X1 完成：lab 已改名，协议 `2.0.0`。下表保留为迁�
 
 ### 4.5 测试转写与不变量
 
-- 转写：用 Node 自带的 `module.stripTypeScriptTypes` 把 `.test.ts` 转成 `.test.mjs`，再把导入改到本仓库路径；转写脚本放在会话的临时目录，不入库（入库的 `tools/*.mjs` 都要有归属）。转写前后逐文件比对 `it` / `test` 名称与期望值（1144 条，138 个文件）。
+- 转写：用 Node 自带的 `module.stripTypeScriptTypes` 把 `.test.ts` 转成 `.test.mjs`，再把导入改到本仓库路径；转写脚本放在会话的临时目录，不入库（入库的 `tools/*.mjs` 都要有归属）。转写前后逐文件比对 `it` / `test` 名称与期望值（1143 条，138 个文件）；导入 `web/src` 的用例随对应面板步骤迁入。
 - 规则用例迁入 `tests/domains/plan/`、`tests/domains/document/`；端口实现的测试在 `tests/platform/`、`tests/store/`，用真实 git 与临时目录。
 - 旅程：新增 `J-PLAN`（导入或规划 → 调度 → 上报 → 评审 → 合并）、`J-WATCH`（看门狗、对账、睡眠与重启）、`J-DOC`（文档批注、附件、建议、图表与画布、工作室）。每个新 `src/**` 文件归一个旅程。
 - 不变量：每个旅程至少一条 `high`（调度不越过依赖与人工门；租约丢失必回收；建议不覆盖用户改动），检查用 `unit` + `mutation` 控制，真实宿主部分加 keyless E2E + `fault` 控制。`invariant-delta` 只允许新增。
@@ -170,7 +170,7 @@ lab 的 e2e 在模拟宿主壳里驱动面板。本仓库保留两层，各自�
 
 lab 的 12 个告警全部来自 `@excalidraw/excalidraw` 0.18.1 自带的 `mermaid-to-excalidraw` 2.2.2 与 lab 新增的 3.6.0（nanoid、lodash-es、chevrotain 一组、langium、@mermaid-js/parser、katex、mermaid）。按用户决定（2026-12-06）：先调研，再定是否随本仓库一起换 Excalidraw 版本。L2 回答四个问题并写进迁回决策记录：本仓库届时的 Excalidraw 版本与 `npm audit` 结果（现已在用 0.18.1，告警可能已经存在）；上游是否已发布修复版本、升级是否改我们用的 API（`Excalidraw`、`serializeAsJSON`、场景元素字段、暗色滤镜）；`mermaid-to-excalidraw` 是否有匹配新版本且子图解析可用的版本；这些代码是否接触外部输入（目前只渲染本地文档）。
 
-可能的结论：插入 L2b「升级 Excalidraw」（在 L12b 之前，单独 PR，带画布基线更新）；或接受现状并登记 KI（写明重估条件）。不使用 `overrides` 强升间接依赖，除非调研证明上游长期不修且该版本已在同组合上测过。
+可能的结论：插入 L2b「升级 Excalidraw」（在 L12b 之前，单独 PR）；或接受现状并登记 KI（写明重估条件）。不使用 `overrides` 强升间接依赖，除非调研证明上游长期不修且该版本已在同组合上测过。
 
 ## 5. 步骤总表
 
@@ -257,7 +257,7 @@ flowchart LR
 
 | 步骤 | 主要路径 |
 |---|---|
-| L2b | `package.json`、`package-lock.json`、现有画布查看器、`tests/browser/**`、本地画布基线 |
+| L2b | `package.json`、`package-lock.json`、现有画布查看器、`tests/browser/**` |
 | L3 | `src/protocol/**`、`tests/guards/architecture.test.mjs`、`docs/plan/v0.7/design/super-agent/**` |
 | L4 | `src/domains/plan/**`、`tests/domains/plan/**` |
 | L5 | `src/domains/document/**`、`tests/domains/document/**` |
@@ -265,7 +265,7 @@ flowchart LR
 | L7 | `src/platform/plan-*.ts`、`src/domains/isolation/{merge-lock,merge-main}.ts`、`src/tools/isolation.ts`、`src/app/apply.ts`、`src/app/config.ts`、`tests/platform/plan-*`、`tests/e2e/**`（新场景） |
 | L8 | `src/tools/{plan,task,document}.ts`、`src/app/tools.ts`、`src/platform/tool-model.ts`、`tests/guards/tool-schema-budget.test.mjs`、`tests/acceptance/transcripts/**`、`src/platform/presets.ts` |
 | L9 | `tests/visual/**`（基线不入 git）、`.gitignore`、`tools/gates/**`、`tools/workflow.json`、`docs/testing.md`、`.github/workflows/heavy.yml`（如需） |
-| L10 | `src/panel/{plan,document}-*.ts`、`scripts/build/build-client.mjs`、`scripts/release/pack-check.mjs`、`tests/guards/client-bundle-size.test.mjs` |
+| L10 | `src/panel/{plan,document}-*.ts`、`scripts/build/build-client.mjs`、`scripts/release/pack-check.mjs`、`tests/guards/client-bundle-size.test.mjs`、`src/client/**`（批注失败展示与重试、错误文案、断线降级）及对应 `tests/browser` 场景 |
 | L11a | `src/client/plan/**`（计划三视图）、`src/client/ui/styles.ts`、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/plan-*` |
 | L11b | `src/client/plan/**`（主题、记忆、活动）、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/topic-*` |
 | L12a | `src/client/document/**`、`src/client/ui/**`、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/document-*` |
@@ -371,15 +371,15 @@ flowchart LR
 
 ### L11a. 面板挂载 A1：计划三视图
 
-- 迁入计划页：DAG / 列表 / 甘特三视图、运行观测与详情条。计划页不再有收件箱、通知与主题栏（用户定，`antigravity.md` §4.1 E15、E16；收件箱并入 L11b 的主题页）。
+- 迁入计划页：DAG / 列表 / 甘特三视图、运行观测与详情条（含带待处理数的「收件箱」入口）。计划页不再有收件箱、通知与主题栏（用户定，`antigravity.md` §4.1 E15、E16；收件箱并入 L11b 的主题页）。
 - 新增依赖 `@xyflow/react`（版本随 lab）。
 - `web/src/shared` 的导入改回 `src/client/ui/`；`cwl-*` 样式并入 `styles.ts`；遵守 [client-ui-write references](../../../.agents/skills/client-ui-write/SKILL.md)：颜色只走 `--cwk-*`、字重 ≤ 500、圆角只用规定档位。
-- 视觉 spec 与本地基线；浏览器通道检查与覆盖率下限。开关 `superAgent` 关时旧面板不变。
+- 视觉 spec 与本地基线；浏览器通道检查与覆盖率下限。L11a–L12b：开关 `superAgent` 关时旧面板不变。
 
 ### L11b. 面板挂载 A2：主题、记忆、活动
 
 - 迁入主题页（收件箱卡片在主题页内展开、分组、排序；没有独立的收件箱列表页）、项目记忆（含决策记录与项目级运行参数默认）、活动流。
-- 通知计数与通知流在收件箱底部的「通知」区（lab `docs/handoff/P8.md`），随收件箱并入主题页；通知未读圆点与「收件箱」入口的待处理数保留（`antigravity.md` §4.1 E10、E17）。
+- 通知与处理结果按时间混排在主题页收件箱的待处理卡片之后；没有单独的通知区、通知计数和未读圆点。
 - 视觉 spec 与本地基线；浏览器通道检查与覆盖率下限。
 
 ### L12a. 面板挂载 B1：文档与批注
@@ -462,11 +462,12 @@ npm run change-scope -- --base <verified-base>
 
 ## 11. 风险与回滚
 
-- **规模**：核心、协议与端口约 1.8 万行，`web/src/panel` 约 2.9 万行，规则与核心用例 1144 条；界面规模约为初稿估计的两倍，所以 L11、L12 各拆两步。拆成 17 个步骤（L1 已交付，剩 16 个 PR）后每个仍可能超出单会话上下文。按当时的轮换规则换会话，L4、L11a、L11b、L12a、L12b 可按模块再拆提交，不再拆 PR。
-- **仓库体积**：216 张基线约 23 MB，只留本地、不入 git；仓库不随界面改动增长。两台 Mac 用同一套本地目录同步（lab 现用 `npm run shots`），丢失时按 L9 的目录重建。
+- **规模**：核心、协议与端口约 1.8 万行，`web/src/panel` 约 2.9 万行，规则与核心用例 1143 条；界面规模约为初稿估计的两倍，所以 L11、L12 各拆两步。拆成 17 个步骤（L1 已交付，剩 16 个 PR）后每个仍可能超出单会话上下文。按当时的轮换规则换会话，L4、L11a、L11b、L12a、L12b 可按模块再拆提交，不再拆 PR。
+- **仓库体积**：216 张基线约 23 MB，只留本地（§4.7）。
 - **每步可独立回滚**：L3–L13 都在开关后面，revert 不影响旧界面；L14 是唯一的切换点，回滚 = 恢复开关并保留迁移备份。
 - **依赖增加**：`@xyflow/react`、`@excalidraw/mermaid-to-excalidraw`、`@playwright/test` 三个；每个在 PR 里写明它替代了多少自写代码（AGENTS.md「Prefer owned or maintained code」）。
-- **重估触发（2026-12-13）：已触发。** P1、P2、P5、P6 四项不通过（P3、P4 通过），达到「探针 P1–P6 中两项以上不通过」。本修订就是重估结果：工作室挂全局主面板（P1），按需加载改 CJS chunk（P2），批注层自带 markdown-it（P5），`MergeHost` 新建平台适配（P6）；截图基线本地化是 2026-12-12 用户决定，与探针无关（§4.7）。开 V0.7 前需用户确认；不确认则停在 L0 之前，不改宿主、不降级验收。
+- **重估触发**：任一步的门禁连续两种证据形态都不过；探针 P1–P6 中两项以上不通过；或 V0.6 出口迟迟不成立。出现时先改本计划再继续。
+- **2026-12-13 已触发一次**：P1、P2、P5、P6 不通过，本修订即重估结果（落点见 L0 的表）。开 V0.7 前需用户确认；不确认则停在 L0 之前，不改宿主、不降级验收。
 
 ## 12. 明确假设与待定事项
 
@@ -476,7 +477,6 @@ npm run change-scope -- --base <verified-base>
 - 本仓库 Excalidraw 0.18.1、React 18.3.1、TypeScript ^5.9、esbuild 0.28.2 与 lab 一致；L2 可能改变 Excalidraw 版本。
 - heavy Mac 具备 `dsh`、Chromium；当前宿主只有 0.2.1-rc.2，第二个版本的取得方式与时间点见 KI-95 行；安装 Node ≥24.9 或改系统环境须用户批准。
 - 本计划不发版；L14 之后是否发 0.3.0 另行决定。
-- P1、P2、P5、P6 不通过，替代落点已写进 L7、L10、L12a、L12b；本修订是重估结果，开 L0 前需用户确认。
 
 决定点（2026-12-06 初定，2026-12-12、2026-12-13 增补）：
 
