@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file
 /**
  * Query parameters of the visual harness page (test-only).
  *
@@ -23,13 +24,17 @@ const SIDEBAR_MIN_PX = 360
  */
 export function readSidebarWidth(search: string): string | null {
   const raw = new URLSearchParams(search).get('sidebar')
-  if (raw === null) return null
   if (raw === 'wide') return '70%'
+  if (raw === null) return null
+  return parseSidebarWidth(raw)
+}
+
+/** Parse the pixel or percentage form; `wide` is handled before this call. */
+function parseSidebarWidth(raw: string): string | null {
   const px = /^(\d{3,4})(px)?$/u.exec(raw)
   if (px !== null) return `${Math.max(SIDEBAR_MIN_PX, Number(px[1]))}px`
   const pct = /^(\d{2})%$/u.exec(raw)
-  if (pct !== null) return `${Math.min(90, Math.max(20, Number(pct[1])))}%`
-  return null
+  return pct === null ? null : `${Math.min(90, Math.max(20, Number(pct[1])))}%`
 }
 
 /** Read the harness state from a page query string. */

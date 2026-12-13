@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file
 /**
  * Minimal host shim for the built client bundle (test-only).
  *

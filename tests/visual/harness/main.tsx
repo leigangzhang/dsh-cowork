@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file
 /**
  * Visual harness entry (test-only).
  *

@@ -107,6 +107,78 @@ function configuredRatio(configText) {
   return match === null ? null : Number(match[1])
 }
 
+/** Collect the messages whose paired condition failed. */
+function failedChecks(checks) {
+  return checks.filter(([failed]) => failed).map(([, message]) => message)
+}
+
+/** Gate declaration problems. */
+function gateProblems(gate) {
+  if (gate === undefined) return [`no "${VISUAL_GATE_ID}" gate is declared`]
+  return failedChecks([
+    [gate.testGate !== true, `${VISUAL_GATE_ID} must be a test gate`],
+    [gate.retries !== 0, `${VISUAL_GATE_ID} must not retry a screenshot comparison`],
+    [gate.allowFailure !== false, `${VISUAL_GATE_ID} must block`],
+  ])
+}
+
+/** Aggregates the plan puts the lane in but the graph does not. */
+function missingAggregateProblems(modes) {
+  return VISUAL_AGGREGATES
+    .filter((aggregate) => !(modes?.[aggregate] ?? []).includes(VISUAL_GATE_ID))
+    .map((aggregate) => `${aggregate} does not schedule ${VISUAL_GATE_ID}`)
+}
+
+/** Aggregates the lane must stay out of but the graph schedules it in. */
+function forbiddenAggregateProblems(modes) {
+  return FORBIDDEN_AGGREGATES
+    .filter((aggregate) => (modes?.[aggregate] ?? []).includes(VISUAL_GATE_ID))
+    .map((aggregate) => `${aggregate} must not schedule ${VISUAL_GATE_ID}`)
+}
+
+/** Playwright config and spec problems. */
+function configProblems(configText, specText) {
+  return failedChecks([
+    [configuredRatio(configText) !== MAX_DIFF_PIXEL_RATIO, `playwright.config.ts must keep maxDiffPixelRatio: ${MAX_DIFF_PIXEL_RATIO}`],
+    [!configText.includes(`snapshotPathTemplate: '${SNAPSHOT_TEMPLATE}'`), 'playwright.config.ts must keep the darwin snapshot template'],
+    [/testDir:\s*'\.'/u.test(configText) === false, "playwright.config.ts must set testDir: '.' (it lives inside tests/visual)"],
+    [specText.includes(DARWIN_SKIP) === false, 'the visual specs must skip on platforms other than darwin'],
+  ])
+}
+
+/** Baseline ignore and tracking problems. */
+function baselineProblems(input) {
+  const problems = []
+  if (!ignoresDirectory(input.gitignore, BASELINE_DIR)) problems.push(`${BASELINE_DIR}/ must be ignored`)
+  if ((input.trackedBaselines ?? []).length > 0) {
+    problems.push(`baselines must stay untracked: ${input.trackedBaselines.join(', ')}`)
+  }
+  return problems
+}
+
+/** Missing npm scripts. */
+function scriptProblems(packageJson) {
+  const scripts = packageJson?.scripts ?? {}
+  return VISUAL_SCRIPTS
+    .filter((script) => typeof scripts[script] !== 'string' || scripts[script].trim() === '')
+    .map((script) => `package.json is missing the ${script} script`)
+}
+
+/** Playwright version parity between the library and the test runner. */
+function versionProblems(packageJson) {
+  const devDependencies = packageJson?.devDependencies ?? {}
+  return devDependencies['@playwright/test'] === devDependencies.playwright
+    ? []
+    : ['@playwright/test must pin the same version as playwright']
+}
+
+/** Whether the client surface asks for the visual lane. */
+function workflowProblems(workflow) {
+  return clientSurfaceHasMarker(workflow)
+    ? []
+    : [`the ${CLIENT_SURFACE_PATTERN} surface must carry ${CLIENT_SURFACE_MARKER}`]
+}
+
 /**
  * Problems with the visual lane's wiring, or an empty list.
  *
@@ -114,63 +186,16 @@ function configuredRatio(configText) {
  * @returns {string[]} One message per broken promise.
  */
 export function visualLaneProblems(input) {
-  const problems = []
-  const gate = (input.gates ?? []).find((entry) => entry.id === VISUAL_GATE_ID)
-  if (gate === undefined) {
-    problems.push(`no "${VISUAL_GATE_ID}" gate is declared`)
-  } else {
-    if (gate.testGate !== true) problems.push(`${VISUAL_GATE_ID} must be a test gate`)
-    if (gate.retries !== 0) problems.push(`${VISUAL_GATE_ID} must not retry a screenshot comparison`)
-    if (gate.allowFailure !== false) problems.push(`${VISUAL_GATE_ID} must block`)
-  }
-
-  for (const aggregate of VISUAL_AGGREGATES) {
-    if (!(input.modes?.[aggregate] ?? []).includes(VISUAL_GATE_ID)) {
-      problems.push(`${aggregate} does not schedule ${VISUAL_GATE_ID}`)
-    }
-  }
-  for (const aggregate of FORBIDDEN_AGGREGATES) {
-    if ((input.modes?.[aggregate] ?? []).includes(VISUAL_GATE_ID)) {
-      problems.push(`${aggregate} must not schedule ${VISUAL_GATE_ID}`)
-    }
-  }
-
-  if (configuredRatio(input.configText) !== MAX_DIFF_PIXEL_RATIO) {
-    problems.push(`playwright.config.ts must keep maxDiffPixelRatio: ${MAX_DIFF_PIXEL_RATIO}`)
-  }
-  if (!input.configText.includes(`snapshotPathTemplate: '${SNAPSHOT_TEMPLATE}'`)) {
-    problems.push('playwright.config.ts must keep the darwin snapshot template')
-  }
-  if (!/testDir:\s*'\.'/u.test(input.configText)) {
-    problems.push("playwright.config.ts must set testDir: '.' (it lives inside tests/visual)")
-  }
-  if (!input.specText.includes(DARWIN_SKIP)) {
-    problems.push('the visual specs must skip on platforms other than darwin')
-  }
-
-  if (!ignoresDirectory(input.gitignore, BASELINE_DIR)) {
-    problems.push(`${BASELINE_DIR}/ must be ignored`)
-  }
-  if ((input.trackedBaselines ?? []).length > 0) {
-    problems.push(`baselines must stay untracked: ${input.trackedBaselines.join(', ')}`)
-  }
-
-  const scripts = input.packageJson?.scripts ?? {}
-  for (const script of VISUAL_SCRIPTS) {
-    if (typeof scripts[script] !== 'string' || scripts[script].trim() === '') {
-      problems.push(`package.json is missing the ${script} script`)
-    }
-  }
-  const devDependencies = input.packageJson?.devDependencies ?? {}
-  if (devDependencies['@playwright/test'] !== devDependencies.playwright) {
-    problems.push('@playwright/test must pin the same version as playwright')
-  }
-
-  if (!clientSurfaceHasMarker(input.workflow)) {
-    problems.push(`the ${CLIENT_SURFACE_PATTERN} surface must carry ${CLIENT_SURFACE_MARKER}`)
-  }
-
-  return problems
+  return [
+    ...gateProblems((input.gates ?? []).find((entry) => entry.id === VISUAL_GATE_ID)),
+    ...missingAggregateProblems(input.modes),
+    ...forbiddenAggregateProblems(input.modes),
+    ...configProblems(input.configText, input.specText),
+    ...baselineProblems(input),
+    ...scriptProblems(input.packageJson),
+    ...versionProblems(input.packageJson),
+    ...workflowProblems(input.workflow),
+  ]
 }
 
 /**

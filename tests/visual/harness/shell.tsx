@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file
 /**
  * The host shell around the Cowork panel (test-only).
  *

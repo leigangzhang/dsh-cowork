@@ -57,6 +57,19 @@ async function buildHarness() {
   })
 }
 
+/** Read methods the harness answers; everything else is a 405. */
+const READ_METHODS = new Set(['GET', 'HEAD'])
+
+/** One route entry: the static page, a served file, or a JSON fixture. */
+const ROUTES = new Map([
+  ['/', { kind: 'page' }],
+  ['/index.html', { kind: 'page' }],
+  ['/harness.js', { kind: 'file', path: HARNESS_BUNDLE, type: 'text/javascript; charset=utf-8' }],
+  ['/client.js', { kind: 'file', path: CLIENT_BUNDLE, type: 'text/javascript; charset=utf-8' }],
+  ['/api/cowork.overview', { kind: 'json', body: OVERVIEW }],
+  ['/api/cowork.inbox', { kind: 'json', body: INBOX }],
+])
+
 /** One JSON response with no caching, so a rerun never sees a stale fixture. */
 function sendJson(response, value) {
   const body = JSON.stringify(value)
@@ -68,54 +81,58 @@ function sendJson(response, value) {
   response.end(body)
 }
 
+/** The harness page itself. */
+function sendPage(response, headOnly) {
+  response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+  response.end(headOnly ? undefined : PAGE)
+}
+
 /** Read one served file, or answer 404. */
-async function sendFile(response, path, type) {
+async function sendFile(response, route) {
   let body
   try {
-    body = await readFile(path)
+    body = await readFile(route.path)
   } catch {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-    response.end(`not found: ${type}`)
+    response.end('not found')
     return
   }
   response.writeHead(200, {
-    'content-type': type,
+    'content-type': route.type,
     'cache-control': 'no-store',
     'content-length': body.length,
   })
   response.end(body)
 }
 
+/** Dispatch one matched route. */
+async function respond(response, route, headOnly) {
+  if (route.kind === 'page') {
+    sendPage(response, headOnly)
+    return
+  }
+  if (route.kind === 'json') {
+    sendJson(response, route.body)
+    return
+  }
+  await sendFile(response, route)
+}
+
 /** Route one request. */
 async function handle(request, response) {
-  const url = new URL(request.url ?? '/', `http://${HOST}:${String(PORT)}`)
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
+  if (!READ_METHODS.has(request.method)) {
     response.writeHead(405, { allow: 'GET, HEAD' })
     response.end()
     return
   }
-  switch (url.pathname) {
-    case '/':
-    case '/index.html':
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      response.end(request.method === 'HEAD' ? undefined : PAGE)
-      return
-    case '/harness.js':
-      await sendFile(response, HARNESS_BUNDLE, 'text/javascript; charset=utf-8')
-      return
-    case '/client.js':
-      await sendFile(response, CLIENT_BUNDLE, 'text/javascript; charset=utf-8')
-      return
-    case '/api/cowork.overview':
-      sendJson(response, OVERVIEW)
-      return
-    case '/api/cowork.inbox':
-      sendJson(response, INBOX)
-      return
-    default:
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-      response.end('not found')
+  const url = new URL(request.url, `http://${HOST}:${String(PORT)}`)
+  const route = ROUTES.get(url.pathname)
+  if (route === undefined) {
+    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+    response.end('not found')
+    return
   }
+  await respond(response, route, request.method === 'HEAD')
 }
 
 /** Start the server, failing loudly when the built client bundle is missing. */
