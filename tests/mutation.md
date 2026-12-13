@@ -109,12 +109,12 @@
 
 ## 门禁状态
 
-变异门禁**默认关闭**：`pr`、`record` 与 `heavy` 不调度 `mutation`。原因是按改动运行对每个 PR 都过重。全量运行不在门禁图里：[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在两台机器上分片执行，collect 用合并后的冷账本判下限（见「nightly」）。引擎、算子、[tools/mutation-baseline.json](../tools/mutation-baseline.json) 与 `npm run test:mutation` 全部保留，仍可手动运行。
+变异门禁**默认开启**：`pr`、`record` 与 `heavy` 调度 `mutation`。PR 由 heavy 通道执行，读机器级缓存，`--deadline-minutes 15`，超时以退出码 3 报红。全量运行不在门禁图里：[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在两台机器上分片执行，collect 用合并后的冷账本判下限（见「nightly」）。引擎、算子、[tools/mutation-baseline.json](../tools/mutation-baseline.json) 与 `npm run test:mutation` 始终保留。
 
-开关是 [graph.mjs](../tools/gates/graph.mjs) 的具名常量 `MUTATION_GATES_ENABLED`（当前 `false`），聚合列表由 `buildModes` 按 `MUTATION_MODE_GATES` 生成。重开只改这一个常量：`pr`、`record`、`heavy` 恢复 `mutation`；PR 由 heavy 通道执行，读机器级缓存，`--deadline-minutes 15`，超时以退出码 3 报红。`nightly` 在两种状态下都不含变异门禁。不跑变异也能验证状态：
+开关是 [graph.mjs](../tools/gates/graph.mjs) 的具名常量 `MUTATION_GATES_ENABLED`，聚合列表由 `buildModes` 按 `MUTATION_MODE_GATES` 生成。关闭时把这个常量改为 `false`，聚合列表无需改动：`pr`、`record`、`heavy` 不再调度 `mutation`，其余门禁与手动运行不变，本文与 `tools/workflow.json` 的证据标记按关闭状态同步。`nightly` 在两种状态下都不含变异门禁。不跑变异也能验证状态：
 
-- 关闭时：`npm run gates -- pr --dry-run`、`-- record --dry-run` 与 `-- heavy --dry-run` 不含 `mutation`，`-- nightly --dry-run` 不含任何变异门禁；
-- 打开时：`pr`、`record`、`heavy` 恢复列出 `mutation`。
+- 开启时（当前提交）：`npm run gates -- pr --dry-run`、`-- record --dry-run` 与 `-- heavy --dry-run` 列出 `mutation`；
+- 关闭时：三者都不含 `mutation`；两种状态下 `-- nightly --dry-run` 都不含任何变异门禁。
 
 `npm run check` 校验开关、`buildModes` 与 `MODES` 的一致性；`npm run check:self-test` 覆盖关闭与打开两种状态。
 

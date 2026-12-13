@@ -82,7 +82,7 @@
 ### G3. 变异测试可用且能失败
 
 - `npm run test:mutation` 存在，经机器锁运行，输出账本；`check:self-test` 有合成反例证明「不断言的测试」会留下存活变异并让门禁变红。
-- 门禁图有 `mutation`（按改动）通道：默认关闭，开关打开后在 `pr`、`record`、`heavy` 恢复调度与阻断；全量运行由 [mutation-nightly.yml](../../../.github/workflows/mutation-nightly.yml) 分片执行，collect 用合并后的冷账本判下限（[状态](../../../tests/mutation.md#门禁状态)）。
+- 门禁图有 `mutation`（按改动）通道：默认开启，`pr`、`record`、`heavy` 调度并阻断，开关仍可一行关闭；全量运行由 [mutation-nightly.yml](../../../.github/workflows/mutation-nightly.yml) 分片执行，collect 用合并后的冷账本判下限（[状态](../../../tests/mutation.md#门禁状态)）。
 - `src/domains/**`、`src/store/**` 有逐文件分数基线；每个存活变异要么被新测试杀死，要么登记为等价变异并写理由。
 
 ### G4. 过渡完成
@@ -557,4 +557,4 @@ npm run change-scope -- --base <verified-base>
 | D6 | 第一波 PR 与远程分支、本地克隆的处理 | PR 关闭并留评论；远程分支删除；克隆保留到 V0.6 结束后由用户清理 | T1 合并后 |
 | D7 | 变异 timeout 与等价口径 | **已定（2026-12-10）**：复核后仍超时才算发现；等价分三类；M5 前不重跑全量 | — |
 | D8 | 变异 nightly 在哪里、怎么跑 | **已定（2026-12-12）**：mac-mini 与 macbook 两台 self-hosted runner 分片，每晚 PST 02:00–06:00 冷全量；不用托管 runner | — |
-| D9 | 是否重开 `MUTATION_GATES_ENABLED` | M3b 合并后由用户批准；M7 只交付 nightly | M3b 之后 |
+| D9 | 是否重开 `MUTATION_GATES_ENABLED` | **已定（2026-12-12）**：M3b 合并后重开；门禁在 `pr`、`record`、`heavy` 阻断，开关保留（一行可关） | — |

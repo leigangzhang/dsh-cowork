@@ -240,7 +240,7 @@ test('heavyStatusDescription names the heavy verdict and stays within 140 charac
 })
 
 test('the heavy contract derives from the graph and keeps the plan-named gate ids', () => {
-  assert.deepEqual(HEAVY_GATE_IDS, ['typecheck', 'build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'layered', 'coverage-gaps', 'e2e-bash'])
+  assert.deepEqual(HEAVY_GATE_IDS, ['typecheck', 'build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'layered', 'mutation', 'coverage-gaps', 'e2e-bash'])
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...HEAVY_GATE_IDS])
   for (const command of HEAVY_COMMANDS) {
     const gate = GATES.find((entry) => entry.id === command.name)
