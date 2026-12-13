@@ -2,8 +2,8 @@
 
 - 文档状态：V0.7，产品迁回计划；2026-12-06 初稿；2026-12-12 用户定截图基线与探针安排；2026-12-13 按 V0.6 §7 X2 修订（§11 记录重估）
 - 日期：2026-12-06（初稿）；2026-12-13（修订）
-- 关系：产品范围仍由 [PLAN-V0.2](../v0.2/PLAN.md) 拥有，本计划在其上新增「计划 › Feature › 任务」调度层与新面板；验证契约由 [PLAN-V0.3](../v0.3/PLAN.md) 拥有；交付协议、门禁图与并行规则由 [PLAN-V0.4](../v0.4/PLAN.md) 拥有；V0.5 已交付，V0.6 已交付（出口条件见 §6.1，收尾记录见 [PLAN-V0.6](../v0.6/PLAN.md) 的 X3）。本文件只拥有迁回的范围、拆分、顺序、验收与迁回期间的临时规则
-- 来源：原型仓库 `leigangzhang/dsh-cowork-lab`（本机 `~/Workspace/dsh-cowork-lab`）的 `freeze/v0.7` 标签（提交 `ad1531a`，协议 `2.0.0`，2026-12-13）；lab 交接文档 `docs/handoff/P0.md`–`P7.md`、`probes.md`、`migration.md`、`merge-interface.md`、`exports.md`、`antigravity.md`；本仓库 `main` @ `6395959`（X2 修订时的基线）
+- 关系：产品范围仍由 [PLAN-V0.2](../v0.2/PLAN.md) 拥有，本计划在其上新增「计划 › Feature › 任务」调度层与新面板；验证契约由 [PLAN-V0.3](../v0.3/PLAN.md) 拥有；交付协议、门禁图与并行规则由 [PLAN-V0.4](../v0.4/PLAN.md) 拥有；V0.5 已交付；V0.6 的 X2 即本修订，[PLAN-V0.6](../v0.6/PLAN.md) 的 X3 验收合并后 V0.6 才交付（开工条件见 §6.1）。本文件只拥有迁回的范围、拆分、顺序、验收与迁回期间的临时规则
+- 来源：原型仓库 `leigangzhang/dsh-cowork-lab`（本机 `~/Workspace/dsh-cowork-lab`）的 `freeze/v0.7` 标签（提交 `ad1531a`，协议 `2.0.0`，2026-12-13）；lab 交接文档 `docs/handoff/P0.md`–`P8.md`、`probes.md`、`migration.md`、`merge-interface.md`、`exports.md`、`antigravity.md`；本仓库 `main` @ `6395959`（X2 修订时的基线）
 - 执行方式：L0–L14（L11、L12 各分 a/b），每步一个会话、一个 `agent/v07-l<N>-<slug>` 分支和一个 PR；按 §6 的波次执行。L1 已随本计划在 [PR #143](https://github.com/leigangzhang/dsh-cowork/pull/143) 中交付
 
 ## 1. 决策与优先级
@@ -16,7 +16,7 @@
 - **宿主探针已提前完成。** 2026-12-12 用户决定把 P1–P6 从 L0 提前；结论见 lab `docs/handoff/probes.md`。P1、P2、P5、P6 不通过，替代落点写进 L7、L10、L12a、L12b，本修订即 §11 的重估结果。
 - **不放宽任何既有契约。** 现有不变量、严重度规则、evidence-only 规则、负向控制与复现语义不变；新增行为以新增不变量与旅程表达。
 - 高敏感路径与合并前批准沿用 [PLAN-V0.4 §1](../v0.4/PLAN.md#1-决策与优先级)；[AGENTS.md](../../../AGENTS.md) 的自动合并例外不覆盖 `agent/v07-*` 分支。
-- 本计划不包含：lab 的 P8 及之后的新功能；宿主源码改动（只读、只用公开扩展点）；发版（发版另行决定，见 §12）。
+- 本计划不包含：lab 的 P9 及之后的新功能（`freeze/v0.7` 已含 P8）；宿主源码改动（只读、只用公开扩展点）；发版（发版另行决定，见 §12）。
 
 ## 2. 总目标
 
@@ -117,7 +117,7 @@ D2 已定并在 X1 完成：lab 已改名，协议 `2.0.0`。下表保留为迁�
 
 - 新工具五个：`cowork_plan`、`cowork_plan_submit`、`cowork_task_report`、`cowork_message`、`cowork_document`（D2 已在 lab 改名）。基线是 29 个 / 21433 B；L8 后为 34 个。
 - 门禁表 `TOOL_ACCESS` 同时套到现有 29 个工具的入口：子代理（`delegationDepth ≥ 1`）只能调 `cowork_plan_submit`。这堵住「子代理经 `cowork_project_init takeOver` 抢走 master」的已知漏洞，单列为 L8 的一项并带回归测试（R3，`INV-COST-1`）。
-- KI-49 现状：守卫固定 29 个工具、21433 B（2026-12-09 更新）。L8 改为「34 个 + 实测字节」两条上限，每次新增仍要显式提高并写理由；提高预算须用户批准。L14 退役被新层取代的旧工具（候选：`cowork_request_plan`、`cowork_decision_propose`、`cowork_topic_report` 中与 `cowork_task_report` 重叠的部分），切换后数量回落并收紧上限。KI-49 行只改规模数字与重估条件。
+- KI-49 现状：守卫固定 29 个工具、21433 B（2026-12-09 更新）。L8 改为「34 个 + 实测字节」两条上限，每次新增仍要显式提高并写理由；提高预算须用户批准。L14 退役被新层取代的旧工具（候选：`cowork_request_plan`、`cowork_decision_propose`、`cowork_topic_report` 中与 `cowork_task_report` 重叠的部分），切换后数量回落并收紧上限。KI-49 行改写为数量与字节两条上限、实测数字与重估条件。
 - 工具定义变化会改变 transcripts：`transcripts:record --decision <迁回决策记录> --reason ...`，决策记录引用 INV-COST-1。
 
 ### 4.5 测试转写与不变量
@@ -181,6 +181,7 @@ lab 的 12 个告警全部来自 `@excalidraw/excalidraw` 0.18.1 自带的 `merm
 | L0 | 前置核对、宿主探针结论与迁回决策记录 | 否 | V0.6 出口 |
 | L1 | 暗色兜底选择器 bug（已交付） | 否 | 已交付 |
 | L2 | 依赖告警调研 | 否 | L0 |
+| L2b | 升级 Excalidraw（可选，L2 决定） | 否 | L2 |
 | L3 | 协议 `2.0.0` 迁入 | 是（守卫） | L0 |
 | L4 | 核心 A：计划、调度与看门狗 | 否 | L3 |
 | L5 | 核心 B：文档、批注、工作室、决策记录 | 否 | L3 |
@@ -200,7 +201,7 @@ lab 的 12 个告警全部来自 `@excalidraw/excalidraw` 0.18.1 自带的 `merm
 
 ### 6.1 前置依赖（V0.6 出口）
 
-V0.6 已交付：S1–S2、T1–T6、M1–M7 与 X0–X2 已合并。下表是 V0.7 的开工门槛；L0 与 V0.6 X3 各核对一次，不成立的条件写进 §12 并停下问用户。
+V0.6 的 S1–S2、T1–T6、M1–M7、X0–X1 已完成，X2 随本修订，X3 在其后。下表是 V0.7 的开工门槛；L0 与 V0.6 X3 各核对一次，不成立的条件写进 §12 并停下问用户。
 
 | 条件 | 来自 | 为什么 V0.7 需要 |
 |---|---|---|
@@ -245,7 +246,7 @@ flowchart LR
 | V3 | L4 ‖ L5 ‖ L9 | L9 → L5 → L4 | 文件所有权不相交；L9 高敏感需批准，先合；L4 最大，最后合 |
 | V4 | L6 → L7 | 串行 | L7 需要真实宿主，独占 heavy |
 | V5 | L8 ‖ L10 | L8 → L10 | L8 改守卫与 transcripts，先合 |
-| V6 | L11a → L11b → L12a → L12b | 串行 | 都改 `src/client/**` 与基线；界面规模约为原估计两倍，拆成四步 |
+| V6 | L11a → L11b → L12a → L12b | 串行 | 都改 `src/client/**` 与基线；界面规模约为原估计两倍，拆成四步；L2b（如有）在 L12b 前合并 |
 | V7 | L13 → L14 | 串行 | 验收后才切换 |
 
 并行规则、worktree 与后合并者的处理沿用当时的交付协议（[agent-teams.md 的共同规则](../../agent-teams.md#rules-that-hold-in-every-mode) 及 V0.6 的更新）；任何波次都可以退化为串行。
@@ -256,19 +257,20 @@ flowchart LR
 
 | 步骤 | 主要路径 |
 |---|---|
+| L2b | `package.json`、`package-lock.json`、现有画布查看器、`tests/browser/**`、本地画布基线 |
 | L3 | `src/protocol/**`、`tests/guards/architecture.test.mjs`、`docs/plan/v0.7/design/super-agent/**` |
 | L4 | `src/domains/plan/**`、`tests/domains/plan/**` |
 | L5 | `src/domains/document/**`、`tests/domains/document/**` |
 | L6 | `src/store/plan-*.ts`（含附件落盘与清理）、`src/store/migration.ts`、`tests/store/plan-*` |
-| L7 | `src/platform/plan-*.ts`、`src/domains/isolation/merge-lock.ts`、`src/app/apply.ts`、`src/app/config.ts`、`tests/platform/plan-*`、`tests/e2e/**`（新场景） |
+| L7 | `src/platform/plan-*.ts`、`src/domains/isolation/{merge-lock,merge-main}.ts`、`src/tools/isolation.ts`、`src/app/apply.ts`、`src/app/config.ts`、`tests/platform/plan-*`、`tests/e2e/**`（新场景） |
 | L8 | `src/tools/{plan,task,document}.ts`、`src/app/tools.ts`、`src/platform/tool-model.ts`、`tests/guards/tool-schema-budget.test.mjs`、`tests/acceptance/transcripts/**`、`src/platform/presets.ts` |
 | L9 | `tests/visual/**`（基线不入 git）、`.gitignore`、`tools/gates/**`、`tools/workflow.json`、`docs/testing.md`、`.github/workflows/heavy.yml`（如需） |
 | L10 | `src/panel/{plan,document}-*.ts`、`scripts/build/build-client.mjs`、`scripts/release/pack-check.mjs`、`tests/guards/client-bundle-size.test.mjs` |
-| L11a | `src/client/plan/**`（计划三视图）、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/plan-*` |
+| L11a | `src/client/plan/**`（计划三视图）、`src/client/ui/styles.ts`、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/plan-*` |
 | L11b | `src/client/plan/**`（主题、记忆、活动）、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/topic-*` |
 | L12a | `src/client/document/**`、`src/client/ui/**`、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/document-*` |
-| L12b | `src/client/studio/**`、`src/client/index.tsx`、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/studio-*` |
-| L14 | 被取代的 `src/domains/artifact/**`、`src/store/{inbox,request-store}.ts` 等（按 D1）、`src/store/migration.ts`、`.agents/skills/client-ui-write/references/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/notes/**` |
+| L12b | `src/client/studio/**`、`src/client/document/**`（图表、画布）、`src/client/index.tsx`、`tests/visual/` 对应 spec 与本地基线、`tests/browser/scenarios/{studio,document}-*` |
+| L14 | `src/tools/**`、`tests/guards/**`、被取代的 `src/domains/artifact/**`、`src/store/{inbox,request-store}.ts` 等（按 D1）、`src/store/migration.ts`、`.agents/skills/client-ui-write/references/cowork-ui.md`、`docs/subsystems/routing.md`、`docs/glossary.md`、`.agents/notes/**` |
 
 ## 7. 分步计划
 
@@ -286,7 +288,7 @@ flowchart LR
 | P3 | 内嵌 Chromium 是否支持 CSS Custom Highlight 与容器查询 | **通过**：Chromium 152；Custom Highlight 自 105、容器查询自 106 | L11a、L12a | 无 |
 | P4 | 能否订阅审批事件并读到最近的工具调用 | **通过**：事件可订阅；`recentToolCalls` 要自建 `session/event` fold 与 `sessionQuery` 补种；`writtenPaths` 拿不到 bash 写的路径 | L7 | 适配器自建 fold；`forbid_path` 的 bash 缺口写进 L7 决策记录 |
 | P5 | 宿主 `MarkdownText` 的块级元素是否带 `data-source-line-start/end` | **不通过**：宿主不输出行锚点 | L12a | 文档标签自带 markdown-it 渲染，保留行锚点契约；宿主聊天消息的批注不做 |
-| P6 | T2、T6 的合并锁与合并到 main 能否直接作为 `MergeHost` 的实现 | **不通过**：锁与合并语义在 `cowork_checkout_merge` 工具内部，面向 checkout 分支；`MergeHost` 是非阻塞拿锁、合任意 head、返回冲突列表，需新平台层与 8 项对齐 | L7 | 抽锁原语为 lease，新增按 `expectedHead` 合并到 main 的 domain 函数；门禁 / 评审归属与触发者待用户确认（§12 D7） |
+| P6 | T2、T6 的合并锁与合并到 main 能否直接作为 `MergeHost` 的实现 | **不通过**：锁与合并语义在 `cowork_checkout_merge` 工具内部，面向 checkout 分支；`MergeHost` 是非阻塞拿锁、合任意 head、返回冲突列表，需新平台层与 8 项对齐 | L7 | 抽锁原语为 lease，新增按 `expectedHead` 合并到 main 的 domain 函数（`src/domains/isolation/merge-main.ts`；`merge-lock.ts` 只放锁原语，`src/tools/isolation.ts` 改用它）；门禁 / 评审归属与触发者待用户确认（§12 D7） |
 
 3. **迁回决策记录**：产物 `.agents/notes/proposed/architecture/<date>-super-agent-migration.md`（一份，覆盖目录映射、术语、KI-49、视觉通道、按需加载、依赖告警与上表结论）；四个不通过的探针各登记一行 KNOWN_ISSUES，归属写到 L7、L10、L12a、L12b；P4 的 bash 写路径缺口写进 L7 决策记录，不登记为探针失败。
 
@@ -311,14 +313,14 @@ flowchart LR
 - 迁入：计划存储与投影、校验、补丁计算与入库、提案与批准模式、重规划、调度器、路由器、派发轮、上报处理、编排器、看门狗、对账、会话巡检、审批跟踪、消息总线、收件箱操作、运行参数、计划观测、合并许可与合并流程、插话分流。
 - 承接 R8 阶段 2：两步调用的 `needs_choice`、画像随交接更新、误投撤回；与 lab 路由器统一为一份实现（先判断后投递，`needs_choice` 不靠事后重投）。
 - 承接 R3 的核心与端口：lab `src/ports/index.ts` 的类型并入 `src/domains/plan/ports.ts`；CLI 部分按 T1 裁决不做。
-- 规则用例按 §4.5 转写；每个文件 100% 行覆盖；新增 `J-PLAN`、`J-WATCH` 旅程与不变量。
+- 规则用例按 §4.5 转写；每个文件 100% 行覆盖；新增 `J-PLAN`、`J-WATCH` 旅程与不变量；`J-WATCH` 覆盖 KI-74、KI-75 的评审挂起与中止终止路径。
 - 本仓库现有 `src/domains/routing/` 的结构化匹配与 lab 路由器的「≥ 4 分且领先 ≥ 1」是同一条规则的两个实现：本步让 lab 路由器调用现有 `router-model.ts`，或证明二者等价后由 L14 删去一份，不能留两个归宿。
 - PR 估计 > 6000 行；评审按模块分批进行，仍是一个 PR。
 
 ### L5. 核心 B：文档、批注、工作室、决策记录
 
 - 迁入：文字锚点、文档（D2 改名后）与工具处理、图表源码映射、画布场景、工作室、决策记录、活动流；按协议实现批注附件的引用与校验（单个 2 MB、每条 6 个上限）。
-- 承接 R13：T5 已交付的回复 id 归一不重做；未落地的部分与投递生命周期写进本步，`INV-COMM-2` 的剩余复现由本步关闭。
+- 承接 R13：T5 的回复 id 归一不重做；本步做统一投递生命周期（`failed` 带 `code` 与 `retryable`）与超时。`INV-COMM-2` 现为 holds 但只覆盖讨论串回复。
 - 与现有 `src/domains/artifact/`（`anchor.ts`、`merge.ts`、`state.ts`）对照：同一能力只留一个归宿。本步先并存，在决策记录里列出逐函数的取代关系，供 L14 删除。
 - 决策记录的骨架与本仓库 `.agents/notes/*/TEMPLATE.md` 的对应关系由测试锁定（lab 已有）。
 - 新增 `J-DOC` 旅程与不变量。
@@ -338,6 +340,7 @@ flowchart LR
 - P4 的 `writtenPaths` 对 bash 不完整：本步决定 `forbid_path` 收窄到 fs 工具（写进规则文案）或做 worktree diff；决定写进决策记录。
 - `Ticker` / `Clock`：看门狗用 `ctx.interval` 与 storageDomain；需要 master 判断的定时用 `ctx.schedule`；唤醒宽限按 lab `watchdogTickMode`。
 - `MergeHost`：复用 T2 的锁原语与 T6 的合并语义，但不直接包 `cowork_checkout_merge`。把 `withMergeLock` 与锁路径抽成可持有的 lease（非阻塞 `tryAcquire`，同一 task 重入返回 true），新增按 `expectedHead` 合并到 main 的 domain 函数；适配器补齐 main 检出、工作树干净、`MERGE_HEAD`、head 未移动等前置条件，返回 `refused` 或冲突；非冲突失败的结果类型与门禁 / 评审归属、触发者都按 §12 D7 定。8 项对齐见 probes.md §7。
+- 合并路径改变：本步的 invariant delta 写明 `INV-SAFE-1`、`INV-FLOW-1` 由哪条检查保持或由哪条新不变量取代；D7 定之前不写合并实现。
 - 承接 R9 阶段 2：每主题一个克隆与分支、主题会话以克隆为工作目录、`direct-change` 知会卡片；`taskId → clone/branch` 的映射在派发时写入平台状态。
 - `PanelPublisher`：经宿主 webserver 推 SSE。
 - 所有注册由 disposer 拥有，`tests/guards/dev-gate.test.mjs` 证明卸载无残留；`Config` 加显式开关 `superAgent`（默认关），见 D1。
@@ -346,7 +349,7 @@ flowchart LR
 ### L8. 工具注册与 KI-49
 
 - 注册五个新工具（§4.4），参数与结果类型来自 `src/protocol/tools.ts`；失败带稳定错误码（`tool-model.ts`）。
-- 在 T4 的能力表上加新工具；补 R12 的 A6（工具结果 `next` 字段）；A5 的 live 回放不在本步。
+- 在 T4 的能力表上加新工具；补 R12 的 A6（工具结果 `next` 字段）；A5 的 live 回放由 L13 承接。
 - `TOOL_ACCESS` 套到全部 34 个工具入口；回归测试：子代理调 `cowork_project_init takeOver` 被拒（R3，`INV-COST-1`）。
 - 按 D3 改写 `tool-schema-budget` 守卫与 KNOWN_ISSUES KI-49：从 29 个 / 21433 B 提高到 34 个 / 实测字节；提高预算须用户批准。preset 提示词加计划与上报的段落；`transcripts:record` 带决策记录。
 - 证据：源码改动集 + `transcripts:check` + `test:e2e`。
@@ -362,13 +365,13 @@ flowchart LR
 
 - `src/panel/*-api.ts` 实现 lab `PanelRoutes` 的全部路由与 `cowork.plan.events` SSE；断线重连「先快照、再从 seq 续传」。
 - 批注附件：加上传与读取路由，沿用单个 2 MB、每条 6 个上限；路由要认证、按 `documentId` 校验成员，路径守卫覆盖落盘目录。
-- 承接 R10：面板操作以用户身份执行，错误码映射成中文文案。承接 R11：SSE、断线降级与 2 秒预算；承接 R7：压缩与 sourcemap 开关及产物加载检查。
+- 承接 R10：面板操作以用户身份执行，错误码映射成中文文案。承接 R13：批注类失败的面板展示、重试与系统回复。承接 R11：SSE、断线降级与 2 秒预算；承接 R7：压缩与 sourcemap 开关及产物加载检查。
 - 按 P2 实施 §4.8 的方案 A'：先用一个人造 chunk 验证 `require.async('./client.<name>.js')` 的加载、注册、materialize 与 HMR，再做完整的 CJS chunk 构建；构建大小守卫；`pack:check` 覆盖新产物路径。
 - `test:host-smoke` 证明路由需要认证、未认证请求被拒。
 
 ### L11a. 面板挂载 A1：计划三视图
 
-- 迁入计划页：DAG / 列表 / 甘特三视图、运行观测与详情条。计划页不再有收件箱、通知与主题栏（2026-12-12 用户定；收件箱并入 L11b 的主题页）。
+- 迁入计划页：DAG / 列表 / 甘特三视图、运行观测与详情条。计划页不再有收件箱、通知与主题栏（用户定，`antigravity.md` §4.1 E15、E16；收件箱并入 L11b 的主题页）。
 - 新增依赖 `@xyflow/react`（版本随 lab）。
 - `web/src/shared` 的导入改回 `src/client/ui/`；`cwl-*` 样式并入 `styles.ts`；遵守 [client-ui-write references](../../../.agents/skills/client-ui-write/SKILL.md)：颜色只走 `--cwk-*`、字重 ≤ 500、圆角只用规定档位。
 - 视觉 spec 与本地基线；浏览器通道检查与覆盖率下限。开关 `superAgent` 关时旧面板不变。
@@ -376,7 +379,7 @@ flowchart LR
 ### L11b. 面板挂载 A2：主题、记忆、活动
 
 - 迁入主题页（收件箱卡片在主题页内展开、分组、排序；没有独立的收件箱列表页）、项目记忆（含决策记录与项目级运行参数默认）、活动流。
-- 计划页删掉的通知并入主题页的待处理提示；不再单独建设通知页。
+- 通知计数与通知流在收件箱底部的「通知」区（lab `docs/handoff/P8.md`），随收件箱并入主题页；通知未读圆点与「收件箱」入口的待处理数保留（`antigravity.md` §4.1 E10、E17）。
 - 视觉 spec 与本地基线；浏览器通道检查与覆盖率下限。
 
 ### L12a. 面板挂载 B1：文档与批注
@@ -396,7 +399,7 @@ flowchart LR
 ### L13. 端到端验收
 
 - 在 heavy Mac 上跑全部视觉 spec（darwin，本地基线）；真实宿主 keyless E2E 全部场景；`test:browser` 全量。
-- 以 lab 的 ee194f02 场景为真实宿主验收脚本，写成 keyless E2E；live 评测按当时规则可选。
+- 以 lab 的 ee194f02 场景为真实宿主验收脚本，写成 keyless E2E；live 评测按当时规则可选，R12 A5 的 live 回放在此做。
 - 宿主版本按 KI-95 行：取得第二个版本后，floor 与 latest 各跑一遍真实宿主旅程；未取得时证据只写「宿主 0.2.1-rc.2，floor 与 latest 同一二进制」，附 host matrix 警告，不写「最新宿主已验证」。
 - 评审通过后跑一次 `gates record`，提交证据。
 
@@ -404,8 +407,8 @@ flowchart LR
 
 - `superAgent` 默认改为开，再删去开关（Config 不留永久分支）。
 - 按 D1 的结论迁移存量 `.dsh-cowork/` 数据（artifacts、requests、inbox.json、批注附件），迁移可重复执行、可回读；删除被取代的模块、工具与守卫中的旧条目；工具数回落并收紧 `tool-schema-budget` 上限。
-- 承接 R4：写清 `INV-FLOW-2`、`INV-FLOW-3` 由新层不变量取代的对应表；关闭 KI-74、KI-75（评审挂起与 reviewer 被中止后的终止路径）。
-- 更新 `.agents/skills/client-ui-write/references/cowork-ui.md`、`docs/routing.md`、`docs/glossary.md`、`.agents/skills/write-docs/references/plain-language.md`；迁回决策记录移到 `implemented/architecture/` 并改写为现在时。
+- 承接 R4：写清 `INV-FLOW-2`、`INV-FLOW-3` 由新层不变量取代的对应表；对应 `J-WATCH` 检查通过后关闭 KI-74、KI-75。
+- 更新 `.agents/skills/client-ui-write/references/cowork-ui.md`、`docs/subsystems/routing.md`、`docs/glossary.md`、`.agents/skills/write-docs/references/plain-language.md`；迁回决策记录移到 `implemented/architecture/` 并改写为现在时。
 - 证据：完整 `record`；`invariant-delta` 中被删除的不变量必须由新不变量取代并在决策记录里列出对应关系。
 
 ## 8. 每一步的执行协议
@@ -430,7 +433,7 @@ npm run verify:release
 npm run check
 npm run check:self-test
 npm run test:mutation
-npm run invariant-delta -- --base <V0.7 起点 6395959>
+npm run invariant-delta -- --base <V0.7 起点：X3 合并后的提交>
 npm run change-scope -- --base <verified-base>
 ```
 
