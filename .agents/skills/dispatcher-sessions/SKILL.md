@@ -26,7 +26,31 @@ A dispatcher runs one stage after another in fresh top-level DSH sessions. It ow
 
 - Deliver the stage with `prompt`; `accepted: true` is the dispatch, not the result.
 - Observe with `scripts/orchestration/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 450k/500k (`context-450k`/`context-500k`). Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
+- `event-watch` exits 3 on a transient inspector error (`Promise was collected`, `Runtime.queryObjects timed out`); wrap it in a bounded retry (10 × 20s) and never read that exit as a finished stage. A host restart changes the WS and can leave a session unable to answer `permission`: rediscover the host, open a new session for the same stage, and log the old one `archived`.
+- Give each stage its own worktree under `.dsh-cowork/worktrees/<stage>` with `node_modules` symlinked to the project root, so parallel stages never share a checkout.
 - At the stage boundary check the report against the repository: `git log`/`git status`, the PR state and head, `gh pr checks`, the gate status, and the review marker head. A stage report is evidence, not fact.
+
+### Parallel waves
+
+When one wave runs stages in parallel, keep review and merge serial in the plan's merge order:
+
+- Each later stage stops when its PR is open and `pr-gate` is green — **before code review**, not after. It waits for the earlier PRs to merge, so a review never lands on a head that a conflict resolution or a base sync will replace.
+- Review and merge one PR at a time in the documented order. A verdict binds one head; resolving conflicts or syncing the branch after a merge creates a new head and needs its own verdict.
+- A later round on the same PR is an **incremental** review: name the previous reviewed head on the first line and scope the review to `previousHead..head`.
+- A base advance without a conflict is not a re-review; see [Baseline sync and delta review](#baseline-sync-and-delta-review). Only reviewed-path overlap needs `git merge origin/main` and a delta review at the new head.
+
+### Message delivery: queue or steer
+
+`prompt` writes `mode: 'queue'`: the text runs as a **new turn after the current one ends**, so it cannot stop work already running. `mode: 'steer'` injects into the **running turn** and is handled at the next model step; it does not abort a tool call in flight.
+
+| | `queue` | `steer` |
+|---|---|---|
+| Arrives | next turn | next model step of the current turn |
+| Stops current work | no | changes the next step |
+| Several messages | one turn each, may repeat an action | merged into the running turn |
+| Use for | a new stage, routine follow-ups | stop-and-hand-over at 450k/500k, correction, "stop now" |
+
+Dispatch stage work with `queue`; use `steer` when the session must stop or hand over now, and delete stale queued items first (`updateQueue {action: remove}` on each `next-turn` item) so they cannot start a fresh turn after the stop.
 
 ### Approval boundary
 
@@ -69,6 +93,7 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 - The second host listens on `127.0.0.1:3081` over an SSH tunnel to the second machine's web profile (one example: a launcher with an 8GB heap, a LaunchAgent, and an owner-provided token helper; the helper's name is machine-side and not part of this repository). It qualifies only with a clone at the same commit, the same profile and plugins, owner credentials, and a tunnelable inspector.
 - The hosts keep independent session stores; never open the same session on both. Record the host, WS, workspace path, and token for each stage.
 - The main host opens no new session once its footprint reaches 2.5–3GB. With no usable second host, run stages serially instead of overloading one host.
+- One heavy command runs at a time across the host and CI, arbitrated by `/tmp/dsh-cowork-heavy.lock`; never delete another run's lock to unblock a stage — wait, or do non-heavy work and check the lock first.
 
 ### Merge handoff
 
@@ -101,6 +126,8 @@ The permission log is the auditable half and the closeout check reads it; the di
 ### Report
 
 Use the stage report format: stage, status, branch and PR, head, commands with exit codes, review round and marker head, artifacts, profile check, next-stage input, and unverified items. Name every check that did not run. The dispatcher computes cost with `npm run session:cost`; an executing session never reports its own cost.
+
+`inspect` returns event types and times but no message text, and the dispatcher does not read transcripts. The stage therefore writes its report to `.dsh-cowork/orchestration/<run>/reports/<stage>.md` and replies with the stage id, status, PR, head, and that path — not a second copy of the text.
 
 ## Verification
 
