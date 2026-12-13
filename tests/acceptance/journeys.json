@@ -171,6 +171,7 @@
       ],
       "invariants": ["INV-COMM-1", "INV-COST-1"],
       "paths": [
+        "src/protocol/**",
         "src/app/**",
         "src/domains/context/**",
         "src/index.ts",

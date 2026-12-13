@@ -554,6 +554,54 @@
       "lane": "unit"
     },
     {
+      "path": "src/protocol/defaults.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/document.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/events.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/index.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/model.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/observe.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/panel.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/patch.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/plan-state.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/studio.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/task-state.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/protocol/tools.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/store/activity.ts",
       "lane": "unit"
     },

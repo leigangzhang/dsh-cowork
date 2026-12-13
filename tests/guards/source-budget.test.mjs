@@ -90,9 +90,15 @@ function lineBudgetProblems(entries, limit) {
     .map(({ file, lines }) => `${file}: ${lines} lines, over ${limit}`)
 }
 
-/** Nested host `index.ts` files: the public entry is `src/index.ts` and only it. */
+/**
+ * Declared package import surfaces: the protocol package is consumed only
+ * through its own `index.ts`, so that file is an entry, not a hidden barrel.
+ */
+const PACKAGE_ENTRIES = new Set(['src/protocol/index.ts'])
+
+/** Nested host `index.ts` files: the public entry is `src/index.ts` and only it, plus a declared package entry. */
 function hostEntryBarrels(files) {
-  return files.filter((file) => file !== 'src/index.ts' && file.endsWith('/index.ts'))
+  return files.filter((file) => file !== 'src/index.ts' && !PACKAGE_ENTRIES.has(file) && file.endsWith('/index.ts'))
 }
 
 test('every src/**/*.ts and src/**/*.tsx file stays under the 50 KiB read limit', () => {
@@ -132,7 +138,9 @@ test('the budget helpers reject synthetic overruns', () => {
   assert.deepEqual(lineBudgetProblems([{ file: 'tests/fits.test.mjs', lines: TEST_FILE_MAX_LINES }], TEST_FILE_MAX_LINES), [])
   assert.equal(lineBudgetProblems([{ file: 'tests/over.test.mjs', lines: TEST_FILE_MAX_LINES + 1 }], TEST_FILE_MAX_LINES).length, 1)
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/client/index.tsx']), [])
+  assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/protocol/index.ts']), [])
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/feature/index.ts']), ['src/feature/index.ts'])
+  assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/protocol/feature/index.ts']), ['src/protocol/feature/index.ts'])
 })
 
 test('the review-tool split keeps src/tools.ts well below the limit', () => {

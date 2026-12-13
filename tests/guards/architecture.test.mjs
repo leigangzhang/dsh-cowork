@@ -24,7 +24,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 
-/** Wire contracts the browser bundle and every layer may import. */
+/** Wire contracts the browser bundle and every layer may import, by exact file. */
 const CONTRACT_MODULES = new Set([
   'src/panel/api-contract.ts',
   'src/panel/artifact-contract.ts',
@@ -33,12 +33,33 @@ const CONTRACT_MODULES = new Set([
 ])
 
 /**
+ * Directories whose every module is a wire contract. The protocol package is
+ * registered as a directory because each of its files belongs to the same
+ * frozen wire format: typing a file list would let a new protocol module land
+ * outside the contract without anyone noticing.
+ */
+const CONTRACT_DIRECTORIES = Object.freeze(['src/protocol/'])
+
+/** Whether one source file is a contract module, by exact file or directory. */
+function isContractModule(file) {
+  return CONTRACT_MODULES.has(file) || CONTRACT_DIRECTORIES.some((directory) => file.startsWith(directory))
+}
+
+/**
  * Pure leaves: modules with no host, filesystem, or clock dependency that any
  * layer may import without creating a direction edge. `store/schema.ts` is the
  * on-disk type/validation contract; `platform/tool-model.ts` is the model-facing
- * tool protocol. Both import nothing outside themselves.
+ * tool protocol. Both import nothing outside themselves. The protocol package
+ * is a pure leaf by directory: its modules import only each other, so a domain
+ * may import protocol types without reaching into an implementation layer.
  */
 const PURE_LEAVES = new Set([...CONTRACT_MODULES, 'src/store/schema.ts', 'src/platform/tool-model.ts'])
+const PURE_LEAF_DIRECTORIES = Object.freeze(['src/protocol/'])
+
+/** Whether one source file is a pure leaf, by exact file or directory. */
+function isPureLeaf(file) {
+  return PURE_LEAVES.has(file) || PURE_LEAF_DIRECTORIES.some((directory) => file.startsWith(directory))
+}
 
 /** The only entry module and the only composition root. */
 const ENTRY = 'src/index.ts'
@@ -95,6 +116,47 @@ function resolveSpecifier(fromFile, spec, files) {
   return candidates.find((candidate) => files.has(candidate)) ?? null
 }
 
+/** One static `import` / `export ... from` statement and the specifier it names. */
+const RELATIVE_STATEMENT = /^[ \t]*(?:import(?!\()|export(?=\s+(?:\*|\{|type\b)))[^'"]*?['"]([^'"]+)['"]/gm
+
+/**
+ * Whether one `import` / `export` statement carries a value binding.
+ *
+ * `import type` and `export type` are erased by the compiler; a named clause
+ * is erased only when every entry is itself marked `type`. A default or
+ * namespace binding makes the statement runtime.
+ */
+function hasRuntimeBinding(statement) {
+  const text = statement.trim()
+  if (/^(?:import|export)\s+type\b/.test(text)) return false
+  const brace = text.indexOf('{')
+  if (brace === -1) return true
+  const before = text.slice(0, brace).replace(/^(?:import|export)\s*/, '').trim()
+  if (before !== '' && before !== ',') return true
+  const named = /\{([^}]*)\}/.exec(text)?.[1] ?? ''
+  const items = named.split(',').map((item) => item.trim()).filter((item) => item !== '')
+  if (items.length === 0) return false
+  return items.some((item) => !/^type\s/.test(item))
+}
+
+/**
+ * Relative specifiers whose edges survive type erasure.
+ *
+ * A type-only edge is erased before evaluation, so it cannot create a runtime
+ * binding cycle. The protocol contract relies on that: `events.ts` and
+ * `panel.ts` reference each other's types, which is legal only while both
+ * directions stay type-only.
+ */
+function runtimeRelativeSpecifiers(text) {
+  const specs = []
+  for (const match of text.matchAll(RELATIVE_STATEMENT)) {
+    if (!match[1].startsWith('.')) continue
+    if (!hasRuntimeBinding(match[0])) continue
+    specs.push(match[1])
+  }
+  return specs
+}
+
 /** The import graph restricted to source files; unresolved relative edges are reported separately. */
 function buildGraph(files, texts) {
   const graph = new Map()
@@ -109,6 +171,23 @@ function buildGraph(files, texts) {
     graph.set(file, deps)
   }
   return { graph, unresolved }
+}
+
+/**
+ * The same graph, restricted to value imports: the edges that exist after the
+ * compiler erases type-only syntax.
+ */
+function buildRuntimeGraph(files, texts) {
+  const graph = new Map()
+  for (const file of files) {
+    const deps = new Set()
+    for (const spec of runtimeRelativeSpecifiers(texts.get(file) ?? '')) {
+      const target = resolveSpecifier(file, spec, files)
+      if (target !== null) deps.add(target)
+    }
+    graph.set(file, deps)
+  }
+  return graph
 }
 
 /** Directed cycles in a graph, each as a node path ending at its start node. */
@@ -139,25 +218,42 @@ function entrySinkProblems(graph, entry = ENTRY) {
     .map(([file]) => `${file} imports ${entry}`)
 }
 
-/** Browser modules may import only client modules and the shared contracts. */
-function clientBoundaryProblems(graph, allowed = CONTRACT_MODULES) {
+/**
+ * Browser modules may import only client modules and the shared contracts.
+ *
+ * `allowed` is a predicate so the shared-contract set can be registered by
+ * exact file and by directory.
+ */
+function clientBoundaryProblems(graph, allowed = isContractModule) {
   const problems = []
   for (const [file, deps] of graph) {
     if (!file.startsWith('src/client/')) continue
     for (const dep of deps) {
-      if (dep.startsWith('src/client/') || allowed.has(dep)) continue
+      if (dep.startsWith('src/client/') || allowed(dep)) continue
       problems.push(`${file} imports ${dep}`)
     }
   }
   return problems
 }
 
-/** Contract modules stay free of host runtime imports. */
-function contractProblems(graph, contracts = CONTRACT_MODULES) {
+/**
+ * Contract modules stay free of host runtime imports: no relative edge leaves
+ * the contract set, and no bare specifier (a Node builtin, a host package, or
+ * a business-layer dependency) is imported at all.
+ *
+ * `texts` maps a repo-relative path to its source text; bare specifiers are not
+ * visible in the relative import graph, so the text scan is what rejects
+ * `node:fs` from a protocol module.
+ */
+function contractProblems(graph, texts = new Map()) {
   const problems = []
-  for (const file of contracts) {
-    for (const dep of graph.get(file) ?? []) {
-      if (!contracts.has(dep)) problems.push(`${file} imports ${dep}`)
+  for (const [file, deps] of graph) {
+    if (!isContractModule(file)) continue
+    for (const dep of deps) {
+      if (!isContractModule(dep)) problems.push(`${file} imports ${dep}`)
+    }
+    for (const spec of bareSpecifiers(texts.get(file) ?? '')) {
+      problems.push(`${file} imports ${spec}`)
     }
   }
   return problems
@@ -174,7 +270,11 @@ const DOMAIN_STORE_LEAVES = new Set([
   'src/store/activity.ts',
   'src/store/request-store.ts',
 ])
-const DOMAIN_EXTRA_ALLOWED = new Set([...PURE_LEAVES, ...DOMAIN_STORE_LEAVES])
+
+/** Whether a domain may import `dep`: a pure leaf or one of the two read models. */
+function isDomainAllowedImport(dep) {
+  return isPureLeaf(dep) || DOMAIN_STORE_LEAVES.has(dep)
+}
 
 /** Files that own raw filesystem or subprocess access by design. */
 const FILESYSTEM_DOMAIN_OWNERS = new Set([
@@ -187,7 +287,7 @@ function domainImportProblems(graph, texts, domainFiles) {
   const problems = []
   for (const file of domainFiles) {
     for (const dep of graph.get(file) ?? []) {
-      if (dep.startsWith('src/domains/') || DOMAIN_EXTRA_ALLOWED.has(dep)) continue
+      if (dep.startsWith('src/domains/') || isDomainAllowedImport(dep)) continue
       problems.push(`${file} imports ${dep}`)
     }
     for (const spec of bareSpecifiers(texts.get(file) ?? '')) {
@@ -240,7 +340,7 @@ function layerImportProblems(graph) {
   for (const [file, deps] of graph) {
     if (file.startsWith('src/domains/') || file.startsWith('src/client/')) continue
     for (const dep of deps) {
-      if (PURE_LEAVES.has(dep)) continue
+      if (isPureLeaf(dep)) continue
       const problem = layerViolation(file, dep)
       if (problem !== null) problems.push(problem)
     }
@@ -312,6 +412,7 @@ function registrationProblems(sources, toolDomains, toolsFile = TOOLS_ASSEMBLY, 
 const files = sourceFiles(join(root, 'src'))
 const texts = new Map(files.map((file) => [file, readFileSync(join(root, file), 'utf8')]))
 const { graph, unresolved } = buildGraph(new Set(files), texts)
+const runtimeGraph = buildRuntimeGraph(new Set(files), texts)
 const toolModules = TOOL_DOMAINS.map(([file]) => file)
 const domainModules = sourceFiles(join(root, 'src/domains'))
 
@@ -319,14 +420,24 @@ test('every relative import in src resolves to a source file', () => {
   assert.deepEqual(unresolved, [])
 })
 
-test('the host source graph has no import cycles', () => {
-  assert.deepEqual(findCycles(graph), [])
-  // Negative control: the detector must see a cycle when one exists.
-  const cyclic = new Map([
-    ['src/a.ts', new Set(['src/b.ts'])],
-    ['src/b.ts', new Set(['src/a.ts'])],
+test('the host source graph has no runtime import cycles', () => {
+  assert.deepEqual(findCycles(runtimeGraph), [])
+  // Negative control: a value cycle must still be seen.
+  const cyclicTexts = new Map([
+    ['src/a.ts', "import { b } from './b.js'\n"],
+    ['src/b.ts', "import { a } from './a.js'\n"],
   ])
-  assert.deepEqual(findCycles(cyclic), [['src/a.ts', 'src/b.ts', 'src/a.ts']])
+  assert.deepEqual(
+    findCycles(buildRuntimeGraph(new Set(cyclicTexts.keys()), cyclicTexts)),
+    [['src/a.ts', 'src/b.ts', 'src/a.ts']],
+  )
+  // Type-only edges are erased before evaluation, so a mutual type reference is
+  // not a runtime cycle. The protocol contract depends on this allowance.
+  const erasedTexts = new Map([
+    ['src/a.ts', "import type { B } from './b.js'\n"],
+    ['src/b.ts', "import type { A } from './a.js'\n"],
+  ])
+  assert.deepEqual(findCycles(buildRuntimeGraph(new Set(erasedTexts.keys()), erasedTexts)), [])
 })
 
 test('the host entry is a sink and only the assembly imports the tool modules', () => {
@@ -354,13 +465,30 @@ test('the browser half imports only client modules and shared contracts', () => 
 })
 
 test('contract modules do not import host runtime modules', () => {
-  assert.deepEqual(contractProblems(graph), [])
+  assert.deepEqual(contractProblems(graph, texts), [])
   const bad = new Map([
     ['src/panel/api-contract.ts', new Set(['src/panel/inbox-contract.ts', 'src/store/schema.ts'])],
     ['src/panel/inbox-contract.ts', new Set()],
     ['src/panel/notice-contract.ts', new Set()],
   ])
   assert.ok(contractProblems(bad).some((problem) => problem.includes('src/store/schema.ts')))
+
+  // Negative control: the protocol directory is a contract leaf by directory,
+  // not by a per-file list. A protocol module that reaches a business-layer
+  // module or a Node builtin must be rejected; the builtin is invisible to the
+  // relative graph, so the text scan is part of the rule.
+  const protocolBad = new Map([
+    ['src/protocol/model.ts', new Set(['src/store/schema.ts'])],
+    ['src/store/schema.ts', new Set()],
+  ])
+  const protocolTexts = new Map([
+    ['src/protocol/model.ts', "import { readFileSync } from 'node:fs'\n"],
+  ])
+  const protocolProblems = contractProblems(protocolBad, protocolTexts)
+  assert.ok(protocolProblems.some((problem) => problem.includes('src/store/schema.ts')))
+  assert.ok(protocolProblems.some((problem) => problem.includes('node:fs')))
+  // A protocol module importing another protocol module stays green.
+  assert.deepEqual(contractProblems(new Map([['src/protocol/model.ts', new Set(['src/protocol/patch.ts'])]]), new Map()), [])
 })
 
 test('domains import only domains and the declared pure leaves', () => {
@@ -393,6 +521,7 @@ test('domains import only domains and the declared pure leaves', () => {
       'src/panel/api-contract.ts',
       'src/panel/inbox-contract.ts',
       'src/panel/notice-contract.ts',
+      'src/protocol/model.ts',
       'src/domains/routing/routing.ts',
     ])],
   ])
