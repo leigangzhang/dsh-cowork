@@ -346,6 +346,142 @@
       "lane": "unit"
     },
     {
+      "path": "src/domains/plan/approval-tracker.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/bus.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/contract-text.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/dispatch-round.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/errors.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/inbox-resolve.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/index.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/interjection.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/merge-flow.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/merge-permit.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/notifications.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/orchestrator.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/paths.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-observe.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-patch.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-projection.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-propose.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-store.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-submit.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-timeline.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-tool.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/plan-validate.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/policy-check.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/ports.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/reconcile.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/replan.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/router.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/run-params.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/runtime-view.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/scheduler.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/session-inspect.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/task-report.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/task-state.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/plan/watchdog.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/domains/requests/authorization-decision.ts",
       "lane": "unit"
     },

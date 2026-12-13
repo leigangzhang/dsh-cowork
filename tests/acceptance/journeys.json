@@ -217,6 +217,103 @@
       "paths": ["src/store/**"],
       "requiredEnvs": ["default"],
       "source": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md"
+    },
+    {
+      "id": "J-PLAN",
+      "title": "计划导入、调度、上报、评审与合并",
+      "actors": [
+        "用户",
+        "master 会话",
+        "主题会话",
+        "评审者"
+      ],
+      "preconditions": [
+        "计划已导入或由规划器生成，任务带依赖与写集合",
+        "计划处于 active 且有可用槽位"
+      ],
+      "steps": [
+        "导入或生成计划，按依赖与写集合校验",
+        "调度器过滤人工门、依赖与写集合冲突后预留任务",
+        "路由器把预留任务派给主题会话，主题按契约上报",
+        "上报完成、评审通过后放行下游任务",
+        "合并许可满足后把任务合入 main"
+      ],
+      "outcomes": [
+        "依赖未满足、人工门未过或写集合冲突的任务不会被预留或派发",
+        "上报、评审与放行按事件顺序投影，计划状态可恢复",
+        "合并只在许可满足时发生，冲突时 main 不变"
+      ],
+      "invariants": ["INV-PLAN-1"],
+      "paths": [
+        "src/domains/plan/bus.ts",
+        "src/domains/plan/contract-text.ts",
+        "src/domains/plan/dispatch-round.ts",
+        "src/domains/plan/errors.ts",
+        "src/domains/plan/inbox-resolve.ts",
+        "src/domains/plan/index.ts",
+        "src/domains/plan/interjection.ts",
+        "src/domains/plan/merge-flow.ts",
+        "src/domains/plan/merge-permit.ts",
+        "src/domains/plan/notifications.ts",
+        "src/domains/plan/orchestrator.ts",
+        "src/domains/plan/paths.ts",
+        "src/domains/plan/plan-observe.ts",
+        "src/domains/plan/plan-patch.ts",
+        "src/domains/plan/plan-projection.ts",
+        "src/domains/plan/plan-propose.ts",
+        "src/domains/plan/plan-store.ts",
+        "src/domains/plan/plan-submit.ts",
+        "src/domains/plan/plan-timeline.ts",
+        "src/domains/plan/plan-tool.ts",
+        "src/domains/plan/plan-validate.ts",
+        "src/domains/plan/ports.ts",
+        "src/domains/plan/replan.ts",
+        "src/domains/plan/router.ts",
+        "src/domains/plan/run-params.ts",
+        "src/domains/plan/scheduler.ts",
+        "src/domains/plan/task-report.ts",
+        "src/domains/plan/task-state.ts"
+      ],
+      "requiredEnvs": ["default"],
+      "source": "docs/plan/v0.7/PLAN.md"
+    },
+    {
+      "id": "J-WATCH",
+      "title": "看门狗、对账、宿主睡眠与重启",
+      "actors": [
+        "用户",
+        "看门狗",
+        "对账器",
+        "主题会话",
+        "宿主"
+      ],
+      "preconditions": [
+        "存在 dispatched 或 running 的 assignment",
+        "宿主可能睡眠、重启或中止主题会话"
+      ],
+      "steps": [
+        "每个看门狗 tick 与进程启动时比较期望状态与观察状态",
+        "对账把 finding 写成事件，并按处置阶梯回收租约或发出告警",
+        "宿主睡眠后按 host.suspended 扣除活跃时间，重启后先写一条 host.suspended",
+        "评审挂起时看门狗暂停计时；评审会话被中止归档时回收租约，不让请求永久 pending"
+      ],
+      "outcomes": [
+        "会话丢失或归档时租约被回收，槽位不会永久占用",
+        "宿主睡眠与重启不会把休息时间误判为超时",
+        "评审挂起与中止有终止路径；KI-74、KI-75 的宿主恢复路径在 L7 的真实宿主场景里验证"
+      ],
+      "invariants": ["INV-WATCH-1"],
+      "paths": [
+        "src/domains/plan/approval-tracker.ts",
+        "src/domains/plan/plan-observe.ts",
+        "src/domains/plan/policy-check.ts",
+        "src/domains/plan/reconcile.ts",
+        "src/domains/plan/runtime-view.ts",
+        "src/domains/plan/session-inspect.ts",
+        "src/domains/plan/watchdog.ts"
+      ],
+      "requiredEnvs": ["default"],
+      "source": "docs/plan/v0.7/PLAN.md"
     }
   ]
 }

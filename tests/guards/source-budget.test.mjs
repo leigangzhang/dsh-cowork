@@ -94,7 +94,7 @@ function lineBudgetProblems(entries, limit) {
  * Declared package import surfaces: the protocol package is consumed only
  * through its own `index.ts`, so that file is an entry, not a hidden barrel.
  */
-const PACKAGE_ENTRIES = new Set(['src/protocol/index.ts'])
+const PACKAGE_ENTRIES = new Set(['src/protocol/index.ts', 'src/domains/plan/index.ts'])
 
 /** Nested host `index.ts` files: the public entry is `src/index.ts` and only it, plus a declared package entry. */
 function hostEntryBarrels(files) {
@@ -256,7 +256,11 @@ test('the legacy keyword router is gone and nothing imports it', () => {
   assert.equal(existsSync(resolve(root, 'src/router.ts')), false, 'src/router.ts must be deleted')
   for (const file of sourceFiles(srcRoot)) {
     const text = readFileSync(resolve(root, file), 'utf8')
-    assert.ok(!text.includes("'./router.js'"), `${file} still imports ./router.js`)
+    // `src/domains/plan/router.js` is the migrated plan router, not the legacy
+    // root router; only the plan package may name a sibling router.js.
+    if (!file.startsWith('src/domains/plan/')) {
+      assert.ok(!text.includes("'./router.js'"), `${file} still imports ./router.js`)
+    }
     assert.ok(!text.includes("'../src/router.ts'"), `${file} still imports src/router.ts`)
   }
 })

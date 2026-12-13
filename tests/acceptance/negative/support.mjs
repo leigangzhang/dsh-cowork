@@ -246,6 +246,32 @@ const MUTATIONS = {
       },
     ],
   },
+
+
+  'plan-dependency-gate': {
+    description: 'The scheduler treats every dependency as complete, so a pending task whose dependency is not done is promoted and reserved.',
+    sites: [{
+      file: 'src/domains/plan/scheduler.ts',
+      from: '  if (!task.dependsOn.every((dependencyId) => index.taskById.get(dependencyId)?.status === \'done\')) return false',
+      to: '  if (false) return false',
+    }],
+  },
+  'watch-review-reclaim': {
+    description: 'An archived reviewer session is treated as still running, so an in_review task never reclaims its lease.',
+    sites: [{
+      file: 'src/domains/plan/watchdog.ts',
+      from: '  if (sessionId === null || session === undefined || session.archived) return [lostSessionFinding(base)]',
+      to: '  if (sessionId === null || session === undefined || (session.archived && false)) return [lostSessionFinding(base)]',
+    }],
+  },
+  'watch-sleep-excluded': {
+    description: 'host.suspended is no longer subtracted from active time, so a host sleep counts toward the overrun deadline.',
+    sites: [{
+      file: 'src/domains/plan/plan-observe.ts',
+      from: '    if (Date.parse(event.payload.to) <= Date.parse(event.payload.from)) continue',
+      to: '    if (true) continue',
+    }],
+  },
 }
 
 /** The catalog as JSON. */
