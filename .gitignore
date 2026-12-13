@@ -14,3 +14,12 @@ heavy-result.json
 .agent-teams/
 .marklingo/
 .fallow/
+
+# Visual baselines are local to each Mac and never committed (PLAN-V0.7 D4).
+# Playwright writes actual/diff/expired output under the same local directories.
+tests/visual/__screenshots__/
+tests/visual/.output/
+tests/visual/test-results/
+tests/visual/**/*-actual.png
+tests/visual/**/*-diff.png
+tests/visual/**/*-expired.png

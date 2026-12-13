@@ -10,6 +10,7 @@ How dsh-cowork decides that something is verified. A lane whose rules depend on 
 | Coverage | `npm run test:coverage` | Owner-mapped modules at 100% lines; worker-count-independent merge | Every `src` change |
 | Layered coverage | `npm run test:coverage:layered -- --base <verified-base>` | Both lanes on one identity; owner map and browser floors | Before delivery or merge |
 | Browser | `npm run test:browser` | Packed plugin boots; one Chromium drives the sidebar; DOM/ARIA/HTTP and TSX coverage | `src/client/**/*.tsx`, `tests/browser/**`, browser scripts; after build |
+| Visual (darwin) | `npm run test:visual` | Host shell + theme tokens in four states against local baselines | `src/client/**`, `tests/visual/**`; `heavy`/`record` on the heavy Mac |
 | Built artifact | `npm run test:host-smoke` | Packed `lib/` installs, boots, serves health, refuses an unauthenticated call | Package, bundle, build, or registration changes |
 | Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, panel routes | `tests/e2e/**`, e2e scripts, version change |
 | Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95; missing identity fails preflight | Before release evidence |
@@ -23,6 +24,8 @@ How dsh-cowork decides that something is verified. A lane whose rules depend on 
 | Derived gate | `gate-artifact` | Review, `pr-gate`, current-main identity; `v2` display-only | Required; block mode uses v2 + pre-merge |
 
 Same-process values cannot prove cross-process claims: session waking, workspace attach, and merge need a real DSH run; host smoke only proves loading.
+
+Visual baselines are darwin-only: `tests/visual/__screenshots__/` is local and gitignored, `npm run test:visual:update` rewrites it only for intentional UI changes, and the two Macs sync with the lab `shots` push/pull semantics (`rsync -a --delete` to `mac-mini:Workspace/dsh-cowork/.dsh-cowork/visual-baselines/`, and back). No linux lane.
 
 ## Coverage contract
 

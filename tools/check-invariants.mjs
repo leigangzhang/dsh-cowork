@@ -52,6 +52,7 @@ import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-pr
 import { baselineProblems as mutationBaselineProblems } from '../scripts/evidence/mutation/baseline.mjs'
 import { mutationSelfTestCases } from '../scripts/evidence/mutation/self-test.mjs'
 import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/evidence/mutation/shards.mjs'
+import { visualLaneSelfTestCases } from '../tests/guards/visual-lane.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -1904,6 +1905,7 @@ function projectSelfTest() {
     ...uiStyleSelfTestCases(),
     ...pointerSelfTestCases(),
     ...v05GateSelfTestCases(),
+    ...visualLaneSelfTestCases(),
   ]
   const casesOk = runProjectSelfTestCases(cases)
   const pointerOk = pointerAcceptanceSelfTest()

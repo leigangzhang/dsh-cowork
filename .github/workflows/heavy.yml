@@ -287,6 +287,23 @@ jobs:
         continue-on-error: true
         run: npx playwright install chromium
 
+      # Visual baselines are machine-local by design (PLAN-V0.7 D4), and this
+      # job checks the head out into a fresh clone. Copy the persistent
+      # checkout's set in before the aggregate; a missing directory is a hard
+      # failure, because a visual lane without baselines would regenerate them
+      # and never prove a regression.
+      - name: Copy the local visual baselines
+        if: steps.scope.outputs.run_full == 'true'
+        env:
+          LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}
+        run: |
+          test -d "$LOCAL_REPO/tests/visual/__screenshots__" || {
+            echo "::error::visual baselines are missing at $LOCAL_REPO/tests/visual/__screenshots__"
+            exit 1
+          }
+          mkdir -p tests/visual/__screenshots__
+          rsync -a --delete "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/
+
       # Fallback required by PLAN-V0.4 §7 E5: a missing or mismatched CI unit
       # artifact must run the unit lane here and name the reason, never skip it.
       - name: Run unit coverage when the CI lane cannot be reused
