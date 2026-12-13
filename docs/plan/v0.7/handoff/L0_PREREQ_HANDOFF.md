@@ -31,5 +31,5 @@
 
 ## 3. 未核实
 
-- 探针是静态读码与官方版本元数据，没有在运行中的宿主里挂载、没有跑 Chromium、没有做真实合并；`probes.md` §10 的未核实项在对应步骤（L7、L10、L12a、L12b）用实测补齐。
-- P4 的 `archived`、`queuedMessageIds`、`totalTokens` 数据源未展开，L7 核对。
+- 探针是静态读码与官方版本元数据，没有在运行中的宿主里挂载、没有跑 Chromium、没有做真实合并、没有构造真实审批事件；`probes.md` §10 的未核实项在对应步骤（L7、L10、L12a、L12b）用实测补齐。
+- P4：`archived`、`queuedMessageIds`、`totalTokens` 的数据源未展开；`fs/write-intent` 的 actor 到「哪个会话 / 哪次 tool call」的映射未核实；插件热重载时未决审批的补种未实测。三项都在 L7 核对。

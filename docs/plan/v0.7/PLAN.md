@@ -290,7 +290,7 @@ flowchart LR
 | P3 | 内嵌 Chromium 是否支持 CSS Custom Highlight 与容器查询 | **通过**：Chromium 152；Custom Highlight 自 105、容器查询自 106 | L11a、L12a | 无 |
 | P4 | 能否订阅审批事件并读到最近的工具调用 | **通过**：事件可订阅；`recentToolCalls` 要自建 `session/event` fold 与 `sessionQuery` 补种；`writtenPaths` 拿不到 bash 写的路径 | L7 | 适配器自建 fold；`forbid_path` 的 bash 缺口写进 L7 决策记录 |
 | P5 | 宿主 `MarkdownText` 的块级元素是否带 `data-source-line-start/end` | **不通过**：宿主不输出行锚点 | L12a | 文档标签自带 markdown-it 渲染，保留行锚点契约；宿主聊天消息的批注不做 |
-| P6 | T2、T6 的合并锁与合并到 main 能否直接作为 `MergeHost` 的实现 | **不通过**：锁与合并语义在 `cowork_checkout_merge` 工具内部，面向 checkout 分支；`MergeHost` 是非阻塞拿锁、合任意 head、返回冲突列表，需新平台层与 8 项对齐 | L7 | 抽锁原语为 lease，新增按 `expectedHead` 合并到 main 的 domain 函数（`src/domains/isolation/merge-main.ts`；`merge-lock.ts` 只放锁原语，`src/tools/isolation.ts` 改用它）；门禁 / 评审归属与触发者待用户确认（§12 D7） |
+| P6 | T2、T6 的合并锁与合并到 main 能否直接作为 `MergeHost` 的实现 | **不通过**：锁与合并语义在 `cowork_checkout_merge` 工具内部，面向 checkout 分支；`MergeHost` 是非阻塞拿锁、合任意 head、返回冲突列表，需新平台层与 8 项对齐 | L7 | 抽锁原语为 lease，新增按 `expectedHead` 合并到 main 的 domain 函数（`src/domains/isolation/merge-main.ts`；`merge-lock.ts` 只放锁原语，`src/tools/isolation.ts` 改用它）；门禁 / 评审归属与触发按 §12 D7 已定 |
 
 3. **迁回决策记录**：产物 `.agents/notes/proposed/architecture/<date>-super-agent-migration.md`（一份，覆盖目录映射、术语、KI-49、视觉通道、按需加载、依赖告警与上表结论）；四个不通过的探针各登记一行 KNOWN_ISSUES，归属写到 L7、L10、L12a、L12b；P4 的 bash 写路径缺口写进 L7 决策记录，不登记为探针失败。
 

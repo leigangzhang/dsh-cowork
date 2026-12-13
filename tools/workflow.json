@@ -678,8 +678,20 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        "docs/KNOWN_ISSUES.md"
+      ],
       "maxBytes": 53248,
-      "why": "Markdown files are read whole; the ceiling keeps one page readable. It moved from 51,200 to 53,248 bytes in V0.5 K7 because every closed known-issue row now carries a committed evidence link and deleting history to fit the old ceiling would defeat the record."
+      "why": "Markdown files are read whole; the ceiling keeps one page readable. It moved from 51,200 to 53,248 bytes in V0.5 K7 because every closed known-issue row now carries a committed evidence link and deleting history to fit the old ceiling would defeat the record. The known-issue list has its own measured ceiling below: its rows accumulate evidence over time, so it is not held to a single-page limit."
+    },
+    {
+      "id": "known-issues-budget",
+      "kind": "budget",
+      "patterns": [
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "maxBytes": 57344,
+      "why": "The only list of open leftovers grows by one evidence-bearing row per review; 57,344 bytes is its ceiling after V0.7 L0 restored the facts the L0 condensation had removed (55,696 bytes on the reviewed L0 head). Raising it again needs the same measured justification."
     },
     {
       "id": "no-ignored-evidence-links",
