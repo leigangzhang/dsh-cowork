@@ -55,6 +55,13 @@ async function scenarioMemoryPage(page) {
   assert.match(await page.getByTestId('project-memory-run-params-0').innerText(), /项目默认运行参数已更新/)
   assert.equal(await page.getByTestId('project-memory').getByTestId('panel-empty').count(), 0)
 
+  await page.getByTestId('project-memory-nav-changes').click()
+  assert.equal(await page.getByTestId('project-memory-nav-changes').getAttribute('aria-pressed'), 'true')
+  await page.getByTestId('project-memory-nav-rules').click()
+  assert.equal(await page.getByTestId('project-memory-nav-rules').getAttribute('aria-pressed'), 'true')
+  await page.getByTestId('project-memory-decision-open-D1').click()
+  await page.getByTestId('project-memory').waitFor({ timeout: 5_000 })
+
   await page.getByTestId('project-memory-runparam-open-0').click()
   await page.getByTestId('run-params-dialog').waitFor({ timeout: 10_000 })
   await page.keyboard.press('Escape')

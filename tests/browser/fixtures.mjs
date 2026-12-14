@@ -825,6 +825,7 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
       actions: [
         { actionId: 'answer', label: '回复', primary: true },
         { actionId: 'cancel', label: '取消任务', primary: false },
+        { actionId: 'open_session', label: '打开会话', primary: false },
       ],
       createdAt: t1,
       resolvedAt: null,

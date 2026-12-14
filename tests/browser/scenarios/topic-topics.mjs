@@ -22,6 +22,9 @@ async function scenarioGroupedTopics(page) {
   assert.equal(await page.locator('.cw-tabs').count(), 0)
   assert.equal(await page.getByTestId('cw-panel').count(), 0)
   assert.deepEqual(await page.locator('.cwl-panel-tab').allInnerTexts(), ['计划', '主题', '项目记忆', '活动'])
+  await page.getByTestId('topic-row-topic-browser-1').click()
+  await page.getByTestId('topics-feedback').waitFor({ timeout: 10_000 })
+  assert.match(await page.getByTestId('topics-feedback').innerText(), /已切换到主题「统一收件箱」/)
   await backToPlan(page)
 }
 
@@ -40,6 +43,21 @@ async function scenarioTopicFilterAndJump(page) {
   await page.getByTestId('panel-body-plan').waitFor({ state: 'visible', timeout: 10_000 })
   await page.getByTestId('plan-view-tab-list').click()
   await page.getByTestId('plan-list-detail-T6').waitFor({ timeout: 10_000 })
+  await backToPlan(page)
+
+  await openTopicsPage(page)
+  await page.getByTestId('topic-more-topic-browser-1').click()
+  await page.getByRole('menu').waitFor({ timeout: 5_000 })
+  await page.getByRole('menu').getByRole('menuitem', { name: '只看此主题的收件箱' }).click()
+  await page.getByTestId('topics-inbox-filter').waitFor({ timeout: 5_000 })
+  await page.getByTestId('topic-more-topic-browser-1').click()
+  await page.getByRole('menu').getByRole('menuitem', { name: '清除收件箱筛选' }).click()
+  await page.getByTestId('topics-inbox-filter').waitFor({ state: 'detached', timeout: 5_000 })
+  await page.getByTestId('topic-more-topic-browser-1').click()
+  await page.getByRole('menu').getByRole('menuitem', { name: '在计划中查看 T1' }).click()
+  await page.getByTestId('panel-body-plan').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByTestId('plan-view-tab-list').click()
+  await page.getByTestId('plan-list-detail-T1').waitFor({ timeout: 10_000 })
   await backToPlan(page)
 }
 

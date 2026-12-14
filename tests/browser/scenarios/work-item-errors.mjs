@@ -53,16 +53,24 @@ async function scenarioErrorCodeCopy(page) {
 /** an undelivered comment batch renders a system reply with the mapped reason and its retry action. */
 async function scenarioSystemReply(page) {
   await page.route('**/api/cowork.artifact.detail*', async (route) => {
-    const response = await route.fetch()
-    const body = await response.json()
-    body.dispatches = [...(body.dispatches ?? []), {
-      dispatchId: 'dispatch-browser-system-reply',
-      state: 'failed',
-      commentIds: [chainState.threadId],
-      errorCode: 'unknown_thread',
-      updatedAt: '2099-01-01T00:00:00.000Z',
-    }]
-    await route.fulfill({ status: response.status(), contentType: 'application/json', body: JSON.stringify(body) })
+    try {
+      const response = await route.fetch()
+      const body = await response.json()
+      body.dispatches = [...(body.dispatches ?? []), {
+        dispatchId: 'dispatch-browser-system-reply',
+        state: 'failed',
+        commentIds: [chainState.threadId],
+        errorCode: 'unknown_thread',
+        updatedAt: '2099-01-01T00:00:00.000Z',
+      }]
+      await route.fulfill({ status: response.status(), contentType: 'application/json', body: JSON.stringify(body) })
+    } catch (error) {
+      // The viewer aborts an in-flight detail refresh; the late fulfil then
+      // rejects as already handled. The aborted request needs no injection,
+      // while any other handler failure must still surface.
+      if (error instanceof Error && error.message.includes('Route is already handled')) return
+      throw error
+    }
   })
   try {
     await openWorkItemTab(page)

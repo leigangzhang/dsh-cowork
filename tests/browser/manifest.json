@@ -259,13 +259,15 @@
         "J-PLAN",
         "J-PANEL"
       ],
-      "summary": "With superAgent on the topics tab groups runtime topics by blocked/running/idle/resolved, keeps the inbox inline with no legacy surfaces, filters the inbox to one topic through the funnel and focuses a plan task from a session-less row.",
+      "summary": "With superAgent on the topics tab groups runtime topics by blocked/running/idle/resolved, keeps the inbox inline with no legacy surfaces, filters the inbox to one topic through the funnel, focuses a plan task from a session-less row, opens a session-bearing row's session, and drives the row menu's filter and plan-task items.",
       "covers": [
         "superagent:on",
         "topics:groups",
         "topics:row-state",
         "topics:filter",
         "topics:plan-jump",
+        "topics:open-session",
+        "topics:row-menu",
         "route:/api/cowork/runtime GET",
         "route:/api/cowork/notifications GET"
       ]
@@ -299,13 +301,15 @@
       "journeys": [
         "J-PLAN"
       ],
-      "summary": "The project-memory tab shows rules, decisions, conventions, plan summaries and run-param change records; run-params defaults reject an invalid value in Chinese, persist through the real route and surface the new change record.",
+      "summary": "The project-memory tab shows rules, decisions, conventions, plan summaries and run-param change records, jumps between sections, opens a decision through the pending document seam; run-params defaults reject an invalid value in Chinese, persist through the real route and surface the new change record.",
       "covers": [
         "memory:rules",
         "memory:decisions",
         "memory:conventions",
         "memory:plan-summary",
         "memory:changes",
+        "memory:navigation",
+        "memory:decision-open",
         "route:/api/cowork/memory GET",
         "route:/api/cowork/studio GET",
         "route:/api/cowork/run-params/defaults POST",
@@ -322,32 +326,17 @@
       "journeys": [
         "J-PLAN"
       ],
-      "summary": "The activity stream shows the recent seven rows, expands older rows into today/yesterday groups, filters categories, follows plan and inbox links, and retries a failed interjection revoke into the revoked row.",
+      "summary": "The activity stream shows the recent seven rows, expands older rows into today/yesterday groups, filters categories, follows plan, inbox and document links, and retries a failed interjection revoke into the revoked row.",
       "covers": [
         "activity:days",
         "activity:pagination",
         "activity:filter",
         "activity:links",
+        "activity:document-link",
         "activity:revoke",
         "route:/api/cowork/activity GET",
         "route:/api/cowork/interjections/:id/revoke POST",
         "error:revoke"
-      ]
-    },
-    {
-      "id": "topic-empty",
-      "module": "tests/browser/scenarios/topic-empty.mjs",
-      "phase": "before-reload",
-      "env": "browser",
-      "host": "plan",
-      "journeys": [
-        "J-PLAN"
-      ],
-      "summary": "Empty topics, memory and activity routes render their Chinese empty states inside the panel tabs.",
-      "covers": [
-        "topics:empty",
-        "memory:empty",
-        "activity:empty"
       ]
     },
     {
@@ -380,6 +369,47 @@
       "summary": "A plan-page session whose snapshot has no plan renders the empty plan state instead of the views.",
       "covers": [
         "plan:empty"
+      ]
+    },
+    {
+      "id": "topic-empty",
+      "module": "tests/browser/scenarios/topic-empty.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "Empty topics, memory and activity routes render their Chinese empty states inside the panel tabs; failed tab loads show the Chinese error copy and retry into the empty states.",
+      "covers": [
+        "topics:empty",
+        "memory:empty",
+        "activity:empty",
+        "error:topics-load",
+        "error:memory-load",
+        "error:activity-load",
+        "retry:topics-load",
+        "retry:memory-load",
+        "retry:activity-load"
+      ]
+    },
+    {
+      "id": "topic-interactions",
+      "module": "tests/browser/scenarios/topic-interactions.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "The project-memory add-rule dialog validates, reports refused and failed writes in Chinese and persists a new rule through the real route; the run-params dialog saves a plan override and marks it with the override dot.",
+      "covers": [
+        "memory:add-rule",
+        "memory:add-rule-error",
+        "route:/api/cowork/memory/policies POST",
+        "runparams:plan-override",
+        "route:/api/cowork/plans/:planId/run-params POST",
+        "error:run-params"
       ]
     }
   ]

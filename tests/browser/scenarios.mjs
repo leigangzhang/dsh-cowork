@@ -34,6 +34,7 @@ import { runTopicInbox } from './scenarios/topic-inbox.mjs'
 import { runTopicMemory } from './scenarios/topic-memory.mjs'
 import { runTopicActivity } from './scenarios/topic-activity.mjs'
 import { runTopicEmpty } from './scenarios/topic-empty.mjs'
+import { runTopicInteractions } from './scenarios/topic-interactions.mjs'
 
 export { engageSession } from './scenarios/shared.mjs'
 
@@ -60,4 +61,5 @@ export const BROWSER_SCENARIO_RUNNERS = new Map([
   ['topic-memory', runTopicMemory],
   ['topic-activity', runTopicActivity],
   ['topic-empty', runTopicEmpty],
+  ['topic-interactions', runTopicInteractions],
 ])

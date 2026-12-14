@@ -28,10 +28,13 @@ export async function openActivityPage(page) {
   await page.getByTestId('activity-stream').waitFor({ timeout: 15_000 })
 }
 
-/** Close any open dialog, switch back to the plan tab, and wait for the plan views. */
+/** Close any open dialog, switch back to the plan tab, and restore the DAG view. */
 export async function backToPlan(page) {
   const dialog = page.getByTestId('run-params-dialog')
   if (await dialog.isVisible().catch(() => false)) await page.keyboard.press('Escape')
   await page.getByTestId('panel-tab-plan').click()
   await page.getByTestId('plan-views').waitFor({ timeout: 15_000 })
+  // Later plan scenarios expect the default DAG view; a topic task jump switches to the list view.
+  await page.getByTestId('plan-view-tab-dag').click()
+  await page.getByTestId('plan-dag').waitFor({ timeout: 15_000 })
 }

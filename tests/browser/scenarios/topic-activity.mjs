@@ -25,6 +25,8 @@ async function scenarioActivityStream(page) {
   assert.ok(await rows.count() > 0)
   await page.getByTestId('activity-filter-asset').click()
   assert.ok(await page.locator(`${ROWS}[data-category="asset"]`).count() > 0)
+  await page.locator(`${ROWS}[data-category="asset"]`).first().getByRole('button', { name: '查看' }).click()
+  await page.getByTestId('activity-stream').waitFor({ timeout: 5_000 })
   await page.getByTestId('activity-filter-plan').click()
   assert.ok(await page.locator(`${ROWS}[data-category="plan"]`).count() > 0)
   await page.getByTestId('activity-filter-all').click()

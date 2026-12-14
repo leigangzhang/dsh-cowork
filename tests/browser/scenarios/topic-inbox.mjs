@@ -20,6 +20,9 @@ async function scenarioInlineInbox(page) {
   assert.equal(await page.getByTestId('topics-inbox-action-I-plan-blocker-answer').isDisabled(), true)
   await page.getByTestId('topics-inbox-note-I-plan-blocker').fill('按消息时间')
   assert.equal(await page.getByTestId('topics-inbox-action-I-plan-blocker-answer').isEnabled(), true)
+  await page.getByTestId('topics-inbox-open-I-plan-blocker').click()
+  await page.getByTestId('topics-feedback').waitFor({ timeout: 10_000 })
+  await page.getByTestId('topics-inbox-open-I-plan-blocker').waitFor({ state: 'detached', timeout: 10_000 })
   await backToPlan(page)
 }
 
