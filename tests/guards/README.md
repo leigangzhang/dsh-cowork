@@ -9,6 +9,8 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [ci-workflow.test.mjs](ci-workflow.test.mjs) | The CI workflow keeps one PR-owned pr-gate verdict and splits docs from source lanes. |
+| [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | The first-screen client bundle stays under the 4 MiB guard and an oversized synthetic bundle is rejected. |
+| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
 | [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
 | [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from their sources and bind their head. |
