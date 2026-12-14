@@ -15,7 +15,7 @@ import '../support/ts-hook.mjs'
  * open to that role; and no event is required to be reported by two
  * statements. Each rule is proven to reject a synthetic counterexample.
  */
-const { CAPABILITIES, CAPABILITY_PROMISES, activeStatements } = await import('../../src/platform/capabilities.ts')
+const { CAPABILITIES, CAPABILITY_PROMISES, activeStatements, nextStepText } = await import('../../src/platform/capabilities.ts')
 const {
   MASTER_PRESET_ID,
   PRESET_STATEMENTS,
@@ -25,6 +25,7 @@ const {
 } = await import('../../src/platform/presets.ts')
 const { registerCoworkTools } = await import('../../src/app/tools.ts')
 const { topicReportDescription } = await import('../../src/tools/topic.ts')
+const { visibleToolsForRole } = await import('../../src/platform/tool-visibility.ts')
 
 /** Every value each capability can take; the product of these is the combination set. */
 const CAPABILITY_VALUES = {
@@ -32,6 +33,7 @@ const CAPABILITY_VALUES = {
   mergeToMain: [false, true],
   modelReviewer: ['manual', 'automatic'],
   queuedPromptCancel: [false, true],
+  planTools: [false, true],
 }
 
 /** Every capability combination, as full capability records. */
@@ -47,6 +49,7 @@ function combinations() {
 function roleOf(description) {
   if (/\bMaster or topic\b/i.test(description)) return 'either'
   if (/\bMaster only\b/.test(description)) return 'master'
+  if (/\bPlanner subagent only\b/i.test(description)) return 'subagent'
   if (/\(reviewer session only\)/.test(description)) return 'reviewer'
   if (/\bTopic only\b|\(topic session only\)/.test(description)) return 'topic'
   return 'any'
@@ -60,7 +63,7 @@ const PRESET_ROLE = {
 }
 
 /** The registered cowork tools and the role each one admits. */
-function registeredToolRoles() {
+function registeredToolRoles(caps = CAPABILITIES) {
   const roles = new Map()
   registerCoworkTools({
     tools: {
@@ -69,7 +72,10 @@ function registeredToolRoles() {
         return () => {}
       },
     },
-  }, { clock: () => new Date(0) })
+  }, { clock: () => new Date(0) }, {
+    superAgent: caps.planTools === true,
+    planRuntime: caps.planTools === true ? {} : null,
+  })
   return roles
 }
 
@@ -96,6 +102,25 @@ function promiseViolations(label, text, caps) {
 }
 
 /**
+ * The role-admission violation for one named tool, if any.
+ *
+ * @param {string} presetId Preset whose persona is checked.
+ * @param {string} name Tool name the persona names.
+ * @param {string | undefined} role Registered tool role.
+ * @returns {string | null} Violation or null.
+ */
+function roleViolation(presetId, name, role) {
+  if (role === undefined) return `${presetId}: names ${name}, which is not registered`
+  if (role === 'any') return null
+  if (role === 'either') {
+    return PRESET_ROLE[presetId] === 'reviewer'
+      ? `${presetId}: names ${name}, which admits only master or topic`
+      : null
+  }
+  return role === PRESET_ROLE[presetId] ? null : `${presetId}: names ${name}, which admits only the ${role} role`
+}
+
+/**
  * Rule 2: every `cowork_*` tool a persona names is registered and open to its role.
  *
  * @param {string} presetId Preset whose persona is checked.
@@ -106,13 +131,10 @@ function promiseViolations(label, text, caps) {
 function toolMountViolations(presetId, persona, roles) {
   const problems = []
   for (const name of new Set(persona.match(/\bcowork_[a-z_]+\b/g) ?? [])) {
-    const role = roles.get(name)
-    if (role === undefined) {
-      problems.push(`${presetId}: names ${name}, which is not registered`)
-    } else if (role !== 'any' && role !== 'either' && role !== PRESET_ROLE[presetId]) {
-      problems.push(`${presetId}: names ${name}, which admits only the ${role} role`)
-    } else if (role === 'either' && PRESET_ROLE[presetId] === 'reviewer') {
-      problems.push(`${presetId}: names ${name}, which admits only master or topic`)
+    const roleProblem = roleViolation(presetId, name, roles.get(name))
+    if (roleProblem !== null) problems.push(roleProblem)
+    if (visibleToolsForRole(PRESET_ROLE[presetId], [name]).length === 0) {
+      problems.push(`${presetId}: names ${name}, which its role's visible tool set denies`)
     }
   }
   return problems
@@ -147,6 +169,7 @@ test('the capability list records the current host facts', () => {
     mergeToMain: true,
     modelReviewer: 'manual',
     queuedPromptCancel: true,
+    planTools: true,
   })
   assert.equal(Object.isFrozen(CAPABILITIES), true, 'the list is read-only')
   assert.deepEqual(Object.keys(CAPABILITY_VALUES).sort(), Object.keys(CAPABILITIES).sort())
@@ -158,9 +181,9 @@ test('the capability list records the current host facts', () => {
 })
 
 test('preset and tool promises match the capability list in every combination', () => {
-  const roles = registeredToolRoles()
   const problems = []
   for (const caps of combinations()) {
+    const roles = registeredToolRoles(caps)
     const definitions = presetDefinitions(caps)
     for (const id of [MASTER_PRESET_ID, TOPIC_PRESET_ID, REVIEWER_PRESET_ID]) {
       const persona = personaOf(definitions, id)
@@ -169,6 +192,9 @@ test('preset and tool promises match the capability list in every combination', 
       problems.push(...duplicateReportViolations(id, PRESET_STATEMENTS[id], caps))
     }
     problems.push(...promiseViolations('cowork_topic_report', topicReportDescription(caps), caps))
+    for (const context of ['route', 'report']) {
+      problems.push(...promiseViolations(`next:${context}`, nextStepText(context, caps), caps))
+    }
   }
   assert.deepEqual(problems, [])
 })
@@ -182,14 +208,14 @@ test('the registered tool descriptions make no promise the current capabilities 
         return () => {}
       },
     },
-  }, { clock: () => new Date(0) })
-  assert.ok(descriptions.length > 0)
+  }, { clock: () => new Date(0) }, { superAgent: true, planRuntime: {} })
+  assert.ok(descriptions.length === 34, `expected 34 tools, got ${descriptions.length}`)
   const problems = descriptions.flatMap(([name, text]) => promiseViolations(name, text, CAPABILITIES))
   assert.deepEqual(problems, [])
 })
 
 test('each promise-guard rule rejects a synthetic counterexample', () => {
-  const quiet = { ...CAPABILITIES, noticeChannel: false, mergeToMain: false, modelReviewer: 'manual', queuedPromptCancel: false }
+  const quiet = { ...CAPABILITIES, noticeChannel: false, mergeToMain: false, modelReviewer: 'manual', queuedPromptCancel: false, planTools: false }
   assert.deepEqual(
     promiseViolations('synthetic', 'The topic finished; I will report back when it lands.', quiet),
     ['synthetic: promises "will report back" while noticeChannel is false'],
@@ -198,6 +224,7 @@ test('each promise-guard rule rejects a synthetic counterexample', () => {
   assert.equal(promiseViolations('synthetic', 'I merged into main for you.', quiet).length > 0, true)
   assert.equal(promiseViolations('synthetic', 'The review starts automatically.', quiet).length > 0, true)
   assert.equal(promiseViolations('synthetic', 'I can withdraw the queued message.', quiet).length > 0, true)
+  assert.equal(promiseViolations('synthetic', 'Call cowork_plan for this.', quiet).length > 0, true)
   assert.deepEqual(promiseViolations('synthetic', 'I will report back.', { ...quiet, noticeChannel: true }), [])
 
   const roles = registeredToolRoles()
@@ -213,6 +240,10 @@ test('each promise-guard rule rejects a synthetic counterexample', () => {
     toolMountViolations(REVIEWER_PRESET_ID, 'Use cowork_topic_list.', roles),
     [`${REVIEWER_PRESET_ID}: names cowork_topic_list, which admits only master or topic`],
   )
+
+  assert.deepEqual(visibleToolsForRole('reviewer', ['cowork_review_verdict', 'cowork_checkout_merge']), ['cowork_review_verdict'])
+  assert.deepEqual(visibleToolsForRole('master', ['cowork_plan', 'dev_plugin_status']), ['cowork_plan'])
+  assert.deepEqual(visibleToolsForRole('topic', ['cowork_task_report', 'cowork_plan']), ['cowork_task_report'])
 
   const doubled = [
     { text: 'Report a block with cowork_topic_report.', reports: ['blocked'] },
@@ -243,12 +274,28 @@ test('the master persona follows the notice channel and points at the status sec
   assert.doesNotMatch(persona({ ...CAPABILITIES, mergeToMain: false }), /merge its reviewed work item into main/)
 })
 
-test('the topic persona reports progress and handoff through one entry each', () => {
-  const topicPersona = personaOf(presetDefinitions(CAPABILITIES), TOPIC_PRESET_ID)
-  assert.match(topicPersona, /cowork_topic_report \(kind progress\)/)
-  assert.match(topicPersona, /cowork_handoff with status blocked or done/)
-  assert.match(topicPersona, /do not also call cowork_topic_report for the same event/)
-  assert.doesNotMatch(topicPersona, /use kind blocked/)
+test('the topic persona switches between the legacy report entry and the plan report entry', () => {
+  const legacy = personaOf(presetDefinitions({ ...CAPABILITIES, planTools: false }), TOPIC_PRESET_ID)
+  assert.match(legacy, /cowork_topic_report \(kind progress\)/)
+  assert.match(legacy, /cowork_handoff with status blocked or done/)
+  assert.match(legacy, /do not also call cowork_topic_report for the same event/)
+  assert.doesNotMatch(legacy, /cowork_task_report/)
+
+  const plan = personaOf(presetDefinitions({ ...CAPABILITIES, planTools: true }), TOPIC_PRESET_ID)
+  assert.match(plan, /cowork_task_report/)
+  assert.match(plan, /cowork_document/)
+  assert.doesNotMatch(plan, /cowork_handoff with status blocked or done/)
+  assert.match(plan, /summary, head, changed paths, commands and exit codes/)
+})
+
+test('the master persona adds the plan and message paragraphs only with the plan layer', () => {
+  const plan = personaOf(presetDefinitions({ ...CAPABILITIES, planTools: true }), MASTER_PRESET_ID)
+  assert.match(plan, /cowork_plan/)
+  assert.match(plan, /cowork_message/)
+  assert.match(plan, /decision_propose/)
+  const legacy = personaOf(presetDefinitions({ ...CAPABILITIES, planTools: false }), MASTER_PRESET_ID)
+  assert.doesNotMatch(legacy, /cowork_plan/)
+  assert.doesNotMatch(legacy, /cowork_message/)
 })
 
 test('the report tool description follows the notice channel', () => {

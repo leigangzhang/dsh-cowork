@@ -1,15 +1,15 @@
 {
   "formatVersion": 1,
-  "decision": ".agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md",
-  "reason": "T6 R9 阶段 1：mergeToMain 翻为 true，master 预设陈述合并到 main 的前置条件，cowork_checkout_merge 描述改为 main 唯一目标",
-  "updatedAt": "2026-12-10T05:24:42.049Z",
+  "decision": ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
+  "reason": "34 个工具、角色可见集、计划/上报段落；关联 INV-COST-1/INV-COMM-1",
+  "updatedAt": "2026-12-14T16:39:45.615Z",
   "dshVersion": "0.2.1-rc.2",
   "pluginVersion": "0.2.1",
   "presets": {
     "cowork-master": {
       "role": "master",
-      "promptSha256": "59a10250fe6ec05f3b5e20b6418584d8ab722b74857c7fa34af2b684323b262d",
-      "promptLength": 4840,
+      "promptSha256": "2d2c39824a5bc89dce878f66a8d570eeda68e9b78f6f834e292459ea35dfc6ff",
+      "promptLength": 5445,
       "tools": [
         {
           "name": "ask_user_question",
@@ -64,8 +64,16 @@
           "schemaSha256": "f95616ab7d662f2e653d537a78d546916454b4ee633f3bb5d677b2aac492699a"
         },
         {
+          "name": "cowork_message",
+          "schemaSha256": "c41540ec1bf6f01f63612af2fcdc0b1cad2859e0c9b7503c82b80888b0e639ea"
+        },
+        {
           "name": "cowork_notices",
           "schemaSha256": "ff531d2f995ab60a89a5ae7c1da1bee599c78918c85441410e266fa9c4d7d2fe"
+        },
+        {
+          "name": "cowork_plan",
+          "schemaSha256": "0023c2762ade2391a347cbe4a53038cca12166785d2d7f49523e96b465ae7618"
         },
         {
           "name": "cowork_project_init",
@@ -143,8 +151,8 @@
     },
     "cowork-topic": {
       "role": "topic",
-      "promptSha256": "a60bff799dd6a375ee4b3fd49ed49a727236aa53b2ccafd45cc0ae1a8ba85bdb",
-      "promptLength": 6271,
+      "promptSha256": "2269570dbd78c7d2087b331a9fba0266ca2a21081f158745cf35f390dea54b1b",
+      "promptLength": 6266,
       "tools": [
         {
           "name": "ask_user_question",
@@ -191,6 +199,10 @@
           "schemaSha256": "ace55c67fcf999a67533a96976220a38cc273bf8636b50e512f46261faee5cc9"
         },
         {
+          "name": "cowork_document",
+          "schemaSha256": "23405ac6377cbf9d5fdd97a1b49f0bca104bc378e58d9e4ca985ee7637e006c2"
+        },
+        {
           "name": "cowork_handoff",
           "schemaSha256": "08e87155bf09baac1da89c94bc13fadf39f267ae0932c955be96c7969ec145d3"
         },
@@ -233,6 +245,10 @@
         {
           "name": "cowork_route",
           "schemaSha256": "838a5b3f78cc62976f2729f4e0c69a2a8c1abae922fb0c2d1403c564e8a1bba8"
+        },
+        {
+          "name": "cowork_task_report",
+          "schemaSha256": "bae642706b519e5eaffc1132bc682dbd089111e8b4d427ee918b4b6410ee5310"
         },
         {
           "name": "cowork_thread_create",
@@ -358,10 +374,6 @@
           "schemaSha256": "772ded4a1a7dc6e37c7134949e463db1a9d9d6faf1b95a6e55f97831d2000f70"
         },
         {
-          "name": "cowork_checkout_merge",
-          "schemaSha256": "f2735a3c8541f3d99f033404d9e98a44bd86acb89f8d6410c81729b118ff07c7"
-        },
-        {
           "name": "cowork_decision_propose",
           "schemaSha256": "ace55c67fcf999a67533a96976220a38cc273bf8636b50e512f46261faee5cc9"
         },
@@ -398,16 +410,8 @@
           "schemaSha256": "5a4b91a8c5d9ccdd8ea7f6cdb20f57b52b7c99b3a05b3b8b55446ca4083cd7aa"
         },
         {
-          "name": "cowork_review_request",
-          "schemaSha256": "c7f0e8b5ee45d3243419d33a7c39bc5e54c1d3686554cf87ee852dc93fa1a7e0"
-        },
-        {
           "name": "cowork_review_verdict",
           "schemaSha256": "9d79615e5c12a9fa252cbb53cef03498aaa7f730eb8fa5c83cd8f3a27878e5e5"
-        },
-        {
-          "name": "cowork_route",
-          "schemaSha256": "838a5b3f78cc62976f2729f4e0c69a2a8c1abae922fb0c2d1403c564e8a1bba8"
         },
         {
           "name": "cowork_thread_create",
