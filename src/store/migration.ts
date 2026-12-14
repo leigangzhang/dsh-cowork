@@ -43,7 +43,7 @@ import type {
 } from './schema.js'
 
 /** Why a migration stopped. Both codes are terminal: nothing is written. */
-export type MigrationErrorCode = 'migration/unknown-status' | 'migration/invalid'
+export type MigrationErrorCode = 'migration/unknown-status' | 'migration/invalid' | 'migration/newer-version'
 
 /** A migration failure carrying a stable code and the position it stopped at. */
 export class MigrationError extends Error {
@@ -550,5 +550,73 @@ function lifecycleFieldsOf(
     resolvedAt: resolved ? (base?.resolvedAt ?? thread.updatedAt) : null,
     resolvedBy: resolved ? (base?.resolvedBy ?? 'master') : null,
     lastDeliveryConfirmedAt: resolved ? (base?.lastDeliveryConfirmedAt ?? thread.updatedAt) : null,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Plan store schema (V0.7 L6)
+// ---------------------------------------------------------------------------
+
+/**
+ * On-disk schema version of the new plan store (the event-log guard manifest,
+ * key-value documents, and the delivery ledger). It is separate from the legacy
+ * project index version: the two stores coexist until L14 switches the writer.
+ */
+export const PLAN_STORE_SCHEMA_VERSION = 1
+
+/** The named migration steps that bring a plan-store document to the current version. */
+export const PLAN_STORE_MIGRATION_STEPS = [
+  { from: 0, to: 1, name: 'versioned-envelope' },
+] as const
+
+/** What one plan-store schema migration did; persisted as a store event. */
+export interface StoreMigrationReport {
+  fromVersion: number
+  toVersion: number
+  migrated: boolean
+  steps: string[]
+}
+
+/** The outcome of migrating one plan-store document. */
+export interface StoreMigrationResult {
+  document: Record<string, unknown> & { version: number }
+  report: StoreMigrationReport
+}
+
+/** Read and validate the version field of a plan-store document. */
+function planStoreVersion(document: Record<string, unknown>): number {
+  const version = document.version ?? 0
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
+    throw invalid(`plan store version must be a non-negative integer (got ${JSON.stringify(version)})`)
+  }
+  if (version > PLAN_STORE_SCHEMA_VERSION) {
+    throw new MigrationError(
+      'migration/newer-version',
+      `plan store schema version ${version} is newer than supported version ${PLAN_STORE_SCHEMA_VERSION}; upgrade the plugin before writing`,
+    )
+  }
+  return version
+}
+
+/**
+ * Migrate one plan-store document to the current schema. A current document is
+ * returned as a deep copy (a retry is an identity), an unversioned or version 0
+ * document gains the versioned envelope, and a document newer than this plugin
+ * is refused with `migration/newer-version` before any store writes.
+ */
+export function migratePlanStoreDocument(document: unknown): StoreMigrationResult {
+  if (!isRecord(document)) throw invalid('plan store document must be a JSON object')
+  const version = planStoreVersion(document)
+  if (version === PLAN_STORE_SCHEMA_VERSION) {
+    return {
+      document: { ...structuredClone(document), version: PLAN_STORE_SCHEMA_VERSION },
+      report: { fromVersion: version, toVersion: version, migrated: false, steps: [] },
+    }
+  }
+  // Version 0 is the only older version the current schema registers a step for.
+  const step = PLAN_STORE_MIGRATION_STEPS[0]
+  return {
+    document: { ...structuredClone(document), version: PLAN_STORE_SCHEMA_VERSION },
+    report: { fromVersion: 0, toVersion: PLAN_STORE_SCHEMA_VERSION, migrated: true, steps: [step.name] },
   }
 }

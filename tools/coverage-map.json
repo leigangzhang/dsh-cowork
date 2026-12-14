@@ -826,6 +826,22 @@
       "lane": "unit"
     },
     {
+      "path": "src/store/plan-attachments.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/store/plan-events.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/store/plan-kv.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/store/plan-paths.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/store/project-store.ts",
       "lane": "unit"
     },

@@ -320,6 +320,38 @@ const MUTATIONS = {
       to: '  if (false) throw',
     }],
   },
+  'state-external-edit-detected': {
+    description: 'The event-log guard adopts any content as its own baseline, so an external rewrite is served instead of being detected and recorded.',
+    sites: [{
+      file: 'src/store/plan-events.ts',
+      from: '    if (manifest.events === null) {',
+      to: '    if (manifest.events === null || true) {',
+    }],
+  },
+  'store-migration-report-event': {
+    description: 'The migration still rewrites the document but no longer appends the store.migrated event, so the migration report is lost on restart.',
+    sites: [{
+      file: 'src/store/plan-kv.ts',
+      from: "      await this.audit.append('store.migrated', {",
+      to: '      await Promise.resolve({',
+    }],
+  },
+  'delivery-idempotency-key': {
+    description: 'The delivered check is disabled, so a replayed delivery key is allowed to prompt the same session again.',
+    sites: [{
+      file: 'src/store/plan-kv.ts',
+      from: '      if (existing !== null && existing.deliveredAt !== null) {',
+      to: '      if (existing !== null && existing.deliveredAt !== null && false) {',
+    }],
+  },
+  'attachment-store-limits': {
+    description: 'The storage size limit is disabled, so a 2 MB + 1 attachment is written to disk instead of being refused.',
+    sites: [{
+      file: 'src/store/plan-attachments.ts',
+      from: '    if (bytes.byteLength > COMMENT_ATTACHMENT_MAX_BYTES) {',
+      to: '    if (false) {',
+    }],
+  },
 }
 
 /** The catalog as JSON. */
