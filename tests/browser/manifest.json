@@ -147,6 +147,22 @@
       ]
     },
     {
+      "id": "work-item-errors",
+      "module": "tests/browser/scenarios/work-item-errors.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-WORK-ITEM",
+        "J-ARTIFACT"
+      ],
+      "summary": "An interrupted work-item stream keeps the list and retries from its notice; a failed write maps its contract error code to Chinese copy; an undelivered comment batch renders a system reply with the mapped reason and its retry action.",
+      "covers": [
+        "sse:artifact-degrade",
+        "error:panel-code-text",
+        "system:dispatch-reply"
+      ]
+    },
+    {
       "id": "work-item-viewer",
       "module": "tests/browser/scenarios/work-item-viewer.mjs",
       "phase": "before-reload",
