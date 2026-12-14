@@ -272,6 +272,54 @@ const MUTATIONS = {
       to: '    if (true) continue',
     }],
   },
+  'doc-suggestion-stale': {
+    description: 'A revised document no longer marks an unmatched suggestion stale, so a proposal written against the previous revision stays applicable.',
+    sites: [{
+      file: 'src/domains/document/document-projection.ts',
+      from: "      relocated.status === 'stale'",
+      to: '      false',
+    }],
+  },
+  'doc-suggestion-anchor': {
+    description: 'A quote that no longer occurs in the document is relocated to offset 0 instead of going stale, so the anchor guard cannot reject it.',
+    sites: [{
+      file: 'src/domains/document/text-anchor.ts',
+      from: "    if (index < 0) break",
+      to: '    if (index < 0) { candidates.push({ index: 0, startLine: 1, score: 0 }); break }',
+    }],
+  },
+  'doc-attachment-limits': {
+    description: 'The attachment count, size, name and URL checks are disabled, so an over-limit attachment is stored on the comment.',
+    sites: [{
+      file: 'src/domains/document/document.ts',
+      from: "    if (bad) throw new DocumentError('bad_attachment', '附件超限或地址不被接受')",
+      to: "    if (false && bad) throw new DocumentError('bad_attachment', '附件超限或地址不被接受')",
+    }],
+  },
+  'doc-attachment-ids': {
+    description: 'Attachment ids are numbered from 2, so the first attachment does not carry the comment number plus one.',
+    sites: [{
+      file: 'src/domains/document/document.ts',
+      from: 'attachmentId: `${commentId}-${index + 1}`',
+      to: 'attachmentId: `${commentId}-${index + 2}`',
+    }],
+  },
+  'input-delivery-timeout': {
+    description: 'expireDelivery never expires a queued or delivered record, so a timed-out input stays in progress forever.',
+    sites: [{
+      file: 'src/domains/document/delivery.ts',
+      from: '  if (isDeliverySettled(record) || now.getTime() < Date.parse(record.deadline)) return record',
+      to: '  if (true) return record',
+    }],
+  },
+  'input-delivery-retryable': {
+    description: 'retryDelivery no longer enforces the attempt ceiling, so an exhausted retryable failure can be retried forever.',
+    sites: [{
+      file: 'src/domains/document/delivery.ts',
+      from: '  if (record.attempts >= DELIVERY_MAX_ATTEMPTS) throw',
+      to: '  if (false) throw',
+    }],
+  },
 }
 
 /** The catalog as JSON. */
