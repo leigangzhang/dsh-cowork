@@ -322,6 +322,66 @@
       "lane": "unit"
     },
     {
+      "path": "src/domains/document/activity.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/canvas-scene.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/decision.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/delivery.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/diagram-map.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/document-projection.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/document-tool.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/document.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/generated-docs.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/index.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/markdown-tools.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/project-memory.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/studio-export.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/studio.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/document/text-anchor.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/domains/isolation/checkout-teardown.ts",
       "lane": "unit"
     },

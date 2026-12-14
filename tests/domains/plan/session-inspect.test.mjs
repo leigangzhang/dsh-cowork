@@ -7,7 +7,7 @@ import '../../support/ts-hook.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { activityEntries, EMPTY_DOCUMENTS } = await import('../../fixtures/plan-activity.mjs')
+const { activityEntries, EMPTY_DOCUMENTS } = await import('../../../src/domains/document/index.ts')
 const { createMemoryPorts } = await import('../../fixtures/plan-memory.mjs')
 const { createPlanStore, createRunParamsCommand, createSessionInspector, detectSessionPatterns, EMPTY_APPROVALS, foldApprovalSignal, pendingApprovalSince, projectRunParamsDefaults, DEFAULT_SESSION_PATTERN_PARAMS } = await import('../../../src/domains/plan/index.ts')
 

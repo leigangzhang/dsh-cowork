@@ -1477,6 +1477,210 @@
         }
       ],
       "reproductions": []
+    },
+    {
+      "id": "INV-DOC-1",
+      "statement": "接受建议只替换它当初钉住的原文；用户改版后原文不再匹配的建议不落地，文档保持用户版本。",
+      "rationale": "违反时，主题读的是旧版本，用户在中间改过的段落会被建议按旧偏移覆盖，用户改动无声丢失。",
+      "severity": "high",
+      "owner": [
+        "v0.7/L5"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-12-13-super-agent-migration.md"
+      ],
+      "sources": [
+        "docs/plan/v0.7/PLAN.md"
+      ],
+      "journeys": [
+        "J-DOC"
+      ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "unverified",
+      "checks": [
+        {
+          "id": "doc-suggestion-stale",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "用户改版后原文不再匹配的待处理建议变 stale；接受这类建议被拒，文档文本保持用户版本。",
+          "evidence": [
+            "tests/domains/document/document.test.mjs#工作项命令：用户改版；版本不对或内容没变被拒；重叠的待处理建议失效"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "提案与接受不再校验锚点原文，用户改版后仍按旧位置替换文本。",
+            "expectedFailure": "stale"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "doc-suggestion-anchor",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "建议的锚点原文必须仍在文档里；找不到原文时拒绝，不写 suggestion 事件。",
+          "evidence": [
+            "tests/domains/document/document.test.mjs#工作项命令：提建议的拒绝条件"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "relocateAnchor 忽略 quote 与上下文，任意建议都能找到落点。",
+            "expectedFailure": "anchor_not_found"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "doc-suggestion-host-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "真实宿主里主题读旧版本、用户改版后建议不落地的 e2e 在 L7/L10 接入（tests/e2e/**）。退出条件：场景落地并记录 release evidence，本行改为 passing。",
+          "evidence": [],
+          "source": "plan"
+        }
+      ],
+      "reproductions": [],
+      "nextAction": "单元证据已在本步落地；真实宿主场景由 L7（投递接线）与 L10（附件路由、失败展示与重试）接入并记录 release evidence，之后改为 holds。"
+    },
+    {
+      "id": "INV-DOC-2",
+      "statement": "批注附件受每条评论 6 个与单个 2 MB 的上限约束；越界或地址不可接受的附件一律拒绝，评论与事件都不写入。",
+      "rationale": "违反时，未校验的地址会进入面板渲染，过大的附件会撑爆事件日志与投递提示。",
+      "severity": "medium",
+      "owner": [
+        "v0.7/L5"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-12-13-super-agent-migration.md"
+      ],
+      "sources": [
+        "docs/plan/v0.7/PLAN.md"
+      ],
+      "journeys": [
+        "J-DOC"
+      ],
+      "reach": [
+        "state",
+        "nonfunctional"
+      ],
+      "status": "unverified",
+      "checks": [
+        {
+          "id": "doc-attachment-limits",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "附件超过 6 个、单个超过 2 MB 或地址不是 data:/http(s):/站内路径时返回 bad_attachment，评论与事件都不写。",
+          "evidence": [
+            "tests/domains/document/document-attachments.test.mjs#批注附件：超个数、超大小、地址不接受都拒绝"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "去掉 COMMENT_ATTACHMENT_MAX_COUNT / MAX_BYTES 校验，越界附件被写入评论。",
+            "expectedFailure": "Missing expected rejection."
+          },
+          "source": "plan"
+        },
+        {
+          "id": "doc-attachment-ids",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "有附件时正文可以为空；attachmentId 按评论编号稳定生成，没有附件时不写空数组。",
+          "evidence": [
+            "tests/domains/document/document-attachments.test.mjs#批注附件：有附件时正文可以为空，attachmentId 按评论编号"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "有附件时仍拒绝空正文，或 attachmentId 不按评论编号生成。",
+            "expectedFailure": "C-1"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "doc-attachment-host-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "真实宿主上传越界附件被拒的 e2e 在 L10 接入（tests/e2e/**）。退出条件：上传路由场景落地并记录 release evidence，本行改为 passing。",
+          "evidence": [],
+          "source": "plan"
+        }
+      ],
+      "reproductions": [],
+      "nextAction": "单元证据已在本步落地；真实宿主场景由 L7（投递接线）与 L10（附件路由、失败展示与重试）接入并记录 release evidence，之后改为 holds。"
+    },
+    {
+      "id": "INV-DOC-3",
+      "statement": "用户输入的投递只有 queued → delivered → answered 三个前进状态；失败带稳定 code 与 retryable，超时的投递必须落到 failed(timeout)，不能停留在进行中。",
+      "rationale": "违反时，用户消息既没有回应也没有明确失败，无法判断该等待还是重试；这是 R13 在讨论串回复之外仍未覆盖的部分。",
+      "severity": "high",
+      "owner": [
+        "v0.7/L5"
+      ],
+      "decisions": [
+        ".agents/notes/proposed/architecture/2026-12-13-super-agent-migration.md"
+      ],
+      "sources": [
+        "docs/plan/v0.7/PLAN.md"
+      ],
+      "journeys": [
+        "J-DOC"
+      ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "unverified",
+      "checks": [
+        {
+          "id": "input-delivery-timeout",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "截止时刻仍未终结的投递转成 failed(timeout)；已 answered / failed 的记录不被超时改写。",
+          "evidence": [
+            "tests/domains/document/delivery.test.mjs#投递生命周期：到期未终结的转成 timeout，边界时刻算超时，已终结的不动"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "expireDelivery 不再把到期记录转成 timeout，超时投递停留在 queued。",
+            "expectedFailure": "failed"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "input-delivery-retryable",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "失败带 code 与 retryable：只有暂时的失败能回到 queued 并递增尝试次数，不可重试与次数用尽都拒绝。",
+          "evidence": [
+            "tests/domains/document/delivery.test.mjs#投递生命周期：可重试的失败回到 queued，次数与截止时间更新；不可重试与次数用尽抛错"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "retryDelivery 不再检查 retryable 与尝试次数上限，任何失败都能无限重试。",
+            "expectedFailure": "Missing expected exception."
+          },
+          "source": "plan"
+        },
+        {
+          "id": "input-delivery-host-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "真实宿主上批注投递超时落到 failed 的 keyless e2e 在 L7/L10 接入（tests/e2e/**）。退出条件：场景落地并记录 release evidence，本行改为 passing。",
+          "evidence": [],
+          "source": "plan"
+        }
+      ],
+      "reproductions": [],
+      "nextAction": "单元证据已在本步落地；真实宿主场景由 L7（投递接线）与 L10（附件路由、失败展示与重试）接入并记录 release evidence，之后改为 holds。"
     }
   ]
 }

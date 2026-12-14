@@ -91,7 +91,39 @@ lab 在 2026-12-06 记录的是 12 条，来自同一类链。今天的 13 条�
 
 ## Invariant impact
 
-不新增产品不变量。本记录只固定迁回的落点、门禁路径与探针替代方案；L7 会改变合并实现，届时 `invariant-delta` 必须写明 `INV-SAFE-1`、`INV-FLOW-1` 由哪条检查保持或由哪条新不变量取代，写清之前不改合并实现。
+L5 新增 `INV-DOC-1`（建议不覆盖用户改动）、`INV-DOC-2`（批注附件上限与地址校验）、`INV-DOC-3`（统一投递生命周期：`failed` 带 `code` 与 `retryable`，超时落到 `failed(timeout)`），以及旅程 `J-DOC`。三条都只有 domain 层单元证据，真实宿主场景在 L7 / L10 接入并记录 release evidence 之前保持 `unverified`。`INV-COMM-2` 不变：它仍是 `holds`，只覆盖讨论串回复；统一生命周期以 `INV-DOC-3` 表达，避免在没有新 release evidence 时改动一条 `holds` 不变量。L7 会改变合并实现，届时 `invariant-delta` 必须写明 `INV-SAFE-1`、`INV-FLOW-1` 由哪条检查保持或由哪条新不变量取代，写清之前不改合并实现。
+
+## 文档域取代关系（L5）
+
+L5 把 lab 的文档半边迁入 `src/domains/document/**`，与 `src/domains/artifact/{anchor,merge,state}.ts` 暂时并存。下表逐函数列出迁入实现取代 artifact 的哪个函数，供 L14 在面板切到新文档域后删除。没有对应行表示 artifact 没有同一职责的函数（新能力），L14 不为它删除任何东西；标记「保留」的行表示两者职责不同，不能按同名删除。
+
+| 迁入实现（`src/domains/document/`） | 取代 `src/domains/artifact/` 的 | 说明 |
+|---|---|---|
+| `text-anchor.ts` `anchorFromRange` | `anchor.ts` `deriveLineAnchor` | 两者都从正文区间生成锚点；lab 存 quote + prefix/suffix + 起止行 + revision，artifact 存行区间 + quote + 上下文。新锚点以 revision 为准，取代旧行锚点。 |
+| `text-anchor.ts` `relocateAnchor` | `anchor.ts` `relocateLineAnchor` | lab 按 quote + 上下文打分重定位并给出 exact/moved/stale；取代 artifact 的行号重定位。 |
+| `text-anchor.ts` 内部的上下文截断 | `anchor.ts` `boundQuote` | 两者都截断存入的文本；lab 截 prefix/suffix（`ANCHOR_CONTEXT_CHARS`），artifact 截 quote。L14 随 `anchor.ts` 一起删除 `boundQuote`。 |
+| `text-anchor.ts` `applySuggestion`、`suggestionSegments` | 无 | 建议的接受与分段渲染是 artifact 没有的能力。 |
+| `document-projection.ts` `projectDocuments` | `state.ts` `applyCommentEvent`、`applyActiveDispatch`、`applyStatusAction` | 事件折叠取代逐条状态修改：批注、讨论串、建议、确认与投递状态都由同一条投影产生。 |
+| `document-projection.ts` `EMPTY_DOCUMENTS` | 无 | 空的文档投影常量，artifact 没有对应结构。 |
+| `document.ts` `createDocumentCommands` | `state.ts` `applyCommentEvent`（评论与讨论串部分） | 命令负责校验并写事件，投影负责折叠；artifact 的「读事件直接改状态」被这一对取代。 |
+| `document.ts` `documentView` | 无同名函数 | artifact 的读模型在 `src/panel/artifact-*.ts`；L14 由面板切换决定是否删除，本表不把它算作 domain 取代。 |
+| `document.ts` `checkComment`（附件引用校验） | 无 | `artifact/attachments.ts` 的嗅探与文件名清洗是上传落盘层（L6 保留）；本步只校验评论引用的条数、大小与地址。 |
+| `document.ts` `reviseCanvas` 内部的合并 | `merge.ts` `mergeText`、`diffHunks` | 画布场景的三方合并取代文本行合并；markdown 的文本合并仍由 artifact 保留到 L14。 |
+| `canvas-scene.ts` `parseCanvasScene`、`serializeCanvasScene` | 无 | Excalidraw 场景的解析与序列化是 artifact 没有的能力。 |
+| `canvas-scene.ts` `mergeCanvasScenes` | `merge.ts` `mergeText`（画布场景） | 按元素 id 合并，冲突按元素报告；这是画布取代文本合并的那一半。 |
+| `canvas-scene.ts` `canvasElementLabel`、`checkElementChanges`、`applyElementChanges` | 无 | 元素标签、按元素建议的校验与落地。 |
+| `canvas-scene.ts` `splitLines`、`joinLines` 的等价实现 | `merge.ts` `splitLines`、`joinLines` | lab 在序列化与行计数里内联处理；L14 删除 artifact 的两个导出，不另立新家。 |
+| `diagram-map.ts` `diagramSourceMap`、`elementsAtLine`、`resolveDiagramElement`、`elementDefinitionRange` | 无 | Mermaid 源码映射是 artifact 没有的能力。 |
+| `generated-docs.ts` `generatedDocList`、`contractMarkdown`、`lineDiff`、`generatedDocView` | 无 | 生成的契约文档与 diff 视图。 |
+| `markdown-tools.ts` `markdownOutline`、`toggleTaskItem`、`markdownTable`、`imageMarkdown` | 无 | 文档编辑的纯函数工具。 |
+| `decision.ts` `decisionTemplate`、`checkDecisionBody`、`decisionPath`、`localDate`、`projectDecisions`、`createDecisions`、两个名字表 | 无 | 决策记录。仓库模板对应关系由 `tests/domains/document/decision-templates.test.mjs` 锁定，见下。 |
+| `activity.ts` `activityEntries` | 无 | 活动流读模型；`src/store/activity.ts` 是另一条旧读模型，L14 由面板切换决定。 |
+| `studio.ts` `documentStage`、`projectStudioAssets`、`createStudioCommands`、`projectReviews`、`studioEntries`、`EMPTY_STUDIO_ASSETS` | 无 | 工作室。 |
+| `studio-export.ts` `exportLocation`、`createExportCommand`、`assetLibrary` | 无 | 工作室导出。 |
+| `project-memory.ts` `projectMemoryView`、`blackoutText`、`createMemoryCommands` | 无 | 决策与运行参数的项目记忆读模型；与 `src/domains/memory/**` 的旧项目记忆并存，L14 决定去留。 |
+| `delivery.ts` 全部导出 | 无 domain 对应 | 统一投递生命周期。现存的 `src/platform/artifact-dispatch.ts` 自有 `errorCode` 与超时；L7 把它改为消费本模块，届时删除 platform 里的重复状态定义。 |
+
+决策记录模板的对应关系：`decisionTemplate` 的三份输出与 `.agents/notes/{proposed,implemented,rejected}/TEMPLATE.md` 章节一一对应，由 `tests/domains/document/decision-templates.test.mjs` 锁定。lab 的 `skills/decision-record/templates/*.md` 不再单独迁入，避免同一骨架有第二个归宿。
 
 ## Alternatives considered
 
