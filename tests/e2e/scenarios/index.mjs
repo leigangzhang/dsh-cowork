@@ -20,6 +20,9 @@ import { liveRouteUnrelatedId, runLiveRouteUnrelated, liveRouteUnrelatedTimeoutM
 import { masterChainFaults, masterChainId, runMasterChain } from './master-chain.mjs'
 import { mergeConflictFaults, mergeConflictId, runMergeConflict } from './merge-conflict.mjs'
 import { mergeOnMainFaults, mergeOnMainId, runMergeOnMain } from './merge-on-main.mjs'
+import { planApprovalAlertId, runPlanApprovalAlert } from './plan-approval-alert.mjs'
+import { planRestartId, runPlanRestart } from './plan-restart.mjs'
+import { planRoundtripId, runPlanRoundtrip } from './plan-roundtrip.mjs'
 import { restartReviewPendingId, runRestartReviewPending } from './restart-review-pending.mjs'
 import { reviewAbortFaults, reviewAbortId, runReviewAbort } from './review-abort.mjs'
 import { reviewMergeFaults, reviewMergeId, runReviewMerge } from './review-merge.mjs'
@@ -48,6 +51,9 @@ export const SCENARIOS = new Map([
   [masterChainId, { id: masterChainId, run: runMasterChain, faults: masterChainFaults }],
   [mergeConflictId, { id: mergeConflictId, run: runMergeConflict, faults: mergeConflictFaults }],
   [mergeOnMainId, { id: mergeOnMainId, run: runMergeOnMain, faults: mergeOnMainFaults }],
+  [planApprovalAlertId, { id: planApprovalAlertId, run: runPlanApprovalAlert }],
+  [planRestartId, { id: planRestartId, run: runPlanRestart }],
+  [planRoundtripId, { id: planRoundtripId, run: runPlanRoundtrip }],
   [restartReviewPendingId, { id: restartReviewPendingId, run: runRestartReviewPending }],
   [reviewAbortId, { id: reviewAbortId, run: runReviewAbort, faults: reviewAbortFaults }],
   [reviewMergeId, { id: reviewMergeId, run: runReviewMerge, faults: reviewMergeFaults }],

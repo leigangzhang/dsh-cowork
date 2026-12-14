@@ -462,6 +462,7 @@ test('normalizeConfig tolerates a hand-built partial config', () => {
     storeRelativePath: '.dsh-cowork/probe/store.json',
     worktreeRelativePath: '.dsh-cowork/worktrees/probe',
     enableDevRoutes: false,
+    superAgent: false,
     idleAfterMs: 86_400_000,
     resolveAfterMs: 259_200_000,
     routing: {

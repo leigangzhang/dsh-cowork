@@ -279,6 +279,7 @@ function isDomainAllowedImport(dep) {
 /** Files that own raw filesystem or subprocess access by design. */
 const FILESYSTEM_DOMAIN_OWNERS = new Set([
   'src/domains/isolation/checkout.ts',
+  'src/domains/isolation/merge-lock.ts',
   'src/domains/requests/request-open.ts',
 ])
 

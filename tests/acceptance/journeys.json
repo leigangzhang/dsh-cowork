@@ -354,6 +354,8 @@
         "INV-PLAN-1"
       ],
       "paths": [
+        "src/domains/isolation/merge-lock.ts",
+        "src/domains/isolation/merge-main.ts",
         "src/domains/plan/bus.ts",
         "src/domains/plan/contract-text.ts",
         "src/domains/plan/dispatch-round.ts",
@@ -381,7 +383,14 @@
         "src/domains/plan/run-params.ts",
         "src/domains/plan/scheduler.ts",
         "src/domains/plan/task-report.ts",
-        "src/domains/plan/task-state.ts"
+        "src/domains/plan/task-state.ts",
+        "src/platform/plan-merge-host.ts",
+        "src/platform/plan-merge-lock.ts",
+        "src/platform/plan-publisher.ts",
+        "src/platform/plan-runtime.ts",
+        "src/platform/plan-session-host.ts",
+        "src/platform/plan-ticker.ts",
+        "src/platform/plan-topics.ts"
       ],
       "requiredEnvs": [
         "default"

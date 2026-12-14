@@ -390,6 +390,14 @@
       "lane": "unit"
     },
     {
+      "path": "src/domains/isolation/merge-lock.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/isolation/merge-main.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/domains/isolation/work-item.ts",
       "lane": "unit"
     },
@@ -698,7 +706,35 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/plan-merge-host.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-merge-lock.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-publisher.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-runtime.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-ticker.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-topics.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/preset-visibility.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-session-host.ts",
       "lane": "unit"
     },
     {

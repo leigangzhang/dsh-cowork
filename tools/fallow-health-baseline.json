@@ -22,11 +22,6 @@
         "count": 1
       }
     },
-    "src/app/config.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/client/inbox-model.ts": {
       "crap_moderate": {
         "count": 1
@@ -407,6 +402,16 @@
         "count": 1
       }
     },
+    "src/platform/plan-session-host.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "src/platform/plan-topics.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "src/platform/workspace-repair.ts": {
       "complexity_high": {
         "count": 1
@@ -571,6 +576,11 @@
         "count": 1
       }
     },
+    "tests/e2e/support/plan-probe-plugin.mjs": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
     "tests/guards/architecture.test.mjs": {
       "complexity_high": {
         "count": 2
@@ -589,6 +599,11 @@
     },
     "tests/guards/heavy-gate.test.mjs": {
       "crap_moderate": {
+        "count": 1
+      }
+    },
+    "tests/platform/plan-merge-host.test.mjs": {
+      "crap_high": {
         "count": 1
       }
     },
@@ -670,12 +685,12 @@
     "src/store/schema.ts:complexity",
     "src/domains/review/review-request.ts:complexity",
     "tests/e2e/scenarios/master-chain.mjs:hidden coupling",
+    "src/domains/plan/runtime-view.ts:untested risk",
     "src/domains/plan/plan-validate.ts:high impact",
     "tests/e2e/scenarios/live-route-unrelated.mjs:high impact",
     "src/client/work-item/api.ts:hidden coupling",
     "src/tools/review.ts:complexity",
     "src/platform/artifact-presence.ts:high impact",
-    "src/domains/plan/runtime-view.ts:untested risk",
     "src/domains/requests/authorization-decision.ts:complexity",
     "src/client/work-item/thread-list.tsx:hidden coupling",
     "src/client/panel.tsx:complexity",
@@ -689,6 +704,7 @@
     "tools/closeout-verify.mjs:high impact",
     "tests/guards/gates-graph.test.mjs:hidden coupling",
     "src/store/artifact-store.ts:hidden coupling",
+    "tests/e2e/support/plan-probe-plugin.mjs:untested risk",
     "src/client/work-item/viewer-header.tsx:complexity",
     "src/client/work-item/viewers/markdown-view.tsx:complexity",
     "src/panel/artifact-contract.ts:hidden coupling",

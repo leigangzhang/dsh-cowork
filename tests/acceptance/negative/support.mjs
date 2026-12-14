@@ -137,14 +137,18 @@ const MUTATIONS = {
     ],
   },
   'merge-cross-process-lock': {
-    description: 'The merge lock primitive is bypassed, so a merge runs while another process holds the lock, a timeout returns success, and a dead holder\'s record is never taken over.',
+    description: 'The merge lock acquisition is bypassed, so a merge runs while another process holds the lock, a timeout returns success, and a dead holder\'s record is never taken over and left behind.',
     sites: [{
-      file: 'src/tools/isolation.ts',
-      from: `    return await withFileLock(lockFile, () => {
-      entered = true
-      return operation()
-    }, { waitMs })`,
-      to: `    return await operation()`,
+      file: 'src/domains/isolation/merge-lock.ts',
+      from: `  const lockFile = mergeLockFile(repoPath)
+  const held = await holdLock(lockFile, waitMs, host)
+  if (!('release' in held)) return { ok: false, ...held, waitMs }
+  try {
+    return { ok: true, value: await operation() }
+  } finally {
+    await held.release()
+  }`,
+      to: '  return { ok: true, value: await operation() }',
     }],
   },
   'merge-conflict': {
@@ -270,6 +274,73 @@ const MUTATIONS = {
       file: 'src/domains/plan/plan-observe.ts',
       from: '    if (Date.parse(event.payload.to) <= Date.parse(event.payload.from)) continue',
       to: '    if (true) continue',
+    }],
+  },
+  'plan-merge-expected-head': {
+    description: 'The main-checkout, in-progress-merge, clean-work-tree and expected-head preconditions are disabled, so the refusal tests observe merges that should have been refused.',
+    sites: [
+      {
+        file: 'src/domains/isolation/merge-main.ts',
+        from: '  if (currentBranch !== MERGE_TARGET_BRANCH) {',
+        to: '  if (false) {',
+      },
+      {
+        file: 'src/domains/isolation/merge-main.ts',
+        from: '  if (await hasMergeHead(input)) {',
+        to: '  if (false) {',
+      },
+      {
+        file: 'src/domains/isolation/merge-main.ts',
+        from: "  if (status.stdout.trim() !== '') {",
+        to: '  if (false) {',
+      },
+      {
+        file: 'src/domains/isolation/merge-main.ts',
+        from: "  if (source === undefined || source === '') return null",
+        to: '  if (true) return null',
+      },
+      {
+        file: 'src/domains/isolation/merge-main.ts',
+        from: '  if (sourceHead !== expectedHead) {',
+        to: '  if (false) {',
+      },
+      {
+        file: 'src/domains/isolation/merge-main.ts',
+        from: '  if (head !== expectedHead) {',
+        to: '  if (false) {',
+      },
+    ],
+  },
+  'plan-merge-conflict-abort': {
+    description: 'A conflicted merge is not aborted, so the repository is left with MERGE_HEAD and the conflict in its work tree.',
+    sites: [{
+      file: 'src/domains/isolation/merge-main.ts',
+      from: "    await abortMerge(input, 'conflict')",
+      to: '    /* mutated: leave the conflicted merge in progress */',
+    }],
+  },
+  'plan-merge-permitted': {
+    description: 'The adapter passes a wrong expected head to the merge, so a permitted merge is refused and a conflict no longer reports its paths.',
+    sites: [{
+      file: 'src/platform/plan-merge-host.ts',
+      from: '        expectedHead: input.head,',
+      to: "        expectedHead: '0'.repeat(40),",
+    }],
+  },
+  'plan-merge-permit': {
+    description: 'The adapter skips the mergePermit refusal, so a request without a passing review proceeds to the git merge.',
+    sites: [{
+      file: 'src/platform/plan-merge-host.ts',
+      from: "      if (decision.kind !== 'merge') {",
+      to: '      if (false) {',
+    }],
+  },
+  'plan-merge-clone-fetch': {
+    description: 'The adapter-derived mergeTopicToMain call no longer reads the topic clone, so the reviewed branch is never fetched and the positive merge is refused.',
+    sites: [{
+      file: 'src/domains/isolation/merge-main.ts',
+      from: "  if (source === undefined || source === '') return null",
+      to: '  if (true) return null',
     }],
   },
   'doc-suggestion-stale': {

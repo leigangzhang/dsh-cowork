@@ -38,7 +38,7 @@ const INDEX_BUDGET_BYTES = 30 * 1024
 const sorted = (values) => [...values].sort()
 
 /** A config shaped like the parsed `Config`; `apply` reads the fields directly. */
-function config(enableDevRoutes) {
+function config(enableDevRoutes, superAgent = false) {
   return {
     repoPath: '',
     promptTimeoutMs: 120_000,
@@ -46,6 +46,7 @@ function config(enableDevRoutes) {
     storeRelativePath: '.dsh-cowork/probe/store.json',
     worktreeRelativePath: '.dsh-cowork/worktrees/probe',
     enableDevRoutes,
+    superAgent,
   }
 }
 
@@ -54,13 +55,15 @@ function config(enableDevRoutes) {
  * `effect` runs the callback immediately like Cordis does, and keeps its
  * disposer so the teardown path can be exercised.
  */
-function fakeHost() {
+function fakeHost(options = {}) {
   const routes = []
   const fetchRoutes = []
   const tools = []
   const listeners = []
   const presets = []
   const effects = []
+  const provided = new Map()
+  const intervals = []
   const connection = {
     fetch: {
       register(route) {
@@ -75,6 +78,12 @@ function fakeHost() {
       const disposer = callback()
       effects.push({ label, disposer })
       return disposer
+    },
+    provide(name, value) {
+      provided.set(name, value)
+      return () => {
+        provided.delete(name)
+      }
     },
     webServer: {
       register(route) {
@@ -111,7 +120,16 @@ function fakeHost() {
     },
     agents: { list: () => [] },
   }
-  return { ctx, routes, fetchRoutes, tools, listeners, presets, effects }
+  if (options.noTimer !== true) {
+    ctx.interval = (callback, delayMs) => {
+      const entry = { callback, delayMs, stopped: false }
+      intervals.push(entry)
+      return () => {
+        entry.stopped = true
+      }
+    }
+  }
+  return { ctx, routes, fetchRoutes, tools, listeners, presets, effects, provided, intervals }
 }
 
 /** Settle the microtask-only work `apply()` starts (preset registrations). */
@@ -165,6 +183,12 @@ async function disposeAll(host) {
 
 test('Config defaults enableDevRoutes to false', () => {
   assert.equal(Config({}).enableDevRoutes, false)
+})
+
+test('Config defaults the plan superAgent switch to off', () => {
+  assert.equal(Config({}).superAgent, false)
+  assert.equal(CONFIG_DEFAULTS.superAgent, false)
+  assert.equal(normalizeConfig({}).superAgent, false)
 })
 
 test('Config defaults pin the M10 isolation and reviewer settings', () => {
@@ -409,4 +433,64 @@ test('disposing the plugin releases the dev session listeners', async () => {
   // The memory prompt's agent/created listener is released too, so a hot
   // reload leaves no stale provider behind.
   assert.equal(host.listeners.length, 0)
+})
+
+test('superAgent off registers no plan runtime listener, timer, tool or route', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-cowork-super-off-'))
+  try {
+    const host = fakeHost()
+    apply(host.ctx, { ...config(false), repoPath: root })
+    await settle()
+    assert.equal(host.provided.has('coworkPlanRuntime'), false)
+    assert.equal(host.intervals.length, 0)
+    assert.equal(sessionListeners(host).length, 2)
+    assert.equal(host.effects.some((entry) => entry.label === 'dsh-cowork: plan runtime'), false)
+    assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
+    assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
+    assert.deepEqual(host.routes, [])
+    await disposeAll(host)
+    assert.equal(host.listeners.length, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('superAgent on mounts the plan runtime as an owned effect and disposal leaves nothing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-cowork-super-on-'))
+  try {
+    const host = fakeHost()
+    apply(host.ctx, { ...config(false, true), repoPath: root })
+    const runtimeEffect = host.effects.find((entry) => entry.label === 'dsh-cowork: plan runtime')
+    assert.ok(runtimeEffect, 'the plan runtime effect must be registered')
+    await runtimeEffect.disposer
+    assert.equal(host.provided.has('coworkPlanRuntime'), true)
+    assert.equal(sessionListeners(host).length, 3)
+    assert.equal(host.intervals.length, 1)
+    assert.equal(host.intervals[0].delayMs, 60_000)
+    assert.equal(host.intervals[0].stopped, false)
+    assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
+    assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
+    assert.deepEqual(host.routes, [])
+    assert.deepEqual(presetIds(host), sorted(BUSINESS_PRESETS))
+
+    await disposeAll(host)
+    assert.equal(host.provided.has('coworkPlanRuntime'), false)
+    assert.equal(host.intervals[0].stopped, true)
+    assert.equal(host.listeners.length, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('superAgent on without a host interval warns and mounts nothing', async () => {
+  const host = fakeHost({ noTimer: true })
+  const warnings = []
+  host.ctx.logger.warn = (message) => warnings.push(message)
+  apply(host.ctx, { ...config(false, true), repoPath: '/tmp/dsh-cowork-no-timer' })
+  await settle()
+  assert.match(warnings[0], /host exposes no interval timer/)
+  assert.equal(host.provided.has('coworkPlanRuntime'), false)
+  assert.equal(host.effects.some((entry) => entry.label === 'dsh-cowork: plan runtime'), false)
+  assert.equal(host.intervals.length, 0)
+  assert.equal(sessionListeners(host).length, 2)
 })

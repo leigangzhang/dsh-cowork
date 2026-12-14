@@ -117,6 +117,12 @@ export interface Config {
    * and panel API.
    */
   enableDevRoutes: boolean
+  /**
+   * Register the V0.7 plan runtime (host adapters, watchdog tick and the
+   * `coworkPlanRuntime` service). Off by default: with the switch off the
+   * plan layer registers no tool, timer, listener or route.
+   */
+  superAgent: boolean
   /** Silence after which a topic displays as idle (24h). */
   idleAfterMs: number
   /**
@@ -150,6 +156,7 @@ export const CONFIG_DEFAULTS: Readonly<Config> = Object.freeze({
   storeRelativePath: '.dsh-cowork/probe/store.json',
   worktreeRelativePath: '.dsh-cowork/worktrees/probe',
   enableDevRoutes: false,
+  superAgent: false,
   idleAfterMs: DEFAULT_IDLE_AFTER_MS,
   resolveAfterMs: DEFAULT_RESOLVE_AFTER_MS,
   routing: Object.freeze({
@@ -191,6 +198,7 @@ export const Config: z<Config> = z.object({
   storeRelativePath: z.string().default(defaults.storeRelativePath),
   worktreeRelativePath: z.string().default(defaults.worktreeRelativePath),
   enableDevRoutes: z.boolean().default(defaults.enableDevRoutes),
+  superAgent: z.boolean().default(defaults.superAgent),
   idleAfterMs: z.number().min(0).default(defaults.idleAfterMs),
   resolveAfterMs: z.number().min(0).default(defaults.resolveAfterMs),
   routing: z.object({
@@ -320,6 +328,23 @@ function normalizeMergeConfig(merge: Partial<MergeConfig> | null | undefined): M
   return { lockWaitMs: merge?.lockWaitMs ?? defaults.merge.lockWaitMs }
 }
 
+/** The top-level scalar settings, filled from the single defaults table. */
+function normalizeScalarConfig(
+  config: Partial<Config>,
+): Pick<Config, 'repoPath' | 'promptTimeoutMs' | 'storeRelativePath' | 'worktreeRelativePath'
+  | 'enableDevRoutes' | 'superAgent' | 'idleAfterMs' | 'resolveAfterMs'> {
+  return {
+    repoPath: config.repoPath ?? defaults.repoPath,
+    promptTimeoutMs: config.promptTimeoutMs ?? defaults.promptTimeoutMs,
+    storeRelativePath: config.storeRelativePath ?? defaults.storeRelativePath,
+    worktreeRelativePath: config.worktreeRelativePath ?? defaults.worktreeRelativePath,
+    enableDevRoutes: config.enableDevRoutes ?? defaults.enableDevRoutes,
+    superAgent: config.superAgent ?? defaults.superAgent,
+    idleAfterMs: config.idleAfterMs ?? defaults.idleAfterMs,
+    resolveAfterMs: config.resolveAfterMs ?? defaults.resolveAfterMs,
+  }
+}
+
 /**
  * Fill every omitted configuration field from {@link CONFIG_DEFAULTS}.
  *
@@ -338,13 +363,7 @@ export function normalizeConfig(
   },
 ): Config {
   return {
-    repoPath: config.repoPath ?? defaults.repoPath,
-    promptTimeoutMs: config.promptTimeoutMs ?? defaults.promptTimeoutMs,
-    storeRelativePath: config.storeRelativePath ?? defaults.storeRelativePath,
-    worktreeRelativePath: config.worktreeRelativePath ?? defaults.worktreeRelativePath,
-    enableDevRoutes: config.enableDevRoutes ?? defaults.enableDevRoutes,
-    idleAfterMs: config.idleAfterMs ?? defaults.idleAfterMs,
-    resolveAfterMs: config.resolveAfterMs ?? defaults.resolveAfterMs,
+    ...normalizeScalarConfig(config),
     routing: {
       enabled: config.routing?.enabled ?? defaults.routing.enabled,
       provider: config.routing?.provider ?? defaults.routing.provider,
