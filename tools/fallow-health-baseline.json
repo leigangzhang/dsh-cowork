@@ -169,6 +169,79 @@
         "count": 2
       }
     },
+    "src/domains/plan/inbox-resolve.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/interjection.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/merge-flow.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/merge-permit.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/orchestrator.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/plan-observe.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/plan-patch.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/plan-propose.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/plan-store.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/plan-submit.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "src/domains/plan/plan-timeline.ts": {
+      "crap_moderate": {
+        "count": 4
+      }
+    },
+    "src/domains/plan/runtime-view.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "src/domains/plan/session-inspect.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "src/domains/plan/watchdog.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "src/domains/requests/authorization-decision.ts": {
       "complexity_high": {
         "count": 1
@@ -252,10 +325,10 @@
         "count": 1
       },
       "crap_high": {
-        "count": 3
+        "count": 2
       },
       "crap_moderate": {
-        "count": 4
+        "count": 5
       }
     },
     "src/platform/artifact-events.ts": {
@@ -346,7 +419,7 @@
         "count": 1
       },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "src/tools/project.ts": {
@@ -385,14 +458,26 @@
       }
     },
     "src/tools/topic.ts": {
-      "complexity_high": {
-        "count": 1
-      },
       "crap_high": {
         "count": 1
       },
       "crap_moderate": {
         "count": 5
+      }
+    },
+    "tests/domains/plan/plan-projection.test.mjs": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "tests/domains/plan/plan-store.test.mjs": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "tests/domains/plan/plan-submit.test.mjs": {
+      "crap_moderate": {
+        "count": 1
       }
     },
     "tests/domains/review/review-request-gate.test.mjs": {
@@ -403,22 +488,8 @@
         "count": 1
       }
     },
-    "tests/e2e/scenarios/live-artifact-chain.mjs": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "tests/e2e/scenarios/master-chain.mjs": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
+      "complexity_moderate": {
         "count": 1
       },
       "crap_moderate": {
@@ -455,32 +526,6 @@
         "count": 1
       }
     },
-    "tests/e2e/support/context.mjs": {
-      "crap_moderate": {
-        "count": 2
-      }
-    },
-    "tests/e2e/support/host-client.mjs": {
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 2
-      }
-    },
-    "tests/e2e/support/scripted-model.mjs": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "tests/e2e/support/turns.mjs": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "tests/guards/architecture.test.mjs": {
       "complexity_high": {
         "count": 2
@@ -502,23 +547,9 @@
         "count": 1
       }
     },
-    "tests/guards/publish-gate.test.mjs": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "tools/check-invariants.mjs": {
-      "complexity_critical": {
-        "count": 4
-      },
-      "crap_critical": {
-        "count": 5
-      },
       "crap_high": {
-        "count": 3
+        "count": 2
       },
       "crap_moderate": {
         "count": 1
@@ -526,24 +557,30 @@
     },
     "tools/doc-gate-engine.mjs": {
       "complexity_critical": {
-        "count": 10
+        "count": 1
+      },
+      "complexity_high": {
+        "count": 4
+      },
+      "complexity_moderate": {
+        "count": 3
       },
       "crap_critical": {
-        "count": 11
+        "count": 1
       },
       "crap_high": {
-        "count": 5
+        "count": 4
       },
       "crap_moderate": {
-        "count": 3
+        "count": 4
       }
     },
     "tools/e2e-coverage.mjs": {
       "complexity_critical": {
-        "count": 2
+        "count": 1
       },
       "crap_critical": {
-        "count": 2
+        "count": 1
       }
     },
     "tools/m12-migration-drill.mjs": {
@@ -564,56 +601,63 @@
   "runtime_coverage_findings": [],
   "target_keys": [
     "tools/e2e-coverage.mjs:high impact",
+    "src/domains/plan/paths.ts:high impact",
     "src/domains/artifact/anchor.ts:high impact",
-    "tools/coverage-gaps.mjs:high impact",
     "src/domains/artifact/attachments.ts:high impact",
-    "scripts/evidence/e2e.mjs:complexity",
-    "src/tools/route.ts:complexity",
-    "src/client/work-item/model.ts:complexity",
-    "src/client/work-item/panel.tsx:complexity",
+    "scripts/evidence/mutation/baseline.mjs:high impact",
     "src/store/artifact-schema.ts:high impact",
-    "src/client/work-item/thread-card.tsx:complexity",
-    "tests/e2e/scenarios/topic-panel.mjs:untested risk",
-    "src/domains/notices/notices.ts:complexity",
+    "tools/doc-gate-engine.mjs:high impact",
+    "src/client/work-item/model.ts:complexity",
+    "tools/invariant-evidence.mjs:high impact",
     "src/domains/requests/request-schema.ts:high impact",
-    "scripts/evidence/client-coverage.mjs:high impact",
+    "src/client/work-item/thread-card.tsx:complexity",
+    "src/client/work-item/panel.tsx:complexity",
+    "tools/verify-invariants.mjs:hidden coupling",
+    "src/domains/notices/notices.ts:complexity",
     "src/domains/requests/request-lifecycle.ts:complexity",
-    "tests/guards/e2e-coverage.test.mjs:hidden coupling",
-    "tests/e2e/scenarios/master-chain.mjs:untested risk",
-    "src/store/schema.ts:complexity",
-    "scripts/evidence/browser-panel.mjs:hidden coupling",
+    "tests/e2e/scenarios/review-merge.mjs:hidden coupling",
     "src/client/list.tsx:hidden coupling",
+    "tests/e2e/scenarios/topic-panel.mjs:untested risk",
     "scripts/evidence/coverage-check.mjs:high impact",
-    "tools/check-invariants.mjs:complexity",
-    "src/client/panel.tsx:complexity",
-    "tests/e2e/scenarios/live-artifact-chain.mjs:untested risk",
-    "src/panel/artifact-api.ts:hidden coupling",
-    "src/client/work-item/api.ts:hidden coupling",
-    "src/platform/artifact-presence.ts:high impact",
     "scripts/ci/publish-gate.mjs:hidden coupling",
-    "src/client/work-item/thread-list.tsx:hidden coupling",
-    "src/domains/requests/authorization-decision.ts:complexity",
+    "tests/guards/invariants.test.mjs:hidden coupling",
+    "scripts/evidence/client-coverage.mjs:high impact",
+    "src/store/schema.ts:complexity",
     "src/domains/review/review-request.ts:complexity",
+    "tests/e2e/scenarios/master-chain.mjs:hidden coupling",
+    "src/domains/plan/plan-validate.ts:high impact",
+    "tests/e2e/scenarios/live-route-unrelated.mjs:high impact",
     "src/tools/review.ts:complexity",
+    "src/client/work-item/api.ts:hidden coupling",
+    "src/domains/plan/runtime-view.ts:untested risk",
+    "src/client/work-item/thread-list.tsx:hidden coupling",
+    "src/platform/artifact-presence.ts:high impact",
+    "src/client/panel.tsx:complexity",
+    "src/domains/requests/authorization-decision.ts:complexity",
+    "src/panel/artifact-api.ts:hidden coupling",
+    "src/client/api.ts:hidden coupling",
+    "src/tools/route.ts:complexity",
+    "scripts/evidence/browser-panel.mjs:hidden coupling",
     "src/client/work-item/viewers/viewer-document.tsx:hidden coupling",
     "src/domains/artifact/merge.ts:complexity",
-    "src/client/api.ts:hidden coupling",
-    "tools/doc-gate-engine.mjs:complexity",
-    "tests/guards/architecture.test.mjs:untested risk",
+    "src/domains/context/execution-policy.ts:high impact",
+    "tools/closeout-verify.mjs:high impact",
+    "tests/guards/gates-graph.test.mjs:hidden coupling",
     "src/store/artifact-store.ts:hidden coupling",
-    "src/client/work-item/viewers/markdown-view.tsx:complexity",
     "src/client/work-item/viewer-header.tsx:complexity",
+    "src/client/work-item/viewers/markdown-view.tsx:complexity",
     "src/panel/artifact-contract.ts:hidden coupling",
-    "src/client/work-item/comment-composer.tsx:complexity",
-    "tests/browser/scenarios.mjs:hidden coupling",
-    "src/client/work-item/styles.ts:hidden coupling",
     "tests/guards/review-gate.test.mjs:hidden coupling",
-    "src/client/work-item/viewers/source-lines.tsx:hidden coupling",
+    "scripts/orchestration/apply-profile.mjs:high impact",
+    "src/client/work-item/styles.ts:hidden coupling",
+    "src/client/work-item/comment-composer.tsx:complexity",
+    "tests/guards/gates-cli.test.mjs:hidden coupling",
+    "tests/guards/architecture.test.mjs:untested risk",
     "tests/client/work-item-model.test.mjs:hidden coupling",
     "src/platform/workspace-repair.ts:complexity",
+    "tests/guards/publish-gate.test.mjs:hidden coupling",
     "tests/store/artifact-store.test.mjs:hidden coupling",
     "tests/browser/coverage-map.test.mjs:hidden coupling",
-    "tests/guards/publish-gate.test.mjs:hidden coupling",
     "tests/panel/artifact-api.test.mjs:hidden coupling",
     "tests/guards/policy-v2-workflow.test.mjs:hidden coupling"
   ]

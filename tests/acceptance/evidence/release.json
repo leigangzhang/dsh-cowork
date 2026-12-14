@@ -1819,6 +1819,54 @@
         "passed": true,
         "evidence": "node scripts/evidence/e2e.mjs --fault merge-on-main exited non-zero and named the check"
       }
+    },
+    {
+      "id": "plan-dependency-gate",
+      "invariant": "INV-PLAN-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/plan/dispatch-round.test.mjs#派发轮：调度器跳过的任务原样带出"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "deps_unmet",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/plan-dependency-gate.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "watch-review-reclaim",
+      "invariant": "INV-WATCH-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/plan/watchdog-review-pending.test.mjs#看门狗：in_review 任务的评审会话被中止归档时仍 reclaim，评审挂起不越过租约回收"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "0 !== 1",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/watch-review-reclaim.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "watch-sleep-excluded",
+      "invariant": "INV-WATCH-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/plan/active-time.test.mjs#活跃时间 / 对账：睡过的 80 分钟不计入 overrun"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "'overrun'",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/watch-sleep-excluded.test.mjs exited 0 and printed the fragment"
+      }
     }
   ],
   "reproductions": [
@@ -2166,7 +2214,7 @@
     "invariants": {
       "holds": 4,
       "violated": 7,
-      "unverified": 3
+      "unverified": 5
     },
     "bySeverity": {
       "critical": {
@@ -2177,7 +2225,7 @@
       "high": {
         "holds": 1,
         "violated": 4,
-        "unverified": 2
+        "unverified": 4
       },
       "medium": {
         "holds": 1,

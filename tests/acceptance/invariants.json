@@ -1340,6 +1340,143 @@
         }
       ],
       "reproductions": []
+    },
+    {
+      "id": "INV-PLAN-1",
+      "statement": "任务只有在依赖完成、人工门通过且写集合不冲突时才会被预留与派发。",
+      "rationale": "越过依赖或写集合会把同一文件交给两个主题并行修改，或在人工门未过时开工；lab 冻结的调度器与路由器把这三道门放在同一轮决策里。",
+      "severity": "high",
+      "owner": [
+        "v0.7/L4"
+      ],
+      "decisions": [],
+      "sources": [
+        "docs/plan/v0.7/PLAN.md"
+      ],
+      "journeys": [
+        "J-PLAN"
+      ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "unverified",
+      "nextAction": "单元证据随 L4 落地。真实宿主里「导入计划 → 调度 → 上报 → 评审 → 合并」的 keyless-e2e 在 L7 接入（tests/e2e/**），记录到 release evidence 后再把状态改为 holds。",
+      "checks": [
+        {
+          "id": "plan-dependency-gate",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "调度器把依赖未完成的任务记为 deps_unmet，不晋升、不预留；依赖满足后才进入派发。",
+          "evidence": [
+            "tests/domains/plan/dispatch-round.test.mjs#派发轮：调度器跳过的任务原样带出"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "调度器忽略依赖完成检查，pending 任务被直接晋升并预留。",
+            "expectedFailure": "deps_unmet"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "plan-host-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "真实宿主里的计划旅程 e2e 在 L7 接入（tests/e2e/**）。退出条件：L7 场景落地、检查记录到 release evidence，本行改为 passing。",
+          "evidence": [],
+          "source": "plan"
+        }
+      ],
+      "reproductions": []
+    },
+    {
+      "id": "INV-WATCH-1",
+      "statement": "看门狗与对账在宿主睡眠、重启和会话中止后都不误判：租约只在会话确实丢失时回收，睡眠时间不计入超时，评审挂起的任务不越过租约回收。",
+      "rationale": "宿主睡眠后按墙钟计时会把正常休息算成超时；评审挂起时若看门狗回收租约或强行改状态，评审请求会永久 pending（KI-74、KI-75），主题的 reviewStatus 与 awaitingReview 互相矛盾。",
+      "severity": "high",
+      "owner": [
+        "v0.7/L4"
+      ],
+      "decisions": [],
+      "sources": [
+        "KI-74",
+        "KI-75"
+      ],
+      "journeys": [
+        "J-WATCH"
+      ],
+      "reach": [
+        "state",
+        "user-flow"
+      ],
+      "status": "unverified",
+      "nextAction": "单元证据随 L4 落地；KI-74、KI-75 的宿主恢复路径与睡眠/重启 e2e 在 L7 接入并记录 release evidence 后，本不变量才改为 holds。",
+      "checks": [
+        {
+          "id": "watch-review-reclaim",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "任务处于 in_review 且评审会话被中止归档时，看门狗仍按 lost_session 回收租约；评审挂起不阻止租约回收。",
+          "evidence": [
+            "tests/domains/plan/watchdog-review-pending.test.mjs#看门狗：in_review 任务的评审会话被中止归档时仍 reclaim，评审挂起不越过租约回收"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "归档的评审会话被当作仍在运行，in_review 任务不再回收租约。",
+            "expectedFailure": "0 !== 1"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "watch-sleep-excluded",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "宿主睡眠写入 host.suspended 后，睡过的 80 分钟不计入 overrun；清醒的同一时长仍然超时。",
+          "evidence": [
+            "tests/domains/plan/active-time.test.mjs#活跃时间 / 对账：睡过的 80 分钟不计入 overrun"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "host.suspended 不再从活跃时间里扣除，睡过的 80 分钟被算进 overrun。",
+            "expectedFailure": "'overrun'"
+          },
+          "source": "plan"
+        },
+        {
+          "id": "watch-restart-review-pending",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "KI-74：宿主在评审请求 pending 期间重启后的恢复或终止路径。退出条件：L7 的 restart-review-pending 场景落地并通过，本行改为 passing。",
+          "evidence": [],
+          "source": "ki",
+          "ki": "KI-74"
+        },
+        {
+          "id": "watch-reviewer-aborted",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "KI-75：评审子代理被用户中止后，评审请求的取消、超时或重新发起路径。退出条件：L7 的 review-reviewer-aborted 场景落地并通过，本行改为 passing。",
+          "evidence": [],
+          "source": "ki",
+          "ki": "KI-75"
+        },
+        {
+          "id": "watch-restart-sleep-e2e",
+          "lane": "keyless-e2e",
+          "env": "default",
+          "state": "blocked",
+          "description": "真实宿主睡眠/重启后的看门狗与对账 e2e 在 L7 接入（tests/e2e/**）。退出条件：L7 场景落地、检查记录到 release evidence，本行改为 passing。",
+          "evidence": [],
+          "source": "plan"
+        }
+      ],
+      "reproductions": []
     }
   ]
 }
