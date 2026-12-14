@@ -1,9 +1,11 @@
 /**
  * Merge one topic branch into `main` at an expected head (PLAN-V0.7 L7,
- * probe P6). This is the plan layer's merge domain: unlike `mergeCheckout`,
- * which fetches and merges a work-item clone's branch, this function merges a
- * branch that already lives in the repository and refuses whenever the target
- * is not the exact state the merge permit was evaluated against.
+ * probe P6). This is the plan layer's merge domain. A topic's commits live in
+ * its own clone, so when the caller names that clone (`sourcePath`) the branch
+ * is fetched from it first; without a source the branch must already exist in
+ * the repository. Either way the branch head must equal `expectedHead`, and
+ * the merge refuses whenever the target is not the exact state the merge
+ * permit was evaluated against.
  *
  * Every gate runs before any git write and returns `refused` with a human
  * reason; a conflict aborts the merge and returns the conflicted paths with
@@ -66,6 +68,8 @@ export interface MergeMainInput {
   readonly branch: string
   readonly expectedHead: string
   readonly runGit: GitRunner
+  /** Topic clone the branch is fetched from; omitted, the branch must already exist in `repoPath`. */
+  readonly sourcePath?: string
   /** Merge commit message; defaults to `cowork: merge <branch>`. */
   readonly message?: string
 }
@@ -82,9 +86,13 @@ function describe(result: { readonly code: number; readonly stderr: string }): s
   return text === '' ? `exit ${result.code}` : text.slice(0, 500)
 }
 
-/** Run one git command and throw on failure; the caller checks exits itself when needed. */
-async function git(input: MergeMainInput, args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  return input.runGit(args, input.repoPath)
+/** Run one git command; the caller checks exits itself when needed. */
+async function git(
+  input: MergeMainInput,
+  args: readonly string[],
+  cwd: string = input.repoPath,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return input.runGit(args, cwd)
 }
 
 /** Whether the repository has a merge in progress. */
@@ -117,10 +125,11 @@ async function abortMerge(input: MergeMainInput, stage: string): Promise<void> {
  * `expectedHead`.
  *
  * Refusals: the repository is not on `main`, a merge is already in progress,
- * the work tree is dirty (ignoring `.dsh-cowork/`), or the branch is missing
- * or no longer points at `expectedHead`. A conflict is aborted and reported as
- * paths, leaving `main` and the branch untouched. Every other git failure
- * throws {@link MergeMainError}.
+ * the work tree is dirty (ignoring `.dsh-cowork/`), the branch is missing, or
+ * it no longer points at `expectedHead` (checked in the topic clone first when
+ * `sourcePath` is given). A conflict is aborted and reported as paths, leaving
+ * `main` and the branch untouched. Every other git failure throws
+ * {@link MergeMainError}.
  */
 export async function mergeTopicToMain(input: MergeMainInput): Promise<MergeMainOutcome> {
   const { branch, expectedHead } = input
@@ -147,6 +156,28 @@ export async function mergeTopicToMain(input: MergeMainInput): Promise<MergeMain
   }
   if (status.stdout.trim() !== '') {
     return { status: 'refused', reason: 'the work tree has uncommitted changes; commit or discard them before merging' }
+  }
+
+  const source = input.sourcePath
+  if (source !== undefined && source !== '') {
+    const sourceRef = await git(input, ['rev-parse', '--verify', `refs/heads/${branch}`], source)
+    if (sourceRef.code !== 0) {
+      return { status: 'refused', reason: `the topic branch ${branch} does not exist in the topic clone ${source}` }
+    }
+    const sourceHead = sourceRef.stdout.trim()
+    if (sourceHead !== expectedHead) {
+      return { status: 'refused', reason: `the topic branch ${branch} moved: expected ${expectedHead}, found ${sourceHead}` }
+    }
+    // Import the reviewed commits before the main repository's own ref is
+    // checked; the fetch is a plain ref update, so it never touches `main`.
+    const fetched = await git(input, ['fetch', source, `+refs/heads/${branch}:refs/heads/${branch}`])
+    if (fetched.code !== 0) {
+      throw new MergeMainError(
+        MERGE_MAIN_ERROR.gitFailed,
+        `cannot fetch ${branch} from ${source}: ${describe(fetched)}`,
+        { stage: 'fetch', exitCode: fetched.code },
+      )
+    }
   }
 
   const ref = `refs/heads/${branch}`

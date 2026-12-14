@@ -36,14 +36,18 @@ function repository(t) {
   return dir
 }
 
-function topicCommit(dir, branch, file = 'src/a/x.ts', content = 'topic\n') {
-  git(dir, ['checkout', '-q', '-b', branch])
-  write(dir, file, content)
-  git(dir, ['add', file])
-  git(dir, ['commit', '-q', '-m', 'topic work'])
-  const head = git(dir, ['rev-parse', 'HEAD'])
-  git(dir, ['checkout', '-q', 'main'])
-  return head
+/** A real topic clone at `.dsh-cowork/topics/topic-1` with one commit. */
+function topicClone(dir, branch, file = 'src/a/x.ts', content = 'topic\n') {
+  const clone = join(dir, '.dsh-cowork', 'topics', 'topic-1')
+  mkdirSync(dirname(clone), { recursive: true })
+  git(dir, ['clone', '-q', dir, clone])
+  git(clone, ['config', 'user.email', 'cowork-test@example.invalid'])
+  git(clone, ['config', 'user.name', 'Cowork Test'])
+  git(clone, ['checkout', '-q', '-b', branch])
+  write(clone, file, content)
+  git(clone, ['add', file])
+  git(clone, ['commit', '-q', '-m', 'topic work'])
+  return git(clone, ['rev-parse', 'HEAD'])
 }
 
 function messageEvent(seq, taskId, handoff) {
@@ -89,7 +93,7 @@ async function setup(t, options = {}) {
   const dir = repository(t)
   const head = options.noBranch === true
     ? null
-    : topicCommit(dir, options.branch ?? BRANCH, options.file, options.content)
+    : topicClone(dir, options.branch ?? BRANCH, options.file, options.content)
   const ports = createMemoryPorts(NOW)
   const store = createPlanStore('proj', ports, { pathExists: () => true, newPlanId: () => 'P9' })
   const branches = createPlanTaskBranches({ kv: ports.kv, repoPath: dir })
@@ -295,11 +299,10 @@ test('the repository preconditions refuse before any git write', async (t) => {
   git(dirty.dir, ['checkout', '-q', '--', 'README.md'])
 
   const moved = await setup(t)
-  git(moved.dir, ['checkout', '-q', BRANCH])
-  write(moved.dir, 'src/a/y.ts', 'extra\n')
-  git(moved.dir, ['add', 'src/a/y.ts'])
-  git(moved.dir, ['commit', '-q', '-m', 'move the branch'])
-  git(moved.dir, ['checkout', '-q', 'main'])
+  const movedClone = join(moved.dir, '.dsh-cowork', 'topics', 'topic-1')
+  write(movedClone, 'src/a/y.ts', 'extra\n')
+  git(movedClone, ['add', 'src/a/y.ts'])
+  git(movedClone, ['commit', '-q', '-m', 'move the branch'])
   const movedOutcome = await hostFor(moved).merge({ taskId: 'T1', head: moved.head })
   assert.equal(movedOutcome.ok, false)
   assert.match(movedOutcome.refused, /moved/)

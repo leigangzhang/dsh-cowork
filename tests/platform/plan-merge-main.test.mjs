@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import '../support/ts-hook.mjs'
 
 const { nodeGitRunner } = await import('../../src/domains/isolation/checkout.ts')
@@ -76,6 +76,85 @@ test('a matching branch head merges into main with a merge commit', async (t) =>
   assert.equal(git(dir, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 3)
   assert.equal(git(dir, ['show', 'HEAD:topic.ts']), 'export const topic = 1')
   assert.equal(git(dir, ['rev-parse', 'HEAD^1']), git(dir, ['rev-parse', 'main^1']))
+})
+
+/** A topic clone under `.dsh-cowork/topics/<topicId>` with one commit on its branch. */
+function topicCloneWithCommit(dir, topicId, branch, file = 'topic.ts') {
+  const clonePath = join(dir, '.dsh-cowork', 'topics', topicId)
+  mkdirSync(dirname(clonePath), { recursive: true })
+  git(dir, ['clone', '-q', dir, clonePath])
+  git(clonePath, ['config', 'user.email', 'cowork-test@example.invalid'])
+  git(clonePath, ['config', 'user.name', 'Cowork Test'])
+  git(clonePath, ['checkout', '-q', '-b', branch])
+  writeFileSync(join(clonePath, file), 'export const topic = 1\n')
+  git(clonePath, ['add', file])
+  git(clonePath, ['commit', '-q', '-m', 'topic change'])
+  return { clonePath, head: git(clonePath, ['rev-parse', 'HEAD']) }
+}
+
+test('a topic clone branch is fetched into the repository and merged at its reviewed head', async (t) => {
+  const { dir } = repository(t)
+  const branch = 'cowork/topic-topic-a'
+  const { clonePath, head } = topicCloneWithCommit(dir, 'topic-a', branch)
+  const outcome = await mergeTopicToMain({
+    repoPath: dir,
+    branch,
+    expectedHead: head,
+    sourcePath: clonePath,
+    runGit: nodeGitRunner,
+  })
+  assert.equal(outcome.status, 'merged')
+  assert.equal(git(dir, ['rev-parse', 'HEAD']), outcome.commit)
+  assert.equal(git(dir, ['rev-parse', `refs/heads/${branch}`]), head)
+  assert.equal(git(dir, ['show', 'HEAD:topic.ts']), 'export const topic = 1')
+})
+
+test('a topic clone whose branch moved or is missing is refused before any fetch', async (t) => {
+  const { dir } = repository(t)
+  const branch = 'cowork/topic-topic-b'
+  const { clonePath, head } = topicCloneWithCommit(dir, 'topic-b', branch)
+  writeFileSync(join(clonePath, 'moved.ts'), 'export const moved = 1\n')
+  git(clonePath, ['add', 'moved.ts'])
+  git(clonePath, ['commit', '-q', '-m', 'move the clone head'])
+  const mainBefore = git(dir, ['rev-parse', 'main'])
+
+  const moved = await mergeTopicToMain({ repoPath: dir, branch, expectedHead: head, sourcePath: clonePath, runGit: nodeGitRunner })
+  assert.equal(moved.status, 'refused')
+  assert.match(moved.reason, /moved/)
+
+  const missing = await mergeTopicToMain({
+    repoPath: dir,
+    branch: 'cowork/topic-topic-missing',
+    expectedHead: 'a'.repeat(40),
+    sourcePath: clonePath,
+    runGit: nodeGitRunner,
+  })
+  assert.equal(missing.status, 'refused')
+  assert.match(missing.reason, /does not exist in the topic clone/)
+  assert.equal(git(dir, ['rev-parse', 'main']), mainBefore)
+  assert.equal(existsSync(join(dir, '.git', 'refs', 'heads', 'cowork', 'topic-topic-b')), false)
+})
+
+test('a failed fetch from the topic clone throws a stable error', async () => {
+  const head = 'a'.repeat(40)
+  const branch = 'cowork/topic-a'
+  const runner = fakeRunner({
+    'rev-parse --abbrev-ref HEAD': () => ({ code: 0, stdout: 'main\n', stderr: '' }),
+    'rev-parse --verify -q MERGE_HEAD': () => ({ code: 1, stdout: '', stderr: '' }),
+    'status --porcelain -- . :(exclude).dsh-cowork/': () => ({ code: 0, stdout: '', stderr: '' }),
+    [`rev-parse --verify refs/heads/${branch}`]: () => ({ code: 0, stdout: `${head}\n`, stderr: '' }),
+    [`fetch /clone +refs/heads/${branch}:refs/heads/${branch}`]: () => ({ code: 1, stdout: '', stderr: 'no such remote' }),
+  })
+  await assert.rejects(
+    () => mergeTopicToMain({
+      repoPath: '/repo',
+      branch,
+      expectedHead: head,
+      sourcePath: '/clone',
+      runGit: runner.run,
+    }),
+    (error) => error.code === MERGE_MAIN_ERROR.gitFailed && /cannot fetch/.test(error.message) && /no such remote/.test(error.message),
+  )
 })
 
 test('the target must be main: another branch and a detached head are refused before any write', async (t) => {

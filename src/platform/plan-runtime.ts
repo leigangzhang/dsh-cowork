@@ -540,6 +540,30 @@ function hostServiceOf<T>(ctx: RuntimeHostContext, name: string): T | undefined 
 }
 
 /**
+ * Resolve the host interval registration without injecting the `timer` service.
+ *
+ * The host mixes `interval` onto contexts from its `timer` service, so reading
+ * `ctx.interval` directly throws unless the plugin declares `timer` in its
+ * inject list. Reading the service through `ctx.get` keeps the timer optional:
+ * a host without it still loads the plugin and the switch warns instead of
+ * failing startup. A context that exposes the mixed-in function directly (the
+ * guard's fake host) is still accepted.
+ */
+function hostIntervalOf(ctx: RuntimeHostContext): HostInterval | undefined {
+  const timer = hostServiceOf<{ interval?: HostInterval }>(ctx, 'timer')
+  if (timer !== undefined && typeof timer.interval === 'function') {
+    const interval = timer.interval.bind(timer)
+    return (callback, delayMs) => interval(callback, delayMs)
+  }
+  try {
+    const interval = ctx.interval
+    return typeof interval === 'function' ? interval.bind(ctx) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Mount the plan runtime from the plugin entry when `Config.superAgent` is on.
  *
  * The switch is checked here so the off path registers nothing at all: no
@@ -549,8 +573,8 @@ function hostServiceOf<T>(ctx: RuntimeHostContext, name: string): T | undefined 
  */
 export function mountPlanRuntime(ctx: RuntimeHostContext, options: MountPlanRuntimeOptions): void {
   if (!options.enabled) return
-  const interval = ctx.interval
-  if (typeof interval !== 'function') {
+  const interval = hostIntervalOf(ctx)
+  if (interval === undefined) {
     options.log('superAgent is on but the host exposes no interval timer; plan runtime not mounted')
     return
   }

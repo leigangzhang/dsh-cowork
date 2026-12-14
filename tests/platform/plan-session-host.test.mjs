@@ -59,8 +59,9 @@ function createHostDeps(options = {}) {
         state.renames.push(request)
         return { title: request.title }
       },
-      async prompt(request) {
+      async prompt(request, signal) {
         state.prompts.push(request)
+        state.promptSignal = signal
         return state.promptResult
       },
       async updateQueue(request) {
@@ -317,6 +318,9 @@ test('prompt returns the request id and throws when the host refuses admission',
     mode: 'steer',
     content: [{ type: 'text', text: 'hello' }],
   })
+  // The installed host controller calls signal.throwIfAborted() on admission.
+  assert.ok(state.promptSignal instanceof AbortSignal)
+  assert.equal(state.promptSignal.aborted, false)
   state.promptResult = { accepted: false }
   await assert.rejects(() => host.prompt({ sessionId: 's1', text: 'hello', mode: 'queue' }), /did not accept/)
 })

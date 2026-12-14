@@ -197,6 +197,7 @@ export function createPlanMergeHost(deps: PlanMergeHostDeps): MergeHost {
         repoPath: deps.repoPath,
         branch: branch.branch,
         expectedHead: input.head,
+        sourcePath: branch.path,
         runGit,
       })
       if (outcome.status === 'merged') return { ok: true, commit: outcome.commit }

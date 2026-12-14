@@ -80,7 +80,7 @@ export interface HostSessionController {
     readonly sessionId: string
     readonly mode: DeliveryMode
     readonly content: readonly { readonly type: 'text'; readonly text: string }[]
-  }, signal?: AbortSignal): Promise<{ readonly accepted: boolean }>
+  }, signal: AbortSignal): Promise<{ readonly accepted: boolean }>
   updateQueue?(request: {
     readonly sessionId: string
     readonly itemId: string
@@ -378,12 +378,15 @@ export function createPlanSessionHost(deps: PlanSessionHostDeps): PlanSessionHos
     mode: DeliveryMode,
   ): Promise<string> => {
     const requestId = newRequestId()
+    // The installed host controller requires a caller signal and aborts prompt
+    // admission through it; this adapter has no cancellation of its own, so it
+    // hands over a fresh signal that is never aborted.
     const result = await deps.sessionController.prompt({
       requestId,
       sessionId,
       mode,
       content: [{ type: 'text', text }],
-    })
+    }, new AbortController().signal)
     if (result?.accepted !== true) throw new Error(`the host did not accept a prompt for session ${sessionId}`)
     return requestId
   }
