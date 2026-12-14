@@ -17,7 +17,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
   Feature,
-  RepoPath,
   SessionId,
   Task,
   TaskId,
