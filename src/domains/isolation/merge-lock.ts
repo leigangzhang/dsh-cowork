@@ -18,12 +18,13 @@
  *
  * A lease keeps `withFileLock` pending until release: the callback returns a
  * promise that only settles then, so the `.lock` file exists for the whole
- * hold and is removed by the primitive on both release and failure.
+ * hold and is removed by the primitive on both release and failure. The host
+ * lock primitive, its reader helper and the state directory mode are injected
+ * ({@link MergeLockHost}); this domain module stays free of host packages and
+ * store imports, and `src/platform/plan-merge-lock.ts` supplies them.
  */
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
-import { DIR_MODE, readTextIfPresent } from '../../store/atomic-json.js'
 
 /** File handed to `withFileLock` for the merge lock, relative to the repository root. */
 const MERGE_LOCK_RELATIVE_PATH = join('.dsh-cowork', 'merge.lock')
@@ -56,14 +57,25 @@ export interface MergeLease {
   holder(): string | null
 }
 
+/** The host filesystem-lock ingredients one repository lease needs. */
+export interface MergeLockHost {
+  withFileLock(
+    file: string,
+    operation: () => Promise<void>,
+    options: { readonly waitMs: number },
+  ): Promise<void>
+  readTextIfPresent(path: string): Promise<string | undefined>
+  readonly directoryMode: number
+}
+
 /** Resolve one repository's lock file path. */
 function mergeLockFile(repoPath: string): string {
   return join(repoPath, MERGE_LOCK_RELATIVE_PATH)
 }
 
 /** The holder pid a lock record names, or null when the record is absent or incomplete. */
-async function readMergeLockHolder(recordPath: string): Promise<number | null> {
-  const record = await readTextIfPresent(recordPath)
+async function readMergeLockHolder(recordPath: string, host: MergeLockHost): Promise<number | null> {
+  const record = await host.readTextIfPresent(recordPath)
   const match = record === undefined ? null : /^(\d+)\n$/.exec(record)
   return match === null ? null : Number(match[1])
 }
@@ -74,8 +86,8 @@ function isLockTimeout(error: unknown): boolean {
 }
 
 /** Ensure the lock file's directory exists. */
-async function ensureLockDir(lockFile: string): Promise<void> {
-  await mkdir(dirname(lockFile), { recursive: true, mode: DIR_MODE })
+async function ensureLockDir(lockFile: string, host: MergeLockHost): Promise<void> {
+  await mkdir(dirname(lockFile), { recursive: true, mode: host.directoryMode })
 }
 
 /**
@@ -89,8 +101,9 @@ async function ensureLockDir(lockFile: string): Promise<void> {
 async function holdLock(
   lockFile: string,
   waitMs: number,
+  host: MergeLockHost,
 ): Promise<{ readonly release: () => Promise<void> } | MergeLockBusy> {
-  await ensureLockDir(lockFile)
+  await ensureLockDir(lockFile, host)
   let releaseGate: () => void = () => {}
   const gate = new Promise<void>((resolve) => {
     releaseGate = resolve
@@ -99,7 +112,7 @@ async function holdLock(
   const acquiredSignal = new Promise<void>((resolve) => {
     markAcquired = resolve
   })
-  const held = withFileLock(lockFile, async () => {
+  const held = host.withFileLock(lockFile, async () => {
     markAcquired()
     await gate
   }, { waitMs })
@@ -121,13 +134,13 @@ async function holdLock(
   }
   if (isLockTimeout(first.error)) {
     const lockPath = `${lockFile}.lock`
-    return { holderPid: await readMergeLockHolder(lockPath), lockPath }
+    return { holderPid: await readMergeLockHolder(lockPath, host), lockPath }
   }
   throw first.error
 }
 
-/** Create one repository's holdable merge lease. */
-export function createMergeLease(repoPath: string): MergeLease {
+/** Create one repository's holdable merge lease over the supplied host lock. */
+export function createMergeLease(repoPath: string, host: MergeLockHost): MergeLease {
   const lockFile = mergeLockFile(repoPath)
   let current: { readonly holderId: string; readonly release: () => Promise<void> } | null = null
 
@@ -136,7 +149,7 @@ export function createMergeLease(repoPath: string): MergeLease {
       if (current !== null) {
         return current.holderId === holderId ? { ok: true } : { ok: false, holderPid: null, lockPath: `${lockFile}.lock` }
       }
-      const held = await holdLock(lockFile, options?.waitMs ?? 0)
+      const held = await holdLock(lockFile, options?.waitMs ?? 0, host)
       if (!('release' in held)) return { ok: false, ...held }
       current = { holderId, release: held.release }
       return { ok: true }
@@ -169,9 +182,10 @@ export async function withMergeLock<T>(
   repoPath: string,
   waitMs: number,
   operation: () => Promise<T>,
+  host: MergeLockHost,
 ): Promise<MergeLockOutcome<T>> {
   const lockFile = mergeLockFile(repoPath)
-  const held = await holdLock(lockFile, waitMs)
+  const held = await holdLock(lockFile, waitMs, host)
   if (!('release' in held)) return { ok: false, ...held, waitMs }
   try {
     return { ok: true, value: await operation() }

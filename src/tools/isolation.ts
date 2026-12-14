@@ -25,7 +25,7 @@ import {
   workItemIsolationTarget,
 } from '../domains/isolation/checkout.js'
 import type { CheckoutStatus, GitRunner } from '../domains/isolation/checkout.js'
-import { withMergeLock } from '../domains/isolation/merge-lock.js'
+import { withMergeLock } from '../platform/plan-merge-lock.js'
 import {
   applyThreadStatus,
   describeError,

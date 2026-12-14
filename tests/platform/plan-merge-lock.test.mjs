@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import '../support/ts-hook.mjs'
 
-const { createMergeLease, withMergeLock } = await import('../../src/domains/isolation/merge-lock.ts')
+const { createMergeLease, withMergeLock } = await import('../../src/platform/plan-merge-lock.ts')
+const { createMergeLease: createDomainLease } = await import('../../src/domains/isolation/merge-lock.ts')
 
 async function repo(t) {
   const dir = await mkdtemp(join(tmpdir(), 'cowork-merge-lock-'))
@@ -83,4 +84,18 @@ test('withMergeLock holds the lock for the operation, releases it, and reports a
     /operation failed/,
   )
   assert.deepEqual(await withMergeLock(dir, 0, async () => 'after-failure'), { ok: true, value: 'after-failure' })
+})
+
+test('a non-timeout lock failure from the injected host propagates', async (t) => {
+  const dir = await repo(t)
+  const failure = new Error('lock backend is unavailable')
+  const host = {
+    withFileLock: async () => {
+      throw failure
+    },
+    readTextIfPresent: async () => undefined,
+    directoryMode: 0o700,
+  }
+  const lease = createDomainLease(dir, host)
+  await assert.rejects(() => lease.acquire('task-a'), (error) => error === failure)
 })

@@ -385,6 +385,7 @@
         "src/domains/plan/task-report.ts",
         "src/domains/plan/task-state.ts",
         "src/platform/plan-merge-host.ts",
+        "src/platform/plan-merge-lock.ts",
         "src/platform/plan-publisher.ts",
         "src/platform/plan-runtime.ts",
         "src/platform/plan-session-host.ts",

@@ -710,6 +710,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/plan-merge-lock.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/plan-publisher.ts",
       "lane": "unit"
     },

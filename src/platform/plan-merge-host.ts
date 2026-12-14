@@ -26,7 +26,7 @@ import type { PlanStore } from '../domains/plan/plan-store.js'
 import type { Projection } from '../domains/plan/plan-projection.js'
 import { mergePermit, type MergeRequest } from '../domains/plan/merge-permit.js'
 import { mergeTopicToMain } from '../domains/isolation/merge-main.js'
-import { createMergeLease } from '../domains/isolation/merge-lock.js'
+import { createMergeLease } from './plan-merge-lock.js'
 import { nodeGitRunner, type GitRunner } from '../domains/isolation/checkout.js'
 import type { PlanTaskBranches } from './plan-topics.js'
 
