@@ -1963,6 +1963,70 @@
         "passed": true,
         "evidence": "tests/acceptance/negative/input-delivery-retryable.test.mjs exited 0 and printed the fragment"
       }
+    },
+    {
+      "id": "state-external-edit-detected",
+      "invariant": "INV-STATE-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/store/plan-events.test.mjs#an external rewrite of the event log is detected and recorded"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "Missing expected rejection.",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/state-external-edit-detected.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "store-migration-report-event",
+      "invariant": "INV-STATE-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/store/plan-kv.test.mjs#the migration report is written once as a store event"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "the migration report must be recorded as a store event",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/store-migration-report-event.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "delivery-idempotency-key",
+      "invariant": "INV-FLOW-2",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/store/plan-delivery.test.mjs#a delivered key is not delivered again across a restart"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "a delivered key must not be delivered again",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/delivery-idempotency-key.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "attachment-store-limits",
+      "invariant": "INV-DOC-2",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/store/plan-attachments.test.mjs#attachment size and per-comment count limits are enforced"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "Missing expected rejection.",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/attachment-store-limits.test.mjs exited 0 and printed the fragment"
+      }
     }
   ],
   "reproductions": [

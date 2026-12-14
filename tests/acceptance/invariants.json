@@ -442,6 +442,23 @@
             "expectedFailure": "a second verdict must be refused"
           },
           "source": "plan"
+        },
+        {
+          "id": "delivery-idempotency-key",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "新计划存储的投递账本用协议投递键（messageId@sessionId）判重：已投递的键跨重启重放仍被拒绝；未投递的尝试保留计数可重试（KI-23，新层；旧 inbox 路径见 inbox-redelivery）。",
+          "evidence": [
+            "tests/store/plan-delivery.test.mjs#a delivered key is not delivered again across a restart"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "去掉已投递判断，同一个键重放时再次允许投递。",
+            "expectedFailure": "a delivered key must not be delivered again"
+          },
+          "source": "ki",
+          "ki": "KI-23"
         }
       ],
       "reproductions": [
@@ -661,10 +678,34 @@
           "id": "state-external-edit-detected",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
-          "description": "外部直接改写状态文件后，插件在下一次读取时检测到并写入活动记录（L5）。",
-          "evidence": [],
-          "source": "livetest"
+          "state": "passing",
+          "description": "新计划存储的事件日志被外部直接改写后，下一次读取检测到摘要不匹配、写入一条 state.external-write 存储事件并拒绝该次读取；旧 index.json 路径的改写检测仍由下面的 reproduction 记录，随 L14 旧存储退役。",
+          "evidence": [
+            "tests/store/plan-events.test.mjs#an external rewrite of the event log is detected and recorded"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "去掉事件日志摘要比对，外部改写被当成插件自己的内容读回。",
+            "expectedFailure": "Missing expected rejection."
+          },
+          "source": "plan"
+        },
+        {
+          "id": "store-migration-report-event",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "旧版计划存储文档迁移到当前 schema 后，版本与步骤写成一条持久化存储事件；同一迁移重复执行不再写第二条（KI-19）。",
+          "evidence": [
+            "tests/store/plan-kv.test.mjs#the migration report is written once as a store event"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "迁移仍改写文件但不再追加 store.migrated 事件，重启后迁移报告丢失。",
+            "expectedFailure": "the migration report must be recorded as a store event"
+          },
+          "source": "ki",
+          "ki": "KI-19"
         }
       ],
       "reproductions": [
@@ -672,10 +713,10 @@
           "id": "external-edit-undetected",
           "lane": "unit",
           "env": "unit-store",
-          "description": "外部直接改写 index.json 后，插件读回不一致记录且不写检测事件（L5）。v0.7/L6 交付后删除本行并把 state-external-edit-detected 恢复为 passing。",
+          "description": "外部直接改写旧存储的 index.json 后，插件读回不一致记录且不写检测事件（L5）。新计划存储的事件日志改写检测由 state-external-edit-detected 覆盖；v0.7/L14 退役旧存储（ProjectStore/index.json）后删除本行。",
           "expectedFailure": "undetected",
           "owner": [
-            "v0.7/L6"
+            "v0.7/L14"
           ],
           "source": "plan",
           "evidence": [
@@ -1608,6 +1649,22 @@
           "state": "blocked",
           "description": "真实宿主上传越界附件被拒的 e2e 在 L10 接入（tests/e2e/**）。退出条件：上传路由场景落地并记录 release evidence，本行改为 passing。",
           "evidence": [],
+          "source": "plan"
+        },
+        {
+          "id": "attachment-store-limits",
+          "lane": "unit",
+          "env": "unit-store",
+          "state": "passing",
+          "description": "批注附件落盘层同样执行每条评论 6 个与单个 2 MB 上限；越界写入被拒绝且不落盘。",
+          "evidence": [
+            "tests/store/plan-attachments.test.mjs#attachment size and per-comment count limits are enforced"
+          ],
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "去掉落盘层的大小上限，2 MB + 1 的附件被写入磁盘。",
+            "expectedFailure": "Missing expected rejection."
+          },
           "source": "plan"
         }
       ],
