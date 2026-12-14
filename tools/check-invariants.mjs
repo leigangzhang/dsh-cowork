@@ -505,9 +505,9 @@ function indexCoverage() {
   const workflowTexts = iterFiles(root, ['.github/workflows/**']).map(([path, text]) => ({ path, text }))
   const sourceFiles = Object.fromEntries(SOURCE_MAP_READMES.map((readme) => {
     const dir = dirname(readme)
-    const files = iterFiles(root, [`${dir}/**/*.ts`])
+    const files = iterFiles(root, [`${dir}/**`])
       .map(([path]) => path)
-      .filter((path) => !path.endsWith('.test.ts'))
+      .filter((path) => path.endsWith('.ts') && !path.endsWith('.test.ts'))
     return [dir, files]
   }))
   return {

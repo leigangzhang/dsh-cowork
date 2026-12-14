@@ -35,7 +35,7 @@ This directory adapts DSH host facilities for the domain layer: sessions, worksp
 | [topic-events.ts](topic-events.ts) | Topic lifecycle driven by the host session event stream. |
 | [wait-ports.ts](wait-ports.ts) | One finished `gh` invocation; a non-zero exit is still a value. |
 | [workspace-repair.ts](workspace-repair.ts) | Startup repair for a lost Cowork workspace record. |
-| [tool-model.ts](tool-model.ts), [presets.ts](presets.ts), [capabilities.ts](capabilities.ts), [tool-runtime.ts](tool-runtime.ts) | The tool-facing model, presets, capabilities, and shared tool runtime owned by the tool-surface work. |
+| [tool-model.ts](tool-model.ts), [presets.ts](presets.ts), [capabilities.ts](capabilities.ts), [tool-runtime.ts](tool-runtime.ts), [tool-access.ts](tool-access.ts), [tool-visibility.ts](tool-visibility.ts), [plan-tools.ts](plan-tools.ts) | Tool-surface files owned by the L8 work: model, presets, capabilities, shared runtime, admission, visibility, and the plan tool bridge. |
 
 ## Entry points
 
