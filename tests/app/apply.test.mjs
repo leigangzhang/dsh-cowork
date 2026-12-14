@@ -416,6 +416,7 @@ test('apply registers the business surface and dispose releases every effect', a
       'dsh-cowork: notice dispatcher',
       'dsh-cowork: project memory prompt',
       'dsh-cowork: project status prompt',
+      'dsh-cowork: role tool visibility',
       'dsh-cowork: topic lifecycle events',
       'dsh-cowork: workspace repair',
       ...PANEL_PATHS.map((path) => `dsh-cowork: panel route ${path}`),

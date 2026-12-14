@@ -33,7 +33,7 @@ import {
   repeatedTopicReport,
   topicReportedActivity,
 } from '../store/activity.js'
-import { CAPABILITIES, activeStatements } from '../platform/capabilities.js'
+import { CAPABILITIES, activeStatements, nextStepText } from '../platform/capabilities.js'
 import type { Capabilities, CapabilityStatement } from '../platform/capabilities.js'
 import { buildHandoffRecord, validateHandoff } from '../domains/topic/handoff.js'
 import { noticeSummaries } from '../domains/notices/notices.js'
@@ -558,6 +558,7 @@ async function handoff(args: Record<string, unknown>, exec: unknown, deps: Cowor
       record,
       topic: topicView(updated),
       ...recorded,
+      next: nextStepText('report'),
     }))
   } catch (error) {
     return toJson(mapError(error))
@@ -609,7 +610,13 @@ async function reportTopic(args: Record<string, unknown>, exec: unknown, deps: C
     }
     const event = topicReportedActivity(updated, { summary, kind }, now)
     const recorded = await recordTopicReport(opened.opened, previous, event, now, deps)
-    return toJson(success({ topic: topicView(updated), summary: truncateText(summary, 200), kind, ...recorded }))
+    return toJson(success({
+      topic: topicView(updated),
+      summary: truncateText(summary, 200),
+      kind,
+      ...recorded,
+      next: nextStepText('report'),
+    }))
   } catch (error) {
     return toJson(mapError(error))
   }

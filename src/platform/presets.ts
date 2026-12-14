@@ -57,6 +57,18 @@ const MASTER_STATEMENTS: readonly CapabilityStatement[] = [
     when: { noticeChannel: true },
   },
   { text: 'State topic counts, statuses, and recent activity only from the cowork:status section of your system prompt; when it is absent or unavailable, call cowork_project_status instead of guessing.' },
+  {
+    text: 'For multi-step work use the plan layer: draft a plan with cowork_plan (action propose, or action import for an existing draft), derive a planner subagent that submits it, and let the plan approval mode decide whether the user approves it or it starts automatically.',
+    when: { planTools: true },
+  },
+  {
+    text: 'Track plan work with cowork_plan (actions status and replan), and send answers, steering, or cancellation to a running task with cowork_message. Task reports go to the plan inbox; read them with cowork_plan status, not by polling sessions.',
+    when: { planTools: true },
+  },
+  {
+    text: 'Record long-lived plan decisions with cowork_plan (actions decision_propose and decision_resolve).',
+    when: { planTools: true },
+  },
   { text: 'Answer in the language the user writes in. Be brief and state which topic you routed to and why.' },
 ]
 
@@ -73,13 +85,24 @@ const TOPIC_STATEMENTS: readonly CapabilityStatement[] = [
   { text: 'Request an independent review yourself with cowork_review_request when the work is ready: pass the scope, the commits, and the evidence you actually ran.' },
   {
     text: 'Report intermediate progress with cowork_topic_report (kind progress) so the user sees what happened. An event is reported once, not batched.',
+    when: { planTools: false },
     reports: ['progress'],
   },
   { text: 'Record a decision that belongs to the user with cowork_decision_propose (title plus summary) before acting on it; the proposal is stored under .dsh-cowork/proposals/ and reported, not displayed on the topic page.' },
   { text: 'Ask for permission with cowork_authorization_request (summary) when you need the user to authorize something; it blocks the topic and returns the requestId the decision route uses. A topic has at most one pending authorization, so wait for the user instead of requesting another.' },
   {
     text: 'When the work is finished or blocked you must call cowork_handoff with status blocked or done, a summary, and the verification you actually ran; do not also call cowork_topic_report for the same event. A session that stops without a handoff has not finished.',
+    when: { planTools: false },
     reports: ['done', 'blocked'],
+  },
+  {
+    text: 'For plan tasks, report progress, blockers, questions, conflicts, done handoffs, and replan requests with cowork_task_report; kind done must include the handoff with summary, head, changed paths, commands and exit codes. One event is reported once, not batched.',
+    when: { planTools: true },
+    reports: ['progress', 'done', 'blocked'],
+  },
+  {
+    text: 'Use cowork_document to suggest edits and to reply to annotations on a document this topic owns; never edit the document file directly.',
+    when: { planTools: true },
   },
   {
     text: 'The master is not woken by your reports or handoff; do not tell the user that the master will pick the result up on its own.',
@@ -234,10 +257,16 @@ export function presetDefinitions(capabilities: Capabilities = CAPABILITIES): re
  * fails, the earlier ones are disposed before the error propagates, so a failed
  * startup never leaves a partial preset set behind.
  */
-export async function registerPresets(registry: PresetRegistryPort): Promise<Array<() => Promise<void>>> {
+export async function registerPresets(
+  registry: PresetRegistryPort,
+  planTools: boolean = CAPABILITIES.planTools,
+): Promise<Array<() => Promise<void>>> {
+  const capabilities: Capabilities = planTools === CAPABILITIES.planTools
+    ? CAPABILITIES
+    : { ...CAPABILITIES, planTools }
   const disposers: Array<() => Promise<void>> = []
   try {
-    for (const definition of presetDefinitions()) {
+    for (const definition of presetDefinitions(capabilities)) {
       disposers.push(await registry.register(definition))
     }
   } catch (error) {

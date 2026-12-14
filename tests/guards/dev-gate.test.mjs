@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import '../support/ts-hook.mjs'
-import { BUSINESS_TOOLS, BUSINESS_TOOL_ORDER, PANEL_PATHS } from '../support/public-surface.mjs'
+import { BUSINESS_TOOLS, BUSINESS_TOOL_ORDER, LEGACY_TOOL_ORDER, PANEL_PATHS } from '../support/public-surface.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +21,7 @@ const { panelProbeRequest, panelRoutePathname } = await import('../../src/dev/pa
 const { DEFAULT_ISOLATION_PROVIDER } = await import('../../src/platform/tool-runtime.ts')
 const { CLONE_ISOLATION_PROVIDER } = await import('../../src/domains/isolation/checkout.ts')
 const { OVERVIEW_PATH } = await import('../../src/panel/api-contract.ts')
+const { CAPABILITY_PROMISES } = await import('../../src/platform/capabilities.ts')
 
 const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 
@@ -36,6 +37,20 @@ const DEV_ROUTES = [
 const INDEX_BUDGET_BYTES = 30 * 1024
 
 const sorted = (values) => [...values].sort()
+
+/** The twenty-nine legacy tools when the plan switch is off. */
+const LEGACY_TOOLS = sorted(LEGACY_TOOL_ORDER)
+
+/** The existing planTools promise phrases, lower-cased for persona checks. */
+const PLAN_TOOL_PROMISES = CAPABILITY_PROMISES
+  .filter((promise) => promise.capability === 'planTools')
+  .flatMap((promise) => promise.phrases.map((phrase) => phrase.toLowerCase()))
+
+/** The rendered persona text of one registered preset. */
+function personaOf(host, presetId) {
+  const preset = host.presets.find((entry) => entry.id === presetId)
+  return preset.plugins.find((row) => row.id === 'persona').config.prefix
+}
 
 /** A config shaped like the parsed `Config`; `apply` reads the fields directly. */
 function config(enableDevRoutes, superAgent = false) {
@@ -195,7 +210,8 @@ test('Config defaults pin the M10 isolation and reviewer settings', () => {
   const normalized = normalizeConfig({})
   assert.deepEqual(normalized.isolation, { provider: 'clone' })
   assert.deepEqual(normalized.reviewer, { reclaim: 'after-verdict' })
-  assert.equal(BUSINESS_TOOL_ORDER.length, 29)
+  assert.equal(BUSINESS_TOOL_ORDER.length, 34)
+  assert.equal(LEGACY_TOOL_ORDER.length, 29)
 })
 
 test('CONFIG_DEFAULTS is the one defaults table behind both readers', () => {
@@ -227,13 +243,13 @@ test('apply refuses an unsupported reviewer reclaim value at startup', () => {
   assert.deepEqual(host.effects, [])
 })
 
-test('the business surface registers exactly twenty-two tools in the documented order', async () => {
+test('the business surface registers the twenty-nine legacy tools in the documented order', async () => {
   const host = fakeHost()
   apply(host.ctx, config(false))
   await settle()
 
-  assert.deepEqual(host.tools.map((tool) => tool.name), BUSINESS_TOOL_ORDER)
-  assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
+  assert.deepEqual(host.tools.map((tool) => tool.name), LEGACY_TOOL_ORDER)
+  assert.deepEqual(toolNames(host), LEGACY_TOOLS)
 })
 
 test('cowork_handoff accepts exactly blocked and done (KI-25)', async () => {
@@ -268,8 +284,8 @@ test('enableDevRoutes=false keeps the business surface and registers no dev surf
   assert.deepEqual(host.routes, [])
   assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
 
-  // Exactly the twenty-two business tools: the retired probe tool is absent.
-  assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
+  // Exactly the twenty-nine legacy business tools: the retired probe tool is absent.
+  assert.deepEqual(toolNames(host), LEGACY_TOOLS)
 
   // The business topic lifecycle listener and the memory prompt's
   // agent/created listener are attached; no dev feed exists.
@@ -321,7 +337,7 @@ test('enableDevRoutes=true adds only the loopback health route', async () => {
   // Panel API, business tools, and business presets are untouched by the gate:
   // the retired M0 probe tool and preset stay gone.
   assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
-  assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
+  assert.deepEqual(toolNames(host), LEGACY_TOOLS)
   assert.deepEqual(presetIds(host), sorted(BUSINESS_PRESETS))
   assert.equal(host.tools.some((tool) => tool.name === 'cowork_probe'), false)
   assert.equal(host.presets.some((preset) => preset.id === 'cowork-probe'), false)
@@ -445,7 +461,7 @@ test('superAgent off registers no plan runtime listener, timer, tool or route', 
     assert.equal(host.intervals.length, 0)
     assert.equal(sessionListeners(host).length, 2)
     assert.equal(host.effects.some((entry) => entry.label === 'dsh-cowork: plan runtime'), false)
-    assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
+    assert.deepEqual(toolNames(host), LEGACY_TOOLS)
     assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
     assert.deepEqual(host.routes, [])
     await disposeAll(host)
@@ -472,6 +488,10 @@ test('superAgent on mounts the plan runtime as an owned effect and disposal leav
     assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
     assert.deepEqual(host.routes, [])
     assert.deepEqual(presetIds(host), sorted(BUSINESS_PRESETS))
+    for (const id of ['cowork-master', 'cowork-topic']) {
+      const persona = personaOf(host, id).toLowerCase()
+      assert.ok(PLAN_TOOL_PROMISES.some((phrase) => persona.includes(phrase)), `${id} advertises the mounted plan tools`)
+    }
 
     await disposeAll(host)
     assert.equal(host.provided.has('coworkPlanRuntime'), false)
@@ -482,7 +502,7 @@ test('superAgent on mounts the plan runtime as an owned effect and disposal leav
   }
 })
 
-test('superAgent on without a host interval warns and mounts nothing', async () => {
+test('superAgent on without a host interval warns and keeps the legacy surface', async () => {
   const host = fakeHost({ noTimer: true })
   const warnings = []
   host.ctx.logger.warn = (message) => warnings.push(message)
@@ -493,4 +513,11 @@ test('superAgent on without a host interval warns and mounts nothing', async () 
   assert.equal(host.effects.some((entry) => entry.label === 'dsh-cowork: plan runtime'), false)
   assert.equal(host.intervals.length, 0)
   assert.equal(sessionListeners(host).length, 2)
+  assert.deepEqual(toolNames(host), LEGACY_TOOLS)
+  for (const id of ['cowork-master', 'cowork-topic']) {
+    const persona = personaOf(host, id).toLowerCase()
+    for (const phrase of PLAN_TOOL_PROMISES) {
+      assert.equal(persona.includes(phrase), false, `${id} promises "${phrase}" without the plan tools`)
+    }
+  }
 })
