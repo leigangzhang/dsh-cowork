@@ -271,6 +271,7 @@ export function profilePatch(repoPath, options = {}) {
     '    routing:',
     `      enabled: ${routing ? 'true' : 'false'}`,
   ]
+  if (options.superAgent === true) lines.push('    superAgent: true')
   if (options.idleAfterMs !== undefined) lines.push(`    idleAfterMs: ${String(options.idleAfterMs)}`)
   if (extraEntries.length > 0) lines.push('', ...extraEntries)
   lines.push('')
@@ -278,7 +279,7 @@ export function profilePatch(repoPath, options = {}) {
 }
 
 /** Pure facts checked after the host answers; tests pin the failure shape. */
-export function hostChecks({ healthStatus, health, unauthApiStatus, expectedPlugin, expectedVersion, expectedRepoPath }) {
+export function hostChecks({ healthStatus, health, unauthApiStatus, unauthPlanApiStatus, expectedPlugin, expectedVersion, expectedRepoPath }) {
   return [
     {
       name: 'health returns 200',
@@ -304,6 +305,11 @@ export function hostChecks({ healthStatus, health, unauthApiStatus, expectedPlug
       name: 'unauthenticated panel API is refused',
       passed: unauthApiStatus === 401 || unauthApiStatus === 403,
       detail: String(unauthApiStatus),
+    },
+    {
+      name: 'unauthenticated plan API is refused',
+      passed: unauthPlanApiStatus === 401 || unauthPlanApiStatus === 403,
+      detail: String(unauthPlanApiStatus),
     },
   ]
 }
