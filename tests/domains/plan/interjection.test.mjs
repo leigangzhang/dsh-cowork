@@ -6,7 +6,7 @@ import '../../support/ts-hook.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { activityEntries, EMPTY_DOCUMENTS } = await import('../../fixtures/plan-activity.mjs')
+const { activityEntries, EMPTY_DOCUMENTS } = await import('../../../src/domains/document/index.ts')
 const { createMemoryPorts } = await import('../../fixtures/plan-memory.mjs')
 const { createInterjections, createPlanStore, handleCoworkPlan, InterjectionError } = await import('../../../src/domains/plan/index.ts')
 

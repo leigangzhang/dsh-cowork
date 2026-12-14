@@ -94,7 +94,7 @@ function lineBudgetProblems(entries, limit) {
  * Declared package import surfaces: the protocol package is consumed only
  * through its own `index.ts`, so that file is an entry, not a hidden barrel.
  */
-const PACKAGE_ENTRIES = new Set(['src/protocol/index.ts', 'src/domains/plan/index.ts'])
+const PACKAGE_ENTRIES = new Set(['src/protocol/index.ts', 'src/domains/plan/index.ts', 'src/domains/document/index.ts'])
 
 /** Nested host `index.ts` files: the public entry is `src/index.ts` and only it, plus a declared package entry. */
 function hostEntryBarrels(files) {
@@ -139,6 +139,7 @@ test('the budget helpers reject synthetic overruns', () => {
   assert.equal(lineBudgetProblems([{ file: 'tests/over.test.mjs', lines: TEST_FILE_MAX_LINES + 1 }], TEST_FILE_MAX_LINES).length, 1)
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/client/index.tsx']), [])
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/protocol/index.ts']), [])
+  assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/domains/document/index.ts']), [])
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/feature/index.ts']), ['src/feature/index.ts'])
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/protocol/feature/index.ts']), ['src/protocol/feature/index.ts'])
 })

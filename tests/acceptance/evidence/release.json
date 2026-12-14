@@ -1867,6 +1867,102 @@
         "passed": true,
         "evidence": "tests/acceptance/negative/watch-sleep-excluded.test.mjs exited 0 and printed the fragment"
       }
+    },
+    {
+      "id": "doc-suggestion-stale",
+      "invariant": "INV-DOC-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/document/document.test.mjs#工作项命令：用户改版；版本不对或内容没变被拒；重叠的待处理建议失效"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "stale",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/doc-suggestion-stale.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "doc-suggestion-anchor",
+      "invariant": "INV-DOC-1",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/document/document.test.mjs#工作项命令：提建议的拒绝条件"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "anchor_not_found",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/doc-suggestion-anchor.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "doc-attachment-limits",
+      "invariant": "INV-DOC-2",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/document/document-attachments.test.mjs#批注附件：超个数、超大小、地址不接受都拒绝"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "Missing expected rejection.",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/doc-attachment-limits.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "doc-attachment-ids",
+      "invariant": "INV-DOC-2",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/document/document-attachments.test.mjs#批注附件：有附件时正文可以为空，attachmentId 按评论编号"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "C-1",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/doc-attachment-ids.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "input-delivery-timeout",
+      "invariant": "INV-DOC-3",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/document/delivery.test.mjs#投递生命周期：到期未终结的转成 timeout，边界时刻算超时，已终结的不动"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "failed",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/input-delivery-timeout.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "input-delivery-retryable",
+      "invariant": "INV-DOC-3",
+      "lane": "unit",
+      "env": "unit-store",
+      "status": "passing",
+      "evidence": [
+        "tests/domains/document/delivery.test.mjs#投递生命周期：可重试的失败回到 queued，次数与截止时间更新；不可重试与次数用尽抛错"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "Missing expected exception.",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/input-delivery-retryable.test.mjs exited 0 and printed the fragment"
+      }
     }
   ],
   "reproductions": [
@@ -2214,7 +2310,7 @@
     "invariants": {
       "holds": 4,
       "violated": 7,
-      "unverified": 5
+      "unverified": 8
     },
     "bySeverity": {
       "critical": {
@@ -2225,12 +2321,12 @@
       "high": {
         "holds": 1,
         "violated": 4,
-        "unverified": 4
+        "unverified": 6
       },
       "medium": {
         "holds": 1,
         "violated": 1,
-        "unverified": 0
+        "unverified": 1
       },
       "low": {
         "holds": 2,
