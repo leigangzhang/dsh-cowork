@@ -62,6 +62,39 @@ function isPureLeaf(file) {
   return PURE_LEAVES.has(file) || PURE_LEAF_DIRECTORIES.some((directory) => file.startsWith(directory))
 }
 
+/**
+ * Domain modules whose browser-used pure helpers the client half imports:
+ * plan data/layout reading (`plan-observe.ts`) and effective run params
+ * (`run-params.ts`). The list is exact so no other domain implementation can
+ * enter the browser graph; the purity rule below keeps these two free of host
+ * and storage imports.
+ */
+const CLIENT_SHARED_PURE_MODULES = new Set([
+  'src/domains/plan/plan-observe.ts',
+  'src/domains/plan/run-params.ts',
+])
+
+/** Whether one source file may enter the browser graph: a client module, a contract, or an exact shared pure module. */
+function isClientAllowedImport(file) {
+  return isContractModule(file) || CLIENT_SHARED_PURE_MODULES.has(file)
+}
+
+/** Pure modules reachable from the shared exceptions (error classes carry no imports). */
+const CLIENT_SHARED_PURE_DEPS = new Set(['src/domains/plan/errors.ts'])
+
+/** Problems where a shared pure domain module reaches outside pure leaves or imports a host package. */
+function clientSharedPureProblems(graph, texts) {
+  const problems = []
+  for (const file of CLIENT_SHARED_PURE_MODULES) {
+    for (const spec of bareSpecifiers(texts.get(file) ?? '')) problems.push(`${file} imports ${spec}`)
+    for (const dep of graph.get(file) ?? []) {
+      if (isPureLeaf(dep) || CLIENT_SHARED_PURE_MODULES.has(dep) || CLIENT_SHARED_PURE_DEPS.has(dep)) continue
+      problems.push(`${file} imports ${dep}`)
+    }
+  }
+  return problems
+}
+
 /** The only entry module and the only composition root. */
 const ENTRY = 'src/index.ts'
 const APP_DIR = 'src/app/'
@@ -225,7 +258,7 @@ function entrySinkProblems(graph, entry = ENTRY) {
  * `allowed` is a predicate so the shared-contract set can be registered by
  * exact file and by directory.
  */
-function clientBoundaryProblems(graph, allowed = isContractModule) {
+function clientBoundaryProblems(graph, allowed = isClientAllowedImport) {
   const problems = []
   for (const [file, deps] of graph) {
     if (!file.startsWith('src/client/')) continue
@@ -460,10 +493,44 @@ test('the host entry is a sink and only the assembly imports the tool modules', 
 
 test('the browser half imports only client modules and shared contracts', () => {
   assert.deepEqual(clientBoundaryProblems(graph), [])
+  assert.deepEqual(clientSharedPureProblems(runtimeGraph, texts), [])
   const bad = new Map([
     ['src/client/api.ts', new Set(['src/client/model.ts', 'src/store/project-store.ts', 'src/panel/api-contract.ts'])],
   ])
   assert.ok(clientBoundaryProblems(bad).some((problem) => problem.includes('src/store/project-store.ts')))
+
+  // Negative control: the shared exception is exact to the two plan pure
+  // modules; another plan module (even pure errors or the store) is rejected.
+  const unlisted = new Map([
+    ['src/client/plan/plan-data.ts', new Set(['src/domains/plan/plan-store.ts', 'src/domains/plan/errors.ts'])],
+  ])
+  const unlistedProblems = clientBoundaryProblems(unlisted)
+  assert.ok(unlistedProblems.some((problem) => problem.includes('src/domains/plan/plan-store.ts')))
+  assert.ok(unlistedProblems.some((problem) => problem.includes('src/domains/plan/errors.ts')))
+
+  // The two registered modules stay allowed with client and contract imports.
+  const shared = new Map([
+    ['src/client/plan/plan-data.ts', new Set([
+      'src/domains/plan/plan-observe.ts',
+      'src/domains/plan/run-params.ts',
+      'src/panel/plan-contract.ts',
+      'src/client/api.ts',
+    ])],
+  ])
+  assert.deepEqual(clientBoundaryProblems(shared), [])
+
+  // Negative control for the purity rule: a shared module that reaches the
+  // plan store or a host package is rejected even though the client edge is allowed.
+  const impure = new Map([
+    ['src/client/plan/plan-data.ts', new Set(['src/domains/plan/run-params.ts'])],
+    ['src/domains/plan/run-params.ts', new Set(['src/domains/plan/plan-store.ts'])],
+  ])
+  const impureTexts = new Map([
+    ['src/domains/plan/run-params.ts', "import { readFileSync } from 'node:fs'\n"],
+  ])
+  const purityProblems = clientSharedPureProblems(impure, impureTexts)
+  assert.ok(purityProblems.some((problem) => problem.includes('src/domains/plan/plan-store.ts')))
+  assert.ok(purityProblems.some((problem) => problem.includes('node:fs')))
 })
 
 test('contract modules do not import host runtime modules', () => {

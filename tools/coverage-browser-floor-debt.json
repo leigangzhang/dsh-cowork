@@ -1,4 +1,68 @@
 {
   "formatVersion": 1,
-  "entries": []
+  "entries": [
+    {
+      "file": "src/client/plan/plan-dag.tsx",
+      "key": "lineCoverage",
+      "floor": 98.83,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: relative-time buckets, Feature-less lane fallback, topic context text, merge-queue detail and the empty-plan DAG",
+      "reason": "The browser plan fixture seeds a live 16-minute host event window, valid plans whose Features always resolve, host sessions without contextTokens, no merge_ready queue and no zero-task plan; the visual component specs cover the empty and summary states, while the real-host lane cannot produce these states without a deterministic clock and merge-queue fixture.",
+      "exitWhen": "tests/browser/fixtures.mjs seeds older timestamps, a topic with contextTokens, a merge_ready task and a zero-task plan (or exposes a deterministic plan clock), then re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/plan/plan-dag.tsx",
+      "key": "functionCoverage",
+      "floor": 96.9,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: merge-queue and empty-plan handlers not reached by the seeded plan fixture",
+      "reason": "The same host/fixture boundary leaves the merge-queue detail handler and the zero-task DAG renderer unexecuted; no valid seeded plan produces those states through the real host routes.",
+      "exitWhen": "the browser fixture drives a merge_ready queue and a zero-task plan and re-measures these handlers."
+    },
+    {
+      "file": "src/client/plan/plan-gantt.tsx",
+      "key": "lineCoverage",
+      "floor": 96.27,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: merge-queue/conflict/merge_ready/cancelled bars and >6h day-scale windows",
+      "reason": "The browser plan fixture has a 16-minute layout window, no merge_ready or conflict-priority tasks, no cancelled gantt row and no Feature-less rows (plan validation rejects them); those notes and tick/window branches need host orchestration states the scripted browser lane does not drive.",
+      "exitWhen": "the browser fixture seeds merge_ready/conflict/cancelled rows and a >6h plan window, drives them in the real host lane, and re-measures."
+    },
+    {
+      "file": "src/client/plan/plan-gantt.tsx",
+      "key": "functionCoverage",
+      "floor": 98.48,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: merge-queue/conflict helper functions and note variants",
+      "reason": "The merge-queue ahead/conflict helpers and cancelled/merge_ready note variants are only called for task states the current browser fixture does not seed.",
+      "exitWhen": "the browser fixture seeds merge_ready, conflict and cancelled tasks and drives those rows, then re-measures."
+    },
+    {
+      "file": "src/client/plan/plan-list.tsx",
+      "key": "lineCoverage",
+      "floor": 96.57,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: multi-hour/day relative time, model-tone statuses, topic context percent, pending focus navigation and empty plan list",
+      "reason": "The seeded plan window is 16 minutes, its statuses cover done/pending/blocked/suspect/running/cancelled (not reported/in_review), host sessions expose no contextTokens, focusTaskId navigation belongs to L11b/L12a, and plan validation never imports a zero-task plan; those list branches cannot run in the current real-host lane.",
+      "exitWhen": "when the browser fixture seeds reported/in_review tasks, older timestamps, a context-bearing topic and a zero-task plan, or L11b/L12a wires focus navigation, re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/plan/plan-list.tsx",
+      "key": "functionCoverage",
+      "floor": 98.39,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: feature-less group fallback and focus-navigation effect",
+      "reason": "The fallback group renderer needs a task whose Feature is absent (rejected by plan validation) and the focus effect needs focusTaskId/focusNonce navigation that only L11b/L12a wires.",
+      "exitWhen": "plan validation allows such a projection or L11b/L12a wires focus navigation; re-measure then."
+    },
+    {
+      "file": "src/client/plan/plan-observe-bar.tsx",
+      "key": "lineCoverage",
+      "floor": 97.5,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: empty timeline fallback, token-budget/zero-token branch, approval-age tile and fallback topic-title lookup",
+      "reason": "The seeded plan has Features and timeline lanes, null token budget with positive estimates, no runtime approval age, and runtime topics as the only source of topic titles; the fallback branches need a budgeted plan, an empty plan/timeline, a pending-approval host session, or an unreachable title miss.",
+      "exitWhen": "the browser fixture seeds a token-budgeted plan, an empty timeline/plan, and a host session with a pending approval; re-measure then."
+    }
+  ]
 }

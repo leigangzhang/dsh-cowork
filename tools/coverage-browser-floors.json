@@ -30,19 +30,19 @@
       "functionCoverage": 97.37
     },
     "src/client/plan/plan-dag.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 100
+      "lineCoverage": 98.83,
+      "functionCoverage": 96.9
     },
     "src/client/plan/plan-gantt.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 100
+      "lineCoverage": 96.27,
+      "functionCoverage": 98.48
     },
     "src/client/plan/plan-list.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 100
+      "lineCoverage": 96.57,
+      "functionCoverage": 98.39
     },
     "src/client/plan/plan-observe-bar.tsx": {
-      "lineCoverage": 100,
+      "lineCoverage": 97.5,
       "functionCoverage": 100
     },
     "src/client/plan/plan-panel.tsx": {
