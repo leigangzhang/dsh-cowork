@@ -423,6 +423,21 @@ const MUTATIONS = {
       to: '    if (false) {',
     }],
   },
+  'tools-by-role': {
+    description: 'Reviewer tool trimming is disabled and the subagent admission branch lets non-plan tools through, so the reviewer sees its forbidden tools and a subagent is admitted everywhere.',
+    sites: [
+      {
+        file: 'src/platform/tool-visibility.ts',
+        from: "    if (role === 'reviewer' && (REVIEWER_FORBIDDEN_TOOLS as readonly string[]).includes(name)) denied.add(name)",
+        to: "    if (role === 'reviewer' && false && (REVIEWER_FORBIDDEN_TOOLS as readonly string[]).includes(name)) denied.add(name)",
+      },
+      {
+        file: 'src/platform/tool-access.ts',
+        from: '  if (!isPlanTool(name)) {\n    if (!caller.isSubagent) return null',
+        to: '  if (!isPlanTool(name)) {\n    return null',
+      },
+    ],
+  },
 }
 
 /** The catalog as JSON. */

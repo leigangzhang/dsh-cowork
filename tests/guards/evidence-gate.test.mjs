@@ -119,7 +119,7 @@ const REPORT = {
     promptVersion: { source: 'tests/acceptance/transcripts/snapshots.json', preset: 'cowork-master', sha256: 'e'.repeat(64) },
     // Mirrors the current TOOL_SCHEMA_BUDGET_BYTES; the gate only requires a
     // positive integer, so the fixture stays a frozen sample of the live section.
-    toolVersion: { source: 'tests/guards/tool-schema-budget.test.mjs', schemaBudgetBytes: 21433 },
+    toolVersion: { source: 'tests/guards/tool-schema-budget.test.mjs', schemaBudgetBytes: 27083 },
     trials: 1,
     passedTrials: 1,
     passRate: 1,
