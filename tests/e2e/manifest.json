@@ -429,6 +429,48 @@
       "covers": [
         "tool:cowork_route"
       ]
+    },
+    {
+      "id": "plan-roundtrip",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "The real host drives the plan layer behind Config.superAgent from an imported plan through dispatch, a topic clone commit, the done handoff, a passing review, and an expected-head merge to main.",
+      "covers": [
+        "tool:cowork_project_init",
+        "preset:cowork-master",
+        "preset:cowork-topic"
+      ]
+    },
+    {
+      "id": "plan-restart",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "A running plan assignment, its task branches, and the cold topic session survive a real host restart; the first wake-grace tick after the restart does not read the cold session as a silent idle or alert.",
+      "covers": [
+        "tool:cowork_project_init",
+        "preset:cowork-master",
+        "preset:cowork-topic"
+      ]
+    },
+    {
+      "id": "plan-approval-alert",
+      "mode": "keyless",
+      "env": "default",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "A topic session waiting on a real host bash approval becomes an inbox alert after the approval grace line, without changing the running task state.",
+      "covers": [
+        "tool:cowork_project_init",
+        "preset:cowork-master",
+        "preset:cowork-topic"
+      ]
     }
   ]
 }
