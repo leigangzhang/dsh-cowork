@@ -33,6 +33,9 @@ type PanelTab = (typeof PANEL_TABS)[number]
 /** Host remounts remember the last tab here. */
 let rememberedTab: PanelTabId = 'plan'
 
+/** The last navigation request a mounted shell consumed, so a remount does not replay it. */
+let consumedNavigationNonce = 0
+
 interface FocusTask {
   readonly taskId: string
   readonly nonce: number
@@ -97,6 +100,8 @@ export function PlanShell({ sessionId, initialSnapshot }: PlanShellProps): React
   }, [])
 
   useEffect(() => {
+    if (navigation.nonce <= consumedNavigationNonce) return
+    consumedNavigationNonce = navigation.nonce
     const target = navigationTarget(navigation)
     if (target === null) return
     showTab(target)

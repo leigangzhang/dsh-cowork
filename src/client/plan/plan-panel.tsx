@@ -40,19 +40,17 @@ type PanelPhase =
     readonly now: string
   }
 
-const NOOP = (): void => {}
-
 export interface PlanPanelProps {
   readonly sessionId: string
   /** The snapshot the switch already read while feature-detecting the routes. */
   readonly initialSnapshot: PanelSnapshot
   /** Task to select in the plan views when navigating from a topic row. */
-  readonly focusTaskId?: string | null
-  readonly focusNonce?: number
+  readonly focusTaskId: string | null
+  readonly focusNonce: number
   /** Bumped by the header icon or project memory to open the run-params dialog. */
-  readonly runParamsOpen?: number
-  readonly onRunParamsOpen?: () => void
-  readonly onRunParamsHandled?: () => void
+  readonly runParamsOpen: number
+  readonly onRunParamsOpen: () => void
+  readonly onRunParamsHandled: () => void
 }
 
 /** Resolve runtime and timeline; both are optional enrichment for the projection. */
@@ -73,11 +71,11 @@ async function loadEnrichment(
 export function PlanPanel({
   sessionId,
   initialSnapshot,
-  focusTaskId = null,
-  focusNonce = 0,
-  runParamsOpen = 0,
-  onRunParamsOpen = NOOP,
-  onRunParamsHandled = NOOP,
+  focusTaskId,
+  focusNonce,
+  runParamsOpen,
+  onRunParamsOpen,
+  onRunParamsHandled,
 }: PlanPanelProps): ReactElement {
   const [state, setState] = useState<PanelPhase>({
     phase: 'ready',
