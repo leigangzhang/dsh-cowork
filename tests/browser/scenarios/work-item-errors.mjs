@@ -76,11 +76,14 @@ async function scenarioSystemReply(page) {
     assert.match(await reply.innerText(), /这条批注没有送达主题会话：批注不存在/)
     assert.equal(await thread.getByTestId('cwi-dispatch-retry').isVisible(), true)
   } finally {
+    // Keep the injection installed until the viewer is closed: closing cancels
+    // any in-flight detail refresh, and unrouting first leaves its handler to
+    // fulfil a request Playwright already dropped.
+    await page.getByTestId('cwi-back').click()
+    await page.getByTestId('cwi-viewer').waitFor({ state: 'detached', timeout: 10_000 })
     await page.unroute('**/api/cowork.artifact.detail*')
+    await backToTopicTab(page)
   }
-  await page.getByTestId('cwi-back').click()
-  await page.getByTestId('cwi-viewer').waitFor({ state: 'detached', timeout: 10_000 })
-  await backToTopicTab(page)
 }
 
 /** Run the failure journeys in the shared seeded project. */
