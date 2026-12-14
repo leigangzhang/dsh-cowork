@@ -29,6 +29,11 @@ import { runPlanOffLegacy } from './scenarios/plan-off-legacy.mjs'
 import { runPlanPanel } from './scenarios/plan-panel.mjs'
 import { runPlanPatch } from './scenarios/plan-patch.mjs'
 import { runPlanEmpty } from './scenarios/plan-empty.mjs'
+import { runTopicTopics } from './scenarios/topic-topics.mjs'
+import { runTopicInbox } from './scenarios/topic-inbox.mjs'
+import { runTopicMemory } from './scenarios/topic-memory.mjs'
+import { runTopicActivity } from './scenarios/topic-activity.mjs'
+import { runTopicEmpty } from './scenarios/topic-empty.mjs'
 
 export { engageSession } from './scenarios/shared.mjs'
 
@@ -50,4 +55,9 @@ export const BROWSER_SCENARIO_RUNNERS = new Map([
   ['plan-panel', runPlanPanel],
   ['plan-patch', runPlanPatch],
   ['plan-empty', runPlanEmpty],
+  ['topic-topics', runTopicTopics],
+  ['topic-inbox', runTopicInbox],
+  ['topic-memory', runTopicMemory],
+  ['topic-activity', runTopicActivity],
+  ['topic-empty', runTopicEmpty],
 ])

@@ -250,6 +250,107 @@
       ]
     },
     {
+      "id": "topic-topics",
+      "module": "tests/browser/scenarios/topic-topics.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN",
+        "J-PANEL"
+      ],
+      "summary": "With superAgent on the topics tab groups runtime topics by blocked/running/idle/resolved, keeps the inbox inline with no legacy surfaces, filters the inbox to one topic through the funnel and focuses a plan task from a session-less row.",
+      "covers": [
+        "superagent:on",
+        "topics:groups",
+        "topics:row-state",
+        "topics:filter",
+        "topics:plan-jump",
+        "route:/api/cowork/runtime GET",
+        "route:/api/cowork/notifications GET"
+      ]
+    },
+    {
+      "id": "topic-inbox",
+      "module": "tests/browser/scenarios/topic-inbox.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN",
+        "J-INBOX"
+      ],
+      "summary": "The topics page inline inbox expands pending cards, gates the reply action on a note, mixes notifications after the pending cards, keeps a failed write with a Chinese receipt, and retries the resolve through the real host route.",
+      "covers": [
+        "inbox:inline",
+        "inbox:notes",
+        "inbox:notifications-mixed",
+        "route:/api/cowork/inbox/:itemId/resolve POST",
+        "error:inbox-resolve",
+        "retry:inbox-resolve"
+      ]
+    },
+    {
+      "id": "topic-memory",
+      "module": "tests/browser/scenarios/topic-memory.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "The project-memory tab shows rules, decisions, conventions, plan summaries and run-param change records; run-params defaults reject an invalid value in Chinese, persist through the real route and surface the new change record.",
+      "covers": [
+        "memory:rules",
+        "memory:decisions",
+        "memory:conventions",
+        "memory:plan-summary",
+        "memory:changes",
+        "route:/api/cowork/memory GET",
+        "route:/api/cowork/studio GET",
+        "route:/api/cowork/run-params/defaults POST",
+        "error:run-params",
+        "runparams:project-defaults"
+      ]
+    },
+    {
+      "id": "topic-activity",
+      "module": "tests/browser/scenarios/topic-activity.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "The activity stream shows the recent seven rows, expands older rows into today/yesterday groups, filters categories, follows plan and inbox links, and retries a failed interjection revoke into the revoked row.",
+      "covers": [
+        "activity:days",
+        "activity:pagination",
+        "activity:filter",
+        "activity:links",
+        "activity:revoke",
+        "route:/api/cowork/activity GET",
+        "route:/api/cowork/interjections/:id/revoke POST",
+        "error:revoke"
+      ]
+    },
+    {
+      "id": "topic-empty",
+      "module": "tests/browser/scenarios/topic-empty.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "Empty topics, memory and activity routes render their Chinese empty states inside the panel tabs.",
+      "covers": [
+        "topics:empty",
+        "memory:empty",
+        "activity:empty"
+      ]
+    },
+    {
       "id": "plan-patch",
       "module": "tests/browser/scenarios/plan-patch.mjs",
       "phase": "before-reload",

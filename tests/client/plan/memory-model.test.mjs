@@ -262,3 +262,8 @@ test('add-rule helpers', () => {
   assert.equal(hasAddRule(() => true), true)
   assert.equal(hasAddRule(undefined), false)
 })
+
+test('latest policies revision across plans', () => {
+  assert.equal(latestPoliciesRev([]), 0)
+  assert.equal(latestPoliciesRev([{ policiesRev: 2 }, { policiesRev: 5 }, { policiesRev: 1 }]), 5)
+})

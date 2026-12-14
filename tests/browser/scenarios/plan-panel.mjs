@@ -3,6 +3,16 @@ import assert from 'node:assert/strict'
 import { check } from '../support/checks.mjs'
 import { BROWSER_PLAN, assertNoLegacyPanelSurface, ensurePlanPanel, waitForPlanViews } from './plan-shared.mjs'
 
+
+/** The plan inbox links now switch the shell to the topics tab; return to the plan views. */
+async function expectInboxNavigation(page, cardId) {
+  await page.getByTestId('panel-tab-topics').waitFor({ timeout: 10_000 })
+  await page.getByTestId('topics-inbox').waitFor({ timeout: 15_000 })
+  if (cardId !== undefined) await page.getByTestId(`topics-inbox-card-${cardId}`).waitFor({ timeout: 15_000 })
+  await page.getByTestId('panel-tab-plan').click()
+  await page.getByTestId('plan-views').waitFor({ timeout: 15_000 })
+}
+
 async function waitForDagIdle(page) {
   await page.locator('[data-testid="dag-summary"], [data-testid="dag-detail-empty"]').first().waitFor({ timeout: 10_000 })
 }
@@ -36,7 +46,7 @@ async function scenarioDagAndObserve(page) {
   await page.getByTestId('dag-detail').waitFor()
   assert.match(await page.getByTestId('dag-detail').innerText(), /T1/)
   await page.getByTestId('dag-open-inbox').click()
-  await page.getByTestId('plan-views').waitFor()
+  await expectInboxNavigation(page, BROWSER_PLAN.blockerInbox)
 
   await page.getByTestId('dag-node-T2').click()
   await page.getByTestId('dag-detail').waitFor()
@@ -97,6 +107,8 @@ async function scenarioListView(page) {
   await page.getByTestId('plan-list-detail-T4').waitFor()
   await page.getByTestId('plan-list-expand-T4').click()
   await page.getByTestId('plan-open-inbox-T1').click()
+  await expectInboxNavigation(page, BROWSER_PLAN.blockerInbox)
+  await page.getByTestId('plan-list').waitFor()
   await page.getByTestId('plan-open-document-T4').click()
   await page.getByTestId('plan-list-group-mode').click()
   await page.getByTestId('plan-list-flat').waitFor()
@@ -122,7 +134,7 @@ async function scenarioGanttView(page) {
   await page.getByTestId('gantt-fit').click()
   await page.getByTestId('gantt-fit').click()
   await page.getByTestId('gantt-note-T1').click()
-  await page.getByTestId('plan-views').waitFor()
+  await expectInboxNavigation(page, BROWSER_PLAN.blockerInbox)
   await page.getByTestId('plan-view-tab-dag').click()
   await page.getByTestId('plan-dag').waitFor()
   await page.getByTestId('plan-view-tab-list').click()
@@ -136,6 +148,7 @@ async function scenarioOverview(page) {
   await page.waitForFunction(() => document.querySelector('[data-testid="plan-views"]')?.getAttribute('data-overview') === 'true', null, { timeout: 5_000 })
   await page.getByTestId('dag-summary').waitFor({ timeout: 5_000 })
   await page.getByTestId('dag-open-session').click()
+  await expectInboxNavigation(page)
   await page.getByTestId('dag-open-document').click()
   await page.getByTestId('dag-node-T8').click()
   await page.getByTestId('dag-detail').waitFor()

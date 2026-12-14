@@ -267,7 +267,7 @@ export function createAppState() {
   snapshot.projectRunParams = {}
   snapshot.plans[0].policies = [snapshot.plans[0].policies[0], clone(SUBAGENT_POLICY)]
   snapshot.plans[0].policiesRev = 2
-  snapshot.plans[0].runParams = { maxActiveTopics: 2 }
+  snapshot.plans[0].runParams = { maxActiveTopics: 2, subagentModel: 'deepseek-flash' }
   return {
     snapshot,
     runtime: clone(APP_RUNTIME),
@@ -282,18 +282,21 @@ export function createAppState() {
   }
 }
 
+function invalidNumber(value, min, max) {
+  if (value === undefined) return false
+  if (typeof value !== 'number') return true
+  return value < min || value > max
+}
+
 /** Validate a run-params patch the way the domain would for the values the specs touch. */
 export function runParamIssues(patch) {
   const issues = []
-  const heartbeat = patch?.deadlines?.heartbeatMinutes
-  if (heartbeat !== undefined && (typeof heartbeat !== 'number' || heartbeat <= 0)) {
+  const deadlines = patch.deadlines ?? {}
+  if (invalidNumber(deadlines.heartbeatMinutes, 1, Number.MAX_SAFE_INTEGER)) {
     issues.push({ field: 'deadlines.heartbeatMinutes', code: 'out_of_range' })
   }
-  const maxActive = patch?.maxActiveTopics
-  if (maxActive !== undefined && (typeof maxActive !== 'number' || maxActive < 1 || maxActive > 10)) {
+  if (invalidNumber(patch.maxActiveTopics, 1, 10)) {
     issues.push({ field: 'maxActiveTopics', code: 'out_of_range' })
   }
   return issues
 }
-
-export { T0, T1, T5, T16, PROJECT_ID }

@@ -134,7 +134,7 @@ export function PlanShell({ sessionId, initialSnapshot }: PlanShellProps): React
       <PanelTabs active={active} onSelect={showTab} />
       <div className="cwl-panel-body">
         {visibleTabs.map((tab) => (
-          <TabPage key={tab.id} tab={tab} {...pageProps} />
+          <TabPage key={tab.id} tab={tab} page={pageProps} />
         ))}
       </div>
     </section>
@@ -165,7 +165,12 @@ function PanelTabs({ active, onSelect }: {
   )
 }
 
-function TabPage({ tab, ...props }: { readonly tab: PanelTab } & ShellPageProps): ReactElement {
+interface TabPageProps {
+  readonly tab: PanelTab
+  readonly page: ShellPageProps
+}
+
+function TabPage({ tab, page }: TabPageProps): ReactElement {
   const Page = PANEL_PAGES[tab.id]
   return (
     <div
@@ -173,53 +178,57 @@ function TabPage({ tab, ...props }: { readonly tab: PanelTab } & ShellPageProps)
       id={`cwl-panel-${tab.id}`}
       role="tabpanel"
       data-testid={`panel-body-${tab.id}`}
-      hidden={props.active !== tab.id}
+      hidden={page.active !== tab.id}
     >
-      <Page {...props} />
+      <Page page={page} />
     </div>
   )
 }
 
-function PlanTabPage(props: ShellPageProps): ReactElement {
+interface PageProps {
+  readonly page: ShellPageProps
+}
+
+function PlanTabPage({ page }: PageProps): ReactElement {
   return (
     <PlanPanel
-      sessionId={props.sessionId}
-      initialSnapshot={props.initialSnapshot}
-      focusTaskId={props.focusTask.taskId}
-      focusNonce={props.focusTask.nonce}
-      runParamsOpen={props.runParamsOpen}
-      onRunParamsOpen={props.onOpenRunParams}
-      onRunParamsHandled={props.onRunParamsOpenHandled}
+      sessionId={page.sessionId}
+      initialSnapshot={page.initialSnapshot}
+      focusTaskId={page.focusTask.taskId}
+      focusNonce={page.focusTask.nonce}
+      runParamsOpen={page.runParamsOpen}
+      onRunParamsOpen={page.onOpenRunParams}
+      onRunParamsHandled={page.onRunParamsOpenHandled}
     />
   )
 }
 
-function TopicsTabPage(props: ShellPageProps): ReactElement {
+function TopicsTabPage({ page }: PageProps): ReactElement {
   return (
     <TopicsPanel
-      sessionId={props.sessionId}
+      sessionId={page.sessionId}
       emptyText="还没有主题。"
-      focusInbox={props.focusInbox}
-      onSelectTask={props.onSelectTask}
+      focusInbox={page.focusInbox}
+      onSelectTask={page.onSelectTask}
     />
   )
 }
 
-function MemoryTabPage(props: ShellPageProps): ReactElement {
+function MemoryTabPage({ page }: PageProps): ReactElement {
   return (
     <MemoryPanel
-      sessionId={props.sessionId}
+      sessionId={page.sessionId}
       emptyText="项目记忆为空。"
-      onOpenRunParams={props.onOpenRunParams}
+      onOpenRunParams={page.onOpenRunParams}
     />
   )
 }
 
-function ActivityTabPage(props: ShellPageProps): ReactElement {
-  return <ActivityPanel sessionId={props.sessionId} emptyText="还没有活动。" />
+function ActivityTabPage({ page }: PageProps): ReactElement {
+  return <ActivityPanel sessionId={page.sessionId} emptyText="还没有活动。" />
 }
 
-const PANEL_PAGES: Readonly<Record<PanelTabId, (props: ShellPageProps) => ReactElement>> = {
+const PANEL_PAGES: Readonly<Record<PanelTabId, (props: PageProps) => ReactElement>> = {
   plan: PlanTabPage,
   topics: TopicsTabPage,
   memory: MemoryTabPage,

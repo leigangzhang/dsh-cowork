@@ -12,6 +12,7 @@ import type {
   PanelSnapshot,
   RuntimeView,
   Task,
+  TaskId,
   TopicGroup,
   TopicId,
   TopicView,
@@ -72,6 +73,28 @@ interface RowContext {
   readonly menuTopicId: TopicId | null
 }
 
+interface TopicOpenHandlers {
+  readonly onSelectTask?: (taskId: string) => void
+  readonly onOpenSession?: (sessionId: string, title: string) => void
+}
+
+/** Open a topic session or, without a session, focus the topic's plan task. */
+function openTopicTarget(topic: TopicView, handlers: TopicOpenHandlers): void {
+  if (topic.sessionId !== null) {
+    openTopicSession(topic.sessionId, topic.title, handlers)
+    return
+  }
+  openTopicTask(topic.currentTaskId, handlers)
+}
+
+function openTopicSession(sessionId: string, title: string, handlers: TopicOpenHandlers): void {
+  if (handlers.onOpenSession !== undefined) handlers.onOpenSession(sessionId, title)
+}
+
+function openTopicTask(taskId: TaskId | null, handlers: TopicOpenHandlers): void {
+  if (taskId !== null && handlers.onSelectTask !== undefined) handlers.onSelectTask(taskId)
+}
+
 /** Topics page body: left group list plus right inbox. */
 export function LiveTopicList(props: LiveTopicListProps): ReactElement {
   const [doneOpen, setDoneOpen] = useState(false)
@@ -90,8 +113,7 @@ export function LiveTopicList(props: LiveTopicListProps): ReactElement {
 
   const openTopic = (topic: TopicView): void => {
     setMenuTopicId(null)
-    if (topic.sessionId !== null) props.onOpenSession?.(topic.sessionId, topic.title)
-    else if (topic.currentTaskId !== null) props.onSelectTask?.(topic.currentTaskId)
+    openTopicTarget(topic, props)
   }
   const toggleFilter = (topic: TopicView): void => {
     setMenuTopicId(null)

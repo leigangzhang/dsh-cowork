@@ -1,0 +1,68 @@
+/** superAgent-on host: run-params defaults and project memory rules/decisions/conventions/summary. */
+import assert from 'node:assert/strict'
+import { check } from '../support/checks.mjs'
+import { backToPlan, openMemoryPage, openPanelTab } from './topic-shared.mjs'
+
+async function scenarioRunParamsDefaults(page) {
+  await openPanelTab(page, 'plan')
+  await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
+  await page.getByTestId('panel-run-params').click()
+  await page.getByTestId('run-params-dialog').waitFor({ timeout: 10_000 })
+  assert.equal(await page.getByTestId('run-params-lock').innerText(), '规则 policy-browser-2')
+  assert.equal(await page.getByTestId('run-params-subagentModel').isDisabled(), true)
+  await page.getByTestId('run-params-scope-project').click()
+  await page.getByTestId('run-params-deadlines.heartbeatMinutes').fill('0')
+  await page.getByTestId('run-params-save').click()
+  await page.getByTestId('run-params-error-deadlines-heartbeatMinutes').waitFor({ timeout: 10_000 })
+  assert.match(await page.getByTestId('run-params-error-deadlines-heartbeatMinutes').innerText(), /超出允许范围/)
+  await page.getByTestId('run-params-dialog').waitFor()
+
+  await page.getByTestId('run-params-deadlines.heartbeatMinutes').fill('15')
+  await page.getByTestId('run-params-watchdogTickSeconds').fill('120')
+  await page.getByTestId('run-params-save').click()
+  await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 15_000 })
+
+  await page.getByTestId('panel-run-params').click()
+  await page.getByTestId('run-params-dialog').waitFor({ timeout: 10_000 })
+  await page.getByTestId('run-params-scope-project').click()
+  assert.equal(await page.getByTestId('run-params-watchdogTickSeconds').inputValue(), '120')
+  await page.getByTestId('run-params-cancel').click()
+  await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 10_000 })
+}
+
+async function scenarioMemoryPage(page) {
+  await openMemoryPage(page)
+  await page.getByTestId('project-memory-section-rules').waitFor({ timeout: 10_000 })
+  assert.equal(await page.getByTestId('project-memory-count-rules').innerText(), '3')
+  assert.equal(await page.getByTestId('project-memory-count-decisions').innerText(), '1')
+  assert.equal(await page.getByTestId('project-memory-count-conventions').innerText(), '1')
+  assert.equal(await page.getByTestId('project-memory-count-plan-summary').innerText(), '1')
+  assert.equal(await page.getByTestId('project-memory-count-changes').innerText(), '2')
+  assert.equal(await page.getByTestId('project-memory-policies-rev').innerText(), 'policies r2')
+
+  assert.match(await page.getByTestId('project-memory-policy-policy-browser-1').innerText(), /不要改协议文档/)
+  assert.equal(await page.getByTestId('project-memory-policy-state-policy-browser-1').innerText(), '写在任务契约')
+  assert.match(await page.getByTestId('project-memory-policy-policy-browser-2').innerText(), /子代理模型固定用 deepseek-flash/)
+  assert.equal(await page.getByTestId('project-memory-policy-policy-browser-2').getAttribute('data-enforced'), 'true')
+  assert.equal(await page.getByTestId('project-memory-policy-state-policy-browser-2').innerText(), '已强制')
+  assert.match(await page.getByTestId('project-memory-runparam-rule-0').innerText(), /09:00–12:00 不开新会话/)
+
+  assert.match(await page.getByTestId('project-memory-decision-D1').innerText(), /统一收件箱/)
+  assert.match(await page.getByTestId('project-memory-decision-D1').innerText(), /提案/)
+  assert.match(await page.getByTestId('project-memory-convention-conv-browser-1').innerText(), /改动前先读契约/)
+  assert.match(await page.getByTestId('project-memory-plan-summary-plan-browser-old').innerText(), /旧计划/)
+  assert.match(await page.getByTestId('project-memory-plan-summary-plan-browser-old').innerText(), /已完成/)
+  assert.match(await page.getByTestId('project-memory-run-params-0').innerText(), /项目默认运行参数已更新/)
+  assert.equal(await page.getByTestId('project-memory').getByTestId('panel-empty').count(), 0)
+
+  await page.getByTestId('project-memory-runparam-open-0').click()
+  await page.getByTestId('run-params-dialog').waitFor({ timeout: 10_000 })
+  await page.keyboard.press('Escape')
+  await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 10_000 })
+  await backToPlan(page)
+}
+
+export async function runTopicMemory(page) {
+  await check('run-params defaults validate in Chinese and persist through the real host route', () => scenarioRunParamsDefaults(page))
+  await check('project memory shows rules, decisions, conventions, plan summary and run-param change rows', () => scenarioMemoryPage(page))
+}
