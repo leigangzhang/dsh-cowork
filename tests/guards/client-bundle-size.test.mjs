@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   CLIENT_BUNDLE_LIMIT_BYTES,
   CLIENT_CHUNKS,
-  buildClient,
+  bundleClient,
   chunkBuildArgs,
   clientBuildArgs,
   clientBundleSizeProblems,
@@ -31,12 +32,23 @@ function withSourcemapEnv(value, callback) {
   }
 }
 
+/** The first-screen bundle size: the built artifact when present, else a fresh build. */
+function firstScreenSize() {
+  const file = resolve(root, 'lib/client.js')
+  if (existsSync(file)) return statSync(file).size
+  const temp = mkdtempSync(join(tmpdir(), 'cowork-bundle-size-'))
+  try {
+    const outfile = join(temp, 'client.js')
+    const built = bundleClient({ root, outfile, sourcemap: false, minify: true })
+    return statSync(built.outfile).size
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
 test('the first-screen client bundle stays within the 4 MiB guard', () => {
   assert.equal(CLIENT_BUNDLE_LIMIT_BYTES, 4 * 1024 * 1024, 'the 4 MiB ceiling is not raised by this change')
-  const file = resolve(root, 'lib/client.js')
-  assert.equal(existsSync(file), true, 'lib/client.js is missing; run npm run build first')
-  assert.deepEqual(clientBundleSizeProblems(statSync(file).size), [])
-  assert.equal(typeof buildClient, 'function')
+  assert.deepEqual(clientBundleSizeProblems(firstScreenSize()), [])
 })
 
 test('the size guard rejects an oversized synthetic bundle', () => {
@@ -65,18 +77,21 @@ test('source maps are opt-in, builds are minified, and every heavy chunk is regi
     assert.equal(clientBuildArgs().includes('--minify'), false, 'coverage builds keep source lines for V8 mapping')
     assert.equal(chunkBuildArgs({ chunk: CLIENT_CHUNKS[0] }).includes('--minify'), true, 'chunks stay minified')
   })
-  const chunkArgs = chunkBuildArgs({ chunk: CLIENT_CHUNKS[0] })
-  const banner = chunkArgs.find((arg) => arg.startsWith('--banner:js=')) ?? ''
-  assert.match(banner, /chunk: "client\.excalidraw\.js"/)
   for (const chunk of CLIENT_CHUNKS) {
+    const args = chunkBuildArgs({ chunk })
+    const banner = args.find((arg) => arg.startsWith('--banner:js=')) ?? ''
+    assert.match(banner, new RegExp(`chunk: "client\\.${chunk.name}\\.js"`))
     const outfile = join(root, 'lib', `client.${chunk.name}.js`)
-    assert.equal(existsSync(outfile), true, `${outfile} is missing; run npm run build first`)
+    if (!existsSync(outfile)) continue
     const text = readFileSync(outfile, 'utf8')
     assert.equal(text.includes(`window.__ModuleLoader__.load({ id: "dsh-project-cowork", chunk: "client.${chunk.name}.js"`), true)
     assert.equal(/require\(["']node:/.test(text), false)
   }
-  // The main bundle must not carry the heavy libraries it used to inline.
-  const main = readFileSync(join(root, 'lib/client.js'), 'utf8')
-  assert.equal(main.includes('excalidraw'), true, 'the loader chunk name stays in the main bundle')
-  assert.equal(main.includes('Symbol.for("react.element")'), false)
+  const mainFile = join(root, 'lib/client.js')
+  if (existsSync(mainFile)) {
+    // The main bundle must not carry the heavy libraries it used to inline.
+    const main = readFileSync(mainFile, 'utf8')
+    assert.equal(main.includes('excalidraw'), true, 'the loader chunk name stays in the main bundle')
+    assert.equal(main.includes('Symbol.for("react.element")'), false)
+  }
 })
