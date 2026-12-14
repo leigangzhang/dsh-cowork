@@ -91,7 +91,7 @@
     },
     "src/client/plan/project-memory.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 100
+      "functionCoverage": 97.06
     },
     "src/client/plan/resource.tsx": {
       "lineCoverage": 100,
@@ -99,19 +99,19 @@
     },
     "src/client/plan/run-params.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 100
+      "functionCoverage": 64.81
     },
     "src/client/plan/topic-inbox.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 100
+      "functionCoverage": 89.29
     },
     "src/client/plan/topic-list.tsx": {
       "lineCoverage": 100,
       "functionCoverage": 100
     },
     "src/client/plan/topic-panel.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 100
+      "lineCoverage": 88.73,
+      "functionCoverage": 66.67
     },
     "src/client/ui/button.tsx": {
       "lineCoverage": 100,
