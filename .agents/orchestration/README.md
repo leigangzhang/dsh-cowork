@@ -28,12 +28,13 @@ node scripts/orchestration/apply-profile.mjs --profile all
 
 调度流程、命令和停止条件在 `dispatcher.md`；阶段任务从 `stages/TEMPLATE.md` 复制。一次运行填好的阶段任务文件属于该次运行的过程记录，不放在这里。
 
-`scripts/orchestration/` 下的三个脚本：
+`scripts/orchestration/` 下的四个脚本：
 
 | 脚本 | 用途 |
 |---|---|
 | `dsh-orch.mjs` | 通过宿主 Node inspector 调用 `sessionController`：`targets`、`where`、`list`、`inspect`、`create`、`rename`、`prompt`、`cancel`、`permission`。`rename` 把 stage 会话标题写成 `【执行】<stage id> …`；`permission` 设置并回读会话权限 preset。 |
 | `apply-profile.mjs` | 比较或安装 `profiles/agent-teams.patch.yml`。 |
+| `api-digest.mjs` | 把源文件的导出列成带行号的接口摘要（签名不含函数体，长类型截断并给出 `sed` 行区间）。调度会话派单前在基点提交上生成，写进阶段任务的「输入」，代替执行会话整文件读取上游层。 |
 | `event-watch.mjs` | 有界观察 stage 执行会话，只在 `turn/end`、审批挂起、20 分钟无新事件、上下文到 45 万/50 万（`context-450k`/`context-500k`）时给调度会话发一条有界摘要。宿主目前没有会话事件订阅，所以是轮询实现；宿主提供订阅后重估。 |
 
 ## 选择 profile
