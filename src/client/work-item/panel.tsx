@@ -26,6 +26,7 @@ import {
   type CommentEventV1,
 } from '../../panel/artifact-contract.js'
 import { useClientServices } from '../contracts.ts'
+import { panelErrorText } from '../error-text.ts'
 import { WorkItemApiError, workItemApi, type SaveConflict } from './api.ts'
 import {
   parseCanvasScene,
@@ -113,9 +114,9 @@ function byteLength(text: string): number {
   return BYTE_ENCODER.encode(text).byteLength
 }
 
-/** A short message from any thrown value. */
+/** A short message from any thrown value, with contract error codes in Chinese. */
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return panelErrorText(error)
 }
 
 /**

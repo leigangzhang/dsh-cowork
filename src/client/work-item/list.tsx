@@ -33,7 +33,8 @@ import {
   type ArtifactSummaryV1,
   railStatusLabel,
 } from '../../panel/artifact-contract.js'
-import { WorkItemApiError, workItemApi, type ListOptions } from './api.ts'
+import { workItemApi, type ListOptions } from './api.ts'
+import { panelErrorText } from '../error-text.ts'
 import { Button } from '../ui/button.tsx'
 import { Card } from '../ui/card.tsx'
 import { Chip } from '../ui/chip.tsx'
@@ -76,10 +77,9 @@ interface WorkItemListProps {
   readonly sessionId: string
 }
 
-/** A short, non-empty message from any thrown value. */
+/** A short, non-empty message from any thrown value, with contract error codes in Chinese. */
 function messageOf(error: unknown): string {
-  if (error instanceof WorkItemApiError) return error.message
-  return error instanceof Error ? error.message : String(error)
+  return panelErrorText(error)
 }
 
 /* ------------------------------------------------------------------ */

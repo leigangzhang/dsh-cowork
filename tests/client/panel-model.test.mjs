@@ -322,6 +322,18 @@ test('empty and error states carry the copy the page renders', () => {
   const generic = errorPresentation({ code: 'internal', message: 'boom' })
   assert.equal(generic.retry, true)
   assert.equal(errorPresentation(null).retry, true)
+
+  // V0.7 panel route codes become Chinese titles while the server detail stays.
+  const stale = errorPresentation({ code: 'stale_revision', message: 'raw detail', path: 'doc-1' })
+  assert.equal(stale.kind, 'error')
+  assert.equal(stale.title, '文档已被改动，请重新选择')
+  assert.equal(stale.detail, 'raw detail')
+  assert.equal(stale.code, 'stale_revision')
+  assert.equal(stale.path, 'doc-1')
+  assert.equal(stale.retry, false)
+  const timeout = errorPresentation({ code: 'session/list-timeout', message: 'slow' })
+  assert.equal(timeout.title, '读取会话列表超时，请稍后重试')
+  assert.equal(timeout.retry, true)
 })
 
 test('archive and restore receipts name the topic; a master-only refusal is fixed copy', () => {

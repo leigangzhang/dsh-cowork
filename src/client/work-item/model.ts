@@ -29,6 +29,8 @@ import {
   type CommentEventV1,
   type DispatchState,
 } from '../../panel/artifact-contract.js'
+import { isPlanPanelErrorCode } from '../../panel/plan-contract.ts'
+import { panelErrorCodeText, panelErrorRetryable, panelErrorText } from '../error-text.ts'
 
 /**
  * The right-rail filters, in card order. `all` is not a status; `pending-view`
@@ -971,7 +973,16 @@ export function errorPresentation(error: { readonly code?: string; readonly mess
   if (code === 'artifact/not-found') return { title: '工作项不存在', detail, retryable: false }
   if (code === 'artifact/fs-unavailable') return { title: '当前宿主没有文件服务', detail, retryable: false }
   if (code === 'artifact/not-previewable') return { title: '暂不支持预览', detail, retryable: false }
+  if (isPlanPanelErrorCode(code) && code !== 'internal') {
+    return { title: panelErrorText(error), detail, retryable: panelErrorRetryable(code) }
+  }
   return { title: '加载失败', detail, retryable: true }
+}
+
+/** Visible system reply for a batch that did not reach its topic session. */
+export function dispatchFailureText(dispatch: { readonly errorCode: string | null }): string {
+  const reason = dispatch.errorCode === null ? '' : `：${panelErrorCodeText(dispatch.errorCode)}`
+  return `这条批注没有送达主题会话${reason}。可以重试投递。`
 }
 
 /**

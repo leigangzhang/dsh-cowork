@@ -285,6 +285,19 @@ test('error presentation names the four known failures and a retryable default',
   const empty = model.errorPresentation(null)
   assert.equal(empty.title, '加载失败')
   assert.match(empty.detail, /稍后重试/)
+  // The V0.7 plan/document route codes map to Chinese copy; legacy internal
+  // failures keep their server message.
+  const mapped = model.errorPresentation({ code: 'stale_revision', message: '文档已变' })
+  assert.equal(mapped.title, '文档已被改动，请重新选择')
+  assert.equal(mapped.detail, '文档已变')
+  assert.equal(mapped.retryable, false)
+  assert.equal(model.errorPresentation({ code: 'internal', message: 'boom' }).title, '加载失败')
+})
+
+test('a failed dispatch has a visible system reply with Chinese reason copy', () => {
+  assert.match(model.dispatchFailureText({ errorCode: null }), /没有送达主题会话/)
+  assert.match(model.dispatchFailureText({ errorCode: 'unknown_thread' }), /批注不存在/)
+  assert.match(model.dispatchFailureText({ errorCode: 'artifact/dispatch-unavailable' }), /操作失败（artifact\/dispatch-unavailable）/)
 })
 
 test('changed line ranges group consecutive differences and trailing inserts', () => {

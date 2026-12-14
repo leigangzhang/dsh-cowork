@@ -15,6 +15,8 @@
  */
 import type { PanelTopic } from '../panel/api-contract.ts'
 import type { PanelErrorInfo } from './contracts.ts'
+import { isPlanPanelErrorCode } from '../panel/plan-contract.ts'
+import { panelErrorRetryable, panelErrorText } from './error-text.ts'
 
 /** How often relative timestamps are recomputed while the panel is open. */
 export const CLOCK_TICK_MS = 60_000
@@ -337,6 +339,17 @@ export function errorPresentation(error: PanelErrorInfo | null): NoticePresentat
       code: error.code,
       path: error.path ?? null,
       retry: false,
+      hint: null,
+    }
+  }
+  if (isPlanPanelErrorCode(error.code) && error.code !== 'internal') {
+    return {
+      kind: 'error',
+      title: panelErrorText(error),
+      detail: error.message,
+      code: error.code,
+      path: error.path ?? null,
+      retry: panelErrorRetryable(error.code),
       hint: null,
     }
   }

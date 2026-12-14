@@ -34,8 +34,16 @@
       "lane": "unit"
     },
     {
+      "path": "src/client/chunk-loader.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/client/contracts.ts",
       "lane": "browser"
+    },
+    {
+      "path": "src/client/error-text.ts",
+      "lane": "unit"
     },
     {
       "path": "src/client/inbox-layout.ts",
