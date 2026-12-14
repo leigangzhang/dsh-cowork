@@ -40,14 +40,27 @@ const BROWSER_SOURCES = [
   'src/client/list.tsx',
   'src/client/notice.tsx',
   'src/client/panel.tsx',
+  'src/client/plan/activity-panel.tsx',
+  'src/client/plan/activity-stream.tsx',
+  'src/client/plan/memory-panel.tsx',
+  'src/client/plan/panel-status.tsx',
   'src/client/plan/plan-dag-panels.tsx',
   'src/client/plan/plan-dag.tsx',
   'src/client/plan/plan-gantt.tsx',
   'src/client/plan/plan-list.tsx',
   'src/client/plan/plan-observe-bar.tsx',
   'src/client/plan/plan-panel.tsx',
+  'src/client/plan/plan-run-params.tsx',
+  'src/client/plan/plan-shell.tsx',
   'src/client/plan/plan-switch.tsx',
+  'src/client/plan/plan-ui.tsx',
   'src/client/plan/plan-views.tsx',
+  'src/client/plan/project-memory.tsx',
+  'src/client/plan/resource.tsx',
+  'src/client/plan/run-params.tsx',
+  'src/client/plan/topic-inbox.tsx',
+  'src/client/plan/topic-list.tsx',
+  'src/client/plan/topic-panel.tsx',
   'src/client/ui/button.tsx',
   'src/client/ui/card.tsx',
   'src/client/ui/chip.tsx',
@@ -250,10 +263,10 @@ test('the owner map classifies every source file exactly once', () => {
   const map = JSON.parse(read('tools/coverage-map.json'))
   const result = validateOwnershipMap(map, sources)
   assert.deepEqual(result.failures, [])
-  assert.equal(sources.length, 265)
+  assert.equal(sources.length, 286)
   const byLane = { unit: 0, browser: 0, dev: 0 }
   for (const entry of map.files) byLane[entry.lane] += 1
-  assert.deepEqual(byLane, { unit: 220, browser: 45, dev: 0 })
+  assert.deepEqual(byLane, { unit: 228, browser: 58, dev: 0 })
   assert.deepEqual(
     map.files.filter((entry) => entry.lane === 'dev').map((entry) => entry.path).sort(),
     DEV_DRIVERS,

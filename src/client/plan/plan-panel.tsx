@@ -13,8 +13,11 @@ import {
 } from '../../protocol/index.ts'
 import { panelErrorText } from '../error-text.ts'
 import { openCoworkPanel } from './host-actions.ts'
+import { panelStatusModel } from './run-params-model.ts'
 import { planViewData } from './plan-view-data.ts'
+import { PanelStatus } from './panel-status.tsx'
 import { PlanObserveBar } from './plan-observe-bar.tsx'
+import { PlanRunParams } from './plan-run-params.tsx'
 import { PlanViews } from './plan-views.tsx'
 import {
   buildPlanProjection,
@@ -37,10 +40,19 @@ type PanelPhase =
     readonly now: string
   }
 
+const NOOP = (): void => {}
+
 export interface PlanPanelProps {
   readonly sessionId: string
   /** The snapshot the switch already read while feature-detecting the routes. */
   readonly initialSnapshot: PanelSnapshot
+  /** Task to select in the plan views when navigating from a topic row. */
+  readonly focusTaskId?: string | null
+  readonly focusNonce?: number
+  /** Bumped by the header icon or project memory to open the run-params dialog. */
+  readonly runParamsOpen?: number
+  readonly onRunParamsOpen?: () => void
+  readonly onRunParamsHandled?: () => void
 }
 
 /** Resolve runtime and timeline; both are optional enrichment for the projection. */
@@ -58,7 +70,15 @@ async function loadEnrichment(
 }
 
 /** The plan page for one session. */
-export function PlanPanel({ sessionId, initialSnapshot }: PlanPanelProps): ReactElement {
+export function PlanPanel({
+  sessionId,
+  initialSnapshot,
+  focusTaskId = null,
+  focusNonce = 0,
+  runParamsOpen = 0,
+  onRunParamsOpen = NOOP,
+  onRunParamsHandled = NOOP,
+}: PlanPanelProps): ReactElement {
   const [state, setState] = useState<PanelPhase>({
     phase: 'ready',
     snapshot: initialSnapshot,
@@ -155,20 +175,33 @@ export function PlanPanel({ sessionId, initialSnapshot }: PlanPanelProps): React
     )
   }
 
+  const defaults = projectDefaultsOf(state.snapshot)
+  const status = panelStatusModel(state.snapshot, state.runtime, view.plan)
   return (
     <section className="cwk-root cwl-panel" data-testid="plan-panel" aria-label="计划">
+      <PanelStatus projectId={status.projectId} concurrencyText={status.concurrencyText} onOpenRunParams={onRunParamsOpen} />
       <div className="cwl-plan-layout" data-testid="plan-layout">
         <div className="cwl-plan-layout-main">
           <PlanViews
             data={view}
             onResolveInbox={resolveInbox}
+            focusTaskId={focusTaskId}
+            focusNonce={focusNonce}
             onFocusInbox={(itemId) => openCoworkPanel('topics', itemId)}
           />
           <PlanObserveBar
             data={view}
-            projectDefaults={projectDefaultsOf(state.snapshot)}
+            projectDefaults={defaults}
             pendingInboxCount={pendingInboxCountOf(state.snapshot)}
             runtime={state.runtime}
+          />
+          <PlanRunParams
+            sessionId={sessionId}
+            plan={view.plan}
+            defaults={defaults}
+            openRequest={runParamsOpen}
+            onOpenRequestHandled={onRunParamsHandled}
+            onSaved={reload}
           />
           {actionError === null ? null : (
             <p className="cwl-plan-empty" role="alert" data-testid="plan-action-error">{actionError}</p>

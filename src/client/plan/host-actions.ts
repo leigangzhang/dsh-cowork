@@ -26,10 +26,23 @@ const INITIAL_DOCUMENT: PlanDocumentRequest = { documentId: '', title: '', nonce
 
 let navigation = INITIAL_NAVIGATION
 let documentRequest = INITIAL_DOCUMENT
+const navigationListeners = new Set<() => void>()
+
+/** Subscribe a mounted panel to navigation requests; returns the unsubscribe. */
+export function subscribePlanNavigation(listener: () => void): () => void {
+  navigationListeners.add(listener)
+  return () => { navigationListeners.delete(listener) }
+}
+
+/** Latest navigation request; a new object per call so `useSyncExternalStore` sees the change. */
+export function planNavigationSnapshot(): PlanNavigationRequest {
+  return navigation
+}
 
 /** Ask the panel to show one page (the lab's `openCoworkPanel`). */
 export function openCoworkPanel(tab: string, focusInboxItemId: string | null = null): void {
   navigation = { tab, focusInboxItemId, nonce: navigation.nonce + 1 }
+  for (const listener of navigationListeners) listener()
 }
 
 /** Ask the host to open one document (the lab's `openDocument`). */

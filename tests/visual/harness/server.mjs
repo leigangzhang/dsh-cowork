@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { INBOX, OVERVIEW } from './fixtures.mjs'
 import { PLAN_ID, PLAN_RUNTIME, PLAN_TIMELINE, applyPatchSnapshot, planSnapshot, rejectPatchSnapshot } from './plan-fixtures.mjs'
+import { APP_SESSION_PREFIX, createAppState, runParamIssues } from './app-fixtures.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -63,6 +64,23 @@ const READ_METHODS = new Set(['GET', 'HEAD'])
 
 /** Per-session plan snapshots; POST resolve mutates the session's copy. */
 const planStates = new Map()
+
+/** Per-session app-panel state for the L11b visual specs. */
+const appStates = new Map()
+
+/** Whether a session id is served the extended app fixtures. */
+function isAppSession(sessionId) {
+  return typeof sessionId === 'string' && sessionId.startsWith(APP_SESSION_PREFIX)
+}
+
+/** The app state for one app session (created once per session id). */
+function appStateFor(sessionId) {
+  const existing = appStates.get(sessionId)
+  if (existing !== undefined) return existing
+  const created = createAppState()
+  appStates.set(sessionId, created)
+  return created
+}
 
 /** Whether a session id is served the plan fixtures (the rest keep the legacy panel). */
 function isPlanSession(sessionId) {
@@ -183,23 +201,185 @@ function resolveActionSnapshot(actionId, current) {
   return current
 }
 
-/** Serve an inbox resolve route; returns false when the pathname does not match. */
-async function respondPlanResolve(request, response, url) {
-  const resolveMatch = /^\/api\/cowork\/inbox\/([^/]+)\/resolve$/.exec(url.pathname)
-  if (resolveMatch === null) return false
-  if (request.method !== 'POST') {
-    response.writeHead(405, { allow: 'POST' })
-    response.end()
+/** Answer one app-panel GET route; false when the path is not handled. */
+function respondAppRead(response, url, state) {
+  if (url.pathname === '/api/cowork/snapshot') {
+    sendJson(response, state.snapshot)
     return true
   }
-  const body = await readJsonBody(request)
-  const session = stringField(body.sessionId)
-  if (!isPlanSession(session)) return false
-  const actionId = stringField(body.actionId)
-  const current = planSnapshotFor(session)
-  planStates.set(session, resolveActionSnapshot(actionId, current))
-  sendJson(response, { ok: true })
-  return true
+  if (url.pathname === '/api/cowork/runtime') {
+    sendJson(response, state.runtime)
+    return true
+  }
+  if (url.pathname === '/api/cowork/notifications') {
+    sendJson(response, state.notifications)
+    return true
+  }
+  if (url.pathname === '/api/cowork/memory') {
+    sendJson(response, state.memory)
+    return true
+  }
+  if (url.pathname === '/api/cowork/studio') {
+    sendJson(response, state.studio)
+    return true
+  }
+  if (url.pathname === '/api/cowork/activity') {
+    sendJson(response, state.activity)
+    return true
+  }
+  if (url.pathname === `/api/cowork/plans/${PLAN_ID}/timeline`) {
+    sendJson(response, state.timeline)
+    return true
+  }
+  return false
+}
+
+/** Apply one inbox resolve on the app state. */
+function resolveAppInbox(state, itemId, actionId, note) {
+  const item = state.snapshot.inbox.find((candidate) => candidate.itemId === itemId)
+  if (item === undefined) return
+  item.resolvedAt = state.now
+  item.resolution = { actionId, note: note.trim() === '' ? null : note }
+}
+
+/** Answer one app-panel POST route; false when the path is not handled. */
+function respondAppPost(response, url, body, state) {
+  const itemResolve = /^\/api\/cowork\/inbox\/([^/]+)\/resolve$/.exec(url.pathname)
+  if (itemResolve !== null) {
+    resolveAppInbox(state, decodeURIComponent(itemResolve[1]), stringField(body.actionId), stringField(body.note))
+    sendJson(response, { ok: true })
+    return true
+  }
+  if (url.pathname === '/api/cowork/run-params/defaults') {
+    const patch = body.runParams ?? {}
+    const issues = runParamIssues(patch)
+    if (issues.length > 0) {
+      sendJson(response, { ok: false, issues })
+      return true
+    }
+    state.snapshot.projectRunParams = { ...state.snapshot.projectRunParams, ...patch }
+    state.activity.unshift({
+      seq: state.nextSeq++,
+      at: state.now,
+      category: 'rule',
+      label: '运行参数 · 项目默认',
+      text: `项目默认运行参数已更新，覆盖 ${Object.keys(patch).length} 项`,
+      detail: '',
+      planId: null,
+      taskId: null,
+      target: null,
+    })
+    sendJson(response, { ok: true, issues: [] })
+    return true
+  }
+  const planRunParams = /^\/api\/cowork\/plans\/([^/]+)\/run-params$/.exec(url.pathname)
+  if (planRunParams !== null) {
+    const planId = decodeURIComponent(planRunParams[1])
+    const plan = state.snapshot.plans.find((candidate) => candidate.planId === planId)
+    if (plan === undefined) {
+      response.writeHead(404, { 'content-type': 'application/json; charset=utf-8' })
+      response.end(JSON.stringify({ error: { code: 'unknown_plan', message: '计划不存在' } }))
+      return true
+    }
+    const patch = body.runParams ?? {}
+    const issues = runParamIssues(patch)
+    if (issues.length > 0) {
+      sendJson(response, { ok: false, rev: null, issues })
+      return true
+    }
+    plan.runParams = { ...plan.runParams, ...patch }
+    plan.rev += 1
+    plan.updatedAt = state.now
+    sendJson(response, { ok: true, rev: plan.rev, issues: [] })
+    return true
+  }
+  if (url.pathname === '/api/cowork/memory/policies') {
+    const text = stringField(body.text)
+    if (text.trim() === '') {
+      response.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+      response.end(JSON.stringify({ error: { code: 'empty_text', message: '内容不能为空' } }))
+      return true
+    }
+    const plan = state.snapshot.plans[0]
+    const policy = {
+      policyId: `policy-${state.nextPolicy++}`,
+      text,
+      enforcedBy: null,
+      createdAt: state.now,
+    }
+    plan.policies = [...plan.policies, policy]
+    plan.policiesRev += 1
+    plan.rev += 1
+    plan.updatedAt = state.now
+    state.memory.rules.push({
+      policy,
+      planId: plan.planId,
+      rev: plan.policiesRev,
+      source: { kind: 'panel', sessionId: null, quote: null, interjectionId: null },
+      delivered: 0,
+      inFlight: 0,
+      violations: 0,
+    })
+    sendJson(response, { ok: true, policyId: policy.policyId, rev: plan.rev })
+    return true
+  }
+  const revoke = /^\/api\/cowork\/interjections\/([^/]+)\/revoke$/.exec(url.pathname)
+  if (revoke !== null) {
+    const interjectionId = decodeURIComponent(revoke[1])
+    const index = state.activity.findIndex((entry) => entry.revoke !== undefined && entry.revoke.interjectionId === interjectionId)
+    if (index === -1) {
+      response.writeHead(409, { 'content-type': 'application/json; charset=utf-8' })
+      response.end(JSON.stringify({ error: { code: 'already_revoked', message: '这条插话已撤回' } }))
+      return true
+    }
+    const [entry] = state.activity.splice(index, 1)
+    delete entry.revoke
+    state.activity.unshift({
+      ...entry,
+      seq: state.nextSeq++,
+      at: state.now,
+      label: '插话 · 撤回',
+      text: `已撤回：${entry.text}`,
+      detail: '用户',
+    })
+    sendJson(response, { ok: true })
+    return true
+  }
+  return false
+}
+
+function isAppPostPath(pathname) {
+  return pathname === '/api/cowork/run-params/defaults'
+    || pathname === '/api/cowork/memory/policies'
+    || /^\/api\/cowork\/plans\/[^/]+\/run-params$/.test(pathname)
+    || /^\/api\/cowork\/interjections\/[^/]+\/revoke$/.test(pathname)
+}
+
+/** Serve one POST route for plan or app sessions; false when unhandled. */
+async function respondPlanPost(request, response, url) {
+  const resolveMatch = /^\/api\/cowork\/inbox\/([^/]+)\/resolve$/.exec(url.pathname)
+  if (resolveMatch !== null) {
+    const body = await readJsonBody(request)
+    const session = stringField(body.sessionId)
+    if (isAppSession(session)) {
+      resolveAppInbox(appStateFor(session), decodeURIComponent(resolveMatch[1]), stringField(body.actionId), stringField(body.note))
+      sendJson(response, { ok: true })
+      return true
+    }
+    if (!isPlanSession(session)) return false
+    const actionId = stringField(body.actionId)
+    const current = planSnapshotFor(session)
+    planStates.set(session, resolveActionSnapshot(actionId, current))
+    sendJson(response, { ok: true })
+    return true
+  }
+  if (isAppPostPath(url.pathname)) {
+    const body = await readJsonBody(request)
+    const session = stringField(body.sessionId)
+    if (!isAppSession(session)) return false
+    return respondAppPost(response, url, body, appStateFor(session))
+  }
+  return false
 }
 
 function sessionIdOf(url) {
@@ -208,14 +388,16 @@ function sessionIdOf(url) {
 
 /** Serve a plan-panel route for a plan session, or false when it does not match. */
 async function respondPlanRoute(request, response, url) {
+  if (request.method === 'POST') return respondPlanPost(request, response, url)
   const sessionId = sessionIdOf(url)
+  if (isAppSession(sessionId)) return respondAppRead(response, url, appStateFor(sessionId))
   const snapshot = respondPlanSnapshot(url.pathname, sessionId, response)
   if (snapshot !== null) return snapshot
   const runtime = respondPlanRuntime(url.pathname, sessionId, response)
   if (runtime !== null) return runtime
   const timeline = respondPlanTimeline(url.pathname, sessionId, response)
   if (timeline !== null) return timeline
-  return respondPlanResolve(request, response, url)
+  return false
 }
 
 function methodNotAllowed(response) {
