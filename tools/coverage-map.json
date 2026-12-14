@@ -706,6 +706,22 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/plan-merge-host.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-publisher.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-ticker.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/plan-topics.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/preset-visibility.ts",
       "lane": "unit"
     },
