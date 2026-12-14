@@ -1,21 +1,27 @@
 #!/usr/bin/env node
 /**
- * Gate a saved `fallow audit --format json` report on its attribution counters.
+ * Gate a saved `fallow audit --format json` report on its severity-aware
+ * complexity findings.
  *
  * `fallow audit` can exit 0 while its JSON records a line-count regression as
  * warn-level `complexity_worsened`, so the exit code alone cannot prove the
- * gate. This script asserts the machine-readable counters and binds the report
- * to the compared commit range and the pinned CLI version. It exits 0 only for
- * a complete audit report with zero introduced and zero worsened complexity
- * findings; any other shape prints every problem and exits 1.
+ * gate. This script reads the JSON, blocks every introduced complexity finding
+ * with effective severity `error`, and accepts a `warn` finding only when fallow
+ * itself attached a `gate_exemption` (the tool's own test-file exemption). A
+ * bare `warn` is not exempt, a missing severity or exemption shape is a
+ * failure, and `complexity_worsened` stays strict. It also binds the report to
+ * the compared commit range and the pinned CLI version.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { readReport, runWhenMain } from './fallow-script-support.mjs'
+import { messageOf, readReport, runWhenMain } from './fallow-script-support.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+
+/** Severities fallow emits for complexity findings; anything else fails closed. */
+const KNOWN_SEVERITIES = new Set(['error', 'warn'])
 
 /**
  * Read the exact CLI version pinned in `devDependencies`.
@@ -28,15 +34,111 @@ export function pinnedFallowVersion() {
   return typeof version === 'string' ? version : undefined
 }
 
-function attributionProblems(attribution) {
+const isObject = (value) => Object.prototype.toString.call(value) === '[object Object]'
+
+/** A stable name for one complexity finding in a gate message. */
+function findingLabel(finding) {
+  const path = typeof finding.path === 'string' && finding.path !== '' ? finding.path : '(unknown path)'
+  const line = Number.isInteger(finding.line) ? `:${finding.line}` : ''
+  const name = typeof finding.name === 'string' && finding.name !== '' ? ` ${finding.name}` : ''
+  return `${path}${line}${name}`
+}
+
+/** Whether a warn finding carries fallow's own exemption marker. */
+function hasToolExemption(finding) {
+  return typeof finding.gate_exemption === 'string' && finding.gate_exemption.trim() !== ''
+}
+
+/**
+ * Judge one complexity finding against the gate policy.
+ *
+ * @param {unknown} finding One `complexity.findings` entry.
+ * @returns {{ introduced: boolean, blocking: boolean, problem: string | null }} Verdict.
+ */
+function classifyFinding(finding) {
+  if (!isObject(finding)) {
+    return { introduced: false, blocking: true, problem: 'audit complexity finding is not an object' }
+  }
+  if (typeof finding.introduced !== 'boolean') {
+    return {
+      introduced: false,
+      blocking: true,
+      problem: `complexity finding ${findingLabel(finding)} has no boolean introduced flag`,
+    }
+  }
+  if (!finding.introduced) return { introduced: false, blocking: false, problem: null }
+  const severity = finding.effective_severity
+  if (!KNOWN_SEVERITIES.has(severity)) {
+    return {
+      introduced: true,
+      blocking: true,
+      problem: `introduced complexity finding ${findingLabel(finding)} has unknown effective severity ${String(severity)}`,
+    }
+  }
+  if (severity === 'error') {
+    return {
+      introduced: true,
+      blocking: true,
+      problem: `introduced complexity finding ${findingLabel(finding)} has effective severity error`,
+    }
+  }
+  if (!hasToolExemption(finding)) {
+    return {
+      introduced: true,
+      blocking: true,
+      problem: `introduced complexity finding ${findingLabel(finding)} is warn without a gate_exemption; a bare warn is not exempt`,
+    }
+  }
+  return { introduced: true, blocking: false, problem: null }
+}
+
+/**
+ * Judge every introduced complexity finding by fallow's severity model.
+ *
+ * `attribution.*` ignores severity by design (fallow's JSON contract says so),
+ * so the counter cannot decide a gate whose policy is "error blocks, warn needs
+ * the tool's own exemption". The findings array is the source of truth; the
+ * counter must agree with it or the report shape changed and the gate fails
+ * closed.
+ *
+ * @param {unknown} findings The `complexity.findings` array.
+ * @param {unknown} reportedIntroduced The `attribution.complexity_introduced` value.
+ * @returns {{ problems: string[], introduced: number, blocking: number }} Problems and counts.
+ */
+function complexityFindingProblems(findings, reportedIntroduced) {
+  if (!Array.isArray(findings)) {
+    return { problems: ['audit report has no complexity findings; introduced findings cannot be judged'], introduced: 0, blocking: 0 }
+  }
+  const problems = []
+  let introduced = 0
+  let blocking = 0
+  for (const finding of findings) {
+    const verdict = classifyFinding(finding)
+    if (verdict.introduced) introduced += 1
+    if (verdict.blocking) blocking += 1
+    if (verdict.problem !== null) problems.push(verdict.problem)
+  }
+  if (Number.isInteger(reportedIntroduced) && reportedIntroduced !== introduced) {
+    problems.push(`complexity_introduced is ${String(reportedIntroduced)} but the report lists ${String(introduced)} introduced complexity findings`)
+  }
+  return { problems, introduced, blocking }
+}
+
+function attributionProblems(report) {
+  const attribution = report.attribution
   if (attribution === null || typeof attribution !== 'object') {
     return ['audit report has no attribution counters']
   }
   const problems = []
-  for (const field of ['complexity_introduced', 'complexity_worsened']) {
-    const value = attribution[field]
-    if (value !== 0) problems.push(`${field} is ${String(value)}, expected 0`)
+  if (!Number.isInteger(attribution.complexity_introduced)) {
+    problems.push(`complexity_introduced is not an integer: ${String(attribution.complexity_introduced)}`)
   }
+  if (!Number.isInteger(attribution.complexity_worsened)) {
+    problems.push(`complexity_worsened is not an integer: ${String(attribution.complexity_worsened)}`)
+  } else if (attribution.complexity_worsened !== 0) {
+    problems.push(`complexity_worsened is ${String(attribution.complexity_worsened)}, expected 0`)
+  }
+  problems.push(...complexityFindingProblems(report.complexity?.findings, attribution.complexity_introduced).problems)
   return problems
 }
 
@@ -70,6 +172,65 @@ function identityProblems(report, expected) {
   return problems
 }
 
+/** Whether one Istanbul coverage value has the fields the audit reads. */
+function isIstanbulFileEntry(entry) {
+  return isObject(entry)
+    && isObject(entry.statementMap)
+    && isObject(entry.s)
+    && isObject(entry.fnMap)
+    && isObject(entry.f)
+}
+
+/**
+ * Check the Istanbul input the audit consumed.
+ *
+ * The audit keeps a static estimate when it cannot read coverage, and that
+ * fallback is invisible in the attribution counters. Re-reading the input here
+ * proves the file exists, parses, and carries at least one file entry; the
+ * report check below proves fallow actually matched those entries.
+ *
+ * @param {string} path Istanbul `coverage-final.json` path.
+ * @returns {string[]} Concrete problems; an empty array means usable input.
+ */
+function coverageInputProblems(path) {
+  let coverage
+  try {
+    coverage = readReport(path)
+  } catch (error) {
+    return [`coverage input is unreadable: ${messageOf(error)}`]
+  }
+  if (!isObject(coverage)) return [`coverage input ${path} is not a JSON object`]
+  const entries = Object.entries(coverage)
+  if (entries.length === 0) return [`coverage input ${path} has no file entries`]
+  return entries
+    .filter(([, entry]) => !isIstanbulFileEntry(entry))
+    .slice(0, 3)
+    .map(([key]) => `coverage input entry ${key} is not an Istanbul file entry`)
+}
+
+/**
+ * Require the audit report to prove measured coverage was matched.
+ *
+ * `complexity.summary.istanbul_*` exists only when fallow read a coverage file
+ * and matched it; an estimated report has no such fields.
+ *
+ * @param {object} report A report that passed {@link fallowGateProblems}.
+ * @returns {string[]} Concrete problems; an empty array means measured coverage.
+ */
+function measuredCoverageProblems(report) {
+  if (report === null || typeof report !== 'object') return ['audit report is not a JSON object']
+  const summary = report.complexity?.summary
+  if (!isObject(summary)) return ['audit report has no complexity summary to prove measured coverage']
+  const problems = []
+  for (const field of ['istanbul_files_matched', 'istanbul_matched']) {
+    const value = summary[field]
+    if (!Number.isInteger(value) || value < 1) {
+      problems.push(`complexity.summary.${field} is ${String(value)}, expected at least 1`)
+    }
+  }
+  return problems
+}
+
 /**
  * Collect every reason a saved audit report cannot serve as gate evidence.
  *
@@ -81,7 +242,7 @@ export function fallowGateProblems(report, expected = {}) {
   if (report === null || typeof report !== 'object') return ['audit report is not a JSON object']
   const problems = []
   if (report.kind !== 'audit') problems.push(`unexpected report kind: ${String(report.kind)}`)
-  problems.push(...attributionProblems(report.attribution), ...identityProblems(report, expected))
+  problems.push(...attributionProblems(report), ...identityProblems(report, expected))
   return problems
 }
 
@@ -94,6 +255,7 @@ function parseOptions(args) {
       'expect-base': { type: 'string' },
       'expect-head': { type: 'string' },
       'expect-version': { type: 'string' },
+      'coverage-input': { type: 'string' },
     },
     strict: true,
   })
@@ -110,15 +272,24 @@ function main() {
     expectHead: options['expect-head'],
     expectVersion: options['expect-version'] ?? pinnedFallowVersion(),
   })
+  if (options['coverage-input'] !== undefined) {
+    problems.push(...coverageInputProblems(options['coverage-input']), ...measuredCoverageProblems(report))
+  }
   if (problems.length > 0) {
     for (const problem of problems) process.stderr.write(`fallow-gate: ${problem}\n`)
     process.exitCode = 1
     return
   }
   const attribution = report.attribution
+  const introduced = report.complexity.findings.filter((finding) => finding.introduced === true)
+  const exempted = introduced.filter((finding) => finding.effective_severity === 'warn' && hasToolExemption(finding)).length
+  const measured = options['coverage-input'] === undefined
+    ? ''
+    : ` with ${String(report.complexity.summary.istanbul_files_matched)} measured coverage files`
   process.stdout.write(
     `fallow-gate: fallow ${String(report.version)} audit passed for base ${String(report.base_ref)} / head ${String(report.head_sha)}: ` +
-      `${String(attribution.complexity_introduced)} introduced, ${String(attribution.complexity_worsened)} worsened complexity findings\n`,
+      `${String(introduced.length)} introduced complexity findings (${String(exempted)} tool-declared warnings), ` +
+      `${String(attribution.complexity_worsened)} worsened${measured}\n`,
   )
 }
 

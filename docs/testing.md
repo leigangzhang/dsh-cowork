@@ -10,6 +10,7 @@ How dsh-cowork decides that something is verified. A lane whose rules depend on 
 | Coverage | `npm run test:coverage` | Owner-mapped modules at 100% lines; worker-count-independent merge | Every `src` change |
 | Layered coverage | `npm run test:coverage:layered -- --base <verified-base>` | Both lanes on one identity; owner map and browser floors | Before delivery or merge |
 | Browser | `npm run test:browser` | Packed plugin boots; one Chromium drives the sidebar; DOM/ARIA/HTTP and TSX coverage | `src/client/**/*.tsx`, `tests/browser/**`, browser scripts; after build |
+| Visual (darwin) | `npm run test:visual` | Host shell + theme tokens in four states against local baselines | `src/client/**`, `tests/visual/**`; `heavy`/`record` on the heavy Mac |
 | Built artifact | `npm run test:host-smoke` | Packed `lib/` installs, boots, serves health, refuses an unauthenticated call | Package, bundle, build, or registration changes |
 | Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, panel routes | `tests/e2e/**`, e2e scripts, version change |
 | Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95; missing identity fails preflight | Before release evidence |
@@ -24,6 +25,8 @@ How dsh-cowork decides that something is verified. A lane whose rules depend on 
 
 Same-process values cannot prove cross-process claims: session waking, workspace attach, and merge need a real DSH run; host smoke only proves loading.
 
+Visual baselines are darwin-only, gitignored. Push: `rsync -a --delete tests/visual/__screenshots__/ mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`; pull: `rsync -a --delete mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/ tests/visual/__screenshots__/`. Run `npm run test:visual:update` only for intentional UI changes. The heavy/record persistent checkout must hold them under local `tests/visual/__screenshots__/`; missing, the lane fails; no linux lane.
+
 ## Coverage contract
 
 `npm run check` requires a floor for every non-blocked browser TSX in [coverage-browser-floors.json](../tools/coverage-browser-floors.json) and a keyless scenario or debt entry per public surface.
@@ -33,6 +36,8 @@ Same-process values cannot prove cross-process claims: session waking, workspace
 A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; other PRs need a head-bound `heavy-gate`.
 
 `test:coverage` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union in test-path order, then [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt. The merged report and totals do not depend on the worker count; a passing run writes a `unit-coverage` lane result under `.dsh-cowork/lanes/<runId>/`.
+
+The lane also writes `coverage/istanbul/coverage-final.json` from merged records because `coverage/unit.lcov` drops function ranges. `code-health` feeds it to `fallow audit --coverage`; [fallow-gate.mjs](../scripts/ci/fallow-gate.mjs) rejects a missing, empty, or unmatched input, blocks `error` findings, exempts `warn` only with fallow's `gate_exemption`, and keeps `complexity_worsened` strict. Local `npm run fallow:audit` derives both flags when the artifact exists and warns to run `test:coverage` when it does not. `--dupes-baseline tools/fallow-dupes-baseline.json` freezes reviewed `main` duplication; new groups fail.
 
 Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits on `ctx.sessionNotices` (KI-40), type-only files need no report, and an unloaded runtime file fails.
 

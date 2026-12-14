@@ -66,8 +66,10 @@
         ".fallowrc.jsonc",
         "tools/fallow-health-baseline.json",
         "scripts/ci/fallow-gate.mjs",
+        "scripts/ci/fallow-audit.mjs",
         "scripts/ci/fallow-report.mjs",
-        "scripts/ci/fallow-script-support.mjs"
+        "scripts/ci/fallow-script-support.mjs",
+        "tools/fallow-dupes-baseline.json"
       ],
       "evidence": [
         "gates:pr/code-health",
@@ -118,7 +120,8 @@
       ],
       "evidence": [
         "gates:pr",
-        "gates:heavy/coverage-gaps"
+        "gates:heavy/coverage-gaps",
+        "gates:heavy/visual"
       ],
       "why": "The installed client bundle and the real host sidebar are the only honest place to execute React TSX and panel interactions. The standalone lane is diagnostic; the layered command binds both lanes to one artifact and applies the reviewed per-file floors in tools/coverage-browser-floors.json, so a missing lane, a page error, a missing host or Chromium, or a file below its floor is red before delivery."
     },
@@ -371,8 +374,8 @@
       "patterns": [
         "docs/testing.md"
       ],
-      "maxWords": 1760,
-      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings; 1,760 words fit the shared test-gap and ratchet rules added beside the tiers."
+      "maxWords": 1850,
+      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings. 1,850 words fit the shared test-gap and ratchet rules, the darwin visual lane, and the unit-coverage/Istanbul and local-audit rules beside the tiers; the previous 1,760 was at its limit before the visual lane landed."
     },
     {
       "id": "test-lane-rules-budget",

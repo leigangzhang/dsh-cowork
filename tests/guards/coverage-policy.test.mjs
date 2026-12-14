@@ -760,6 +760,17 @@ test('the unit collector produces an identical merged report at one and six work
     assert.equal(left.meta.jobs, 1)
     assert.equal(right.meta.jobs, 6)
     assert.ok(left.tests.get(files[0]).size > 0, 'the TAP sidecar proves the cited test names ran')
+    const istanbulPath = join(first, 'istanbul', 'coverage-final.json')
+    const istanbul = JSON.parse(readFileSync(istanbulPath, 'utf8'))
+    assert.equal(left.meta.istanbul.report, 'coverage/istanbul/coverage-final.json')
+    assert.equal(left.meta.istanbul.files, Object.keys(istanbul).length)
+    assert.ok(left.meta.istanbul.files > 0, 'the unit lane writes the Istanbul map code-health reads')
+    for (const entry of Object.values(istanbul)) {
+      assert.equal(typeof entry.statementMap, 'object')
+      assert.equal(typeof entry.s, 'object')
+      assert.equal(typeof entry.fnMap, 'object')
+      assert.equal(typeof entry.f, 'object')
+    }
   } finally {
     rmSync(first, { recursive: true, force: true })
     rmSync(second, { recursive: true, force: true })

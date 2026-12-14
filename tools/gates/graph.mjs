@@ -326,7 +326,8 @@ export const GATES = Object.freeze([
       'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs',
       'scripts/evidence/evidence-sanitize.mjs', 'scripts/evidence/cli-support.mjs', 'scripts/cli-entry.mjs',
       'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
-      'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-owners.mjs',
+      'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-istanbul.mjs',
+      'scripts/evidence/coverage-owners.mjs',
       'scripts/evidence/test-coverage.mjs', 'scripts/review/change-scope.mjs',
       'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
@@ -339,6 +340,25 @@ export const GATES = Object.freeze([
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'browser',
+  }),
+  // The darwin component-layer screenshot lane (PLAN-V0.7 §4.6, §4.7). It
+  // compares the built client bundle inside the test-only host fixture against
+  // local baselines; `reuse: 'never'` because the result also depends on those
+  // baselines and the installed browser, neither of which the reuse key carries.
+  // `inputs` still select the channel under `--affected`. A client change and a
+  // fixture change both have to rerun it; no `releaseLane` because the release
+  // evidence set predates this channel.
+  gate('visual', '视觉回归（darwin）', {
+    args: ['run', 'test:visual'],
+    needs: ['build'],
+    reach: ['ui'],
+    inputs: [
+      'src/client/**', 'tests/visual/**',
+      'scripts/build/build-client.mjs', 'scripts/build/checkout-paths.mjs',
+      'package.json', 'package-lock.json',
+    ],
+    reuse: 'never',
+    testGate: true,
   }),
   gate('live', '真实提供方评估', {
     args: ['run', 'test:e2e:live'],
@@ -540,6 +560,7 @@ const BASE_MODES = Object.freeze({
     'browser',
     'layered',
     'mutation',
+    'visual',
     'host-smoke-floor',
     'e2e-floor',
     'negative',
@@ -558,6 +579,7 @@ const BASE_MODES = Object.freeze({
     'e2e',
     'transcripts',
     'browser',
+    'visual',
     'layered',
     'mutation',
     'coverage-gaps',
