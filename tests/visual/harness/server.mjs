@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { INBOX, OVERVIEW } from './fixtures.mjs'
+import { PLAN_ID, PLAN_RUNTIME, PLAN_TIMELINE, applyPatchSnapshot, planSnapshot, rejectPatchSnapshot } from './plan-fixtures.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -59,6 +60,39 @@ async function buildHarness() {
 
 /** Read methods the harness answers; everything else is a 405. */
 const READ_METHODS = new Set(['GET', 'HEAD'])
+
+/** Per-session plan snapshots; POST resolve mutates the session's copy. */
+const planStates = new Map()
+
+/** Whether a session id is served the plan fixtures (the rest keep the legacy panel). */
+function isPlanSession(sessionId) {
+  return typeof sessionId === 'string' && sessionId.startsWith('session-visual-plan')
+}
+
+/** The snapshot for one plan session (with the patch variant when asked). */
+function planSnapshotFor(sessionId) {
+  const existing = planStates.get(sessionId)
+  if (existing !== undefined) return existing
+  const created = planSnapshot({ patch: sessionId.startsWith('session-visual-plan-patch') })
+  planStates.set(sessionId, created)
+  return created
+}
+
+/** Read one JSON body from a harness request. */
+function readJsonBody(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('end', () => {
+      try {
+        resolve(chunks.length === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      } catch (error) {
+        reject(error)
+      }
+    })
+    request.on('error', reject)
+  })
+}
 
 /** One route entry: the static page, a served file, or a JSON fixture. */
 const ROUTES = new Map([
@@ -118,14 +152,63 @@ async function respond(response, route, headOnly) {
   await sendFile(response, route)
 }
 
+/** Serve a plan-panel route for a plan session, or null when it does not match. */
+async function respondPlanRoute(request, response, url) {
+  const sessionId = url.searchParams.get('sessionId') ?? ''
+  if (url.pathname === '/api/cowork/snapshot') {
+    if (!isPlanSession(sessionId)) return false
+    sendJson(response, planSnapshotFor(sessionId))
+    return true
+  }
+  if (url.pathname === '/api/cowork/runtime') {
+    if (!isPlanSession(sessionId)) return false
+    sendJson(response, PLAN_RUNTIME)
+    return true
+  }
+  if (url.pathname === `/api/cowork/plans/${PLAN_ID}/timeline`) {
+    if (!isPlanSession(sessionId)) return false
+    sendJson(response, PLAN_TIMELINE)
+    return true
+  }
+  const resolveMatch = /^\/api\/cowork\/inbox\/([^/]+)\/resolve$/.exec(url.pathname)
+  if (resolveMatch !== null) {
+    if (request.method !== 'POST') {
+      response.writeHead(405, { allow: 'POST' })
+      response.end()
+      return true
+    }
+    const body = await readJsonBody(request)
+    const session = typeof body.sessionId === 'string' ? body.sessionId : ''
+    if (!isPlanSession(session)) return false
+    const actionId = typeof body.actionId === 'string' ? body.actionId : ''
+    const current = planSnapshotFor(session)
+    planStates.set(
+      session,
+      actionId === 'apply_patch' ? applyPatchSnapshot(current)
+        : actionId === 'reject_patch' ? rejectPatchSnapshot(current)
+          : current,
+    )
+    sendJson(response, { ok: true })
+    return true
+  }
+  return false
+}
+
 /** Route one request. */
 async function handle(request, response) {
+  const url = new URL(request.url, `http://${HOST}:${String(PORT)}`)
+  if (request.method === 'POST') {
+    if (await respondPlanRoute(request, response, url)) return
+    response.writeHead(405, { allow: 'GET, HEAD' })
+    response.end()
+    return
+  }
   if (!READ_METHODS.has(request.method)) {
     response.writeHead(405, { allow: 'GET, HEAD' })
     response.end()
     return
   }
-  const url = new URL(request.url, `http://${HOST}:${String(PORT)}`)
+  if (await respondPlanRoute(request, response, url)) return
   const route = ROUTES.get(url.pathname)
   if (route === undefined) {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
