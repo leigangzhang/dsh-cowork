@@ -6,6 +6,14 @@
         "count": 2
       }
     },
+    "scripts/evidence/browser-panel.mjs": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
     "scripts/evidence/e2e.mjs": {
       "complexity_critical": {
         "count": 1
@@ -63,6 +71,63 @@
       },
       "crap_moderate": {
         "count": 5
+      }
+    },
+    "src/client/plan/plan-dag-panels.tsx": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "src/client/plan/plan-dag.tsx": {
+      "crap_critical": {
+        "count": 3
+      },
+      "crap_high": {
+        "count": 6
+      },
+      "crap_moderate": {
+        "count": 10
+      }
+    },
+    "src/client/plan/plan-gantt.tsx": {
+      "crap_critical": {
+        "count": 4
+      },
+      "crap_high": {
+        "count": 4
+      },
+      "crap_moderate": {
+        "count": 9
+      }
+    },
+    "src/client/plan/plan-list.tsx": {
+      "crap_critical": {
+        "count": 4
+      },
+      "crap_high": {
+        "count": 5
+      },
+      "crap_moderate": {
+        "count": 5
+      }
+    },
+    "src/client/plan/plan-observe-bar.tsx": {
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "src/client/plan/plan-views.tsx": {
+      "crap_moderate": {
+        "count": 1
       }
     },
     "src/client/work-item/editor.tsx": {
@@ -523,6 +588,11 @@
         "count": 5
       }
     },
+    "tests/browser/support/checks.mjs": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "tests/domains/plan/plan-projection.test.mjs": {
       "crap_moderate": {
         "count": 1
@@ -615,6 +685,17 @@
         "count": 1
       }
     },
+    "tests/visual/harness/server.mjs": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "tools/check-invariants.mjs": {
       "crap_high": {
         "count": 2
@@ -672,56 +753,56 @@
     "src/domains/plan/paths.ts:high impact",
     "src/domains/artifact/anchor.ts:high impact",
     "src/domains/artifact/attachments.ts:high impact",
+    "src/client/work-item/model.ts:complexity",
     "scripts/evidence/mutation/baseline.mjs:high impact",
     "src/store/artifact-schema.ts:high impact",
-    "src/client/work-item/model.ts:complexity",
     "tools/doc-gate-engine.mjs:high impact",
     "src/client/work-item/thread-card.tsx:complexity",
     "tools/invariant-evidence.mjs:high impact",
     "src/domains/requests/request-schema.ts:high impact",
+    "src/client/plan/plan-data.ts:high impact",
     "src/domains/requests/request-lifecycle.ts:complexity",
-    "tools/verify-invariants.mjs:hidden coupling",
     "src/domains/notices/notices.ts:complexity",
+    "tools/verify-invariants.mjs:hidden coupling",
     "src/client/work-item/panel.tsx:complexity",
     "scripts/ci/publish-gate.mjs:hidden coupling",
-    "tests/e2e/scenarios/review-merge.mjs:hidden coupling",
     "scripts/evidence/coverage-check.mjs:high impact",
-    "scripts/evidence/client-coverage.mjs:high impact",
     "src/client/list.tsx:hidden coupling",
+    "tests/e2e/scenarios/review-merge.mjs:hidden coupling",
+    "scripts/evidence/client-coverage.mjs:high impact",
     "tests/e2e/scenarios/topic-panel.mjs:untested risk",
     "tests/guards/invariants.test.mjs:hidden coupling",
-    "src/store/schema.ts:complexity",
     "src/domains/review/review-request.ts:complexity",
-    "tests/e2e/scenarios/master-chain.mjs:hidden coupling",
+    "src/store/schema.ts:complexity",
     "src/domains/plan/runtime-view.ts:untested risk",
+    "tests/e2e/scenarios/master-chain.mjs:hidden coupling",
     "src/domains/plan/plan-validate.ts:high impact",
     "tests/e2e/scenarios/live-route-unrelated.mjs:high impact",
-    "src/client/work-item/api.ts:hidden coupling",
-    "src/tools/review.ts:complexity",
-    "src/platform/artifact-presence.ts:high impact",
-    "src/domains/requests/authorization-decision.ts:complexity",
-    "src/client/work-item/thread-list.tsx:hidden coupling",
-    "src/client/panel.tsx:complexity",
-    "src/panel/artifact-api.ts:hidden coupling",
     "src/client/api.ts:hidden coupling",
+    "tests/browser/scenarios/plan-shared.mjs:high impact",
+    "src/tools/review.ts:complexity",
+    "src/client/panel.tsx:complexity",
+    "src/platform/artifact-presence.ts:high impact",
+    "src/client/work-item/thread-list.tsx:hidden coupling",
+    "src/domains/requests/authorization-decision.ts:complexity",
+    "src/panel/artifact-api.ts:hidden coupling",
     "src/tools/route.ts:complexity",
-    "src/client/work-item/viewers/viewer-document.tsx:hidden coupling",
     "scripts/evidence/browser-panel.mjs:hidden coupling",
+    "src/client/work-item/viewers/viewer-document.tsx:hidden coupling",
     "src/domains/artifact/merge.ts:complexity",
     "src/domains/context/execution-policy.ts:high impact",
     "tools/closeout-verify.mjs:high impact",
     "tests/guards/gates-graph.test.mjs:hidden coupling",
-    "src/store/artifact-store.ts:hidden coupling",
     "tests/e2e/support/plan-probe-plugin.mjs:untested risk",
-    "src/client/work-item/viewer-header.tsx:complexity",
+    "src/store/artifact-store.ts:hidden coupling",
     "src/client/work-item/viewers/markdown-view.tsx:complexity",
+    "src/client/work-item/viewer-header.tsx:complexity",
     "src/panel/artifact-contract.ts:hidden coupling",
-    "tests/guards/review-gate.test.mjs:hidden coupling",
     "scripts/orchestration/apply-profile.mjs:high impact",
     "src/client/work-item/styles.ts:hidden coupling",
+    "tests/guards/review-gate.test.mjs:hidden coupling",
     "src/client/work-item/comment-composer.tsx:complexity",
     "tests/guards/gates-cli.test.mjs:hidden coupling",
-    "tests/guards/architecture.test.mjs:untested risk",
     "src/platform/workspace-repair.ts:complexity",
     "tests/client/work-item-model.test.mjs:hidden coupling",
     "tests/guards/publish-gate.test.mjs:hidden coupling",
