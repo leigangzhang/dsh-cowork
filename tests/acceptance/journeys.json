@@ -383,7 +383,8 @@
         "src/domains/plan/task-report.ts",
         "src/domains/plan/task-state.ts",
         "src/domains/isolation/merge-lock.ts",
-        "src/domains/isolation/merge-main.ts"
+        "src/domains/isolation/merge-main.ts",
+        "src/platform/plan-session-host.ts"
       ],
       "requiredEnvs": [
         "default"
