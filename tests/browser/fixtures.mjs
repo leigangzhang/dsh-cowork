@@ -674,9 +674,98 @@ export async function seedAttachmentArtifacts(repoPath, ownerSessionId) {
  * newer one and apply the older one against the real host routes.
  */
 export async function seedPlanProject(repoPath, { sessionId = null, now = new Date() } = {}) {
-  const { plan, feature, task, assignment, contract } = await import('../fixtures/plan-builders.mjs')
-  const { PlanEventLog } = await import('../../src/store/plan-events.ts')
-  const { PlanKvStore } = await import('../../src/store/plan-kv.ts')
+  // The browser gate hashes this fixture file; writing the plan store files
+  // directly keeps the seed data browser-owned instead of importing the
+  // store/protocol modules. The host reads the files back through the real
+  // stores, so the JSON shapes below mirror tests/fixtures/plan-builders.mjs
+  // and src/protocol/defaults.ts.
+  const budgets = {
+    maxReplans: 5,
+    maxStallsPerTask: 3,
+    maxResetsPerTask: 2,
+    tokens: null,
+    wallClockMinutes: null,
+  }
+  const plan = (overrides = {}) => ({
+    planId: 'P1',
+    projectId: 'proj',
+    rev: 1,
+    goal: '测试计划',
+    status: 'active',
+    autonomy: 'manual',
+    budgets,
+    policies: [],
+    policiesRev: 0,
+    source: { kind: 'import', ref: 'test' },
+    runParams: {},
+    priority: 0,
+    createdAt: '2026-12-05T06:00:00.000Z',
+    updatedAt: '2026-12-05T06:00:00.000Z',
+    ...overrides,
+  })
+  const feature = (featureId, overrides = {}) => ({
+    featureId,
+    planId: 'P1',
+    title: `Feature ${featureId}`,
+    dependsOn: [],
+    topicId: null,
+    ownedScope: [],
+    status: 'active',
+    ...overrides,
+  })
+  const contract = (overrides = {}) => ({
+    objective: '完成任务',
+    acceptance: [],
+    inScope: [],
+    outOfScope: [],
+    inputs: [],
+    outputs: [],
+    estimate: { size: 'M', tokens: 50_000 },
+    risk: 'low',
+    affinity: { featureId: null, topicId: null },
+    reviewPolicy: 'independent',
+    policiesRev: 0,
+    ...overrides,
+  })
+  const task = (taskId, featureId, overrides = {}) => {
+    const { contract: contractOverrides, scope, ...rest } = overrides
+    return {
+      taskId,
+      planId: 'P1',
+      featureId,
+      title: `Task ${taskId}`,
+      contract: contract({ ...(scope === undefined ? {} : { inScope: scope }), ...contractOverrides }),
+      dependsOn: [],
+      status: 'ready',
+      gate: 'none',
+      attempts: 0,
+      planRev: 1,
+      readySince: '2026-12-05T05:00:00.000Z',
+      documentId: null,
+      ...rest,
+    }
+  }
+  const assignment = (assignmentId, taskId, overrides = {}) => ({
+    assignmentId,
+    taskId,
+    topicId: null,
+    sessionId: null,
+    documentId: null,
+    state: 'running',
+    lockedPaths: [],
+    reservedAt: '2026-12-05T05:30:00.000Z',
+    dispatchedAt: '2026-12-05T05:31:00.000Z',
+    startedAt: '2026-12-05T05:32:00.000Z',
+    leaseUntil: '2026-12-05T07:00:00.000Z',
+    deadlines: { dispatchToStartMinutes: 5, heartbeatMinutes: 15, startToDoneMinutes: 180, reportGraceMinutes: 10 },
+    lastProgressAt: null,
+    stalls: 0,
+    resets: 0,
+    tokensAtStart: null,
+    tokensAtEnd: null,
+    releasedAt: null,
+    ...overrides,
+  })
   const projectId = planProjectId(repoPath)
   const planId = BROWSER_PLAN.planId
   const iso = (offsetMinutes) => new Date(now.getTime() - offsetMinutes * 60_000).toISOString()
@@ -850,9 +939,6 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     ev(tNow, 'plan.patch_proposed', 'master', { proposal: proposal('proposal-browser-reject', BROWSER_PLAN.patchRejectInbox, tNow) }),
     ev(tNow, 'inbox.item_added', 'master', { item: patchInbox(BROWSER_PLAN.patchRejectInbox) }),
   ]
-  const log = new PlanEventLog({ repoPath })
-  await log.append(events)
-  const kv = new PlanKvStore({ repoPath })
   const topic = (topicId, title, linkedSession) => ({
     topicId,
     title,
@@ -862,11 +948,32 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     sessionId: linkedSession,
     archived: false,
   })
-  await kv.set('plan.topics', {
+  const topics = {
     'topic-browser-1': topic('topic-browser-1', '统一收件箱', sessionId),
     'topic-browser-3': topic('topic-browser-3', '实时推送', null),
     'topic-browser-4': topic('topic-browser-4', '列表视图', null),
-  })
+  }
+  // Same on-disk stores PlanEventLog/PlanKvStore write: one JSON event per
+  // line with monotonic seq and a SHA-256 integrity marker, plus the version 1
+  // project KV document.
+  const storeDir = join(repoPath, '.dsh-cowork')
+  const eventsText = `${events.map((event, index) => JSON.stringify({ seq: index + 1, ...event })).join('\n')}\n`
+  const manifest = {
+    version: 1,
+    events: {
+      digest: createHash('sha256').update(eventsText).digest('hex'),
+      seq: events.length,
+    },
+    pending: null,
+  }
+  await mkdir(join(storeDir, 'kv'), { recursive: true })
+  await writeFile(join(storeDir, 'events.jsonl'), eventsText, 'utf8')
+  await writeFile(join(storeDir, 'plan-store.json'), `${JSON.stringify(manifest)}\n`, 'utf8')
+  await writeFile(
+    join(storeDir, 'kv', 'project.json'),
+    `${JSON.stringify({ version: 1, entries: { 'plan.topics': topics } })}\n`,
+    'utf8',
+  )
   return {
     repoPath,
     projectId,
