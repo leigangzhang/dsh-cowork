@@ -11,6 +11,31 @@
       "key": "route:/api/cowork.inbox.open POST",
       "reason": "The route reveals a plan or proposal through the host native file browser. The shipped host session controller has no injectable opener, and a headless keyless lane must not drive a user-visible desktop action.",
       "exitCondition": "A host-level injectable opener (or a consenting desktop lane) must exist before this route can be asserted headlessly; then delete this entry."
+    },
+    {
+      "key": "tool:cowork_plan",
+      "reason": "The plan command surface is wired through the unit and transcript evidence for this step; no keyless scenario drives its full session lifecycle yet.",
+      "exitCondition": "V0.7 L13 adds a keyless scenario that drives the tool through a real host session; then delete this entry."
+    },
+    {
+      "key": "tool:cowork_plan_submit",
+      "reason": "The planner subagent submission is pinned by the admission and plan-tool unit tests; no keyless scenario seeds a planner subagent flow yet.",
+      "exitCondition": "V0.7 L13 adds a keyless scenario that drives the tool through a real host session; then delete this entry."
+    },
+    {
+      "key": "tool:cowork_task_report",
+      "reason": "The topic report path is covered by the unit suite and the shared runtime tests; no keyless scenario drives a complete dispatch-to-report flow yet.",
+      "exitCondition": "V0.7 L13 adds a keyless scenario that drives the tool through a real host session; then delete this entry."
+    },
+    {
+      "key": "tool:cowork_message",
+      "reason": "The master down-link message path is covered by unit tests over the live assignment fixture; no keyless scenario drives a mid-task message yet.",
+      "exitCondition": "V0.7 L13 adds a keyless scenario that drives the tool through a real host session; then delete this entry."
+    },
+    {
+      "key": "tool:cowork_document",
+      "reason": "The topic document suggestion path is covered by document domain and bridge tests; no keyless scenario drives a topic-owned document yet.",
+      "exitCondition": "V0.7 L13 adds a keyless scenario that drives the tool through a real host session; then delete this entry."
     }
   ]
 }

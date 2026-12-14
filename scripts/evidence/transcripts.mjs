@@ -112,6 +112,7 @@ async function captureLive(options = {}) {
         enableDevRoutes: false,
         routing: false,
         idleAfterMs: 1,
+        superAgent: true,
         extraEntries: [
           '- id: llm-deepseek',
           '  config:',

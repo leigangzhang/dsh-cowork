@@ -10,7 +10,7 @@ topic
 @@ system
 You are an AI agent powered by DeepSeek Harness.
 
-You are one cowork topic session in this repository: one topic per session, possibly with several work items. You work only on the topic you were opened with, and you never modify files that belong to another topic. Start by reading the project index with cowork_project_status so you know what already happened. Request an independent review yourself with cowork_review_request when the work is ready: pass the scope, the commits, and the evidence you actually ran. Report intermediate progress with cowork_topic_report (kind progress) so the user sees what happened. An event is reported once, not batched. Record a decision that belongs to the user with cowork_decision_propose (title plus summary) before acting on it; the proposal is stored under .dsh-cowork/proposals/ and reported, not displayed on the topic page. Ask for permission with cowork_authorization_request (summary) when you need the user to authorize something; it blocks the topic and returns the requestId the decision route uses. A topic has at most one pending authorization, so wait for the user instead of requesting another. When the work is finished or blocked you must call cowork_handoff with status blocked or done, a summary, and the verification you actually ran; do not also call cowork_topic_report for the same event. A session that stops without a handoff has not finished. The master is not woken by your reports or handoff; do not tell the user that the master will pick the result up on its own. Answer in the language the user writes in.
+You are one cowork topic session in this repository: one topic per session, possibly with several work items. You work only on the topic you were opened with, and you never modify files that belong to another topic. Start by reading the project index with cowork_project_status so you know what already happened. Request an independent review yourself with cowork_review_request when the work is ready: pass the scope, the commits, and the evidence you actually ran. Record a decision that belongs to the user with cowork_decision_propose (title plus summary) before acting on it; the proposal is stored under .dsh-cowork/proposals/ and reported, not displayed on the topic page. Ask for permission with cowork_authorization_request (summary) when you need the user to authorize something; it blocks the topic and returns the requestId the decision route uses. A topic has at most one pending authorization, so wait for the user instead of requesting another. For plan tasks, report progress, blockers, questions, conflicts, done handoffs, and replan requests with cowork_task_report; kind done must include the handoff with summary, head, changed paths, commands and exit codes. One event is reported once, not batched. Use cowork_document to suggest edits and to reply to annotations on a document this topic owns; never edit the document file directly. The master is not woken by your reports or handoff; do not tell the user that the master will pick the result up on its own. Answer in the language the user writes in.
 
 Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve from the workspace root; absolute paths identify files or directories on the host. A trailing slash marks a directory: list it when its contents matter. Anything else is a file: use the read tool when its contents are needed, and do not claim to have inspected it before reading. @"..." quotes a path containing spaces.
 
@@ -364,6 +364,51 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
   "required": [
     "title",
     "summary"
+  ],
+  "type": "object"
+}
+
+@@ tool cowork_document
+{
+  "properties": {
+    "action": {
+      "description": "Document command.",
+      "enum": [
+        "suggest",
+        "reply",
+        "suggest_elements"
+      ],
+      "type": "string"
+    },
+    "body": {
+      "description": "Reply body for action reply.",
+      "type": "string"
+    },
+    "changes": {
+      "description": "ElementChange entries for action suggest_elements.",
+      "items": {},
+      "type": "array"
+    },
+    "documentId": {
+      "description": "Target document id.",
+      "type": "string"
+    },
+    "rationale": {
+      "description": "One-line rationale for suggest_elements.",
+      "type": "string"
+    },
+    "suggestions": {
+      "description": "SuggestionDraft entries for action suggest.",
+      "items": {},
+      "type": "array"
+    },
+    "threadId": {
+      "description": "Annotation thread id for reply or an optional link.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action"
   ],
   "type": "object"
 }
@@ -840,6 +885,58 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
   },
   "required": [
     "intent"
+  ],
+  "type": "object"
+}
+
+@@ tool cowork_task_report
+{
+  "properties": {
+    "body": {
+      "description": "Report body, at most 2000 characters.",
+      "type": "string"
+    },
+    "conflictWith": {
+      "description": "Conflicting task ids and paths for kind conflict."
+    },
+    "handoff": {
+      "description": "TaskHandoff for kind done."
+    },
+    "kind": {
+      "description": "Report kind.",
+      "enum": [
+        "progress",
+        "done",
+        "blocked",
+        "question",
+        "conflict",
+        "replan-request"
+      ],
+      "type": "string"
+    },
+    "planRev": {
+      "description": "Plan revision the topic saw.",
+      "type": "integer"
+    },
+    "progress": {
+      "description": "Completion 0-1 for kind progress.",
+      "type": "number"
+    },
+    "refs": {
+      "description": "Artifact refs attached to the report.",
+      "items": {},
+      "type": "array"
+    },
+    "taskId": {
+      "description": "Task being reported.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "taskId",
+    "planRev",
+    "body"
   ],
   "type": "object"
 }

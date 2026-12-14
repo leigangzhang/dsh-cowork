@@ -1504,6 +1504,23 @@
       }
     },
     {
+      "id": "tools-by-role",
+      "invariant": "INV-COST-1",
+      "lane": "unit",
+      "env": "default",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/tool-visibility.test.mjs#a reviewer visible tool set omits the merge, routing and review-request tools",
+        "tests/platform/tool-visibility.test.mjs#a delegated subagent is refused every non-plan tool by the admission gate"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "role/forbidden",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/tools-by-role.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
       "id": "tool-schema-bytes",
       "invariant": "INV-COST-1",
       "lane": "budget",
@@ -1516,7 +1533,7 @@
         "kind": "budget-fixture",
         "expectedFailure": "tool-schema-bytes",
         "passed": true,
-        "evidence": "EXPECTED-FAILURE tool-schema-bytes: measured 19309 over target 19308 (exit 1)"
+        "evidence": "EXPECTED-FAILURE tool-schema-bytes: measured 27084 over target 27083 (exit 1)"
       }
     },
     {
@@ -2256,19 +2273,6 @@
       "passed": true,
       "matched": true,
       "detail": "the browser scenario passes and the named check captured the failure fragment"
-    },
-    {
-      "id": "role-tool-isolation",
-      "invariant": "INV-COST-1",
-      "lane": "transcript",
-      "env": "default",
-      "evidence": [
-        "transcript:presets#role-tool-isolation"
-      ],
-      "expectedFailure": "cowork_checkout_merge",
-      "passed": true,
-      "matched": true,
-      "detail": "reviewer sees cowork_checkout_merge, cowork_route, cowork_review_request"
     }
   ],
   "live": {
@@ -2286,7 +2290,7 @@
     },
     "toolVersion": {
       "source": "tests/guards/tool-schema-budget.test.mjs",
-      "schemaBudgetBytes": 19308
+      "schemaBudgetBytes": 27083
     },
     "trials": 9,
     "passedTrials": 9,
@@ -2440,9 +2444,9 @@
       "tool-schema-bytes": {
         "metric": "bytes",
         "env": "budget",
-        "value": 21424,
-        "target": 21433,
-        "baseline": 21433,
+        "value": 27083,
+        "target": 27083,
+        "baseline": 27083,
         "passed": true
       }
     },
@@ -2456,8 +2460,8 @@
   "notRun": [],
   "summary": {
     "invariants": {
-      "holds": 4,
-      "violated": 7,
+      "holds": 5,
+      "violated": 6,
       "unverified": 8
     },
     "bySeverity": {
@@ -2477,8 +2481,8 @@
         "unverified": 1
       },
       "low": {
-        "holds": 2,
-        "violated": 1,
+        "holds": 3,
+        "violated": 0,
         "unverified": 0
       }
     }

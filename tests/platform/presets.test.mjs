@@ -17,6 +17,7 @@ const {
   presetDefinitions,
   registerPresets,
 } = await import('../../src/platform/presets.ts')
+const { CAPABILITIES } = await import('../../src/platform/capabilities.ts')
 
 const PERSONA = '@deepseek-ai/dsh-persona'
 const TOOL_ASK_USER = '@deepseek-ai/dsh-tool-ask-user'
@@ -89,16 +90,22 @@ test('the topic preset keeps file, shell, search, job, ask-user, todo, and prese
   assert.equal(names.length, 10)
 })
 
-test('the topic persona states one topic per session, self-requested review, and a blocked|done handoff', () => {
+test('the topic persona states one topic per session, self-requested review, and the plan report entry', () => {
   const persona = personaPrefixOf(presetById(TOPIC_PRESET_ID))
 
   assert.equal(typeof persona, 'string')
   assert.match(persona, /one topic per session/i)
   assert.match(persona, /cowork_review_request/)
-  assert.match(persona, /cowork_handoff/)
-  assert.match(persona, /blocked or done/)
+  assert.match(persona, /cowork_task_report/)
+  assert.match(persona, /cowork_document/)
   assert.match(persona, /evidence/i)
   assert.equal(/awaiting_review/.test(persona), false)
+
+  const legacyPreset = presetDefinitions({ ...CAPABILITIES, planTools: false })
+    .find((candidate) => candidate.id === TOPIC_PRESET_ID)
+  const legacyPersona = legacyPreset.plugins.find((row) => row.id === 'persona').config.prefix
+  assert.match(legacyPersona, /cowork_handoff/)
+  assert.match(legacyPersona, /blocked or done/)
 })
 
 test('the reviewer persona works from the request scope and does not read the handoff in full', () => {

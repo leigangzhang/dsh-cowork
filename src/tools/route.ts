@@ -51,6 +51,7 @@ import {
   truncateText,
 } from '../platform/tool-runtime.js'
 import { ERROR_CODES, TOPIC_ERROR_CODES, buildThreadBrief, checkRole, failure, success } from '../platform/tool-model.js'
+import { nextStepText } from '../platform/capabilities.js'
 
 /** Most candidates the route payload and its activity details carry. */
 const ROUTE_PAYLOAD_CANDIDATES = 3
@@ -293,6 +294,7 @@ async function createRoutedTopic(input: CreateRoutedTopicInput): Promise<JsonVal
     ...(modelError === undefined ? {} : { modelError }),
     prompted: prompted.accepted,
     topic: topicView(topic),
+    next: nextStepText('route'),
   }))
 }
 
@@ -422,6 +424,7 @@ async function route(
         ...(modelError === undefined ? {} : { modelError }),
         prompted: prompted.accepted,
         topic: topicView(target),
+        next: nextStepText('route'),
       }))
     }
 
