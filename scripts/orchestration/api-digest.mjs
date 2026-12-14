@@ -153,6 +153,11 @@ function variableKeyword(statement) {
 function statementBody(statement, source, path, maxLines) {
   if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) return clip(oneLine(statement.getText(source)), 240)
   if (!isExported(statement)) return null
+  return declarationBody(statement, source, path, maxLines)
+}
+
+/** One exported declaration; the caller already checked its export modifier. */
+function declarationBody(statement, source, path, maxLines) {
   if (ts.isFunctionDeclaration(statement)) return signatureOf(statement, source)
   if (ts.isClassDeclaration(statement)) return classDigest(statement, source, maxLines)
   if (ts.isVariableStatement(statement)) {
@@ -172,6 +177,21 @@ function scriptKindOf(path) {
   return extension === '.mjs' || extension === '.js' ? ts.ScriptKind.JS : ts.ScriptKind.TS
 }
 
+/** Number of lines in a source text, not counting the trailing newline. */
+function lineCountOf(text) {
+  if (text.length === 0) return 0
+  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+}
+
+/** Digest lines for one exported entry: its range, doc sentence, and body. */
+function entryLines(statement, body, source, first, withDoc) {
+  const { start, end } = lineRange(statement, source)
+  const doc = withDoc && statement !== first ? docSummary(leadingDoc(statement, source)) : ''
+  const range = start === end ? `L${String(start)}` : `L${String(start)}-${String(end)}`
+  const heading = doc === '' ? `- ${range}` : `- ${range} — ${doc}`
+  return [heading, ...body.split('\n').map((line) => `    ${line}`)]
+}
+
 /**
  * The digest of one source file.
  *
@@ -184,24 +204,21 @@ export function digestSource(text, path, options = {}) {
   const maxLines = options.maxLines ?? DEFAULT_MAX_LINES
   const withDoc = options.doc ?? true
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKindOf(path))
-  const lineCount = text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
-  const out = [`## ${path} (${String(lineCount)} lines)`]
+  const lines = [`## ${path} (${String(lineCountOf(text))} lines)`]
   const first = source.statements[0]
-  const fileDoc = first === undefined ? '' : docSummary(leadingDoc(first, source))
-  if (withDoc && fileDoc !== '') out.push(fileDoc)
+  if (withDoc && first !== undefined) {
+    const fileDoc = docSummary(leadingDoc(first, source))
+    if (fileDoc !== '') lines.push(fileDoc)
+  }
   let exports = 0
   for (const statement of source.statements) {
     const body = statementBody(statement, source, path, maxLines)
     if (body === null) continue
     exports += 1
-    const { start, end } = lineRange(statement, source)
-    const doc = withDoc && statement !== first ? docSummary(leadingDoc(statement, source)) : ''
-    const range = start === end ? `L${String(start)}` : `L${String(start)}-${String(end)}`
-    out.push(doc === '' ? `- ${range}` : `- ${range} — ${doc}`)
-    out.push(...body.split('\n').map((line) => `    ${line}`))
+    lines.push(...entryLines(statement, body, source, first, withDoc))
   }
-  if (exports === 0) out.push('- (no exports)')
-  return { text: out.join('\n'), exports }
+  if (exports === 0) lines.push('- (no exports)')
+  return { text: lines.join('\n'), exports }
 }
 
 /** Whether a file path is one the digest reads. */
