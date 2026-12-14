@@ -1,11 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawn } from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
 import '../support/ts-hook.mjs'
+
+// The event log and its integrity marker are two files. To pin the interleaving
+// where a legal append commits between the reader's two file reads without
+// relying on timing, `readFile` is wrapped for the duration of that one test:
+// the reader keeps the stale log text while another process finishes a real
+// append, so the reader sees the plugin's newer committed marker next.
+let onEventsRead = null
+const nativeReadFile = fsPromises.readFile
+fsPromises.readFile = async (...args) => {
+  const text = await nativeReadFile(...args)
+  if (onEventsRead !== null && String(args[0]).endsWith('/events.jsonl')) {
+    return await onEventsRead(text)
+  }
+  return text
+}
+syncBuiltinESMExports()
 
 const { PlanAuditLog, PlanEventLog, PlanEventLogError } = await import('../../src/store/plan-events.ts')
 
@@ -167,6 +184,99 @@ test('an external rewrite of the event log is detected and recorded', async () =
   })
 })
 
+test('concurrent reads during a legal append never report an external rewrite', async () => {
+  await withTmp(async (repo) => {
+    const log = new PlanEventLog({ repoPath: repo })
+    await log.append([newEvent(1)])
+    const script = join(repo, 'race-child.mjs')
+    const hook = pathToFileURL(fileURLToPath(new URL('../support/ts-hook.mjs', import.meta.url))).href
+    const source = pathToFileURL(fileURLToPath(new URL('../../src/store/plan-events.ts', import.meta.url))).href
+    await writeFile(script, [
+      `await import(${JSON.stringify(hook)})`,
+      `const { PlanEventLog } = await import(${JSON.stringify(source)})`,
+      'const log = new PlanEventLog({ repoPath: process.argv[2] })',
+      'process.on("message", async () => {',
+      `  await log.append([{ at: ${JSON.stringify(AT)}, projectId: 'project-1', type: 'timer.set', actor: 'plugin', payload: { index: 2 } }])`,
+      '  process.send("done", () => process.disconnect())',
+      '})',
+      'process.send("ready")',
+    ].join('\n'))
+    const child = spawn(process.execPath, [script, repo], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
+    let stderr = ''
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    const nextMessage = () => new Promise((resolve, reject) => {
+      const cleanup = () => {
+        child.off('message', onMessage)
+        child.off('error', onError)
+        child.off('exit', onExit)
+      }
+      const onMessage = (message) => {
+        cleanup()
+        resolve(message)
+      }
+      const onError = (error) => {
+        cleanup()
+        reject(error)
+      }
+      const onExit = (code) => {
+        cleanup()
+        reject(new Error(`race child exited ${String(code)}: ${stderr}`))
+      }
+      child.on('message', onMessage)
+      child.once('error', onError)
+      child.once('exit', onExit)
+    })
+    await nextMessage()
+    const appended = nextMessage()
+    let started = false
+    onEventsRead = async (text) => {
+      if (started) return text
+      started = true
+      child.send('go')
+      await appended
+      return text
+    }
+    let events
+    let readError = null
+    try {
+      events = await log.read()
+    } catch (error) {
+      readError = error
+    } finally {
+      onEventsRead = null
+    }
+    const exitCode = await new Promise((resolve) => {
+      if (child.exitCode !== null) resolve(child.exitCode)
+      else child.once('exit', resolve)
+    })
+    assert.equal(exitCode, 0, `race child failed: ${stderr}`)
+    if (readError !== null) throw readError
+    assert.deepEqual(events.map((event) => event.seq), [1, 2])
+    assert.equal((await log.audit.read()).length, 0, 'a legal concurrent append must not write a fake external-write event')
+    assert.equal((await log.read()).length, 2)
+  })
+})
+
+test('a non-empty log without its integrity marker is detected as an external write', async () => {
+  await withTmp(async (repo) => {
+    const log = new PlanEventLog({ repoPath: repo })
+    await log.append([newEvent(1)])
+    const text = await readFile(eventsFile(repo), 'utf8')
+    const edited = JSON.parse(text.trim())
+    edited.payload = { index: 99 }
+    await writeFile(eventsFile(repo), `${JSON.stringify(edited)}\n`)
+    await rm(manifestFile(repo))
+    await assert.rejects(
+      () => log.read(),
+      (error) => error instanceof PlanEventLogError && error.code === 'events/external-write',
+    )
+    const audit = await log.audit.read()
+    assert.equal(audit.length, 1)
+    assert.equal(audit[0].type, 'state.external-write')
+    assert.equal(audit[0].payload.expected, null)
+  })
+})
+
 test('a pending marker from an interrupted commit is accepted and promoted', async () => {
   await withTmp(async (repo) => {
     const log = new PlanEventLog({ repoPath: repo })
@@ -184,6 +294,25 @@ test('a pending marker from an interrupted commit is accepted and promoted', asy
     const saved = JSON.parse(await readFile(manifestFile(repo), 'utf8'))
     assert.equal(saved.pending, null)
     assert.equal(saved.events.seq, 2)
+  })
+})
+
+test('an older event-log manifest is backed up and its migration report is recorded once', async () => {
+  await withTmp(async (repo) => {
+    await mkdir(join(repo, '.dsh-cowork'), { recursive: true })
+    const original = JSON.stringify({ events: null, pending: null })
+    await writeFile(manifestFile(repo), original)
+    const log = new PlanEventLog({ repoPath: repo })
+    await log.append([newEvent(1)])
+    const backup = join(repo, '.dsh-cowork', 'backup', '0', 'plan-store.json')
+    assert.equal(await readFile(backup, 'utf8'), original)
+    const events = await log.audit.read()
+    assert.equal(events.length, 1)
+    assert.equal(events[0].type, 'store.migrated')
+    assert.equal(events[0].payload.source, 'plan-event-log-manifest')
+    await log.append([newEvent(2)])
+    assert.equal((await log.audit.read()).length, 1)
+    assert.equal(await readFile(backup, 'utf8'), original)
   })
 })
 

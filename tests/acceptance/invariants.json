@@ -713,10 +713,10 @@
           "id": "external-edit-undetected",
           "lane": "unit",
           "env": "unit-store",
-          "description": "外部直接改写 index.json 后，插件读回不一致记录且不写检测事件（L5）。v0.7/L6 交付后删除本行并把 state-external-edit-detected 恢复为 passing。",
+          "description": "外部直接改写旧存储的 index.json 后，插件读回不一致记录且不写检测事件（L5）。新计划存储的事件日志改写检测由 state-external-edit-detected 覆盖；v0.7/L14 退役旧存储（ProjectStore/index.json）后删除本行。",
           "expectedFailure": "undetected",
           "owner": [
-            "v0.7/L6"
+            "v0.7/L14"
           ],
           "source": "plan",
           "evidence": [

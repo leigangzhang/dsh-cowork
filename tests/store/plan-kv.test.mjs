@@ -77,6 +77,69 @@ test('the migration report is written once as a store event', async () => {
   })
 })
 
+test('a failed migration report event is recovered on retry and appended once', async () => {
+  await withTmp(async (repo) => {
+    await mkdir(join(repo, '.dsh-cowork', 'kv'), { recursive: true })
+    await writeFile(kvFile(repo, 'project.json'), JSON.stringify({ entries: { legacy: { kept: true } } }))
+    const auditPath = join(repo, '.dsh-cowork', 'store-events.jsonl')
+    await mkdir(auditPath, { recursive: true })
+    const store = new PlanKvStore({ repoPath: repo, clock: () => new Date('2026-12-14T00:00:00.000Z') })
+    await assert.rejects(() => store.get('legacy'))
+    const pending = JSON.parse(await readFile(kvFile(repo, 'project.json'), 'utf8'))
+    assert.equal(pending.version, 1)
+    assert.equal(pending.pendingMigrationReports.length, 1)
+    await rm(auditPath, { recursive: true, force: true })
+    assert.deepEqual(await store.get('legacy'), { kept: true })
+    const events = await store.audit.read()
+    assert.equal(events.length, 1, 'the pending migration report must be flushed on retry')
+    assert.equal(events[0].type, 'store.migrated')
+    const cleared = JSON.parse(await readFile(kvFile(repo, 'project.json'), 'utf8'))
+    assert.equal(cleared.pendingMigrationReports, undefined)
+    await store.get('legacy')
+    assert.equal((await store.audit.read()).length, 1)
+  })
+})
+
+test('migration backs up the original document under backup/<version> once', async () => {
+  await withTmp(async (repo) => {
+    await mkdir(join(repo, '.dsh-cowork', 'kv', 'documents'), { recursive: true })
+    const original = JSON.stringify({ entries: { legacy: { kept: true } } })
+    await writeFile(kvFile(repo, 'project.json'), original)
+    await writeFile(kvFile(repo, 'documents', 'doc-a.json'), original)
+    const store = new PlanKvStore({ repoPath: repo })
+    const docStore = new PlanKvStore({ repoPath: repo, partition: 'document:doc-a' })
+    assert.deepEqual(await store.get('legacy'), { kept: true })
+    assert.deepEqual(await docStore.get('legacy'), { kept: true })
+    const backup = join(repo, '.dsh-cowork', 'backup', '0', 'kv', 'project.json')
+    const docBackup = join(repo, '.dsh-cowork', 'backup', '0', 'kv', 'documents', 'doc-a.json')
+    assert.equal(await readFile(backup, 'utf8'), original)
+    assert.equal(await readFile(docBackup, 'utf8'), original)
+    await writeFile(kvFile(repo, 'project.json'), JSON.stringify({ entries: { legacy: { kept: false } } }))
+    await store.get('legacy')
+    assert.equal(await readFile(backup, 'utf8'), original, 'an existing backup must not be overwritten')
+    assert.equal((await store.audit.read()).length, 2, 'a repeated migration must not duplicate the report event')
+  })
+})
+
+test('a malformed pending migration report fails closed', async () => {
+  await withTmp(async (repo) => {
+    await mkdir(join(repo, '.dsh-cowork', 'kv'), { recursive: true })
+    const store = new PlanKvStore({ repoPath: repo })
+    await writeFile(kvFile(repo, 'project.json'), JSON.stringify({
+      version: 1,
+      entries: {},
+      pendingMigrationReports: 'not-an-array',
+    }))
+    await assert.rejects(() => store.get('x'), /pendingMigrationReports must be an array/)
+    await writeFile(kvFile(repo, 'project.json'), JSON.stringify({
+      version: 1,
+      entries: {},
+      pendingMigrationReports: [{ bad: true }],
+    }))
+    await assert.rejects(() => store.get('x'), /invalid pending migration report/)
+  })
+})
+
 test('a document newer than the plugin schema is refused for writes and reads', async () => {
   await withTmp(async (repo) => {
     await mkdir(join(repo, '.dsh-cowork', 'kv'), { recursive: true })

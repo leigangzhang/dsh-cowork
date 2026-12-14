@@ -31,6 +31,7 @@ import {
   readTextIfPresent,
   withProjectLock,
   writeJsonAtomic,
+  writeTextAtomic,
 } from './atomic-json.js'
 import { PLAN_STORE_SCHEMA_VERSION, migratePlanStoreDocument } from './migration.js'
 import type { StoreMigrationReport } from './migration.js'
@@ -49,6 +50,10 @@ const KV_DIR_NAME = 'kv'
 const KV_DOCUMENTS_DIR_NAME = 'documents'
 /** The one delivery ledger file. */
 const DELIVERIES_FILE_NAME = 'deliveries.json'
+/** Pre-migration backups live under this project subdirectory (PLAN §10). */
+const BACKUP_DIR_NAME = 'backup'
+/** Document field carrying migration reports that still need a storage event. */
+const PENDING_REPORTS_KEY = 'pendingMigrationReports'
 
 /** A key-value or delivery-ledger failure carrying a stable code. */
 export type KvStoreErrorCode = 'kv/invalid-key' | 'kv/invalid-value' | 'kv/invalid-partition' | 'kv/corrupt'
@@ -90,10 +95,64 @@ function normalizeKvValue(value: unknown): unknown {
   return JSON.parse(serialized) as unknown
 }
 
-/** One parsed versioned document: the version plus its entries map. */
+/** One parsed versioned document: the version, entries, and any envelope fields. */
 interface VersionedEntries {
   readonly version: number
   readonly entries: Record<string, unknown>
+  readonly [key: string]: unknown
+}
+
+/** One migration report waiting to be appended to the storage event log. */
+interface PendingMigrationReport {
+  readonly migrationId: string
+  readonly source: string
+  readonly fromVersion: number
+  readonly toVersion: number
+  readonly steps: string[]
+}
+
+/** Deterministic identity of one schema migration of one store document. */
+function migrationIdOf(source: string, report: StoreMigrationReport): string {
+  return `${source}:${String(report.fromVersion)}->${String(report.toVersion)}:${report.steps.join('+')}`
+}
+
+/** Validate one pending migration report persisted in a document envelope. */
+function pendingReportOf(value: unknown, label: string): PendingMigrationReport {
+  if (
+    !isRecord(value)
+    || typeof value.migrationId !== 'string'
+    || typeof value.source !== 'string'
+    || !Number.isSafeInteger(value.fromVersion)
+    || !Number.isSafeInteger(value.toVersion)
+    || !Array.isArray(value.steps)
+    || !value.steps.every((step) => typeof step === 'string')
+  ) {
+    throw new KvStoreError('kv/corrupt', `${label}: invalid pending migration report`)
+  }
+  return {
+    migrationId: value.migrationId,
+    source: value.source,
+    fromVersion: value.fromVersion as number,
+    toVersion: value.toVersion as number,
+    steps: value.steps as string[],
+  }
+}
+
+/** Read and validate the pending migration reports of one document envelope. */
+function pendingReportsOf(document: VersionedEntries, filePath: string): PendingMigrationReport[] {
+  const value = document[PENDING_REPORTS_KEY]
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) {
+    throw new KvStoreError('kv/corrupt', `${filePath}: ${PENDING_REPORTS_KEY} must be an array`)
+  }
+  return value.map((entry, index) => pendingReportOf(entry, `${filePath}: ${PENDING_REPORTS_KEY}[${String(index)}]`))
+}
+
+/** Return the document envelope with no pending-report field. */
+function withoutPendingReports(document: VersionedEntries): VersionedEntries {
+  const next = { ...document }
+  delete next[PENDING_REPORTS_KEY]
+  return next
 }
 
 /** Parse one versioned key-value document and apply the registered migration. */
@@ -116,7 +175,7 @@ function parseVersionedEntries(text: string, filePath: string): {
   }
   const migrated = migratePlanStoreDocument(parsed)
   return {
-    document: { version: migrated.document.version, entries: { ...entries } },
+    document: { ...migrated.document, version: migrated.document.version, entries: { ...entries } } as VersionedEntries,
     report: migrated.report,
   }
 }
@@ -136,20 +195,32 @@ class VersionedEntriesFile {
   private readonly lockFile: string
   private readonly audit: PlanAuditLog
   private readonly source: string
+  private readonly backupRoot: string
+  private readonly backupSegments: readonly string[]
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(filePath: string, lockFile: string, audit: PlanAuditLog, source: string) {
+  constructor(
+    filePath: string,
+    lockFile: string,
+    audit: PlanAuditLog,
+    source: string,
+    backupRoot: string,
+    backupSegments: readonly string[],
+  ) {
     this.filePath = filePath
     this.lockFile = lockFile
     this.audit = audit
     this.source = source
+    this.backupRoot = backupRoot
+    this.backupSegments = backupSegments
   }
 
-  /** Persist an older document at the current schema version, once. */
+  /** Persist an older document at the current schema version, or flush a pending report. */
   async ensureMigrated(): Promise<void> {
     const text = await readTextIfPresent(this.filePath)
     if (text === undefined) return
-    if (!parseVersionedEntries(text, this.filePath).report.migrated) return
+    const parsed = parseVersionedEntries(text, this.filePath)
+    if (!parsed.report.migrated && pendingReportsOf(parsed.document, this.filePath).length === 0) return
     await this.enqueue(() => withProjectLock(this.lockFile, async () => {
       await this.readCurrentLocked()
     }))
@@ -181,34 +252,98 @@ class VersionedEntriesFile {
     return next
   }
 
-  /** Read the document under the write lock, persisting a needed migration. */
+  /**
+   * Read the document under the write lock, persisting a needed migration and
+   * flushing any migration report whose storage event has not been written.
+   *
+   * The report is stored in the document envelope before the migrated document
+   * is committed; the storage event is appended from that pending report, so an
+   * audit failure or crash between the two steps is recovered on the next
+   * operation. The event carries a deterministic migration id, so a retry that
+   * already appended it does not append it twice.
+   */
   private async readCurrentLocked(): Promise<VersionedEntries> {
     const text = await readTextIfPresent(this.filePath)
     if (text === undefined) return emptyEntries()
     const parsed = parseVersionedEntries(text, this.filePath)
+    let document = parsed.document
     if (parsed.report.migrated) {
-      await writeJsonAtomic(this.filePath, parsed.document)
-      await this.audit.append('store.migrated', {
+      await this.writeBackup(parsed.report.fromVersion, text)
+      const pending: PendingMigrationReport = {
+        migrationId: migrationIdOf(this.source, parsed.report),
         source: this.source,
         fromVersion: parsed.report.fromVersion,
         toVersion: parsed.report.toVersion,
-        steps: parsed.report.steps,
+        steps: [...parsed.report.steps],
+      }
+      document = await this.addPendingReport(document, pending)
+    }
+    const pending = pendingReportsOf(document, this.filePath)
+    if (pending.length === 0) return document
+    await this.flushMigrationReports(pending)
+    const cleared = withoutPendingReports(document)
+    await writeJsonAtomic(this.filePath, cleared)
+    return cleared
+  }
+
+  /** Write the original document once to `.dsh-cowork/backup/<fromVersion>/`. */
+  private async writeBackup(fromVersion: number, originalText: string): Promise<void> {
+    const backupPath = join(this.backupRoot, String(fromVersion), ...this.backupSegments)
+    if ((await readTextIfPresent(backupPath)) !== undefined) return
+    await writeTextAtomic(backupPath, originalText)
+  }
+
+  /** Persist the pending report in the envelope before the event is appended. */
+  private async addPendingReport(
+    document: VersionedEntries,
+    report: PendingMigrationReport,
+  ): Promise<VersionedEntries> {
+    const next = {
+      ...document,
+      [PENDING_REPORTS_KEY]: [...pendingReportsOf(document, this.filePath), report],
+    }
+    await writeJsonAtomic(this.filePath, next)
+    return next
+  }
+
+  /** Append each pending migration report once, keyed by its migration id. */
+  private async flushMigrationReports(reports: readonly PendingMigrationReport[]): Promise<void> {
+    const recorded = new Set(
+      (await this.audit.read())
+        .filter((event) => event.type === 'store.migrated')
+        .map((event) => String(event.payload.migrationId)),
+    )
+    for (const report of reports) {
+      if (recorded.has(report.migrationId)) continue
+      await this.audit.append('store.migrated', {
+        migrationId: report.migrationId,
+        source: report.source,
+        fromVersion: report.fromVersion,
+        toVersion: report.toVersion,
+        steps: report.steps,
       })
     }
-    return parsed.document
   }
 }
 
-/** The file path of one key-value partition. */
-function kvFilePath(projectDir: string, partition: string): string {
-  if (partition === 'project') return join(projectDir, KV_DIR_NAME, 'project.json')
+/** The path and backup-relative segments of one key-value partition. */
+function kvLocation(projectDir: string, partition: string): { filePath: string; backupSegments: string[] } {
+  if (partition === 'project') {
+    return {
+      filePath: join(projectDir, KV_DIR_NAME, 'project.json'),
+      backupSegments: [KV_DIR_NAME, 'project.json'],
+    }
+  }
   const prefix = 'document:'
   if (partition.startsWith(prefix)) {
     const documentId = partition.slice(prefix.length)
     if (!isSafePathSegment(documentId)) {
       throw new KvStoreError('kv/invalid-partition', `document partition id is not a safe path segment: ${documentId}`)
     }
-    return join(projectDir, KV_DIR_NAME, KV_DOCUMENTS_DIR_NAME, `${documentId}.json`)
+    return {
+      filePath: join(projectDir, KV_DIR_NAME, KV_DOCUMENTS_DIR_NAME, `${documentId}.json`),
+      backupSegments: [KV_DIR_NAME, KV_DOCUMENTS_DIR_NAME, `${documentId}.json`],
+    }
   }
   throw new KvStoreError('kv/invalid-partition', `unknown kv partition: ${partition}`)
 }
@@ -233,13 +368,16 @@ export class PlanKvStore implements KvStore {
     const projectDir = join(options.repoPath, PROJECT_DIR_NAME)
     this.repoPath = options.repoPath
     this.partition = options.partition ?? 'project'
-    this.filePath = kvFilePath(projectDir, this.partition)
+    const location = kvLocation(projectDir, this.partition)
+    this.filePath = location.filePath
     this.audit = new PlanAuditLog({ repoPath: options.repoPath, clock: options.clock })
     this.file = new VersionedEntriesFile(
       this.filePath,
       join(projectDir, LOCK_FILE_NAME),
       this.audit,
       `kv:${this.partition}`,
+      join(projectDir, BACKUP_DIR_NAME),
+      location.backupSegments,
     )
   }
 
@@ -350,6 +488,8 @@ export class PlanDeliveryLedger {
       join(projectDir, LOCK_FILE_NAME),
       this.audit,
       'delivery-ledger',
+      join(projectDir, BACKUP_DIR_NAME),
+      [DELIVERIES_FILE_NAME],
     )
   }
 

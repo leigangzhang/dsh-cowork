@@ -324,8 +324,8 @@ const MUTATIONS = {
     description: 'The event-log guard adopts any content as its own baseline, so an external rewrite is served instead of being detected and recorded.',
     sites: [{
       file: 'src/store/plan-events.ts',
-      from: '    if (manifest.events === null) {',
-      to: '    if (manifest.events === null || true) {',
+      from: "    if (content === '' && manifest.events === null) return { digest, seq: 0 }",
+      to: '    if (true) return { digest, seq: 0 }',
     }],
   },
   'store-migration-report-event': {

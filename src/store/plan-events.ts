@@ -32,9 +32,10 @@ import {
   PLAN_STORE_SCHEMA_VERSION,
   migratePlanStoreDocument,
 } from './migration.js'
+import type { StoreMigrationReport } from './migration.js'
 
 /** Storage event types recorded by {@link PlanAuditLog}. */
-export const STORE_EVENT_TYPES = [
+const STORE_EVENT_TYPES = [
   'store.migrated',
   'attachments.cleaned',
   'state.external-write',
@@ -72,6 +73,8 @@ const EVENTS_FILE_NAME = 'events.jsonl'
 const STORE_EVENTS_FILE_NAME = 'store-events.jsonl'
 /** The integrity markers the event log keeps beside the log. */
 const MANIFEST_FILE_NAME = 'plan-store.json'
+/** Pre-migration backups live under this project subdirectory (PLAN §10). */
+const BACKUP_DIR_NAME = 'backup'
 /** The shared project writer lock. */
 const LOCK_FILE_NAME = '.write.lock'
 /** Storage events use their own lock so a read under the project lock cannot deadlock. */
@@ -317,7 +320,7 @@ export class PlanEventLog implements EventLog {
       const raw = (await readTextIfPresent(this.eventsFile)) ?? ''
       const scanned = this.scan(raw)
       const manifest = await this.readManifest()
-      const currentMarker = await this.trustedMarker(scanned.effectiveText, manifest, scanned.entries)
+      const currentMarker = await this.trustedMarker(scanned.effectiveText, manifest)
       const baseSeq = scanned.entries.length === 0 ? 0 : scanned.entries[scanned.entries.length - 1].seq
       const next = events.map((event, index) => ({ ...event, seq: baseSeq + index + 1 }) as DomainEvent)
       const nextText = `${scanned.effectiveText}${next.map((event) => `${JSON.stringify(event)}\n`).join('')}`
@@ -331,18 +334,20 @@ export class PlanEventLog implements EventLog {
     return written
   }
 
-  /** Read events with seq greater than `after`, ascending; repairs a torn tail first. */
+  /**
+   * Read events with seq greater than `after`, ascending.
+   *
+   * The fast path is lock-free and trusts the read only when the log content
+   * matches a marker seen in the same attempt. A mismatch can be a concurrent
+   * plugin append (the log and its marker are two files), so the read is
+   * repeated under the project write lock: with writers excluded, a remaining
+   * mismatch is a stable external rewrite. A torn tail is repaired on the
+   * locked path as well.
+   */
   async read(after = 0): Promise<readonly DomainEvent[]> {
-    let raw = (await readTextIfPresent(this.eventsFile)) ?? ''
-    let scanned = this.scan(raw)
-    if (scanned.truncated) {
-      await withProjectLock(this.lockFile, () => this.repairLocked())
-      raw = (await readTextIfPresent(this.eventsFile)) ?? ''
-      scanned = this.scan(raw)
-    }
-    const manifest = await this.readManifest()
-    await this.trustedMarker(scanned.effectiveText, manifest, scanned.entries)
-    return scanned.entries.filter((event) => event.seq > after)
+    const direct = await this.readUnlocked()
+    const entries = direct ?? (await withProjectLock(this.lockFile, () => this.readLocked()))
+    return entries.filter((event) => event.seq > after)
   }
 
   /** Current highest seq; an empty log is 0. */
@@ -372,10 +377,8 @@ export class PlanEventLog implements EventLog {
     return scanned
   }
 
-  /** Read the integrity manifest and apply the plan-store schema migration. */
-  private async readManifest(): Promise<EventLogManifest> {
-    const text = await readTextIfPresent(this.manifestFile)
-    if (text === undefined) return { events: null, pending: null }
+  /** Parse one manifest text and run the registered schema migration in memory. */
+  private parseManifestText(text: string): { manifest: EventLogManifest; report: StoreMigrationReport } {
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
@@ -385,15 +388,34 @@ export class PlanEventLog implements EventLog {
     if (!isRecord(parsed)) {
       throw new PlanEventLogError('events/corrupt', `${this.manifestFile}: manifest must be a JSON object`)
     }
-    const migrated = migratePlanStoreDocument(parsed).document
+    const migrated = migratePlanStoreDocument(parsed)
     return {
-      events: markerOf(migrated.events, this.manifestFile),
-      pending: markerOf(migrated.pending, this.manifestFile),
+      manifest: {
+        events: markerOf(migrated.document.events, this.manifestFile),
+        pending: markerOf(migrated.document.pending, this.manifestFile),
+      },
+      report: migrated.report,
     }
   }
 
-  /** Persist the current manifest with the registered schema version. */
+  /** Read the integrity manifest and apply the plan-store schema migration. */
+  private async readManifest(): Promise<EventLogManifest> {
+    const text = await readTextIfPresent(this.manifestFile)
+    if (text === undefined) return { events: null, pending: null }
+    return this.parseManifestText(text).manifest
+  }
+
+  /**
+   * Persist the current manifest with the registered schema version. An older
+   * manifest is backed up under `backup/<fromVersion>/` and its migration
+   * report is appended once before the replacement is written.
+   */
   private async writeManifest(manifest: EventLogManifest): Promise<void> {
+    const current = await readTextIfPresent(this.manifestFile)
+    if (current !== undefined) {
+      const parsed = this.parseManifestText(current)
+      if (parsed.report.migrated) await this.recordManifestMigration(current, parsed.report)
+    }
     await writeJsonAtomic(this.manifestFile, {
       version: PLAN_STORE_SCHEMA_VERSION,
       events: manifest.events,
@@ -401,30 +423,82 @@ export class PlanEventLog implements EventLog {
     })
   }
 
-  /**
-   * Match one complete log text against the committed or pending marker. An
-   * uninitialised manifest adopts the current content; anything else changed
-   * outside the plugin is recorded and rejected.
-   */
-  private async trustedMarker(
-    content: string,
-    manifest: EventLogManifest,
-    entries: readonly DomainEvent[],
-  ): Promise<EventLogMarker> {
+  /** Back up the original manifest once and append its migration report once. */
+  private async recordManifestMigration(originalText: string, report: StoreMigrationReport): Promise<void> {
+    const backupPath = join(this.projectDir, BACKUP_DIR_NAME, String(report.fromVersion), MANIFEST_FILE_NAME)
+    if ((await readTextIfPresent(backupPath)) === undefined) {
+      await writeTextAtomic(backupPath, originalText)
+    }
+    const migrationId = `plan-event-log-manifest:${String(report.fromVersion)}->${String(report.toVersion)}:${report.steps.join('+')}`
+    const recorded = (await this.audit.read()).some(
+      (event) => event.type === 'store.migrated' && event.payload.migrationId === migrationId,
+    )
+    if (recorded) return
+    await this.audit.append('store.migrated', {
+      migrationId,
+      source: 'plan-event-log-manifest',
+      fromVersion: report.fromVersion,
+      toVersion: report.toVersion,
+      steps: report.steps,
+    })
+  }
+
+  /** Lock-free read attempt; null when a lock is needed for stable verification. */
+  private async readUnlocked(): Promise<readonly DomainEvent[] | null> {
+    const raw = (await readTextIfPresent(this.eventsFile)) ?? ''
+    const scanned = this.scan(raw)
+    if (scanned.truncated) return null
+    const manifest = await this.readManifest()
+    if (this.matchingMarker(scanned.effectiveText, manifest) === null) return null
+    return scanned.entries
+  }
+
+  /** Read the events while holding the project write lock and repair a torn tail. */
+  private async readLocked(): Promise<readonly DomainEvent[]> {
+    let raw = (await readTextIfPresent(this.eventsFile)) ?? ''
+    let scanned = this.scan(raw)
+    if (scanned.truncated) {
+      await this.repairLocked()
+      raw = (await readTextIfPresent(this.eventsFile)) ?? ''
+      scanned = this.scan(raw)
+    }
+    const manifest = await this.readManifest()
+    await this.trustedMarker(scanned.effectiveText, manifest)
+    return scanned.entries
+  }
+
+  /** The marker matching this content: committed, pending, or the empty baseline. */
+  private matchingMarker(content: string, manifest: EventLogManifest): EventLogMarker | null {
     const digest = digestOf(content)
     if (manifest.events?.digest === digest) return manifest.events
     if (manifest.pending?.digest === digest) return manifest.pending
-    if (manifest.events === null) {
-      return { digest, seq: entries.length === 0 ? 0 : entries[entries.length - 1].seq }
-    }
+    if (content === '' && manifest.events === null) return { digest, seq: 0 }
+    return null
+  }
+
+  /**
+   * Match one complete log text against the committed or pending marker. An
+   * empty store with no marker adopts the empty baseline; a non-empty log
+   * without a marker, or content that matches neither marker, is recorded and
+   * rejected instead of being silently trusted.
+   */
+  private async trustedMarker(content: string, manifest: EventLogManifest): Promise<EventLogMarker> {
+    const marker = this.matchingMarker(content, manifest)
+    if (marker !== null) return marker
+    return this.reportExternalWrite(manifest, digestOf(content))
+  }
+
+  /** Record one external rewrite of the event log and fail the read closed. */
+  private async reportExternalWrite(manifest: EventLogManifest, digest: string): Promise<never> {
+    const expected = manifest.events?.digest ?? manifest.pending?.digest ?? null
     await this.audit.append('state.external-write', {
       file: EVENTS_FILE_NAME,
-      expected: manifest.events.digest,
+      expected,
       actual: digest,
     })
     throw new PlanEventLogError(
       'events/external-write',
-      `${this.eventsFile} was changed outside the plugin (expected digest ${manifest.events.digest}, found ${digest})`,
+      `${this.eventsFile} was changed outside the plugin (expected ${expected ?? 'no marker'}, found ${digest})`,
     )
   }
 
@@ -434,7 +508,7 @@ export class PlanEventLog implements EventLog {
     const scanned = this.scan(raw)
     if (!scanned.truncated) return
     const manifest = await this.readManifest()
-    const marker = await this.trustedMarker(scanned.effectiveText, manifest, scanned.entries)
+    const marker = await this.trustedMarker(scanned.effectiveText, manifest)
     await this.writeManifest({ events: manifest.events, pending: marker })
     await writeTextAtomic(this.eventsFile, scanned.effectiveText)
     await this.writeManifest({ events: marker, pending: null })
