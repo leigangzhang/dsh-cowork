@@ -9,9 +9,10 @@
 | Plugin assembly | [src/app/apply.ts](../src/app/apply.ts) | reads config, builds the store and panel port, registers tools/presets/prompt sections/panel routes, and attaches every registration to a disposer |
 | Configuration | [src/app/config.ts](../src/app/config.ts) | `Config` fields, the single default table `CONFIG_DEFAULTS`, and `normalizeConfig` |
 | Tools | [src/app/tools.ts](../src/app/tools.ts) → [src/tools/](../src/tools/) | registration order of the twenty-nine `cowork_*` tools and their domain implementations |
-| Domain model | [src/domains/](../src/domains/) | pure rules and flows for `routing`, `topic`, `review`, `isolation`, `artifact`, `notices`, `memory`, `requests` |
-| Persistence | [src/store/](../src/store/) | sole writer of `.dsh-cowork/`, index and review/inbox/notice/artifact files, schema and migration |
-| Host adapters | [src/platform/](../src/platform/) | sessions, workspaces, presets, tool runtime, memory, status and annotation prompt sections, the per-step runtime-context line, the context-cap and execution-point tool guards, the wait/approval seams, artifact events and file ports |
+| Protocol | [src/protocol/](../src/protocol/) | frozen wire types, task/plan state tables, and the event catalog; a contract leaf that imports no other layer |
+| Domain model | [src/domains/](../src/domains/) | pure rules and flows for [routing](../src/domains/routing/), [topic](../src/domains/topic/), [review](../src/domains/review/), [isolation](../src/domains/isolation/), [artifact](../src/domains/artifact/), [notices](../src/domains/notices/), [memory](../src/domains/memory/), [requests](../src/domains/requests/), [context](../src/domains/context/), [plan](../src/domains/plan/README.md) (plans, scheduling, routing, watchdog, message bus), [document](../src/domains/document/README.md) (documents, annotations, suggestions, studio) |
+| Persistence | [src/store/](../src/store/) ([source map](../src/store/README.md)) | sole writer of `.dsh-cowork/`, index and review/inbox/notice/artifact files, schema and migration, plus the plan event log, KV, and attachment stores |
+| Host adapters | [src/platform/](../src/platform/) ([source map](../src/platform/README.md)) | sessions, workspaces, presets, tool runtime, memory, status and annotation prompt sections, the per-step runtime-context line, the context-cap and execution-point tool guards, the wait/approval seams, artifact events and file ports, and the plan runtime, session host, topic directory, ticker, publisher, and merge host |
 | Panel HTTP | [src/panel/](../src/panel/) | ten Exact Fetch routes plus work-item/artifact routes, same-origin fence, error envelope and wire types |
 | Front end | [src/client/](../src/client/) | sidebar entry, topic page, inbox, work-item View tabs, Markdown reading and annotation, style tokens |
 | Presets and prompts | [src/platform/presets.ts](../src/platform/presets.ts), [memory-prompt.ts](../src/platform/memory-prompt.ts), [annotation-prompt.ts](../src/platform/annotation-prompt.ts) | the three runtime presets `cowork-master`, `cowork-topic`, `cowork-reviewer` and three system-prompt sections (`cowork:memory`, `cowork:status`, `cowork:annotation`) |
@@ -42,13 +43,23 @@ All project state lives in `.dsh-cowork/` at the repository root; processes shar
 | `workitems/` | isolated work-item clones and branches |
 | `artifacts/` | work-item artifacts, comments, attachments and events |
 | `memory/` | `constraints.md`, `decisions.md`, `facts.md` |
-| `.write.lock` | project lock shared by the writes above |
+| `events.jsonl` | plan-layer protocol event log, one `DomainEvent` per line |
+| `store-events.jsonl` | storage maintenance audit log (migrations, attachment cleanup, external rewrite detection) |
+| `plan-store.json` | integrity markers for `events.jsonl` |
+| `kv/` | plan KV documents: `project.json` and `documents/<documentId>.json` |
+| `deliveries.json` | plan delivery idempotency ledger |
+| `attachments/` | annotation attachment bytes under `<documentId>/<attachmentId>` |
+| `backup/` | pre-migration copies under `backup/<fromVersion>/` |
+| `.write.lock` | project lock shared by the writes above; `.store-events.lock` serializes storage events separately |
 
 ## Extension points: where new behavior goes
 
 | Change | Home | Update together |
 |---|---|---|
 | New tool or tool parameter | the domain module under [src/tools/](../src/tools/), registered in order by [src/app/tools.ts](../src/app/tools.ts) | `tests/tools/`, [tools/workflow.json](../tools/workflow.json), the matching `subsystems/` page |
+| New plan rule, schedule, dispatch, watchdog, or merge behavior | [src/domains/plan/](../src/domains/plan/) | [src/domains/plan/README.md](../src/domains/plan/README.md), `tests/domains/plan/`, the owning `subsystems/` page; a new host capability goes through [ports.ts](../src/domains/plan/ports.ts) |
+| New document, annotation, suggestion, or studio behavior | [src/domains/document/](../src/domains/document/) | [src/domains/document/README.md](../src/domains/document/README.md), `tests/domains/document/`, and any panel contract it feeds |
+| New plan persisted state or host adapter | [src/store/](../src/store/) or [src/platform/](../src/platform/) | [src/store/README.md](../src/store/README.md) or [src/platform/README.md](../src/platform/README.md), `tests/store/` or `tests/platform/`, the migration drill for persisted fields, and [src/app/apply.ts](../src/app/apply.ts) when an adapter mounts |
 | New panel route or wire field | [src/panel/api-contract.ts](../src/panel/api-contract.ts) and the module that registers the route | [src/client/api.ts](../src/client/api.ts), `tests/panel/`, the contract test |
 | New preset, prompt section, or runtime context | [src/platform/presets.ts](../src/platform/presets.ts) or the matching `*-prompt.ts` / `*-context.ts`, assembled in [src/app/apply.ts](../src/app/apply.ts) | preset/prompt tests, the compatibility range in `package.json`, the owning `subsystems/` page |
 | New execution-point refusal | a synchronous `tools.guard` adapter under [src/platform/](../src/platform/), or a prepended `tools/pre-execute` observer for denials from other listeners; registered in [src/app/apply.ts](../src/app/apply.ts) | the guard test, [subsystems/context.md](subsystems/context.md), and a negative case that shows the refusal fires |

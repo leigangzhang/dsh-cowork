@@ -45,6 +45,12 @@ import {
 import { noteErrors } from './note-errors.mjs'
 import { orchestrationLintProblems } from './orchestration-lint.mjs'
 import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
+import {
+  INDEX_READMES,
+  SOURCE_MAP_READMES,
+  architectureMapProblems,
+  indexCoverageProblems,
+} from './index-coverage.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { restatementProblems } from './restatement-check.mjs'
 import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
@@ -473,6 +479,51 @@ function standingLinks() {
   return { problems: standingLinkProblems(docs), notes: [] }
 }
 
+/** The `architecture-map` verdict over docs/architecture.md and the live source directories. */
+function architectureMap() {
+  const topLevelDirs = readdirSync(resolve(root, 'src'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `src/${entry.name}`)
+    .sort()
+  const domainDirs = readdirSync(resolve(root, 'src/domains'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `src/domains/${entry.name}`)
+    .sort()
+  return {
+    problems: architectureMapProblems({ text: read('docs/architecture.md'), topLevelDirs, domainDirs }),
+    notes: [],
+  }
+}
+
+/** The `index-coverage` verdict over the seven maintained directory indexes. */
+function indexCoverage() {
+  const readmes = INDEX_READMES.map((path) => ({ path, text: read(path) }))
+  const indexSources = iterFiles(root, ['tools/**', 'scripts/**'])
+    .filter(([path]) => !path.endsWith('.md'))
+    .map(([path, text]) => ({ path, text }))
+  const guardTests = iterFiles(root, ['tests/guards/*.test.mjs']).map(([path]) => path)
+  const workflowTexts = iterFiles(root, ['.github/workflows/**']).map(([path, text]) => ({ path, text }))
+  const sourceFiles = Object.fromEntries(SOURCE_MAP_READMES.map((readme) => {
+    const dir = dirname(readme)
+    const files = iterFiles(root, [`${dir}/**/*.ts`])
+      .map(([path]) => path)
+      .filter((path) => !path.endsWith('.test.ts'))
+    return [dir, files]
+  }))
+  return {
+    problems: indexCoverageProblems({
+      readmes,
+      exists: (rel) => existsSync(resolve(root, rel)),
+      packageScripts: JSON.parse(read('package.json')).scripts ?? {},
+      workflowTexts,
+      indexSources,
+      guardTests,
+      sourceFiles,
+    }),
+    notes: [],
+  }
+}
+
 /**
  * The `ki-evidence` verdict over the live known-issue table.
  *
@@ -522,6 +573,8 @@ function closeoutVerify() {
 const NAMED_GATES = Object.freeze([
   ['orchestration-lint', orchestrationLint],
   ['standing-links', standingLinks],
+  ['architecture-map', architectureMap],
+  ['index-coverage', indexCoverage],
   ['ki-evidence', kiEvidence],
   ['restatement', restatement],
   ['closeout-verify', closeoutVerify],
@@ -1579,6 +1632,7 @@ function v05GateSelfTestCases() {
   return [
     ...orchestrationLintSelfTestCases(),
     ...standingLinkSelfTestCases(),
+    ...indexCoverageSelfTestCases(),
     ...kiEvidenceSelfTestCases(),
     ...restatementSelfTestCases(),
     ...closeoutSelfTestCases(),
@@ -1706,6 +1760,64 @@ function standingLinkSelfTestCases() {
       fail: () => standingLinkProblems([{ path: 'docs/AGENTS.md', text: '[current](./plan/README.md)' }]).length === 0
         && standingLinkProblems([{ path: 'README.md', text: 'This is 待实现.' }])
           .some((problem) => problem.includes('待实现')),
+    },
+  ]
+}
+
+/** Minimal valid index fixture; every path exists and no directory has sources. */
+function indexCoverageFixture(overrides = {}) {
+  const readmes = INDEX_READMES.map((path) => ({
+    path,
+    text: SOURCE_MAP_READMES.includes(path) ? '# Index\n\n## Source map\n' : '# Index\n',
+  }))
+  return {
+    readmes,
+    exists: () => true,
+    packageScripts: {},
+    workflowTexts: [],
+    indexSources: [],
+    guardTests: [],
+    sourceFiles: Object.fromEntries(SOURCE_MAP_READMES.map((readme) => [dirname(readme), []])),
+    ...overrides,
+  }
+}
+
+/** Negative controls for the architecture map and directory indexes. */
+function indexCoverageSelfTestCases() {
+  return [
+    {
+      name: 'architecture-map: a missing domain directory is red',
+      fail: () => architectureMapProblems({
+        text: 'src/app/ src/domains/ src/domains/topic/',
+        topLevelDirs: ['src/app', 'src/domains'],
+        domainDirs: ['src/domains/plan', 'src/domains/topic'],
+      }).some((problem) => problem.includes('src/domains/plan/')),
+    },
+    {
+      name: 'index-coverage: a referenced file missing from its index is red',
+      fail: () => indexCoverageProblems(indexCoverageFixture({
+        packageScripts: { check: 'node tools/needed.mjs' },
+        indexSources: [{ path: 'tools/needed.mjs', text: '' }],
+      })).some((problem) => problem.includes('tools/needed.mjs')),
+    },
+    {
+      name: 'index-coverage: a path entry that does not exist is red',
+      fail: () => {
+        const fixture = indexCoverageFixture({ exists: (rel) => rel !== 'tools/missing.mjs' })
+        fixture.readmes.find((readme) => readme.path === 'tools/README.md').text = '# Index\n\n[missing](missing.mjs)\n'
+        return indexCoverageProblems(fixture).some((problem) => problem.includes('tools/missing.mjs'))
+      },
+    },
+    {
+      name: 'index-coverage: a Source map missing a source file is red',
+      fail: () => indexCoverageProblems(indexCoverageFixture({
+        sourceFiles: {
+          'src/domains/plan': ['src/domains/plan/index.ts'],
+          'src/domains/document': [],
+          'src/store': [],
+          'src/platform': [],
+        },
+      })).some((problem) => problem.includes('Source map does not cover src/domains/plan/index.ts')),
     },
   ]
 }

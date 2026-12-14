@@ -1,0 +1,104 @@
+# Scripts index
+
+Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A new script is registered here with its purpose and caller; a library used only by tests counts as called, while test files and files with no caller are not registered. `index-coverage` verifies that referenced scripts appear here and that every path written here exists.
+
+## Build and shared entry
+
+| File | Responsibility | Called by |
+|---|---|---|
+| [build/build.sh](build/build.sh) | Host build; `--no-emit` is the typecheck entry. | `npm run build`, `npm run typecheck` |
+| [build/build-client.mjs](build/build-client.mjs) | Builds the browser half into its bundle. | `npm run build:client`; invoked by [build/build.sh](build/build.sh) |
+| [build/checkout-paths.mjs](build/checkout-paths.mjs) | Detects paths that make build output depend on its checkout directory. | imported by [build-client.mjs](build/build-client.mjs) and [evidence-compose.mjs](evidence/evidence-compose.mjs) |
+| [cli-entry.mjs](cli-entry.mjs) | Shared command-entry plumbing and error reporting. | imported by closeout, session-cost, evidence, review, and gate scripts |
+
+## CI and publishing
+
+| File | Responsibility | Called by |
+|---|---|---|
+| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Invalidates a previous derived-gate success after main advances. | `base-recheck.yml` job `base-recheck` |
+| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths for the smallest hosted lane. | `ci.yml` job `classify`, `heavy.yml` job `heavy-gate`, `pre-merge.yml` job `pre-merge-test` |
+| [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
+| [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `code-health` |
+| [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
+| [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |
+| [ci/github-response.mjs](ci/github-response.mjs) | GitHub API response helpers for trusted CI publishers. | imported by heavy and derived-gate publishers |
+| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Shared identity between the heavy publisher and the derived gate. | imported by publisher and gate scripts; `heavy.yml` job `heavy-gate` |
+| [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
+| [ci/pr-metadata.mjs](ci/pr-metadata.mjs) | Validates PR title and description structure. | imported by [publish-gate.mjs](ci/publish-gate.mjs) |
+| [ci/publish-gate.mjs](ci/publish-gate.mjs) | Publishes the derived `gate-artifact` commit status. | `gate-artifact-v2.yml` job `policy-gate`; imported by base-recheck, heavy publishers, and verdict-marker |
+| [ci/publish-heavy-comment.mjs](ci/publish-heavy-comment.mjs) | Publishes the idempotent heavy summary and coverage-gap comments. | `heavy-comment.yml` job `publish` |
+| [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Publishes the head-bound `heavy-gate` result. | `heavy.yml` job `heavy-gate` |
+| [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
+| [ci/publish-pre-merge.mjs](ci/publish-pre-merge.mjs) | Publishes the trusted `pre-merge` check run. | `pre-merge.yml` job `publish` |
+| [ci/resolve-heavy-pr.mjs](ci/resolve-heavy-pr.mjs) | Resolves the open PR and tested head for a completed heavy run. | `heavy-comment.yml` job `publish` |
+| [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates that a GitHub review carries a marker for the reviewed commit. | imported by [publish-gate.mjs](ci/publish-gate.mjs) and [verdict-marker.mjs](review/verdict-marker.mjs) |
+
+## Dev utilities
+
+| File | Responsibility | Called by |
+|---|---|---|
+| [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes one stage closeout record from gate ledgers and `session:cost`. | `npm run closeout:record` |
+| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands through a machine-wide lock file. | wraps heavy npm scripts such as `test:browser`, `test:e2e`, and `test:mutation`; referenced as a gate input by [graph.mjs](../tools/gates/graph.mjs) |
+| [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs the repository's local git hooks in the current worktree. | `npm run hooks:install` |
+| [dev/plugin-profile.sh](dev/plugin-profile.sh) | Manages the local plugin profile: status, install, uninstall, hot | `npm run plugin:status`, `plugin:install`, `plugin:uninstall`, `plugin:hot` |
+| [dev/session-cost.mjs](dev/session-cost.mjs) | Reports token, step, and context pressure for a team or session list. | `npm run session:cost`; imported by [closeout-verify.mjs](../tools/closeout-verify.mjs) and [closeout-record.mjs](dev/closeout-record.mjs) |
+
+## Evidence lanes
+
+| File | Responsibility | Called by |
+|---|---|---|
+| [evidence/browser-evidence.mjs](evidence/browser-evidence.mjs) | Bounded, sanitized evidence for the browser panel lane. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) |
+| [evidence/browser-panel.mjs](evidence/browser-panel.mjs) | Real DSH browser panel lane. | `npm run test:browser` |
+| [evidence/budget.mjs](evidence/budget.mjs) | Budget lane for non-functional targets. | `npm run test:budget` |
+| [evidence/clean-check.mjs](evidence/clean-check.mjs) | Runs executable conventions in a tree without local runtime data. | `npm run check:clean` |
+| [evidence/cli-support.mjs](evidence/cli-support.mjs) | Shared CLI plumbing for evidence scripts. | imported by coverage, evidence-compose, and coverage contract scripts |
+| [evidence/client-coverage.mjs](evidence/client-coverage.mjs) | Maps Chromium coverage of the client bundle to client sources. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) and [coverage-check.mjs](evidence/coverage-check.mjs) |
+| [evidence/coverage-check.mjs](evidence/coverage-check.mjs) | Per-file coverage gate for the layered policy. | `npm run coverage:check`; imported by layered and merged coverage scripts |
+| [evidence/coverage-istanbul.mjs](evidence/coverage-istanbul.mjs) | Converts merged LCOV into Istanbul `coverage-final.json`. | imported by [test-coverage.mjs](evidence/test-coverage.mjs) |
+| [evidence/coverage-layered.mjs](evidence/coverage-layered.mjs) | Runs both coverage lanes against one artifact identity. | `npm run test:coverage:layered` |
+| [evidence/coverage-lcov.mjs](evidence/coverage-lcov.mjs) | Parses LCOV records shared by coverage gates. | imported by coverage and mutation scripts |
+| [evidence/coverage-merge.mjs](evidence/coverage-merge.mjs) | Merges the two coverage lanes from existing reports. | `npm run coverage:merge` |
+| [evidence/coverage-owners.mjs](evidence/coverage-owners.mjs) | Coverage ownership policy: which lane owns which source file. | imported by [coverage-check.mjs](evidence/coverage-check.mjs) and [coverage-gaps.mjs](../tools/coverage-gaps.mjs) |
+| [evidence/dsh-host-session.mjs](evidence/dsh-host-session.mjs) | Shared temporary DSH host lifecycle for evidence lanes. | imported by browser, E2E, host-smoke, transcript, and UI capture lanes |
+| [evidence/e2e.mjs](evidence/e2e.mjs) | Versioned E2E lane with keyless, live, and bash modes. | `npm run test:e2e`, `test:e2e:live`, `test:e2e:bash` |
+| [evidence/evidence-compose.mjs](evidence/evidence-compose.mjs) | Composes release evidence from one run's lane results. | `npm run evidence:compose` |
+| [evidence/evidence-sanitize.mjs](evidence/evidence-sanitize.mjs) | Replaces credential-shaped substrings with a stable marker. | imported by evidence lanes |
+| [evidence/file-walk.mjs](evidence/file-walk.mjs) | One recursive file walker for the evidence scripts. | imported by coverage owners, lane results, and coverage lane scripts |
+| [evidence/git-state.mjs](evidence/git-state.mjs) | Working-tree identity shared by coverage lanes and their checker. | imported by coverage, evidence, and verification scripts |
+| [evidence/host-smoke.mjs](evidence/host-smoke.mjs) | Built-artifact host smoke in a temporary profile. | `npm run test:host-smoke` |
+| [evidence/lane-result.mjs](evidence/lane-result.mjs) | Machine-readable lane result record for one run. | imported by evidence scripts and gate tooling |
+| [evidence/mutation.mjs](evidence/mutation.mjs) | Mutation-testing CLI. | `npm run test:mutation` |
+| [evidence/mutation-cache.mjs](evidence/mutation-cache.mjs) | Two-machine mutation cache command. | `npm run mutation:cache`; `mutation-nightly.yml` jobs `plan` and `collect` |
+| [evidence/mutation/baseline.mjs](evidence/mutation/baseline.mjs) | Per-file mutation score floors, equivalent registrations, and exceptions. | imported by mutation engine, CLI, self-test, and [check-invariants.mjs](../tools/check-invariants.mjs) |
+| [evidence/mutation/cache.mjs](evidence/mutation/cache.mjs) | Shared mutation result cache and cold-run journal. | imported by mutation publisher, cache, engine, project, and shard scripts |
+| [evidence/mutation/engine.mjs](evidence/mutation/engine.mjs) | Generates mutants, selects tests, and classifies every mutant. | imported by [mutation.mjs](evidence/mutation.mjs) |
+| [evidence/mutation/operator-names.mjs](evidence/mutation/operator-names.mjs) | The operator names in table order. | imported by baseline, operators, and project scripts |
+| [evidence/mutation/operators.mjs](evidence/mutation/operators.mjs) | AST mutation operators. | imported by engine and project scripts |
+| [evidence/mutation/project.mjs](evidence/mutation/project.mjs) | Repository mechanics: discovery, isolated copy, changed lines, test baseline. | imported by [engine.mjs](evidence/mutation/engine.mjs) |
+| [evidence/mutation/self-test.mjs](evidence/mutation/self-test.mjs) | Negative controls for the mutation gate. | imported by [check-invariants.mjs](../tools/check-invariants.mjs) |
+| [evidence/mutation/shards.mjs](evidence/mutation/shards.mjs) | Shard planning and merging for mutation runs. | imported by mutation CLI, engine, self-test, and check-invariants |
+| [evidence/negative-controls.mjs](evidence/negative-controls.mjs) | Negative-control runner. | `npm run verify:negative` |
+| [evidence/release-gate.mjs](evidence/release-gate.mjs) | Proves recorded release evidence allows a release. | `npm run verify:release` |
+| [evidence/test-coverage.mjs](evidence/test-coverage.mjs) | Deterministic unit coverage lane and gate entry point. | `npm run test:coverage` |
+| [evidence/transcripts.mjs](evidence/transcripts.mjs) | Transcript lane capturing preset prompts and mounted tools. | `npm run transcripts:check`, `transcripts:record` |
+| [evidence/ui-capture-support.mjs](evidence/ui-capture-support.mjs) | Shared plumbing for the two browser evidence lanes. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) and [ui-capture.mjs](evidence/ui-capture.mjs) |
+| [evidence/ui-capture.mjs](evidence/ui-capture.mjs) | Replayable UI screenshot matrix. | `npm run ui:capture` |
+| [evidence/verification-report.mjs](evidence/verification-report.mjs) | Generates and verifies the release evidence report. | `npm run verify:evidence` |
+
+## Orchestration
+
+| File | Responsibility | Called by |
+|---|---|---|
+| [orchestration/api-digest.mjs](orchestration/api-digest.mjs) | Prints exported surfaces as a compact digest. | dispatcher sessions and `tests/orchestration/api-digest.test.mjs` |
+| [orchestration/apply-profile.mjs](orchestration/apply-profile.mjs) | Installs the AgentTeams profile entry into a DSH profile patch. | imported by [check-invariants.mjs](../tools/check-invariants.mjs); CLI for profile install |
+| [orchestration/dsh-orch.mjs](orchestration/dsh-orch.mjs) | Drives a running DSH host through its Node inspector. | imported by [event-watch.mjs](orchestration/event-watch.mjs); dispatcher sessions |
+| [orchestration/event-watch.mjs](orchestration/event-watch.mjs) | Wakes a dispatcher only when a watched session is abnormal. | dispatcher sessions and orchestration tests |
+
+## Release and review
+
+| File | Responsibility | Called by |
+|---|---|---|
+| [release/pack-check.mjs](release/pack-check.mjs) | Validates the publish artifact without writing a tarball. | `npm run pack:check` |
+| [review/change-scope.mjs](review/change-scope.mjs) | Reports committed, staged, unstaged, and untracked paths for a review. | `npm run change-scope`; imported by [gate-artifact.mjs](review/gate-artifact.mjs), [verdict-marker.mjs](review/verdict-marker.mjs), [runner.mjs](../tools/gates/runner.mjs), and [coverage-gaps.mjs](../tools/coverage-gaps.mjs) |
+| [review/gate-artifact.mjs](review/gate-artifact.mjs) | Binds a verification or review to one artifact identity. | `npm run gate-artifact`; `ci.yml` job `pr-gate`, `heavy.yml` job `heavy-gate` |
+| [review/verdict-marker.mjs](review/verdict-marker.mjs) | Generates the v2 review-verdict marker for a review body. | `npm run review:marker` |

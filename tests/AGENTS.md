@@ -13,6 +13,7 @@ Rules that hold only when changing code under `tests/`. The always-loaded rules 
 - **Do not mock the object under test.** Mock only process-external dependencies: host ports, the file system boundary that belongs to the host, subprocesses, network. Same-process collaborators run for real.
 - **Determinism is part of the test.** No network, no sleeps as readiness, a fresh temporary directory per test, no shared mutable fixture between files. One process per test file, merged by union in the coverage gate.
 - **Guards prove they can fail.** A changed guard carries a negative case; `npm run check:self-test` runs the self-tests that show the guard rejects an invalid fixture. A guard without a failing case is not evidence.
+- **Tests mirror source paths.** `tests/<layer>/<module>/x.test.mjs` verifies `src/<layer>/<module>/x.ts`; each guard is listed in [guards/README.md](guards/README.md).
 
 ## Source plane and artifact plane
 
