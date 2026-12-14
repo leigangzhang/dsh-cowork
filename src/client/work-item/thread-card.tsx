@@ -17,6 +17,7 @@ import {
   commentAuthor,
   commentBody,
   dispatchDetailLabel,
+  dispatchFailureText,
   formatBytes,
   formatElapsed,
   formatRelativeTime,
@@ -24,6 +25,7 @@ import {
   type WorkItemThread,
 } from './model.ts'
 import { useAttachmentPreview } from './attachment-preview.tsx'
+import { panelErrorCodeText } from '../error-text.ts'
 import { Button } from '../ui/button.tsx'
 import { Card } from '../ui/card.tsx'
 import { Badge, Chip } from '../ui/chip.tsx'
@@ -299,13 +301,20 @@ export function ThreadCard({
           ))}
         </>
       )}
+          {dispatch !== null && isRetryableDispatch(dispatch)
+            ? (
+                <div className="cwi-tstate" data-tone="error" data-testid="cwi-system-reply">
+                  {dispatchFailureText(dispatch)}
+                </div>
+              )
+            : null}
           {dispatch === null
             ? null
             : (
                 <div className="cwi-tstate" data-tone={dispatchTone} data-testid="cwi-thread-dispatch">
                   <span className="cwi-tstate-icon" data-state={dispatch.state} aria-hidden="true" />
                   <span>{dispatchDetailLabel(dispatch.state)}</span>
-                  {dispatch.errorCode === null ? null : <span className="cwi-stale">{dispatch.errorCode}</span>}
+                  {dispatch.errorCode === null ? null : <span className="cwi-stale">{panelErrorCodeText(dispatch.errorCode)}</span>}
                   {isRetryableDispatch(dispatch)
                     ? (
                         <Button

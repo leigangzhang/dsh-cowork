@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkoutPathProblems, sourceMapPathProblems } from '../../scripts/build/checkout-paths.mjs'
-import { bundleClient } from '../../scripts/build/build-client.mjs'
+import { bundleChunk, bundleClient } from '../../scripts/build/build-client.mjs'
 import { packArtifact } from '../../scripts/evidence/evidence-compose.mjs'
 
 /**
@@ -106,15 +106,42 @@ test('a symlinked node_modules builds the same bundle at any checkout path', () 
     )
 
     // Negative control: without --preserve-symlinks the linked checkout embeds
-    // the real path, which is the regression KI-96 reported. The guard must
-    // reject it instead of packing a different digest.
+    // the real path, which is the regression KI-96 reported. Minification strips
+    // module annotations from the JS, so the map carries the leaked source path
+    // and the guard must reject it instead of packing a different digest.
     assert.throws(
-      () => bundleClient({ root: linked, sourcemap: false, preserveSymlinks: false }),
+      () => bundleClient({ root: linked, sourcemap: true, preserveSymlinks: false }),
       /依赖检出路径/,
     )
-    const leaked = readFileSync(join(linked, 'lib', 'client.js'), 'utf8')
-    assert.notEqual(leaked, fromReal.output)
-    assert.ok(checkoutPathProblems(leaked, linked).length > 0)
+    const leakedMap = readFileSync(join(linked, 'lib', 'client.js.map'), 'utf8')
+    assert.ok(sourceMapPathProblems(leakedMap, linked, join(linked, 'lib')).length > 0)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a lazily loaded chunk keeps the same output and map at either checkout path', () => {
+  const base = temporaryDirectory('cowork-symlink-chunk-')
+  try {
+    const real = join(base, 'checkout-real')
+    const linked = join(base, 'checkout-linked')
+    mkdirSync(real, { recursive: true })
+    mkdirSync(join(linked, 'src', 'client'), { recursive: true })
+    clientFixture(real)
+    symlinkSync(join(real, 'node_modules'), join(linked, 'node_modules'), 'dir')
+    const chunk = { name: 'probe', source: 'import { value } from "fixture-dep"\nexport const result = value\n' }
+    const fromReal = bundleChunk({ root: real, chunk, sourcemap: true })
+    const fromLinked = bundleChunk({ root: linked, chunk, sourcemap: true })
+    assert.equal(fromLinked.output, fromReal.output, 'the chunk must not depend on the checkout path')
+    assert.equal(
+      readFileSync(`${fromLinked.outfile}.map`, 'utf8'),
+      readFileSync(`${fromReal.outfile}.map`, 'utf8'),
+      'the chunk source map must not depend on the checkout path',
+    )
+    assert.throws(
+      () => bundleChunk({ root: linked, chunk, sourcemap: true, preserveSymlinks: false }),
+      /依赖检出路径/,
+    )
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

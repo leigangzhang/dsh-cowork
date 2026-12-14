@@ -15,6 +15,7 @@ import {
   type SessionsService,
   type UiWorkspaceService,
 } from '../contracts.ts'
+import { panelErrorText } from '../error-text.ts'
 import { waitForMainSession, writeViewPreference, type ViewPreferenceStorage } from './session-preference.ts'
 import { activateViewTab, type ViewTabOptions } from './view-tab.ts'
 
@@ -42,9 +43,9 @@ export interface OpenOwnerSessionOptions {
   readonly timeoutMs?: number
 }
 
-/** A short message from any thrown value. */
+/** A short message from any thrown value, with contract error codes in Chinese. */
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return panelErrorText(error)
 }
 
 /**

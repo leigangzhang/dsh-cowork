@@ -52,8 +52,7 @@ import type { HostFileSystem } from '../platform/artifact-files.js'
 import { TopicEvents } from '../platform/topic-events.js'
 import type { TopicEventLike, TopicEventSession } from '../platform/topic-events.js'
 import { repairCoworkWorkspaces } from '../platform/workspace-repair.js'
-import { mountPlanRuntime } from '../platform/plan-runtime.js'
-import type { RuntimeHostContext } from '../platform/plan-runtime.js'
+import { mountPlanSurface } from './plan-wiring.js'
 
 const packageJson = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
@@ -503,7 +502,7 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
-  const planRuntime = mountPlanRuntime(ctx as unknown as RuntimeHostContext, {
+  const planRuntime = mountPlanSurface(ctx, {
     enabled: settings.superAgent,
     repoPath,
     sessionController: assembly.sessionController,

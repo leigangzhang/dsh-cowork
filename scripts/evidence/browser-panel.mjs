@@ -834,9 +834,31 @@ async function laneTools() {
 }
 
 /** Validate the manifest, then run the full or targeted lane. */
+/**
+ * Build the client measurement bundle for the coverage lane.
+ *
+ * The lane maps the served bundle through `lib/client.js.map`, and V8 line
+ * ranges need an unminified main bundle to map back to every source line;
+ * chunks stay minified and are excluded from the map. Rebuilding here keeps a
+ * standalone `test:browser` from measuring a release build's missing or
+ * minified client.
+ */
+function ensureClientMeasurementMap() {
+  const result = spawnSync(process.execPath, [resolve(root, 'scripts', 'build', 'build-client.mjs')], {
+    cwd: root,
+    env: { ...process.env, DSH_COWORK_SOURCEMAP: '1', DSH_COWORK_COVERAGE: '1' },
+    encoding: 'utf8',
+  })
+  if (result.error !== undefined) throw result.error
+  if (result.status !== 0) {
+    throw new Error(`the client measurement bundle failed:\n${result.stdout}\n${result.stderr}`)
+  }
+}
+
 async function runLane(manifest, options) {
   const contract = laneContract(manifest)
   if (!contractAccepted(contract)) return
+  ensureClientMeasurementMap()
   const tools = await laneTools()
   if (tools === null) return
   await runBrowserLane({ ...tools, manifest, ledger: contract.ledger, options })

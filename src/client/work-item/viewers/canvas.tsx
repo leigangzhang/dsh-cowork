@@ -7,24 +7,32 @@
  * only after the user interacts with the canvas so mounting cannot rewrite a
  * scene just by opening it.
  *
- * CSS ships as text in the client bundle (the host loads one CJS closure) and is
- * mounted once as a `<style>` tag here. Excalidraw's font assets are not bundled:
- * the host asset route serves only image types, so Excalidraw falls back to its
- * own font source; an offline host renders canvas text with system fonts.
+ * Excalidraw and its stylesheet live in the `client.excalidraw.js` chunk so the
+ * first-screen bundle stays under the 4 MB guard; the chunk is requested only
+ * when a canvas work item is opened. CSS ships as text inside that chunk and is
+ * mounted once as a `<style>` tag here. Excalidraw's font assets are not
+ * bundled: the host asset route serves only image types, so Excalidraw falls
+ * back to its own font source; an offline host renders canvas text with system
+ * fonts.
  */
-import { Excalidraw, serializeAsJSON } from '@excalidraw/excalidraw'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import type { ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
-// The package publishes a CSS stylesheet without a declaration file. The
-// client build imports it as text (`--loader:.css=text`), so the runtime value
-// is a string; the suppression is the boundary between the two halves.
-// @ts-expect-error -- no declaration is published for the stylesheet export.
-import excalidrawCssText from '@excalidraw/excalidraw/index.css'
+import { CLIENT_CHUNK_LOADING, loadClientChunk, type ChunkLoad } from '../../chunk-loader.ts'
 import { parseCanvasScene } from './document.ts'
 
 /** Same-origin base for Excalidraw fonts; the asset route serves only images. */
 const EXCALIDRAW_ASSET_PATH = '/plugins/dsh-project-cowork/assets/'
+
+/** The Excalidraw module members this viewer uses. */
+type ExcalidrawModule = typeof import('@excalidraw/excalidraw')
+
+/** Exports of the lazily loaded Excalidraw chunk. */
+interface CanvasVendor {
+  readonly Excalidraw: ExcalidrawModule['Excalidraw']
+  readonly serializeAsJSON: ExcalidrawModule['serializeAsJSON']
+  readonly cssText: string
+}
 
 /** Props of the canvas surface. */
 export interface CanvasSurfaceProps {
@@ -39,12 +47,12 @@ export interface CanvasSurfaceProps {
 }
 
 /** Mount the Excalidraw stylesheet once in the browser. */
-function ensureExcalidrawStyles(doc: Document): void {
+function ensureExcalidrawStyles(doc: Document, cssText: string): void {
   const selector = 'style[data-plugin-css="cwi-excalidraw"]'
   if (doc.head.querySelector(selector) !== null) return
   const tag = doc.createElement('style')
   tag.dataset.pluginCss = 'cwi-excalidraw'
-  tag.textContent = excalidrawCssText as string
+  tag.textContent = cssText
   doc.head.appendChild(tag)
 }
 
@@ -55,9 +63,9 @@ function ensureExcalidrawAssets(): void {
   if (target.EXCALIDRAW_ASSET_PATH === undefined) target.EXCALIDRAW_ASSET_PATH = EXCALIDRAW_ASSET_PATH
 }
 
-if (typeof document !== 'undefined') {
-  ensureExcalidrawStyles(document)
-  ensureExcalidrawAssets()
+/** Props of the inner scene once the Excalidraw chunk has arrived. */
+interface CanvasSceneProps extends CanvasSurfaceProps {
+  readonly vendor: CanvasVendor
 }
 
 /**
@@ -66,10 +74,10 @@ if (typeof document !== 'undefined') {
  * The caller remounts this component through its React `key` when the server
  * revision or edit session changes, so a mount's own state callback can never
  * look like a user edit. Later content updates arrive through the save path.
- * @param props - scene text, mode, and the change sink.
+ * @param props - scene text, mode, the change sink, and the loaded vendor.
  * @returns the canvas surface, or the reason the file is not a scene.
  */
-export function CanvasSurface({ content, editable, onChange, sceneKey }: CanvasSurfaceProps): ReactElement {
+function CanvasScene({ content, editable, onChange, sceneKey, vendor }: CanvasSceneProps): ReactElement {
   const parsed = useMemo(() => parseCanvasScene(content), [content])
   const interacted = useRef(false)
   if (!parsed.ok) {
@@ -93,7 +101,7 @@ export function CanvasSurface({ content, editable, onChange, sceneKey }: CanvasS
       onPointerDownCapture={() => { interacted.current = true }}
       onKeyDownCapture={() => { interacted.current = true }}
     >
-      <Excalidraw
+      <vendor.Excalidraw
         key={sceneKey}
         initialData={initialData}
         viewModeEnabled={!editable}
@@ -103,9 +111,35 @@ export function CanvasSurface({ content, editable, onChange, sceneKey }: CanvasS
         validateEmbeddable={false}
         onChange={(elements, appState, files) => {
           if (!editable || !interacted.current || onChange === undefined) return
-          onChange(serializeAsJSON(elements, appState, files, 'local'))
+          onChange(vendor.serializeAsJSON(elements, appState, files, 'local'))
         }}
       />
     </div>
   )
+}
+
+/**
+ * Load the Excalidraw chunk and mount the scene.
+ *
+ * @param props - scene text, mode, and the change sink.
+ * @returns a loading line, the canvas surface, or the parse failure.
+ */
+export function CanvasSurface(props: CanvasSurfaceProps): ReactElement {
+  const [vendor, setVendor] = useState<ChunkLoad<CanvasVendor>>({
+    ok: false,
+    message: CLIENT_CHUNK_LOADING,
+  })
+  useEffect(() => {
+    void loadClientChunk<CanvasVendor>('excalidraw').then(setVendor)
+  }, [])
+  if (!vendor.ok) {
+    return (
+      <div className="cwi-canvas-error" data-testid="cwi-canvas-loading" role="status">
+        <div className="cwi-diagram-error-message">{vendor.message}</div>
+      </div>
+    )
+  }
+  ensureExcalidrawStyles(document, vendor.module.cssText)
+  ensureExcalidrawAssets()
+  return <CanvasScene {...props} vendor={vendor.module} />
 }

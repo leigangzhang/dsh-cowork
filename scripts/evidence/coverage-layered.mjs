@@ -123,6 +123,9 @@ function runBuild() {
     encoding: 'utf8',
     timeout: BUILD_TIMEOUT_MS,
     maxBuffer: MAX_BUFFER,
+    // The browser lane maps its coverage through lib/client.js.map; the default
+    // build omits source maps unless this measurement build asks for them.
+    env: { ...process.env, DSH_COWORK_SOURCEMAP: '1', DSH_COWORK_COVERAGE: '1' },
   })
   if (result.error !== undefined) throw result.error
   if (result.status !== 0) {

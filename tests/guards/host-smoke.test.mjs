@@ -50,12 +50,13 @@ test('hostChecks accepts the expected health shape and rejects each mismatch', (
     repoPath: expected.expectedRepoPath,
   }
   assert.deepEqual(
-    hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 401 }).map((check) => check.passed),
-    [true, true, true, true, true],
+    hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 401, unauthPlanApiStatus: 401 }).map((check) => check.passed),
+    [true, true, true, true, true, true],
   )
-  assert.equal(hostChecks({ ...expected, healthStatus: 200, health: { ...health, version: '0.0.0' }, unauthApiStatus: 401 })[2].passed, false)
-  assert.equal(hostChecks({ ...expected, healthStatus: 200, health: { ...health, repoPath: '/tmp/other' }, unauthApiStatus: 401 })[3].passed, false)
-  assert.equal(hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 200 })[4].passed, false)
+  assert.equal(hostChecks({ ...expected, healthStatus: 200, health: { ...health, version: '0.0.0' }, unauthApiStatus: 401, unauthPlanApiStatus: 401 })[2].passed, false)
+  assert.equal(hostChecks({ ...expected, healthStatus: 200, health: { ...health, repoPath: '/tmp/other' }, unauthApiStatus: 401, unauthPlanApiStatus: 401 })[3].passed, false)
+  assert.equal(hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 200, unauthPlanApiStatus: 401 })[4].passed, false)
+  assert.equal(hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 401, unauthPlanApiStatus: 200 })[5].passed, false)
 })
 
 test('hostLayout places the profile, home, and cache under one temporary root', () => {

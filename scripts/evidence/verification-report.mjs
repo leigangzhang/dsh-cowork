@@ -198,7 +198,22 @@ function passingChecks(catalog) {
  * @returns {object} Command record.
  */
 function runMeasurementBuild() {
-  return runOrFail('npm', ['run', 'build'], 'the evidence build')
+  // The browser lane maps its coverage through lib/client.js.map; the default
+  // release build omits maps unless the measurement build requests them. Hide
+  // the flag from the recorded command line so the evidence stays the same
+  // `npm run build` invocation it recorded before source maps became opt-in.
+  const previous = process.env.DSH_COWORK_SOURCEMAP
+  const previousCoverage = process.env.DSH_COWORK_COVERAGE
+  process.env.DSH_COWORK_SOURCEMAP = '1'
+  process.env.DSH_COWORK_COVERAGE = '1'
+  try {
+    return runOrFail('npm', ['run', 'build'], 'the evidence build')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_COWORK_SOURCEMAP
+    else process.env.DSH_COWORK_SOURCEMAP = previous
+    if (previousCoverage === undefined) delete process.env.DSH_COWORK_COVERAGE
+    else process.env.DSH_COWORK_COVERAGE = previousCoverage
+  }
 }
 
 /**
