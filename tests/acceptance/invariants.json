@@ -1128,24 +1128,31 @@
         "nonfunctional",
         "model"
       ],
-      "status": "violated",
-      "nextAction": "v0.7/L8 按角色裁剪工具后，把 tools-by-role 从 missing 转为 passing；tool-schema-bytes 的预算随工具数显式调整，不先放宽。",
+      "status": "holds",
       "checks": [
         {
           "id": "tools-by-role",
           "lane": "unit",
           "env": "default",
-          "state": "missing",
+          "state": "passing",
           "description": "每种角色挂载的工具集合限定在该角色需要的范围内（H4、L11）。",
-          "evidence": [],
-          "source": "homepage"
+          "evidence": [
+            "tests/platform/tool-visibility.test.mjs#a reviewer visible tool set omits the merge, routing and review-request tools",
+            "tests/platform/tool-visibility.test.mjs#a delegated subagent is refused every non-plan tool by the admission gate"
+          ],
+          "source": "homepage",
+          "negativeControl": {
+            "kind": "mutation",
+            "description": "去掉 reviewer 的禁止清单过滤，并让非计划工具跳过子代理拦截；两条证据测试都必须变红。",
+            "expectedFailure": "role/forbidden"
+          }
         },
         {
           "id": "tool-schema-bytes",
           "lane": "budget",
           "env": "budget",
           "state": "passing",
-          "description": "每次请求挂载的全部业务工具序列化后不超过预算守卫里的既有上限（H4、L11）；数字由 tests/guards/tool-schema-budget.test.mjs 拥有，目录只引用同一数字。",
+          "description": "每次请求挂载的全部业务工具序列化后不超过预算守卫里的既有上限（H4、L11；当前为 superAgent 开时的 34 个工具 27,083 B，开关关时仍 29 个 / 21,411 B）；数字由 tests/guards/tool-schema-budget.test.mjs 拥有，目录只引用同一数字。",
           "evidence": [
             "budget:tool-schema-bytes"
           ],
@@ -1157,26 +1164,11 @@
           },
           "source": "livetest",
           "metric": "bytes",
-          "baseline": 21433,
-          "target": 21433
+          "baseline": 27083,
+          "target": 27083
         }
       ],
-      "reproductions": [
-        {
-          "id": "role-tool-isolation",
-          "lane": "transcript",
-          "env": "default",
-          "description": "reviewer 会话仍能看到合并与路由工具（H4、L11）。transcript 以真实宿主的工具集为证据；v0.7/L8 交付后删除本行并把 tools-by-role 恢复为 passing。",
-          "expectedFailure": "cowork_checkout_merge",
-          "owner": [
-            "v0.7/L8"
-          ],
-          "source": "plan",
-          "evidence": [
-            "transcript:presets#role-tool-isolation"
-          ]
-        }
-      ]
+      "reproductions": []
     },
     {
       "id": "INV-PERF-1",

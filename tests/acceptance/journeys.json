@@ -392,7 +392,12 @@
         "src/platform/plan-runtime.ts",
         "src/platform/plan-session-host.ts",
         "src/platform/plan-ticker.ts",
-        "src/platform/plan-topics.ts"
+        "src/platform/plan-tools.ts",
+        "src/platform/plan-topics.ts",
+        "src/tools/document.ts",
+        "src/tools/message.ts",
+        "src/tools/plan.ts",
+        "src/tools/task.ts"
       ],
       "requiredEnvs": [
         "default"

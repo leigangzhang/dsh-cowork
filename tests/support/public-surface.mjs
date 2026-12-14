@@ -46,8 +46,8 @@ export const PANEL_ROUTES = [
 /** The panel route paths, in registration order. */
 export const PANEL_PATHS = PANEL_ROUTES.map(([path]) => path)
 
-/** Every business tool in registration order (the public surface, §5.7). */
-export const BUSINESS_TOOL_ORDER = [
+/** The twenty-nine legacy business tools in registration order (Config.superAgent off). */
+export const LEGACY_TOOL_ORDER = [
   'cowork_project_init',
   'cowork_project_status',
   'cowork_route',
@@ -78,6 +78,18 @@ export const BUSINESS_TOOL_ORDER = [
   'cowork_approval_list',
   'cowork_approval_decide',
 ]
+
+/** The five plan-layer tools appended when Config.superAgent is on, in TOOL_NAMES order. */
+export const PLAN_TOOL_ORDER = [
+  'cowork_plan',
+  'cowork_plan_submit',
+  'cowork_task_report',
+  'cowork_message',
+  'cowork_document',
+]
+
+/** Every business tool in registration order (the public surface, §5.7). */
+export const BUSINESS_TOOL_ORDER = [...LEGACY_TOOL_ORDER, ...PLAN_TOOL_ORDER]
 
 /** The business tools as a sorted set (order-insensitive assertions). */
 export const BUSINESS_TOOLS = [...BUSINESS_TOOL_ORDER].sort()
@@ -114,4 +126,8 @@ export const TOOL_DOMAINS = [
   ]],
   ['src/tools/wait.ts', ['cowork_wait']],
   ['src/tools/approval.ts', ['cowork_approval_list', 'cowork_approval_decide']],
+  ['src/tools/plan.ts', ['cowork_plan', 'cowork_plan_submit']],
+  ['src/tools/task.ts', ['cowork_task_report']],
+  ['src/tools/message.ts', ['cowork_message']],
+  ['src/tools/document.ts', ['cowork_document']],
 ]

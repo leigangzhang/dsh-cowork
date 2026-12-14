@@ -40,6 +40,11 @@ export interface Capabilities {
    * `session/updateQueue` `remove`.
    */
   readonly queuedPromptCancel: boolean
+  /**
+   * The V0.7 plan layer is registered (the `Config.superAgent` switch is on):
+   * the five plan tools exist and the plan/report prompt statements apply.
+   */
+  readonly planTools: boolean
 }
 
 /** The capabilities of the host this plugin runs on today. */
@@ -48,6 +53,7 @@ export const CAPABILITIES: Capabilities = Object.freeze({
   mergeToMain: true,
   modelReviewer: 'manual',
   queuedPromptCancel: true,
+  planTools: true,
 })
 
 /**
@@ -121,4 +127,58 @@ export const CAPABILITY_PROMISES: readonly CapabilityPromise[] = [
     holdsWhen: true,
     phrases: ['withdraw the queued', 'cancel a queued', '撤回排队'],
   },
+  {
+    capability: 'planTools',
+    holdsWhen: true,
+    phrases: [
+      'cowork_plan',
+      'cowork_task_report',
+      'cowork_message',
+      'cowork_document',
+      'planner subagent',
+      '派生 planner 子代理',
+    ],
+  },
 ]
+
+/**
+ * Contexts whose tool results carry a capability-derived `next` sentence
+ * (R12 A6): the caller reads what will happen after this call, so the model's
+ * answer has a fact to repeat instead of inventing a follow-up promise.
+ */
+export type NextContext = 'route' | 'report'
+
+const NEXT_STATEMENTS: Readonly<Record<NextContext, readonly CapabilityStatement[]>> = {
+  route: [
+    {
+      text: 'The topic works in its own session; its result will not come back to you automatically. Read cowork_project_status or cowork_notices for its state.',
+      when: { noticeChannel: false },
+    },
+    {
+      text: 'The topic works in its own session; a topic notice wakes you when it finishes or blocks.',
+      when: { noticeChannel: true },
+    },
+  ],
+  report: [
+    {
+      text: 'The plugin records this report; the master is not woken by it.',
+      when: { noticeChannel: false },
+    },
+    {
+      text: 'The plugin records this report and notifies the master once per event.',
+      when: { noticeChannel: true },
+    },
+  ],
+}
+
+/**
+ * The `next` sentence one tool result carries, rendered from the capability
+ * list so it never promises a channel the host does not have.
+ *
+ * @param context Which tool result is being described.
+ * @param capabilities Capability record (default: the current {@link CAPABILITIES}).
+ * @returns The capability-consistent next-step sentence.
+ */
+export function nextStepText(context: NextContext, capabilities: Capabilities = CAPABILITIES): string {
+  return activeStatements(NEXT_STATEMENTS[context], capabilities).map((statement) => statement.text).join(' ')
+}

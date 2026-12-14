@@ -34,6 +34,7 @@ import { createContextCapGuard } from '../platform/context-cap-guard.js'
 import { installExecutionPoint } from '../platform/execution-wiring.js'
 import type { SessionProjectionsPort } from '../platform/session-context.js'
 import { registerPresets } from '../platform/presets.js'
+import { installRoleToolVisibility } from '../platform/tool-visibility.js'
 import { HIDDEN_PRESET_IDS, hidePresetsFromRoster } from '../platform/preset-visibility.js'
 import type { PresetRosterService } from '../platform/preset-visibility.js'
 import { ProjectStore, findProjectRoot, findProjectRootSync } from '../store/project-store.js'
@@ -51,9 +52,7 @@ import type { HostFileSystem } from '../platform/artifact-files.js'
 import { TopicEvents } from '../platform/topic-events.js'
 import type { TopicEventLike, TopicEventSession } from '../platform/topic-events.js'
 import { repairCoworkWorkspaces } from '../platform/workspace-repair.js'
-import { mountPlanRuntime } from '../platform/plan-runtime.js'
-import { wirePlanPanel } from '../panel/plan-api.js'
-import type { RuntimeHostContext } from '../platform/plan-runtime.js'
+import { mountPlanSurface } from './plan-wiring.js'
 
 const packageJson = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
@@ -503,8 +502,17 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
-  // M1: the three runtime presets and the twenty-six cowork tools, owned by this fiber.
-  ctx.effect(() => registerPresets(coworkDeps.agentPresets).then((disposers) => async () => {
+  const planRuntime = mountPlanSurface(ctx, {
+    enabled: settings.superAgent,
+    repoPath,
+    sessionController: assembly.sessionController,
+    workspaceRegistry: assembly.workspaceRegistry,
+    agents: assembly.agents,
+    log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+  })
+
+  // M1: the three runtime presets and the cowork tools, owned by this fiber.
+  ctx.effect(() => registerPresets(coworkDeps.agentPresets, planRuntime !== null).then((disposers) => async () => {
     for (const dispose of disposers) await dispose()
   }), 'dsh-cowork: cowork presets')
 
@@ -525,7 +533,7 @@ export function apply(ctx: Context, config: Config): void {
   }, 'dsh-cowork: hide internal presets')
 
   ctx.effect(() => {
-    const disposers = registerCoworkTools(ctx, coworkDeps)
+    const disposers = registerCoworkTools(ctx, coworkDeps, { superAgent: settings.superAgent, planRuntime })
     return () => {
       for (const dispose of disposers) dispose()
     }
@@ -558,6 +566,8 @@ export function apply(ctx: Context, config: Config): void {
       for (const listener of [...promptSectionListeners]) listener(payload)
     })
   }, 'dsh-cowork: agent created fan-out')
+
+  installRoleToolVisibility(ctx, promptSectionHost)
 
   const memoryHost: MemoryPromptHost = promptSectionHost
   const memoryDeps: MemoryPromptDeps = {
@@ -631,18 +641,6 @@ export function apply(ctx: Context, config: Config): void {
     // line is an enhancement, so this is not a startup warning.
     ctx.logger?.info?.(`[${PLUGIN_NAME}] host exposes no systemPrompt.context; runtime context line disabled`)
   }
-
-  // V0.7 L7: the plan runtime is behind an explicit switch and owns every
-  // registration it adds (session event fold, watchdog interval, runtime service).
-  mountPlanRuntime(ctx as unknown as RuntimeHostContext, {
-    enabled: settings.superAgent,
-    repoPath,
-    sessionController: assembly.sessionController,
-    workspaceRegistry: assembly.workspaceRegistry,
-    agents: assembly.agents,
-    log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
-  })
-  if (settings.superAgent) wirePlanPanel(ctx)
 
   ctx.logger?.info?.(`[${PLUGIN_NAME}] cowork tools, presets, and panel ready`)
 }

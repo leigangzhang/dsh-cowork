@@ -243,25 +243,6 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
   "type": "object"
 }
 
-@@ tool cowork_checkout_merge
-{
-  "properties": {
-    "message": {
-      "description": "Merge commit message; defaults to \"cowork: merge <id>\".",
-      "type": "string"
-    },
-    "threadId": {
-      "description": "Deprecated: the legacy thread clone to merge when no workItemId is given.",
-      "type": "string"
-    },
-    "workItemId": {
-      "description": "Work item to merge. Preferred; when both ids are given this one wins.",
-      "type": "string"
-    }
-  },
-  "type": "object"
-}
-
 @@ tool cowork_decision_propose
 {
   "properties": {
@@ -535,85 +516,6 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
   "type": "object"
 }
 
-@@ tool cowork_review_request
-{
-  "properties": {
-    "baseCommit": {
-      "description": "Commit the review range starts from (must be an ancestor of headCommit).",
-      "type": "string"
-    },
-    "changedPaths": {
-      "description": "Optional declaration of the reviewed files; if given it must equal git diff --name-only baseCommit..headCommit.",
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "extra": {
-      "description": "Optional extra fields (at most 20 keys of bounded JSON)."
-    },
-    "headCommit": {
-      "description": "Commit the review range ends at.",
-      "type": "string"
-    },
-    "notes": {
-      "description": "Context the reviewer needs that the range does not show.",
-      "type": "string"
-    },
-    "path": {
-      "description": "Absolute path under review: the repository root for a shared-tree request, or the work-item checkout.",
-      "type": "string"
-    },
-    "previousRequestId": {
-      "description": "The answered request this one follows (re-review after needs_revision).",
-      "type": "string"
-    },
-    "purpose": {
-      "description": "What this review should establish, in one or two sentences.",
-      "type": "string"
-    },
-    "verification": {
-      "description": "One row per check the requester actually ran; the reviewer re-runs them.",
-      "items": {
-        "additionalProperties": false,
-        "properties": {
-          "command": {
-            "description": "Exact command that was run.",
-            "type": "string"
-          },
-          "evidence": {
-            "description": "Short output or result that proves it.",
-            "type": "string"
-          },
-          "exitCode": {
-            "description": "Exit code the command returned.",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "command",
-          "exitCode",
-          "evidence"
-        ],
-        "type": "object"
-      },
-      "type": "array"
-    },
-    "workItemId": {
-      "description": "Work item under review. Omit for a shared working-tree review.",
-      "type": "string"
-    }
-  },
-  "required": [
-    "purpose",
-    "baseCommit",
-    "headCommit",
-    "path",
-    "verification"
-  ],
-  "type": "object"
-}
-
 @@ tool cowork_review_verdict
 {
   "properties": {
@@ -712,47 +614,6 @@ You are interacting with the user through the DeepSeek Harness Web GUI whose URL
     "requestId",
     "verdict",
     "summary"
-  ],
-  "type": "object"
-}
-
-@@ tool cowork_route
-{
-  "properties": {
-    "brief": {
-      "description": "Optional note for the prompt or new-topic brief.",
-      "type": "string"
-    },
-    "forceCreate": {
-      "description": "Create without scoring; not with topicId.",
-      "type": "boolean"
-    },
-    "intent": {
-      "description": "What the user wants, verbatim.",
-      "type": "string"
-    },
-    "ownedPaths": {
-      "description": "Paths the new topic owns.",
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "scope": {
-      "description": "New topic scope.",
-      "type": "string"
-    },
-    "title": {
-      "description": "Title, at most 24 code points.",
-      "type": "string"
-    },
-    "topicId": {
-      "description": "Explicit target; a resolved topic creates a new one.",
-      "type": "string"
-    }
-  },
-  "required": [
-    "intent"
   ],
   "type": "object"
 }

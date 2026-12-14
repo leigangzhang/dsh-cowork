@@ -33,7 +33,7 @@ test('profilePatch quotes the repo path and enables only the dev smoke surface',
   assert.match(patch, /^    enableDevRoutes: true$/m)
   assert.match(patch, /^    routing:$/m)
   assert.match(patch, /^      enabled: false$/m)
-  assert.doesNotMatch(patch, /superAgent/)
+  assert.equal(patch.includes('superAgent'), false)
   assert.match(profilePatch('/tmp/repo', { superAgent: true }), /^    superAgent: true$/m)
 })
 

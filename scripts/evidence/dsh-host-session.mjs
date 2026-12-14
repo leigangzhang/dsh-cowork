@@ -271,8 +271,8 @@ export function profilePatch(repoPath, options = {}) {
     '    routing:',
     `      enabled: ${routing ? 'true' : 'false'}`,
   ]
-  if (options.superAgent === true) lines.push('    superAgent: true')
   if (options.idleAfterMs !== undefined) lines.push(`    idleAfterMs: ${String(options.idleAfterMs)}`)
+  if (options.superAgent === true) lines.push('    superAgent: true')
   if (extraEntries.length > 0) lines.push('', ...extraEntries)
   lines.push('')
   return lines.join('\n')

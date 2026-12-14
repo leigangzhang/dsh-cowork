@@ -571,13 +571,14 @@ function hostIntervalOf(ctx: RuntimeHostContext): HostInterval | undefined {
  * service and its session-event fold and watchdog interval are all owned by
  * the one effect the host context supplies, so unloading the plugin releases them.
  */
-export function mountPlanRuntime(ctx: RuntimeHostContext, options: MountPlanRuntimeOptions): void {
-  if (!options.enabled) return
+export function mountPlanRuntime(ctx: RuntimeHostContext, options: MountPlanRuntimeOptions): PlanRuntime | null {
+  if (!options.enabled) return null
   const interval = hostIntervalOf(ctx)
   if (interval === undefined) {
     options.log('superAgent is on but the host exposes no interval timer; plan runtime not mounted')
-    return
+    return null
   }
+  let mounted: PlanRuntime | null = null
   ctx.effect(() => {
     const projectId = `plan-${createHash('sha256').update(options.repoPath).digest('hex').slice(0, 12)}`
     const sessionQuery = hostServiceOf<NonNullable<HostPlanRuntimeDeps['sessionQuery']>>(ctx, 'sessionQuery')
@@ -596,6 +597,7 @@ export function mountPlanRuntime(ctx: RuntimeHostContext, options: MountPlanRunt
       requiredGates: [],
       log: options.log,
     })
+    mounted = runtime
     const disposeService = typeof ctx.provide === 'function'
       ? ctx.provide(PLAN_RUNTIME_SERVICE, runtime)
       : undefined
@@ -604,4 +606,5 @@ export function mountPlanRuntime(ctx: RuntimeHostContext, options: MountPlanRunt
       if (typeof disposeService === 'function') await disposeService()
     })
   }, 'dsh-cowork: plan runtime')
+  return mounted
 }

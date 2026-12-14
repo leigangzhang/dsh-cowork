@@ -14,6 +14,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/app/plan-wiring.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/app/tools.ts",
       "lane": "unit"
     },
@@ -766,6 +770,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/plan-tools.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/plan-topics.ts",
       "lane": "unit"
     },
@@ -802,11 +810,19 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/tool-access.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/tool-model.ts",
       "lane": "unit"
     },
     {
       "path": "src/platform/tool-runtime.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/platform/tool-visibility.ts",
       "lane": "unit"
     },
     {
@@ -934,11 +950,23 @@
       "lane": "unit"
     },
     {
+      "path": "src/tools/document.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/tools/isolation.ts",
       "lane": "unit"
     },
     {
       "path": "src/tools/memory.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/tools/message.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/tools/plan.ts",
       "lane": "unit"
     },
     {
@@ -955,6 +983,10 @@
     },
     {
       "path": "src/tools/route.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/tools/task.ts",
       "lane": "unit"
     },
     {
