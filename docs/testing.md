@@ -25,7 +25,7 @@ How dsh-cowork decides that something is verified. A lane whose rules depend on 
 
 Same-process values cannot prove cross-process claims: session waking, workspace attach, and merge need a real DSH run; host smoke only proves loading.
 
-Visual baselines are darwin-only: `tests/visual/__screenshots__/` is local and gitignored, `npm run test:visual:update` rewrites it only for intentional UI changes, and the two Macs sync with the lab `shots` push/pull semantics (`rsync -a --delete` to `mac-mini:Workspace/dsh-cowork/.dsh-cowork/visual-baselines/`, and back). No linux lane.
+Visual baselines are darwin-only, gitignored. Push: `rsync -a --delete tests/visual/__screenshots__/ mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`; pull: `rsync -a --delete mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/ tests/visual/__screenshots__/`. Run `npm run test:visual:update` only for intentional UI changes. The heavy/record persistent checkout must hold them under local `tests/visual/__screenshots__/`; missing, the lane fails; no linux lane.
 
 ## Coverage contract
 
