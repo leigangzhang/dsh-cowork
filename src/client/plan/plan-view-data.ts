@@ -316,23 +316,6 @@ export const TASK_STATUS_LABEL: Readonly<Record<TaskStatus, string>> = {
   cancelled: '已取消',
 }
 
-/** 状态色调：等待 neutral、在跑 accent、评审 model、需处理 warn / danger、完成 ok。 */
-export const TASK_STATUS_TONE: Readonly<Record<TaskStatus, ChipTone>> = {
-  pending: 'neutral',
-  ready: 'neutral',
-  reserved: 'accent',
-  dispatched: 'accent',
-  running: 'accent',
-  reported: 'model',
-  in_review: 'model',
-  merge_ready: 'model',
-  done: 'ok',
-  blocked: 'warn',
-  suspect: 'danger',
-  replanning: 'warn',
-  cancelled: 'neutral',
-}
-
 /** 分钟 → 「1 小时 5 分」「42 分」；null → 「—」。 */
 export function formatMinutes(minutes: number | null): string {
   if (minutes === null) return '—'

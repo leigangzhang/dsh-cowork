@@ -86,6 +86,66 @@
       "lane": "browser"
     },
     {
+      "path": "src/client/plan/css.d.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/host-actions.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/patch-preview.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/plan-dag-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/plan-dag.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/plan/plan-data.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/plan-gantt-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/plan-gantt.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/plan/plan-list-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/plan-list.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/plan/plan-observe-bar.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/plan/plan-panel.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/plan/plan-switch.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/plan/plan-view-data.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/plan/plan-views.tsx",
+      "lane": "browser"
+    },
+    {
       "path": "src/client/styles.ts",
       "lane": "unit"
     },
