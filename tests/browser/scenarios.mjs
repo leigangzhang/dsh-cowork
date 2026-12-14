@@ -21,6 +21,7 @@ import { runTopicArchive } from './scenarios/topic-archive.mjs'
 import { runWorkItemSession } from './scenarios/work-item-session.mjs'
 import { runWorkItemCore } from './scenarios/work-item-core.mjs'
 import { runWorkItemEdit } from './scenarios/work-item-edit.mjs'
+import { runWorkItemErrors } from './scenarios/work-item-errors.mjs'
 import { runWorkItemViewer } from './scenarios/work-item-viewer.mjs'
 import { runPanelFilter } from './scenarios/panel-filter.mjs'
 import { runPanelRecovery } from './scenarios/panel-recovery.mjs'
@@ -37,6 +38,7 @@ export const BROWSER_SCENARIO_RUNNERS = new Map([
   ['work-item-session', runWorkItemSession],
   ['work-item-core', runWorkItemCore],
   ['work-item-edit', runWorkItemEdit],
+  ['work-item-errors', runWorkItemErrors],
   ['work-item-viewer', runWorkItemViewer],
   ['panel-filter', runPanelFilter],
   ['panel-recovery', runPanelRecovery],

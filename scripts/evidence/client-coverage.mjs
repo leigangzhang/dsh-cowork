@@ -493,6 +493,11 @@ export function clientCoverageFromEntry(options) {
  */
 export function pluginBundleEntries(entries) {
   return entries.filter(entry => {
+    // A package-local chunk registers through the same loader and carries the
+    // same package id, but its URL is `<plugin>/client.<name>.js`; it has no
+    // section in this plugin's main source map and must not be mapped as the
+    // main bundle.
+    if (typeof entry.url === 'string' && /\/client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js(?:\?|$)/.test(entry.url)) return false
     const source = entry.source ?? entry.text ?? ''
     return source.includes('window.__ModuleLoader__.load')
       && source.includes('dsh-project-cowork')

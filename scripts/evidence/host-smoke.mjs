@@ -96,10 +96,12 @@ async function main() {
     cwd: root,
     profileName: 'cowork-smoke',
     prefix: 'cowork-host-smoke-',
+    patchOptions: { superAgent: true },
   })
   try {
-    const [unauthApi, healthResponse] = await Promise.all([
+    const [unauthApi, unauthPlanApi, healthResponse] = await Promise.all([
       fetch(`${host.origin}/api/cowork.overview?sessionId=host-smoke-missing`, { redirect: 'manual' }),
+      fetch(`${host.origin}/api/cowork/snapshot?sessionId=host-smoke-missing`, { redirect: 'manual' }),
       fetch(`${host.origin}/dsh-cowork/probe/health`, {
         headers: { cookie: host.cookie },
         redirect: 'manual',
@@ -110,6 +112,7 @@ async function main() {
       healthStatus: healthResponse.status,
       health,
       unauthApiStatus: unauthApi.status,
+      unauthPlanApiStatus: unauthPlanApi.status,
       expectedPlugin: host.packageJson.name,
       expectedVersion: host.packageJson.version,
       expectedRepoPath: repoPath,

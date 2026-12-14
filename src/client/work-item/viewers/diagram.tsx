@@ -6,10 +6,17 @@
  * failure keeps the source editable and shows the failing line instead of an
  * empty pane. Links and images are disabled: the viewer never makes a network
  * request on behalf of diagram text, and Pele escapes label text itself.
+ *
+ * Pele lives in the `client.pele.js` chunk so the first-screen bundle stays
+ * under the 4 MB guard; it is requested only when a diagram work item opens.
  */
-import { useId, useMemo } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
-import { PeleError, render } from 'pele'
+import { CLIENT_CHUNK_LOADING, loadClientChunk, type ChunkLoad } from '../../chunk-loader.ts'
+import { diagramFailureFields } from '../../error-text.ts'
+
+/** Exports of the lazily loaded Pele chunk. */
+type DiagramVendor = typeof import('pele')
 
 /** Result of one render attempt. */
 type DiagramState =
@@ -26,21 +33,12 @@ function idPrefixOf(raw: string): string {
 }
 
 /** Render one source, turning a `PeleError` into display data. */
-function renderDiagram(source: string, idPrefix: string): DiagramState {
+function renderDiagram(source: string, idPrefix: string, vendor: DiagramVendor): DiagramState {
   try {
-    const result = render(source, { links: false, images: false, idPrefix })
+    const result = vendor.render(source, { links: false, images: false, idPrefix })
     return { ok: true, svg: result.svg, type: result.type }
   } catch (error) {
-    if (error instanceof PeleError) {
-      return {
-        ok: false,
-        message: error.message,
-        line: error.line,
-        column: error.column,
-        snippet: error.snippet,
-      }
-    }
-    return { ok: false, message: error instanceof Error ? error.message : String(error), line: 0, column: 0, snippet: '' }
+    return { ok: false, ...diagramFailureFields(error) }
   }
 }
 
@@ -68,15 +66,11 @@ export interface DiagramViewProps {
   readonly source: string
 }
 
-/**
- * Render one Mermaid source to SVG, or explain why it cannot be drawn.
- * @param props - the current file text.
- * @returns the diagram pane.
- */
-export function DiagramView({ source }: DiagramViewProps): ReactElement {
+/** Render one source once the Pele chunk has arrived. */
+function DiagramSurface({ source, vendor }: DiagramViewProps & { readonly vendor: DiagramVendor }): ReactElement {
   const rawId = useId()
   const idPrefix = useMemo(() => idPrefixOf(rawId), [rawId])
-  const state = useMemo(() => renderDiagram(source, idPrefix), [idPrefix, source])
+  const state = useMemo(() => renderDiagram(source, idPrefix, vendor), [idPrefix, source, vendor])
   return state.ok
     ? (
         <div
@@ -90,4 +84,27 @@ export function DiagramView({ source }: DiagramViewProps): ReactElement {
         />
       )
     : <DiagramError state={state} />
+}
+
+/**
+ * Render one Mermaid source to SVG, or explain why it cannot be drawn.
+ * @param props - the current file text.
+ * @returns the diagram pane.
+ */
+export function DiagramView({ source }: DiagramViewProps): ReactElement {
+  const [vendor, setVendor] = useState<ChunkLoad<DiagramVendor>>({
+    ok: false,
+    message: CLIENT_CHUNK_LOADING,
+  })
+  useEffect(() => {
+    void loadClientChunk<DiagramVendor>('pele').then(setVendor)
+  }, [])
+  if (!vendor.ok) {
+    return (
+      <div className="cwi-diagram" data-testid="cwi-diagram-loading" role="status">
+        <div className="cwi-diagram-error-message">{vendor.message}</div>
+      </div>
+    )
+  }
+  return <DiagramSurface source={source} vendor={vendor.module} />
 }

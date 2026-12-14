@@ -30,6 +30,7 @@ const CONTRACT_MODULES = new Set([
   'src/panel/artifact-contract.ts',
   'src/panel/inbox-contract.ts',
   'src/panel/notice-contract.ts',
+  'src/panel/plan-contract.ts',
 ])
 
 /**
@@ -522,6 +523,7 @@ test('domains import only domains and the declared pure leaves', () => {
       'src/panel/api-contract.ts',
       'src/panel/inbox-contract.ts',
       'src/panel/notice-contract.ts',
+  'src/panel/plan-contract.ts',
       'src/protocol/model.ts',
       'src/domains/routing/routing.ts',
     ])],

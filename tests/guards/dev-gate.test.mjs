@@ -88,7 +88,7 @@ function fakeHost(options = {}) {
     },
   }
   const ctx = {
-    get: (name) => (name === 'connection' ? connection : undefined),
+    get: (name) => (name === 'connection' ? connection : provided.get(name)),
     effect(callback, label) {
       const disposer = callback()
       effects.push({ label, disposer })
@@ -103,7 +103,10 @@ function fakeHost(options = {}) {
     webServer: {
       register(route) {
         routes.push(route)
-        return () => {}
+        return () => {
+          const at = routes.indexOf(route)
+          if (at >= 0) routes.splice(at, 1)
+        }
       },
     },
     tools: {
@@ -486,7 +489,8 @@ test('superAgent on mounts the plan runtime as an owned effect and disposal leav
     assert.equal(host.intervals[0].stopped, false)
     assert.deepEqual(toolNames(host), sorted(BUSINESS_TOOLS))
     assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
-    assert.deepEqual(host.routes, [])
+    assert.deepEqual(host.routes.map((route) => [route.kind, route.path]), [['prefix', '/api/cowork']])
+    assert.equal(typeof host.routes[0].handler, 'function')
     assert.deepEqual(presetIds(host), sorted(BUSINESS_PRESETS))
     for (const id of ['cowork-master', 'cowork-topic']) {
       const persona = personaOf(host, id).toLowerCase()
@@ -497,6 +501,7 @@ test('superAgent on mounts the plan runtime as an owned effect and disposal leav
     assert.equal(host.provided.has('coworkPlanRuntime'), false)
     assert.equal(host.intervals[0].stopped, true)
     assert.equal(host.listeners.length, 0)
+    assert.deepEqual(host.routes, [], 'disposing the fiber releases the plan panel route')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -513,6 +518,7 @@ test('superAgent on without a host interval warns and keeps the legacy surface',
   assert.equal(host.effects.some((entry) => entry.label === 'dsh-cowork: plan runtime'), false)
   assert.equal(host.intervals.length, 0)
   assert.equal(sessionListeners(host).length, 2)
+  assert.deepEqual(host.routes, [], 'no runtime service means no panel route')
   assert.deepEqual(toolNames(host), LEGACY_TOOLS)
   for (const id of ['cowork-master', 'cowork-topic']) {
     const persona = personaOf(host, id).toLowerCase()

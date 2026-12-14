@@ -340,6 +340,24 @@ test('the bundle selector accepts the combo containing this plugin and rejects h
     },
   ])?.url, 'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js&rev=r')
   assert.equal(pluginBundleEntry([{ url: 'http://127.0.0.1/loader.js', source: 'host' }]), null)
+  // A lazily loaded chunk uses the same loader registration and package id but
+  // is not a section of the main bundle's source map.
+  assert.equal(pluginBundleEntry([
+    {
+      url: 'http://127.0.0.1/plugins/dsh-project-cowork/client.excalidraw.js?rev=r',
+      source: 'window.__ModuleLoader__.load({ id: "dsh-project-cowork", chunk: "client.excalidraw.js" })',
+    },
+  ]), null)
+  assert.equal(pluginBundleEntry([
+    {
+      url: 'http://127.0.0.1/plugins/dsh-project-cowork/client.excalidraw.js?rev=r',
+      source: 'window.__ModuleLoader__.load({ id: "dsh-project-cowork", chunk: "client.excalidraw.js" })',
+    },
+    {
+      url: 'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js&rev=r',
+      source: 'window.__ModuleLoader__.load({ id: "dsh-project-cowork" })',
+    },
+  ])?.url, 'http://127.0.0.1/plugins/??@scope/one/client.js,dsh-project-cowork/client.js&rev=r')
 })
 
 test('raw range lists clamp to the bundle and ignore empty or inverted offsets', () => {

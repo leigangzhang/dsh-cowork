@@ -9,19 +9,24 @@
  * Anchored (unresolved) comment lines are marked through a compartment: the
  * decoration set is rebuilt when the list of lines changes and mapped through
  * document changes, so a shifted line keeps its marker.
+ *
+ * CodeMirror lives in the `client.codemirror.js` chunk so the first-screen
+ * bundle stays under the 4 MB guard; the chunk is requested only when a work
+ * item enters the source editor.
  */
-import { Compartment, EditorState, StateField, Transaction, type Range, type Text } from '@codemirror/state'
-import { EditorView, Decoration, keymap, lineNumbers, type DecorationSet } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { html } from '@codemirror/lang-html'
-import { markdown } from '@codemirror/lang-markdown'
+import type { Extension, Range, Text } from '@codemirror/state'
+import type { Decoration, DecorationSet, EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
-import type { Extension } from '@codemirror/state'
 import type { ReactElement } from 'react'
+import { CLIENT_CHUNK_LOADING, loadClientChunk, type ChunkLoad } from '../chunk-loader.ts'
 
-/** One anchored line marker; the class is styled by `styles.ts`. */
-const anchoredLineDecoration = Decoration.line({ class: 'cwi-editor-anchored' })
+/** Exports of the lazily loaded CodeMirror chunk. */
+type EditorVendor = typeof import('@codemirror/state')
+  & typeof import('@codemirror/view')
+  & typeof import('@codemirror/commands')
+  & typeof import('@codemirror/language')
+  & typeof import('@codemirror/lang-html')
+  & typeof import('@codemirror/lang-markdown')
 
 /**
  * Build the line decorations for one document.
@@ -29,13 +34,14 @@ const anchoredLineDecoration = Decoration.line({ class: 'cwi-editor-anchored' })
  * Lines outside the document and empty line lists are dropped rather than
  * clamped: an anchor whose line disappeared should not move to a neighbour.
  */
-function anchoredDecorations(lines: readonly number[], doc: Text): DecorationSet {
+function anchoredDecorations(lines: readonly number[], doc: Text, vendor: EditorVendor): DecorationSet {
+  const anchoredLineDecoration = vendor.Decoration.line({ class: 'cwi-editor-anchored' })
   const ranges: Range<Decoration>[] = []
   for (const lineNumber of lines) {
     if (!Number.isSafeInteger(lineNumber) || lineNumber < 1 || lineNumber > doc.lines) continue
     ranges.push(anchoredLineDecoration.range(doc.line(lineNumber).from))
   }
-  return Decoration.set(ranges, true)
+  return vendor.Decoration.set(ranges, true)
 }
 
 /**
@@ -46,9 +52,10 @@ function anchoredDecorations(lines: readonly number[], doc: Text): DecorationSet
  * changes, so inserting a line above an annotated one does not move the marker
  * onto an unrelated neighbour.
  */
-function anchoredLineMarkers(lines: readonly number[]) {
-  return StateField.define<DecorationSet>({
-    create: state => anchoredDecorations(lines, state.doc),
+function anchoredLineMarkers(lines: readonly number[], vendor: EditorVendor) {
+  const anchoredLineDecoration = vendor.Decoration.line({ class: 'cwi-editor-anchored' })
+  return vendor.StateField.define<DecorationSet>({
+    create: state => anchoredDecorations(lines, state.doc, vendor),
     update: (decorations, transaction) => {
       if (!transaction.docChanged) return decorations
       // Map first so a marker follows its text, then re-anchor it to a line
@@ -59,18 +66,18 @@ function anchoredLineMarkers(lines: readonly number[]) {
       mapped.between(0, transaction.state.doc.length, (from) => {
         ranges.push(anchoredLineDecoration.range(transaction.state.doc.lineAt(from).from))
       })
-      return Decoration.set(ranges, true)
+      return vendor.Decoration.set(ranges, true)
     },
-    provide: field => EditorView.decorations.from(field),
+    provide: field => vendor.EditorView.decorations.from(field),
   })
 }
 
 /** Reveal one 1-based source line and focus the editor. */
-function revealLine(view: EditorView, lineNumber: number): void {
+function revealLine(view: EditorView, lineNumber: number, vendor: EditorVendor): void {
   const line = view.state.doc.line(Math.min(Math.max(lineNumber, 1), view.state.doc.lines))
   view.dispatch({
     selection: { anchor: line.from },
-    effects: EditorView.scrollIntoView(line.from, { y: 'start' }),
+    effects: vendor.EditorView.scrollIntoView(line.from, { y: 'start' }),
   })
   view.focus()
 }
@@ -127,17 +134,21 @@ export interface TextEditorProps {
 }
 
 /** The syntax extension for one editor language; `plain` adds nothing. */
-function languageExtension(language: 'markdown' | 'html' | 'plain'): Extension {
-  if (language === 'markdown') return markdown()
-  if (language === 'html') return html()
+function languageExtension(language: 'markdown' | 'html' | 'plain', vendor: EditorVendor): Extension {
+  if (language === 'markdown') return vendor.markdown()
+  if (language === 'html') return vendor.html()
   return []
 }
 
-/** The controlled CodeMirror editor used by the work-item viewer. */
+/** The controlled CodeMirror editor once its chunk has arrived. */
+interface EditorSurfaceProps extends TextEditorProps {
+  readonly vendor: EditorVendor
+}
+
 // The controlled-editor lifecycle: one mount, two value/anchor effects, and
 // the imperative view teardown are the CodeMirror contract.
 // fallow-ignore-next-line complexity
-export function TextEditor({
+function EditorSurface({
   value,
   onChange,
   onBlur,
@@ -147,7 +158,8 @@ export function TextEditor({
   initialLine,
   onViewportLine,
   language = 'markdown',
-}: TextEditorProps): ReactElement {
+  vendor,
+}: EditorSurfaceProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const valueRef = useRef(value)
@@ -157,7 +169,7 @@ export function TextEditor({
   const anchorsAuthoritativeRef = useRef(anchorsAuthoritative)
 
   const onViewportLineRef = useRef(onViewportLine)
-  const [anchoredCompartment] = useState(() => new Compartment())
+  const [anchoredCompartment] = useState(() => new vendor.Compartment())
 
   valueRef.current = value
   onChangeRef.current = onChange
@@ -172,37 +184,37 @@ export function TextEditor({
     const parent = hostRef.current
     if (parent === null) return
     let disposed = false
-    const state = EditorState.create({
+    const state = vendor.EditorState.create({
       doc: valueRef.current,
       extensions: [
-        lineNumbers(),
-        history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        languageExtension(language),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        bracketMatching(),
-        anchoredCompartment.of(anchoredLineMarkers([])),
-        EditorView.contentAttributes.of({
+        vendor.lineNumbers(),
+        vendor.history(),
+        vendor.keymap.of([...vendor.defaultKeymap, ...vendor.historyKeymap]),
+        languageExtension(language, vendor),
+        vendor.syntaxHighlighting(vendor.defaultHighlightStyle, { fallback: true }),
+        vendor.bracketMatching(),
+        anchoredCompartment.of(anchoredLineMarkers([], vendor)),
+        vendor.EditorView.contentAttributes.of({
           'aria-label': ariaLabel,
           'aria-multiline': 'true',
           'data-testid': 'cwi-editor',
           spellcheck: 'false',
         }),
-        EditorView.updateListener.of((update) => {
+        vendor.EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current(update.state.doc.toString())
         }),
-        EditorView.domEventHandlers({
+        vendor.EditorView.domEventHandlers({
           blur: () => { if (!disposed) onBlurRef.current?.() },
         }),
       ],
     })
-    const view = new EditorView({ state, parent })
+    const view = new vendor.EditorView({ state, parent })
     viewRef.current = view
     const report = (): void => {
       if (disposed) return
       onViewportLineRef.current?.(topLine(view))
     }
-    revealLine(view, initialLine)
+    revealLine(view, initialLine, vendor)
     // The scroll effect is measured after this commit; reporting before that
     // would hand the reading surface line 1 instead of the revealed line.
     requestAnimationFrame(() => { requestAnimationFrame(report) })
@@ -235,9 +247,9 @@ export function TextEditor({
     // rebuild them from the current anchors in the same transaction.
     view.dispatch({
       changes: { from: 0, to: current.length, insert: value },
-      annotations: Transaction.addToHistory.of(false),
+      annotations: vendor.Transaction.addToHistory.of(false),
       effects: anchoredCompartment.reconfigure(
-        anchoredLineMarkers(anchorsAuthoritativeRef.current ? anchoredLinesRef.current : []),
+        anchoredLineMarkers(anchorsAuthoritativeRef.current ? anchoredLinesRef.current : [], vendor),
       ),
     })
   }, [value])
@@ -252,9 +264,33 @@ export function TextEditor({
     const view = viewRef.current
     if (view === null) return
     view.dispatch({
-      effects: anchoredCompartment.reconfigure(anchoredLineMarkers(anchoredLines)),
+      effects: anchoredCompartment.reconfigure(anchoredLineMarkers(anchoredLines, vendor)),
     })
   }, [anchoredKey, anchorsAuthoritative])
 
   return <div className="cwi-editor-host" data-testid="cwi-editor-host" ref={hostRef} />
+}
+
+/**
+ * Load the CodeMirror chunk and mount the controlled editor.
+ *
+ * @param props - draft value, change sink, anchors, and initial line.
+ * @returns a loading line until the chunk arrives, then the editor host.
+ */
+export function TextEditor(props: TextEditorProps): ReactElement {
+  const [vendor, setVendor] = useState<ChunkLoad<EditorVendor>>({
+    ok: false,
+    message: CLIENT_CHUNK_LOADING,
+  })
+  useEffect(() => {
+    void loadClientChunk<EditorVendor>('codemirror').then(setVendor)
+  }, [])
+  if (!vendor.ok) {
+    return (
+      <div className="cwi-editor-host" data-testid="cwi-editor-loading" role="status">
+        {vendor.message}
+      </div>
+    )
+  }
+  return <EditorSurface vendor={vendor.module} {...props} />
 }

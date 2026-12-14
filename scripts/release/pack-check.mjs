@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CLIENT_CHUNKS } from '../build/build-client.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const PACKED_BUDGET = 6 * 1024 * 1024
@@ -21,6 +22,7 @@ const required = [
   'package.json',
   'lib/index.js',
   'lib/client.js',
+  ...CLIENT_CHUNKS.map((chunk) => `lib/client.${chunk.name}.js`),
   'lib/types/index.d.ts',
   'cordis.patch.yml',
   'README.md',
@@ -81,13 +83,17 @@ if (packed.size > PACKED_BUDGET) {
 if (packed.unpackedSize > UNPACKED_BUDGET) {
   fail(`unpacked size ${(packed.unpackedSize / 1024 / 1024).toFixed(1)} MiB exceeds ${UNPACKED_BUDGET / 1024 / 1024} MiB`)
 }
-const clientSize = files.get('lib/client.js')
+const clientFiles = ['lib/client.js', ...CLIENT_CHUNKS.map((chunk) => `lib/client.${chunk.name}.js`)]
+const clientSize = clientFiles.reduce((total, path) => total + (files.get(path) ?? 0), 0)
 if (clientSize > CLIENT_BUDGET) {
-  fail(`lib/client.js is ${(clientSize / 1024 / 1024).toFixed(1)} MiB, over ${CLIENT_BUDGET / 1024 / 1024} MiB`)
+  fail(`client bundles total ${(clientSize / 1024 / 1024).toFixed(1)} MiB, over ${CLIENT_BUDGET / 1024 / 1024} MiB`)
 }
 
 console.log(`PASS pack-check: ${packed.filename}`)
 console.log(`  files: ${files.size}`)
 console.log(`  packed: ${(packed.size / 1024 / 1024).toFixed(1)} MiB`)
 console.log(`  unpacked: ${(packed.unpackedSize / 1024 / 1024).toFixed(1)} MiB`)
-console.log(`  client.js: ${(clientSize / 1024 / 1024).toFixed(1)} MiB`)
+console.log(`  client total: ${(clientSize / 1024 / 1024).toFixed(1)} MiB`)
+for (const path of clientFiles) {
+  console.log(`  ${path}: ${((files.get(path) ?? 0) / 1024 / 1024).toFixed(2)} MiB`)
+}
