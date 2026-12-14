@@ -130,6 +130,50 @@ type TaskNode = Node<TaskNodeData, 'task'>
 type LaneNode = Node<LaneNodeData, 'lane'>
 type DagFlowNode = TaskNode | LaneNode
 
+type StatusIconShape = 'done' | 'accent' | 'danger' | 'warn' | 'idle'
+
+const STATUS_ICON_BY_TONE: Readonly<Record<TaskListDisplay['tone'], StatusIconShape>> = {
+  ok: 'idle',
+  neutral: 'idle',
+  accent: 'accent',
+  model: 'danger',
+  danger: 'danger',
+  warn: 'warn',
+}
+
+const STATUS_ICON_CONTENT: Readonly<Record<StatusIconShape, ReactElement>> = {
+  done: (
+    <>
+      <circle cx="12" cy="12" r="10" fill="var(--cwk-success)" />
+      <path d="M7 12.5l3 3 7-7" stroke="var(--cwk-surface)" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+    </>
+  ),
+  accent: (
+    <>
+      <circle cx="12" cy="12" r="9" stroke="var(--cwk-accentSoft)" strokeWidth="3" fill="none" />
+      <path d="M12 3a9 9 0 0 1 9 9" stroke="var(--cwk-accent)" strokeWidth="3" fill="none" strokeLinecap="round" />
+    </>
+  ),
+  danger: (
+    <>
+      <circle cx="12" cy="12" r="10" fill="var(--cwk-danger)" />
+      <path d="M12 7v6M12 16.5v.5" stroke="var(--cwk-surface)" strokeWidth="2.4" strokeLinecap="round" />
+    </>
+  ),
+  warn: (
+    <>
+      <circle cx="12" cy="12" r="10" fill="var(--cwk-warn)" />
+      <path d="M12 7v5l3 2" stroke="var(--cwk-surface)" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+    </>
+  ),
+  idle: <circle cx="12" cy="12" r="9" stroke="var(--cwk-soft)" strokeWidth="2" strokeDasharray="3 3" fill="none" />,
+}
+
+function statusIconShape(status: TaskStatus, tone: TaskListDisplay['tone']): StatusIconShape {
+  if (status === 'done') return 'done'
+  return STATUS_ICON_BY_TONE[tone]
+}
+
 function StatusIcon({
   status,
   tone,
@@ -139,41 +183,9 @@ function StatusIcon({
   readonly tone: TaskListDisplay['tone']
   readonly size?: number
 }): ReactElement {
-  if (status === 'done') {
-    return (
-      <svg className="cwl-dag-node-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="10" fill="var(--cwk-success)" />
-        <path d="M7 12.5l3 3 7-7" stroke="var(--cwk-surface)" strokeWidth="2.4" fill="none" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (tone === 'accent') {
-    return (
-      <svg className="cwl-dag-node-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" stroke="var(--cwk-accentSoft)" strokeWidth="3" fill="none" />
-        <path d="M12 3a9 9 0 0 1 9 9" stroke="var(--cwk-accent)" strokeWidth="3" fill="none" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (tone === 'danger' || tone === 'model') {
-    return (
-      <svg className="cwl-dag-node-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="10" fill="var(--cwk-danger)" />
-        <path d="M12 7v6M12 16.5v.5" stroke="var(--cwk-surface)" strokeWidth="2.4" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (tone === 'warn') {
-    return (
-      <svg className="cwl-dag-node-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="10" fill="var(--cwk-warn)" />
-        <path d="M12 7v5l3 2" stroke="var(--cwk-surface)" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-      </svg>
-    )
-  }
   return (
     <svg className="cwl-dag-node-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" stroke="var(--cwk-soft)" strokeWidth="2" strokeDasharray="3 3" fill="none" />
+      {STATUS_ICON_CONTENT[statusIconShape(status, tone)]}
     </svg>
   )
 }
@@ -186,12 +198,21 @@ function LaneNodeView({ data }: NodeProps<LaneNode>): ReactElement {
   )
 }
 
-function metaToneOf(diff: NodeDiff | null, display: TaskListDisplay): 'neutral' | 'accent' | 'danger' | 'warn' {
+type MetaTone = 'neutral' | 'accent' | 'danger' | 'warn'
+
+const META_TONE_BY_DISPLAY: Readonly<Record<TaskListDisplay['tone'] | 'running', MetaTone>> = {
+  running: 'accent',
+  danger: 'danger',
+  warn: 'warn',
+  ok: 'neutral',
+  accent: 'neutral',
+  model: 'neutral',
+  neutral: 'neutral',
+}
+
+function metaToneOf(diff: NodeDiff | null, display: TaskListDisplay): MetaTone {
   if (diff !== null) return 'neutral'
-  if (display.running) return 'accent'
-  if (display.tone === 'danger') return 'danger'
-  if (display.tone === 'warn') return 'warn'
-  return 'neutral'
+  return META_TONE_BY_DISPLAY[display.running ? 'running' : display.tone]
 }
 
 function nodeBarStyle(
@@ -205,9 +226,20 @@ function nodeBarStyle(
   }
 }
 
+function queuedStatus(status: TaskStatus): boolean {
+  return status === 'pending' || status === 'ready'
+}
+
+function diffAttr(diff: NodeDiff | null): string | undefined {
+  return diff ?? undefined
+}
+
+function iconSize(compact: boolean): number {
+  return compact ? 14 : 16
+}
+
 function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
   const { obs, display, metaText, progressPct } = data
-  const isQueued = obs.status === 'pending' || obs.status === 'ready'
   const metaTone = metaToneOf(data.diff, display)
   const barStyle = nodeBarStyle(display, progressPct, data.diff)
 
@@ -218,16 +250,16 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
       data-testid={`dag-node-${obs.taskId}`}
       data-status={obs.status}
       data-tone={display.tone}
-      data-queued={isQueued ? 'true' : undefined}
-      data-selected={selected ? 'true' : undefined}
-      data-current={data.current ? 'true' : undefined}
-      data-compact={data.compact ? 'true' : undefined}
-      data-dim={data.dim ? 'true' : undefined}
-      data-diff={data.diff ?? undefined}
-      data-critical={data.critical ? 'true' : undefined}
+      data-queued={flagAttr(queuedStatus(obs.status))}
+      data-selected={flagAttr(selected)}
+      data-current={flagAttr(data.current)}
+      data-compact={flagAttr(data.compact)}
+      data-dim={flagAttr(data.dim)}
+      data-diff={diffAttr(data.diff)}
+      data-critical={flagAttr(data.critical)}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} className="cwl-dag-handle" />
-      <StatusIcon status={obs.status} tone={display.tone} size={data.compact ? 14 : 16} />
+      <StatusIcon status={obs.status} tone={display.tone} size={iconSize(data.compact)} />
       <span className="cwl-dag-node-text">
         <span className="cwl-dag-node-title" title={`${obs.taskId} ${obs.title}`}>
           {obs.taskId} {obs.title}
@@ -289,6 +321,25 @@ function orderFeatures(
   return { ids, titles }
 }
 
+function minSuccessorLayer(
+  next: readonly string[],
+  layerByTask: ReadonlyMap<string, number>,
+): number {
+  let min = Infinity
+  for (const id of next) {
+    const layer = layerByTask.get(id)
+    if (layer !== undefined && layer < min) min = layer
+  }
+  return min
+}
+
+function nodeSuccessors(
+  node: DagLayoutNode,
+  succs: ReadonlyMap<string, readonly string[]>,
+): readonly string[] {
+  return succs.get(node.taskId) ?? []
+}
+
 /** 无前驱且所有后继都在第 2 层的根节点右移一列，贴近其后继并与同汇合点的兄弟前驱对齐。 */
 function columnOfNode(
   node: DagLayoutNode,
@@ -296,14 +347,9 @@ function columnOfNode(
   layerByTask: ReadonlyMap<string, number>,
 ): number {
   if (node.layer !== 0) return node.layer
-  const next = succs.get(node.taskId) ?? []
+  const next = nodeSuccessors(node, succs)
   if (next.length === 0) return 0
-  let minSuccLayer = Infinity
-  for (const id of next) {
-    const layer = layerByTask.get(id)
-    if (layer !== undefined && layer < minSuccLayer) minSuccLayer = layer
-  }
-  return minSuccLayer === 2 ? 1 : 0
+  return minSuccessorLayer(next, layerByTask) === 2 ? 1 : 0
 }
 
 function collectLaneCells(
@@ -331,6 +377,36 @@ function laneLabelOf(title: string, topic: TopicView | undefined, compact: boole
   return `${short} · ${topic.title}`
 }
 
+function maxRowsOf(byCol: ReadonlyMap<number, string[]>): number {
+  let maxRows = 1
+  for (const list of byCol.values()) {
+    if (list.length > maxRows) maxRows = list.length
+  }
+  return maxRows
+}
+
+function lanePositionsOf(
+  byCol: ReadonlyMap<number, string[]>,
+  cursorY: number,
+  fitColStride: number,
+  dims: DagDimensions,
+): Array<readonly [string, { x: number; y: number }]> {
+  const positions: Array<readonly [string, { x: number; y: number }]> = []
+  for (const [col, taskIds] of byCol.entries()) {
+    taskIds.forEach((taskId, rowIndex) => {
+      positions.push([taskId, {
+        x: dims.xOffset + col * fitColStride,
+        y: cursorY + dims.laneTop + rowIndex * (dims.nodeH + dims.subrowGap),
+      }])
+    })
+  }
+  return positions
+}
+
+function laneTitleOf(titles: ReadonlyMap<FeatureId, string>, fid: FeatureId): string {
+  return titles.get(fid) ?? fid
+}
+
 function laneOf(
   fid: FeatureId,
   cursorY: number,
@@ -343,21 +419,10 @@ function laneOf(
   dims: DagDimensions,
 ): { readonly lane: LaneNode; readonly positions: Array<readonly [string, { x: number; y: number }]>; readonly height: number } {
   const byCol = cells.get(fid)!
-  let maxRows = 1
-  for (const list of byCol.values()) {
-    if (list.length > maxRows) maxRows = list.length
-  }
+  const maxRows = maxRowsOf(byCol)
   const laneH = dims.laneTop + maxRows * dims.nodeH + (maxRows - 1) * dims.subrowGap + dims.laneBottom
-  const title = titles.get(fid) ?? fid
-  const positions: Array<readonly [string, { x: number; y: number }]> = []
-  for (const [col, taskIds] of byCol.entries()) {
-    taskIds.forEach((taskId, rowIndex) => {
-      positions.push([taskId, {
-        x: dims.xOffset + col * fitColStride,
-        y: cursorY + dims.laneTop + rowIndex * (dims.nodeH + dims.subrowGap),
-      }])
-    })
-  }
+  const title = laneTitleOf(titles, fid)
+  const positions = lanePositionsOf(byCol, cursorY, fitColStride, dims)
   return {
     lane: {
       id: `lane-${fid}`,
@@ -415,6 +480,36 @@ interface TaskNodeContext {
   readonly handles: NonNullable<TaskNode['handles']>
 }
 
+function lastProgressOrInbox(
+  obs: TaskObservation,
+  pendingInbox: InboxItem | null,
+): IsoTime | null {
+  return obs.lastProgressAt ?? pendingInbox?.createdAt ?? null
+}
+
+function suspectIdleFrom(
+  obs: TaskObservation,
+  ctx: TaskNodeContext,
+  featureId: FeatureId,
+  pendingInbox: InboxItem | null,
+): IsoTime | null {
+  const suspectSince = ctx.topics.get(featureId)?.sessionStateSince
+  return suspectSince ?? lastProgressOrInbox(obs, pendingInbox)
+}
+
+function idleMinutesOf(
+  obs: TaskObservation,
+  ctx: TaskNodeContext,
+  idleFrom: IsoTime | null,
+): number | null {
+  if (idleFrom === null) return obs.activeMinutes
+  return Math.max(0, Math.round((Date.parse(ctx.now) - Date.parse(idleFrom)) / 60_000))
+}
+
+function metaSeparator(compact: boolean): string {
+  return compact ? ' ' : ' · '
+}
+
 function suspectMetaText(
   obs: TaskObservation,
   display: TaskListDisplay,
@@ -422,13 +517,44 @@ function suspectMetaText(
   featureId: FeatureId,
   pendingInbox: InboxItem | null,
 ): string {
-  const suspectSince = ctx.topics.get(featureId)?.sessionStateSince
-  const idleFrom = suspectSince ?? obs.lastProgressAt ?? pendingInbox?.createdAt ?? null
-  const idleMin = idleFrom === null
-    ? obs.activeMinutes
-    : Math.max(0, Math.round((Date.parse(ctx.now) - Date.parse(idleFrom)) / 60_000))
+  const idleFrom = suspectIdleFrom(obs, ctx, featureId, pendingInbox)
+  const idleMin = idleMinutesOf(obs, ctx, idleFrom)
   if (idleMin === null) return display.label
-  return `${display.label}${ctx.compact ? ' ' : ' · '}${formatMinutes(idleMin)}`
+  return `${display.label}${metaSeparator(ctx.compact)}${formatMinutes(idleMin)}`
+}
+
+function doneMetaText(
+  obs: TaskObservation,
+  display: TaskListDisplay,
+  ctx: TaskNodeContext,
+): string {
+  return ctx.compact ? display.label : `${display.label} · ${formatMinutes(obs.activeMinutes)}`
+}
+
+function runningMetaText(display: TaskListDisplay, pct: number | null): string {
+  return pct === null ? display.label : `${display.label} · ${pct}%`
+}
+
+function queuedMetaText(
+  obs: TaskObservation,
+  display: TaskListDisplay,
+  ctx: TaskNodeContext,
+): string {
+  return ctx.compact ? display.label : `${display.label} · 约 ${formatMinutes(obs.estimateMinutes)}`
+}
+
+function statusMetaText(
+  obs: TaskObservation,
+  display: TaskListDisplay,
+  pct: number | null,
+  ctx: TaskNodeContext,
+  featureId: FeatureId,
+  pendingInbox: InboxItem | null,
+): string {
+  if (display.running) return runningMetaText(display, pct)
+  if (obs.status === 'suspect') return suspectMetaText(obs, display, ctx, featureId, pendingInbox)
+  if (queuedStatus(obs.status)) return queuedMetaText(obs, display, ctx)
+  return display.label
 }
 
 function taskMetaText(
@@ -441,24 +567,47 @@ function taskMetaText(
   pendingInbox: InboxItem | null,
 ): string {
   if (diff !== null) return DIFF_LABEL[diff]
-  if (obs.status === 'done') {
-    return ctx.compact ? display.label : `${display.label} · ${formatMinutes(obs.activeMinutes)}`
-  }
-  if (display.running) return pct === null ? display.label : `${display.label} · ${pct}%`
-  if (obs.status === 'suspect') return suspectMetaText(obs, display, ctx, featureId, pendingInbox)
-  if (obs.status === 'pending' || obs.status === 'ready') {
-    return ctx.compact ? display.label : `${display.label} · 约 ${formatMinutes(obs.estimateMinutes)}`
-  }
-  return display.label
+  if (obs.status === 'done') return doneMetaText(obs, display, ctx)
+  return statusMetaText(obs, display, pct, ctx, featureId, pendingInbox)
 }
 
-function taskNodeOf(node: DagLayoutNode, ctx: TaskNodeContext): TaskNode | null {
+function pendingInboxOf(ctx: TaskNodeContext, taskId: string): InboxItem | null {
+  return ctx.pendingInboxByTask.get(taskId) ?? null
+}
+
+function nodeDiffOf(ctx: TaskNodeContext, taskId: string): NodeDiff | null {
+  return ctx.shown?.nodes.get(taskId) ?? null
+}
+
+function nodeIsDim(node: DagLayoutNode, ctx: TaskNodeContext): boolean {
+  return !ctx.compact && ctx.linked !== null && !ctx.linked.has(node.taskId)
+}
+
+function nodeIsCritical(node: DagLayoutNode, ctx: TaskNodeContext): boolean {
+  return ctx.highlightCritical && ctx.criticalSet.has(node.taskId)
+}
+
+function nodeIsCurrent(node: DagLayoutNode, ctx: TaskNodeContext): boolean {
+  return ctx.compact && node.taskId === ctx.currentTaskId
+}
+
+function taskNodeInputs(
+  node: DagLayoutNode,
+  ctx: TaskNodeContext,
+): { readonly obs: TaskObservation; readonly position: { x: number; y: number } } | null {
   const obs = ctx.observations.get(node.taskId)
   const position = ctx.positions.get(node.taskId)
   if (obs === undefined || position === undefined) return null
-  const pendingInbox = ctx.pendingInboxByTask.get(node.taskId) ?? null
+  return { obs, position }
+}
+
+function taskNodeOf(node: DagLayoutNode, ctx: TaskNodeContext): TaskNode | null {
+  const inputs = taskNodeInputs(node, ctx)
+  if (inputs === null) return null
+  const { obs, position } = inputs
+  const pendingInbox = pendingInboxOf(ctx, node.taskId)
   const display = taskListDisplay(obs.status, pendingInbox)
-  const diff = ctx.shown?.nodes.get(node.taskId) ?? null
+  const diff = nodeDiffOf(ctx, node.taskId)
   const pct = progressPercent(obs)
   return {
     id: node.taskId,
@@ -469,11 +618,11 @@ function taskNodeOf(node: DagLayoutNode, ctx: TaskNodeContext): TaskNode | null 
       display,
       metaText: taskMetaText(obs, display, diff, pct, ctx, node.featureId, pendingInbox),
       progressPct: pct,
-      dim: !ctx.compact && ctx.linked !== null && !ctx.linked.has(node.taskId),
+      dim: nodeIsDim(node, ctx),
       diff,
-      critical: ctx.highlightCritical && ctx.criticalSet.has(node.taskId),
+      critical: nodeIsCritical(node, ctx),
       compact: ctx.compact,
-      current: ctx.compact && node.taskId === ctx.currentTaskId,
+      current: nodeIsCurrent(node, ctx),
     },
     width: ctx.nodeW,
     height: ctx.nodeH,
@@ -501,6 +650,29 @@ function edgeColorOf(diff: NodeDiff | 'kept', critical: boolean): string {
   return critical ? 'var(--cwk-accent)' : 'var(--cwk-border)'
 }
 
+function edgeIsCritical(
+  edge: PatchOverlay['edges'][number],
+  highlightCritical: boolean,
+  criticalEdges: ReadonlySet<string>,
+): boolean {
+  return highlightCritical
+    && criticalEdges.has(`${edge.from}->${edge.to}`)
+    && edge.diff === 'kept'
+}
+
+function edgeDiffClass(edge: PatchOverlay['edges'][number]): string {
+  return edge.diff === 'kept' ? '' : ` cwl-dag-edge-${edge.diff}`
+}
+
+function edgeClassOf(edge: PatchOverlay['edges'][number], crit: boolean): string {
+  const criticalClass = crit ? ' cwl-dag-edge-critical' : ''
+  return `cwl-dag-edge cwl-dag-edge-${edge.via}${edgeDiffClass(edge)}${criticalClass}`
+}
+
+function edgeMarkerSize(compact: boolean): number {
+  return compact ? 8 : 10
+}
+
 function buildEdge(
   edge: PatchOverlay['edges'][number],
   highlightCritical: boolean,
@@ -508,8 +680,8 @@ function buildEdge(
   compact: boolean,
 ): Edge {
   const key = `${edge.from}->${edge.to}`
-  const crit = highlightCritical && criticalEdges.has(key) && edge.diff === 'kept'
-  const diffClass = edge.diff === 'kept' ? '' : ` cwl-dag-edge-${edge.diff}`
+  const crit = edgeIsCritical(edge, highlightCritical, criticalEdges)
+  const size = edgeMarkerSize(compact)
   return {
     id: key,
     source: edge.from,
@@ -517,11 +689,11 @@ function buildEdge(
     type: 'step',
     markerEnd: {
       type: MarkerType.ArrowClosed,
-      width: compact ? 8 : 10,
-      height: compact ? 8 : 10,
+      width: size,
+      height: size,
       color: edgeColorOf(edge.diff, crit),
     },
-    className: `cwl-dag-edge cwl-dag-edge-${edge.via}${diffClass}${crit ? ' cwl-dag-edge-critical' : ''}`,
+    className: edgeClassOf(edge, crit),
     selectable: false,
     focusable: false,
   }
@@ -536,22 +708,44 @@ function buildEdges(
   return edges.map((edge) => buildEdge(edge, highlightCritical, criticalEdges, compact))
 }
 
+function criticalOnlyLabel(critical: boolean): string {
+  return critical ? '关键路径' : ''
+}
+
+function subtitleExtras(topic: TopicView, critical: boolean): readonly string[] {
+  const parts: string[] = []
+  if (topic.resumeCount > 0) parts.push(`续 ${topic.resumeCount}`)
+  if (critical) parts.push('关键路径')
+  return parts
+}
+
+function joinSubtitleParts(topicLabel: string, extras: readonly string[]): string {
+  if (extras.length === 0) return topicLabel
+  if (extras.length === 1) return `${topicLabel}· ${extras[0]}`
+  return `${topicLabel}· ${extras[0]} · ${extras[1]}`
+}
+
 function detailSubtitle(
   current: TaskObservation,
   topic: TopicView | null,
   criticalSet: ReadonlySet<string>,
 ): string {
   const critical = criticalSet.has(current.taskId)
-  if (topic === null) return critical ? '关键路径' : ''
-  const parts = [`主题「${topic.title}」`]
-  if (topic.resumeCount > 0) parts.push(`续 ${topic.resumeCount}`)
-  if (critical) parts.push('关键路径')
-  return parts.reduce((acc, part, idx) => (idx === 0 ? part : idx === 1 ? `${acc}· ${part}` : `${acc} · ${part}`), '')
+  if (topic === null) return criticalOnlyLabel(critical)
+  return joinSubtitleParts(`主题「${topic.title}」`, subtitleExtras(topic, critical))
+}
+
+function contextValuesOf(topic: TopicView | null): { readonly tokens: number; readonly window: number } | null {
+  if (topic === null) return null
+  if (topic.contextTokens === null) return null
+  if (topic.contextWindow === null) return null
+  return { tokens: topic.contextTokens, window: topic.contextWindow }
 }
 
 function contextTextOf(topic: TopicView | null, softTokens: number): string {
-  if (topic === null || topic.contextTokens === null || topic.contextWindow === null || topic.contextWindow <= 0) return '—'
-  return `${Math.round((topic.contextTokens / topic.contextWindow) * 100)}% · 轮换线 ${Math.round(softTokens / 1000)}k`
+  const values = contextValuesOf(topic)
+  if (values === null || values.window <= 0) return '—'
+  return `${Math.round((values.tokens / values.window) * 100)}% · 轮换线 ${Math.round(softTokens / 1000)}k`
 }
 
 interface DagDimensions {
@@ -589,6 +783,38 @@ interface DagFit {
   readonly fitColStride: number
 }
 
+function sideDetailOf(
+  compact: boolean,
+  selected: string | null,
+  bodyWidth: number,
+  baseGraphW: number,
+): boolean {
+  return compact && selected !== null && bodyWidth >= baseGraphW + DETAIL_W + DETAIL_GAP
+}
+
+function availableWidthOf(compact: boolean, sideDetail: boolean, bodyWidth: number): number {
+  if (!compact) return 0
+  if (sideDetail) return bodyWidth - DETAIL_W - DETAIL_GAP
+  return bodyWidth
+}
+
+function roomWidthOf(availableW: number, baseGraphW: number): number {
+  return availableW > baseGraphW * 1.08 ? availableW : baseGraphW
+}
+
+function fitColStrideOf(
+  compact: boolean,
+  layers: number,
+  dims: DagDimensions,
+  roomW: number,
+): number {
+  if (!compact || layers < 2) return dims.colStride
+  return Math.min(
+    dims.colStride * 1.8,
+    Math.max(dims.colStride, (roomW - dims.nodeW - dims.xOffset * 2) / (layers - 1)),
+  )
+}
+
 /** 紧凑模式随容器变宽：列距与泳道拉开（节点与字号不变）；点了任务且放得下时，详情放右侧，否则放下方。 */
 function dagFit(
   compact: boolean,
@@ -601,18 +827,20 @@ function dagFit(
     dims.minLaneW,
     layers * dims.colStride - (dims.colStride - dims.nodeW - dims.xOffset * 2),
   )
-  const sideDetail = compact && selected !== null && bodyWidth >= baseGraphW + DETAIL_W + DETAIL_GAP
-  const availableW = compact ? (sideDetail ? bodyWidth - DETAIL_W - DETAIL_GAP : bodyWidth) : 0
-  // 只多出一点点（设计稿那个尺寸）时保持原样，空白超过 8% 才拉开。
-  const roomW = availableW > baseGraphW * 1.08 ? availableW : baseGraphW
+  const sideDetail = sideDetailOf(compact, selected, bodyWidth, baseGraphW)
+  const availableW = availableWidthOf(compact, sideDetail, bodyWidth)
+  const roomW = roomWidthOf(availableW, baseGraphW)
   const fitLaneW = Math.max(dims.minLaneW, roomW)
-  const fitColStride = !compact || layers < 2
-    ? dims.colStride
-    : Math.min(
-        dims.colStride * 1.8,
-        Math.max(dims.colStride, (roomW - dims.nodeW - dims.xOffset * 2) / (layers - 1)),
-      )
+  const fitColStride = fitColStrideOf(compact, layers, dims, roomW)
   return { baseGraphW, sideDetail, fitLaneW, fitColStride }
+}
+
+function queuedTaskIdOf(timeline: PlanViewData['timeline']): string | null {
+  return timeline?.mergeQueue[0] ?? null
+}
+
+function firstRunningTaskId(tasks: readonly Task[]): string | null {
+  return tasks.find((task) => taskRunning(task.status))?.taskId ?? null
 }
 
 /** 紧凑模式默认选中合并队列第一个任务（Main 画板的 T2 摘要条），不靠 scene 改行为。 */
@@ -622,9 +850,9 @@ function defaultActiveTaskId(
   tasks: readonly Task[],
 ): string | null {
   if (!compact) return null
-  const queued = timeline?.mergeQueue[0]
-  if (queued !== undefined) return queued
-  return tasks.find((task) => taskRunning(task.status))?.taskId ?? null
+  const queued = queuedTaskIdOf(timeline)
+  if (queued !== null) return queued
+  return firstRunningTaskId(tasks)
 }
 
 interface DagCurrentDetail {
@@ -662,6 +890,46 @@ function mergeQueueIndexOf(current: TaskObservation, tasks: readonly Task[]): nu
   return tasks.filter((task) => task.status === 'merge_ready').findIndex((task) => task.taskId === current.taskId)
 }
 
+function taskOfId(tasks: readonly Task[], taskId: string): Task | null {
+  return tasks.find((candidate) => candidate.taskId === taskId) ?? null
+}
+
+function inboxOfTask(
+  pendingInboxByTask: PlanViewData['pendingInboxByTask'],
+  taskId: string,
+): InboxItem | null {
+  return pendingInboxByTask.get(taskId) ?? null
+}
+
+function topicOfFeature(
+  topics: PlanViewData['topicByFeature'],
+  featureId: FeatureId,
+): TopicView | null {
+  return topics.get(featureId) ?? null
+}
+
+function detailDiffOf(shown: PatchOverlay | null, taskId: string): NodeDiff | null {
+  return shown?.nodes.get(taskId) ?? null
+}
+
+function documentOf(task: Task | null): string | null {
+  return task?.documentId ?? null
+}
+
+function predecessorIdsOf(
+  preds: ReadonlyMap<string, readonly { readonly taskId: string }[]>,
+  taskId: string,
+): readonly string[] {
+  return (preds.get(taskId) ?? []).map((predecessor) => predecessor.taskId)
+}
+
+function successorIdsOf(
+  succs: ReadonlyMap<string, readonly string[]>,
+  taskId: string,
+): readonly string[] {
+  return succs.get(taskId) ?? []
+}
+
 function currentDetailOf(
   current: TaskObservation | null,
   tasks: readonly Task[],
@@ -674,18 +942,18 @@ function currentDetailOf(
   softTokens: number,
 ): DagCurrentDetail {
   if (current === null) return EMPTY_DETAIL
-  const task = tasks.find((candidate) => candidate.taskId === current.taskId) ?? null
-  const inbox = pendingInboxByTask.get(current.taskId) ?? null
-  const topic = topics.get(current.featureId) ?? null
+  const task = taskOfId(tasks, current.taskId)
+  const inbox = inboxOfTask(pendingInboxByTask, current.taskId)
+  const topic = topicOfFeature(topics, current.featureId)
   return {
     task,
-    doc: task?.documentId ?? null,
+    doc: documentOf(task),
     inbox,
     display: taskListDisplay(current.status, inbox),
-    topic: topics.get(current.featureId) ?? null,
-    diff: shown?.nodes.get(current.taskId) ?? null,
-    preds: (preds.get(current.taskId) ?? []).map((predecessor) => predecessor.taskId),
-    succs: succs.get(current.taskId) ?? [],
+    topic,
+    diff: detailDiffOf(shown, current.taskId),
+    preds: predecessorIdsOf(preds, current.taskId),
+    succs: successorIdsOf(succs, current.taskId),
     pct: progressPercent(current),
     mergeQueueIndex: mergeQueueIndexOf(current, tasks),
     subtitle: detailSubtitle(current, topic, criticalSet),
@@ -732,13 +1000,20 @@ function observationsOf(
   return map
 }
 
+function predecessorEntriesOf(
+  predecessors: ReadonlyMap<string, readonly { readonly taskId: string }[]>,
+  taskId: string,
+): readonly { readonly taskId: string }[] {
+  return predecessors.get(taskId) ?? []
+}
+
 function successorsOf(
   tasks: readonly Task[],
   predecessors: ReadonlyMap<string, readonly { readonly taskId: string }[]>,
 ): Map<string, string[]> {
   const map = new Map<string, string[]>()
   for (const task of tasks) {
-    for (const predecessor of predecessors.get(task.taskId) ?? []) {
+    for (const predecessor of predecessorEntriesOf(predecessors, task.taskId)) {
       const list = map.get(predecessor.taskId) ?? []
       list.push(task.taskId)
       map.set(predecessor.taskId, list)
@@ -759,13 +1034,19 @@ function drawnEdgesOf(shown: PatchOverlay | null, layoutEdges: DagLayout['edges'
   return shown?.edges ?? layoutEdges.map((edge) => ({ ...edge, diff: 'kept' as const }))
 }
 
+function addLinkedNeighbors(
+  set: Set<string>,
+  selected: string,
+  edge: PatchOverlay['edges'][number],
+): void {
+  if (edge.from === selected) set.add(edge.to)
+  if (edge.to === selected) set.add(edge.from)
+}
+
 function linkedOf(selected: string | null, edges: PatchOverlay['edges']): Set<string> | null {
   if (selected === null) return null
   const set = new Set<string>([selected])
-  for (const edge of edges) {
-    if (edge.from === selected) set.add(edge.to)
-    if (edge.to === selected) set.add(edge.from)
-  }
+  for (const edge of edges) addLinkedNeighbors(set, selected, edge)
   return set
 }
 
@@ -818,6 +1099,14 @@ interface FittedCanvas {
   readonly narrow: boolean
 }
 
+function fitZoom(narrow: boolean, rawZoom: number): number {
+  return narrow ? Math.max(0.6, rawZoom) : rawZoom
+}
+
+function centeredOffset(available: number, used: number): number {
+  return used <= available ? (available - used) / 2 : 0
+}
+
 function fitViewport(
   clientWidth: number,
   graphW: number,
@@ -826,12 +1115,17 @@ function fitViewport(
 ): FittedCanvas | null {
   if (clientWidth === 0) return null
   const narrow = clientWidth < 380
-  const viewH = narrow ? Math.min(220, baseHeight) : baseHeight
+  const viewH = canvasHeight(narrow, baseHeight)
   const rawZoom = Math.min(1, clientWidth / graphW, viewH / graphH)
-  const zoom = narrow ? Math.max(0.6, rawZoom) : rawZoom
-  const x = graphW * zoom <= clientWidth ? (clientWidth - graphW * zoom) / 2 : 0
-  const y = graphH * zoom <= viewH ? (viewH - graphH * zoom) / 2 : 0
-  return { viewport: { x, y, zoom }, narrow }
+  const zoom = fitZoom(narrow, rawZoom)
+  return {
+    viewport: {
+      x: centeredOffset(clientWidth, graphW * zoom),
+      y: centeredOffset(viewH, graphH * zoom),
+      zoom,
+    },
+    narrow,
+  }
 }
 
 function observeWidth(
@@ -869,14 +1163,19 @@ function focusSelection(focusNonce: number, focusTaskId: string | null, onFocus:
   if (focusNonce > 0 && focusTaskId !== null) onFocus(focusTaskId)
 }
 
+function featuresOf(shown: PatchOverlay | null, data: PlanViewData): readonly Feature[] {
+  return shown?.features ?? data.features
+}
+
+function tasksOf(shown: PatchOverlay | null, data: PlanViewData): readonly Task[] {
+  return shown?.tasks ?? data.tasks
+}
+
 function graphInputsOf(
   shown: PatchOverlay | null,
   data: PlanViewData,
 ): { readonly features: readonly Feature[]; readonly tasks: readonly Task[] } {
-  return {
-    features: shown?.features ?? data.features,
-    tasks: shown?.tasks ?? data.tasks,
-  }
+  return { features: featuresOf(shown, data), tasks: tasksOf(shown, data) }
 }
 
 function currentTaskIdOf(current: TaskObservation | null): string | null {
@@ -927,13 +1226,25 @@ function observeCanvas(element: HTMLDivElement | null, onChange: () => void): ((
   return observeResize(element, onChange)
 }
 
+function showCompactSummary(
+  compact: boolean,
+  selected: string | null,
+  current: TaskObservation | null,
+  detail: DagCurrentDetail,
+): boolean {
+  return compact
+    && selected === null
+    && current !== null
+    && detail.display !== null
+}
+
 function DagSidePanel(props: DagSidePanelProps): ReactElement {
   const { compact, selected, current, detail, preview, now, utcOffset } = props
   const { onSelect, onClose, onFocusInbox } = props
-  if (compact && selected === null && current !== null && detail.display !== null) {
+  if (showCompactSummary(compact, selected, current, detail)) {
     return (
       <DagSummary
-        current={current}
+        current={current!}
         topic={detail.topic}
         doc={detail.doc}
         mergeQueueIndex={detail.mergeQueueIndex}
@@ -941,7 +1252,8 @@ function DagSidePanel(props: DagSidePanelProps): ReactElement {
       />
     )
   }
-  if (current === null || detail.display === null) return <DagDetailEmpty preview={preview !== null} />
+  if (current === null) return <DagDetailEmpty preview={preview !== null} />
+  if (detail.display === null) return <DagDetailEmpty preview={preview !== null} />
   return (
     <DagDetail
       current={current}
@@ -1175,11 +1487,7 @@ export function PlanDag({
   const { proposal } = data
 
   if (inputs.layout.nodes.length === 0) {
-    return (
-      <div className="cwl-dag" data-testid="plan-dag">
-        <p className="cwl-dag-hint">这个计划还没有任务。</p>
-      </div>
-    )
+    return <div className="cwl-dag" data-testid="plan-dag"><p className="cwl-dag-hint">这个计划还没有任务。</p></div>
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {

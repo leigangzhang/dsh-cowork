@@ -21,6 +21,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type R
 import { createPortal } from 'react-dom'
 import {
   DEFAULT_RUN_PARAMS,
+  type InboxItem,
   type TaskId,
   type TimelineSpanKind,
 } from '../../protocol/index.ts'
@@ -109,15 +110,22 @@ interface NoteInfo {
   readonly endMs: number
 }
 
-/** 按 Feature 顺序分组；Feature 不在 features 里时按 featureId 补一组。 */
-function groupRows(data: PlanViewData, rows: readonly GanttRow[]): readonly RowGroup[] {
+function rowsByFeatureOf(rows: readonly GanttRow[]): Map<string, GanttRow[]> {
   const rowsByFeature = new Map<string, GanttRow[]>()
   for (const row of rows) {
     const group = rowsByFeature.get(row.featureId) ?? []
     group.push(row)
     rowsByFeature.set(row.featureId, group)
   }
+  return rowsByFeature
+}
 
+function topicTitleOf(data: PlanViewData, featureId: string): string | null {
+  const topic = data.topicByFeature.get(featureId)
+  return topic?.title ?? null
+}
+
+function orderedRowGroups(data: PlanViewData, rowsByFeature: Map<string, GanttRow[]>): RowGroup[] {
   const groups: RowGroup[] = []
   for (const feature of data.features) {
     const featureRows = rowsByFeature.get(feature.featureId)
@@ -126,10 +134,17 @@ function groupRows(data: PlanViewData, rows: readonly GanttRow[]): readonly RowG
     groups.push({
       featureId: feature.featureId,
       title: feature.title,
-      topicTitle: data.topicByFeature.get(feature.featureId)?.title ?? null,
+      topicTitle: topicTitleOf(data, feature.featureId),
       rows: featureRows,
     })
   }
+  return groups
+}
+
+/** 按 Feature 顺序分组；Feature 不在 features 里时按 featureId 补一组。 */
+function groupRows(data: PlanViewData, rows: readonly GanttRow[]): readonly RowGroup[] {
+  const rowsByFeature = rowsByFeatureOf(rows)
+  const groups = orderedRowGroups(data, rowsByFeature)
   for (const [featureId, featureRows] of rowsByFeature) {
     groups.push({ featureId, title: featureId, topicTitle: null, rows: featureRows })
   }
@@ -245,18 +260,53 @@ function barSpans(
     .filter((span) => span.to > span.from)
 }
 
+interface ToneRank {
+  readonly tone: BarTone
+  readonly rank: number
+}
+
+function spanCovers(span: BarSpan, middle: number): boolean {
+  return middle >= span.from && middle < span.to
+}
+
+function spanRank(span: BarSpan): number {
+  return SPAN_PRIORITY[span.kind] ?? 0
+}
+
+function preferredTone(current: ToneRank, span: BarSpan): ToneRank {
+  const nextRank = spanRank(span)
+  if (nextRank > current.rank) return { tone: SPAN_TONE[span.kind], rank: nextRank }
+  return current
+}
+
 function segmentTone(middle: number, spans: readonly BarSpan[], baseTone: BarTone): BarTone {
-  let tone = baseTone
-  let rank = 0
+  let selected: ToneRank = { tone: baseTone, rank: 0 }
   for (const span of spans) {
-    if (middle < span.from || middle >= span.to) continue
-    const nextRank = SPAN_PRIORITY[span.kind] ?? 0
-    if (nextRank > rank) {
-      rank = nextRank
-      tone = SPAN_TONE[span.kind]
-    }
+    if (!spanCovers(span, middle)) continue
+    selected = preferredTone(selected, span)
   }
-  return tone
+  return selected.tone
+}
+
+function orderedSpanPoints(start: number, end: number, spans: readonly BarSpan[]): readonly number[] {
+  const points = new Set<number>([start, end])
+  for (const span of spans) {
+    points.add(span.from)
+    points.add(span.to)
+  }
+  return [...points].sort((left, right) => left - right)
+}
+
+function segmentBetween(
+  ordered: readonly number[],
+  index: number,
+  spans: readonly BarSpan[],
+  baseTone: BarTone,
+): BarSegment | null {
+  const fromMs = ordered[index]
+  const toMs = ordered[index + 1]
+  if (fromMs === undefined || toMs === undefined || toMs <= fromMs) return null
+  return { tone: segmentTone((fromMs + toMs) / 2, spans, baseTone), fromMs, toMs }
 }
 
 function segmentsForSpans(
@@ -265,20 +315,24 @@ function segmentsForSpans(
   spans: readonly BarSpan[],
   baseTone: BarTone,
 ): readonly BarSegment[] {
-  const points = new Set<number>([start, end])
-  for (const span of spans) {
-    points.add(span.from)
-    points.add(span.to)
-  }
-  const ordered = [...points].sort((left, right) => left - right)
+  const ordered = orderedSpanPoints(start, end, spans)
   const segments: BarSegment[] = []
   for (let index = 0; index + 1 < ordered.length; index += 1) {
-    const fromMs = ordered[index]
-    const toMs = ordered[index + 1]
-    if (fromMs === undefined || toMs === undefined || toMs <= fromMs) continue
-    segments.push({ tone: segmentTone((fromMs + toMs) / 2, spans, baseTone), fromMs, toMs })
+    const segment = segmentBetween(ordered, index, spans, baseTone)
+    if (segment !== null) segments.push(segment)
   }
   return segments
+}
+
+function barRangeOf(bar: GanttBar): BarRange | null {
+  const start = Date.parse(bar.start)
+  const end = Date.parse(bar.end)
+  if (end <= start) return null
+  return { fromMs: start, toMs: end }
+}
+
+function usesTimelineSegments(bar: GanttBar, spans: readonly BarSpan[]): boolean {
+  return bar.kind === 'active' && spans.length > 0
 }
 
 function barSegments(
@@ -288,13 +342,14 @@ function barSegments(
 ): readonly BarSegment[] {
   const bar = row.bar
   if (bar === null) return []
-  const start = Date.parse(bar.start)
-  const end = Date.parse(bar.end)
-  if (end <= start) return []
+  const range = barRangeOf(bar)
+  if (range === null) return []
   const baseTone = baseBarTone(bar.kind)
-  const spans = barSpans(row, timeline, start, end, nowMs)
-  if (bar.kind !== 'active' || spans.length === 0) return [{ tone: baseTone, fromMs: start, toMs: end }]
-  return segmentsForSpans(start, end, spans, baseTone)
+  const spans = barSpans(row, timeline, range.fromMs, range.toMs, nowMs)
+  if (usesTimelineSegments(bar, spans)) {
+    return segmentsForSpans(range.fromMs, range.toMs, spans, baseTone)
+  }
+  return [{ tone: baseTone, fromMs: range.fromMs, toMs: range.toMs }]
 }
 
 /** 合并队列里排在本任务前面的第一个任务（设计稿「等 T2 合并后继续」）。 */
@@ -303,17 +358,55 @@ function mergeQueueAhead(data: PlanViewData, taskId: TaskId): TaskId | null {
   return queue.find((candidate) => candidate !== taskId) ?? null
 }
 
+type TimelineSpan = NonNullable<PlanViewData['timeline']>['spans'][number]
+
+function approvalSpanBounds(
+  span: TimelineSpan,
+  nowMs: number,
+): { readonly from: number; readonly to: number } {
+  const from = Date.parse(span.from)
+  const to = span.to === null ? nowMs : Date.parse(span.to)
+  return { from, to }
+}
+
+function approvalSpanCovers(span: TimelineSpan, taskId: TaskId, nowMs: number): boolean {
+  if (span.kind !== 'awaiting_approval') return false
+  const { from, to } = approvalSpanBounds(span, nowMs)
+  return span.taskId === taskId && from <= nowMs && to >= nowMs
+}
+
+function earliestOf(latest: number | null, from: number): number {
+  return latest === null ? from : Math.min(latest, from)
+}
+
+function latestApprovalFrom(
+  taskId: TaskId,
+  spans: readonly TimelineSpan[],
+  nowMs: number,
+): number | null {
+  let latest: number | null = null
+  for (const span of spans) {
+    if (!approvalSpanCovers(span, taskId, nowMs)) continue
+    latest = earliestOf(latest, Date.parse(span.from))
+  }
+  return latest
+}
+
+function approvalResult(fromMs: number | null): { readonly fromMs: number } | null {
+  return fromMs === null ? null : { fromMs }
+}
+
 /** 当前还开着的审批挂起区间；没有为 null。 */
 function openApprovalSpan(row: GanttRow, data: PlanViewData, nowMs: number): { fromMs: number } | null {
   if (data.timeline === null) return null
-  let latest: number | null = null
-  for (const span of data.timeline.spans) {
-    if (span.taskId !== row.taskId || span.kind !== 'awaiting_approval') continue
-    const from = Date.parse(span.from)
-    const to = span.to === null ? nowMs : Date.parse(span.to)
-    if (from <= nowMs && to >= nowMs) latest = latest === null ? from : Math.min(latest, from)
-  }
-  return latest === null ? null : { fromMs: latest }
+  return approvalResult(latestApprovalFrom(row.taskId, data.timeline.spans, nowMs))
+}
+
+function predecessorList(
+  row: GanttRow,
+  predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
+): readonly { readonly taskId: TaskId }[] {
+  return predecessors.get(row.taskId) ?? []
 }
 
 /** 前驱的合并结束时间；没有前驱时从「现在」起算。 */
@@ -324,11 +417,28 @@ function predecessorStartMs(
   nowMs: number,
 ): number {
   let startMs = nowMs
-  for (const predecessor of predecessors.get(row.taskId) ?? []) {
+  for (const predecessor of predecessorList(row, predecessors)) {
     const upstream = rowsByTask.get(predecessor.taskId)?.expectedEnd
-    if (upstream !== null && upstream !== undefined) startMs = Math.max(startMs, Date.parse(upstream))
+    if (upstream != null) startMs = Math.max(startMs, Date.parse(upstream))
   }
   return startMs
+}
+
+function isConflictBlocked(row: GanttRow, data: PlanViewData): boolean {
+  if (row.status !== 'blocked') return false
+  const pending = data.pendingInboxByTask.get(row.taskId) ?? null
+  return pending?.kind === 'conflict'
+}
+
+function conflictUpstream(
+  row: GanttRow,
+  data: PlanViewData,
+  rowsByTask: ReadonlyMap<TaskId, GanttRow>,
+): string | null | undefined {
+  if (!isConflictBlocked(row, data)) return null
+  const ahead = mergeQueueAhead(data, row.taskId)
+  if (ahead === null) return null
+  return rowsByTask.get(ahead)?.expectedEnd
 }
 
 /** 跨主题冲突的阻塞按合并队列顺延：等队列里排在前面的任务合完再继续估。 */
@@ -338,12 +448,16 @@ function conflictStartMs(
   rowsByTask: ReadonlyMap<TaskId, GanttRow>,
   startMs: number,
 ): number {
-  const pending = data.pendingInboxByTask.get(row.taskId) ?? null
-  if (row.status !== 'blocked' || pending?.kind !== 'conflict') return startMs
-  const ahead = mergeQueueAhead(data, row.taskId)
-  const upstream = ahead === null ? null : rowsByTask.get(ahead)?.expectedEnd
-  if (upstream === null || upstream === undefined) return startMs
+  const upstream = conflictUpstream(row, data, rowsByTask)
+  if (upstream == null) return startMs
   return Math.max(startMs, Date.parse(upstream))
+}
+
+function remainderBounds(row: GanttRow): { readonly endMs: number; readonly expected: number } | null {
+  if (row.bar === null) return null
+  if (row.bar.kind !== 'active') return null
+  if (row.expectedEnd === null) return null
+  return { endMs: Date.parse(row.bar.end), expected: Date.parse(row.expectedEnd) }
 }
 
 /** 虚线余量：active 条从「现在 / 前驱或冲突对策的合并结束」到 expectedEnd。 */
@@ -354,17 +468,110 @@ function remainderRange(
   predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
   nowMs: number,
 ): BarRange | null {
-  if (row.bar === null || row.bar.kind !== 'active' || row.expectedEnd === null) return null
-  const endMs = Date.parse(row.bar.end)
-  const expected = Date.parse(row.expectedEnd)
-  if (expected <= endMs) return null
+  const bounds = remainderBounds(row)
+  if (bounds === null) return null
+  if (bounds.expected <= bounds.endMs) return null
   const startMs = conflictStartMs(
     row,
     data,
     rowsByTask,
     predecessorStartMs(row, rowsByTask, predecessors, nowMs),
   )
-  return startMs < expected ? { fromMs: startMs, toMs: expected } : null
+  return startMs < bounds.expected ? { fromMs: startMs, toMs: bounds.expected } : null
+}
+
+function blockedConflictNote(
+  row: GanttRow,
+  data: PlanViewData,
+  pending: InboxItem | null,
+  endMs: number,
+): NoteInfo | null {
+  if (pending?.kind !== 'conflict') return null
+  const ahead = mergeQueueAhead(data, row.taskId)
+  if (ahead === null) return null
+  return {
+    tone: 'danger',
+    text: `等 ${ahead} 合并后继续`,
+    cancelled: false,
+    actionable: true,
+    endMs,
+  }
+}
+
+function blockedLabel(pending: InboxItem | null): string {
+  return pending === null ? '受阻' : '受阻 · 待审核'
+}
+
+function blockedNote(
+  row: GanttRow,
+  data: PlanViewData,
+  pending: InboxItem | null,
+  endMs: number,
+): NoteInfo {
+  const conflict = blockedConflictNote(row, data, pending, endMs)
+  if (conflict !== null) return conflict
+  return {
+    tone: 'danger',
+    text: blockedLabel(pending),
+    cancelled: false,
+    actionable: pending !== null,
+    endMs,
+  }
+}
+
+function mergeReadyNote(row: GanttRow, endMs: number, utcOffsetMinutes: number): NoteInfo | null {
+  if (row.status !== 'merge_ready' || row.expectedEnd === null) return null
+  return {
+    tone: 'accent',
+    text: `合并 ≈${formatClock(row.expectedEnd, utcOffsetMinutes)}`,
+    cancelled: false,
+    actionable: false,
+    endMs,
+  }
+}
+
+function approvalNote(
+  row: GanttRow,
+  data: PlanViewData,
+  endMs: number,
+  nowMs: number,
+  pending: InboxItem | null,
+): NoteInfo | null {
+  const approval = openApprovalSpan(row, data, nowMs)
+  if (approval === null) return null
+  const minutes = Math.max(0, Math.round((nowMs - approval.fromMs) / MINUTE_MS))
+  return {
+    tone: 'warn',
+    text: `审批挂起 ${minutes} 分 · 预计未知`,
+    cancelled: false,
+    actionable: pending !== null,
+    endMs,
+  }
+}
+
+function pendingNote(pending: InboxItem | null, endMs: number): NoteInfo | null {
+  if (pending === null) return null
+  return { tone: 'warn', text: '待审核', cancelled: false, actionable: true, endMs }
+}
+
+function isCancelledBar(row: GanttRow): boolean {
+  return row.bar !== null && row.bar.kind === 'cancelled'
+}
+
+function noteAfterBar(
+  row: GanttRow,
+  data: PlanViewData,
+  endMs: number,
+  nowMs: number,
+  utcOffsetMinutes: number,
+  pending: InboxItem | null,
+): NoteInfo | null {
+  if (isCancelledBar(row)) return { tone: 'neutral', text: '已取消', cancelled: true, actionable: false, endMs }
+  const mergeReady = mergeReadyNote(row, endMs, utcOffsetMinutes)
+  if (mergeReady !== null) return mergeReady
+  const approval = approvalNote(row, data, endMs, nowMs, pending)
+  if (approval !== null) return approval
+  return pendingNote(pending, endMs)
 }
 
 /** 一条状态文字；没有为 null。 */
@@ -378,56 +585,8 @@ function noteForRow(
   const bar = row.bar
   if (bar === null) return null
   const pending = data.pendingInboxByTask.get(row.taskId) ?? null
-
-  if (row.status === 'blocked') {
-    const actionable = pending !== null
-    if (pending?.kind === 'conflict') {
-      const ahead = mergeQueueAhead(data, row.taskId)
-      if (ahead !== null) {
-        return {
-          tone: 'danger',
-          text: `等 ${ahead} 合并后继续`,
-          cancelled: false,
-          actionable,
-          endMs,
-        }
-      }
-    }
-    return {
-      tone: 'danger',
-      text: pending === null ? '受阻' : '受阻 · 待审核',
-      cancelled: false,
-      actionable,
-      endMs,
-    }
-  }
-  if (bar.kind === 'cancelled') {
-    return { tone: 'neutral', text: '已取消', cancelled: true, actionable: false, endMs }
-  }
-  if (row.status === 'merge_ready' && row.expectedEnd !== null) {
-    return {
-      tone: 'accent',
-      text: `合并 ≈${formatClock(row.expectedEnd, utcOffsetMinutes)}`,
-      cancelled: false,
-      actionable: false,
-      endMs,
-    }
-  }
-  const approval = openApprovalSpan(row, data, nowMs)
-  if (approval !== null) {
-    const minutes = Math.max(0, Math.round((nowMs - approval.fromMs) / MINUTE_MS))
-    return {
-      tone: 'warn',
-      text: `审批挂起 ${minutes} 分 · 预计未知`,
-      cancelled: false,
-      actionable: pending !== null,
-      endMs,
-    }
-  }
-  if (pending !== null) {
-    return { tone: 'warn', text: '待审核', cancelled: false, actionable: true, endMs }
-  }
-  return null
+  if (row.status === 'blocked') return blockedNote(row, data, pending, endMs)
+  return noteAfterBar(row, data, endMs, nowMs, utcOffsetMinutes, pending)
 }
 
 /** 条后状态文字：放在整条（含虚线余量）之后；右边放不下放左侧，再放不下放条下方。 */
@@ -535,6 +694,39 @@ function renderGanttHeader(model: GanttHeaderModel): ReactElement {
   )
 }
 
+function flagAttr(on: boolean): 'true' | undefined {
+  return on ? 'true' : undefined
+}
+
+function awaitingStatus(status: GanttRow['status']): boolean {
+  return status === 'pending' || status === 'ready'
+}
+
+function notePlacementBelow(view: GanttRowView | undefined): boolean {
+  return view?.notePlacement === 'below'
+}
+
+function GanttLabelRow({
+  row,
+  view,
+}: {
+  readonly row: GanttRow
+  readonly view: GanttRowView | undefined
+}): ReactElement {
+  return (
+    <div
+      className="cwl-gantt-label"
+      data-testid={`gantt-label-${row.taskId}`}
+      data-note-below={flagAttr(notePlacementBelow(view))}
+      data-waiting={flagAttr(awaitingStatus(row.status))}
+      data-running={flagAttr(taskRunning(row.status))}
+    >
+      <span className="cwl-gantt-id">{row.taskId}</span>
+      <span className="cwl-gantt-name" title={row.title}>{row.title}</span>
+    </div>
+  )
+}
+
 function renderGanttLabels(
   groups: readonly RowGroup[],
   rowViewByTask: ReadonlyMap<TaskId, GanttRowView>,
@@ -547,24 +739,9 @@ function renderGanttLabels(
           <div className="cwl-gantt-group" title={group.title}>
             {group.title}{group.topicTitle === null ? '' : ` · ${group.topicTitle}`}
           </div>
-          {group.rows.map((row) => {
-            const view = rowViewByTask.get(row.taskId)
-            const awaiting = row.status === 'pending' || row.status === 'ready'
-            const running = taskRunning(row.status)
-            return (
-              <div
-                className="cwl-gantt-label"
-                data-testid={`gantt-label-${row.taskId}`}
-                data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
-                data-waiting={awaiting ? 'true' : undefined}
-                data-running={running ? 'true' : undefined}
-                key={row.taskId}
-              >
-                <span className="cwl-gantt-id">{row.taskId}</span>
-                <span className="cwl-gantt-name" title={row.title}>{row.title}</span>
-              </div>
-            )
-          })}
+          {group.rows.map((row) => (
+            <GanttLabelRow key={row.taskId} row={row} view={rowViewByTask.get(row.taskId)} />
+          ))}
         </Fragment>
       ))}
     </div>
@@ -583,35 +760,59 @@ interface GanttAxisModel {
   readonly badgeRight: number
 }
 
+function tickLabelOf(tick: number, model: GanttAxisModel): string {
+  return model.activeScale === 'day'
+    ? formatDay(tick, model.utcOffset)
+    : formatClock(new Date(tick).toISOString(), model.utcOffset)
+}
+
+function tickIsVisible(left: number, model: GanttAxisModel): boolean {
+  if (left >= 93) return false
+  if (left < model.nowPercent) return model.nowPercent - left >= 6.5
+  return left - model.nowPercent >= 3.5
+}
+
+function tickHidesNow(x: number, labelWidth: number, model: GanttAxisModel): boolean {
+  return x < model.badgeRight && x + labelWidth - model.badgeLeft > 8
+}
+
+function tickFits(
+  x: number,
+  labelWidth: number,
+  lastLabelX: number,
+  model: GanttAxisModel,
+): boolean {
+  if (x + labelWidth > model.timeWidth - 1) return false
+  if (tickHidesNow(x, labelWidth, model)) return false
+  if (x - lastLabelX < 40) return false
+  return true
+}
+
 function renderGanttAxis(model: GanttAxisModel): ReactElement {
   // 面板窄时时间轴只有一两百像素，30 分钟一个标签会叠在一起；标签间距不足 40px 就跳过。
   let lastLabelX = Number.NEGATIVE_INFINITY
+  const ticks: ReactElement[] = []
+  for (const tick of model.ticks) {
+    const left = percentOf(tick, model.fromMs, model.spanMs)
+    if (!tickIsVisible(left, model)) continue
+    const label = tickLabelOf(tick, model)
+    const x = (left / 100) * model.timeWidth
+    const labelWidth = noteTextWidth(label) + 4
+    if (!tickFits(x, labelWidth, lastLabelX, model)) continue
+    lastLabelX = x
+    ticks.push(
+      <span
+        className="cwl-gantt-tick"
+        key={tick}
+        style={{ left: `${left}%` }}
+      >
+        {label}
+      </span>,
+    )
+  }
   return (
     <div className="cwl-gantt-axis" data-testid="gantt-axis">
-      {model.ticks.map((tick) => {
-        const left = percentOf(tick, model.fromMs, model.spanMs)
-        if (left >= 93) return null
-        if (left < model.nowPercent ? model.nowPercent - left < 6.5 : left - model.nowPercent < 3.5) return null
-        const label = model.activeScale === 'day'
-          ? formatDay(tick, model.utcOffset)
-          : formatClock(new Date(tick).toISOString(), model.utcOffset)
-        const x = (left / 100) * model.timeWidth
-        const labelWidth = noteTextWidth(label) + 4
-        // 标签出右边界、压到「现在」徽标、或和上一个标签挨太近时就不画。
-        if (x + labelWidth > model.timeWidth - 1) return null
-        if (x < model.badgeRight && x + labelWidth - model.badgeLeft > 8) return null
-        if (x - lastLabelX < 40) return null
-        lastLabelX = x
-        return (
-          <span
-            className="cwl-gantt-tick"
-            key={tick}
-            style={{ left: `${left}%` }}
-          >
-            {label}
-          </span>
-        )
-      })}
+      {ticks}
     </div>
   )
 }
@@ -646,6 +847,34 @@ function ganttTrackTip(
     + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
 }
 
+function GanttBarSegment({
+  segment,
+  barStartMs,
+  barSpan,
+  isCritical,
+}: {
+  readonly segment: BarSegment
+  readonly barStartMs: number
+  readonly barSpan: number
+  readonly isCritical: boolean
+}): ReactElement {
+  return (
+    <span
+      className="cwl-gantt-seg"
+      data-tone={segment.tone}
+      data-critical={flagAttr(isCritical)}
+      style={{
+        left: `${((segment.fromMs - barStartMs) / barSpan) * 100}%`,
+        width: `${((segment.toMs - segment.fromMs) / barSpan) * 100}%`,
+      }}
+    />
+  )
+}
+
+function barExpectedAttr(row: GanttRow): string | undefined {
+  return row.expectedEnd ?? undefined
+}
+
 function renderGanttBar(
   row: GanttRow,
   view: GanttRowView | undefined,
@@ -670,20 +899,17 @@ function renderGanttBar(
           data-kind={bar.kind}
           data-start={bar.start}
           data-end={bar.end}
-          data-expected-end={row.expectedEnd ?? undefined}
-          data-blocked={row.status === 'blocked' ? 'true' : undefined}
-          data-critical={isCritical ? 'true' : undefined}
+          data-expected-end={barExpectedAttr(row)}
+          data-blocked={flagAttr(row.status === 'blocked')}
+          data-critical={flagAttr(isCritical)}
         >
           {view.segments.map((segment, index) => (
-            <span
-              className="cwl-gantt-seg"
-              data-tone={segment.tone}
-              data-critical={isCritical ? 'true' : undefined}
+            <GanttBarSegment
               key={index}
-              style={{
-                left: `${((segment.fromMs - barStartMs) / barSpan) * 100}%`,
-                width: `${((segment.toMs - segment.fromMs) / barSpan) * 100}%`,
-              }}
+              segment={segment}
+              barStartMs={barStartMs}
+              barSpan={barSpan}
+              isCritical={isCritical}
             />
           ))}
         </span>
@@ -708,45 +934,77 @@ function renderGanttRemainder(
   )
 }
 
-function renderGanttNote(
-  row: GanttRow,
+function noteViewOf(
   view: GanttRowView | undefined,
+): { readonly note: NoteInfo; readonly placement: NotePlacement } | null {
+  if (view === undefined) return null
+  if (view.note === null || view.notePlacement === null) return null
+  return { note: view.note, placement: view.notePlacement }
+}
+
+function noteInboxOf(row: GanttRow, model: GanttTrackModel): InboxItem | null {
+  return model.data.pendingInboxByTask.get(row.taskId) ?? null
+}
+
+function actionableInbox(
+  note: NoteInfo,
+  row: GanttRow,
   model: GanttTrackModel,
-  barStartMs: number,
-): ReactElement | null {
-  const note = view?.note
-  const placement = view?.notePlacement
-  if (note === null || note === undefined || placement === null || placement === undefined) return null
-  const pendingInbox = model.data.pendingInboxByTask.get(row.taskId) ?? null
-  const noteWidth = noteTextWidth(note.text)
-  const style = noteStyle(
-    placement,
-    percentOf(barStartMs, model.window.fromMs, model.window.spanMs),
-    percentOf(note.endMs, model.window.fromMs, model.window.spanMs),
-    noteWidth,
-    model.timeWidth,
+): { readonly itemId: string; readonly focusInbox: (itemId: string) => void } | null {
+  if (!note.actionable) return null
+  const inbox = noteInboxOf(row, model)
+  if (inbox === null) return null
+  if (model.onFocusInbox === undefined) return null
+  return { itemId: inbox.itemId, focusInbox: model.onFocusInbox }
+}
+
+function noteClassName(note: NoteInfo): string {
+  return `cwl-gantt-note cwl-gantt-note-${note.tone}`
+}
+
+function GanttNoteButton({
+  row,
+  note,
+  placement,
+  style,
+  target,
+}: {
+  readonly row: GanttRow
+  readonly note: NoteInfo
+  readonly placement: NotePlacement
+  readonly style: CSSProperties
+  readonly target: { readonly itemId: string; readonly focusInbox: (itemId: string) => void }
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className={`${noteClassName(note)} cwl-gantt-note-btn`}
+      data-testid={`gantt-note-${row.taskId}`}
+      data-placement={placement}
+      style={style}
+      onClick={() => target.focusInbox(target.itemId)}
+    >
+      {note.text}
+    </button>
   )
-  const className = `cwl-gantt-note cwl-gantt-note-${note.tone}`
-  const focusInbox = model.onFocusInbox
-  if (note.actionable && pendingInbox !== null && focusInbox !== undefined) {
-    return (
-      <button
-        type="button"
-        className={`${className} cwl-gantt-note-btn`}
-        data-testid={`gantt-note-${row.taskId}`}
-        data-placement={placement}
-        style={style}
-        onClick={() => focusInbox(pendingInbox.itemId)}
-      >
-        {note.text}
-      </button>
-    )
-  }
+}
+
+function GanttNoteText({
+  row,
+  note,
+  placement,
+  style,
+}: {
+  readonly row: GanttRow
+  readonly note: NoteInfo
+  readonly placement: NotePlacement
+  readonly style: CSSProperties
+}): ReactElement {
   return (
     <span
-      className={className}
+      className={noteClassName(note)}
       data-testid={`gantt-note-${row.taskId}`}
-      data-cancelled={note.cancelled ? 'true' : undefined}
+      data-cancelled={flagAttr(note.cancelled)}
       data-placement={placement}
       style={style}
     >
@@ -755,26 +1013,77 @@ function renderGanttNote(
   )
 }
 
-function renderGanttTrack(row: GanttRow, model: GanttTrackModel): ReactElement {
-  const observation = model.observations.get(row.taskId)
-  const active = observation === undefined ? null : observation.activeMinutes
-  const predecessorsText = (model.predecessors.get(row.taskId) ?? [])
+function renderGanttNote(
+  row: GanttRow,
+  view: GanttRowView | undefined,
+  model: GanttTrackModel,
+  barStartMs: number,
+): ReactElement | null {
+  const noteView = noteViewOf(view)
+  if (noteView === null) return null
+  const { note, placement } = noteView
+  const noteWidth = noteTextWidth(note.text)
+  const style = noteStyle(
+    placement,
+    percentOf(barStartMs, model.window.fromMs, model.window.spanMs),
+    percentOf(note.endMs, model.window.fromMs, model.window.spanMs),
+    noteWidth,
+    model.timeWidth,
+  )
+  const target = actionableInbox(note, row, model)
+  if (target !== null) {
+    return (
+      <GanttNoteButton row={row} note={note} placement={placement} style={style} target={target} />
+    )
+  }
+  return <GanttNoteText row={row} note={note} placement={placement} style={style} />
+}
+
+function activeMinutesOf(observation: TaskObservation | undefined): number | null {
+  return observation === undefined ? null : observation.activeMinutes
+}
+
+function taskPredecessorText(
+  predecessors: GanttTrackModel['predecessors'],
+  taskId: TaskId,
+): string {
+  return (predecessors.get(taskId) ?? [])
     .map((predecessor) => predecessor.taskId)
     .join('、') || '—'
-  const successorsText = (model.successors.get(row.taskId) ?? []).join('、') || '—'
+}
+
+function taskSuccessorText(
+  successors: GanttTrackModel['successors'],
+  taskId: TaskId,
+): string {
+  return (successors.get(taskId) ?? []).join('、') || '—'
+}
+
+function barStartOf(row: GanttRow, nowMs: number): number {
+  return row.bar === null ? nowMs : Date.parse(row.bar.start)
+}
+
+function barEndOf(row: GanttRow, nowMs: number): number {
+  return row.bar === null ? nowMs : Date.parse(row.bar.end)
+}
+
+function renderGanttTrack(row: GanttRow, model: GanttTrackModel): ReactElement {
+  const observation = model.observations.get(row.taskId)
+  const active = activeMinutesOf(observation)
+  const predecessorsText = taskPredecessorText(model.predecessors, row.taskId)
+  const successorsText = taskSuccessorText(model.successors, row.taskId)
   const tip = ganttTrackTip(row, active, predecessorsText, successorsText, model.utcOffset)
   const view = model.rowViewByTask.get(row.taskId)
   const isCritical = model.criticalSet.has(row.taskId)
-  const running = taskRunning(row.status)
-  const barStartMs = row.bar === null ? model.nowMs : Date.parse(row.bar.start)
-  const barEndMs = row.bar === null ? model.nowMs : Date.parse(row.bar.end)
+  const barStartMs = barStartOf(row, model.nowMs)
+  const barEndMs = barEndOf(row, model.nowMs)
   const barSpan = Math.max(1, barEndMs - barStartMs)
   return (
     <div
       className="cwl-gantt-track"
       data-testid={`gantt-row-${row.taskId}`}
-      data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
-      data-running={running ? 'true' : undefined}
+      data-note-below={flagAttr(notePlacementBelow(view))}
+      data-running={flagAttr(taskRunning(row.status))}
       key={row.taskId}
     >
       {renderGanttBar(row, view, model, barStartMs, barEndMs, barSpan, tip, isCritical)}
@@ -851,13 +1160,20 @@ function ticksFor(
     : tickTimes(window.fromMs, window.toMs)
 }
 
+function predecessorsOfTask(
+  predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
+  taskId: TaskId,
+): readonly { readonly taskId: TaskId }[] {
+  return predecessors.get(taskId) ?? []
+}
+
 function successorsOf(
   tasks: PlanViewData['tasks'],
   predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
 ): Map<TaskId, TaskId[]> {
   const successors = new Map<TaskId, TaskId[]>()
   for (const task of tasks) {
-    for (const predecessor of predecessors.get(task.taskId) ?? []) {
+    for (const predecessor of predecessorsOfTask(predecessors, task.taskId)) {
       const list = successors.get(predecessor.taskId) ?? []
       list.push(task.taskId)
       successors.set(predecessor.taskId, list)
@@ -881,6 +1197,69 @@ export interface PlanGanttProps {
   readonly data: PlanViewData
   readonly onFocusInbox?: (itemId: string) => void
   readonly headerSlot?: HTMLElement | null
+}
+
+function deadlineOf(data: PlanViewData, utcOffset: number): string | null {
+  const deadline = data.plan.deadline
+  if (deadline === null || deadline === undefined) return null
+  return formatDeadline(deadline, utcOffset)
+}
+
+function expectedEndMsOf(row: GanttRow): number {
+  return row.expectedEnd === null ? 0 : Date.parse(row.expectedEnd)
+}
+
+function noteEndMsOf(row: GanttRow, remainder: BarRange | null, barEndMs: number): number {
+  const fallback = Math.max(barEndMs, expectedEndMsOf(row))
+  return remainder?.toMs ?? fallback
+}
+
+function notePlacementFor(
+  note: NoteInfo | null,
+  startMs: number,
+  window: DisplayWindow,
+  visibleRightPercent: number,
+  timeWidth: number,
+): NotePlacement | null {
+  if (note === null) return null
+  return placeNote(
+    percentOf(startMs, window.fromMs, window.spanMs),
+    percentOf(note.endMs, window.fromMs, window.spanMs),
+    visibleRightPercent,
+    timeWidth,
+    noteTextWidth(note.text),
+  )
+}
+
+function rowViewOf(
+  row: GanttRow,
+  data: PlanViewData,
+  nowMs: number,
+  window: DisplayWindow,
+  visibleRightPercent: number,
+  timeWidth: number,
+  rowsByTask: ReadonlyMap<TaskId, GanttRow>,
+  predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
+  utcOffset: number,
+): GanttRowView {
+  const segments = barSegments(row, data.timeline, nowMs)
+  const remainder = remainderRange(row, data, rowsByTask, predecessors, nowMs)
+  const barEndMs = barEndOf(row, nowMs)
+  const note = noteForRow(row, data, noteEndMsOf(row, remainder, barEndMs), nowMs, utcOffset)
+  const startMs = barStartOf(row, nowMs)
+  const notePlacement = notePlacementFor(note, startMs, window, visibleRightPercent, timeWidth)
+  return { row, segments, remainder, note, notePlacement }
+}
+
+function GanttHeaderSlot({
+  headerSlot,
+  header,
+}: {
+  readonly headerSlot: HTMLElement | null
+  readonly header: ReactElement
+}): ReactElement {
+  if (headerSlot === null) return <div className="cwl-gantt-head">{header}</div>
+  return createPortal(header, headerSlot)
 }
 
 export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttProps): ReactElement {
@@ -912,9 +1291,7 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
   const predecessors = taskPredecessors({ features: data.features, tasks: data.tasks })
   const successors = successorsOf(data.tasks, predecessors)
   const eta = formatEta(layout.from, layout.to, utcOffset)
-  const deadline = data.plan.deadline === null || data.plan.deadline === undefined
-    ? null
-    : formatDeadline(data.plan.deadline, utcOffset)
+  const deadline = deadlineOf(data, utcOffset)
   const criticalSet = new Set(data.criticalPath)
 
   // 窄屏时间轴比可视区宽（520px 最小宽度）：量一下当前视口能看到时间轴的百分之多少，
@@ -936,24 +1313,9 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
     return () => observer.disconnect()
   }, [activeScale, fit])
 
-  const rowViews: readonly GanttRowView[] = layout.rows.map((row) => {
-    const segments = barSegments(row, data.timeline, nowMs)
-    const remainder = remainderRange(row, data, rowsByTask, predecessors, nowMs)
-    const barEndMs = row.bar === null ? nowMs : Date.parse(row.bar.end)
-    const noteEndMs = remainder?.toMs ?? Math.max(barEndMs, row.expectedEnd === null ? 0 : Date.parse(row.expectedEnd))
-    const note = noteForRow(row, data, noteEndMs, nowMs, utcOffset)
-    const startMs = row.bar === null ? nowMs : Date.parse(row.bar.start)
-    const notePlacement = note === null
-      ? null
-      : placeNote(
-        percentOf(startMs, window.fromMs, window.spanMs),
-        percentOf(note.endMs, window.fromMs, window.spanMs),
-        visibleRightPercent,
-        timeWidth,
-        noteTextWidth(note.text),
-      )
-    return { row, segments, remainder, note, notePlacement }
-  })
+  const rowViews: readonly GanttRowView[] = layout.rows.map((row) =>
+    rowViewOf(row, data, nowMs, window, visibleRightPercent, timeWidth, rowsByTask, predecessors, utcOffset),
+  )
   const rowViewByTask: ReadonlyMap<TaskId, GanttRowView> = new Map(rowViews.map((view) => [view.row.taskId, view]))
 
   const selectScale = (next: GanttScale): void => {
@@ -998,11 +1360,9 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
       className="cwl-gantt"
       data-testid="plan-gantt"
       data-scale={activeScale}
-      data-fit={fit ? 'true' : undefined}
+      data-fit={flagAttr(fit)}
     >
-      {headerSlot !== null ? createPortal(header, headerSlot) : (
-        <div className="cwl-gantt-head">{header}</div>
-      )}
+      <GanttHeaderSlot headerSlot={headerSlot} header={header} />
       <div className="cwl-gantt-scroll" data-testid="gantt-scroll" ref={scrollRef}>
         <div className="cwl-gantt-inner" data-testid="gantt-inner">
           {renderGanttLabels(groups, rowViewByTask)}

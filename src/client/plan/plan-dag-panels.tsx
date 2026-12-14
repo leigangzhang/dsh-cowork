@@ -26,14 +26,18 @@ function patchTitle(reason: string): string {
   return line === '' ? '未说明原因' : line
 }
 
-function relativeUpdate(at: IsoTime | null, now: IsoTime): string {
-  if (at === null) return '—'
-  const minutes = (Date.parse(now) - Date.parse(at)) / 60_000
-  if (!Number.isFinite(minutes)) return '—'
+function relativeUpdateMinutes(minutes: number): string {
   if (minutes < 1) return '刚刚'
   if (minutes < 60) return `${Math.round(minutes)} 分钟前`
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`
   return `${Math.floor(minutes / (24 * 60))} 天前`
+}
+
+function relativeUpdate(at: IsoTime | null, now: IsoTime): string {
+  if (at === null) return '—'
+  const minutes = (Date.parse(now) - Date.parse(at)) / 60_000
+  if (!Number.isFinite(minutes)) return '—'
+  return relativeUpdateMinutes(minutes)
 }
 
 interface DagToolbarProps {
@@ -128,14 +132,55 @@ interface DagPatchBarProps {
   readonly onResolveInbox?: (itemId: string, actionId: string) => void
 }
 
-export function DagPatchBar({ previewOn, proposal, overlay, onToggle, onResolveInbox }: DagPatchBarProps): ReactElement | null {
+function patchBarInputs(
+  previewOn: boolean,
+  proposal: PatchProposal | null,
+  overlay: PatchOverlay | null,
+): { readonly proposal: PatchProposal; readonly overlay: PatchOverlay } | null {
   if (!previewOn || proposal === null || overlay === null) return null
+  return { proposal, overlay }
+}
+
+function PatchBarActions({
+  proposal,
+  onResolveInbox,
+}: {
+  readonly proposal: PatchProposal
+  readonly onResolveInbox?: (itemId: string, actionId: string) => void
+}): ReactElement | null {
+  if (onResolveInbox === undefined) return null
+  return (
+    <>
+      <Button
+        className="cwl-btn"
+        variant="secondary"
+        testId="dag-patch-reject"
+        onClick={() => onResolveInbox(proposal.inboxItemId, 'reject_patch')}
+      >
+        驳回
+      </Button>
+      <Button
+        className="cwl-btn"
+        variant="primary"
+        testId="dag-patch-apply"
+        onClick={() => onResolveInbox(proposal.inboxItemId, 'apply_patch')}
+      >
+        批准补丁
+      </Button>
+    </>
+  )
+}
+
+export function DagPatchBar({ previewOn, proposal, overlay, onToggle, onResolveInbox }: DagPatchBarProps): ReactElement | null {
+  const inputs = patchBarInputs(previewOn, proposal, overlay)
+  if (inputs === null) return null
+  const { proposal: currentProposal, overlay: currentOverlay } = inputs
   return (
     <div className="cwl-dag-patch" data-testid="dag-patch" role="group" aria-label="待批准的补丁">
       <Chip className="cwl-chip" tone="warn">待批准</Chip>
-      <span className="cwl-dag-patch-title" title={proposal.patch.reason}>补丁：{patchTitle(proposal.patch.reason)}</span>
+      <span className="cwl-dag-patch-title" title={currentProposal.patch.reason}>补丁：{patchTitle(currentProposal.patch.reason)}</span>
       <span className="cwl-dag-patch-counts" data-testid="dag-patch-counts">
-        新增 {overlay.counts.added} · 修改 {overlay.counts.changed} · 取消 {overlay.counts.removed}
+        新增 {currentOverlay.counts.added} · 修改 {currentOverlay.counts.changed} · 取消 {currentOverlay.counts.removed}
       </span>
       <Button
         className="cwl-btn"
@@ -146,26 +191,7 @@ export function DagPatchBar({ previewOn, proposal, overlay, onToggle, onResolveI
       >
         隐藏预览
       </Button>
-      {onResolveInbox === undefined ? null : (
-        <>
-          <Button
-            className="cwl-btn"
-            variant="secondary"
-            testId="dag-patch-reject"
-            onClick={() => onResolveInbox(proposal.inboxItemId, 'reject_patch')}
-          >
-            驳回
-          </Button>
-          <Button
-            className="cwl-btn"
-            variant="primary"
-            testId="dag-patch-apply"
-            onClick={() => onResolveInbox(proposal.inboxItemId, 'apply_patch')}
-          >
-            批准补丁
-          </Button>
-        </>
-      )}
+      <PatchBarActions proposal={currentProposal} onResolveInbox={onResolveInbox} />
     </div>
   )
 }
@@ -230,15 +256,47 @@ interface DagSummaryProps {
   readonly now: IsoTime
 }
 
+function summaryTopicPrefix(topic: TopicView | null): string {
+  return topic === null ? '' : `主题「${topic.title}」`
+}
+
+function summaryResumeSuffix(topic: TopicView | null): string {
+  return topic !== null && topic.resumeCount > 0 ? `续 ${topic.resumeCount} · ` : ''
+}
+
+function summaryMergeQueueSuffix(mergeQueueIndex: number): string {
+  return mergeQueueIndex >= 0 ? ` · 合并队列第 ${mergeQueueIndex + 1} 位` : ''
+}
+
+function SummaryDocumentButton({
+  doc,
+  title,
+}: {
+  readonly doc: string | null
+  readonly title: string
+}): ReactElement | null {
+  if (doc === null) return null
+  return (
+    <button
+      type="button"
+      className="cwl-dag-footer-link"
+      data-testid="dag-open-document"
+      onClick={() => openDocument(doc, title)}
+    >
+      契约（工作项）
+    </button>
+  )
+}
+
 export function DagSummary({ current, topic, doc, mergeQueueIndex, now }: DagSummaryProps): ReactElement {
   return (
     <div className="cwl-dag-summary" data-testid="dag-summary" aria-label="选中任务">
       <span className="cwl-dag-summary-title">{current.taskId} {current.title}</span>
       <span className="cwl-dag-summary-meta">
-        {topic === null ? '' : `主题「${topic.title}」`}
-        {topic !== null && topic.resumeCount > 0 ? `续 ${topic.resumeCount} · ` : ''}
+        {summaryTopicPrefix(topic)}
+        {summaryResumeSuffix(topic)}
         心跳 {relativeUpdate(current.lastProgressAt, now)}
-        {mergeQueueIndex >= 0 ? ` · 合并队列第 ${mergeQueueIndex + 1} 位` : ''}
+        {summaryMergeQueueSuffix(mergeQueueIndex)}
       </span>
       <span className="cwl-dag-summary-links">
         <button
@@ -250,16 +308,7 @@ export function DagSummary({ current, topic, doc, mergeQueueIndex, now }: DagSum
         >
           打开会话
         </button>
-        {doc === null ? null : (
-          <button
-            type="button"
-            className="cwl-dag-footer-link"
-            data-testid="dag-open-document"
-            onClick={() => openDocument(doc, current.title)}
-          >
-            契约（工作项）
-          </button>
-        )}
+        <SummaryDocumentButton doc={doc} title={current.title} />
       </span>
     </div>
   )
@@ -419,6 +468,34 @@ function DagDetailDeps({
   )
 }
 
+function hasFooterContent(
+  doc: string | null,
+  inbox: InboxItem | null,
+  onFocusInbox?: (itemId: string) => void,
+): boolean {
+  return doc !== null || (inbox !== null && onFocusInbox !== undefined)
+}
+
+function FooterInboxButton({
+  inbox,
+  onFocusInbox,
+}: {
+  readonly inbox: InboxItem | null
+  readonly onFocusInbox?: (itemId: string) => void
+}): ReactElement | null {
+  if (inbox === null || onFocusInbox === undefined) return null
+  return (
+    <button
+      type="button"
+      className="cwl-dag-footer-link"
+      data-testid="dag-open-inbox"
+      onClick={() => onFocusInbox(inbox.itemId)}
+    >
+      去收件箱
+    </button>
+  )
+}
+
 function DagDetailFooter({
   doc,
   inbox,
@@ -430,29 +507,11 @@ function DagDetailFooter({
   readonly title: string
   readonly onFocusInbox?: (itemId: string) => void
 }): ReactElement | null {
-  if (doc === null && (inbox === null || onFocusInbox === undefined)) return null
+  if (!hasFooterContent(doc, inbox, onFocusInbox)) return null
   return (
     <div className="cwl-dag-footer-links">
-      {doc === null ? null : (
-        <button
-          type="button"
-          className="cwl-dag-footer-link"
-          data-testid="dag-open-document"
-          onClick={() => openDocument(doc, title)}
-        >
-          契约（工作项）
-        </button>
-      )}
-      {inbox !== null && onFocusInbox !== undefined ? (
-        <button
-          type="button"
-          className="cwl-dag-footer-link"
-          data-testid="dag-open-inbox"
-          onClick={() => onFocusInbox(inbox.itemId)}
-        >
-          去收件箱
-        </button>
-      ) : null}
+      <SummaryDocumentButton doc={doc} title={title} />
+      <FooterInboxButton inbox={inbox} onFocusInbox={onFocusInbox} />
     </div>
   )
 }

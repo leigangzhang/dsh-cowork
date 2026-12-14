@@ -35,6 +35,82 @@ export interface PlanViewsProps {
   readonly onFocusInbox?: (itemId: string) => void
 }
 
+function isOverviewWidth(width: number): boolean {
+  return width >= OVERVIEW_MIN && width < OVERVIEW_MAX
+}
+
+function overviewAttr(overview: boolean): 'true' | undefined {
+  return overview ? 'true' : undefined
+}
+
+function PlanViewTabs({
+  view,
+  onSelect,
+}: {
+  readonly view: PlanViewId
+  readonly onSelect: (next: PlanViewId) => void
+}): ReactElement {
+  return (
+    <div className="cwl-plan-seg" role="tablist" aria-label="计划视图">
+      {SEGMENT_VIEWS.map((item) => (
+        <Button
+          key={item.id}
+          role="tab"
+          className="cwl-plan-seg-btn"
+          variant="ghost"
+          testId={`plan-view-tab-${item.id}`}
+          ariaSelected={view === item.id}
+          ariaControls={`plan-view-${item.id}`}
+          onClick={() => onSelect(item.id)}
+        >
+          {item.label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+interface ActivePlanViewProps {
+  readonly view: PlanViewId
+  readonly overview: boolean
+  readonly data: PlanViewData
+  readonly onResolveInbox?: (itemId: string, actionId: string) => void
+  readonly focusTaskId: string | null
+  readonly focusNonce: number
+  readonly onFocusInbox?: (itemId: string) => void
+  readonly headerSlot: HTMLDivElement | null
+}
+
+function ActivePlanView(props: ActivePlanViewProps): ReactElement {
+  const { view, overview, data } = props
+  const { onResolveInbox, focusTaskId, focusNonce, onFocusInbox, headerSlot } = props
+  if (view === 'list') {
+    return (
+      <PlanList
+        data={data}
+        focusTaskId={focusTaskId}
+        focusNonce={focusNonce}
+        onFocusInbox={onFocusInbox}
+        headerSlot={headerSlot}
+      />
+    )
+  }
+  if (view === 'gantt') {
+    return <PlanGantt data={data} onFocusInbox={onFocusInbox} headerSlot={headerSlot} />
+  }
+  return (
+    <PlanDag
+      data={data}
+      onResolveInbox={onResolveInbox}
+      focusTaskId={focusTaskId}
+      focusNonce={focusNonce}
+      onFocusInbox={onFocusInbox}
+      headerSlot={headerSlot}
+      compact={overview}
+    />
+  )
+}
+
 export function PlanViews({
   data,
   onResolveInbox,
@@ -55,13 +131,13 @@ export function PlanViews({
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const overview = width >= OVERVIEW_MIN && width < OVERVIEW_MAX
+  const overview = isOverviewWidth(width)
 
   return (
     <section
       className="cwl-plan-quad"
       data-testid="plan-views"
-      data-overview={overview ? 'true' : undefined}
+      data-overview={overviewAttr(overview)}
       data-view={view}
       aria-label="计划视图"
       ref={sectionRef}
@@ -71,22 +147,7 @@ export function PlanViews({
           计划 v{data.plan.rev} · {data.plan.goal}
         </h1>
         <span className="cwl-plan-planner">规划器 · {data.plan.autonomy}</span>
-        <div className="cwl-plan-seg" role="tablist" aria-label="计划视图">
-          {SEGMENT_VIEWS.map((item) => (
-            <Button
-              key={item.id}
-              role="tab"
-              className="cwl-plan-seg-btn"
-              variant="ghost"
-              testId={`plan-view-tab-${item.id}`}
-              ariaSelected={view === item.id}
-              ariaControls={`plan-view-${item.id}`}
-              onClick={() => setView(item.id)}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
+        <PlanViewTabs view={view} onSelect={setView} />
         <div className="cwl-plan-head-extra" ref={setHeaderSlot} />
       </header>
       <div
@@ -95,33 +156,16 @@ export function PlanViews({
         role="tabpanel"
         data-testid={`plan-view-${view}`}
       >
-        {view === 'list' ? (
-          <PlanList
-            data={data}
-            focusTaskId={focusTaskId}
-            focusNonce={focusNonce}
-            onFocusInbox={onFocusInbox}
-            headerSlot={headerSlot}
-          />
-        ) : null}
-        {view === 'gantt' ? (
-          <PlanGantt
-            data={data}
-            onFocusInbox={onFocusInbox}
-            headerSlot={headerSlot}
-          />
-        ) : null}
-        {view === 'dag' ? (
-          <PlanDag
-            data={data}
-            onResolveInbox={onResolveInbox}
-            focusTaskId={focusTaskId}
-            focusNonce={focusNonce}
-            onFocusInbox={onFocusInbox}
-            headerSlot={headerSlot}
-            compact={overview}
-          />
-        ) : null}
+        <ActivePlanView
+          view={view}
+          overview={overview}
+          data={data}
+          onResolveInbox={onResolveInbox}
+          focusTaskId={focusTaskId}
+          focusNonce={focusNonce}
+          onFocusInbox={onFocusInbox}
+          headerSlot={headerSlot}
+        />
       </div>
     </section>
   )

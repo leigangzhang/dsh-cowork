@@ -152,62 +152,83 @@ async function respond(response, route, headOnly) {
   await sendFile(response, route)
 }
 
-/** Serve a plan-panel route for a plan session, or null when it does not match. */
-async function respondPlanRoute(request, response, url) {
-  const sessionId = url.searchParams.get('sessionId') ?? ''
-  if (url.pathname === '/api/cowork/snapshot') {
-    if (!isPlanSession(sessionId)) return false
-    sendJson(response, planSnapshotFor(sessionId))
-    return true
-  }
-  if (url.pathname === '/api/cowork/runtime') {
-    if (!isPlanSession(sessionId)) return false
-    sendJson(response, PLAN_RUNTIME)
-    return true
-  }
-  if (url.pathname === `/api/cowork/plans/${PLAN_ID}/timeline`) {
-    if (!isPlanSession(sessionId)) return false
-    sendJson(response, PLAN_TIMELINE)
-    return true
-  }
-  const resolveMatch = /^\/api\/cowork\/inbox\/([^/]+)\/resolve$/.exec(url.pathname)
-  if (resolveMatch !== null) {
-    if (request.method !== 'POST') {
-      response.writeHead(405, { allow: 'POST' })
-      response.end()
-      return true
-    }
-    const body = await readJsonBody(request)
-    const session = typeof body.sessionId === 'string' ? body.sessionId : ''
-    if (!isPlanSession(session)) return false
-    const actionId = typeof body.actionId === 'string' ? body.actionId : ''
-    const current = planSnapshotFor(session)
-    planStates.set(
-      session,
-      actionId === 'apply_patch' ? applyPatchSnapshot(current)
-        : actionId === 'reject_patch' ? rejectPatchSnapshot(current)
-          : current,
-    )
-    sendJson(response, { ok: true })
-    return true
-  }
-  return false
+function respondPlanSnapshot(pathname, sessionId, response) {
+  if (pathname !== '/api/cowork/snapshot') return null
+  if (!isPlanSession(sessionId)) return false
+  sendJson(response, planSnapshotFor(sessionId))
+  return true
 }
 
-/** Route one request. */
-async function handle(request, response) {
-  const url = new URL(request.url, `http://${HOST}:${String(PORT)}`)
-  if (request.method === 'POST') {
-    if (await respondPlanRoute(request, response, url)) return
-    response.writeHead(405, { allow: 'GET, HEAD' })
+function respondPlanRuntime(pathname, sessionId, response) {
+  if (pathname !== '/api/cowork/runtime') return null
+  if (!isPlanSession(sessionId)) return false
+  sendJson(response, PLAN_RUNTIME)
+  return true
+}
+
+function respondPlanTimeline(pathname, sessionId, response) {
+  if (pathname !== `/api/cowork/plans/${PLAN_ID}/timeline`) return null
+  if (!isPlanSession(sessionId)) return false
+  sendJson(response, PLAN_TIMELINE)
+  return true
+}
+
+function stringField(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+function resolveActionSnapshot(actionId, current) {
+  if (actionId === 'apply_patch') return applyPatchSnapshot(current)
+  if (actionId === 'reject_patch') return rejectPatchSnapshot(current)
+  return current
+}
+
+/** Serve an inbox resolve route; returns false when the pathname does not match. */
+async function respondPlanResolve(request, response, url) {
+  const resolveMatch = /^\/api\/cowork\/inbox\/([^/]+)\/resolve$/.exec(url.pathname)
+  if (resolveMatch === null) return false
+  if (request.method !== 'POST') {
+    response.writeHead(405, { allow: 'POST' })
     response.end()
-    return
+    return true
   }
-  if (!READ_METHODS.has(request.method)) {
-    response.writeHead(405, { allow: 'GET, HEAD' })
-    response.end()
-    return
-  }
+  const body = await readJsonBody(request)
+  const session = stringField(body.sessionId)
+  if (!isPlanSession(session)) return false
+  const actionId = stringField(body.actionId)
+  const current = planSnapshotFor(session)
+  planStates.set(session, resolveActionSnapshot(actionId, current))
+  sendJson(response, { ok: true })
+  return true
+}
+
+function sessionIdOf(url) {
+  return url.searchParams.get('sessionId') ?? ''
+}
+
+/** Serve a plan-panel route for a plan session, or false when it does not match. */
+async function respondPlanRoute(request, response, url) {
+  const sessionId = sessionIdOf(url)
+  const snapshot = respondPlanSnapshot(url.pathname, sessionId, response)
+  if (snapshot !== null) return snapshot
+  const runtime = respondPlanRuntime(url.pathname, sessionId, response)
+  if (runtime !== null) return runtime
+  const timeline = respondPlanTimeline(url.pathname, sessionId, response)
+  if (timeline !== null) return timeline
+  return respondPlanResolve(request, response, url)
+}
+
+function methodNotAllowed(response) {
+  response.writeHead(405, { allow: 'GET, HEAD' })
+  response.end()
+}
+
+async function handlePost(request, response, url) {
+  if (await respondPlanRoute(request, response, url)) return
+  methodNotAllowed(response)
+}
+
+async function handleRead(request, response, url) {
   if (await respondPlanRoute(request, response, url)) return
   const route = ROUTES.get(url.pathname)
   if (route === undefined) {
@@ -216,6 +237,20 @@ async function handle(request, response) {
     return
   }
   await respond(response, route, request.method === 'HEAD')
+}
+
+/** Route one request. */
+async function handle(request, response) {
+  const url = new URL(request.url, `http://${HOST}:${String(PORT)}`)
+  if (request.method === 'POST') {
+    await handlePost(request, response, url)
+    return
+  }
+  if (!READ_METHODS.has(request.method)) {
+    methodNotAllowed(response)
+    return
+  }
+  await handleRead(request, response, url)
 }
 
 /** Start the server, failing loudly when the built client bundle is missing. */

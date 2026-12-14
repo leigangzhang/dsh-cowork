@@ -7,8 +7,8 @@
  * - 底部一行精简指标保留全部 `observe-*` testId，兼容所有既有自动化断言。
  */
 import type { ReactElement } from 'react'
-import { DEFAULT_RUN_PARAMS, type RunParams, type RuntimeView } from '../../protocol/index.ts'
-import { ganttLayout, type GanttRow } from '../../domains/plan/plan-observe.ts'
+import { DEFAULT_RUN_PARAMS, type RunParams, type RuntimeView, type TaskStatus } from '../../protocol/index.ts'
+import { ganttLayout, type GanttBar, type GanttRow } from '../../domains/plan/plan-observe.ts'
 import { effectiveRunParams } from '../../domains/plan/run-params.ts'
 import { formatClock, formatMinutes, formatTokens, type PlanViewData } from './plan-view-data.ts'
 
@@ -35,20 +35,31 @@ function buildSparkline(data: PlanViewData): string {
     .join(' ')
 }
 
+type TokenBucket = NonNullable<PlanViewData['timeline']>['tokenBuckets'][number]
+
+function timelineBucketsOf(data: PlanViewData): readonly TokenBucket[] {
+  return data.timeline?.tokenBuckets ?? []
+}
+
+function sparkPointText(index: number, length: number, value: number, max: number): string {
+  const x = (index / Math.max(1, length - 1)) * 120
+  const y = 16 - (value / max) * 12
+  return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
+}
+
+function sparkPathFromValues(values: readonly number[]): string {
+  const points = values.length >= 2 ? values : [0, ...values, 0]
+  const max = Math.max(1, ...points)
+  return points.map((value, index) => sparkPointText(index, points.length, value, max)).join(' ')
+}
+
 function tokenSparkline(data: PlanViewData): string {
-  const buckets = data.timeline?.tokenBuckets ?? []
+  const buckets = timelineBucketsOf(data)
   if (buckets.length < 2) return buildSparkline(data)
   const now = Date.parse(data.now)
   const recent = buckets.filter((bucket) => Date.parse(bucket.from) >= now - 60 * 60_000)
   const points = recent.length >= 2 ? recent : buckets
-  const max = Math.max(1, ...points.map((bucket) => bucket.tokens))
-  return points
-    .map((bucket, index) => {
-      const x = (index / Math.max(1, points.length - 1)) * 120
-      const y = 16 - (bucket.tokens / max) * 12
-      return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
-    })
-    .join(' ')
+  return sparkPathFromValues(points.map((bucket) => bucket.tokens))
 }
 
 interface TimelineAxisProps {
@@ -73,12 +84,34 @@ function TimelineAxis({ fromMs, midMs, toMs, now, utcOffset }: TimelineAxisProps
 
 type ObserveSegmentTone = 'blocked' | 'suspect' | 'done' | 'running' | 'idle'
 
+const FEATURE_STATUS_TONE: Readonly<Record<TaskStatus, ObserveSegmentTone | undefined>> = {
+  blocked: 'blocked',
+  suspect: 'suspect',
+  replanning: 'suspect',
+  pending: undefined,
+  ready: undefined,
+  reserved: undefined,
+  dispatched: undefined,
+  running: undefined,
+  reported: undefined,
+  in_review: undefined,
+  merge_ready: undefined,
+  done: undefined,
+  cancelled: undefined,
+}
+
+const FEATURE_BAR_TONE: Readonly<Record<GanttBar['kind'], ObserveSegmentTone>> = {
+  done: 'done',
+  cancelled: 'idle',
+  active: 'running',
+  estimated: 'idle',
+}
+
 function featureRowTone(row: GanttRow): ObserveSegmentTone {
-  if (row.status === 'blocked') return 'blocked'
-  if (row.status === 'suspect' || row.status === 'replanning') return 'suspect'
-  if (row.bar?.kind === 'done') return 'done'
-  if (row.bar?.kind === 'active') return 'running'
-  return 'idle'
+  const statusTone = FEATURE_STATUS_TONE[row.status]
+  if (statusTone !== undefined) return statusTone
+  if (row.bar === null) return 'idle'
+  return FEATURE_BAR_TONE[row.bar.kind]
 }
 
 interface ObserveTimelineModel {
@@ -92,6 +125,31 @@ interface ObserveTimelineModel {
   readonly utcOffset: number
   readonly pctOf: (ms: number) => number
   readonly topicTitle: (topicId: string) => string
+}
+
+interface TimelineSegmentProps {
+  readonly segment: { readonly kind: string; readonly from: string; readonly to: string | null }
+  readonly model: ObserveTimelineModel
+}
+
+function segmentInWindow(start: number, end: number, model: ObserveTimelineModel): boolean {
+  return end > model.fromMs && start < model.toMs && end > start
+}
+
+function TimelineSegment({ segment, model }: TimelineSegmentProps): ReactElement | null {
+  const start = Math.max(model.fromMs, Date.parse(segment.from))
+  const end = Math.min(model.nowMs, segment.to === null ? model.nowMs : Date.parse(segment.to))
+  if (!segmentInWindow(start, end, model)) return null
+  return (
+    <span
+      className="cwl-obs-tl-seg"
+      data-tone={segment.kind}
+      style={{
+        left: `${model.pctOf(start)}%`,
+        width: `${Math.max(0.4, model.pctOf(end) - model.pctOf(start))}%`,
+      }}
+    />
+  )
 }
 
 function observeTimeline(model: ObserveTimelineModel): ReactElement | null {
@@ -111,22 +169,13 @@ function observeTimeline(model: ObserveTimelineModel): ReactElement | null {
           <div className="cwl-obs-tl-row" key={lane.topicId}>
             <span className="cwl-obs-tl-name" title={model.topicTitle(lane.topicId)}>{model.topicTitle(lane.topicId)}</span>
             <div className="cwl-obs-tl-track">
-              {lane.segments.map((segment, index) => {
-                const start = Math.max(model.fromMs, Date.parse(segment.from))
-                const end = Math.min(model.nowMs, segment.to === null ? model.nowMs : Date.parse(segment.to))
-                if (end <= model.fromMs || start >= model.toMs || end <= start) return null
-                return (
-                  <span
-                    key={`${segment.from}-${index}`}
-                    className="cwl-obs-tl-seg"
-                    data-tone={segment.kind}
-                    style={{
-                      left: `${model.pctOf(start)}%`,
-                      width: `${Math.max(0.4, model.pctOf(end) - model.pctOf(start))}%`,
-                    }}
-                  />
-                )
-              })}
+              {lane.segments.map((segment, index) => (
+                <TimelineSegment
+                  key={`${segment.from}-${index}`}
+                  segment={segment}
+                  model={model}
+                />
+              ))}
               <span className="cwl-obs-tl-now" style={{ left: `${model.nowPct}%` }} aria-hidden="true" />
             </div>
           </div>
@@ -189,59 +238,105 @@ interface ObserveTilesModel {
   readonly awaitingMinutes: number | null
 }
 
+function ConcurrencyTile({
+  inFlight,
+  maxActive,
+  activePct,
+}: Pick<ObserveTilesModel, 'inFlight' | 'maxActive' | 'activePct'>): ReactElement {
+  return (
+    <div className="cwl-obs-tile" data-testid="obs-tile-concurrency">
+      <span className="cwl-obs-tile-label">并发</span>
+      <span className="cwl-obs-tile-val">{inFlight} / {maxActive}</span>
+      <div className="cwl-obs-bar-track" aria-hidden="true">
+        <div className="cwl-obs-bar-fill" style={{ width: `${activePct}%` }} />
+      </div>
+    </div>
+  )
+}
+
+function TokenTile({
+  tokenPct,
+  sparkPath,
+}: Pick<ObserveTilesModel, 'tokenPct' | 'sparkPath'>): ReactElement {
+  return (
+    <div className="cwl-obs-tile" data-testid="obs-tile-tokens">
+      <span className="cwl-obs-tile-label">token · 近 1 小时</span>
+      <span className="cwl-obs-tile-val">
+        {tokenPct}%
+        <span className="cwl-obs-tile-sub"> 预算</span>
+      </span>
+      <svg
+        className="cwl-obs-spark"
+        viewBox="0 0 120 18"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <path d={sparkPath} />
+      </svg>
+    </div>
+  )
+}
+
+function RotationTile({
+  maxTopic,
+  softK,
+  rotations,
+}: Pick<ObserveTilesModel, 'maxTopic' | 'softK' | 'rotations'>): ReactElement {
+  return (
+    <div className="cwl-obs-tile" data-testid="obs-tile-rotation">
+      <span className="cwl-obs-tile-label">上下文最高</span>
+      <span className="cwl-obs-tile-val">
+        {maxTopic === null ? '—' : `${maxTopic.pct}%`}
+        {maxTopic === null ? null : <span className="cwl-obs-tile-sub"> {maxTopic.title}</span>}
+      </span>
+      <span className="cwl-obs-tile-meta">轮换线 {softK}k · 已轮换 {rotations} 次</span>
+    </div>
+  )
+}
+
+function awaitingText(awaiting: number, awaitingMinutes: number | null): string {
+  if (awaiting <= 0) return '无挂起审核'
+  if (awaitingMinutes === null) return `审批挂起 ${awaiting}`
+  return `审批挂起 ${awaiting} · ${awaitingMinutes} 分钟`
+}
+
+function HealthTile({
+  healthyCount,
+  suspectCount,
+  awaiting,
+  awaitingMinutes,
+}: Pick<ObserveTilesModel, 'healthyCount' | 'suspectCount' | 'awaiting' | 'awaitingMinutes'>): ReactElement {
+  return (
+    <div className="cwl-obs-tile" data-testid="obs-tile-health">
+      <span className="cwl-obs-tile-label">健康</span>
+      <span className="cwl-obs-tile-health">
+        正常 {healthyCount}
+        {suspectCount > 0 ? (
+          <>
+            {' · '}
+            <span className="cwl-obs-warn">可疑 {suspectCount}</span>
+          </>
+        ) : null}
+      </span>
+      <span className="cwl-obs-tile-meta">
+        {awaitingText(awaiting, awaitingMinutes)}
+      </span>
+    </div>
+  )
+}
+
 function observeTiles(model: ObserveTilesModel): ReactElement {
   return (
     <div className="cwl-obs-grid">
-      <div className="cwl-obs-tile" data-testid="obs-tile-concurrency">
-        <span className="cwl-obs-tile-label">并发</span>
-        <span className="cwl-obs-tile-val">{model.inFlight} / {model.maxActive}</span>
-        <div className="cwl-obs-bar-track" aria-hidden="true">
-          <div className="cwl-obs-bar-fill" style={{ width: `${model.activePct}%` }} />
-        </div>
-      </div>
-
-      <div className="cwl-obs-tile" data-testid="obs-tile-tokens">
-        <span className="cwl-obs-tile-label">token · 近 1 小时</span>
-        <span className="cwl-obs-tile-val">
-          {model.tokenPct}%
-          <span className="cwl-obs-tile-sub"> 预算</span>
-        </span>
-        <svg
-          className="cwl-obs-spark"
-          viewBox="0 0 120 18"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path d={model.sparkPath} />
-        </svg>
-      </div>
-
-      <div className="cwl-obs-tile" data-testid="obs-tile-rotation">
-        <span className="cwl-obs-tile-label">上下文最高</span>
-        <span className="cwl-obs-tile-val">
-          {model.maxTopic === null ? '—' : `${model.maxTopic.pct}%`}
-          {model.maxTopic === null ? null : <span className="cwl-obs-tile-sub"> {model.maxTopic.title}</span>}
-        </span>
-        <span className="cwl-obs-tile-meta">轮换线 {model.softK}k · 已轮换 {model.rotations} 次</span>
-      </div>
-
-      <div className="cwl-obs-tile" data-testid="obs-tile-health">
-        <span className="cwl-obs-tile-label">健康</span>
-        <span className="cwl-obs-tile-health">
-          正常 {model.healthyCount}
-          {model.suspectCount > 0 ? (
-            <>
-              {' · '}
-              <span className="cwl-obs-warn">可疑 {model.suspectCount}</span>
-            </>
-          ) : null}
-        </span>
-        <span className="cwl-obs-tile-meta">
-          {model.awaiting > 0
-            ? `审批挂起 ${model.awaiting}${model.awaitingMinutes === null ? '' : ` · ${model.awaitingMinutes} 分钟`}`
-            : '无挂起审核'}
-        </span>
-      </div>
+      <ConcurrencyTile inFlight={model.inFlight} maxActive={model.maxActive} activePct={model.activePct} />
+      <TokenTile tokenPct={model.tokenPct} sparkPath={model.sparkPath} />
+      <RotationTile maxTopic={model.maxTopic} softK={model.softK} rotations={model.rotations} />
+      <HealthTile
+        healthyCount={model.healthyCount}
+        suspectCount={model.suspectCount}
+        awaiting={model.awaiting}
+        awaitingMinutes={model.awaitingMinutes}
+      />
     </div>
   )
 }
@@ -339,6 +434,52 @@ function rowsByFeatureOf(rows: readonly GanttRow[]): Map<string, GanttRow[]> {
   return map
 }
 
+function runtimeTopicTitle(runtime: RuntimeView | null, topicId: string): string | null {
+  const topic = runtime?.topics.find((entry) => entry.topicId === topicId)
+  return topic?.title ?? null
+}
+
+function topicTitleOf(runtime: RuntimeView | null, data: PlanViewData, topicId: string): string {
+  const fromRuntime = runtimeTopicTitle(runtime, topicId)
+  if (fromRuntime !== null) return fromRuntime
+  for (const topic of data.topicByFeature.values()) {
+    if (topic.topicId === topicId) return topic.title
+  }
+  return topicId
+}
+
+function maxTopicOf(
+  runtime: RuntimeView | null,
+  topicTitle: (topicId: string) => string,
+): { readonly pct: number; readonly title: string } | null {
+  const max = runtime?.maxContext ?? null
+  if (max === null) return null
+  return {
+    pct: Math.round((max.tokens / max.window) * 100),
+    title: topicTitle(max.topicId),
+  }
+}
+
+function inFlightOf(runtime: RuntimeView | null, counts: PlanViewData['observation']['counts']): number {
+  return runtime?.health.normal ?? counts.active
+}
+
+function suspectCountOf(runtime: RuntimeView | null): number {
+  return runtime?.health.suspect ?? 0
+}
+
+function awaitingCountOf(runtime: RuntimeView | null): number {
+  return runtime?.health.awaitingApproval ?? 0
+}
+
+function rotationsOf(runtime: RuntimeView | null): number {
+  return runtime?.rotations ?? 0
+}
+
+function pctInWindow(ms: number, fromMs: number, span: number): number {
+  return Math.min(100, Math.max(0, ((ms - fromMs) / span) * 100))
+}
+
 export function PlanObserveBar({
   data,
   projectDefaults = DEFAULT_RUN_PARAMS,
@@ -349,35 +490,23 @@ export function PlanObserveBar({
   const { params } = effectiveRunParams(projectDefaults, plan)
   const utcOffset = params.utcOffsetMinutes
   const maxActive = Math.max(1, params.maxActiveTopics)
-  const inFlight = runtime?.health.normal ?? counts.active
+  const inFlight = inFlightOf(runtime, counts)
   const activePct = Math.min(100, Math.round((inFlight / maxActive) * 100))
 
   const tokenPct = tokenPercent(observation, plan.budgets.tokens)
   const sparkPath = tokenSparkline(data)
   const softK = Math.round(params.rotation.softTokens / 1000)
   const healthyCount = counts.active + counts.review + counts.done
-  const suspectCount = runtime?.health.suspect ?? 0
-  const awaiting = runtime?.health.awaitingApproval ?? 0
+  const suspectCount = suspectCountOf(runtime)
+  const awaiting = awaitingCountOf(runtime)
   const awaitingMinutes = awaitingMinutesOf(runtime, data.now)
 
-  const topicTitle = (topicId: string): string => {
-    const fromRuntime = runtime?.topics.find((topic) => topic.topicId === topicId)
-    if (fromRuntime !== undefined) return fromRuntime.title
-    for (const topic of data.topicByFeature.values()) {
-      if (topic.topicId === topicId) return topic.title
-    }
-    return topicId
-  }
-  const maxTopic = runtime?.maxContext === null || runtime?.maxContext === undefined
-    ? null
-    : {
-        pct: Math.round((runtime.maxContext.tokens / runtime.maxContext.window) * 100),
-        title: topicTitle(runtime.maxContext.topicId),
-      }
+  const topicTitle = (topicId: string): string => topicTitleOf(runtime, data, topicId)
+  const maxTopic = maxTopicOf(runtime, topicTitle)
 
   // 时间线窗口：最早开工所在整点起算，到「现在」之后的整点（设计稿 18:00–20:00）。
   const { nowMs, fromMs, toMs, span, nowPct, midMs } = observeWindow(data)
-  const pctOf = (ms: number): number => Math.min(100, Math.max(0, ((ms - fromMs) / span) * 100))
+  const pctOf = (ms: number): number => pctInWindow(ms, fromMs, span)
 
   const gantt = ganttLayout({
     now: data.now,
@@ -415,7 +544,7 @@ export function PlanObserveBar({
         sparkPath,
         maxTopic,
         softK,
-        rotations: runtime?.rotations ?? 0,
+        rotations: rotationsOf(runtime),
         healthyCount,
         suspectCount,
         awaiting,
