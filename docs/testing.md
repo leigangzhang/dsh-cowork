@@ -34,6 +34,8 @@ A new interactive surface names its browser scenario in the owning test or revie
 
 `test:coverage` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union in test-path order, then [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt. The merged report and totals do not depend on the worker count; a passing run writes a `unit-coverage` lane result under `.dsh-cowork/lanes/<runId>/`.
 
+The lane also writes `coverage/istanbul/coverage-final.json` from the merged per-process records because `coverage/unit.lcov` drops V8 function ranges. The hosted `code-health` job feeds it to `fallow audit --coverage`, so CRAP uses measured coverage; [fallow-gate.mjs](../scripts/ci/fallow-gate.mjs) rejects a missing, empty, or unmatched input, so the audit cannot fall back to the static estimate. `--dupes-baseline tools/fallow-dupes-baseline.json` freezes reviewed `main` duplication; new clone groups still fail.
+
 Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits on `ctx.sessionNotices` (KI-40), type-only files need no report, and an unloaded runtime file fails.
 
 Every owner-mapped unit module must reach 100% lines; debt is empty and a stale report is red.

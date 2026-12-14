@@ -95,3 +95,48 @@ test('package.json pins the exact fallow CLI version', () => {
   assert.equal(typeof pinned, 'string', 'devDependencies.fallow must pin the CLI version')
   assert.match(pinned, /^\d+\.\d+\.\d+$/, `fallow version must be exact, got ${String(pinned)}`)
 })
+
+test('fallow gate proves the audit consumed a non-empty Istanbul input', () => {
+  const project = mkdtempSync(join(tmpdir(), 'cowork-fallow-coverage-'))
+  try {
+    const coverage = join(project, 'coverage-final.json')
+    const passing = join(project, 'passing.json')
+    const estimated = join(project, 'estimated.json')
+    writeFileSync(coverage, JSON.stringify({
+      'src/a.ts': {
+        path: 'src/a.ts',
+        statementMap: { 0: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } } },
+        s: { 0: 1 },
+        fnMap: {},
+        f: {},
+        branchMap: {},
+        b: {},
+      },
+    }))
+    writeFileSync(passing, JSON.stringify(audit({
+      complexity: { summary: { istanbul_files_matched: 1, istanbul_matched: 4 } },
+    })))
+    writeFileSync(estimated, JSON.stringify(audit({ complexity: { summary: {} } })))
+    const args = ['scripts/ci/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
+
+    const ok = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', coverage], { cwd: root, encoding: 'utf8' })
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.match(ok.stdout, /with 1 measured coverage files/)
+
+    const fallback = spawnSync(process.execPath, [...args, '--audit', estimated, '--coverage-input', coverage], { cwd: root, encoding: 'utf8' })
+    assert.equal(fallback.status, 1)
+    assert.match(fallback.stderr, /istanbul_files_matched is undefined/)
+
+    const empty = join(project, 'empty.json')
+    writeFileSync(empty, '{}')
+    const noEntries = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', empty], { cwd: root, encoding: 'utf8' })
+    assert.equal(noEntries.status, 1)
+    assert.match(noEntries.stderr, /has no file entries/)
+
+    const missing = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', join(project, 'missing.json')], { cwd: root, encoding: 'utf8' })
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /coverage input is unreadable/)
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})

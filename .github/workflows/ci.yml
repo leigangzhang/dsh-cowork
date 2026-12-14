@@ -122,14 +122,15 @@ jobs:
           path: |
             coverage/unit.lcov
             coverage/unit.json
+            coverage/istanbul/coverage-final.json
             .dsh-cowork/gates/*.json
           if-no-files-found: error
           retention-days: 14
 
   code-health:
     name: code-health
-    needs: classify
-    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only != 'true' && vars.CODE_HEALTH != 'off' }}
+    needs: [classify, unit]
+    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only != 'true' && needs.unit.result == 'success' && vars.CODE_HEALTH != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -152,6 +153,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The audit's CRAP scores need measured function coverage. The unit lane
+      # owns the report, so this job consumes its artifact instead of running
+      # the tests a second time; a missing artifact fails the gate below rather
+      # than silently reverting to the static zero-coverage estimate.
+      - name: Download the measured unit coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ci-unit-coverage
+          path: ${{ runner.temp }}/ci-unit-coverage
+
       # Compare against the merge base rather than the base branch tip: the PR
       # changeset is what this gate judges, and a branch that is behind main
       # must not audit main's own commits as part of the pull request.
@@ -163,17 +174,22 @@ jobs:
         run: >-
           npm run --silent fallow:audit --
           --base "${{ steps.base.outputs.sha }}"
+          --coverage "${{ runner.temp }}/ci-unit-coverage/coverage/istanbul/coverage-final.json"
+          --dupes-baseline tools/fallow-dupes-baseline.json
           --format json > "$RUNNER_TEMP/fallow-audit.json"
 
       # The exit code is a coarse aggregate; assert the attribution counters
       # explicitly and bind the report to the compared commits and the pinned
-      # CLI version, which the exit code alone cannot prove.
+      # CLI version, which the exit code alone cannot prove. The coverage input
+      # is re-read and the report must show matched Istanbul entries, so a
+      # missing or empty artifact cannot pass as static-estimate evidence.
       - name: Require zero introduced and worsened complexity
         run: >-
           node scripts/ci/fallow-gate.mjs
           --audit "$RUNNER_TEMP/fallow-audit.json"
           --expect-base "${{ steps.base.outputs.sha }}"
           --expect-head "${{ github.event.pull_request.head.sha }}"
+          --coverage-input "${{ runner.temp }}/ci-unit-coverage/coverage/istanbul/coverage-final.json"
 
       - name: Health baseline gate
         run: npm run fallow:health

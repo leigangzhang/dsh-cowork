@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { mergeLcovRecords, parseLcov, renderLcov, totalsOf } from './coverage-lcov.mjs'
+import { writeIstanbulCoverage } from './coverage-istanbul.mjs'
 import { failureTail, runScript } from './cli-support.mjs'
 import { gitState } from './git-state.mjs'
 import { filesIn } from './file-walk.mjs'
@@ -46,6 +47,12 @@ const COVERAGE_DIR = join(REPO_ROOT, 'coverage')
 
 /** Merged unit report consumed by `coverage:check`. */
 const UNIT_REPORT = join(COVERAGE_DIR, 'unit.lcov')
+
+/** Istanbul report consumed by the hosted `code-health` audit's CRAP scoring. */
+const ISTANBUL_REPORT = join(COVERAGE_DIR, 'istanbul', 'coverage-final.json')
+
+/** Repository-relative name recorded in `coverage/unit.json`. */
+const ISTANBUL_REPORT_RELATIVE = 'coverage/istanbul/coverage-final.json'
 
 /** Upper bound for one test-file process, including a booting host smoke. */
 const TEST_FILE_TIMEOUT_MS = 300_000
@@ -295,6 +302,7 @@ export async function runUnitCoverage({
   const rawDir = join(outputDir, 'unit-raw')
   rmSync(rawDir, { recursive: true, force: true })
   mkdirSync(rawDir, { recursive: true })
+  rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
   const startedAt = new Date()
   const started = Date.now()
   const ordered = [...testFiles].sort()
@@ -327,6 +335,11 @@ export async function runUnitCoverage({
   const diagnostics = totalsOf(records)
   writeFileSync(`${reportPath}.tmp`, reportText)
   renameSync(`${reportPath}.tmp`, reportPath)
+  const istanbul = writeIstanbulCoverage({
+    records,
+    outputPath: join(outputDir, 'istanbul', 'coverage-final.json'),
+    root: cwd,
+  })
   const meta = {
     formatVersion: 1,
     lane: 'unit',
@@ -340,6 +353,11 @@ export async function runUnitCoverage({
     artifact: gitState(cwd),
     gateArtifact,
     report: 'coverage/unit.lcov',
+    istanbul: {
+      report: ISTANBUL_REPORT_RELATIVE,
+      files: istanbul.files,
+      functions: istanbul.functions,
+    },
     totals: { lines: totalsOf(canonical).lines },
     diagnostics: {
       branches: diagnostics.branches,
@@ -389,6 +407,7 @@ async function main() {
       + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
   )
   console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
+  console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
   const { runCoverageCheck } = await import('./coverage-check.mjs')
   const result = runCoverageCheck({ cwd: REPO_ROOT, updateDebt: values['update-debt'], acceptRegression: values['accept-regression'] })
   const owned = ownerTotals(result.files)

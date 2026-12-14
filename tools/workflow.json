@@ -67,7 +67,8 @@
         "tools/fallow-health-baseline.json",
         "scripts/ci/fallow-gate.mjs",
         "scripts/ci/fallow-report.mjs",
-        "scripts/ci/fallow-script-support.mjs"
+        "scripts/ci/fallow-script-support.mjs",
+        "tools/fallow-dupes-baseline.json"
       ],
       "evidence": [
         "gates:pr/code-health",

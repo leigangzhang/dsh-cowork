@@ -40,6 +40,7 @@ test('the unit job uploads the unit coverage and the gate identity for heavy', (
   assert.match(unit, /name: ci-unit-coverage/)
   assert.match(unit, /coverage\/unit\.lcov/)
   assert.match(unit, /coverage\/unit\.json/)
+  assert.match(unit, /coverage\/istanbul\/coverage-final\.json/)
   assert.match(unit, /\.dsh-cowork\/gates\/\*\.json/)
   assert.match(unit, /if-no-files-found: error/)
   assert.match(unit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
@@ -75,14 +76,20 @@ test('pr-gate rejects failed or incorrectly skipped lanes before writing review 
 
 test('code-health audits the merge base and gates the JSON attribution counters', () => {
   assert.match(workflow, /^  code-health:\n    name: code-health$/m)
-  assert.match(workflow, /^    needs: classify$/m)
+  assert.match(workflow, /^    needs: \[classify, unit\]$/m)
   assert.match(workflow, /needs\.classify\.outputs\.docs_only != 'true'/)
+  assert.match(workflow, /needs\.unit\.result == 'success'/)
   assert.match(workflow, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/)
   assert.match(workflow, /run: npm ci/)
+  assert.match(workflow, /uses: actions\/download-artifact@[0-9a-f]{40}/)
+  assert.match(workflow, /name: ci-unit-coverage/)
   assert.match(workflow, /npm run --silent fallow:audit --\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
+  assert.match(workflow, /--coverage "\$\{\{ runner\.temp \}\}\/ci-unit-coverage\/coverage\/istanbul\/coverage-final\.json"/)
+  assert.match(workflow, /--dupes-baseline tools\/fallow-dupes-baseline\.json/)
   assert.match(workflow, /node scripts\/ci\/fallow-gate\.mjs/)
   assert.match(workflow, /--expect-base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
   assert.match(workflow, /--expect-head "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/)
+  assert.match(workflow, /--coverage-input "\$\{\{ runner\.temp \}\}\/ci-unit-coverage\/coverage\/istanbul\/coverage-final\.json"/)
   assert.match(workflow, /run: npm run fallow:health/)
   assert.match(workflow, /fetch-depth: 0/)
 })
@@ -90,7 +97,7 @@ test('code-health audits the merge base and gates the JSON attribution counters'
 test('code health can be disabled without changing the docs-only guard', () => {
   assert.match(
     workflow,
-    /^  code-health:\n    name: code-health\n    needs: classify\n    if: \$\{\{ needs\.classify\.result == 'success' && needs\.classify\.outputs\.docs_only != 'true' && vars\.CODE_HEALTH != 'off' \}\}$/m,
+    /^  code-health:\n    name: code-health\n    needs: \[classify, unit\]\n    if: \$\{\{ needs\.classify\.result == 'success' && needs\.classify\.outputs\.docs_only != 'true' && needs\.unit\.result == 'success' && vars\.CODE_HEALTH != 'off' \}\}$/m,
   )
   assert.match(
     workflow,
