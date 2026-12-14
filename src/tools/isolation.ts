@@ -25,7 +25,7 @@ import {
   workItemIsolationTarget,
 } from '../domains/isolation/checkout.js'
 import type { CheckoutStatus, GitRunner } from '../domains/isolation/checkout.js'
-import { withMergeLock } from '../platform/plan-merge-lock.js'
+import { withHostMergeLock } from '../platform/plan-merge-lock.js'
 import {
   applyThreadStatus,
   describeError,
@@ -105,7 +105,7 @@ async function withMergeLockOrBusy<T>(
   waitMs: number,
   operation: () => Promise<T>,
 ): Promise<T | ToolFailure> {
-  const outcome = await withMergeLock(repoPath, waitMs, operation)
+  const outcome = await withHostMergeLock(repoPath, waitMs, operation)
   if (outcome.ok) return outcome.value
   return mergeBusyFailure(repoPath, outcome.lockPath, waitMs, outcome.holderPid)
 }

@@ -9,7 +9,12 @@
  * dry-run, the second is a real tick four minutes past the pending approval and
  * must create the `审批挂起` alert without changing the running task's state.
  */
-import { enablePlanRuntime, probe, runtimePlanDraft } from '../support/plan-probe.mjs'
+import {
+  enablePlanRuntime,
+  planScriptedHandler,
+  preparePlanDispatch,
+  probe,
+} from '../support/plan-probe.mjs'
 import { text, tool } from '../support/scripted-model.mjs'
 
 export const planApprovalAlertId = 'plan-approval-alert'
@@ -22,38 +27,22 @@ function afterApprovalGrace(pendingSince) {
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runPlanApprovalAlert(ctx) {
   await enablePlanRuntime(ctx)
-  ctx.model.setHandler(({ role, prompt, toolResults }) => {
-    if (role === 'topic') {
-      if (toolResults.length > 0) return text('Approval request finished.')
-      if (prompt.includes('Request the sandbox escalation')) {
-        return tool('bash', {
-          command: 'echo plan-approval-alert',
-          description: 'Request a sandbox escalation the probe holds pending',
-          sandbox_permissions: 'danger-full-access',
-          justification: 'The plan approval-alert scenario needs a real host approval request.',
-        })
-      }
-      return text('Topic acknowledged.')
+  ctx.model.setHandler(planScriptedHandler(({ prompt, toolResults }) => {
+    if (toolResults.length > 0) return text('Approval request finished.')
+    if (prompt.includes('Request the sandbox escalation')) {
+      return tool('bash', {
+        command: 'echo plan-approval-alert',
+        description: 'Request a sandbox escalation the probe holds pending',
+        sandbox_permissions: 'danger-full-access',
+        justification: 'The plan approval-alert scenario needs a real host approval request.',
+      })
     }
-    if (toolResults.length > 0) return text('Step complete.')
-    if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
-    return text('No scripted step matched this prompt.')
-  })
-
-  const master = await ctx.client.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
-  await ctx.promptForTool(master.sessionId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
-
-  const imported = await probe(ctx, 'import-plan', { draft: runtimePlanDraft() })
+    return text('Topic acknowledged.')
+  }))
+  const prepared = await preparePlanDispatch(ctx)
+  const { imported, dispatched, topicId, sessionId } = prepared
   ctx.check('the plan was imported', imported.planId !== null, JSON.stringify(imported.issues))
-  await probe(ctx, 'approve-plan', { planId: imported.planId })
-  const round = await probe(ctx, 'run-round')
-  const dispatched = round.dispatched?.[0]
-  ctx.check('the round dispatched the task', dispatched?.taskId === 'T1', JSON.stringify(round))
-  const topicId = dispatched.topicId
-  const sessionId = dispatched.sessionId
-  await ctx.waitUntil('the topic brief turn', () =>
-    ctx.model.calls.find((call) => call.sessionId === sessionId && call.role === 'topic'))
-  await ctx.client.waitIdle(sessionId, {})
+  ctx.check('the round dispatched the task', dispatched?.taskId === 'T1', JSON.stringify(prepared.round))
   const progress = await probe(ctx, 'report', {
     caller: { topicId, sessionId },
     report: { kind: 'progress', taskId: 'T1', planRev: 1, body: 'working on the task' },

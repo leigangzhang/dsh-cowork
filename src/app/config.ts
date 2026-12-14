@@ -328,6 +328,23 @@ function normalizeMergeConfig(merge: Partial<MergeConfig> | null | undefined): M
   return { lockWaitMs: merge?.lockWaitMs ?? defaults.merge.lockWaitMs }
 }
 
+/** The top-level scalar settings, filled from the single defaults table. */
+function normalizeScalarConfig(
+  config: Partial<Config>,
+): Pick<Config, 'repoPath' | 'promptTimeoutMs' | 'storeRelativePath' | 'worktreeRelativePath'
+  | 'enableDevRoutes' | 'superAgent' | 'idleAfterMs' | 'resolveAfterMs'> {
+  return {
+    repoPath: config.repoPath ?? defaults.repoPath,
+    promptTimeoutMs: config.promptTimeoutMs ?? defaults.promptTimeoutMs,
+    storeRelativePath: config.storeRelativePath ?? defaults.storeRelativePath,
+    worktreeRelativePath: config.worktreeRelativePath ?? defaults.worktreeRelativePath,
+    enableDevRoutes: config.enableDevRoutes ?? defaults.enableDevRoutes,
+    superAgent: config.superAgent ?? defaults.superAgent,
+    idleAfterMs: config.idleAfterMs ?? defaults.idleAfterMs,
+    resolveAfterMs: config.resolveAfterMs ?? defaults.resolveAfterMs,
+  }
+}
+
 /**
  * Fill every omitted configuration field from {@link CONFIG_DEFAULTS}.
  *
@@ -346,14 +363,7 @@ export function normalizeConfig(
   },
 ): Config {
   return {
-    repoPath: config.repoPath ?? defaults.repoPath,
-    promptTimeoutMs: config.promptTimeoutMs ?? defaults.promptTimeoutMs,
-    storeRelativePath: config.storeRelativePath ?? defaults.storeRelativePath,
-    worktreeRelativePath: config.worktreeRelativePath ?? defaults.worktreeRelativePath,
-    enableDevRoutes: config.enableDevRoutes ?? defaults.enableDevRoutes,
-    superAgent: config.superAgent ?? defaults.superAgent,
-    idleAfterMs: config.idleAfterMs ?? defaults.idleAfterMs,
-    resolveAfterMs: config.resolveAfterMs ?? defaults.resolveAfterMs,
+    ...normalizeScalarConfig(config),
     routing: {
       enabled: config.routing?.enabled ?? defaults.routing.enabled,
       provider: config.routing?.provider ?? defaults.routing.provider,

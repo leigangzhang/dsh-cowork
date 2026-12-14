@@ -5,6 +5,8 @@
  * it takes the host file-lock primitive as a port so it stays pure. This
  * adapter supplies the installed `withFileLock`, the shared text reader, and
  * the state directory mode, and is the one import the tool and merge host use.
+ * Its exports carry the `Host` prefix so the audit can tell the adapter apart
+ * from the domain functions it wraps.
  */
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { DIR_MODE, readTextIfPresent } from '../store/atomic-json.js'
@@ -26,12 +28,12 @@ const HOST_LOCK: MergeLockHost = {
 }
 
 /** Create one repository's holdable merge lease over the installed host lock. */
-export function createMergeLease(repoPath: string): MergeLease {
+export function createHostMergeLease(repoPath: string): MergeLease {
   return createDomainMergeLease(repoPath, HOST_LOCK)
 }
 
 /** Run one whole merge under the installed host merge lock. */
-export function withMergeLock<T>(
+export function withHostMergeLock<T>(
   repoPath: string,
   waitMs: number,
   operation: () => Promise<T>,

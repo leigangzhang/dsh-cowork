@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import '../support/ts-hook.mjs'
 
-const { createMergeLease, withMergeLock } = await import('../../src/platform/plan-merge-lock.ts')
+const {
+  createHostMergeLease: createMergeLease,
+  withHostMergeLock: withMergeLock,
+} = await import('../../src/platform/plan-merge-lock.ts')
 const { createMergeLease: createDomainLease } = await import('../../src/domains/isolation/merge-lock.ts')
 
 async function repo(t) {

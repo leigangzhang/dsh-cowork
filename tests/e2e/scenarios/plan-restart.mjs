@@ -9,35 +9,25 @@
  * projection and its branch mapping remain intact.
  */
 import { readGitHead } from '../support/fixture.mjs'
-import { enablePlanRuntime, probe, runtimePlanDraft, waitForPlanRuntime } from '../support/plan-probe.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import {
+  enablePlanRuntime,
+  planScriptedHandler,
+  preparePlanDispatch,
+  probe,
+  waitForPlanRuntime,
+} from '../support/plan-probe.mjs'
+import { text } from '../support/scripted-model.mjs'
 
 export const planRestartId = 'plan-restart'
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runPlanRestart(ctx) {
   await enablePlanRuntime(ctx)
-  ctx.model.setHandler(({ role, prompt, toolResults }) => {
-    if (role === 'topic') return text('Topic acknowledged.')
-    if (toolResults.length > 0) return text('Step complete.')
-    if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
-    return text('No scripted step matched this prompt.')
-  })
-
-  const master = await ctx.client.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
-  await ctx.promptForTool(master.sessionId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
-
-  const imported = await probe(ctx, 'import-plan', { draft: runtimePlanDraft() })
-  ctx.check('the plan was imported', imported.planId !== null, JSON.stringify(imported.issues))
-  await probe(ctx, 'approve-plan', { planId: imported.planId })
-  const round = await probe(ctx, 'run-round')
-  const dispatched = round.dispatched?.[0]
-  ctx.check('the round dispatched the task', dispatched?.taskId === 'T1', JSON.stringify(round))
-  const topicId = dispatched.topicId
-  const sessionId = dispatched.sessionId
-  await ctx.waitUntil('the topic brief turn', () =>
-    ctx.model.calls.find((call) => call.sessionId === sessionId && call.role === 'topic'))
-  await ctx.client.waitIdle(sessionId, {})
+  ctx.model.setHandler(planScriptedHandler(() => text('Topic acknowledged.')))
+  const prepared = await preparePlanDispatch(ctx)
+  ctx.check('the plan was imported', prepared.imported.planId !== null, JSON.stringify(prepared.imported.issues))
+  ctx.check('the round dispatched the task', prepared.dispatched?.taskId === 'T1', JSON.stringify(prepared.round))
+  const { topicId, sessionId } = prepared
 
   const progress = await probe(ctx, 'report', {
     caller: { topicId, sessionId },
@@ -75,7 +65,7 @@ export async function runPlanRestart(ctx) {
   const after = await probe(ctx, 'view')
   ctx.check(
     'the plan projection kept the active plan and running task',
-    after.plans.find((plan) => plan.planId === imported.planId)?.status === 'active'
+    after.plans.find((plan) => plan.planId === prepared.imported.planId)?.status === 'active'
       && after.tasks.find((task) => task.taskId === 'T1')?.status === 'running',
     JSON.stringify({ plans: after.plans.map((plan) => plan.status), tasks: after.tasks.map((task) => task.status) }),
   )

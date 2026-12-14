@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { text, tool } from './scripted-model.mjs'
 
 const PROBE_PLUGIN = fileURLToPath(new URL('./plan-probe-plugin.mjs', import.meta.url))
 
@@ -75,6 +76,57 @@ export function runtimePlanDraft() {
       },
     }],
   }
+}
+
+/** The scripted master turn shared by the plan scenarios; each one supplies its topic turn. */
+export function planScriptedHandler(topicReply) {
+  return ({ role, prompt, toolResults }) => {
+    if (role === 'topic') return topicReply({ prompt, toolResults })
+    if (toolResults.length > 0) return text('Step complete.')
+    if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
+    return text('No scripted step matched this prompt.')
+  }
+}
+
+/** Create the master session and initialize the project through its real tool. */
+export async function initPlanMaster(ctx) {
+  const master = await ctx.client.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
+  await ctx.promptForTool(master.sessionId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
+  return master.sessionId
+}
+
+/** Import the shared plan draft through the runtime service. */
+export function importPlanDraft(ctx) {
+  return probe(ctx, 'import-plan', { draft: runtimePlanDraft() })
+}
+
+/** Approve one plan through the runtime service. */
+export async function approvePlan(ctx, planId) {
+  await probe(ctx, 'approve-plan', { planId })
+}
+
+/** Wait for the native topic session to finish its brief turn. */
+async function waitTopicBrief(ctx, sessionId) {
+  await ctx.waitUntil('the topic brief turn', () =>
+    ctx.model.calls.find((call) => call.sessionId === sessionId && call.role === 'topic'))
+  await ctx.client.waitIdle(sessionId, {})
+}
+
+/** Run one dispatch round, wait for the new topic brief, and return its facts. */
+export async function dispatchPlanRound(ctx) {
+  const round = await probe(ctx, 'run-round')
+  const dispatched = round.dispatched?.[0]
+  if (dispatched !== undefined) await waitTopicBrief(ctx, dispatched.sessionId)
+  return { round, dispatched, topicId: dispatched?.topicId, sessionId: dispatched?.sessionId }
+}
+
+/** Initialize the master, import and approve the draft, then dispatch and await the topic. */
+export async function preparePlanDispatch(ctx) {
+  await initPlanMaster(ctx)
+  const imported = await importPlanDraft(ctx)
+  await approvePlan(ctx, imported.planId)
+  const dispatchedRound = await dispatchPlanRound(ctx)
+  return { imported, ...dispatchedRound }
 }
 
 /** Give one freshly cloned topic repository the fixture's commit identity. */

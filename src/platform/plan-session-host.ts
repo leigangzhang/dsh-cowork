@@ -298,6 +298,45 @@ function foldToolEvent(
   return next
 }
 
+/** The item id an inbox splice inserted for one host message id, if any. */
+function splicedItemId(event: HostSessionEvent, hostMessageId: string): string | null {
+  const inserted = recordOf(event.data)?.inserted
+  if (!Array.isArray(inserted)) return null
+  let found: string | null = null
+  for (const message of inserted) {
+    const entry = recordOf(message)
+    const source = recordOf(entry?.source)
+    if (typeof entry?.id === 'string' && source?.rpcId === hostMessageId) found = entry.id
+  }
+  return found
+}
+
+/** The message id a `user/message` event consumed, if any. */
+function consumedMessageId(event: HostSessionEvent): string | null {
+  const entry = recordOf(event.data)
+  return typeof entry?.id === 'string' ? entry.id : null
+}
+
+/**
+ * The pending queue item id matching one host message id, or null when the
+ * message was consumed or never queued. Reads the durable splice/user events
+ * because the installed session list exposes no queue.
+ */
+function queuedItemId(events: readonly HostSessionEvent[], hostMessageId: string): string | null {
+  let itemId: string | null = null
+  const consumed = new Set<string>()
+  for (const event of events) {
+    if (event.type === 'agent/inbox/spliced') {
+      const found = splicedItemId(event, hostMessageId)
+      if (found !== null) itemId = found
+    } else if (event.type === 'user/message') {
+      const consumedId = consumedMessageId(event)
+      if (consumedId !== null) consumed.add(consumedId)
+    }
+  }
+  return itemId !== null && !consumed.has(itemId) ? itemId : null
+}
+
 /** One public SessionToolCall row. */
 function publicCall(call: TrackedCall): SessionToolCall {
   return {
@@ -480,24 +519,8 @@ export function createPlanSessionHost(deps: PlanSessionHostDeps): PlanSessionHos
         log(`retract could not read session ${input.sessionId}: ${error instanceof Error ? error.message : String(error)}`)
         return false
       }
-      let itemId: string | null = null
-      const consumed = new Set<string>()
-      for (const event of loaded.events ?? []) {
-        if (event.type === 'agent/inbox/spliced') {
-          const data = recordOf(event.data)
-          const inserted = data?.inserted
-          if (!Array.isArray(inserted)) continue
-          for (const message of inserted) {
-            const entry = recordOf(message)
-            const source = recordOf(entry?.source)
-            if (typeof entry?.id === 'string' && source?.rpcId === input.hostMessageId) itemId = entry.id
-          }
-        } else if (event.type === 'user/message') {
-          const entry = recordOf(event.data)
-          if (typeof entry?.id === 'string') consumed.add(entry.id)
-        }
-      }
-      if (itemId === null || consumed.has(itemId)) return false
+      const itemId = queuedItemId(loaded.events ?? [], input.hostMessageId)
+      if (itemId === null) return false
       try {
         await controller.updateQueue({ sessionId: input.sessionId, itemId, action: { kind: 'remove' } })
         return true

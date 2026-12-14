@@ -9,9 +9,6 @@
  */
 const ROUTE_PATH = '/dsh-cowork/e2e-plan'
 
-export const name = 'cowork-plan-e2e-probe'
-export const inject = ['webServer']
-
 function sendJson(response, status, payload) {
   const body = JSON.stringify(payload)
   response.writeHead(status, {
@@ -90,7 +87,10 @@ async function answer(ctx, request, response, body) {
   }
 }
 
-export function apply(ctx) {
+const plugin = {
+  name: 'cowork-plan-e2e-probe',
+  inject: ['webServer'],
+  apply(ctx) {
   // A pending answerer keeps approval/asked open without touching the approval service.
   ctx.on('approval/request', () => new Promise(() => {}))
   const route = {
@@ -106,3 +106,6 @@ export function apply(ctx) {
   }
   ctx.effect(() => ctx.webServer.register(route), 'cowork-plan-e2e-probe route')
 }
+}
+
+export default plugin

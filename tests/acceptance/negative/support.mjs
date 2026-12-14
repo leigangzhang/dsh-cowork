@@ -296,13 +296,13 @@ const MUTATIONS = {
       },
       {
         file: 'src/domains/isolation/merge-main.ts',
-        from: "  if (source !== undefined && source !== '') {",
-        to: '  if (false) {',
+        from: "  if (source === undefined || source === '') return null",
+        to: '  if (true) return null',
       },
       {
         file: 'src/domains/isolation/merge-main.ts',
-        from: '    if (sourceHead !== expectedHead) {',
-        to: '    if (false) {',
+        from: '  if (sourceHead !== expectedHead) {',
+        to: '  if (false) {',
       },
       {
         file: 'src/domains/isolation/merge-main.ts',
@@ -339,8 +339,8 @@ const MUTATIONS = {
     description: 'The adapter-derived mergeTopicToMain call no longer reads the topic clone, so the reviewed branch is never fetched and the positive merge is refused.',
     sites: [{
       file: 'src/domains/isolation/merge-main.ts',
-      from: "  if (source !== undefined && source !== '') {",
-      to: '  if (false) {',
+      from: "  if (source === undefined || source === '') return null",
+      to: '  if (true) return null',
     }],
   },
   'doc-suggestion-stale': {

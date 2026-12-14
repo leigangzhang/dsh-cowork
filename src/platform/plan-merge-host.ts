@@ -26,7 +26,7 @@ import type { PlanStore } from '../domains/plan/plan-store.js'
 import type { Projection } from '../domains/plan/plan-projection.js'
 import { mergePermit, type MergeRequest } from '../domains/plan/merge-permit.js'
 import { mergeTopicToMain } from '../domains/isolation/merge-main.js'
-import { createMergeLease } from './plan-merge-lock.js'
+import { createHostMergeLease } from './plan-merge-lock.js'
 import { nodeGitRunner, type GitRunner } from '../domains/isolation/checkout.js'
 import type { PlanTaskBranches } from './plan-topics.js'
 
@@ -155,7 +155,7 @@ export interface PlanMergeHostDeps {
  * checked against the state at merge time.
  */
 export function createPlanMergeHost(deps: PlanMergeHostDeps): MergeHost {
-  const lease = createMergeLease(deps.repoPath)
+  const lease = createHostMergeLease(deps.repoPath)
   const requiredGates = deps.requiredGates ?? []
   const runGit = deps.runGit ?? nodeGitRunner
 

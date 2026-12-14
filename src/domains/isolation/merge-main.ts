@@ -120,76 +120,70 @@ async function abortMerge(input: MergeMainInput, stage: string): Promise<void> {
   }
 }
 
-/**
- * Merge `branch` into the checked-out `main` only when its head is still
- * `expectedHead`.
- *
- * Refusals: the repository is not on `main`, a merge is already in progress,
- * the work tree is dirty (ignoring `.dsh-cowork/`), the branch is missing, or
- * it no longer points at `expectedHead` (checked in the topic clone first when
- * `sourcePath` is given). A conflict is aborted and reported as paths, leaving
- * `main` and the branch untouched. Every other git failure throws
- * {@link MergeMainError}.
- */
-export async function mergeTopicToMain(input: MergeMainInput): Promise<MergeMainOutcome> {
-  const { branch, expectedHead } = input
-  if (!BRANCH_PATTERN.test(branch) || !COMMIT_PATTERN.test(expectedHead)) {
-    throw new MergeMainError(MERGE_MAIN_ERROR.invalidInput, 'merge needs a safe branch name and a full commit id', { branch, expectedHead })
-  }
-
+/** Why the repository cannot take the merge right now, or null when it is ready. */
+async function checkoutRefusal(input: MergeMainInput): Promise<string | null> {
   const current = await git(input, ['rev-parse', '--abbrev-ref', 'HEAD'])
   if (current.code !== 0) {
     throw new MergeMainError(MERGE_MAIN_ERROR.gitFailed, `cannot read the current branch: ${describe(current)}`, { stage: 'branch' })
   }
   const currentBranch = current.stdout.trim()
   if (currentBranch !== MERGE_TARGET_BRANCH) {
-    return { status: 'refused', reason: `the repository is checked out on ${currentBranch === 'HEAD' ? 'a detached HEAD' : currentBranch}, not on ${MERGE_TARGET_BRANCH}` }
+    return `the repository is checked out on ${currentBranch === 'HEAD' ? 'a detached HEAD' : currentBranch}, not on ${MERGE_TARGET_BRANCH}`
   }
-
   if (await hasMergeHead(input)) {
-    return { status: 'refused', reason: 'a merge is already in progress (MERGE_HEAD exists); finish or abort it before merging' }
+    return 'a merge is already in progress (MERGE_HEAD exists); finish or abort it before merging'
   }
-
   const status = await git(input, ['status', '--porcelain', '--', '.', `:(exclude)${PROJECT_STATE_PATHS}`])
   if (status.code !== 0) {
     throw new MergeMainError(MERGE_MAIN_ERROR.gitFailed, `cannot read the work tree state: ${describe(status)}`, { stage: 'status' })
   }
   if (status.stdout.trim() !== '') {
-    return { status: 'refused', reason: 'the work tree has uncommitted changes; commit or discard them before merging' }
+    return 'the work tree has uncommitted changes; commit or discard them before merging'
   }
+  return null
+}
 
+/** Why the topic clone cannot supply the reviewed head, or null after it is fetched. */
+async function sourceRefusal(input: MergeMainInput, branch: string, expectedHead: string): Promise<string | null> {
   const source = input.sourcePath
-  if (source !== undefined && source !== '') {
-    const sourceRef = await git(input, ['rev-parse', '--verify', `refs/heads/${branch}`], source)
-    if (sourceRef.code !== 0) {
-      return { status: 'refused', reason: `the topic branch ${branch} does not exist in the topic clone ${source}` }
-    }
-    const sourceHead = sourceRef.stdout.trim()
-    if (sourceHead !== expectedHead) {
-      return { status: 'refused', reason: `the topic branch ${branch} moved: expected ${expectedHead}, found ${sourceHead}` }
-    }
-    // Import the reviewed commits before the main repository's own ref is
-    // checked; the fetch is a plain ref update, so it never touches `main`.
-    const fetched = await git(input, ['fetch', source, `+refs/heads/${branch}:refs/heads/${branch}`])
-    if (fetched.code !== 0) {
-      throw new MergeMainError(
-        MERGE_MAIN_ERROR.gitFailed,
-        `cannot fetch ${branch} from ${source}: ${describe(fetched)}`,
-        { stage: 'fetch', exitCode: fetched.code },
-      )
-    }
+  if (source === undefined || source === '') return null
+  const sourceRef = await git(input, ['rev-parse', '--verify', `refs/heads/${branch}`], source)
+  if (sourceRef.code !== 0) {
+    return `the topic branch ${branch} does not exist in the topic clone ${source}`
   }
+  const sourceHead = sourceRef.stdout.trim()
+  if (sourceHead !== expectedHead) {
+    return `the topic branch ${branch} moved: expected ${expectedHead}, found ${sourceHead}`
+  }
+  // Import the reviewed commits before the main repository's own ref is
+  // checked; the fetch is a plain ref update, so it never touches `main`.
+  const fetched = await git(input, ['fetch', source, `+refs/heads/${branch}:refs/heads/${branch}`])
+  if (fetched.code !== 0) {
+    throw new MergeMainError(
+      MERGE_MAIN_ERROR.gitFailed,
+      `cannot fetch ${branch} from ${source}: ${describe(fetched)}`,
+      { stage: 'fetch', exitCode: fetched.code },
+    )
+  }
+  return null
+}
 
+/** Why the repository branch does not point at the reviewed head, or null. */
+async function branchHeadRefusal(input: MergeMainInput, branch: string, expectedHead: string): Promise<string | null> {
   const ref = `refs/heads/${branch}`
   const branchHead = await git(input, ['rev-parse', '--verify', ref])
   if (branchHead.code !== 0) {
-    return { status: 'refused', reason: `the topic branch ${branch} does not exist in the repository` }
+    return `the topic branch ${branch} does not exist in the repository`
   }
   const head = branchHead.stdout.trim()
   if (head !== expectedHead) {
-    return { status: 'refused', reason: `the topic branch ${branch} moved: expected ${expectedHead}, found ${head}` }
+    return `the topic branch ${branch} moved: expected ${expectedHead}, found ${head}`
   }
+  return null
+}
 
+/** Run the merge and classify its success, conflict or non-conflict failure. */
+async function mergeAndClassify(input: MergeMainInput, branch: string): Promise<MergeMainOutcome> {
   const text = input.message !== undefined && input.message.trim() !== ''
     ? input.message
     : `cowork: merge ${branch}`
@@ -209,4 +203,29 @@ export async function mergeTopicToMain(input: MergeMainInput): Promise<MergeMain
   }
   if (await hasMergeHead(input)) await abortMerge(input, 'merge')
   throw new MergeMainError(MERGE_MAIN_ERROR.gitFailed, `git merge --no-ff ${branch} failed: ${describe(merged)}`, { stage: 'merge', exitCode: merged.code })
+}
+
+/**
+ * Merge `branch` into the checked-out `main` only when its head is still
+ * `expectedHead`.
+ *
+ * Refusals: the repository is not on `main`, a merge is already in progress,
+ * the work tree is dirty (ignoring `.dsh-cowork/`), the branch is missing, or
+ * it no longer points at `expectedHead` (checked in the topic clone first when
+ * `sourcePath` is given). A conflict is aborted and reported as paths, leaving
+ * `main` and the branch untouched. Every other git failure throws
+ * {@link MergeMainError}.
+ */
+export async function mergeTopicToMain(input: MergeMainInput): Promise<MergeMainOutcome> {
+  const { branch, expectedHead } = input
+  if (!BRANCH_PATTERN.test(branch) || !COMMIT_PATTERN.test(expectedHead)) {
+    throw new MergeMainError(MERGE_MAIN_ERROR.invalidInput, 'merge needs a safe branch name and a full commit id', { branch, expectedHead })
+  }
+  const checkout = await checkoutRefusal(input)
+  if (checkout !== null) return { status: 'refused', reason: checkout }
+  const source = await sourceRefusal(input, branch, expectedHead)
+  if (source !== null) return { status: 'refused', reason: source }
+  const branchHead = await branchHeadRefusal(input, branch, expectedHead)
+  if (branchHead !== null) return { status: 'refused', reason: branchHead }
+  return mergeAndClassify(input, branch)
 }

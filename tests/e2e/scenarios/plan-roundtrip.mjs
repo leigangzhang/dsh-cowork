@@ -11,42 +11,38 @@
  */
 import { join } from 'node:path'
 import { commitFile, readGitHead } from '../support/fixture.mjs'
-import { configureCloneIdentity, enablePlanRuntime, probe, runtimePlanDraft } from '../support/plan-probe.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import {
+  approvePlan,
+  configureCloneIdentity,
+  dispatchPlanRound,
+  enablePlanRuntime,
+  importPlanDraft,
+  initPlanMaster,
+  planScriptedHandler,
+  probe,
+} from '../support/plan-probe.mjs'
+import { text } from '../support/scripted-model.mjs'
 
 export const planRoundtripId = 'plan-roundtrip'
 
 /** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
 export async function runPlanRoundtrip(ctx) {
   await enablePlanRuntime(ctx)
-  ctx.model.setHandler(({ role, prompt, toolResults }) => {
-    if (role === 'topic') return text('Topic acknowledged.')
-    if (toolResults.length > 0) return text('Step complete.')
-    if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
-    return text('No scripted step matched this prompt.')
-  })
+  ctx.model.setHandler(planScriptedHandler(() => text('Topic acknowledged.')))
+  await initPlanMaster(ctx)
 
-  const master = await ctx.client.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
-  await ctx.promptForTool(master.sessionId, 'Call cowork_project_init exactly once with no arguments.', 'cowork_project_init')
-
-  const imported = await probe(ctx, 'import-plan', { draft: runtimePlanDraft() })
+  const imported = await importPlanDraft(ctx)
   ctx.check('the plan was imported', imported.planId !== null, JSON.stringify(imported.issues))
-  await probe(ctx, 'approve-plan', { planId: imported.planId })
+  await approvePlan(ctx, imported.planId)
   const active = await probe(ctx, 'view')
   ctx.check('the plan is active before dispatch', active.plans[0]?.status === 'active', JSON.stringify(active.plans.map((plan) => plan.status)))
 
-  const round = await probe(ctx, 'run-round')
-  const dispatched = round.dispatched?.[0]
+  const { round, dispatched, topicId, sessionId } = await dispatchPlanRound(ctx)
   ctx.check(
     'the round dispatched one task to a new topic',
     round.dispatched?.length === 1 && dispatched?.route === 'create' && dispatched?.taskId === 'T1',
     JSON.stringify(round),
   )
-  const topicId = dispatched.topicId
-  const sessionId = dispatched.sessionId
-  await ctx.waitUntil('the topic brief turn', () =>
-    ctx.model.calls.find((call) => call.sessionId === sessionId && call.role === 'topic'))
-  await ctx.client.waitIdle(sessionId, {})
 
   const clone = join(ctx.fixture.path, '.dsh-cowork', 'topics', topicId)
   configureCloneIdentity(clone)
