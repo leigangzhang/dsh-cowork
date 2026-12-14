@@ -87,6 +87,31 @@ export const M10_ERROR_CODES = {
   checkoutHeadMismatch: 'checkout/head-mismatch',
 } as const
 
+/**
+ * Wire codes introduced by the V0.7 plan-layer tools (L8). They stay in their
+ * own table so the frozen M10 list is untouched.
+ */
+export const PLAN_TOOL_ERROR_CODES = {
+  /** The plan runtime is not mounted (superAgent off or host timer missing). */
+  runtimeUnavailable: 'plan/runtime-unavailable',
+  /** A required argument is missing or has the wrong shape. */
+  invalidArgs: 'tool/invalid-args',
+  /** The task named by a message or report is not in the plan snapshot. */
+  taskNotFound: 'plan/task-not-found',
+  /** The task accepts no report in its current state. */
+  taskNotActive: 'plan/task-not-active',
+  /** The reporting topic has no active assignment for the task. */
+  taskNotAssigned: 'plan/task-not-assigned',
+  /** The report body is over the protocol limit. */
+  taskBodyTooLong: 'plan/task-body-too-long',
+  /** A done report arrived without a handoff. */
+  taskMissingHandoff: 'plan/task-missing-handoff',
+  /** The master messaged a task that has no live topic session. */
+  noLiveSession: 'plan/no-live-session',
+  /** The host refused the message delivery. */
+  messageFailed: 'plan/message-failed',
+} as const
+
 /** The one failure envelope every tool returns instead of throwing. */
 export interface ToolFailure {
   ok: false

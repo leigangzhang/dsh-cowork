@@ -20,7 +20,7 @@ import { join } from 'node:path'
  * is refused.
  */
 import { makeSeedProject, makeTopicFixture, withRepo } from '../support/inbox-fixtures.mjs'
-import { BUSINESS_TOOL_ORDER } from '../support/public-surface.mjs'
+import { LEGACY_TOOL_ORDER } from '../support/public-surface.mjs'
 
 const { registerCoworkTools } = await import('../../src/app/tools.ts')
 const { ProjectStore } = await import('../../src/store/project-store.ts')
@@ -143,10 +143,10 @@ const inboxEvents = (count) =>
     summary: `inbox ${index}`,
   }))
 
-test('the assembly registers the twenty-nine tools in the documented order', () => {
+test('the assembly registers the twenty-nine legacy tools in the documented order when superAgent is off', () => {
   const host = fakeHost()
   registerCoworkTools(host, fakeDeps())
-  assert.deepEqual([...host.registry.keys()], BUSINESS_TOOL_ORDER)
+  assert.deepEqual([...host.registry.keys()], LEGACY_TOOL_ORDER)
 })
 
 test('project_status bounds 60 topics, counts flags, and truncates a long digest', async () => {
