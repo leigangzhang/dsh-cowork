@@ -58,6 +58,7 @@ import {
   DEFAULT_RUN_PARAMS,
   ROLES,
   ROUTER_EFFORTS,
+  type Assignment,
   type DomainEvent,
   type NewDomainEvent,
   type Plan,
@@ -363,19 +364,30 @@ export function createRunParamsCommand(deps: RunParamsDeps): RunParamsCommand {
       if (fields.length === 0) continue
       const names = fields.map((field) => RUN_PARAM_FIELD_NAMES[field]).join('、')
       for (const assignment of snapshot.assignments.values()) {
-        if (assignment.state === 'released' || assignment.sessionId === null || sent.has(assignment.sessionId)) continue
-        if (snapshot.tasks.get(assignment.taskId)?.planId !== planId) continue
-        sent.add(assignment.sessionId)
-        try {
-          await ports.sessions.prompt({
-            sessionId: assignment.sessionId,
-            mode: 'queue',
-            text: `【运行参数】${assignment.taskId}：${names} 已改，从下一回合起按新值执行。`,
-          })
-        } catch (error) {
-          deps.log?.(`运行参数补发失败 ${assignment.sessionId}：${error instanceof Error ? error.message : String(error)}`)
-        }
+        await notifyAssignment(snapshot, assignment, planId, names, sent)
       }
+    }
+  }
+
+  /** 一个 assignment 至多发一条补发；失败只记注入的 log，不回滚事件。 */
+  async function notifyAssignment(
+    snapshot: Awaited<ReturnType<PlanStore['snapshot']>>,
+    assignment: Assignment,
+    planId: PlanId,
+    names: string,
+    sent: Set<string>,
+  ): Promise<void> {
+    if (assignment.state === 'released' || assignment.sessionId === null || sent.has(assignment.sessionId)) return
+    if (snapshot.tasks.get(assignment.taskId)?.planId !== planId) return
+    sent.add(assignment.sessionId)
+    try {
+      await ports.sessions.prompt({
+        sessionId: assignment.sessionId,
+        mode: 'queue',
+        text: `【运行参数】${assignment.taskId}：${names} 已改，从下一回合起按新值执行。`,
+      })
+    } catch (error) {
+      deps.log?.(`运行参数补发失败 ${assignment.sessionId}：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 }

@@ -57,17 +57,6 @@ export interface RouterInput {
   }
 }
 
-export type RouteReason =
-  | 'feature_affinity'
-  | 'profile_match'
-  | 'no_match'
-  | 'ambiguous'
-  | 'candidate_busy'
-  | 'candidate_conflict'
-  | 'candidate_full'
-  | 'context_full'
-  | 'no_session'
-
 export type RouteDecision =
   | { readonly kind: 'reuse'; readonly topicId: TopicId; readonly sessionId: SessionId; readonly reason: 'feature_affinity' | 'profile_match' }
   | {

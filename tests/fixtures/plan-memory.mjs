@@ -218,6 +218,7 @@ export class MemoryMergeHost                      {
     if (this.holder === taskId) this.holder = null
   }
 
+  // fallow-ignore-next-line unused-class-member -- the fixture implements MergeHost and tests call it through the interface; fallow cannot see the cross-.mjs dispatch
   async merge(input                                                   )
 
     {
