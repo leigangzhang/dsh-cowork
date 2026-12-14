@@ -89,6 +89,23 @@ lab 在 2026-12-06 记录的是 12 条，来自同一类链。今天的 13 条�
 - **`npm audit fix` 升级传递依赖。** 那是锁文件漂移，不是 Excalidraw 升级；`nanoid` 的修复跨大版本，audit 给的建议是降级到 `0.17.6` 或 semver-major 变更，不能作为 L2b。
 - **在 L2b 里先加 `mermaid-to-excalidraw@3.6.0` 来「清掉告警」。** 3.6.0 不会移除 `0.18.1` 内嵌的 `2.2.2`，告警仍在；它属于 L12b 的功能依赖，不是告警修复。
 
+### 6. L7 实现决定（2026-12-14）
+
+L7 的宿主事实以本机安装的 `@deepseek-ai/dsh` `0.2.1-rc.2` 为准（`@deepseek-ai/dsh-api-session-controller` 同版本）；本记录第 2 节探针读的是 `dsh-v0.2.2-rc.2` 源码，两处不同的地方在下面逐条写明。测试与落点见 `src/platform/plan-*.ts` 与 `tests/platform/plan-*.test.mjs`。
+
+- **会话端口字段收窄。** 安装的 `sessionController.list()` 行只有 `sessionId`、`running`、`agentAvailable`、`updatedAt`、`formatStatus`、`blank`、cwd/header 字段与 `projections`，没有会话状态或待消费队列；`queuedMessageIds` 因此恒为 `[]`。队列字段只在 `0.2.2` 源码里出现，本机没有可读接口。`retract` 仍能从 `sessionQuery.load` 的 `agent/inbox/spliced`、`user/message` 事件找出 `hostMessageId` 对应的 itemId，再调安装的 `updateQueue({ action: { kind: 'remove' } })`；它不依赖列表行。
+- **token 与上下文来源。** `totalTokens` 是 `tokenUsage` 投影四个桶 `uncachedInputTokens`、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens` 之和（负数按 0 计，缺投影为 `null`）。`contextTokens`/`contextWindow` 取 `contextPressure` 投影的 `projectedTokens ?? pressureTokens` 与 `contextWindow`；没有投影时为 `null`，不从消息长度估算。
+- **审批只活在进程内。** `approval/asked` / `approval/decided` 由 `session/event` fold 进内存表；重启后表为空，重启前的孤儿 `approval/asked` 不算挂起，也不会在唤醒宽限 tick 里变成告警。`pendingApproval.command` 用事件里的 `callId` 回查已折叠的 `tool/call`。安装的宿主没有「决定挂起审批」的公开接口（审批决定的入口是 `approval/request` waterfall），所以适配器不实现可选的 `decideApproval`：`reconcile` 对 `approval_pending` 只写 `kind: 'alert'` 条目，收件箱的 `allow_once`/`reject` 动作按 `illegal_state` 拒绝。这是本步保留的缺口，等宿主导出决定接口或 L10 定义别的转交方式。
+- **定时与唤醒。** 周期 tick 用宿主 `ctx.interval`（通过 `ctx.get('timer')` 读取，插件不把 `timer` 写进 inject；宿主没有 timer 时记 warning 且不挂载任何东西）。需要 master 判断的定时用安装的 `schedule` 形状：`create(sessionId, { title, prompt, at })` 返回带 `id` 的行，`delete({ sessionId, id })` 取消；没有 schedule 服务时调度调用抛错，不伪造成功。最后一次 tick 写入计划 `KvStore` 的 `plan.lastTickAt`，不依赖宿主 `storageDomain`，因此重启后第一个 tick 由 `watchdogTickMode` 判为唤醒宽限 dry-run。
+- **计划主题与分支落计划 KV。** `plan.topics` 存主题画像，`plan.taskBranches` 存 `taskId → { topicId, path, branch }`；旧项目索引在 L14 迁移前不参与新主题目录。结构化打分权重沿用冻结的 3/3/2/2（ownedPaths、aliases、title、scope）；`TopicProfile` 没有 digest 与时间戳字段，那两项没有输入。
+- **master 与会话事件仍读旧项目索引。** 计划层没有自己的 master 记录，`createProjectMasterResolver` 从旧 `ProjectStore` 索引的 `masterSessionId` 取值；索引缺失或不可读时记日志并返回 `null`，不当作启动失败。`runRound` 在没有 master 时拒绝派发；L14 迁走旧索引后再改这个来源。
+- **projectId 生成。** 计划运行时用 `plan-<sha256(repoPath) 前 12 位十六进制>` 作为 `ProjectId`，与旧项目索引里的 projectId 无关；同一仓库路径稳定，避免依赖尚未迁移的旧索引，也把计划事件与旧索引的 projectId 区分开。
+- **面板只做发布器。** `plan-publisher.ts` 提供按 projectId 分区的订阅与 SSE 帧格式（事件名 `cowork.plan.events`，只有 `event` 帧带 `id:`）；路由归 L10，本步不在 `webServer` 上注册任何计划路由。
+- **门禁归属。** `merge` 先从事件与快照重建 `MergeRequest`（最新 done 交接的 head/changedPaths/commands，晚于交接的 review verdict，其他 feature 与在途 assignment），再过 `mergePermit`，宿主侧的前置检查在 `mergeTopicToMain` 内保留；`requiredGates` 在 L8 声明契约门禁前固定为空数组，因此当前只校验交接里带出的命令结果，没有强制门禁清单。
+- **合并取的是主题克隆。** 主题提交在 `.dsh-cowork/topics/<topicId>` 的 `cowork/topic-<topicId>` 分支上，`mergeTopicToMain` 接受 `sourcePath`：先校验克隆分支 HEAD 等于评审 head，再 `git fetch` 该分支到主仓库，最后检查 main 已检出、工作树干净、无 `MERGE_HEAD`、主仓库分支 HEAD 未移动，然后 `git merge --no-ff`；冲突 abort 并返回路径，非冲突 git 失败抛稳定错误码。`MergeHost` 的 `acquire`/`release` 是非阻塞租约，同一 task 重入为真；门禁与评审两层都过才合并，不包装 `cowork_checkout_merge`。
+- **`writtenPaths` 收窄到 fs 工具。** 适配器只从宿主 `tool/result` 的 `meta.diffs` 取写入路径（相对路径与落在 repoPath 内的绝对路径），bash 写入（含重定向与二进制）不可见；`forbid_path` 的检查因此只对 fs 工具可机械判定，规则文案需写明这个边界，`tests/platform/plan-session-host.test.mjs` 固定了 bash 写入不产生 `writtenPaths`。没有采用每次 bash 前后的 worktree diff：它会给每个命令加成本，且在没有 fs 写入时仍拿不到可靠路径。
+- **E2E 驱动方式。** 开关默认关闭；测试在一次性 profile 的 patch 里打开 `superAgent` 并插入一个只监听 loopback 的测试插件，它把 `coworkPlanRuntime` 服务的命令转成 POST，并在 `approval/request` waterfall 上扣住真实审批。产品工具与路由本步一个都不加。
+
 ## Invariant impact
 
 L5 新增 `INV-DOC-1`（建议不覆盖用户改动）、`INV-DOC-2`（批注附件上限与地址校验）、`INV-DOC-3`（统一投递生命周期：`failed` 带 `code` 与 `retryable`，超时落到 `failed(timeout)`），以及旅程 `J-DOC`。三条都只有 domain 层单元证据，真实宿主场景在 L7 / L10 接入并记录 release evidence 之前保持 `unverified`。`INV-COMM-2` 不变：它仍是 `holds`，只覆盖讨论串回复；统一生命周期以 `INV-DOC-3` 表达，避免在没有新 release evidence 时改动一条 `holds` 不变量。L7 会改变合并实现，届时 `invariant-delta` 必须写明 `INV-SAFE-1`、`INV-FLOW-1` 由哪条检查保持或由哪条新不变量取代，写清之前不改合并实现。

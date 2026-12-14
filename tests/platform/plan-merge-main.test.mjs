@@ -232,7 +232,7 @@ test('a conflicting merge is aborted, reports its paths and leaves main unchange
   const outcome = await mergeTopicToMain({ repoPath: dir, branch, expectedHead: head, runGit: nodeGitRunner })
   assert.deepEqual(outcome, { status: 'conflict', conflicts: ['app.ts'] })
   assert.equal(git(dir, ['rev-parse', 'main']), before)
-  assert.equal(existsSync(join(dir, '.git', 'MERGE_HEAD')), false)
+  assert.equal(existsSync(join(dir, '.git', 'MERGE_HEAD')), false, 'a conflicting merge must not leave MERGE_HEAD behind')
 })
 
 test('unsafe input is rejected before git runs', async () => {

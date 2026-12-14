@@ -2027,6 +2027,90 @@
         "passed": true,
         "evidence": "tests/acceptance/negative/attachment-store-limits.test.mjs exited 0 and printed the fragment"
       }
+    },
+    {
+      "id": "plan-merge-permitted",
+      "invariant": "INV-FLOW-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/plan-merge-host.test.mjs#a permitted merge holds the lease, lands a merge commit and releases the lock",
+        "tests/platform/plan-merge-host.test.mjs#a conflicting merge reports its paths and leaves main unchanged"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "refused",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/plan-merge-permitted.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "plan-merge-permit",
+      "invariant": "INV-FLOW-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/plan-merge-host.test.mjs#the adapter refuses a request the host permit rejects or a moved handoff head"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "review_missing",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/plan-merge-permit.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "plan-merge-clone-fetch",
+      "invariant": "INV-FLOW-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/plan-merge-main.test.mjs#a topic clone branch is fetched into the repository and merged at its reviewed head",
+        "tests/platform/plan-merge-main.test.mjs#a topic clone whose branch moved or is missing is refused before any fetch"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "does not exist in the repository",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/plan-merge-clone-fetch.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "plan-merge-expected-head",
+      "invariant": "INV-SAFE-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/plan-merge-main.test.mjs#the target must be main: another branch and a detached head are refused before any write",
+        "tests/platform/plan-merge-main.test.mjs#a dirty work tree, an in-progress merge, a missing branch and a moved head are refused",
+        "tests/platform/plan-merge-main.test.mjs#a topic clone whose branch moved or is missing is refused before any fetch"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "refused",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/plan-merge-expected-head.test.mjs exited 0 and printed the fragment"
+      }
+    },
+    {
+      "id": "plan-merge-conflict-abort",
+      "invariant": "INV-SAFE-1",
+      "lane": "unit",
+      "env": "unit-integration",
+      "status": "passing",
+      "evidence": [
+        "tests/platform/plan-merge-main.test.mjs#a conflicting merge is aborted, reports its paths and leaves main unchanged"
+      ],
+      "negativeControl": {
+        "kind": "mutation",
+        "expectedFailure": "MERGE_HEAD",
+        "passed": true,
+        "evidence": "tests/acceptance/negative/plan-merge-conflict-abort.test.mjs exited 0 and printed the fragment"
+      }
     }
   ],
   "reproductions": [

@@ -142,6 +142,9 @@ test('a shell call and its result fold into one recent tool call with output, ex
   emit('s1', resultEvent('outside', 'ignored'))
   emit('s1', { type: 'tool/result', time: 1_700_000_002_000, data: { message: { content: [] } } })
   emit('s1', resultEvent('c1', `tail-${'x'.repeat(700)}[exit code: 2]`))
+  // bash has no fs diff metadata: a shell command that wrote a file is invisible here.
+  emit('s1', callEvent('c7', 'bash', { command: 'echo hi > src/a.ts' }, 1_700_000_004_000))
+  emit('s1', resultEvent('c7', 'wrote src/a.ts\n[exit code: 0]', undefined, 1_700_000_005_000))
   emit('s1', { type: 'tool/call', time: 1_700_000_000_000, data: { name: 'bash' } })
   emit('s1', { type: 'tool/call', time: 1_700_000_000_000, data: null })
   emit('s1', callEvent('c4', 'bash', { command: 42 }))
@@ -161,6 +164,8 @@ test('a shell call and its result fold into one recent tool call with output, ex
   const writes = calls.filter((call) => call.tool === 'write')
   assert.deepEqual(writes[0].writtenPaths, ['src/a.ts', 'src/c.ts'])
   assert.deepEqual(writes[1].writtenPaths, ['src/d.ts'])
+  // forbid_path is narrowed to fs tools: bash writes carry no writtenPaths.
+  assert.deepEqual(calls.find((call) => call.command === 'echo hi > src/a.ts')?.writtenPaths, [])
   assert.equal((await host.recentToolCalls('s1', 0)).length, 0)
   assert.equal((await host.recentToolCalls('s1', 2)).length, 2)
   detach()
