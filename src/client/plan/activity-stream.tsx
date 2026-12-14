@@ -17,6 +17,7 @@ import {
   activityGroups,
   activityRowModel,
   activityTargetRequest,
+  documentTargetTitle,
   filterActivity,
   revokeErrorText,
   sliceActivity,
@@ -72,7 +73,7 @@ export function ActivityStream({ entries, emptyText, sessionId, onRefresh }: Act
       openCoworkPanel(request.tab, request.inboxId)
       return
     }
-    openDocument(request.documentId, request.documentId)
+    openDocument(request.documentId, documentTargetTitle(entry.text, request.documentId))
   }
   const revoke = (entry: ActivityEntry): void => {
     const target = entry.revoke

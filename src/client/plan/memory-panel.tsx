@@ -4,13 +4,14 @@
  * run-params dialog. Decision documents open through the pending document seam
  * until the L12a viewer lands.
  */
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { panelErrorText } from '../error-text.ts'
+import { useClientServices } from '../contracts.ts'
 import { Button } from '../ui/button.tsx'
 import { usePlanResource } from './resource.tsx'
 import { addMemoryPolicy, loadMemoryPanelData } from './plan-data.ts'
 import { openDocument } from './host-actions.ts'
-import { memoryChanges, memoryDecisions, type MemoryDecision } from './memory-model.ts'
+import { memoryChanges, memoryDecisions, openSourceSession, type MemoryDecision } from './memory-model.ts'
 import { topicPanelUtcOffset } from './topic-model.ts'
 import { ProjectMemory } from './project-memory.tsx'
 
@@ -22,7 +23,12 @@ export interface MemoryPanelProps {
 
 /** Render the project-memory tab body. */
 export function MemoryPanel({ sessionId, emptyText, onOpenRunParams }: MemoryPanelProps): ReactElement {
+  const services = useClientServices()
   const resource = usePlanResource(loadMemoryPanelData, sessionId)
+  const [feedback, setFeedback] = useState<string | null>(null)
+  const onOpenMasterSession = (sourceSessionId: string): void => {
+    setFeedback(openSourceSession(services.uiWorkspace, sourceSessionId))
+  }
   const onAddRule = async (text: string): Promise<boolean> => {
     const result = await addMemoryPolicy(sessionId, text)
     if (result.ok) resource.reload()
@@ -62,6 +68,8 @@ export function MemoryPanel({ sessionId, emptyText, onOpenRunParams }: MemoryPan
         onOpenDecision={onOpenDecision}
         onAddRule={onAddRule}
         onOpenRunParams={onOpenRunParams}
+        onOpenMasterSession={onOpenMasterSession}
+        feedback={feedback}
       />
     </section>
   )

@@ -477,7 +477,7 @@ function RunParamsFoot({ saveError, onClose, onSave }: {
 }): ReactElement {
   return (
     <div className="cwl-rp-foot">
-      <p className="cwl-rp-foot-note">保存后写入 .dsh-cowork/config.json，并在项目记忆留一条变更记录。新派发的任务生效，在跑任务只补发变更。</p>
+      <p className="cwl-rp-foot-note">保存后写入事件日志 .dsh-cowork/events.jsonl；只有项目默认的变更会在项目记忆留一条变更记录，计划覆盖不产生变更记录。新派发的任务生效，在跑任务只补发变更。</p>
       <Maybe when={saveError !== null}>
         <p className="cwl-params-error" role="alert">{saveError}</p>
       </Maybe>

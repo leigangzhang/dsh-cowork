@@ -56,10 +56,22 @@ test('issue labels and lookup', () => {
     testId: 'run-params-error-rotation-softTokens',
     text: '上下文轮换超出允许范围',
   })
-  assert.equal(issueFor([{ field: 'rotation.softTokens', code: 'out_of_range' }], ['rotation']), null)
+  assert.deepEqual(issueFor([{ field: 'rotation.softTokens', code: 'out_of_range' }], ['rotation']), {
+    testId: 'run-params-error-rotation-softTokens',
+    text: '上下文轮换超出允许范围',
+  })
+  assert.equal(issueFor([{ field: 'rotationX.softTokens', code: 'out_of_range' }], ['rotation']), null)
   assert.deepEqual(issueFor([{ field: 'blackoutWindows[0]', code: 'invalid' }], ['blackoutWindows']), {
     testId: 'run-params-error-blackoutWindows',
     text: '高峰时段不是有效值',
+  })
+  assert.deepEqual(issueFor([{ field: 'models.planner', code: 'invalid' }], ['models', 'subagentModel', 'router']), {
+    testId: 'run-params-error-models-planner',
+    text: '规划器模型不是有效值',
+  })
+  assert.deepEqual(issueFor([{ field: 'router.effort', code: 'invalid' }], ['models', 'subagentModel', 'router']), {
+    testId: 'run-params-error-router-effort',
+    text: '路由兜底档位不是有效值',
   })
 })
 

@@ -115,6 +115,12 @@ export function activityClock(now: IsoTime): string {
   return now
 }
 
+/** Readable pending-seam title for a document target; falls back to the id when text is empty. */
+export function documentTargetTitle(text: string, documentId: string): string {
+  const trimmed = text.trim()
+  return trimmed === '' ? documentId : trimmed
+}
+
 /** Navigation request for an activity target; unsupported targets and assets stay inert. */
 export function activityTargetRequest(target: StudioTarget | null):
   | { readonly kind: 'tab'; readonly tab: string; readonly inboxId: string | null }

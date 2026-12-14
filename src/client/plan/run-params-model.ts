@@ -86,12 +86,17 @@ function issueTestId(field: string): string {
   return `run-params-error-${field.replace(/\[\d+\]/, '').replaceAll('.', '-')}`
 }
 
+/** Whether one validated field path belongs under a row's field names. */
+function issueMatches(candidate: string, field: string): boolean {
+  return candidate === field || candidate.startsWith(`${field}.`) || candidate.startsWith(`${field}[`)
+}
+
 /** Find the issue matching one of the fields, rendered under its row. */
 export function issueFor(
   issues: readonly RunParamIssue[],
   fields: readonly string[],
 ): { readonly testId: string; readonly text: string } | null {
-  const issue = issues.find((candidate) => fields.some((field) => candidate.field === field || candidate.field.startsWith(`${field}[`)))
+  const issue = issues.find((candidate) => fields.some((field) => issueMatches(candidate.field, field)))
   if (issue === undefined) return null
   return { testId: issueTestId(issue.field), text: issueText(issue) }
 }

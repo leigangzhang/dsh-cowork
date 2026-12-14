@@ -31,6 +31,10 @@ const PROJECT_MEMORY_CSS = `
   padding: 14px 22px; border-left: 1px solid var(--cwk-borderSoft);
   display: flex; flex-direction: column; gap: 10px;
 }
+.cwl-mem-feedback {
+  margin: 0; padding: 8px 10px; border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-accentSoft); color: var(--cwk-ink); font-size: 12px; line-height: 1.5;
+}
 .cwl-mem-section { display: flex; flex-direction: column; gap: 10px; }
 .cwl-mem-section + .cwl-mem-section { margin-top: 10px; }
 .cwl-mem-section-head { display: flex; align-items: center; gap: 10px; margin: 0 0 2px; }

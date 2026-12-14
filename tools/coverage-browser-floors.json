@@ -91,7 +91,7 @@
     },
     "src/client/plan/project-memory.tsx": {
       "lineCoverage": 100,
-      "functionCoverage": 97.06
+      "functionCoverage": 100
     },
     "src/client/plan/resource.tsx": {
       "lineCoverage": 100,

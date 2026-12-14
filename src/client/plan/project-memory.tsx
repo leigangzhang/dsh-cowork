@@ -46,7 +46,8 @@ export interface ProjectMemoryProps {
   readonly onOpenDecision: (decision: MemoryDecision) => void
   readonly onAddRule: (text: string) => Promise<boolean>
   readonly onOpenRunParams: () => void
-  readonly onOpenMasterSession?: () => void
+  readonly onOpenMasterSession?: (sourceSessionId: string) => void
+  readonly feedback?: string | null
 }
 
 /** Render the project-memory page. */
@@ -61,6 +62,7 @@ export function ProjectMemory({
   onAddRule,
   onOpenRunParams,
   onOpenMasterSession,
+  feedback = null,
 }: ProjectMemoryProps): ReactElement {
   const counts = memoryCounts(memory, decisions.length, changes.length)
   const latestRev = latestPoliciesRev(plans)
@@ -118,6 +120,9 @@ export function ProjectMemory({
       </nav>
 
       <div className="cwl-mem-main" ref={mainRef} data-testid="project-memory-main">
+        <Maybe when={feedback !== null}>
+          <p className="cwl-mem-feedback" role="status" data-testid="memory-feedback">{feedback}</p>
+        </Maybe>
         <RulesSection
           memory={memory}
           plans={plans}
@@ -146,7 +151,7 @@ interface RulesSectionProps {
   readonly latestPoliciesRev: number
   readonly utcOffsetMinutes: number
   readonly onOpenRunParams: () => void
-  readonly onOpenMasterSession?: () => void
+  readonly onOpenMasterSession?: (sourceSessionId: string) => void
   readonly onStartAdd: () => void
 }
 
@@ -195,7 +200,7 @@ function RulesSection(props: RulesSectionProps): ReactElement {
 
 function RuleCard({ card, onOpenMasterSession }: {
   readonly card: RuleCardModel
-  readonly onOpenMasterSession?: () => void
+  readonly onOpenMasterSession?: (sourceSessionId: string) => void
 }): ReactElement {
   return (
     <li className="cwl-card cwl-mem-card" data-enforced={card.enforcedAttr} data-testid={card.cardTestId}>
@@ -213,12 +218,14 @@ function RuleCard({ card, onOpenMasterSession }: {
         <Maybe when={card.hasViolations}>
           <span>{card.violationsText}</span>
         </Maybe>
-        <Maybe when={card.showQuoteLink}>
+        <Maybe when={card.showQuoteLink && onOpenMasterSession !== undefined}>
           <Button
             variant="ghost"
             className="cwl-btn cwl-memory-link"
             testId={card.quoteTestId}
-            onClick={() => onOpenMasterSession?.()}
+            onClick={() => {
+              if (card.sourceSessionId !== null) onOpenMasterSession?.(card.sourceSessionId)
+            }}
           >
             在主会话中查看
           </Button>
@@ -399,7 +406,10 @@ function ChangesSection({ changes }: { readonly changes: readonly MemoryChange[]
       aria-labelledby="cwl-mem-changes"
     >
       <header className="cwl-mem-section-head">
-        <h2 className="cwl-mem-h" id="cwl-mem-changes">变更记录</h2>
+        <h2 className="cwl-mem-h" id="cwl-mem-changes">
+          变更记录
+          <span className="cwl-mem-section-note"> · 仅项目默认的运行参数变更</span>
+        </h2>
       </header>
       <Maybe when={!hasChanges}>
         <p className="cwl-mem-empty">还没有变更。</p>

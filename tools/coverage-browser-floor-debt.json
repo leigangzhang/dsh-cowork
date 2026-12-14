@@ -83,15 +83,6 @@
       "exitWhen": "tests/browser/scenarios/plan-panel.mjs clicks a successor dependency chip from T1 (or the fixture seeds a second successor) and re-measures the handler coverage."
     },
     {
-      "file": "src/client/plan/project-memory.tsx",
-      "key": "functionCoverage",
-      "floor": 97.06,
-      "kind": "host-boundary",
-      "scope": "real-host browser lane: the rule quote link handler opens the master session",
-      "reason": "The quote link (RuleCard onClick) renders only for a user-sourced rule that carries a source quote; the seeded browser fixture rules come from the plan/master without a quote, so the handler is never created in the real-host lane; the visual harness covers a quoted rule.",
-      "exitWhen": "tests/browser/fixtures.mjs seeds a user-sourced rule with a source quote, tests/browser/scenarios/topic-memory.mjs clicks the quote link, then re-measure and raise the floor."
-    },
-    {
       "file": "src/client/plan/run-params.tsx",
       "key": "functionCoverage",
       "floor": 64.81,

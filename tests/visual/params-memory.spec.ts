@@ -62,6 +62,8 @@ test('项目记忆：分类计数、规则强制状态、决策、约定、计�
   await expect(page.getByTestId('project-memory-policy-meta-r2')).toContainText('违反 2 次')
   await expect(page.getByTestId('project-memory-policy-meta-r2')).toHaveAttribute('title', /原话：「子代理别用 pro」/)
   await expect(page.getByTestId('project-memory-policy-quote-r2')).toHaveText('在主会话中查看')
+  await page.getByTestId('project-memory-policy-quote-r2').click()
+  await expect(page.getByTestId('memory-feedback')).toHaveText('当前宿主没有提供会话导航服务，无法打开引用来源会话。')
 
   await expect(page.getByTestId('project-memory-runparam-rule-0')).toContainText('09:00–12:00 不开新会话')
   await expect(page.getByTestId('project-memory-runparam-rule-0')).toContainText('来自运行参数')
@@ -86,6 +88,7 @@ test('项目记忆：分类计数、规则强制状态、决策、约定、计�
   await expect(page.getByTestId('project-memory-run-params-0')).toContainText('项目默认运行参数已更新，覆盖 1 项')
   await expect(page.getByTestId('project-memory-run-params-0')).toContainText('项目默认')
   await expect(page.getByTestId('project-memory-run-params-0')).toContainText('运行参数 · 项目默认')
+  await expect(page.getByTestId('project-memory-section-changes')).toContainText('仅项目默认的运行参数变更')
 })
 
 test('项目记忆：分类导航点击定位并保留选中态，决策按钮走 pending seam 不报错', async ({ page }) => {
@@ -132,6 +135,8 @@ test('运行参数弹窗：只从页头图标打开，取消与 Esc 放弃修改
   await openApp(page, { session: 'session-visual-app-runparams-close' })
   await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
   await openRunParams(page)
+  await expect(page.locator('.cwl-rp-foot-note')).toContainText('.dsh-cowork/events.jsonl')
+  await expect(page.locator('.cwl-rp-foot-note')).toContainText('计划覆盖不产生变更记录')
   await expect(page.getByTestId('run-params-maxActiveTopics')).toHaveText('2')
   await page.getByTestId('run-params-lowRiskSelfMerge').click()
   await page.getByTestId('run-params-cancel').click()

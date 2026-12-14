@@ -30,7 +30,16 @@ async function scenarioRunParamsDefaults(page) {
   await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 10_000 })
 }
 
-async function scenarioMemoryPage(page) {
+async function scenarioMemoryPage(page, fixtures) {
+  const memoryRoute = /\/api\/cowork\/memory(\?|$)/
+  await page.route(memoryRoute, async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.rules = body.rules.map((rule) => rule.policy.policyId === 'policy-browser-2'
+      ? { ...rule, source: { kind: 'user', sessionId: fixtures.primarySessionId, quote: '子代理固定用 flash', interjectionId: 'ij-browser-policy' } }
+      : rule)
+    await route.fulfill({ response, json: body })
+  })
   await openMemoryPage(page)
   await page.getByTestId('project-memory-section-rules').waitFor({ timeout: 10_000 })
   assert.equal(await page.getByTestId('project-memory-count-rules').innerText(), '3')
@@ -55,6 +64,14 @@ async function scenarioMemoryPage(page) {
   assert.match(await page.getByTestId('project-memory-run-params-0').innerText(), /项目默认运行参数已更新/)
   assert.equal(await page.getByTestId('project-memory').getByTestId('panel-empty').count(), 0)
 
+  const quote = page.getByTestId('project-memory-policy-quote-policy-browser-2')
+  await quote.waitFor({ timeout: 10_000 })
+  await quote.click()
+  const feedback = page.getByTestId('memory-feedback')
+  await feedback.waitFor({ timeout: 5_000 })
+  assert.match(await feedback.innerText(), /已切换到引用来源会话/)
+  await page.unroute(memoryRoute)
+
   await page.getByTestId('project-memory-nav-changes').click()
   assert.equal(await page.getByTestId('project-memory-nav-changes').getAttribute('aria-pressed'), 'true')
   await page.getByTestId('project-memory-nav-rules').click()
@@ -69,7 +86,7 @@ async function scenarioMemoryPage(page) {
   await backToPlan(page)
 }
 
-export async function runTopicMemory(page) {
+export async function runTopicMemory(page, fixtures) {
   await check('run-params defaults validate in Chinese and persist through the real host route', () => scenarioRunParamsDefaults(page))
-  await check('project memory shows rules, decisions, conventions, plan summary and run-param change rows', () => scenarioMemoryPage(page))
+  await check('project memory shows rules, decisions, conventions, plan summary and run-param change rows', () => scenarioMemoryPage(page, fixtures))
 }

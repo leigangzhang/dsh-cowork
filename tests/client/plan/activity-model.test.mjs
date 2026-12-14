@@ -14,6 +14,7 @@ const {
   activityRowModel,
   activityTargetRequest,
   dayLabel,
+  documentTargetTitle,
   filterActivity,
   revokeErrorText,
   sliceActivity,
@@ -106,4 +107,7 @@ test('target navigation requests map inbox and plan to tabs, document to the vie
   assert.deepEqual(activityTargetRequest({ kind: 'inbox', itemId: 'I1' }), { kind: 'tab', tab: 'topics', inboxId: 'I1' })
   assert.deepEqual(activityTargetRequest({ kind: 'plan', planId: 'P1' }), { kind: 'tab', tab: 'plan', inboxId: null })
   assert.deepEqual(activityTargetRequest({ kind: 'document', documentId: 'W1' }), { kind: 'document', documentId: 'W1' })
+  assert.equal(documentTargetTitle('列表视图', 'W1'), '列表视图')
+  assert.equal(documentTargetTitle('  列表视图  ', 'W1'), '列表视图')
+  assert.equal(documentTargetTitle('   ', 'W1'), 'W1')
 })

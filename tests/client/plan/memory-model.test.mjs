@@ -20,6 +20,7 @@ const {
   memoryDecisions,
   memoryIsEmpty,
   memorySummaryCounts,
+  openSourceSession,
   orderedRules,
   planSummaryLine,
   ruleCardModel,
@@ -68,6 +69,8 @@ test('categories, counts and emptiness', () => {
   assert.equal(memoryIsEmpty(memory, 0, 0), false)
   assert.equal(memoryIsEmpty(memoryView(), 1, 0), false)
   assert.equal(memoryIsEmpty(memoryView(), 0, 1), false)
+  assert.equal(memoryIsEmpty(memoryView({ conventions: [{ conventionId: 'c1' }] }), 0, 0), false)
+  assert.equal(memoryIsEmpty(memoryView({ planSummaries: [{ planId: 'P1' }] }), 0, 0), false)
   assert.equal(memorySummaryCounts({ ownership: [1, 2] }), 2)
 })
 
@@ -139,6 +142,7 @@ test('rule card model assembles state, delivery, violations and links', () => {
     hasDelivery: true,
     violationsText: '违反 3 次',
     hasViolations: true,
+    sourceSessionId: 's',
     showQuoteLink: true,
     quoteTestId: 'project-memory-policy-quote-r2',
     metaTestId: 'project-memory-policy-meta-r2',
@@ -155,6 +159,14 @@ test('rule card model assembles state, delivery, violations and links', () => {
   assert.equal(plain.hasViolations, false)
   assert.equal(plain.enforcedAttr, undefined)
   assert.equal(plain.showQuoteLink, false)
+  assert.equal(plain.sourceSessionId, null)
+  const noSession = ruleCardModel(
+    ruleView({ source: { kind: 'user', sessionId: null, quote: '原话', interjectionId: null } }),
+    1,
+    plan,
+    480,
+  )
+  assert.equal(noSession.showQuoteLink, false)
   const delivered = ruleCardModel(ruleView({ rev: 2, delivered: 2, inFlight: 2, violations: 0 }), 1, plan, 480)
   assert.equal(delivered.deliveryText, null)
   assert.equal(delivered.violationsText, null)
@@ -245,14 +257,22 @@ test('plan summary line and activity-derived change rows', () => {
     { seq: 2, at: T0, category: 'plan', label: '计划', text: '无关', detail: '', planId: null, taskId: null, target: null },
     { seq: 3, at: T0, category: 'rule', label: '运行参数 · 计划覆盖', text: '计划覆盖已更新', detail: '', planId: 'P1', taskId: null, target: null },
   ])
-  assert.deepEqual(changes.map((change) => [change.key, change.scope]), [['1', '项目默认'], ['3', '计划覆盖']])
+  assert.deepEqual(changes.map((change) => [change.key, change.scope, change.chipTone]), [['1', '项目默认', 'neutral']])
   assert.equal(changes[0].title, '项目默认运行参数已更新，覆盖 1 项')
   assert.equal(changes[0].label, '运行参数 · 项目默认')
-  assert.equal(changes[0].chipTone, 'neutral')
-  assert.equal(changes[1].chipTone, 'accent')
   assert.equal(changes[0].testId, 'project-memory-run-params-0')
-  assert.equal(changes[1].testId, 'project-memory-run-params-1')
   assert.equal(changes[0].atText, '2026-12-05 09:16 UTC')
+})
+
+test('opening a rule source session reports success, unavailable and thrown failures', () => {
+  const opened = []
+  assert.equal(openSourceSession({ openSession: (id) => { opened.push(id) } }, 's1'), '已切换到引用来源会话。')
+  assert.deepEqual(opened, ['s1'])
+  assert.equal(openSourceSession(undefined, 's1'), '当前宿主没有提供会话导航服务，无法打开引用来源会话。')
+  assert.equal(openSourceSession({}, 's1'), '当前宿主没有提供会话导航服务，无法打开引用来源会话。')
+  assert.equal(openSourceSession({ openSession: () => { throw new Error('denied') } }, 's1'), '打开引用来源会话失败（denied）')
+  assert.equal(openSourceSession({ openSession: () => { throw '' } }, 's1'), '打开引用来源会话失败')
+  assert.equal(openSourceSession({ openSession: () => { throw 'boom' } }, 's1'), '打开引用来源会话失败（boom）')
 })
 
 test('add-rule helpers', () => {

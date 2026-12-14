@@ -14,6 +14,8 @@ import type {
   StudioEntry,
 } from '../../protocol/index.ts'
 import { RUN_PARAM_FIELD_NAMES } from '../../domains/plan/run-params.ts'
+import { errorMessage } from '../api.ts'
+import type { UiWorkspaceService } from '../contracts.ts'
 import { formatClock } from './plan-view-data.ts'
 
 /** Left navigation categories in the design order. */
@@ -43,9 +45,28 @@ export function memoryCounts(
   }
 }
 
-/** Same empty rule as the lab component: rules, decisions and changes all zero. */
+/** Empty only when every rendered section has nothing to show. */
 export function memoryIsEmpty(memory: ProjectMemoryView, decisionCount: number, changeCount: number): boolean {
-  return memory.rules.length === 0 && memory.runParamRules.length === 0 && decisionCount === 0 && changeCount === 0
+  return memory.rules.length === 0
+    && memory.runParamRules.length === 0
+    && memory.conventions.length === 0
+    && memory.planSummaries.length === 0
+    && decisionCount === 0
+    && changeCount === 0
+}
+
+/** Feedback copy for opening a rule's source session through the host service. */
+export function openSourceSession(workspace: UiWorkspaceService | undefined, sessionId: string): string {
+  if (workspace === undefined || typeof workspace.openSession !== 'function') {
+    return '当前宿主没有提供会话导航服务，无法打开引用来源会话。'
+  }
+  try {
+    workspace.openSession(sessionId)
+    return '已切换到引用来源会话。'
+  } catch (reason) {
+    const text = errorMessage(reason).trim()
+    return text === '' ? '打开引用来源会话失败' : `打开引用来源会话失败（${text}）`
+  }
 }
 
 /** Highest policiesRev across plans. */
@@ -127,6 +148,7 @@ export interface RuleCardModel {
   readonly hasDelivery: boolean
   readonly violationsText: string | null
   readonly hasViolations: boolean
+  readonly sourceSessionId: string | null
   readonly showQuoteLink: boolean
   readonly quoteTestId: string
   readonly metaTestId: string
@@ -146,6 +168,7 @@ export function ruleCardModel(
   const showDelivery = rule.rev > 1 && rule.inFlight > 0
   const deliveryText = showDelivery && rule.delivered < rule.inFlight ? `送达 ${rule.delivered}/${rule.inFlight}` : null
   const violationsText = enforced || rule.violations > 0 ? `违反 ${rule.violations} 次` : null
+  const sourceSessionId = rule.source.kind === 'user' ? rule.source.sessionId : null
   return {
     policyId: rule.policy.policyId,
     title: rule.policy.text,
@@ -159,7 +182,8 @@ export function ruleCardModel(
     hasDelivery: deliveryText !== null,
     violationsText,
     hasViolations: violationsText !== null,
-    showQuoteLink: rule.source.kind === 'user' && rule.source.quote !== null,
+    sourceSessionId,
+    showQuoteLink: rule.source.kind === 'user' && rule.source.quote !== null && sourceSessionId !== null,
     quoteTestId: `project-memory-policy-quote-${rule.policy.policyId}`,
     metaTestId: `project-memory-policy-meta-${rule.policy.policyId}`,
     stateTestId: `project-memory-policy-state-${rule.policy.policyId}`,
@@ -232,22 +256,25 @@ export interface MemoryChange {
   readonly key: string
   readonly title: string
   readonly label: string
-  readonly scope: '项目默认' | '计划覆盖'
-  readonly chipTone: 'neutral' | 'accent'
+  readonly scope: '项目默认'
+  readonly chipTone: 'neutral'
   readonly atText: string
   readonly testId: string
 }
 
-/** Project-memory change rows come from run-param activity entries. */
+/** Activity label of project-default changes; plan overrides produce no memory row. */
+const PROJECT_DEFAULT_CHANGE_LABEL = '运行参数 · 项目默认'
+
+/** Project-memory change rows come only from project-default run-param activity entries. */
 export function memoryChanges(activity: readonly ActivityEntry[]): readonly MemoryChange[] {
   return activity
-    .filter((entry) => entry.label.startsWith('运行参数 · '))
+    .filter((entry) => entry.label === PROJECT_DEFAULT_CHANGE_LABEL)
     .map((entry, index) => ({
       key: String(entry.seq),
       title: entry.text,
       label: entry.label,
-      scope: entry.label.includes('项目默认') ? '项目默认' : '计划覆盖',
-      chipTone: entry.label.includes('项目默认') ? 'neutral' : 'accent',
+      scope: '项目默认',
+      chipTone: 'neutral',
       atText: formatUtc(entry.at),
       testId: `project-memory-run-params-${index}`,
     }))
