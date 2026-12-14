@@ -714,6 +714,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/plan-runtime.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/plan-ticker.ts",
       "lane": "unit"
     },

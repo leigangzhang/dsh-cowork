@@ -51,6 +51,8 @@ import type { HostFileSystem } from '../platform/artifact-files.js'
 import { TopicEvents } from '../platform/topic-events.js'
 import type { TopicEventLike, TopicEventSession } from '../platform/topic-events.js'
 import { repairCoworkWorkspaces } from '../platform/workspace-repair.js'
+import { mountPlanRuntime } from '../platform/plan-runtime.js'
+import type { RuntimeHostContext } from '../platform/plan-runtime.js'
 
 const packageJson = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
@@ -628,6 +630,17 @@ export function apply(ctx: Context, config: Config): void {
     // line is an enhancement, so this is not a startup warning.
     ctx.logger?.info?.(`[${PLUGIN_NAME}] host exposes no systemPrompt.context; runtime context line disabled`)
   }
+
+  // V0.7 L7: the plan runtime is behind an explicit switch and owns every
+  // registration it adds (session event fold, watchdog interval, runtime service).
+  mountPlanRuntime(ctx as unknown as RuntimeHostContext, {
+    enabled: settings.superAgent,
+    repoPath,
+    sessionController: assembly.sessionController,
+    workspaceRegistry: assembly.workspaceRegistry,
+    agents: assembly.agents,
+    log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+  })
 
   ctx.logger?.info?.(`[${PLUGIN_NAME}] cowork tools, presets, and panel ready`)
 }

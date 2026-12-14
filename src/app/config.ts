@@ -117,6 +117,12 @@ export interface Config {
    * and panel API.
    */
   enableDevRoutes: boolean
+  /**
+   * Register the V0.7 plan runtime (host adapters, watchdog tick and the
+   * `coworkPlanRuntime` service). Off by default: with the switch off the
+   * plan layer registers no tool, timer, listener or route.
+   */
+  superAgent: boolean
   /** Silence after which a topic displays as idle (24h). */
   idleAfterMs: number
   /**
@@ -150,6 +156,7 @@ export const CONFIG_DEFAULTS: Readonly<Config> = Object.freeze({
   storeRelativePath: '.dsh-cowork/probe/store.json',
   worktreeRelativePath: '.dsh-cowork/worktrees/probe',
   enableDevRoutes: false,
+  superAgent: false,
   idleAfterMs: DEFAULT_IDLE_AFTER_MS,
   resolveAfterMs: DEFAULT_RESOLVE_AFTER_MS,
   routing: Object.freeze({
@@ -191,6 +198,7 @@ export const Config: z<Config> = z.object({
   storeRelativePath: z.string().default(defaults.storeRelativePath),
   worktreeRelativePath: z.string().default(defaults.worktreeRelativePath),
   enableDevRoutes: z.boolean().default(defaults.enableDevRoutes),
+  superAgent: z.boolean().default(defaults.superAgent),
   idleAfterMs: z.number().min(0).default(defaults.idleAfterMs),
   resolveAfterMs: z.number().min(0).default(defaults.resolveAfterMs),
   routing: z.object({
@@ -343,6 +351,7 @@ export function normalizeConfig(
     storeRelativePath: config.storeRelativePath ?? defaults.storeRelativePath,
     worktreeRelativePath: config.worktreeRelativePath ?? defaults.worktreeRelativePath,
     enableDevRoutes: config.enableDevRoutes ?? defaults.enableDevRoutes,
+    superAgent: config.superAgent ?? defaults.superAgent,
     idleAfterMs: config.idleAfterMs ?? defaults.idleAfterMs,
     resolveAfterMs: config.resolveAfterMs ?? defaults.resolveAfterMs,
     routing: {
