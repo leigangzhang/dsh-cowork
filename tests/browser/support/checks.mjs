@@ -163,18 +163,52 @@ function manifestScenarioProblems(scenario, env, ledger) {
   return [...scenarioShapeProblems(scenario, env), ...scenarioDeclaredProblems(scenario, ledger)]
 }
 
+function scenarioEnvProblems(scenario, env) {
+  if (scenario.env !== env) return [`browser scenario ${scenario.id}: env must be ${String(env)}`]
+  return []
+}
+
+function scenarioModuleProblems(scenario) {
+  if (typeof scenario.module !== 'string' || scenario.module === '') return [`browser scenario ${scenario.id}: module must be a path`]
+  return []
+}
+
+function scenarioPhaseProblems(scenario) {
+  if (scenario.phase !== 'before-reload' && scenario.phase !== 'after-reload') {
+    return [`browser scenario ${scenario.id}: phase must be before-reload or after-reload`]
+  }
+  return []
+}
+
+function scenarioHostProblems(scenario) {
+  if (scenario.host === undefined || scenario.host === 'legacy' || scenario.host === 'plan') return []
+  return [`browser scenario ${scenario.id}: host must be legacy or plan when declared`]
+}
+
+function scenarioPlanHostProblems(scenario) {
+  if (scenario.host === 'plan' && scenario.phase !== 'before-reload') {
+    return [`browser scenario ${scenario.id}: plan-host scenarios run in the before-reload phase`]
+  }
+  return []
+}
+
+function scenarioJourneyProblems(scenario) {
+  if (!Array.isArray(scenario.journeys) || scenario.journeys.length === 0) {
+    return [`browser scenario ${scenario.id}: journeys must be a non-empty array`]
+  }
+  return []
+}
+
 /** Problems in one scenario's fields. */
 function scenarioShapeProblems(scenario, env) {
-  const problems = []
-  if (scenario.env !== env) problems.push(`browser scenario ${scenario.id}: env must be ${String(env)}`)
-  if (typeof scenario.module !== 'string' || scenario.module === '') problems.push(`browser scenario ${scenario.id}: module must be a path`)
-  if (scenario.phase !== 'before-reload' && scenario.phase !== 'after-reload') {
-    problems.push(`browser scenario ${scenario.id}: phase must be before-reload or after-reload`)
-  }
-  if (!Array.isArray(scenario.journeys) || scenario.journeys.length === 0) {
-    problems.push(`browser scenario ${scenario.id}: journeys must be a non-empty array`)
-  }
-  return problems
+  return [
+    ...scenarioEnvProblems(scenario, env),
+    ...scenarioModuleProblems(scenario),
+    ...scenarioPhaseProblems(scenario),
+    ...scenarioHostProblems(scenario),
+    ...scenarioPlanHostProblems(scenario),
+    ...scenarioJourneyProblems(scenario),
+  ]
 }
 
 /** Problems where one scenario module declares no named check. */

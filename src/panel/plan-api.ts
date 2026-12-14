@@ -749,11 +749,11 @@ export interface PlanPanelWiringContext {
  * is on; the service itself is provided by `mountPlanRuntime`. The returned
  * registration rides the fiber effect so unloading leaves no route behind.
  */
-export function wirePlanPanel(host: unknown): void {
+export function wirePlanPanel(host: unknown, providedRuntime?: PlanRuntime): void {
   const ctx = host as PlanPanelWiringContext
   ctx.effect(() => {
     const get = ctx.get
-    const runtime = typeof get === 'function' ? get.call(ctx, 'coworkPlanRuntime') as PlanRuntime | undefined : undefined
+    const runtime = providedRuntime ?? (typeof get === 'function' ? get.call(ctx, 'coworkPlanRuntime') as PlanRuntime | undefined : undefined)
     if (runtime === undefined) return () => {}
     const webServer = ctx.webServer
     if (webServer === undefined || typeof webServer.register !== 'function') {

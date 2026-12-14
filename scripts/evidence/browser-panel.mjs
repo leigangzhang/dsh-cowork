@@ -44,7 +44,7 @@ import {
   watchPage,
   writePageDiagnostics,
 } from './ui-capture-support.mjs'
-import { seedBrowserProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
+import { seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
 import { BROWSER_SCENARIO_RUNNERS, engageSession } from '../../tests/browser/scenarios.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import {
@@ -240,6 +240,27 @@ async function prepareFixtures(host, primaryRepo, secondaryRepo, emptyRepo) {
   return fixtures
 }
 
+/** The host a manifest scenario runs against; absent means the legacy superAgent-off host. */
+function scenarioHost(scenario) {
+  return scenario.host === 'plan' ? 'plan' : 'legacy'
+}
+
+/**
+ * Prepare the superAgent-on host: one workspace with the seeded plan project
+ * and one empty workspace for the plan page's no-plan state.
+ */
+async function preparePlanFixtures(host, planRepo, planEmptyRepo) {
+  const emptyWorkspace = await hostRpc(host, 'workspace/create', { path: planEmptyRepo })
+  const primaryIdentity = await createWorkspaceSession(host, planRepo)
+  const primary = await seedPlanProject(planRepo, { sessionId: primaryIdentity.sessionId })
+  return {
+    primary,
+    primaryWorkspaceId: primaryIdentity.workspaceId,
+    primarySessionId: primaryIdentity.sessionId,
+    emptyWorkspaceId: emptyWorkspace.workspace.workspaceId,
+  }
+}
+
 async function openBrowserPage(chromium, host, state) {
   const context = await chromium.newContext({
     locale: 'zh-CN',
@@ -402,16 +423,17 @@ async function loadChromium() {
   return { chromium: playwright.chromium, reason: null }
 }
 
-async function closeLane({ browser, host }) {
+async function closeLane({ browser, host, planHost }) {
   if (browser !== undefined) await browser.close().catch(() => {})
   if (host !== undefined) await host.stop()
+  if (planHost !== undefined) await planHost.stop()
 }
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function reportLaneFailure({ page, error, pageErrors, consoleMessages, network, coverage, host }) {
+async function reportLaneFailure({ page, error, pageErrors, consoleMessages, network, coverage, host, planHost }) {
   const target = await writeFailureArtifacts({
     page,
     error,
@@ -419,7 +441,7 @@ async function reportLaneFailure({ page, error, pageErrors, consoleMessages, net
     consoleMessages,
     network,
     coverage,
-    hostLogs: host?.logTail?.() ?? '',
+    hostLogs: [host?.logTail?.(), planHost?.logTail?.()].filter((text) => typeof text === 'string' && text !== '').join('\n--- plan host ---\n'),
   })
   console.error(`FAIL browser-panel: ${errorText(error)}`)
   console.error(`  evidence: ${target}`)
@@ -506,8 +528,20 @@ function scenarioProblems(scenario) {
   return problems
 }
 
-/** Start the scripted model, temporary host, and Chromium page. */
-async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, state }) {
+/** The scripted provider patch entries both hosts share. */
+function scriptedEntries(model) {
+  return [
+    '- id: llm-deepseek',
+    '  config:',
+    `    baseURL: ${model.origin}`,
+    ...SCRIPTED_MODELS,
+    '- id: session-title-llm',
+    '  disabled: true',
+  ]
+}
+
+/** Start the scripted model, temporary hosts, and Chromium pages. */
+async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, planRepo, planEmptyRepo, state, withPlan }) {
   const model = await startScriptedModel()
   model.setHandler(({ prompt }) => text(`收到：${prompt}`))
   const host = await startDshHost({
@@ -516,24 +550,33 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, stat
     profileName: 'cowork-browser',
     prefix: 'cowork-browser-host-',
     env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
-    patchOptions: {
-      extraEntries: [
-        '- id: llm-deepseek',
-        '  config:',
-        `    baseURL: ${model.origin}`,
-        ...SCRIPTED_MODELS,
-        '- id: session-title-llm',
-        '  disabled: true',
-      ],
-    },
+    patchOptions: { extraEntries: scriptedEntries(model) },
   })
   const fixtures = await prepareFixtures(host, primaryRepo, secondaryRepo, emptyRepo)
+  let planHost
+  let planFixtures
+  if (withPlan) {
+    planHost = await startDshHost({
+      patchRepoPath: planRepo,
+      cwd: planRepo,
+      profileName: 'cowork-browser-plan',
+      prefix: 'cowork-browser-plan-host-',
+      env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
+      patchOptions: { superAgent: true, extraEntries: scriptedEntries(model) },
+    })
+    planFixtures = await preparePlanFixtures(planHost, planRepo, planEmptyRepo)
+  }
   const browser = await chromium.launch({ headless: !HEADFUL })
   const page = await openBrowserPage(browser, host, state)
   // A blank Session renders no conversation views (and no view tabs); the
   // lane starts the primary Session once so the work-item tab has a home.
   await engageSession(page, '浏览器 lane 开始会话')
-  return { model, host, browser, page, fixtures }
+  let planPage
+  if (withPlan) {
+    planPage = await openBrowserPage(browser, planHost, state)
+    await engageSession(planPage, '计划浏览器 lane 开始会话')
+  }
+  return { model, host, planHost, browser, page, planPage, fixtures, planFixtures }
 }
 
 /**
@@ -544,12 +587,28 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, stat
  *
  * @returns {Promise<{ scenarios: object[], coverageReport: object|undefined, failure: Error|null }>}
  */
-async function runFullLane({ page, fixtures, host, probe, manifest, ledger, state }) {
+async function runPlanBeforeReload({ planEntries, planPage, planFixtures, ledger, scenarios }) {
+  if (planEntries.length === 0) return { coverageEntries: [], failure: null }
+  if (planPage === undefined) throw new Error('manifest declares plan scenarios but the plan host was not started')
+  const planGuard = coverageNavigationGuard(planPage)
+  const planResult = await runPhase(planEntries, planPage, planFixtures, ledger)
+  scenarios.push(...planResult.scenarios)
+  const coverageEntries = await planPage.coverage.stopJSCoverage()
+  planGuard.assertFirstEmpty()
+  return { coverageEntries, failure: planResult.failure }
+}
+
+async function runFullLane({ page, planPage, fixtures, planFixtures, host, probe, manifest, ledger, state }) {
   const guard = coverageNavigationGuard(page)
-  const first = await runPhase(laneEntries(manifest, 'before-reload'), page, fixtures, ledger)
-  const coverageEntries = await page.coverage.stopJSCoverage()
+  const first = await runPhase(laneEntries(manifest, 'before-reload', 'legacy'), page, fixtures, ledger)
+  const legacyFirstEntries = await page.coverage.stopJSCoverage()
   guard.assertFirstEmpty()
   if (first.failure !== null) return { scenarios: first.scenarios, coverageReport: undefined, failure: first.failure }
+
+  const scenarios = [...first.scenarios]
+  const planEntries = laneEntries(manifest, 'before-reload', 'plan')
+  const planResult = await runPlanBeforeReload({ planEntries, planPage, planFixtures, ledger, scenarios })
+  if (planResult.failure !== null) return { scenarios, coverageReport: undefined, failure: planResult.failure }
   return runAfterReloadPhase({
     page,
     fixtures,
@@ -558,9 +617,9 @@ async function runFullLane({ page, fixtures, host, probe, manifest, ledger, stat
     ledger,
     state,
     guard,
-    coverageEntries,
-    scenarios: first.scenarios,
-    entries: laneEntries(manifest, 'after-reload'),
+    coverageEntries: legacyFirstEntries.concat(planResult.coverageEntries),
+    scenarios,
+    entries: laneEntries(manifest, 'after-reload', 'legacy'),
   })
 }
 
@@ -601,16 +660,23 @@ async function runAfterReloadPhase({ page, fixtures, host, probe, ledger, state,
 }
 
 /** The manifest scenarios for one phase, paired with their executable runner. */
-function laneEntries(manifest, phase) {
+function laneEntries(manifest, phase, host = 'legacy') {
   return manifest.scenarios
-    .filter((scenario) => scenario.phase === phase)
+    .filter((scenario) => scenario.phase === phase && scenarioHost(scenario) === host)
     .map((scenario) => ({ id: scenario.id, phase: scenario.phase, run: BROWSER_SCENARIO_RUNNERS.get(scenario.id) }))
 }
 
 /** Run one selected scenario, optionally with a fault installed first. */
-async function runTargetedLane({ page, fixtures, ledger, target, fault, state }) {
-  if (fault !== undefined) await fault.configure(page)
-  const scenario = await runScenarioEntry(target, page, fixtures, ledger)
+function targetedLaneTarget({ page, planPage, fixtures, planFixtures, target }) {
+  if (scenarioHost(target) === 'plan') return { page: planPage, fixtures: planFixtures }
+  return { page, fixtures }
+}
+
+async function runTargetedLane({ page, planPage, fixtures, planFixtures, ledger, target, fault, state }) {
+  const targetLane = targetedLaneTarget({ page, planPage, fixtures, planFixtures, target })
+  if (targetLane.page === undefined) throw new Error(`scenario ${target.id} needs the plan host but it was not started`)
+  if (fault !== undefined) await fault.configure(targetLane.page)
+  const scenario = await runScenarioEntry(target, targetLane.page, targetLane.fixtures, ledger)
   return { scenario }
 }
 
@@ -620,8 +686,10 @@ function laneDirectories(prefix) {
   const primaryRepo = join(laneRoot, 'primary-repo')
   const secondaryRepo = join(laneRoot, 'secondary-repo')
   const emptyRepo = join(laneRoot, 'empty-repo')
-  for (const repo of [primaryRepo, secondaryRepo, emptyRepo]) mkdirSync(repo, { recursive: true })
-  return { laneRoot, primaryRepo, secondaryRepo, emptyRepo }
+  const planRepo = join(laneRoot, 'plan-repo')
+  const planEmptyRepo = join(laneRoot, 'plan-empty-repo')
+  for (const repo of [primaryRepo, secondaryRepo, emptyRepo, planRepo, planEmptyRepo]) mkdirSync(repo, { recursive: true })
+  return { laneRoot, primaryRepo, secondaryRepo, emptyRepo, planRepo, planEmptyRepo }
 }
 
 /** A fresh bounded page/network evidence state. */
@@ -653,7 +721,8 @@ async function reportFullOutcome({ started, probe, options, outcome, state }) {
   const summary = runSummary({ identity: laneIdentity({ host: started.host, probe }), scenarios: outcome.scenarios, state, coverageReport: outcome.coverageReport })
   writeRunSummary(summary, options.json)
   if (outcome.failure !== null) {
-    await reportLaneFailure({ page: started.page, error: outcome.failure, ...state, coverage: [], host: started.host })
+    const failedPage = outcome.failure?.scenarioId === undefined ? started.page : started.page
+    await reportLaneFailure({ page: failedPage, error: outcome.failure, ...state, coverage: [], host: started.host, planHost: started.planHost })
     return
   }
   writeFullLaneResult(summary)
@@ -663,7 +732,7 @@ async function reportFullOutcome({ started, probe, options, outcome, state }) {
 async function reportFullFailure({ started, probe, options, state, error }) {
   const summary = runSummary({ identity: laneIdentity({ host: started.host, probe }), scenarios: [], state, coverageReport: undefined })
   writeRunSummary(summary, options.json)
-  await reportLaneFailure({ page: started.page, error, ...state, coverage: [], host: started.host })
+  await reportLaneFailure({ page: started.page, error, ...state, coverage: [], host: started.host, planHost: started.planHost })
 }
 
 /** Turn a full-lane exception into a failure record, or rethrow a setup failure. */
@@ -673,20 +742,34 @@ async function handleFullFailure({ started, probe, options, state, error }) {
 }
 
 /** The full-lane runner: setup, journeys, coverage, and the run file. */
+function manifestNeedsPlan(manifest) {
+  return manifest.scenarios.some((scenario) => scenarioHost(scenario) === 'plan')
+}
+
+async function closeStartedLane(started) {
+  if (started === undefined) return
+  await closeLane({ browser: started.browser, host: started.host, planHost: started.planHost })
+  await started.model.close()
+}
+
+async function disposeLane(started, laneRoot) {
+  await closeStartedLane(started)
+  rmSync(laneRoot, { recursive: true, force: true })
+}
+
 async function fullLane({ chromium, probe, manifest, ledger, options }) {
   const directories = laneDirectories('cowork-browser-lane-')
   const state = emptyState()
   let started
   try {
-    started = await startLane({ chromium, ...directories, state })
+    const withPlan = manifestNeedsPlan(manifest)
+    started = await startLane({ chromium, ...directories, state, withPlan })
     const outcome = await runFullLane({ ...started, probe, manifest, ledger, state })
     await reportFullOutcome({ started, probe, options, outcome, state })
   } catch (error) {
     await handleFullFailure({ started, probe, options, state, error })
   } finally {
-    await closeLane({ browser: started?.browser, host: started?.host })
-    await started?.model?.close()
-    rmSync(directories.laneRoot, { recursive: true, force: true })
+    await disposeLane(started, directories.laneRoot)
   }
 }
 
@@ -710,27 +793,45 @@ function reportTargetedError({ fault, error }) {
 }
 
 /** Turn a targeted exception into a fault verdict, a failure record, or a rethrow. */
-async function handleTargetedFailure({ fault, started, error, state }) {
+async function handleTargetedFailure({ fault, started, error, state, page }) {
   if (reportTargetedError({ fault, error })) return
   if (started === undefined) throw error
-  await reportLaneFailure({ page: started.page, error, ...state, coverage: [], host: started.host })
+  await reportLaneFailure({ page: page ?? started.page, error, ...state, coverage: [], host: started.host, planHost: started.planHost })
 }
 
 /** The targeted runner used by reproductions and negative controls. */
+function needsPlanHost(target) {
+  return target !== undefined && scenarioHost(target) === 'plan'
+}
+
+function failedTargetPage(started) {
+  if (started === undefined) return undefined
+  if (started.planPage !== undefined) return started.planPage
+  return started.page
+}
+
 async function targetedLane({ chromium, probe, manifest, ledger, target, fault, options }) {
   const directories = laneDirectories('cowork-browser-target-')
   const state = emptyState()
   let started
   try {
-    started = await startLane({ chromium, ...directories, state })
-    const { scenario } = await runTargetedLane({ page: started.page, fixtures: started.fixtures, ledger, target, fault, state })
+    const withPlan = needsPlanHost(target)
+    started = await startLane({ chromium, ...directories, state, withPlan })
+    const { scenario } = await runTargetedLane({
+      page: started.page,
+      planPage: started.planPage,
+      fixtures: started.fixtures,
+      planFixtures: started.planFixtures,
+      ledger,
+      target,
+      fault,
+      state,
+    })
     reportTargetedOutcome({ started, probe, options, fault, scenario, state })
   } catch (error) {
-    await handleTargetedFailure({ fault, started, error, state })
+    await handleTargetedFailure({ fault, started, error, state, page: failedTargetPage(started) })
   } finally {
-    await closeLane({ browser: started?.browser, host: started?.host })
-    await started?.model?.close()
-    rmSync(directories.laneRoot, { recursive: true, force: true })
+    await disposeLane(started, directories.laneRoot)
   }
 }
 

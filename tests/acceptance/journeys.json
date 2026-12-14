@@ -397,7 +397,8 @@
         "src/tools/document.ts",
         "src/tools/message.ts",
         "src/tools/plan.ts",
-        "src/tools/task.ts"
+        "src/tools/task.ts",
+        "src/client/plan/**"
       ],
       "requiredEnvs": [
         "default"

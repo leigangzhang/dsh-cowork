@@ -18,7 +18,8 @@ import { ensurePanelStyles } from './styles.ts'
 import { ensureWorkItemStyles } from './work-item/styles.ts'
 import { WorkItemViewer } from './work-item/panel.tsx'
 import { bindWorkItemView } from './work-item/view-registration.ts'
-import { CoworkColorGlyph, CoworkFooterAction, CoworkPanel, CoworkPanelTitle } from './panel.tsx'
+import { CoworkColorGlyph, CoworkFooterAction, CoworkPanelTitle } from './panel.tsx'
+import { CoworkPanelSwitch } from './plan/plan-switch.tsx'
 import { registerNoticeRenderer } from './notice.tsx'
 import {
   COWORK_TAB_ID,
@@ -50,7 +51,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab',
     key: COWORK_TAB_ID,
-  }, CoworkPanel))
+  }, CoworkPanelSwitch))
 
   ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title',
