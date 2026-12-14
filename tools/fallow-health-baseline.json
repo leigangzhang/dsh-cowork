@@ -357,6 +357,14 @@
         "count": 1
       }
     },
+    "src/panel/document-api.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 2
+      }
+    },
     "src/platform/artifact-dispatch.ts": {
       "complexity_high": {
         "count": 1
@@ -666,15 +674,15 @@
     "src/domains/artifact/attachments.ts:high impact",
     "scripts/evidence/mutation/baseline.mjs:high impact",
     "src/store/artifact-schema.ts:high impact",
-    "tools/doc-gate-engine.mjs:high impact",
-    "tools/invariant-evidence.mjs:high impact",
     "src/client/work-item/model.ts:complexity",
-    "src/domains/requests/request-schema.ts:high impact",
+    "tools/doc-gate-engine.mjs:high impact",
     "src/client/work-item/thread-card.tsx:complexity",
-    "src/client/work-item/panel.tsx:complexity",
+    "tools/invariant-evidence.mjs:high impact",
+    "src/domains/requests/request-schema.ts:high impact",
     "src/domains/requests/request-lifecycle.ts:complexity",
     "tools/verify-invariants.mjs:hidden coupling",
     "src/domains/notices/notices.ts:complexity",
+    "src/client/work-item/panel.tsx:complexity",
     "scripts/ci/publish-gate.mjs:hidden coupling",
     "tests/e2e/scenarios/review-merge.mjs:hidden coupling",
     "scripts/evidence/coverage-check.mjs:high impact",
