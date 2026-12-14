@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATES, MODES } from '../../tools/gates/graph.mjs'
+import { resolveAuditInvocation } from '../../scripts/ci/fallow-audit.mjs'
 
 /**
  * The `code-health` lane and its two consumers.
@@ -104,12 +105,38 @@ test('the CI assertion exits 1 on the same regression fixture', () => {
   }
 })
 
+
+test('the local fallow:audit wrapper mirrors the hosted coverage inputs', () => {
+  const measured = resolveAuditInvocation({ args: ['--base', base], coverageExists: true, baselineExists: true })
+  assert.deepEqual(measured.args, [
+    '--base', base,
+    '--coverage', 'coverage/istanbul/coverage-final.json',
+    '--dupes-baseline', 'tools/fallow-dupes-baseline.json',
+  ])
+  assert.equal(measured.hint, null)
+
+  const missing = resolveAuditInvocation({ args: ['--base', base], coverageExists: false, baselineExists: true })
+  assert.deepEqual(missing.args, ['--base', base], 'without the artifact, the current static-estimate command is unchanged')
+  assert.match(missing.hint, /run npm run test:coverage/)
+
+  const explicit = resolveAuditInvocation({
+    args: ['--coverage', 'given.json', '--dupes-baseline', 'given-baseline.json'],
+    coverageExists: true,
+    baselineExists: true,
+  })
+  assert.deepEqual(explicit.args, ['--coverage', 'given.json', '--dupes-baseline', 'given-baseline.json'])
+  assert.equal(explicit.hint, null)
+
+  const scripts = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).scripts
+  assert.equal(scripts['fallow:audit'], 'node scripts/ci/fallow-audit.mjs', 'the npm script must route through the wrapper')
+})
+
 test('the workflow surface names the code-health lane and its policy files', () => {
   const workflow = JSON.parse(readFileSync(resolve(root, 'tools/workflow.json'), 'utf8'))
   const surface = workflow.surfaces.find((entry) => entry.name === 'code-health')
   assert.ok(surface, 'tools/workflow.json is missing the code-health surface')
   assert.ok(surface.evidence.includes('gates:pr/code-health'), 'the surface must name the pr lane')
-  for (const path of ['scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs', '.fallowrc.jsonc']) {
+  for (const path of ['scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs', '.fallowrc.jsonc']) {
     assert.ok(surface.patterns.includes(path), `the code-health surface must own ${path}`)
   }
 })
