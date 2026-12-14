@@ -10,13 +10,11 @@
  * never commits directly to `main` and refuses any other merge target (T6, R9).
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { buildActivityEvent } from '../store/activity.js'
-import { DIR_MODE, readTextIfPresent } from '../store/atomic-json.js'
 import { attemptDelivery } from '../domains/notices/delivery.js'
 import {
   CHECKOUT_ERROR,
@@ -27,6 +25,7 @@ import {
   workItemIsolationTarget,
 } from '../domains/isolation/checkout.js'
 import type { CheckoutStatus, GitRunner } from '../domains/isolation/checkout.js'
+import { withMergeLock } from '../domains/isolation/merge-lock.js'
 import {
   applyThreadStatus,
   describeError,
@@ -88,24 +87,6 @@ function trimmedArg(value: unknown): string | null {
 // cross-process merge lock
 // ---------------------------------------------------------------------------
 
-/**
- * File handed to `withFileLock` for the merge lock, relative to the repository
- * root. The primitive writes its `<pid>\n` holder record to this path plus
- * `.lock` (`.dsh-cowork/merge.lock.lock`). It is separate from the store
- * writer lock: a merge holds this lock for its whole run and takes the store
- * lock inside it for each write, never the other way round.
- */
-const MERGE_LOCK_RELATIVE_PATH = join('.dsh-cowork', 'merge.lock')
-/** Message prefix of the lock primitive's acquisition timeout (it carries no code). */
-const LOCK_TIMEOUT_PREFIX = 'atomic-write: timed out waiting for the writer lock'
-
-/** The holder pid a lock record names, or null when the record is absent or incomplete. */
-async function readMergeLockHolder(recordPath: string): Promise<number | null> {
-  const record = await readTextIfPresent(recordPath)
-  const match = record === undefined ? null : /^(\d+)\n$/.exec(record)
-  return match === null ? null : Number(match[1])
-}
-
 /** The refusal for a merge lock that stayed held for the whole wait. */
 function mergeBusyFailure(repoPath: string, recordPath: string, waitMs: number, holderPid: number | null): ToolFailure {
   const holder = holderPid === null ? 'another process' : `process pid ${holderPid}`
@@ -118,32 +99,15 @@ function mergeBusyFailure(repoPath: string, recordPath: string, waitMs: number, 
   )
 }
 
-/**
- * Run one whole merge (preconditions, gate, `git merge`, state writes,
- * teardown) while holding the repository's cross-process merge lock, so two
- * merges of one repository never interleave, whether they run in one process
- * or several. A contender waits up to `waitMs` with the primitive's polling
- * back-off; a holder whose pid no longer exists (`ESRCH`) is taken over, and
- * any other holder, including this process itself, is waited for. A wait that
- * expires returns `checkout/merge-busy` with the recorded holder pid; every
- * other error, including one the operation throws, propagates after the lock
- * is released. PIDs are compared on this host only, so the repository must be
- * on a local disk.
- */
-async function withMergeLock<T>(repoPath: string, waitMs: number, operation: () => Promise<T>): Promise<T | ToolFailure> {
-  const lockFile = join(repoPath, MERGE_LOCK_RELATIVE_PATH)
-  await mkdir(dirname(lockFile), { recursive: true, mode: DIR_MODE })
-  let entered = false
-  try {
-    return await withFileLock(lockFile, () => {
-      entered = true
-      return operation()
-    }, { waitMs })
-  } catch (error) {
-    if (entered || !(error instanceof Error) || !error.message.startsWith(LOCK_TIMEOUT_PREFIX)) throw error
-    const recordPath = `${lockFile}.lock`
-    return mergeBusyFailure(repoPath, recordPath, waitMs, await readMergeLockHolder(recordPath))
-  }
+/** Run one whole merge while holding the repository's cross-process merge lock, or answer `merge-busy`. */
+async function withMergeLockOrBusy<T>(
+  repoPath: string,
+  waitMs: number,
+  operation: () => Promise<T>,
+): Promise<T | ToolFailure> {
+  const outcome = await withMergeLock(repoPath, waitMs, operation)
+  if (outcome.ok) return outcome.value
+  return mergeBusyFailure(repoPath, outcome.lockPath, waitMs, outcome.holderPid)
 }
 
 // ---------------------------------------------------------------------------
@@ -758,7 +722,7 @@ export function registerCheckoutTools(ctx: unknown, deps: CheckoutToolDeps): Arr
         // and they are checked inside the merge lock so the branch and work
         // tree cannot change between the check and the merge through another
         // merge. Accepted work moves main; any other target is refused.
-        const result = await withMergeLock(opened.repoPath, deps.mergeLockWaitMs ?? DEFAULT_MERGE_LOCK_WAIT_MS, async () => {
+        const result = await withMergeLockOrBusy(opened.repoPath, deps.mergeLockWaitMs ?? DEFAULT_MERGE_LOCK_WAIT_MS, async () => {
           const probe = await currentBranch(gitDeps, opened.repoPath)
           if (probe.error !== null) {
             return failure(

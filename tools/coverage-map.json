@@ -390,6 +390,14 @@
       "lane": "unit"
     },
     {
+      "path": "src/domains/isolation/merge-lock.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/domains/isolation/merge-main.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/domains/isolation/work-item.ts",
       "lane": "unit"
     },
