@@ -62,7 +62,7 @@ const REQUIRED_FIELDS = [
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'ci-unit', 'pre-merge', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
-const RECORD_EXTRAS = ['host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
+const RECORD_EXTRAS = ['visual', 'host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
 
 /**
  * Missing and unexpected ids when `record` is compared with `pr` plus the

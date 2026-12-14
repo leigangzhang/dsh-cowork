@@ -110,11 +110,12 @@ function assertBrowserSurface(workflow) {
   const browser = declaredSurface(workflow, 'browser')
   assert.equal(browser.mode, 'blocking', 'the browser lane blocks through the layered gate')
   assert.ok(browser.patterns.includes('src/client/**/*.tsx'), 'the browser surface must own TSX')
-  assert.deepEqual(browser.evidence, ['gates:pr', 'gates:heavy/coverage-gaps'], 'browser evidence names the aggregates that run its gates')
+  assert.deepEqual(browser.evidence, ['gates:pr', 'gates:heavy/coverage-gaps', 'gates:heavy/visual'], 'browser evidence names the aggregates that run its gates')
   for (const gate of ['browser', 'layered', 'build']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing browser gate ${gate}`)
   }
   assert.ok(MODES.heavy.includes('coverage-gaps'), 'the heavy aggregate is missing the gap report')
+  assert.ok(MODES.heavy.includes('visual'), 'the heavy aggregate is missing the visual lane')
   assert.ok(browser.patterns.includes('tools/coverage-gaps.mjs'), 'the browser surface must own the gap report tool')
   assert.ok(existsSync(resolve(root, 'tools/coverage-browser-floors.json')), 'a blocking browser surface needs reviewed per-file floors')
 }
