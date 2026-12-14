@@ -503,8 +503,17 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
+  const planRuntime = mountPlanRuntime(ctx as unknown as RuntimeHostContext, {
+    enabled: settings.superAgent,
+    repoPath,
+    sessionController: assembly.sessionController,
+    workspaceRegistry: assembly.workspaceRegistry,
+    agents: assembly.agents,
+    log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
+  })
+
   // M1: the three runtime presets and the cowork tools, owned by this fiber.
-  ctx.effect(() => registerPresets(coworkDeps.agentPresets, settings.superAgent).then((disposers) => async () => {
+  ctx.effect(() => registerPresets(coworkDeps.agentPresets, planRuntime !== null).then((disposers) => async () => {
     for (const dispose of disposers) await dispose()
   }), 'dsh-cowork: cowork presets')
 
@@ -523,15 +532,6 @@ export function apply(ctx: Context, config: Config): void {
       return () => {}
     }
   }, 'dsh-cowork: hide internal presets')
-
-  const planRuntime = mountPlanRuntime(ctx as unknown as RuntimeHostContext, {
-    enabled: settings.superAgent,
-    repoPath,
-    sessionController: assembly.sessionController,
-    workspaceRegistry: assembly.workspaceRegistry,
-    agents: assembly.agents,
-    log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
-  })
 
   ctx.effect(() => {
     const disposers = registerCoworkTools(ctx, coworkDeps, { superAgent: settings.superAgent, planRuntime })

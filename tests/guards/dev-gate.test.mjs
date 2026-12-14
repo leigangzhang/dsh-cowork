@@ -21,6 +21,7 @@ const { panelProbeRequest, panelRoutePathname } = await import('../../src/dev/pa
 const { DEFAULT_ISOLATION_PROVIDER } = await import('../../src/platform/tool-runtime.ts')
 const { CLONE_ISOLATION_PROVIDER } = await import('../../src/domains/isolation/checkout.ts')
 const { OVERVIEW_PATH } = await import('../../src/panel/api-contract.ts')
+const { CAPABILITY_PROMISES } = await import('../../src/platform/capabilities.ts')
 
 const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 
@@ -39,6 +40,17 @@ const sorted = (values) => [...values].sort()
 
 /** The twenty-nine legacy tools when the plan switch is off. */
 const LEGACY_TOOLS = sorted(LEGACY_TOOL_ORDER)
+
+/** The existing planTools promise phrases, lower-cased for persona checks. */
+const PLAN_TOOL_PROMISES = CAPABILITY_PROMISES
+  .filter((promise) => promise.capability === 'planTools')
+  .flatMap((promise) => promise.phrases.map((phrase) => phrase.toLowerCase()))
+
+/** The rendered persona text of one registered preset. */
+function personaOf(host, presetId) {
+  const preset = host.presets.find((entry) => entry.id === presetId)
+  return preset.plugins.find((row) => row.id === 'persona').config.prefix
+}
 
 /** A config shaped like the parsed `Config`; `apply` reads the fields directly. */
 function config(enableDevRoutes, superAgent = false) {
@@ -476,6 +488,10 @@ test('superAgent on mounts the plan runtime as an owned effect and disposal leav
     assert.deepEqual(fetchPaths(host), sorted(PANEL_PATHS))
     assert.deepEqual(host.routes, [])
     assert.deepEqual(presetIds(host), sorted(BUSINESS_PRESETS))
+    for (const id of ['cowork-master', 'cowork-topic']) {
+      const persona = personaOf(host, id).toLowerCase()
+      assert.ok(PLAN_TOOL_PROMISES.some((phrase) => persona.includes(phrase)), `${id} advertises the mounted plan tools`)
+    }
 
     await disposeAll(host)
     assert.equal(host.provided.has('coworkPlanRuntime'), false)
@@ -498,4 +514,10 @@ test('superAgent on without a host interval warns and keeps the legacy surface',
   assert.equal(host.intervals.length, 0)
   assert.equal(sessionListeners(host).length, 2)
   assert.deepEqual(toolNames(host), LEGACY_TOOLS)
+  for (const id of ['cowork-master', 'cowork-topic']) {
+    const persona = personaOf(host, id).toLowerCase()
+    for (const phrase of PLAN_TOOL_PROMISES) {
+      assert.equal(persona.includes(phrase), false, `${id} promises "${phrase}" without the plan tools`)
+    }
+  }
 })
