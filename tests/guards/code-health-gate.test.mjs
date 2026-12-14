@@ -20,6 +20,17 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const base = 'a'.repeat(40)
 const head = 'b'.repeat(40)
 
+function finding(overrides = {}) {
+  return {
+    path: 'src/a.ts',
+    name: 'a',
+    line: 1,
+    introduced: true,
+    effective_severity: 'error',
+    ...overrides,
+  }
+}
+
 function audit(overrides = {}) {
   return {
     kind: 'audit',
@@ -27,6 +38,7 @@ function audit(overrides = {}) {
     base_ref: base,
     head_sha: head,
     attribution: { complexity_introduced: 0, complexity_worsened: 0 },
+    complexity: { findings: [] },
     ...overrides,
   }
 }
@@ -57,7 +69,10 @@ test('the gate graph schedules code-health as a report-only lane in pr and recor
 })
 
 test('the local lane exits 0 and prints the counters for a regression fixture', () => {
-  const report = fixture(audit({ attribution: { complexity_introduced: 2, complexity_worsened: 1 } }))
+  const report = fixture(audit({
+    attribution: { complexity_introduced: 2, complexity_worsened: 1 },
+    complexity: { findings: [finding(), finding({ name: 'b', line: 2 })] },
+  }))
   try {
     const result = run('scripts/ci/fallow-report.mjs', ['--audit', report.path])
     assert.equal(result.status, 0, result.stderr)
@@ -69,7 +84,10 @@ test('the local lane exits 0 and prints the counters for a regression fixture', 
 })
 
 test('the CI assertion exits 1 on the same regression fixture', () => {
-  const report = fixture(audit({ attribution: { complexity_introduced: 2, complexity_worsened: 1 } }))
+  const report = fixture(audit({
+    attribution: { complexity_introduced: 2, complexity_worsened: 1 },
+    complexity: { findings: [finding(), finding({ name: 'b', line: 2 })] },
+  }))
   try {
     const result = run('scripts/ci/fallow-gate.mjs', [
       '--audit', report.path,
@@ -78,7 +96,8 @@ test('the CI assertion exits 1 on the same regression fixture', () => {
       '--expect-version', '3.43.0',
     ])
     assert.equal(result.status, 1)
-    assert.match(result.stderr, /complexity_introduced is 2, expected 0/u)
+    assert.match(result.stderr, /introduced complexity finding src\/a\.ts:1 a has effective severity error/u)
+    assert.match(result.stderr, /introduced complexity finding src\/a\.ts:2 b has effective severity error/u)
     assert.match(result.stderr, /complexity_worsened is 1, expected 0/u)
   } finally {
     report.cleanup()
