@@ -348,7 +348,7 @@ export function createDocumentCommands(deps: DocumentCommandDeps): DocumentComma
     const bad = attachments.length > COMMENT_ATTACHMENT_MAX_COUNT || attachments.some((file) =>
       file.name.trim() === ''
       || !(file.size >= 0 && file.size <= COMMENT_ATTACHMENT_MAX_BYTES)
-      || !/^(data:|https?:\/\/|\/)/.test(file.url))
+      || !/^(data:|https?:\/\/|\/(?!\/))/.test(file.url))
     if (bad) throw new DocumentError('bad_attachment', '附件超限或地址不被接受')
   }
 

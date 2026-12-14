@@ -191,7 +191,9 @@
         "INV-PERF-1"
       ],
       "paths": [
-        "src/client/**"
+        "src/client/**",
+        "src/panel/document-api.ts",
+        "src/panel/plan-*.ts"
       ],
       "requiredEnvs": [
         "default"

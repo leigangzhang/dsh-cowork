@@ -638,6 +638,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/panel/document-api.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/panel/inbox-api.ts",
       "lane": "unit"
     },
@@ -647,6 +651,30 @@
     },
     {
       "path": "src/panel/notice-contract.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/panel/plan-api-context.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/panel/plan-api.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/panel/plan-auth.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/panel/plan-contract.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/panel/plan-route-kit.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/panel/plan-sse.ts",
       "lane": "unit"
     },
     {
@@ -722,6 +750,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/platform/plan-session-host.ts",
+      "lane": "unit"
+    },
+    {
       "path": "src/platform/plan-ticker.ts",
       "lane": "unit"
     },
@@ -731,10 +763,6 @@
     },
     {
       "path": "src/platform/preset-visibility.ts",
-      "lane": "unit"
-    },
-    {
-      "path": "src/platform/plan-session-host.ts",
       "lane": "unit"
     },
     {

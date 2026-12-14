@@ -52,6 +52,7 @@ import { TopicEvents } from '../platform/topic-events.js'
 import type { TopicEventLike, TopicEventSession } from '../platform/topic-events.js'
 import { repairCoworkWorkspaces } from '../platform/workspace-repair.js'
 import { mountPlanRuntime } from '../platform/plan-runtime.js'
+import { wirePlanPanel } from '../panel/plan-api.js'
 import type { RuntimeHostContext } from '../platform/plan-runtime.js'
 
 const packageJson = JSON.parse(
@@ -641,6 +642,7 @@ export function apply(ctx: Context, config: Config): void {
     agents: assembly.agents,
     log: (message) => ctx.logger?.warn?.(`[${PLUGIN_NAME}] ${message}`),
   })
+  if (settings.superAgent) wirePlanPanel(ctx)
 
   ctx.logger?.info?.(`[${PLUGIN_NAME}] cowork tools, presets, and panel ready`)
 }

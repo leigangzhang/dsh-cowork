@@ -37,12 +37,28 @@ test('批注附件：有附件时正文可以为空，attachmentId 按评论编�
   assert.equal(list[1]?.attachments, undefined)
 })
 
+test('批注附件：协议相对地址 //host 不算站内路径（L5 F4）', async () => {
+  const { commands } = await setup()
+  await assert.rejects(
+    () => commands.addAnnotation({
+      documentId: 'W1', anchor: ANCHOR, body: 'x', author: 'user',
+      attachments: [{ ...FILE, url: '//host/asset.png' }],
+    }),
+    (error) => error instanceof DocumentError && error.code === 'bad_attachment',
+  )
+  await commands.addAnnotation({
+    documentId: 'W1', anchor: ANCHOR, body: 'x', author: 'user',
+    attachments: [{ ...FILE, url: '/site/asset.png' }],
+  })
+})
+
 test('批注附件：超个数、超大小、地址不接受都拒绝', async () => {
   const { commands } = await setup()
   for (const attachments of [
     Array.from({ length: 7 }, () => FILE),
     [{ ...FILE, size: 3 * 1024 * 1024 }],
     [{ ...FILE, url: 'javascript:alert(1)' }],
+    [{ ...FILE, url: '//host/asset.png' }],
     [{ ...FILE, name: ' ' }],
   ]) {
     await assert.rejects(
