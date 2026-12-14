@@ -171,6 +171,12 @@ function scenarioShapeProblems(scenario, env) {
   if (scenario.phase !== 'before-reload' && scenario.phase !== 'after-reload') {
     problems.push(`browser scenario ${scenario.id}: phase must be before-reload or after-reload`)
   }
+  if (scenario.host !== undefined && scenario.host !== 'legacy' && scenario.host !== 'plan') {
+    problems.push(`browser scenario ${scenario.id}: host must be legacy or plan when declared`)
+  }
+  if (scenario.host === 'plan' && scenario.phase !== 'before-reload') {
+    problems.push(`browser scenario ${scenario.id}: plan-host scenarios run in the before-reload phase`)
+  }
   if (!Array.isArray(scenario.journeys) || scenario.journeys.length === 0) {
     problems.push(`browser scenario ${scenario.id}: journeys must be a non-empty array`)
   }

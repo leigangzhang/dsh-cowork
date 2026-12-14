@@ -211,6 +211,75 @@
         "session:breadcrumb",
         "project:empty"
       ]
+    },
+    {
+      "id": "plan-off-legacy",
+      "module": "tests/browser/scenarios/plan-off-legacy.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "journeys": [
+        "J-PANEL"
+      ],
+      "summary": "With superAgent off the real host keeps the legacy Cowork panel and does not mount the plan snapshot route.",
+      "covers": [
+        "superagent:off",
+        "panel:legacy",
+        "route:/api/cowork/snapshot GET"
+      ]
+    },
+    {
+      "id": "plan-panel",
+      "module": "tests/browser/scenarios/plan-panel.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN",
+        "J-PANEL"
+      ],
+      "summary": "With superAgent on the real host renders the plan page: DAG default view with node selection and details, the list view with search/filter/sort/group/expansion, the gantt view with scale/fit/notes, the observe bar, and inbox entries without the legacy inbox list or topic bar.",
+      "covers": [
+        "superagent:on",
+        "plan:dag",
+        "plan:list",
+        "plan:gantt",
+        "plan:observe-bar",
+        "plan:detail",
+        "plan:inbox-entry",
+        "inbox:entry"
+      ]
+    },
+    {
+      "id": "plan-patch",
+      "module": "tests/browser/scenarios/plan-patch.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "The DAG patch preview overlays the proposal, a failed reject shows the mapped error, rejecting the newer proposal reloads, and applying the remaining one updates the graph after an error-and-retry snapshot reload.",
+      "covers": [
+        "route:/api/cowork/inbox/:itemId/resolve POST",
+        "route:/api/cowork/snapshot GET",
+        "plan:patch-preview",
+        "error:plan-resolve",
+        "error:plan-snapshot"
+      ]
+    },
+    {
+      "id": "plan-empty",
+      "module": "tests/browser/scenarios/plan-empty.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-PLAN"
+      ],
+      "summary": "A plan-page session whose snapshot has no plan renders the empty plan state instead of the views.",
+      "covers": [
+        "plan:empty"
+      ]
     }
   ]
 }

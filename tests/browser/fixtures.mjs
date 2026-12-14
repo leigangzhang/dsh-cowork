@@ -7,6 +7,21 @@ import { makeSeedProject, makeSeedRequest, makeTopicFixture } from '../support/i
 
 const { buildActivityEvent, decisionProposedActivity } = await import('../../src/store/activity.ts')
 
+/** Stable ids and copy for the plan-panel browser scenarios. */
+export const BROWSER_PLAN = Object.freeze({
+  planId: 'plan-browser',
+  goal: '浏览器 lane 计划',
+  blockerInbox: 'I-plan-blocker',
+  alertInbox: 'I-plan-alert',
+  patchApplyInbox: 'I-plan-patch-apply',
+  patchRejectInbox: 'I-plan-patch-reject',
+})
+
+/** The project id the host plan runtime derives from one repository path. */
+export function planProjectId(repoPath) {
+  return `plan-${createHash('sha256').update(repoPath).digest('hex').slice(0, 12)}`
+}
+
 /** Topics the browser scenarios address by stable id. */
 export const BROWSER_TOPICS = Object.freeze({
   blocked: 'session-browser-blocked',
@@ -647,4 +662,218 @@ export async function seedAttachmentArtifacts(repoPath, ownerSessionId) {
     updatedAt: createdAt,
   }
   await writeFile(join(emptyDir, 'artifact.json'), `${JSON.stringify(emptyRecord, null, 2)}\n`, 'utf8')
+}
+
+/**
+ * Seed one plan-panel project through the real event log and KV store.
+ *
+ * The events use timestamps relative to `now` so the observe bar and gantt
+ * stay inside their windows. Four tasks mirror the visual fixture (blocked,
+ * pending, suspect, done), two assignments are in flight, one is released, two
+ * inbox items stay open, and two open patch proposals let a scenario reject the
+ * newer one and apply the older one against the real host routes.
+ */
+export async function seedPlanProject(repoPath, { sessionId = null, now = new Date() } = {}) {
+  const { plan, feature, task, assignment, contract } = await import('../fixtures/plan-builders.mjs')
+  const { PlanEventLog } = await import('../../src/store/plan-events.ts')
+  const { PlanKvStore } = await import('../../src/store/plan-kv.ts')
+  const projectId = planProjectId(repoPath)
+  const planId = BROWSER_PLAN.planId
+  const iso = (offsetMinutes) => new Date(now.getTime() - offsetMinutes * 60_000).toISOString()
+  const t0 = iso(16)
+  const t1 = iso(15)
+  const t5 = iso(11)
+  const tNow = now.toISOString()
+
+  const features = [
+    feature('F-inbox', { planId, title: '统一收件箱', topicId: 'topic-browser-1', ownedScope: ['src/client/plan/plan-list.tsx'] }),
+    feature('F-live', { planId, title: '实时推送', topicId: 'topic-browser-3', ownedScope: ['src/client/plan/plan-dag.tsx'] }),
+    feature('F-board', { planId, title: '计划视图', topicId: 'topic-browser-4', ownedScope: ['src/client/plan/plan-views.tsx'], status: 'done' }),
+  ]
+  const taskContract = (objective) => contract({
+    objective,
+    acceptance: ['浏览器 lane 验收'],
+    inScope: ['src/client/plan/plan-views.tsx'],
+  })
+  const makeTask = (taskId, featureId, title, overrides = {}) => task(taskId, featureId, {
+    planId,
+    title,
+    contract: taskContract(title),
+    readySince: t0,
+    ...overrides,
+  })
+  const tasks = [
+    makeTask('T1', 'F-inbox', '收件箱统一来源', { status: 'ready', attempts: 1 }),
+    makeTask('T2', 'F-inbox', '收件箱截图基线', { dependsOn: ['T1'], status: 'pending', attempts: 0, readySince: null }),
+    makeTask('T3', 'F-live', '实时推送', { status: 'suspect', attempts: 1 }),
+    makeTask('T4', 'F-board', '列表视图', { status: 'done', attempts: 1, documentId: 'W1' }),
+    makeTask('T6', 'F-live', '运行中的任务', { status: 'running', attempts: 1, documentId: 'W2' }),
+    makeTask('T8', 'F-board', '旧版清理', { status: 'cancelled', attempts: 0, readySince: null }),
+  ]
+  const reserved = (assignmentId, taskId) => assignment(assignmentId, taskId, {
+    topicId: null,
+    sessionId: null,
+    state: 'reserved',
+    reservedAt: t0,
+    dispatchedAt: null,
+    startedAt: null,
+    leaseUntil: null,
+    lastProgressAt: null,
+    tokensAtStart: null,
+    tokensAtEnd: null,
+    releasedAt: null,
+  })
+  const inboxItems = [
+    {
+      itemId: BROWSER_PLAN.blockerInbox,
+      kind: 'blocker',
+      priority: 'high',
+      title: 'T1 受阻：收件箱标题要不要带来源计划的名称？',
+      body: '收件箱标题要不要带来源计划的名称？演示里带与不带都能过。',
+      planId,
+      taskId: 'T1',
+      msgId: null,
+      actions: [
+        { actionId: 'answer', label: '回复', primary: true },
+        { actionId: 'cancel', label: '取消任务', primary: false },
+      ],
+      createdAt: t1,
+      resolvedAt: null,
+    },
+    {
+      itemId: BROWSER_PLAN.alertInbox,
+      kind: 'alert',
+      priority: 'high',
+      title: 'T3 疑似停滞：会话 16 分钟没有进展',
+      body: '会话 16 分钟没有进展。',
+      planId,
+      taskId: 'T3',
+      msgId: null,
+      sessionId: 'mem-session-browser-3',
+      actions: [
+        { actionId: 'requeue', label: '重新派发', primary: true },
+        { actionId: 'cancel', label: '取消任务', primary: false },
+      ],
+      createdAt: tNow,
+      resolvedAt: null,
+    },
+  ]
+
+  const draftContract = (objective) => {
+    const full = taskContract(objective)
+    const { policiesRev, ...draft } = full
+    return draft
+  }
+  const patchReason = '收件箱截图基线拆成两步，并补一个回归任务'
+  const patch = {
+    planId,
+    baseRev: 1,
+    reason: patchReason,
+    ops: [
+      {
+        op: 'split',
+        taskId: 'T2',
+        into: [
+          { taskId: 'T2a', featureId: 'F-inbox', title: '收件箱亮色基线', dependsOn: ['T1'], contract: draftContract('补齐统一收件箱的亮色截图基线') },
+          { taskId: 'T2b', featureId: 'F-inbox', title: '收件箱暗色基线', dependsOn: ['T2a'], contract: draftContract('补齐统一收件箱的暗色截图基线') },
+        ],
+      },
+      {
+        op: 'add',
+        tasks: [
+          { taskId: 'T5', featureId: 'F-inbox', title: '收件箱回归', dependsOn: ['T2b'], contract: draftContract('补一条统一收件箱的回归用例') },
+        ],
+      },
+    ],
+  }
+  const patchTasks = [
+    makeTask('T2a', 'F-inbox', '收件箱亮色基线', { dependsOn: ['T1'], status: 'pending', attempts: 0, readySince: null }),
+    makeTask('T2b', 'F-inbox', '收件箱暗色基线', { dependsOn: ['T2a'], status: 'pending', attempts: 0, readySince: null }),
+    makeTask('T5', 'F-inbox', '收件箱回归', { dependsOn: ['T2b'], status: 'pending', attempts: 0, readySince: null }),
+  ]
+  const proposal = (proposalId, inboxItemId, createdAt) => ({
+    proposalId,
+    planId,
+    patch,
+    features: [],
+    tasks: patchTasks,
+    cancelledTaskIds: ['T2'],
+    approvalReasons: ['manual'],
+    issues: [],
+    inboxItemId,
+    status: 'open',
+    createdAt,
+    resolvedAt: null,
+  })
+  const patchInbox = (itemId) => ({
+    itemId,
+    kind: 'replan',
+    priority: 'normal',
+    title: `重规划：${patchReason}`,
+    body: patchReason,
+    planId,
+    taskId: null,
+    msgId: null,
+    actions: [
+      { actionId: 'apply_patch', label: '批准补丁', primary: true },
+      { actionId: 'reject_patch', label: '驳回', primary: false },
+    ],
+    createdAt: tNow,
+    resolvedAt: null,
+  })
+  const ev = (at, type, actor, payload) => ({ at, projectId, type, actor, payload })
+  const events = [
+    ev(t0, 'plan.created', 'plugin', {
+      plan: plan({ planId, projectId, rev: 1, goal: BROWSER_PLAN.goal, status: 'active', autonomy: 'manual', runParams: { maxActiveTopics: 2 }, createdAt: t0, updatedAt: t0 }),
+      features,
+      tasks,
+    }),
+    ev(t1, 'task.status_changed', 'plugin', { taskId: 'T1', from: 'ready', to: 'blocked', cause: 'blocker', note: null }),
+    ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A1', 'T1') }),
+    ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A1', topicId: 'topic-browser-1', sessionId: 'mem-session-browser-1', route: 'create', sessionTokens: 1000 }),
+    ev(t1, 'assignment.progress', 'topic', { assignmentId: 'A1', at: t1, sessionTokens: 4000 }),
+    ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A3', 'T3') }),
+    ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A3', topicId: 'topic-browser-3', sessionId: 'mem-session-browser-3', route: 'rotate', sessionTokens: 500 }),
+    ev(t1, 'assignment.progress', 'topic', { assignmentId: 'A3', at: t1, sessionTokens: 2500 }),
+    ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A4', 'T4') }),
+    ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A4', topicId: 'topic-browser-4', sessionId: 'mem-session-browser-5', route: 'create', sessionTokens: 0 }),
+    ev(t5, 'assignment.progress', 'topic', { assignmentId: 'A4', at: t5, sessionTokens: 18000, progress: 1 }),
+    ev(t5, 'assignment.released', 'topic', { assignmentId: 'A4', reason: 'done' }),
+    ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A6', 'T6') }),
+    ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A6', topicId: 'topic-browser-3', sessionId: 'mem-session-browser-6', route: 'create', sessionTokens: 1000 }),
+    ev(t0, 'session.observed', 'watchdog', { sessionId: 'mem-session-browser-6', running: false, pendingApprovalSince: null, lastEventAt: t0 }),
+    ev(t1, 'assignment.progress', 'topic', { assignmentId: 'A6', at: t1, sessionTokens: 6000, progress: 0.5 }),
+    ev(t1, 'session.observed', 'watchdog', { sessionId: 'mem-session-browser-6', running: true, pendingApprovalSince: t1, lastEventAt: t1 }),
+    ...inboxItems.map(item => ev(item.createdAt, 'inbox.item_added', 'plugin', { item })),
+    ev(tNow, 'plan.patch_proposed', 'master', { proposal: proposal('proposal-browser-apply', BROWSER_PLAN.patchApplyInbox, tNow) }),
+    ev(tNow, 'inbox.item_added', 'master', { item: patchInbox(BROWSER_PLAN.patchApplyInbox) }),
+    ev(tNow, 'plan.patch_proposed', 'master', { proposal: proposal('proposal-browser-reject', BROWSER_PLAN.patchRejectInbox, tNow) }),
+    ev(tNow, 'inbox.item_added', 'master', { item: patchInbox(BROWSER_PLAN.patchRejectInbox) }),
+  ]
+  const log = new PlanEventLog({ repoPath })
+  await log.append(events)
+  const kv = new PlanKvStore({ repoPath })
+  const topic = (topicId, title, linkedSession) => ({
+    topicId,
+    title,
+    scope: '',
+    ownedPaths: [],
+    aliases: [],
+    sessionId: linkedSession,
+    archived: false,
+  })
+  await kv.set('plan.topics', {
+    'topic-browser-1': topic('topic-browser-1', '统一收件箱', sessionId),
+    'topic-browser-3': topic('topic-browser-3', '实时推送', null),
+    'topic-browser-4': topic('topic-browser-4', '列表视图', null),
+  })
+  return {
+    repoPath,
+    projectId,
+    planId,
+    now,
+    tasks: { blocked: 'T1', pending: 'T2', suspect: 'T3', done: 'T4' },
+    patchTasks: ['T2a', 'T2b', 'T5'],
+    inbox: { blocker: BROWSER_PLAN.blockerInbox, alert: BROWSER_PLAN.alertInbox },
+  }
 }

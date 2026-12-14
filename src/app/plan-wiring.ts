@@ -15,6 +15,8 @@ import { wirePlanPanel } from '../panel/plan-api.js'
  */
 export function mountPlanSurface(ctx: unknown, options: MountPlanRuntimeOptions): PlanRuntime | null {
   const runtime = mountPlanRuntime(ctx as RuntimeHostContext, options)
-  if (runtime !== null) wirePlanPanel(ctx)
+  // The host propagates a provided service to ctx.get() after apply returns,
+  // so hand the freshly created runtime to the panel wiring directly.
+  if (runtime !== null) wirePlanPanel(ctx, runtime)
   return runtime
 }

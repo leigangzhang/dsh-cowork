@@ -25,6 +25,10 @@ import { runWorkItemErrors } from './scenarios/work-item-errors.mjs'
 import { runWorkItemViewer } from './scenarios/work-item-viewer.mjs'
 import { runPanelFilter } from './scenarios/panel-filter.mjs'
 import { runPanelRecovery } from './scenarios/panel-recovery.mjs'
+import { runPlanOffLegacy } from './scenarios/plan-off-legacy.mjs'
+import { runPlanPanel } from './scenarios/plan-panel.mjs'
+import { runPlanPatch } from './scenarios/plan-patch.mjs'
+import { runPlanEmpty } from './scenarios/plan-empty.mjs'
 
 export { engageSession } from './scenarios/shared.mjs'
 
@@ -42,4 +46,8 @@ export const BROWSER_SCENARIO_RUNNERS = new Map([
   ['work-item-viewer', runWorkItemViewer],
   ['panel-filter', runPanelFilter],
   ['panel-recovery', runPanelRecovery],
+  ['plan-off-legacy', runPlanOffLegacy],
+  ['plan-panel', runPlanPanel],
+  ['plan-patch', runPlanPatch],
+  ['plan-empty', runPlanEmpty],
 ])
