@@ -35,6 +35,34 @@
       "reason": "cross-subsystem behavior map for contributors: composition, lifecycle, extension points, and where new behavior goes; internal orientation, not user-facing guidance"
     },
     {
+      "pattern": "tools/README.md",
+      "reason": "index of tools invoked by checks, gates, evidence, and CI: purpose, caller, and registration boundary; contributor reference, not user-facing guidance"
+    },
+    {
+      "pattern": "scripts/README.md",
+      "reason": "index of repository scripts invoked by npm scripts, workflows, and other scripts: purpose and caller; contributor reference, not user-facing guidance"
+    },
+    {
+      "pattern": "tests/guards/README.md",
+      "reason": "index of executable convention guards and what each proves; contributor reference, not user-facing guidance"
+    },
+    {
+      "pattern": "src/domains/plan/README.md",
+      "reason": "directory index and Source map for the plan domain; internal orientation for contributors"
+    },
+    {
+      "pattern": "src/domains/document/README.md",
+      "reason": "directory index and Source map for the document domain; internal orientation for contributors"
+    },
+    {
+      "pattern": "src/store/README.md",
+      "reason": "directory index and Source map for the store layer; internal orientation for contributors"
+    },
+    {
+      "pattern": "src/platform/README.md",
+      "reason": "directory index and Source map for the platform layer; internal orientation for contributors"
+    },
+    {
       "pattern": "docs/plan/README.md",
       "reason": "plan and record index: which version is current and where each version's plan, contract, design, and handoff records live; internal contributor history"
     },

@@ -180,6 +180,7 @@
         "tools/closeout-verify.mjs",
         "tools/ki-evidence.mjs",
         "tools/standing-links.mjs",
+        "tools/index-coverage.mjs",
         "tools/restatement-check.mjs"
       ],
       "evidence": [
@@ -319,6 +320,45 @@
       ],
       "maxWords": 2400,
       "why": "The cross-subsystem map is read before changing src/; it stays a map, so a subsystem's full reference belongs in docs/subsystems/."
+    },
+    {
+      "id": "index-readmes-budget",
+      "kind": "budget",
+      "patterns": [
+        "src/domains/plan/README.md",
+        "src/domains/document/README.md",
+        "src/store/README.md",
+        "src/platform/README.md"
+      ],
+      "maxWords": 600,
+      "why": "Each layer directory index loads when work enters that directory: a short responsibility statement, a one-line-per-file Source map, and entry points fit 600 words. Full behavior stays in docs/subsystems/."
+    },
+    {
+      "id": "tools-index-budget",
+      "kind": "budget",
+      "patterns": [
+        "tools/README.md"
+      ],
+      "maxWords": 900,
+      "why": "The tools index is read when a new check, gate, or registry file is added; one row per called tool with its caller fits 900 words while keeping the full inventory in one page."
+    },
+    {
+      "id": "scripts-index-budget",
+      "kind": "budget",
+      "patterns": [
+        "scripts/README.md"
+      ],
+      "maxWords": 1500,
+      "why": "The scripts index is read before adding or editing a script; the 71-entry inventory of purpose and caller needs 1,500 words, and a larger page would stop being a lookup."
+    },
+    {
+      "id": "guards-index-budget",
+      "kind": "budget",
+      "patterns": [
+        "tests/guards/README.md"
+      ],
+      "maxWords": 1200,
+      "why": "The guard index is read before adding or fixing a convention check; one line per guard fits 1,200 words and keeps every guard discoverable without listing test code."
     },
     {
       "id": "docs-policy",

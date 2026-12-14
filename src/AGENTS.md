@@ -1,12 +1,12 @@
 # src/ rules
 
-Rules that hold only when changing code under `src/`. The always-loaded rules are in the root [AGENTS.md](../AGENTS.md); the behavior map — layers, lifecycle, where new behavior goes — is [docs/architecture.md](../docs/architecture.md). Read that map before changing behavior, then the `subsystems/` page for the subsystem you touch.
+Rules that hold only when changing code under `src/`. Always-loaded rules are in [AGENTS.md](../AGENTS.md); the layers, lifecycle, and new-behavior map is [docs/architecture.md](../docs/architecture.md). Read the map first, then the touched subsystem's page under `docs/subsystems/`.
 
 ## Composition
 
-`app/` assembles the plugin (config, store, tool registration); `platform/` adapts host facilities; `store/` is the sole writer of `.dsh-cowork/` and owns the schema and migration; `domains/` holds pure rules and flows; `tools/` implements the `cowork_*` tools; `panel/` owns HTTP routes and wire types; `client/` is the browser panel; `dev/` holds dev-only surfaces.
+`app/` assembles the plugin (config, store, tool registration); `platform/` adapts host facilities; `store/` is the sole writer of `.dsh-cowork/` and owns the schema and migration; `domains/` holds pure rules and flows; `tools/` implements the `cowork_*` tools; `panel/` owns HTTP routes and wire types; `client/` is the browser panel; `dev/` holds dev-only surfaces. Entering `domains/plan/`, `domains/document/`, `store/`, or `platform/` starts with its directory README.
 
-New behavior belongs to the layer named in [docs/architecture.md](../docs/architecture.md#extension-points-where-new-behavior-goes). A cross-subsystem change updates that page; a subsystem change updates its `docs/subsystems/<name>.md` in the same PR.
+New behavior belongs to the layer named in [docs/architecture.md](../docs/architecture.md#extension-points-where-new-behavior-goes). A cross-subsystem change updates that page; a subsystem change updates its `docs/subsystems/<name>.md`.
 
 ## Rules
 

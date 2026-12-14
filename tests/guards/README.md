@@ -1,0 +1,83 @@
+# Guard tests index
+
+Each guard test proves that its guard rejects an invalid fixture and accepts the live tree. A new guard adds one row here; `index-coverage` checks that every guard test is listed and that every path here exists. Run a guard with `node --test` and its file.
+
+| Guard | What it proves |
+|---|---|
+| [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Only a non-draft PR with a previous green status is invalidated after main advances. |
+| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
+| [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | The CI workflow keeps one PR-owned pr-gate verdict and splits docs from source lanes. |
+| [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | The first-screen client bundle stays under the 4 MiB guard and an oversized synthetic bundle is rejected. |
+| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
+| [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
+| [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
+| [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from their sources and bind their head. |
+| [code-health-gate.test.mjs](code-health-gate.test.mjs) | The gate graph schedules code-health as a report-only lane. |
+| [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy their schema. |
+| [coverage-gaps.test.mjs](coverage-gaps.test.mjs) | The static browser coverage contract accepts complete floors and rejects gaps. |
+| [coverage-istanbul.test.mjs](coverage-istanbul.test.mjs) | LCOV converts to Istanbul statements and function ranges. |
+| [coverage-policy.test.mjs](coverage-policy.test.mjs) | Test-file discovery and coverage ownership stay on the declared paths. |
+| [dev-gate.test.mjs](dev-gate.test.mjs) | Config defaults keep dev routes and the plan superAgent switch off. |
+| [e2e-coverage.test.mjs](e2e-coverage.test.mjs) | The E2E matrix and live catalog stay complete. |
+| [evidence-compose.test.mjs](evidence-compose.test.mjs) | Release evidence composes from lane results and refuses failed lanes. |
+| [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
+| [fallow-gate.test.mjs](fallow-gate.test.mjs) | The fallow gate accepts clean ranges and blocks introduced findings. |
+| [gate-artifact.test.mjs](gate-artifact.test.mjs) | Gate artifacts bind head, diff hash, porcelain, and scope groups. |
+| [gates-cli.test.mjs](gates-cli.test.mjs) | The gates CLI parses options and rejects malformed invocations. |
+| [gates-graph.test.mjs](gates-graph.test.mjs) | The gate graph validates and every gate declares its legal fields. |
+| [gates-record.test.mjs](gates-record.test.mjs) | Reuse keys cover inputs, artifacts, and toolchain versions. |
+| [gates-rerun.test.mjs](gates-rerun.test.mjs) | Heavy reruns are counted and later reruns need approval. |
+| [gates-reuse.test.mjs](gates-reuse.test.mjs) | Record mode reuses passing channels at the same or ancestor head. |
+| [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
+| [heavy-comment-workflow.test.mjs](heavy-comment-workflow.test.mjs) | The heavy comment workflow resolves the tested head from trusted main. |
+| [heavy-comment.test.mjs](heavy-comment.test.mjs) | Heavy summaries and gap reports stay idempotent and marked. |
+| [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
+| [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
+| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, reports one labeled issue, and keeps its triggers. |
+| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | Heavy workflow triggers and latest-host scheduling stay bounded. |
+| [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
+| [host-matrix.test.mjs](host-matrix.test.mjs) | Host version comparison and floor parsing follow prerelease ordering. |
+| [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
+| [index-coverage.test.mjs](index-coverage.test.mjs) | The architecture map and index coverage gates go red on their negative controls. |
+| [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
+| [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
+| [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
+| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id and results land under lanes. |
+| [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
+| [live-preflight.test.mjs](live-preflight.test.mjs) | The live lane fails without a provider key or declared model identity. |
+| [live-workflow.test.mjs](live-workflow.test.mjs) | The live workflow runs only on trusted events and requires its secrets. |
+| [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | The v1-to-v2 migration drill prints and writes machine-readable evidence. |
+| [marker-check.test.mjs](marker-check.test.mjs) | Evidence markers must match HEAD and list valid screenshots. |
+| [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing creates and advances its orphan branch. |
+| [mutation-cache.test.mjs](mutation-cache.test.mjs) | Mutation cache paths, keys, and result format stay stable. |
+| [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | The mutation nightly is manual/scheduled and pins its machines. |
+| [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
+| [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
+| [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
+| [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
+| [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
+| [policy-v2-workflow.test.mjs](policy-v2-workflow.test.mjs) | The derived gate recalculates from PR, review, CI, and pre-merge events. |
+| [pre-merge-status.test.mjs](pre-merge-status.test.mjs) | Pre-merge publications map failures and stale bases to blocking conclusions. |
+| [pre-merge-workflow.test.mjs](pre-merge-workflow.test.mjs) | Pre-merge runs trusted base code and tests the temporary merge result. |
+| [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
+| [publish-gate.test.mjs](publish-gate.test.mjs) | A current v2 review verdict passes and later change requests block. |
+| [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
+| [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
+| [release-workflow.test.mjs](release-workflow.test.mjs) | The release workflow requires a head-bound heavy-gate before publishing. |
+| [resolve-heavy-pr.test.mjs](resolve-heavy-pr.test.mjs) | Heavy PR resolution matches the tested head for branch and default runs. |
+| [restatement.test.mjs](restatement.test.mjs) | Copied rules are red and pointers to their home are green. |
+| [review-gate.test.mjs](review-gate.test.mjs) | Review verdicts bind the reviewed head, base, and binary diff. |
+| [session-cost.test.mjs](session-cost.test.mjs) | Session-cost output keeps only ids and numbers and marks missing files. |
+| [source-budget.test.mjs](source-budget.test.mjs) | Source files stay under the read-size ceilings. |
+| [standing-links.test.mjs](standing-links.test.mjs) | Standing documents link only the plan index and state current behavior. |
+| [tool-schema-budget.test.mjs](tool-schema-budget.test.mjs) | The tool-schema budget accepts the surface and rejects one more tool. |
+| [transcripts.test.mjs](transcripts.test.mjs) | Transcript snapshots are structurally valid and decision-bound. |
+| [typecheck-policy.test.mjs](typecheck-policy.test.mjs) | Both TypeScript configs keep the noUnused flags. |
+| [ui-style.test.mjs](ui-style.test.mjs) | Style-module scope and raw-color rules reject violations. |
+| [ui-system-boundary.test.mjs](ui-system-boundary.test.mjs) | UI rules stay host-neutral except the product-facts reference. |
+| [verdict-marker.test.mjs](verdict-marker.test.mjs) | The v2 review marker parses back to the reviewed identity and merge base. |
+| [workflow.test.mjs](workflow.test.mjs) | The workflow manifest shape, surface evidence, and PR-description ownership hold. |
+| [visual-lane.mjs](visual-lane.mjs) | The shared visual-lane wiring helper used by its test and the conventions self-test. |
+| [visual-lane.test.mjs](visual-lane.test.mjs) | The visual lane wiring and tolerance stay pinned. |
