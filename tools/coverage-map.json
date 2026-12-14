@@ -98,6 +98,10 @@
       "lane": "unit"
     },
     {
+      "path": "src/client/plan/plan-dag-panels.tsx",
+      "lane": "browser"
+    },
+    {
       "path": "src/client/plan/plan-dag-styles.ts",
       "lane": "unit"
     },

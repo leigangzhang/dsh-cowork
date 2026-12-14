@@ -40,6 +40,7 @@
     "CHECKOUT_ROOT_RELATIVE",
     "checkoutPaths",
     "clipNoticeText",
+    "computeCriticalPath",
     "consumeApproval",
     "contractMarkdown",
     "COWORK_ANNOTATION_ORDER",

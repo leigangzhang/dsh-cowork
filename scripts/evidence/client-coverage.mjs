@@ -30,6 +30,7 @@ export const CLIENT_BROWSER_TSX = Object.freeze([
   'src/client/list.tsx',
   'src/client/inbox.tsx',
   'src/client/notice.tsx',
+  'src/client/plan/plan-dag-panels.tsx',
   'src/client/plan/plan-dag.tsx',
   'src/client/plan/plan-gantt.tsx',
   'src/client/plan/plan-list.tsx',

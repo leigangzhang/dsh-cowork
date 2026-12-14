@@ -4,16 +4,16 @@
     {
       "file": "src/client/plan/plan-dag.tsx",
       "key": "lineCoverage",
-      "floor": 98.83,
+      "floor": 99.13,
       "kind": "host-boundary",
-      "scope": "real-host browser lane: relative-time buckets, Feature-less lane fallback, topic context text, merge-queue detail and the empty-plan DAG",
-      "reason": "The browser plan fixture seeds a live 16-minute host event window, valid plans whose Features always resolve, host sessions without contextTokens, no merge_ready queue and no zero-task plan; the visual component specs cover the empty and summary states, while the real-host lane cannot produce these states without a deterministic clock and merge-queue fixture.",
-      "exitWhen": "tests/browser/fixtures.mjs seeds older timestamps, a topic with contextTokens, a merge_ready task and a zero-task plan (or exposes a deterministic plan clock), then re-measure and raise the floor."
+      "scope": "real-host browser lane: Feature-less lane fallback, topic context text, merge-queue detail and the empty-plan DAG",
+      "reason": "The browser plan fixture seeds valid plans whose Features always resolve, host sessions without contextTokens, no merge_ready queue and no zero-task plan; the visual component specs cover the empty and summary states, while the real-host lane cannot produce these states without a merge-queue fixture.",
+      "exitWhen": "tests/browser/fixtures.mjs seeds a topic with contextTokens, a merge_ready task and a zero-task plan (or exposes a deterministic plan clock), then re-measure and raise the floor."
     },
     {
       "file": "src/client/plan/plan-dag.tsx",
       "key": "functionCoverage",
-      "floor": 96.9,
+      "floor": 97.14,
       "kind": "host-boundary",
       "scope": "real-host browser lane: merge-queue and empty-plan handlers not reached by the seeded plan fixture",
       "reason": "The same host/fixture boundary leaves the merge-queue detail handler and the zero-task DAG renderer unexecuted; no valid seeded plan produces those states through the real host routes.",
@@ -63,6 +63,24 @@
       "scope": "real-host browser lane: empty timeline fallback, token-budget/zero-token branch, approval-age tile and fallback topic-title lookup",
       "reason": "The seeded plan has Features and timeline lanes, null token budget with positive estimates, no runtime approval age, and runtime topics as the only source of topic titles; the fallback branches need a budgeted plan, an empty plan/timeline, a pending-approval host session, or an unreachable title miss.",
       "exitWhen": "the browser fixture seeds a token-budgeted plan, an empty timeline/plan, and a host session with a pending approval; re-measure then."
+    },
+    {
+      "file": "src/client/plan/plan-dag-panels.tsx",
+      "key": "lineCoverage",
+      "floor": 98.07,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: relative-time hour/day buckets (relativeUpdate) and the merge-queue detail row (DagDetailKvs)",
+      "reason": "The seeded plan window is 16 minutes, so relativeUpdate only reaches the minutes bucket, and no merge_ready task exists for the merge-queue row; the visual component specs cover those states with fixed fixtures.",
+      "exitWhen": "tests/browser/fixtures.mjs seeds older timestamps and a merge_ready task, then re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/plan/plan-dag-panels.tsx",
+      "key": "functionCoverage",
+      "floor": 95.83,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: the successor dependency-chip handler in DagDetailDeps is never invoked",
+      "reason": "The seeded plan has one dependency edge (T1 -> T2); selecting T2 exercises the predecessor chip, but the scenario never selects T1 and clicks its successor chip, so that inline onClick handler stays unexecuted.",
+      "exitWhen": "tests/browser/scenarios/plan-panel.mjs clicks a successor dependency chip from T1 (or the fixture seeds a second successor) and re-measures the handler coverage."
     }
   ]
 }

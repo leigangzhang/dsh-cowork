@@ -29,9 +29,13 @@
       "lineCoverage": 95.89,
       "functionCoverage": 97.37
     },
+    "src/client/plan/plan-dag-panels.tsx": {
+      "lineCoverage": 98.07,
+      "functionCoverage": 95.83
+    },
     "src/client/plan/plan-dag.tsx": {
-      "lineCoverage": 98.83,
-      "functionCoverage": 96.9
+      "lineCoverage": 99.13,
+      "functionCoverage": 97.14
     },
     "src/client/plan/plan-gantt.tsx": {
       "lineCoverage": 96.27,
