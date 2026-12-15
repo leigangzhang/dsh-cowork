@@ -1,6 +1,9 @@
 #!/bin/sh
 # Start event-watch.mjs detached so the dispatcher gets wakeups only through
 # sc.prompt, never through a DSH "background job finished" completion notice.
+# Invoke this wrapper in the foreground (it starts the watcher detached and
+# returns at once). Never launch the wrapper itself as a DSH background job:
+# it exits immediately and the job notice would be a second wake channel.
 #
 # Usage:
 #   scripts/orchestration/watch.sh --session <id> [--session <id>] --dispatcher <id>
@@ -14,6 +17,7 @@
 # Override the state directory with WATCH_STATE_DIR or DSH_WATCH_STATE_DIR, and
 # the log path with WATCH_LOG.
 set -eu
+umask 077
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
@@ -30,7 +34,8 @@ const fs = require("node:fs")
 const script = process.argv[1]
 const log = process.argv[2]
 const args = process.argv.slice(3)
-const out = fs.openSync(log, "a")
+const out = fs.openSync(log, "a", 0o600)
+fs.chmodSync(log, 0o600)
 const child = spawn(process.execPath, [script, ...args], {
   detached: true,
   stdio: ["ignore", out, out],

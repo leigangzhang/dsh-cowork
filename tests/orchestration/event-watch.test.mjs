@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -12,6 +13,7 @@ import {
   STATE_VERSION,
   WATCH_EXIT,
   acquireSessionLock,
+  acquireStateMutex,
   ackSession,
   alertKey,
   discoverInspector,
@@ -28,6 +30,7 @@ import {
   runWatcher,
   sessionLockPath,
   sessionStatePath,
+  statusEntry,
   updateSessionState,
   writeJsonAtomic,
 } from '../../scripts/orchestration/event-watch.mjs'
@@ -47,6 +50,22 @@ async function withTempDir(body) {
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+}
+
+/** Wait for a child-process marker file without blocking the event loop. */
+function waitForFile(path, timeoutMs = 5_000) {
+  return new Promise((resolvePromise, reject) => {
+    const started = Date.now()
+    const timer = setInterval(() => {
+      if (existsSync(path)) {
+        clearInterval(timer)
+        resolvePromise()
+      } else if (Date.now() - started > timeoutMs) {
+        clearInterval(timer)
+        reject(new Error(`timeout waiting for ${path}`))
+      }
+    }, 5)
+  })
 }
 
 /** One bounded snapshot shaped like `inspectSessions` output. */
@@ -237,6 +256,24 @@ test('a reported context level does not re-fire across a watcher restart until c
   assert.equal(crossing[0].kind, 'context-450k')
 })
 
+test('unknown context pressure keeps the persisted level and only a numeric drop clears it', () => {
+  const record = hydrateWatchRecord(
+    stateDocument({ contextLevel: 'context-500k', lastEventAt: NOW }),
+    { now: NOW, baseline: false },
+  )
+  const state = freshWatchState()
+  state.sessions.set('session-a', record)
+  assert.deepEqual(evaluateSnapshots([snapshot({ pressureTokens: null })], state, { now: NOW }), [])
+  assert.equal(record.contextLevel, 'context-500k')
+  assert.deepEqual(evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_STOP + 1 })], state, { now: NOW }), [])
+  assert.equal(record.contextLevel, 'context-500k')
+  assert.deepEqual(evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_WARN - 1 })], state, { now: NOW }), [])
+  assert.equal(record.contextLevel, null)
+  const again = evaluateSnapshots([snapshot({ pressureTokens: CONTEXT_STOP + 1 })], state, { now: NOW })
+  assert.equal(again.length, 1)
+  assert.equal(again[0].kind, 'context-500k')
+})
+
 test('an acked turn/end is not re-reported after a watcher restart', async () => {
   await withTempDir(async (directory) => {
     writeJsonAtomic(sessionStatePath(directory, 'session-a'), stateDocument({
@@ -355,6 +392,57 @@ test('concurrent state updates serialize without losing either increment', async
   })
 })
 
+test('state mutex release only removes its own token and dead holders are taken over immediately', async () => {
+  await withTempDir(async (directory) => {
+    const mutexPath = join(directory, 'session-a.mutex')
+    const release = await acquireStateMutex(directory, 'session-a')
+    const token = JSON.parse(readFileSync(mutexPath, 'utf8'))
+    assert.equal(token.pid, process.pid)
+    assert.equal(typeof token.nonce, 'string')
+    assert.ok(token.nonce.length > 0)
+    assert.equal(typeof token.startedAt, 'string')
+    const replacement = { pid: process.pid + 1, nonce: 'replacement', startedAt: new Date().toISOString() }
+    writeFileSync(mutexPath, `${JSON.stringify(replacement)}\n`)
+    release()
+    assert.equal(JSON.parse(readFileSync(mutexPath, 'utf8')).nonce, 'replacement')
+    rmSync(mutexPath)
+    writeFileSync(mutexPath, `${JSON.stringify({ pid: 999_999, nonce: 'dead', startedAt: new Date().toISOString() })}\n`)
+    let waits = 0
+    const releaseDead = await acquireStateMutex(directory, 'session-a', {
+      isAlive: () => false,
+      sleep: async () => { waits += 1 },
+      timeoutMs: 100,
+    })
+    assert.equal(waits, 0)
+    assert.equal(JSON.parse(readFileSync(mutexPath, 'utf8')).pid, process.pid)
+    releaseDead()
+    assert.equal(existsSync(mutexPath), false)
+  })
+})
+
+test('a stale live-pid state mutex is taken over only after the stale threshold', async () => {
+  await withTempDir(async (directory) => {
+    const mutexPath = join(directory, 'session-a.mutex')
+    writeFileSync(mutexPath, `${JSON.stringify({ pid: 999_999, nonce: 'old', startedAtMs: NOW })}\n`)
+    let clock = NOW
+    let waits = 0
+    const release = await acquireStateMutex(directory, 'session-a', {
+      isAlive: () => true,
+      now: () => clock,
+      staleMs: 1_000,
+      timeoutMs: 5_000,
+      sleep: async () => {
+        waits += 1
+        clock += 200
+      },
+    })
+    assert.ok(waits > 0)
+    assert.equal(JSON.parse(readFileSync(mutexPath, 'utf8')).pid, process.pid)
+    release()
+    assert.equal(existsSync(mutexPath), false)
+  })
+})
+
 test('a live watcher pid lock refuses a second watcher and names the holder', async () => {
   await withTempDir(async (directory) => {
     writeJsonAtomic(sessionStatePath(directory, 'session-a'), stateDocument({ watcher: { pid: 111, heartbeatAtMs: NOW, pollMs: 30_000 } }))
@@ -400,6 +488,68 @@ test('a dead or heartbeated-stale lock is taken over', async () => {
     })
     assert.equal(deadPid.acquired, false)
     assert.equal(deadPid.holderPid, 222)
+  })
+})
+
+test('a fresh unreadable lock is not preempted until it ages past the threshold', async () => {
+  await withTempDir(async (directory) => {
+    const lockPath = sessionLockPath(directory, 'session-a')
+    const now = Date.now()
+    writeFileSync(lockPath, '')
+    const fresh = acquireSessionLock(directory, 'session-a', {
+      pid: 222, now, isAlive: () => true, pollMs: 30_000,
+    })
+    assert.equal(fresh.acquired, false)
+    assert.equal(fresh.holderPid, null)
+    assert.equal(existsSync(lockPath), true)
+    utimesSync(lockPath, new Date(now - 200_000), new Date(now - 200_000))
+    const stale = acquireSessionLock(directory, 'session-a', {
+      pid: 222, now, isAlive: () => true, pollMs: 30_000,
+    })
+    assert.equal(stale.acquired, true)
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 222)
+  })
+})
+
+test('two concurrent watcher processes acquire a pid lock at most once', async () => {
+  await withTempDir(async (directory) => {
+    const moduleUrl = new URL('../../scripts/orchestration/event-watch.mjs', import.meta.url).href
+    const gate = join(directory, 'gate')
+    const release = join(directory, 'release')
+    const script = `
+      import { existsSync, writeFileSync } from 'node:fs'
+      import { setTimeout as delay } from 'node:timers/promises'
+      const waitFor = async (path) => { while (!existsSync(path)) await delay(2) }
+      const { acquireSessionLock } = await import(process.env.LOCK_MODULE_URL)
+      await waitFor(process.env.LOCK_GATE)
+      const result = acquireSessionLock(process.env.LOCK_DIR, 'session-a', { pollMs: 30000 })
+      writeFileSync(process.env.LOCK_OUT, JSON.stringify(result))
+      await waitFor(process.env.LOCK_RELEASE)
+    `
+    const children = ['a', 'b'].map((name) => spawn(process.execPath, ['--input-type=module', '-e', script], {
+      env: {
+        ...process.env,
+        LOCK_MODULE_URL: moduleUrl,
+        LOCK_DIR: directory,
+        LOCK_GATE: gate,
+        LOCK_RELEASE: release,
+        LOCK_OUT: join(directory, `out-${name}.json`),
+      },
+      stdio: 'ignore',
+    }))
+    writeFileSync(gate, 'go')
+    await Promise.all(['a', 'b'].map((name) => waitForFile(join(directory, `out-${name}.json`))))
+    const results = ['a', 'b'].map((name) => JSON.parse(readFileSync(join(directory, `out-${name}.json`), 'utf8')))
+    writeFileSync(release, 'done')
+    await Promise.all(children.map((child) => new Promise((resolvePromise, reject) => {
+      child.on('exit', (code) => {
+        if (code === 0) resolvePromise()
+        else reject(new Error(`child exited ${String(code)}`))
+      })
+      child.on('error', reject)
+    })))
+    assert.equal(results.filter((result) => result.acquired === true).length, 1)
+    assert.equal(results.filter((result) => result.acquired === false).length, 1)
   })
 })
 
@@ -503,30 +653,33 @@ test('runWatcher rediscovers a changed WebSocket URL on the next poll', async ()
     const inspected = []
     const recorder = promptRecorder()
     let sleeps = 0
-    await assert.rejects(
-      runWatcher(watchOptions(directory, { maxFailures: 3, retryMs: 1 }), {
-        sleep: async () => {
-          sleeps += 1
-          if (sleeps >= 2) throw new Error('stop-test')
-        },
-        discover: async () => {
-          discoveries += 1
-          return discoveries === 1 ? 'ws://old' : 'ws://new'
-        },
-        inspect: async (ws) => {
-          inspected.push(ws)
-          if (ws === 'ws://old') throw new Error('websocket closed')
-          return [turnEndSnapshot(11)]
-        },
-        prompt: recorder.send,
-        log: () => {},
-      }),
-      /stop-test/u,
-    )
+    const code = await runWatcher(watchOptions(directory, { maxFailures: 3, retryMs: 1 }), {
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps >= 2) throw new Error('stop-test')
+      },
+      discover: async () => {
+        discoveries += 1
+        return discoveries === 1 ? 'ws://old' : 'ws://new'
+      },
+      inspect: async (ws) => {
+        inspected.push(ws)
+        if (ws === 'ws://old') throw new Error('websocket closed')
+        return [turnEndSnapshot(11)]
+      },
+      prompt: recorder.send,
+      log: () => {},
+    })
+    assert.equal(code, WATCH_EXIT.failed)
     assert.deepEqual(inspected, ['ws://old', 'ws://new'])
-    assert.equal(recorder.calls.length, 1)
+    assert.equal(recorder.calls.length, 2)
     assert.match(recorder.calls[0].text, /session-a:turn-end:11 observedAt=/u)
-    assert.equal(readSessionState(directory, 'session-a').state.lastTurnEndSeq, 11)
+    assert.match(recorder.calls[1].text, /session-a:watch-exit:11 observedAt=/u)
+    assert.match(recorder.calls[1].text, /stop-test/u)
+    const state = readSessionState(directory, 'session-a').state
+    assert.equal(state.lastTurnEndSeq, 11)
+    assert.equal(state.exit.code, WATCH_EXIT.failed)
+    assert.equal(state.exit.reason, 'unexpected-error')
     assert.equal(existsSync(sessionLockPath(directory, 'session-a')), false)
   })
 })
@@ -719,5 +872,109 @@ test('runWatcher reads context pressure from the projection cache', async () => 
     assert.equal(recorder.calls.length, 1)
     assert.match(recorder.calls[0].text, /session-a:context-450k:10 observedAt=/u)
     assert.equal(readSessionState(directory, 'session-a').state.contextLevel, 'context-450k')
+  })
+})
+
+test('a watcher that loses its lock mid-poll does not prompt, rewrite state, or remove the new lock', async () => {
+  await withTempDir(async (directory) => {
+    let clock = NOW
+    const recorder = promptRecorder()
+    const code = await runWatcher(watchOptions(directory, { once: true, pollMs: 30_000, maxPollMs: 30_000 }), {
+      now: () => clock,
+      pid: 100,
+      isProcessAlive: (pid) => pid === 100 || pid === 200,
+      discover: async () => 'ws://host',
+      inspect: async () => {
+        clock = NOW + 200_000
+        const takeover = acquireSessionLock(directory, 'session-a', {
+          pid: 200, now: clock, isAlive: () => true, pollMs: 30_000,
+        })
+        assert.equal(takeover.acquired, true)
+        writeJsonAtomic(sessionStatePath(directory, 'session-a'), stateDocument({
+          lastTurnEnd: { seq: 12, time: clock, turn: 2 },
+          lastTurnEndSeq: 12,
+          watcher: { pid: 200, heartbeatAtMs: clock, pollMs: 30_000 },
+        }))
+        return [turnEndSnapshot(12)]
+      },
+      prompt: recorder.send,
+      log: () => {},
+    })
+    assert.equal(code, WATCH_EXIT.ok)
+    assert.equal(recorder.calls.length, 0)
+    const state = readSessionState(directory, 'session-a').state
+    assert.equal(state.watcher.pid, 200)
+    assert.equal(state.lastTurnEndSeq, 12)
+    assert.equal(state.exit, null)
+    assert.equal(JSON.parse(readFileSync(sessionLockPath(directory, 'session-a'), 'utf8')).pid, 200)
+  })
+})
+
+test('runWatcher releases state mutexes while prompting the dispatcher', async () => {
+  await withTempDir(async (directory) => {
+    const mutexPath = join(directory, 'session-a.mutex')
+    const seen = []
+    const code = await runWatcher(watchOptions(directory, { once: true }), {
+      discover: async () => 'ws://host',
+      inspect: async () => [turnEndSnapshot(11)],
+      prompt: async (_ws, _dispatcherId, text) => {
+        seen.push({ text, mutexExists: existsSync(mutexPath) })
+      },
+      log: () => {},
+    })
+    assert.equal(code, WATCH_EXIT.ok)
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].mutexExists, false)
+    assert.match(seen[0].text, /session-a:turn-end:11/u)
+    assert.equal(existsSync(mutexPath), false)
+  })
+})
+
+test('runWatcher records exit state and notifies on an unexpected runtime error', async () => {
+  await withTempDir(async (directory) => {
+    const recorder = promptRecorder()
+    const code = await runWatcher(watchOptions(directory, { timeoutMs: 60_000 }), {
+      now: () => NOW,
+      sleep: async () => { throw new Error('injected-runtime-failure') },
+      discover: async () => 'ws://host',
+      inspect: async () => [snapshot({ last: { seq: 10, type: 'tool/call', time: NOW } })],
+      prompt: recorder.send,
+      log: () => {},
+    })
+    assert.equal(code, WATCH_EXIT.failed)
+    assert.equal(recorder.calls.length, 1)
+    assert.match(recorder.calls[0].text, /session-a:watch-exit:10 observedAt=/u)
+    assert.match(recorder.calls[0].text, /watcher exited 3: unexpected-error \(injected-runtime-failure\)/u)
+    const state = readSessionState(directory, 'session-a').state
+    assert.equal(state.exit.code, WATCH_EXIT.failed)
+    assert.equal(state.exit.reason, 'unexpected-error')
+    assert.equal(state.exit.notified, true)
+    assert.equal(existsSync(sessionLockPath(directory, 'session-a')), false)
+  })
+})
+
+test('status skips a state file that vanished between listing and reading', async () => {
+  await withTempDir(async (directory) => {
+    assert.equal(statusEntry(directory, 'session-gone.json', { now: NOW, isAlive: () => false }), null)
+    const report = listWatchStatus(directory, { now: NOW, isAlive: () => false })
+    assert.equal(report.total, 0)
+    assert.deepEqual(report.sessions, [])
+    assert.equal(report.unhandledCount, 0)
+  })
+})
+
+test('watch state directory and files are owner-only', async () => {
+  await withTempDir(async (directory) => {
+    const stateDir = join(directory, 'state')
+    const lock = acquireSessionLock(stateDir, 'session-a', { pid: 111, now: NOW, isAlive: () => true })
+    assert.equal(lock.acquired, true)
+    assert.equal(statSync(stateDir).mode & 0o777, 0o700)
+    assert.equal(statSync(sessionLockPath(stateDir, 'session-a')).mode & 0o777, 0o600)
+    const release = await acquireStateMutex(stateDir, 'session-a')
+    assert.equal(statSync(join(stateDir, 'session-a.mutex')).mode & 0o777, 0o600)
+    release()
+    writeJsonAtomic(sessionStatePath(stateDir, 'session-a'), stateDocument())
+    assert.equal(statSync(sessionStatePath(stateDir, 'session-a')).mode & 0o777, 0o600)
+    releaseSessionLock(stateDir, 'session-a', 111)
   })
 })

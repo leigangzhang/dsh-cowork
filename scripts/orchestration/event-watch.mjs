@@ -11,7 +11,8 @@
  *   | --help
  */
 import { spawnSync } from 'node:child_process'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,6 +37,12 @@ const MAX_MESSAGE = 2000
 const DEFAULT_TIMEOUT_MINUTES = 240
 const DEFAULT_PROJCACHE_DIR = join(homedir(), '.dsh', 'storages', 'session_projcache', 'sessions')
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u
+const DEFAULT_MUTEX_STALE_MS = 120_000
+const MUTEX_TIMEOUT_MARGIN_MS = 10_000
+const MUTEX_WAIT_MS = 25
+const MUTEX_MAX_ATTEMPTS = 20_000
+const STATE_DIR_MODE = 0o700
+const STATE_FILE_MODE = 0o600
 let tempCounter = 0
 function messageOf(error) {
 	return error instanceof Error ? error.message : String(error)
@@ -50,6 +57,13 @@ function isObject(value) { return value !== null && typeof value === 'object' }
 function orElse(value, fallback) { return value === undefined || value === null ? fallback : value }
 function asStringArray(value) {
 	return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
+}
+function ensureStateDir(stateDir) {
+	mkdirSync(stateDir, { recursive: true, mode: STATE_DIR_MODE })
+	chmodSync(stateDir, STATE_DIR_MODE)
+}
+function isFiniteNumber(value) {
+	return typeof value === 'number' && Number.isFinite(value)
 }
 export function assertSessionId(sessionId) {
 	if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId) || sessionId.includes('..')) {
@@ -177,6 +191,7 @@ function approvalAlerts(snapshot, previous, now) {
 	return alerts
 }
 function contextAlerts(snapshot, previous, now) {
+	if (!isFiniteNumber(snapshot.pressureTokens)) return []
 	const level = contextLevelOf(snapshot.pressureTokens)
 	if (level === null) {
 		previous.contextLevel = null
@@ -277,11 +292,11 @@ function initialPersistedState(sessionId, dispatcherId, now) {
 	}
 }
 export function writeJsonAtomic(path, value) {
-	mkdirSync(dirname(path), { recursive: true })
+	mkdirSync(dirname(path), { recursive: true, mode: STATE_DIR_MODE })
 	const temp = `${path}.tmp-${process.pid}-${String(tempCounter)}`
 	tempCounter += 1
 	try {
-		const fd = openSync(temp, 'wx')
+		const fd = openSync(temp, 'wx', STATE_FILE_MODE)
 		try {
 			writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`)
 			fsyncSync(fd)
@@ -327,49 +342,103 @@ function backupCorruptState(path, now) {
 function sleep(milliseconds) {
 	return new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, milliseconds)))
 }
-export async function acquireStateMutex(stateDir, sessionId, options = {}) {
-	const wait = options.sleep ?? sleep
-	const staleMs = options.staleMs ?? 120_000
-	const timeoutMs = options.timeoutMs ?? 65_000
-	const path = join(stateDir, `${assertSessionId(sessionId)}.mutex`)
-	mkdirSync(stateDir, { recursive: true })
-	const started = Date.now()
-	const body = `${JSON.stringify({ pid: process.pid, at: iso(Date.now()) })}\n`
-	for (let attempt = 0; attempt < 20_000; attempt += 1) {
-		if (tryCreateFile(path, body)) {
-			return () => {
-				try {
-					unlinkSync(path)
-				} catch {
-				}
-			}
-		}
-		if (clearStaleMutex(path, staleMs)) continue
-		if (attempt > 0 && Date.now() - started > timeoutMs) {
-			throw new OrchestrationError(`watch state mutex timeout for ${sessionId}`, WATCH_EXIT.failed)
-		}
-		await wait(25)
+function mutexSettings(stateDir, sessionId, options) {
+	const staleMs = options.staleMs ?? DEFAULT_MUTEX_STALE_MS
+	return {
+		sessionId,
+		path: join(stateDir, `${assertSessionId(sessionId)}.mutex`),
+		wait: options.sleep ?? sleep,
+		now: options.now ?? Date.now,
+		isAlive: options.isAlive ?? isProcessAlive,
+		staleMs,
+		timeoutMs: options.timeoutMs ?? staleMs + MUTEX_TIMEOUT_MARGIN_MS,
+		pid: options.pid ?? process.pid,
 	}
-	throw new OrchestrationError(`watch state mutex timeout for ${sessionId}`, WATCH_EXIT.failed)
 }
-function tryCreateFile(path, body) {
-	try {
-		const fd = openSync(path, 'wx')
-		try {
-			writeFileSync(fd, body)
-		} finally {
-			closeSync(fd)
+async function waitForMutex(settings, body) {
+	const started = Date.now()
+	for (let attempt = 0; attempt < MUTEX_MAX_ATTEMPTS; attempt += 1) {
+		if (tryCreateFile(settings.path, body)) return
+		if (clearStaleMutex(settings.path, settings.staleMs, settings.isAlive, settings.now)) continue
+		if (attempt > 0 && Date.now() - started > settings.timeoutMs) {
+			throw new OrchestrationError(`watch state mutex timeout for ${settings.sessionId}`, WATCH_EXIT.failed)
 		}
+		await settings.wait(MUTEX_WAIT_MS)
+	}
+	throw new OrchestrationError(`watch state mutex timeout for ${settings.sessionId}`, WATCH_EXIT.failed)
+}
+export async function acquireStateMutex(stateDir, sessionId, options = {}) {
+	const settings = mutexSettings(stateDir, sessionId, options)
+	ensureStateDir(stateDir)
+	const startedAtMs = settings.now()
+	const token = { pid: settings.pid, nonce: randomUUID(), startedAt: iso(startedAtMs), startedAtMs }
+	await waitForMutex(settings, `${JSON.stringify(token)}\n`)
+	return () => { releaseMutex(settings.path, token) }
+}
+function readMutexToken(path) {
+	try {
+		const parsed = JSON.parse(readFileSync(path, 'utf8'))
+		if (!isObject(parsed)) return null
+		if (!Number.isInteger(parsed.pid) || parsed.pid <= 0) return null
+		if (typeof parsed.nonce !== 'string' || parsed.nonce === '') return null
+		return parsed
+	} catch {
+		return null
+	}
+}
+function releaseMutex(path, token) {
+	const current = readMutexToken(path)
+	if (current === null || current.pid !== token.pid || current.nonce !== token.nonce) return false
+	try {
+		unlinkSync(path)
 		return true
 	} catch (error) {
-		if (error?.code === 'EEXIST') return false
+		if (error?.code === 'ENOENT') return false
 		throw error
 	}
 }
-function clearStaleMutex(path, staleMs) {
+function tryCreateFile(path, body) {
+	const temp = `${path}.tmp-${process.pid}-${String(tempCounter)}`
+	tempCounter += 1
+	try {
+		const fd = openSync(temp, 'wx', STATE_FILE_MODE)
+		try {
+			writeFileSync(fd, body)
+			fsyncSync(fd)
+		} finally {
+			closeSync(fd)
+		}
+		try {
+			linkSync(temp, path)
+			return true
+		} catch (error) {
+			if (error?.code === 'EEXIST') return false
+			throw error
+		}
+	} finally {
+		try {
+			unlinkSync(temp)
+		} catch {
+		}
+	}
+}
+function clearStaleMutex(path, staleMs, isAlive, now) {
 	try {
 		const stat = statSync(path)
-		if (Date.now() - stat.mtimeMs <= staleMs) return false
+		const token = readMutexToken(path)
+		if (token !== null) {
+			if (!isAlive(token.pid)) {
+				unlinkSync(path)
+				return true
+			}
+			const startedMs = asNumber(token.startedAtMs, stat.mtimeMs)
+			if (now() - startedMs > staleMs) {
+				unlinkSync(path)
+				return true
+			}
+			return false
+		}
+		if (now() - stat.mtimeMs <= staleMs) return false
 		unlinkSync(path)
 		return true
 	} catch (error) {
@@ -386,15 +455,26 @@ function writeUpdatedState(path, next, sessionId, now) {
 	next.version = STATE_VERSION; next.sessionId = sessionId; next.updatedAt = iso(now)
 	writeJsonAtomic(path, next)
 }
+function guardAllows(guard) {
+	return typeof guard !== 'function' || guard()
+}
+function nextStateOf(outcome, raw) {
+	return outcome.state !== undefined ? outcome.state : raw
+}
+function shouldWriteState(next, outcome) {
+	return next !== null && next !== undefined && outcome.write !== false
+}
 export async function updateSessionState(stateDir, sessionId, mutate, options = {}) {
 	const now = options.now ?? Date.now
-	const release = await acquireStateMutex(stateDir, sessionId, { sleep: options.sleep })
+	if (!guardAllows(options.guard)) return undefined
+	const release = await acquireStateMutex(stateDir, sessionId, { sleep: options.sleep, isAlive: options.isAlive })
 	try {
+		if (!guardAllows(options.guard)) return undefined
 		const path = sessionStatePath(stateDir, sessionId)
 		const { read, backup, raw } = prepareStateRead(path, options, now)
 		const outcome = (await mutate(raw, { error: read.error, corruptBackup: backup, path })) ?? {}
-		const next = outcome.state !== undefined ? outcome.state : raw
-		if (next !== null && next !== undefined && outcome.write !== false) writeUpdatedState(path, next, sessionId, now())
+		const next = nextStateOf(outcome, raw)
+		if (shouldWriteState(next, outcome)) writeUpdatedState(path, next, sessionId, now())
 		return outcome.value
 	} finally { release() }
 }
@@ -425,7 +505,6 @@ function lockStaleThreshold(context, state) {
 	return context.lockStaleMs ?? Math.max(intervalMs * 3, 30_000)
 }
 function lockStaleReason(existing, context) {
-	if (existing === null) return 'invalid-lock'
 	if (!context.isAlive(existing.pid)) return 'pid-dead'
 	const state = readStateFile(sessionStatePath(context.stateDir, context.sessionId)).state
 	const threshold = lockStaleThreshold(context, state)
@@ -435,18 +514,37 @@ function lockStaleReason(existing, context) {
 	if (startedMs === null) return 'lock-expired'
 	return context.now - startedMs > threshold ? 'lock-expired' : null
 }
+function unlinkIfExists(path) {
+	try { unlinkSync(path) } catch (error) { if (error?.code !== 'ENOENT') throw error }
+}
+function unreadableLockState(path, context) {
+	let stat
+	try { stat = statSync(path) } catch (error) {
+		if (error?.code === 'ENOENT') return null
+		throw error
+	}
+	const state = readStateFile(sessionStatePath(context.stateDir, context.sessionId)).state
+	return context.now - stat.mtimeMs > lockStaleThreshold(context, state)
+}
 function claimOneLock(path, body, context) {
 	if (tryCreateFile(path, body)) return { acquired: true, pid: context.pid }
 	const existing = readLockFile(path)
-	if (lockStaleReason(existing, context) === null) return { acquired: false, holderPid: existing?.pid ?? null, reason: 'alive' }
-	try { unlinkSync(path) } catch (error) { if (error?.code !== 'ENOENT') throw error }
+	if (existing === null) {
+		const stale = unreadableLockState(path, context)
+		if (stale === null) return null
+		if (!stale) return { acquired: false, holderPid: null, reason: 'unreadable-lock' }
+		unlinkIfExists(path)
+		return null
+	}
+	if (lockStaleReason(existing, context) === null) return { acquired: false, holderPid: existing.pid, reason: 'alive' }
+	unlinkIfExists(path)
 	return null
 }
 export function acquireSessionLock(stateDir, sessionId, options = {}) {
 	const { pid = process.pid, isAlive = isProcessAlive, pollMs = POLL_MIN_MS, lockStaleMs = null } = options
 	const now = options.now ?? Date.now()
 	const path = sessionLockPath(stateDir, sessionId)
-	mkdirSync(stateDir, { recursive: true })
+	ensureStateDir(stateDir)
 	const context = { pid, now, isAlive, lockStaleMs, pollMs, stateDir, sessionId }
 	const body = `${JSON.stringify({ pid, startedAt: iso(now), startedAtMs: now, sessionId })}\n`
 	for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -458,7 +556,7 @@ export function acquireSessionLock(stateDir, sessionId, options = {}) {
 export function releaseSessionLock(stateDir, sessionId, pid = process.pid) {
 	const path = sessionLockPath(stateDir, sessionId)
 	const existing = readLockFile(path)
-	if (existing !== null && existing.pid !== pid) return false
+	if (existing === null || existing.pid !== pid) return false
 	try {
 		unlinkSync(path)
 		return true
@@ -475,6 +573,10 @@ function ownsAllLocks(stateDir, sessionIds, pid) {
 }
 function releaseOwnedLocks(stateDir, sessionIds, pid) {
 	for (const sessionId of sessionIds) releaseSessionLock(stateDir, sessionId, pid)
+}
+function watcherOwnsLocks(ctx) {
+	if (ctx.options.dryRun === true) return true
+	return ownsAllLocks(ctx.options.stateDir, ctx.options.sessionIds, ctx.pid)
 }
 async function promptChecked(send, wsUrl, dispatcherId, text, request) {
 	try {
@@ -623,13 +725,13 @@ function writeRawState(stateDir, sessionId, raw, now) {
 	raw.updatedAt = iso(now)
 	writeJsonAtomic(sessionStatePath(stateDir, sessionId), raw)
 }
-async function writeHeartbeatOnly(stateDir, sessionId, meta, lastError, now) {
+async function writeHeartbeatOnly(stateDir, sessionId, meta, lastError, now, guard) {
 	await updateSessionState(stateDir, sessionId, (raw) => {
 		if (raw === null) return { write: false }
 		raw.watcher = meta
 		raw.lastError = lastError
 		return {}
-	}, { now: () => now, recoverCorrupt: false })
+	}, { now: () => now, recoverCorrupt: false, guard })
 }
 async function initializeSessionState(stateDir, sessionId, dispatcherId, meta, now) {
 	let corrupt = false
@@ -654,7 +756,7 @@ function adoptAfterRecovery(record, snapshot, now, backupName) {
 	record.lastTurnEnd = snapshot.lastTurnEnd ?? record.lastTurnEnd
 	record.ackedSeq = Math.max(record.ackedSeq, turnEndSeq)
 	record.stalled = false
-	record.contextLevel = contextLevelOf(snapshot.pressureTokens)
+	if (isFiniteNumber(snapshot.pressureTokens)) record.contextLevel = contextLevelOf(snapshot.pressureTokens)
 	record.alertedApprovals = new Set(
 		(snapshot.pendingApprovals ?? []).map((approval) => approval?.id).filter((id) => typeof id === 'string'),
 	)
@@ -710,12 +812,22 @@ function evaluatePollStates(ctx, snapshots, rawStates, corruptBackups, meta, now
 	}
 	return { alerts, evaluated }
 }
+function readPersistedForWrite(ctx, entry) {
+	const read = readStateFile(sessionStatePath(ctx.options.stateDir, entry.sessionId))
+	const raw = read.state ?? entry.raw
+	raw.watcher = entry.raw.watcher
+	raw.lastError = null
+	raw.dispatcherId = entry.raw.dispatcherId
+	return raw
+}
 function commitPollStates(ctx, evaluated, now) {
 	for (const entry of evaluated) {
-		applyRecordToState(entry.raw, entry.record)
+		if (!watcherOwnsLocks(ctx)) return false
+		const raw = readPersistedForWrite(ctx, entry)
+		applyRecordToState(raw, entry.record)
 		if (entry.alerts.length > 0) {
 			const last = entry.alerts[entry.alerts.length - 1]
-			entry.raw.lastAlert = {
+			raw.lastAlert = {
 				kind: last.kind,
 				key: last.key,
 				seq: last.seq,
@@ -724,16 +836,20 @@ function commitPollStates(ctx, evaluated, now) {
 				acknowledged: false,
 			}
 		}
-		writeRawState(ctx.options.stateDir, entry.sessionId, entry.raw, now)
+		writeRawState(ctx.options.stateDir, entry.sessionId, raw, now)
 		ctx.baselineDone.add(entry.sessionId)
 		ctx.pendingRecovery.delete(entry.sessionId)
 	}
+	return true
 }
 function failPollState(ctx, evaluated, lastError, now) {
 	for (const entry of evaluated) {
-		entry.raw.lastError = lastError
-		writeRawState(ctx.options.stateDir, entry.sessionId, entry.raw, now)
+		if (!watcherOwnsLocks(ctx)) return false
+		const raw = readPersistedForWrite(ctx, entry)
+		raw.lastError = lastError
+		writeRawState(ctx.options.stateDir, entry.sessionId, raw, now)
 	}
+	return true
 }
 function clipMessage(message) {
 	return message.length <= 300 ? message : `${message.slice(0, 299)}…`
@@ -759,9 +875,10 @@ async function runPollCycle(ctx) {
 		lastPollOk: error === null,
 	})
 	if (error !== null) {
+		if (!watcherOwnsLocks(ctx)) return { error, ws, alerts: [], text: null, prompted: false, abandoned: true }
 		const lastError = { message: clipMessage(messageOf(error)), at: iso(now) }
 		for (const sessionId of ctx.options.sessionIds) {
-			await writeHeartbeatOnly(ctx.options.stateDir, sessionId, meta, lastError, now)
+			await writeHeartbeatOnly(ctx.options.stateDir, sessionId, meta, lastError, now, () => watcherOwnsLocks(ctx))
 		}
 		return { error, ws, alerts: [], text: null, prompted: false }
 	}
@@ -774,42 +891,81 @@ async function runPollCycle(ctx) {
 	}
 	return runTrackedPoll(ctx, snapshots, ws, meta, now)
 }
-async function runTrackedPoll(ctx, snapshots, ws, meta, now) {
-	const sessionIds = [...ctx.options.sessionIds].sort()
+function releaseMutexes(releases) {
+	for (const release of releases.reverse()) release()
+}
+async function acquireTrackedMutexes(ctx, sessionIds) {
 	const releases = []
 	try {
 		for (const sessionId of sessionIds) {
-			releases.push(await acquireStateMutex(ctx.options.stateDir, sessionId, { sleep: ctx.sleep }))
-		}
-		const rawStates = new Map()
-		const corruptBackups = new Map()
-		for (const sessionId of ctx.options.sessionIds) {
-			const path = sessionStatePath(ctx.options.stateDir, sessionId)
-			const read = readStateFile(path)
-			if (read.error !== null) {
-				const backup = backupCorruptState(path, now)
-				corruptBackups.set(sessionId, backup)
-				rawStates.set(sessionId, initialPersistedState(sessionId, ctx.options.dispatcherId, now))
-				ctx.pendingRecovery.add(sessionId)
-			} else {
-				rawStates.set(sessionId, read.state ?? initialPersistedState(sessionId, ctx.options.dispatcherId, now))
+			releases.push(await acquireStateMutex(ctx.options.stateDir, sessionId, { sleep: ctx.sleep, isAlive: ctx.isAlive }))
+			if (!watcherOwnsLocks(ctx)) {
+				releaseMutexes(releases)
+				return { releases: [], abandoned: true }
 			}
 		}
+		return { releases, abandoned: false }
+	} catch (error) {
+		releaseMutexes(releases)
+		throw error
+	}
+}
+function abandonedCycle(ws, alerts = [], text = null) {
+	return { error: null, ws, alerts, text, prompted: false, abandoned: true }
+}
+function loadTrackedStates(ctx, now) {
+	const rawStates = new Map()
+	const corruptBackups = new Map()
+	for (const sessionId of ctx.options.sessionIds) {
+		const path = sessionStatePath(ctx.options.stateDir, sessionId)
+		const read = readStateFile(path)
+		if (read.error !== null) {
+			corruptBackups.set(sessionId, backupCorruptState(path, now))
+			rawStates.set(sessionId, initialPersistedState(sessionId, ctx.options.dispatcherId, now))
+			ctx.pendingRecovery.add(sessionId)
+		} else {
+			rawStates.set(sessionId, read.state ?? initialPersistedState(sessionId, ctx.options.dispatcherId, now))
+		}
+	}
+	return { rawStates, corruptBackups }
+}
+async function persistPromptOutcome(ctx, { ws, sessionIds, alerts, text, evaluated, now, result }) {
+	if (!watcherOwnsLocks(ctx)) return abandonedCycle(ws, alerts, text)
+	const reacquired = await acquireTrackedMutexes(ctx, sessionIds)
+	try {
+		if (reacquired.abandoned || !watcherOwnsLocks(ctx)) return abandonedCycle(ws, alerts, text)
+		if (result.ok) {
+			if (!commitPollStates(ctx, evaluated, now)) return abandonedCycle(ws, alerts, text)
+			return { error: null, ws, alerts, text, prompted: true }
+		}
+		const lastError = { message: clipMessage(String(result.error)), at: iso(now) }
+		if (!failPollState(ctx, evaluated, lastError, now)) return abandonedCycle(ws, alerts, text)
+		return { error: new Error(`prompt failed: ${String(result.error)}`), ws, alerts, text, prompted: false }
+	} finally {
+		releaseMutexes(reacquired.releases)
+	}
+}
+async function runTrackedPoll(ctx, snapshots, ws, meta, now) {
+	if (!watcherOwnsLocks(ctx)) return abandonedCycle(ws)
+	const sessionIds = [...ctx.options.sessionIds].sort()
+	const acquired = await acquireTrackedMutexes(ctx, sessionIds)
+	if (acquired.abandoned) return abandonedCycle(ws)
+	let releases = acquired.releases
+	try {
+		const { rawStates, corruptBackups } = loadTrackedStates(ctx, now)
 		const { alerts, evaluated } = evaluatePollStates(ctx, snapshots, rawStates, corruptBackups, meta, now)
 		if (alerts.length === 0) {
-			commitPollStates(ctx, evaluated, now)
+			if (!commitPollStates(ctx, evaluated, now)) return abandonedCycle(ws)
 			return { error: null, ws, alerts, text: null, prompted: false }
 		}
 		const text = formatAlertMessage(alerts, new Date(now))
+		releaseMutexes(releases)
+		releases = []
+		if (!watcherOwnsLocks(ctx)) return abandonedCycle(ws)
 		const result = await ctx.promptChecked(ws, ctx.options.dispatcherId, text)
-		if (result.ok) {
-			commitPollStates(ctx, evaluated, now)
-			return { error: null, ws, alerts, text, prompted: true }
-		}
-		failPollState(ctx, evaluated, { message: clipMessage(String(result.error)), at: iso(now) }, now)
-		return { error: new Error(`prompt failed: ${String(result.error)}`), ws, alerts, text, prompted: false }
+		return await persistPromptOutcome(ctx, { ws, sessionIds, alerts, text, evaluated, now, result })
 	} finally {
-		for (const release of releases.reverse()) release()
+		releaseMutexes(releases)
 	}
 }
 async function finishWatcher(ctx, { code, reason, message, lastWs }) {
@@ -819,6 +975,8 @@ async function finishWatcher(ctx, { code, reason, message, lastWs }) {
 		ctx.log(JSON.stringify({ status: reason, watched: options.sessionIds, exitCode: code, message: message ?? null }))
 		return code
 	}
+	if (!watcherOwnsLocks(ctx)) return code
+	const own = () => watcherOwnsLocks(ctx)
 	const alerts = []
 	for (const sessionId of options.sessionIds) {
 		await updateSessionState(options.stateDir, sessionId, (raw, context) => {
@@ -830,8 +988,9 @@ async function finishWatcher(ctx, { code, reason, message, lastWs }) {
 			const detail = `watcher exited ${String(code)}: ${reason}${message === null || message === undefined ? '' : ` (${message})`}`
 			alerts.push(alertOf('watch-exit', code === WATCH_EXIT.timeout ? 'high' : 'blocker', sessionId, detail, seq, now))
 			return { state }
-		}, { now: () => now, recoverCorrupt: true })
+		}, { now: () => now, recoverCorrupt: true, guard: own })
 	}
+	if (!watcherOwnsLocks(ctx)) return code
 	const text = formatAlertMessage(alerts, new Date(now))
 	const notification = await notifyExit(ctx, text, lastWs)
 	for (const sessionId of options.sessionIds) {
@@ -840,7 +999,7 @@ async function finishWatcher(ctx, { code, reason, message, lastWs }) {
 			raw.exit.notified = notification.ok
 			raw.exit.notifyError = notification.error
 			return {}
-		}, { now: () => now, recoverCorrupt: false })
+		}, { now: () => now, recoverCorrupt: false, guard: own })
 	}
 	if (notification.ok) ctx.log(text)
 	else ctx.log(`event-watch: exit ${String(code)} (${reason}) could not notify dispatcher: ${String(notification.error)}`)
@@ -870,12 +1029,40 @@ function buildWatcherContext(options, deps) {
 	const normalized = { ...options, stateDir: options.stateDir ?? stateDirFor(), dispatcherId: options.dispatcherId, sessionIds: options.sessionIds }
 	const { pid, isAlive } = processDefaults(deps)
 	const ctx = {
-		options: normalized, now, sleep: deps.sleep ?? sleep, log: deps.log ?? defaultLog, pid,
+		options: normalized, now, sleep: deps.sleep ?? sleep, log: deps.log ?? defaultLog, pid, isAlive,
 		startedAt: iso(now()), startedAtMs: now(), discover: makeDiscover(normalized, deps),
 		inspect: deps.inspect ?? inspectSessions, promptChecked: makePromptChecked(deps.prompt ?? defaultPrompt),
 		pollIntervalMs: Math.min(normalized.pollMs, normalized.maxPollMs), baselineDone: new Set(), pendingRecovery: new Set(),
 	}
 	return { ctx, pid, isAlive }
+}
+async function notifyBestEffort(ctx, code, reason, message) {
+	const now = ctx.now()
+	const sessionId = ctx.options.sessionIds[0] ?? 'watcher'
+	const detail = `watcher exited ${String(code)}: ${reason}${message === '' ? '' : ` (${message})`}`
+	const text = formatAlertMessage([alertOf('watch-exit', 'blocker', sessionId, detail, 0, now)], new Date(now))
+	const notification = await notifyExit(ctx, text, null)
+	if (notification.ok) ctx.log(text)
+	else ctx.log(`event-watch: exit ${String(code)} (${reason}) could not notify dispatcher: ${String(notification.error)}`)
+}
+async function handleUncaughtWatcherError(ctx, error) {
+	const code = error instanceof OrchestrationError ? error.exitCode : WATCH_EXIT.failed
+	const reason = 'unexpected-error'
+	const message = clipMessage(messageOf(error))
+	if (ctx.options.dryRun === true) {
+		try {
+			return await finishWatcher(ctx, { code, reason, message, lastWs: null })
+		} catch {
+			return code
+		}
+	}
+	try {
+		return await finishWatcher(ctx, { code, reason, message, lastWs: null })
+	} catch (finishError) {
+		await notifyBestEffort(ctx, code, reason, message)
+		ctx.log(`event-watch: exit ${String(code)} (${reason}) could not record state: ${messageOf(finishError)}`)
+		return code
+	}
 }
 export async function runWatcher(options, deps = {}) {
 	const { ctx, pid, isAlive } = buildWatcherContext(options, deps)
@@ -884,6 +1071,8 @@ export async function runWatcher(options, deps = {}) {
 	try {
 		if (!dry) await initializeWatchedStates(ctx, locked, ctx.now)
 		return await watchLoop(ctx, { pid, locked })
+	} catch (error) {
+		return await handleUncaughtWatcherError(ctx, error)
 	} finally {
 		if (!dry) releaseOwnedLocks(ctx.options.stateDir, locked, pid)
 	}
@@ -970,6 +1159,7 @@ async function watchLoop(ctx, { pid, locked }) {
 		if (shouldAbandonCycle(options, locked, pid, ctx)) return WATCH_EXIT.ok
 		ctx.pollIntervalMs = delay
 		const cycle = await runPollCycle(ctx)
+		if (shouldAbandonCycle(options, locked, pid, ctx) || cycle.abandoned === true) return WATCH_EXIT.ok
 		if (cycle.error !== null) {
 			consecutiveFailures += 1
 			const code = await finishCycleFailure(ctx, cycle, options, deadline, consecutiveFailures)
@@ -1045,12 +1235,13 @@ function statusUnhandled(sessionId, state, lastSeq) {
 	if (alertItem !== null) unhandled.push(alertItem)
 	return unhandled
 }
-function statusEntry(stateDir, fileName, { now, isAlive }) {
+export function statusEntry(stateDir, fileName, { now, isAlive }) {
 	const read = readStateFile(join(stateDir, fileName))
 	const fallbackId = fileName.endsWith('.json') ? fileName.slice(0, -'.json'.length) : fileName
 	if (read.error !== null) {
 		return { ...emptyStatusEntry(fallbackId), stateError: read.error, unhandled: [{ kind: 'state-error', detail: read.error, key: alertKey(fallbackId, 'state-error', 0) }] }
 	}
+	if (read.state === null) return null
 	const state = read.state
 	const sessionId = safeSessionIdOf(state, fallbackId)
 	const watcherPid = watcherPidOf(stateDir, sessionId, state)
@@ -1077,7 +1268,9 @@ export function listWatchStatus(stateDir, options = {}) {
 	} catch (error) {
 		if (error?.code !== 'ENOENT') throw error
 	}
-	const sessions = names.slice(0, maxSessions).map((name) => statusEntry(stateDir, name, { now, isAlive }))
+	const sessions = names.slice(0, maxSessions)
+		.map((name) => statusEntry(stateDir, name, { now, isAlive }))
+		.filter((entry) => entry !== null)
 	return {
 		generatedAt: iso(now), stateDir, total: names.length, truncated: names.length > maxSessions,
 		unhandledCount: sessions.reduce((count, session) => count + session.unhandled.length, 0), sessions,
