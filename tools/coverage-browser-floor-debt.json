@@ -117,6 +117,204 @@
       "scope": "real-host browser lane: unavailableSessionMessage and sessionFailureMessage helpers",
       "reason": "Both helpers only run for the service-less or throwing openSession branches the real host cannot produce; the visual harness without uiWorkspace exercises unavailableSessionMessage, and sessionFailureMessage stays unreachable until openSession can fail through the public service.",
       "exitWhen": "the browser lane can mount a service-less panel or force openSession to throw, then drive both helpers and raise the floor."
+    },
+    {
+      "file": "src/client/document/annotation-cards.tsx",
+      "key": "lineCoverage",
+      "floor": 97.75,
+      "kind": "host-boundary",
+      "scope": "resolved-status suggestion chip on a placeable thread card",
+      "reason": "The seeded W1 journey resolves suggestions and archives stale threads, so SuggestionStatusChip (which renders only for a resolved suggestion on an active/placeable thread) stays unrendered at the real-host 647px gutter width; the visual annotation-layer spec drives the resolved card.",
+      "exitWhen": "expose a host path where a resolved suggestion renders on an active placeable thread card, then re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/document/annotation-cards.tsx",
+      "key": "functionCoverage",
+      "floor": 98.15,
+      "kind": "host-boundary",
+      "scope": "resolved-status suggestion chip on a placeable thread card",
+      "reason": "The seeded W1 journey resolves suggestions and archives stale threads, so SuggestionStatusChip (which renders only for a resolved suggestion on an active/placeable thread) stays unrendered at the real-host 647px gutter width; the visual annotation-layer spec drives the resolved card.",
+      "exitWhen": "expose a host path where a resolved suggestion renders on an active placeable thread card, then re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/document/annotation-dom.ts",
+      "key": "lineCoverage",
+      "floor": 89.26,
+      "kind": "host-boundary",
+      "scope": "element-boundary selection offsets, caret fallback and rail geometry helpers",
+      "reason": "Seeded text selections stay inside one text node and Chromium exposes caretPositionFromPoint, so element-boundary offset branches, the caretRangeFromPoint fallback and rail-only geometry helpers stay unexecuted at the 647px gutter layout.",
+      "exitWhen": "drive a selection spanning element boundaries and a rail-width (<440px) host pane (or a browser without caretPositionFromPoint), then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-dom.ts",
+      "key": "functionCoverage",
+      "floor": 91.89,
+      "kind": "host-boundary",
+      "scope": "element-boundary selection offsets, caret fallback and rail geometry helpers",
+      "reason": "Seeded text selections stay inside one text node and Chromium exposes caretPositionFromPoint, so element-boundary offset branches, the caretRangeFromPoint fallback and rail-only geometry helpers stay unexecuted at the 647px gutter layout.",
+      "exitWhen": "drive a selection spanning element boundaries and a rail-width (<440px) host pane (or a browser without caretPositionFromPoint), then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-layer.tsx",
+      "key": "lineCoverage",
+      "floor": 99.17,
+      "kind": "host-boundary",
+      "scope": "rail marker/float handlers and null-ref selection guard",
+      "reason": "Rail-layout marker/float handlers and the null-ref readSelection guard cannot run while the reading pane stays mounted at the host sidebar fixed width of 647px.",
+      "exitWhen": "drive the rail layout with a <440px host pane and an unmounting selection event, then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-layer.tsx",
+      "key": "functionCoverage",
+      "floor": 95.92,
+      "kind": "host-boundary",
+      "scope": "rail marker/float handlers and null-ref selection guard",
+      "reason": "Rail-layout marker/float handlers and the null-ref readSelection guard cannot run while the reading pane stays mounted at the host sidebar fixed width of 647px.",
+      "exitWhen": "drive the rail layout with a <440px host pane and an unmounting selection event, then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-preview-dom.tsx",
+      "key": "lineCoverage",
+      "floor": 96.8,
+      "kind": "host-boundary",
+      "scope": "rail geometry and measurement/scroll fallbacks",
+      "reason": "Rail-layout geometry, scroll and measurement fallbacks are not reached at the fixed 647px gutter width with the short seeded document.",
+      "exitWhen": "drive a rail-width host pane or a document that forces the remaining measurement/scroll branches, then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-preview-dom.tsx",
+      "key": "functionCoverage",
+      "floor": 96.55,
+      "kind": "host-boundary",
+      "scope": "rail geometry and measurement/scroll fallbacks",
+      "reason": "Rail-layout geometry, scroll and measurement fallbacks are not reached at the fixed 647px gutter width with the short seeded document.",
+      "exitWhen": "drive a rail-width host pane or a document that forces the remaining measurement/scroll branches, then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-view.tsx",
+      "key": "lineCoverage",
+      "floor": 80.27,
+      "kind": "host-boundary",
+      "scope": "rail components and accept-all partial-failure error",
+      "reason": "The rail components (Rail, markers, archive float, focused float) need a body narrower than RAIL_BELOW=440px while the real host sidebar is fixed at 647px; AcceptAllError also needs a partial accept-all failure the non-overlapping seeded suggestions never produce.",
+      "exitWhen": "add a rail-width host pane and a fixture whose accept-all partially fails, then re-measure."
+    },
+    {
+      "file": "src/client/document/annotation-view.tsx",
+      "key": "functionCoverage",
+      "floor": 83.78,
+      "kind": "host-boundary",
+      "scope": "rail components and accept-all partial-failure error",
+      "reason": "The rail components (Rail, markers, archive float, focused float) need a body narrower than RAIL_BELOW=440px while the real host sidebar is fixed at 647px; AcceptAllError also needs a partial accept-all failure the non-overlapping seeded suggestions never produce.",
+      "exitWhen": "add a rail-width host pane and a fixture whose accept-all partially fails, then re-measure."
+    },
+    {
+      "file": "src/client/document/block-editor.tsx",
+      "key": "lineCoverage",
+      "floor": 88.67,
+      "kind": "host-boundary",
+      "scope": "CardEditorLayout and chunk-loading failure paths",
+      "reason": "EditPaper always passes variant inline so CardEditorLayout (the lab card demo) never mounts; the CodeMirror chunk always loads, so the chunk failure/CardEditorLayout paths stay unexecuted.",
+      "exitWhen": "mount the card variant in a scenario or exercise a failed codemirror chunk load, then re-measure."
+    },
+    {
+      "file": "src/client/document/block-editor.tsx",
+      "key": "functionCoverage",
+      "floor": 81.4,
+      "kind": "host-boundary",
+      "scope": "CardEditorLayout and chunk-loading failure paths",
+      "reason": "EditPaper always passes variant inline so CardEditorLayout (the lab card demo) never mounts; the CodeMirror chunk always loads, so the chunk failure/CardEditorLayout paths stay unexecuted.",
+      "exitWhen": "mount the card variant in a scenario or exercise a failed codemirror chunk load, then re-measure."
+    },
+    {
+      "file": "src/client/document/document-hooks.tsx",
+      "key": "functionCoverage",
+      "floor": 96.67,
+      "kind": "host-boundary",
+      "scope": "useDocumentView null-document noop reload",
+      "reason": "DocumentPanel always opens a concrete documentId, so useDocumentView’s null-id branch (the noop reload function) never runs in the browser lane.",
+      "exitWhen": "mount useDocumentView with a null id in a browser scenario (or retire the null-id path), then re-measure."
+    },
+    {
+      "file": "src/client/document/document-tab-header.tsx",
+      "key": "lineCoverage",
+      "floor": 97.46,
+      "kind": "host-boundary",
+      "scope": "topic-editing badge in the document header",
+      "reason": "DocumentPanel passes topicName=null and topicActive=false (no topic-edit indicator is wired in L12a), so the 正在修改 badge lines cannot render in the host lane.",
+      "exitWhen": "wire a topic editing indicator through DocumentPanel props (or the host) and drive it, then re-measure."
+    },
+    {
+      "file": "src/client/document/edit-reply-box.tsx",
+      "key": "functionCoverage",
+      "floor": 75,
+      "kind": "host-boundary",
+      "scope": "one inline reply-box handler in the drawer/edit reply",
+      "reason": "The drawer journey sends one attached reply and clears it; one inline reply-box handler remains unexecuted by that single path.",
+      "exitWhen": "extend the drawer/edit journeys to trigger the remaining inline handler, then re-measure."
+    },
+    {
+      "file": "src/client/document/editable-cards.tsx",
+      "key": "lineCoverage",
+      "floor": 90.59,
+      "kind": "host-boundary",
+      "scope": "wide edit-aside reply/suggestion/archive handlers",
+      "reason": "The edit aside only accepts interactions at WIDE_MIN_PX=1080 while the host right sidebar is 647px wide, so EditAside mounts only during the initial zero-width render and its reply/suggestion/archive handlers are never clickable; the visual specs cover the wide edit layout.",
+      "exitWhen": "expose a wide (≥1080px) edit pane in the real host, then re-measure."
+    },
+    {
+      "file": "src/client/document/editable-cards.tsx",
+      "key": "functionCoverage",
+      "floor": 61.9,
+      "kind": "host-boundary",
+      "scope": "wide edit-aside reply/suggestion/archive handlers",
+      "reason": "The edit aside only accepts interactions at WIDE_MIN_PX=1080 while the host right sidebar is 647px wide, so EditAside mounts only during the initial zero-width render and its reply/suggestion/archive handlers are never clickable; the visual specs cover the wide edit layout.",
+      "exitWhen": "expose a wide (≥1080px) edit pane in the real host, then re-measure."
+    },
+    {
+      "file": "src/client/document/editable-document.tsx",
+      "key": "lineCoverage",
+      "floor": 95.44,
+      "kind": "host-boundary",
+      "scope": "wide card-action error and TOC jump handlers",
+      "reason": "The narrow 647px edit workspace hides the TOC and aside, so the wide card-action error handler and heading-jump handler never run in the host lane; save failure and block editing are covered.",
+      "exitWhen": "drive the wide edit layout in the host lane, then re-measure."
+    },
+    {
+      "file": "src/client/document/editable-document.tsx",
+      "key": "functionCoverage",
+      "floor": 91.11,
+      "kind": "host-boundary",
+      "scope": "wide card-action error and TOC jump handlers",
+      "reason": "The narrow 647px edit workspace hides the TOC and aside, so the wide card-action error handler and heading-jump handler never run in the host lane; save failure and block editing are covered.",
+      "exitWhen": "drive the wide edit layout in the host lane, then re-measure."
+    },
+    {
+      "file": "src/client/document/editable-paper.tsx",
+      "key": "functionCoverage",
+      "floor": 92.31,
+      "kind": "host-boundary",
+      "scope": "wide edit TOC jump handler",
+      "reason": "EditToc’s jump button only mounts at ≥1080px while the host sidebar stays 647px, so the TOC jump handler function stays unexecuted; paper, block and mermaid paths are covered.",
+      "exitWhen": "drive the wide edit layout or a wide host sidebar, then re-measure."
+    },
+    {
+      "file": "src/client/document/markdown-text.tsx",
+      "key": "lineCoverage",
+      "floor": 97.29,
+      "kind": "host-boundary",
+      "scope": "artifact-link onClick handler and taskFromString branch",
+      "reason": "DocumentPanel never passes onOpenPath to DocumentTab so the artifact-link onClick handler is never created; the seeded task-list tokens parse through the paragraph branch, leaving taskFromString unexecuted.",
+      "exitWhen": "wire onOpenPath in the panel journey and add a task item token shape that yields a bare string child, then re-measure."
+    },
+    {
+      "file": "src/client/document/markdown-text.tsx",
+      "key": "functionCoverage",
+      "floor": 88.14,
+      "kind": "host-boundary",
+      "scope": "artifact-link onClick handler and taskFromString branch",
+      "reason": "DocumentPanel never passes onOpenPath to DocumentTab so the artifact-link onClick handler is never created; the seeded task-list tokens parse through the paragraph branch, leaving taskFromString unexecuted.",
+      "exitWhen": "wire onOpenPath in the panel journey and add a task item token shape that yields a bare string child, then re-measure."
     }
   ]
 }

@@ -13,6 +13,102 @@
       "lineCoverage": 100,
       "functionCoverage": 100
     },
+    "src/client/document/annotation-cards.tsx": {
+      "lineCoverage": 97.75,
+      "functionCoverage": 98.15
+    },
+    "src/client/document/annotation-dom.ts": {
+      "lineCoverage": 89.26,
+      "functionCoverage": 91.89
+    },
+    "src/client/document/annotation-draft-card.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/annotation-layer.tsx": {
+      "lineCoverage": 99.17,
+      "functionCoverage": 95.92
+    },
+    "src/client/document/annotation-preview-dom.tsx": {
+      "lineCoverage": 96.8,
+      "functionCoverage": 96.55
+    },
+    "src/client/document/annotation-view.tsx": {
+      "lineCoverage": 80.27,
+      "functionCoverage": 83.78
+    },
+    "src/client/document/block-editor.tsx": {
+      "lineCoverage": 88.67,
+      "functionCoverage": 81.4
+    },
+    "src/client/document/comment-attachments.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/comment-input.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-hooks.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 96.67
+    },
+    "src/client/document/document-list.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-outline.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-panel.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-tab-body.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-tab-footer.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-tab-header.tsx": {
+      "lineCoverage": 97.46,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-tab-unsupported.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/document-tab.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/document/edit-reply-box.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 75
+    },
+    "src/client/document/editable-cards.tsx": {
+      "lineCoverage": 90.59,
+      "functionCoverage": 61.9
+    },
+    "src/client/document/editable-document.tsx": {
+      "lineCoverage": 95.44,
+      "functionCoverage": 91.11
+    },
+    "src/client/document/editable-paper.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 92.31
+    },
+    "src/client/document/markdown-text.tsx": {
+      "lineCoverage": 97.29,
+      "functionCoverage": 88.14
+    },
+    "src/client/document/thread-drawer.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
     "src/client/inbox.tsx": {
       "lineCoverage": 100,
       "functionCoverage": 91.89

@@ -26,10 +26,23 @@ async function scenarioActivityStream(page) {
   await page.getByTestId('activity-filter-asset').click()
   assert.ok(await page.locator(`${ROWS}[data-category="asset"]`).count() > 0)
   await page.locator(`${ROWS}[data-category="asset"]`).first().getByRole('button', { name: '查看' }).click()
-  await page.getByTestId('activity-stream').waitFor({ timeout: 5_000 })
+  // A document target switches the panel to 工作项 and opens the document;
+  // return to the activity stream before filtering again.
+  await page.getByTestId('panel-tab-documents').waitFor({ timeout: 10_000 })
+  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  assert.equal(await page.getByTestId('document-path').innerText(), 'docs/p2-board.md')
+  await page.getByTestId('panel-tab-activity').click()
+  await page.getByTestId('activity-stream').waitFor({ timeout: 15_000 })
   await page.getByTestId('activity-filter-plan').click()
   assert.ok(await page.locator(`${ROWS}[data-category="plan"]`).count() > 0)
   await page.getByTestId('activity-filter-all').click()
+  // The document detour may have reset the
+  // stream's expansion; expand again so the interjection row is visible.
+  const again = page.getByTestId('activity-more')
+  if (await again.isVisible().catch(() => false)) {
+    await again.click()
+    await page.getByTestId('activity-more').waitFor({ state: 'detached', timeout: 5_000 })
+  }
 
   const interjection = page.locator(ROWS, { hasText: '插话 · 新需求' }).first()
   await interjection.getByRole('button', { name: '计划' }).click()

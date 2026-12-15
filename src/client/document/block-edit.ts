@@ -22,7 +22,6 @@ export const INSERT_FORMATS = ['image', 'codeblock', 'table', 'divider'] as cons
 export type InsertFormat = (typeof INSERT_FORMATS)[number]
 
 export type MarkdownFormat = InlineFormat | BlockFormat | InsertFormat
-export const MARKDOWN_FORMATS = [...INLINE_FORMATS, ...BLOCK_FORMATS, ...INSERT_FORMATS] as const
 
 export interface EditorSelection {
   readonly from: number

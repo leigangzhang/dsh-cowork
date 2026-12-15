@@ -46,6 +46,194 @@
       "lane": "browser"
     },
     {
+      "path": "src/client/document/annotation-cards.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/annotation-dom.ts",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/annotation-draft-card.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/annotation-items.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/annotation-layer.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/annotation-map.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/annotation-preview-dom.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/annotation-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/annotation-summary.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/annotation-ui.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/annotation-view.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/attachment-model.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/block-edit.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/block-editor-extensions.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/block-editor-options.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/block-editor-session.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/block-editor-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/block-editor.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/comment-attachments.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/comment-input.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-actions.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-data.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-hooks.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-list-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-list.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-model.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-outline.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-panel-model.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-panel.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-shell-styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-tab-body.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-tab-footer.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-tab-header.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-tab-model.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/document-tab-unsupported.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/document-tab.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/edit-reply-box.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/editable-aside.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/editable-blocks.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/editable-cards.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/editable-document.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/editable-measure.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/editable-paper.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/markdown-text.tsx",
+      "lane": "browser"
+    },
+    {
+      "path": "src/client/document/styles.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/thread-drawer-model.ts",
+      "lane": "unit"
+    },
+    {
+      "path": "src/client/document/thread-drawer.tsx",
+      "lane": "browser"
+    },
+    {
       "path": "src/client/error-text.ts",
       "lane": "unit"
     },

@@ -411,6 +411,78 @@
         "route:/api/cowork/plans/:planId/run-params POST",
         "error:run-params"
       ]
+    },
+    {
+      "id": "document-panel",
+      "module": "tests/browser/scenarios/document-panel.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-DOC",
+        "J-PANEL"
+      ],
+      "summary": "With superAgent on the work-items tab lists the seeded documents by stage with counts and subtitles, filters and searches them, opens the markdown viewer (read/source modes, thread toggle, outline, back), shows the diagram placeholder, recovers from failed document and studio reads, opens W1 through the plan list openDocument seam, and moves a confirmed document into 已完成.",
+      "covers": [
+        "superagent:on",
+        "document:list",
+        "document:viewer",
+        "document:tab",
+        "document:source",
+        "document:diagram-placeholder",
+        "open-document",
+        "document:error-retry",
+        "route:/api/cowork/studio GET",
+        "route:/api/cowork/documents/:documentId GET",
+        "route:/api/cowork/documents/:documentId/confirm POST"
+      ]
+    },
+    {
+      "id": "document-annotations",
+      "module": "tests/browser/scenarios/document-annotations.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-DOC",
+        "J-PANEL"
+      ],
+      "summary": "The seeded W1 reading view shows thread cards, suggestions and an image attachment; a failed reply keeps the input with a Chinese error and retries; asking the topic records it; the selection toolbar offers only a comment draft closed by cancel or Escape; a draft with a picked image and a pasted CSV uploads and previews the attachments; suggestions are rejected, accepted and accepted all, bumping the revision and archiving the stale thread.",
+      "covers": [
+        "superagent:on",
+        "annotation:thread",
+        "annotation:suggestion",
+        "annotation:selection",
+        "attachment:upload",
+        "attachment:preview",
+        "error:annotation-reply",
+        "retry:annotation-reply",
+        "route:/api/cowork/documents/:documentId/annotations POST",
+        "route:/api/cowork/annotations/:threadId/replies POST",
+        "route:/api/cowork/annotations/:threadId/ask POST",
+        "route:/api/cowork/annotations/:threadId/resolve POST",
+        "route:/api/cowork/suggestions/:suggestionId/resolve POST"
+      ]
+    },
+    {
+      "id": "document-edit",
+      "module": "tests/browser/scenarios/document-edit.mjs",
+      "phase": "before-reload",
+      "env": "browser",
+      "host": "plan",
+      "journeys": [
+        "J-DOC",
+        "J-PANEL"
+      ],
+      "summary": "The work-item edit mode loads the lazily served CodeMirror chunk, keeps one block editor, drives the Markdown toolbar and paragraph-style menu, cancels with Escape, saves a block with Mod-Enter (revision + 1) and relocates the open attachment thread with 位置已更新.",
+      "covers": [
+        "superagent:on",
+        "document:edit",
+        "block-editor:codemirror",
+        "annotation:moved",
+        "document:revision",
+        "route:/api/cowork/documents/:documentId/revise POST"
+      ]
     }
   ]
 }

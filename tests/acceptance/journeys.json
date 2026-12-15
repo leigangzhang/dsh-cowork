@@ -479,7 +479,8 @@
         "INV-DOC-3"
       ],
       "paths": [
-        "src/domains/document/**"
+        "src/domains/document/**",
+        "src/client/document/**"
       ],
       "requiredEnvs": [
         "default"

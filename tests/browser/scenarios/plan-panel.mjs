@@ -17,6 +17,20 @@ async function waitForDagIdle(page) {
   await page.locator('[data-testid="dag-summary"], [data-testid="dag-detail-empty"]').first().waitFor({ timeout: 10_000 })
 }
 
+/** An open-document entry switches to 工作项 and shows the document of the selected task. */
+async function expectOpenedDocument(page, path, crumb = null) {
+  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  assert.equal(await page.getByTestId('panel-tab-documents').getAttribute('aria-selected'), 'true')
+  assert.equal(await page.getByTestId('document-path').innerText(), path)
+  if (crumb !== null) assert.match(await page.getByTestId('document-crumb').innerText(), crumb)
+}
+
+/** Leave the 工作项 tab and wait for the plan view the caller had open. */
+async function backToPlanView(page, viewTestId) {
+  await page.getByTestId('panel-tab-plan').click()
+  await page.getByTestId(viewTestId).waitFor({ timeout: 15_000 })
+}
+
 async function scenarioDagAndObserve(page) {
   await waitForPlanViews(page)
   assert.equal(await page.getByTestId('plan-view-tab-dag').getAttribute('aria-selected'), 'true')
@@ -57,7 +71,8 @@ async function scenarioDagAndObserve(page) {
   await page.getByTestId('dag-detail').waitFor()
   assert.match(await page.getByTestId('dag-detail').innerText(), /T4/)
   await page.getByTestId('dag-open-document').click()
-  await page.getByTestId('plan-views').waitFor()
+  await expectOpenedDocument(page, 'docs/p2-board.md', /列表视图 T4/)
+  await backToPlanView(page, 'plan-views')
   await page.getByTestId('dag-detail-close').click()
   await waitForDagIdle(page)
   await page.getByTestId('dag-node-T1').click()
@@ -110,6 +125,8 @@ async function scenarioListView(page) {
   await expectInboxNavigation(page, BROWSER_PLAN.blockerInbox)
   await page.getByTestId('plan-list').waitFor()
   await page.getByTestId('plan-open-document-T4').click()
+  await expectOpenedDocument(page, 'docs/p2-board.md', /列表视图 T4/)
+  await backToPlanView(page, 'plan-list')
   await page.getByTestId('plan-list-group-mode').click()
   await page.getByTestId('plan-list-flat').waitFor()
   await page.getByTestId('plan-list-group-mode').click()
@@ -150,6 +167,8 @@ async function scenarioOverview(page) {
   await page.getByTestId('dag-open-session').click()
   await expectInboxNavigation(page)
   await page.getByTestId('dag-open-document').click()
+  await expectOpenedDocument(page, 'docs/p6-runtime-flow.mmd')
+  await backToPlanView(page, 'plan-views')
   await page.getByTestId('dag-node-T8').click()
   await page.getByTestId('dag-detail').waitFor()
   await page.getByTestId('dag-detail-close').click()

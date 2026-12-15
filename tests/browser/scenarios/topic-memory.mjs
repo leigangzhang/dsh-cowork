@@ -77,6 +77,12 @@ async function scenarioMemoryPage(page, fixtures) {
   await page.getByTestId('project-memory-nav-rules').click()
   assert.equal(await page.getByTestId('project-memory-nav-rules').getAttribute('aria-pressed'), 'true')
   await page.getByTestId('project-memory-decision-open-D1').click()
+  // Opening a decision document consumes the pending seam: the shell switches
+  // to the 工作项 tab and shows the decision record.
+  await page.getByTestId('panel-tab-documents').waitFor({ timeout: 10_000 })
+  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  assert.equal(await page.getByTestId('document-path').innerText(), '.agents/notes/proposed/feature/2026-12-05-D1.md')
+  await page.getByTestId('panel-tab-memory').click()
   await page.getByTestId('project-memory').waitFor({ timeout: 5_000 })
 
   await page.getByTestId('project-memory-runparam-open-0').click()
