@@ -44,6 +44,7 @@ import {
   annotationAt,
   collectOpenSuggestions,
   gutterBottom,
+  heldActiveId,
   layoutAnnotationCards,
   placeAnnotations,
   sameBoxes,
@@ -99,9 +100,10 @@ function useAnnotationElements() {
   const cardEls = useRef(new Map<string, HTMLElement>())
   const [width, setWidth] = useState(0)
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [heldActive, setHeldActive] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [toolbar, setToolbar] = useState<ToolbarState | null>(null)
-  return { gridRef, docRef, blocksRef, cardEls, width, setWidth, activeId, setActiveId, draft, setDraft, toolbar, setToolbar }
+  return { gridRef, docRef, blocksRef, cardEls, width, setWidth, activeId, setActiveId, heldActive, setHeldActive, draft, setDraft, toolbar, setToolbar }
 }
 
 /** Panel-level state: measured boxes/heights, archive and outline toggles. */
@@ -155,9 +157,13 @@ function useAnnotationPlacement(args: {
   const [stepIndex, setStepIndex] = useState(-1)
   const [acceptAll, setAcceptAll] = useState<{ readonly busy: boolean; readonly failed: number }>({ busy: false, failed: 0 })
   useEffect(() => {
-    if (!shouldClearActive(elements.activeId, placed.items, openSuggestions)) return
+    const next = heldActiveId(elements.heldActive, elements.activeId, placed.items)
+    if (next !== elements.heldActive) elements.setHeldActive(next)
+  }, [placed.items, elements.activeId, elements.heldActive])
+  useEffect(() => {
+    if (!shouldClearActive(elements.activeId, placed.items, openSuggestions, elements.heldActive)) return
     elements.setActiveId(null)
-  }, [placed.items, openSuggestions, elements.activeId])
+  }, [placed.items, openSuggestions, elements.activeId, elements.heldActive])
   const clearPreviews = useCallback((): void => {
     clearPreviewNodes(previewsRef.current)
     previewsRef.current = { inline: [], blocks: [] }
@@ -310,6 +316,7 @@ function useSuggestionCommands(args: {
     const anchor = anchorFromRange(text, entry.start, entry.end, revision)
     const { threadId } = await actions.addAnnotation(anchor, draftText, attachments)
     elements.setDraft(null)
+    elements.setHeldActive(threadId)
     elements.setActiveId(threadId)
   }
   return { stepSuggestion, acceptAllSuggestions, submitDraft }

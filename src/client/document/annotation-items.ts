@@ -162,10 +162,26 @@ export function shouldClearActive(
   activeId: string | null,
   items: readonly Item[],
   openSuggestions: readonly OpenSuggestion[],
+  heldId: string | null = null,
 ): boolean {
   if (activeId === null) return false
+  if (activeId === heldId) return false
   if (items.some((entry) => entry.id === activeId)) return false
   return !openSuggestions.some((entry) => entry.cardId === activeId)
+}
+
+/**
+ * A just-created thread becomes active before the reload carrying it arrives.
+ * Hold that id until its card is placed, or until the user moves the active
+ * card elsewhere (then the hold is released).
+ */
+export function heldActiveId(
+  heldId: string | null,
+  activeId: string | null,
+  items: readonly Item[],
+): string | null {
+  if (heldId === null || heldId !== activeId) return null
+  return items.some((entry) => entry.id === heldId) ? null : heldId
 }
 
 /** The shortest placed card/anchor whose range contains the source offset. */

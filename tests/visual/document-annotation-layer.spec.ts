@@ -131,7 +131,11 @@ test('选中工具条：只提供批注；写下后成为 TH2，Escape 取消草
   await page.getByTestId('annotation-draft-input').press('Enter')
   const added = page.getByTestId('annotation-card-TH2')
   await expect(added).toContainText('token 是本任务用量吗？')
+  await expect(added).toHaveAttribute('data-active', 'true')
   await expect(page.getByTestId('document-thread-count')).toHaveText('批注 2')
+  // 切到别的卡片后，新批注卡不再保持激活。
+  await page.getByTestId('annotation-card-TH1').click()
+  await expect(added).not.toHaveAttribute('data-active', 'true')
 
   // Escape 取消正在写的批注。
   await selectText(page, '窄面板')

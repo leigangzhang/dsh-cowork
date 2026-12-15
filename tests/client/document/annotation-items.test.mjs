@@ -10,6 +10,7 @@ const {
   collectOpenSuggestions,
   focusedStandaloneSuggestions,
   gutterBottom,
+  heldActiveId,
   layoutAnnotationCards,
   placeAnnotations,
   railMarkerSpec,
@@ -133,6 +134,19 @@ test('当前卡被处理掉后清空：仍被卡片或待处理建议承载时�
   assert.equal(shouldClearActive('A', [], open), false)
   assert.equal(shouldClearActive('A', [], []), true)
   assert.equal(shouldClearActive('A', [], [{ suggestion: suggestion(), cardId: 'B', start: 6, end: 10 }]), true)
+  // 刚创建、reload 尚未带回的 thread 在持有期内不被清空。
+  assert.equal(shouldClearActive('A', [], [], 'A'), false)
+  assert.equal(shouldClearActive('A', items, [], 'A'), false)
+  assert.equal(shouldClearActive('A', [], [], 'B'), true)
+})
+
+test('新建批注的 active 持有：卡片出现或用户移走时释放', () => {
+  const items = [threadItem('A', thread())]
+  assert.equal(heldActiveId(null, 'A', []), null)
+  assert.equal(heldActiveId('A', null, []), null)
+  assert.equal(heldActiveId('A', 'B', []), null)
+  assert.equal(heldActiveId('A', 'A', []), 'A')
+  assert.equal(heldActiveId('A', 'A', items), null)
 })
 
 test('点击定位：取覆盖该位置的最短卡片，草稿不参与', () => {
