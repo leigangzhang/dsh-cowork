@@ -18,13 +18,19 @@
  *
  * Usage:
  *   node scripts/orchestration/api-digest.mjs [--root <dir>] [--out <file>]
- *        [--max-lines 12] [--no-doc] [--include-tests] <file-or-dir>...
+ *        [--max-lines 12] [--budget <chars>] [--no-doc] [--include-tests]
+ *        <file-or-dir>...
  *
  * Directories are walked for .ts, .tsx, .mts, .mjs, and .js files; test files
  * (`*.test.*`) are skipped unless `--include-tests` is given. Output goes to
  * stdout, or to `--out`; a one-line size summary goes to stderr.
  *
- * Exit codes: 0 digest written, 2 usage error or missing input.
+ * `--budget <chars>` caps one execution session's total digest budget: the
+ * command refuses to emit a digest over the budget, reports its actual
+ * character count on stderr, and points at narrowing the inputs or adding
+ * `--max-lines`.
+ *
+ * Exit codes: 0 digest written, 2 usage error or missing input, 3 over budget.
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve } from 'node:path'
@@ -299,6 +305,7 @@ export function parseCli(argv) {
         root: { type: 'string' },
         out: { type: 'string' },
         'max-lines': { type: 'string' },
+        budget: { type: 'string' },
         'no-doc': { type: 'boolean' },
         'include-tests': { type: 'boolean' },
       },
@@ -308,11 +315,14 @@ export function parseCli(argv) {
   }
   const maxLines = parsed.values['max-lines'] === undefined ? DEFAULT_MAX_LINES : Number(parsed.values['max-lines'])
   if (!Number.isInteger(maxLines) || maxLines < 1) return new Error('--max-lines must be a positive integer')
+  const budget = parsed.values.budget === undefined ? undefined : Number(parsed.values.budget)
+  if (budget !== undefined && (!Number.isInteger(budget) || budget < 1)) return new Error('--budget must be a positive integer')
   if (parsed.positionals.length === 0) return new Error('name at least one file or directory')
   return {
     root: resolve(parsed.values.root ?? process.cwd()),
     out: parsed.values.out,
     maxLines,
+    budget,
     doc: parsed.values['no-doc'] !== true,
     includeTests: parsed.values['include-tests'] === true,
     inputs: parsed.positionals,
@@ -334,6 +344,12 @@ export function main(argv) {
     return 2
   }
   const digest = buildDigest(cli.root, files, cli)
+  if (cli.budget !== undefined && digest.text.length > cli.budget) {
+    process.stderr.write(
+      `api-digest: digest is ${String(digest.text.length)} chars, over --budget ${String(cli.budget)}; narrow the inputs or add --max-lines 6\n`,
+    )
+    return 3
+  }
   if (cli.out === undefined) process.stdout.write(digest.text)
   else {
     mkdirSync(dirname(resolve(cli.root, cli.out)), { recursive: true })
