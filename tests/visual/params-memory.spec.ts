@@ -100,7 +100,9 @@ test('项目记忆：分类导航点击定位并保留选中态，决策按钮�
   await expect(page.getByTestId('project-memory-nav-rules')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('project-memory-section-rules')).toBeInViewport()
   await page.getByTestId('project-memory-decision-open-D1').click()
-  await expect(page.getByTestId('project-memory')).toBeVisible()
+  await expect(page.getByTestId('panel-tab-documents')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('document-tab')).toBeVisible()
+  await expect(page.getByTestId('document-path')).toHaveText('docs/decisions/unified-inbox.md')
 })
 
 test('项目记忆：新增规则校验空值、保存后刷新为来自项目记忆的新规则', async ({ page }) => {

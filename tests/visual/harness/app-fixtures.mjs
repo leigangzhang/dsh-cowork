@@ -219,7 +219,7 @@ const APP_ACTIVITY_ENTRIES = [
   },
   {
     seq: 10, at: T16, category: 'asset', label: '资料 · 工作项', text: '列表视图', detail: '新工作项',
-    planId: PLAN_ID, taskId: 'T4', target: { kind: 'document', documentId: 'W-doc-1' },
+    planId: PLAN_ID, taskId: 'T4', target: { kind: 'document', documentId: 'W1' },
   },
   {
     seq: 9, at: T16, category: 'merge', label: '合并', text: '任务(T4) 合入 main · merge-1',

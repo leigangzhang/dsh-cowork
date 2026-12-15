@@ -35,6 +35,30 @@ const BROWSER_SOURCES = [
   'src/client/annotation-node.tsx',
   'src/client/annotation-styles.ts',
   'src/client/contracts.ts',
+  'src/client/document/annotation-cards.tsx',
+  'src/client/document/annotation-dom.ts',
+  'src/client/document/annotation-draft-card.tsx',
+  'src/client/document/annotation-layer.tsx',
+  'src/client/document/annotation-preview-dom.tsx',
+  'src/client/document/annotation-view.tsx',
+  'src/client/document/block-editor.tsx',
+  'src/client/document/comment-attachments.tsx',
+  'src/client/document/comment-input.tsx',
+  'src/client/document/document-hooks.tsx',
+  'src/client/document/document-list.tsx',
+  'src/client/document/document-outline.tsx',
+  'src/client/document/document-panel.tsx',
+  'src/client/document/document-tab-body.tsx',
+  'src/client/document/document-tab-footer.tsx',
+  'src/client/document/document-tab-header.tsx',
+  'src/client/document/document-tab-unsupported.tsx',
+  'src/client/document/document-tab.tsx',
+  'src/client/document/edit-reply-box.tsx',
+  'src/client/document/editable-cards.tsx',
+  'src/client/document/editable-document.tsx',
+  'src/client/document/editable-paper.tsx',
+  'src/client/document/markdown-text.tsx',
+  'src/client/document/thread-drawer.tsx',
   'src/client/inbox.tsx',
   'src/client/index.tsx',
   'src/client/list.tsx',
@@ -263,10 +287,10 @@ test('the owner map classifies every source file exactly once', () => {
   const map = JSON.parse(read('tools/coverage-map.json'))
   const result = validateOwnershipMap(map, sources)
   assert.deepEqual(result.failures, [])
-  assert.equal(sources.length, 286)
+  assert.equal(sources.length, 333)
   const byLane = { unit: 0, browser: 0, dev: 0 }
   for (const entry of map.files) byLane[entry.lane] += 1
-  assert.deepEqual(byLane, { unit: 228, browser: 58, dev: 0 })
+  assert.deepEqual(byLane, { unit: 251, browser: 82, dev: 0 })
   assert.deepEqual(
     map.files.filter((entry) => entry.lane === 'dev').map((entry) => entry.path).sort(),
     DEV_DRIVERS,

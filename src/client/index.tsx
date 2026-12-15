@@ -13,6 +13,7 @@
  * keeps no in-list reminder cards.
  */
 import { ensureAnnotationStyles } from './annotation-styles.ts'
+import { ensureDocumentStyles } from './document/styles.ts'
 import { registerAnnotationNode } from './annotation-node.tsx'
 import { ensurePanelStyles } from './styles.ts'
 import { ensureWorkItemStyles } from './work-item/styles.ts'
@@ -35,6 +36,7 @@ export function apply(ctx: ClientContext): void {
   ensurePanelStyles()
   ensureWorkItemStyles()
   ensureAnnotationStyles()
+  ensureDocumentStyles()
 
   // Replace the host's keyed `user` renderer: a marker delivery folds into a
   // disclosure row, every other user message keeps the host content factory and

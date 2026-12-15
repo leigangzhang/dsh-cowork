@@ -21,7 +21,7 @@ async function scenarioGroupedTopics(page) {
   assert.equal(await page.getByTestId('panel-tab-inbox').count(), 0)
   assert.equal(await page.locator('.cw-tabs').count(), 0)
   assert.equal(await page.getByTestId('cw-panel').count(), 0)
-  assert.deepEqual(await page.locator('.cwl-panel-tab').allInnerTexts(), ['计划', '主题', '项目记忆', '活动'])
+  assert.deepEqual(await page.locator('.cwl-panel-tab').allInnerTexts(), ['计划', '主题', '工作项', '项目记忆', '活动'])
   await page.getByTestId('topic-row-topic-browser-1').click()
   await page.getByTestId('topics-feedback').waitFor({ timeout: 10_000 })
   assert.match(await page.getByTestId('topics-feedback').innerText(), /已切换到主题「统一收件箱」/)

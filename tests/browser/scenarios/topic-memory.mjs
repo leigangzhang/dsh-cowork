@@ -1,6 +1,7 @@
 /** superAgent-on host: run-params defaults and project memory rules/decisions/conventions/summary. */
 import assert from 'node:assert/strict'
 import { check } from '../support/checks.mjs'
+import { waitForDocumentPath } from './document-shared.mjs'
 import { backToPlan, openMemoryPage, openPanelTab } from './topic-shared.mjs'
 
 async function scenarioRunParamsDefaults(page) {
@@ -25,6 +26,12 @@ async function scenarioRunParamsDefaults(page) {
   await page.getByTestId('panel-run-params').click()
   await page.getByTestId('run-params-dialog').waitFor({ timeout: 10_000 })
   await page.getByTestId('run-params-scope-project').click()
+  // The dialog reopens before the post-save snapshot refresh settles; wait for
+  // the project default to arrive instead of racing the reload.
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-testid="run-params-watchdogTickSeconds"]')
+    return input instanceof HTMLInputElement && input.value === '120'
+  }, null, { timeout: 10_000 })
   assert.equal(await page.getByTestId('run-params-watchdogTickSeconds').inputValue(), '120')
   await page.getByTestId('run-params-cancel').click()
   await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 10_000 })
@@ -77,6 +84,10 @@ async function scenarioMemoryPage(page, fixtures) {
   await page.getByTestId('project-memory-nav-rules').click()
   assert.equal(await page.getByTestId('project-memory-nav-rules').getAttribute('aria-pressed'), 'true')
   await page.getByTestId('project-memory-decision-open-D1').click()
+  // Opening a decision document consumes the pending seam: the shell switches
+  // to the 工作项 tab and shows the decision record.
+  await waitForDocumentPath(page, '.agents/notes/proposed/feature/2026-12-05-D1.md')
+  await page.getByTestId('panel-tab-memory').click()
   await page.getByTestId('project-memory').waitFor({ timeout: 5_000 })
 
   await page.getByTestId('project-memory-runparam-open-0').click()

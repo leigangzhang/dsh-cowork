@@ -1,16 +1,19 @@
 /**
- * V0.7 panel shell with the four panel-level tabs (计划 / 主题 / 项目记忆 /
- * 活动). The plan tab is the default; a module-level `rememberedTab` keeps the
- * last tab across host remounts and visited tabs stay mounted (hidden) so
- * switching never drops loaded state. The tab list is the append point for the
- * later 工作项 tab (L12a).
+ * V0.7 panel shell with the five panel-level tabs (计划 / 主题 / 工作项 /
+ * 项目记忆 / 活动). The plan tab is the default; a module-level `rememberedTab`
+ * keeps the last tab across host remounts and visited tabs stay mounted
+ * (hidden) so switching never drops loaded state.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import type { PanelSnapshot } from '../../protocol/index.ts'
+import { DocumentPanel } from '../document/document-panel.tsx'
 import { Button } from '../ui/button.tsx'
 import {
+  planDocumentSnapshot,
   planNavigationSnapshot,
+  subscribePlanDocument,
   subscribePlanNavigation,
+  type PlanDocumentRequest,
   type PlanNavigationRequest,
 } from './host-actions.ts'
 import { PlanPanel } from './plan-panel.tsx'
@@ -18,12 +21,13 @@ import { TopicsPanel } from './topic-panel.tsx'
 import { MemoryPanel } from './memory-panel.tsx'
 import { ActivityPanel } from './activity-panel.tsx'
 
-/** Panel-level tab ids; the document tab joins here in L12a. */
-export type PanelTabId = 'plan' | 'topics' | 'memory' | 'activity'
+/** Panel-level tab ids. */
+export type PanelTabId = 'plan' | 'topics' | 'documents' | 'memory' | 'activity'
 
 const PANEL_TABS = [
   { id: 'plan', label: '计划' },
   { id: 'topics', label: '主题' },
+  { id: 'documents', label: '工作项' },
   { id: 'memory', label: '项目记忆' },
   { id: 'activity', label: '活动' },
 ] as const
@@ -35,6 +39,9 @@ let rememberedTab: PanelTabId = 'plan'
 
 /** The last navigation request a mounted shell consumed, so a remount does not replay it. */
 let consumedNavigationNonce = 0
+
+/** The last document request a mounted shell consumed, so a remount does not replay it. */
+let consumedDocumentNonce = 0
 
 interface FocusTask {
   readonly taskId: string
@@ -53,6 +60,7 @@ interface ShellPageProps {
   readonly focusTask: FocusTask
   readonly focusInbox: FocusInbox | null
   readonly runParamsOpen: number
+  readonly documentRequest: PlanDocumentRequest | null
   readonly onSelectTask: (taskId: string) => void
   readonly onOpenRunParams: () => void
   readonly onRunParamsOpenHandled: () => void
@@ -84,6 +92,27 @@ function nextFocusInbox(previous: FocusInbox | null, itemId: string | null): Foc
   return { itemId, nonce: (previous?.nonce ?? 0) + 1 }
 }
 
+/** The pending document request if it is new and names a document; else null. */
+function pendingDocumentRequest(request: PlanDocumentRequest): PlanDocumentRequest | null {
+  if (request.nonce <= consumedDocumentNonce) return null
+  if (request.documentId === '') return null
+  return request
+}
+
+/** Consume the document-request store once: switch to 工作项 and hand the request down. */
+function useDocumentRequest(showTab: (id: PanelTabId) => void): PlanDocumentRequest | null {
+  const [documentRequest, setDocumentRequest] = useState<PlanDocumentRequest | null>(null)
+  const pending = useSyncExternalStore(subscribePlanDocument, planDocumentSnapshot)
+  useEffect(() => {
+    const request = pendingDocumentRequest(pending)
+    if (request === null) return
+    consumedDocumentNonce = request.nonce
+    showTab('documents')
+    setDocumentRequest(request)
+  }, [pending, showTab])
+  return documentRequest
+}
+
 /** Render the V0.7 panel shell. */
 export function PlanShell({ sessionId, initialSnapshot }: PlanShellProps): ReactElement {
   const [active, setActive] = useState<PanelTabId>(rememberedTab)
@@ -92,13 +121,12 @@ export function PlanShell({ sessionId, initialSnapshot }: PlanShellProps): React
   const [focusInbox, setFocusInbox] = useState<FocusInbox | null>(null)
   const [runParamsOpen, setRunParamsOpen] = useState(0)
   const navigation = useSyncExternalStore(subscribePlanNavigation, planNavigationSnapshot)
-
   const showTab = useCallback((id: PanelTabId): void => {
     rememberedTab = id
     setActive(id)
     setVisited((previous) => withVisited(previous, id))
   }, [])
-
+  const documentRequest = useDocumentRequest(showTab)
   useEffect(() => {
     if (navigation.nonce <= consumedNavigationNonce) return
     consumedNavigationNonce = navigation.nonce
@@ -107,7 +135,6 @@ export function PlanShell({ sessionId, initialSnapshot }: PlanShellProps): React
     showTab(target)
     setFocusInbox((previous) => nextFocusInbox(previous, navigation.focusInboxItemId))
   }, [navigation, showTab])
-
   const focusPlanTask = useCallback((taskId: string): void => {
     showTab('plan')
     setFocusTask((previous) => ({ taskId, nonce: previous.nonce + 1 }))
@@ -129,6 +156,7 @@ export function PlanShell({ sessionId, initialSnapshot }: PlanShellProps): React
     focusTask,
     focusInbox,
     runParamsOpen,
+    documentRequest,
     onSelectTask: focusPlanTask,
     onOpenRunParams: openRunParams,
     onRunParamsOpenHandled: closeRunParams,
@@ -233,9 +261,21 @@ function ActivityTabPage({ page }: PageProps): ReactElement {
   return <ActivityPanel sessionId={page.sessionId} emptyText="还没有活动。" />
 }
 
+function DocumentsTabPage({ page }: PageProps): ReactElement {
+  return (
+    <DocumentPanel
+      sessionId={page.sessionId}
+      tasks={page.initialSnapshot.tasks}
+      utcOffsetMinutes={page.initialSnapshot.runParams.utcOffsetMinutes}
+      openRequest={page.documentRequest}
+    />
+  )
+}
+
 const PANEL_PAGES: Readonly<Record<PanelTabId, (props: PageProps) => ReactElement>> = {
   plan: PlanTabPage,
   topics: TopicsTabPage,
+  documents: DocumentsTabPage,
   memory: MemoryTabPage,
   activity: ActivityTabPage,
 }

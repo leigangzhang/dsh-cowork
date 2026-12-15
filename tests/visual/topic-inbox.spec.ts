@@ -98,7 +98,7 @@ test('收件箱：处理结果与通知按时间混排在待处理卡片之后�
   await expect(page.getByTestId('topics-inbox-resolution-I-done-answer')).toContainText('按消息时间')
   await expect(page.getByTestId('topics-inbox-resolution-I-done-question')).toContainText('仍然接受')
 
-  await expect(page.locator('.cwl-panel-tab')).toHaveText(['计划', '主题', '项目记忆', '活动'])
+  await expect(page.locator('.cwl-panel-tab')).toHaveText(['计划', '主题', '工作项', '项目记忆', '活动'])
   await expect(page.getByTestId('panel-tab-inbox')).toHaveCount(0)
   await expect(page.getByTestId('panel-tab-notifications')).toHaveCount(0)
   await expect(page.getByTestId('cw-inbox')).toHaveCount(0)

@@ -257,7 +257,7 @@ export function planSnapshot({ patch = false } = {}) {
     tasks: TASKS,
     assignments: ASSIGNMENTS,
     inbox,
-    runParams: { maxActiveTopics: 2 },
+    runParams: { maxActiveTopics: 2, utcOffsetMinutes: 480 },
     patchProposals: proposals,
     suspensions: [],
     projectRunParams: {},

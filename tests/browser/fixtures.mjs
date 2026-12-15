@@ -38,6 +38,34 @@ export const BROWSER_TOPICS = Object.freeze({
 
 /** The seeded work item the browser scenarios open by stable id. */
 export const BROWSER_ARTIFACT = 'artifact-browser-fixture'
+
+/** Asia/Shanghai offset matching the browser lane's `timezoneId`. */
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000
+
+/**
+ * Noon of the previous day in the browser lane's Asia/Shanghai timezone, as an
+ * ISO instant. A fixed 24–26 hour offset would fall on the day before yesterday
+ * when the local Shanghai time is shortly after midnight.
+ */
+function shanghaiYesterdayNoon(now) {
+  const wall = new Date(now.getTime() + SHANGHAI_OFFSET_MS)
+  const noonUtc = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() - 1, 12)
+  return new Date(noonUtc - SHANGHAI_OFFSET_MS).toISOString()
+}
+
+/**
+ * An instant shortly before the start of the browser lane's current
+ * Asia/Shanghai day, as an ISO instant. The plan gantt window is the span of
+ * the fixture bars: a done bar starting before local midnight plus the active
+ * bars ending after `now` makes the window cross a day boundary at every
+ * wall-clock time, so the day formatter is exercised no matter when the lane
+ * runs (it used to be covered only near midnight).
+ */
+function shanghaiBeforeMidnight(now) {
+  const wall = new Date(now.getTime() + SHANGHAI_OFFSET_MS)
+  const dayStartUtc = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate())
+  return new Date(dayStartUtc - SHANGHAI_OFFSET_MS - 16 * 60_000).toISOString()
+}
 /** The seeded project id `makeSeedProject` writes by default. */
 const BROWSER_PROJECT_ID = 'p'
 /** The seeded spec the work-item viewer opens. */
@@ -50,6 +78,118 @@ export const BROWSER_SPEC = [
   '第二段：模型与用户共享的版本。',
   '第三段：刷新后批注仍在。',
 ].join('\n')
+
+/**
+ * Work-item documents seeded into the plan project for the document journeys.
+ * W1 is the annotated board design (T4), W2 the diagram flow (T6) and W3 a
+ * manual acceptance note; the decision and old documents already exist.
+ */
+const BOARD_DOC_TEXT = [
+  '# 列表视图设计方案',
+  '',
+  '列表视图把 Feature 分组，按任务号排序，让用户一眼看清哪些任务在跑、哪些在等依赖。',
+  '',
+  '## 目标',
+  '',
+  '- 默认展示当前计划，不额外选择',
+  '- 完成数、活跃时间与 token 都从投影计算',
+  '- 窄面板只留任务号、标题、状态与活跃耗时',
+  '',
+  '## 数据来源',
+  '',
+  '面板只认本地投影，不另造一份演示数据：',
+  '',
+  '```ts',
+  'const projection = await store.snapshot()',
+  'const view = planViewData(projection, planId, now)',
+  '```',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  A[投影] --> B[列表]',
+  '```',
+  '',
+  '## 列与口径',
+  '',
+  '| 列 | 来源 | 说明 |',
+  '| :--- | :---: | ---: |',
+  '| 状态 | task.status | 与 Chip 色调一致 |',
+  '| 会话 | assignment.sessionId | 已释放的取最近一条 |',
+  '| 活跃 | observePlan | 扣除宿主睡眠 |',
+  '| token | assignment.tokensAtEnd | 本任务用量 |',
+  '',
+  '## 交互',
+  '',
+  '1. 点击「列表」标签进入列表视图',
+  '2. 有工作项的任务行显示「打开文档」',
+  '3. 点击后在右侧栏打开独立标签',
+  '',
+  '## 格式补充',
+  '',
+  '- 内联 `code`、**粗体**、*斜体* 与 ~~删除线~~',
+  '- 安全链接 [设计稿](https://example.com/board "设计稿") 与不安全链接 [旧稿](javascript:alert(1))',
+  '- 图稿 [流程图](docs/p6-runtime-flow.mmd) 与图片 ![列表示意](docs/p6-board.png)',
+  '- 任务清单：',
+  '',
+  '  - [x] 口径已确认',
+  '  - [ ] 等待评审',
+  '',
+  '1. 先读投影',
+  '2. 再画列表',
+  '',
+  '- [ ] 独立待办',
+  '- [x] 独立完成',
+  '',
+  '---',
+  '',
+  '## 待确认',
+  '',
+  '收件箱标题要不要带来源计划的名称？演示里带与不带都能过。',
+  '',
+  '> 先按不带名称实现，等真宿主接入后再定。',
+  '',
+].join('\n')
+
+const DIAGRAM_DOC_TEXT = [
+  'flowchart TD',
+  '  A[用户操作] --> B[面板命令]',
+  '  B --> C{校验}',
+  '  C -->|通过| D[追加事件]',
+  '  D --> F[投影折叠]',
+].join('\n')
+
+const NOTES_DOC_TEXT = [
+  '# 收件箱验收记录',
+  '',
+  '- 统一收件箱的三种来源已接入',
+  '- 窄栏只保留任务号、标题、状态',
+  '- 待确认：列表里是否显示来源计划',
+  '',
+].join('\n')
+
+/** A 1x1 PNG used as the seeded comment attachment. */
+export const BROWSER_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+/** Build a TextAnchor from one quote that occurs in the document text. */
+function browserTextAnchor(text, quote, revision) {
+  const start = text.indexOf(quote)
+  if (start < 0) throw new Error(`browser document fixture quote not found: ${quote}`)
+  const lineAt = (end) => {
+    let count = 1
+    for (let index = 0; index < end; index += 1) {
+      if (text[index] === '\n') count += 1
+    }
+    return count
+  }
+  return {
+    quote,
+    prefix: text.slice(Math.max(0, start - 32), start),
+    suffix: text.slice(start + quote.length, start + quote.length + 32),
+    startLine: lineAt(start),
+    endLine: lineAt(start + quote.length - 1),
+    revision,
+  }
+}
 
 /** Request ids the browser scenarios address by stable id. */
 export const BROWSER_REQUESTS = Object.freeze({
@@ -773,6 +913,7 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
   const t1 = iso(15)
   const t5 = iso(11)
   const tNow = now.toISOString()
+  const ganttBeforeMidnight = shanghaiBeforeMidnight(now)
 
   const features = [
     feature('F-inbox', { planId, title: '统一收件箱', topicId: 'topic-browser-1', ownedScope: ['src/client/plan/plan-list.tsx'] }),
@@ -799,11 +940,11 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     makeTask('T6', 'F-live', '运行中的任务', { status: 'running', attempts: 1, documentId: 'W2' }),
     makeTask('T8', 'F-board', '旧版清理', { status: 'cancelled', attempts: 0, readySince: null }),
   ]
-  const reserved = (assignmentId, taskId) => assignment(assignmentId, taskId, {
+  const reserved = (assignmentId, taskId, reservedAt = t0) => assignment(assignmentId, taskId, {
     topicId: null,
     sessionId: null,
     state: 'reserved',
-    reservedAt: t0,
+    reservedAt,
     dispatchedAt: null,
     startedAt: null,
     leaseUntil: null,
@@ -919,11 +1060,89 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     path: '.agents/notes/proposed/feature/2026-12-05-D1.md', kind: 'markdown',
     text: '# 提案：统一收件箱\n\n状态：proposed\n', revision: 1, createdAt: t1, updatedAt: t1,
   }
-  const yesterday = new Date(now.getTime() - 26 * 60 * 60 * 1000).toISOString()
+  const yesterday = shanghaiYesterdayNoon(now)
   const oldDocument = {
     documentId: 'doc-old-browser', planId: null, taskId: null, title: '旧资料',
     path: 'docs/old-browser.md', kind: 'markdown',
     text: '# 旧资料\n', revision: 1, createdAt: yesterday, updatedAt: yesterday,
+  }
+  const boardDocument = {
+    documentId: 'W1', planId, taskId: 'T4', title: '列表视图',
+    path: 'docs/p2-board.md', kind: 'markdown',
+    text: BOARD_DOC_TEXT, revision: 1, createdAt: t1, updatedAt: t1,
+  }
+  const diagramDocument = {
+    documentId: 'W2', planId, taskId: 'T6', title: '实时推送流程',
+    path: 'docs/p6-runtime-flow.mmd', kind: 'diagram',
+    text: DIAGRAM_DOC_TEXT, revision: 1, createdAt: t0, updatedAt: t0,
+  }
+  const notesDocument = {
+    documentId: 'W3', planId, taskId: null, title: '收件箱验收记录',
+    path: 'docs/p6-inbox-notes.md', kind: 'markdown',
+    text: NOTES_DOC_TEXT, revision: 1, createdAt: t0, updatedAt: t0,
+  }
+  const boardThread = {
+    threadId: 'TH1',
+    documentId: 'W1',
+    anchor: browserTextAnchor(BOARD_DOC_TEXT, '让用户一眼看清哪些任务在跑、哪些在等依赖', 1),
+    element: null,
+    anchorStatus: 'exact',
+    comments: [
+      {
+        commentId: 'C1',
+        author: 'user',
+        body: '这句话有点长，拆开更好读。',
+        attachments: [{
+          attachmentId: 'ATT1',
+          name: '截图.png',
+          mediaType: 'image/png',
+          size: Buffer.from(BROWSER_PNG_BASE64, 'base64').byteLength,
+          url: `data:image/png;base64,${BROWSER_PNG_BASE64}`,
+        }],
+        createdAt: t1,
+      },
+      { commentId: 'C2', author: 'topic', body: '好，我提一个短一点的版本。', createdAt: t1 },
+    ],
+    resolved: false,
+    askedAt: null,
+    askedSessionId: null,
+    createdAt: t1,
+  }
+  const boardSuggestion = (suggestionId, threadId, quote, replacement, rationale, createdAt) => ({
+    suggestionId,
+    documentId: 'W1',
+    threadId,
+    anchor: browserTextAnchor(BOARD_DOC_TEXT, quote, 1),
+    replacement,
+    author: 'topic',
+    rationale,
+    status: 'open',
+    createdAt,
+    resolvedAt: null,
+  })
+  const boardSuggestions = [
+    boardSuggestion('SG1', 'TH1', '让用户一眼看清哪些任务在跑、哪些在等依赖', '让用户一眼看清任务在跑还是在等依赖', '回应批注：缩短句子。', t1),
+    boardSuggestion('SG2', null, '默认展示当前计划，不额外选择', '默认展示当前计划，不额外选择视图', '把「选择视图」说清楚，避免和切换计划混淆。', t1),
+    boardSuggestion(
+      'SG3',
+      null,
+      '面板只认本地投影，不另造一份演示数据：',
+      '面板只认本地投影，不另造一份演示数据：\n\n列表视图的计数全部来自同一次投影。',
+      '补一句计数口径，和上面的数据来源对应。',
+      t1,
+    ),
+  ]
+  const diagramSuggestion = {
+    suggestionId: 'SG-D1',
+    documentId: 'W2',
+    threadId: null,
+    anchor: browserTextAnchor(DIAGRAM_DOC_TEXT, 'D[追加事件]', 1),
+    replacement: 'D[追加事件入队]',
+    author: 'topic',
+    rationale: '把事件追加的时机说清楚。',
+    status: 'open',
+    createdAt: t0,
+    resolvedAt: null,
   }
   const events = [
     ev(t0, 'plan.created', 'plugin', {
@@ -963,8 +1182,8 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A3', 'T3') }),
     ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A3', topicId: 'topic-browser-3', sessionId: 'mem-session-browser-3', route: 'rotate', sessionTokens: 500 }),
     ev(t1, 'assignment.progress', 'topic', { assignmentId: 'A3', at: t1, sessionTokens: 2500 }),
-    ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A4', 'T4') }),
-    ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A4', topicId: 'topic-browser-4', sessionId: 'mem-session-browser-5', route: 'create', sessionTokens: 0 }),
+    ev(ganttBeforeMidnight, 'assignment.reserved', 'master', { assignment: reserved('A4', 'T4', ganttBeforeMidnight) }),
+    ev(ganttBeforeMidnight, 'assignment.dispatched', 'plugin', { assignmentId: 'A4', topicId: 'topic-browser-4', sessionId: sessionId ?? 'mem-session-browser-5', route: 'create', sessionTokens: 0 }),
     ev(t5, 'assignment.progress', 'topic', { assignmentId: 'A4', at: t5, sessionTokens: 18000, progress: 1 }),
     ev(t5, 'assignment.released', 'topic', { assignmentId: 'A4', reason: 'done' }),
     ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A6', 'T6') }),
@@ -983,6 +1202,16 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
         taskId: null, effect: { kind: 'replan_requested' }, createdAt: tNow, sessionId,
       },
     }),
+    // Work items, seeded last so the activity stream and studio list include
+    // them: W1 carries the annotated thread, two pending suggestions and an
+    // image attachment; W2 is a diagram placeholder with one suggestion; W3 is
+    // a manual draft that can be confirmed.
+    ev(t0, 'document.created', 'master', { item: diagramDocument }),
+    ev(t0, 'suggestion.proposed', 'topic', { suggestion: diagramSuggestion }),
+    ev(t0, 'document.created', 'master', { item: notesDocument }),
+    ev(t1, 'document.created', 'master', { item: boardDocument }),
+    ev(t1, 'annotation.added', 'user', { thread: boardThread }),
+    ...boardSuggestions.map((suggestion) => ev(suggestion.createdAt, 'suggestion.proposed', 'topic', { suggestion })),
   ]
   const topic = (topicId, title, linkedSession) => ({
     topicId,
