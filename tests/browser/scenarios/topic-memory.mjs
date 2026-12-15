@@ -26,6 +26,12 @@ async function scenarioRunParamsDefaults(page) {
   await page.getByTestId('panel-run-params').click()
   await page.getByTestId('run-params-dialog').waitFor({ timeout: 10_000 })
   await page.getByTestId('run-params-scope-project').click()
+  // The dialog reopens before the post-save snapshot refresh settles; wait for
+  // the project default to arrive instead of racing the reload.
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-testid="run-params-watchdogTickSeconds"]')
+    return input instanceof HTMLInputElement && input.value === '120'
+  }, null, { timeout: 10_000 })
   assert.equal(await page.getByTestId('run-params-watchdogTickSeconds').inputValue(), '120')
   await page.getByTestId('run-params-cancel').click()
   await page.getByTestId('run-params-dialog').waitFor({ state: 'detached', timeout: 10_000 })
