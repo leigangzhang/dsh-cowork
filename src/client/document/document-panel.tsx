@@ -1,0 +1,122 @@
+/**
+ * 右侧栏「工作项」标签的面板：列表 ↔ 文档查看器。
+ *
+ * 列表只在 `activeId === null` 时渲染；点一行或消费 `openDocument` 请求后进入
+ * 查看器，读取该文档并接上写操作（写后通过 hook 的 `reload` 重读）。返回列表
+ * 会重新挂载 `DocumentList`，因此确认/批注后的阶段变化能重新读取。
+ */
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import type { Task } from '../../protocol/index.ts'
+import type { PanelErrorInfo } from '../contracts.ts'
+import { Button } from '../ui/button.tsx'
+import { createDocumentActions, documentErrorText } from './document-actions.ts'
+import { useDocumentView } from './document-hooks.tsx'
+import { DocumentList } from './document-list.tsx'
+import { DocumentTab } from './document-tab.tsx'
+import { openTarget, taskRefFor, type DocumentOpenRequest } from './document-panel-model.ts'
+
+export type { DocumentOpenRequest } from './document-panel-model.ts'
+
+export interface DocumentPanelProps {
+  readonly sessionId: string
+  readonly tasks: readonly Task[]
+  readonly utcOffsetMinutes: number
+  readonly openRequest?: DocumentOpenRequest | null
+}
+
+interface OpenState {
+  readonly activeId: string | null
+  readonly setActiveId: (documentId: string | null) => void
+}
+
+/** The nonce gate: a request opens once, and a mount accepts the pending one. */
+function useOpenRequest(openRequest: DocumentOpenRequest | null | undefined): OpenState {
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const handledNonce = useRef(0)
+  useEffect(() => {
+    const request = openTarget(openRequest, handledNonce.current)
+    if (request === null) return
+    if (request.nonce <= handledNonce.current) return
+    handledNonce.current = request.nonce
+    setActiveId(request.documentId)
+  }, [openRequest])
+  return { activeId, setActiveId }
+}
+
+function ViewerLoading(): ReactElement {
+  return (
+    <section className="cwl-document" data-testid="document-viewer-state">
+      <p className="cwl-document-loading" data-testid="document-loading" role="status">
+        正在加载文档…
+      </p>
+    </section>
+  )
+}
+
+function ViewerError({ error, onRetry }: {
+  readonly error: PanelErrorInfo
+  readonly onRetry: () => void
+}): ReactElement {
+  return (
+    <section className="cwl-document" data-testid="document-viewer-state">
+      <div className="cwl-document-loading" role="alert" data-testid="document-viewer-error">
+        {documentErrorText(error)}
+        <Button testId="document-retry" onClick={onRetry}>重试</Button>
+      </div>
+    </section>
+  )
+}
+
+function DocumentViewer(props: {
+  readonly sessionId: string
+  readonly documentId: string
+  readonly tasks: readonly Task[]
+  readonly utcOffsetMinutes: number
+  readonly onBack: () => void
+}): ReactElement {
+  const { view, error, reload } = useDocumentView(props.sessionId, props.documentId)
+  const actions = useMemo(
+    () => createDocumentActions({
+      sessionId: props.sessionId,
+      documentId: props.documentId,
+      onChanged: reload,
+    }),
+    [props.sessionId, props.documentId, reload],
+  )
+  if (error !== null) return <ViewerError error={error} onRetry={reload} />
+  if (view === null) return <ViewerLoading />
+  return (
+    <DocumentTab
+      view={view}
+      actions={actions}
+      task={taskRefFor(view, props.tasks)}
+      topicName={null}
+      topicActive={false}
+      topicTitle={null}
+      onBack={props.onBack}
+      utcOffsetMinutes={props.utcOffsetMinutes}
+    />
+  )
+}
+
+export function DocumentPanel({
+  sessionId,
+  tasks,
+  utcOffsetMinutes,
+  openRequest,
+}: DocumentPanelProps): ReactElement {
+  const { activeId, setActiveId } = useOpenRequest(openRequest)
+  if (activeId === null) {
+    return <DocumentList sessionId={sessionId} tasks={tasks} onOpen={setActiveId} />
+  }
+  return (
+    <DocumentViewer
+      key={activeId}
+      sessionId={sessionId}
+      documentId={activeId}
+      tasks={tasks}
+      utcOffsetMinutes={utcOffsetMinutes}
+      onBack={() => setActiveId(null)}
+    />
+  )
+}
