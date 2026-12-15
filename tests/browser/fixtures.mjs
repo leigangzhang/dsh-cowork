@@ -52,6 +52,20 @@ function shanghaiYesterdayNoon(now) {
   const noonUtc = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() - 1, 12)
   return new Date(noonUtc - SHANGHAI_OFFSET_MS).toISOString()
 }
+
+/**
+ * An instant shortly before the start of the browser lane's current
+ * Asia/Shanghai day, as an ISO instant. The plan gantt window is the span of
+ * the fixture bars: a done bar starting before local midnight plus the active
+ * bars ending after `now` makes the window cross a day boundary at every
+ * wall-clock time, so the day formatter is exercised no matter when the lane
+ * runs (it used to be covered only near midnight).
+ */
+function shanghaiBeforeMidnight(now) {
+  const wall = new Date(now.getTime() + SHANGHAI_OFFSET_MS)
+  const dayStartUtc = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate())
+  return new Date(dayStartUtc - SHANGHAI_OFFSET_MS - 16 * 60_000).toISOString()
+}
 /** The seeded project id `makeSeedProject` writes by default. */
 const BROWSER_PROJECT_ID = 'p'
 /** The seeded spec the work-item viewer opens. */
@@ -899,6 +913,7 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
   const t1 = iso(15)
   const t5 = iso(11)
   const tNow = now.toISOString()
+  const ganttBeforeMidnight = shanghaiBeforeMidnight(now)
 
   const features = [
     feature('F-inbox', { planId, title: '统一收件箱', topicId: 'topic-browser-1', ownedScope: ['src/client/plan/plan-list.tsx'] }),
@@ -925,11 +940,11 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     makeTask('T6', 'F-live', '运行中的任务', { status: 'running', attempts: 1, documentId: 'W2' }),
     makeTask('T8', 'F-board', '旧版清理', { status: 'cancelled', attempts: 0, readySince: null }),
   ]
-  const reserved = (assignmentId, taskId) => assignment(assignmentId, taskId, {
+  const reserved = (assignmentId, taskId, reservedAt = t0) => assignment(assignmentId, taskId, {
     topicId: null,
     sessionId: null,
     state: 'reserved',
-    reservedAt: t0,
+    reservedAt,
     dispatchedAt: null,
     startedAt: null,
     leaseUntil: null,
@@ -1167,8 +1182,8 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A3', 'T3') }),
     ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A3', topicId: 'topic-browser-3', sessionId: 'mem-session-browser-3', route: 'rotate', sessionTokens: 500 }),
     ev(t1, 'assignment.progress', 'topic', { assignmentId: 'A3', at: t1, sessionTokens: 2500 }),
-    ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A4', 'T4') }),
-    ev(t0, 'assignment.dispatched', 'plugin', { assignmentId: 'A4', topicId: 'topic-browser-4', sessionId: sessionId ?? 'mem-session-browser-5', route: 'create', sessionTokens: 0 }),
+    ev(ganttBeforeMidnight, 'assignment.reserved', 'master', { assignment: reserved('A4', 'T4', ganttBeforeMidnight) }),
+    ev(ganttBeforeMidnight, 'assignment.dispatched', 'plugin', { assignmentId: 'A4', topicId: 'topic-browser-4', sessionId: sessionId ?? 'mem-session-browser-5', route: 'create', sessionTokens: 0 }),
     ev(t5, 'assignment.progress', 'topic', { assignmentId: 'A4', at: t5, sessionTokens: 18000, progress: 1 }),
     ev(t5, 'assignment.released', 'topic', { assignmentId: 'A4', reason: 'done' }),
     ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A6', 'T6') }),
