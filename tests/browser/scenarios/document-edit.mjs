@@ -10,8 +10,8 @@ import {
   annotationLayout,
   documentRunState,
   normalizedText,
-  openArchive,
   openDocumentViewer,
+  revealResolved,
   testText,
   waitForRevision,
 } from './document-shared.mjs'
@@ -163,10 +163,7 @@ async function scenarioCancelAndSave(page) {
   const threadId = documentRunState.newThreadId
   assert.ok(threadId !== null, 'the attachment thread id was not remembered')
   assert.ok(['gutter', 'rail'].includes(await annotationLayout(page)))
-  await openArchive(page)
-  const toggle = page.getByTestId('annotation-resolved-toggle')
-  await toggle.waitFor({ timeout: 15_000 })
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  await revealResolved(page)
   const card = page.getByTestId(`annotation-card-${threadId}`)
   await card.waitFor({ timeout: 15_000 })
   await card.getByTestId(`annotation-moved-${threadId}`).waitFor({ timeout: 15_000 })

@@ -1,6 +1,7 @@
 /** superAgent-on host: run-params defaults and project memory rules/decisions/conventions/summary. */
 import assert from 'node:assert/strict'
 import { check } from '../support/checks.mjs'
+import { waitForDocumentPath } from './document-shared.mjs'
 import { backToPlan, openMemoryPage, openPanelTab } from './topic-shared.mjs'
 
 async function scenarioRunParamsDefaults(page) {
@@ -79,9 +80,7 @@ async function scenarioMemoryPage(page, fixtures) {
   await page.getByTestId('project-memory-decision-open-D1').click()
   // Opening a decision document consumes the pending seam: the shell switches
   // to the 工作项 tab and shows the decision record.
-  await page.getByTestId('panel-tab-documents').waitFor({ timeout: 10_000 })
-  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
-  assert.equal(await page.getByTestId('document-path').innerText(), '.agents/notes/proposed/feature/2026-12-05-D1.md')
+  await waitForDocumentPath(page, '.agents/notes/proposed/feature/2026-12-05-D1.md')
   await page.getByTestId('panel-tab-memory').click()
   await page.getByTestId('project-memory').waitFor({ timeout: 5_000 })
 

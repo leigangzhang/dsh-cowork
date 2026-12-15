@@ -13,25 +13,25 @@ import MarkdownIt, { type Token } from 'markdown-it'
 
 const MARKDOWN = new MarkdownIt({ html: false })
 
+const CONTENT_TOKEN_TYPES = new Set(['text', 'code_inline', 'fence', 'code_block', 'html_block', 'html_inline'])
+
+function tokenPlainText(token: Token): string {
+  if (token.type === 'softbreak') return ' '
+  if (token.type === 'image') return token.content === '' ? '（图片）' : `（图片：${token.content}）`
+  return token.content
+}
+
+function walkToken(tokens: readonly Token[], out: string[]): void {
+  for (const token of tokens) {
+    if (token.type === 'inline') walkToken(token.children ?? [], out)
+    else if (CONTENT_TOKEN_TYPES.has(token.type)) out.push(tokenPlainText(token))
+  }
+}
+
 /** Same plain-text walk as `src/client/document/markdown-text.tsx`: token order, no block separators. */
 function renderedPlainText(source: string): string {
   const out: string[] = []
-  const walk = (tokens: readonly Token[]): void => {
-    for (const token of tokens) {
-      if (token.type === 'inline') {
-        walk(token.children ?? [])
-      } else if (token.type === 'text' || token.type === 'code_inline' || token.type === 'fence' || token.type === 'code_block') {
-        out.push(token.content)
-      } else if (token.type === 'softbreak') {
-        out.push(' ')
-      } else if (token.type === 'image') {
-        out.push(token.content === '' ? '（图片）' : `（图片：${token.content}）`)
-      } else if (token.type === 'html_block' || token.type === 'html_inline') {
-        out.push(token.content)
-      }
-    }
-  }
-  walk(MARKDOWN.parse(source, {}))
+  walkToken(MARKDOWN.parse(source, {}), out)
   return out.join('')
 }
 

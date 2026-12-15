@@ -143,9 +143,39 @@ export async function rememberNewThreadCard(page) {
   return { card, id: documentRunState.newThreadId }
 }
 
-/** The card for the thread created with attachments, resolved or still open. */
-export function createdThreadCard(page) {
-  const id = documentRunState.newThreadId
-  assert.ok(id !== null, 'the attachment thread was not created')
-  return page.getByTestId(`annotation-card-${id}`)
+/** Open the seeded W1 document through the plan page's open-document entry. */
+export async function openFromPlanList(page, { clickListTab = true } = {}) {
+  await page.getByTestId('panel-tab-plan').click()
+  await page.getByTestId('plan-views').waitFor({ timeout: 15_000 })
+  if (clickListTab) await page.getByTestId('plan-view-tab-list').click()
+  await page.getByTestId('plan-list').waitFor({ timeout: 15_000 })
+  await page.getByTestId('plan-list-task-T4').hover()
+  await page.getByTestId('plan-open-document-T4').click()
+  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+}
+
+/** Open a card's screenshot thumbnail, then dismiss the preview dialog. */
+export async function openScreenshotPreview(page, card) {
+  const thumb = card.getByRole('button', { name: '查看图片 截图.png' })
+  await thumb.waitFor()
+  await thumb.click()
+  const dialog = page.getByRole('dialog', { name: '截图.png' })
+  await dialog.waitFor()
+  await dialog.click()
+  await dialog.waitFor({ state: 'detached' })
+}
+
+/** Expand the resolved archive so a moved card is visible. */
+export async function revealResolved(page) {
+  await openArchive(page)
+  const toggle = page.getByTestId('annotation-resolved-toggle')
+  await toggle.waitFor({ timeout: 15_000 })
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+}
+
+/** Wait for a pending-seam document open and assert the viewer path. */
+export async function waitForDocumentPath(page, path) {
+  await page.getByTestId('panel-tab-documents').waitFor({ timeout: 10_000 })
+  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  assert.equal(await page.getByTestId('document-path').innerText(), path)
 }

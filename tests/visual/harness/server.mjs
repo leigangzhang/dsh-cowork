@@ -223,26 +223,35 @@ function respondDocumentEvents(request, response, sessionId) {
 
 const DOCUMENT_VIEW_PATTERN = /^\/api\/cowork\/documents\/([^/]+)$/
 
+function isDocumentSession(sessionId) {
+  return isPlanSession(sessionId) || isAppSession(sessionId)
+}
+
+function respondDocumentView(response, url, sessionId) {
+  const viewMatch = DOCUMENT_VIEW_PATTERN.exec(url.pathname)
+  if (viewMatch === null) return false
+  const view = documentView(documentStateFor(sessionId), decodeURIComponent(viewMatch[1]))
+  if (view === null) {
+    sendJsonError(response, 404, 'doc_not_found', '工作项不存在')
+    return true
+  }
+  sendJson(response, view)
+  return true
+}
+
+function respondDocumentStudio(response, url, sessionId) {
+  if (url.pathname !== '/api/cowork/studio') return false
+  const decisions = isAppSession(sessionId) ? appStateFor(sessionId).studio.entries : []
+  sendJson(response, { entries: [...decisions, ...documentStudioEntries(documentStateFor(sessionId))] })
+  return true
+}
+
 /** Document reads for plan and app sessions: studio entries, one view, and the event stream. */
 function respondDocumentRead(request, response, url, sessionId) {
-  if (!isPlanSession(sessionId) && !isAppSession(sessionId)) return false
+  if (!isDocumentSession(sessionId)) return false
   if (url.pathname === '/api/cowork/events') return respondDocumentEvents(request, response, sessionId)
-  const viewMatch = DOCUMENT_VIEW_PATTERN.exec(url.pathname)
-  if (viewMatch !== null) {
-    const view = documentView(documentStateFor(sessionId), decodeURIComponent(viewMatch[1]))
-    if (view === null) {
-      sendJsonError(response, 404, 'doc_not_found', '工作项不存在')
-      return true
-    }
-    sendJson(response, view)
-    return true
-  }
-  if (url.pathname === '/api/cowork/studio') {
-    const decisions = isAppSession(sessionId) ? appStateFor(sessionId).studio.entries : []
-    sendJson(response, { entries: [...decisions, ...documentStudioEntries(documentStateFor(sessionId))] })
-    return true
-  }
-  return false
+  if (respondDocumentView(response, url, sessionId)) return true
+  return respondDocumentStudio(response, url, sessionId)
 }
 
 /** Read-only plan routes served by the plan fixtures. */
@@ -446,44 +455,50 @@ const DOCUMENT_POST_PATTERNS = {
   suggestion: /^\/api\/cowork\/suggestions\/([^/]+)\/resolve$/,
 }
 
+const DOCUMENT_POST_HANDLERS = [
+  { pattern: DOCUMENT_POST_PATTERNS.annotation, handle: (state, id, body, now) => addAnnotation(state, id, body, now) },
+  { pattern: DOCUMENT_POST_PATTERNS.revise, handle: (state, id, body, now) => reviseDocument(state, id, body, now) },
+  { pattern: DOCUMENT_POST_PATTERNS.confirm, handle: (state, id, body) => confirmDocument(state, id, body) },
+  { pattern: DOCUMENT_POST_PATTERNS.attachment, handle: (state, id, body, now) => uploadAttachment(state, id, body, now) },
+  { pattern: DOCUMENT_POST_PATTERNS.reply, handle: (state, id, body, now) => addReply(state, id, body, now) },
+  { pattern: DOCUMENT_POST_PATTERNS.resolve, handle: (state, id, body) => resolveThread(state, id, body.resolved) },
+  { pattern: DOCUMENT_POST_PATTERNS.ask, handle: (state, id, _body, now) => askThread(state, id, now) },
+  {
+    pattern: DOCUMENT_POST_PATTERNS.suggestion,
+    handle: (state, id, body, now) => resolveSuggestion(state, id, body.accept === true, now),
+  },
+]
+
 /** Route one document write to the fixture state and answer its JSON body. */
 function applyDocumentPost(state, url, body, now) {
-  const path = url.pathname
-  const match = (pattern) => pattern.exec(path)
-  const annotation = match(DOCUMENT_POST_PATTERNS.annotation)
-  if (annotation !== null) return addAnnotation(state, decodeURIComponent(annotation[1]), body, now)
-  const revise = match(DOCUMENT_POST_PATTERNS.revise)
-  if (revise !== null) return reviseDocument(state, decodeURIComponent(revise[1]), body, now)
-  const confirm = match(DOCUMENT_POST_PATTERNS.confirm)
-  if (confirm !== null) return confirmDocument(state, decodeURIComponent(confirm[1]), body)
-  const attachment = match(DOCUMENT_POST_PATTERNS.attachment)
-  if (attachment !== null) return uploadAttachment(state, decodeURIComponent(attachment[1]), body, now)
-  const reply = match(DOCUMENT_POST_PATTERNS.reply)
-  if (reply !== null) return addReply(state, decodeURIComponent(reply[1]), body, now)
-  const resolve = match(DOCUMENT_POST_PATTERNS.resolve)
-  if (resolve !== null) return resolveThread(state, decodeURIComponent(resolve[1]), body.resolved)
-  const ask = match(DOCUMENT_POST_PATTERNS.ask)
-  if (ask !== null) return askThread(state, decodeURIComponent(ask[1]), now)
-  const suggestion = match(DOCUMENT_POST_PATTERNS.suggestion)
-  if (suggestion !== null) return resolveSuggestion(state, decodeURIComponent(suggestion[1]), body.accept === true, now)
+  for (const handler of DOCUMENT_POST_HANDLERS) {
+    const match = handler.pattern.exec(url.pathname)
+    if (match === null) continue
+    return handler.handle(state, decodeURIComponent(match[1]), body, now)
+  }
   return null
 }
 
-/** Answer one document POST for a plan/app session; false when the path is not a document write. */
-async function respondDocumentPost(request, response, url) {
-  const isDocumentPath = Object.values(DOCUMENT_POST_PATTERNS).some((pattern) => pattern.test(url.pathname))
-  if (!isDocumentPath) return false
-  const body = await readJsonBody(request)
-  const sessionId = stringField(body.sessionId)
-  if (!isPlanSession(sessionId) && !isAppSession(sessionId)) return false
-  const state = documentStateFor(sessionId)
+function isDocumentPostPath(pathname) {
+  return Object.values(DOCUMENT_POST_PATTERNS).some((pattern) => pattern.test(pathname))
+}
+
+function sendDocumentPost(response, state, url, body) {
   try {
-    const result = applyDocumentPost(state, url, body, state.now)
-    sendJson(response, result)
+    sendJson(response, applyDocumentPost(state, url, body, state.now))
   } catch (error) {
     if (!(error instanceof DocumentWriteError)) throw error
     sendJsonError(response, error.status, error.code, error.message)
   }
+}
+
+/** Answer one document POST for a plan/app session; false when the path is not a document write. */
+async function respondDocumentPost(request, response, url) {
+  if (!isDocumentPostPath(url.pathname)) return false
+  const body = await readJsonBody(request)
+  const sessionId = stringField(body.sessionId)
+  if (!isDocumentSession(sessionId)) return false
+  sendDocumentPost(response, documentStateFor(sessionId), url, body)
   return true
 }
 
@@ -531,16 +546,20 @@ async function respondResolvePost(request, response, itemId) {
   return true
 }
 
+async function respondAppPostFor(request, response, url) {
+  const body = await readJsonBody(request)
+  const session = stringField(body.sessionId)
+  if (!isAppSession(session)) return false
+  return respondAppPost(response, url, body, appStateFor(session))
+}
+
 /** Serve one POST route for plan or app sessions; false when unhandled. */
 async function respondPlanPost(request, response, url) {
   if (await respondDocumentPost(request, response, url)) return true
   const resolveMatch = INBOX_RESOLVE_PATTERN.exec(url.pathname)
   if (resolveMatch !== null) return respondResolvePost(request, response, decodeURIComponent(resolveMatch[1]))
   if (!isAppPostPath(url.pathname)) return false
-  const body = await readJsonBody(request)
-  const session = stringField(body.sessionId)
-  if (!isAppSession(session)) return false
-  return respondAppPost(response, url, body, appStateFor(session))
+  return respondAppPostFor(request, response, url)
 }
 
 function sessionIdOf(url) {

@@ -51,8 +51,7 @@ import {
   sameTops,
 } from './editable-measure.ts'
 
-export { topLevelBlocks, WIDE_MIN_PX } from './editable-blocks.ts'
-export type { TopBlock } from './editable-blocks.ts'
+export { WIDE_MIN_PX } from './editable-blocks.ts'
 
 export interface EditableDocumentProps {
   readonly view: DocumentView

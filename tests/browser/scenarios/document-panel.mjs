@@ -10,6 +10,7 @@ import {
   normalizedText,
   openDocumentViewer,
   openDocumentsList,
+  openFromPlanList,
   startDocumentSession,
   testText,
 } from './document-shared.mjs'
@@ -170,13 +171,7 @@ async function scenarioErrors(page) {
 }
 
 async function scenarioOpenFromPlan(page) {
-  await page.getByTestId('panel-tab-plan').click()
-  await page.getByTestId('plan-views').waitFor({ timeout: 15_000 })
-  await page.getByTestId('plan-view-tab-list').click()
-  await page.getByTestId('plan-list').waitFor({ timeout: 15_000 })
-  await page.getByTestId('plan-list-task-T4').hover()
-  await page.getByTestId('plan-open-document-T4').click()
-  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  await openFromPlanList(page)
   assert.equal(await page.getByTestId('panel-tab-documents').getAttribute('aria-selected'), 'true')
   assert.equal(await page.getByTestId('document-path').innerText(), 'docs/p2-board.md')
   assert.match(await testText(page, 'document-crumb'), /列表视图 T4/)
@@ -225,13 +220,7 @@ async function scenarioEmptyList(page) {
     contentType: 'application/json',
     body: JSON.stringify({ entries: [] }),
   }))
-  await page.getByTestId('panel-tab-plan').click()
-  await page.getByTestId('plan-views').waitFor({ timeout: 15_000 })
-  await page.getByTestId('plan-view-tab-list').click()
-  await page.getByTestId('plan-list').waitFor({ timeout: 15_000 })
-  await page.getByTestId('plan-list-task-T4').hover()
-  await page.getByTestId('plan-open-document-T4').click()
-  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  await openFromPlanList(page)
   await page.getByTestId('document-back').click()
   const empty = page.getByTestId('panel-body-documents').getByTestId('panel-empty')
   await empty.waitFor({ timeout: 15_000 })
@@ -239,11 +228,7 @@ async function scenarioEmptyList(page) {
   await page.unroute('**/api/cowork/studio*')
 
   // Recover the real list through the plan entry so later journeys see the rows.
-  await page.getByTestId('panel-tab-plan').click()
-  await page.getByTestId('plan-views').waitFor({ timeout: 15_000 })
-  await page.getByTestId('plan-list-task-T4').hover()
-  await page.getByTestId('plan-open-document-T4').click()
-  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
+  await openFromPlanList(page, { clickListTab: false })
   await page.getByTestId('document-back').click()
   await page.getByTestId('document-list').waitFor({ timeout: 15_000 })
   await page.getByTestId('document-row-W1').waitFor()

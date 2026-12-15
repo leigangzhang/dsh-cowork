@@ -11,8 +11,9 @@
  */
 import type { CommentAttachmentInput, SessionId, TextAnchor } from '../../protocol/index.ts'
 import { PLAN_PANEL_PREFIX } from '../../panel/plan-contract.ts'
-import { PanelApiError, postPanelJson } from '../api.ts'
+import { postPanelJson } from '../api.ts'
 import { panelErrorText } from '../error-text.ts'
+import { invalidBody, isRecord } from './document-data.ts'
 
 /** Upload one picked file and return the attachment reference a comment carries. */
 export type UploadAttachment = (file: File) => Promise<CommentAttachmentInput>
@@ -37,15 +38,6 @@ export interface DocumentActionsOptions {
   readonly documentId: string
   /** Called after every successful write except the attachment upload. */
   readonly onChanged?: () => void
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** A response body that does not carry the field the route promised. */
-function invalidBody(path: string): PanelApiError {
-  return new PanelApiError('internal', `文档接口返回了无法识别的内容：${path}`, path)
 }
 
 function requireString(body: unknown, field: string, path: string): string {

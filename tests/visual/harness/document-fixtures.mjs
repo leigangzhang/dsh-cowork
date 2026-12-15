@@ -1,4 +1,3 @@
-// fallow-ignore-file unused-file
 /**
  * Deterministic document fixtures for the visual harness (test-only).
  *
@@ -101,12 +100,20 @@ function newlinesBefore(text, end) {
   return count
 }
 
-/** Build a TextAnchor from a source range (1-based line numbers). */
-export function anchorFromRange(text, start, end, revision) {
+function anchorContext(text, start, end) {
   return {
-    quote: text.slice(start, end),
     prefix: text.slice(Math.max(0, start - ANCHOR_CONTEXT_CHARS), start),
     suffix: text.slice(end, Math.min(text.length, end + ANCHOR_CONTEXT_CHARS)),
+  }
+}
+
+/** Build a TextAnchor from a source range (1-based line numbers). */
+export function anchorFromRange(text, start, end, revision) {
+  const { prefix, suffix } = anchorContext(text, start, end)
+  return {
+    quote: text.slice(start, end),
+    prefix,
+    suffix,
     startLine: 1 + newlinesBefore(text, start),
     endLine: 1 + newlinesBefore(text, end - 1),
     revision,
@@ -127,34 +134,61 @@ function commonPrefixLength(left, right) {
   return length
 }
 
-/** Copy of `relocateAnchor`: candidates scored by context, then line distance, then index. */
-export function relocateAnchor(text, revision, anchor) {
-  if (anchor.quote === '') return { status: 'stale', anchor, start: null, end: null }
+function staleRelocation(anchor) {
+  return { status: 'stale', anchor, start: null, end: null }
+}
+
+function candidateFor(text, anchor, index) {
+  const quoteEnd = index + anchor.quote.length
+  const before = text.slice(Math.max(0, index - anchor.prefix.length), index)
+  const after = text.slice(quoteEnd, quoteEnd + anchor.suffix.length)
+  return {
+    index,
+    startLine: 1 + newlinesBefore(text, index),
+    score: commonSuffixLength(anchor.prefix, before) + commonPrefixLength(anchor.suffix, after),
+  }
+}
+
+function collectCandidates(text, anchor) {
   const candidates = []
   let searchFrom = 0
   for (;;) {
     const index = text.indexOf(anchor.quote, searchFrom)
     if (index < 0) break
-    const before = text.slice(Math.max(0, index - anchor.prefix.length), index)
-    const after = text.slice(index + anchor.quote.length, index + anchor.quote.length + anchor.suffix.length)
-    candidates.push({
-      index,
-      startLine: 1 + newlinesBefore(text, index),
-      score: commonSuffixLength(anchor.prefix, before) + commonPrefixLength(anchor.suffix, after),
-    })
+    candidates.push(candidateFor(text, anchor, index))
     searchFrom = index + 1
   }
-  if (candidates.length === 0) return { status: 'stale', anchor, start: null, end: null }
+  return candidates
+}
+
+function betterCandidate(candidate, best, anchorLine) {
+  if (candidate.score !== best.score) return candidate.score > best.score
+  return Math.abs(candidate.startLine - anchorLine) < Math.abs(best.startLine - anchorLine)
+}
+
+function pickCandidate(candidates, anchorLine) {
   let best = candidates[0]
   for (const candidate of candidates.slice(1)) {
-    const closer = Math.abs(candidate.startLine - anchor.startLine) < Math.abs(best.startLine - anchor.startLine)
-    if (candidate.score > best.score || (candidate.score === best.score && closer)) best = candidate
+    if (betterCandidate(candidate, best, anchorLine)) best = candidate
   }
-  const relocated = anchorFromRange(text, best.index, best.index + anchor.quote.length, revision)
+  return best
+}
+
+function relocatedResult(text, revision, anchor, best) {
+  const end = best.index + anchor.quote.length
+  const relocated = anchorFromRange(text, best.index, end, revision)
   const exact = relocated.prefix === anchor.prefix
     && relocated.suffix === anchor.suffix
     && relocated.startLine === anchor.startLine
-  return { status: exact ? 'exact' : 'moved', anchor: relocated, start: best.index, end: best.index + anchor.quote.length }
+  return { status: exact ? 'exact' : 'moved', anchor: relocated, start: best.index, end }
+}
+
+/** Copy of `relocateAnchor`: candidates scored by context, then line distance, then index. */
+export function relocateAnchor(text, revision, anchor) {
+  if (anchor.quote === '') return staleRelocation(anchor)
+  const candidates = collectCandidates(text, anchor)
+  if (candidates.length === 0) return staleRelocation(anchor)
+  return relocatedResult(text, revision, anchor, pickCandidate(candidates, anchor.startLine))
 }
 
 /** One write error with the panel's HTTP status and stable code. */
@@ -368,12 +402,26 @@ function findSuggestion(state, suggestionId) {
   throw notFound('unknown_suggestion', '建议不存在')
 }
 
+const ANCHOR_STRING_FIELDS = ['prefix', 'suffix']
+const ANCHOR_NUMBER_FIELDS = ['startLine', 'endLine', 'revision']
+
+function fieldsMatch(anchor, fields, type) {
+  return fields.every((field) => typeof anchor[field] === type)
+}
+
+function hasAnchorQuote(anchor) {
+  return typeof anchor.quote === 'string' && anchor.quote !== ''
+}
+
+function isObjectLike(value) {
+  return typeof value === 'object' && value !== null
+}
+
 function isAnchor(anchor) {
-  return typeof anchor === 'object' && anchor !== null
-    && typeof anchor.quote === 'string' && anchor.quote !== ''
-    && typeof anchor.prefix === 'string' && typeof anchor.suffix === 'string'
-    && typeof anchor.startLine === 'number' && typeof anchor.endLine === 'number'
-    && typeof anchor.revision === 'number'
+  return isObjectLike(anchor)
+    && hasAnchorQuote(anchor)
+    && fieldsMatch(anchor, ANCHOR_STRING_FIELDS, 'string')
+    && fieldsMatch(anchor, ANCHOR_NUMBER_FIELDS, 'number')
 }
 
 function storedAttachments(state, inputs) {
@@ -398,57 +446,31 @@ function relocateThread(thread, view) {
   thread.anchorStatus = hit.status
 }
 
+function relocateSuggestion(view, suggestion) {
+  if (suggestion.status !== 'open') return
+  const hit = relocateAnchor(view.item.text, view.item.revision, suggestion.anchor)
+  if (hit.status === 'stale') {
+    suggestion.status = 'stale'
+    suggestion.resolvedAt = null
+    return
+  }
+  suggestion.anchor = hit.anchor
+}
+
 function relocateView(view) {
   for (const thread of view.threads) relocateThread(thread, view)
-  for (const suggestion of view.suggestions) {
-    if (suggestion.status !== 'open') continue
-    const hit = relocateAnchor(view.item.text, view.item.revision, suggestion.anchor)
-    if (hit.status === 'stale') {
-      suggestion.status = 'stale'
-      suggestion.resolvedAt = null
-      continue
-    }
-    suggestion.anchor = hit.anchor
-  }
+  for (const suggestion of view.suggestions) relocateSuggestion(view, suggestion)
 }
 
-/** `POST /documents/:id/annotations`. */
-export function addAnnotation(state, documentId, body, now) {
-  const view = requireView(state, documentId)
-  if (!isAnchor(body.anchor)) throw badRequest('request/invalid-body', '批注锚点不合法')
-  if (typeof body.body !== 'string') throw badRequest('request/invalid-body', '批注内容不合法')
-  const attachments = storedAttachments(state, body.attachments)
-  if (body.body.trim() === '' && attachments.length === 0) throw badRequest('empty_body', '批注内容不能为空')
-  const hit = relocateAnchor(view.item.text, view.item.revision, body.anchor)
-  if (hit.status === 'stale') throw badRequest('anchor_not_found', '找不到批注对应的原文')
-  const threadId = `TH${state.nextThread++}`
-  view.threads.push({
-    threadId,
-    documentId,
-    anchor: hit.anchor,
-    element: null,
-    anchorStatus: hit.status,
-    comments: [{
-      commentId: `C${state.nextComment++}`,
-      author: 'user',
-      body: body.body,
-      ...(attachments.length === 0 ? {} : { attachments }),
-      createdAt: now,
-    }],
-    resolved: false,
-    askedAt: null,
-    askedSessionId: null,
-    createdAt: now,
-  })
-  return { threadId }
+function requireCommentBody(body, label) {
+  if (typeof body.body !== 'string') throw badRequest('request/invalid-body', `${label}内容不合法`)
 }
 
-/** `POST /annotations/:threadId/replies`. */
-export function addReply(state, threadId, body, now) {
-  const thread = findThread(state, threadId)
-  if (typeof body.body !== 'string') throw badRequest('request/invalid-body', '回复内容不合法')
-  const attachments = storedAttachments(state, body.attachments)
-  if (body.body.trim() === '' && attachments.length === 0) throw badRequest('empty_body', '回复内容不能为空')
+function requireNonEmptyComment(body, attachments, label) {
+  if (body.body.trim() === '' && attachments.length === 0) throw badRequest('empty_body', `${label}内容不能为空`)
+}
+
+function appendComment(state, thread, body, attachments, now) {
   const commentId = `C${state.nextComment++}`
   thread.comments.push({
     commentId,
@@ -457,6 +479,47 @@ export function addReply(state, threadId, body, now) {
     ...(attachments.length === 0 ? {} : { attachments }),
     createdAt: now,
   })
+  return commentId
+}
+
+function appendThread(state, view, documentId, body, attachments, hit, now) {
+  const threadId = `TH${state.nextThread++}`
+  const thread = {
+    threadId,
+    documentId,
+    anchor: hit.anchor,
+    element: null,
+    anchorStatus: hit.status,
+    comments: [],
+    resolved: false,
+    askedAt: null,
+    askedSessionId: null,
+    createdAt: now,
+  }
+  view.threads.push(thread)
+  appendComment(state, thread, body, attachments, now)
+  return { threadId }
+}
+
+/** `POST /documents/:id/annotations`. */
+export function addAnnotation(state, documentId, body, now) {
+  const view = requireView(state, documentId)
+  if (!isAnchor(body.anchor)) throw badRequest('request/invalid-body', '批注锚点不合法')
+  requireCommentBody(body, '批注')
+  const attachments = storedAttachments(state, body.attachments)
+  requireNonEmptyComment(body, attachments, '批注')
+  const hit = relocateAnchor(view.item.text, view.item.revision, body.anchor)
+  if (hit.status === 'stale') throw badRequest('anchor_not_found', '找不到批注对应的原文')
+  return appendThread(state, view, documentId, body, attachments, hit, now)
+}
+
+/** `POST /annotations/:threadId/replies`. */
+export function addReply(state, threadId, body, now) {
+  const thread = findThread(state, threadId)
+  requireCommentBody(body, '回复')
+  const attachments = storedAttachments(state, body.attachments)
+  requireNonEmptyComment(body, attachments, '回复')
+  const commentId = appendComment(state, thread, body, attachments, now)
   return { commentId }
 }
 
@@ -496,21 +559,19 @@ export function confirmDocument(state, documentId, body) {
   return { ok: true }
 }
 
-/** `POST /suggestions/:suggestionId/resolve` (text or element suggestions). */
-export function resolveSuggestion(state, suggestionId, accept, now) {
-  const found = findSuggestion(state, suggestionId)
-  const { view, suggestion } = found
-  if (suggestion.status !== 'open') throw conflict('not_open', '建议已处理')
-  if (!accept) {
-    suggestion.status = 'rejected'
-    suggestion.resolvedAt = now
-    return { revision: view.item.revision }
-  }
-  if (found.element) {
-    suggestion.status = 'accepted'
-    suggestion.resolvedAt = now
-    return { revision: view.item.revision }
-  }
+function rejectSuggestion(view, suggestion, now) {
+  suggestion.status = 'rejected'
+  suggestion.resolvedAt = now
+  return { revision: view.item.revision }
+}
+
+function acceptElementSuggestion(view, suggestion, now) {
+  suggestion.status = 'accepted'
+  suggestion.resolvedAt = now
+  return { revision: view.item.revision }
+}
+
+function acceptTextSuggestion(view, suggestion, now) {
   const hit = relocateAnchor(view.item.text, view.item.revision, suggestion.anchor)
   if (hit.status === 'stale') throw conflict('stale_revision', '建议锚定的原文已改动')
   view.item.text = `${view.item.text.slice(0, hit.start)}${suggestion.replacement}${view.item.text.slice(hit.end)}`
@@ -522,13 +583,30 @@ export function resolveSuggestion(state, suggestionId, accept, now) {
   return { revision: view.item.revision }
 }
 
-/** `POST /documents/:id/attachments`: decode the base64 bytes and answer a data-URL attachment. */
-export function uploadAttachment(state, documentId, body, now) {
-  requireView(state, documentId)
-  const name = typeof body.name === 'string' ? body.name : ''
-  const mediaType = typeof body.mediaType === 'string' ? body.mediaType : ''
-  const dataBase64 = typeof body.dataBase64 === 'string' ? body.dataBase64 : ''
+/** `POST /suggestions/:suggestionId/resolve` (text or element suggestions). */
+export function resolveSuggestion(state, suggestionId, accept, now) {
+  const { view, suggestion, element } = findSuggestion(state, suggestionId)
+  if (suggestion.status !== 'open') throw conflict('not_open', '建议已处理')
+  if (!accept) return rejectSuggestion(view, suggestion, now)
+  return element ? acceptElementSuggestion(view, suggestion, now) : acceptTextSuggestion(view, suggestion, now)
+}
+
+function stringOrEmpty(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+function attachmentPayload(body) {
+  const name = stringOrEmpty(body.name)
+  const mediaType = stringOrEmpty(body.mediaType)
+  const dataBase64 = stringOrEmpty(body.dataBase64)
   if (name === '' || mediaType === '' || dataBase64 === '') throw badRequest('attachment/invalid', '附件不合法')
+  return { name, mediaType, dataBase64 }
+}
+
+/** `POST /documents/:id/attachments`: decode the base64 bytes and answer a data-URL attachment. */
+export function uploadAttachment(state, documentId, body) {
+  requireView(state, documentId)
+  const { name, mediaType, dataBase64 } = attachmentPayload(body)
   const bytes = Buffer.from(dataBase64, 'base64')
   return {
     ok: true,

@@ -6,7 +6,7 @@
  * values they need so the save/format/update rules can be unit tested without
  * a browser or a real CodeMirror chunk.
  */
-import type { EditorView, ViewUpdate } from '@codemirror/view'
+import type { EditorView } from '@codemirror/view'
 import {
   applyFormat,
   formatStateAt,
@@ -122,6 +122,3 @@ export function mountBlockEditor(
   view.focus()
   return { view, destroy: () => { view.destroy() } }
 }
-
-/** `ViewUpdate` is part of the session contract; re-exported for callers that type handlers. */
-export type { ViewUpdate }

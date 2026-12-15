@@ -5,7 +5,7 @@
  * 本阶段只有 markdown 支持阅读/编辑/源码；diagram / canvas 渲染最小占位，
  * 完整查看器属于后续阶段。正文容器带 `data-testid="document-body"`。
  */
-import { useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { WIDE_MIN_PX } from './editable-document.tsx'
 import { documentErrorText } from './document-actions.ts'
 import { DocumentBody, DocumentError } from './document-tab-body.tsx'
@@ -26,8 +26,7 @@ import {
   type DocumentTabState,
 } from './document-tab-model.ts'
 
-export { DOCUMENT_MODES } from './document-tab-model.ts'
-export type { DocumentMode, DocumentTabProps, DocumentTaskRef } from './document-tab-model.ts'
+export type { DocumentTabProps } from './document-tab-model.ts'
 
 interface TabRuntime {
   readonly state: DocumentTabState
@@ -38,15 +37,18 @@ interface TabRuntime {
 function useSectionWidth(): { readonly sectionRef: RefObject<HTMLElement>; readonly width: number } {
   const sectionRef = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(0)
+  const measure = useCallback((): void => {
+    const element = sectionRef.current
+    if (element !== null) setWidth(element.clientWidth)
+  }, [])
   useEffect(() => {
+    measure()
     const element = sectionRef.current
     if (element === null) return undefined
-    const measure = (): void => setWidth(element.clientWidth)
-    measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => measure())
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [measure])
   return { sectionRef, width }
 }
 

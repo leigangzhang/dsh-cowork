@@ -1,6 +1,7 @@
 /** superAgent-on host: the activity stream groups by day, filters, links and revokes interjections. */
 import assert from 'node:assert/strict'
 import { check } from '../support/checks.mjs'
+import { waitForDocumentPath } from './document-shared.mjs'
 import { backToPlan, openActivityPage, openPanelTab } from './topic-shared.mjs'
 
 const ROWS = '.cwl-act-row'
@@ -28,9 +29,7 @@ async function scenarioActivityStream(page) {
   await page.locator(`${ROWS}[data-category="asset"]`).first().getByRole('button', { name: '查看' }).click()
   // A document target switches the panel to 工作项 and opens the document;
   // return to the activity stream before filtering again.
-  await page.getByTestId('panel-tab-documents').waitFor({ timeout: 10_000 })
-  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
-  assert.equal(await page.getByTestId('document-path').innerText(), 'docs/p2-board.md')
+  await waitForDocumentPath(page, 'docs/p2-board.md')
   await page.getByTestId('panel-tab-activity').click()
   await page.getByTestId('activity-stream').waitFor({ timeout: 15_000 })
   await page.getByTestId('activity-filter-plan').click()

@@ -17,11 +17,13 @@ import { PanelApiError, fetchPanelJson, panelApiPath } from '../api.ts'
 
 const DOCUMENT_EVENT_PREFIXES = ['document.', 'annotation.', 'suggestion.'] as const
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Whether a parsed wire value is a plain JSON object. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function invalidBody(path: string): PanelApiError {
+/** The error for a response body missing a field the route promised. */
+export function invalidBody(path: string): PanelApiError {
   return new PanelApiError('internal', `文档接口返回了无法识别的内容：${path}`, path)
 }
 

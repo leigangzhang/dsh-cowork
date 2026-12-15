@@ -33,32 +33,35 @@ export interface DocumentSummary {
   readonly openThreads: number
 }
 
-/** Same rules and order as the domain `documentStage`. */
-export function documentStage(view: DocumentView, taskStatus: TaskStatus | null): DocumentStage {
-  if (view.confirmedRevision === view.item.revision) return 'done'
-  if (taskStatus === 'cancelled') return 'done'
-  if (
-    view.suggestions.some((suggestion) => suggestion.status === 'open')
+/** Task statuses whose document waits for the user's confirmation. */
+const CONFIRMING_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  'reported',
+  'in_review',
+  'merge_ready',
+  'done',
+])
+
+function hasOpenSuggestion(view: DocumentView): boolean {
+  return view.suggestions.some((suggestion) => suggestion.status === 'open')
     || view.elementSuggestions.some((suggestion) => suggestion.status === 'open')
-  ) {
-    return 'confirm'
-  }
-  if (view.threads.some((thread) => {
+}
+
+/** A thread whose latest comment came from anyone other than the user. */
+function awaitsTopicReply(view: DocumentView): boolean {
+  return view.threads.some((thread) => {
     if (thread.resolved) return false
     const last = thread.comments.at(-1)
     return last !== undefined && last.author !== 'user'
-  })) {
-    return 'feedback'
-  }
-  if (
-    taskStatus === 'reported'
-    || taskStatus === 'in_review'
-    || taskStatus === 'merge_ready'
-    || taskStatus === 'done'
-  ) {
-    return 'confirm'
-  }
-  return 'active'
+  })
+}
+
+/** Same rules and order as the domain `documentStage`. */
+export function documentStage(view: DocumentView, taskStatus: TaskStatus | null): DocumentStage {
+  const finished = view.confirmedRevision === view.item.revision || taskStatus === 'cancelled'
+  if (finished) return 'done'
+  if (hasOpenSuggestion(view)) return 'confirm'
+  if (awaitsTopicReply(view)) return 'feedback'
+  return taskStatus !== null && CONFIRMING_TASK_STATUSES.has(taskStatus) ? 'confirm' : 'active'
 }
 
 function summarizeOne(view: DocumentView, tasks: ReadonlyMap<string, Task>): DocumentSummary {

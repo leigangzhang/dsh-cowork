@@ -72,7 +72,6 @@ import {
 
 /** Below this body width the card rail collapses into the marker rail. */
 export const RAIL_BELOW = 440
-export { HIGHLIGHTS } from './annotation-preview-dom.tsx'
 
 export interface AnnotatedDocumentProps {
   readonly view: DocumentView

@@ -4,7 +4,7 @@
  * 卡片按锚点所在块的纵坐标绝对定位（`top` 由 editable-aside 的排布算出）；
  * 每张批注卡自带宽度的回复框，附件上传走工作项动作的 uploadAttachment。
  */
-import type { MouseEvent, ReactElement, RefObject } from 'react'
+import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
 import type { AnnotationComment, AnnotationThread, CommentAttachmentInput } from '../../protocol/index.ts'
 import { formatClock } from '../plan/plan-view-data.ts'
 import { AttachmentList } from './comment-attachments.tsx'
@@ -40,6 +40,68 @@ interface ThreadHeadProps {
   readonly onResolve: () => void
 }
 
+interface AuthorMetaProps {
+  readonly comment: AnnotationComment
+  readonly topicName: string | null
+  readonly utcOffsetMinutes: number
+}
+
+/** 评论头部的作者徽标、名称与时间。 */
+function AuthorMeta(props: AuthorMetaProps): ReactElement {
+  const { comment } = props
+  return (
+    <>
+      <span className="cwl-edit-avatar" data-author={comment.author}>{authorBadge(comment.author)}</span>
+      <span className="cwl-edit-card-author">{authorLabel(comment.author, props.topicName)}</span>
+      <span className="cwl-edit-card-time">{formatClock(comment.createdAt, props.utcOffsetMinutes)}</span>
+    </>
+  )
+}
+
+interface CardShellCoreProps {
+  readonly active: boolean
+  readonly top: number
+  readonly onRegister: (el: HTMLElement | null) => void
+  readonly onActivate: () => void
+}
+
+interface CardShellProps extends CardShellCoreProps {
+  readonly testId: string
+  readonly children: ReactNode
+}
+
+/** 批注卡与建议卡共用的定位外壳。 */
+function CardShell(props: CardShellProps): ReactElement {
+  return (
+    <div
+      className="cwl-edit-card"
+      data-active={props.active ? 'true' : undefined}
+      style={{ top: props.top }}
+      data-testid={props.testId}
+      ref={props.onRegister}
+      onClick={props.onActivate}
+    >
+      {props.children}
+    </div>
+  )
+}
+
+interface ShellSourceProps extends CardCommon {
+  readonly card: { readonly id: string }
+  readonly active: boolean
+  readonly top: number
+}
+
+/** 把卡片的激活态与注册回调整理成外壳参数。 */
+function cardShellProps(props: ShellSourceProps): CardShellCoreProps {
+  return {
+    active: props.active,
+    top: props.top,
+    onRegister: (el) => props.onRegister(props.card.id, el),
+    onActivate: () => props.onActivate(props.card.id),
+  }
+}
+
 /** 批注卡的第一条评论：作者、时间与解决按钮。 */
 function ThreadHead(props: ThreadHeadProps): ReactElement {
   const { comment } = props
@@ -50,9 +112,7 @@ function ThreadHead(props: ThreadHeadProps): ReactElement {
   return (
     <>
       <div className="cwl-edit-card-who">
-        <span className="cwl-edit-avatar" data-author={comment.author}>{authorBadge(comment.author)}</span>
-        <span className="cwl-edit-card-author">{authorLabel(comment.author, props.topicName)}</span>
-        <span className="cwl-edit-card-time">{formatClock(comment.createdAt, props.utcOffsetMinutes)}</span>
+        <AuthorMeta comment={comment} topicName={props.topicName} utcOffsetMinutes={props.utcOffsetMinutes} />
         <span className="cwl-edit-card-tools">
           <button
             type="button"
@@ -92,9 +152,7 @@ function ThreadReply(props: ThreadReplyProps): ReactElement {
   return (
     <div className="cwl-edit-card-reply">
       <div className="cwl-edit-card-who cwl-edit-card-who-sep">
-        <span className="cwl-edit-avatar" data-author={comment.author}>{authorBadge(comment.author)}</span>
-        <span className="cwl-edit-card-author">{authorLabel(comment.author, props.topicName)}</span>
-        <span className="cwl-edit-card-time">{formatClock(comment.createdAt, props.utcOffsetMinutes)}</span>
+        <AuthorMeta comment={comment} topicName={props.topicName} utcOffsetMinutes={props.utcOffsetMinutes} />
       </div>
       <div className="cwl-edit-card-body">{comment.body}<AttachmentList items={comment.attachments} /></div>
     </div>
@@ -123,14 +181,7 @@ function EditThreadCard(props: EditThreadCardProps): ReactElement {
     }
   }
   return (
-    <div
-      className="cwl-edit-card"
-      data-active={props.active ? 'true' : undefined}
-      style={{ top: props.top }}
-      data-testid={`edit-thread-card-${props.card.id}`}
-      ref={(el) => props.onRegister(props.card.id, el)}
-      onClick={() => props.onActivate(props.card.id)}
-    >
+    <CardShell {...cardShellProps(props)} testId={`edit-thread-card-${props.card.id}`}>
       {first === undefined ? null : (
         <ThreadHead
           comment={first}
@@ -149,7 +200,7 @@ function EditThreadCard(props: EditThreadCardProps): ReactElement {
         />
       ))}
       <EditReplyBox disabled={disabled} upload={props.upload} onSend={send} />
-    </div>
+    </CardShell>
   )
 }
 
@@ -173,14 +224,7 @@ function EditSuggestionCard(props: EditSuggestionCardProps): ReactElement {
     if (actions !== null) props.onCardAction(props.card.id, () => actions.resolveSuggestion(suggestion.suggestionId, true))
   }
   return (
-    <div
-      className="cwl-edit-card"
-      data-active={props.active ? 'true' : undefined}
-      style={{ top: props.top }}
-      data-testid={`edit-suggestion-card-${props.card.id}`}
-      ref={(el) => props.onRegister(props.card.id, el)}
-      onClick={() => props.onActivate(props.card.id)}
-    >
+    <CardShell {...cardShellProps(props)} testId={`edit-suggestion-card-${props.card.id}`}>
       <div className="cwl-edit-card-who">
         <span className="cwl-edit-avatar" data-author={suggestion.author}>{authorBadge(suggestion.author)}</span>
         <span className="cwl-edit-card-author">{authorLabel(suggestion.author, props.topicName)} · 建议</span>
@@ -205,7 +249,7 @@ function EditSuggestionCard(props: EditSuggestionCardProps): ReactElement {
           接受
         </button>
       </div>
-    </div>
+    </CardShell>
   )
 }
 

@@ -16,7 +16,9 @@ import {
   normalizedText,
   openArchive,
   openDocumentViewer,
+  openScreenshotPreview,
   rememberNewThreadCard,
+  revealResolved,
   selectText,
   testText,
   waitForRevision,
@@ -45,13 +47,7 @@ async function scenarioSeeded(page) {
   ), null, { timeout: 5_000 })
   await activateAnnotation(page, 'TH1')
 
-  const thumb = card.getByRole('button', { name: '查看图片 截图.png' })
-  await thumb.waitFor()
-  await thumb.click()
-  const dialog = page.getByRole('dialog', { name: '截图.png' })
-  await dialog.waitFor()
-  await dialog.click()
-  await dialog.waitFor({ state: 'detached' })
+  await openScreenshotPreview(page, card)
 
   if (layout === 'rail') {
     await page.getByTestId('annotation-marker-SG2').waitFor()
@@ -232,21 +228,12 @@ async function scenarioAttachments(page) {
   const link = card.getByRole('link', { name: /数据\.csv/ })
   await link.waitFor({ timeout: 15_000 })
   assert.equal(await link.getAttribute('download'), '数据.csv')
-  const thumb = card.getByRole('button', { name: '查看图片 截图.png' })
-  await thumb.waitFor()
-  await thumb.click()
-  const dialog = page.getByRole('dialog', { name: '截图.png' })
-  await dialog.waitFor()
-  await dialog.click()
-  await dialog.waitFor({ state: 'detached' })
+  await openScreenshotPreview(page, card)
 
   // 解决这条新批注：卡片离开批注栏，进入已解决的批注列表。
   await card.getByTestId(`annotation-resolve-${id}`).click()
   await page.waitForFunction((testId) => document.querySelector(`[data-testid="${testId}"]`) === null, `annotation-card-${id}`, { timeout: 15_000 })
-  await openArchive(page)
-  const toggle = page.getByTestId('annotation-resolved-toggle')
-  await toggle.waitFor({ timeout: 15_000 })
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  await revealResolved(page)
   const resolvedCard = page.getByTestId(`annotation-card-${id}`)
   await resolvedCard.waitFor({ timeout: 15_000 })
   await resolvedCard.getByRole('link', { name: /数据\.csv/ }).waitFor()
