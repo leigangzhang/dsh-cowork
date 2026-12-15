@@ -1,0 +1,21 @@
+{
+  "currency": "USD",
+  "perMillionTokens": true,
+  "source": "https://api-docs.deepseek.com/quick_start/pricing",
+  "checkedAt": "2026-12-14",
+  "peakWindows": [
+    { "timeZone": "UTC", "days": [1, 2, 3, 4, 5], "startHour": 1, "endHour": 4 },
+    { "timeZone": "UTC", "days": [1, 2, 3, 4, 5], "startHour": 6, "endHour": 10 }
+  ],
+  "notes": "Off-peak is half of peak. Chinese public holidays are excluded from peak by the published page; they are not modeled here, so a holiday request is priced as peak (an upper bound).",
+  "models": {
+    "deepseek-flash": {
+      "peak": { "cacheHit": 0.006, "cacheMiss": 0.3, "output": 1.2 },
+      "offPeak": { "cacheHit": 0.003, "cacheMiss": 0.15, "output": 0.6 }
+    },
+    "deepseek-v4-pro": {
+      "peak": { "cacheHit": 0.044, "cacheMiss": 1.32, "output": 3.96 },
+      "offPeak": { "cacheHit": 0.022, "cacheMiss": 0.66, "output": 1.98 }
+    }
+  }
+}

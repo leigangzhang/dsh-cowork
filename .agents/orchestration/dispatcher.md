@@ -56,8 +56,8 @@
 
 1. 按 `.agents/orchestration/stages/TEMPLATE.md` 写阶段任务文件。五个字段：目标、输入、预先授权的动作、完成检查、报告格式。固定顺序是「仓库内改动与 PR 在前，仓库外写入在后」。
 2. 阶段要调用前面阶段已合并的代码时（集成、接入、迁移到上游层之上），先在基点提交的检出上（本阶段 worktree，或与基点同一提交的项目根）生成接口摘要：
-   `node scripts/orchestration/api-digest.mjs --root <检出路径> --out <项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md <目录或文件>...`
-   只列本阶段会调用的目录或文件。stderr 报的字符数超过约 4 万时，缩小范围或加 `--max-lines 6`。「输入」里写摘要路径，以及必须细读的文件和行区间；不要写「按实际导出读」，不要把整层目录列为必读。模板「读取纪律」五条原样放进「输入」末尾。
+   `node scripts/orchestration/api-digest.mjs --root <检出路径> --budget 40000 --out <项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md <目录或文件>...`
+   一个执行会话收到的全部摘要合计约 ≤4 万字符，因此一个会话只生成一份摘要：多个目录放进同一次调用。只列本阶段会调用的目录或文件；`--budget 40000` 超预算时 exit 3，stderr 给出实际字符数，此时缩小范围或加 `--max-lines 6`。超出范围的部分只在「输入」里写路径并写明「用 `rg -n` 在摘要里查」；续跑任务只附续跑摘要和交接文件，不重复附基点摘要。目标执行会话第 20 步上下文 ≤ 约 7 万。「输入」里写摘要路径，以及必须细读的文件和行区间；不要写「按实际导出读」，不要把整层目录列为必读。模板「读取纪律」七条原样放进「输入」末尾。
 3. 任务文件第一行写「【调度会话 <调度会话 id>】」；第二行写明「只完成下面这一个阶段，完成后按报告格式回复并停下，不自行进入下一阶段」。
 4. 预先授权只能来自用户的明确指示或阶段模板列出的动作。模板之外的动作先问用户；一次授权只放行它回答的那个动作，不能推广成重试、扩大范围或合并。
 5. 只引用仓库里真实存在的命令、门禁 id 和工作流；不确定时只写检查目标（例如「PR 已合并」），不写具体命令，也不要把计划中的检查写成已存在。
@@ -117,6 +117,10 @@ profile 检查: <apply-profile --check 的结果；不适用写「不适用」>
 下一阶段输入: <PR 状态、未完成项、需要用户决定的事>
 未核实/风险: <...>
 ```
+
+### 调度日志
+
+调度日志的位置、header、stage table、decisions、permission switches 和 exceptions 等叙述性字段归 [dispatcher-sessions 技能「Dispatch log」](../skills/dispatcher-sessions/SKILL.md#dispatch-log) 所有。本节拥有每阶段指标字段：模型和档位、执行会话数和总步数、第 20 步上下文、峰值上下文、费用、首轮评审结论和发现数、评审轮次、首次推送前本地 `fallow` 结果（complexity introduced / worsened）。步数、上下文、token 和费用统一由 `node scripts/orchestration/session-stats.mjs <会话 id>...` 配合 `scripts/orchestration/session-pricing.json` 生成，不手抄，不使用 `session:cost`；价格表来源页面与抓取日期在同一文件里，改价时一起更新。
 
 ## 九、停止条件
 

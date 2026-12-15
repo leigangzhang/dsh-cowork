@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -139,9 +139,20 @@ test('buildDigest prints a header with counts and relative paths', () => {
 test('parseCli validates options', () => {
   assert.match(parseCli([]).message, /at least one/u)
   assert.match(parseCli(['--max-lines', '0', 'src']).message, /positive integer/u)
+  assert.match(parseCli(['--budget', '0', 'src']).message, /--budget must be a positive integer/u)
+  assert.match(parseCli(['--budget', '1.5', 'src']).message, /--budget must be a positive integer/u)
   assert.ok(parseCli(['--bogus', 'src']) instanceof Error)
   const cli = parseCli(['--root', '/r', '--no-doc', '--include-tests', '--out', 'd.md', 'src'])
-  assert.deepEqual(cli, { root: '/r', out: 'd.md', maxLines: DEFAULT_MAX_LINES, doc: false, includeTests: true, inputs: ['src'] })
+  assert.deepEqual(cli, {
+    root: '/r',
+    out: 'd.md',
+    maxLines: DEFAULT_MAX_LINES,
+    budget: undefined,
+    doc: false,
+    includeTests: true,
+    inputs: ['src'],
+  })
+  assert.equal(parseCli(['--budget', '40000', 'src']).budget, 40000)
 })
 
 test('main writes the digest file and exits 2 on usage errors or missing inputs', (t) => {
@@ -158,8 +169,36 @@ test('main writes the digest file and exits 2 on usage errors or missing inputs'
   })
   assert.equal(main(['--root', root, '--out', 'out/d.md', 'm.ts']), 0)
   assert.match(readFileSync(join(root, 'out', 'd.md'), 'utf8'), /export const m = 1/u)
+  assert.equal(main(['--root', root, '--budget', '40000', 'm.ts']), 0)
   assert.equal(main(['--root', root, 'missing.ts']), 2)
   assert.equal(main([]), 2)
   assert.match(stderr.join(''), /1 files, 1 exports/u)
   assert.match(stderr.join(''), /ENOENT/u)
+})
+
+test('main refuses an over-budget digest with exit 3 and the actual character count', (t) => {
+  const root = scratch(t)
+  writeFileSync(join(root, 'm.ts'), 'export const m = 1\n')
+  const stdout = []
+  const stderr = []
+  const writeOut = process.stdout.write
+  const writeErr = process.stderr.write
+  process.stdout.write = (chunk) => {
+    stdout.push(String(chunk))
+    return true
+  }
+  process.stderr.write = (chunk) => {
+    stderr.push(String(chunk))
+    return true
+  }
+  t.after(() => {
+    process.stdout.write = writeOut
+    process.stderr.write = writeErr
+  })
+  assert.equal(main(['--root', root, '--budget', '1', '--out', 'over/d.md', 'm.ts']), 3)
+  assert.equal(stdout.length, 0, 'over-budget digest is not printed')
+  assert.equal(existsSync(join(root, 'over', 'd.md')), false, 'over-budget digest is not written')
+  assert.match(stderr.join(''), /digest is \d+ chars, over --budget 1/u)
+  assert.match(stderr.join(''), /--max-lines/u)
+  assert.match(stderr.join(''), /narrow the inputs/u)
 })
