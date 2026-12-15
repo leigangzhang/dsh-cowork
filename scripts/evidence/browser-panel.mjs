@@ -372,13 +372,24 @@ function writeCoverageFiles(output, report) {
   writeFileSync(resolve(root, 'coverage', 'browser.lcov'), clientCoverageLcov(report), 'utf8')
 }
 
-function reportCoverageResult(output, report, artifact) {
+/** Print the per-file coverage lines only in detail mode. */
+function printCoverageDetail(output, detail) {
+  if (!detail) return
+  for (const line of output.summary) console.log(`  ${line}`)
+}
+
+/** Print the saved summary path only in detail mode. */
+function printSummaryPath(detail, summaryPath) {
+  if (detail) console.log(`  summary: ${summaryPath}`)
+}
+
+function reportCoverageResult(output, report, artifact, detail) {
   const counted = report.files.filter(file => file.status === 'counted').length
   console.log(
     `PASS browser-panel: ${counted} counted client files, ${report.files.length} reported`
     + `${artifact.dirty ? ' (dirty worktree)' : ''}`,
   )
-  for (const line of output.summary) console.log(`  ${line}`)
+  printCoverageDetail(output, detail)
   if (!KEEP) return
   const target = resolve(root, '.dsh-cowork', 'browser', `browser-${randomUUID()}`)
   mkdirSync(target, { recursive: true })
@@ -386,7 +397,7 @@ function reportCoverageResult(output, report, artifact) {
   console.log(`  kept summary: ${target}`)
 }
 
-async function publishCoverage({ host, probe, entries }) {
+async function publishCoverage({ host, probe, entries, detail }) {
   const { entries: bundleEntries, sectionIndex, servedMapUrl } = coverageSource(entries)
   const sourceMapPayload = await servedSourceMap(host, servedMapUrl)
   const report = mappedCoverageReport({ entries: bundleEntries, sectionIndex, sourceMapPayload })
@@ -394,7 +405,7 @@ async function publishCoverage({ host, probe, entries }) {
   assertStrictEvidence(artifact)
   const output = coverageOutput(artifact, report)
   writeCoverageFiles(output, report)
-  reportCoverageResult(output, report, artifact)
+  reportCoverageResult(output, report, artifact, detail)
   return report
 }
 
@@ -598,7 +609,7 @@ async function runPlanBeforeReload({ planEntries, planPage, planFixtures, ledger
   return { coverageEntries, failure: planResult.failure }
 }
 
-async function runFullLane({ page, planPage, fixtures, planFixtures, host, probe, manifest, ledger, state }) {
+async function runFullLane({ page, planPage, fixtures, planFixtures, host, probe, manifest, ledger, state, options }) {
   const guard = coverageNavigationGuard(page)
   const first = await runPhase(laneEntries(manifest, 'before-reload', 'legacy'), page, fixtures, ledger)
   const legacyFirstEntries = await page.coverage.stopJSCoverage()
@@ -620,6 +631,7 @@ async function runFullLane({ page, planPage, fixtures, planFixtures, host, probe
     coverageEntries: legacyFirstEntries.concat(planResult.coverageEntries),
     scenarios,
     entries: laneEntries(manifest, 'after-reload', 'legacy'),
+    detail: options.detail,
   })
 }
 
@@ -647,7 +659,7 @@ async function runPhase(entries, page, fixtures, ledger) {
  *
  * @returns {Promise<{ scenarios: object[], coverageReport: object|undefined, failure: Error|null }>} The lane outcome.
  */
-async function runAfterReloadPhase({ page, fixtures, host, probe, ledger, state, guard, coverageEntries, scenarios, entries }) {
+async function runAfterReloadPhase({ page, fixtures, host, probe, ledger, state, guard, coverageEntries, scenarios, entries, detail }) {
   await page.coverage.startJSCoverage(COVERAGE_OPTIONS)
   guard.enterSecond()
   const second = await runPhase(entries, page, fixtures, ledger)
@@ -656,7 +668,7 @@ async function runAfterReloadPhase({ page, fixtures, host, probe, ledger, state,
   const all = [...scenarios, ...second.scenarios]
   if (second.failure !== null) return { scenarios: all, coverageReport: undefined, failure: second.failure }
   if (state.pageErrors.length > 0) return { scenarios: all, coverageReport: undefined, failure: new Error(`page errors: ${state.pageErrors.join(' | ')}`) }
-  return { scenarios: all, coverageReport: await publishCoverage({ host, probe, entries: collected }), failure: null }
+  return { scenarios: all, coverageReport: await publishCoverage({ host, probe, entries: collected, detail }), failure: null }
 }
 
 /** The manifest scenarios for one phase, paired with their executable runner. */
@@ -716,16 +728,38 @@ function writeFullLaneResult(summary) {
   })
 }
 
+/** The compact scenario/check counts one full or targeted run reports. */
+function scenarioCheckCounts(scenarios) {
+  const checks = scenarios.flatMap((scenario) => scenario.checks)
+  const passed = checks.filter((check) => check.passed === true).length
+  return { scenarios: scenarios.length, checks: checks.length, passed, failed: checks.length - passed }
+}
+
+/** Print the compact result counts; `--detail` adds one line per scenario. */
+function reportScenarioCounts(summary, options) {
+  const counts = scenarioCheckCounts(summary.scenarios)
+  console.log(
+    `browser-panel: ${String(counts.scenarios)} scenarios, ${String(counts.checks)} named checks: `
+      + `${String(counts.passed)} passed, ${String(counts.failed)} failed`,
+  )
+  if (!options.detail) return
+  for (const scenario of summary.scenarios) {
+    const scenarioCounts = scenarioCheckCounts([scenario])
+    console.log(`  ${scenario.id}: ${String(scenarioCounts.passed)}/${String(scenarioCounts.checks)} checks passed`)
+  }
+}
+
 /** Write the full lane's run file and report its failure, if it had one. */
 async function reportFullOutcome({ started, probe, options, outcome, state }) {
   const summary = runSummary({ identity: laneIdentity({ host: started.host, probe }), scenarios: outcome.scenarios, state, coverageReport: outcome.coverageReport })
-  writeRunSummary(summary, options.json)
+  const summaryPath = writeRunSummary(summary, options.json)
+  reportScenarioCounts(summary, options)
   if (outcome.failure !== null) {
-    const failedPage = outcome.failure?.scenarioId === undefined ? started.page : started.page
-    await reportLaneFailure({ page: failedPage, error: outcome.failure, ...state, coverage: [], host: started.host, planHost: started.planHost })
+    await reportLaneFailure({ page: started.page, error: outcome.failure, ...state, coverage: [], host: started.host, planHost: started.planHost })
     return
   }
   writeFullLaneResult(summary)
+  printSummaryPath(options.detail, summaryPath)
 }
 
 /** Write the setup-failure run file for a full lane. */
@@ -764,7 +798,7 @@ async function fullLane({ chromium, probe, manifest, ledger, options }) {
   try {
     const withPlan = manifestNeedsPlan(manifest)
     started = await startLane({ chromium, ...directories, state, withPlan })
-    const outcome = await runFullLane({ ...started, probe, manifest, ledger, state })
+    const outcome = await runFullLane({ ...started, probe, manifest, ledger, state, options })
     await reportFullOutcome({ started, probe, options, outcome, state })
   } catch (error) {
     await handleFullFailure({ started, probe, options, state, error })
@@ -776,7 +810,8 @@ async function fullLane({ chromium, probe, manifest, ledger, options }) {
 /** Write the targeted run file, then apply the fault or normal verdict. */
 function reportTargetedOutcome({ started, probe, options, fault, scenario, state }) {
   const summary = runSummary({ identity: laneIdentity({ host: started.host, probe }), scenarios: [scenario], state, coverageReport: undefined })
-  writeRunSummary(summary, options.json)
+  const summaryPath = writeRunSummary(summary, options.json)
+  printSummaryPath(options.detail, summaryPath)
   if (fault !== undefined) return reportFaultOutcome({ fault, scenario })
   if (state.pageErrors.length > 0) throw new Error(`page errors: ${state.pageErrors.join(' | ')}`)
   const problems = scenarioProblems(scenario)
@@ -898,6 +933,7 @@ function parseLaneOptions() {
       fault: { type: 'string' },
       json: { type: 'string' },
       list: { type: 'boolean', default: false },
+      detail: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
     strict: true,
@@ -906,7 +942,7 @@ function parseLaneOptions() {
 }
 
 function printUsage() {
-  console.log('usage: node scripts/evidence/browser-panel.mjs [--scenario <id>] [--fault <id>] [--json <path>]')
+  console.log('usage: node scripts/evidence/browser-panel.mjs [--scenario <id>] [--fault <id>] [--json <path>] [--detail]')
   console.log('       node scripts/evidence/browser-panel.mjs --list')
 }
 

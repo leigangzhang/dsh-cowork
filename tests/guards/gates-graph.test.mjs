@@ -503,12 +503,18 @@ test('the graph counterexamples stay wired into check:self-test through the shar
     'exclusive gate marked reusable',
     'input glob escaping the repository',
     'unknown reuse policy',
+    'introduced complexity makes the local code-health gate red',
+    'missing measured coverage degrades the local code-health gate to a warning',
   ])
   const verifySource = readFileSync(resolve(root, 'tools/verify-invariants.mjs'), 'utf8')
   assert.match(verifySource, /graphSelfTestCases/u)
   assert.match(verifySource, /graphSelfTestFailures/u)
   assert.match(verifySource, /label: 'gate-graph'/u)
   for (const testCase of cases) {
+    if (typeof testCase.check === 'function') {
+      assert.equal(testCase.check(), true, testCase.name)
+      continue
+    }
     const graph = syntheticGateGraph()
     testCase.mutate(graph)
     assert.throws(() => validateGraph(graph), testCase.pattern, testCase.name)

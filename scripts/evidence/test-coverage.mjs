@@ -22,7 +22,9 @@
  *
  * `npm run test:coverage` collects and then runs `coverage-check.mjs`; use
  * `--update-debt` after an intentional coverage change to refresh the reviewed
- * baseline. The gate itself never writes the baseline.
+ * baseline. `--summary` suppresses the per-10-file progress and prints only the
+ * final counts plus any coverage failures. The gate itself never writes the
+ * baseline.
  */
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -388,38 +390,49 @@ async function main() {
     options: {
       'update-debt': { type: 'boolean', default: false },
       'accept-regression': { type: 'boolean', default: false },
+      summary: { type: 'boolean', default: false },
       jobs: { type: 'string' },
       help: { type: 'boolean', default: false },
     },
     strict: true,
   })
   if (values.help) {
-    console.log('usage: npm run test:coverage [-- --jobs <n>] [--update-debt [--accept-regression]]')
+    console.log('usage: npm run test:coverage [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
     return
   }
   const jobs = resolveJobs({ jobs: values.jobs })
-  const { meta, tests } = await runUnitCoverage({ jobs })
+  const { meta, tests } = await runUnitCoverage({ jobs, ...(values.summary ? { log: () => {} } : {}) })
   const totals = meta.totals.lines
   const diagnostics = meta.diagnostics
-  console.log(
-    `all src records: ${meta.modules} modules, line ${percentage(totals.covered, totals.total)}% `
-      + `(${totals.covered}/${totals.total}), branch ${percentage(diagnostics.branches.covered, diagnostics.branches.total)}%, `
-      + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
-  )
-  console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
-  console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
   const { runCoverageCheck } = await import('./coverage-check.mjs')
   const result = runCoverageCheck({ cwd: REPO_ROOT, updateDebt: values['update-debt'], acceptRegression: values['accept-regression'] })
   const owned = ownerTotals(result.files)
-  console.log(
-    `unit coverage (owner map): ${owned.files} files, line ${percentage(owned.covered, owned.total)}% `
-      + `(${owned.covered}/${owned.total})`,
-  )
+  if (values.summary) {
+    console.log(
+      `unit coverage summary: ${meta.testFiles} test files, ${meta.modules} src modules, `
+        + `line ${percentage(totals.covered, totals.total)}%, owner map ${owned.files} files line `
+        + `${percentage(owned.covered, owned.total)}%`,
+    )
+  } else {
+    console.log(
+      `all src records: ${meta.modules} modules, line ${percentage(totals.covered, totals.total)}% `
+        + `(${totals.covered}/${totals.total}), branch ${percentage(diagnostics.branches.covered, diagnostics.branches.total)}%, `
+        + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
+    )
+    console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
+    console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
+    console.log(
+      `unit coverage (owner map): ${owned.files} files, line ${percentage(owned.covered, owned.total)}% `
+        + `(${owned.covered}/${owned.total})`,
+    )
+  }
   for (const failure of result.failures) console.error(`coverage: ${failure}`)
   if (!result.ok) {
+    if (values.summary) console.error(`unit coverage: FAIL (${result.failures.length} coverage failures)`)
     process.exitCode = 1
     return
   }
+  if (values.summary) console.log('unit coverage: PASS')
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'unit-coverage',

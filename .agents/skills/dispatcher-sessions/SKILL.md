@@ -5,7 +5,7 @@ description: Use when a dispatcher session creates, tracks, approves, or merges 
 
 # Dispatcher sessions
 
-A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md); the stage fields live in [.agents/orchestration/stages/TEMPLATE.md](../../orchestration/stages/TEMPLATE.md).
+A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md), which owns the summary budget, model/effort rules, and the per-stage metrics in [§八「调度日志」](../../orchestration/dispatcher.md#调度日志); the stage fields live in [.agents/orchestration/stages/TEMPLATE.md](../../orchestration/stages/TEMPLATE.md).
 
 ## When to use
 
@@ -123,9 +123,11 @@ One human-readable log per run, at `.dsh-cowork/orchestration/<run-id>/dispatch-
 
 The permission log is the auditable half and the closeout check reads it; the dispatch log is where a reader learns why.
 
+Per-stage metric fields (model and effort, execution-session and total-step counts, step-20 and peak context, cost, first-round review findings, review rounds, and the pre-push local fallow result) are owned by [§八「调度日志」](../../orchestration/dispatcher.md#调度日志); `scripts/orchestration/session-stats.mjs` generates them from the `scripts/orchestration/session-pricing.json` price table. Do not restate that field list or its thresholds here.
+
 ### Report
 
-Use the stage report format: stage, status, branch and PR, head, commands with exit codes, review round and marker head, artifacts, profile check, next-stage input, and unverified items. Name every check that did not run. The dispatcher computes cost with `npm run session:cost`; an executing session never reports its own cost.
+Use the stage report format: stage, status, branch and PR, head, commands with exit codes, review round and marker head, artifacts, profile check, next-stage input, and unverified items. Name every check that did not run. Cost and session statistics belong to the [调度日志 metrics](../../orchestration/dispatcher.md#调度日志): generate them with `scripts/orchestration/session-stats.mjs` and the `scripts/orchestration/session-pricing.json` price table; an executing session never reports its own cost.
 
 `inspect` returns event types and times but no message text, and the dispatcher does not read transcripts. The stage therefore writes its report to `.dsh-cowork/orchestration/<run>/reports/<stage>.md` and replies with the stage id, status, PR, head, and that path — not a second copy of the text.
 

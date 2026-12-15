@@ -11,6 +11,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -45,4 +46,15 @@ test('identical frames stay below the lane diff ratio', () => {
   const base = syntheticFrame(160, 100)
   const copy = syntheticFrame(160, 100)
   assert.equal(pixelDiffRatio(base, copy, 160), 0)
+})
+
+test('the visual harness documents the targeted filters and rejects an unknown spec', () => {
+  const help = spawnSync(process.execPath, ['tests/visual/harness/run.mjs', '--help'], { cwd: root, encoding: 'utf8' })
+  assert.equal(help.status, 0, help.stderr)
+  assert.match(help.stdout, /--spec/u)
+  assert.match(help.stdout, /--grep/u)
+  assert.match(help.stdout, /--detail/u)
+  const missing = spawnSync(process.execPath, ['tests/visual/harness/run.mjs', '--spec', 'absent.spec.ts'], { cwd: root, encoding: 'utf8' })
+  assert.equal(missing.status, 2)
+  assert.match(missing.stderr, /unknown visual spec/u)
 })

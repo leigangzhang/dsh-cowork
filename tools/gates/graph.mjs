@@ -208,17 +208,19 @@ export const GATES = Object.freeze([
     inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
   }),
-  // The local `code-health` lane reports the same fallow counters the hosted
-  // `code-health` job blocks on. `allowFailure` keeps an inherited baseline or
-  // a new finding from failing a local aggregate; `reuse: 'never'` because the
-  // result depends on the `{base}` ref, which the reuse key does not carry.
-  gate('code-health', '代码健康复杂度（本地报告）', {
-    args: ['run', 'fallow:report', '--', '--base', '{base}'],
-    allowFailure: true,
+  // The local `code-health` gate runs the same `fallow:audit` + `fallow-gate.mjs`
+  // judgement as the hosted job: introduced or worsened complexity fails the
+  // aggregate when measured coverage exists, and a missing coverage artifact
+  // degrades to a warning that names `npm run test:coverage` instead of
+  // failing on static CRAP estimates. `reuse: 'never'` because the result
+  // depends on the `{base}` ref, which the reuse key does not carry.
+  gate('code-health', '代码健康复杂度（本地与 CI 同口径）', {
+    args: ['run', 'gates', '--', 'code-health', '--base', '{base}'],
     inputs: [
-      '.fallowrc.jsonc', 'tools/fallow-health-baseline.json',
-      'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs',
-      'package.json', 'package-lock.json',
+      '.fallowrc.jsonc', 'tools/fallow-health-baseline.json', 'tools/fallow-dupes-baseline.json',
+      'scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs',
+      'tools/gates/cli.mjs',
+      'src/**', 'package.json', 'package-lock.json',
     ],
     reuse: 'never',
   }),
@@ -530,7 +532,7 @@ export const STANDALONE_GATES = Object.freeze(['verify'])
  * so the off and on states cannot drift from each other or from the switch.
  */
 const BASE_MODES = Object.freeze({
-  quick: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck']),
+  quick: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck', 'code-health']),
   pr: Object.freeze([
     'check',
     'self-test',

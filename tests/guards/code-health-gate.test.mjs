@@ -11,11 +11,13 @@ import { resolveAuditInvocation } from '../../scripts/ci/fallow-audit.mjs'
 /**
  * The `code-health` lane and its two consumers.
  *
- * The gate graph schedules the local report lane; `.github/workflows/ci.yml`
- * keeps the hosted blocking job. The negative control proves the split with one
- * regression fixture: the local lane exits 0 and prints the counters, while the
- * CI assertion script exits 1 on the same report. `npm run check` separately
- * proves the workflow evidence marker resolves to a gate in its aggregate.
+ * The gate graph schedules the local gate, which judges a report through
+ * `scripts/ci/fallow-gate.mjs` exactly as `.github/workflows/ci.yml` does when
+ * measured coverage exists; a missing coverage artifact degrades to a warning
+ * instead of a static-estimate red. The negative control proves the local gate
+ * and the CI assertion both exit 1 on one regression fixture. `npm run check`
+ * separately proves the workflow evidence marker resolves to a gate in its
+ * aggregate.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const base = 'a'.repeat(40)
@@ -52,24 +54,101 @@ function fixture(report) {
   return { path, cleanup: () => rmSync(directory, { recursive: true, force: true }) }
 }
 
+/** Write one audit report plus a measured-coverage stub for the local gate. */
+function localFixture(report) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-code-health-local-'))
+  const auditPath = join(directory, 'audit.json')
+  const coveragePath = join(directory, 'coverage-final.json')
+  writeFileSync(auditPath, JSON.stringify(report))
+  writeFileSync(coveragePath, JSON.stringify({
+    'src/a.ts': {
+      statementMap: { '0': { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } } },
+      s: { '0': 1 },
+      fnMap: {},
+      f: {},
+    },
+  }))
+  return { directory, auditPath, coveragePath, cleanup: () => rmSync(directory, { recursive: true, force: true }) }
+}
+
+/** An audit fixture whose report proves measured coverage was matched. */
+function measuredAudit({ findings = [], introduced = 0, worsened = 0 } = {}) {
+  return audit({
+    attribution: { complexity_introduced: introduced, complexity_worsened: worsened },
+    complexity: {
+      findings,
+      summary: { istanbul_files_matched: 1, istanbul_matched: 1 },
+    },
+  })
+}
+
 function run(script, args) {
   return spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8' })
 }
 
-test('the gate graph schedules code-health as a report-only lane in pr and record', () => {
+test('the gate graph schedules code-health as a blocking lane in quick, pr, and record', () => {
   const gate = GATES.find((entry) => entry.id === 'code-health')
   assert.ok(gate, 'the graph is missing the code-health gate')
-  assert.equal(gate.allowFailure, true, 'the local code-health lane must not block an aggregate')
+  assert.equal(gate.allowFailure, false, 'the local code-health lane must block an aggregate')
   assert.equal(gate.reuse, 'never', 'the result depends on the base ref and must always rerun')
-  assert.deepEqual(gate.args.slice(0, 2), ['run', 'fallow:report'])
-  assert.ok(gate.args.includes('{base}'), 'the lane must compare against the resolved base')
-  assert.ok(MODES.pr.includes('code-health'), 'pr must run the local report lane')
+  assert.deepEqual(gate.args.slice(0, 6), ['run', 'gates', '--', 'code-health', '--base', '{base}'])
+  assert.ok(gate.inputs.includes('src/**'), 'source changes select the lane under --affected')
+  assert.ok(gate.inputs.includes('tools/gates/cli.mjs'), 'the lane hashes its own runner')
+  assert.ok(gate.inputs.includes('scripts/ci/fallow-gate.mjs'), 'the lane hashes the shared judgement script')
+  assert.ok(MODES.quick.includes('code-health'), 'pre-push quick must judge local code health')
+  assert.ok(MODES.pr.includes('code-health'), 'pr must run the local gate')
   assert.ok(MODES.record.includes('code-health'), 'record runs the whole pr aggregate')
-  const scripts = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).scripts
-  assert.equal(typeof scripts['fallow:report'], 'string', 'fallow:report must be an npm script')
 })
 
-test('the local lane exits 0 and prints the counters for a regression fixture', () => {
+test('the local code-health gate exits 1 on an introduced complexity finding', () => {
+  const report = localFixture(measuredAudit({ findings: [finding()], introduced: 1 }))
+  try {
+    const result = run('tools/gates/cli.mjs', [
+      'code-health',
+      '--audit', report.auditPath,
+      '--coverage', report.coveragePath,
+    ])
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /introduced complexity finding src\/a\.ts:1 a has effective severity error/u)
+  } finally {
+    report.cleanup()
+  }
+})
+
+test('the local code-health gate passes a clean measured report', () => {
+  const report = localFixture(measuredAudit())
+  try {
+    const result = run('tools/gates/cli.mjs', [
+      'code-health',
+      '--audit', report.auditPath,
+      '--coverage', report.coveragePath,
+    ])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /audit passed .*0 introduced complexity findings/u)
+    assert.match(result.stdout, /with 1 measured coverage files/u)
+  } finally {
+    report.cleanup()
+  }
+})
+
+test('the local code-health gate degrades to a warning when measured coverage is missing', () => {
+  const report = localFixture(measuredAudit())
+  try {
+    const result = run('tools/gates/cli.mjs', [
+      'code-health',
+      '--audit', report.auditPath,
+      '--coverage', join(report.directory, 'absent.json'),
+    ])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /is missing; local complexity judgement is downgraded to a warning/u)
+    assert.match(result.stderr, /npm run test:coverage/u)
+    assert.doesNotMatch(result.stdout, /audit passed/u)
+  } finally {
+    report.cleanup()
+  }
+})
+
+test('the report-only fallow-report script still exits 0 on a regression fixture', () => {
   const report = fixture(audit({
     attribution: { complexity_introduced: 2, complexity_worsened: 1 },
     complexity: { findings: [finding(), finding({ name: 'b', line: 2 })] },

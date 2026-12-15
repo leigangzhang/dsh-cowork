@@ -17,8 +17,80 @@
  * mutation nightly workflow owns it, so no build may schedule it.
  */
 
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { buildModes, GATES, GRAPH, MODES, MUTATION_GATES_ENABLED } from './graph.mjs'
 import { selectGates, validateGraph } from './runner.mjs'
+
+const CODE_HEALTH_SCRIPT = fileURLToPath(new URL('./cli.mjs', import.meta.url))
+const FALLOW_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).devDependencies.fallow
+
+/** One synthetic audit report plus a matching measured-coverage stub. */
+function codeHealthFixture({ findings = [], introduced = 0, worsened = 0 } = {}) {
+  return {
+    report: {
+      kind: 'audit',
+      version: FALLOW_VERSION,
+      base_ref: 'a'.repeat(40),
+      head_sha: 'b'.repeat(40),
+      attribution: { complexity_introduced: introduced, complexity_worsened: worsened },
+      complexity: {
+        findings,
+        summary: { istanbul_files_matched: 1, istanbul_matched: 1 },
+      },
+    },
+    coverage: {
+      'src/a.ts': {
+        statementMap: { '0': { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } } },
+        s: { '0': 1 },
+        fnMap: {},
+        f: {},
+      },
+    },
+  }
+}
+
+/**
+ * Run the local code-health command over synthetic files and return its status
+ * and output. The directory is removed before returning.
+ */
+function runCodeHealthFixture({ report, coverage }, missingCoverage = false) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-code-health-selftest-'))
+  try {
+    const reportPath = join(directory, 'audit.json')
+    const coveragePath = join(directory, 'coverage-final.json')
+    writeFileSync(reportPath, JSON.stringify(report), 'utf8')
+    writeFileSync(coveragePath, JSON.stringify(coverage), 'utf8')
+    const result = spawnSync(process.execPath, [
+      CODE_HEALTH_SCRIPT,
+      'code-health',
+      '--audit', reportPath,
+      '--coverage', missingCoverage ? join(directory, 'missing-coverage.json') : coveragePath,
+    ], { encoding: 'utf8' })
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr, error: result.error }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/** An introduced error-severity complexity finding must make the local gate red. */
+function introducedComplexityGoesRed() {
+  const fixture = codeHealthFixture({
+    findings: [{ path: 'src/a.ts', name: 'a', line: 1, introduced: true, effective_severity: 'error' }],
+    introduced: 1,
+  })
+  const result = runCodeHealthFixture(fixture)
+  return result.status === 1 && /introduced complexity finding src\/a\.ts:1 a has effective severity error/u.test(result.stderr)
+}
+
+/** Missing measured coverage degrades to a warning that names test:coverage. */
+function missingCoverageDegrades() {
+  const result = runCodeHealthFixture(codeHealthFixture(), true)
+  return result.status === 0 && /npm run test:coverage/u.test(result.stderr)
+}
 
 /**
  * A minimal valid graph the counterexamples mutate.
@@ -98,7 +170,7 @@ export function syntheticGateGraph() {
 /**
  * One mutation per validator rule, with the message fragment it must produce.
  *
- * @returns {Array<{name: string, pattern: RegExp, mutate: (graph: object) => void}>} Counterexamples.
+ * @returns {Array<{name: string, pattern?: RegExp, mutate?: (graph: object) => void, check?: () => boolean}>} Counterexamples.
  */
 export function graphSelfTestCases() {
   return [
@@ -158,6 +230,14 @@ export function graphSelfTestCases() {
         graph.gates[2].reuse = 'sometimes'
       },
     },
+    {
+      name: 'introduced complexity makes the local code-health gate red',
+      check: introducedComplexityGoesRed,
+    },
+    {
+      name: 'missing measured coverage degrades the local code-health gate to a warning',
+      check: missingCoverageDegrades,
+    },
   ]
 }
 
@@ -170,6 +250,10 @@ export function graphSelfTestCases() {
 export function graphSelfTestFailures() {
   const failures = []
   for (const testCase of graphSelfTestCases()) {
+    if (typeof testCase.check === 'function') {
+      if (!testCase.check()) failures.push(testCase.name)
+      continue
+    }
     const graph = syntheticGateGraph()
     testCase.mutate(graph)
     try {
