@@ -107,7 +107,7 @@ function captureIO(t) {
 }
 
 test('projectKey follows the DSH project directory convention', () => {
-  assert.equal(projectKey('/Users/ray/Workspace/dsh-cowork'), '--Users-ray-Workspace-dsh-cowork--')
+  assert.equal(projectKey('/Users/demo/Workspace/dsh-cowork'), '--Users-demo-Workspace-dsh-cowork--')
   assert.equal(projectKey('/tmp/a b'), '--tmp-a~0020b--')
 })
 
