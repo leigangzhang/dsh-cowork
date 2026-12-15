@@ -67,17 +67,17 @@
 
 ## 五、观察
 
-派出任务后不要用 `sleep` 轮询，也不要每轮 `inspect`。用一个有界观察进程：
+派出任务后不要用 `sleep` 轮询，也不要每轮 `inspect`。用仓库内的统一包装启动观察进程：
 
-`node scripts/orchestration/event-watch.mjs --ws <WS> --session <sessionId> --dispatcher <调度会话 id>`
+`scripts/orchestration/watch.sh --session <sessionId> [--session <id>] --dispatcher <调度会话 id>`
 
-- 宿主目前没有会话事件订阅，所以这是一个带退避的有界轮询进程；宿主提供订阅后重估。
-- 正常时不输出、不投递消息；异常时才通过 `sc.prompt` 给调度会话发一条有界摘要，然后退出。
-- 异常条件：新的 `turn/end`、审批挂起、20 分钟没有新事件、上下文到 45 万或 50 万（`context-450k` / `context-500k`）。
-- 被唤醒后按需用 `inspect <WS> <sessionId> 20` 取状态；不要打印完整日志。
+- 包装以 detached 启动 `event-watch.mjs`，告警只经 `sc.prompt` 唤醒调度（不产生 DSH background job finished 通知）；每轮按 3080 端口重新发现 inspector（`dsh-orch targets`/`where`），宿主重启或 WS 变化后自动继续。不要再用 `/tmp/watch-*.sh`。
+- 状态在 `.dsh-cowork/orchestration/watch-state/<sessionId>.json`：pid 锁、heartbeat、`lastTurnEndSeq`、`contextLevel`、`ackedSeq` 与退出记录；同一会话已有存活 watcher 时新 watcher 以 exit 5 拒绝并打印旧 pid。
+- 每次被唤醒（宿主重启后的恢复提示词也一样）第一步先跑 `node scripts/orchestration/event-watch.mjs --status`：看 `lastTurnEnd`、`ackedSeq`、heartbeat 年龄、watcher pid 存活和 `unhandled`。有「已结束未处理」立即处理，处理完跑 `--ack <sessionId>`；`heartbeatStale: true` 或 pid 已死就用 `watch.sh` 重启 watcher（陈旧锁自动接管）。被唤醒后按需用 `inspect <WS> <sessionId> 20` 取状态，不打印完整日志。
+- 异常条件：新的 `turn/end`（seq > `ackedSeq`）、审批挂起、20 分钟没有新事件、上下文到 45 万或 50 万（`context-450k` / `context-500k`），以及超时（exit 4）或任何非 0 退出；告警带 dedupe key `<session>:<kind>:<seq>` 与 `observedAt`。
 - 执行会话到 45 万：让它在当前 PR 边界写交接并停下，再用 `create` 建新会话续跑；到 50 万：不得再推送、开 PR、派评审。无 `【执行】` 标记的会话仍按 30 万 / 40 万。
 - 调度会话自己到 30 万：把当前阶段、WS、会话 id 和各阶段报告写进 `.dsh-cowork/orchestration/`（gitignored），请用户开新调度会话；到 40 万：停止。
-- 等待超过两分钟用事件、后台作业或观察进程，不用 `sleep`；状态查询只在阶段边界做。
+- 等待超过两分钟用事件、观察进程或状态查询，不用 `sleep`；状态查询只在阶段边界做。
 
 ## 六、审批
 
