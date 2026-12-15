@@ -92,7 +92,8 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [orchestration/api-digest.mjs](orchestration/api-digest.mjs) | Prints exported surfaces as a compact digest; exits 3 over `--budget`. | dispatcher sessions and `tests/orchestration/api-digest.test.mjs` |
 | [orchestration/apply-profile.mjs](orchestration/apply-profile.mjs) | Installs the AgentTeams profile entry into a DSH profile patch. | imported by [check-invariants.mjs](../tools/check-invariants.mjs); CLI for profile install |
 | [orchestration/dsh-orch.mjs](orchestration/dsh-orch.mjs) | Drives a running DSH host through its Node inspector. | imported by [event-watch.mjs](orchestration/event-watch.mjs); dispatcher sessions |
-| [orchestration/event-watch.mjs](orchestration/event-watch.mjs) | Wakes a dispatcher only when a watched session is abnormal. | dispatcher sessions and orchestration tests |
+| [orchestration/event-watch.mjs](orchestration/event-watch.mjs) | Watches execution sessions with persistent dedupe state, pid lock, heartbeat, and inspector rediscovery; `--status`/`--ack`; `--once --dry-run` for checks. | dispatcher sessions and orchestration tests |
+| [orchestration/watch.sh](orchestration/watch.sh) | Starts event-watch.mjs detached with redirected stdio so prompts stay the only wake channel. | dispatcher sessions |
 | [orchestration/session-stats.mjs](orchestration/session-stats.mjs) | Reports DSH session steps, context pressure, token usage, and cost from `session-pricing.json`. | dispatcher sessions and `tests/orchestration/session-stats.test.mjs` |
 
 ## Release and review
