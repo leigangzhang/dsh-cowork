@@ -93,8 +93,9 @@ test('活动流：目标跳转到计划、收件箱聚焦与文档 pending seam'
   await page.getByTestId('panel-tab-activity').click()
   await expect(page.getByTestId('activity-stream')).toBeVisible()
   await page.getByTestId('activity-link-10').click()
-  await expect(page.getByTestId('panel-tab-activity')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('activity-stream')).toBeVisible()
+  await expect(page.getByTestId('panel-tab-documents')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('document-tab')).toBeVisible()
+  await expect(page.getByTestId('document-crumb')).toContainText('列表视图 T4')
 })
 
 test('活动流：撤回插话后出现撤回记录并保留另一条撤回入口', async ({ page }) => {

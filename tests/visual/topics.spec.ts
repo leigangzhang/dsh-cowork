@@ -28,12 +28,12 @@ async function openTopics(
   await expect(page.getByTestId('topics-inbox')).toBeVisible()
 }
 
-test('面板四标签：计划为默认，主题/项目记忆/活动按需挂载并保留已加载状态', async ({ page }) => {
+test('面板五标签：计划为默认，主题/工作项/项目记忆/活动按需挂载并保留已加载状态', async ({ page }) => {
   await page.clock.setFixedTime(NOW)
   await page.goto('/?session=session-visual-app-tabs')
   await expect(page.getByTestId('cowork-panel')).toBeVisible()
   await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.cwl-panel-tab')).toHaveText(['计划', '主题', '项目记忆', '活动'])
+  await expect(page.locator('.cwl-panel-tab')).toHaveText(['计划', '主题', '工作项', '项目记忆', '活动'])
   await expect(page.getByTestId('panel-body-plan')).toBeVisible()
   await expect(page.getByTestId('panel-body-topics')).toHaveCount(0)
 

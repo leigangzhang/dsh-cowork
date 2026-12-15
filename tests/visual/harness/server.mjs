@@ -21,6 +21,20 @@ import { build } from 'esbuild'
 import { INBOX, OVERVIEW } from './fixtures.mjs'
 import { PLAN_ID, PLAN_RUNTIME, PLAN_TIMELINE, applyPatchSnapshot, planSnapshot, rejectPatchSnapshot } from './plan-fixtures.mjs'
 import { APP_SESSION_PREFIX, createAppState, runParamIssues } from './app-fixtures.mjs'
+import {
+  DocumentWriteError,
+  addAnnotation,
+  addReply,
+  askThread,
+  confirmDocument,
+  createDocumentState,
+  documentStudioEntries,
+  documentView,
+  resolveSuggestion,
+  resolveThread,
+  reviseDocument,
+  uploadAttachment,
+} from './document-fixtures.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -67,6 +81,21 @@ const planStates = new Map()
 
 /** Per-session app-panel state for the L11b visual specs. */
 const appStates = new Map()
+
+/** Per-session document state (work items, annotations, suggestions, attachments). */
+const documentStates = new Map()
+
+/** Open SSE responses, ended when the harness shuts down. */
+const sseClients = new Set()
+
+/** The document state for one session; app sessions also serve the decision documents. */
+function documentStateFor(sessionId) {
+  const existing = documentStates.get(sessionId)
+  if (existing !== undefined) return existing
+  const created = createDocumentState({ decisions: isAppSession(sessionId) })
+  documentStates.set(sessionId, created)
+  return created
+}
 
 /** Whether a session id is served the extended app fixtures. */
 function isAppSession(sessionId) {
@@ -139,6 +168,9 @@ function sendPage(response, headOnly) {
   response.end(headOnly ? undefined : PAGE)
 }
 
+/** One lazy client chunk route (`/client.<name>.js` → `lib/client.<name>.js`). */
+const CLIENT_CHUNK_PATTERN = /^\/client\.[a-z0-9-]+\.js$/u
+
 /** Read one served file, or answer 404. */
 async function sendFile(response, route) {
   let body
@@ -168,6 +200,49 @@ async function respond(response, route, headOnly) {
     return
   }
   await sendFile(response, route)
+}
+
+/** Write one SSE frame with the panel's named event. */
+function sendStreamFrame(response, frame) {
+  response.write(`event: cowork.plan.events\ndata: ${JSON.stringify(frame)}\n\n`)
+}
+
+/** `GET /events`: hello then keep the stream open (document hooks reload on `hello`/`resync`). */
+function respondDocumentEvents(request, response, sessionId) {
+  response.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store',
+    connection: 'keep-alive',
+  })
+  sseClients.add(response)
+  request.on('close', () => sseClients.delete(response))
+  sendStreamFrame(response, { type: 'hello', protocolVersion: '2.0.0', seq: 12 })
+  void sessionId
+  return true
+}
+
+const DOCUMENT_VIEW_PATTERN = /^\/api\/cowork\/documents\/([^/]+)$/
+
+/** Document reads for plan and app sessions: studio entries, one view, and the event stream. */
+function respondDocumentRead(request, response, url, sessionId) {
+  if (!isPlanSession(sessionId) && !isAppSession(sessionId)) return false
+  if (url.pathname === '/api/cowork/events') return respondDocumentEvents(request, response, sessionId)
+  const viewMatch = DOCUMENT_VIEW_PATTERN.exec(url.pathname)
+  if (viewMatch !== null) {
+    const view = documentView(documentStateFor(sessionId), decodeURIComponent(viewMatch[1]))
+    if (view === null) {
+      sendJsonError(response, 404, 'doc_not_found', '工作项不存在')
+      return true
+    }
+    sendJson(response, view)
+    return true
+  }
+  if (url.pathname === '/api/cowork/studio') {
+    const decisions = isAppSession(sessionId) ? appStateFor(sessionId).studio.entries : []
+    sendJson(response, { entries: [...decisions, ...documentStudioEntries(documentStateFor(sessionId))] })
+    return true
+  }
+  return false
 }
 
 /** Read-only plan routes served by the plan fixtures. */
@@ -360,6 +435,58 @@ function respondAppRevoke(response, url, body, state) {
   return true
 }
 
+const DOCUMENT_POST_PATTERNS = {
+  annotation: /^\/api\/cowork\/documents\/([^/]+)\/annotations$/,
+  revise: /^\/api\/cowork\/documents\/([^/]+)\/revise$/,
+  confirm: /^\/api\/cowork\/documents\/([^/]+)\/confirm$/,
+  attachment: /^\/api\/cowork\/documents\/([^/]+)\/attachments$/,
+  reply: /^\/api\/cowork\/annotations\/([^/]+)\/replies$/,
+  resolve: /^\/api\/cowork\/annotations\/([^/]+)\/resolve$/,
+  ask: /^\/api\/cowork\/annotations\/([^/]+)\/ask$/,
+  suggestion: /^\/api\/cowork\/suggestions\/([^/]+)\/resolve$/,
+}
+
+/** Route one document write to the fixture state and answer its JSON body. */
+function applyDocumentPost(state, url, body, now) {
+  const path = url.pathname
+  const match = (pattern) => pattern.exec(path)
+  const annotation = match(DOCUMENT_POST_PATTERNS.annotation)
+  if (annotation !== null) return addAnnotation(state, decodeURIComponent(annotation[1]), body, now)
+  const revise = match(DOCUMENT_POST_PATTERNS.revise)
+  if (revise !== null) return reviseDocument(state, decodeURIComponent(revise[1]), body, now)
+  const confirm = match(DOCUMENT_POST_PATTERNS.confirm)
+  if (confirm !== null) return confirmDocument(state, decodeURIComponent(confirm[1]), body)
+  const attachment = match(DOCUMENT_POST_PATTERNS.attachment)
+  if (attachment !== null) return uploadAttachment(state, decodeURIComponent(attachment[1]), body, now)
+  const reply = match(DOCUMENT_POST_PATTERNS.reply)
+  if (reply !== null) return addReply(state, decodeURIComponent(reply[1]), body, now)
+  const resolve = match(DOCUMENT_POST_PATTERNS.resolve)
+  if (resolve !== null) return resolveThread(state, decodeURIComponent(resolve[1]), body.resolved)
+  const ask = match(DOCUMENT_POST_PATTERNS.ask)
+  if (ask !== null) return askThread(state, decodeURIComponent(ask[1]), now)
+  const suggestion = match(DOCUMENT_POST_PATTERNS.suggestion)
+  if (suggestion !== null) return resolveSuggestion(state, decodeURIComponent(suggestion[1]), body.accept === true, now)
+  return null
+}
+
+/** Answer one document POST for a plan/app session; false when the path is not a document write. */
+async function respondDocumentPost(request, response, url) {
+  const isDocumentPath = Object.values(DOCUMENT_POST_PATTERNS).some((pattern) => pattern.test(url.pathname))
+  if (!isDocumentPath) return false
+  const body = await readJsonBody(request)
+  const sessionId = stringField(body.sessionId)
+  if (!isPlanSession(sessionId) && !isAppSession(sessionId)) return false
+  const state = documentStateFor(sessionId)
+  try {
+    const result = applyDocumentPost(state, url, body, state.now)
+    sendJson(response, result)
+  } catch (error) {
+    if (!(error instanceof DocumentWriteError)) throw error
+    sendJsonError(response, error.status, error.code, error.message)
+  }
+  return true
+}
+
 const APP_POST_HANDLERS = [
   respondAppInboxResolve,
   respondAppDefaults,
@@ -406,6 +533,7 @@ async function respondResolvePost(request, response, itemId) {
 
 /** Serve one POST route for plan or app sessions; false when unhandled. */
 async function respondPlanPost(request, response, url) {
+  if (await respondDocumentPost(request, response, url)) return true
   const resolveMatch = INBOX_RESOLVE_PATTERN.exec(url.pathname)
   if (resolveMatch !== null) return respondResolvePost(request, response, decodeURIComponent(resolveMatch[1]))
   if (!isAppPostPath(url.pathname)) return false
@@ -423,6 +551,7 @@ function sessionIdOf(url) {
 async function respondPlanRoute(request, response, url) {
   if (request.method === 'POST') return respondPlanPost(request, response, url)
   const sessionId = sessionIdOf(url)
+  if (respondDocumentRead(request, response, url, sessionId)) return true
   if (isAppSession(sessionId)) return respondAppRead(response, url, appStateFor(sessionId))
   return respondPlanRead(url.pathname, sessionId, response)
 }
@@ -439,6 +568,14 @@ async function handlePost(request, response, url) {
 
 async function handleRead(request, response, url) {
   if (await respondPlanRoute(request, response, url)) return
+  if (CLIENT_CHUNK_PATTERN.test(url.pathname)) {
+    await sendFile(response, {
+      kind: 'file',
+      path: join(ROOT, 'lib', url.pathname.slice(1)),
+      type: 'text/javascript; charset=utf-8',
+    })
+    return
+  }
   const route = ROUTES.get(url.pathname)
   if (route === undefined) {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
@@ -483,7 +620,10 @@ async function main() {
     console.log(`visual harness: http://${HOST}:${String(PORT)}`)
   })
   const close = () => {
+    for (const client of sseClients) client.end()
+    sseClients.clear()
     server.close(() => { process.exit(0) })
+    setTimeout(() => { process.exit(0) }, 1500).unref()
   }
   process.on('SIGTERM', close)
   process.on('SIGINT', close)

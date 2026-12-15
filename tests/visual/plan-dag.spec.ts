@@ -53,7 +53,9 @@ test('DAG：有工作项的任务在详情条里保留文档入口', async ({ pa
   await page.getByTestId('dag-node-T4').click()
   await expect(page.getByTestId('dag-open-document')).toBeVisible()
   await page.getByTestId('dag-open-document').click()
-  await expect(page.getByTestId('plan-views')).toBeVisible()
+  await expect(page.getByTestId('panel-tab-documents')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('document-tab')).toBeVisible()
+  await expect(page.getByTestId('document-crumb')).toContainText('列表视图 T4')
 })
 
 test('DAG：关键路径高亮、缩放控制与图例（P7）', async ({ page }) => {

@@ -98,8 +98,14 @@ export function loadClientBundle(modules: BundleModules): Promise<PluginModule> 
     }
     window.__ModuleLoader__ = {
       load(entry) {
+        if (entry.chunk !== undefined) {
+          // A lazily loaded chunk: the host only stores its factory; the
+          // `require.async` shim materializes it once the script has run.
+          chunkFactories.set(entry.chunk, entry)
+          return
+        }
         try {
-          window.__visualPlugin = entry.factory((name) => requireBundleModule(name)) as PluginModule
+          window.__visualPlugin = entry.factory(bundleRequire) as PluginModule
         } catch (error) {
           reject(error instanceof Error ? error : new Error(String(error)))
         }
@@ -130,6 +136,57 @@ function requireBundleModule(name: string): unknown {
   throw new Error(`the client bundle requires an unsupported module: ${name}`)
 }
 
+/** One registered chunk factory, keyed by its `chunk` file name. */
+interface ChunkEntry {
+  readonly id: string
+  readonly chunk: string
+  readonly factory: (require: BundleRequire) => unknown
+}
+
+/** The `require` the bundle closure receives, with the host's `async` chunk loader. */
+interface BundleRequire {
+  (name: string): unknown
+  async(spec: string): Promise<unknown>
+}
+
+/** Chunk factories registered by the current page, and the scripts loaded so far. */
+const chunkFactories = new Map<string, ChunkEntry>()
+const chunkScripts = new Map<string, Promise<void>>()
+
+/** Load one chunk script once (a repeated request resolves after the same load). */
+function loadChunkScript(name: string): Promise<void> {
+  const existing = chunkScripts.get(name)
+  if (existing !== undefined) return existing
+  const loading = new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = `/${name}`
+    script.onload = () => resolve()
+    script.onerror = () => reject(new Error(`failed to load /${name}`))
+    document.head.appendChild(script)
+  })
+  chunkScripts.set(name, loading)
+  return loading
+}
+
+/** Materialize one registered chunk factory into its exported module. */
+function materializeChunk(name: string): unknown {
+  const entry = chunkFactories.get(name)
+  if (entry === undefined) throw new Error(`the chunk script /${name} did not register a factory`)
+  return entry.factory(bundleRequire)
+}
+
+/** `require.async('./client.<name>.js')`: load the sibling script and return its exports. */
+function loadChunk(spec: string): Promise<unknown> {
+  const name = spec.replace(/^\.\//u, '')
+  return loadChunkScript(name).then(() => materializeChunk(name))
+}
+
+/** The bundle closure's require: sync module-table lookup plus the lazy chunk loader. */
+const bundleRequire = Object.assign(
+  (name: string): unknown => requireBundleModule(name),
+  { async: loadChunk },
+) as BundleRequire
+
 /** Apply the bundle and return the tab it registered. */
 export function applyPlugin(plugin: PluginModule, tabId: string): PluginTab {
   const registry = new SlotRegistry()
@@ -146,7 +203,11 @@ declare global {
   interface Window {
     __visualModules?: Record<string, unknown>
     __ModuleLoader?: {
-      load(entry: { id: string; factory: (require: (name: string) => unknown) => unknown }): void
+      load(entry: {
+        id: string
+        chunk?: string
+        factory: (require: BundleRequire) => unknown
+      }): void
     }
     __visualPlugin?: PluginModule
   }
