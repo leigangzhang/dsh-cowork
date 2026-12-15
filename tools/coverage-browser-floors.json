@@ -90,8 +90,8 @@
       "functionCoverage": 75
     },
     "src/client/document/editable-cards.tsx": {
-      "lineCoverage": 90.59,
-      "functionCoverage": 61.9
+      "lineCoverage": 91.16,
+      "functionCoverage": 68.18
     },
     "src/client/document/editable-document.tsx": {
       "lineCoverage": 95.44,

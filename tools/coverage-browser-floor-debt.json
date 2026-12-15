@@ -256,7 +256,7 @@
     {
       "file": "src/client/document/editable-cards.tsx",
       "key": "lineCoverage",
-      "floor": 90.59,
+      "floor": 91.16,
       "kind": "host-boundary",
       "scope": "wide edit-aside reply/suggestion/archive handlers",
       "reason": "The edit aside only accepts interactions at WIDE_MIN_PX=1080 while the host right sidebar is 647px wide, so EditAside mounts only during the initial zero-width render and its reply/suggestion/archive handlers are never clickable; the visual specs cover the wide edit layout.",
@@ -265,7 +265,7 @@
     {
       "file": "src/client/document/editable-cards.tsx",
       "key": "functionCoverage",
-      "floor": 61.9,
+      "floor": 68.18,
       "kind": "host-boundary",
       "scope": "wide edit-aside reply/suggestion/archive handlers",
       "reason": "The edit aside only accepts interactions at WIDE_MIN_PX=1080 while the host right sidebar is 647px wide, so EditAside mounts only during the initial zero-width render and its reply/suggestion/archive handlers are never clickable; the visual specs cover the wide edit layout.",
