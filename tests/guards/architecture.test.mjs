@@ -64,14 +64,17 @@ function isPureLeaf(file) {
 
 /**
  * Domain modules whose browser-used pure helpers the client half imports:
- * plan data/layout reading (`plan-observe.ts`) and effective run params
- * (`run-params.ts`). The list is exact so no other domain implementation can
- * enter the browser graph; the purity rule below keeps these two free of host
- * and storage imports.
+ * plan data/layout reading (`plan-observe.ts`), effective run params
+ * (`run-params.ts`), and the two document text helpers (`text-anchor.ts`,
+ * `markdown-tools.ts`) that only import the protocol. The list is exact so no
+ * other domain implementation can enter the browser graph; the purity rule
+ * below keeps these four free of host and storage imports.
  */
 const CLIENT_SHARED_PURE_MODULES = new Set([
   'src/domains/plan/plan-observe.ts',
   'src/domains/plan/run-params.ts',
+  'src/domains/document/text-anchor.ts',
+  'src/domains/document/markdown-tools.ts',
 ])
 
 /** Whether one source file may enter the browser graph: a client module, a contract, or an exact shared pure module. */
@@ -508,7 +511,7 @@ test('the browser half imports only client modules and shared contracts', () => 
   assert.ok(unlistedProblems.some((problem) => problem.includes('src/domains/plan/plan-store.ts')))
   assert.ok(unlistedProblems.some((problem) => problem.includes('src/domains/plan/errors.ts')))
 
-  // The two registered modules stay allowed with client and contract imports.
+  // The registered modules stay allowed with client and contract imports.
   const shared = new Map([
     ['src/client/plan/plan-data.ts', new Set([
       'src/domains/plan/plan-observe.ts',
@@ -516,8 +519,38 @@ test('the browser half imports only client modules and shared contracts', () => 
       'src/panel/plan-contract.ts',
       'src/client/api.ts',
     ])],
+    ['src/client/document/document-model.ts', new Set([
+      'src/domains/document/text-anchor.ts',
+      'src/domains/document/markdown-tools.ts',
+    ])],
   ])
   assert.deepEqual(clientBoundaryProblems(shared), [])
+
+  // Negative control: the document exception is exact to the two pure text
+  // helpers; the document implementation and its studio stage rule stay
+  // outside the browser graph.
+  const documentUnlisted = new Map([
+    ['src/client/document/document-model.ts', new Set([
+      'src/domains/document/document.ts',
+      'src/domains/document/studio.ts',
+    ])],
+  ])
+  const documentProblems = clientBoundaryProblems(documentUnlisted)
+  assert.ok(documentProblems.some((problem) => problem.includes('src/domains/document/document.ts')))
+  assert.ok(documentProblems.some((problem) => problem.includes('src/domains/document/studio.ts')))
+
+  // The two registered document helpers remain under the purity rule: a step
+  // into the domain implementation or a host package is still rejected.
+  const documentImpure = new Map([
+    ['src/domains/document/text-anchor.ts', new Set(['src/domains/document/document.ts'])],
+    ['src/domains/document/markdown-tools.ts', new Set()],
+  ])
+  const documentImpureTexts = new Map([
+    ['src/domains/document/text-anchor.ts', "import { readFileSync } from 'node:fs'\n"],
+  ])
+  const documentPurityProblems = clientSharedPureProblems(documentImpure, documentImpureTexts)
+  assert.ok(documentPurityProblems.some((problem) => problem.includes('src/domains/document/document.ts')))
+  assert.ok(documentPurityProblems.some((problem) => problem.includes('node:fs')))
 
   // Negative control for the purity rule: a shared module that reaches the
   // plan store or a host package is rejected even though the client edge is allowed.
