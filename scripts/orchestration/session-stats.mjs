@@ -36,6 +36,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { zstdDecompressSync } from 'node:zlib'
+import { runScript } from '../cli-entry.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ZSTD_MAGIC = 0xfd2fb528
@@ -44,6 +45,7 @@ const PRICING_FILE = 'session-pricing.json'
 const STEP_20 = 20
 const TOKENS_PER_MILLION = 1_000_000
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/u
+const SAFE_CHAR = /^[A-Za-z0-9._-]$/u
 const RATE_FIELDS = Object.freeze(['cacheHit', 'cacheMiss', 'output'])
 const HOUR_FIELDS = Object.freeze(['startHour', 'endHour'])
 
@@ -57,26 +59,72 @@ function finiteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+/** One safe project-path character, escaped the way DSH escapes segments. */
+function encodeProjectChar(ch) {
+  if ('/\\:'.includes(ch)) return '-'
+  if (ch !== '~' && SAFE_CHAR.test(ch)) return ch
+  return `~${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
+}
+
 /** The filesystem key DSH uses for one project directory. */
 export function projectKey(cwd) {
   if (typeof cwd !== 'string' || cwd.length === 0) throw new Error('cannot encode an empty project path')
   let readable = ''
-  let separatorRun = false
+  let previousSeparator = false
   for (let index = 0; index < cwd.length; index += 1) {
-    const code = cwd.charCodeAt(index)
-    const ch = String.fromCharCode(code)
-    if (ch === '/' || ch === '\\' || ch === ':') {
-      if (!separatorRun) readable += '-'
-      separatorRun = true
-    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/u.test(ch)) {
-      readable += ch
-      separatorRun = false
-    } else {
-      readable += `~${code.toString(16).toUpperCase().padStart(4, '0')}`
-      separatorRun = false
-    }
+    const ch = String.fromCharCode(cwd.charCodeAt(index))
+    const separator = '/\\:'.includes(ch)
+    if (separator && previousSeparator) continue
+    readable += separator ? '-' : encodeProjectChar(ch)
+    previousSeparator = separator
   }
   return `--${(readable.replace(/^-+/u, '') || 'root').slice(0, 251)}--`
+}
+
+/** Dictionary id bytes in a zstd frame header. */
+function frameDictionaryBytes(descriptor) {
+  const flag = descriptor & 3
+  return flag === 3 ? 4 : flag
+}
+
+/** Content-size bytes in a zstd frame header. */
+function frameContentSizeBytes(descriptor) {
+  const flag = descriptor >>> 6
+  if (flag === 0) return (descriptor & 32) !== 0 ? 1 : 0
+  return 1 << flag
+}
+
+/** End offset after the zstd frame header, or null for a torn header. */
+function readFrameHeader(buffer, descriptorOffset) {
+  if (buffer.length - descriptorOffset < 1) return null
+  const descriptor = buffer.readUInt8(descriptorOffset)
+  if ((descriptor & 24) !== 0) {
+    throw new Error(`corrupt session log: reserved frame-header bit at byte ${String(descriptorOffset)}`)
+  }
+  const singleSegment = (descriptor & 32) !== 0
+  const remaining = (singleSegment ? 0 : 1) + frameDictionaryBytes(descriptor) + frameContentSizeBytes(descriptor)
+  if (buffer.length - descriptorOffset - 1 < remaining) return null
+  return { offset: descriptorOffset + 1 + remaining, checksum: (descriptor & 4) !== 0 }
+}
+
+/** End offset after all blocks of one frame, or null for a torn frame. */
+function skipFrameBlocks(buffer, start) {
+  let offset = start
+  for (;;) {
+    if (buffer.length - offset < 3) return null
+    const blockHeader = buffer.readUIntLE(offset, 3)
+    offset += 3
+    const lastBlock = (blockHeader & 1) !== 0
+    const blockType = (blockHeader >>> 1) & 3
+    const blockSize = blockHeader >>> 3
+    if (blockType === 3) {
+      throw new Error(`corrupt session log: reserved block type at byte ${String(offset - 3)}`)
+    }
+    const payloadBytes = blockType === 1 ? 1 : blockSize
+    if (buffer.length - offset < payloadBytes) return null
+    offset += payloadBytes
+    if (lastBlock) return offset
+  }
 }
 
 /**
@@ -92,46 +140,12 @@ export function scanZstdFrames(buffer) {
     if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) {
       throw new Error(`corrupt session log: invalid frame magic at byte ${String(offset)}`)
     }
-    offset += 4
-    if (offset === buffer.length) break
-    const descriptor = buffer.readUInt8(offset)
-    offset += 1
-    if ((descriptor & 24) !== 0) {
-      throw new Error(`corrupt session log: reserved frame-header bit at byte ${String(offset - 1)}`)
-    }
-    const contentSizeFlag = descriptor >>> 6
-    const singleSegment = (descriptor & 32) !== 0
-    const checksum = (descriptor & 4) !== 0
-    const dictionaryFlag = descriptor & 3
-    const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag
-    const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag
-    const remainingHeaderBytes = (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes
-    if (buffer.length - offset < remainingHeaderBytes) break
-    offset += remainingHeaderBytes
-    let complete = true
-    for (;;) {
-      if (buffer.length - offset < 3) {
-        complete = false
-        break
-      }
-      const blockHeader = buffer.readUIntLE(offset, 3)
-      offset += 3
-      const lastBlock = (blockHeader & 1) !== 0
-      const blockType = (blockHeader >>> 1) & 3
-      const blockSize = blockHeader >>> 3
-      if (blockType === 3) {
-        throw new Error(`corrupt session log: reserved block type at byte ${String(offset - 3)}`)
-      }
-      const payloadBytes = blockType === 1 ? 1 : blockSize
-      if (buffer.length - offset < payloadBytes) {
-        complete = false
-        break
-      }
-      offset += payloadBytes
-      if (lastBlock) break
-    }
-    if (!complete) break
-    if (checksum) {
+    const header = readFrameHeader(buffer, offset + 4)
+    if (header === null) break
+    const blocksEnd = skipFrameBlocks(buffer, header.offset)
+    if (blocksEnd === null) break
+    offset = blocksEnd
+    if (header.checksum) {
       if (buffer.length - offset < 4) break
       offset += 4
     }
@@ -165,11 +179,24 @@ export function parseSessionEvents(text) {
   return events
 }
 
+/** Whether a parsed JSON value is a plain object. */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Require a plain object at a named position in the price data. */
+function assertPlainObject(value, where) {
+  if (!isPlainObject(value)) throw new Error(`${where} must be an object`)
+}
+
+/** Require a non-empty string field on the price table. */
+function assertStringField(raw, field, message) {
+  if (typeof raw[field] !== 'string' || raw[field] === '') throw new Error(message)
+}
+
 /** One validated rate table. */
 function rateTable(value, where) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`${where} must be an object`)
-  }
+  assertPlainObject(value, where)
   for (const field of RATE_FIELDS) {
     if (finiteNumber(value[field]) === null || value[field] < 0) {
       throw new Error(`${where}.${field} must be a non-negative number`)
@@ -178,40 +205,55 @@ function rateTable(value, where) {
   return value
 }
 
+/** Validate the weekday list of one peak window. */
+function validateWindowDays(days, where) {
+  if (!Array.isArray(days) || days.length === 0) throw new Error(`${where}.days must be a non-empty array`)
+  if (days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+    throw new Error(`${where}.days must contain UTC weekdays 0-6`)
+  }
+}
+
+/** Validate one hour field of a peak window. */
+function validateWindowHour(window, field, where) {
+  if (!Number.isInteger(window[field]) || window[field] < 0 || window[field] > 24) {
+    throw new Error(`${where}.${field} must be an integer hour 0-24`)
+  }
+}
+
+/** Validate one peak window entry. */
+function validateWindow(window, index) {
+  const where = `peakWindows[${String(index)}]`
+  assertPlainObject(window, where)
+  if (window.timeZone !== 'UTC') throw new Error(`${where}.timeZone must be UTC`)
+  validateWindowDays(window.days, where)
+  for (const field of HOUR_FIELDS) validateWindowHour(window, field, where)
+  if (window.startHour >= window.endHour) throw new Error(`${where} startHour must be before endHour`)
+}
+
+/** Validate every peak window entry. */
+function validatePeakWindows(windows) {
+  if (!Array.isArray(windows)) throw new Error('pricing table needs peakWindows')
+  for (const [index, window] of windows.entries()) validateWindow(window, index)
+}
+
+/** Validate one model's rate rows. */
+function validateModel(model, rates) {
+  if (model === '') throw new Error('pricing model ids must be non-empty')
+  assertPlainObject(rates, `models.${model}`)
+  rateTable(rates.peak, `models.${model}.peak`)
+  rateTable(rates.offPeak, `models.${model}.offPeak`)
+}
+
 /** Validate the price data shape before any cost is computed. */
 function validatePricing(raw) {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('pricing table must be an object')
-  if (typeof raw.source !== 'string' || raw.source === '') throw new Error('pricing table needs a source page')
-  if (typeof raw.checkedAt !== 'string' || raw.checkedAt === '') throw new Error('pricing table needs a checked date')
-  if (typeof raw.currency !== 'string' || raw.currency === '') throw new Error('pricing table needs a currency')
+  assertPlainObject(raw, 'pricing table')
+  assertStringField(raw, 'source', 'pricing table needs a source page')
+  assertStringField(raw, 'checkedAt', 'pricing table needs a checked date')
+  assertStringField(raw, 'currency', 'pricing table needs a currency')
   if (raw.perMillionTokens !== true) throw new Error('pricing table must price per million tokens')
-  if (!Array.isArray(raw.peakWindows)) throw new Error('pricing table needs peakWindows')
-  for (const [index, window] of raw.peakWindows.entries()) {
-    const where = `peakWindows[${String(index)}]`
-    if (window === null || typeof window !== 'object' || Array.isArray(window)) throw new Error(`${where} must be an object`)
-    if (window.timeZone !== 'UTC') throw new Error(`${where}.timeZone must be UTC`)
-    if (!Array.isArray(window.days) || window.days.length === 0) throw new Error(`${where}.days must be a non-empty array`)
-    if (window.days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
-      throw new Error(`${where}.days must contain UTC weekdays 0-6`)
-    }
-    for (const field of HOUR_FIELDS) {
-      if (!Number.isInteger(window[field]) || window[field] < 0 || window[field] > 24) {
-        throw new Error(`${where}.${field} must be an integer hour 0-24`)
-      }
-    }
-    if (window.startHour >= window.endHour) throw new Error(`${where} startHour must be before endHour`)
-  }
-  if (raw.models === null || typeof raw.models !== 'object' || Array.isArray(raw.models)) {
-    throw new Error('pricing table needs models')
-  }
-  for (const [model, rates] of Object.entries(raw.models)) {
-    if (model === '') throw new Error('pricing model ids must be non-empty')
-    if (rates === null || typeof rates !== 'object' || Array.isArray(rates)) {
-      throw new Error(`models.${model} must be an object`)
-    }
-    rateTable(rates.peak, `models.${model}.peak`)
-    rateTable(rates.offPeak, `models.${model}.offPeak`)
-  }
+  validatePeakWindows(raw.peakWindows)
+  assertPlainObject(raw.models, 'pricing table models')
+  for (const [model, rates] of Object.entries(raw.models)) validateModel(model, rates)
   return raw
 }
 
@@ -256,60 +298,74 @@ function usageTokens(usage) {
   }
 }
 
+/** Accumulate one response's cost or mark the session unpriced. */
+function addMessageCost(event, usage, pricing, state) {
+  const model = event.data?.message?.source?.model
+  const atMs = event.time
+  const cost =
+    typeof model === 'string' && typeof atMs === 'number' && Number.isFinite(atMs)
+      ? priceOf(model, new Date(atMs), usage, pricing)
+      : null
+  if (cost === null) {
+    state.unpriced = true
+    if (typeof model === 'string') state.unpricedModels.add(model)
+    return
+  }
+  state.costUsd += cost
+}
+
+/** Accumulate one assistant message's context, tokens, and cost. */
+function addMessageUsage(usage, event, pricing, state) {
+  const context = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
+  if (state.currentStep !== null) state.stepContext.set(state.currentStep, context)
+  state.peakContext = Math.max(state.peakContext, context)
+  state.cacheHitTokens += usage.cacheReadTokens
+  state.cacheMissTokens += usage.inputTokens + usage.cacheWriteTokens
+  state.outputTokens += usage.outputTokens
+  addMessageCost(event, usage, pricing, state)
+}
+
+/** The bounded stats row for one accumulated session state. */
+function sessionRow(id, state) {
+  const row = {
+    id,
+    steps: state.steps,
+    step20Context: state.stepContext.get(STEP_20) ?? null,
+    peakContext: state.peakContext < 0 ? null : state.peakContext,
+    cacheHitTokens: state.cacheHitTokens,
+    cacheMissTokens: state.cacheMissTokens,
+    outputTokens: state.outputTokens,
+    costUsd: state.unpriced ? null : state.costUsd,
+  }
+  if (state.unpricedModels.size > 0) row.unpricedModels = [...state.unpricedModels].sort()
+  return row
+}
+
 /** Summarize one session's events into the bounded stats row. */
 export function summarizeEvents(id, events, pricing) {
-  let steps = 0
-  let currentStep = null
-  let peakContext = null
-  const stepContext = new Map()
-  let cacheHitTokens = 0
-  let cacheMissTokens = 0
-  let outputTokens = 0
-  let costUsd = 0
-  let unpriced = false
-  const unpricedModels = new Set()
+  const state = {
+    steps: 0,
+    currentStep: null,
+    stepContext: new Map(),
+    peakContext: -1,
+    cacheHitTokens: 0,
+    cacheMissTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    unpriced: false,
+    unpricedModels: new Set(),
+  }
   for (const event of events) {
     if (event.type === 'step/start') {
-      steps += 1
-      currentStep = steps
+      state.steps += 1
+      state.currentStep = state.steps
       continue
     }
     if (event.type !== 'assistant/message') continue
     const usage = usageTokens(event.data?.usage)
-    if (usage === null) continue
-    const context = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
-    if (currentStep !== null) stepContext.set(currentStep, context)
-    if (peakContext === null || context > peakContext) peakContext = context
-    cacheHitTokens += usage.cacheReadTokens
-    cacheMissTokens += usage.inputTokens + usage.cacheWriteTokens
-    outputTokens += usage.outputTokens
-    const model = event.data?.message?.source?.model
-    const atMs = event.time
-    if (typeof model === 'string' && typeof atMs === 'number' && Number.isFinite(atMs)) {
-      const cost = priceOf(model, new Date(atMs), usage, pricing)
-      if (cost === null) {
-        unpriced = true
-        unpricedModels.add(model)
-      } else {
-        costUsd += cost
-      }
-    } else {
-      unpriced = true
-      if (typeof model === 'string') unpricedModels.add(model)
-    }
+    if (usage !== null) addMessageUsage(usage, event, pricing, state)
   }
-  const row = {
-    id,
-    steps,
-    step20Context: stepContext.get(STEP_20) ?? null,
-    peakContext,
-    cacheHitTokens,
-    cacheMissTokens,
-    outputTokens,
-    costUsd: unpriced ? null : costUsd,
-  }
-  if (unpricedModels.size > 0) row.unpricedModels = [...unpricedModels].sort()
-  return row
+  return sessionRow(id, state)
 }
 
 /** Summed stats for several sessions; peak context is the maximum. */
@@ -432,6 +488,19 @@ export function sessionLogPath(sessionsRoot, cwd, id) {
   return null
 }
 
+/** Whether a session id is a safe single path segment. */
+function isValidSessionId(id) {
+  return id !== '.' && id !== '..' && SAFE_SEGMENT.test(id)
+}
+
+/** Deduplicated session ids from flags and positionals, or a usage Error. */
+function collectSessionIds(parsed) {
+  const ids = [...new Set([...(parsed.values.session ?? []), ...parsed.positionals])]
+  if (ids.length === 0) return new Error('name at least one session id')
+  const invalid = ids.find((id) => !isValidSessionId(id))
+  return invalid === undefined ? ids : new Error(`invalid session id: ${invalid}`)
+}
+
 /** Parsed command line, or an Error for a usage problem. */
 export function parseCli(argv) {
   let parsed
@@ -449,11 +518,8 @@ export function parseCli(argv) {
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error))
   }
-  const ids = [...new Set([...(parsed.values.session ?? []), ...parsed.positionals])]
-  if (ids.length === 0) return new Error('name at least one session id')
-  for (const id of ids) {
-    if (id === '.' || id === '..' || !SAFE_SEGMENT.test(id)) return new Error(`invalid session id: ${id}`)
-  }
+  const ids = collectSessionIds(parsed)
+  if (ids instanceof Error) return ids
   return {
     root: resolve(parsed.values.root ?? process.cwd()),
     sessionsRoot: resolve(parsed.values['sessions-root'] ?? join(homedir(), '.dsh', 'sessions')),
@@ -497,6 +563,10 @@ export function main(argv) {
   return 0
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2))
-}
+runScript(
+  import.meta.url,
+  () => {
+    process.exitCode = main(process.argv.slice(2))
+  },
+  'session-stats',
+)

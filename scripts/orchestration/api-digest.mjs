@@ -294,6 +294,14 @@ export function buildDigest(root, files, options = {}) {
   return { text: `${[header, ...sections].join('\n\n')}\n`, files: files.length, exports }
 }
 
+/** A positive integer option, its fallback when absent, or a usage Error. */
+function positiveInteger(raw, flag, fallback) {
+  if (raw === undefined) return fallback
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < 1) return new Error(`${flag} must be a positive integer`)
+  return value
+}
+
 /** Parsed command line, or an Error for a usage problem. */
 export function parseCli(argv) {
   let parsed
@@ -313,10 +321,10 @@ export function parseCli(argv) {
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error))
   }
-  const maxLines = parsed.values['max-lines'] === undefined ? DEFAULT_MAX_LINES : Number(parsed.values['max-lines'])
-  if (!Number.isInteger(maxLines) || maxLines < 1) return new Error('--max-lines must be a positive integer')
-  const budget = parsed.values.budget === undefined ? undefined : Number(parsed.values.budget)
-  if (budget !== undefined && (!Number.isInteger(budget) || budget < 1)) return new Error('--budget must be a positive integer')
+  const maxLines = positiveInteger(parsed.values['max-lines'], '--max-lines', DEFAULT_MAX_LINES)
+  if (maxLines instanceof Error) return maxLines
+  const budget = positiveInteger(parsed.values.budget, '--budget', undefined)
+  if (budget instanceof Error) return budget
   if (parsed.positionals.length === 0) return new Error('name at least one file or directory')
   return {
     root: resolve(parsed.values.root ?? process.cwd()),
