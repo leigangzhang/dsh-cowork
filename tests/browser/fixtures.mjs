@@ -38,6 +38,20 @@ export const BROWSER_TOPICS = Object.freeze({
 
 /** The seeded work item the browser scenarios open by stable id. */
 export const BROWSER_ARTIFACT = 'artifact-browser-fixture'
+
+/** Asia/Shanghai offset matching the browser lane's `timezoneId`. */
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000
+
+/**
+ * Noon of the previous day in the browser lane's Asia/Shanghai timezone, as an
+ * ISO instant. A fixed 24–26 hour offset would fall on the day before yesterday
+ * when the local Shanghai time is shortly after midnight.
+ */
+function shanghaiYesterdayNoon(now) {
+  const wall = new Date(now.getTime() + SHANGHAI_OFFSET_MS)
+  const noonUtc = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() - 1, 12)
+  return new Date(noonUtc - SHANGHAI_OFFSET_MS).toISOString()
+}
 /** The seeded project id `makeSeedProject` writes by default. */
 const BROWSER_PROJECT_ID = 'p'
 /** The seeded spec the work-item viewer opens. */
@@ -1031,7 +1045,7 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     path: '.agents/notes/proposed/feature/2026-12-05-D1.md', kind: 'markdown',
     text: '# 提案：统一收件箱\n\n状态：proposed\n', revision: 1, createdAt: t1, updatedAt: t1,
   }
-  const yesterday = new Date(now.getTime() - 26 * 60 * 60 * 1000).toISOString()
+  const yesterday = shanghaiYesterdayNoon(now)
   const oldDocument = {
     documentId: 'doc-old-browser', planId: null, taskId: null, title: '旧资料',
     path: 'docs/old-browser.md', kind: 'markdown',
