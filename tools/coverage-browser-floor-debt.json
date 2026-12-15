@@ -81,6 +81,42 @@
       "scope": "real-host browser lane: the successor dependency-chip handler in DagDetailDeps is never invoked",
       "reason": "The seeded plan has one dependency edge (T1 -> T2); selecting T2 exercises the predecessor chip, but the scenario never selects T1 and clicks its successor chip, so that inline onClick handler stays unexecuted.",
       "exitWhen": "tests/browser/scenarios/plan-panel.mjs clicks a successor dependency chip from T1 (or the fixture seeds a second successor) and re-measures the handler coverage."
+    },
+    {
+      "file": "src/client/plan/run-params.tsx",
+      "key": "functionCoverage",
+      "floor": 64.81,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: per-field input, switch and select handlers in the run-params sections the scenario does not edit",
+      "reason": "The browser lane edits the plan override heartbeat/rotation and saves both scopes, validates a bad heartbeat, shows the lock and the save failure; the inline onChange/onClick handlers for the remaining concurrency, models, autonomy, budget and watchdog controls are rendered but never driven by the seeded scenario, while the pure draft/patch logic is 100% unit-covered.",
+      "exitWhen": "extend tests/browser/scenarios/topic-interactions.mjs to change every remaining run-params control, then re-measure the handler functions and raise the floor."
+    },
+    {
+      "file": "src/client/plan/topic-inbox.tsx",
+      "key": "functionCoverage",
+      "floor": 89.29,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: the revise start/cancel/submit handlers of a pending revision card",
+      "reason": "The seeded browser inbox has blocker, alert and patch items; none offers the revise action, so the onStartRevise, onCancelRevise and revise-submit inline handlers are never created or called in the real-host lane; the visual topic-inbox spec drives them with its own fixture.",
+      "exitWhen": "tests/browser/fixtures.mjs seeds a suspect/review-return inbox item with a revise action, tests/browser/scenarios/topic-inbox.mjs drives start/cancel/submit, then re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/plan/topic-panel.tsx",
+      "key": "lineCoverage",
+      "floor": 88.73,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: the service-less and failing-open-session feedback branches",
+      "reason": "The DSH host always exposes uiWorkspace.openSession, so the missing-service copy and the openSession throw catch cannot be reached through the real host; the visual harness mounts the panel without uiWorkspace and covers the unavailable copy, while the browser lane covers the real successful open path and the tab error/retry path.",
+      "exitWhen": "the browser host exposes a way to omit uiWorkspace or make openSession throw, then drive those branches and re-measure the floor."
+    },
+    {
+      "file": "src/client/plan/topic-panel.tsx",
+      "key": "functionCoverage",
+      "floor": 66.67,
+      "kind": "host-boundary",
+      "scope": "real-host browser lane: unavailableSessionMessage and sessionFailureMessage helpers",
+      "reason": "Both helpers only run for the service-less or throwing openSession branches the real host cannot produce; the visual harness without uiWorkspace exercises unavailableSessionMessage, and sessionFailureMessage stays unreachable until openSession can fail through the public service.",
+      "exitWhen": "the browser lane can mount a service-less panel or force openSession to throw, then drive both helpers and raise the floor."
     }
   ]
 }

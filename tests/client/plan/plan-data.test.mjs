@@ -9,13 +9,23 @@ import '../../support/ts-hook.mjs'
 
 const { PanelApiError } = await import('../../../src/client/api.ts')
 const {
+  addMemoryPolicy,
   buildPlanProjection,
+  fetchPlanActivity,
+  fetchPlanMemory,
+  fetchPlanNotifications,
   fetchPlanRuntime,
   fetchPlanSnapshot,
+  fetchPlanStudio,
   fetchPlanTimeline,
+  loadMemoryPanelData,
+  loadTopicPanelData,
   pendingInboxCountOf,
   projectDefaultsOf,
   resolvePlanInbox,
+  revokePlanInterjection,
+  savePlanRunParams,
+  saveProjectRunDefaults,
   selectPlan,
 } = await import('../../../src/client/plan/plan-data.ts')
 const { DEFAULT_RUN_PARAMS } = await import('../../../src/protocol/defaults.ts')
@@ -186,4 +196,109 @@ test('projectDefaultsOf merges project overrides and pendingInboxCountOf counts 
     pendingInboxCountOf({ inbox: [{ resolvedAt: null }, { resolvedAt: '2026-12-05T06:00:00.000Z' }, { resolvedAt: null }] }),
     2,
   )
+})
+
+
+test('memory, notifications, activity and studio reads validate their arrays', async () => {
+  const memory = { rules: [], runParamRules: [], conventions: [], planSummaries: [] }
+  const notifications = { entries: [], unread: 0, readUpToSeq: 0 }
+  const studio = { entries: [] }
+  const activity = { entries: [] }
+  await withFetch([
+    responseOf(200, memory), responseOf(200, { rules: [] }),
+    responseOf(200, notifications), responseOf(200, { entries: [], unread: 0 }),
+    responseOf(200, activity), responseOf(200, { entries: 'no' }),
+    responseOf(200, studio), responseOf(200, { entries: null }),
+  ], async (calls) => {
+    assert.equal(await fetchPlanMemory('session-1', signal), memory)
+    assert.equal(calls[0].url, '/api/cowork/memory?sessionId=session-1')
+    await assert.rejects(fetchPlanMemory('session-1', signal), /无法识别的内容/)
+    assert.equal(await fetchPlanNotifications('session-1', signal), notifications)
+    assert.equal(calls[2].url, '/api/cowork/notifications?sessionId=session-1&limit=200')
+    await assert.rejects(fetchPlanNotifications('session-1', signal), /无法识别的内容/)
+    assert.deepEqual(await fetchPlanActivity('session-1', signal), [])
+    assert.equal(calls[4].url, '/api/cowork/activity?sessionId=session-1&limit=200')
+    await assert.rejects(fetchPlanActivity('session-1', signal), /无法识别的内容/)
+    assert.deepEqual(await fetchPlanStudio('session-1', signal), [])
+    assert.equal(calls[6].url, '/api/cowork/studio?sessionId=session-1')
+    await assert.rejects(fetchPlanStudio('session-1', signal), /无法识别的内容/)
+  })
+})
+
+test('run-params writes return issues and preserve contract errors', async () => {
+  await withFetch([
+    responseOf(200, { ok: false, issues: [{ field: 'deadlines.heartbeatMinutes', code: 'out_of_range' }, { field: 'x', code: 'weird' }, 'junk'] }),
+    responseOf(200, { ok: true }),
+    responseOf(200, { ok: true, rev: 4, issues: [{ field: 'models.topic' }] }),
+    responseOf(200, { ok: true }),
+    responseOf(200, { rev: 1 }),
+    responseOf(404, { error: { code: 'unknown_plan', message: '计划不存在' } }),
+  ], async (calls) => {
+    const defaults = await saveProjectRunDefaults('session-1', { maxActiveTopics: 4 })
+    assert.deepEqual(defaults, {
+      ok: false,
+      rev: null,
+      issues: [{ field: 'deadlines.heartbeatMinutes', code: 'out_of_range' }, { field: 'x', code: 'invalid' }],
+    })
+    assert.equal(calls[0].url, '/api/cowork/run-params/defaults')
+    assert.deepEqual(JSON.parse(calls[0].init.body), { sessionId: 'session-1', runParams: { maxActiveTopics: 4 } })
+    assert.deepEqual(await saveProjectRunDefaults('session-1', {}), { ok: true, rev: null, issues: [] })
+    const planResult = await savePlanRunParams('session-1', 'plan/1', { maxActiveTopics: 2 })
+    assert.deepEqual(planResult, { ok: true, rev: 4, issues: [{ field: 'models.topic', code: 'invalid' }] })
+    assert.equal(calls[2].url, '/api/cowork/plans/plan%2F1/run-params')
+    assert.deepEqual(await savePlanRunParams('session-1', 'plan/2', {}), { ok: true, rev: null, issues: [] })
+    await assert.rejects(savePlanRunParams('session-1', 'plan/3', {}), /无法识别的内容/)
+    await assert.rejects(savePlanRunParams('session-1', 'plan/1', {}), (error) => {
+      assert.equal(error.code, 'unknown_plan')
+      assert.equal(error.path, '/api/cowork/plans/plan%2F1/run-params')
+      return true
+    })
+  })
+})
+
+test('memory policy add and interjection revoke post their bodies', async () => {
+  await withFetch([
+    responseOf(200, { ok: true, policyId: 'policy-9', rev: 3 }),
+    responseOf(200, { ok: false }),
+    responseOf(200, { rev: 3 }),
+    responseOf(200, { ok: true }),
+    responseOf(400, { error: { code: 'empty_text', message: '内容不能为空' } }),
+  ], async (calls) => {
+    assert.deepEqual(await addMemoryPolicy('session-1', '不要改协议'), { ok: true, policyId: 'policy-9', rev: 3 })
+    assert.equal(calls[0].url, '/api/cowork/memory/policies')
+    assert.deepEqual(JSON.parse(calls[0].init.body), { sessionId: 'session-1', text: '不要改协议' })
+    assert.deepEqual(await addMemoryPolicy('session-1', ''), { ok: false, policyId: null, rev: null })
+    await assert.rejects(addMemoryPolicy('session-1', ''), /无法识别的内容/)
+    await revokePlanInterjection('session-1', 'ij/1')
+    assert.equal(calls[3].url, '/api/cowork/interjections/ij%2F1/revoke')
+    assert.deepEqual(JSON.parse(calls[3].init.body), { sessionId: 'session-1' })
+    await assert.rejects(revokePlanInterjection('session-1', 'ij-2'), (error) => {
+      assert.equal(error.code, 'empty_text')
+      return true
+    })
+  })
+})
+
+test('panel loaders fetch every slice together', async () => {
+  const snapshot = { plans: [], features: [], tasks: [], assignments: [], inbox: [], patchProposals: [], suspensions: [], projectRunParams: {}, seq: 1 }
+  const runtime = { topics: [], health: {}, seq: 1 }
+  const notifications = { entries: [{ seq: 1 }], unread: 1, readUpToSeq: 0 }
+  const memory = { rules: [], runParamRules: [], conventions: [], planSummaries: [] }
+  const activity = { entries: [{ seq: 1 }] }
+  const studio = { entries: [{ entryId: 'decision:D1' }] }
+  await withFetch([
+    responseOf(200, snapshot), responseOf(200, runtime), responseOf(200, notifications),
+    responseOf(200, snapshot), responseOf(200, memory), responseOf(200, studio), responseOf(200, activity),
+  ], async (calls) => {
+    const topic = await loadTopicPanelData('session-1', signal)
+    assert.equal(topic.snapshot, snapshot)
+    assert.equal(topic.runtime, runtime)
+    assert.deepEqual(topic.notifications, [{ seq: 1 }])
+    assert.equal(calls.length, 3)
+    const memoryData = await loadMemoryPanelData('session-1', signal)
+    assert.equal(memoryData.snapshot, snapshot)
+    assert.equal(memoryData.memory, memory)
+    assert.deepEqual(memoryData.studio, [{ entryId: 'decision:D1' }])
+    assert.deepEqual(memoryData.activity, [{ seq: 1 }])
+  })
 })

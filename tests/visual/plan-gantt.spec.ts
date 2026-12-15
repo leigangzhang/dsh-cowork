@@ -73,12 +73,15 @@ test('甘特：关键路径高亮 T1→T2，T3 / T4 不在关键路径', async (
   }
 })
 
-test('甘特：受阻条加 danger 标记并写「受阻 · 待审核」，点击入口保留', async ({ page }) => {
+test('甘特：受阻条加 danger 标记并写「受阻 · 待审核」，点击入口跳到主题页', async ({ page }) => {
   await openGantt(page)
   await expect(page.getByTestId('gantt-bar-T1')).toHaveAttribute('data-blocked', 'true')
   await expect(page.getByTestId('gantt-note-T1')).toHaveText('受阻 · 待审核')
   await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'after')
   await page.getByTestId('gantt-note-T1').click()
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I1')).toBeVisible()
+  await page.getByTestId('panel-tab-plan').click()
   await expect(page.getByTestId('plan-views')).toBeVisible()
 })
 

@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { PanelSnapshot } from '../../protocol/index.ts'
 import type { TabBodyProps } from '../contracts.ts'
 import { CoworkPanel } from '../panel.tsx'
-import { PlanPanel } from './plan-panel.tsx'
+import { PlanShell } from './plan-shell.tsx'
 import { fetchPlanSnapshot } from './plan-data.ts'
 
 /** Registerable body: legacy panel until the plan panel snapshot route answers. */
@@ -26,6 +26,6 @@ export function CoworkPanelSwitch({ sessionId }: TabBodyProps): ReactElement {
     )
     return () => controller.abort()
   }, [sessionId])
-  if (snapshot !== null) return <PlanPanel sessionId={sessionId} initialSnapshot={snapshot} />
+  if (snapshot !== null) return <PlanShell sessionId={sessionId} initialSnapshot={snapshot} />
   return <CoworkPanel sessionId={sessionId} />
 }

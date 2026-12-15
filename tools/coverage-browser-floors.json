@@ -29,6 +29,22 @@
       "lineCoverage": 95.89,
       "functionCoverage": 97.37
     },
+    "src/client/plan/activity-panel.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/activity-stream.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/memory-panel.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/panel-status.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
     "src/client/plan/plan-dag-panels.tsx": {
       "lineCoverage": 98.07,
       "functionCoverage": 95.83
@@ -53,13 +69,49 @@
       "lineCoverage": 100,
       "functionCoverage": 100
     },
+    "src/client/plan/plan-run-params.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/plan-shell.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
     "src/client/plan/plan-switch.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/plan-ui.tsx": {
       "lineCoverage": 100,
       "functionCoverage": 100
     },
     "src/client/plan/plan-views.tsx": {
       "lineCoverage": 100,
       "functionCoverage": 100
+    },
+    "src/client/plan/project-memory.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/resource.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/run-params.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 64.81
+    },
+    "src/client/plan/topic-inbox.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 89.29
+    },
+    "src/client/plan/topic-list.tsx": {
+      "lineCoverage": 100,
+      "functionCoverage": 100
+    },
+    "src/client/plan/topic-panel.tsx": {
+      "lineCoverage": 88.73,
+      "functionCoverage": 66.67
     },
     "src/client/ui/button.tsx": {
       "lineCoverage": 100,

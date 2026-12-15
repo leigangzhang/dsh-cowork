@@ -8,13 +8,19 @@
  */
 import {
   DEFAULT_RUN_PARAMS,
+  type ActivityEntry,
+  type NotificationEntry,
+  type NotificationsView,
   type PanelSnapshot,
   type Plan,
   type PlanId,
   type PlanTimeline,
+  type ProjectMemoryView,
   type RunParams,
   type RuntimeView,
+  type StudioEntry,
 } from '../../protocol/index.ts'
+import type { RunParamIssue, SetRunParamsResult } from '../../domains/plan/run-params.ts'
 import { PLAN_PANEL_PREFIX } from '../../panel/plan-contract.ts'
 import { PanelApiError, panelApiPath } from '../api.ts'
 import type { PlanViewProjection } from './plan-view-data.ts'
@@ -91,6 +97,43 @@ export async function fetchPlanRuntime(sessionId: string, signal: AbortSignal): 
   return body as unknown as RuntimeView
 }
 
+/** Read `GET /memory` for one session. */
+export async function fetchPlanMemory(sessionId: string, signal: AbortSignal): Promise<ProjectMemoryView> {
+  const path = `${PLAN_PANEL_PREFIX}/memory`
+  const body = await readJson(await getJson('/memory', signal, { sessionId }), path)
+  if (!isRecordArray(body.rules) || !isRecordArray(body.runParamRules)
+    || !isRecordArray(body.conventions) || !isRecordArray(body.planSummaries)) {
+    throw invalidBody(path)
+  }
+  return body as unknown as ProjectMemoryView
+}
+
+/** Read `GET /notifications` for one session. */
+export async function fetchPlanNotifications(sessionId: string, signal: AbortSignal): Promise<NotificationsView> {
+  const path = `${PLAN_PANEL_PREFIX}/notifications`
+  const body = await readJson(await getJson('/notifications', signal, { sessionId, limit: '200' }), path)
+  if (!isRecordArray(body.entries) || typeof body.unread !== 'number' || typeof body.readUpToSeq !== 'number') {
+    throw invalidBody(path)
+  }
+  return body as unknown as NotificationsView
+}
+
+/** Read `GET /activity` for one session (the panel-wide upper limit). */
+export async function fetchPlanActivity(sessionId: string, signal: AbortSignal): Promise<readonly ActivityEntry[]> {
+  const path = `${PLAN_PANEL_PREFIX}/activity`
+  const body = await readJson(await getJson('/activity', signal, { sessionId, limit: '200' }), path)
+  if (!isRecordArray(body.entries)) throw invalidBody(path)
+  return body.entries as unknown as readonly ActivityEntry[]
+}
+
+/** Read `GET /studio` for one session; the memory page reads its decision entries. */
+export async function fetchPlanStudio(sessionId: string, signal: AbortSignal): Promise<readonly StudioEntry[]> {
+  const path = `${PLAN_PANEL_PREFIX}/studio`
+  const body = await readJson(await getJson('/studio', signal, { sessionId }), path)
+  if (!isRecordArray(body.entries)) throw invalidBody(path)
+  return body.entries as unknown as readonly StudioEntry[]
+}
+
 /** Read `GET /plans/:planId/timeline` for one plan. */
 export async function fetchPlanTimeline(sessionId: string, planId: PlanId, signal: AbortSignal): Promise<PlanTimeline> {
   const path = `${PLAN_PANEL_PREFIX}/plans/${encodeURIComponent(planId)}/timeline`
@@ -104,6 +147,27 @@ export async function fetchPlanTimeline(sessionId: string, planId: PlanId, signa
   return body as unknown as PlanTimeline
 }
 
+/** One same-origin JSON write under the plan panel prefix. */
+async function postPlan(path: string, body: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  const response = await fetch(`${PLAN_PANEL_PREFIX}${path}`, {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return readJson(response, `${PLAN_PANEL_PREFIX}${path}`)
+}
+
+/** Read the validation issues a run-params write may return. */
+function issuesOf(body: Readonly<Record<string, unknown>>): readonly RunParamIssue[] {
+  if (!Array.isArray(body.issues)) return []
+  return body.issues.filter(isRecord).map((issue) => ({
+    field: typeof issue.field === 'string' ? issue.field : '',
+    code: issue.code === 'out_of_range' ? 'out_of_range' : 'invalid',
+  }))
+}
+
 /** Resolve one inbox item through its action id (patch preview approve / reject). */
 export async function resolvePlanInbox(
   sessionId: string,
@@ -111,15 +175,83 @@ export async function resolvePlanInbox(
   actionId: string,
   note = '',
 ): Promise<void> {
-  const path = `${PLAN_PANEL_PREFIX}/inbox/${encodeURIComponent(itemId)}/resolve`
-  const response = await fetch(`${PLAN_PANEL_PREFIX}/inbox/${encodeURIComponent(itemId)}/resolve`, {
-    method: 'POST',
-    cache: 'no-store',
-    credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, actionId, note }),
-  })
-  await readJson(response, path)
+  await postPlan(`/inbox/${encodeURIComponent(itemId)}/resolve`, { sessionId, actionId, note })
+}
+
+/** Write the project-level run-param defaults. */
+export async function saveProjectRunDefaults(
+  sessionId: string,
+  runParams: Partial<RunParams>,
+): Promise<SetRunParamsResult> {
+  const body = await postPlan('/run-params/defaults', { sessionId, runParams })
+  if (typeof body.ok !== 'boolean') throw invalidBody(`${PLAN_PANEL_PREFIX}/run-params/defaults`)
+  return { ok: body.ok, rev: null, issues: issuesOf(body) }
+}
+
+/** Write one plan's run-param overrides. */
+export async function savePlanRunParams(
+  sessionId: string,
+  planId: PlanId,
+  runParams: Partial<RunParams>,
+): Promise<SetRunParamsResult> {
+  const path = `/plans/${encodeURIComponent(planId)}/run-params`
+  const body = await postPlan(path, { sessionId, runParams })
+  if (typeof body.ok !== 'boolean') throw invalidBody(`${PLAN_PANEL_PREFIX}${path}`)
+  const rev = typeof body.rev === 'number' ? body.rev : null
+  return { ok: body.ok, rev, issues: issuesOf(body) }
+}
+
+/** Add one rule to project memory (source: panel). */
+export async function addMemoryPolicy(
+  sessionId: string,
+  text: string,
+): Promise<{ readonly ok: boolean; readonly policyId: string | null; readonly rev: number | null }> {
+  const body = await postPlan('/memory/policies', { sessionId, text })
+  if (typeof body.ok !== 'boolean') throw invalidBody(`${PLAN_PANEL_PREFIX}/memory/policies`)
+  const policyId = typeof body.policyId === 'string' ? body.policyId : null
+  const rev = typeof body.rev === 'number' ? body.rev : null
+  return { ok: body.ok, policyId, rev }
+}
+
+/** Revoke one still-revocable interjection from the activity stream. */
+export async function revokePlanInterjection(sessionId: string, interjectionId: string): Promise<void> {
+  await postPlan(`/interjections/${encodeURIComponent(interjectionId)}/revoke`, { sessionId })
+}
+
+/** Everything the topics tab reads in one mount or reload. */
+export interface TopicPanelData {
+  readonly snapshot: PanelSnapshot
+  readonly runtime: RuntimeView
+  readonly notifications: readonly NotificationEntry[]
+}
+
+/** Load the topics tab data: snapshot, runtime and notifications together. */
+export async function loadTopicPanelData(sessionId: string, signal: AbortSignal): Promise<TopicPanelData> {
+  const [snapshot, runtime, notifications] = await Promise.all([
+    fetchPlanSnapshot(sessionId, signal),
+    fetchPlanRuntime(sessionId, signal),
+    fetchPlanNotifications(sessionId, signal),
+  ])
+  return { snapshot, runtime, notifications: notifications.entries }
+}
+
+/** Everything the project-memory tab reads in one mount or reload. */
+export interface MemoryPanelData {
+  readonly snapshot: PanelSnapshot
+  readonly memory: ProjectMemoryView
+  readonly studio: readonly StudioEntry[]
+  readonly activity: readonly ActivityEntry[]
+}
+
+/** Load the project-memory tab data: snapshot, memory, studio decisions and run-param activity. */
+export async function loadMemoryPanelData(sessionId: string, signal: AbortSignal): Promise<MemoryPanelData> {
+  const [snapshot, memory, studio, activity] = await Promise.all([
+    fetchPlanSnapshot(sessionId, signal),
+    fetchPlanMemory(sessionId, signal),
+    fetchPlanStudio(sessionId, signal),
+    fetchPlanActivity(sessionId, signal),
+  ])
+  return { snapshot, memory, studio, activity }
 }
 
 /** The plan shown by default: earliest created, then plan id. */

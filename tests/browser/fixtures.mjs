@@ -825,6 +825,7 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
       actions: [
         { actionId: 'answer', label: '回复', primary: true },
         { actionId: 'cancel', label: '取消任务', primary: false },
+        { actionId: 'open_session', label: '打开会话', primary: false },
       ],
       createdAt: t1,
       resolvedAt: null,
@@ -911,11 +912,49 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     resolvedAt: null,
   })
   const ev = (at, type, actor, payload) => ({ at, projectId, type, actor, payload })
+  const policyOne = { policyId: 'policy-browser-1', text: '不要改协议文档', enforcedBy: null, createdAt: t0 }
+  const policyTwo = { policyId: 'policy-browser-2', text: '子代理模型固定用 deepseek-flash', enforcedBy: 'subagentModel', createdAt: t1 }
+  const decisionDocument = {
+    documentId: 'doc-decision-browser', planId, taskId: null, title: '决策：统一收件箱',
+    path: '.agents/notes/proposed/feature/2026-12-05-D1.md', kind: 'markdown',
+    text: '# 提案：统一收件箱\n\n状态：proposed\n', revision: 1, createdAt: t1, updatedAt: t1,
+  }
+  const yesterday = new Date(now.getTime() - 26 * 60 * 60 * 1000).toISOString()
+  const oldDocument = {
+    documentId: 'doc-old-browser', planId: null, taskId: null, title: '旧资料',
+    path: 'docs/old-browser.md', kind: 'markdown',
+    text: '# 旧资料\n', revision: 1, createdAt: yesterday, updatedAt: yesterday,
+  }
   const events = [
     ev(t0, 'plan.created', 'plugin', {
-      plan: plan({ planId, projectId, rev: 1, goal: BROWSER_PLAN.goal, status: 'active', autonomy: 'manual', runParams: { maxActiveTopics: 2 }, createdAt: t0, updatedAt: t0 }),
+      plan: plan({
+        planId, projectId, rev: 1, goal: BROWSER_PLAN.goal, status: 'active', autonomy: 'manual',
+        runParams: { maxActiveTopics: 2 }, policies: [policyOne, policyTwo], policiesRev: 2,
+        createdAt: t0, updatedAt: t0,
+      }),
       features,
       tasks,
+    }),
+    ev(yesterday, 'document.created', 'master', { item: oldDocument }),
+    ev(t1, 'plan.created', 'plugin', {
+      plan: plan({
+        planId: 'plan-browser-old', projectId, rev: 1, goal: '旧计划', status: 'done', autonomy: 'manual',
+        runParams: {}, createdAt: t1, updatedAt: t1,
+      }),
+      features: [],
+      tasks: [],
+    }),
+    ev(t1, 'project.run_params_changed', 'user', { runParams: { blackoutWindows: [{ from: '09:00', to: '12:00' }] } }),
+    ev(t1, 'project.convention_changed', 'user', {
+      added: { conventionId: 'conv-browser-1', text: '改动前先读契约', paths: ['docs/browser-plan.md'], topicId: null, createdAt: t1 },
+      removedConventionId: null,
+    }),
+    ev(t1, 'document.created', 'master', { item: decisionDocument }),
+    ev(t1, 'decision.proposed', 'master', {
+      decision: {
+        decisionId: 'D1', title: '统一收件箱', class: 'feature', status: 'proposed', date: '2026-12-05',
+        documentId: decisionDocument.documentId, planId, taskId: null, supersedes: null, createdAt: t1, updatedAt: t1,
+      },
     }),
     ev(t1, 'task.status_changed', 'plugin', { taskId: 'T1', from: 'ready', to: 'blocked', cause: 'blocker', note: null }),
     ev(t0, 'assignment.reserved', 'master', { assignment: reserved('A1', 'T1') }),
@@ -938,6 +977,12 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     ev(tNow, 'inbox.item_added', 'master', { item: patchInbox(BROWSER_PLAN.patchApplyInbox) }),
     ev(tNow, 'plan.patch_proposed', 'master', { proposal: proposal('proposal-browser-reject', BROWSER_PLAN.patchRejectInbox, tNow) }),
     ev(tNow, 'inbox.item_added', 'master', { item: patchInbox(BROWSER_PLAN.patchRejectInbox) }),
+    ev(tNow, 'interjection.classified', 'master', {
+      interjection: {
+        interjectionId: 'ij-browser-1', planId, kind: 'request', text: '给面板加个活动页',
+        taskId: null, effect: { kind: 'replan_requested' }, createdAt: tNow, sessionId,
+      },
+    }),
   ]
   const topic = (topicId, title, linkedSession) => ({
     topicId,
@@ -952,6 +997,7 @@ export async function seedPlanProject(repoPath, { sessionId = null, now = new Da
     'topic-browser-1': topic('topic-browser-1', '统一收件箱', sessionId),
     'topic-browser-3': topic('topic-browser-3', '实时推送', null),
     'topic-browser-4': topic('topic-browser-4', '列表视图', null),
+    'topic-browser-idle': topic('topic-browser-idle', '空闲主题', null),
   }
   // Same on-disk stores PlanEventLog/PlanKvStore write: one JSON event per
   // line with monotonic seq and a SHA-256 integrity marker, plus the version 1
