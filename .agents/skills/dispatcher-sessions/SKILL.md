@@ -5,7 +5,7 @@ description: Use when a dispatcher session creates, tracks, approves, or merges 
 
 # Dispatcher sessions
 
-A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md); the stage fields live in [.agents/orchestration/stages/TEMPLATE.md](../../orchestration/stages/TEMPLATE.md).
+A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md); the stage fields live in [.agents/orchestration/stages/TEMPLATE.md](../../orchestration/stages/TEMPLATE.md). Summary budget, dispatch-log fields, and model/effort rules live in [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md).
 
 ## When to use
 
