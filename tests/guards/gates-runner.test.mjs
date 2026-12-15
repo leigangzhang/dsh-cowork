@@ -542,6 +542,7 @@ test('validateGraph rejects the four synthetic graph counterexamples', () => {
   assert.deepEqual(graphSelfTestFailures(), [])
   assert.doesNotThrow(() => validateGraph(syntheticGateGraph()))
   for (const testCase of graphSelfTestCases()) {
+    if (typeof testCase.check === 'function') continue
     const graph = syntheticGateGraph()
     testCase.mutate(graph)
     assert.throws(() => validateGraph(graph), testCase.pattern, testCase.name)
