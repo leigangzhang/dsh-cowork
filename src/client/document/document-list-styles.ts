@@ -2,13 +2,13 @@
  * 工作项列表（T-0045）与宿主标签图标 / 徽标的样式。颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
  * 阶段 Chip 复用工作室的 .cwl-studio-chip。
  */
-export const DOCUMENT_LIST_CSS = `
+const DOCUMENT_LIST_CSS = `
 .cwl-panel-body:has(> .cwl-wil) { padding: 0; display: flex; }
 .cwl-wil { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .cwl-wil-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 6px; }
 .cwl-wil-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.cwl-studio-chip-count { color: var(--cwk-soft); font-size: 11px; }
-.cwl-studio-chip[aria-pressed="true"] .cwl-studio-chip-count { color: var(--cwk-accent); }
+.cwl-wil .cwl-studio-chip-count { color: var(--cwk-soft); font-size: 11px; }
+.cwl-wil .cwl-studio-chip[aria-pressed="true"] .cwl-studio-chip-count { color: var(--cwk-accent); }
 .cwl-btn.cwl-wil-search-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0; border: 0;
@@ -46,21 +46,21 @@ export const DOCUMENT_LIST_CSS = `
 .cwl-wil-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwl-wil-sub { color: var(--cwk-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwl-wil-time { flex: 0 0 auto; color: var(--cwk-muted); font-size: 12px; }
-.cwl-wil-done {
+.cwl-wil .cwl-wil-done {
   width: calc(100% - 8px); margin: 10px 4px 0; display: flex; align-items: center; gap: 10px;
   padding: 10px 12px; border: 1px dashed var(--cwk-border); border-radius: var(--cwk-radius-md);
   background: transparent; color: var(--cwk-ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
 }
-.cwl-wil-done:hover { background: var(--cwk-surfaceMuted); }
-.cwl-wil-done-check {
+.cwl-wil .cwl-wil-done:hover { background: var(--cwk-surfaceMuted); }
+.cwl-wil .cwl-wil-done-check {
   display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px;
   border-radius: var(--cwk-radius-xs); background: var(--cwk-successSoft); color: var(--cwk-success); font-size: 10px;
 }
-.cwl-wil-done-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cwl-wil-done-chevron { color: var(--cwk-muted); }
-.cwl-wil-done[aria-expanded="true"] { margin-bottom: 4px; }
-.cwl-wil-none { margin: 16px 12px; color: var(--cwk-muted); font-size: 12px; }
-.cwl-wil-foot {
+.cwl-wil .cwl-wil-done-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-wil .cwl-wil-done-chevron { color: var(--cwk-muted); }
+.cwl-wil .cwl-wil-done[aria-expanded="true"] { margin-bottom: 4px; }
+.cwl-wil .cwl-wil-none { margin: 16px 12px; color: var(--cwk-muted); font-size: 12px; }
+.cwl-wil .cwl-wil-foot {
   flex: 0 0 auto; display: flex; align-items: center; gap: 6px;
   padding: 10px 14px; border-top: 0.5px solid var(--cwk-borderSoft);
   color: var(--cwk-muted); font-size: 12px;
@@ -76,6 +76,10 @@ export const DOCUMENT_LIST_CSS = `
   display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: var(--cwk-radius-sm); background: var(--cwk-warnSoft); color: var(--cwk-warn); font-size: 11px;
 }
+/*
+ * 与活动页共用的类名（cwl-wil-done / -none / -foot）都挂在 .cwl-wil 之下，
+ * 活动页（.cwl-act）复用同名类时不继承本表的基样式，外观保持基线。
+ */
 /* 共享焦点环：悬停规则成对覆盖，见 styling.md。 */
 .cwl-wil :focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 2px; }
 `

@@ -3,16 +3,20 @@ import assert from 'node:assert/strict'
 import { ensurePlanPanel } from './plan-shared.mjs'
 import { createSessionIn, engageSession } from './shared.mjs'
 
-/** State the document scenarios pass to each other across checks. */
-export const documentRunState = { sessionReady: false, newThreadId: null }
+/**
+ * Pages that already hold the one plan workspace session a lane needs. This is
+ * page setup shared by every document journey, never scenario data: a targeted
+ * run starts its own session, a full lane reuses the one already open.
+ */
+const startedSessions = new WeakSet()
 
 /** One session in the plan workspace so the panel holds a fresh snapshot with tasks. */
 export async function startDocumentSession(page, fixtures) {
-  if (documentRunState.sessionReady) return
+  if (startedSessions.has(page)) return
   await createSessionIn(page, fixtures.primaryWorkspaceId, 'plan-repo')
   await engageSession(page, '工作项会话开始')
   await ensurePlanPanel(page)
-  documentRunState.sessionReady = true
+  startedSessions.add(page)
 }
 
 /** Normalize one element's visible text for stable assertions. */
@@ -56,6 +60,14 @@ export async function annotationLayout(page) {
   const doc = page.getByTestId('annotated-document')
   await doc.waitFor({ timeout: 15_000 })
   return doc.getAttribute('data-layout')
+}
+
+/** The revision number the tab header currently shows. */
+export async function currentRevision(page) {
+  const label = await testText(page, 'document-revision')
+  const match = /^r(\d+)$/.exec(label)
+  assert.ok(match !== null, `unexpected revision label: ${label}`)
+  return Number(match[1])
 }
 
 /** Wait until the revision label shows the expected `rN`. */
@@ -131,16 +143,16 @@ export async function selectText(page, needle) {
   }, needle)
 }
 
-/** The card test id of the created thread, remembered for the later edit journey. */
-export async function rememberNewThreadCard(page) {
-  const card = page.locator('[data-testid^="annotation-card-"]').filter({
+/** The created card with the CSV attachment, optionally narrowed by its comment text. */
+export async function rememberNewThreadCard(page, text = null) {
+  const withAttachment = page.locator('[data-testid^="annotation-card-"]').filter({
     has: page.locator('a[download="数据.csv"]'),
-  }).first()
+  })
+  const card = (text === null ? withAttachment : withAttachment.filter({ hasText: text })).first()
   await card.waitFor({ timeout: 15_000 })
   const testId = await card.getAttribute('data-testid')
   assert.ok(testId !== null && testId.startsWith('annotation-card-'))
-  documentRunState.newThreadId = testId.slice('annotation-card-'.length)
-  return { card, id: documentRunState.newThreadId }
+  return { card, id: testId.slice('annotation-card-'.length) }
 }
 
 /** Open the seeded W1 document through the plan page's open-document entry. */

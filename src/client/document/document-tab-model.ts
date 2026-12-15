@@ -31,6 +31,8 @@ export interface DocumentTabProps {
   readonly initialMode?: DocumentMode
   /** 打开正文里指向的工作项文件（图表的链接卡）；没接上时链接走普通跳转。 */
   readonly onOpenPath?: (path: string) => void
+  /** 重新读取当前工作项；编辑保存冲突时「重新载入」入口调用它。 */
+  readonly onReload?: (() => void) | null
 }
 
 export interface DocumentTabSettings {
@@ -44,6 +46,7 @@ export interface DocumentTabSettings {
   readonly utcOffsetMinutes: number
   readonly initialMode: DocumentMode
   readonly onOpenPath?: (path: string) => void
+  readonly onReload?: (() => void) | null
 }
 
 /** props 的默认值一次算好，组件主体只读结果。 */
@@ -59,6 +62,7 @@ export function documentTabSettings(props: DocumentTabProps): DocumentTabSetting
     utcOffsetMinutes: props.utcOffsetMinutes ?? 0,
     initialMode: props.initialMode ?? 'read',
     onOpenPath: props.onOpenPath,
+    onReload: props.onReload,
   }
 }
 

@@ -119,3 +119,29 @@ export function blockDataDisabled(editing: boolean, hasActions: boolean): 'true'
 export function isEditingBlock(editing: TopBlock | null, block: TopBlock): boolean {
   return editing !== null && editing.lineStart === block.lineStart && editing.lineEnd === block.lineEnd
 }
+
+/**
+ * 一次块内编辑开始时捕获的快照：基础版本、整篇文本、块源文本与定位锚点。
+ * 编辑期间视图重读不刷新这些值，保存始终以它为基准，冲突交给服务端判定。
+ */
+export interface BlockEditSession {
+  readonly block: TopBlock
+  readonly baseRevision: number
+  readonly text: string
+  readonly source: string
+}
+
+/** 进入块编辑时捕获保存基准与定位锚点。 */
+export function beginBlockEdit(block: TopBlock, text: string, revision: number): BlockEditSession {
+  return {
+    block: { lineStart: block.lineStart, lineEnd: block.lineEnd },
+    baseRevision: revision,
+    text,
+    source: blockSource(text, block.lineStart, block.lineEnd),
+  }
+}
+
+/** 当前顶层块里是否还有快照锚定的原块（行范围完全相同）。 */
+export function hasEditingBlock(blocks: readonly TopBlock[], editing: BlockEditSession | null): boolean {
+  return editing !== null && blocks.some((block) => isEditingBlock(editing.block, block))
+}

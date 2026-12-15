@@ -2,7 +2,7 @@
  * 工作项面板的纯逻辑：`openDocument` 请求的 nonce 门与文档标签的任务引用。
  * 不依赖 React 或 DOM，单测在 unit lane 覆盖。
  */
-import type { DocumentView, Task } from '../../protocol/index.ts'
+import type { DocumentId, DocumentView, Task } from '../../protocol/index.ts'
 import type { DocumentTaskRef } from './document-tab-model.ts'
 
 /** `openDocument` 请求的面；只读字段，不依赖 host-actions 运行时。 */
@@ -33,4 +33,14 @@ export function taskRefFor(view: DocumentView, tasks: readonly Task[]): Document
   const task = tasks.find((entry) => entry.taskId === taskId)
   if (task === undefined) return null
   return { taskId: task.taskId, title: task.title }
+}
+
+/** The document whose item path equals `path` (an artifact link target); null when none matches. */
+export function documentIdForPath(
+  views: readonly DocumentView[] | null,
+  path: string,
+): DocumentId | null {
+  if (views === null) return null
+  const hit = views.find((view) => view.item.path === path)
+  return hit === undefined ? null : hit.item.documentId
 }

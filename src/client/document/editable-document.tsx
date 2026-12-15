@@ -36,10 +36,12 @@ import {
   type AsideCard,
 } from './editable-aside.ts'
 import {
+  beginBlockEdit,
   blockRanges,
   extractHeadings,
   topLevelBlocks,
   WIDE_MIN_PX,
+  type BlockEditSession,
   type BlockRange,
   type HeadingItem,
   type TopBlock,
@@ -60,6 +62,8 @@ export interface EditableDocumentProps {
   readonly showThreads?: boolean
   readonly topicName?: string | null
   readonly onOpenPath?: (path: string) => void
+  /** 重新读取当前工作项；保存冲突时「重新载入」入口调用它。 */
+  readonly onReload?: (() => void) | null
 }
 
 /** 文档块与目录标题。 */
@@ -74,7 +78,7 @@ function useDocumentBlocks(text: string): {
 
 /** 编辑态的全部本地状态。 */
 function useDocumentUiState() {
-  const [editing, setEditing] = useState<TopBlock | null>(null)
+  const [editing, setEditing] = useState<BlockEditSession | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedHeading, setSelectedHeading] = useState<number | null>(null)
@@ -189,7 +193,7 @@ interface AsideMeasureArgs {
   readonly cards: readonly AsideCard[]
   readonly ranges: readonly BlockRange[]
   readonly width: number
-  readonly editing: TopBlock | null
+  readonly editing: BlockEditSession | null
   readonly setDesiredTops: Dispatch<SetStateAction<ReadonlyMap<string, number>>>
   readonly setCardHeights: Dispatch<SetStateAction<ReadonlyMap<string, number>>>
 }
@@ -276,14 +280,19 @@ function useAsideState(
 
 type AsideState = ReturnType<typeof useAsideState>
 
-/** 保存整篇新文本；失败显示中文错误并保留编辑态以便重试。 */
-function useSaveHandler(actions: DocumentActions | null, ui: DocumentUi) {
+/** 保存整篇新文本；失败显示中文错误并保留编辑态与草稿以便重试/重新载入。 */
+function useSaveHandler(
+  actions: DocumentActions | null,
+  ui: DocumentUi,
+  draftRef: MutableRefObject<string | null>,
+) {
   return (next: string, baseRevision: number): void => {
     if (actions === null) return
     ui.setSaving(true)
     ui.setError(null)
     actions.revise(baseRevision, next).then(
       () => {
+        draftRef.current = null
         ui.setSaving(false)
         ui.setEditing(null)
       },
@@ -335,26 +344,46 @@ function useRegisterHandlers(layout: DocumentLayout) {
   return { registerBlock, registerCard }
 }
 
-/** 进入/退出块编辑；已有编辑块时点别的块不切换。 */
-function useEditingHandlers(ui: DocumentUi, actions: DocumentActions | null) {
+/** 进入/退出块编辑；开始编辑时捕获保存基准、文本快照与锚点，已有编辑块时点别的块不切换。 */
+function useEditingHandlers(
+  ui: DocumentUi,
+  actions: DocumentActions | null,
+  text: string,
+  revision: number,
+  draftRef: MutableRefObject<string | null>,
+) {
   const cancelEdit = (): void => {
+    draftRef.current = null
     ui.setEditing(null)
     ui.setError(null)
   }
   const beginEdit = (block: TopBlock): void => {
-    if (ui.editing === null && actions !== null) ui.setEditing(block)
+    if (ui.editing === null && actions !== null) {
+      draftRef.current = null
+      ui.setEditing(beginBlockEdit(block, text, revision))
+    }
   }
   return { cancelEdit, beginEdit }
 }
 
 /** 工作区用到的全部回调。 */
-function useEditableHandlers(actions: DocumentActions | null, ui: DocumentUi, layout: DocumentLayout) {
+function useEditableHandlers(
+  actions: DocumentActions | null,
+  ui: DocumentUi,
+  layout: DocumentLayout,
+  text: string,
+  revision: number,
+  draftRef: MutableRefObject<string | null>,
+) {
   return {
-    save: useSaveHandler(actions, ui),
+    save: useSaveHandler(actions, ui, draftRef),
     runCardAction: useCardActionHandler(actions, ui),
     jumpToHeading: useJumpHandler(ui, layout),
     ...useRegisterHandlers(layout),
-    ...useEditingHandlers(ui, actions),
+    ...useEditingHandlers(ui, actions, text, revision, draftRef),
+    draftChanged: (draft: string): void => {
+      draftRef.current = draft
+    },
     toggleAllThreads: (): void => ui.setShowAllThreads((value) => !value),
   }
 }
@@ -371,6 +400,7 @@ interface WorkspaceState {
   readonly wide: boolean
   readonly aside: AsideState
   readonly handlers: EditableHandlers
+  readonly draft: string | null
 }
 
 interface WorkspaceProps {
@@ -379,6 +409,7 @@ interface WorkspaceProps {
   readonly showThreads: boolean
   readonly topicName: string | null
   readonly onOpenPath?: (path: string) => void
+  readonly onReload: (() => void) | null
   readonly state: WorkspaceState
 }
 
@@ -404,6 +435,7 @@ function EditableWorkspace(props: WorkspaceProps): ReactElement {
         text={state.text}
         revision={state.revision}
         editing={ui.editing}
+        draft={state.draft}
         saving={ui.saving}
         error={ui.error}
         actions={actions}
@@ -412,7 +444,9 @@ function EditableWorkspace(props: WorkspaceProps): ReactElement {
         onSave={handlers.save}
         onCancelEdit={handlers.cancelEdit}
         onBeginEdit={handlers.beginEdit}
+        onDraftChange={handlers.draftChanged}
         onRegister={handlers.registerBlock}
+        onReload={props.onReload}
         onOpenPath={props.onOpenPath}
       />
       <EditAside
@@ -448,14 +482,16 @@ export function EditableDocument({
   showThreads = true,
   topicName = null,
   onOpenPath,
+  onReload = null,
 }: EditableDocumentProps): ReactElement {
   const { text, revision } = view.item
   const { blocks, headings } = useDocumentBlocks(text)
   const ui = useDocumentUiState()
   const layout = useDocumentLayout()
+  const draftRef = useRef<string | null>(null)
   const wide = layout.width === 0 || layout.width >= WIDE_MIN_PX
   const aside = useAsideState(showThreads, view, text, revision, blocks, headings, ui, layout, wide)
-  const handlers = useEditableHandlers(actions, ui, layout)
+  const handlers = useEditableHandlers(actions, ui, layout, text, revision, draftRef)
   return (
     <EditableWorkspace
       actions={actions}
@@ -463,7 +499,8 @@ export function EditableDocument({
       showThreads={showThreads}
       topicName={topicName}
       onOpenPath={onOpenPath}
-      state={{ text, revision, blocks, headings, ui, layout, wide, aside, handlers }}
+      onReload={onReload}
+      state={{ text, revision, blocks, headings, ui, layout, wide, aside, handlers, draft: draftRef.current }}
     />
   )
 }

@@ -285,7 +285,9 @@ function resolveActionSnapshot(actionId, current) {
 
 function sendJsonError(response, status, code, message) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
-  response.end(JSON.stringify({ error: { code, message } }))
+  // The real host sends the shared PanelErrorBody envelope (`ok: false`); the
+  // panel's readPanelBody only preserves the code when the envelope matches.
+  response.end(JSON.stringify({ ok: false, error: { code, message } }))
 }
 
 /** Read-only app-panel routes, keyed by pathname. */

@@ -173,15 +173,21 @@ function FormatTools({ state, onFormat, onHeading }: ToolbarProps): ReactElement
 }
 
 export interface BlockEditorProps {
-  /** 整篇工作项文本。 */
+  /** 整篇工作项文本（编辑态传进入编辑时的快照）。 */
   readonly text: string
-  /** 当前版本号；保存时原样回给 onSave 作为 baseRevision。 */
+  /** 编辑开始时的版本号；挂载时捕获，保存时原样回给 onSave 作为 baseRevision。 */
   readonly revision: number
-  /** 要编辑的块在全文中的行范围（1 起、闭区间）。 */
+  /** 要编辑的块在全文中的行范围（1 起、闭区间）；挂载时捕获。 */
   readonly lineStart: number
   readonly lineEnd: number
   /** card：独立演示卡片样式；inline：工作项编辑态悬浮工具条 + 无撑高内联编辑。 */
   readonly variant?: 'card' | 'inline'
+  /** 块源文本；缺省从 text 与行范围取。编辑态传捕获的开始文本，作取消/脏标记的比较基准。 */
+  readonly baseSource?: string
+  /** 重新挂载时要恢复的草稿；缺省打开 baseSource。 */
+  readonly draft?: string
+  /** 每次编辑器状态变化时回报当前文档，供编辑器卸载重挂时保留草稿。 */
+  readonly onDraftChange?: (draft: string) => void
   /** 保存整篇新文本；内容没变时不会调用（等同取消）。 */
   readonly onSave: (nextText: string, baseRevision: number) => void
   readonly onCancel: () => void
@@ -319,6 +325,9 @@ interface EditorSession {
   readonly hostRef: RefObject<HTMLDivElement>
   readonly dirty: boolean
   readonly formatState: FormatState
+  readonly lineStart: number
+  readonly lineEnd: number
+  readonly revision: number
   readonly save: () => void
   readonly cancel: () => void
   readonly format: (format: MarkdownFormat) => void
@@ -331,31 +340,49 @@ interface EditorCallbacks extends Pick<EditorExtensionsOptions, 'onUpdate'> {
   readonly onFormat: (format: MarkdownFormat) => void
 }
 
-/** 把最新的 props 与 ref 变成编辑器回调，保证挂载后的重渲染不会重建编辑器。 */
+/** 编辑器挂载时捕获的保存基准与块文本；挂载后的 props 变化不改变它。 */
+interface EditorCapture {
+  readonly text: string
+  readonly revision: number
+  readonly lineStart: number
+  readonly lineEnd: number
+  readonly source: string
+}
+
+/** 把回调和 ref 变成编辑器回调，保证挂载后的重渲染不会重建编辑器或换保存基准。 */
 function editorCallbacks(
-  props: ReadyBlockEditorProps,
+  props: Pick<ReadyBlockEditorProps, 'onSave' | 'onCancel' | 'onDraftChange'>,
   refs: {
     readonly viewRef: MutableRefObject<EditorView | null>
-    readonly initialRef: MutableRefObject<string>
+    readonly captureRef: MutableRefObject<EditorCapture>
   },
   setDirty: (value: boolean) => void,
   setFormatState: (value: FormatState) => void,
 ): EditorCallbacks {
-  const { text, revision, lineStart, lineEnd, onSave, onCancel } = props
   return {
     onSave: () => {
       const view = refs.viewRef.current
       if (view === null) return
-      const outcome = saveOutcome(text, revision, lineStart, lineEnd, refs.initialRef.current, view.state.doc.toString())
-      if (outcome.kind === 'cancel') onCancel()
-      else onSave(outcome.text, outcome.baseRevision)
+      const capture = refs.captureRef.current
+      const outcome = saveOutcome(
+        capture.text,
+        capture.revision,
+        capture.lineStart,
+        capture.lineEnd,
+        capture.source,
+        view.state.doc.toString(),
+      )
+      if (outcome.kind === 'cancel') props.onCancel()
+      else props.onSave(outcome.text, outcome.baseRevision)
     },
-    onCancel,
+    onCancel: props.onCancel,
     onFormat: (format) => applyFormatToView(refs.viewRef.current, format),
     onUpdate: (update) => {
       if (!update.docChanged && !update.selectionSet) return
+      const doc = update.state.doc.toString()
+      props.onDraftChange?.(doc)
       const { from, to } = update.state.selection.main
-      const snapshot = formatSnapshot(refs.initialRef.current, update.state.doc.toString(), from, to)
+      const snapshot = formatSnapshot(refs.captureRef.current.source, doc, from, to)
       setFormatState(snapshot.formatState)
       setDirty(snapshot.dirty)
     },
@@ -406,16 +433,27 @@ function useEditorSession(props: ReadyBlockEditorProps): EditorSession {
   const { vendor, variant } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
-  const initialRef = useRef(blockSource(props.text, props.lineStart, props.lineEnd))
-  const [dirty, setDirty] = useState(false)
-  const [formatState, setFormatState] = useState<FormatState>(() => initialFormatState(initialRef.current))
+  const captureRef = useRef<EditorCapture>({
+    text: props.text,
+    revision: props.revision,
+    lineStart: props.lineStart,
+    lineEnd: props.lineEnd,
+    source: props.baseSource ?? blockSource(props.text, props.lineStart, props.lineEnd),
+  })
+  const initialDraftRef = useRef(props.draft ?? captureRef.current.source)
+  const [dirty, setDirty] = useState(initialDraftRef.current !== captureRef.current.source)
+  const [formatState, setFormatState] = useState<FormatState>(() => initialFormatState(initialDraftRef.current))
   const callbacks = useRef<EditorCallbacks>(NO_CALLBACKS)
-  callbacks.current = editorCallbacks(props, { viewRef, initialRef }, setDirty, setFormatState)
-  useEditorInstance(vendor, variant, initialRef.current, hostRef, viewRef, callbacks)
+  callbacks.current = editorCallbacks(props, { viewRef, captureRef }, setDirty, setFormatState)
+  useEditorInstance(vendor, variant, initialDraftRef.current, hostRef, viewRef, callbacks)
+  const capture = captureRef.current
   return {
     hostRef,
     dirty,
     formatState,
+    lineStart: capture.lineStart,
+    lineEnd: capture.lineEnd,
+    revision: capture.revision,
     save: () => callbacks.current.onSave(),
     cancel: () => callbacks.current.onCancel(),
     format: (format) => applyFormatToView(viewRef.current, format),
@@ -432,9 +470,9 @@ function ReadyBlockEditor(props: ReadyBlockEditorProps): ReactElement {
     hostRef: editor.hostRef,
     tools,
     dirty: editor.dirty,
-    lineStart: props.lineStart,
-    lineEnd: props.lineEnd,
-    revision: props.revision,
+    lineStart: editor.lineStart,
+    lineEnd: editor.lineEnd,
+    revision: editor.revision,
     onSave: editor.save,
     onCancel: editor.cancel,
   }

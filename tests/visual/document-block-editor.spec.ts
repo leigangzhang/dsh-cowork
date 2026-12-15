@@ -31,10 +31,10 @@ async function openApp(
   await expect(page.getByTestId('editable-document')).toBeVisible()
 }
 
-/** Click the block at line 3 and wait for the lazily loaded CodeMirror editor. */
-async function openBlock(page: Page): Promise<void> {
-  await page.getByTestId('edit-block-3').click()
-  await expect(page.getByTestId('block-editor')).toHaveAttribute('data-line-start', '3')
+/** Click one block and wait for the lazily loaded CodeMirror editor. */
+async function openBlock(page: Page, line = 3): Promise<void> {
+  await page.getByTestId(`edit-block-${line}`).click()
+  await expect(page.getByTestId('block-editor')).toHaveAttribute('data-line-start', String(line))
   await expect(page.getByTestId('block-editor-input')).toBeVisible()
 }
 
@@ -69,6 +69,69 @@ test('块内编辑：Escape 取消不改，同一时刻只有一个块编辑器'
   await expect(page.getByTestId('document-revision')).toHaveText('r1')
   await expect(page.getByText('不应保存')).toHaveCount(0)
   await expect(page.getByTestId('edit-block-3')).toContainText('列表视图把 Feature 分组')
+})
+
+test('编辑中接受建议后再保存：提示版本冲突，保留草稿且不覆盖已接受的内容', async ({ page }) => {
+  await openApp(page, { session: 'session-visual-plan-doc-block-stale' })
+  await openBlock(page)
+  const input = page.getByTestId('block-editor-input')
+  await input.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.type('草稿：')
+
+  // 宽编辑栏接受同一块里的建议：视图重读，文档版本 r1 → r2。
+  await page.getByTestId('edit-suggestion-card-SG1').getByRole('button', { name: '接受' }).click()
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
+  // 保存基准仍是进入编辑时的 r1，不随视图重读走到 r2。
+  await expect(page.getByTestId('block-editor')).toHaveAttribute('data-revision', '1')
+
+  await page.getByTestId('block-save').click()
+  const active = page.getByTestId('edit-block-active')
+  await expect(active.getByRole('alert')).toContainText('文档已被改动')
+  await expect(active.getByTestId('block-editor-input')).toContainText('草稿：')
+  await expect(page.getByTestId('edit-reload')).toBeVisible()
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
+
+  await page.getByTestId('edit-reload').click()
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
+  await expect(active.getByTestId('block-editor-input')).toContainText('草稿：')
+
+  await page.getByTestId('block-cancel').click()
+  await expect(page.getByTestId('edit-block-active')).toHaveCount(0)
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
+  // 接受建议写入的内容仍在，旧草稿没有覆盖它。
+  await expect(page.getByTestId('edit-block-3')).toContainText('让用户一眼看清任务在跑还是在等依赖')
+  await expect(page.getByTestId('edit-block-3')).not.toContainText('草稿：')
+})
+
+test('编辑中视图重读改变行号范围：编辑器不消失，草稿保留并提示原锚点已移动', async ({ page }) => {
+  await openApp(page, { session: 'session-visual-plan-doc-block-moved' })
+  await openBlock(page, 20)
+  const input = page.getByTestId('block-editor-input')
+  await input.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.type('草稿：')
+
+  // SG3 在文档前部插入一段，后面的块整体后移两行：原第 20 行标题变成第 22 行。
+  await page.getByTestId('edit-suggestion-card-SG3').getByRole('button', { name: '接受' }).click()
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
+  await expect(page.getByTestId('edit-block-22')).toContainText('列与口径')
+
+  const detached = page.getByTestId('edit-block-detached')
+  await expect(detached).toBeVisible()
+  await expect(detached).toContainText('原编辑块（第 20–20 行）已不在此位置')
+  await expect(detached.getByTestId('block-editor-input')).toContainText('草稿：')
+  await expect(page.getByTestId('block-editor')).toHaveAttribute('data-revision', '1')
+
+  await page.getByTestId('block-save').click()
+  await expect(detached.getByRole('alert')).toContainText('文档已被改动')
+  await expect(detached.getByTestId('block-editor-input')).toContainText('草稿：')
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
+
+  await page.getByTestId('block-cancel').click()
+  await expect(page.getByTestId('edit-block-detached')).toHaveCount(0)
+  await expect(page.getByTestId('edit-block-15')).toContainText('列表视图的计数全部来自同一次投影。')
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
 })
 
 test('段落样式下拉改标题级别，按钮按当前格式亮起', async ({ page }) => {

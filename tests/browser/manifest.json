@@ -422,7 +422,7 @@
         "J-DOC",
         "J-PANEL"
       ],
-      "summary": "With superAgent on the work-items tab lists the seeded documents by stage with counts and subtitles, filters and searches them, opens the markdown viewer (read/source modes, thread toggle, outline, back), shows the diagram placeholder, recovers from failed document and studio reads, opens W1 through the plan list openDocument seam, and moves a confirmed document into 已完成.",
+      "summary": "With superAgent on the work-items tab lists the seeded documents by stage with counts and subtitles, filters and searches them, opens the markdown viewer (read/source modes, thread toggle, outline, back), follows an artifact link inside the viewer to its work item without page navigation, shows the diagram placeholder, recovers from failed document and studio reads, opens W1 through the plan list openDocument seam, and moves a confirmed document into 已完成.",
       "covers": [
         "superagent:on",
         "document:list",
@@ -430,6 +430,7 @@
         "document:tab",
         "document:source",
         "document:diagram-placeholder",
+        "document:artifact-link",
         "open-document",
         "document:error-retry",
         "route:/api/cowork/studio GET",

@@ -1,7 +1,7 @@
 /**
  * 右侧栏「工作项」标签的列表：阶段筛选、标题搜索、按阶段分组与已完成折叠。
  *
- * 数据来自 `useDocumentList(sessionId)`（studio 的 document 目标 → 各文档视图），
+ * 数据来自面板层传入的 `DocumentListHandle`（`useDocumentList(sessionId)`：studio 的 document 目标 → 各文档视图），
  * 阶段由 `document-model.ts#summarizeDocuments` 算，任务标题与状态取自计划页
  * 快照的 `tasks`。点击一行只把 documentId 交给调用方，查看器由同一个标签
  * 的 `DocumentPanel` 打开；本组件不持有标签，因此不再标记 `data-open`。
@@ -13,7 +13,7 @@ import { Button } from '../ui/button.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
 import { Input } from '../ui/field.tsx'
 import { documentErrorText } from './document-actions.ts'
-import { useDocumentList } from './document-hooks.tsx'
+import type { DocumentListHandle } from './document-hooks.tsx'
 import {
   countStages,
   documentSubtitle,
@@ -30,7 +30,7 @@ import {
 const EMPTY_TEXT = '还没有工作项。主题产出文档、图表或画布后，会出现在这里。'
 
 export interface DocumentListProps {
-  readonly sessionId: string
+  readonly list: DocumentListHandle
   readonly tasks: readonly Task[]
   readonly onOpen: (documentId: string) => void
 }
@@ -335,8 +335,8 @@ function DocumentListBody({ summaries, onOpen }: {
   )
 }
 
-export function DocumentList({ sessionId, tasks, onOpen }: DocumentListProps): ReactElement {
-  const { views, error, reload } = useDocumentList(sessionId)
+export function DocumentList({ list, tasks, onOpen }: DocumentListProps): ReactElement {
+  const { views, error, reload } = list
   const summaries = useSummaries(views, tasks)
   if (error !== null) return <DocumentListError error={error} onRetry={reload} />
   if (views === null) return <DocumentListLoading />

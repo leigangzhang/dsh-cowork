@@ -9,7 +9,6 @@
  */
 import { useRef, useState, type ChangeEvent, type ClipboardEvent, type ReactElement } from 'react'
 import {
-  COMMENT_ATTACHMENT_MAX_COUNT,
   type CommentAttachment,
   type CommentAttachmentInput,
 } from '../../protocol/index.ts'
@@ -47,21 +46,37 @@ export function useAttachments(upload: UploadAttachment | null): PendingAttachme
   const [list, setList] = useState<readonly CommentAttachmentInput[]>([])
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The list state lags a pick by a render; the refs hold the synchronous room
+  // accounting so a second pick while an upload is in flight cannot exceed the cap.
+  const listRef = useRef<readonly CommentAttachmentInput[]>([])
+  const inFlightRef = useRef(0)
+
+  const replaceList = (next: readonly CommentAttachmentInput[]): void => {
+    listRef.current = next
+    setList(next)
+  }
 
   const add = (files: readonly File[]): void => {
     if (upload === null || files.length === 0) return
-    const { accepted, error: invalid } = validateAttachmentFiles(files, list.length)
+    const { accepted, error: invalid } = validateAttachmentFiles(
+      files,
+      listRef.current.length,
+      inFlightRef.current,
+    )
     setError(invalid)
     if (accepted.length === 0) return
+    inFlightRef.current += accepted.length
     setReading(true)
     void uploadInOrder(upload, accepted).then(
       (uploaded) => {
-        setList((current) => [...current, ...uploaded].slice(0, COMMENT_ATTACHMENT_MAX_COUNT))
-        setReading(false)
+        inFlightRef.current -= accepted.length
+        replaceList([...listRef.current, ...uploaded])
+        if (inFlightRef.current === 0) setReading(false)
       },
       (reason: unknown) => {
+        inFlightRef.current -= accepted.length
         setError(documentErrorText(reason))
-        setReading(false)
+        if (inFlightRef.current === 0) setReading(false)
       },
     )
   }
@@ -71,9 +86,9 @@ export function useAttachments(upload: UploadAttachment | null): PendingAttachme
     reading,
     error,
     add,
-    remove: (index) => setList((current) => current.filter((_, at) => at !== index)),
+    remove: (index) => replaceList(listRef.current.filter((_, at) => at !== index)),
     clear: () => {
-      setList([])
+      replaceList([])
       setError(null)
     },
     onPaste: (event) => {

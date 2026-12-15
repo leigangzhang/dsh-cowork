@@ -101,6 +101,22 @@ async function scenarioViewer(page) {
   await page.getByTestId('document-list').waitFor()
 }
 
+async function scenarioArtifactLink(page) {
+  await openDocumentViewer(page, 'W1')
+  const link = page.locator('a.cwl-md-artifact-link')
+  assert.equal(await link.count(), 1)
+  assert.equal(await link.getAttribute('href'), 'docs/p6-runtime-flow.mmd')
+  const before = page.url()
+  await link.click()
+  // The link opens the target work item inside the viewer; the page itself must not navigate.
+  await page.getByTestId('document-unsupported').waitFor({ timeout: 15_000 })
+  assert.equal(page.url(), before)
+  assert.equal(await page.getByTestId('document-tab').getAttribute('data-mode'), 'diagram')
+  assert.equal(await page.getByTestId('document-path').innerText(), 'docs/p6-runtime-flow.mmd')
+  await page.getByTestId('document-back').click()
+  await page.getByTestId('document-list').waitFor({ timeout: 15_000 })
+}
+
 async function scenarioDiagram(page) {
   await openDocumentViewer(page, 'W2')
   assert.equal(await page.getByTestId('document-tab').getAttribute('data-mode'), 'diagram')
@@ -112,7 +128,7 @@ async function scenarioDiagram(page) {
 }
 
 async function scenarioErrors(page) {
-  // 先重新挂载一次列表，等初始读取与 SSE hello 触发的第二次 studio 读取都结束，
+  // 先进入一次查看器再返回，等返回触发的列表重读结束，
   // 这样后面的 W1 失败路由只会命中查看器的读取。
   await openDocumentViewer(page, 'W1')
   await page.getByTestId('annotated-document').waitFor({ timeout: 15_000 })
@@ -124,16 +140,34 @@ async function scenarioErrors(page) {
       return false
     }
   }
-  const firstStudio = page.waitForResponse(isStudio, { timeout: 15_000 })
-  const secondStudio = page.waitForResponse(isStudio, { timeout: 15_000 })
+  const isView = (documentId) => (response) => {
+    try {
+      return new URL(response.url()).pathname === `/api/cowork/documents/${documentId}`
+        && response.request().method() === 'GET'
+    } catch {
+      return false
+    }
+  }
+  const reloaded = [
+    page.waitForResponse(isStudio, { timeout: 15_000 }),
+    ...['W1', 'W2', 'W3', 'doc-decision-browser', 'doc-old-browser']
+      .map((id) => page.waitForResponse(isView(id), { timeout: 15_000 })),
+  ]
   await page.getByTestId('document-back').click()
-  await Promise.all([firstStudio, secondStudio])
+  await Promise.all(reloaded)
   await page.getByTestId('document-list').waitFor({ timeout: 15_000 })
 
   // 查看器加载失败：错误条中文，重试后加载成功。
+  // The panel's list hook stays mounted behind the viewer and also reads W1;
+  // fail only the read that arrives while the viewer surface is mounted so a
+  // background list reload cannot turn the list into an error page under the click.
   let failViewer = true
   await page.route('**/api/cowork/documents/W1*', async (route) => {
     if (!failViewer) return route.continue()
+    const viewerMounted = await page.evaluate(() => (
+      document.querySelector('[data-testid="document-viewer-state"], [data-testid="document-tab"]') !== null
+    ))
+    if (!viewerMounted) return route.continue()
     await route.fulfill({
       status: 500,
       contentType: 'application/json',
@@ -237,6 +271,7 @@ async function scenarioEmptyList(page) {
 export async function runDocumentPanel(page, fixtures) {
   await check('the work-items tab groups the seeded documents by stage with counts and subtitles', () => scenarioList(page, fixtures))
   await check('the markdown viewer reads, switches modes, toggles threads and returns to the list', () => scenarioViewer(page))
+  await check('clicking an artifact link opens the target work item without leaving the viewer', () => scenarioArtifactLink(page))
   await check('a diagram work item shows the unsupported placeholder and returns to the list', () => scenarioDiagram(page))
   await check('failed document and studio reads show the Chinese error and retry into the loaded surface', () => scenarioErrors(page))
   await check('the plan list open-document entry switches to the work-items tab and opens W1', () => scenarioOpenFromPlan(page))

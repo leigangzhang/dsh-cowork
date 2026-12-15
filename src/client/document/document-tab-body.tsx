@@ -58,6 +58,7 @@ function EditBody({ settings, state }: {
       showThreads={state.showThreads}
       topicName={settings.topicName}
       onOpenPath={settings.onOpenPath}
+      onReload={settings.onReload}
     />
   )
 }

@@ -90,3 +90,26 @@ test('ensureDocumentStyles mounts all four sheets in dependency order, once', ()
     delete globalThis.document
   }
 })
+
+test('document list shared classes are scoped to .cwl-wil so activity keeps its base look', () => {
+  const document = fakeDocument()
+  globalThis.document = document
+  let css = ''
+  try {
+    ensureDocumentListStyles()
+    css = document.children[0].textContent
+  } finally {
+    delete globalThis.document
+  }
+  const shared = ['cwl-wil-done', 'cwl-wil-none', 'cwl-wil-foot', 'cwl-wil-done-text', 'cwl-wil-done-chevron']
+  for (const name of shared) {
+    const selectors = css.split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('.') && line.includes(`.${name}`))
+    assert.ok(selectors.length > 0, `${name} has rules`)
+    for (const selector of selectors) {
+      // Every selector touching a shared class starts with the document list root.
+      assert.ok(selector.startsWith('.cwl-wil .'), selector)
+    }
+  }
+})

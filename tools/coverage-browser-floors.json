@@ -98,8 +98,8 @@
       "functionCoverage": 91.11
     },
     "src/client/document/editable-paper.tsx": {
-      "lineCoverage": 100,
-      "functionCoverage": 92.31
+      "lineCoverage": 85.19,
+      "functionCoverage": 86.67
     },
     "src/client/document/markdown-text.tsx": {
       "lineCoverage": 97.29,

@@ -291,30 +291,39 @@
     },
     {
       "file": "src/client/document/editable-paper.tsx",
-      "key": "functionCoverage",
-      "floor": 92.31,
+      "key": "lineCoverage",
+      "floor": 85.19,
       "kind": "host-boundary",
-      "scope": "wide edit TOC jump handler",
-      "reason": "EditToc’s jump button only mounts at ≥1080px while the host sidebar stays 647px, so the TOC jump handler function stays unexecuted; paper, block and mermaid paths are covered.",
-      "exitWhen": "drive the wide edit layout or a wide host sidebar, then re-measure."
+      "scope": "detached-block conflict view and its reload path",
+      "reason": "The stale_revision conflict view (DetachedBlock and the EditPaper detached branch) only renders when a concurrent writer or a wide-layout suggestion acceptance changes the document while a block editor is open; the real-host 647px sidebar cannot accept a suggestion mid-edit or produce a second writer, so the component visual spec `document-block-editor.spec.ts` covers these lines and the browser lane does not.",
+      "exitWhen": "add a real-host browser scenario that triggers a concurrent revise or an accepted suggestion while a block editor is open, then re-measure and raise the floor."
+    },
+    {
+      "file": "src/client/document/editable-paper.tsx",
+      "key": "functionCoverage",
+      "floor": 86.67,
+      "kind": "host-boundary",
+      "scope": "wide edit TOC jump handler and the detached-block components",
+      "reason": "EditToc’s jump button only mounts at ≥1080px while the host sidebar stays 647px, and the detached-block conflict components only mount on a concurrent revise or wide-layout suggestion acceptance; the visual spec `document-block-editor.spec.ts` covers both flows, while the host lane cannot reach them.",
+      "exitWhen": "drive the wide edit layout and a concurrent-revise flow in the host lane, then re-measure and raise the floor."
     },
     {
       "file": "src/client/document/markdown-text.tsx",
       "key": "lineCoverage",
       "floor": 97.29,
       "kind": "host-boundary",
-      "scope": "artifact-link onClick handler and taskFromString branch",
-      "reason": "DocumentPanel never passes onOpenPath to DocumentTab so the artifact-link onClick handler is never created; the seeded task-list tokens parse through the paragraph branch, leaving taskFromString unexecuted.",
-      "exitWhen": "wire onOpenPath in the panel journey and add a task item token shape that yields a bare string child, then re-measure."
+      "scope": "taskFromString branch in seeded task-list tokens",
+      "reason": "DocumentPanel now passes onOpenPath through the shared document list views, and the document-panel browser scenario clicks the seeded artifact link, covering the artifact-link onClick handler; the seeded task-list tokens still parse through the paragraph branch, leaving taskFromString unexecuted.",
+      "exitWhen": "add a task item token shape that yields a bare string child in the browser fixture, then re-measure."
     },
     {
       "file": "src/client/document/markdown-text.tsx",
       "key": "functionCoverage",
       "floor": 88.14,
       "kind": "host-boundary",
-      "scope": "artifact-link onClick handler and taskFromString branch",
-      "reason": "DocumentPanel never passes onOpenPath to DocumentTab so the artifact-link onClick handler is never created; the seeded task-list tokens parse through the paragraph branch, leaving taskFromString unexecuted.",
-      "exitWhen": "wire onOpenPath in the panel journey and add a task item token shape that yields a bare string child, then re-measure."
+      "scope": "taskFromString branch in seeded task-list tokens",
+      "reason": "DocumentPanel now passes onOpenPath through the shared document list views, and the document-panel browser scenario clicks the seeded artifact link, covering the artifact-link onClick handler; the seeded task-list tokens still parse through the paragraph branch, leaving taskFromString unexecuted.",
+      "exitWhen": "add a task item token shape that yields a bare string child in the browser fixture, then re-measure."
     }
   ]
 }

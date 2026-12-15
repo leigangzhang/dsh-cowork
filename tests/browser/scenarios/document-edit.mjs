@@ -7,23 +7,47 @@
 import assert from 'node:assert/strict'
 import { check } from '../support/checks.mjs'
 import {
-  annotationLayout,
-  documentRunState,
+  activateAnnotation,
+  currentRevision,
   normalizedText,
   openDocumentViewer,
-  revealResolved,
-  testText,
+  rememberNewThreadCard,
+  selectText,
+  startDocumentSession,
   waitForRevision,
 } from './document-shared.mjs'
 
 const FORMATS = ['bold', 'italic', 'strike', 'code', 'link', 'bullet', 'ordered', 'task', 'quote', 'image', 'codeblock', 'table', 'divider']
 
-async function openEditMode(page) {
-  await openDocumentViewer(page, 'W1')
+async function enterEditMode(page) {
   await page.getByTestId('document-mode-edit').click()
   await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
   assert.equal(await page.getByTestId('document-tab').getAttribute('data-mode'), 'edit')
   await page.getByTestId('editable-document').waitFor({ timeout: 15_000 })
+}
+
+async function openEditMode(page) {
+  await openDocumentViewer(page, 'W1')
+  await enterEditMode(page)
+}
+
+/** Create this journey's own attachment thread on the edited paragraph and return its id. */
+async function createAttachmentThread(page) {
+  await selectText(page, '列表视图把 Feature 分组')
+  await page.getByTestId('selection-toolbar').waitFor()
+  await page.getByTestId('selection-comment').click()
+  await page.getByTestId('annotation-draft').waitFor()
+  await page.getByTestId('annotation-draft-input').fill('编辑后位置应更新')
+  await page.getByTestId('annotation-draft-file').setInputFiles({
+    name: '数据.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('a,b\n', 'utf8'),
+  })
+  await page.getByTestId('annotation-draft-pending').waitFor({ timeout: 10_000 })
+  await page.getByTestId('annotation-draft-save').click()
+  await page.getByTestId('annotation-draft').waitFor({ state: 'detached', timeout: 15_000 })
+  const { id } = await rememberNewThreadCard(page, '编辑后位置应更新')
+  return id
 }
 
 async function openBlock(page, line) {
@@ -86,7 +110,7 @@ async function scenarioEditDrawer(page) {
 
 async function scenarioToolbarAndCancel(page) {
   await openEditMode(page)
-  assert.equal(await testText(page, 'document-revision'), 'r3')
+  const revision = await currentRevision(page)
   await openBlock(page, 3)
 
   // 已有编辑器时点别的块不会开第二个。
@@ -110,12 +134,16 @@ async function scenarioToolbarAndCancel(page) {
 
   await page.getByTestId('block-cancel').click()
   await page.getByTestId('block-editor').waitFor({ state: 'detached', timeout: 5_000 })
-  assert.equal(await testText(page, 'document-revision'), 'r3')
+  assert.equal(await currentRevision(page), revision)
   assert.equal(await page.getByTestId('edit-block-3').locator('h3').count(), 0)
 }
 
 async function scenarioCancelAndSave(page) {
-  await openEditMode(page)
+  await openDocumentViewer(page, 'W1')
+  await page.getByTestId('annotated-document').waitFor({ timeout: 15_000 })
+  const threadId = await createAttachmentThread(page)
+  await enterEditMode(page)
+  const revision = await currentRevision(page)
   // 块也可以用键盘 Enter 进入编辑。
   await page.getByTestId('edit-block-3').focus()
   await page.keyboard.press('Enter')
@@ -127,7 +155,7 @@ async function scenarioCancelAndSave(page) {
   await page.getByTestId('block-editor-dirty').waitFor({ timeout: 5_000 })
   await page.keyboard.press('Escape')
   await page.getByTestId('block-editor').waitFor({ state: 'detached', timeout: 5_000 })
-  assert.equal(await testText(page, 'document-revision'), 'r3')
+  assert.equal(await currentRevision(page), revision)
   assert.equal(await page.getByText('不应保存').count(), 0)
 
   await openBlock(page, 3)
@@ -150,27 +178,23 @@ async function scenarioCancelAndSave(page) {
   const saveError = page.getByTestId('edit-block-active').locator('[role="alert"]')
   await saveError.waitFor({ timeout: 15_000 })
   assert.match(await normalizedText(saveError), /服务器内部错误/)
-  assert.equal(await testText(page, 'document-revision'), 'r3')
+  assert.equal(await currentRevision(page), revision)
   await page.unroute('**/api/cowork/documents/W1/revise')
   await page.getByTestId('block-editor-input').click()
   await page.keyboard.press('ControlOrMeta+Enter')
   await page.getByTestId('edit-block-active').waitFor({ state: 'detached', timeout: 15_000 })
-  await waitForRevision(page, 'r4')
+  await waitForRevision(page, `r${revision + 1}`)
   assert.match(await page.getByTestId('edit-block-3').innerText(), /注意：列表视图把 Feature 分组/)
 
   await page.getByTestId('document-mode-read').click()
   await page.getByTestId('annotated-document').waitFor({ timeout: 15_000 })
-  const threadId = documentRunState.newThreadId
-  assert.ok(threadId !== null, 'the attachment thread id was not remembered')
-  assert.ok(['gutter', 'rail'].includes(await annotationLayout(page)))
-  await revealResolved(page)
-  const card = page.getByTestId(`annotation-card-${threadId}`)
-  await card.waitFor({ timeout: 15_000 })
+  const card = await activateAnnotation(page, threadId)
   await card.getByTestId(`annotation-moved-${threadId}`).waitFor({ timeout: 15_000 })
   await card.locator('a[download="数据.csv"]').waitFor()
 }
 
-export async function runDocumentEdit(page) {
+export async function runDocumentEdit(page, fixtures) {
+  await startDocumentSession(page, fixtures)
   await check('the edit-mode thread drawer replies with an attachment and resolves the thread', () => scenarioEditDrawer(page))
   await check('the edit toolbar loads CodeMirror, keeps one editor, applies formats and cancels', () => scenarioToolbarAndCancel(page))
   await check('Escape cancels a dirty block and Mod-Enter saves it, bumping the revision and relocating the thread', () => scenarioCancelAndSave(page))

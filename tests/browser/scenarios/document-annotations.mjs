@@ -20,6 +20,7 @@ import {
   rememberNewThreadCard,
   revealResolved,
   selectText,
+  startDocumentSession,
   testText,
   waitForRevision,
   waitForSuggestions,
@@ -277,7 +278,8 @@ async function scenarioSuggestions(page) {
   assert.equal(await testText(page, 'document-revision'), 'r3')
 }
 
-export async function runDocumentAnnotations(page) {
+export async function runDocumentAnnotations(page, fixtures) {
+  await startDocumentSession(page, fixtures)
   await check('seeded thread cards, suggestions and the image attachment render beside the body', () => scenarioSeeded(page))
   await check('source mode opens the thread drawer with the pending suggestion note', () => scenarioSourceDrawer(page))
   await check('a failed reply keeps the input with a Chinese error and retries; asking the topic records it', () => scenarioReplyErrorAndAsk(page))

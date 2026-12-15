@@ -83,6 +83,32 @@ test('validateAttachmentFiles reports unsupported names and oversized files', ()
   assert.equal(mixed.error, UNSUPPORTED_ATTACHMENT_TEXT)
 })
 
+test('validateAttachmentFiles counts in-flight uploads against the six-file cap', () => {
+  const pick = ['a.txt', 'b.txt', 'c.txt', 'd.txt'].map((name) => fileOf(name))
+  // 第一次 3 个还在上传（未进 list）时再选 4 个：只剩 3 个名额，第 4 个被拒并提示上限。
+  const whileThreeInFlight = validateAttachmentFiles(pick, 0, 3)
+  assert.deepEqual(whileThreeInFlight.accepted.map((file) => file.name), ['a.txt', 'b.txt', 'c.txt'])
+  assert.equal(whileThreeInFlight.error, TOO_MANY_ATTACHMENTS_TEXT)
+
+  const fitsExactly = validateAttachmentFiles(pick.slice(0, 3), 0, 3)
+  assert.equal(fitsExactly.accepted.length, 3)
+  assert.equal(fitsExactly.error, null)
+
+  const allRoomTaken = validateAttachmentFiles(pick, 0, COMMENT_ATTACHMENT_MAX_COUNT)
+  assert.deepEqual(allRoomTaken.accepted, [])
+  assert.equal(allRoomTaken.error, TOO_MANY_ATTACHMENTS_TEXT)
+
+  // 已上传 2 个 + 在途 3 个 = 5，只再收 1 个。
+  const oneLeft = validateAttachmentFiles(pick, 2, 3)
+  assert.deepEqual(oneLeft.accepted.map((file) => file.name), ['a.txt'])
+  assert.equal(oneLeft.error, TOO_MANY_ATTACHMENTS_TEXT)
+
+  // 在途数量不影响单个文件的类型/2 MB 校验。
+  const big = validateAttachmentFiles([fileOf('big.txt', COMMENT_ATTACHMENT_MAX_BYTES + 1)], 0, 3)
+  assert.deepEqual(big.accepted, [])
+  assert.equal(big.error, UNSUPPORTED_ATTACHMENT_TEXT)
+})
+
 test('validateAttachmentFiles reports and trims when the room is exhausted', () => {
   const a = fileOf('a.txt')
   const b = fileOf('b.txt')

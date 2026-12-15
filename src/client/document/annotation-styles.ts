@@ -389,6 +389,9 @@ textarea.cwl-comment-input.cwl-input, textarea.cwl-comment-input.cwl-diagram-rep
 .cwl-edit-block:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 2px; }
 .cwl-edit-block[data-disabled] { cursor: default; }
 .cwl-edit-block-active { margin: 0 0 4px; }
+.cwl-edit-block-detached { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--cwk-warn); }
+.cwl-edit-detached-note { margin: 0 0 6px; color: var(--cwk-warn); font-size: 12px; }
+.cwl-edit-error { display: flex; align-items: center; gap: 8px; }
 .cwl-edit-block-mermaid { margin: 0; }
 .cwl-edit-block-mermaid + .cwl-edit-block .cwl-md > p { margin-top: 10px; }
 .cwl-edit-mermaid {

@@ -56,6 +56,7 @@ test('documentTabSettings: 未给的 props 用默认值', () => {
   assert.equal(settings.utcOffsetMinutes, 0)
   assert.equal(settings.initialMode, 'read')
   assert.equal(settings.onOpenPath, undefined)
+  assert.equal(settings.onReload, undefined)
 })
 
 test('documentTabSettings: 已给的 props 原样保留', () => {
@@ -63,6 +64,7 @@ test('documentTabSettings: 已给的 props 原样保留', () => {
   const task = { taskId: 'T4', title: '列表视图' }
   const onBack = () => {}
   const onOpenPath = () => {}
+  const onReload = () => {}
   const settings = documentTabSettings({
     view: view(),
     actions,
@@ -74,6 +76,7 @@ test('documentTabSettings: 已给的 props 原样保留', () => {
     utcOffsetMinutes: 480,
     initialMode: 'edit',
     onOpenPath,
+    onReload,
   })
   assert.equal(settings.actions, actions)
   assert.equal(settings.task, task)
@@ -84,6 +87,7 @@ test('documentTabSettings: 已给的 props 原样保留', () => {
   assert.equal(settings.utcOffsetMinutes, 480)
   assert.equal(settings.initialMode, 'edit')
   assert.equal(settings.onOpenPath, onOpenPath)
+  assert.equal(settings.onReload, onReload)
 })
 
 test('文档种类：只有 markdown 支持三态；diagram / canvas 走占位', () => {
