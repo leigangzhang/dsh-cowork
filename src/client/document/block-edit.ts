@@ -231,29 +231,56 @@ function adjustColumn(oldLine: string, newLine: string, column: number): number 
   return Math.min(column <= indent ? column : Math.max(indent, column + delta), newLine.length)
 }
 
-function applyBlock(source: string, selection: EditorSelection, format: BlockFormat): FormatResult {
-  const lines = source.split('\n')
-  const { fromLine, toLine, fromColumn, toColumn } = selectionLineColumns(source, lines, selection)
-
-  const selectedIndexes: number[] = []
+/** 选区覆盖范围内的非空行索引；空行不参与块级格式的加与去。 */
+function selectedLineIndexes(lines: readonly string[], fromLine: number, toLine: number): number[] {
+  const indexes: number[] = []
   for (let index = fromLine; index <= toLine; index++) {
-    if ((lines[index] ?? '').trim() !== '') selectedIndexes.push(index)
+    if ((lines[index] ?? '').trim() !== '') indexes.push(index)
   }
-  if (selectedIndexes.length === 0) return { source, selection }
+  return indexes
+}
 
-  const allFormatted = selectedIndexes.every((index) => BLOCK_PATTERNS[format].test(lines[index] ?? ''))
-  const nextLines = allFormatted
-    ? removeBlockPrefixes(lines, selectedIndexes, format)
-    : addBlockPrefixes(lines, selectedIndexes, format)
+function allLinesFormatted(lines: readonly string[], indexes: readonly number[], format: BlockFormat): boolean {
+  return indexes.every((index) => BLOCK_PATTERNS[format].test(lines[index] ?? ''))
+}
 
+/** 所选行都已有该格式则去掉，否则统一套上（有序列表按选中顺序编号）。 */
+function toggleBlockPrefixes(lines: readonly string[], indexes: readonly number[], format: BlockFormat): string[] {
+  return allLinesFormatted(lines, indexes, format)
+    ? removeBlockPrefixes(lines, indexes, format)
+    : addBlockPrefixes(lines, indexes, format)
+}
+
+function movedLineOffset(
+  lines: readonly string[],
+  nextLines: readonly string[],
+  line: number,
+  column: number,
+  lineStart: number,
+): number {
+  return lineStart + adjustColumn(lines[line] ?? '', nextLines[line] ?? '', column)
+}
+
+/** 行前缀变化后，把选区两端换算到新源码里的偏移。 */
+function blockSelection(
+  lines: readonly string[],
+  nextLines: readonly string[],
+  columns: LineColumns,
+): EditorSelection {
   const nextStarts = lineStarts(nextLines)
   return {
-    source: nextLines.join('\n'),
-    selection: {
-      from: nextStarts[fromLine] + adjustColumn(lines[fromLine] ?? '', nextLines[fromLine] ?? '', fromColumn),
-      to: nextStarts[toLine] + adjustColumn(lines[toLine] ?? '', nextLines[toLine] ?? '', toColumn),
-    },
+    from: movedLineOffset(lines, nextLines, columns.fromLine, columns.fromColumn, nextStarts[columns.fromLine]),
+    to: movedLineOffset(lines, nextLines, columns.toLine, columns.toColumn, nextStarts[columns.toLine]),
   }
+}
+
+function applyBlock(source: string, selection: EditorSelection, format: BlockFormat): FormatResult {
+  const lines = source.split('\n')
+  const columns = selectionLineColumns(source, lines, selection)
+  const indexes = selectedLineIndexes(lines, columns.fromLine, columns.toLine)
+  if (indexes.length === 0) return { source, selection }
+  const nextLines = toggleBlockPrefixes(lines, indexes, format)
+  return { source: nextLines.join('\n'), selection: blockSelection(lines, nextLines, columns) }
 }
 
 /** 插入点所在行的行尾偏移（行尾没有换行时就是全文末尾）。 */

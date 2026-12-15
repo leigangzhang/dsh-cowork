@@ -91,18 +91,34 @@ async function uploadAttachment(
   return parseUploadedAttachment(body, path)
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== ''
+}
+
+function isNonNegativeSize(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function isAttachmentTextField(value: Record<string, unknown>): value is Record<string, unknown> & {
+  readonly name: string
+  readonly mediaType: string
+  readonly url: string
+} {
+  return isNonEmptyString(value.name) && isNonEmptyString(value.mediaType) && isNonEmptyString(value.url)
+}
+
+/** The uploaded reference, or `undefined` when any field the route promises is missing. */
+function readAttachment(value: unknown): CommentAttachmentInput | undefined {
+  if (!isRecord(value)) return undefined
+  if (!isAttachmentTextField(value)) return undefined
+  if (!isNonNegativeSize(value.size)) return undefined
+  return { name: value.name, mediaType: value.mediaType, size: value.size, url: value.url }
+}
+
 function parseUploadedAttachment(body: unknown, path: string): CommentAttachmentInput {
-  if (!isRecord(body) || body.ok !== true || !isRecord(body.attachment)) throw invalidBody(path)
-  const { name, mediaType, size, url } = body.attachment
-  if (
-    typeof name !== 'string' || name === ''
-    || typeof mediaType !== 'string' || mediaType === ''
-    || typeof size !== 'number' || !Number.isFinite(size) || size < 0
-    || typeof url !== 'string' || url === ''
-  ) {
-    throw invalidBody(path)
-  }
-  return { name, mediaType, size, url }
+  const attachment = isRecord(body) && body.ok === true ? readAttachment(body.attachment) : undefined
+  if (attachment === undefined) throw invalidBody(path)
+  return attachment
 }
 
 /**
