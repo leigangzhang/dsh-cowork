@@ -23,8 +23,8 @@ import { collectChangeScope } from './change-scope.mjs'
 const FORMAT_VERSION = 1
 const MAX_GIT_BUFFER = 64 * 1024 * 1024
 
-/** The flags recorded in `diff.command`; `--no-ext-diff`/`--no-textconv` keep the hash local. */
-const DIFF_FLAGS = ['diff', '--no-ext-diff', '--no-textconv', '--binary']
+/** The flags recorded in `diff.command`; the algorithm is fixed so every identity agrees. */
+const DIFF_FLAGS = ['-c', 'diff.algorithm=myers', 'diff', '--no-ext-diff', '--no-textconv', '--binary']
 
 function gitBytes(cwd, args) {
   const result = spawnSync('git', ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], {
@@ -48,7 +48,7 @@ function gitBytes(cwd, args) {
  * @returns {string} SHA-256 of the binary diff.
  */
 export function binaryDiffSha(cwd, base, head) {
-  const diff = gitBytes(cwd, ['-c', 'diff.algorithm=myers', 'diff', '--no-ext-diff', '--no-textconv', '--binary', `${base}..${head}`])
+  const diff = gitBytes(cwd, [...DIFF_FLAGS, `${base}..${head}`])
   return createHash('sha256').update(diff).digest('hex')
 }
 

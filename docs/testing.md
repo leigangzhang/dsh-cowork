@@ -36,7 +36,7 @@ While iterating, run only the affected spec or one scenario; run full lanes once
 
 `npm run coverage:gaps -- --base <verified-base>` reuses identity-matching reports, else runs the layered lane, then prints changed uncovered lines and public keys absent from `covers`. It writes only gitignored data; heavy posts the bounded report ([runbook](./heavy-run.md)).
 
-A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; other PRs need a head-bound `heavy-gate`.
+A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; others run the required `heavy` job.
 
 `test:coverage` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union, then [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt. Merged totals do not depend on worker count; a pass writes a `unit-coverage` lane result under `.dsh-cowork/lanes/<runId>/`.
 

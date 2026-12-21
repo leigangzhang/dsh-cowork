@@ -24,7 +24,7 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | How a product promise becomes release evidence: invariants, environments, transcripts | [tests/acceptance.md](../tests/acceptance.md) |
 | How mutation testing selects, scores, gates, and ratchets | [tests/mutation.md](../tests/mutation.md) |
 | How a change travels from a branch to `main` | [github-workflow.md](github-workflow.md) |
-| How to trigger heavy, check a head-bound result, or debug a derived gate | [heavy-run.md](heavy-run.md) |
+| How to trigger heavy, read its result, or debug the heavy lane | [heavy-run.md](heavy-run.md) |
 | Who executes work, and how it is reviewed and delivered | [agent-teams.md](agent-teams.md) |
 | Why a failure happened, and how to classify and reproduce it | [postmortem/README.md](postmortem/README.md) |
 | Which problems stay unfixed, and when to revisit them | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |

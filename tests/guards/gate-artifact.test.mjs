@@ -50,9 +50,9 @@ test('the gate artifact binds HEAD, the binary diff hash, porcelain, and the sco
     const artifact = JSON.parse(renderGateArtifact(['--base', base], repo))
     assert.equal(artifact.formatVersion, 1)
     assert.deepEqual(artifact.resolved, { baseSha: base, headSha: head, mergeBaseSha: base })
-    assert.equal(artifact.diff.command, `git diff --no-ext-diff --no-textconv --binary ${base}..${head}`)
+    assert.equal(artifact.diff.command, `git -c diff.algorithm=myers diff --no-ext-diff --no-textconv --binary ${base}..${head}`)
 
-    const expectedDiff = execFileSync('git', ['diff', '--no-ext-diff', '--no-textconv', '--binary', `${base}..${head}`], {
+    const expectedDiff = execFileSync('git', ['-c', 'diff.algorithm=myers', 'diff', '--no-ext-diff', '--no-textconv', '--binary', `${base}..${head}`], {
       cwd: repo,
       maxBuffer: 64 * 1024 * 1024,
     })
