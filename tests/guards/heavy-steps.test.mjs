@@ -9,96 +9,10 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const scripts = {
-  checkout: resolve(root, 'scripts/ci/heavy-checkout.mjs'),
   prepare: resolve(root, 'scripts/ci/heavy-prepare.mjs'),
   visual: resolve(root, 'scripts/ci/heavy-visual-baselines.mjs'),
   unit: resolve(root, 'scripts/ci/heavy-unit-coverage.mjs'),
 }
-
-function git(cwd, args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`)
-  return result.stdout
-}
-
-async function checkoutFixture() {
-  const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-checkout-'))
-  const origin = join(tmp, 'origin.git')
-  git(tmp, ['init', '-q', '--bare', origin])
-  git(origin, ['config', 'uploadpack.allowAnySHA1InWant', 'true'])
-  const dev = join(tmp, 'dev')
-  git(tmp, ['init', '-q', '-b', 'main', dev])
-  git(dev, ['config', 'user.name', 'test'])
-  git(dev, ['config', 'user.email', 'test@example.com'])
-  git(dev, ['config', 'gc.auto', '0'])
-  git(dev, ['config', 'maintenance.auto', 'false'])
-  await writeFile(join(dev, 'a.txt'), 'base\n')
-  git(dev, ['add', '.'])
-  git(dev, ['commit', '-qm', 'base'])
-  git(dev, ['remote', 'add', 'origin', origin])
-  git(dev, ['push', '-q', 'origin', 'main'])
-  const local = join(tmp, 'local')
-  git(tmp, ['clone', '-q', origin, local])
-  git(local, ['checkout', '-q', 'main'])
-  git(dev, ['checkout', '-qb', 'agent/pr-head'])
-  await writeFile(join(dev, 'b.txt'), 'pr\n')
-  git(dev, ['add', '.'])
-  git(dev, ['commit', '-qm', 'pr'])
-  const head = git(dev, ['rev-parse', 'HEAD']).trim()
-  git(dev, ['push', '-q', 'origin', 'agent/pr-head'])
-  const missing = spawnSync('git', ['cat-file', '-e', `${head}^{commit}`], { cwd: local })
-  assert.notEqual(missing.status, 0, 'the fixture local checkout must not carry the PR commit')
-  return { tmp, origin, local, head }
-}
-
-test('heavy checkout replaces the workspace and fetches a merge commit only on origin', async () => {
-  const fixture = await checkoutFixture()
-  try {
-    const workspace = join(fixture.tmp, 'workspace')
-    await mkdir(workspace)
-    await writeFile(join(workspace, 'leftover.txt'), 'old\n')
-    const env = {
-      ...process.env,
-      GITHUB_WORKSPACE: workspace,
-      LOCAL_REPO: fixture.local,
-      MERGE_REF: fixture.head,
-      SOURCE_TOKEN: 'test-token',
-      SOURCE_URL: fixture.origin,
-      GITHUB_REPOSITORY: 'owner/repo',
-    }
-    const result = spawnSync(process.execPath, [scripts.checkout], { cwd: workspace, env, encoding: 'utf8' })
-    assert.equal(result.status, 0, result.stderr)
-    assert.equal(git(workspace, ['rev-parse', 'HEAD']).trim(), fixture.head)
-    assert.equal(existsSync(join(workspace, 'leftover.txt')), false, 'stale workspace files must be removed')
-    assert.equal(await readFile(join(workspace, 'b.txt'), 'utf8'), 'pr\n')
-  } finally {
-    await rm(fixture.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-  }
-})
-
-test('heavy checkout refuses a missing local repository', async () => {
-  const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-checkout-missing-'))
-  try {
-    const workspace = join(tmp, 'workspace')
-    await mkdir(workspace)
-    const result = spawnSync(process.execPath, [scripts.checkout], {
-      cwd: workspace,
-      env: {
-        ...process.env,
-        GITHUB_WORKSPACE: workspace,
-        LOCAL_REPO: join(tmp, 'absent'),
-        MERGE_REF: 'f'.repeat(40),
-        SOURCE_TOKEN: 'token',
-        GITHUB_REPOSITORY: 'owner/repo',
-      },
-      encoding: 'utf8',
-    })
-    assert.equal(result.status, 1)
-    assert.match(result.stderr, /local repository not found/)
-  } finally {
-    await rm(tmp, { recursive: true, force: true })
-  }
-})
 
 test('heavy prepare checks the Node version and initializes runner defaults', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-prepare-'))

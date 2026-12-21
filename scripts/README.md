@@ -22,7 +22,6 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
 | [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |
 | [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI scripts. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
-| [ci/heavy-checkout.mjs](ci/heavy-checkout.mjs) | Clones the local heavy checkout and fetches the CI merge commit. | `ci.yml` job `heavy` |
 | [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy command table and same-merge-commit unit coverage reuse identity. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs), [heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs), and guard tests |
 | [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Verifies the runner Node version, sets npm cache, git default branch, and command ledger. | `ci.yml` job `heavy` |
 | [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses the same-run unit coverage by merge-commit identity or asks for the local unit lane. | `ci.yml` job `heavy` |

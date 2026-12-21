@@ -14,7 +14,7 @@
 
 ## job 步骤
 
-1. **Checkout merge commit**：运行 [heavy-checkout.mjs](../scripts/ci/heavy-checkout.mjs)。清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再从真实 origin 拉取当前合并提交并 `git checkout --detach FETCH_HEAD`。本地 checkout 只有自己的 refs；提交只存在于 origin 时也能检出（KI-88）。
+1. **Checkout merge commit**：workflow 内联 bootstrap（checkout 之前仓库脚本还不存在，是「逻辑在脚本里」的唯一例外）。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用 extraheader 从真实 origin 按 SHA 拉取当前合并提交并 `git checkout --detach FETCH_HEAD`。本地 checkout 只有自己的 refs；提交只存在于 origin 时也能检出（KI-88）。
 2. **Prepare runner**：运行 [heavy-prepare.mjs](../scripts/ci/heavy-prepare.mjs)。要求 runner 的 `node --version` 与 `.node-version` 一致，写入 `npm_config_cache=$HOME/.cache/dsh-cowork/npm`，设置临时测试仓库的默认分支为 `main`，并初始化 `HEAVY_COMMANDS_FILE`。
 3. **Install dependencies**：`npm ci --prefer-offline --no-audit --no-fund` 与 `npx playwright install chromium`。
 4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)。mirror 本地 baselines 到检出的 workspace；缺失时给出路径和 `npm run test:visual:update`。

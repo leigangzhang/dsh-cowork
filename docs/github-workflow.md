@@ -75,7 +75,7 @@ npm run gate-artifact -- --base origin/main  # HEAD、合并 base、二进制 di
 - [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 每天 `5 15 * * *`（UTC）在 `main` 上跑 `npm run gates -- nightly --base origin/main`；失败时创建或更新 `heavy-nightly` issue，恢复后评论并关闭。也可手动 dispatch。
 - [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在两台本机 runner 上分片跑完整变异测试；只由 `schedule`/`workflow_dispatch` 触发，规则见 [tests/mutation.md](../tests/mutation.md)。
 - [live.yml](../.github/workflows/live.yml) 需要提供方 secret，只由 `schedule`、`workflow_dispatch` 和 `live-eval` label 触发，不会成为 PR 阻塞项。
-- [release.yml](../.github/workflows/release.yml) 在推送与 `package.json` 版本匹配的 `v*` tag 时触发，依次运行测试、仓库约定、发布证据与发布 gate；发布前还要求发布 head（tag 指向的提交）上最近一次 Heavy Nightly 运行成功（[require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs)）。nightly 没覆盖该提交时，先手动 dispatch Heavy Nightly，成功后再打 tag。发布只在 tag 上发生，不随合并发生。
+- [release.yml](../.github/workflows/release.yml) 推送 `v*` tag 触发，发布前校验版本与 `package.json` 一致，依次运行测试、仓库约定、发布证据与发布 gate；还要求发布 head（tag 指向的提交）上最近一次 Heavy Nightly 运行成功（[require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs)）。nightly 没覆盖该提交时，先手动 dispatch Heavy Nightly，成功后再打 tag。发布只在 tag 上发生，不随合并发生。
 
 ## 6. 合并后
 

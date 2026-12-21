@@ -58,14 +58,37 @@ test('the heavy job lives in ci.yml with repository-variable paths and merge-com
   )
 })
 
-test('heavy checkout, prepare, visual baselines, and unit reuse run through scripts/ci', () => {
-  function assertHeavyScripts(source) {
+test('heavy checkout is the inline bootstrap before any repository script exists', () => {
+  function assertBootstrap(source) {
     const heavy = jobSection(source, 'heavy')
+    assert.equal(stepNames(heavy)[0], 'Checkout merge commit', 'checkout must be the first heavy step')
+    const stepsStart = heavy.indexOf('    steps:\n')
+    const firstStepAt = heavy.indexOf('      - name: Checkout merge commit')
+    assert.ok(stepsStart >= 0 && firstStepAt > stepsStart)
+    assert.equal(heavy.slice(stepsStart + '    steps:\n'.length, firstStepAt).trim(), '', 'nothing may run before checkout')
     const checkout = stepBlock(heavy, 'Checkout merge commit')
     assert.match(checkout, /SOURCE_TOKEN: \$\{\{ github\.token \}\}/)
-    assert.match(checkout, /run: node scripts\/ci\/heavy-checkout\.mjs/)
-    assert.doesNotMatch(checkout, /git clone/)
+    assert.match(checkout, /test -d "\$LOCAL_REPO\/\.git" \|\|/)
+    assert.match(checkout, /find "\$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf \{\} \+/)
+    assert.match(checkout, /git clone --no-hardlinks --no-checkout "\$LOCAL_REPO" \./)
+    assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
+    assert.match(checkout, /git -c "http\.extraheader=AUTHORIZATION: basic \$auth" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$MERGE_REF"/)
+    assert.match(checkout, /git checkout --detach FETCH_HEAD/)
+    assert.doesNotMatch(checkout, /scripts\//, 'checkout runs before any repository script exists')
+  }
+  assertBootstrap(workflow)
+  const heavy = jobSection(workflow, 'heavy')
+  const checkout = stepBlock(heavy, 'Checkout merge commit')
+  const scriptFirst = workflow.replace(checkout, '      - name: Checkout merge commit\n        env:\n          SOURCE_TOKEN: ${{ github.token }}\n        run: node scripts/ci/heavy-prepare.mjs')
+  assert.throws(() => assertBootstrap(scriptFirst), 'a script-based first step must turn the guard red')
+  const heavyCheckout = '      - name: Checkout merge commit\n        env:\n          SOURCE_TOKEN: ${{ github.token }}\n'
+  const stepBefore = workflow.replace(heavyCheckout, `      - name: Prepare workspace\n        run: node scripts/ci/heavy-prepare.mjs\n\n${heavyCheckout}`)
+  assert.throws(() => assertBootstrap(stepBefore), 'a script step before checkout must turn the guard red')
+})
 
+test('heavy prepare, visual baselines, and unit reuse run through scripts/ci', () => {
+  function assertHeavyScripts(source) {
+    const heavy = jobSection(source, 'heavy')
     assert.match(stepBlock(heavy, 'Prepare runner'), /run: node scripts\/ci\/heavy-prepare\.mjs/)
     assert.match(stepBlock(heavy, 'Install dependencies'), /npm ci --prefer-offline --no-audit --no-fund/)
     assert.match(stepBlock(heavy, 'Install dependencies'), /npx playwright install chromium/)
@@ -81,11 +104,6 @@ test('heavy checkout, prepare, visual baselines, and unit reuse run through scri
     assert.match(reuse, /BEFORE_ARTIFACT: \$\{\{ runner\.temp \}\}\/heavy-artifact\.before\.json/)
   }
   assertHeavyScripts(workflow)
-  assert.throws(
-    () => assertHeavyScripts(workflow.replace('run: node scripts/ci/heavy-checkout.mjs', 'run: git clone "$LOCAL_REPO" .')),
-    /heavy-checkout/u,
-    'an inline checkout must turn the guard red',
-  )
   assert.throws(
     () => assertHeavyScripts(workflow.replace('run: node scripts/ci/heavy-visual-baselines.mjs', 'run: rsync -a "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/')),
     /heavy-visual-baselines/u,

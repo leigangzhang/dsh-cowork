@@ -163,7 +163,17 @@ jobs:
       - name: Checkout merge commit
         env:
           SOURCE_TOKEN: ${{ github.token }}
-        run: node scripts/ci/heavy-checkout.mjs
+        run: |
+          test -d "$LOCAL_REPO/.git" || {
+            echo "::error::local repository not found at $LOCAL_REPO"
+            exit 1
+          }
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
+          auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --no-tags "https://github.com/${{ github.repository }}.git" "$MERGE_REF"
+          git checkout --detach FETCH_HEAD
 
       - name: Prepare runner
         run: node scripts/ci/heavy-prepare.mjs
