@@ -1,18 +1,19 @@
 /**
- * Shared identity between the heavy publisher and the derived gate.
+ * Shared identity between the heavy lane and the unit coverage it reuses.
  *
- * Keep the context names here: the publisher writes them and the gate reads
- * them, so a rename must update both sides in the same change. The command table
- * is derived from `tools/gates/graph.mjs` instead of copied: `MODES.heavy` owns
- * which gates the aggregate runs, `GATES` owns each gate's command, and the
- * runner writes the same gate ids into the heavy `{name, exitCode}` JSONL.
+ * The command table is derived from `tools/gates/graph.mjs` instead of copied:
+ * `MODES.heavy` owns which gates the aggregate runs, `GATES` owns each gate's
+ * command, and the runner writes the same gate ids into the heavy
+ * `{name, exitCode}` JSONL.
  *
  * `node scripts/ci/heavy-contract.mjs check-unit --ledger <path> --artifact
  * <path> [--unit-dir <dir>] [--github-output]` decides whether the heavy job may
- * reuse the CI unit lane: every ledger identity field must equal this job's
- * pre-run artifact identity, the worktree must be clean, and the coverage files
- * must exist. A mismatch prints `reuse=false` plus a reason the workflow records
- * before falling back to a local `unit-coverage` run.
+ * reuse the unit coverage from the same CI run. Every ledger identity field must
+ * equal this job's pre-run artifact identity for the same merge commit: head,
+ * base, diff SHA-256, and a clean worktree, with a passing `unit-coverage` gate
+ * and the downloaded coverage files present. A mismatch prints `reuse=false`
+ * plus a reason the workflow records before falling back to a local
+ * `unit-coverage` run.
  */
 
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
@@ -20,12 +21,6 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { GATES, MODES } from '../../tools/gates/graph.mjs'
-
-/** Commit-status context the derived gate reads. Never add it to a ruleset. */
-export const HEAVY_GATE_CONTEXT = 'heavy-gate'
-
-/** Non-required display check carrying the structured heavy result summary. */
-export const HEAVY_DISPLAY_CHECK = 'heavy-gate-result'
 
 /** Gate ids the heavy aggregate runs, in aggregate order. */
 export const HEAVY_GATE_IDS = Object.freeze([...MODES.heavy])
@@ -147,10 +142,11 @@ function unitCoverageProblems(unitDir) {
 /**
  * Why the CI unit coverage artifact cannot be reused by this heavy job.
  *
- * The ledger was written by the `ci-unit` aggregate in the CI run that triggered
- * this heavy run; the pre-run artifact is the identity captured on this job's
- * checkout. Equal head/base/diff plus a clean recorded worktree proves the unit
- * lane measured the tree this job is about to gate.
+ * The ledger was written by the `unit` aggregate in this same CI run; both jobs
+ * check out the same merge commit, and the pre-run artifact is the identity
+ * captured on this heavy job's checkout. Equal head/base/diff plus a clean
+ * recorded worktree proves the unit lane measured the merge commit this job is
+ * about to gate.
  *
  * @param {{ledger: object, artifact: object, unitDir?: string}} input Downloaded ledger,
  *   this job's pre-run gate artifact, and the directory holding `coverage/unit.*`.
@@ -160,7 +156,7 @@ export function ciUnitIdentityProblems({ ledger, artifact, unitDir }) {
   if (!isRecord(ledger)) return ['CI unit ledger is not a JSON object']
   if (!isRecord(artifact)) return ['this job has no pre-run gate artifact to compare against']
   const problems = []
-  if (ledger.mode !== 'ci-unit') problems.push(`CI unit ledger mode is ${String(ledger.mode)}, not ci-unit`)
+  if (ledger.mode !== 'unit') problems.push(`CI unit ledger mode is ${String(ledger.mode)}, not unit`)
   if (!isRecord(ledger.identity)) return [...problems, 'CI unit ledger carries no identity']
   problems.push(...identityProblems(ledger.identity, artifact))
   const gateProblem = unitGateProblem(ledger)
@@ -182,7 +178,7 @@ export function checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }) {
   if (artifact.error !== undefined) return { reuse: false, reason: artifact.error }
   const problems = ciUnitIdentityProblems({ ledger: ledger.value, artifact: artifact.value, unitDir })
   if (problems.length > 0) return { reuse: false, reason: problems[0] }
-  return { reuse: true, reason: 'CI unit coverage identity matches this heavy job' }
+  return { reuse: true, reason: 'CI unit coverage identity matches this merge commit' }
 }
 
 /**

@@ -264,7 +264,7 @@ npm run gate-artifact -- --base origin/main
 - `## Testing`
 - `## Evidence`
 
-当前没有单独的 `.github/pull_request_template.md`，PR 结构由 [pr-description](../.agents/skills/pr-description/SKILL.md) 统一说明，自动校验脚本是 [pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)。脚本当前只检查标题格式和四个一级标题是否存在，正文内容是否真实仍由审查者判断。
+当前没有单独的 `.github/pull_request_template.md`，PR 结构由 [pr-description](../.agents/skills/pr-description/SKILL.md) 统一说明；CI 不校验 PR 标题或正文结构，内容是否真实由审查者判断。
 
 `## Testing` 要写测试设计、实际运行过的命令和结果；未运行的测试写进 `Not run` 并说明原因。`## Evidence` 要放当前提交对应的证据，不能把旧提交的结果复制过来。审查者会对照这些内容检查测试是否覆盖了 PR 声称的行为。
 
@@ -358,7 +358,7 @@ publisher 在评估前先把 `gate-artifact` 写成 `pending`，再用 `success`
 
 旧 `.github/workflows/gate-artifact.yml` 的保留/退役顺序和 PR #57 的失败模式记录在[旧决策记录](../.agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md)；transport 改为 commit status 的原因记录在[新决策记录](../.agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md)。当前配置以上面的 §4.7 为准，不要把这个小节当作当前 workflow 列表。
 
-实现细节见 [gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[base-recheck.yml](../.github/workflows/base-recheck.yml)。required context 只能有一个 success/decision writer；`base-recheck` 只写 `pending` 和 `action_required`，不写 success。
+实现细节见 [gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[base-recheck.yml](../.github/workflows/base-recheck.yml)。`base-recheck` 只摘挂 `recheck` 标签，不再写 status 或 check。
 
 ### 4.8 `main` 规则集与合并
 
@@ -523,7 +523,7 @@ stateDiagram-v2
 本文只记录当前状态，GitHub 上的实际设置仍以远端页面为准。核对时按下面顺序看：
 
 1. workflow 和命令：`.github/workflows/`、[tools/workflow.json](../tools/workflow.json)；
-2. review 和 PR 校验：`.github/workflows/gate-artifact-v2.yml`、`.github/workflows/pre-merge.yml`、`.github/workflows/base-recheck.yml`、[review-verdict.mjs](../scripts/ci/review-verdict.mjs)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)；
+2. base 检查：`.github/workflows/gate-artifact-v2.yml`、`.github/workflows/pre-merge.yml`、`.github/workflows/base-recheck.yml`、[review-verdict.mjs](../scripts/ci/review-verdict.mjs)；
 3. heavy 本机测试：`.github/workflows/heavy.yml`、[heavy-run.md](./heavy-run.md)；
 4. E2E 和 host-bash：`tests/e2e/manifest.json`、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md)；
 5. GitHub 远端设置：仓库 Settings → Rules → `main-pr-gate`；
@@ -536,13 +536,13 @@ workflow、脚本或 ruleset 改动后，同步更新本文，并按 [tools/work
 | 事实 | 来源 |
 |---|---|
 | PR 基础检查 | [.github/workflows/ci.yml](../.github/workflows/ci.yml) |
-| 合并结果检查 | [.github/workflows/pre-merge.yml](../.github/workflows/pre-merge.yml)、[publish-pre-merge.mjs](../scripts/ci/publish-pre-merge.mjs) |
-| 派生 gate 和 base stale | [.github/workflows/gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[.github/workflows/base-recheck.yml](../.github/workflows/base-recheck.yml)、[publish-gate.mjs](../scripts/ci/publish-gate.mjs)、[review-verdict.mjs](../scripts/ci/review-verdict.mjs) |
-| PR 标题和正文结构 | [pr-metadata.mjs](../scripts/ci/pr-metadata.mjs)、[pr-description](../.agents/skills/pr-description/SKILL.md) |
+| 合并结果检查 | [.github/workflows/pre-merge.yml](../.github/workflows/pre-merge.yml) |
+| 派生 gate 和 base stale | [.github/workflows/gate-artifact-v2.yml](../.github/workflows/gate-artifact-v2.yml)、[.github/workflows/base-recheck.yml](../.github/workflows/base-recheck.yml)、[review-verdict.mjs](../scripts/ci/review-verdict.mjs) |
+| PR 标题和正文结构 | [pr-description](../.agents/skills/pr-description/SKILL.md) |
 | 本地证据记录 | [gate-artifact.mjs](../scripts/review/gate-artifact.mjs)、[change-scope.mjs](../scripts/review/change-scope.mjs) |
 | heavy 本机测试 | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[heavy-run.md](./heavy-run.md) |
 | heavy 每晚兜底与发布要求 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[release.yml](../.github/workflows/release.yml) |
-| heavy 审计评论 | [.github/workflows/heavy-comment.yml](../.github/workflows/heavy-comment.yml)、[resolve-heavy-pr.mjs](../scripts/ci/resolve-heavy-pr.mjs)、[publish-heavy-comment.mjs](../scripts/ci/publish-heavy-comment.mjs)、[heavy-run.md](./heavy-run.md) |
+| heavy 审计评论 | [.github/workflows/heavy-comment.yml](../.github/workflows/heavy-comment.yml)、[heavy-run.md](./heavy-run.md) |
 | 版本化 E2E 和 host-bash | [.github/workflows/heavy.yml](../.github/workflows/heavy.yml)、[tests/e2e/manifest.json](../tests/e2e/manifest.json)、`tests/e2e/scenarios/topic-bash.mjs`、`tests/acceptance/evidence/release.json`、[package.json](../package.json)、[testing.md](testing.md) |
 | 测试分层和命令 | [testing.md](testing.md) |
 | 审查流程和独立审查 | [agent-teams.md](agent-teams.md)、[code-review](../.agents/skills/code-review/SKILL.md) |

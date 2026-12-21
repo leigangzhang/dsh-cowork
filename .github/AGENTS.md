@@ -9,10 +9,8 @@ One file per frequency:
 | File | `name:` | Trigger | Jobs |
 |---|---|---|---|
 | `ci.yml` | CI | each PR update or label; push to `main` | `scope`, `static`, `unit` (runs code-health), `heavy`, `pr-gate`; `base-recheck` on push only |
-| `heavy-nightly.yml`, `mutation-nightly.yml`, `live.yml` | Heavy Nightly; Mutation Nightly; Live evaluation | `schedule` / `workflow_dispatch`; `live` also on a `live-eval` label | unchanged this migration; merge into `nightly.yml` later |
+| `heavy-nightly.yml`, `mutation-nightly.yml`, `live.yml` | Heavy Nightly; Mutation Nightly; Live evaluation | `schedule` / `workflow_dispatch`; `live` also on a `live-eval` label | each file's own jobs |
 | `release.yml` | Release | push of a `v*` tag | `precheck`, then build, verify and publish |
-
-Until retired, touch old files only to fix.
 
 ## Rules
 

@@ -15,6 +15,11 @@
  * host. Any change to `package.json`, `package-lock.json`, or
  * `cordis.patch.yml` leaves the tier even when every other path is allowed.
  * Docs-only remains a separate, narrower category with the same heavy exemption.
+ *
+ * The same command decides whether the heavy job is required and whether it
+ * should run: docs-only always skips it; core-only skips it unless the PR carries
+ * the `heavy` label; a run happens only for same-repository PRs when the label is
+ * present or `HEAVY_AUTO` is not false on an `agent/**` head branch.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -77,6 +82,48 @@ export function classifyPaths(paths) {
   }
 }
 
+/** Whether a workflow boolean input is true. */
+function isTrue(value) {
+  if (value === true) return true
+  if (value === false) return false
+  return String(value ?? '').trim().toLowerCase() === 'true'
+}
+
+/** Whether heavy automation is enabled; only an explicit false turns it off. */
+function autoEnabled(value) {
+  if (value === false) return false
+  return String(value ?? '').trim().toLowerCase() !== 'false'
+}
+
+/**
+ * Decide the scope-owned heavy outputs for one event.
+ *
+ * `eventName` is the GitHub event name. Only `pull_request` can require a heavy
+ * run; a `push` (base recheck) always skips it. `heavy` is `required` or `skip`;
+ * `heavy_run` is true only for a same-repository PR that still requires heavy
+ * and either carries the `heavy` label or is an `agent/**` branch with
+ * automation enabled.
+ *
+ * @param {{ eventName?: string, docsOnly?: boolean, coreOnly?: boolean,
+ *   headRef?: string, sameRepo?: boolean | string, heavyAuto?: boolean | string,
+ *   heavyLabel?: boolean | string }} input Event, classification, and PR facts.
+ * @returns {{ heavy: 'required' | 'skip', heavyRun: boolean }} Scope decision.
+ */
+export function decideHeavy(input) {
+  const isPullRequest = input.eventName === 'pull_request'
+  const heavyLabel = isTrue(input.heavyLabel)
+  let heavy = 'required'
+  if (!isPullRequest) heavy = 'skip'
+  else if (input.docsOnly === true) heavy = 'skip'
+  else if (input.coreOnly === true && !heavyLabel) heavy = 'skip'
+  let heavyRun = false
+  if (heavy === 'required' && isTrue(input.sameRepo)) {
+    if (heavyLabel) heavyRun = true
+    else if (autoEnabled(input.heavyAuto) && String(input.headRef ?? '').startsWith('agent/')) heavyRun = true
+  }
+  return { heavy, heavyRun }
+}
+
 /**
  * Read changed paths from `git diff --name-only <base>...<head>`.
  *
@@ -106,33 +153,71 @@ function parseOptions(args) {
       base: { type: 'string' },
       head: { type: 'string', default: 'HEAD' },
       'github-output': { type: 'boolean', default: false },
+      'event-name': { type: 'string' },
+      'head-ref': { type: 'string' },
+      'same-repo': { type: 'string' },
+      'heavy-auto': { type: 'string' },
+      'heavy-label': { type: 'string' },
     },
     strict: true,
   })
   if (values.base === undefined || values.base.trim() === '') throw new Error('missing required --base <ref>')
-  return { base: values.base, head: values.head, githubOutput: values['github-output'] }
+  return {
+    base: values.base,
+    head: values.head,
+    githubOutput: values['github-output'],
+    flags: {
+      eventName: values['event-name'],
+      headRef: values['head-ref'],
+      sameRepo: values['same-repo'],
+      heavyAuto: values['heavy-auto'],
+      heavyLabel: values['heavy-label'],
+    },
+  }
 }
 
 /**
  * Run the classifier and optionally publish GitHub Actions step outputs.
  *
+ * The heavy inputs come from flags or the workflow's environment variables
+ * (`EVENT_NAME`, `HEAD_REF`, `SAME_REPO`, `HEAVY_AUTO`, `HEAVY_LABEL`).
+ *
  * @param {string[]} args CLI arguments.
- * @param {{ cwd?: string, outputFile?: string }} [environment] Injectable seams for tests.
- * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[] }} Classification.
+ * @param {{ cwd?: string, outputFile?: string, env?: Record<string, string | undefined> }} [environment]
+ *   Injectable seams for tests.
+ * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[],
+ *   heavy: 'required' | 'skip', heavyRun: boolean }} Classification and scope decision.
  */
 export function runClassifier(args, environment = {}) {
   const options = parseOptions(args)
+  const env = environment.env ?? process.env
   const result = classifyPaths(changedPaths({
     base: options.base,
     head: options.head,
     cwd: environment.cwd ?? process.cwd(),
   }))
+  const decision = decideHeavy({
+    eventName: options.flags.eventName ?? env.EVENT_NAME ?? 'pull_request',
+    docsOnly: result.docsOnly,
+    coreOnly: result.coreOnly,
+    headRef: options.flags.headRef ?? env.HEAD_REF ?? '',
+    sameRepo: options.flags.sameRepo ?? env.SAME_REPO ?? 'false',
+    heavyAuto: options.flags.heavyAuto ?? env.HEAVY_AUTO ?? '',
+    heavyLabel: options.flags.heavyLabel ?? env.HEAVY_LABEL ?? 'false',
+  })
+  const output = { ...result, heavy: decision.heavy, heavyRun: decision.heavyRun }
   if (options.githubOutput) {
-    const outputFile = environment.outputFile ?? process.env.GITHUB_OUTPUT
+    const outputFile = environment.outputFile ?? env.GITHUB_OUTPUT
     if (outputFile === undefined || outputFile === '') throw new Error('GITHUB_OUTPUT is not set')
-    appendFileSync(outputFile, `docs_only=${String(result.docsOnly)}\ncore_only=${String(result.coreOnly)}\n`)
+    appendFileSync(outputFile, [
+      `docs_only=${String(result.docsOnly)}`,
+      `core_only=${String(result.coreOnly)}`,
+      `heavy=${decision.heavy}`,
+      `heavy_run=${String(decision.heavyRun)}`,
+      '',
+    ].join('\n'))
   }
-  return result
+  return output
 }
 
 const invoked = process.argv[1]

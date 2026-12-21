@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { binaryDiffSha } from '../../scripts/ci/publish-gate.mjs'
 import { parseReviewMarker } from '../../scripts/ci/review-verdict.mjs'
+import { binaryDiffSha } from '../../scripts/review/gate-artifact.mjs'
 import { collectVerdictMarker, renderVerdictMarker } from '../../scripts/review/verdict-marker.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')

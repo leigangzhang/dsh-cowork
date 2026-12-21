@@ -11,7 +11,7 @@ Class: process
 ## Decision
 
 - [scripts/ci/classify-change.mjs](../../../../scripts/ci/classify-change.mjs) 增加 `core-only` 类别：只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`README.md`、`.agents/**` 的 diff 为 core-only；`src/app/**`、`src/client/**`、`src/dev/**`、`src/panel/**`、`src/platform/**`、`src/tools/**`、`src/index.ts` 仍是宿主接线。diff 里出现 `package.json`、`package-lock.json`、`cordis.patch.yml` 任一项，或 diff 为空、core 与宿主路径混合时，都不返回 core-only。CLI 与 Actions 输出 `core_only`，与 `docs_only` 并列；分类器在可信 main 上运行。
-- [scripts/ci/publish-gate.mjs](../../../../scripts/ci/publish-gate.mjs) 接受 `coreOnly` 与 `coreOnlyError`：core-only PR 与 docs-only 一样不要求 `heavy-gate`；非 core-only 仍要求；分类失败直接阻塞，不把“无法分类”当成豁免。
+- `scripts/ci/publish-gate.mjs`（已删除） 接受 `coreOnly` 与 `coreOnlyError`：core-only PR 与 docs-only 一样不要求 `heavy-gate`；非 core-only 仍要求；分类失败直接阻塞，不把“无法分类”当成豁免。
 - [.github/workflows/heavy-nightly.yml](../../../../.github/workflows/heavy-nightly.yml) 在 `main` 上每晚 09:27 UTC 运行 `npm run gates -- heavy --base origin/main`，也支持 `workflow_dispatch`；失败时创建或更新带 `heavy-nightly` 标签的 issue，恢复时评论并关闭该 issue。
 - [.github/workflows/release.yml](../../../../.github/workflows/release.yml) 在发布前查询被发布 SHA 的 commit status：没有 `heavy-gate` success 就失败，不打包。
 - [.github/workflows/heavy.yml](../../../../.github/workflows/heavy.yml) 的 checkout 先 clone 本地 runner 检出，再从真实 `origin` 以只读 token 取 `HEAD_SHA`，使只存在于 `refs/remotes/origin/*` 的 PR 头也能被检出（KI-88）。同一文件修正 `cancel-in-progress` 表达式，使 `HEAVY_AUTO=false` 时产生的 skipped `workflow_run` 不再取消同一 head 上正在运行的 label run。

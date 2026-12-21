@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { classifyPaths, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
+import { classifyPaths, decideHeavy, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
 
 test('docs-only classification is limited to docs and README', () => {
   for (const path of ['docs/github-workflow.md', 'docs/plan/v0.2/design/flow.md', 'README.md']) {
@@ -70,6 +70,49 @@ test('core-only classification excludes host wiring, manifests, and empty diffs'
   assert.equal(classifyPaths(['src/domains/a.ts', 'package.json']).coreOnly, false)
 })
 
+test('scope decides heavy and heavy_run from the event, branch, repository, label, and automation flag', () => {
+  const base = {
+    eventName: 'pull_request',
+    docsOnly: false,
+    coreOnly: false,
+    headRef: 'agent/feature',
+    sameRepo: 'true',
+    heavyAuto: '',
+    heavyLabel: 'false',
+  }
+  const decide = (overrides) => decideHeavy({ ...base, ...overrides })
+  assert.deepEqual(decide({}), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ heavyAuto: 'false' }), { heavy: 'required', heavyRun: false })
+  assert.deepEqual(decide({ headRef: 'main' }), { heavy: 'required', heavyRun: false })
+  assert.deepEqual(decide({ sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
+  assert.deepEqual(decide({ coreOnly: true }), { heavy: 'skip', heavyRun: false })
+  assert.deepEqual(decide({ coreOnly: true, heavyLabel: 'true' }), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ coreOnly: true, heavyLabel: 'true', sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
+  assert.deepEqual(decide({ docsOnly: true, heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
+  assert.deepEqual(decide({ eventName: 'push', heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
+})
+
+test('scope decisions keep every skip counterexample blocked', () => {
+  const base = {
+    eventName: 'pull_request',
+    docsOnly: false,
+    coreOnly: false,
+    headRef: 'agent/feature',
+    sameRepo: 'true',
+    heavyAuto: '',
+    heavyLabel: 'false',
+  }
+  // A docs-only PR must skip heavy even when the label asks for it.
+  assert.equal(decideHeavy({ ...base, docsOnly: true, heavyLabel: 'true' }).heavy, 'skip')
+  // A core-only PR without the label must not run heavy automatically.
+  assert.equal(decideHeavy({ ...base, coreOnly: true }).heavyRun, false)
+  // A fork PR must never set heavy_run, label or not.
+  assert.equal(decideHeavy({ ...base, sameRepo: 'false', heavyLabel: 'true' }).heavyRun, false)
+  // Only an explicitly false HEAVY_AUTO disables the agent branch automation.
+  assert.equal(decideHeavy({ ...base, heavyAuto: 'true' }).heavyRun, true)
+  assert.equal(decideHeavy({ ...base, heavyAuto: 'false', heavyLabel: 'true' }).heavyRun, true)
+})
+
 test('classifier reads the changed paths from git and writes the Actions output', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-classify-'))
   try {
@@ -90,9 +133,9 @@ test('classifier reads the changed paths from git and writes the Actions output'
     git(repo, ['commit', '-qm', 'two'])
 
     const outputFile = join(repo, 'github-output')
-    const result = runClassifier(['--base', docsBase, '--github-output'], { cwd: repo, outputFile })
-    assert.deepEqual(result, { docsOnly: true, coreOnly: true, paths: ['README.md', 'docs/a.md'] })
-    assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=true\ncore_only=true\n')
+    const result = runClassifier(['--base', docsBase, '--github-output'], { cwd: repo, outputFile, env: {} })
+    assert.deepEqual(result, { docsOnly: true, coreOnly: true, paths: ['README.md', 'docs/a.md'], heavy: 'skip', heavyRun: false })
+    assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=true\ncore_only=true\nheavy=skip\nheavy_run=false\n')
 
     const coreBase = git(repo, ['rev-parse', 'HEAD']).trim()
     await rm(outputFile, { force: true })
@@ -101,10 +144,26 @@ test('classifier reads the changed paths from git and writes the Actions output'
     git(repo, ['add', '.'])
     git(repo, ['commit', '-qm', 'core'])
     const coreFile = join(repo, 'core-output')
-    const coreResult = runClassifier(['--base', coreBase, '--github-output'], { cwd: repo, outputFile: coreFile })
+    const coreResult = runClassifier(['--base', coreBase, '--github-output'], { cwd: repo, outputFile: coreFile, env: {} })
     assert.equal(coreResult.docsOnly, false)
     assert.equal(coreResult.coreOnly, true)
-    assert.equal(await readFile(coreFile, 'utf8'), 'docs_only=false\ncore_only=true\n')
+    assert.equal(coreResult.heavy, 'skip')
+    assert.equal(await readFile(coreFile, 'utf8'), 'docs_only=false\ncore_only=true\nheavy=skip\nheavy_run=false\n')
+
+    const labelBase = git(repo, ['rev-parse', 'HEAD']).trim()
+    await rm(coreFile, { force: true })
+    await writeFile(join(repo, 'src', 'domains', 'rule.ts'), 'export const rule = 2\n')
+    git(repo, ['add', 'src/domains/rule.ts'])
+    git(repo, ['commit', '-qm', 'core label'])
+    const labelFile = join(repo, 'label-output')
+    const labelResult = runClassifier(['--base', labelBase, '--github-output'], {
+      cwd: repo,
+      outputFile: labelFile,
+      env: { EVENT_NAME: 'pull_request', HEAD_REF: 'agent/label', SAME_REPO: 'true', HEAVY_AUTO: '', HEAVY_LABEL: 'true' },
+    })
+    assert.equal(labelResult.heavy, 'required')
+    assert.equal(labelResult.heavyRun, true)
+    assert.equal(await readFile(labelFile, 'utf8'), 'docs_only=false\ncore_only=true\nheavy=required\nheavy_run=true\n')
   } finally {
     await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

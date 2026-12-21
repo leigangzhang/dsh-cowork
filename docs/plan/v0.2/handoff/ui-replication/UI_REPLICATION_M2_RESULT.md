@@ -85,7 +85,7 @@ src/client/probe-styles.ts:4 · dsw-token · .c · --dsw-alias-new: var(--y) —
 | `npm test` | exit 0；1897/1897 |
 | `npm run test:e2e -- --record` | exit 0；6 场景 153 检查，`tests/e2e/evidence/0.2.0.json` 已按 `524ffd5` 重录提交 |
 
-`npm test` 首跑有 1 例失败：`docs-only classification follows the shared path classifier at the merge base`（[tests/guards/publish-gate.test.mjs:322](../../../../../tests/guards/publish-gate.test.mjs#L322)）。该用例在独立临时仓库里自建 git 历史，不读本任务的改动；随后两次连跑均 1894/1894 通过，按偶发处理并如实记录。`npm run test:coverage` 未跑：t3 的改动面按 [tools/workflow.json](../../../../../tools/workflow.json) 的 workflow surface 只需 `check` / `check:self-test` / `check:clean`，而 `npm test` 已包含在干净临时副本里跑 `check-invariants` 的 `check:clean` 用例。
+`npm test` 首跑有 1 例失败：`docs-only classification follows the shared path classifier at the merge base`（`tests/guards/publish-gate.test.mjs:322`（已删除））。该用例在独立临时仓库里自建 git 历史，不读本任务的改动；随后两次连跑均 1894/1894 通过，按偶发处理并如实记录。`npm run test:coverage` 未跑：t3 的改动面按 [tools/workflow.json](../../../../../tools/workflow.json) 的 workflow surface 只需 `check` / `check:self-test` / `check:clean`，而 `npm test` 已包含在干净临时副本里跑 `check-invariants` 的 `check:clean` 用例。
 
 ## 7 未覆盖与未决
 

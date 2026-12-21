@@ -15,23 +15,19 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Invalidates a previous derived-gate success after main advances. | `base-recheck.yml` job `base-recheck` |
-| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths for the smallest hosted lane. | `ci.yml` job `scope` |
+| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Removes and re-adds one label on every open non-draft PR after main advances. | `ci.yml` job `base-recheck` |
+| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths and decides the heavy scope outputs. | `ci.yml` job `scope` |
 | [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
 | [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `code-health` |
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
 | [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |
-| [ci/github-response.mjs](ci/github-response.mjs) | GitHub API response helpers for trusted CI publishers. | imported by heavy and derived-gate publishers |
-| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Shared identity between the heavy publisher and the derived gate. | imported by publisher and gate scripts; `heavy.yml` job `heavy-gate` |
+| [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI scripts. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
+| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy command table and same-merge-commit unit coverage reuse identity. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) and guard tests |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
-| [ci/pr-metadata.mjs](ci/pr-metadata.mjs) | Validates PR title and description structure. | imported by [publish-gate.mjs](ci/publish-gate.mjs) |
-| [ci/publish-gate.mjs](ci/publish-gate.mjs) | Publishes the derived `gate-artifact` commit status. | `gate-artifact-v2.yml` job `policy-gate`; imported by base-recheck, heavy publishers, and verdict-marker |
-| [ci/publish-heavy-comment.mjs](ci/publish-heavy-comment.mjs) | Publishes the idempotent heavy summary and coverage-gap comments. | `heavy-comment.yml` job `publish` |
-| [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Publishes the head-bound `heavy-gate` result. | `heavy.yml` job `heavy-gate` |
+| [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes the head-bound `heavy-result.json` artifact. | `heavy.yml` job `heavy-gate` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
-| [ci/publish-pre-merge.mjs](ci/publish-pre-merge.mjs) | Legacy publisher of the temporary-merge check; the workflow migration removes it. | legacy workflow job `publish` |
-| [ci/resolve-heavy-pr.mjs](ci/resolve-heavy-pr.mjs) | Resolves the open PR and tested head for a completed heavy run. | `heavy-comment.yml` job `publish` |
-| [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates that a GitHub review carries a marker for the reviewed commit. | imported by [publish-gate.mjs](ci/publish-gate.mjs) and [verdict-marker.mjs](review/verdict-marker.mjs) |
+| [ci/require-jobs.mjs](ci/require-jobs.mjs) | Applies the pr-gate need rule: success, or a skip scope declared. | `ci.yml` job `pr-gate` |
+| [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates a review-verdict marker for the reviewed commit. | imported by [verdict-marker.mjs](review/verdict-marker.mjs) |
 
 ## Dev utilities
 

@@ -4,9 +4,9 @@
  * body.
  *
  * The marker binds the reviewed head, the merge base of a caller-verified base
- * ref, and the SHA-256 of the binary diff between them. `publish-gate.mjs`
- * recomputes that hash for the same range, so the marker cannot describe a
- * different patch. The command refuses a dirty worktree: an uncommitted edit is
+ * ref, and the SHA-256 of the binary diff between them. `gate-artifact.mjs`
+ * owns that hash, so a marker comes from the same diff identity as the gate
+ * artifact. The command refuses a dirty worktree: an uncommitted edit is
  * not part of the reviewed head, and it would make the printed identity
  * disagree with the tree the reviewer actually read.
  *
@@ -17,9 +17,9 @@
  */
 import { parseArgs } from 'node:util'
 import { runRenderer } from '../cli-entry.mjs'
-import { binaryDiffSha } from '../ci/publish-gate.mjs'
 import { parseReviewMarker } from '../ci/review-verdict.mjs'
 import { collectChangeScope } from './change-scope.mjs'
+import { binaryDiffSha } from './gate-artifact.mjs'
 
 const VERDICTS = new Set(['pass', 'needs_revision', 'reject'])
 const REVIEWERS = new Set(['agentteam', 'human'])

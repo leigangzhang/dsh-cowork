@@ -98,7 +98,7 @@
 
 任何一项对不上，不进入下一阶段，把差异报告用户。
 
-**基线同步优先原会话。** PR 的 base 前进时先比较 reviewed path 与 main 的新 hunk：零重叠只跑 recheck / pre-merge，不重审；有重叠或冲突才 `git merge origin/main`（禁 rebase），解冲突、重跑受影响检查，并在新 head 做 delta review（首行写上次完整评审 head，范围是解冲突 + 触碰 reviewed path 的 main 新 hunk），新 head 重新 gate、旧 verdict 作废。派同步任务前读原执行会话的 `contextPressure.pressureTokens`：空闲或在 turn 边界且低于 50 万时投回原会话（任务首行注明同会话续跑，dispatch log 记 pressure），≥ 50 万、不可用或同步超出原范围才新建；已开始的同步不中断重做。记录旧 head、main head、重叠文件、冲突解法、new head、pressure 读数、决定、delta 范围、marker head 与 gate 结果。
+**基线同步优先原会话。** PR 的 base 前进时先比较 reviewed path 与 main 的新 hunk：零重叠只等 `base-recheck` 重挂 `recheck` 后的 `pr-gate`，不重审；有重叠或冲突才 `git merge origin/main`（禁 rebase），解冲突、重跑受影响检查，并在新 head 做 delta review（首行写上次完整评审 head，范围是解冲突 + 触碰 reviewed path 的 main 新 hunk），新 head 重新 gate、旧 verdict 作废。派同步任务前读原执行会话的 `contextPressure.pressureTokens`：空闲或在 turn 边界且低于 50 万时投回原会话（任务首行注明同会话续跑，dispatch log 记 pressure），≥ 50 万、不可用或同步超出原范围才新建；已开始的同步不中断重做。记录旧 head、main head、重叠文件、冲突解法、new head、pressure 读数、决定、delta 范围、marker head 与 gate 结果。
 
 ## 八、报告格式
 

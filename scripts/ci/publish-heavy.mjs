@@ -1,30 +1,25 @@
 #!/usr/bin/env node
 /**
- * Publish the head-bound `heavy-gate` result that the derived gate consumes.
+ * Write the head-bound heavy result to `heavy-result.json`.
  *
  * The heavy workflow records one `{name, exitCode}` row per command in a JSONL
- * file, then invokes this publisher. The publisher recomputes the current
- * gate-artifact identity, compares it with the identity captured before the
- * lane started, fetches current `main`, writes `heavy-result.json`, and
- * publishes a commit status plus the structured display check. The display
- * check is mandatory: it carries the head/base/diff identity the gate verifies.
+ * file, then invokes this writer. It recomputes the current gate-artifact
+ * identity, compares it with the identity captured before the lane started,
+ * and records current `main`. The result file is its only GitHub-visible
+ * output: it writes no commit status or check run, so the workflow uploads the
+ * artifact instead of publishing a gate context.
  *
- * A published blocked result is still a successful publisher run: the status
- * and result file own the verdict. Only an unexpected publisher failure exits
- * non-zero, after attempting to write an `error` status on the same head.
+ * A blocked result is still a successful writer run: the result file owns the
+ * verdict. Only an unexpected writer failure exits non-zero.
  *
- * The publisher never checks out or executes pull-request code; the workflow
- * already ran the target head on the self-hosted runner.
+ * The writer never checks out or executes pull-request code.
  */
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectGateArtifact } from '../review/gate-artifact.mjs'
+import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
-import { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
-import { isAncestor, publishGateCheck, publishGateStatus } from './publish-gate.mjs'
-
-export { HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
+import { HEAVY_COMMANDS } from './heavy-contract.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const RUN_ID = /^[1-9][0-9]*$/u
@@ -319,64 +314,6 @@ export function writeHeavyResult(path, result) {
   writeFileSync(path, `${JSON.stringify(result, null, 2)}\n`)
 }
 
-/**
- * Render the commit-status description for the observe result.
- *
- * @param {{pass: boolean, reasons: string[]}} decision Heavy decision.
- * @returns {string} Description of at most 140 characters.
- */
-export function heavyStatusDescription(decision) {
-  const text = decision.pass
-    ? 'heavy: passed'
-    : `blocked: ${decision.reasons[0] ?? 'heavy result blocked'}`
-  return text.length <= 140 ? text : `${text.slice(0, 137)}...`
-}
-
-/**
- * Publish the heavy commit status and its non-required display check.
- *
- * The display check is best effort: the commit status carries the auditable
- * verdict even when the Checks API is unavailable.
- *
- * @param {{token: string, checkToken?: string, repository: string, apiUrl: string,
- *   head: string, decision: {pass: boolean, reasons: string[]}, result: object,
- *   detailsUrl: string, fetchImpl?: typeof fetch}} input Publication inputs.
- * @returns {Promise<{status: object, check: object|null, checkError: string|null}>} Published identities.
- */
-export async function publishHeavy(input) {
-  const token = input.token
-  const status = await publishGateStatus({
-    token,
-    repository: input.repository,
-    apiUrl: input.apiUrl,
-    head: input.head,
-    state: input.decision.pass ? 'success' : 'failure',
-    description: heavyStatusDescription(input.decision),
-    detailsUrl: input.detailsUrl,
-    context: HEAVY_GATE_CONTEXT,
-    fetchImpl: input.fetchImpl,
-  })
-  let check = null
-  let checkError = null
-  try {
-    check = await publishGateCheck({
-      token: input.checkToken ?? token,
-      repository: input.repository,
-      apiUrl: input.apiUrl,
-      head: input.head,
-      name: HEAVY_DISPLAY_CHECK,
-      conclusion: input.decision.pass ? 'success' : 'failure',
-      title: input.decision.pass ? 'heavy-gate: pass' : 'heavy-gate: blocked',
-      summary: JSON.stringify(input.result),
-      detailsUrl: input.detailsUrl,
-      fetchImpl: input.fetchImpl,
-    })
-  } catch (error) {
-    checkError = error instanceof Error ? error.message : String(error)
-  }
-  return { status, check, checkError }
-}
-
 /** The unit lane source the heavy workflow recorded before the aggregate ran. */
 function unitCoverageConfig() {
   const source = process.env.HEAVY_UNIT_COVERAGE_SOURCE ?? ''
@@ -394,11 +331,9 @@ function publisherConfig() {
   return {
     unitCoverage: unitCoverageConfig(),
     token: requiredEnv('GH_TOKEN'),
-    checkToken: process.env.GATE_CHECK_TOKEN || requiredEnv('GH_TOKEN'),
     repository: requiredEnv('GITHUB_REPOSITORY'),
     expectedHead: requiredEnv('HEAD_SHA'),
     apiUrl: process.env.GITHUB_API_URL ?? 'https://api.github.com',
-    runUrl: process.env.RUN_URL ?? '',
     workspace,
     baseRef: process.env.HEAVY_BASE_REF ?? 'origin/main',
     commandsPath: requiredEnv('HEAVY_COMMANDS_FILE'),
@@ -430,47 +365,17 @@ async function publishFromGit(config) {
   })
   const result = buildHeavyResult({ artifact, currentMain, commands, decision, baseIsAncestor, coverageGaps, unitCoverage })
   writeHeavyResult(config.resultPath, result)
-  const published = await publishHeavy({
-    token: config.token,
-    checkToken: config.checkToken,
-    repository: config.repository,
-    apiUrl: config.apiUrl,
-    head: artifact.resolved.headSha,
-    decision,
-    result,
-    detailsUrl: config.runUrl,
-  })
-  if (published.checkError !== null) throw new Error(`display check not published: ${published.checkError}`)
-  return { decision, published, resultPath: config.resultPath }
-}
-
-async function publishFailure(config) {
-  try {
-    await publishGateStatus({
-      token: config.token,
-      repository: config.repository,
-      apiUrl: config.apiUrl,
-      head: config.expectedHead,
-      state: 'error',
-      description: 'heavy publisher failed',
-      detailsUrl: config.runUrl,
-      context: HEAVY_GATE_CONTEXT,
-    })
-  } catch (statusError) {
-    process.stderr.write(`publish-heavy: error status not published: ${statusError instanceof Error ? statusError.message : String(statusError)}\n`)
-  }
+  return { decision, resultPath: config.resultPath }
 }
 
 async function main() {
-  let config = null
   try {
-    config = publisherConfig()
+    const config = publisherConfig()
     const output = await publishFromGit(config)
     process.stdout.write(`${JSON.stringify(output)}\n`)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     process.stderr.write(`publish-heavy: ${message}\n`)
-    if (config !== null) await publishFailure(config)
     process.exitCode = 1
   }
 }

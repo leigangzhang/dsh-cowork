@@ -39,6 +39,36 @@ function gitBytes(cwd, args) {
   return result.stdout
 }
 
+/**
+ * Hash the binary diff for one base..head range with a fixed algorithm.
+ *
+ * @param {string} cwd Repository root.
+ * @param {string} base Base commit SHA.
+ * @param {string} head Head commit SHA.
+ * @returns {string} SHA-256 of the binary diff.
+ */
+export function binaryDiffSha(cwd, base, head) {
+  const diff = gitBytes(cwd, ['-c', 'diff.algorithm=myers', 'diff', '--no-ext-diff', '--no-textconv', '--binary', `${base}..${head}`])
+  return createHash('sha256').update(diff).digest('hex')
+}
+
+/**
+ * Return whether `ancestor` is an ancestor of `descendant` in the local repo.
+ *
+ * @param {string} cwd Repository root.
+ * @param {string} ancestor Candidate ancestor SHA.
+ * @param {string} descendant Candidate descendant SHA.
+ * @returns {boolean} True when the ancestry relation holds.
+ */
+export function isAncestor(cwd, ancestor, descendant) {
+  const result = spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd })
+  if (result.error !== undefined) throw result.error
+  if (result.status === 0) return true
+  if (result.status === 1) return false
+  const detail = String(result.stderr ?? '').trim() || `git exited with status ${String(result.status)}`
+  throw new Error(`git merge-base --is-ancestor ${ancestor} ${descendant}: ${detail}`)
+}
+
 function parseOptions(args) {
   const { values } = parseArgs({
     args,

@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+/**
+ * Apply the `pr-gate` rule to the jobs it needs.
+ *
+ * `pr-gate` is the single required check. Every needed job must succeed, or be
+ * skipped only when `scope` declared that job not required: `unit` may skip for
+ * a docs-only change, and `heavy` may skip when `scope` says it is not required.
+ * A heavy job that `scope` required but that did not run is called out with the
+ * fix, because a skipped heavy is otherwise easy to mistake for the docs case.
+ *
+ * The CLI reads the same environment variable names the workflow step sets:
+ * `SCOPE`, `STATIC`, `UNIT`, `HEAVY`, `DOCS_ONLY`, `HEAVY_REQUIRED`.
+ */
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+const JOB_RESULTS = new Set(['success', 'failure', 'cancelled', 'skipped'])
+const HEAVY_REQUIREMENTS = new Set(['required', 'skip'])
+
+/** Normalize a workflow boolean string or boolean to a boolean. */
+function isTrue(value) {
+  if (value === true) return true
+  if (value === false) return false
+  return String(value ?? '').trim().toLowerCase() === 'true'
+}
+
+/** Validate one job result; an unexpected value is a failure, never a pass. */
+function resultOf(name, result) {
+  if (!JOB_RESULTS.has(result)) return `${name} has unexpected result ${String(result)}`
+  return null
+}
+
+/**
+ * Evaluate one `needs` set against the pr-gate rule.
+ *
+ * @param {{ scope?: string, static?: string, unit?: string, heavy?: string,
+ *   docsOnly?: boolean | string, heavyRequired?: string }} input
+ *   Job results and the two scope outputs that drive allowed skips.
+ * @returns {{ ok: boolean, errors: string[], lines: string[] }} Verdict and
+ *   rendered lines (`ok`/`skip`/`::error::`) preserving the job order.
+ */
+export function requireJobs(input) {
+  const errors = []
+  const lines = []
+  const fail = (message) => {
+    errors.push(message)
+    lines.push(`::error::${message}`)
+  }
+  const expect = (name, result, allowSkip) => {
+    if (result === 'success') {
+      lines.push(`ok   ${name}`)
+      return
+    }
+    if (result === 'skipped' && allowSkip) {
+      lines.push(`skip ${name} (not required)`)
+      return
+    }
+    const invalid = resultOf(name, result)
+    if (invalid !== null) {
+      fail(invalid)
+      return
+    }
+    fail(`${name} is ${String(result)}`)
+  }
+
+  const docsOnly = isTrue(input.docsOnly)
+  expect('scope', input.scope, false)
+  expect('static', input.static, false)
+  expect('unit', input.unit, docsOnly)
+  if (!HEAVY_REQUIREMENTS.has(input.heavyRequired)) {
+    fail(`heavy requirement is ${String(input.heavyRequired)}, expected required or skip`)
+  } else if (input.heavyRequired === 'required' && input.heavy === 'skipped') {
+    fail('heavy is required but did not run; add the heavy label (same-repository PRs only)')
+  } else {
+    expect('heavy', input.heavy, input.heavyRequired === 'skip')
+  }
+  return { ok: errors.length === 0, errors, lines }
+}
+
+/**
+ * Run the CLI and map the verdict to an exit code.
+ *
+ * @param {string[]} args CLI arguments.
+ * @param {Record<string, string | undefined>} [env] Injectable environment.
+ * @returns {number} Zero when every needed job is satisfied, one otherwise.
+ */
+export function runRequireJobs(args = [], env = process.env) {
+  const { values } = parseArgs({
+    args,
+    allowPositionals: false,
+    options: {
+      scope: { type: 'string' },
+      static: { type: 'string' },
+      unit: { type: 'string' },
+      heavy: { type: 'string' },
+      'docs-only': { type: 'string' },
+      'heavy-required': { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    strict: true,
+  })
+  if (values.help) {
+    console.log('usage: node scripts/ci/require-jobs.mjs (reads SCOPE STATIC UNIT HEAVY DOCS_ONLY HEAVY_REQUIRED)')
+    return 0
+  }
+  const verdict = requireJobs({
+    scope: values.scope ?? env.SCOPE,
+    static: values.static ?? env.STATIC,
+    unit: values.unit ?? env.UNIT,
+    heavy: values.heavy ?? env.HEAVY,
+    docsOnly: values['docs-only'] ?? env.DOCS_ONLY,
+    heavyRequired: values['heavy-required'] ?? env.HEAVY_REQUIRED,
+  })
+  for (const line of verdict.lines) console.log(line)
+  return verdict.ok ? 0 : 1
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = runRequireJobs(process.argv.slice(2))
+  } catch (error) {
+    process.stderr.write(`require-jobs: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 2
+  }
+}
