@@ -17,7 +17,7 @@ const markerScript = resolve(root, 'scripts/review/verdict-marker.mjs')
  * The marker generator is the reviewer's only writer of the reviewed identity,
  * so these tests run it against real temporary repositories: the head, the merge
  * base, and the diff SHA-256 must come from git, not from a mock of the thing
- * `publish-gate.mjs` re-measures at gate time.
+ * a reviewer measures.
  */
 function git(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()

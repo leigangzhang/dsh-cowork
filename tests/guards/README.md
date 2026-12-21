@@ -8,7 +8,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | The CI workflow keeps one PR-owned pr-gate verdict and splits docs from source lanes. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | The CI workflow owns six jobs, triggers, permissions, the job graph, pinned actions, and the removed old workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | The first-screen client bundle stays under the 4 MiB guard and an oversized synthetic bundle is rejected. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
@@ -31,11 +31,11 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [gates-rerun.test.mjs](gates-rerun.test.mjs) | Heavy reruns are counted and later reruns need approval. |
 | [gates-reuse.test.mjs](gates-reuse.test.mjs) | Record mode reuses passing channels at the same or ancestor head. |
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
-| [heavy-comment-workflow.test.mjs](heavy-comment-workflow.test.mjs) | The heavy comment workflow resolves the tested head from trusted main. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, reports one labeled issue, and keeps its triggers. |
-| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | Heavy workflow triggers and latest-host scheduling stay bounded. |
+| [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy checkout, prepare, visual baseline, and unit-reuse scripts branch correctly and fail on missing inputs. |
+| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | The CI heavy job runs same-repo only, uses the helper scripts, reuses unit coverage by identity, and writes only its result artifact. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
 | [host-matrix.test.mjs](host-matrix.test.mjs) | Host version comparison and floor parsing follow prerelease ordering. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
@@ -57,12 +57,10 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [policy-v2-workflow.test.mjs](policy-v2-workflow.test.mjs) | The derived gate recalculates from PR, review, and CI events. |
-| [pre-merge-workflow.test.mjs](pre-merge-workflow.test.mjs) | The temporary-merge workflow runs trusted base code and tests the merge result. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
-| [release-workflow.test.mjs](release-workflow.test.mjs) | The release workflow requires a head-bound heavy-gate before publishing. |
+| [release-workflow.test.mjs](release-workflow.test.mjs) | The release workflow requires a successful Heavy Nightly on the release head before publishing. |
 | [require-jobs.test.mjs](require-jobs.test.mjs) | pr-gate accepts only successes and scope-declared skips and names a required heavy skip. |
 | [restatement.test.mjs](restatement.test.mjs) | Copied rules are red and pointers to their home are green. |
 | [review-gate.test.mjs](review-gate.test.mjs) | Review verdicts bind the reviewed head, base, and binary diff. |

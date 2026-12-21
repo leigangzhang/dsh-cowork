@@ -50,7 +50,7 @@ V2 只改验证环境与宿主 harness，不改产品行为，也不实现 V3 �
 
 [tests/e2e/scenarios/merge-on-main.mjs](../../../../tests/e2e/scenarios/merge-on-main.mjs)：在 `default` 环境创建主题分支与工作项，评审通过并交接后尝试合并，断言合并被拒绝（`checkout/protected-branch`）、`main`/文件/工作项/clone 不变。这是当前行为的 reproduction，不是 passing 承诺；[tests/acceptance/invariants.json](../../../../tests/acceptance/invariants.json) 在 `INV-FLOW-1` 的 `reproductions` 登记 `merge-on-main`，evidence 为 `e2e:merge-on-main#<check>`，描述写明 R9 交付后删除 reproduction 并把同名检查恢复为 passing。
 
-[.github/workflows/heavy.yml](../../../../.github/workflows/heavy.yml) 的 keyless E2E 步骤设置 `DSH_E2E_STRICT=1`；browser/layered 阻塞步骤显式设置 `DSH_BROWSER_STRICT=1`；observational 的 host-bash 保持具名 skip。
+`.github/workflows/heavy.yml` 的 keyless E2E 步骤设置 `DSH_E2E_STRICT=1`；browser/layered 阻塞步骤显式设置 `DSH_BROWSER_STRICT=1`；observational 的 host-bash 保持具名 skip。
 
 ### 7. 证据与文档
 

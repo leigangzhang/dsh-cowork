@@ -1,125 +1,346 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { decideHeavy } from '../../scripts/ci/classify-change.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
-
 const workflow = read('.github/workflows/ci.yml')
 
-test('CI workflow keeps one stable PR-owned pr-gate verdict', () => {
-  assert.match(workflow, /^name: CI$/m)
-  assert.match(workflow, /^on:\n  pull_request:\n    branches: \[main\]$/m)
-  assert.doesNotMatch(workflow, /pull_request_target/)
-  assert.match(workflow, /^permissions:\n  contents: read$/m)
-  assert.match(workflow, /^concurrency:\n  group: ci-pr-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m)
-  assert.match(workflow, /^  pr-gate:\n    name: pr-gate$/m)
-  assert.match(workflow, /^    needs: \[classify, docs-check, unit, code-health\]$/m)
-  assert.match(workflow, /^    if: \$\{\{ always\(\) \}\}$/m)
-})
+const JOB_IDS = ['scope', 'static', 'unit', 'heavy', 'pr-gate', 'base-recheck']
+const JOB_NAMES = {
+  scope: 'Scope the change',
+  static: 'Run static checks',
+  unit: 'Run unit tests with coverage',
+  heavy: 'Run host checks on the heavy runner',
+  'pr-gate': 'Require all checks to pass',
+  'base-recheck': 'Invalidate stale PR verdicts',
+}
+const REMOVED_WORKFLOWS = ['pre-merge.yml', 'heavy.yml', 'heavy-comment.yml', 'gate-artifact-v2.yml', 'base-recheck.yml']
+const REMOVED_SCRIPTS = ['publish-gate.mjs', 'publish-pre-merge.mjs', 'publish-heavy-comment.mjs', 'resolve-heavy-pr.mjs']
 
-test('CI splits documentation conventions from the source coverage lane', () => {
-  for (const job of ['classify', 'docs-check', 'unit', 'code-health']) {
-    assert.match(workflow, new RegExp(`^  ${job}:\\n`, 'm'), `missing job ${job}`)
-  }
-  assert.match(workflow, /node scripts\/ci\/classify-change\.mjs/)
-  assert.match(workflow, /needs\.classify\.outputs\.docs_only != 'true'/)
-  assert.match(workflow, /run: npm run check/)
-  assert.match(workflow, /run: npm run gates -- ci-unit --base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
-  assert.doesNotMatch(workflow, /run: npm run test:coverage/)
-  assert.doesNotMatch(workflow, /run: npm test/)
-  assert.doesNotMatch(workflow, /run: npm run typecheck/)
-  assert.doesNotMatch(workflow, /run: npm run build/)
-})
-
-test('the unit job uploads the unit coverage and the gate identity for heavy', () => {
-  const unit = jobSection(workflow, 'unit')
-  assert.match(unit, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/)
-  assert.match(unit, /name: ci-unit-coverage/)
-  assert.match(unit, /coverage\/unit\.lcov/)
-  assert.match(unit, /coverage\/unit\.json/)
-  assert.match(unit, /coverage\/istanbul\/coverage-final\.json/)
-  assert.match(unit, /\.dsh-cowork\/gates\/\*\.json/)
-  assert.match(unit, /if-no-files-found: error/)
-  assert.match(unit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
-})
-
-function jobSection(source, name) {
-  const marker = `\n  ${name}:\n`
+function jobsBlock(source) {
+  const marker = '\njobs:\n'
   const start = source.indexOf(marker)
-  assert.ok(start >= 0, `missing job ${name}`)
-  const rest = source.slice(start + 1)
-  const next = rest.search(/\n  [a-z0-9-]+:\n/)
-  return next === -1 ? rest : rest.slice(0, next)
+  assert.ok(start >= 0, 'workflow has no jobs block')
+  return source.slice(start + marker.length)
 }
 
-test('pr-gate rejects failed or incorrectly skipped lanes before writing review context', () => {
-  for (const check of [
-    'classification did not succeed',
-    'docs-check did not succeed',
-    'unit did not succeed for a source change',
-    'unit ran or failed although the change was classified as docs-only',
-    'code-health did not succeed for a source change',
-    'code-health ran or failed although the change was classified as docs-only',
-  ]) {
-    assert.ok(workflow.includes(check), `missing aggregate guard: ${check}`)
+function jobIds(source) {
+  return [...jobsBlock(source).matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map((match) => match[1])
+}
+
+function jobSection(source, name) {
+  const block = jobsBlock(source)
+  const marker = `  ${name}:\n`
+  const start = block.indexOf(marker)
+  assert.ok(start >= 0, `missing job ${name}`)
+  const rest = block.slice(start)
+  const next = rest.slice(marker.length).search(/\n  [a-z][a-z0-9-]*:\s*\n/)
+  return next === -1 ? rest : rest.slice(0, marker.length + next + 1)
+}
+
+function stepBlock(job, name) {
+  const start = job.indexOf(`      - name: ${name}\n`)
+  assert.ok(start >= 0, `missing step ${name}`)
+  const rest = job.slice(start)
+  const next = rest.slice(1).search(/\n      - name: /)
+  return next === -1 ? rest : rest.slice(0, next + 1)
+}
+
+function assertJobTable(source) {
+  assert.deepEqual(jobIds(source), JOB_IDS, 'the workflow owns exactly the six CI jobs')
+  for (const id of JOB_IDS) {
+    assert.match(jobSection(source, id), new RegExp(`^    name: ${JOB_NAMES[id]}$`, 'm'), `job ${id} name`)
   }
-  assert.match(workflow, /node scripts\/review\/gate-artifact\.mjs/)
-  assert.match(workflow, /name: review-context/)
-  assert.match(workflow, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/)
-  assert.match(workflow, /fetch-depth: 0/)
-  assert.match(workflow, /git fetch --no-tags origin "\$\{\{ github\.base_ref \}\}"/)
-  assert.match(workflow, /node-version-file: \.node-version/)
-})
+}
 
-test('code-health audits the merge base and gates the JSON attribution counters', () => {
-  assert.match(workflow, /^  code-health:\n    name: code-health$/m)
-  assert.match(workflow, /^    needs: \[classify, unit\]$/m)
-  assert.match(workflow, /needs\.classify\.outputs\.docs_only != 'true'/)
-  assert.match(workflow, /needs\.unit\.result == 'success'/)
-  assert.match(workflow, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/)
-  assert.match(workflow, /run: npm ci/)
-  assert.match(workflow, /uses: actions\/download-artifact@[0-9a-f]{40}/)
-  assert.match(workflow, /name: ci-unit-coverage/)
-  assert.match(workflow, /npm run --silent fallow:audit --\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
-  assert.match(workflow, /--coverage "\$\{\{ runner\.temp \}\}\/ci-unit-coverage\/coverage\/istanbul\/coverage-final\.json"/)
-  assert.match(workflow, /--dupes-baseline tools\/fallow-dupes-baseline\.json/)
-  assert.match(workflow, /node scripts\/ci\/fallow-gate\.mjs/)
-  assert.match(workflow, /--expect-base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
-  assert.match(workflow, /--expect-head "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/)
-  assert.match(workflow, /--coverage-input "\$\{\{ runner\.temp \}\}\/ci-unit-coverage\/coverage\/istanbul\/coverage-final\.json"/)
-  assert.match(workflow, /run: npm run fallow:health/)
-  assert.match(workflow, /fetch-depth: 0/)
-})
-
-test('code health can be disabled without changing the docs-only guard', () => {
-  assert.match(
-    workflow,
-    /^  code-health:\n    name: code-health\n    needs: \[classify, unit\]\n    if: \$\{\{ needs\.classify\.result == 'success' && needs\.classify\.outputs\.docs_only != 'true' && needs\.unit\.result == 'success' && vars\.CODE_HEALTH != 'off' \}\}$/m,
-  )
-  assert.match(
-    workflow,
-    /^      - name: Require code health for source changes\n        if: \$\{\{ vars\.CODE_HEALTH != 'off' && needs\.classify\.outputs\.docs_only != 'true' && needs\.code-health\.result != 'success' \}\}$/m,
-  )
-  assert.match(
-    workflow,
-    /^      - name: Reject unexpected code health lane on docs-only changes\n        if: \$\{\{ needs\.classify\.outputs\.docs_only == 'true' && needs\.code-health\.result != 'skipped' \}\}$/m,
+test('the CI workflow owns exactly six jobs with the documented ids and names', () => {
+  assertJobTable(workflow)
+  assert.throws(
+    () => assertJobTable(workflow.replace('name: Require all checks to pass', 'name: pr-gate')),
+    /job pr-gate name/u,
+    'a renamed required check must turn the guard red',
   )
 })
 
-test('CI workflow pins actions to commit SHAs and carries no secrets', () => {
-  const uses = [...workflow.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
-  assert.ok(uses.length >= 3, 'expected checkout, setup-node, and upload-artifact')
-  for (const use of uses) {
-    assert.match(use, /^[^@]+@[0-9a-f]{40}$/, `action is not pinned to a commit SHA: ${use}`)
+test('triggers are PR events including labels plus push to main, with no manual dispatch', () => {
+  function assertTriggers(source) {
+    assert.match(
+      source,
+      /^on:\n  pull_request:\n    branches: \[main\]\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]\n  push:\n    branches: \[main\]$/m,
+    )
+    assert.doesNotMatch(source, /pull_request_target/)
+    assert.doesNotMatch(source, /^  workflow_dispatch:/m)
   }
-  assert.doesNotMatch(workflow, /secrets\./)
-  assert.doesNotMatch(workflow, /write-all/)
+  assertTriggers(workflow)
+  assert.throws(
+    () => assertTriggers(workflow.replace('ready_for_review, labeled]', 'ready_for_review]')),
+    /AssertionError|types/u,
+    'dropping the labeled trigger must turn the guard red',
+  )
+  assert.throws(
+    () => assertTriggers(workflow.replace('permissions:\n', '  workflow_dispatch:\n\npermissions:\n')),
+    /workflow_dispatch/u,
+  )
 })
 
-test('the Node version file is an exact supported version', () => {
+test('the workflow keeps least privilege and only base-recheck reads the label token', () => {
+  function assertPrivileges(source) {
+    assert.match(source, /^permissions:\n  contents: read$/m)
+    assert.match(
+      source,
+      /^concurrency:\n  group: ci-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n  cancel-in-progress: true$/m,
+    )
+    assert.match(source, /^env:\n  MERGE_REF: \$\{\{ github\.sha \}\}$/m)
+    assert.doesNotMatch(source, /write-all/)
+    const base = jobSection(source, 'base-recheck')
+    assert.match(base, /^    permissions:\n      contents: read\n      pull-requests: read$/m)
+    assert.match(base, /GH_TOKEN: \$\{\{ secrets\.RECHECK_LABEL_TOKEN \}\}/)
+    for (const id of ['scope', 'static', 'unit', 'heavy', 'pr-gate']) {
+      assert.doesNotMatch(jobSection(source, id), /secrets\./, `PR job ${id} must not read secrets`)
+    }
+    assert.doesNotMatch(source, /statuses: write|checks: write/)
+  }
+  assertPrivileges(workflow)
+  assert.throws(
+    () => assertPrivileges(workflow.replace('    timeout-minutes: 5\n    steps:\n      - name: Checkout merge commit', '    timeout-minutes: 5\n    steps:\n      - name: Checkout merge commit\n        env:\n          TOKEN: ${{ secrets.OTHER_TOKEN }}')),
+    /secrets/u,
+    'a secret in a PR job must turn the guard red',
+  )
+  assert.throws(
+    () => assertPrivileges(workflow.replace('permissions:\n  contents: read\n', 'permissions: write-all\n')),
+    /contents: read/u,
+  )
+})
+
+test('the job graph routes skips through scope and gates the PR with every blocking job', () => {
+  function assertGraph(source) {
+    const scope = jobSection(source, 'scope')
+    assert.match(scope, /^    if: github\.event_name != 'push'$/m)
+    assert.doesNotMatch(scope, /^    needs:/m)
+    for (const output of ['base_sha', 'head_sha', 'docs_only', 'core_only', 'heavy', 'heavy_run']) {
+      assert.match(scope, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, 'm'), `scope output ${output}`)
+    }
+
+    const staticJob = jobSection(source, 'static')
+    assert.match(staticJob, /^    if: github\.event_name != 'push'$/m)
+    assert.doesNotMatch(staticJob, /^    needs:/m)
+
+    const unit = jobSection(source, 'unit')
+    assert.match(unit, /^    needs: scope$/m)
+    assert.match(unit, /^    if: needs\.scope\.outputs\.docs_only != 'true'$/m)
+
+    const heavy = jobSection(source, 'heavy')
+    assert.match(heavy, /^    needs: \[scope, static, unit\]$/m)
+    assert.match(heavy, /^    if: needs\.scope\.outputs\.heavy_run == 'true'$/m)
+    assert.match(heavy, /^    runs-on: \[self-hosted, heavy\]$/m)
+
+    const prGate = jobSection(source, 'pr-gate')
+    assert.match(prGate, /^    needs: \[scope, static, unit, heavy\]$/m)
+    assert.match(prGate, /^    if: \$\{\{ !cancelled\(\) && github\.event_name != 'push' \}\}$/m)
+
+    const base = jobSection(source, 'base-recheck')
+    assert.match(base, /^    if: github\.event_name == 'push'$/m)
+  }
+  assertGraph(workflow)
+  assert.throws(
+    () => assertGraph(workflow.replace('    needs: [scope, static, unit, heavy]', '    needs: [scope, static, unit]')),
+    /needs/u,
+    'dropping heavy from pr-gate must turn the guard red',
+  )
+  assert.throws(
+    () => assertGraph(workflow.replace('    if: github.event_name == \'push\'', '    if: always()')),
+    /event_name == 'push'/u,
+    'base-recheck must stay push-only',
+  )
+  assert.throws(
+    () => assertGraph(workflow.replace('    if: needs.scope.outputs.heavy_run == \'true\'', '    if: always()')),
+    /heavy_run/u,
+  )
+  assert.throws(
+    () => assertGraph(workflow.replace('    runs-on: [self-hosted, heavy]', '    runs-on: ubuntu-latest')),
+    /self-hosted, heavy/u,
+  )
+})
+
+test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
+  function assertScripts(source) {
+    const scope = jobSection(source, 'scope')
+    assert.match(scope, /run: \|\n(?:[\s\S]*?)node scripts\/ci\/classify-change\.mjs --base "\$base" --github-output/)
+    for (const env of [
+      'EVENT_NAME: ${{ github.event_name }}',
+      'HEAD_REF: ${{ github.head_ref }}',
+      'HEAVY_AUTO: ${{ vars.HEAVY_AUTO }}',
+      'HEAVY_LABEL: ${{ contains(github.event.pull_request.labels.*.name, \'heavy\') }}',
+    ]) {
+      assert.ok(scope.includes(env), `scope is missing env ${env}`)
+    }
+    assert.doesNotMatch(scope, /heavy=required|heavy_run=false/, 'the heavy decision belongs to classify-change')
+
+    const staticJob = jobSection(source, 'static')
+    assert.match(staticJob, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/)
+    assert.doesNotMatch(staticJob, /run: npm run check$/)
+
+    const unit = jobSection(source, 'unit')
+    assert.match(unit, /run: npm run gates -- unit --base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}"/)
+    const codeHealth = stepBlock(unit, 'Run code-health lane')
+    assert.match(codeHealth, /if: vars\.CODE_HEALTH != 'off'/)
+    assert.match(codeHealth, /npm run gates -- code-health \\\n\s+--base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}" \\\n\s+--coverage coverage\/istanbul\/coverage-final\.json/)
+    assert.match(codeHealth, /npm run fallow:health/)
+
+    const heavy = jobSection(source, 'heavy')
+    assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
+
+    const prGate = jobSection(source, 'pr-gate')
+    assert.match(prGate, /run: node scripts\/ci\/require-jobs\.mjs/)
+    for (const env of ['SCOPE', 'STATIC', 'UNIT', 'HEAVY', 'DOCS_ONLY', 'HEAVY_REQUIRED']) {
+      assert.match(prGate, new RegExp(`^          ${env}: `, 'm'), `pr-gate env ${env}`)
+    }
+    assert.doesNotMatch(prGate, /fail=0|expect\(\)/)
+
+    const base = jobSection(source, 'base-recheck')
+    assert.match(base, /run: node scripts\/ci\/base-recheck\.mjs --label recheck/)
+  }
+  assertScripts(workflow)
+  assert.throws(
+    () => assertScripts(workflow.replace('run: node scripts/ci/require-jobs.mjs', 'run: |\n          fail=0\n          exit "$fail"')),
+    /require-jobs/u,
+    'reintroducing the inline pr-gate shell rule must turn the guard red',
+  )
+  assert.throws(
+    () => assertScripts(workflow.replace('classify-change.mjs --base "$base" --github-output', 'classify-change.mjs --base "$base"')),
+    /classify-change/u,
+  )
+})
+
+test('the heavy job can run only when scope declares a same-repository heavy run', () => {
+  function assertSameRepo(source) {
+    const scope = jobSection(source, 'scope')
+    assert.match(scope, /SAME_REPO: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name == github\.repository \}\}/)
+    assert.match(scope, /HEAVY_LABEL: \$\{\{ contains\(github\.event\.pull_request\.labels\.\*\.name, 'heavy'\) \}\}/)
+    const heavy = jobSection(source, 'heavy')
+    assert.match(heavy, /^    if: needs\.scope\.outputs\.heavy_run == 'true'$/m)
+    assert.doesNotMatch(source, /workflow_dispatch/)
+  }
+  assertSameRepo(workflow)
+  assert.deepEqual(decideHeavy({ eventName: 'pull_request', headRef: 'agent/x', sameRepo: 'false', heavyAuto: '', heavyLabel: 'false' }), {
+    heavy: 'required',
+    heavyRun: false,
+  })
+  assert.deepEqual(decideHeavy({ eventName: 'pull_request', headRef: 'agent/x', sameRepo: 'false', heavyAuto: '', heavyLabel: 'true' }), {
+    heavy: 'required',
+    heavyRun: false,
+  })
+  assert.equal(decideHeavy({ eventName: 'push', sameRepo: 'true', heavyAuto: '', heavyLabel: 'true' }).heavyRun, false)
+  assert.throws(
+    () => assertSameRepo(workflow.replace('SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}', 'SAME_REPO: true')),
+    /SAME_REPO/u,
+    'a hardcoded same-repository flag must turn the guard red',
+  )
+  assert.throws(
+    () => assertSameRepo(workflow.replace("    if: needs.scope.outputs.heavy_run == 'true'", '    if: github.event_name == \'pull_request\'')),
+    /heavy_run/u,
+  )
+})
+
+test('the replaced workflows and their publisher scripts are gone', () => {
+  function assertRemoved(workflows, scripts) {
+    for (const name of REMOVED_WORKFLOWS) assert.ok(!workflows.includes(name), `old workflow still exists: ${name}`)
+    for (const name of REMOVED_SCRIPTS) assert.ok(!scripts.includes(name), `old script still exists: ${name}`)
+    for (const kept of ['heavy-nightly.yml', 'mutation-nightly.yml', 'live.yml']) {
+      assert.ok(workflows.includes(kept), `nightly workflow must stay: ${kept}`)
+    }
+  }
+  const workflows = readdirSync(resolve(root, '.github/workflows'))
+  const scripts = readdirSync(resolve(root, 'scripts/ci'))
+  assertRemoved(workflows, scripts)
+  assert.throws(
+    () => assertRemoved([...workflows, 'pre-merge.yml'], scripts),
+    /old workflow still exists: pre-merge\.yml/u,
+    'a restored old workflow must turn the guard red',
+  )
+  assert.throws(
+    () => assertRemoved(workflows, [...scripts, 'publish-gate.mjs']),
+    /old script still exists: publish-gate\.mjs/u,
+  )
+})
+
+test('actions are pinned to full SHAs and Node comes from .node-version', () => {
+  function assertPins(source) {
+    const uses = [...source.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
+    assert.ok(uses.length >= 6, 'expected checkout, setup-node, upload-artifact, and download-artifact uses')
+    for (const use of uses) {
+      assert.match(use, /^[^@]+@[0-9a-f]{40}$/u, `action is not pinned to a commit SHA: ${use}`)
+    }
+    assert.ok(uses.some((use) => use.startsWith('actions/checkout@')))
+    assert.ok(uses.some((use) => use.startsWith('actions/setup-node@')))
+    assert.ok(uses.some((use) => use.startsWith('actions/upload-artifact@')))
+    assert.ok(uses.some((use) => use.startsWith('actions/download-artifact@')))
+    const setupNodes = [...source.matchAll(/uses: actions\/setup-node@[0-9a-f]{40}[^\n]*\n\s+with:\n((?:\s+.*\n)+)/g)]
+    assert.ok(setupNodes.length >= 1)
+    for (const match of setupNodes) assert.match(match[1], /node-version-file: \.node-version/)
+  }
+  assertPins(workflow)
+  assert.throws(
+    () => assertPins(workflow.replace(/uses: actions\/checkout@[0-9a-f]{40}/u, 'uses: actions/checkout@v4')),
+    /pinned/u,
+    'an unpinned action must turn the guard red',
+  )
   const version = read('.node-version').trim()
   assert.match(version, /^22\.\d+\.\d+$/)
+})
+
+test('artifacts use the job-content names and the heavy job downloads the same-run unit coverage', () => {
+  function assertArtifacts(source) {
+    const unit = jobSection(source, 'unit')
+    const uploadUnit = stepBlock(unit, 'Upload unit-coverage')
+    assert.match(uploadUnit, /^        if: always\(\)$/m)
+    assert.match(uploadUnit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
+    assert.match(uploadUnit, /^          name: unit-coverage$/m)
+    for (const path of ['coverage/unit.lcov', 'coverage/unit.json', 'coverage/istanbul/coverage-final.json', '.dsh-cowork/gates/*.json']) {
+      assert.ok(uploadUnit.includes(path), `unit-coverage artifact is missing ${path}`)
+    }
+    assert.match(uploadUnit, /if-no-files-found: error/)
+
+    const heavy = jobSection(source, 'heavy')
+    const download = stepBlock(heavy, 'Download unit-coverage')
+    assert.match(download, /uses: actions\/download-artifact@[0-9a-f]{40}/)
+    assert.match(download, /^          name: unit-coverage$/m)
+    const uploadHeavy = stepBlock(heavy, 'Upload heavy-result')
+    assert.match(uploadHeavy, /^        if: always\(\)$/m)
+    assert.match(uploadHeavy, /^          name: heavy-result$/m)
+    for (const path of ['heavy-result.json', 'heavy-commands.jsonl', 'coverage-gaps.txt', '.dsh-cowork/gates/*.json']) {
+      assert.ok(uploadHeavy.includes(path), `heavy-result artifact is missing ${path}`)
+    }
+    assert.match(uploadHeavy, /if-no-files-found: warn/)
+  }
+  assertArtifacts(workflow)
+  assert.throws(
+    () => assertArtifacts(workflow.replace('          name: heavy-result', '          name: heavy-gate')),
+    /heavy-result/u,
+    'a renamed heavy artifact must turn the guard red',
+  )
+  assert.throws(
+    () => assertArtifacts(workflow.replace('if-no-files-found: error', 'if-no-files-found: warn')),
+    /if-no-files-found: error/u,
+  )
+})
+
+test('the heavy job stays read-only toward GitHub state and never runs PR comments', () => {
+  function assertReadOnly(source) {
+    const heavy = jobSection(source, 'heavy')
+    assert.doesNotMatch(heavy, /statuses:|checks:|pull-requests: write|gh pr comment|gh pr edit|gh pr review/)
+    assert.doesNotMatch(heavy, /secrets\./)
+    assert.match(heavy, /^    runs-on: \[self-hosted, heavy\]$/m)
+  }
+  assertReadOnly(workflow)
+  assert.throws(
+    () => assertReadOnly(workflow.replace('    runs-on: [self-hosted, heavy]', '    permissions:\n      statuses: write\n    runs-on: [self-hosted, heavy]')),
+    /statuses: write/u,
+    'a status write scope on the heavy job must turn the guard red',
+  )
+  assert.ok(existsSync(resolve(root, '.github/workflows/heavy-nightly.yml')))
 })

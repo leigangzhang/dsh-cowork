@@ -240,25 +240,19 @@ test('the heavy contract derives from the graph and keeps the plan-named gate id
   }
 })
 
-test('the heavy workflow runs one aggregate and publishes from trusted main', () => {
-  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/heavy.yml'), 'utf8')
-  assert.match(workflow, /workflow_dispatch:/)
-  assert.match(workflow, /workflow_run:/)
-  assert.match(workflow, /pull_request_target:/)
-  assert.match(workflow, /group: heavy-\$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
-  assert.match(workflow, /statuses: write/)
-  assert.match(workflow, /checks: write/)
-  assert.match(workflow, /actions: read/)
-  assert.match(workflow, /HEAVY_BEFORE_ARTIFACT/)
-  assert.match(workflow, /HEAVY_RESULT_PATH/)
-  assert.match(workflow, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
-  assert.match(workflow, /--commands-file "\$RUNNER_TEMP\/heavy-commands\.jsonl"/)
-  assert.match(workflow, /DSH_COVERAGE_MERGE_ONLY: "1"/)
-  assert.match(workflow, /node "\$RUNNER_TEMP\/heavy-trusted\/scripts\/ci\/publish-heavy\.mjs"/)
-  assert.match(workflow, /if: \$\{\{ always\(\) && steps\.scope\.outputs\.run_full == 'true' \}\}/)
+test('the CI heavy job runs one aggregate and writes its result artifact', () => {
+  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+  const heavy = workflow.slice(workflow.indexOf('\n  heavy:\n'))
+  assert.match(heavy, /^    runs-on: \[self-hosted, heavy\]$/m)
+  assert.match(heavy, /HEAVY_BEFORE_ARTIFACT/)
+  assert.match(heavy, /HEAVY_RESULT_PATH/)
+  assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
+  assert.match(heavy, /DSH_COVERAGE_MERGE_ONLY: "1"/)
+  assert.match(heavy, /run: node scripts\/ci\/publish-heavy\.mjs/)
+  assert.match(heavy, /^        if: always\(\)$/m)
   // No per-lane commands survive; only the required local unit fallback does.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
-  assert.match(workflow, /if: steps\.scope\.outputs\.run_full == 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
+  assert.match(heavy, /if: steps\.unit\.outputs\.reuse != 'true'\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
 })
 
 test('the CI unit artifact is reused only for the same head, base, diff, and clean worktree', () => {

@@ -51,7 +51,7 @@ test('core-only classification excludes host wiring, manifests, and empty diffs'
     'src/tools/search.ts',
     'tests/guards/classify-change.test.mjs',
     'scripts/ci/classify-change.mjs',
-    '.github/workflows/heavy.yml',
+    '.github/workflows/ci.yml',
     'AGENTS.md',
     'package.json',
     'package-lock.json',

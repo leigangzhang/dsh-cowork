@@ -43,7 +43,7 @@ test('every workflow action is pinned to a commit SHA', () => {
 })
 
 test('only the live workflow carries the provider secrets', () => {
-  for (const path of ['ci.yml', 'pre-merge.yml', 'heavy.yml', 'release.yml', 'gate-artifact-v2.yml', 'base-recheck.yml']) {
+  for (const path of ['ci.yml', 'release.yml', 'heavy-nightly.yml', 'mutation-nightly.yml']) {
     const text = read(`.github/workflows/${path}`)
     assert.doesNotMatch(text, /DEEPSEEK_API_KEY/, `${path} must not inject the live provider key`)
     assert.doesNotMatch(text, /DEEPSEEK_MODE/, `${path} must not inject the live model identity`)
