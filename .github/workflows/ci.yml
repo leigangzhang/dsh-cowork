@@ -153,8 +153,6 @@ jobs:
       LOCAL_REPO: ${{ vars.HEAVY_REPO_PATH }}
       BASE_SHA: ${{ needs.scope.outputs.base_sha }}
       HEAD_SHA: ${{ github.sha }}
-      HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
-      HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       GIT_COMMITTER_NAME: github-actions[bot]
@@ -176,6 +174,8 @@ jobs:
           git checkout --detach FETCH_HEAD
 
       - name: Prepare runner
+        env:
+          HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
         run: node scripts/ci/heavy-prepare.mjs
 
       - name: Install dependencies
@@ -212,6 +212,8 @@ jobs:
           DSH_E2E_STRICT: "1"
           DSH_BROWSER_STRICT: "1"
           DSH_COVERAGE_MERGE_ONLY: "1"
+          HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
+          HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
         run: npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"
 
       - name: Prepare heavy result
@@ -222,6 +224,8 @@ jobs:
           HEAVY_WORKSPACE: ${{ github.workspace }}
           HEAVY_BASE_REF: ${{ needs.scope.outputs.base_sha }}
           HEAVY_BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
+          HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
+          HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
           HEAVY_RESULT_PATH: ${{ github.workspace }}/heavy-result.json
         run: node scripts/ci/publish-heavy.mjs
 

@@ -44,8 +44,13 @@ function assertHeavyJobEnv(source) {
   assert.match(heavy, /^      LOCAL_REPO: \$\{\{ vars\.HEAVY_REPO_PATH \}\}$/m)
   assert.match(heavy, /^      BASE_SHA: \$\{\{ needs\.scope\.outputs\.base_sha \}\}$/m)
   assert.match(heavy, /^      HEAD_SHA: \$\{\{ github\.sha \}\}$/m)
-  assert.match(heavy, /^      HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
-  assert.match(heavy, /^      HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
+  assert.doesNotMatch(heavy, /^    env:\n(?:      .*\n)*      HEAVY_COMMANDS_FILE:/m, 'HEAVY_COMMANDS_FILE must stay in step env')
+  assert.doesNotMatch(heavy, /^    env:\n(?:      .*\n)*      HEAVY_GAP_REPORT:/m, 'HEAVY_GAP_REPORT must stay in step env')
+  assert.match(stepBlock(heavy, 'Prepare runner'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
+  assert.match(stepBlock(heavy, 'Run heavy lane'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
+  assert.match(stepBlock(heavy, 'Run heavy lane'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
+  assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
+  assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
   assert.doesNotMatch(heavy, /\/Users\/ray\/Workspace\/dsh-cowork/)
 }
 

@@ -344,3 +344,23 @@ test('the heavy job stays read-only toward GitHub state and never runs PR commen
   )
   assert.ok(existsSync(resolve(root, '.github/workflows/heavy-nightly.yml')))
 })
+
+test('job-level env never references the runner context', () => {
+  function assertJobEnvNoRunner(files) {
+    for (const { name, text } of files) {
+      for (const match of text.matchAll(/^    env:\n((?:      .*\n)*)/gm)) {
+        assert.doesNotMatch(match[1], /runner\./, `${name}: job-level env must not reference runner`)
+      }
+    }
+  }
+  const files = readdirSync(resolve(root, '.github/workflows'))
+    .filter((name) => name.endsWith('.yml'))
+    .map((name) => ({ name, text: read(`.github/workflows/${name}`) }))
+  assertJobEnvNoRunner(files)
+  const mutated = workflow.replace('    timeout-minutes: 60\n    env:\n', '    timeout-minutes: 60\n    env:\n      BAD: ${{ runner.temp }}/bad.jsonl\n')
+  assert.throws(
+    () => assertJobEnvNoRunner([{ name: 'ci.yml', text: mutated }]),
+    /job-level env must not reference runner/u,
+    'a runner context in job-level env must turn the guard red',
+  )
+})
