@@ -55,10 +55,10 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `quick` | `npm run gates -- quick --affected` | Static gates, affected test gates, local `code-health` | Inner loop and pre-push hook |
 | `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, `code-health`, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
 | `static` | `npm run gates -- static --base <merge-base>` | Static gates: conventions, guard self-tests, invariant delta, typecheck | Hosted `static` job; every PR, including docs-only |
-| `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; the same job then runs `code-health` | Hosted `unit` job on non-docs PRs |
+| `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; CI runs `code-health` in the same job | Hosted `unit` job on non-docs PRs |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repository `agent/*` PRs after CI |
 | `record` | `npm run gates -- record` | `pr` plus both hosts, live, budget, negative controls, reproductions, release build, compose | After review on the final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` plus floor host | Nightly on `main` |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` without `visual` and `mutation`, plus `typecheck` and the floor host; [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 

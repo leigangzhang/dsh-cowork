@@ -754,13 +754,43 @@ test('GITHUB_STEP_SUMMARY appends the gate table to an existing summary', async 
   }
 })
 
-test('without GITHUB_STEP_SUMMARY the runner writes no summary file', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gates-no-summary-'))
+test('without GITHUB_STEP_SUMMARY the runner writes no summary in its cwd', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'gates-no-summary-'))
+  await writeFile(join(cwd, 'README.md'), '# fixture\n')
+  await exec('git', ['init', '-q', '-b', 'main'], { cwd })
+  await exec('git', ['add', '.'], { cwd })
+  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
+  const logs = []
   try {
+    const before = await readdir(cwd)
     const graph = graphOf([gate('only')], { quick: ['only'] })
-    const result = await run(graph, 'quick')
+    const result = await run(graph, 'quick', { cwd, log: (line) => logs.push(line) })
     assert.equal(result.exitCode, 0)
-    assert.deepEqual(await readdir(dir), [])
+    assert.equal(result.ledger.summary.verdict, 'passed')
+    const added = (await readdir(cwd)).filter((name) => !before.includes(name))
+    assert.deepEqual(added, ['.dsh-cowork'], 'the run writes its ledger, never a summary file')
+    assert.ok(!logs.some((line) => line.includes('WARN job summary')), 'an unset GITHUB_STEP_SUMMARY must not be treated as a path')
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test('an unwritable GITHUB_STEP_SUMMARY logs a warning and keeps the verdict', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-summary-unwritable-'))
+  const blocker = join(dir, 'not-a-directory')
+  const summaryPath = join(blocker, 'summary.md')
+  await writeFile(blocker, 'file\n')
+  const logs = []
+  try {
+    const graph = graphOf([
+      gate('first'),
+      gate('second', { args: ['-e', 'process.exit(2)'], allowFailure: true }),
+    ], { quick: ['first', 'second'] })
+    const result = await run(graph, 'quick', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }), log: (line) => logs.push(line) })
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.ledger.summary.verdict, 'passed')
+    assert.ok(logs.some((line) => line.includes('WARN job summary')), 'the failed summary write is reported')
+    assert.equal(existsSync(summaryPath), false)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -51,7 +51,7 @@ Run this after the priority pass, before passing the change. A finding here is a
 - For `src/client/**`, run `npm run test:browser` yourself or confirm its recorded result at the reviewed head, and check the affected runtime states against the impact-based scope in [review.md](../client-ui-review/references/review.md). A missing required lane or an uninspected required state is a finding.
 - Confirm the change names affected invariants/journeys, the lanes that ran and did not, and the `verify:release` result when a release is claimed.
 - Confirm the final report states commands and results, including checks that did not run.
-- After posting a review verdict, confirm `pre-merge` succeeds for the current main and the derived gate recomputes on the reviewed head. A new commit or conflict resolution invalidates the review; a base advance alone does not.
+- After posting a review verdict, confirm `pr-gate` succeeds on the reviewed head's current merge commit; after a `main` push, `base-recheck` re-adds `recheck` to rerun it. A new commit or conflict resolution invalidates the review; a base advance alone does not.
 - For a PR, use [pr-description](../pr-description/SKILL.md) to write the Motivation / Changes / Testing / Evidence structure with test design, actual test entries, unrun checks, and reviewable evidence.
 
 ## Anti-patterns

@@ -16,7 +16,7 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | File | Responsibility | Called by |
 |---|---|---|
 | [ci/base-recheck.mjs](ci/base-recheck.mjs) | Invalidates a previous derived-gate success after main advances. | `base-recheck.yml` job `base-recheck` |
-| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths for the smallest hosted lane. | `ci.yml` job `classify`, `heavy.yml` job `heavy-gate`, `pre-merge.yml` job `pre-merge-test` |
+| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths for the smallest hosted lane. | `ci.yml` job `scope` |
 | [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
 | [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `code-health` |
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
@@ -29,7 +29,7 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [ci/publish-heavy-comment.mjs](ci/publish-heavy-comment.mjs) | Publishes the idempotent heavy summary and coverage-gap comments. | `heavy-comment.yml` job `publish` |
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Publishes the head-bound `heavy-gate` result. | `heavy.yml` job `heavy-gate` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
-| [ci/publish-pre-merge.mjs](ci/publish-pre-merge.mjs) | Publishes the trusted `pre-merge` check run. | `pre-merge.yml` job `publish` |
+| [ci/publish-pre-merge.mjs](ci/publish-pre-merge.mjs) | Legacy publisher of the temporary-merge check; the workflow migration removes it. | legacy workflow job `publish` |
 | [ci/resolve-heavy-pr.mjs](ci/resolve-heavy-pr.mjs) | Resolves the open PR and tested head for a completed heavy run. | `heavy-comment.yml` job `publish` |
 | [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates that a GitHub review carries a marker for the reviewed commit. | imported by [publish-gate.mjs](ci/publish-gate.mjs) and [verdict-marker.mjs](review/verdict-marker.mjs) |
 

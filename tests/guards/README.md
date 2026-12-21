@@ -58,9 +58,9 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [policy-v2-workflow.test.mjs](policy-v2-workflow.test.mjs) | The derived gate recalculates from PR, review, CI, and pre-merge events. |
-| [pre-merge-status.test.mjs](pre-merge-status.test.mjs) | Pre-merge publications map failures and stale bases to blocking conclusions. |
-| [pre-merge-workflow.test.mjs](pre-merge-workflow.test.mjs) | Pre-merge runs trusted base code and tests the temporary merge result. |
+| [policy-v2-workflow.test.mjs](policy-v2-workflow.test.mjs) | The derived gate recalculates from PR, review, and CI events. |
+| [pre-merge-status.test.mjs](pre-merge-status.test.mjs) | Publication status maps failures and stale bases to blocking conclusions. |
+| [pre-merge-workflow.test.mjs](pre-merge-workflow.test.mjs) | The temporary-merge workflow runs trusted base code and tests the merge result. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [publish-gate.test.mjs](publish-gate.test.mjs) | A current v2 review verdict passes and later change requests block. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |

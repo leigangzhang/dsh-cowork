@@ -109,7 +109,7 @@ git config --worktree --unset core.hooksPath
 
 `extensions.worktreeConfig` 是共享配置，其他 worktree 可能仍在使用，安装器不会替你撤销它；确认没有 worktree 依赖 per-worktree 配置后，再执行 `git config --local --unset extensions.worktreeConfig`。
 
-`--no-verify` 的边界：钩子只是本地提速手段，CI（`pr-gate`、`pre-merge`）才是唯一权威。只有明确知道某个钩子在本机不可用、并且已经用等价命令完成验证时，才可以用 `git commit --no-verify` 或 `git push --no-verify`，并在提交说明或 PR 里写明替代命令；不得用 `--no-verify` 绕过已知失败。
+`--no-verify` 的边界：钩子只是本地提速手段，CI（`pr-gate` 汇总的 `static`、`unit`、`heavy` lane）才是唯一权威。只有明确知道某个钩子在本机不可用、并且已经用等价命令完成验证时，才可以用 `git commit --no-verify` 或 `git push --no-verify`，并在提交说明或 PR 里写明替代命令；不得用 `--no-verify` 绕过已知失败。
 
 ## 常见问题
 

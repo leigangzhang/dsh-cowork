@@ -12,7 +12,7 @@
  * ask for them. Both steps are idempotent; running the command again changes
  * nothing.
  *
- * Hooks are a speed aid. CI (`pr-gate`, `pre-merge`) stays the only authority
+ * Hooks are a speed aid. CI (`pr-gate`, covering `static`, `unit`, and `heavy`) stays the only authority
  * on whether a change may merge; see docs/development.md for the `--no-verify`
  * boundary and the uninstall commands.
  */
