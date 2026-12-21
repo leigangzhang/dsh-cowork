@@ -307,7 +307,8 @@
       "kind": "budget",
       "patterns": [
         "src/AGENTS.md",
-        "tests/AGENTS.md"
+        "tests/AGENTS.md",
+        ".github/AGENTS.md"
       ],
       "maxWords": 600,
       "why": "Directory rules load on entering the directory, so each is capped at 600 words; anything that holds everywhere belongs in the root AGENTS.md."
