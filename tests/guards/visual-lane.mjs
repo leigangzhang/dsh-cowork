@@ -40,7 +40,7 @@ export const VISUAL_GATE_ID = 'visual'
 export const VISUAL_AGGREGATES = Object.freeze(['heavy', 'record'])
 
 /** The aggregates the lane must stay out of. */
-const FORBIDDEN_AGGREGATES = Object.freeze(['pr', 'quick', 'ci-unit', 'pre-merge'])
+const FORBIDDEN_AGGREGATES = Object.freeze(['pr', 'quick', 'static', 'unit'])
 
 /** The two npm scripts the lane exposes. */
 const VISUAL_SCRIPTS = Object.freeze(['test:visual', 'test:visual:update'])

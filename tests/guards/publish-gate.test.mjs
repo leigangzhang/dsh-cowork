@@ -387,18 +387,18 @@ test('validateHeavyResult binds head, base ancestry, clean state, commands, and 
       status,
       result: {
         ...result,
-        commands: result.commands.map((command) => command.name === 'typecheck'
+        commands: result.commands.map((command) => command.name === 'build'
           ? { ...command, exitCode: 1 }
           : command),
       },
-    }).error, /blocking heavy command typecheck is missing or did not pass/)
+    }).error, /blocking heavy command build is missing or did not pass/)
     assert.match(validateHeavyResult({
       cwd: repo,
       head: headSha,
       currentMain: mainSha,
       status,
-      result: { ...result, commands: result.commands.filter((command) => command.name !== 'build') },
-    }).error, /blocking heavy command build is missing or did not pass/)
+      result: { ...result, commands: result.commands.filter((command) => command.name !== 'e2e') },
+    }).error, /blocking heavy command e2e is missing or did not pass/)
     assert.match(validateHeavyResult({
       cwd: repo,
       head: headSha,

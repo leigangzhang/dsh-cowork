@@ -15,6 +15,10 @@
  * the caller already inherited `DSH_HEAVY_LOCK_HELD=1` the run does not take it
  * again, and the ledger records how long the lock queue cost.
  *
+ * When the run environment sets `GITHUB_STEP_SUMMARY`, a finished run also
+ * appends one Markdown table of its gates to that file: gate, result, duration,
+ * and whether the result was reused. Without the variable no summary is written.
+ *
  * The ledger is `.dsh-cowork/gates/<runId>.json`; PLAN-V0.4 §4.2 owns its
  * fields. A record run also keeps intermediate recorder inputs under
  * `.dsh-cowork/gates/<runId>/`, and the gate that declares
@@ -36,7 +40,7 @@
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -386,7 +390,9 @@ function killGroup(pid, signal) {
  * @param {string[]} [options.skip] Gate ids the user skipped.
  * @param {string[]} [options.argv] Invocation recorded in the ledger.
  * @param {string} [options.runId] Run id (default: generated).
- * @param {object} [options.env] Environment for gate processes (default: `process.env`).
+ * @param {object} [options.env] Environment for gate processes; its
+ *   `GITHUB_STEP_SUMMARY` selects the file that receives the gate summary table
+ *   (default: `process.env`).
  * @param {string} [options.ledgerDir] Ledger directory (default: `<cwd>/.dsh-cowork/gates`).
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
  * @param {number} [options.killGraceMs] Time between SIGTERM and SIGKILL.
@@ -900,6 +906,55 @@ function writeCommandResults(ctx) {
   writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
 }
 
+/**
+ * Format a run's gates as the Markdown table for the GitHub job summary.
+ *
+ * @param {object} ledger Run ledger.
+ * @returns {string} Markdown block ending with a newline.
+ */
+export function formatJobSummary(ledger) {
+  const rows = ledger.gates.map((gate) => (
+    `| \`${gate.id}\` | ${gate.state} | ${formatGateDuration(gate.durationMs)} | ${gate.state === 'reused' ? 'yes' : 'no'} |`
+  ))
+  return [
+    `### Gates (\`${ledger.mode}\`): ${ledger.summary.verdict}`,
+    '',
+    '| Gate | Result | Duration | Reused |',
+    '| --- | --- | --- | --- |',
+    ...rows,
+    '',
+  ].join('\n')
+}
+
+/** Format one gate duration for the job summary; `-` when the gate never ran. */
+function formatGateDuration(ms) {
+  if (typeof ms !== 'number') return '-'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
+}
+
+/**
+ * Append the gate table to the job summary file when GitHub provided one.
+ *
+ * GitHub exports GITHUB_STEP_SUMMARY to each step; a local run without it writes
+ * no summary. A write failure is logged instead of replacing the gate verdict
+ * with a runner error.
+ *
+ * @param {object} ctx Scheduler context.
+ * @param {object} ledger Run ledger.
+ * @returns {void}
+ */
+function writeJobSummary(ctx, ledger) {
+  const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
+  if (typeof summaryPath !== 'string' || summaryPath === '') return
+  try {
+    appendFileSync(summaryPath, `\n${formatJobSummary(ledger)}`)
+  } catch (error) {
+    ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
+  }
+}
+
 /** Build and write the run ledger, then return it with the verdict exit code. */
 function finalizeRun(ctx) {
   const ledgerGates = ctx.modeGateIds.map((id) => {
@@ -935,6 +990,7 @@ function finalizeRun(ctx) {
   mkdirSync(ctx.ledgerDir, { recursive: true })
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
   writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
+  writeJobSummary(ctx, ledger)
   return { ledger, ledgerPath, exitCode: summary.verdict === 'passed' ? 0 : 1 }
 }
 

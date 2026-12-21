@@ -60,7 +60,7 @@ const REQUIRED_FIELDS = [
   'releaseLane',
   'hostRole',
 ]
-const MODE_NAMES = ['quick', 'pr', 'record', 'ci-unit', 'pre-merge', 'heavy', 'nightly']
+const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
 const RECORD_EXTRAS = ['visual', 'host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
 
@@ -385,7 +385,9 @@ test('MODES declares the seven aggregates and follows the mutation switch', () =
     [...known].sort(),
     'every declared gate is scheduled by an aggregate, declared standalone, or held by the mutation switch',
   )
-  assert.deepEqual(MODES['pre-merge'], ['check', 'unit-coverage'])
+  assert.deepEqual(MODES.static, ['check', 'self-test', 'invariant-delta', 'typecheck'])
+  assert.deepEqual(MODES.unit, ['unit-coverage'])
+  assert.ok(!MODES.heavy.includes('typecheck'), 'typecheck belongs to the static lane, not heavy')
   assert.ok(MODES.heavy.includes('layered'))
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
 })
@@ -464,7 +466,7 @@ test('RESOURCES starts host and live at one, and release lanes cover every block
 
 test('fail-fast defaults on for CI aggregates and off for quick', () => {
   assert.equal(defaultFailFast('quick'), false)
-  for (const mode of ['pr', 'record', 'ci-unit', 'pre-merge', 'heavy', 'nightly']) assert.equal(defaultFailFast(mode), true)
+  for (const mode of ['pr', 'record', 'static', 'unit', 'heavy', 'nightly']) assert.equal(defaultFailFast(mode), true)
 })
 
 test('the layered gate merges the coverage lanes instead of rerunning them', () => {

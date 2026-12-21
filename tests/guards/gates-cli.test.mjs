@@ -44,6 +44,7 @@ async function git(args) {
 function cleanEnv(extra = {}) {
   const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
   if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
+  if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
   return env
 }
 
@@ -149,7 +150,7 @@ test('main rejects an invalid graph and an unknown mode before running anything'
   const unknown = await runCli(['nowhere'])
   assert.equal(unknown.code, 2)
   assert.match(unknown.err, /unknown mode "nowhere"/u)
-  assert.match(unknown.err, /known modes: quick, pr, record, ci-unit, pre-merge, heavy, nightly/u)
+  assert.match(unknown.err, /known modes: quick, pr, record, static, unit, heavy, nightly/u)
 })
 
 test('--dry-run prints the selected gates and their layers for the real graph', async () => {
@@ -162,6 +163,17 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.match(out, /layer 1: .*unit-coverage/u)
   assert.match(out, /layer 2: layered/u)
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
+})
+
+test('--dry-run plans the static and unit lanes', async () => {
+  const staticPlan = await runCli(['static', '--dry-run'], { cwd: root })
+  assert.equal(staticPlan.code, 0)
+  assert.match(staticPlan.out, new RegExp(`gates static \\(dry run\\): ${MODES.static.length} selected, 0 not-selected, 0 skipped`, 'u'))
+  assert.match(staticPlan.out, /layer 0: check, self-test, invariant-delta, typecheck/u)
+  const unitPlan = await runCli(['unit', '--dry-run'], { cwd: root })
+  assert.equal(unitPlan.code, 0)
+  assert.match(unitPlan.out, new RegExp(`gates unit \\(dry run\\): ${MODES.unit.length} selected, 0 not-selected, 0 skipped`, 'u'))
+  assert.match(unitPlan.out, /layer 0: unit-coverage/u)
 })
 
 test('--dry-run follows the mutation switch for pr, record, heavy, and nightly', async () => {

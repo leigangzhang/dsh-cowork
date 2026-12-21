@@ -572,10 +572,9 @@ const BASE_MODES = Object.freeze({
     'release-build',
     'compose',
   ]),
-  'ci-unit': Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck', 'unit-coverage']),
-  'pre-merge': Object.freeze(['check', 'unit-coverage']),
+  static: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck']),
+  unit: Object.freeze(['unit-coverage']),
   heavy: Object.freeze([
-    'typecheck',
     'build',
     'host-smoke',
     'e2e',
@@ -629,8 +628,9 @@ export function buildModes(enabled = MUTATION_GATES_ENABLED) {
  * Aggregate name to the gate ids it runs, in scheduling preference order.
  *
  * A mode may name a gate whose `needs` reference gates outside that mode (for
- * example `heavy` merges the CI unit lane); the runner treats an upstream that
- * is not part of the run as satisfied instead of skipping the downstream gate.
+ * example `unit` runs `unit-coverage`, whose `build` dependency is not part of
+ * that mode); the runner treats an upstream that is not part of the run as
+ * satisfied instead of skipping the downstream gate.
  *
  * `record` runs the whole `pr` aggregate, including `layered`, plus its own
  * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why

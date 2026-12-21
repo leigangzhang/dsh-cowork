@@ -2,7 +2,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +13,7 @@ import {
   assertSchedulingProgress,
   createRunId,
   defaultMaxGates,
+  formatJobSummary,
   readLedgers,
   runGates,
   selectGates,
@@ -61,6 +62,7 @@ async function git(args) {
 function cleanEnv(extra = {}) {
   const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
   if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
+  if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
   return env
 }
 
@@ -712,6 +714,56 @@ test('a failed preparation fails the compose gate with its reason', async () => 
   assert.equal(compose.state, 'failed')
   assert.match(compose.skipReason, /prepare record-lanes: .*cannot read the budget report/u)
   await rm(cwd, { recursive: true, force: true })
+})
+
+test('the job summary table lists gate, result, duration, and reuse', () => {
+  const table = formatJobSummary({
+    mode: 'static',
+    summary: { verdict: 'passed' },
+    gates: [
+      { id: 'check', state: 'passed', durationMs: 1234, reusedFrom: null },
+      { id: 'typecheck', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
+      { id: 'invariant-delta', state: 'skipped', durationMs: null, reusedFrom: null },
+    ],
+  })
+  assert.match(table, /^### Gates \(`static`\): passed$/mu)
+  assert.match(table, /^\| Gate \| Result \| Duration \| Reused \|$/mu)
+  assert.match(table, /^\| `check` \| passed \| 1\.2s \| no \|$/mu)
+  assert.match(table, /^\| `typecheck` \| reused \| 0ms \| yes \|$/mu)
+  assert.match(table, /^\| `invariant-delta` \| skipped \| - \| no \|$/mu)
+})
+
+test('GITHUB_STEP_SUMMARY appends the gate table to an existing summary', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-summary-'))
+  const summaryPath = join(dir, 'summary.md')
+  await writeFile(summaryPath, '# Existing summary\n')
+  try {
+    const graph = graphOf([
+      gate('first'),
+      gate('second', { args: ['-e', 'process.exit(2)'], allowFailure: true }),
+    ], { quick: ['first', 'second'] })
+    const result = await run(graph, 'quick', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }) })
+    assert.equal(result.exitCode, 0)
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.ok(summary.startsWith('# Existing summary\n'), 'the summary is appended, not replaced')
+    assert.match(summary, /### Gates \(`quick`\): passed/u)
+    assert.match(summary, /^\| `first` \| passed \| .+ \| no \|$/mu)
+    assert.match(summary, /^\| `second` \| failed \| .+ \| no \|$/mu)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('without GITHUB_STEP_SUMMARY the runner writes no summary file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-no-summary-'))
+  try {
+    const graph = graphOf([gate('only')], { quick: ['only'] })
+    const result = await run(graph, 'quick')
+    assert.equal(result.exitCode, 0)
+    assert.deepEqual(await readdir(dir), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('createRunId is sortable and defaultMaxGates is at least one', () => {
