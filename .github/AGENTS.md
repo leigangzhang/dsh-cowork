@@ -53,6 +53,10 @@ One file per frequency:
 - Suppress only a named harmless warning, with the reason documented in the owning script; never silence warnings globally (`NODE_NO_WARNINGS`).
 - Emit `::warning::` / `::error::` annotations for failures and degradations, such as a unit-coverage reuse miss falling back to the local lane.
 
+**Job summaries.**
+- Every job appends one shared-format summary to `$GITHUB_STEP_SUMMARY`: `## <job display name>`, a `✅ passed` / `❌ failed` / `⚠️ degraded` verdict line with its reason, Inputs, a Results table, folded long content, and Artifacts; never include tokens or credentials.
+- Render only through [job-summary.mjs](../scripts/ci/job-summary.mjs); it skips silently when the variable is unset and truncates the file at 1 MiB with a note. Full format and per-job contents live in [docs/github-workflow.md](../docs/github-workflow.md#job-summaries).
+
 ## Verification
 
 The `*-workflow.test.mjs` guards in [tests/guards](../tests/guards) pin triggers, permissions, the job graph and names; run `npm run check` and those guards. `schedule` and `push` triggers read only the default branch's copy: verify after merge and record the run id.

@@ -48,6 +48,19 @@
 
 审查在旧 head 上的结论是否仍适用于新 head，由维护者按改动路径判断；解决冲突会改变 head，必须重新审查。
 
+### Job summaries
+
+每个 job 的步骤把统一格式的 Markdown 追加到 `$GITHUB_STEP_SUMMARY`；渲染与写入统一走 [job-summary.mjs](../scripts/ci/job-summary.mjs)，本地未设置该变量时静默跳过，不报错。
+
+- 标题是 `## <job 显示名>`，第一行是一句结论：`✅ passed`、`❌ failed` 或 `⚠️ degraded`，后面写原因。
+- `### Inputs` 列出 event、base/head 短 SHA，以及决定本 job 判定的 env/输入；不写 token 或任何凭据。
+- `### Results` 是表格：默认列为 `check | result | time | reason`，`reason` 写判定依据；`pr-gate` 使用 `job | result | required? | verdict | reason`；没有耗时的行写 `-`。
+- 长内容（完整路径清单、分模块覆盖率表、fallow 完整报告、coverage-gaps 文本）放在 `<details><summary>…</summary>` 折叠块里。
+- `### Artifacts` 列出本 job 上传的 artifact 名称（如 `unit-coverage`、`heavy-result`）；没有时写 `none`。
+- 单个 job 的 summary 文件总量控制在 1 MiB 内，超出时截断并写明截断提示。
+
+各 job 的 summary 内容：`scope` 写 `docs_only`、`core_only`、`heavy`、`heavy_run` 及理由、改动路径数量与折叠清单；`static` 写 4 个静态 gate 与 invariant-delta 的 affected/unchanged red 数量；`unit` 写 unit-coverage 结果、owner map 门槛结论、`src` 分模块覆盖率表、fallow-gate 的 introduced/worsened 与 fallow health 判定行/分数及折叠的 fallow 报告；`heavy` 写 unit 覆盖率来源（reused/local 及原因）、10 个 heavy gate（含 blocking 标记）、heavy-result 判定与 reasons、e2e/browser/visual 关键计数和折叠的 coverage-gaps；`pr-gate` 写逐项 `job` 裁决表；`base-recheck` 写每个 PR 的编号、标题、是否跳过 draft、摘挂标签结果与失败原因。
+
 ## 3. 本地检查与证据
 
 作者按改动范围选择测试（见 [tools/workflow.json](../tools/workflow.json) 与 [testing.md](testing.md)）：
