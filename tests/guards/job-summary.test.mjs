@@ -267,7 +267,7 @@ test('pr-gate summary writes the required-but-skipped counterexample as a failed
     base,
     head,
   })
-  assert.match(negative, /^❌ failed — 1 job check\(s\) failed: heavy: required but skipped$/mu)
+  assert.match(negative, /^❌ failed — 1 job check\(s\) failed: heavy: required but skipped — add the heavy label \(same-repository PRs only\)$/mu)
   assert.match(negative, /^\| heavy \| skipped \| required \| ❌ \| required but skipped \|$/mu)
   assert.match(negative, /^- base: aaaaaaaa$/mu)
   assert.match(negative, /^- head: bbbbbbbb$/mu)

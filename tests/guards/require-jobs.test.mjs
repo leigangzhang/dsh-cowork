@@ -70,8 +70,8 @@ test('a skipped unit without a docs-only scope, or a failed or cancelled job, is
 test('heavy required but skipped uses the shared required-but-skipped wording', () => {
   const verdict = requireJobs({ ...passed, heavy: 'skipped', heavyRequired: 'required' })
   assert.equal(verdict.ok, false)
-  assert.deepEqual(verdict.errors, ['heavy: required but skipped'])
-  assert.match(verdict.lines.join('\n'), /::error::heavy: required but skipped/)
+  assert.deepEqual(verdict.errors, ['heavy: required but skipped — add the heavy label (same-repository PRs only)'])
+  assert.match(verdict.lines.join('\n'), /::error::heavy: required but skipped — add the heavy label \(same-repository PRs only\)/)
 })
 
 test('an unknown heavy requirement or malformed result fails closed', () => {
@@ -94,7 +94,7 @@ test('the CLI maps the environment to exit codes and prints the heavy hint', () 
   }
   const red = spawnSync(process.execPath, ['scripts/ci/require-jobs.mjs'], { cwd: root, env, encoding: 'utf8' })
   assert.equal(red.status, 1)
-  assert.match(red.stdout, /::error::heavy: required but skipped/)
+  assert.match(red.stdout, /::error::heavy: required but skipped — add the heavy label \(same-repository PRs only\)/)
 
   const green = spawnSync(process.execPath, ['scripts/ci/require-jobs.mjs'], {
     cwd: root,
@@ -137,7 +137,7 @@ test('the CLI writes the unified pr-gate summary with the failed required-but-sk
     assert.equal(red.status, 1)
     const summary = readFileSync(summaryPath, 'utf8')
     assert.match(summary, /^## Require all checks to pass$/mu)
-    assert.match(summary, /^❌ failed — 1 job check\(s\) failed: heavy: required but skipped$/mu)
+    assert.match(summary, /^❌ failed — 1 job check\(s\) failed: heavy: required but skipped — add the heavy label \(same-repository PRs only\)$/mu)
     assert.match(summary, /^- base: aaaaaaaa$/mu)
     assert.match(summary, /^- head: bbbbbbbb$/mu)
     assert.match(summary, /^\| job \| result \| required\? \| verdict \| reason \|$/mu)

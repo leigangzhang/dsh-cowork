@@ -5,8 +5,9 @@
  * `pr-gate` is the single required check. Every needed job must succeed, or be
  * skipped only when `scope` declared that job not required: `unit` may skip for
  * a docs-only change, and `heavy` may skip when `scope` says it is not required.
- * A heavy job that `scope` required but that did not run is called out with the
- * fix, because a skipped heavy is otherwise easy to mistake for the docs case.
+ * Any required job that skipped is logged and summarised as `required but
+ * skipped`; a skipped heavy also carries the label hint because it is otherwise
+ * easy to mistake for the docs case.
  *
  * The CLI reads the same environment variable names the workflow step sets:
  * `SCOPE`, `STATIC`, `UNIT`, `HEAVY`, `DOCS_ONLY`, `HEAVY_REQUIRED`.
@@ -69,7 +70,8 @@ export function requireJobs(input) {
       return
     }
     if (result === 'skipped') {
-      fail(`${name}: required but skipped`)
+      const hint = name === 'heavy' ? ' — add the heavy label (same-repository PRs only)' : ''
+      fail(`${name}: required but skipped${hint}`)
       addRow(name, result, required, '❌', 'required but skipped')
       return
     }
