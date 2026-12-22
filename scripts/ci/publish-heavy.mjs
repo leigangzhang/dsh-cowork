@@ -140,8 +140,11 @@ function commandMap(rows) {
     if (!Number.isInteger(row.exitCode)) {
       throw new Error(`command result ${row.name}.exitCode must be an integer`)
     }
+    if (row.signal !== undefined && row.signal !== null && typeof row.signal !== 'string') {
+      throw new Error(`command result ${row.name}.signal must be a string or null`)
+    }
     if (byName.has(row.name)) throw new Error(`command result ${row.name} appears more than once`)
-    byName.set(row.name, row.exitCode)
+    byName.set(row.name, { exitCode: row.exitCode, signal: typeof row.signal === 'string' && row.signal !== '' ? row.signal : null })
   }
   return byName
 }
@@ -154,7 +157,7 @@ function commandMap(rows) {
  * `fail` result that names every missing command.
  *
  * @param {string} path JSONL path.
- * @returns {Map<string, number>} Command name to integer exit code.
+ * @returns {Map<string, {exitCode: number, signal: string|null}>} Command name to exit and signal.
  */
 export function readCommandResults(path) {
   if (!existsSync(path)) return new Map()
@@ -178,9 +181,9 @@ export function readCommandResults(path) {
  * workflow step must fail the publisher, not produce a green result with a
  * missing check.
  *
- * @param {Map<string, number>} exits Recorded command exits.
+ * @param {Map<string, {exitCode: number, signal: string|null}|number>} exits Recorded command exits.
  * @param {typeof HEAVY_COMMANDS} specs Expected commands.
- * @returns {Array<{name: string, command: string, blocking: boolean, exitCode: number|null}>}
+ * @returns {Array<{name: string, command: string, blocking: boolean, exitCode: number|null, signal: string|null}>}
  *   One merged row per expected command.
  */
 export function mergeCommandResults(exits, specs = HEAVY_COMMANDS) {
@@ -188,10 +191,15 @@ export function mergeCommandResults(exits, specs = HEAVY_COMMANDS) {
   for (const name of exits.keys()) {
     if (!expected.has(name)) throw new Error(`command result names unknown command: ${name}`)
   }
-  return specs.map((spec) => ({
-    ...spec,
-    exitCode: exits.get(spec.name) ?? null,
-  }))
+  return specs.map((spec) => {
+    const recorded = exits.get(spec.name)
+    const value = typeof recorded === 'number' ? { exitCode: recorded, signal: null } : recorded
+    return {
+      ...spec,
+      exitCode: value?.exitCode ?? null,
+      signal: value?.signal ?? null,
+    }
+  })
 }
 
 const PIPELINE_OUTCOMES = Object.freeze([
@@ -329,6 +337,7 @@ export function buildHeavyResult(input) {
       command: command.command,
       blocking: command.blocking,
       exitCode: command.exitCode,
+      signal: command.signal ?? null,
     })),
     result: input.decision.pass ? 'pass' : 'fail',
     reasons: input.decision.reasons,
@@ -490,7 +499,7 @@ async function publishFromGit(config) {
     return {
       ...command,
       exitCode: gate !== undefined && Object.hasOwn(gate, 'exitCode') ? gate.exitCode : command.exitCode,
-      signal: gate?.signal ?? null,
+      signal: gate?.signal ?? command.signal ?? null,
       state: gate?.state ?? (command.exitCode === 0 ? 'passed' : command.exitCode === null ? 'missing' : 'failed'),
       durationMs: gate?.durationMs ?? null,
       reason: gate?.skipReason ?? null,

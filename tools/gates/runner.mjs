@@ -458,6 +458,7 @@ function prepareRun(options) {
     lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 },
     stopReason: null,
     commandResults: new Map(),
+    commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
   }
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
@@ -783,6 +784,7 @@ function tryReuseGate(ctx, gate) {
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
   ctx.gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
   ctx.commandResults.set(gate.id, 0)
+  ctx.commandSignals.set(gate.id, null)
   writeCommandResults(ctx)
   ctx.log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
   return true
@@ -953,6 +955,7 @@ function completeGate(ctx, entry) {
   recordBuildArtifact(ctx, entry, record)
   if (!entry.interrupted) {
     ctx.commandResults.set(entry.gate.id, exitCodeOf(entry.result))
+    ctx.commandSignals.set(entry.gate.id, entry.result.signal ?? null)
     writeCommandResults(ctx)
   }
   if (entry.interrupted) {
@@ -1002,7 +1005,11 @@ function writeCommandResults(ctx) {
   mkdirSync(dirname(ctx.commandsPath), { recursive: true })
   const rows = ctx.modeGateIds
     .filter((id) => ctx.commandResults.has(id))
-    .map((id) => JSON.stringify({ name: id, exitCode: ctx.commandResults.get(id) }))
+    .map((id) => JSON.stringify({
+      name: id,
+      exitCode: ctx.commandResults.get(id),
+      signal: ctx.commandSignals.get(id) ?? null,
+    }))
   writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
 }
 

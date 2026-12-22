@@ -123,15 +123,21 @@ test('command results reject duplicate and unknown names and preserve missing ex
     const path = join(project, 'commands.jsonl')
     writeFileSync(path, [
       '{"name":"e2e","exitCode":0}',
-      '{"name":"build","exitCode":2}',
+      '{"name":"build","exitCode":2,"signal":"SIGTERM"}',
       '',
     ].join('\n'))
     const exits = readCommandResults(path)
-    assert.deepEqual([...exits.entries()], [['e2e', 0], ['build', 2]])
+    assert.deepEqual([...exits.entries()], [
+      ['e2e', { exitCode: 0, signal: null }],
+      ['build', { exitCode: 2, signal: 'SIGTERM' }],
+    ])
     const merged = mergeCommandResults(exits)
     assert.equal(merged.find((command) => command.name === 'e2e').exitCode, 0)
+    assert.equal(merged.find((command) => command.name === 'e2e').signal, null)
     assert.equal(merged.find((command) => command.name === 'build').exitCode, 2)
+    assert.equal(merged.find((command) => command.name === 'build').signal, 'SIGTERM')
     assert.equal(merged.find((command) => command.name === 'host-smoke').exitCode, null)
+    assert.equal(merged.find((command) => command.name === 'host-smoke').signal, null)
 
     writeFileSync(path, '{"name":"e2e","exitCode":0}\n{"name":"e2e","exitCode":1}\n')
     assert.throws(() => readCommandResults(path), /appears more than once/)
@@ -143,8 +149,8 @@ test('command results reject duplicate and unknown names and preserve missing ex
   }
 })
 
-test('buildHeavyResult records the result identity and every command exit', () => {
-  const commands = commandsWith({ 'e2e-bash': { exitCode: 1 } })
+test('buildHeavyResult records the result identity and every command exit and signal', () => {
+  const commands = commandsWith({ 'e2e-bash': { exitCode: 1, signal: 'SIGTERM' } })
   const decision = { pass: true, reasons: [] }
   const coverageGaps = { available: true, text: 'changed uncovered lines:\n  none', truncated: false }
   const unitCoverage = { source: 'ci-run', runId: '12345', reason: 'CI unit coverage identity matches this heavy job' }
@@ -166,6 +172,8 @@ test('buildHeavyResult records the result identity and every command exit', () =
   assert.equal(result.result, 'pass')
   assert.equal(result.commands.length, HEAVY_COMMANDS.length)
   assert.equal(result.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
+  assert.equal(result.commands.find((command) => command.name === 'e2e-bash').signal, 'SIGTERM')
+  assert.equal(result.commands.find((command) => command.name === 'build').signal, null)
   assert.equal(result.commands.find((command) => command.name === 'e2e-bash').blocking, false)
   assert.deepEqual(result.coverageGaps, coverageGaps)
   assert.deepEqual(result.unitCoverage, unitCoverage)
@@ -360,6 +368,7 @@ async function createPublisherFixture(project) {
   writeFileSync(commandsPath, HEAVY_COMMANDS.map((command) => JSON.stringify({
     name: command.name,
     exitCode: command.name === 'e2e-bash' ? 1 : 0,
+    signal: command.name === 'e2e-bash' ? 'SIGTERM' : null,
   })).join('\n') + '\n')
   const gapReportPath = join(project, 'coverage-gaps.txt')
   writeFileSync(gapReportPath, 'coverage gaps: base fixture head fixture\n\nchanged uncovered lines:\n  none\n')
@@ -491,6 +500,8 @@ test('the publisher stages the result, command ledger, and gap report and publis
     assert.equal(body.base, fixture.baseSha)
     assert.equal(body.currentMain, fixture.baseSha)
     assert.equal(body.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
+    assert.equal(body.commands.find((command) => command.name === 'e2e-bash').signal, 'SIGTERM')
+    assert.equal(body.commands.find((command) => command.name === 'build').signal, null)
     assert.equal(body.coverageGaps.available, true)
     assert.match(body.coverageGaps.text, /changed uncovered lines/)
     const staged = dirname(fixture.resultPath)

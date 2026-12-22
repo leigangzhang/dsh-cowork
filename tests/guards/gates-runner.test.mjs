@@ -373,10 +373,10 @@ test('--commands-file writes one name/exit row per completed gate and none for s
     assert.equal(result.exitCode, 1)
     const rows = (await readFile(commandsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
     assert.deepEqual(rows, [
-      { name: 'first', exitCode: 0 },
-      { name: 'second', exitCode: 0 },
-      { name: 'observational', exitCode: 7 },
-      { name: 'blocked', exitCode: 4 },
+      { name: 'first', exitCode: 0, signal: null },
+      { name: 'second', exitCode: 0, signal: null },
+      { name: 'observational', exitCode: 7, signal: null },
+      { name: 'blocked', exitCode: 4, signal: null },
     ])
     assert.equal(rows.some((row) => row.name === 'skipped'), false, 'a skipped gate has no exit code to record')
   } finally {
@@ -406,7 +406,7 @@ process.exit(attempts === 0 ? 1 : 0)
     ], { quick: ['flaky'] })
     const result = await run(graph, 'quick', { commandsFile: commandsPath, env: cleanEnv({ FIXTURE_COUNTER: counter }) })
     assert.equal(result.exitCode, 0)
-    assert.equal((await readFile(commandsPath, 'utf8')).trim(), '{"name":"flaky","exitCode":0}')
+    assert.equal((await readFile(commandsPath, 'utf8')).trim(), '{"name":"flaky","exitCode":0,"signal":null}')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -1052,9 +1052,11 @@ test('a signaled gate records its signal and raw exit code while the run still f
   const dir = await mkdtemp(join(tmpdir(), 'gates-signal-'))
   try {
     const summaryPath = join(dir, 'summary.md')
+    const commandsPath = join(dir, 'commands.jsonl')
     const graph = graphOf([gate('signaled', { args: [script] })], { quick: ['signaled'] })
     const result = await run(graph, 'quick', {
       failFast: false,
+      commandsFile: commandsPath,
       env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }),
     })
     assert.equal(result.exitCode, 1)
@@ -1064,6 +1066,8 @@ test('a signaled gate records its signal and raw exit code while the run still f
     assert.equal(entry.signal, 'SIGTERM')
     assert.equal(entry.command.exitCode, null)
     assert.equal(entry.command.signal, 'SIGTERM')
+    const row = JSON.parse((await readFile(commandsPath, 'utf8')).trim())
+    assert.deepEqual(row, { name: 'signaled', exitCode: 1, signal: 'SIGTERM' })
     const summary = await readFile(summaryPath, 'utf8')
     assert.match(summary, /^❌ failed — quick aggregate failed: signaled$/mu)
     assert.match(summary, /^\| signaled \| failed \| .+ \| signal SIGTERM; exit null \|$/mu)

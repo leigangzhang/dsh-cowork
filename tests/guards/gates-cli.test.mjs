@@ -254,8 +254,8 @@ test('--commands-file reaches the runner and records the gate exits', async () =
   const { code } = await runCli(['quick', '--commands-file', commandsPath], { graph })
   assert.equal(code, 0)
   assert.deepEqual((await readFile(commandsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)), [
-    { name: 'one', exitCode: 0 },
-    { name: 'two', exitCode: 0 },
+    { name: 'one', exitCode: 0, signal: null },
+    { name: 'two', exitCode: 0, signal: null },
   ])
 })
 
