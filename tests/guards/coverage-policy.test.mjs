@@ -21,10 +21,17 @@ import { CLIENT_BROWSER_BLOCKED } from '../../scripts/evidence/client-coverage.m
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/evidence/coverage-owners.mjs'
 import {
   childTestEnvironment,
+  coverageModuleRows,
+  firstNotOkName,
+  formatCoverageModuleSummary,
+  formatCoverageModuleTable,
   resolveJobs,
   runUnitCoverage,
+  srcModuleOf,
   testFilesIn,
+  testModuleOf,
   unitCoverageArgs,
+  writeCoverageModuleSummary,
 } from '../../scripts/evidence/test-coverage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -528,7 +535,7 @@ test('a failing test file leaves no stale merged report', async () => {
     mkdirSync(join(output, 'unit-raw'), { recursive: true })
     writeFileSync(join(output, 'unit.lcov'), 'TN:\nSF:src/stale.ts\nDA:1,1\nend_of_record\n')
     await assert.rejects(
-      runUnitCoverage({ testFiles: [failing], outputDir: output, log: () => {} }),
+      runUnitCoverage({ testFiles: [failing], outputDir: output, log: () => {}, environment: {} }),
       /unit coverage failed/,
     )
     assert.equal(existsSync(join(output, 'unit.lcov')), false, 'the stale merged report must be removed')
@@ -548,6 +555,7 @@ test('a test process that writes no report fails', async () => {
         testFiles: [passing],
         outputDir: output,
         log: () => {},
+        environment: {},
         argsFor: () => ['--test', passing],
       }),
       /wrote no LCOV report/,
@@ -783,8 +791,8 @@ test('the unit collector produces an identical merged report at one and six work
   const first = mkdtempSync(join(tmpdir(), 'cowork-coverage-first-'))
   const second = mkdtempSync(join(tmpdir(), 'cowork-coverage-second-'))
   try {
-    const left = await runUnitCoverage({ testFiles: files, outputDir: first, log: () => {}, jobs: 1 })
-    const right = await runUnitCoverage({ testFiles: files, outputDir: second, log: () => {}, jobs: 6 })
+    const left = await runUnitCoverage({ testFiles: files, outputDir: first, log: () => {}, environment: {}, jobs: 1 })
+    const right = await runUnitCoverage({ testFiles: files, outputDir: second, log: () => {}, environment: {}, jobs: 6 })
     const normalized = (path) => {
       const records = parseLcov(readFileSync(path, 'utf8'))
       const result = {}
@@ -863,5 +871,194 @@ test('coverage:merge refuses mismatched identities and missing reports', () => {
     assert.ok(missing.failures.some((failure) => failure.includes('coverage/client.json is missing')))
   } finally {
     project.cleanup()
+  }
+})
+
+test('test modules take the first two directory levels below tests', () => {
+  const cwd = '/repo'
+  assert.equal(testModuleOf('/repo/tests/top.test.mjs', cwd), 'tests')
+  assert.equal(testModuleOf('/repo/tests/client/panel.test.mjs', cwd), 'tests/client')
+  assert.equal(testModuleOf('/repo/tests/domains/isolation/checkout.test.mjs', cwd), 'tests/domains/isolation')
+  assert.equal(testModuleOf('/repo/tests/domains/isolation/deeper/x.test.mjs', cwd), 'tests/domains/isolation')
+  assert.equal(testModuleOf('/repo/tests/domains/other/y.test.mjs', cwd), 'tests/domains/other')
+  assert.equal(testModuleOf('/repo/outside.test.mjs', cwd), 'tests')
+  assert.equal(srcModuleOf('src/index.ts'), 'src')
+  assert.equal(srcModuleOf('src/client/api.ts'), 'src/client')
+  assert.equal(srcModuleOf('src/client/document/view.tsx'), 'src/client')
+})
+
+test('firstNotOkName reads TAP first failure and falls back to output', () => {
+  assert.equal(firstNotOkName('TAP version 13\nok 1 - good\nnot ok 2 - boom\nnot ok 3 - later\n'), 'boom')
+  assert.equal(firstNotOkName('', '  not ok 1 - fallback name\n'), 'fallback name')
+  assert.equal(firstNotOkName('TAP version 13\nok 1 - good\n'), null)
+})
+
+test('coverage module rows compute per-module percentages and handle empty data', () => {
+  const records = parseLcov([
+    'TN:',
+    'SF:src/app/a.ts',
+    'DA:1,1',
+    'DA:2,0',
+    'BRDA:1,0,0,1',
+    'BRDA:1,0,1,0',
+    'FN:1,a',
+    'FNDA:1,a',
+    'end_of_record',
+    'SF:src/app/b.ts',
+    'DA:1,1',
+    'end_of_record',
+    'SF:src/client/view.tsx',
+    'DA:1,0',
+    'DA:2,0',
+    'end_of_record',
+    'SF:src/index.ts',
+    'DA:1,1',
+    'end_of_record',
+    '',
+  ].join('\n'))
+  const rows = coverageModuleRows(records)
+  assert.deepEqual(rows.map((row) => row.module), ['src', 'src/app', 'src/client'])
+  const app = rows.find((row) => row.module === 'src/app')
+  assert.deepEqual(app, {
+    module: 'src/app',
+    files: 2,
+    lines: { total: 3, covered: 2 },
+    branches: { total: 2, covered: 1 },
+    functions: { total: 1, covered: 1 },
+  })
+  const client = rows.find((row) => row.module === 'src/client')
+  assert.deepEqual(client.branches, { total: 0, covered: 0 })
+  const table = formatCoverageModuleTable(rows)
+  assert.match(table, /^coverage by src module:$/mu)
+  assert.match(table, /^  src\/app\s+2\s+66\.67%\s+50\.00%\s+100\.00%$/mu)
+  assert.match(table, /^  src\/client\s+1\s+0\.00%\s+100\.00%\s+100\.00%$/mu)
+  const summary = formatCoverageModuleSummary(rows)
+  assert.match(summary, /^### Coverage by src module$/mu)
+  assert.match(summary, /^\| `src\/app` \| 2 \| 66\.67% \| 50\.00% \| 100\.00% \|$/mu)
+  assert.deepEqual(coverageModuleRows(new Map()), [])
+  assert.match(formatCoverageModuleTable([]), /^coverage by src module:\n  module  files/u)
+  assert.doesNotMatch(formatCoverageModuleTable([]), /src\//u)
+})
+
+test('the module coverage summary appends when configured and skips when unset', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-module-summary-'))
+  const summaryPath = join(dir, 'summary.md')
+  try {
+    writeFileSync(summaryPath, '# Existing\n')
+    const rows = coverageModuleRows(parseLcov('TN:\nSF:src/app/a.ts\nDA:1,1\nend_of_record\n'))
+    assert.equal(writeCoverageModuleSummary({ rows, environment: { GITHUB_STEP_SUMMARY: summaryPath } }), true)
+    const content = readFileSync(summaryPath, 'utf8')
+    assert.ok(content.startsWith('# Existing\n'))
+    assert.match(content, /\| `src\/app` \| 1 \| 100\.00% \| 100\.00% \| 100\.00% \|/u)
+    assert.equal(writeCoverageModuleSummary({ rows, environment: {} }), false)
+    assert.equal(existsSync(join(dir, 'unset.md')), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('unit coverage logs module blocks locally and in Actions without interleaving', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-module-logs-'))
+  try {
+    mkdirSync(join(dir, 'tests', 'client'), { recursive: true })
+    mkdirSync(join(dir, 'tests', 'domains', 'isolation'), { recursive: true })
+    const passing = "import test from 'node:test'\ntest('ok', () => {})\n"
+    writeFileSync(join(dir, 'tests', 'client', 'a.test.mjs'), passing)
+    writeFileSync(join(dir, 'tests', 'client', 'b.test.mjs'), passing)
+    writeFileSync(join(dir, 'tests', 'domains', 'isolation', 'c.test.mjs'), passing)
+    spawnSync('git', ['init', '-q'], { cwd: dir })
+    spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'add', '.'], { cwd: dir })
+    spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'base'], { cwd: dir })
+    const files = [
+      join(dir, 'tests', 'client', 'a.test.mjs'),
+      join(dir, 'tests', 'client', 'b.test.mjs'),
+      join(dir, 'tests', 'domains', 'isolation', 'c.test.mjs'),
+    ]
+    const summaryPath = join(dir, 'step-summary.md')
+    const localLogs = []
+    const progressWrites = []
+    await runUnitCoverage({
+      cwd: dir,
+      testFiles: files,
+      outputDir: join(dir, 'out-local'),
+      log: (line) => localLogs.push(line),
+      environment: { GITHUB_STEP_SUMMARY: summaryPath },
+      isTTY: false,
+      progressWrite: (text) => progressWrites.push(text),
+      jobs: 2,
+    })
+    assert.match(readFileSync(summaryPath, 'utf8'), /^### Coverage by src module$/mu)
+    assert.deepEqual(progressWrites, [], 'non-TTY runs must not emit progress lines')
+    assert.ok(!localLogs.join('\n').includes('\r'), 'non-TTY output must not use carriage-return refreshes')
+    const localText = localLogs.join('\n')
+    assert.match(localText, /^tests\/client  2 files  ok  \d+\.\d+s$/mu)
+    assert.match(localText, /^tests\/domains\/isolation  1 files  ok  \d+\.\d+s$/mu)
+    assert.ok(!localText.includes('::group::'), 'local terminal must not receive Actions group markers')
+    assert.ok(!localText.includes('::endgroup::'))
+    assert.ok(!/unit coverage: \d+\/\d+ test files/u.test(localText), 'the old per-10-file progress must be gone')
+
+    const actionLogs = []
+    await runUnitCoverage({
+      cwd: dir,
+      testFiles: files,
+      outputDir: join(dir, 'out-actions'),
+      log: (line) => actionLogs.push(line),
+      environment: { GITHUB_ACTIONS: 'true' },
+      jobs: 2,
+    })
+    const actionText = actionLogs.join('\n')
+    assert.match(actionText, /^::group::tests\/client$/mu)
+    assert.match(actionText, /^::group::tests\/domains\/isolation$/mu)
+    assert.equal(actionLogs.filter((line) => line === '::endgroup::').length, 2)
+    assert.match(actionText, /^tests\/client  2 files  ok  \d+\.\d+s$/mu)
+    for (const module of ['tests/client', 'tests/domains/isolation']) {
+      const start = actionLogs.indexOf(`::group::${module}`)
+      const end = actionLogs.indexOf('::endgroup::', start)
+      assert.ok(start >= 0 && end > start)
+      assert.ok(actionLogs.slice(start, end).some((line) => line.startsWith(`${module}  `)))
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('unit coverage lists failing files and first not ok names under their module', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-module-fail-'))
+  try {
+    mkdirSync(join(dir, 'tests', 'client'), { recursive: true })
+    writeFileSync(
+      join(dir, 'tests', 'client', 'alpha.test.mjs'),
+      "import test from 'node:test'\ntest('alpha failure', () => { throw new Error('alpha') })\n",
+    )
+    writeFileSync(
+      join(dir, 'tests', 'client', 'beta.test.mjs'),
+      "import test from 'node:test'\ntest('beta failure', () => { throw new Error('beta') })\n",
+    )
+    const logs = []
+    await assert.rejects(
+      runUnitCoverage({
+        cwd: dir,
+        testFiles: [
+          join(dir, 'tests', 'client', 'alpha.test.mjs'),
+          join(dir, 'tests', 'client', 'beta.test.mjs'),
+        ],
+        outputDir: join(dir, 'out'),
+        log: (line) => logs.push(line),
+        environment: {},
+        jobs: 2,
+      }),
+      /unit coverage failed/,
+    )
+    const text = logs.join('\n')
+    assert.match(text, /^tests\/client  2 files  FAIL  \d+\.\d+s$/mu)
+    const moduleIndex = logs.findIndex((line) => /^tests\/client  2 files  FAIL/u.test(line))
+    const alphaIndex = logs.findIndex((line) => line.includes('tests/client/alpha.test.mjs'))
+    const betaIndex = logs.findIndex((line) => line.includes('tests/client/beta.test.mjs'))
+    assert.ok(moduleIndex >= 0 && alphaIndex > moduleIndex && betaIndex > moduleIndex)
+    assert.match(text, /first not ok: alpha failure/u)
+    assert.match(text, /first not ok: beta failure/u)
+    assert.ok(!text.includes('::group::'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
