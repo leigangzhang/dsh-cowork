@@ -50,6 +50,19 @@ function stepBlock(job, name) {
   return next === -1 ? rest : rest.slice(0, next + 1)
 }
 
+function assertPositiveIfConditions(source) {
+  const lines = source.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    const match = /^(\s*)if:(.*)$/.exec(line)
+    if (match === null || !match[2].includes('!=')) continue
+    const sameLineComment = match[2].includes('#')
+    const previous = index > 0 ? lines[index - 1].trimStart() : ''
+    const previousComment = previous.startsWith('#')
+    assert.ok(sameLineComment || previousComment, `if condition uses != without an exception comment: ${line.trim()}`)
+  }
+}
+
 function assertJobTable(source) {
   assert.deepEqual(jobIds(source), JOB_IDS, 'the workflow owns exactly the six CI jobs')
   for (const id of JOB_IDS) {
@@ -119,19 +132,19 @@ test('the workflow keeps least privilege and only base-recheck reads the label t
 test('the job graph routes skips through scope and gates the PR with every blocking job', () => {
   function assertGraph(source) {
     const scope = jobSection(source, 'scope')
-    assert.match(scope, /^    if: github\.event_name != 'push'$/m)
+    assert.match(scope, /^    if: github\.event_name == 'pull_request'$/m)
     assert.doesNotMatch(scope, /^    needs:/m)
     for (const output of ['base_sha', 'head_sha', 'docs_only', 'core_only', 'heavy', 'heavy_run']) {
       assert.match(scope, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, 'm'), `scope output ${output}`)
     }
 
     const staticJob = jobSection(source, 'static')
-    assert.match(staticJob, /^    if: github\.event_name != 'push'$/m)
+    assert.match(staticJob, /^    if: github\.event_name == 'pull_request'$/m)
     assert.doesNotMatch(staticJob, /^    needs:/m)
 
     const unit = jobSection(source, 'unit')
     assert.match(unit, /^    needs: scope$/m)
-    assert.match(unit, /^    if: needs\.scope\.outputs\.docs_only != 'true'$/m)
+    assert.match(unit, /^    if: needs\.scope\.outputs\.docs_only == 'false'$/m)
 
     const heavy = jobSection(source, 'heavy')
     assert.match(heavy, /^    needs: \[scope, static, unit\]$/m)
@@ -140,7 +153,7 @@ test('the job graph routes skips through scope and gates the PR with every block
 
     const prGate = jobSection(source, 'pr-gate')
     assert.match(prGate, /^    needs: \[scope, static, unit, heavy\]$/m)
-    assert.match(prGate, /^    if: \$\{\{ !cancelled\(\) && github\.event_name != 'push' \}\}$/m)
+    assert.match(prGate, /^    if: \$\{\{ !cancelled\(\) && github\.event_name == 'pull_request' \}\}$/m)
 
     const base = jobSection(source, 'base-recheck')
     assert.match(base, /^    if: github\.event_name == 'push'$/m)
@@ -166,6 +179,25 @@ test('the job graph routes skips through scope and gates the PR with every block
   )
 })
 
+test('if conditions prefer == and allow != only with a comment exception', () => {
+  assertPositiveIfConditions(workflow)
+  assert.throws(
+    () => assertPositiveIfConditions(workflow.replace(
+      "    if: github.event_name == 'push'",
+      "    if: github.event_name != 'pull_request'",
+    )),
+    /if condition uses != without an exception comment/,
+    'an uncommented != condition must turn the guard red',
+  )
+  assert.doesNotThrow(
+    () => assertPositiveIfConditions(workflow.replace(
+      "    if: github.event_name == 'push'",
+      "    # base-recheck is push-only\n    if: github.event_name != 'pull_request'",
+    )),
+    'a condition with a preceding exception comment must stay allowed',
+  )
+})
+
 test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
   function assertScripts(source) {
     const scope = jobSection(source, 'scope')
@@ -187,7 +219,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     const unit = jobSection(source, 'unit')
     assert.match(unit, /run: npm run gates -- unit --base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}"/)
     const codeHealth = stepBlock(unit, 'Run code-health lane')
-    assert.match(codeHealth, /if: vars\.CODE_HEALTH != 'off'/)
+    assert.match(codeHealth, /if: \$\{\{ \(vars\.CODE_HEALTH \|\| 'on'\) == 'on' \}\}/)
     assert.match(codeHealth, /npm run gates -- code-health \\\n\s+--base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}" \\\n\s+--coverage coverage\/istanbul\/coverage-final\.json/)
     assert.match(codeHealth, /npm run fallow:health/)
 

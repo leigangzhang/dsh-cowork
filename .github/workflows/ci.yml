@@ -38,7 +38,7 @@ jobs:
   # labels become docs_only, core_only, heavy, and heavy_run for the other jobs.
   scope:
     name: Scope the change
-    if: github.event_name != 'push'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -85,7 +85,7 @@ jobs:
   # scope fails or a lane is skipped.
   static:
     name: Run static checks
-    if: github.event_name != 'push'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -113,7 +113,7 @@ jobs:
   unit:
     name: Run unit tests with coverage
     needs: scope
-    if: needs.scope.outputs.docs_only != 'true'
+    if: needs.scope.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -150,7 +150,7 @@ jobs:
       # fallow:health compares against it without --coverage while the audit gate
       # above uses the measured Istanbul report.
       - name: Run code-health lane
-        if: vars.CODE_HEALTH != 'off'
+        if: ${{ (vars.CODE_HEALTH || 'on') == 'on' }}
         run: |
           npm run gates -- code-health \
             --base "${{ needs.scope.outputs.base_sha }}" \
@@ -258,7 +258,7 @@ jobs:
       # step has already copied the coverage files into the workspace and set
       # steps.unit.outputs.reuse=true.
       - name: Run unit lane
-        if: steps.unit.outputs.reuse != 'true'
+        if: steps.unit.outputs.reuse == 'false'
         run: npm run gates -- unit --base "$BASE_SHA"
 
       - name: Run heavy lane
@@ -308,7 +308,7 @@ jobs:
   pr-gate:
     name: Require all checks to pass
     needs: [scope, static, unit, heavy]
-    if: ${{ !cancelled() && github.event_name != 'push' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
