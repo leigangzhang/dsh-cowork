@@ -122,11 +122,12 @@ jobs:
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
+      # fallow's change-hotspot analysis needs full history; a shallow clone warns and reports zero hotspots.
       - name: Checkout merge commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.MERGE_REF }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
       # Temporary git repositories created by the guard tests assume a main

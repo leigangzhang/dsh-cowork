@@ -198,6 +198,22 @@ test('if conditions prefer == and allow != only with a comment exception', () =>
   )
 })
 
+test('the unit checkout fetches full history for fallow hotspot analysis', () => {
+  function assertUnitCheckout(source) {
+    const checkout = stepBlock(jobSection(source, 'unit'), 'Checkout merge commit')
+    assert.match(checkout, /^          fetch-depth: 0$/m)
+    assert.match(jobSection(source, 'unit'), /# fallow's change-hotspot analysis needs full history/u)
+  }
+  assertUnitCheckout(workflow)
+  const unit = jobSection(workflow, 'unit')
+  const shallowUnit = workflow.replace(unit, unit.replace('          fetch-depth: 0', '          fetch-depth: 2'))
+  assert.throws(
+    () => assertUnitCheckout(shallowUnit),
+    /fetch-depth: 0|change-hotspot analysis/u,
+    'a shallow unit checkout must turn the guard red',
+  )
+})
+
 test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
   function assertScripts(source) {
     const scope = jobSection(source, 'scope')
