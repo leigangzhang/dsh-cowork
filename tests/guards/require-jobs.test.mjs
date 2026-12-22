@@ -74,6 +74,66 @@ test('heavy required but skipped uses the shared required-but-skipped wording', 
   assert.match(verdict.lines.join('\n'), /::error::heavy: required but skipped — add the heavy label \(same-repository PRs only\)/)
 })
 
+test('a failed scope reports only scope and marks downstream rows not evaluated', () => {
+  const verdict = requireJobs({
+    scope: 'failure',
+    static: 'success',
+    unit: 'skipped',
+    heavy: 'skipped',
+    docsOnly: '',
+    heavyRequired: '',
+  })
+  assert.equal(verdict.ok, false)
+  assert.deepEqual(verdict.errors, ['scope is failure'])
+  assert.deepEqual(verdict.lines, [
+    '::error::scope is failure',
+    'not evaluated (scope failed): static, unit, heavy',
+  ])
+  assert.deepEqual(verdict.rows.map((row) => [row.job, row.reason]), [
+    ['scope', 'scope is failure'],
+    ['static', 'not evaluated (scope failed)'],
+    ['unit', 'not evaluated (scope failed)'],
+    ['heavy', 'not evaluated (scope failed)'],
+  ])
+})
+
+test('the CLI marks downstream rows not evaluated when scope fails', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-pr-gate-scope-fail-'))
+  const summaryPath = join(dir, 'summary.md')
+  try {
+    const result = spawnSync(process.execPath, ['scripts/ci/require-jobs.mjs'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        SCOPE: 'failure',
+        STATIC: 'success',
+        UNIT: 'skipped',
+        HEAVY: 'skipped',
+        DOCS_ONLY: '',
+        HEAVY_REQUIRED: '',
+        BASE_SHA: 'a'.repeat(40),
+        HEAD_SHA: 'b'.repeat(40),
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_STEP_SUMMARY: summaryPath,
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stdout, /^::error::scope is failure$/m)
+    assert.match(result.stdout, /^not evaluated \(scope failed\): static, unit, heavy$/m)
+    assert.doesNotMatch(result.stdout, /heavy requirement is|unit: required but skipped/)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^❌ failed — 1 job check\(s\) failed: scope is failure$/mu)
+    assert.match(summary, /^\| scope \| failure \| required \| ❌ \| scope is failure \|$/mu)
+    assert.match(summary, /^\| static \| success \| unknown \| — \| not evaluated \(scope failed\) \|$/mu)
+    assert.match(summary, /^\| unit \| skipped \| unknown \| — \| not evaluated \(scope failed\) \|$/mu)
+    assert.match(summary, /^\| heavy \| skipped \| unknown \| — \| not evaluated \(scope failed\) \|$/mu)
+    assert.doesNotMatch(summary, /heavy requirement is|unit: required but skipped/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('an unknown heavy requirement or malformed result fails closed', () => {
   assert.equal(requireJobs({ ...passed, heavyRequired: 'maybe' }).ok, false)
   assert.match(requireJobs({ ...passed, heavyRequired: 'maybe' }).errors.join('\n'), /heavy requirement is maybe/)

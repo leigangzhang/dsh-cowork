@@ -7,7 +7,9 @@
  * a docs-only change, and `heavy` may skip when `scope` says it is not required.
  * Any required job that skipped is logged and summarised as `required but
  * skipped`; a skipped heavy also carries the label hint because it is otherwise
- * easy to mistake for the docs case.
+ * easy to mistake for the docs case. When `scope` itself did not succeed, the
+ * downstream decisions have no outputs to judge against: pr-gate reports only
+ * the scope verdict and marks the other rows `not evaluated (scope failed)`.
  *
  * The CLI reads the same environment variable names the workflow step sets:
  * `SCOPE`, `STATIC`, `UNIT`, `HEAVY`, `DOCS_ONLY`, `HEAVY_REQUIRED`.
@@ -51,7 +53,8 @@ export function requireJobs(input) {
     lines.push(`::error::${message}`)
   }
   const addRow = (job, result, required, verdict, reason) => {
-    rows.push({ job, result: result ?? 'missing', required: required ? 'required' : 'optional', verdict, reason })
+    const requiredLabel = typeof required === 'string' ? required : required ? 'required' : 'optional'
+    rows.push({ job, result: result ?? 'missing', required: requiredLabel, verdict, reason })
   }
   const invalidResult = (name, result) => {
     const invalid = resultOf(name, result)
@@ -80,6 +83,18 @@ export function requireJobs(input) {
     addRow(name, result, required, '❌', message)
   }
 
+  if (input.scope !== 'success') {
+    const scopeMessage = input.scope === 'skipped'
+      ? 'scope: required but skipped'
+      : (resultOf('scope', input.scope) ?? `scope is ${String(input.scope)}`)
+    fail(scopeMessage)
+    addRow('scope', input.scope, true, '❌', input.scope === 'skipped' ? 'required but skipped' : scopeMessage)
+    for (const [job, result] of [['static', input.static], ['unit', input.unit], ['heavy', input.heavy]]) {
+      addRow(job, result, 'unknown', '—', 'not evaluated (scope failed)')
+    }
+    lines.push('not evaluated (scope failed): static, unit, heavy')
+    return { ok: false, errors, lines, rows }
+  }
   const docsOnly = isTrue(input.docsOnly)
   expect('scope', input.scope, true)
   expect('static', input.static, true)
