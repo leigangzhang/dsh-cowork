@@ -65,7 +65,7 @@ test('writeJobSummary skips silently when unset, preserves existing text, trunca
       head,
       result: { docsOnly: false, coreOnly: false, paths: ['src/a.ts'] },
       decision: { heavy: 'required', heavyRun: true, heavyReason: 'code paths changed', heavyRunReason: 'same repo, agent/** branch, HEAVY_AUTO unset' },
-      reasons: { docsOnly: 'false (1 of 1 paths are code)', coreOnly: 'false (1 of 1 paths leave the core tier, e.g. src/a.ts)' },
+      reasons: { docsOnly: '1 of 1 path are code', coreOnly: '1 of 1 path leave the core tier, e.g. src/a.ts' },
       inputs: { eventName: 'pull_request', headRef: 'agent/x', sameRepo: 'true', heavyAuto: '', heavyLabel: 'false' },
     })
     const environment = { GITHUB_STEP_SUMMARY: path, GH_TOKEN: 'ghp_secret_should_not_appear', RECHECK_LABEL_TOKEN: 'pat_secret' }
@@ -265,7 +265,7 @@ test('pr-gate summary writes the required-but-skipped counterexample as a failed
     base,
     head,
   })
-  assert.match(negative, /^❌ failed — 1 job check\(s\) failed: heavy is required but did not run/mu)
+  assert.match(negative, /^❌ failed — 1 job check\(s\) failed: heavy: required but skipped$/mu)
   assert.match(negative, /^\| heavy \| skipped \| required \| ❌ \| required but skipped \|$/mu)
   assert.match(negative, /^- base: aaaaaaaa$/mu)
   assert.match(negative, /^- head: bbbbbbbb$/mu)

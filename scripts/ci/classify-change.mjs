@@ -212,18 +212,18 @@ function resolveCommit(ref, cwd) {
 
 function docsOnlyDetail(result) {
   const total = result.paths.length
-  if (total === 0) return 'false (no changed paths)'
-  if (result.docsOnly) return `true (all ${pathsLabel(total)} are docs)`
+  if (total === 0) return 'no changed paths'
+  if (result.docsOnly) return `all ${pathsLabel(total)} are docs`
   const codePaths = result.paths.filter((path) => !isDocsOnlyPath(path))
-  return `false (${String(codePaths.length)} of ${pathsLabel(total)} are code)`
+  return `${String(codePaths.length)} of ${pathsLabel(total)} are code`
 }
 
 function coreOnlyDetail(result) {
   const total = result.paths.length
-  if (total === 0) return 'false (no changed paths)'
-  if (result.coreOnly) return `true (all ${pathsLabel(total)} stay in the core tier)`
+  if (total === 0) return 'no changed paths'
+  if (result.coreOnly) return `all ${pathsLabel(total)} stay in the core tier`
   const outside = result.paths.filter((path) => !isCoreOnlyPath(path))
-  return `false (${String(outside.length)} of ${pathsLabel(total)} leave the core tier, e.g. ${outside[0]})`
+  return `${String(outside.length)} of ${pathsLabel(total)} leave the core tier, e.g. ${outside[0]}`
 }
 
 function pathPreviewLines(paths) {
@@ -247,8 +247,8 @@ export function formatScopeReport({ base, head, result, decision }) {
   return [
     `base=${base}`,
     `head=${head}`,
-    `docs_only=${docsOnlyDetail(result)}`,
-    `core_only=${coreOnlyDetail(result)}`,
+    `docs_only=${String(result.docsOnly)} (${docsOnlyDetail(result)})`,
+    `core_only=${String(result.coreOnly)} (${coreOnlyDetail(result)})`,
     `heavy=${decision.heavy} (${decision.heavyReason})`,
     `heavy_run=${String(decision.heavyRun)} (${decision.heavyRunReason})`,
     ...pathPreviewLines(result.paths),

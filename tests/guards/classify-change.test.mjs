@@ -320,6 +320,9 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
     assert.match(summary, /^### Inputs$/m)
     assert.match(summary, /^<details><summary>Changed paths \(12\)<\/summary>$/m)
     assert.match(summary, /^### Artifacts$/m)
+    assert.match(summary, /^\| docs_only \| false \| - \| 12 of 12 paths are code \|$/m)
+    assert.match(summary, /^\| core_only \| false \| - \| 12 of 12 paths leave the core tier, e\.g\. .* \|$/m)
+    assert.doesNotMatch(summary, /\| - \| false \(/u, 'the summary result column must not be repeated in the reason')
     assert.ok(summary.includes('src/app/file11.ts'))
     assert.ok(summary.includes('src/app/file12.ts'))
 

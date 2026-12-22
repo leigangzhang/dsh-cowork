@@ -68,6 +68,11 @@ export function requireJobs(input) {
       addRow(name, result, required, '✅', 'skipped (not required)')
       return
     }
+    if (result === 'skipped') {
+      fail(`${name}: required but skipped`)
+      addRow(name, result, required, '❌', 'required but skipped')
+      return
+    }
     const message = invalidResult(name, result)
     fail(message)
     addRow(name, result, required, '❌', message)
@@ -81,10 +86,6 @@ export function requireJobs(input) {
     const message = `heavy requirement is ${String(input.heavyRequired)}, expected required or skip`
     fail(message)
     addRow('heavy', input.heavy, true, '❌', message)
-  } else if (input.heavyRequired === 'required' && input.heavy === 'skipped') {
-    const message = 'heavy is required but did not run; add the heavy label (same-repository PRs only)'
-    fail(message)
-    addRow('heavy', input.heavy, true, '❌', 'required but skipped')
   } else {
     expect('heavy', input.heavy, input.heavyRequired === 'required')
   }
