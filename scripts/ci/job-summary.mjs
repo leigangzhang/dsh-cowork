@@ -287,7 +287,12 @@ function gateRow(gate) {
   let reason = '-'
   if (gate.state === 'reused') reason = gate.reusedFrom === null ? 'reused' : `reused from ${String(gate.reusedFrom.runId)} at ${shortSha(gate.reusedFrom.headSha)}`
   else if (gate.state === 'skipped') reason = gate.skipReason ?? gate.state
-  else if (gate.state === 'failed') reason = gate.skipReason ?? `exit ${String(gate.command?.exitCode ?? '?')}`
+  else if (gate.state === 'failed') {
+    if (gate.skipReason !== null && gate.skipReason !== undefined) reason = gate.skipReason
+    else if (gate.signal !== null && gate.signal !== undefined) {
+      reason = `signal ${String(gate.signal)}; exit ${String(gate.command?.exitCode ?? 'null')}`
+    } else reason = `exit ${String(gate.command?.exitCode ?? '?')}`
+  }
   else if (gate.state === 'not-selected') reason = 'not selected'
   else if (gate.state === 'passed') reason = `exit ${String(gate.command?.exitCode ?? 0)}`
   return {
@@ -481,6 +486,7 @@ export function renderHeavySummary({ result, ledger = null, commands = [], unitC
     const state = command.state ?? (command.exitCode === 0 ? 'passed' : command.exitCode === null ? 'missing' : 'failed')
     const reasonParts = [command.blocking ? 'blocking' : 'observational']
     if (command.reason !== undefined && command.reason !== null && command.reason !== '') reasonParts.push(command.reason)
+    else if (command.signal !== null && command.signal !== undefined) reasonParts.push(`signal ${String(command.signal)}; exit ${String(command.exitCode)}`)
     else if (command.exitCode === null || command.exitCode === undefined) reasonParts.push('no exit code')
     else reasonParts.push(`exit ${String(command.exitCode)}`)
     if (command.detail !== undefined && command.detail !== null && command.detail !== '') reasonParts.push(command.detail)

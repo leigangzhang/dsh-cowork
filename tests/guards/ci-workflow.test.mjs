@@ -361,7 +361,7 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
     assert.match(uploadUnit, /^        if: always\(\)$/m)
     assert.match(uploadUnit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
     assert.match(uploadUnit, /^          name: unit-coverage$/m)
-    for (const path of ['coverage/unit.lcov', 'coverage/unit.json', 'coverage/istanbul/coverage-final.json', '.dsh-cowork/gates/*.json']) {
+    for (const path of ['coverage/unit.lcov', 'coverage/unit.json', 'coverage/istanbul/coverage-final.json', '.dsh-cowork/gates/**']) {
       assert.ok(uploadUnit.includes(path), `unit-coverage artifact is missing ${path}`)
     }
     assert.match(uploadUnit, /if-no-files-found: error/)
@@ -373,7 +373,7 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
     const uploadHeavy = stepBlock(heavy, 'Upload heavy-result')
     assert.match(uploadHeavy, /^        if: always\(\)$/m)
     assert.match(uploadHeavy, /^          name: heavy-result$/m)
-    for (const path of ['heavy-result/', '.dsh-cowork/gates/*.json']) {
+    for (const path of ['heavy-result/', '.dsh-cowork/gates/**']) {
       assert.ok(uploadHeavy.includes(path), `heavy-result artifact is missing ${path}`)
     }
     assert.doesNotMatch(uploadHeavy, /runner\.temp|heavy-result\.json/, 'the heavy artifact must upload the staged directory, not loose files')

@@ -526,6 +526,7 @@ function initialRecords(modeGateIds) {
     id,
     state: 'pending',
     exitCode: null,
+    signal: null,
     startedAt: null,
     finishedAt: null,
     durationMs: null,
@@ -886,12 +887,12 @@ function startGate(ctx, gate) {
   entry.settled = new Promise((resolveExit) => {
     child.once('close', (code, signal) => {
       if (entry.result !== undefined) return
-      entry.result = { code: code ?? 1, signal }
+      entry.result = { code, signal }
       resolveExit()
     })
     child.once('error', (error) => {
       if (entry.result !== undefined) return
-      entry.result = { code: 1, error: error.message }
+      entry.result = { code: 1, signal: null, error: error.message }
       resolveExit()
     })
   })
@@ -917,15 +918,27 @@ async function killForFailFast(ctx, failedEntry) {
  * Finish one settled gate: record its command, handle reuse re-keying, retries,
  * and fail-fast, then update the record and possibly the pending list.
  */
+function exitCodeOf(result) {
+  return Number.isInteger(result.code) ? result.code : 1
+}
+
+function failureDetail(result) {
+  if (result.error !== undefined) return result.error
+  if (result.signal !== null && result.signal !== undefined) return `signal ${result.signal}`
+  return `exit=${String(result.code)}`
+}
+
 function completeGate(ctx, entry) {
   ctx.running.delete(entry.gate.id)
   const record = ctx.records.get(entry.gate.id)
   record.exitCode = entry.result.code
+  record.signal = entry.result.signal ?? null
   record.finishedAt = nowIso()
   record.durationMs = Date.now() - entry.startedAtMs
   record.command = {
     command: entry.commandLine,
     exitCode: entry.result.code,
+    signal: entry.result.signal ?? null,
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
   }
@@ -933,12 +946,13 @@ function completeGate(ctx, entry) {
     id: entry.gate.id,
     command: entry.commandLine,
     exitCode: entry.result.code,
+    signal: entry.result.signal ?? null,
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
   })
   recordBuildArtifact(ctx, entry, record)
   if (!entry.interrupted) {
-    ctx.commandResults.set(entry.gate.id, entry.result.code)
+    ctx.commandResults.set(entry.gate.id, exitCodeOf(entry.result))
     writeCommandResults(ctx)
   }
   if (entry.interrupted) {
@@ -954,15 +968,15 @@ function completeGate(ctx, entry) {
     return
   }
   if (record.attempts <= entry.gate.retries) {
-    flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (exit=${String(entry.result.code)}, retrying)`, true)
-    Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null })
+    flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
+    Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
     ctx.pending.push(entry.gate)
     ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
     return
   }
   record.state = 'failed'
   if (entry.result.error !== undefined) record.skipReason = entry.result.error
-  const failure = entry.result.error === undefined ? `exit=${String(entry.result.code)}` : entry.result.error
+  const failure = failureDetail(entry.result)
   flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failure})`, true)
   if (!entry.gate.allowFailure && ctx.failFast) {
     ctx.stopReason = 'fail-fast'
@@ -1046,10 +1060,21 @@ export function formatJobSummary(ledger, options = {}) {
  * @returns {void}
  */
 function writeJobSummaryForRun(ctx, ledger) {
-  if (ctx.mode === 'unit' || ctx.mode === 'heavy') return
+  if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
   const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
   if (typeof summaryPath !== 'string' || summaryPath === '') return
   try {
+    if (ctx.mode === 'unit') {
+      const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
+      writeJobSummary(renderUnitFragments(fragments, {
+        environment: {
+          ...ctx.env,
+          BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
+          HEAD_SHA: ctx.env.HEAD_SHA ?? ctx.identity.headSha,
+        },
+      }), { path: summaryPath })
+      return
+    }
     const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
     writeJobSummary(formatJobSummary(ledger, {
       invariantDelta,

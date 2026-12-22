@@ -1047,3 +1047,27 @@ writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'unit-coverage.json'), JSON.stri
   }
 })
 
+test('a signaled gate records its signal and raw exit code while the run still fails', async () => {
+  const script = await fixture('self-signal.mjs', "process.kill(process.pid, 'SIGTERM')\n")
+  const dir = await mkdtemp(join(tmpdir(), 'gates-signal-'))
+  try {
+    const summaryPath = join(dir, 'summary.md')
+    const graph = graphOf([gate('signaled', { args: [script] })], { quick: ['signaled'] })
+    const result = await run(graph, 'quick', {
+      failFast: false,
+      env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }),
+    })
+    assert.equal(result.exitCode, 1)
+    const entry = result.ledger.gates.find((gateEntry) => gateEntry.id === 'signaled')
+    assert.equal(entry.state, 'failed')
+    assert.equal(entry.exitCode, null)
+    assert.equal(entry.signal, 'SIGTERM')
+    assert.equal(entry.command.exitCode, null)
+    assert.equal(entry.command.signal, 'SIGTERM')
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.match(summary, /^❌ failed — quick aggregate failed: signaled$/mu)
+    assert.match(summary, /^\| signaled \| failed \| .+ \| signal SIGTERM; exit null \|$/mu)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

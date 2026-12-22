@@ -457,6 +457,8 @@ async function publishFromGit(config) {
     const gate = ledgerGates.get(command.name)
     return {
       ...command,
+      exitCode: gate !== undefined && Object.hasOwn(gate, 'exitCode') ? gate.exitCode : command.exitCode,
+      signal: gate?.signal ?? null,
       state: gate?.state ?? (command.exitCode === 0 ? 'passed' : command.exitCode === null ? 'missing' : 'failed'),
       durationMs: gate?.durationMs ?? null,
       reason: gate?.skipReason ?? null,

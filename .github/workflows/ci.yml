@@ -180,7 +180,7 @@ jobs:
             coverage/unit.lcov
             coverage/unit.json
             coverage/istanbul/coverage-final.json
-            .dsh-cowork/gates/*.json
+            .dsh-cowork/gates/**
           if-no-files-found: error
           retention-days: 14
 
@@ -319,7 +319,7 @@ jobs:
           name: heavy-result
           path: |
             heavy-result/
-            .dsh-cowork/gates/*.json
+            .dsh-cowork/gates/**
           if-no-files-found: error
           retention-days: 14
 
