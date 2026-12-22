@@ -363,15 +363,27 @@ test('actions are pinned to full SHAs and Node comes from .node-version', () => 
 })
 
 test('artifacts use the job-content names and the heavy job downloads the same-run unit coverage', () => {
+  function gateUploadPaths(block) {
+    const lines = block.split('\n')
+    const start = lines.findIndex((line) => line.trim() === 'path: |')
+    assert.ok(start >= 0, 'upload block has no path list')
+    const paths = []
+    for (const line of lines.slice(start + 1)) {
+      if (!line.startsWith('            ')) break
+      paths.push(line.trim())
+    }
+    return paths.filter((path) => path.startsWith('.dsh-cowork/'))
+  }
   function assertArtifacts(source) {
     const unit = jobSection(source, 'unit')
     const uploadUnit = stepBlock(unit, 'Upload unit-coverage')
     assert.match(uploadUnit, /^        if: always\(\)$/m)
     assert.match(uploadUnit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
     assert.match(uploadUnit, /^          name: unit-coverage$/m)
-    for (const path of ['coverage/unit.lcov', 'coverage/unit.json', 'coverage/istanbul/coverage-final.json', '.dsh-cowork/gates/**']) {
+    for (const path of ['coverage/unit.lcov', 'coverage/unit.json', 'coverage/istanbul/coverage-final.json']) {
       assert.ok(uploadUnit.includes(path), `unit-coverage artifact is missing ${path}`)
     }
+    assert.deepEqual(gateUploadPaths(uploadUnit), ['.dsh-cowork/gates/*.json', '.dsh-cowork/gates/*/*.log'], 'unit gate upload paths')
     assert.match(uploadUnit, /if-no-files-found: error/)
 
     const heavy = jobSection(source, 'heavy')
@@ -381,9 +393,8 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
     const uploadHeavy = stepBlock(heavy, 'Upload heavy-result')
     assert.match(uploadHeavy, /^        if: always\(\)$/m)
     assert.match(uploadHeavy, /^          name: heavy-result$/m)
-    for (const path of ['heavy-result/', '.dsh-cowork/gates/**']) {
-      assert.ok(uploadHeavy.includes(path), `heavy-result artifact is missing ${path}`)
-    }
+    assert.ok(uploadHeavy.includes('heavy-result/'), 'heavy-result artifact is missing heavy-result/')
+    assert.deepEqual(gateUploadPaths(uploadHeavy), ['.dsh-cowork/gates/*.json', '.dsh-cowork/gates/*/*.log'], 'heavy gate upload paths')
     assert.doesNotMatch(uploadHeavy, /runner\.temp|heavy-result\.json/, 'the heavy artifact must upload the staged directory, not loose files')
     assert.match(uploadHeavy, /if-no-files-found: error/)
   }
@@ -400,6 +411,16 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
   assert.throws(
     () => assertArtifacts(workflow.replace('            heavy-result/\n', '            heavy-result.json\n')),
     /staged directory|heavy-result\//u,
+  )
+  assert.throws(
+    () => assertArtifacts(workflow.replaceAll('            .dsh-cowork/gates/*.json\n            .dsh-cowork/gates/*/*.log', '            .dsh-cowork/gates/**')),
+    /gate upload paths/u,
+    'a recursive gate upload must turn the guard red',
+  )
+  assert.throws(
+    () => assertArtifacts(workflow.replaceAll('            .dsh-cowork/gates/*/*.log', '            .dsh-cowork/gates/*/*.log\n            .dsh-cowork/gates/*/summary/*.json')),
+    /gate upload paths/u,
+    'uploading summary fragments must turn the guard red',
   )
 })
 

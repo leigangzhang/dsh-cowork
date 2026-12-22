@@ -183,6 +183,7 @@ jobs:
             coverage/unit.json
             coverage/istanbul/coverage-final.json
             .dsh-cowork/gates/*.json
+            .dsh-cowork/gates/*/*.log
           if-no-files-found: error
           retention-days: 14
 
@@ -339,6 +340,7 @@ jobs:
           path: |
             heavy-result/
             .dsh-cowork/gates/*.json
+            .dsh-cowork/gates/*/*.log
           if-no-files-found: error
           retention-days: 14
 

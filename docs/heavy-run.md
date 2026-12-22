@@ -24,9 +24,9 @@
 8. **Run unit lane**（仅复用失败时）：`npm run gates -- unit --base "$BASE_SHA"`。本地补跑同样写入合并提交身份，供 layered 合并。
 9. **Run heavy lane**：`npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"`，并设置 `DSH_HOST_SMOKE_STRICT=1`、`DSH_E2E_STRICT=1`、`DSH_BROWSER_STRICT=1`、`DSH_COVERAGE_MERGE_ONLY=1`。命令清单由 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 的 `MODES.heavy` 拥有，不在 workflow 重复列出。
 10. **Prepare heavy result**：运行 [publish-heavy.mjs](../scripts/ci/publish-heavy.mjs)，比较运行前后身份和当前 `main`，写出 `heavy-result.json`。`e2e-bash` 只作观测；脏工作区、head/base/diff 不匹配、base 不再是 head 祖先、阻塞命令失败都会让结果不是 `pass`。
-11. **Upload heavy-result**：上传 `heavy-result.json`、命令结果 JSONL、`coverage-gaps.txt` 和 `.dsh-cowork/gates/**`（含 spill 日志与 JSON）。`heavy-result.json` 被 `.gitignore` 忽略，不要提交，也不要当作 release evidence。
+11. **Upload heavy-result**：上传 `heavy-result.json`、命令结果 JSONL、`coverage-gaps.txt` 和 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。`heavy-result.json` 被 `.gitignore` 忽略，不要提交，也不要当作 release evidence。
 
-`unit` job 的 `unit-coverage` artifact 包含 `coverage/unit.lcov`、`coverage/unit.json`、`coverage/istanbul/coverage-final.json` 与 `.dsh-cowork/gates/**`（含 spill 日志与 JSON）。heavy 不跨 workflow run 或跨提交复用 artifact。
+`unit` job 的 `unit-coverage` artifact 包含 `coverage/unit.lcov`、`coverage/unit.json`、`coverage/istanbul/coverage-final.json` 与 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。heavy 不跨 workflow run 或跨提交复用 artifact。
 
 ## 宿主矩阵：地板与最新
 
