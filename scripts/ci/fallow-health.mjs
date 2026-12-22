@@ -10,10 +10,10 @@
  * propagated unchanged so the gate verdict stays fallow's own.
  */
 import { spawnSync } from 'node:child_process'
-import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runWhenMain } from './fallow-script-support.mjs'
+import { renderUnitSummary, writeJobSummary } from './job-summary.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const FALLOW_ENTRY = resolve(REPOSITORY_ROOT, 'node_modules/fallow/bin/fallow')
@@ -192,7 +192,7 @@ function runTerminal({ args, spawn, entry, cwd }) {
   return readRun(run, 'fallow health').status
 }
 
-function appendSummary({ spawn, entry, cwd, invocation, appendFile }) {
+function readSummaryMarkdown({ spawn, entry, cwd, invocation }) {
   const run = readRun(
     spawn(process.execPath, [entry, 'health', ...invocation.markdownArgs], {
       cwd,
@@ -201,7 +201,7 @@ function appendSummary({ spawn, entry, cwd, invocation, appendFile }) {
     }),
     'fallow health',
   )
-  if (run.stdout.trim() !== '') appendFile(invocation.summaryPath, `${run.stdout.trimEnd()}\n`)
+  return run.stdout.trim()
 }
 
 function failSummary(jsonRun, stderr) {
@@ -210,7 +210,13 @@ function failSummary(jsonRun, stderr) {
   return jsonRun.status === 0 ? 1 : jsonRun.status
 }
 
-function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, appendFile }) {
+function healthScoreText(report) {
+  if (report.health_score === undefined) return 'n/a'
+  const grade = report.health_score.grade === undefined ? '' : ` ${String(report.health_score.grade)}`
+  return `${String(Math.round(Number(report.health_score.score)))}${grade}`
+}
+
+function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, environment, writeFile }) {
   const jsonRun = readRun(
     spawn(process.execPath, [entry, 'health', ...invocation.jsonArgs], {
       cwd,
@@ -225,8 +231,23 @@ function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, appendF
     stderr(`fallow-health: ${field(report.message, 'fallow failed')}\n`)
     return jsonRun.status
   }
+  const findings = readFindings(report)
+  const ok = jsonRun.status === 0 && !healthFailed(report, findings)
   stdout(`${formatHealthLog(report, { baselinePath: baselineFromArgs(invocation.args) })}\n`)
-  appendSummary({ spawn, entry, cwd, invocation, appendFile })
+  const fullReport = readSummaryMarkdown({ spawn, entry, cwd, invocation })
+  writeJobSummary(renderUnitSummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: environment.BASE_SHA ?? null,
+    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
+    codeHealth: {
+      fallowHealth: {
+        ok,
+        decisionLine: decisionLine(report, findings),
+        score: healthScoreText(report),
+        report: fullReport,
+      },
+    },
+  }), { environment, path: invocation.summaryPath, writeFile })
   return jsonRun.status
 }
 
@@ -247,11 +268,11 @@ export function runFallowHealth({
   cwd = REPOSITORY_ROOT,
   stdout = (text) => process.stdout.write(text),
   stderr = (text) => process.stderr.write(text),
-  appendFile = appendFileSync,
+  writeFile = undefined,
 } = {}) {
   const invocation = resolveHealthInvocation({ args, environment })
   if (invocation.mode === 'terminal') return runTerminal({ args, spawn, entry, cwd })
-  return runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, appendFile })
+  return runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, environment, writeFile })
 }
 
 runWhenMain(import.meta.url, 'fallow-health', () => {

@@ -84,7 +84,15 @@ test('every open non-draft PR gets the label removed and re-added, in that order
     label: 'recheck',
     fetchImpl,
   })
-  assert.deepEqual(outcome, { label: 'recheck', relabeled: [12, 14], skippedDrafts: [13] })
+  assert.equal(outcome.label, 'recheck')
+  assert.deepEqual(outcome.relabeled, [12, 14])
+  assert.deepEqual(outcome.skippedDrafts, [13])
+  assert.deepEqual(outcome.pulls.map((entry) => [entry.number, entry.action]), [
+    [12, 'relabeled'],
+    [13, 'skipped-draft'],
+    [14, 'relabeled'],
+  ])
+  assert.deepEqual(outcome.failures, [])
   assert.deepEqual(requests.map((request) => `${request.method} ${request.path}`), [
     'GET /repos/owner/repo/pulls?state=open&per_page=100&page=1',
     'DELETE /repos/owner/repo/issues/12/labels/recheck',
@@ -120,7 +128,13 @@ test('a delete or add failure surfaces instead of leaving a half-relabeled PR si
       label: 'recheck',
       fetchImpl: failedDelete.fetchImpl,
     }),
-    /DELETE \/repos\/owner\/repo\/issues\/12\/labels\/recheck failed \(500\)/,
+    (error) => {
+      assert.match(error.message, /DELETE \/repos\/owner\/repo\/issues\/12\/labels\/recheck failed \(500\)/)
+      const failed = error.outcome.pulls.find((entry) => entry.action === 'failed')
+      assert.equal(failed.number, 12)
+      assert.match(failed.reason, /failed \(500\)/)
+      return true
+    },
   )
   const failedAdd = fakeFetch({ statusOverrides: { 'POST /repos/owner/repo/issues/12/labels': 403 } })
   await assert.rejects(

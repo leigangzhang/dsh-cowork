@@ -41,6 +41,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
 | [index-coverage.test.mjs](index-coverage.test.mjs) | The architecture map and index coverage gates go red on their negative controls. |
 | [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
+| [job-summary.test.mjs](job-summary.test.mjs) | The shared job-summary format, truncation, skip, and per-job renderers hold. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
 | [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id and results land under lanes. |

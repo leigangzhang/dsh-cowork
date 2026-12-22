@@ -337,6 +337,9 @@ test('fallow health wrapper keeps fallow exit codes and writes the full summary 
     assert.match(stdout.join(''), /Findings \(1\)/u)
     assert.equal(calls.length, 2)
     const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^## Run unit tests with coverage$/mu)
+    assert.match(summary, /^\| fallow health \| failed \|/mu)
+    assert.match(summary, /<details><summary>Fallow health report<\/summary>/u)
     assert.match(summary, /^## Health Score: 92 \(A\)$/mu)
     assert.match(summary, /^### File Health Scores$/mu)
 
@@ -374,7 +377,57 @@ test('the fallow health CLI wrapper fails when fallow fails', () => {
     assert.match(result.stdout, /^✗ \d+ above threshold/mu)
     assert.match(result.stdout, /^Findings \(\d+\):$/mu)
     assert.ok(result.stdout.includes('src/'), 'failing findings must be printed in full')
-    assert.match(readFileSync(summaryPath, 'utf8'), /^## Health Score:/mu)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^## Run unit tests with coverage$/mu)
+    assert.match(summary, /<details><summary>Fallow health report<\/summary>/u)
+    assert.match(summary, /^## Health Score:/mu)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('fallow-gate writes a unified unit-job summary for pass and fail verdicts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-fallow-summary-'))
+  try {
+    const passing = join(dir, 'passing.json')
+    const failing = join(dir, 'failing.json')
+    const passSummary = join(dir, 'pass-summary.md')
+    const failSummary = join(dir, 'fail-summary.md')
+    writeFileSync(passing, JSON.stringify(measuredAudit({
+      findings: [finding({ effective_severity: 'warn', gate_exemption: 'test-file' })],
+      introduced: 1,
+      worsened: 0,
+    })))
+    writeFileSync(failing, JSON.stringify(measuredAudit({
+      findings: [finding(), finding({ name: 'b', line: 2 })],
+      introduced: 2,
+      worsened: 1,
+    })))
+    const env = {
+      ...process.env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      BASE_SHA: base,
+      HEAD_SHA: head,
+    }
+    const ok = spawnSync(process.execPath, [
+      'scripts/ci/fallow-gate.mjs', '--audit', passing,
+      '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head,
+    ], { cwd: root, env: { ...env, GITHUB_STEP_SUMMARY: passSummary }, encoding: 'utf8' })
+    assert.equal(ok.status, 0, ok.stderr)
+    const pass = readFileSync(passSummary, 'utf8')
+    assert.match(pass, /^## Run unit tests with coverage$/mu)
+    assert.match(pass, /^\| fallow-gate \| passed \| - \| 1 introduced \(1 tool-declared warnings\), 0 worsened \|$/mu)
+
+    const blocked = spawnSync(process.execPath, [
+      'scripts/ci/fallow-gate.mjs', '--audit', failing,
+      '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head,
+    ], { cwd: root, env: { ...env, GITHUB_STEP_SUMMARY: failSummary }, encoding: 'utf8' })
+    assert.equal(blocked.status, 1)
+    const fail = readFileSync(failSummary, 'utf8')
+    assert.match(fail, /^❌ failed — fallow gate:/mu)
+    assert.match(fail, /^\| fallow-gate \| failed \| - \| .*introduced complexity finding src\/a\.ts:1 a/mu)
+    assert.match(fail, /^- base: aaaaaaaa$/mu)
+    assert.match(fail, /^- head: bbbbbbbb$/mu)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

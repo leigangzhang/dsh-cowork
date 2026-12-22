@@ -316,7 +316,10 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
     assert.ok(!result.stdout.includes('src/app/file12.ts'))
     assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=required\nheavy_run=true\n')
     const summary = await readFile(summaryFile, 'utf8')
-    assert.match(summary, /^## Scope$/m)
+    assert.match(summary, /^## Scope the change$/m)
+    assert.match(summary, /^### Inputs$/m)
+    assert.match(summary, /^<details><summary>Changed paths \(12\)<\/summary>$/m)
+    assert.match(summary, /^### Artifacts$/m)
     assert.ok(summary.includes('src/app/file11.ts'))
     assert.ok(summary.includes('src/app/file12.ts'))
 

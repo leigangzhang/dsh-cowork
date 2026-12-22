@@ -234,6 +234,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
 
     const unit = jobSection(source, 'unit')
     assert.match(unit, /run: npm run gates -- unit --base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}"/)
+    assert.match(stepBlock(unit, 'Run unit lane'), /^          BASE_SHA: \$\{\{ needs\.scope\.outputs\.base_sha \}\}$/m)
     const codeHealth = stepBlock(unit, 'Run code-health lane')
     assert.match(codeHealth, /if: \$\{\{ \(vars\.CODE_HEALTH \|\| 'on'\) == 'on' \}\}/)
     assert.match(codeHealth, /npm run gates -- code-health \\\n\s+--base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}" \\\n\s+--coverage coverage\/istanbul\/coverage-final\.json/)
@@ -244,13 +245,16 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
 
     const prGate = jobSection(source, 'pr-gate')
     assert.match(prGate, /run: node scripts\/ci\/require-jobs\.mjs/)
-    for (const env of ['SCOPE', 'STATIC', 'UNIT', 'HEAVY', 'DOCS_ONLY', 'HEAVY_REQUIRED']) {
+    for (const env of ['SCOPE', 'STATIC', 'UNIT', 'HEAVY', 'DOCS_ONLY', 'HEAVY_REQUIRED', 'BASE_SHA', 'HEAD_SHA']) {
       assert.match(prGate, new RegExp(`^          ${env}: `, 'm'), `pr-gate env ${env}`)
     }
     assert.doesNotMatch(prGate, /fail=0|expect\(\)/)
 
     const base = jobSection(source, 'base-recheck')
     assert.match(base, /run: node scripts\/ci\/base-recheck\.mjs --label recheck/)
+    assert.match(base, /^          EVENT_NAME: \$\{\{ github\.event_name \}\}$/m)
+    assert.match(base, /^          BASE_SHA: \$\{\{ github\.event\.before \}\}$/m)
+    assert.match(base, /^          HEAD_SHA: \$\{\{ github\.sha \}\}$/m)
   }
   assertScripts(workflow)
   assert.throws(
@@ -416,4 +420,19 @@ test('job-level env never references the runner context', () => {
     /job-level env must not reference runner/u,
     'a runner context in job-level env must turn the guard red',
   )
+})
+
+test('every CI job summary producer renders through the shared job-summary module', () => {
+  for (const rel of [
+    'scripts/ci/classify-change.mjs',
+    'tools/gates/runner.mjs',
+    'scripts/evidence/test-coverage.mjs',
+    'scripts/ci/publish-heavy.mjs',
+    'scripts/ci/require-jobs.mjs',
+    'scripts/ci/base-recheck.mjs',
+    'scripts/ci/fallow-gate.mjs',
+    'scripts/ci/fallow-health.mjs',
+  ]) {
+    assert.match(read(rel), /from '.*job-summary\.mjs'/u, `${rel} must use the shared job-summary module`)
+  }
 })

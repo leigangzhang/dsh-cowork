@@ -225,7 +225,7 @@ export const GATES = Object.freeze([
     reuse: 'never',
   }),
   gate('invariant-delta-check', '不变量目录回归', {
-    args: ['run', 'invariant-delta', '--', '--base', '{base}'],
+    args: ['run', 'invariant-delta', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/invariant-delta.json'],
     // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
     // must rerun the gate, so it stays in `inputs`. The gate always runs: its
     // result depends on the `{base}` ref, which the reuse key does not carry.
@@ -330,7 +330,7 @@ export const GATES = Object.freeze([
       'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
       'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-istanbul.mjs',
       'scripts/evidence/coverage-owners.mjs',
-      'scripts/evidence/test-coverage.mjs', 'scripts/review/change-scope.mjs',
+      'scripts/evidence/test-coverage.mjs', 'scripts/ci/job-summary.mjs', 'scripts/review/change-scope.mjs',
       'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
       // The browser scenarios load the inbox/store fixtures through the TS hook,

@@ -145,6 +145,8 @@ jobs:
         run: npm ci
 
       - name: Run unit lane
+        env:
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
         run: npm run gates -- unit --base "${{ needs.scope.outputs.base_sha }}"
 
       # The health baseline was saved under fallow's static CRAP model, so
@@ -336,6 +338,8 @@ jobs:
           HEAVY: ${{ needs.heavy.result }}
           DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}
           HEAVY_REQUIRED: ${{ needs.scope.outputs.heavy }}
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
         run: node scripts/ci/require-jobs.mjs
 
   # Pushes to main invalidate open PR verdicts by removing and re-adding the
@@ -367,4 +371,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RECHECK_LABEL_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: node scripts/ci/base-recheck.mjs --label recheck

@@ -14,6 +14,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { renderPrGateSummary, writeJobSummary } from './job-summary.mjs'
 
 const JOB_RESULTS = new Set(['success', 'failure', 'cancelled', 'skipped'])
 const HEAVY_REQUIREMENTS = new Set(['required', 'skip'])
@@ -43,39 +44,51 @@ function resultOf(name, result) {
 export function requireJobs(input) {
   const errors = []
   const lines = []
+  const rows = []
   const fail = (message) => {
     errors.push(message)
     lines.push(`::error::${message}`)
   }
-  const expect = (name, result, allowSkip) => {
+  const addRow = (job, result, required, verdict, reason) => {
+    rows.push({ job, result: result ?? 'missing', required: required ? 'required' : 'optional', verdict, reason })
+  }
+  const invalidResult = (name, result) => {
+    const invalid = resultOf(name, result)
+    if (invalid !== null) return invalid
+    return `${name} is ${String(result)}`
+  }
+  const expect = (name, result, required) => {
     if (result === 'success') {
       lines.push(`ok   ${name}`)
+      addRow(name, result, required, '✅', 'success')
       return
     }
-    if (result === 'skipped' && allowSkip) {
+    if (result === 'skipped' && !required) {
       lines.push(`skip ${name} (not required)`)
+      addRow(name, result, required, '✅', 'skipped (not required)')
       return
     }
-    const invalid = resultOf(name, result)
-    if (invalid !== null) {
-      fail(invalid)
-      return
-    }
-    fail(`${name} is ${String(result)}`)
+    const message = invalidResult(name, result)
+    fail(message)
+    addRow(name, result, required, '❌', message)
   }
 
   const docsOnly = isTrue(input.docsOnly)
-  expect('scope', input.scope, false)
-  expect('static', input.static, false)
-  expect('unit', input.unit, docsOnly)
+  expect('scope', input.scope, true)
+  expect('static', input.static, true)
+  expect('unit', input.unit, !docsOnly)
   if (!HEAVY_REQUIREMENTS.has(input.heavyRequired)) {
-    fail(`heavy requirement is ${String(input.heavyRequired)}, expected required or skip`)
+    const message = `heavy requirement is ${String(input.heavyRequired)}, expected required or skip`
+    fail(message)
+    addRow('heavy', input.heavy, true, '❌', message)
   } else if (input.heavyRequired === 'required' && input.heavy === 'skipped') {
-    fail('heavy is required but did not run; add the heavy label (same-repository PRs only)')
+    const message = 'heavy is required but did not run; add the heavy label (same-repository PRs only)'
+    fail(message)
+    addRow('heavy', input.heavy, true, '❌', 'required but skipped')
   } else {
-    expect('heavy', input.heavy, input.heavyRequired === 'skip')
+    expect('heavy', input.heavy, input.heavyRequired === 'required')
   }
-  return { ok: errors.length === 0, errors, lines }
+  return { ok: errors.length === 0, errors, lines, rows }
 }
 
 /**
@@ -124,8 +137,16 @@ export function runRequireJobs(args = [], env = process.env) {
     console.log('usage: node scripts/ci/require-jobs.mjs (reads SCOPE STATIC UNIT HEAVY DOCS_ONLY HEAVY_REQUIRED)')
     return 0
   }
-  const verdict = requireJobs(requireJobsInput(values, env))
+  const input = requireJobsInput(values, env)
+  const verdict = requireJobs(input)
   for (const line of verdict.lines) console.log(line)
+  writeJobSummary(renderPrGateSummary({
+    input,
+    verdict,
+    event: env.GITHUB_EVENT_NAME ?? 'local',
+    base: env.BASE_SHA ?? null,
+    head: env.HEAD_SHA ?? env.GITHUB_SHA ?? null,
+  }), { environment: env })
   return verdict.ok ? 0 : 1
 }
 

@@ -13,6 +13,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { renderBaseRecheckSummary, writeJobSummary } from './job-summary.mjs'
 
 /** Shared GitHub API headers. */
 function headers(token, body) {
@@ -55,7 +56,7 @@ export async function githubRequest(input) {
  * List every open PR, following pages of 100 until a short page arrives.
  *
  * @param {{ token: string, repository: string, apiUrl: string, fetchImpl?: typeof fetch }} input Request context.
- * @returns {Promise<Array<{ number: number, draft: boolean }>>} Open pull requests.
+ * @returns {Promise<Array<{ number: number, title?: string, draft: boolean }>>} Open pull requests.
  */
 export async function listOpenPulls(input) {
   const pulls = []
@@ -81,24 +82,47 @@ export async function relabelOpenPulls({ token, repository, apiUrl, label, fetch
   const pulls = await listOpenPulls({ token, repository, apiUrl, fetchImpl })
   const relabeled = []
   const skippedDrafts = []
+  const entries = []
+  const failures = []
   for (const pull of pulls) {
+    const title = typeof pull.title === 'string' ? pull.title : ''
     if (pull.draft === true) {
       skippedDrafts.push(pull.number)
+      entries.push({ number: pull.number, title, draft: true, action: 'skipped-draft', reason: 'draft PR skipped' })
       continue
     }
     const labelPath = `/repos/${repository}/issues/${String(pull.number)}/labels/${encodeURIComponent(label)}`
-    await githubRequest({ token, apiUrl, fetchImpl, path: labelPath, method: 'DELETE', allowNotFound: true })
-    await githubRequest({
-      token,
-      apiUrl,
-      fetchImpl,
-      path: `/repos/${repository}/issues/${String(pull.number)}/labels`,
-      method: 'POST',
-      body: { labels: [label] },
-    })
-    relabeled.push(pull.number)
+    try {
+      const removed = await githubRequest({ token, apiUrl, fetchImpl, path: labelPath, method: 'DELETE', allowNotFound: true })
+      await githubRequest({
+        token,
+        apiUrl,
+        fetchImpl,
+        path: `/repos/${repository}/issues/${String(pull.number)}/labels`,
+        method: 'POST',
+        body: { labels: [label] },
+      })
+      relabeled.push(pull.number)
+      entries.push({
+        number: pull.number,
+        title,
+        draft: false,
+        action: 'relabeled',
+        reason: `${removed === null ? 'label absent' : 'label removed'}, label re-added`,
+      })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      failures.push(reason)
+      entries.push({ number: pull.number, title, draft: false, action: 'failed', reason })
+    }
   }
-  return { label, relabeled, skippedDrafts }
+  const outcome = { label, relabeled, skippedDrafts, pulls: entries, failures }
+  if (failures.length > 0) {
+    const error = new Error(failures.join('; '))
+    error.outcome = outcome
+    throw error
+  }
+  return outcome
 }
 
 /**
@@ -128,19 +152,38 @@ function requiredEnv(name) {
   return value
 }
 
+function writeBaseRecheckSummary({ label, outcome, failures = [] }) {
+  const env = process.env
+  writeJobSummary(renderBaseRecheckSummary({
+    label,
+    outcome,
+    failures,
+    event: env.EVENT_NAME ?? env.GITHUB_EVENT_NAME ?? 'local',
+    base: env.BASE_SHA ?? null,
+    head: env.HEAD_SHA ?? env.GITHUB_SHA ?? null,
+  }), { environment: env })
+}
+
 const invoked = process.argv[1]
 if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  let label = ''
   try {
-    const { label } = parseBaseRecheckOptions(process.argv.slice(2))
+    const options = parseBaseRecheckOptions(process.argv.slice(2))
+    label = options.label
     if (label !== '') {
       const token = requiredEnv('GH_TOKEN')
       const repository = requiredEnv('GITHUB_REPOSITORY')
       const apiUrl = process.env.GITHUB_API_URL ?? 'https://api.github.com'
       const outcome = await relabelOpenPulls({ token, repository, apiUrl, label })
       process.stdout.write(`${JSON.stringify(outcome)}\n`)
+      writeBaseRecheckSummary({ label, outcome })
     }
   } catch (error) {
-    process.stderr.write(`base-recheck: ${error instanceof Error ? error.message : String(error)}\n`)
+    const message = error instanceof Error ? error.message : String(error)
+    const outcome = error?.outcome ?? null
+    const failures = outcome === null ? [message] : []
+    if (label !== '') writeBaseRecheckSummary({ label, outcome, failures })
+    process.stderr.write(`base-recheck: ${message}\n`)
     process.exitCode = 1
   }
 }

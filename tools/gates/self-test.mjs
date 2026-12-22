@@ -64,12 +64,14 @@ function runCodeHealthFixture({ report, coverage }, missingCoverage = false) {
     const coveragePath = join(directory, 'coverage-final.json')
     writeFileSync(reportPath, JSON.stringify(report), 'utf8')
     writeFileSync(coveragePath, JSON.stringify(coverage), 'utf8')
+    const env = { ...process.env }
+    delete env.GITHUB_STEP_SUMMARY
     const result = spawnSync(process.execPath, [
       CODE_HEALTH_SCRIPT,
       'code-health',
       '--audit', reportPath,
       '--coverage', missingCoverage ? join(directory, 'missing-coverage.json') : coveragePath,
-    ], { encoding: 'utf8' })
+    ], { encoding: 'utf8', env })
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, error: result.error }
   } finally {
     rmSync(directory, { recursive: true, force: true })

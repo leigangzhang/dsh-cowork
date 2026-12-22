@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { requireJobs, runRequireJobs } from '../../scripts/ci/require-jobs.mjs'
@@ -114,4 +116,37 @@ test('the CLI maps the environment to exit codes and prints the heavy hint', () 
   assert.equal(skippedUnit.status, 1)
   assert.match(skippedUnit.stdout, /::error::unit is skipped/)
   assert.equal(runRequireJobs(['--help']), 0)
+})
+
+test('the CLI writes the unified pr-gate summary with the failed required-but-skipped verdict', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-pr-gate-summary-'))
+  const summaryPath = join(dir, 'summary.md')
+  try {
+    const baseEnv = {
+      ...process.env,
+      SCOPE: 'success',
+      STATIC: 'success',
+      UNIT: 'success',
+      HEAVY: 'skipped',
+      DOCS_ONLY: 'false',
+      HEAVY_REQUIRED: 'required',
+      BASE_SHA: 'a'.repeat(40),
+      HEAD_SHA: 'b'.repeat(40),
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_STEP_SUMMARY: summaryPath,
+    }
+    const red = spawnSync(process.execPath, ['scripts/ci/require-jobs.mjs'], { cwd: root, env: baseEnv, encoding: 'utf8' })
+    assert.equal(red.status, 1)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^## Require all checks to pass$/mu)
+    assert.match(summary, /^❌ failed — 1 job check\(s\) failed: heavy is required but did not run/mu)
+    assert.match(summary, /^- base: aaaaaaaa$/mu)
+    assert.match(summary, /^- head: bbbbbbbb$/mu)
+    assert.match(summary, /^\| job \| result \| required\? \| verdict \| reason \|$/mu)
+    assert.match(summary, /^\| heavy \| skipped \| required \| ❌ \| required but skipped \|$/mu)
+    assert.match(summary, /^### Artifacts$/mu)
+    assert.equal(existsSync(join(dir, 'unset.md')), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

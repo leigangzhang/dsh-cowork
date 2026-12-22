@@ -29,7 +29,7 @@
  * sets it. The gate itself never writes the baseline.
  */
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +40,7 @@ import { failureTail, runScript } from './cli-support.mjs'
 import { gitState } from './git-state.mjs'
 import { filesIn } from './file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
+import { renderUnitSummary, writeJobSummary } from '../ci/job-summary.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -80,7 +81,7 @@ const DEFAULT_MAX_JOBS = 6
  */
 export function childTestEnvironment(environment = process.env) {
   return Object.fromEntries(Object.entries(environment).filter(
-    ([key]) => !key.startsWith('NODE_TEST_') && key !== 'NODE_V8_COVERAGE',
+    ([key]) => !key.startsWith('NODE_TEST_') && key !== 'NODE_V8_COVERAGE' && key !== 'GITHUB_STEP_SUMMARY',
   ))
 }
 
@@ -500,8 +501,6 @@ export async function runUnitCoverage({
     outputPath: join(outputDir, 'istanbul', 'coverage-final.json'),
     root: cwd,
   })
-  const moduleRows = coverageModuleRows(records)
-  writeCoverageModuleSummary({ rows: moduleRows, environment })
   const meta = {
     formatVersion: 1,
     lane: 'unit',
@@ -593,31 +592,6 @@ export function formatCoverageModuleTable(rows) {
   return lines.join('\n')
 }
 
-/** Render the complete per-module coverage table as Markdown. */
-export function formatCoverageModuleSummary(rows) {
-  const lines = [
-    '### Coverage by src module',
-    '',
-    '| Module | Files | Lines | Branches | Functions |',
-    '|---|---:|---:|---:|---:|',
-  ]
-  for (const row of rows) {
-    lines.push(
-      `| \`${row.module}\` | ${String(row.files)} | ${percentage(row.lines.covered, row.lines.total)}% | `
-        + `${percentage(row.branches.covered, row.branches.total)}% | ${percentage(row.functions.covered, row.functions.total)}% |`,
-    )
-  }
-  return lines.join('\n')
-}
-
-/** Append the complete module table to the Actions step summary when present. */
-export function writeCoverageModuleSummary({ rows, environment = process.env }) {
-  const summaryPath = environment.GITHUB_STEP_SUMMARY
-  if (summaryPath === undefined || summaryPath === '') return false
-  appendFileSync(summaryPath, `${formatCoverageModuleSummary(rows)}\n`)
-  return true
-}
-
 /** Line totals over the gate's unit-owned files, excluding dev records. */
 function ownerTotals(files) {
   const owned = files.filter((file) => file.lane === 'unit' && file.lines !== undefined)
@@ -642,16 +616,52 @@ async function main() {
     return
   }
   const jobs = resolveJobs({ jobs: values.jobs })
-  const { meta, tests, records } = await runUnitCoverage({
-    jobs,
-    environment: process.env,
-    ...(values.summary ? { log: () => {} } : {}),
-  })
+  const event = process.env.GITHUB_EVENT_NAME ?? 'local'
+  let unitRun
+  try {
+    unitRun = await runUnitCoverage({
+      jobs,
+      environment: process.env,
+      ...(values.summary ? { log: () => {} } : {}),
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    writeJobSummary(renderUnitSummary({
+      event,
+      base: process.env.BASE_SHA ?? null,
+      head: null,
+      unit: { ok: false, jobs, errors: [message], owner: null, modules: [] },
+    }), { environment: process.env })
+    throw error
+  }
+  const { meta, tests, records } = unitRun
   const totals = meta.totals.lines
   const diagnostics = meta.diagnostics
   const { runCoverageCheck } = await import('./coverage-check.mjs')
   const result = runCoverageCheck({ cwd: REPO_ROOT, updateDebt: values['update-debt'], acceptRegression: values['accept-regression'] })
   const owned = ownerTotals(result.files)
+  const unitSummary = renderUnitSummary({
+    event,
+    base: meta.gateArtifact?.resolved?.baseSha ?? process.env.BASE_SHA ?? null,
+    head: meta.artifact?.head ?? null,
+    unit: {
+      ok: result.ok,
+      testFiles: meta.testFiles,
+      jobs,
+      durationMs: meta.durationMs,
+      modules: coverageModuleRows(records),
+      owner: {
+        ok: result.ok,
+        files: owned.files,
+        covered: owned.covered,
+        total: owned.total,
+        failures: result.failures,
+      },
+      base: meta.gateArtifact?.resolved?.baseSha ?? process.env.BASE_SHA ?? null,
+      head: meta.artifact?.head ?? null,
+    },
+  })
+  writeJobSummary(unitSummary, { environment: process.env })
   if (values.summary) {
     console.log(
       `unit coverage summary: ${meta.testFiles} test files, ${meta.modules} src modules, `

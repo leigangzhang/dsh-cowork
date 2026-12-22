@@ -26,6 +26,7 @@ import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { renderScopeSummary, writeJobSummary } from './job-summary.mjs'
 
 const PREVIEW_PATH_LIMIT = 10
 
@@ -254,24 +255,6 @@ export function formatScopeReport({ base, head, result, decision }) {
   ].join('\n')
 }
 
-function formatStepSummary({ base, head, result, decision }) {
-  return [
-    '## Scope',
-    '',
-    `- base: \`${base}\``,
-    `- head: \`${head}\``,
-    `- docs_only: \`${docsOnlyDetail(result)}\``,
-    `- core_only: \`${coreOnlyDetail(result)}\``,
-    `- heavy: \`${decision.heavy} (${decision.heavyReason})\``,
-    `- heavy_run: \`${String(decision.heavyRun)} (${decision.heavyRunReason})\``,
-    '',
-    `### Changed paths (${String(result.paths.length)})`,
-    '',
-    ...result.paths.map((path) => `- \`${path}\``),
-    '',
-  ].join('\n')
-}
-
 function parseOptions(args) {
   const { values } = parseArgs({
     args,
@@ -357,10 +340,6 @@ function stepSummaryFileFor(environment, env) {
   return environment.stepSummaryFile ?? env.GITHUB_STEP_SUMMARY
 }
 
-function maybeWriteSummary(summaryFile, content) {
-  if (summaryFile === undefined || summaryFile === '') return
-  appendFileSync(summaryFile, `${content}\n`)
-}
 
 function runClassifierWithReport(args, environment = {}) {
   const options = parseOptions(args)
@@ -369,7 +348,16 @@ function runClassifierWithReport(args, environment = {}) {
   const decision = explainHeavy(heavyInputFor(scope.result, options, env))
   maybeWriteOutput(options, scope.result, decision, environment, env)
   const summaryFile = stepSummaryFileFor(environment, env)
-  maybeWriteSummary(summaryFile, formatStepSummary({ ...scope, decision }))
+  if (summaryFile !== undefined && summaryFile !== '') {
+    writeJobSummary(renderScopeSummary({
+      base: scope.base,
+      head: scope.head,
+      result: scope.result,
+      decision,
+      reasons: { docsOnly: docsOnlyDetail(scope.result), coreOnly: coreOnlyDetail(scope.result) },
+      inputs: heavyInputFor(scope.result, options, env),
+    }), { path: summaryFile })
+  }
   const report = formatScopeReport({ ...scope, decision })
   return {
     ...scope.result,

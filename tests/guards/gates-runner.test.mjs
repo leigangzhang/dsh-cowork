@@ -717,21 +717,33 @@ test('a failed preparation fails the compose gate with its reason', async () => 
   await rm(cwd, { recursive: true, force: true })
 })
 
-test('the job summary table lists gate, result, duration, and reuse', () => {
+test('the job summary renders the unified static format with invariant counts', () => {
   const table = formatJobSummary({
     mode: 'static',
-    summary: { verdict: 'passed' },
+    runId: 'run-1',
+    identity: { baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) },
+    summary: { verdict: 'passed', totalMs: 2500 },
     gates: [
-      { id: 'repo-rules-check', state: 'passed', durationMs: 1234, reusedFrom: null },
+      { id: 'repo-rules-check', state: 'passed', durationMs: 1234, command: { exitCode: 0 }, reusedFrom: null },
       { id: 'typescript-check', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
-      { id: 'invariant-delta-check', state: 'skipped', durationMs: null, reusedFrom: null },
+      { id: 'invariant-delta-check', state: 'skipped', durationMs: null, skipReason: 'needs build failed', reusedFrom: null },
     ],
+  }, {
+    invariantDelta: { affected: [{ id: 'INV-A-1' }], reportOnly: [{ id: 'INV-B-1' }, { id: 'INV-C-1' }] },
+    event: 'pull_request',
   })
-  assert.match(table, /^### Gates \(`static`\): passed$/mu)
-  assert.match(table, /^\| Gate \| Result \| Duration \| Reused \|$/mu)
-  assert.match(table, /^\| `repo-rules-check` \| passed \| 1\.2s \| no \|$/mu)
-  assert.match(table, /^\| `typescript-check` \| reused \| 0ms \| yes \|$/mu)
-  assert.match(table, /^\| `invariant-delta-check` \| skipped \| - \| no \|$/mu)
+  assert.match(table, /^## Run static checks$/mu)
+  assert.match(table, /^✅ passed — static aggregate passed in 2\.5s$/mu)
+  assert.match(table, /^### Inputs$/mu)
+  assert.match(table, /^- event: pull_request$/mu)
+  assert.match(table, /^### Results$/mu)
+  assert.match(table, /^\| check \| result \| time \| reason \|$/mu)
+  assert.match(table, /^\| repo-rules-check \| passed \| 1\.2s \| exit 0 \|$/mu)
+  assert.match(table, /^\| typescript-check \| reused \| 0ms \| reused from prior at aaaaaaaa \|$/mu)
+  assert.match(table, /^\| invariant-delta-check \| skipped \| - \| needs build failed \|$/mu)
+  assert.match(table, /^\| invariant-delta affected \| 1 \|/mu)
+  assert.match(table, /^\| invariant-delta unchanged red \| 2 \|/mu)
+  assert.match(table, /^### Artifacts$/mu)
 })
 
 test('GITHUB_STEP_SUMMARY appends the gate table to an existing summary', async () => {
@@ -747,9 +759,10 @@ test('GITHUB_STEP_SUMMARY appends the gate table to an existing summary', async 
     assert.equal(result.exitCode, 0)
     const summary = await readFile(summaryPath, 'utf8')
     assert.ok(summary.startsWith('# Existing summary\n'), 'the summary is appended, not replaced')
-    assert.match(summary, /### Gates \(`quick`\): passed/u)
-    assert.match(summary, /^\| `first` \| passed \| .+ \| no \|$/mu)
-    assert.match(summary, /^\| `second` \| failed \| .+ \| no \|$/mu)
+    assert.match(summary, /^## Quick aggregate$/mu)
+    assert.match(summary, /^\| check \| result \| time \| reason \|$/mu)
+    assert.match(summary, /^\| first \| passed \| .+ \| exit 0 \|$/mu)
+    assert.match(summary, /^\| second \| failed \| .+ \| exit 2 \|$/mu)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

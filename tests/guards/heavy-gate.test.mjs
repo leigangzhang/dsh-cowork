@@ -451,13 +451,26 @@ test('the publisher stages the result, command ledger, and gap report and publis
     Object.assign(prFixture, fixture)
     const started = await startServer(makeHandler({ fixture, requests, mainSha: fixture.baseSha }))
     server = started.server
+    const summaryPath = join(project, 'summary.md')
     const result = await runPublisher({
       GITHUB_API_URL: started.baseUrl,
       HEAVY_UNIT_COVERAGE_SOURCE: 'ci-run',
       HEAVY_UNIT_COVERAGE_RUN_ID: '424242',
       HEAVY_UNIT_COVERAGE_REASON: 'CI unit coverage identity matches this merge commit',
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_STEP_SUMMARY: summaryPath,
     })
     assert.equal(result.code, 0, result.stderr)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^## Run host checks on the heavy runner$/mu)
+    assert.match(summary, /^✅ passed — heavy result pass/mu)
+    assert.match(summary, /^\| unit-coverage source \| reused \| - \| .*run 424242 \|$/mu)
+    assert.match(summary, /^\| build \| passed \| .*blocking; exit 0 \|$/mu)
+    assert.match(summary, /^\| coverage-gaps \| passed \| .*observational; exit 0 \|$/mu)
+    assert.match(summary, /^\| heavy-result \| pass \| - \| no blocking reasons \|$/mu)
+    assert.match(summary, /<details><summary>Coverage gaps<\/summary>/u)
+    assert.match(summary, /^### Artifacts$/mu)
+    assert.match(summary, /^- `heavy-result`$/mu)
     const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
     assert.equal(body.result, 'pass')
     assert.deepEqual(body.unitCoverage, {

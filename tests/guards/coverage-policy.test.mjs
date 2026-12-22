@@ -19,11 +19,11 @@ import { runCoverageCheck } from '../../scripts/evidence/coverage-check.mjs'
 import { laneIdentityProblems, mergeCoverage } from '../../scripts/evidence/coverage-merge.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../../scripts/evidence/client-coverage.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/evidence/coverage-owners.mjs'
+import { formatModuleCoverageTable, renderUnitSummary, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
 import {
   childTestEnvironment,
   coverageModuleRows,
   firstNotOkName,
-  formatCoverageModuleSummary,
   formatCoverageModuleTable,
   resolveJobs,
   runUnitCoverage,
@@ -31,7 +31,6 @@ import {
   testFilesIn,
   testModuleOf,
   unitCoverageArgs,
-  writeCoverageModuleSummary,
 } from '../../scripts/evidence/test-coverage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -946,25 +945,36 @@ test('coverage module rows compute per-module percentages and handle empty data'
   assert.match(table, /^coverage by src module:$/mu)
   assert.match(table, /^  src\/app\s+2\s+66\.67%\s+50\.00%\s+100\.00%$/mu)
   assert.match(table, /^  src\/client\s+1\s+0\.00%\s+100\.00%\s+100\.00%$/mu)
-  const summary = formatCoverageModuleSummary(rows)
-  assert.match(summary, /^### Coverage by src module$/mu)
+  const summary = formatModuleCoverageTable(rows)
+  assert.match(summary, /^\| Module \| Files \| Lines \| Branches \| Functions \|$/mu)
   assert.match(summary, /^\| `src\/app` \| 2 \| 66\.67% \| 50\.00% \| 100\.00% \|$/mu)
   assert.deepEqual(coverageModuleRows(new Map()), [])
   assert.match(formatCoverageModuleTable([]), /^coverage by src module:\n  module  files/u)
   assert.doesNotMatch(formatCoverageModuleTable([]), /src\//u)
 })
 
-test('the module coverage summary appends when configured and skips when unset', () => {
+test('the unit summary keeps the module table in a details block and skips when unset', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-module-summary-'))
   const summaryPath = join(dir, 'summary.md')
   try {
     writeFileSync(summaryPath, '# Existing\n')
     const rows = coverageModuleRows(parseLcov('TN:\nSF:src/app/a.ts\nDA:1,1\nend_of_record\n'))
-    assert.equal(writeCoverageModuleSummary({ rows, environment: { GITHUB_STEP_SUMMARY: summaryPath } }), true)
+    const document = renderUnitSummary({
+      unit: {
+        ok: true,
+        testFiles: 1,
+        jobs: 1,
+        durationMs: 12,
+        modules: rows,
+        owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] },
+      },
+    })
+    assert.equal(writeJobSummary(document, { environment: { GITHUB_STEP_SUMMARY: summaryPath } }), true)
     const content = readFileSync(summaryPath, 'utf8')
     assert.ok(content.startsWith('# Existing\n'))
+    assert.match(content, /<details><summary>Coverage by src module<\/summary>/u)
     assert.match(content, /\| `src\/app` \| 1 \| 100\.00% \| 100\.00% \| 100\.00% \|/u)
-    assert.equal(writeCoverageModuleSummary({ rows, environment: {} }), false)
+    assert.equal(writeJobSummary(document, { environment: {} }), false)
     assert.equal(existsSync(join(dir, 'unset.md')), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1001,7 +1011,7 @@ test('unit coverage logs module blocks locally and in Actions without interleavi
       progressWrite: (text) => progressWrites.push(text),
       jobs: 2,
     })
-    assert.match(readFileSync(summaryPath, 'utf8'), /^### Coverage by src module$/mu)
+    assert.equal(existsSync(summaryPath), false, 'the collector leaves the job summary to the CLI writer')
     assert.deepEqual(progressWrites, [], 'non-TTY runs must not emit progress lines')
     assert.ok(!localLogs.join('\n').includes('\r'), 'non-TTY output must not use carriage-return refreshes')
     const localText = localLogs.join('\n')

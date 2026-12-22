@@ -17,12 +17,13 @@
  *
  * The writer never checks out or executes pull-request code.
  */
-import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
 import { HEAVY_COMMANDS } from './heavy-contract.mjs'
+import { renderHeavySummary, writeJobSummary } from './job-summary.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const RUN_ID = /^[1-9][0-9]*$/u
@@ -345,6 +346,54 @@ export function stageHeavyResultFiles({ resultPath, commandsPath, gapReportPath 
   copyIfPresent(gapReportPath, join(directory, 'coverage-gaps.txt'))
 }
 
+
+function latestHeavyLedger(workspace) {
+  const directory = resolve(workspace, '.dsh-cowork', 'gates')
+  let names
+  try {
+    names = readdirSync(directory).filter((name) => name.endsWith('.json')).sort().reverse()
+  } catch {
+    return null
+  }
+  for (const name of names) {
+    try {
+      const ledger = JSON.parse(readFileSync(join(directory, name), 'utf8'))
+      if (ledger?.mode === 'heavy') {
+        return { ledger, logDir: join(directory, String(ledger.runId ?? '')) }
+      }
+    } catch {
+      // A half-written ledger is not this run's result; try the next one.
+    }
+  }
+  return null
+}
+
+function extractGateCount(logText, name) {
+  const patterns = {
+    e2e: /^(?:PASS|FAIL)\s+e2e[^:]*:\s+.*\bscenarios\b.*\bchecks\b.*$/mu,
+    browser: /^(?:PASS\s+)?browser-panel:.*\bscenarios\b.*\bchecks\b.*$/mu,
+    visual: /^visual:\s+\d+ passed,.*$/mu,
+  }
+  const pattern = patterns[name]
+  if (pattern === undefined) return null
+  const matches = [...String(logText).matchAll(new RegExp(pattern.source, `${pattern.flags.replace('u', '')}gu`))]
+  if (matches.length === 0) return null
+  const line = matches[matches.length - 1][0].trim()
+  return name === 'browser' && line.startsWith('PASS browser-panel:') ? null : line
+}
+
+function gateCountDetails(ledgerInfo) {
+  if (ledgerInfo === null) return {}
+  const details = {}
+  for (const name of ['e2e', 'browser', 'visual']) {
+    const path = join(ledgerInfo.logDir, `${name}.log`)
+    if (!existsSync(path)) continue
+    const line = extractGateCount(readFileSync(path, 'utf8'), name)
+    if (line !== null) details[name] = line
+  }
+  return details
+}
+
 /** The unit lane source the heavy workflow recorded before the aggregate ran. */
 function unitCoverageConfig() {
   const source = process.env.HEAVY_UNIT_COVERAGE_SOURCE ?? ''
@@ -401,6 +450,26 @@ async function publishFromGit(config) {
     commandsPath: config.commandsPath,
     gapReportPath: config.gapReportPath,
   })
+  const ledgerInfo = latestHeavyLedger(config.workspace)
+  const ledgerGates = new Map((ledgerInfo?.ledger?.gates ?? []).map((gate) => [gate.id, gate]))
+  const details = gateCountDetails(ledgerInfo)
+  const summaryCommands = commands.map((command) => {
+    const gate = ledgerGates.get(command.name)
+    return {
+      ...command,
+      state: gate?.state ?? (command.exitCode === 0 ? 'passed' : command.exitCode === null ? 'missing' : 'failed'),
+      durationMs: gate?.durationMs ?? null,
+      reason: gate?.skipReason ?? null,
+      detail: details[command.name] ?? null,
+    }
+  })
+  writeJobSummary(renderHeavySummary({
+    result,
+    ledger: ledgerInfo?.ledger ?? null,
+    commands: summaryCommands,
+    unitCoverage,
+    event: process.env.GITHUB_EVENT_NAME ?? 'local',
+  }), { environment: process.env })
   return { decision, resultPath: config.resultPath }
 }
 

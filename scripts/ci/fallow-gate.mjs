@@ -17,6 +17,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { messageOf, readReport, runWhenMain } from './fallow-script-support.mjs'
+import { renderUnitSummary, writeJobSummary } from './job-summary.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -264,6 +265,24 @@ function parseOptions(args) {
   return { audit, ...values }
 }
 
+function writeFallowGateSummary({ report, options, problems, introduced = [], exempted = 0 }) {
+  const attribution = report?.attribution ?? {}
+  writeJobSummary(renderUnitSummary({
+    event: process.env.GITHUB_EVENT_NAME ?? 'local',
+    base: options['expect-base'] ?? report?.base_ref ?? null,
+    head: options['expect-head'] ?? report?.head_sha ?? null,
+    codeHealth: {
+      fallowGate: {
+        ok: problems.length === 0,
+        introduced: introduced.length,
+        exempted,
+        worsened: Number.isInteger(attribution.complexity_worsened) ? attribution.complexity_worsened : 0,
+        problems,
+      },
+    },
+  }), { environment: process.env })
+}
+
 function main() {
   const options = parseOptions(process.argv.slice(2))
   const report = readReport(options.audit)
@@ -275,14 +294,16 @@ function main() {
   if (options['coverage-input'] !== undefined) {
     problems.push(...coverageInputProblems(options['coverage-input']), ...measuredCoverageProblems(report))
   }
+  const findings = Array.isArray(report?.complexity?.findings) ? report.complexity.findings : []
+  const introduced = findings.filter((finding) => finding.introduced === true)
+  const exempted = introduced.filter((finding) => finding.effective_severity === 'warn' && hasToolExemption(finding)).length
+  writeFallowGateSummary({ report, options, problems, introduced, exempted })
   if (problems.length > 0) {
     for (const problem of problems) process.stderr.write(`fallow-gate: ${problem}\n`)
     process.exitCode = 1
     return
   }
   const attribution = report.attribution
-  const introduced = report.complexity.findings.filter((finding) => finding.introduced === true)
-  const exempted = introduced.filter((finding) => finding.effective_severity === 'warn' && hasToolExemption(finding)).length
   const measured = options['coverage-input'] === undefined
     ? ''
     : ` with ${String(report.complexity.summary.istanbul_files_matched)} measured coverage files`
