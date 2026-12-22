@@ -432,3 +432,54 @@ test('fallow-gate writes a unified unit-job summary for pass and fail verdicts',
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('fallow health ignores an unenforced gate failure, keeps exit and summary consistent, and prints JSON-path stderr', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-fallow-health-verdict-'))
+  try {
+    const makeEnv = (name) => ({
+      GITHUB_STEP_SUMMARY: join(dir, `${name}.md`),
+      GITHUB_EVENT_NAME: 'pull_request',
+      BASE_SHA: base,
+      HEAD_SHA: head,
+    })
+    const stderrLines = []
+    const unenforced = healthReport({ findings: [healthFinding()], remaining: 1 })
+    unenforced.gate_outcomes = { 'health-findings': { status: 'fail', enforced: false } }
+    const softStatus = runFallowHealth({
+      args: ['--baseline', 'b.json'],
+      environment: makeEnv('soft'),
+      spawn: (command, args) => {
+        if (args.includes('--format') && args.includes('json')) {
+          return { status: 0, stdout: JSON.stringify(unenforced), stderr: 'audit note\n' }
+        }
+        return { status: 0, stdout: '## Health Score: 92 (A)\n', stderr: '' }
+      },
+      stdout: () => {},
+      stderr: (text) => stderrLines.push(text),
+    })
+    assert.equal(softStatus, 0)
+    assert.match(stderrLines.join(''), /audit note/)
+    const softSummary = readFileSync(makeEnv('soft').GITHUB_STEP_SUMMARY, 'utf8')
+    assert.match(softSummary, /^✅ passed — fallow health:/mu)
+    assert.match(softSummary, /^\| fallow health \| passed \|/mu)
+
+    const failedStatus = runFallowHealth({
+      args: ['--baseline', 'b.json'],
+      environment: makeEnv('failed'),
+      spawn: (command, args) => {
+        if (args.includes('--format') && args.includes('json')) {
+          return { status: 0, stdout: JSON.stringify(healthReport({ findings: [healthFinding()], remaining: 1 })), stderr: '' }
+        }
+        return { status: 0, stdout: '## Health Score: 92 (A)\n', stderr: '' }
+      },
+      stdout: () => {},
+      stderr: () => {},
+    })
+    assert.equal(failedStatus, 1, 'a failed summary must return a non-zero exit code even when fallow exited zero')
+    const failedSummary = readFileSync(makeEnv('failed').GITHUB_STEP_SUMMARY, 'utf8')
+    assert.match(failedSummary, /^❌ failed — fallow health:/mu)
+    assert.match(failedSummary, /^\| fallow health \| failed \|/mu)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

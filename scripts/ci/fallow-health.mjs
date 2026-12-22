@@ -131,7 +131,7 @@ function baselineLine(staleness, baselinePath) {
 
 function healthFailed(report, findings) {
   const gate = report.gate_outcomes?.['health-findings']
-  if (gate !== undefined) return gate.status === 'fail'
+  if (gate !== undefined) return gate.status === 'fail' && gate.enforced !== false
   return findings.length > 0
 }
 
@@ -232,6 +232,7 @@ function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, environ
     return jsonRun.status
   }
   const findings = readFindings(report)
+  writeStderrIf(stderr, jsonRun.stderr)
   const ok = jsonRun.status === 0 && !healthFailed(report, findings)
   stdout(`${formatHealthLog(report, { baselinePath: baselineFromArgs(invocation.args) })}\n`)
   const fullReport = readSummaryMarkdown({ spawn, entry, cwd, invocation })
@@ -248,7 +249,7 @@ function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, environ
       },
     },
   }), { environment, path: invocation.summaryPath, writeFile })
-  return jsonRun.status
+  return ok ? jsonRun.status : Math.max(jsonRun.status, 1)
 }
 
 /**
