@@ -3,6 +3,13 @@
 # same merge commit (`refs/pull/N/merge`): HEAD^1 is the base and HEAD^2 is the
 # PR head. Branching decisions live in scripts/ci/*.mjs, where they have unit
 # tests; this YAML keeps triggers, permissions, needs, if, and script calls.
+# Runs the PR checks (scope, static, unit with code-health, heavy, pr-gate) and
+# invalidates stale PR verdicts on pushes to main. PR updates and every labeled
+# event trigger a full rerun; a skipped required check counts as passing, so
+# labels must never reuse a partial run. Repository variables: HEAVY_AUTO
+# enables automatic heavy runs on agent/** PRs, HEAVY_REPO_PATH points at the
+# self-hosted clone, and CODE_HEALTH=off disables the code-health step. Secret:
+# RECHECK_LABEL_TOKEN is the PAT used by base-recheck.
 name: CI
 
 on:
@@ -15,6 +22,8 @@ on:
 permissions:
   contents: read
 
+# A new push supersedes the old PR run so a stale full run does not queue
+# behind the fresh head.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -23,6 +32,8 @@ env:
   MERGE_REF: ${{ github.sha }}
 
 jobs:
+  # Scope is the single owner of lane selection: changed paths, event type, and
+  # labels become docs_only, core_only, heavy, and heavy_run for the other jobs.
   scope:
     name: Scope the change
     if: github.event_name != 'push'
@@ -63,6 +74,8 @@ jobs:
           echo "head_sha=$head" >> "$GITHUB_OUTPUT"
           node scripts/ci/classify-change.mjs --base "$base" --github-output
 
+  # Static has no scope dependency so cheap repository checks still report when
+  # scope fails or a lane is skipped.
   static:
     name: Run static checks
     if: github.event_name != 'push'
@@ -88,6 +101,8 @@ jobs:
       - name: Run static lane
         run: npm run gates -- static --base "$(git rev-parse HEAD^1)"
 
+  # Unit owns the measured coverage artifact and runs both code-health checks
+  # against it, so the expensive install happens once.
   unit:
     name: Run unit tests with coverage
     needs: scope
@@ -122,6 +137,9 @@ jobs:
       - name: Run unit lane
         run: npm run gates -- unit --base "${{ needs.scope.outputs.base_sha }}"
 
+      # The health baseline was saved under fallow's static CRAP model, so
+      # fallow:health compares against it without --coverage while the audit gate
+      # above uses the measured Istanbul report.
       - name: Run code-health lane
         if: vars.CODE_HEALTH != 'off'
         run: |
@@ -143,6 +161,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Heavy runs only on the self-hosted runner for same-repository PRs; scope
+  # never sets heavy_run for forks, and core-only PRs opt in with the heavy
+  # label. Its checkout stays inline because it runs before any repository
+  # script exists.
   heavy:
     name: Run host checks on the heavy runner
     needs: [scope, static, unit]
@@ -195,6 +217,9 @@ jobs:
           name: unit-coverage
           path: ${{ runner.temp }}/unit-coverage
 
+      # The heavy lane reuses this run's unit coverage only when the ledger
+      # proves the same merge commit and a clean worktree; otherwise it reruns
+      # the unit lane locally.
       - name: Prepare unit coverage reuse
         id: unit
         env:
@@ -242,6 +267,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # pr-gate is the single required check. `!cancelled()` lets it report red
+  # even after an upstream failure or cancellation, and a skipped job counts as
+  # passing only when scope declared it not required.
   pr-gate:
     name: Require all checks to pass
     needs: [scope, static, unit, heavy]
@@ -271,6 +299,9 @@ jobs:
           HEAVY_REQUIRED: ${{ needs.scope.outputs.heavy }}
         run: node scripts/ci/require-jobs.mjs
 
+  # Pushes to main invalidate open PR verdicts by removing and re-adding the
+  # recheck label. It uses RECHECK_LABEL_TOKEN because labels applied with
+  # GITHUB_TOKEN do not start workflows.
   base-recheck:
     name: Invalidate stale PR verdicts
     if: github.event_name == 'push'
