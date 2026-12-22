@@ -152,6 +152,22 @@ function requiredEnv(name) {
   return value
 }
 
+/**
+ * Render the bounded base-recheck log line: counts plus the first five PRs.
+ *
+ * @param {{label: string, pulls?: object[], relabeled?: number[], skippedDrafts?: number[]}} outcome Relabel outcome.
+ * @returns {string} One-line log summary.
+ */
+export function formatBaseRecheckLog(outcome) {
+  const entries = Array.isArray(outcome?.pulls) ? outcome.pulls : []
+  const preview = entries.slice(0, 5).map((entry) => `#${String(entry.number)} ${entry.title || '(untitled)'} ${String(entry.action)}`)
+  const more = entries.length > preview.length ? `; ${String(entries.length - preview.length)} more` : ''
+  const relabeled = Array.isArray(outcome?.relabeled) ? outcome.relabeled.length : 0
+  const drafts = Array.isArray(outcome?.skippedDrafts) ? outcome.skippedDrafts.length : 0
+  return `base-recheck: label ${String(outcome?.label ?? '')}; relabeled ${String(relabeled)}; skipped ${String(drafts)} draft(s); total ${String(entries.length)} PR(s)`
+    + (preview.length > 0 ? `: ${preview.join('; ')}${more}` : '')
+}
+
 function writeBaseRecheckSummary({ label, outcome, failures = [] }) {
   const env = process.env
   writeJobSummary(renderBaseRecheckSummary({
@@ -175,7 +191,7 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
       const repository = requiredEnv('GITHUB_REPOSITORY')
       const apiUrl = process.env.GITHUB_API_URL ?? 'https://api.github.com'
       const outcome = await relabelOpenPulls({ token, repository, apiUrl, label })
-      process.stdout.write(`${JSON.stringify(outcome)}\n`)
+      process.stdout.write(`${formatBaseRecheckLog(outcome)}\n`)
       writeBaseRecheckSummary({ label, outcome })
     }
   } catch (error) {

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { parseBaseRecheckOptions, relabelOpenPulls } from '../../scripts/ci/base-recheck.mjs'
+import { formatBaseRecheckLog, parseBaseRecheckOptions, relabelOpenPulls } from '../../scripts/ci/base-recheck.mjs'
 
 const pulls = [
   { number: 12, draft: false },
@@ -153,4 +153,25 @@ test('the CLI requires --label instead of guessing one', () => {
   assert.deepEqual(parseBaseRecheckOptions(['--label', 'recheck']), { label: 'recheck' })
   assert.throws(() => parseBaseRecheckOptions([]), /missing required --label/)
   assert.throws(() => parseBaseRecheckOptions(['--label', '  ']), /missing required --label/)
+})
+
+test('base-recheck logs counts and only the first five PRs while the summary keeps the full list', () => {
+  const pulls = Array.from({ length: 7 }, (_, index) => ({
+    number: 20 + index,
+    title: `PR ${String(index + 1)}`,
+    action: index === 1 ? 'skipped-draft' : 'relabeled',
+    reason: index === 1 ? 'draft PR skipped' : 'label removed, label re-added',
+  }))
+  const line = formatBaseRecheckLog({
+    label: 'recheck',
+    relabeled: [20, 22, 23, 24, 25, 26],
+    skippedDrafts: [21],
+    pulls,
+  })
+  assert.match(line, /relabeled 6; skipped 1 draft\(s\); total 7 PR\(s\)/)
+  assert.match(line, /#20 PR 1 relabeled/)
+  assert.match(line, /#24 PR 5 relabeled/)
+  assert.match(line, /; 2 more$/)
+  assert.ok(!line.includes('#25'), 'the log must not list every PR')
+  assert.ok(!line.includes('{'), 'the log must not print the raw JSON object')
 })
