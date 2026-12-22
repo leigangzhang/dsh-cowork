@@ -252,7 +252,7 @@ test('the CI heavy job runs one aggregate and writes its result artifact', () =>
   assert.match(heavy, /^        if: always\(\)$/m)
   // No per-lane commands survive; only the required local unit fallback does.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
-  assert.match(heavy, /if: steps\.unit\.outputs\.reuse != 'true'\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
+  assert.match(heavy, /if: steps\.unit\.outputs\.reuse == 'false'\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
 })
 
 test('the CI unit artifact is reused only for the same head, base, diff, and clean worktree', () => {
