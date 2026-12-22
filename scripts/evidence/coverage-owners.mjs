@@ -103,19 +103,16 @@ function validateEntry(entry, index, byPath, failures, cwd) {
  * @param {{cwd?: string}} [options] Repository root used to resolve note paths.
  * @returns {{failures: string[], byPath: Map<string, object>}}
  */
-export function validateOwnershipMap(map, sourceFiles, options = {}) {
-  const cwd = options.cwd ?? process.cwd()
-  const failures = []
-  const byPath = new Map()
+function mapShapeProblem(map) {
   if (map === null || typeof map !== 'object' || Array.isArray(map) || map.version !== 1) {
-    failures.push('tools/coverage-map.json must be an object with version 1')
-    return { failures, byPath }
+    return 'tools/coverage-map.json must be an object with version 1'
   }
-  if (!Array.isArray(map.files)) {
-    failures.push('tools/coverage-map.json must carry a files array')
-    return { failures, byPath }
-  }
-  map.files.forEach((entry, index) => validateEntry(entry, index, byPath, failures, cwd))
+  if (!Array.isArray(map.files)) return 'tools/coverage-map.json must carry a files array'
+  return null
+}
+
+function ownershipCoverageProblems(byPath, sourceFiles) {
+  const failures = []
   const sources = new Set(sourceFiles)
   for (const file of sourceFiles) {
     if (!byPath.has(file)) failures.push(`${file}: source file has no coverage owner`)
@@ -123,5 +120,16 @@ export function validateOwnershipMap(map, sourceFiles, options = {}) {
   for (const file of byPath.keys()) {
     if (!sources.has(file)) failures.push(`${file}: owner entry names no source file`)
   }
+  return failures
+}
+
+export function validateOwnershipMap(map, sourceFiles, options = {}) {
+  const shape = mapShapeProblem(map)
+  if (shape !== null) return { failures: [shape], byPath: new Map() }
+  const cwd = options.cwd ?? process.cwd()
+  const failures = []
+  const byPath = new Map()
+  map.files.forEach((entry, index) => validateEntry(entry, index, byPath, failures, cwd))
+  failures.push(...ownershipCoverageProblems(byPath, sourceFiles))
   return { failures, byPath }
 }

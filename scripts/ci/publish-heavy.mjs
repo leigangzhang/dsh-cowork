@@ -128,23 +128,41 @@ export function readCoverageGapReport(path) {
   }
 }
 
+function isCommandRowObject(row) {
+  return row !== null && typeof row === 'object' && !Array.isArray(row)
+}
+
+function commandRowNameProblem(row, index) {
+  if (typeof row.name === 'string' && row.name.trim() !== '') return null
+  return `command result row ${String(index)} needs a name`
+}
+
+function commandRowSignalProblem(row) {
+  if (row.signal === undefined || row.signal === null) return null
+  if (typeof row.signal === 'string') return null
+  return `command result ${row.name}.signal must be a string or null`
+}
+
+function commandRowProblem(row, index) {
+  if (!isCommandRowObject(row)) return `command result row ${String(index)} must be an object`
+  const nameProblem = commandRowNameProblem(row, index)
+  if (nameProblem !== null) return nameProblem
+  if (!Number.isInteger(row.exitCode)) return `command result ${row.name}.exitCode must be an integer`
+  return commandRowSignalProblem(row)
+}
+
+function commandEntry(row) {
+  const signal = typeof row.signal === 'string' && row.signal !== '' ? row.signal : null
+  return { exitCode: row.exitCode, signal }
+}
+
 function commandMap(rows) {
   const byName = new Map()
   for (const [index, row] of rows.entries()) {
-    if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-      throw new Error(`command result row ${String(index)} must be an object`)
-    }
-    if (typeof row.name !== 'string' || row.name.trim() === '') {
-      throw new Error(`command result row ${String(index)} needs a name`)
-    }
-    if (!Number.isInteger(row.exitCode)) {
-      throw new Error(`command result ${row.name}.exitCode must be an integer`)
-    }
-    if (row.signal !== undefined && row.signal !== null && typeof row.signal !== 'string') {
-      throw new Error(`command result ${row.name}.signal must be a string or null`)
-    }
+    const problem = commandRowProblem(row, index)
+    if (problem !== null) throw new Error(problem)
     if (byName.has(row.name)) throw new Error(`command result ${row.name} appears more than once`)
-    byName.set(row.name, { exitCode: row.exitCode, signal: typeof row.signal === 'string' && row.signal !== '' ? row.signal : null })
+    byName.set(row.name, commandEntry(row))
   }
   return byName
 }
@@ -228,6 +246,41 @@ export function heavyPipelineReasons(environment = process.env) {
     }
   }
   return reasons
+}
+
+function commandState(command, gate) {
+  if (gate !== undefined && gate.state !== undefined) return gate.state
+  if (command.exitCode === 0) return 'passed'
+  if (command.exitCode === null) return 'missing'
+  return 'failed'
+}
+
+function summaryExitCode(command, gate) {
+  if (gate !== undefined && Object.hasOwn(gate, 'exitCode')) return gate.exitCode
+  return command.exitCode
+}
+
+function summarySignal(command, gate) {
+  if (gate !== undefined && gate.signal !== undefined && gate.signal !== null) return gate.signal
+  if (command.signal !== undefined && command.signal !== null) return command.signal
+  return null
+}
+
+function summaryGateField(gate, key, fallback) {
+  if (gate !== undefined && gate[key] !== undefined) return gate[key]
+  return fallback
+}
+
+function summaryCommand(command, gate, detail) {
+  return {
+    ...command,
+    exitCode: summaryExitCode(command, gate),
+    signal: summarySignal(command, gate),
+    state: commandState(command, gate),
+    durationMs: summaryGateField(gate, 'durationMs', null),
+    reason: summaryGateField(gate, 'skipReason', null),
+    detail,
+  }
 }
 
 function porcelainSummary(porcelain) {
@@ -494,18 +547,7 @@ async function publishFromGit(config) {
   const ledgerInfo = latestHeavyLedger(config.workspace)
   const ledgerGates = new Map((ledgerInfo?.ledger?.gates ?? []).map((gate) => [gate.id, gate]))
   const details = gateCountDetails(ledgerInfo)
-  const summaryCommands = commands.map((command) => {
-    const gate = ledgerGates.get(command.name)
-    return {
-      ...command,
-      exitCode: gate !== undefined && Object.hasOwn(gate, 'exitCode') ? gate.exitCode : command.exitCode,
-      signal: gate?.signal ?? command.signal ?? null,
-      state: gate?.state ?? (command.exitCode === 0 ? 'passed' : command.exitCode === null ? 'missing' : 'failed'),
-      durationMs: gate?.durationMs ?? null,
-      reason: gate?.skipReason ?? null,
-      detail: details[command.name] ?? null,
-    }
-  })
+  const summaryCommands = commands.map((command) => summaryCommand(command, ledgerGates.get(command.name), details[command.name] ?? null))
   writeJobSummary(renderHeavySummary({
     result,
     ledger: ledgerInfo?.ledger ?? null,

@@ -41,6 +41,16 @@ export function writeSummaryFragment(name, fragment, { environment = process.env
   return true
 }
 
+function parseFragment(path, job) {
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'))
+    return parsed !== null && typeof parsed === 'object' && parsed.job === job ? parsed : null
+  } catch {
+    // A half-written fragment is not evidence; the aggregator ignores it.
+    return null
+  }
+}
+
 /**
  * Read the fragments recorded for one job.
  *
@@ -51,20 +61,63 @@ export function writeSummaryFragment(name, fragment, { environment = process.env
 export function readJobFragments(job, { dir = null, environment = process.env } = {}) {
   const directory = dir ?? environment.DSH_SUMMARY_DIR
   if (typeof directory !== 'string' || directory === '' || !existsSync(directory)) return []
-  const fragments = []
-  for (const name of readdirSync(directory).filter((entry) => entry.endsWith('.json')).sort()) {
-    try {
-      const parsed = JSON.parse(readFileSync(join(directory, name), 'utf8'))
-      if (parsed !== null && typeof parsed === 'object' && parsed.job === job) fragments.push(parsed)
-    } catch {
-      // A half-written fragment is not evidence; the aggregator ignores it.
-    }
-  }
-  return fragments
+  return readdirSync(directory)
+    .filter((entry) => entry.endsWith('.json'))
+    .sort()
+    .map((name) => parseFragment(join(directory, name), job))
+    .filter((fragment) => fragment !== null)
 }
 
 function failureOutcome(value) {
   return typeof value === 'string' && value !== '' && value !== 'success' && value !== 'skipped' ? value : null
+}
+
+function fragmentValue(fragments, key) {
+  return fragments.find((fragment) => fragment[key] !== undefined)?.[key]
+}
+
+function unitFragmentValue(unit, unitOutcome) {
+  if (unit === null) {
+    return {
+      ok: false,
+      errors: [unitOutcome === null
+        ? 'no unit coverage summary fragment was recorded'
+        : `unit lane step outcome ${unitOutcome}; no unit-coverage fragment recorded`],
+      owner: null,
+      modules: [],
+    }
+  }
+  if (unitOutcome === null) return unit
+  return { ...unit, ok: false, errors: [...(Array.isArray(unit.errors) ? unit.errors : []), `unit lane step outcome ${unitOutcome}`] }
+}
+
+function missingGateFragment(codeOutcome, codeStatus) {
+  if (codeOutcome !== null) {
+    return { ok: false, problems: [`code-health lane step outcome ${codeOutcome}; no fallow-gate fragment recorded`] }
+  }
+  if (codeStatus === 'success') return { ok: false, problems: ['code-health lane succeeded but wrote no fallow-gate fragment'] }
+  return undefined
+}
+
+function missingHealthFragment(codeOutcome, codeStatus) {
+  if (codeOutcome !== null) {
+    return {
+      ok: false,
+      decisionLine: `code-health lane step outcome ${codeOutcome}; no fallow-health fragment recorded`,
+      score: 'n/a',
+      report: '',
+    }
+  }
+  if (codeStatus === 'success') {
+    return { ok: false, decisionLine: 'code-health lane succeeded but wrote no fallow-health fragment', score: 'n/a', report: '' }
+  }
+  return undefined
+}
+
+function applyCodeOutcome(gate, health, codeOutcome) {
+  if (codeOutcome === null || gate?.ok === false || health?.ok === false) return gate
+  if (gate === undefined) return { ok: false, problems: [`code-health lane step outcome ${codeOutcome}`] }
+  return { ...gate, ok: false, problems: [...(gate.problems ?? []), `code-health lane step outcome ${codeOutcome}`] }
 }
 
 /**
@@ -74,57 +127,60 @@ function failureOutcome(value) {
  * summary naming the step; a `success` code-health step without both fragments
  * is treated as missing evidence rather than as a pass.
  */
-export function renderUnitFragments(fragments, { environment = process.env } = {}) {
-  let unit = fragments.find((fragment) => fragment.unit !== undefined)?.unit ?? null
-  let gate = fragments.find((fragment) => fragment.fallowGate !== undefined)?.fallowGate
-  let health = fragments.find((fragment) => fragment.fallowHealth !== undefined)?.fallowHealth
-  const unitOutcome = failureOutcome(environment.UNIT_LANE_OUTCOME)
-  if (unit === null) {
-    unit = {
-      ok: false,
-      errors: [unitOutcome === null
-        ? 'no unit coverage summary fragment was recorded'
-        : `unit lane step outcome ${unitOutcome}; no unit-coverage fragment recorded`],
-      owner: null,
-      modules: [],
-    }
-  } else if (unitOutcome !== null) {
-    unit = { ...unit, ok: false, errors: [...(Array.isArray(unit.errors) ? unit.errors : []), `unit lane step outcome ${unitOutcome}`] }
-  }
-  const codeOutcome = failureOutcome(environment.CODE_HEALTH_OUTCOME)
-  if (gate === undefined) {
-    if (codeOutcome !== null) {
-      gate = { ok: false, problems: [`code-health lane step outcome ${codeOutcome}; no fallow-gate fragment recorded`] }
-    } else if (environment.CODE_HEALTH_OUTCOME === 'success') {
-      gate = { ok: false, problems: ['code-health lane succeeded but wrote no fallow-gate fragment'] }
-    }
-  }
-  if (health === undefined) {
-    if (codeOutcome !== null) {
-      health = {
-        ok: false,
-        decisionLine: `code-health lane step outcome ${codeOutcome}; no fallow-health fragment recorded`,
-        score: 'n/a',
-        report: '',
-      }
-    } else if (environment.CODE_HEALTH_OUTCOME === 'success') {
-      health = { ok: false, decisionLine: 'code-health lane succeeded but wrote no fallow-health fragment', score: 'n/a', report: '' }
-    }
-  }
-  if (codeOutcome !== null && gate?.ok !== false && health?.ok !== false) {
-    gate = gate === undefined
-      ? { ok: false, problems: [`code-health lane step outcome ${codeOutcome}`] }
-      : { ...gate, ok: false, problems: [...(gate.problems ?? []), `code-health lane step outcome ${codeOutcome}`] }
-  }
+function resolveGateFragment(fragments, codeOutcome, codeStatus) {
+  const value = fragmentValue(fragments, 'fallowGate')
+  if (value !== undefined) return value
+  return missingGateFragment(codeOutcome, codeStatus)
+}
+
+function resolveHealthFragment(fragments, codeOutcome, codeStatus) {
+  const value = fragmentValue(fragments, 'fallowHealth')
+  if (value !== undefined) return value
+  return missingHealthFragment(codeOutcome, codeStatus)
+}
+
+function buildCodeHealth(gate, health) {
   const codeHealth = {}
   if (gate !== undefined) codeHealth.fallowGate = gate
   if (health !== undefined) codeHealth.fallowHealth = health
+  return Object.keys(codeHealth).length > 0 ? codeHealth : null
+}
+
+function firstValue(...values) {
+  for (const value of values) {
+    if (value !== null && value !== undefined) return value
+  }
+  return null
+}
+
+function unitProperty(unit, key) {
+  return unit === null ? null : unit[key]
+}
+
+function fragmentEnvironment(environment, unit) {
+  return {
+    event: firstValue(environment.GITHUB_EVENT_NAME, 'local'),
+    base: firstValue(environment.BASE_SHA, unitProperty(unit, 'base')),
+    head: firstValue(environment.HEAD_SHA, environment.GITHUB_SHA, unitProperty(unit, 'head')),
+  }
+}
+
+export function renderUnitFragments(fragments, { environment = process.env } = {}) {
+  const unitOutcome = failureOutcome(environment.UNIT_LANE_OUTCOME)
+  const codeStatus = environment.CODE_HEALTH_OUTCOME
+  const codeOutcome = failureOutcome(codeStatus)
+  const rawUnit = fragmentValue(fragments, 'unit')
+  const unit = unitFragmentValue(rawUnit === undefined ? null : rawUnit, unitOutcome)
+  const gateValue = resolveGateFragment(fragments, codeOutcome, codeStatus)
+  const health = resolveHealthFragment(fragments, codeOutcome, codeStatus)
+  const gate = applyCodeOutcome(gateValue, health, codeOutcome)
+  const env = fragmentEnvironment(environment, unit)
   return renderUnitSummary({
     unit,
-    codeHealth: Object.keys(codeHealth).length > 0 ? codeHealth : null,
-    event: environment.GITHUB_EVENT_NAME ?? 'local',
-    base: environment.BASE_SHA ?? unit.base ?? null,
-    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? unit.head ?? null,
+    codeHealth: buildCodeHealth(gate, health),
+    event: env.event,
+    base: env.base,
+    head: env.head,
   })
 }
 
@@ -192,6 +248,35 @@ export function truncateJobSummary(content, maxBytes = MAX_SUMMARY_BYTES) {
   return `${sliceUtf8(content, room).trimEnd()}${note}`
 }
 
+function renderInputSection(inputs) {
+  const items = inputs.length === 0 ? ['- none'] : inputs.map((input) => `- ${singleLine(input.label)}: ${singleLine(input.value)}`)
+  return ['### Inputs', '', ...items, '']
+}
+
+function renderResultsSection(results, table) {
+  if (table !== null) {
+    if (!Array.isArray(table.headers) || !Array.isArray(table.rows)) throw new Error('job summary table needs headers and rows')
+    return ['### Results', '', renderTable(table.headers, table.rows), '']
+  }
+  return ['### Results', '', renderTable(
+    ['check', 'result', 'time', 'reason'],
+    results.map((row) => [row.check, row.result, row.time ?? '-', row.reason ?? '-']),
+  ), '']
+}
+
+function renderDetailSection(details) {
+  const lines = []
+  for (const detail of details) {
+    lines.push(`<details><summary>${escapeHtml(detail.summary)}</summary>`, '', String(detail.content ?? '').trimEnd(), '', '</details>', '')
+  }
+  return lines
+}
+
+function renderArtifactSection(artifacts) {
+  const items = artifacts.length === 0 ? ['- none'] : artifacts.map((artifact) => `- \`${singleLine(artifact)}\``)
+  return ['### Artifacts', '', ...items, '']
+}
+
 /**
  * Render one job summary document.
  *
@@ -215,34 +300,16 @@ export function renderJobSummary({
 }) {
   if (typeof title !== 'string' || title.trim() === '') throw new Error('job summary needs a title')
   if (STATUS_LABEL[status] === undefined) throw new Error(`job summary status must be passed, failed, or degraded, got ${JSON.stringify(status)}`)
-  const lines = [
+  return [
     `## ${title}`,
     '',
     `${STATUS_LABEL[status]} — ${singleLine(conclusion)}`,
     '',
-    '### Inputs',
-    '',
-  ]
-  if (inputs.length === 0) lines.push('- none')
-  else for (const input of inputs) lines.push(`- ${singleLine(input.label)}: ${singleLine(input.value)}`)
-  lines.push('', '### Results', '')
-  if (table !== null) {
-    if (!Array.isArray(table.headers) || !Array.isArray(table.rows)) throw new Error('job summary table needs headers and rows')
-    lines.push(renderTable(table.headers, table.rows))
-  } else {
-    lines.push(renderTable(
-      ['check', 'result', 'time', 'reason'],
-      results.map((row) => [row.check, row.result, row.time ?? '-', row.reason ?? '-']),
-    ))
-  }
-  for (const detail of details) {
-    lines.push('', `<details><summary>${escapeHtml(detail.summary)}</summary>`, '', String(detail.content ?? '').trimEnd(), '', '</details>')
-  }
-  lines.push('', '### Artifacts', '')
-  if (artifacts.length === 0) lines.push('- none')
-  else for (const artifact of artifacts) lines.push(`- \`${singleLine(artifact)}\``)
-  lines.push('')
-  return lines.join('\n')
+    ...renderInputSection(inputs),
+    ...renderResultsSection(results, table),
+    ...renderDetailSection(details),
+    ...renderArtifactSection(artifacts),
+  ].join('\n')
 }
 
 /**
@@ -287,6 +354,23 @@ function conclusionOf(parts, fallback) {
   return chosen.length > 0 ? chosen.map((part) => `${part.label}: ${part.reason}`).join('; ') : fallback
 }
 
+function scopeOptionalInputs(inputs) {
+  const optional = [
+    ['head_ref', inputs.headRef, (value) => value !== undefined && value !== '', (value) => String(value)],
+    ['same_repo', inputs.sameRepo, (value) => value !== undefined, (value) => String(value)],
+    ['heavy_auto', inputs.heavyAuto, (value) => value !== undefined, (value) => value === '' ? 'unset' : String(value)],
+    ['heavy_label', inputs.heavyLabel, (value) => value !== undefined, (value) => String(value)],
+  ]
+  return optional
+    .filter(([, value, present]) => present(value))
+    .map(([label, value, , format]) => ({ label, value: format(value) }))
+}
+
+function scopeChangedPathsDetail(paths) {
+  if (paths.length === 0) return { summary: 'Changed paths (0)', content: 'no changed paths' }
+  return { summary: `Changed paths (${String(paths.length)})`, content: paths.map((path) => `- \`${path}\``).join('\n') }
+}
+
 /**
  * Summary for the `scope` job.
  *
@@ -296,53 +380,56 @@ function conclusionOf(parts, fallback) {
  * @returns {string} Summary Markdown.
  */
 export function renderScopeSummary({ base, head, result, decision, reasons, inputs = {} }) {
-  const summaryInputs = [
-    { label: 'event', value: inputs.eventName ?? 'local' },
-    { label: 'base', value: shortSha(base) },
-    { label: 'head', value: shortSha(head) },
-    { label: 'changed paths', value: String(result.paths.length) },
-  ]
-  if (inputs.headRef !== undefined && inputs.headRef !== '') summaryInputs.push({ label: 'head_ref', value: inputs.headRef })
-  if (inputs.sameRepo !== undefined) summaryInputs.push({ label: 'same_repo', value: String(inputs.sameRepo) })
-  if (inputs.heavyAuto !== undefined) summaryInputs.push({ label: 'heavy_auto', value: inputs.heavyAuto === '' ? 'unset' : String(inputs.heavyAuto) })
-  if (inputs.heavyLabel !== undefined) summaryInputs.push({ label: 'heavy_label', value: String(inputs.heavyLabel) })
-  const paths = result.paths.length === 0
-    ? 'no changed paths'
-    : result.paths.map((path) => `- \`${path}\``).join('\n')
-  const detail = detailsBlock(`Changed paths (${String(result.paths.length)})`, paths)
   return renderJobSummary({
     title: 'Scope the change',
     status: 'passed',
     conclusion: `heavy ${decision.heavy} (${decision.heavyReason}); heavy_run=${String(decision.heavyRun)} (${decision.heavyRunReason})`,
-    inputs: summaryInputs,
+    inputs: [
+      { label: 'event', value: inputs.eventName ?? 'local' },
+      { label: 'base', value: shortSha(base) },
+      { label: 'head', value: shortSha(head) },
+      { label: 'changed paths', value: String(result.paths.length) },
+      ...scopeOptionalInputs(inputs),
+    ],
     results: [
       { check: 'docs_only', result: String(result.docsOnly), time: '-', reason: reasons.docsOnly },
       { check: 'core_only', result: String(result.coreOnly), time: '-', reason: reasons.coreOnly },
       { check: 'heavy', result: decision.heavy, time: '-', reason: decision.heavyReason },
       { check: 'heavy_run', result: String(decision.heavyRun), time: '-', reason: decision.heavyRunReason },
     ],
-    details: detail === null ? [] : [detail],
+    details: [scopeChangedPathsDetail(result.paths)],
     artifacts: [],
   })
 }
 
+function failedGateReason(gate) {
+  if (gate.skipReason !== null && gate.skipReason !== undefined) return gate.skipReason
+  const exitCode = gate.command?.exitCode ?? 'null'
+  if (gate.signal !== null && gate.signal !== undefined) return `signal ${String(gate.signal)}; exit ${String(exitCode)}`
+  return `exit ${String(exitCode)}`
+}
+
+const GATE_REASON = Object.freeze({
+  reused: (gate) => gate.reusedFrom === null
+    ? 'reused'
+    : `reused from ${String(gate.reusedFrom.runId)} at ${shortSha(gate.reusedFrom.headSha)}`,
+  skipped: (gate) => gate.skipReason ?? gate.state,
+  failed: failedGateReason,
+  'not-selected': () => 'not selected',
+  passed: (gate) => `exit ${String(gate.command?.exitCode ?? 0)}`,
+})
+
+function gateReason(gate) {
+  const handler = GATE_REASON[gate.state]
+  return handler === undefined ? '-' : handler(gate)
+}
+
 function gateRow(gate) {
-  let reason = '-'
-  if (gate.state === 'reused') reason = gate.reusedFrom === null ? 'reused' : `reused from ${String(gate.reusedFrom.runId)} at ${shortSha(gate.reusedFrom.headSha)}`
-  else if (gate.state === 'skipped') reason = gate.skipReason ?? gate.state
-  else if (gate.state === 'failed') {
-    if (gate.skipReason !== null && gate.skipReason !== undefined) reason = gate.skipReason
-    else if (gate.signal !== null && gate.signal !== undefined) {
-      reason = `signal ${String(gate.signal)}; exit ${String(gate.command?.exitCode ?? 'null')}`
-    } else reason = `exit ${String(gate.command?.exitCode ?? '?')}`
-  }
-  else if (gate.state === 'not-selected') reason = 'not selected'
-  else if (gate.state === 'passed') reason = `exit ${String(gate.command?.exitCode ?? 0)}`
   return {
     check: gate.id,
     result: gate.state,
     time: formatDuration(gate.durationMs),
-    reason,
+    reason: gateReason(gate),
   }
 }
 
@@ -353,13 +440,39 @@ function ledgerStatus(ledger) {
   return 'failed'
 }
 
+function gateIdsInState(ledger, state) {
+  return (ledger.gates ?? []).filter((gate) => gate.state === state).map((gate) => gate.id)
+}
+
 function ledgerConclusion(ledger) {
   const verdict = ledger.summary?.verdict ?? 'failed'
   if (verdict === 'passed') return `${ledger.mode} aggregate passed in ${formatDuration(ledger.summary?.totalMs)}`
-  const failed = (ledger.gates ?? []).filter((gate) => gate.state === 'failed').map((gate) => gate.id)
-  const skipped = (ledger.gates ?? []).filter((gate) => gate.state === 'skipped').map((gate) => gate.id)
+  const skipped = gateIdsInState(ledger, 'skipped')
   if (verdict === 'incomplete') return `${ledger.mode} aggregate incomplete; skipped: ${skipped.join(', ') || 'none'}`
-  return `${ledger.mode} aggregate failed${failed.length > 0 ? `: ${failed.join(', ')}` : ''}${skipped.length > 0 ? `; skipped: ${skipped.join(', ')}` : ''}`
+  const failed = gateIdsInState(ledger, 'failed')
+  const failedPart = failed.length > 0 ? `: ${failed.join(', ')}` : ''
+  const skippedPart = skipped.length > 0 ? `; skipped: ${skipped.join(', ')}` : ''
+  return `${ledger.mode} aggregate failed${failedPart}${skippedPart}`
+}
+
+function ledgerSummaryInputs(ledger, event) {
+  return [
+    { label: 'event', value: event },
+    { label: 'base', value: shortSha(ledger.identity?.baseSha) },
+    { label: 'head', value: shortSha(ledger.identity?.headSha) },
+    { label: 'run', value: ledger.runId ?? '-' },
+  ]
+}
+
+function ledgerSummaryDocument(ledger, title, event, results) {
+  return renderJobSummary({
+    title,
+    status: ledgerStatus(ledger),
+    conclusion: ledgerConclusion(ledger),
+    inputs: ledgerSummaryInputs(ledger, event),
+    results,
+    artifacts: [],
+  })
 }
 
 /**
@@ -379,36 +492,12 @@ export function renderStaticSummary({ ledger, invariantDelta = null, event = 'lo
       { check: 'invariant-delta unchanged red', result: String(reportOnly), time: '-', reason: `${String(reportOnly)} unchanged red invariant(s), report-only` },
     )
   }
-  return renderJobSummary({
-    title: 'Run static checks',
-    status: ledgerStatus(ledger),
-    conclusion: ledgerConclusion(ledger),
-    inputs: [
-      { label: 'event', value: event },
-      { label: 'base', value: shortSha(ledger.identity?.baseSha) },
-      { label: 'head', value: shortSha(ledger.identity?.headSha) },
-      { label: 'run', value: ledger.runId ?? '-' },
-    ],
-    results,
-    artifacts: [],
-  })
+  return ledgerSummaryDocument(ledger, 'Run static checks', event, results)
 }
 
 /** Generic gate-runner summary for aggregates that are not a CI job. */
 export function renderGatesSummary({ ledger, title, event = 'local' }) {
-  return renderJobSummary({
-    title,
-    status: ledgerStatus(ledger),
-    conclusion: ledgerConclusion(ledger),
-    inputs: [
-      { label: 'event', value: event },
-      { label: 'base', value: shortSha(ledger.identity?.baseSha) },
-      { label: 'head', value: shortSha(ledger.identity?.headSha) },
-      { label: 'run', value: ledger.runId ?? '-' },
-    ],
-    results: (ledger.gates ?? []).map(gateRow),
-    artifacts: [],
-  })
+  return ledgerSummaryDocument(ledger, title, event, (ledger.gates ?? []).map(gateRow))
 }
 
 function percentage(covered, total) {
@@ -430,6 +519,140 @@ export function formatModuleCoverageTable(rows) {
   return lines.join('\n')
 }
 
+function appendUnitInputs(inputs, unit) {
+  if (unit === null) return
+  if (unit.testFiles !== undefined) inputs.push({ label: 'test files', value: String(unit.testFiles) })
+  if (unit.jobs !== undefined) inputs.push({ label: 'jobs', value: String(unit.jobs) })
+}
+
+function unitSummaryInputs(unit, codeHealth, event, base, head) {
+  const inputs = [
+    { label: 'event', value: event },
+    { label: 'base', value: shortSha(firstValue(base, unitProperty(unit, 'base'), unitProperty(codeHealth, 'base'))) },
+    { label: 'head', value: shortSha(firstValue(head, unitProperty(unit, 'head'), unitProperty(codeHealth, 'head'))) },
+  ]
+  appendUnitInputs(inputs, unit)
+  return inputs
+}
+
+function ownerSummary(unit, unitOk) {
+  const owner = unit.owner ?? null
+  if (owner === null) {
+    const reason = 'owner map verdict unavailable'
+    return { ok: false, reason, row: { check: 'owner map', result: 'failed', time: '-', reason } }
+  }
+  const ok = owner.ok !== false && unitOk
+  const baseReason = `owner map ${String(owner.files)} files line ${percentage(owner.covered, owner.total)}% (${String(owner.covered)}/${String(owner.total)})`
+  const failure = !ok && owner.failures?.length > 0 ? `; ${String(owner.failures.length)} failure(s): ${owner.failures[0]}` : ''
+  const reason = `${baseReason}${failure}`
+  return { ok, reason, row: { check: 'owner map', result: ok ? 'passed' : 'failed', time: '-', reason } }
+}
+
+function unitErrors(unit) {
+  const errors = unit.errors
+  return Array.isArray(errors) ? errors.join('; ') : ''
+}
+
+function unitCoverageRow(unit, unitOk, errors) {
+  if (unitOk) {
+    return {
+      check: 'unit-coverage',
+      result: 'passed',
+      time: formatDuration(unit.durationMs),
+      reason: `${String(unit.testFiles ?? 0)} test files on ${String(unit.jobs ?? 0)} worker(s)`,
+    }
+  }
+  return {
+    check: 'unit-coverage',
+    result: 'failed',
+    time: formatDuration(unit.durationMs),
+    reason: errors === '' ? 'unit coverage failed' : errors,
+  }
+}
+
+function unitModulesDetails(unit) {
+  if (!Array.isArray(unit.modules) || unit.modules.length === 0) return []
+  const detail = detailsBlock('Coverage by src module', formatModuleCoverageTable(unit.modules))
+  return detail === null ? [] : [detail]
+}
+
+function unitSuccessReason(unit, owner) {
+  const cover = owner === null ? '?' : percentage(owner.covered, owner.total)
+  return `${String(unit.testFiles ?? 0)} test files, owner map ${cover}%`
+}
+
+function unitSection(unit) {
+  const unitOk = unit.ok !== false
+  const errors = unitErrors(unit)
+  const owner = ownerSummary(unit, unitOk)
+  const ok = unitOk && owner.ok
+  const reason = ok ? unitSuccessReason(unit, unit.owner) : (errors === '' ? owner.reason : errors)
+  return {
+    results: [unitCoverageRow(unit, unitOk, errors), owner.row],
+    details: unitModulesDetails(unit),
+    parts: [{ ok, label: 'unit coverage', reason }],
+    degraded: unit.degraded === true,
+  }
+}
+
+function fallowGateRowResult(ok, degraded) {
+  if (!ok) return 'failed'
+  if (degraded) return 'degraded'
+  return 'passed'
+}
+
+function fallowGateReason(ok, degraded, gate) {
+  if (degraded) return gate.problems?.join('; ') || 'code-health degraded'
+  if (ok) {
+    return `${String(gate.introduced ?? 0)} introduced (${String(gate.exempted ?? 0)} tool-declared warnings), ${String(gate.worsened ?? 0)} worsened`
+  }
+  return gate.problems?.join('; ') || 'fallow gate failed'
+}
+
+function describeFallowGate(gate) {
+  const ok = gate.ok !== false
+  const degraded = gate.degraded === true
+  const reason = fallowGateReason(ok, degraded, gate)
+  return {
+    results: [{ check: 'fallow-gate', result: fallowGateRowResult(ok, degraded), time: '-', reason }],
+    details: [],
+    parts: [{ ok, degraded, label: 'fallow gate', reason }],
+    degraded,
+  }
+}
+
+function describeFallowHealth(health) {
+  const ok = health.ok !== false
+  const degraded = health.degraded === true
+  const reason = `${health.decisionLine ?? 'health verdict unavailable'}${health.score !== undefined ? `; health score ${String(health.score)}` : ''}`
+  const details = health.report !== undefined && health.report !== ''
+    ? [detailsBlock('Fallow health report', health.report)].filter((detail) => detail !== null)
+    : []
+  return {
+    results: [{ check: 'fallow health', result: !ok ? 'failed' : degraded ? 'degraded' : 'passed', time: '-', reason }],
+    details,
+    parts: [{ ok, degraded, label: 'fallow health', reason }],
+    degraded,
+  }
+}
+
+function unitSections(unit, codeHealth) {
+  const sections = []
+  if (unit !== null) sections.push(unitSection(unit))
+  if (codeHealth !== null) {
+    if (codeHealth.fallowGate !== undefined) sections.push(describeFallowGate(codeHealth.fallowGate))
+    if (codeHealth.fallowHealth !== undefined) sections.push(describeFallowHealth(codeHealth.fallowHealth))
+  }
+  return sections
+}
+
+function unitSummaryStatus(sections, results, codeHealth) {
+  if (results.some((row) => row.result === 'failed')) return 'failed'
+  if (sections.some((section) => section.degraded)) return 'degraded'
+  if (codeHealth !== null && codeHealth.degraded === true) return 'degraded'
+  return 'passed'
+}
+
 /**
  * Summary for the `unit` job, with unit coverage data and optional code-health results.
  *
@@ -438,78 +661,82 @@ export function formatModuleCoverageTable(rows) {
  * @returns {string} Summary Markdown.
  */
 export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['unit-coverage'] } = {}) {
-  const results = []
-  const details = []
-  let degraded = codeHealth?.degraded === true || unit?.degraded === true
-  const inputs = [
-    { label: 'event', value: event },
-    { label: 'base', value: shortSha(base ?? unit?.base ?? codeHealth?.base) },
-    { label: 'head', value: shortSha(head ?? unit?.head ?? codeHealth?.head) },
-  ]
-  const parts = []
-  if (unit !== null) {
-    if (unit.testFiles !== undefined) inputs.push({ label: 'test files', value: String(unit.testFiles) })
-    if (unit.jobs !== undefined) inputs.push({ label: 'jobs', value: String(unit.jobs) })
-    const unitOk = unit.ok !== false
-    results.push({
-      check: 'unit-coverage',
-      result: unitOk ? 'passed' : 'failed',
-      time: formatDuration(unit.durationMs),
-      reason: unitOk
-        ? `${String(unit.testFiles ?? 0)} test files on ${String(unit.jobs ?? 0)} worker(s)`
-        : (unit.errors?.join('; ') || 'unit coverage failed'),
-    })
-    const owner = unit.owner ?? null
-    const ownerOk = owner?.ok !== false && unitOk
-    const ownerReason = owner === null
-      ? 'owner map verdict unavailable'
-      : `owner map ${String(owner.files)} files line ${percentage(owner.covered, owner.total)}% (${String(owner.covered)}/${String(owner.total)})`
-        + (!ownerOk && owner.failures?.length > 0 ? `; ${String(owner.failures.length)} failure(s): ${owner.failures[0]}` : '')
-    results.push({ check: 'owner map', result: ownerOk ? 'passed' : 'failed', time: '-', reason: ownerReason })
-    const unitFailureReason = (unit.errors ?? []).join('; ') || ownerReason
-    parts.push({ ok: unitOk && ownerOk, label: 'unit coverage', reason: unitOk && ownerOk ? `${String(unit.testFiles ?? 0)} test files, owner map ${owner ? percentage(owner.covered, owner.total) : '?'}%` : unitFailureReason })
-    if (Array.isArray(unit.modules) && unit.modules.length > 0) {
-      const detail = detailsBlock('Coverage by src module', formatModuleCoverageTable(unit.modules))
-      if (detail !== null) details.push(detail)
-    }
-  }
-  if (codeHealth?.fallowGate !== undefined) {
-    const gate = codeHealth.fallowGate
-    const ok = gate.ok !== false
-    const gateDegraded = gate.degraded === true
-    const reason = gateDegraded
-      ? (gate.problems?.join('; ') || 'code-health degraded')
-      : ok
-        ? `${String(gate.introduced ?? 0)} introduced (${String(gate.exempted ?? 0)} tool-declared warnings), ${String(gate.worsened ?? 0)} worsened`
-        : (gate.problems?.join('; ') || 'fallow gate failed')
-    if (gateDegraded) degraded = true
-    results.push({ check: 'fallow-gate', result: !ok ? 'failed' : gateDegraded ? 'degraded' : 'passed', time: '-', reason })
-    parts.push({ ok, degraded: gateDegraded, label: 'fallow gate', reason })
-  }
-  if (codeHealth?.fallowHealth !== undefined) {
-    const health = codeHealth.fallowHealth
-    const ok = health.ok !== false
-    const healthDegraded = health.degraded === true
-    const reason = `${health.decisionLine ?? 'health verdict unavailable'}${health.score !== undefined ? `; health score ${String(health.score)}` : ''}`
-    if (healthDegraded) degraded = true
-    results.push({ check: 'fallow health', result: !ok ? 'failed' : healthDegraded ? 'degraded' : 'passed', time: '-', reason })
-    if (health.report !== undefined && health.report !== '') {
-      const detail = detailsBlock('Fallow health report', health.report)
-      if (detail !== null) details.push(detail)
-    }
-    parts.push({ ok, degraded: healthDegraded, label: 'fallow health', reason })
-  }
-  const failed = results.some((row) => row.result === 'failed')
-  const anyDegraded = !failed && (degraded || results.some((row) => row.result === 'degraded'))
+  const sections = unitSections(unit, codeHealth)
+  const results = sections.flatMap((section) => section.results)
+  const details = sections.flatMap((section) => section.details)
+  const parts = sections.flatMap((section) => section.parts)
   return renderJobSummary({
     title,
-    status: failed ? 'failed' : anyDegraded ? 'degraded' : 'passed',
+    status: unitSummaryStatus(sections, results, codeHealth),
     conclusion: conclusionOf(parts, 'no unit or code-health results recorded'),
-    inputs,
+    inputs: unitSummaryInputs(unit, codeHealth, event, base, head),
     results,
     details,
     artifacts,
   })
+}
+
+function heavyUnitSourceRow(source) {
+  if (source === null || source === undefined) return null
+  const reasonParts = [source.reason ?? 'no reuse reason']
+  if (source.runId !== null && source.runId !== undefined) reasonParts.push(`run ${String(source.runId)}`)
+  return {
+    check: 'unit-coverage source',
+    result: source.source === 'ci-run' ? 'reused' : 'local',
+    time: '-',
+    reason: reasonParts.join('; '),
+  }
+}
+
+function heavyCommandState(command) {
+  if (command.state !== undefined) return command.state
+  if (command.exitCode === 0) return 'passed'
+  if (command.exitCode === null || command.exitCode === undefined) return 'missing'
+  return 'failed'
+}
+
+function heavyCommandFallbackReason(command) {
+  if (command.reason !== undefined && command.reason !== null && command.reason !== '') return command.reason
+  if (command.signal !== null && command.signal !== undefined) return `signal ${String(command.signal)}; exit ${String(command.exitCode)}`
+  if (command.exitCode === null || command.exitCode === undefined) return 'no exit code'
+  return `exit ${String(command.exitCode)}`
+}
+
+function heavyCommandRow(command) {
+  const reasonParts = [command.blocking ? 'blocking' : 'observational', heavyCommandFallbackReason(command)]
+  if (command.detail !== undefined && command.detail !== null && command.detail !== '') reasonParts.push(command.detail)
+  return {
+    check: command.name,
+    result: heavyCommandState(command),
+    time: formatDuration(command.durationMs),
+    reason: reasonParts.join('; '),
+  }
+}
+
+function heavyResultRow(result) {
+  const reasons = Array.isArray(result.reasons) ? result.reasons : []
+  return {
+    check: 'heavy-result',
+    result: result.result ?? 'fail',
+    time: '-',
+    reason: reasons.length > 0 ? reasons.join('; ') : 'no blocking reasons',
+  }
+}
+
+function coverageGapContent(gaps) {
+  if (gaps === null) return 'unavailable'
+  if (gaps.available === true) return `${gaps.text ?? ''}${gaps.truncated === true ? '\n\n(truncated)' : ''}`
+  return gaps.reason === undefined ? 'unavailable' : String(gaps.reason)
+}
+
+function heavyInputs(result, ledger, event) {
+  return [
+    { label: 'event', value: event },
+    { label: 'base', value: shortSha(result.base) },
+    { label: 'head', value: shortSha(result.head) },
+    { label: 'current main', value: shortSha(result.currentMain) },
+    { label: 'run', value: ledger?.runId ?? '-' },
+  ]
 }
 
 /**
@@ -520,65 +747,22 @@ export function renderUnitSummary({ unit = null, codeHealth = null, event = 'loc
  * @returns {string} Summary Markdown.
  */
 export function renderHeavySummary({ result, ledger = null, commands = [], unitCoverage = null, event = 'local' }) {
-  const results = []
   const source = unitCoverage ?? result.unitCoverage
-  if (source !== null && source !== undefined) {
-    const reused = source.source === 'ci-run'
-    const reasonParts = [source.reason ?? 'no reuse reason']
-    if (source.runId !== null && source.runId !== undefined) reasonParts.push(`run ${String(source.runId)}`)
-    results.push({
-      check: 'unit-coverage source',
-      result: reused ? 'reused' : 'local',
-      time: '-',
-      reason: reasonParts.join('; '),
-    })
-  }
-  for (const command of commands) {
-    const state = command.state ?? (command.exitCode === 0 ? 'passed' : command.exitCode === null ? 'missing' : 'failed')
-    const reasonParts = [command.blocking ? 'blocking' : 'observational']
-    if (command.reason !== undefined && command.reason !== null && command.reason !== '') reasonParts.push(command.reason)
-    else if (command.signal !== null && command.signal !== undefined) reasonParts.push(`signal ${String(command.signal)}; exit ${String(command.exitCode)}`)
-    else if (command.exitCode === null || command.exitCode === undefined) reasonParts.push('no exit code')
-    else reasonParts.push(`exit ${String(command.exitCode)}`)
-    if (command.detail !== undefined && command.detail !== null && command.detail !== '') reasonParts.push(command.detail)
-    results.push({
-      check: command.name,
-      result: state,
-      time: formatDuration(command.durationMs),
-      reason: reasonParts.join('; '),
-    })
-  }
-  const passed = result.result === 'pass'
+  const sourceRow = heavyUnitSourceRow(source)
+  const commandRows = commands.map(heavyCommandRow)
+  const results = [...(sourceRow === null ? [] : [sourceRow]), ...commandRows, heavyResultRow(result)]
   const reasons = Array.isArray(result.reasons) ? result.reasons : []
-  results.push({
-    check: 'heavy-result',
-    result: result.result ?? 'fail',
-    time: '-',
-    reason: reasons.length > 0 ? reasons.join('; ') : 'no blocking reasons',
-  })
-  const gaps = result.coverageGaps ?? null
-  let gapContent = 'unavailable'
-  if (gaps !== null && gaps.available === true) {
-    gapContent = `${gaps.text ?? ''}${gaps.truncated === true ? '\n\n(truncated)' : ''}`
-  } else if (gaps !== null && gaps.reason !== undefined) {
-    gapContent = String(gaps.reason)
-  }
-  const gapDetail = detailsBlock('Coverage gaps', gapContent)
+  const passed = result.result === 'pass'
   const blocking = commands.filter((command) => command.blocking)
   const blockingPassed = blocking.filter((command) => command.exitCode === 0).length
+  const gapDetail = detailsBlock('Coverage gaps', coverageGapContent(result.coverageGaps ?? null))
   return renderJobSummary({
     title: 'Run host checks on the heavy runner',
     status: passed ? 'passed' : 'failed',
     conclusion: passed
       ? `heavy result pass (${String(blockingPassed)}/${String(blocking.length)} blocking commands passed)`
       : `heavy result fail: ${reasons.join('; ') || 'blocking command failed'}`,
-    inputs: [
-      { label: 'event', value: event },
-      { label: 'base', value: shortSha(result.base) },
-      { label: 'head', value: shortSha(result.head) },
-      { label: 'current main', value: shortSha(result.currentMain) },
-      { label: 'run', value: ledger?.runId ?? '-' },
-    ],
+    inputs: heavyInputs(result, ledger, event),
     results,
     details: gapDetail === null ? [] : [gapDetail],
     artifacts: ['heavy-result'],

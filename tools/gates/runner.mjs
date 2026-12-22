@@ -930,9 +930,7 @@ function failureDetail(result) {
   return `exit=${String(result.code)}`
 }
 
-function completeGate(ctx, entry) {
-  ctx.running.delete(entry.gate.id)
-  const record = ctx.records.get(entry.gate.id)
+function recordGateCommand(ctx, entry, record) {
   record.exitCode = entry.result.code
   record.signal = entry.result.signal ?? null
   record.finishedAt = nowIso()
@@ -958,11 +956,38 @@ function completeGate(ctx, entry) {
     ctx.commandSignals.set(entry.gate.id, entry.result.signal ?? null)
     writeCommandResults(ctx)
   }
+}
+
+function skipInterruptedGate(ctx, entry, record) {
+  record.state = 'skipped'
+  record.skipReason = 'fail-fast'
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (interrupted)`, true)
+  ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
+}
+
+function retryGate(ctx, entry, record) {
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
+  Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
+  ctx.pending.push(entry.gate)
+  ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
+}
+
+function failGate(ctx, entry, record) {
+  record.state = 'failed'
+  if (entry.result.error !== undefined) record.skipReason = entry.result.error
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)})`, true)
+  if (!entry.gate.allowFailure && ctx.failFast) {
+    ctx.stopReason = 'fail-fast'
+    void killForFailFast(ctx, entry)
+  }
+}
+
+function completeGate(ctx, entry) {
+  ctx.running.delete(entry.gate.id)
+  const record = ctx.records.get(entry.gate.id)
+  recordGateCommand(ctx, entry, record)
   if (entry.interrupted) {
-    record.state = 'skipped'
-    record.skipReason = 'fail-fast'
-    flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (interrupted)`, true)
-    ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
+    skipInterruptedGate(ctx, entry, record)
     return
   }
   if (entry.result.code === 0) {
@@ -971,20 +996,10 @@ function completeGate(ctx, entry) {
     return
   }
   if (record.attempts <= entry.gate.retries) {
-    flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
-    Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
-    ctx.pending.push(entry.gate)
-    ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
+    retryGate(ctx, entry, record)
     return
   }
-  record.state = 'failed'
-  if (entry.result.error !== undefined) record.skipReason = entry.result.error
-  const failure = failureDetail(entry.result)
-  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failure})`, true)
-  if (!entry.gate.allowFailure && ctx.failFast) {
-    ctx.stopReason = 'fail-fast'
-    void killForFailFast(ctx, entry)
-  }
+  failGate(ctx, entry, record)
 }
 
 /**
@@ -1066,27 +1081,32 @@ export function formatJobSummary(ledger, options = {}) {
  * @param {object} ledger Run ledger.
  * @returns {void}
  */
+function unitSummaryForRun(ctx) {
+  const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
+  return renderUnitFragments(fragments, {
+    environment: {
+      ...ctx.env,
+      BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
+      HEAD_SHA: ctx.env.HEAD_SHA ?? ctx.identity.headSha,
+    },
+  })
+}
+
+function formatRunSummary(ctx, ledger) {
+  if (ctx.mode === 'unit') return unitSummaryForRun(ctx)
+  const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
+  return formatJobSummary(ledger, {
+    invariantDelta,
+    event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
+  })
+}
+
 function writeJobSummaryForRun(ctx, ledger) {
   if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
   const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
   if (typeof summaryPath !== 'string' || summaryPath === '') return
   try {
-    if (ctx.mode === 'unit') {
-      const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
-      writeJobSummary(renderUnitFragments(fragments, {
-        environment: {
-          ...ctx.env,
-          BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
-          HEAD_SHA: ctx.env.HEAD_SHA ?? ctx.identity.headSha,
-        },
-      }), { path: summaryPath })
-      return
-    }
-    const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
-    writeJobSummary(formatJobSummary(ledger, {
-      invariantDelta,
-      event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
-    }), { path: summaryPath })
+    writeJobSummary(formatRunSummary(ctx, ledger), { path: summaryPath })
   } catch (error) {
     ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
   }

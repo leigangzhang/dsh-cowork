@@ -265,23 +265,39 @@ function parseOptions(args) {
   return { audit, ...values }
 }
 
-function writeFallowGateSummary({ report, options, problems, introduced = [], exempted = 0 }) {
-  const attribution = report?.attribution ?? {}
-  const fallowGate = {
+function fallowGateModel({ report, problems, introduced, exempted }) {
+  const worsened = report?.attribution?.complexity_worsened
+  return {
     ok: problems.length === 0,
     introduced: introduced.length,
     exempted,
-    worsened: Number.isInteger(attribution.complexity_worsened) ? attribution.complexity_worsened : 0,
+    worsened: Number.isInteger(worsened) ? worsened : 0,
     problems,
   }
-  if (writeSummaryFragment('fallow-gate', { job: 'unit', fallowGate }, { environment: process.env })) return
-  if (process.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+}
+
+function fallowGateIdentity(report, options) {
+  const base = options['expect-base'] ?? report?.base_ref ?? null
+  const head = options['expect-head'] ?? report?.head_sha ?? null
+  return { base, head }
+}
+
+function fallowGateCanWriteDirect(environment) {
+  return environment.DSH_JOB_SUMMARY_EXTERNAL !== '1'
+}
+
+function writeFallowGateSummary({ report, options, problems, introduced = [], exempted = 0 }) {
+  const fallowGate = fallowGateModel({ report, problems, introduced, exempted })
+  const environment = process.env
+  if (writeSummaryFragment('fallow-gate', { job: 'unit', fallowGate }, { environment })) return
+  if (!fallowGateCanWriteDirect(environment)) return
+  const identity = fallowGateIdentity(report, options)
   writeJobSummary(renderUnitSummary({
-    event: process.env.GITHUB_EVENT_NAME ?? 'local',
-    base: options['expect-base'] ?? report?.base_ref ?? null,
-    head: options['expect-head'] ?? report?.head_sha ?? null,
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: identity.base,
+    head: identity.head,
     codeHealth: { fallowGate },
-  }), { environment: process.env })
+  }), { environment })
 }
 
 function main() {

@@ -78,7 +78,13 @@ function diffPaths(cwd, args) {
   ]))
 }
 
-function parseOptions(args) {
+/**
+ * Parse the shared `--base <ref> [--head <ref>]` CLI options.
+ *
+ * @param {string[]} args CLI arguments.
+ * @returns {{base: string, head: string}} Resolved option values.
+ */
+export function parseBaseHeadOptions(args) {
   const { values } = parseArgs({
     args,
     allowPositionals: false,
@@ -94,7 +100,7 @@ function parseOptions(args) {
 
 /** Collect one versioned scope report without guessing the base. */
 export function collectChangeScope(args, cwd = process.cwd()) {
-  const options = parseOptions(args)
+  const options = parseBaseHeadOptions(args)
   const repositoryRoot = gitText(cwd, ['rev-parse', '--show-toplevel']).trim()
   const baseSha = resolveCommit(repositoryRoot, 'base', options.base)
   const headSha = resolveCommit(repositoryRoot, 'head', options.head)

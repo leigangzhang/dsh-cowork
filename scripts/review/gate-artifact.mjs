@@ -16,9 +16,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { parseArgs } from 'node:util'
 import { runRenderer } from '../cli-entry.mjs'
-import { collectChangeScope } from './change-scope.mjs'
+import { collectChangeScope, parseBaseHeadOptions } from './change-scope.mjs'
 
 const FORMAT_VERSION = 1
 const MAX_GIT_BUFFER = 64 * 1024 * 1024
@@ -86,20 +85,6 @@ export function isAncestor(cwd, ancestor, descendant) {
   throw new Error(`git merge-base --is-ancestor ${ancestor} ${descendant}: ${detail}`)
 }
 
-function parseOptions(args) {
-  const { values } = parseArgs({
-    args,
-    allowPositionals: false,
-    options: {
-      base: { type: 'string' },
-      head: { type: 'string', default: 'HEAD' },
-    },
-    strict: true,
-  })
-  if (values.base === undefined || values.base.trim() === '') throw new Error('missing required --base <ref>')
-  return { base: values.base, head: values.head }
-}
-
 /**
  * Collect one artifact identity for `base..head`.
  *
@@ -109,7 +94,7 @@ function parseOptions(args) {
  *   porcelain lines, and the committed/staged/unstaged/untracked path groups.
  */
 export function collectGateArtifact(args, cwd = process.cwd()) {
-  const options = parseOptions(args)
+  const options = parseBaseHeadOptions(args)
   const scope = collectChangeScope(['--base', options.base, '--head', options.head], cwd)
   const { baseSha, headSha } = scope.resolved
   const command = ['git', ...DIFF_FLAGS, `${baseSha}..${headSha}`].join(' ')

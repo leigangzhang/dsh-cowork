@@ -610,12 +610,16 @@ function recordUnitSummary({ unit, environment = process.env }) {
 /** Line totals over the gate's unit-owned files, excluding dev records. */
 function ownerTotals(files) {
   const owned = files.filter((file) => file.lane === 'unit' && file.lines !== undefined)
-  const total = owned.reduce((sum, file) => sum + file.lines.total, 0)
-  const covered = owned.reduce((sum, file) => sum + file.lines.covered, 0)
+  let total = 0
+  let covered = 0
+  for (const file of owned) {
+    total += file.lines.total
+    covered += file.lines.covered
+  }
   return { files: owned.length, total, covered }
 }
 
-async function main() {
+function parseCoverageCli() {
   const { values } = parseArgs({
     options: {
       'update-debt': { type: 'boolean', default: false },
@@ -626,14 +630,12 @@ async function main() {
     },
     strict: true,
   })
-  if (values.help) {
-    console.log('usage: npm run test:coverage [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
-    return
-  }
-  const jobs = resolveJobs({ jobs: values.jobs })
-  let unitRun
+  return values
+}
+
+async function collectUnitRun(jobs, values) {
   try {
-    unitRun = await runUnitCoverage({
+    return await runUnitCoverage({
       jobs,
       environment: process.env,
       ...(values.summary ? { log: () => {} } : {}),
@@ -645,57 +647,68 @@ async function main() {
     })
     throw error
   }
-  const { meta, tests, records } = unitRun
-  const totals = meta.totals.lines
-  const diagnostics = meta.diagnostics
+}
+
+async function runCoverageResult(values) {
   const { runCoverageCheck } = await import('./coverage-check.mjs')
-  const result = runCoverageCheck({ cwd: REPO_ROOT, updateDebt: values['update-debt'], acceptRegression: values['accept-regression'] })
-  const owned = ownerTotals(result.files)
-  recordUnitSummary({
-    unit: {
-      ok: result.ok,
-      testFiles: meta.testFiles,
-      jobs,
-      durationMs: meta.durationMs,
-      modules: coverageModuleRows(records),
-      owner: {
-        ok: result.ok,
-        files: owned.files,
-        covered: owned.covered,
-        total: owned.total,
-        failures: result.failures,
-      },
-      base: meta.gateArtifact?.resolved?.baseSha ?? process.env.BASE_SHA ?? null,
-      head: meta.artifact?.head ?? null,
-    },
+  return runCoverageCheck({
+    cwd: REPO_ROOT,
+    updateDebt: values['update-debt'],
+    acceptRegression: values['accept-regression'],
   })
+}
+
+function unitOutcome({ meta, records, result, owned, jobs }) {
+  return {
+    ok: result.ok,
+    testFiles: meta.testFiles,
+    jobs,
+    durationMs: meta.durationMs,
+    modules: coverageModuleRows(records),
+    owner: {
+      ok: result.ok,
+      files: owned.files,
+      covered: owned.covered,
+      total: owned.total,
+      failures: result.failures,
+    },
+    base: meta.gateArtifact?.resolved?.baseSha ?? process.env.BASE_SHA ?? null,
+    head: meta.artifact?.head ?? null,
+  }
+}
+
+function printCoverageReport({ values, meta, jobs, owned, records, totals, diagnostics }) {
   if (values.summary) {
     console.log(
       `unit coverage summary: ${meta.testFiles} test files, ${meta.modules} src modules, `
         + `line ${percentage(totals.covered, totals.total)}%, owner map ${owned.files} files line `
         + `${percentage(owned.covered, owned.total)}%`,
     )
-  } else {
-    console.log(
-      `all src records: ${meta.modules} modules, line ${percentage(totals.covered, totals.total)}% `
-        + `(${totals.covered}/${totals.total}), branch ${percentage(diagnostics.branches.covered, diagnostics.branches.total)}%, `
-        + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
-    )
-    console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
-    console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
-    console.log(
-      `unit coverage (owner map): ${owned.files} files, line ${percentage(owned.covered, owned.total)}% `
-        + `(${owned.covered}/${owned.total})`,
-    )
-    console.log(formatCoverageModuleTable(coverageModuleRows(records)))
-  }
-  for (const failure of result.failures) console.error(`coverage: ${failure}`)
-  if (!result.ok) {
-    if (values.summary) console.error(`unit coverage: FAIL (${result.failures.length} coverage failures)`)
-    process.exitCode = 1
     return
   }
-  if (values.summary) console.log('unit coverage: PASS')
+  console.log(
+    `all src records: ${meta.modules} modules, line ${percentage(totals.covered, totals.total)}% `
+      + `(${totals.covered}/${totals.total}), branch ${percentage(diagnostics.branches.covered, diagnostics.branches.total)}%, `
+      + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
+  )
+  console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
+  console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
+  console.log(
+    `unit coverage (owner map): ${owned.files} files, line ${percentage(owned.covered, owned.total)}% `
+      + `(${owned.covered}/${owned.total})`,
+  )
+  console.log(formatCoverageModuleTable(coverageModuleRows(records)))
+}
+
+function reportCoverageFailures(result, values) {
+  for (const failure of result.failures) console.error(`coverage: ${failure}`)
+  if (result.ok) return true
+  if (values.summary) console.error(`unit coverage: FAIL (${result.failures.length} coverage failures)`)
+  process.exitCode = 1
+  return false
+}
+
+function writeCoverageLane({ jobs, tests, meta }) {
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'unit-coverage',
@@ -713,4 +726,28 @@ async function main() {
   })
 }
 
+async function main() {
+  const values = parseCoverageCli()
+  if (values.help) {
+    console.log('usage: npm run test:coverage [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
+    return
+  }
+  const jobs = resolveJobs({ jobs: values.jobs })
+  const { meta, tests, records } = await collectUnitRun(jobs, values)
+  const result = await runCoverageResult(values)
+  const owned = ownerTotals(result.files)
+  recordUnitSummary({ unit: unitOutcome({ meta, records, result, owned, jobs }) })
+  printCoverageReport({
+    values,
+    meta,
+    jobs,
+    owned,
+    records,
+    totals: meta.totals.lines,
+    diagnostics: meta.diagnostics,
+  })
+  if (!reportCoverageFailures(result, values)) return
+  if (values.summary) console.log('unit coverage: PASS')
+  writeCoverageLane({ jobs, tests, meta })
+}
 runScript(import.meta.url, main, 'test-coverage')

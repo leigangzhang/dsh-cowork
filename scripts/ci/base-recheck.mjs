@@ -158,14 +158,21 @@ function requiredEnv(name) {
  * @param {{label: string, pulls?: object[], relabeled?: number[], skippedDrafts?: number[]}} outcome Relabel outcome.
  * @returns {string} One-line log summary.
  */
+function arrayLength(value) {
+  return Array.isArray(value) ? value.length : 0
+}
+
+function pullPreview(entries) {
+  const preview = entries.slice(0, 5).map((entry) => `#${String(entry.number)} ${entry.title || '(untitled)'} ${String(entry.action)}`)
+  if (preview.length === 0) return ''
+  const more = entries.length > preview.length ? `; ${String(entries.length - preview.length)} more` : ''
+  return `: ${preview.join('; ')}${more}`
+}
+
 export function formatBaseRecheckLog(outcome) {
   const entries = Array.isArray(outcome?.pulls) ? outcome.pulls : []
-  const preview = entries.slice(0, 5).map((entry) => `#${String(entry.number)} ${entry.title || '(untitled)'} ${String(entry.action)}`)
-  const more = entries.length > preview.length ? `; ${String(entries.length - preview.length)} more` : ''
-  const relabeled = Array.isArray(outcome?.relabeled) ? outcome.relabeled.length : 0
-  const drafts = Array.isArray(outcome?.skippedDrafts) ? outcome.skippedDrafts.length : 0
-  return `base-recheck: label ${String(outcome?.label ?? '')}; relabeled ${String(relabeled)}; skipped ${String(drafts)} draft(s); total ${String(entries.length)} PR(s)`
-    + (preview.length > 0 ? `: ${preview.join('; ')}${more}` : '')
+  return `base-recheck: label ${String(outcome?.label ?? '')}; relabeled ${String(arrayLength(outcome?.relabeled))}; `
+    + `skipped ${String(arrayLength(outcome?.skippedDrafts))} draft(s); total ${String(entries.length)} PR(s)${pullPreview(entries)}`
 }
 
 function writeBaseRecheckSummary({ label, outcome, failures = [] }) {
