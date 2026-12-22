@@ -785,6 +785,31 @@ test('the CLI help, a normal run, a floor failure, a stale registration, and an 
   }
 })
 
+test('the CLI omits the stale-equivalent note when the scope generated no mutants', async () => {
+  const root = makeProject({ 'src/classify.ts': 'export const a = 1\n' })
+  try {
+    writeFileSync(join(root, 'tools', 'mutation-baseline.json'), JSON.stringify({
+      formatVersion: 1,
+      updatedAt: '2026-12-09',
+      floors: {},
+      equivalent: [{ file: 'src/classify.ts', operator: 'logical', fingerprint: 'aaaaaaaaaaaaaaaa', reason: 'r', reviewedBy: 'x', exitWhen: 'y' }],
+      floorExceptions: [],
+      invariantOwnerFiles: [],
+    }))
+    const jsonPath = join(root, 'runs', 'zero.json')
+    const lines = []
+    const io = { log: (line) => lines.push(line), error: () => {} }
+    assert.equal(await cli.main(['--root', root, '--files', 'lib/**', '--tests', 'tests/**', '--cache-dir', join(root, '.cache'), '--json', jsonPath], io), 0)
+    const ledger = JSON.parse(readFileSync(jsonPath, 'utf8'))
+    assert.equal(ledger.summary.mutants, 0)
+    assert.equal(ledger.staleEquivalent.length, 1)
+    assert.ok(lines.some((line) => line.startsWith('PASS test:mutation:')))
+    assert.ok(!lines.some((line) => line.startsWith('NOTE ')))
+  } finally {
+    removeProject(root)
+  }
+})
+
 test('the CLI parser and report helpers expose the documented shapes', () => {
   const parsed = cli.parseMutationArgs(['--files', 'a/**', '--files', 'b/**', '--base', 'main', '--root', '/tmp/x', '--tests', 't/**', '--json', 'out.json'])
   assert.deepEqual(parsed.files, ['a/**', 'b/**'])
