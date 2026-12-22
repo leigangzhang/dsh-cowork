@@ -29,13 +29,13 @@
       "path": "src/client/annotation-node.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/annotation-styles.ts",
       "lane": "browser",
       "reason": "Browser-only annotation style map imported by client components; the browser lane owns the rendered panel styles.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/api.ts",
@@ -49,25 +49,25 @@
       "path": "src/client/contracts.ts",
       "lane": "browser",
       "reason": "Its React service store/hook (setClientService etc.) runs only in the browser runtime, so the browser lane owns it and gates it at a 100% browser floor.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/annotation-cards.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/annotation-dom.ts",
       "lane": "browser",
       "reason": "Browser DOM mapping helper imported by client annotation components; the browser lane owns the rendered panel behavior.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/annotation-draft-card.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/annotation-items.ts",
@@ -77,7 +77,7 @@
       "path": "src/client/document/annotation-layer.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/annotation-map.ts",
@@ -87,7 +87,7 @@
       "path": "src/client/document/annotation-preview-dom.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/annotation-styles.ts",
@@ -105,7 +105,7 @@
       "path": "src/client/document/annotation-view.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/attachment-model.ts",
@@ -135,19 +135,19 @@
       "path": "src/client/document/block-editor.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/comment-attachments.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/comment-input.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-actions.ts",
@@ -161,7 +161,7 @@
       "path": "src/client/document/document-hooks.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-list-styles.ts",
@@ -171,7 +171,7 @@
       "path": "src/client/document/document-list.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-model.ts",
@@ -181,7 +181,7 @@
       "path": "src/client/document/document-outline.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-panel-model.ts",
@@ -191,7 +191,7 @@
       "path": "src/client/document/document-panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-shell-styles.ts",
@@ -201,19 +201,19 @@
       "path": "src/client/document/document-tab-body.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-tab-footer.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-tab-header.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-tab-model.ts",
@@ -223,19 +223,19 @@
       "path": "src/client/document/document-tab-unsupported.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/document-tab.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/edit-reply-box.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/editable-aside.ts",
@@ -249,13 +249,13 @@
       "path": "src/client/document/editable-cards.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/editable-document.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/editable-measure.ts",
@@ -265,13 +265,13 @@
       "path": "src/client/document/editable-paper.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/markdown-text.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/document/styles.ts",
@@ -285,7 +285,7 @@
       "path": "src/client/document/thread-drawer.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/error-text.ts",
@@ -303,19 +303,19 @@
       "path": "src/client/inbox.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/index.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/list.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/model.ts",
@@ -329,13 +329,13 @@
       "path": "src/client/notice.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/activity-model.ts",
@@ -345,13 +345,13 @@
       "path": "src/client/plan/activity-panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/activity-stream.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/activity-styles.ts",
@@ -373,7 +373,7 @@
       "path": "src/client/plan/memory-panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/memory-styles.ts",
@@ -383,7 +383,7 @@
       "path": "src/client/plan/panel-status.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/patch-preview.ts",
@@ -393,7 +393,7 @@
       "path": "src/client/plan/plan-dag-panels.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-dag-styles.ts",
@@ -403,7 +403,7 @@
       "path": "src/client/plan/plan-dag.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-data.ts",
@@ -417,7 +417,7 @@
       "path": "src/client/plan/plan-gantt.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-list-styles.ts",
@@ -427,43 +427,43 @@
       "path": "src/client/plan/plan-list.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-observe-bar.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-run-params.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-shell.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-switch.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-ui.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/plan-view-data.ts",
@@ -473,19 +473,19 @@
       "path": "src/client/plan/plan-views.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/project-memory.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/resource.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/run-params-model.ts",
@@ -499,19 +499,19 @@
       "path": "src/client/plan/run-params.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/topic-inbox.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/topic-list.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/topic-model.ts",
@@ -521,7 +521,7 @@
       "path": "src/client/plan/topic-panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/plan/topic-styles.ts",
@@ -539,49 +539,49 @@
       "path": "src/client/ui/button.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/card.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/chip.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/empty-state.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/field.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/icon-button.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/menu.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/skeleton.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/ui/styles.ts",
@@ -591,13 +591,13 @@
       "path": "src/client/ui/tooltip.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/annotation-pop.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/api.ts",
@@ -611,7 +611,7 @@
       "path": "src/client/work-item/attachment-preview.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/attachment-styles.ts",
@@ -621,19 +621,19 @@
       "path": "src/client/work-item/comment-composer.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/editor.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/list.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/model.ts",
@@ -643,13 +643,13 @@
       "path": "src/client/work-item/panel-frames.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/panel.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/rail-geometry.ts",
@@ -667,7 +667,7 @@
       "path": "src/client/work-item/rail.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/reading-styles.ts",
@@ -697,13 +697,13 @@
       "path": "src/client/work-item/thread-card.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/thread-list.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/view-registration.ts",
@@ -717,37 +717,37 @@
       "path": "src/client/work-item/viewer-footer.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewer-header.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewer-side-tabs.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewer-toolbar.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/canvas.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/diagram.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/document.ts",
@@ -757,13 +757,13 @@
       "path": "src/client/work-item/viewers/html.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/markdown-view.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/markdown.ts",
@@ -773,13 +773,13 @@
       "path": "src/client/work-item/viewers/source-lines.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/viewer-document.tsx",
       "lane": "browser",
       "reason": "Browser-rendered client UI surface; Chromium owns it because Node cannot load the host-provided React/DOM runtime.",
-      "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
+      "note": "docs/testing.md"
     },
     {
       "path": "src/client/work-item/viewers/viewer-refresh.ts",

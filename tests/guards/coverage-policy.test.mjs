@@ -311,7 +311,7 @@ test('the owner map classifies every source file exactly once', () => {
   }
   for (const entry of map.files.filter((candidate) => candidate.lane === 'browser')) {
     assert.ok(entry.reason.trim().length > 0, `${entry.path} browser entry needs a reason`)
-    assert.equal(entry.note, '.agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md')
+    assert.equal(entry.note, 'docs/testing.md')
   }
   const contracts = map.files.find((entry) => entry.path === 'src/client/contracts.ts')
   assert.match(contracts.reason, /setClientService/)
