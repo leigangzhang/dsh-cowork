@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
@@ -530,3 +530,72 @@ function git(cwd, args) {
   assert.equal(result.status, 0, result.stderr)
   return result.stdout
 }
+
+test('heavy reuses a unit ledger from a clone whose object abbreviation differs, and rejects another base or head', () => {
+  const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-reuse-abbrev-'))
+  try {
+    const git = (cwd, args) => {
+      const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout.trim()
+    }
+    const unitRepo = join(project, 'unit-repo')
+    const heavyRepo = join(project, 'heavy-repo')
+    mkdirSync(unitRepo)
+    git(unitRepo, ['init', '-q'])
+    git(unitRepo, ['config', 'user.email', 'fixture@example.invalid'])
+    git(unitRepo, ['config', 'user.name', 'Fixture'])
+    writeFileSync(join(unitRepo, 'tracked.txt'), 'base\n')
+    git(unitRepo, ['add', 'tracked.txt'])
+    git(unitRepo, ['commit', '-q', '-m', 'base'])
+    const baseSha = git(unitRepo, ['rev-parse', 'HEAD'])
+    git(unitRepo, ['checkout', '-q', '-b', 'feature'])
+    writeFileSync(join(unitRepo, 'tracked.txt'), 'feature\n')
+    git(unitRepo, ['add', 'tracked.txt'])
+    git(unitRepo, ['commit', '-q', '-m', 'feature'])
+    const headSha = git(unitRepo, ['rev-parse', 'HEAD'])
+    git(unitRepo, ['config', 'core.abbrev', '7'])
+    execFileSync('git', ['clone', '-q', '--no-hardlinks', unitRepo, heavyRepo], { stdio: ['ignore', 'pipe', 'pipe'] })
+    git(heavyRepo, ['config', 'core.abbrev', '8'])
+
+    const unitIdentity = collectGateArtifact(['--base', baseSha, '--head', headSha], unitRepo)
+    const heavyIdentity = collectGateArtifact(['--base', baseSha, '--head', headSha], heavyRepo)
+    assert.equal(unitIdentity.diff.sha256, heavyIdentity.diff.sha256)
+
+    const unitDir = join(project, 'unit')
+    mkdirSync(join(unitDir, 'coverage'), { recursive: true })
+    writeFileSync(join(unitDir, 'coverage', 'unit.lcov'), 'TN:\n')
+    writeFileSync(join(unitDir, 'coverage', 'unit.json'), '{}\n')
+    const ledgerPath = join(unitDir, 'ledger.json')
+    const artifactPath = join(project, 'heavy-before.json')
+    writeFileSync(artifactPath, `${JSON.stringify(heavyIdentity)}\n`)
+    const writeLedger = (identity) => writeFileSync(ledgerPath, `${JSON.stringify({
+      mode: 'unit',
+      identity,
+      gates: [{ id: 'unit-coverage', state: 'passed' }],
+    })}\n`)
+    const ledgerIdentity = {
+      headSha: headSha,
+      baseSha: baseSha,
+      diffSha256: unitIdentity.diff.sha256,
+      porcelain: unitIdentity.porcelain,
+    }
+    writeLedger(ledgerIdentity)
+    assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }), {
+      reuse: true,
+      reason: 'CI unit coverage identity matches this merge commit',
+    })
+
+    writeLedger({ ...ledgerIdentity, headSha: 'f'.repeat(40) })
+    const wrongHead = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+    assert.equal(wrongHead.reuse, false)
+    assert.match(wrongHead.reason, /does not match this job's head/)
+
+    writeLedger({ ...ledgerIdentity, baseSha: 'f'.repeat(40) })
+    const wrongBase = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+    assert.equal(wrongBase.reuse, false)
+    assert.match(wrongBase.reason, /does not match this job's base/)
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
