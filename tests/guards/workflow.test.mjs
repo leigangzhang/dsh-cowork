@@ -191,6 +191,22 @@ test('AGENTS.md keeps the context budget and the required pointers', () => {
   }
 })
 
+test('directory rule budgets cap .github/AGENTS.md at 120 lines and keep the other files at 600 words', () => {
+  const workflow = JSON.parse(read('tools/workflow.json'))
+  const budgets = workflow.checks.filter((check) => check.kind === 'budget')
+  const github = budgets.find((check) => check.patterns.includes('.github/AGENTS.md'))
+  assert.deepEqual(github.patterns, ['.github/AGENTS.md'])
+  assert.equal(github.maxLines, 120)
+  assert.equal(github.maxWords, undefined)
+  const directory = budgets.find((check) => check.patterns.includes('src/AGENTS.md'))
+  assert.deepEqual(directory.patterns, ['src/AGENTS.md', 'tests/AGENTS.md'])
+  assert.equal(directory.maxWords, 600)
+  assert.equal(directory.maxLines, undefined)
+  const githubRules = read('.github/AGENTS.md')
+  const lines = (githubRules.match(/\n/g) ?? []).length + (githubRules.endsWith('\n') ? 0 : 1)
+  assert.ok(lines <= github.maxLines, `.github/AGENTS.md exceeds ${github.maxLines} lines`)
+})
+
 test('decision templates carry non-empty lifecycle sections', () => {
   const proposed = read('.agents/notes/proposed/TEMPLATE.md')
   const implemented = read('.agents/notes/implemented/TEMPLATE.md')
