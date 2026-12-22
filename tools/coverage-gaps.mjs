@@ -143,7 +143,7 @@ export function coverageContractProblems(cwd = REPO_ROOT) {
   const discovered = sourceFilesIn(cwd)
   const ownership = parsedMap === null
     ? { failures: [], byPath: new Map() }
-    : validateOwnershipMap(parsedMap, discovered)
+    : validateOwnershipMap(parsedMap, discovered, { cwd })
   failures.push(...ownership.failures)
 
   let parsedFloors = null

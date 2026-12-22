@@ -310,6 +310,10 @@ test('the owner map classifies every source file exactly once', () => {
     assert.ok(entry.reason.trim().length > 0)
     assert.ok(entry.exitWhen.trim().length > 0)
   }
+  for (const entry of map.files.filter((candidate) => candidate.lane === 'browser')) {
+    assert.ok(entry.reason.trim().length > 0, `${entry.path} browser entry needs a reason`)
+    assert.equal(entry.note, '.agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md')
+  }
 })
 
 test('the owner map rejects missing, duplicate, unknown, and invalid dev entries', () => {
@@ -331,6 +335,16 @@ test('the owner map rejects missing, duplicate, unknown, and invalid dev entries
     files: [base.files[0], { path: 'src/dev/x.ts', lane: 'dev', reason: 'x' }],
   }, ['src/a.ts', 'src/dev/x.ts'])
   assert.ok(devNoExit.failures.some((failure) => failure.includes('dev entry needs exitWhen')))
+  const blankReason = validateOwnershipMap({
+    version: 1,
+    files: [base.files[0], { path: 'src/b.tsx', lane: 'browser', reason: ' ' }],
+  }, sources)
+  assert.ok(blankReason.failures.some((failure) => failure.includes('reason must be a non-empty string')))
+  const missingNote = validateOwnershipMap({
+    version: 1,
+    files: [base.files[0], { path: 'src/b.tsx', lane: 'browser', reason: 'x', note: 'missing-note.md' }],
+  }, sources)
+  assert.ok(missingNote.failures.some((failure) => failure.includes('note path does not exist')))
 })
 
 test('type-only detection follows type stripping, not a hand-written allowlist', () => {
