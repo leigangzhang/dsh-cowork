@@ -13,6 +13,7 @@ import {
   renderPrGateSummary,
   renderScopeSummary,
   renderStaticSummary,
+  renderUnitFragments,
   renderUnitSummary,
   truncateJobSummary,
   writeJobSummary,
@@ -361,6 +362,79 @@ test('the unit summary accepts an outer title/artifacts and the CLI aggregates f
     assert.match(summary, /^\| fallow health \| passed \|/mu)
     assert.match(summary, /<details><summary>Fallow health report<\/summary>/u)
     assert.match(summary, /^- `unit-coverage`$/mu)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('unit fragments turn failed step outcomes and degraded code-health into non-pass summaries', () => {
+  const missing = renderUnitFragments([], {
+    environment: {
+      UNIT_LANE_OUTCOME: 'failure',
+      CODE_HEALTH_OUTCOME: 'failure',
+      GITHUB_EVENT_NAME: 'pull_request',
+      BASE_SHA: base,
+      HEAD_SHA: head,
+    },
+  })
+  assert.match(missing, /^## Run unit tests with coverage$/mu)
+  assert.match(missing, /^❌ failed —/mu)
+  assert.match(missing, /unit lane step outcome failure; no unit-coverage fragment recorded/u)
+  assert.match(missing, /code-health lane step outcome failure; no fallow-gate fragment recorded/u)
+  assert.match(missing, /code-health lane step outcome failure; no fallow-health fragment recorded/u)
+
+  const degraded = renderUnitFragments([
+    {
+      job: 'unit',
+      unit: {
+        ok: true,
+        testFiles: 1,
+        jobs: 1,
+        durationMs: 10,
+        modules: [],
+        owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] },
+        base,
+        head,
+      },
+    },
+    {
+      job: 'unit',
+      fallowGate: { ok: true, degraded: true, problems: ['code-health: coverage/istanbul/coverage-final.json is missing; downgraded to a warning'] },
+    },
+    {
+      job: 'unit',
+      fallowHealth: { ok: true, decisionLine: '✓ 2 above threshold · maintainability 90', score: '90 A', report: '' },
+    },
+  ], {
+    environment: { CODE_HEALTH_OUTCOME: 'success', GITHUB_EVENT_NAME: 'pull_request', BASE_SHA: base, HEAD_SHA: head },
+  })
+  assert.match(degraded, /^⚠️ degraded — fallow gate: code-health: coverage\/istanbul\/coverage-final\.json is missing; downgraded to a warning$/mu)
+  assert.match(degraded, /^\| fallow-gate \| degraded \| - \|/mu)
+  assert.match(degraded, /^\| fallow health \| passed \| - \|/mu)
+})
+
+test('the unit summary CLI writes a failed summary when a step failed before any fragment', () => {
+  const dir = tempDir()
+  const fragmentDir = join(dir, 'fragments')
+  const summaryPath = join(dir, 'summary.md')
+  try {
+    const result = spawnSync(process.execPath, ['scripts/ci/job-summary.mjs', 'write-unit'], {
+      cwd: join(import.meta.dirname, '..', '..'),
+      env: {
+        ...process.env,
+        DSH_SUMMARY_DIR: fragmentDir,
+        GITHUB_STEP_SUMMARY: summaryPath,
+        GITHUB_EVENT_NAME: 'pull_request',
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        UNIT_LANE_OUTCOME: 'failure',
+        CODE_HEALTH_OUTCOME: 'skipped',
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^❌ failed — unit coverage: unit lane step outcome failure; no unit-coverage fragment recorded$/mu)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

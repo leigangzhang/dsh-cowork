@@ -63,27 +63,68 @@ export function readJobFragments(job, { dir = null, environment = process.env } 
   return fragments
 }
 
-/** Aggregate the unit job's fragments into one summary document. */
+function failureOutcome(value) {
+  return typeof value === 'string' && value !== '' && value !== 'success' && value !== 'skipped' ? value : null
+}
+
+/**
+ * Aggregate the unit job's fragments and step outcomes into one summary.
+ *
+ * A failed/cancelled step without its expected fragment still produces a red
+ * summary naming the step; a `success` code-health step without both fragments
+ * is treated as missing evidence rather than as a pass.
+ */
 export function renderUnitFragments(fragments, { environment = process.env } = {}) {
-  const unit = fragments.find((fragment) => fragment.unit !== undefined)?.unit ?? null
-  const gate = fragments.find((fragment) => fragment.fallowGate !== undefined)?.fallowGate
-  const health = fragments.find((fragment) => fragment.fallowHealth !== undefined)?.fallowHealth
+  let unit = fragments.find((fragment) => fragment.unit !== undefined)?.unit ?? null
+  let gate = fragments.find((fragment) => fragment.fallowGate !== undefined)?.fallowGate
+  let health = fragments.find((fragment) => fragment.fallowHealth !== undefined)?.fallowHealth
+  const unitOutcome = failureOutcome(environment.UNIT_LANE_OUTCOME)
+  if (unit === null) {
+    unit = {
+      ok: false,
+      errors: [unitOutcome === null
+        ? 'no unit coverage summary fragment was recorded'
+        : `unit lane step outcome ${unitOutcome}; no unit-coverage fragment recorded`],
+      owner: null,
+      modules: [],
+    }
+  } else if (unitOutcome !== null) {
+    unit = { ...unit, ok: false, errors: [...(Array.isArray(unit.errors) ? unit.errors : []), `unit lane step outcome ${unitOutcome}`] }
+  }
+  const codeOutcome = failureOutcome(environment.CODE_HEALTH_OUTCOME)
+  if (gate === undefined) {
+    if (codeOutcome !== null) {
+      gate = { ok: false, problems: [`code-health lane step outcome ${codeOutcome}; no fallow-gate fragment recorded`] }
+    } else if (environment.CODE_HEALTH_OUTCOME === 'success') {
+      gate = { ok: false, problems: ['code-health lane succeeded but wrote no fallow-gate fragment'] }
+    }
+  }
+  if (health === undefined) {
+    if (codeOutcome !== null) {
+      health = {
+        ok: false,
+        decisionLine: `code-health lane step outcome ${codeOutcome}; no fallow-health fragment recorded`,
+        score: 'n/a',
+        report: '',
+      }
+    } else if (environment.CODE_HEALTH_OUTCOME === 'success') {
+      health = { ok: false, decisionLine: 'code-health lane succeeded but wrote no fallow-health fragment', score: 'n/a', report: '' }
+    }
+  }
+  if (codeOutcome !== null && gate?.ok !== false && health?.ok !== false) {
+    gate = gate === undefined
+      ? { ok: false, problems: [`code-health lane step outcome ${codeOutcome}`] }
+      : { ...gate, ok: false, problems: [...(gate.problems ?? []), `code-health lane step outcome ${codeOutcome}`] }
+  }
   const codeHealth = {}
   if (gate !== undefined) codeHealth.fallowGate = gate
   if (health !== undefined) codeHealth.fallowHealth = health
-  const codeHealthValue = Object.keys(codeHealth).length > 0 ? codeHealth : null
-  const unitValue = unit ?? {
-    ok: false,
-    errors: [codeHealthValue === null ? 'no unit summary fragments were recorded' : 'no unit coverage summary fragment was recorded'],
-    owner: null,
-    modules: [],
-  }
   return renderUnitSummary({
-    unit: unitValue,
-    codeHealth: codeHealthValue,
+    unit,
+    codeHealth: Object.keys(codeHealth).length > 0 ? codeHealth : null,
     event: environment.GITHUB_EVENT_NAME ?? 'local',
-    base: environment.BASE_SHA ?? unitValue.base ?? null,
-    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? unitValue.head ?? null,
+    base: environment.BASE_SHA ?? unit.base ?? null,
+    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? unit.head ?? null,
   })
 }
 
@@ -241,7 +282,9 @@ function detailsBlock(summary, content) {
 function conclusionOf(parts, fallback) {
   const failed = parts.filter((part) => part.ok === false)
   if (failed.length > 0) return failed.map((part) => `${part.label}: ${part.reason}`).join('; ')
-  return parts.length > 0 ? parts.map((part) => `${part.label}: ${part.reason}`).join('; ') : fallback
+  const degraded = parts.filter((part) => part.degraded === true)
+  const chosen = degraded.length > 0 ? degraded : parts
+  return chosen.length > 0 ? chosen.map((part) => `${part.label}: ${part.reason}`).join('; ') : fallback
 }
 
 /**
@@ -397,6 +440,7 @@ export function formatModuleCoverageTable(rows) {
 export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['unit-coverage'] } = {}) {
   const results = []
   const details = []
+  let degraded = codeHealth?.degraded === true || unit?.degraded === true
   const inputs = [
     { label: 'event', value: event },
     { label: 'base', value: shortSha(base ?? unit?.base ?? codeHealth?.base) },
@@ -422,7 +466,8 @@ export function renderUnitSummary({ unit = null, codeHealth = null, event = 'loc
       : `owner map ${String(owner.files)} files line ${percentage(owner.covered, owner.total)}% (${String(owner.covered)}/${String(owner.total)})`
         + (!ownerOk && owner.failures?.length > 0 ? `; ${String(owner.failures.length)} failure(s): ${owner.failures[0]}` : '')
     results.push({ check: 'owner map', result: ownerOk ? 'passed' : 'failed', time: '-', reason: ownerReason })
-    parts.push({ ok: unitOk && ownerOk, label: 'unit coverage', reason: unitOk && ownerOk ? `${String(unit.testFiles ?? 0)} test files, owner map ${owner ? percentage(owner.covered, owner.total) : '?'}%` : ownerReason })
+    const unitFailureReason = (unit.errors ?? []).join('; ') || ownerReason
+    parts.push({ ok: unitOk && ownerOk, label: 'unit coverage', reason: unitOk && ownerOk ? `${String(unit.testFiles ?? 0)} test files, owner map ${owner ? percentage(owner.covered, owner.total) : '?'}%` : unitFailureReason })
     if (Array.isArray(unit.modules) && unit.modules.length > 0) {
       const detail = detailsBlock('Coverage by src module', formatModuleCoverageTable(unit.modules))
       if (detail !== null) details.push(detail)
@@ -431,28 +476,34 @@ export function renderUnitSummary({ unit = null, codeHealth = null, event = 'loc
   if (codeHealth?.fallowGate !== undefined) {
     const gate = codeHealth.fallowGate
     const ok = gate.ok !== false
-    const reason = ok
-      ? `${String(gate.introduced ?? 0)} introduced (${String(gate.exempted ?? 0)} tool-declared warnings), ${String(gate.worsened ?? 0)} worsened`
-      : (gate.problems?.join('; ') || 'fallow gate failed')
-    results.push({ check: 'fallow-gate', result: ok ? 'passed' : 'failed', time: '-', reason })
-    parts.push({ ok, label: 'fallow gate', reason })
+    const gateDegraded = gate.degraded === true
+    const reason = gateDegraded
+      ? (gate.problems?.join('; ') || 'code-health degraded')
+      : ok
+        ? `${String(gate.introduced ?? 0)} introduced (${String(gate.exempted ?? 0)} tool-declared warnings), ${String(gate.worsened ?? 0)} worsened`
+        : (gate.problems?.join('; ') || 'fallow gate failed')
+    if (gateDegraded) degraded = true
+    results.push({ check: 'fallow-gate', result: !ok ? 'failed' : gateDegraded ? 'degraded' : 'passed', time: '-', reason })
+    parts.push({ ok, degraded: gateDegraded, label: 'fallow gate', reason })
   }
   if (codeHealth?.fallowHealth !== undefined) {
     const health = codeHealth.fallowHealth
     const ok = health.ok !== false
+    const healthDegraded = health.degraded === true
     const reason = `${health.decisionLine ?? 'health verdict unavailable'}${health.score !== undefined ? `; health score ${String(health.score)}` : ''}`
-    results.push({ check: 'fallow health', result: ok ? 'passed' : 'failed', time: '-', reason })
+    if (healthDegraded) degraded = true
+    results.push({ check: 'fallow health', result: !ok ? 'failed' : healthDegraded ? 'degraded' : 'passed', time: '-', reason })
     if (health.report !== undefined && health.report !== '') {
       const detail = detailsBlock('Fallow health report', health.report)
       if (detail !== null) details.push(detail)
     }
-    parts.push({ ok, label: 'fallow health', reason })
+    parts.push({ ok, degraded: healthDegraded, label: 'fallow health', reason })
   }
   const failed = results.some((row) => row.result === 'failed')
-  const degraded = !failed && codeHealth?.degraded === true
+  const anyDegraded = !failed && (degraded || results.some((row) => row.result === 'degraded'))
   return renderJobSummary({
     title,
-    status: failed ? 'failed' : degraded ? 'degraded' : 'passed',
+    status: failed ? 'failed' : anyDegraded ? 'degraded' : 'passed',
     conclusion: conclusionOf(parts, 'no unit or code-health results recorded'),
     inputs,
     results,

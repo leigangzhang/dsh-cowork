@@ -286,7 +286,14 @@ function writeFallowGateSummary({ report, options, problems, introduced = [], ex
 
 function main() {
   const options = parseOptions(process.argv.slice(2))
-  const report = readReport(options.audit)
+  let report
+  try {
+    report = readReport(options.audit)
+  } catch (error) {
+    const message = messageOf(error)
+    writeFallowGateSummary({ report: null, options, problems: [message], introduced: [], exempted: 0 })
+    throw error
+  }
   const problems = fallowGateProblems(report, {
     expectBase: options['expect-base'],
     expectHead: options['expect-head'],

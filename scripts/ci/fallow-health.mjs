@@ -204,9 +204,27 @@ function readSummaryMarkdown({ spawn, entry, cwd, invocation }) {
   return run.stdout.trim()
 }
 
-function failSummary(jsonRun, stderr) {
+function recordFallowHealth({ fallowHealth, invocation, environment, writeFile }) {
+  if (writeSummaryFragment('fallow-health', { job: 'unit', fallowHealth }, { environment })) return
+  if (environment.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+  writeJobSummary(renderUnitSummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: environment.BASE_SHA ?? null,
+    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
+    codeHealth: { fallowHealth },
+  }), { environment, path: invocation.summaryPath, writeFile })
+}
+
+function failSummary(jsonRun, stderr, context) {
   writeStderrIf(stderr, jsonRun.stderr)
-  stderr('fallow-health: fallow did not print JSON\n')
+  const message = 'fallow-health: fallow did not print JSON'
+  stderr(`${message}\n`)
+  recordFallowHealth({
+    fallowHealth: { ok: false, decisionLine: message, score: 'n/a', report: '' },
+    invocation: context.invocation,
+    environment: context.environment,
+    writeFile: context.writeFile,
+  })
   return jsonRun.status === 0 ? 1 : jsonRun.status
 }
 
@@ -226,32 +244,34 @@ function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, environ
     'fallow health',
   )
   const report = parseHealthJson(jsonRun)
-  if (report === null) return failSummary(jsonRun, stderr)
+  if (report === null) return failSummary(jsonRun, stderr, { invocation, environment, writeFile })
   if (report.error === true) {
-    stderr(`fallow-health: ${field(report.message, 'fallow failed')}\n`)
-    return jsonRun.status
+    const message = `fallow-health: ${field(report.message, 'fallow failed')}`
+    stderr(`${message}\n`)
+    recordFallowHealth({
+      fallowHealth: { ok: false, decisionLine: message, score: 'n/a', report: '' },
+      invocation,
+      environment,
+      writeFile,
+    })
+    return jsonRun.status === 0 ? 1 : jsonRun.status
   }
   const findings = readFindings(report)
   writeStderrIf(stderr, jsonRun.stderr)
   const ok = jsonRun.status === 0 && !healthFailed(report, findings)
   stdout(`${formatHealthLog(report, { baselinePath: baselineFromArgs(invocation.args) })}\n`)
   const fullReport = readSummaryMarkdown({ spawn, entry, cwd, invocation })
-  const fallowHealth = {
-    ok,
-    decisionLine: decisionLine(report, findings),
-    score: healthScoreText(report),
-    report: fullReport,
-  }
-  if (!writeSummaryFragment('fallow-health', { job: 'unit', fallowHealth }, { environment })) {
-    if (environment.DSH_JOB_SUMMARY_EXTERNAL !== '1') {
-      writeJobSummary(renderUnitSummary({
-        event: environment.GITHUB_EVENT_NAME ?? 'local',
-        base: environment.BASE_SHA ?? null,
-        head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
-        codeHealth: { fallowHealth },
-      }), { environment, path: invocation.summaryPath, writeFile })
-    }
-  }
+  recordFallowHealth({
+    fallowHealth: {
+      ok,
+      decisionLine: decisionLine(report, findings),
+      score: healthScoreText(report),
+      report: fullReport,
+    },
+    invocation,
+    environment,
+    writeFile,
+  })
   return ok ? jsonRun.status : Math.max(jsonRun.status, 1)
 }
 

@@ -505,6 +505,35 @@ test('the publisher stages the result, command ledger, and gap report and publis
   }
 })
 
+test('the publisher fails the heavy result and summary when a heavy workflow step failed', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-step-'))
+  const requests = []
+  let server
+  try {
+    const fixture = await createPublisherFixture(project)
+    Object.assign(prFixture, fixture)
+    const started = await startServer(makeHandler({ fixture, requests, mainSha: fixture.baseSha }))
+    server = started.server
+    const summaryPath = join(project, 'summary.md')
+    const result = await runPublisher({
+      GITHUB_API_URL: started.baseUrl,
+      HEAVY_LANE_OUTCOME: 'failure',
+      GITHUB_STEP_SUMMARY: summaryPath,
+    })
+    assert.equal(result.code, 0, result.stderr)
+    const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
+    assert.equal(body.result, 'fail')
+    assert.match(body.reasons.join('\n'), /run heavy lane step outcome failure/)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^❌ failed — heavy result fail: .*run heavy lane step outcome failure/mu)
+    assert.match(summary, /^\| heavy-result \| fail \| - \| .*run heavy lane step outcome failure/mu)
+  } finally {
+    if (server !== undefined) await stopServer(server)
+    Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
 test('the publisher writes a failure result for a dirty tree and makes no status request', async () => {
   const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-dirty-'))
   const requests = []

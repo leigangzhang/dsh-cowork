@@ -483,3 +483,82 @@ test('fallow health ignores an unenforced gate failure, keeps exit and summary c
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('code-health writes degraded and exception fragments for the unit summary aggregator', () => {
+  const report = localFixture(measuredAudit())
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-code-health-fragment-'))
+  try {
+    const env = {
+      ...process.env,
+      DSH_SUMMARY_DIR: join(dir, 'fragments'),
+      GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
+      GITHUB_EVENT_NAME: 'pull_request',
+      BASE_SHA: base,
+      HEAD_SHA: head,
+    }
+    const degraded = spawnSync(process.execPath, [
+      'tools/gates/cli.mjs', 'code-health',
+      '--audit', report.auditPath,
+      '--coverage', join(report.directory, 'absent.json'),
+    ], { cwd: root, env, encoding: 'utf8' })
+    assert.equal(degraded.status, 0, degraded.stderr)
+    const gateFragment = JSON.parse(readFileSync(join(dir, 'fragments', 'fallow-gate.json'), 'utf8'))
+    assert.equal(gateFragment.job, 'unit')
+    assert.equal(gateFragment.fallowGate.ok, true)
+    assert.equal(gateFragment.fallowGate.degraded, true)
+    assert.match(gateFragment.fallowGate.problems[0], /is missing; local complexity judgement is downgraded/u)
+
+    const thrown = spawnSync(process.execPath, [
+      'tools/gates/cli.mjs', 'code-health',
+      '--audit', join(dir, 'missing-audit.json'),
+      '--coverage', report.coveragePath,
+    ], { cwd: root, env, encoding: 'utf8' })
+    assert.equal(thrown.status, 1)
+    assert.match(thrown.stderr, /gates: code-health:/u)
+    const failureFragment = JSON.parse(readFileSync(join(dir, 'fragments', 'fallow-gate.json'), 'utf8'))
+    assert.equal(failureFragment.fallowGate.ok, false)
+    assert.match(failureFragment.fallowGate.problems[0], /gates: code-health:/u)
+  } finally {
+    report.cleanup()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('fallow-health writes a failure fragment when fallow prints invalid JSON or an error object', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-fallow-health-fragment-'))
+  try {
+    const environment = {
+      GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
+      DSH_SUMMARY_DIR: join(dir, 'fragments'),
+      GITHUB_EVENT_NAME: 'pull_request',
+      BASE_SHA: base,
+      HEAD_SHA: head,
+    }
+    const invalid = runFallowHealth({
+      args: ['--baseline', 'b.json'],
+      environment,
+      spawn: () => ({ status: 1, stdout: 'not-json', stderr: 'parse warning\n' }),
+      stdout: () => {},
+      stderr: () => {},
+    })
+    assert.equal(invalid, 1)
+    const fragment = JSON.parse(readFileSync(join(dir, 'fragments', 'fallow-health.json'), 'utf8'))
+    assert.equal(fragment.job, 'unit')
+    assert.equal(fragment.fallowHealth.ok, false)
+    assert.match(fragment.fallowHealth.decisionLine, /fallow did not print JSON/u)
+
+    const errored = runFallowHealth({
+      args: ['--baseline', 'b.json'],
+      environment,
+      spawn: () => ({ status: 1, stdout: JSON.stringify({ error: true, message: 'bad config' }), stderr: '' }),
+      stdout: () => {},
+      stderr: () => {},
+    })
+    assert.equal(errored, 1)
+    const errorFragment = JSON.parse(readFileSync(join(dir, 'fragments', 'fallow-health.json'), 'utf8'))
+    assert.equal(errorFragment.fallowHealth.ok, false)
+    assert.match(errorFragment.fallowHealth.decisionLine, /fallow-health: bad config/u)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

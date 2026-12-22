@@ -194,6 +194,34 @@ export function mergeCommandResults(exits, specs = HEAVY_COMMANDS) {
   }))
 }
 
+const PIPELINE_OUTCOMES = Object.freeze([
+  ['PREPARE_RUNNER_OUTCOME', 'prepare runner'],
+  ['INSTALL_DEPS_OUTCOME', 'install dependencies'],
+  ['PREPARE_VISUAL_OUTCOME', 'prepare visual baselines'],
+  ['PRE_IDENTITY_OUTCOME', 'prepare pre-run identity'],
+  ['DOWNLOAD_UNIT_OUTCOME', 'download unit-coverage'],
+  ['PREPARE_UNIT_OUTCOME', 'prepare unit coverage reuse'],
+  ['UNIT_LANE_OUTCOME', 'run unit lane'],
+  ['HEAVY_LANE_OUTCOME', 'run heavy lane'],
+])
+
+/**
+ * Turn failed/cancelled heavy workflow step outcomes into heavy-result reasons.
+ *
+ * @param {Record<string, string|undefined>} [environment] Workflow step outcomes.
+ * @returns {string[]} One reason per failed or cancelled step.
+ */
+export function heavyPipelineReasons(environment = process.env) {
+  const reasons = []
+  for (const [key, label] of PIPELINE_OUTCOMES) {
+    const outcome = environment[key]
+    if (typeof outcome === 'string' && outcome !== '' && outcome !== 'success' && outcome !== 'skipped') {
+      reasons.push(`${label} step outcome ${outcome}`)
+    }
+  }
+  return reasons
+}
+
 function porcelainSummary(porcelain) {
   if (!Array.isArray(porcelain) || porcelain.length === 0) return ''
   return porcelain.slice(0, 3).join('; ')
@@ -443,7 +471,11 @@ async function publishFromGit(config) {
     commands,
     baseIsAncestor,
   })
-  const result = buildHeavyResult({ artifact, currentMain, commands, decision, baseIsAncestor, coverageGaps, unitCoverage })
+  const pipelineReasons = heavyPipelineReasons()
+  const finalDecision = pipelineReasons.length > 0
+    ? { pass: false, reasons: [...decision.reasons, ...pipelineReasons] }
+    : decision
+  const result = buildHeavyResult({ artifact, currentMain, commands, decision: finalDecision, baseIsAncestor, coverageGaps, unitCoverage })
   writeHeavyResult(config.resultPath, result)
   stageHeavyResultFiles({
     resultPath: config.resultPath,

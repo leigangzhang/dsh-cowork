@@ -145,6 +145,7 @@ jobs:
         run: npm ci
 
       - name: Run unit lane
+        id: unit_lane
         env:
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
           HEAD_SHA: ${{ github.sha }}
@@ -156,6 +157,7 @@ jobs:
       # fallow:health compares against it without --coverage while the audit gate
       # above uses the measured Istanbul report.
       - name: Run code-health lane
+        id: code_health
         if: ${{ (vars.CODE_HEALTH || 'on') == 'on' }}
         env:
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
@@ -180,7 +182,7 @@ jobs:
             coverage/unit.lcov
             coverage/unit.json
             coverage/istanbul/coverage-final.json
-            .dsh-cowork/gates/**
+            .dsh-cowork/gates/*.json
           if-no-files-found: error
           retention-days: 14
 
@@ -190,6 +192,8 @@ jobs:
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
           HEAD_SHA: ${{ github.sha }}
           DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary
+          UNIT_LANE_OUTCOME: ${{ steps.unit_lane.outcome }}
+          CODE_HEALTH_OUTCOME: ${{ steps.code_health.outcome }}
         run: node scripts/ci/job-summary.mjs write-unit
 
   # Heavy runs only on the self-hosted runner for same-repository PRs; scope
@@ -236,11 +240,13 @@ jobs:
       # default branch for temporary test repos, and truncates the
       # command-results file so a previous run's rows cannot be published.
       - name: Prepare runner
+        id: prepare_runner
         env:
           HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
         run: node scripts/ci/heavy-prepare.mjs
 
       - name: Install dependencies
+        id: install_deps
         run: |
           npm ci --prefer-offline --no-audit --no-fund
           npx playwright install chromium
@@ -249,15 +255,18 @@ jobs:
       # origin cannot contain them; mirror them from the persistent host checkout
       # or fail before the visual lane silently skips comparisons.
       - name: Prepare visual baselines
+        id: visual_baselines
         run: node scripts/ci/heavy-visual-baselines.mjs
 
       # Capture the clean checkout identity before install or tests can touch the
       # workspace; publish-heavy compares it with the post-run identity and
       # rejects a shifted head or dirty tree.
       - name: Prepare pre-run identity
+        id: pre_identity
         run: node scripts/review/gate-artifact.mjs --base "$BASE_SHA" --head "$HEAD_SHA" > "$RUNNER_TEMP/heavy-artifact.before.json"
 
       - name: Download unit-coverage
+        id: download_unit
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unit-coverage
@@ -277,12 +286,14 @@ jobs:
       # step has already copied the coverage files into the workspace and set
       # steps.unit.outputs.reuse=true.
       - name: Run unit lane
+        id: unit_lane
         if: steps.unit.outputs.reuse == 'false'
         env:
           DSH_JOB_SUMMARY_EXTERNAL: "1"
         run: npm run gates -- unit --base "$BASE_SHA"
 
       - name: Run heavy lane
+        id: heavy_lane
         env:
           DSH_HOST_SMOKE_STRICT: "1"
           DSH_E2E_STRICT: "1"
@@ -306,6 +317,14 @@ jobs:
           HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
           HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
           HEAVY_RESULT_PATH: ${{ github.workspace }}/heavy-result/heavy-result.json
+          PREPARE_RUNNER_OUTCOME: ${{ steps.prepare_runner.outcome }}
+          INSTALL_DEPS_OUTCOME: ${{ steps.install_deps.outcome }}
+          PREPARE_VISUAL_OUTCOME: ${{ steps.visual_baselines.outcome }}
+          PRE_IDENTITY_OUTCOME: ${{ steps.pre_identity.outcome }}
+          DOWNLOAD_UNIT_OUTCOME: ${{ steps.download_unit.outcome }}
+          PREPARE_UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          UNIT_LANE_OUTCOME: ${{ steps.unit_lane.outcome }}
+          HEAVY_LANE_OUTCOME: ${{ steps.heavy_lane.outcome }}
         run: node scripts/ci/publish-heavy.mjs
 
       # Upload the staged result directory and gate ledgers even on failure so
@@ -319,7 +338,7 @@ jobs:
           name: heavy-result
           path: |
             heavy-result/
-            .dsh-cowork/gates/**
+            .dsh-cowork/gates/*.json
           if-no-files-found: error
           retention-days: 14
 
