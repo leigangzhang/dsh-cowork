@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATES, MODES } from '../../tools/gates/graph.mjs'
 import { resolveAuditInvocation } from '../../scripts/ci/fallow-audit.mjs'
+import { formatHealthLog, resolveHealthInvocation, runFallowHealth } from '../../scripts/ci/fallow-health.mjs'
 
 /**
  * The `code-health` lane and its two consumers.
@@ -208,6 +209,11 @@ test('the local fallow:audit wrapper mirrors the hosted coverage inputs', () => 
 
   const scripts = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).scripts
   assert.equal(scripts['fallow:audit'], 'node scripts/ci/fallow-audit.mjs', 'the npm script must route through the wrapper')
+  assert.equal(
+    scripts['fallow:health'],
+    'node scripts/ci/fallow-health.mjs --baseline tools/fallow-health-baseline.json',
+    'fallow:health must route through the concise output wrapper',
+  )
 })
 
 test('the workflow surface names the code-health lane and its policy files', () => {
@@ -215,7 +221,161 @@ test('the workflow surface names the code-health lane and its policy files', () 
   const surface = workflow.surfaces.find((entry) => entry.name === 'code-health')
   assert.ok(surface, 'tools/workflow.json is missing the code-health surface')
   assert.ok(surface.evidence.includes('gates:pr/code-health'), 'the surface must name the pr lane')
-  for (const path of ['scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs', '.fallowrc.jsonc']) {
+  for (const path of ['scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-health.mjs', 'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs', '.fallowrc.jsonc']) {
     assert.ok(surface.patterns.includes(path), `the code-health surface must own ${path}`)
+  }
+})
+
+/** A compact health report fixture with optional failing findings. */
+function healthReport({ findings = [], remaining = findings.length, score = 91.5 } = {}) {
+  return {
+    kind: 'health',
+    elapsed_ms: 130,
+    findings,
+    summary: {
+      functions_above_threshold: 178,
+      functions_analyzed: 24647,
+      average_maintainability: 90.6,
+      baseline_staleness: {
+        baseline_entries: 229,
+        matched_entries: 226,
+        stale_entries: 3,
+        current_findings: 178,
+        remaining_findings: remaining,
+      },
+    },
+    health_score: {
+      score,
+      grade: 'A',
+      penalties: { unit_size: 5.2, coupling: 2.4, hotspots: 0.9, dead_files: 0 },
+    },
+    gate_outcomes: {
+      'health-findings': { status: remaining > 0 ? 'fail' : 'pass', enforced: true },
+    },
+  }
+}
+
+function healthFinding(overrides = {}) {
+  return {
+    path: 'src/a.ts',
+    name: 'a',
+    line: 3,
+    severity: 'high',
+    effective_severity: 'error',
+    cyclomatic: 12,
+    cognitive: 9,
+    line_count: 30,
+    crap: 43.1,
+    exceeded: 'crap',
+    coverage_tier: 'partial',
+    coverage_source: 'estimated',
+    ...overrides,
+  }
+}
+
+test('fallow health resolves native terminal output and concise summary mode', () => {
+  assert.deepEqual(resolveHealthInvocation({ args: ['--baseline', 'b.json'], environment: {} }), {
+    mode: 'terminal',
+    args: ['--baseline', 'b.json'],
+    jsonArgs: null,
+    markdownArgs: null,
+    summaryPath: null,
+  })
+  const summary = resolveHealthInvocation({
+    args: ['--baseline', 'b.json'],
+    environment: { GITHUB_STEP_SUMMARY: '/tmp/summary.md' },
+  })
+  assert.equal(summary.mode, 'summary')
+  assert.deepEqual(summary.jsonArgs, ['--baseline', 'b.json', '--format', 'json', '--quiet'])
+  assert.deepEqual(summary.markdownArgs, ['--baseline', 'b.json', '--format', 'markdown', '--quiet'])
+  assert.equal(summary.summaryPath, '/tmp/summary.md')
+})
+
+test('concise health log keeps score, baseline, decision, and every failing finding', () => {
+  const clean = formatHealthLog(healthReport(), { baselinePath: 'tools/fallow-health-baseline.json' })
+  assert.match(clean, /^● Health score: 92 A$/mu)
+  assert.match(clean, /^  Deductions: unit size -5\.2 · coupling -2\.4 · hotspots -0\.9$/mu)
+  assert.match(clean, /^Baseline comparison \(tools\/fallow-health-baseline\.json\): 229 entries, 226 matched, 3 stale, 178 current findings, 0 remaining$/mu)
+  assert.match(clean, /^✓ 178 above threshold · 24647 analyzed · maintainability 90\.6 \(0\.13s\)$/mu)
+  assert.doesNotMatch(clean, /File health scores|Refactoring targets|Findings \(/u)
+
+  const failed = formatHealthLog(healthReport({
+    findings: [healthFinding(), healthFinding({ path: 'src/b.ts', name: 'b', line: 9 })],
+    remaining: 2,
+  }), { baselinePath: 'b.json' })
+  assert.match(failed, /^✗ 178 above threshold/mu)
+  assert.match(failed, /^Findings \(2\):$/mu)
+  assert.ok(failed.includes('src/a.ts:3 a [high/error]'))
+  assert.ok(failed.includes('src/b.ts:9 b [high/error]'))
+  assert.ok(failed.includes('CRAP=43.1'))
+  assert.ok(failed.includes('coverage=partial/estimated'))
+})
+
+test('fallow health wrapper keeps fallow exit codes and writes the full summary only in CI mode', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-fallow-health-'))
+  const summaryPath = join(dir, 'summary.md')
+  try {
+    const calls = []
+    const spawn = (command, args) => {
+      calls.push(args)
+      if (args.includes('--format') && args.includes('json')) {
+        return { status: 1, stdout: JSON.stringify(healthReport({ findings: [healthFinding()], remaining: 1 })), stderr: '' }
+      }
+      return { status: 1, stdout: '## Health Score: 92 (A)\n\n### File Health Scores\n', stderr: '' }
+    }
+    const stdout = []
+    const status = runFallowHealth({
+      args: ['--baseline', 'b.json'],
+      environment: { GITHUB_STEP_SUMMARY: summaryPath },
+      spawn,
+      appendFile: writeFileSync,
+      stdout: (text) => stdout.push(text),
+      stderr: () => {},
+    })
+    assert.equal(status, 1, 'wrapper must return fallow exit code 1')
+    assert.match(stdout.join(''), /✗ 178 above threshold/u)
+    assert.match(stdout.join(''), /Findings \(1\)/u)
+    assert.equal(calls.length, 2)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^## Health Score: 92 \(A\)$/mu)
+    assert.match(summary, /^### File Health Scores$/mu)
+
+    const localStatus = runFallowHealth({
+      args: ['--baseline', 'b.json'],
+      environment: {},
+      spawn: (command, args, options) => {
+        assert.equal(options.stdio, 'inherit')
+        return { status: 7, stdout: '', stderr: '' }
+      },
+    })
+    assert.equal(localStatus, 7, 'terminal mode must pass the native status through')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the fallow health CLI wrapper fails when fallow fails', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-fallow-health-cli-'))
+  const summaryPath = join(dir, 'summary.md')
+  const baselinePath = join(dir, 'baseline.json')
+  try {
+    writeFileSync(baselinePath, JSON.stringify({ kind: 'health', finding_counts: {} }))
+    const result = spawnSync(
+      process.execPath,
+      ['scripts/ci/fallow-health.mjs', '--baseline', baselinePath],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, GITHUB_STEP_SUMMARY: summaryPath },
+      },
+    )
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stdout, /^✗ \d+ above threshold/mu)
+    assert.match(result.stdout, /^Findings \(\d+\):$/mu)
+    assert.ok(result.stdout.includes('src/'), 'failing findings must be printed in full')
+    assert.match(readFileSync(summaryPath, 'utf8'), /^## Health Score:/mu)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

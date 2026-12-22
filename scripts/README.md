@@ -18,6 +18,7 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [ci/base-recheck.mjs](ci/base-recheck.mjs) | Removes and re-adds one label on every open non-draft PR after main advances. | `ci.yml` job `base-recheck` |
 | [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths and decides the heavy scope outputs. | `ci.yml` job `scope` |
 | [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
+| [ci/fallow-health.mjs](ci/fallow-health.mjs) | Concise `fallow:health` log plus full Markdown report in `GITHUB_STEP_SUMMARY`. | `npm run fallow:health` |
 | [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `unit` (code-health step) |
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
 | [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |

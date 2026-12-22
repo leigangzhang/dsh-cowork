@@ -72,7 +72,7 @@
     "check:clean": "node scripts/evidence/clean-check.mjs",
     "gates": "node tools/gates/cli.mjs",
     "fallow:audit": "node scripts/ci/fallow-audit.mjs",
-    "fallow:health": "fallow health --baseline tools/fallow-health-baseline.json",
+    "fallow:health": "node scripts/ci/fallow-health.mjs --baseline tools/fallow-health-baseline.json",
     "fallow:report": "node scripts/ci/fallow-report.mjs",
     "change-scope": "node scripts/review/change-scope.mjs",
     "hooks:install": "node scripts/dev/hooks-install.mjs",
