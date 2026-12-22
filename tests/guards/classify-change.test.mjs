@@ -192,6 +192,7 @@ test('scope decisions include a reason for every branch', () => {
     [{ heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
     [{ heavyLabel: 'true', sameRepo: 'false' }, 'required', 'heavy label present', false, 'fork pull request'],
     [{ sameRepo: 'false' }, 'required', 'code paths changed', false, 'fork pull request'],
+    [{ sameRepo: undefined }, 'required', 'code paths changed', false, 'not a pull request run (SAME_REPO unset)'],
     [{ heavyAuto: 'false' }, 'required', 'code paths changed', false, 'HEAVY_AUTO=false'],
     [{ heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO unset'],
     [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not agent/**'],

@@ -123,6 +123,7 @@ function autoLabel(value) {
 
 function heavyRunBlockReason(input, heavy) {
   if (heavy !== 'required') return 'heavy is not required'
+  if (input.sameRepo === undefined || input.sameRepo === '') return 'not a pull request run (SAME_REPO unset)'
   if (!isTrue(input.sameRepo)) return 'fork pull request'
   return null
 }
@@ -325,7 +326,7 @@ function heavyInputFor(result, options, env) {
     docsOnly: result.docsOnly,
     coreOnly: result.coreOnly,
     headRef: flagOr(options.flags.headRef, env, 'HEAD_REF', ''),
-    sameRepo: flagOr(options.flags.sameRepo, env, 'SAME_REPO', 'false'),
+    sameRepo: flagOr(options.flags.sameRepo, env, 'SAME_REPO', undefined),
     heavyAuto: flagOr(options.flags.heavyAuto, env, 'HEAVY_AUTO', ''),
     heavyLabel: flagOr(options.flags.heavyLabel, env, 'HEAVY_LABEL', 'false'),
   }
