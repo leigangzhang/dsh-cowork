@@ -201,7 +201,7 @@ test('if conditions prefer == and allow != only with a comment exception', () =>
 test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
   function assertScripts(source) {
     const scope = jobSection(source, 'scope')
-    assert.match(scope, /run: \|\n(?:[\s\S]*?)node scripts\/ci\/classify-change\.mjs --base "\$base" --github-output/)
+    assert.match(scope, /run: \|\n(?:[\s\S]*?)node scripts\/ci\/classify-change\.mjs --base "\$base" --head "\$head" --github-output/)
     for (const env of [
       'EVENT_NAME: ${{ github.event_name }}',
       'HEAD_REF: ${{ github.head_ref }}',
@@ -243,7 +243,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     'reintroducing the inline pr-gate shell rule must turn the guard red',
   )
   assert.throws(
-    () => assertScripts(workflow.replace('classify-change.mjs --base "$base" --github-output', 'classify-change.mjs --base "$base"')),
+    () => assertScripts(workflow.replace('classify-change.mjs --base "$base" --head "$head" --github-output', 'classify-change.mjs --base "$base" --head "$head"')),
     /classify-change/u,
   )
 })

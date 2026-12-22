@@ -79,7 +79,7 @@ jobs:
           head="$(git rev-parse HEAD^2)"
           echo "base_sha=$base" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head" >> "$GITHUB_OUTPUT"
-          node scripts/ci/classify-change.mjs --base "$base" --github-output
+          node scripts/ci/classify-change.mjs --base "$base" --head "$head" --github-output
 
   # Static has no scope dependency so cheap repository checks still report when
   # scope fails or a lane is skipped.

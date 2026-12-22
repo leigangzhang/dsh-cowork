@@ -27,6 +27,8 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
+const PREVIEW_PATH_LIMIT = 10
+
 /**
  * Return whether one repository-relative path belongs to the docs-only lane.
  *
@@ -95,8 +97,52 @@ function autoEnabled(value) {
   return String(value ?? '').trim().toLowerCase() !== 'false'
 }
 
+/** A human-readable plural word for a path count. */
+function pathsLabel(count) {
+  return `${String(count)} ${count === 1 ? 'path' : 'paths'}`
+}
+
+function heavySkipReason(input, heavyLabel) {
+  if (input.eventName !== 'pull_request') return 'event is not pull_request'
+  if (input.docsOnly === true) return 'docs-only change'
+  if (input.coreOnly === true && !heavyLabel) return 'core-only change without heavy label'
+  return null
+}
+
+function heavyDetail(input, heavyLabel) {
+  const skip = heavySkipReason(input, heavyLabel)
+  if (skip !== null) return { heavy: 'skip', reason: skip }
+  if (heavyLabel) return { heavy: 'required', reason: 'heavy label present' }
+  return { heavy: 'required', reason: 'code paths changed' }
+}
+
+function autoLabel(value) {
+  const text = String(value ?? '').trim()
+  return text === '' ? 'HEAVY_AUTO unset' : `HEAVY_AUTO=${text}`
+}
+
+function heavyRunBlockReason(input, heavy) {
+  if (heavy !== 'required') return 'heavy is not required'
+  if (!isTrue(input.sameRepo)) return 'fork pull request'
+  return null
+}
+
+function autoBranchBlockReason(input, heavyLabel) {
+  if (heavyLabel) return null
+  if (!autoEnabled(input.heavyAuto)) return 'HEAVY_AUTO=false'
+  if (!String(input.headRef ?? '').startsWith('agent/')) return 'head branch is not agent/**'
+  return null
+}
+
+function heavyRunDetail(input, heavy, heavyLabel) {
+  const blocked = heavyRunBlockReason(input, heavy) ?? autoBranchBlockReason(input, heavyLabel)
+  if (blocked !== null) return { heavyRun: false, reason: blocked }
+  if (heavyLabel) return { heavyRun: true, reason: 'heavy label present' }
+  return { heavyRun: true, reason: `same repo, agent/** branch, ${autoLabel(input.heavyAuto)}` }
+}
+
 /**
- * Decide the scope-owned heavy outputs for one event.
+ * Explain the scope-owned heavy outputs for one event.
  *
  * `eventName` is the GitHub event name. Only `pull_request` can require a heavy
  * run; a `push` (base recheck) always skips it. `heavy` is `required` or `skip`;
@@ -107,28 +153,38 @@ function autoEnabled(value) {
  * @param {{ eventName?: string, docsOnly?: boolean, coreOnly?: boolean,
  *   headRef?: string, sameRepo?: boolean | string, heavyAuto?: boolean | string,
  *   heavyLabel?: boolean | string }} input Event, classification, and PR facts.
- * @returns {{ heavy: 'required' | 'skip', heavyRun: boolean }} Scope decision.
+ * @returns {{ heavy: 'required' | 'skip', heavyRun: boolean,
+ *   heavyReason: string, heavyRunReason: string }} Decision and reasons.
  */
-function requiresHeavy(input, heavyLabel) {
-  if (input.eventName !== 'pull_request') return false
-  if (input.docsOnly === true) return false
-  if (input.coreOnly === true && !heavyLabel) return false
-  return true
-}
-
-function autoRuns(input) {
-  return autoEnabled(input.heavyAuto) && String(input.headRef ?? '').startsWith('agent/')
-}
-
-function shouldRunHeavy(input, heavyLabel) {
-  if (!isTrue(input.sameRepo)) return false
-  return heavyLabel || autoRuns(input)
+export function explainHeavy(input) {
+  const heavyLabel = isTrue(input.heavyLabel)
+  const heavy = heavyDetail(input, heavyLabel)
+  const heavyRun = heavyRunDetail(input, heavy.heavy, heavyLabel)
+  return {
+    heavy: heavy.heavy,
+    heavyRun: heavyRun.heavyRun,
+    heavyReason: heavy.reason,
+    heavyRunReason: heavyRun.reason,
+  }
 }
 
 export function decideHeavy(input) {
-  const heavyLabel = isTrue(input.heavyLabel)
-  const heavy = requiresHeavy(input, heavyLabel) ? 'required' : 'skip'
-  return { heavy, heavyRun: heavy === 'required' && shouldRunHeavy(input, heavyLabel) }
+  const { heavy, heavyRun } = explainHeavy(input)
+  return { heavy, heavyRun }
+}
+
+function gitOutput(cwd, args, label) {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  if (result.error !== undefined) throw result.error
+  if (result.status !== 0) {
+    const detail = String(result.stderr ?? '').trim() || `git exited with status ${String(result.status)}`
+    throw new Error(`${label}: ${detail}`)
+  }
+  return result.stdout
 }
 
 /**
@@ -139,17 +195,80 @@ export function decideHeavy(input) {
  * @throws {Error} When git exits non-zero or cannot be started.
  */
 export function changedPaths({ base, head = 'HEAD', cwd = process.cwd() }) {
-  const result = spawnSync('git', ['diff', '--name-only', `${base}...${head}`], {
+  const output = gitOutput(
     cwd,
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
-  })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    const detail = String(result.stderr ?? '').trim() || `git exited with status ${String(result.status)}`
-    throw new Error(`git diff --name-only ${base}...${head}: ${detail}`)
+    ['diff', '--name-only', `${base}...${head}`],
+    `git diff --name-only ${base}...${head}`,
+  )
+  return output.split('\n').filter((path) => path !== '')
+}
+
+function resolveCommit(ref, cwd) {
+  const label = `git rev-parse --verify ${ref}^{commit}`
+  return gitOutput(cwd, ['rev-parse', '--verify', `${ref}^{commit}`], label).trim()
+}
+
+function docsOnlyDetail(result) {
+  const total = result.paths.length
+  if (total === 0) return 'false (no changed paths)'
+  if (result.docsOnly) return `true (all ${pathsLabel(total)} are docs)`
+  const codePaths = result.paths.filter((path) => !isDocsOnlyPath(path))
+  return `false (${String(codePaths.length)} of ${pathsLabel(total)} are code)`
+}
+
+function coreOnlyDetail(result) {
+  const total = result.paths.length
+  if (total === 0) return 'false (no changed paths)'
+  if (result.coreOnly) return `true (all ${pathsLabel(total)} stay in the core tier)`
+  const outside = result.paths.filter((path) => !isCoreOnlyPath(path))
+  return `false (${String(outside.length)} of ${pathsLabel(total)} leave the core tier, e.g. ${outside[0]})`
+}
+
+function pathPreviewLines(paths) {
+  const preview = paths.slice(0, PREVIEW_PATH_LIMIT)
+  if (paths.length <= preview.length) {
+    return [`paths: ${String(paths.length)} changed`, ...preview.map((path) => `  - ${path}`)]
   }
-  return result.stdout.split('\n').filter((path) => path !== '')
+  return [
+    `paths: ${String(paths.length)} changed (first ${String(preview.length)})`,
+    ...preview.map((path) => `  - ${path}`),
+  ]
+}
+
+/**
+ * Render the human-readable scope report printed to the job log.
+ *
+ * @param {{ base: string, head: string, result: { paths: string[] }, decision: object }} input Report inputs.
+ * @returns {string} Multi-line report with reasons and a path preview.
+ */
+export function formatScopeReport({ base, head, result, decision }) {
+  return [
+    `base=${base}`,
+    `head=${head}`,
+    `docs_only=${docsOnlyDetail(result)}`,
+    `core_only=${coreOnlyDetail(result)}`,
+    `heavy=${decision.heavy} (${decision.heavyReason})`,
+    `heavy_run=${String(decision.heavyRun)} (${decision.heavyRunReason})`,
+    ...pathPreviewLines(result.paths),
+  ].join('\n')
+}
+
+function formatStepSummary({ base, head, result, decision }) {
+  return [
+    '## Scope',
+    '',
+    `- base: \`${base}\``,
+    `- head: \`${head}\``,
+    `- docs_only: \`${docsOnlyDetail(result)}\``,
+    `- core_only: \`${coreOnlyDetail(result)}\``,
+    `- heavy: \`${decision.heavy} (${decision.heavyReason})\``,
+    `- heavy_run: \`${String(decision.heavyRun)} (${decision.heavyRunReason})\``,
+    '',
+    `### Changed paths (${String(result.paths.length)})`,
+    '',
+    ...result.paths.map((path) => `- \`${path}\``),
+    '',
+  ].join('\n')
 }
 
 function parseOptions(args) {
@@ -183,34 +302,25 @@ function parseOptions(args) {
   }
 }
 
-/**
- * Run the classifier and optionally publish GitHub Actions step outputs.
- *
- * The heavy inputs come from flags or the workflow's environment variables
- * (`EVENT_NAME`, `HEAD_REF`, `SAME_REPO`, `HEAVY_AUTO`, `HEAVY_LABEL`).
- *
- * @param {string[]} args CLI arguments.
- * @param {{ cwd?: string, outputFile?: string, env?: Record<string, string | undefined> }} [environment]
- *   Injectable seams for tests.
- * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[],
- *   heavy: 'required' | 'skip', heavyRun: boolean }} Classification and scope decision.
- */
 function flagOr(value, env, name, fallback) {
   if (value !== undefined) return value
   if (env[name] !== undefined) return env[name]
   return fallback
 }
 
-function readChangedPaths(options, environment) {
-  return classifyPaths(changedPaths({
-    base: options.base,
-    head: options.head,
-    cwd: environment.cwd ?? process.cwd(),
-  }))
+function readScope(options, environment) {
+  const cwd = environment.cwd ?? process.cwd()
+  const base = resolveCommit(options.base, cwd)
+  const head = resolveCommit(options.head, cwd)
+  return {
+    base,
+    head,
+    result: classifyPaths(changedPaths({ base, head, cwd })),
+  }
 }
 
-function heavyDecision(result, options, env) {
-  return decideHeavy({
+function heavyInputFor(result, options, env) {
+  return {
     eventName: flagOr(options.flags.eventName, env, 'EVENT_NAME', 'pull_request'),
     docsOnly: result.docsOnly,
     coreOnly: result.coreOnly,
@@ -218,7 +328,7 @@ function heavyDecision(result, options, env) {
     sameRepo: flagOr(options.flags.sameRepo, env, 'SAME_REPO', 'false'),
     heavyAuto: flagOr(options.flags.heavyAuto, env, 'HEAVY_AUTO', ''),
     heavyLabel: flagOr(options.flags.heavyLabel, env, 'HEAVY_LABEL', 'false'),
-  })
+  }
 }
 
 function outputFileFor(environment, env) {
@@ -242,20 +352,63 @@ function maybeWriteOutput(options, result, decision, environment, env) {
   writeClassifierOutput(outputFileFor(environment, env), result, decision)
 }
 
-export function runClassifier(args, environment = {}) {
+function stepSummaryFileFor(environment, env) {
+  return environment.stepSummaryFile ?? env.GITHUB_STEP_SUMMARY
+}
+
+function maybeWriteSummary(summaryFile, content) {
+  if (summaryFile === undefined || summaryFile === '') return
+  appendFileSync(summaryFile, `${content}\n`)
+}
+
+function runClassifierWithReport(args, environment = {}) {
   const options = parseOptions(args)
   const env = environment.env ?? process.env
-  const result = readChangedPaths(options, environment)
-  const decision = heavyDecision(result, options, env)
-  maybeWriteOutput(options, result, decision, environment, env)
-  return { ...result, heavy: decision.heavy, heavyRun: decision.heavyRun }
+  const scope = readScope(options, environment)
+  const decision = explainHeavy(heavyInputFor(scope.result, options, env))
+  maybeWriteOutput(options, scope.result, decision, environment, env)
+  const summaryFile = stepSummaryFileFor(environment, env)
+  maybeWriteSummary(summaryFile, formatStepSummary({ ...scope, decision }))
+  const report = formatScopeReport({ ...scope, decision })
+  return {
+    ...scope.result,
+    heavy: decision.heavy,
+    heavyRun: decision.heavyRun,
+    report,
+  }
+}
+
+/**
+ * Run the classifier and optionally publish GitHub Actions step outputs.
+ *
+ * The heavy inputs come from flags or the workflow's environment variables
+ * (`EVENT_NAME`, `HEAD_REF`, `SAME_REPO`, `HEAVY_AUTO`, `HEAVY_LABEL`). The
+ * text report goes to stdout in the CLI entry point; the full path list goes to
+ * `GITHUB_STEP_SUMMARY` when Actions provides it.
+ *
+ * @param {string[]} args CLI arguments.
+ * @param {{ cwd?: string, outputFile?: string, stepSummaryFile?: string,
+ *   env?: Record<string, string | undefined> }} [environment]
+ *   Injectable seams for tests.
+ * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[],
+ *   heavy: 'required' | 'skip', heavyRun: boolean }} Classification and scope decision.
+ */
+export function runClassifier(args, environment = {}) {
+  const outcome = runClassifierWithReport(args, environment)
+  return {
+    docsOnly: outcome.docsOnly,
+    coreOnly: outcome.coreOnly,
+    paths: outcome.paths,
+    heavy: outcome.heavy,
+    heavyRun: outcome.heavyRun,
+  }
 }
 
 const invoked = process.argv[1]
 if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
   try {
-    const result = runClassifier(process.argv.slice(2))
-    process.stdout.write(`${JSON.stringify(result)}\n`)
+    const outcome = runClassifierWithReport(process.argv.slice(2))
+    process.stdout.write(`${outcome.report}\n`)
   } catch (error) {
     process.stderr.write(`classify-change: ${error instanceof Error ? error.message : String(error)}\n`)
     process.exitCode = 1

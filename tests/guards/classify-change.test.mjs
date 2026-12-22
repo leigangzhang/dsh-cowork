@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
-import { classifyPaths, decideHeavy, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
+import { classifyPaths, decideHeavy, explainHeavy, formatScopeReport, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
 
 test('docs-only classification is limited to docs and README', () => {
   for (const path of ['docs/github-workflow.md', 'docs/plan/v0.2/design/flow.md', 'README.md']) {
@@ -174,3 +176,156 @@ function git(cwd, args) {
   assert.equal(result.status, 0, result.stderr)
   return result.stdout
 }
+
+test('scope decisions include a reason for every branch', () => {
+  const base = {
+    eventName: 'pull_request',
+    docsOnly: false,
+    coreOnly: false,
+    headRef: 'agent/feature',
+    sameRepo: 'true',
+    heavyAuto: 'true',
+    heavyLabel: 'false',
+  }
+  const cases = [
+    [{}, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO=true'],
+    [{ heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
+    [{ heavyLabel: 'true', sameRepo: 'false' }, 'required', 'heavy label present', false, 'fork pull request'],
+    [{ sameRepo: 'false' }, 'required', 'code paths changed', false, 'fork pull request'],
+    [{ heavyAuto: 'false' }, 'required', 'code paths changed', false, 'HEAVY_AUTO=false'],
+    [{ heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO unset'],
+    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not agent/**'],
+    [{ docsOnly: true }, 'skip', 'docs-only change', false, 'heavy is not required'],
+    [{ coreOnly: true }, 'skip', 'core-only change without heavy label', false, 'heavy is not required'],
+    [{ coreOnly: true, heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
+    [{ eventName: 'push' }, 'skip', 'event is not pull_request', false, 'heavy is not required'],
+    [{ eventName: 'push', heavyLabel: 'true', sameRepo: 'true', headRef: 'agent/x' }, 'skip', 'event is not pull_request', false, 'heavy is not required'],
+  ]
+  for (const [overrides, heavy, heavyReason, heavyRun, heavyRunReason] of cases) {
+    assert.deepEqual(explainHeavy({ ...base, ...overrides }), {
+      heavy,
+      heavyRun,
+      heavyReason,
+      heavyRunReason,
+    })
+  }
+})
+
+test('scope report explains classification and only previews the first ten paths', () => {
+  const decision = explainHeavy({
+    eventName: 'pull_request',
+    docsOnly: false,
+    coreOnly: false,
+    headRef: 'agent/feature',
+    sameRepo: 'true',
+    heavyAuto: 'true',
+    heavyLabel: 'false',
+  })
+  const paths = Array.from({ length: 12 }, (_, index) => `src/app/file${String(index + 1).padStart(2, '0')}.ts`)
+  const report = formatScopeReport({
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    result: { docsOnly: false, coreOnly: false, paths },
+    decision,
+  })
+  assert.match(report, /^base=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$/m)
+  assert.match(report, /^head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb$/m)
+  assert.match(report, /^docs_only=false \(12 of 12 paths are code\)$/m)
+  assert.match(report, /^core_only=false \(12 of 12 paths leave the core tier, e\.g\. src\/app\/file01\.ts\)$/m)
+  assert.match(report, /^heavy=required \(code paths changed\)$/m)
+  assert.match(report, /^heavy_run=true \(same repo, agent\/\*\* branch, HEAVY_AUTO=true\)$/m)
+  assert.match(report, /^paths: 12 changed \(first 10\)$/m)
+  assert.ok(report.includes('  - src/app/file10.ts'))
+  assert.ok(!report.includes('src/app/file11.ts'))
+  assert.ok(!report.includes('src/app/file12.ts'))
+
+  const docsReport = formatScopeReport({
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    result: classifyPaths(['README.md', 'docs/a.md']),
+    decision,
+  })
+  assert.match(docsReport, /^docs_only=true \(all 2 paths are docs\)$/m)
+  assert.match(docsReport, /^core_only=true \(all 2 paths stay in the core tier\)$/m)
+  const coreReport = formatScopeReport({
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    result: classifyPaths(['src/domains/rule.ts', 'package.json']),
+    decision,
+  })
+  assert.match(coreReport, /^docs_only=false \(2 of 2 paths are code\)$/m)
+  assert.match(coreReport, /^core_only=false \(1 of 2 paths leave the core tier, e\.g\. package\.json\)$/m)
+  const emptyReport = formatScopeReport({
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    result: classifyPaths([]),
+    decision,
+  })
+  assert.match(emptyReport, /^docs_only=false \(no changed paths\)$/m)
+  assert.match(emptyReport, /^core_only=false \(no changed paths\)$/m)
+})
+
+test('classifier prints a path preview and writes the full list to GITHUB_STEP_SUMMARY', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'cowork-classify-summary-'))
+  const script = fileURLToPath(new URL('../../scripts/ci/classify-change.mjs', import.meta.url))
+  try {
+    git(repo, ['init', '-q'])
+    git(repo, ['config', 'user.name', 'test'])
+    git(repo, ['config', 'user.email', 'test@example.com'])
+    git(repo, ['config', 'gc.auto', '0'])
+    git(repo, ['config', 'maintenance.auto', 'false'])
+    await writeFile(join(repo, 'README.md'), 'one\n')
+    git(repo, ['add', '.'])
+    git(repo, ['commit', '-qm', 'base'])
+    const baseSha = git(repo, ['rev-parse', 'HEAD']).trim()
+
+    await mkdir(join(repo, 'src', 'app'), { recursive: true })
+    for (let index = 1; index <= 12; index += 1) {
+      const name = `file${String(index).padStart(2, '0')}.ts`
+      await writeFile(join(repo, 'src', 'app', name), `export const value = ${String(index)}\n`)
+    }
+    git(repo, ['add', '.'])
+    git(repo, ['commit', '-qm', 'twelve code paths'])
+    const headSha = git(repo, ['rev-parse', 'HEAD']).trim()
+
+    const outputFile = join(repo, 'github-output')
+    const summaryFile = join(repo, 'step-summary.md')
+    const env = {
+      ...process.env,
+      GITHUB_OUTPUT: outputFile,
+      GITHUB_STEP_SUMMARY: summaryFile,
+      EVENT_NAME: 'pull_request',
+      HEAD_REF: 'agent/feature',
+      SAME_REPO: 'true',
+      HEAVY_AUTO: 'true',
+      HEAVY_LABEL: 'false',
+    }
+    const args = [script, '--base', baseSha, '--head', headSha, '--github-output']
+    const result = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, new RegExp(`^base=${baseSha}$`, 'm'))
+    assert.match(result.stdout, new RegExp(`^head=${headSha}$`, 'm'))
+    assert.match(result.stdout, /^docs_only=false \(12 of 12 paths are code\)$/m)
+    assert.match(result.stdout, /^core_only=false \(12 of 12 paths leave the core tier, e\.g\. src\/app\/file01\.ts\)$/m)
+    assert.match(result.stdout, /^heavy=required \(code paths changed\)$/m)
+    assert.match(result.stdout, /^heavy_run=true \(same repo, agent\/\*\* branch, HEAVY_AUTO=true\)$/m)
+    assert.match(result.stdout, /^paths: 12 changed \(first 10\)$/m)
+    assert.ok(result.stdout.includes('  - src/app/file10.ts'))
+    assert.ok(!result.stdout.includes('src/app/file11.ts'))
+    assert.ok(!result.stdout.includes('src/app/file12.ts'))
+    assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=required\nheavy_run=true\n')
+    const summary = await readFile(summaryFile, 'utf8')
+    assert.match(summary, /^## Scope$/m)
+    assert.ok(summary.includes('src/app/file11.ts'))
+    assert.ok(summary.includes('src/app/file12.ts'))
+
+    await rm(summaryFile, { force: true })
+    const envWithoutSummary = { ...env }
+    delete envWithoutSummary.GITHUB_STEP_SUMMARY
+    const withoutSummary = spawnSync(process.execPath, args, { cwd: repo, env: envWithoutSummary, encoding: 'utf8' })
+    assert.equal(withoutSummary.status, 0, withoutSummary.stderr)
+    assert.equal(existsSync(summaryFile), false, 'an unset GITHUB_STEP_SUMMARY must be skipped')
+  } finally {
+    await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
