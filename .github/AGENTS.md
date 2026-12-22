@@ -46,6 +46,13 @@ One file per frequency:
 - Step prefix: Checkout, Prepare, Set up, Install, Download, Run `<lane>` lane, Upload, Require; one `Run` step per lane; gates write job summary.
 - Artifacts: `<job>-<content>`.
 
+**Logging.**
+- Buffer each check's output and print it as one contiguous block after it finishes; parallel checks must never write directly to the terminal. In Actions wrap each block in `::group::<gate>` / `::endgroup::`; a failed gate repeats its footer outside the group so the failure summary stays visible.
+- Decision steps print their inputs (base/head and the env facts that drive the decision), every decision with its reason, and only the count plus the first few items of long lists; the full list goes to `$GITHUB_STEP_SUMMARY`.
+- CI logs do not print progress lines; only a local TTY refreshes in place. Long reports such as fallow health print the decision line, score, and baseline comparison to the log and put the full Markdown report in `$GITHUB_STEP_SUMMARY`; on failure every finding prints in full.
+- Suppress only a named harmless warning, with the reason documented in the owning script; never silence warnings globally (`NODE_NO_WARNINGS`).
+- Emit `::warning::` / `::error::` annotations for failures and degradations, such as a unit-coverage reuse miss falling back to the local lane.
+
 ## Verification
 
 The `*-workflow.test.mjs` guards in [tests/guards](../tests/guards) pin triggers, permissions, the job graph and names; run `npm run check` and those guards. `schedule` and `push` triggers read only the default branch's copy: verify after merge and record the run id.
