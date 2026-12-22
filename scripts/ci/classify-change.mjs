@@ -190,17 +190,22 @@ function gitOutput(cwd, args, label) {
 }
 
 /**
- * Read changed paths from `git diff --name-only <base>...<head>`.
+ * Read changed paths from `git diff --name-only <base> HEAD`.
  *
- * @param {{ base: string, head?: string, cwd?: string }} input Comparison refs.
+ * The merge commit is HEAD: its first parent is the PR base and its tree is
+ * the change being merged into the current base. A two-point diff needs no
+ * merge base, so it also works in the shallow scope checkout; `--head` names
+ * the PR head only for logs and summaries.
+ *
+ * @param {{ base: string, cwd?: string }} input Comparison refs.
  * @returns {string[]} Repository-relative changed paths.
  * @throws {Error} When git exits non-zero or cannot be started.
  */
-export function changedPaths({ base, head = 'HEAD', cwd = process.cwd() }) {
+export function changedPaths({ base, cwd = process.cwd() }) {
   const output = gitOutput(
     cwd,
-    ['diff', '--name-only', `${base}...${head}`],
-    `git diff --name-only ${base}...${head}`,
+    ['diff', '--name-only', base, 'HEAD'],
+    `git diff --name-only ${base} HEAD`,
   )
   return output.split('\n').filter((path) => path !== '')
 }
@@ -299,7 +304,7 @@ function readScope(options, environment) {
   return {
     base,
     head,
-    result: classifyPaths(changedPaths({ base, head, cwd })),
+    result: classifyPaths(changedPaths({ base, cwd })),
   }
 }
 

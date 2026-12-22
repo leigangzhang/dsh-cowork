@@ -336,3 +336,59 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
     await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
+
+test('classifier diffs base against the merge commit inside a depth-2 shallow clone', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'cowork-classify-shallow-'))
+  const shallow = `${repo}-shallow`
+  try {
+    git(repo, ['init', '-q', '-b', 'main'])
+    git(repo, ['config', 'user.name', 'test'])
+    git(repo, ['config', 'user.email', 'test@example.com'])
+    await writeFile(join(repo, 'README.md'), 'base\n')
+    git(repo, ['add', '.'])
+    git(repo, ['commit', '-qm', 'base'])
+    const baseSha = git(repo, ['rev-parse', 'HEAD']).trim()
+
+    git(repo, ['checkout', '-q', '-b', 'feature'])
+    await mkdir(join(repo, 'src', 'app'), { recursive: true })
+    await writeFile(join(repo, 'src', 'app', 'feature.ts'), 'export const feature = 1\n')
+    git(repo, ['add', '.'])
+    git(repo, ['commit', '-qm', 'feature one'])
+    await writeFile(join(repo, 'src', 'app', 'feature.ts'), 'export const feature = 2\n')
+    git(repo, ['add', '.'])
+    git(repo, ['commit', '-qm', 'feature two'])
+    const featureSha = git(repo, ['rev-parse', 'HEAD']).trim()
+
+    git(repo, ['checkout', '-q', 'main'])
+    git(repo, ['merge', '-q', '--no-ff', 'feature', '-m', 'merge feature'])
+    const mergeSha = git(repo, ['rev-parse', 'HEAD']).trim()
+
+    git(repo, ['clone', '-q', '--depth', '2', `file://${repo}`, shallow])
+    assert.equal(git(shallow, ['rev-parse', '--is-shallow-repository']).trim(), 'true')
+    assert.equal(git(shallow, ['rev-parse', 'HEAD']).trim(), mergeSha)
+    // The old three-dot comparison needs a merge base that depth 2 omits.
+    const old = spawnSync('git', ['diff', '--name-only', `${baseSha}...${featureSha}`], {
+      cwd: shallow,
+      encoding: 'utf8',
+    })
+    assert.notEqual(old.status, 0, 'three-dot diff must fail in the shallow checkout')
+
+    const outputFile = join(shallow, 'github-output')
+    const result = runClassifier(['--base', baseSha, '--head', featureSha, '--github-output'], {
+      cwd: shallow,
+      outputFile,
+      env: {},
+    })
+    assert.deepEqual(result, {
+      docsOnly: false,
+      coreOnly: false,
+      paths: ['src/app/feature.ts'],
+      heavy: 'required',
+      heavyRun: false,
+    })
+    assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=required\nheavy_run=false\n')
+  } finally {
+    await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await rm(shallow, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
