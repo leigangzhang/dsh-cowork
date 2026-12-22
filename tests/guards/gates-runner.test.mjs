@@ -63,6 +63,7 @@ function cleanEnv(extra = {}) {
   const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
   if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
   if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
+  if (!Object.hasOwn(extra, 'GITHUB_ACTIONS')) delete env.GITHUB_ACTIONS
   return env
 }
 
@@ -863,3 +864,131 @@ async function waitUntilGone(pid, timeoutMs = 3000) {
   }
   return false
 }
+
+test('parallel gate output is buffered and printed per gate block', async () => {
+  const script = await fixture('buffered-parallel.mjs', `
+const [id] = process.argv.slice(2)
+console.log(\`\${id}-out-first\`)
+console.error(\`\${id}-err\`)
+setTimeout(() => {
+  console.log(\`\${id}-out-last\`)
+  process.exit(0)
+}, 80)
+`)
+  const graph = graphOf([
+    gate('alpha', { args: [script, 'alpha'] }),
+    gate('beta', { args: [script, 'beta'] }),
+  ], { quick: ['alpha', 'beta'] })
+  const logs = []
+  const result = await run(graph, 'quick', { max: 2, env: cleanEnv(), log: (line) => logs.push(line) })
+  assert.equal(result.exitCode, 0)
+  for (const id of ['alpha', 'beta']) {
+    const start = logs.indexOf(`START ${id}`)
+    const end = logs.findIndex((line, index) => index > start && line.startsWith(`PASS ${id} `))
+    assert.ok(start >= 0 && end > start, `missing ${id} block markers`)
+    const block = logs.slice(start, end + 1).join('\n')
+    assert.ok(block.includes(`${id}-out-first`))
+    assert.ok(block.includes(`${id}-err`))
+    assert.ok(block.includes(`${id}-out-last`))
+    const other = id === 'alpha' ? 'beta' : 'alpha'
+    assert.ok(!block.includes(`${other}-`), `${id} block contains ${other} output`)
+  }
+  assert.ok(Math.min(logs.indexOf('START alpha'), logs.indexOf('START beta')) >= 0)
+})
+
+test('a failed gate keeps its complete buffered output and failure footer', async () => {
+  const script = await fixture('buffered-fail.mjs', `
+console.log('fail-line-1')
+console.error('fail-line-2')
+setTimeout(() => {
+  console.log('fail-line-3')
+  process.exit(3)
+}, 30)
+`)
+  const graph = graphOf([gate('broken', { args: [script] })], { quick: ['broken'] })
+  const logs = []
+  const result = await run(graph, 'quick', { failFast: false, env: cleanEnv(), log: (line) => logs.push(line) })
+  assert.equal(result.exitCode, 1)
+  const start = logs.indexOf('START broken')
+  const end = logs.findIndex((line, index) => index > start && line.startsWith('FAIL broken '))
+  assert.ok(start >= 0 && end > start)
+  const block = logs.slice(start, end + 1).join('\n')
+  for (const line of ['fail-line-1', 'fail-line-2', 'fail-line-3']) assert.ok(block.includes(line), `missing ${line}`)
+  assert.match(block, /^FAIL broken \d+ms \(exit=3\)$/m)
+})
+
+test('an interrupted gate flushes its buffered output before the skip line', async () => {
+  const slow = await fixture('buffered-interrupted.mjs', `
+console.log('slow-output-before-kill')
+setInterval(() => {}, 1000)
+`)
+  const graph = graphOf([
+    gate('slow', { args: [slow] }),
+    gate('boom', { args: ['-e', "setTimeout(() => process.exit(1), 200)"] }),
+  ], { quick: ['slow', 'boom'] })
+  const logs = []
+  const result = await run(graph, 'quick', {
+    max: 2,
+    failFast: true,
+    killGraceMs: 120,
+    env: cleanEnv(),
+    log: (line) => logs.push(line),
+  })
+  assert.equal(result.exitCode, 1)
+  const text = logs.join('\n')
+  assert.ok(text.includes('slow-output-before-kill'), 'interrupted gate output was lost')
+  assert.match(text, /^FAIL slow \d+ms \(interrupted\)$/m)
+  assert.match(text, /^SKIP slow \(fail-fast\)$/m)
+  const start = logs.indexOf('START slow')
+  const footer = logs.findIndex((line, index) => index > start && line.startsWith('FAIL slow '))
+  assert.ok(start >= 0 && footer > start)
+  assert.ok(logs.slice(start, footer + 1).join('\n').includes('slow-output-before-kill'))
+})
+
+test('Actions groups wrap gate blocks while local runs stay ungrouped', async () => {
+  const graph = graphOf([gate('grouped', { args: ['-e', "console.log('group-body')"] })], { quick: ['grouped'] })
+  const actionsLogs = []
+  const actions = await run(graph, 'quick', {
+    env: cleanEnv({ GITHUB_ACTIONS: 'true' }),
+    log: (line) => actionsLogs.push(line),
+  })
+  assert.equal(actions.exitCode, 0)
+  assert.equal(actionsLogs[0], '::group::grouped')
+  assert.ok(actionsLogs.includes('group-body'))
+  assert.equal(actionsLogs.at(-1), '::endgroup::')
+  assert.ok(!actionsLogs.join('\n').includes('START grouped'))
+  const localLogs = []
+  const local = await run(graph, 'quick', {
+    env: cleanEnv({ GITHUB_ACTIONS: 'false' }),
+    log: (line) => localLogs.push(line),
+  })
+  assert.equal(local.exitCode, 0)
+  assert.ok(!localLogs.join('\n').includes('::group::'), 'local terminal must not get Actions group markers')
+  assert.equal(localLogs[0], 'START grouped')
+  assert.ok(localLogs.some((line) => line.startsWith('PASS grouped ')))
+})
+
+test('large gate output spills to a run log file and prints a bounded preview', async () => {
+  const script = await fixture('buffered-spill.mjs', `
+for (let i = 0; i < 80; i += 1) {
+  console.log(\`line-\${String(i).padStart(2, '0')}-\${'x'.repeat(20)}\`)
+}
+`)
+  const graph = graphOf([gate('noisy', { args: [script] })], { quick: ['noisy'] })
+  const logs = []
+  const result = await run(graph, 'quick', {
+    env: cleanEnv(),
+    gateOutputLimitBytes: 256,
+    log: (line) => logs.push(line),
+  })
+  assert.equal(result.exitCode, 0)
+  const text = logs.join('\n')
+  const match = /output truncated after 256 of \d+ bytes; full log: ([^\]]+)/u.exec(text)
+  assert.ok(match, `missing spill hint in: ${text.slice(0, 200)}`)
+  const logPath = join(repo, match[1])
+  assert.ok(existsSync(logPath), `spill log missing: ${logPath}`)
+  const full = await readFile(logPath, 'utf8')
+  assert.ok(full.includes('line-00-'))
+  assert.ok(full.includes('line-79-'))
+  assert.ok(!text.includes('line-79-'), 'the printed block exceeded the preview cap')
+})

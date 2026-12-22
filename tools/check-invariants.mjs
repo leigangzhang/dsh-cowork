@@ -12,6 +12,11 @@
  *   node tools/check-invariants.mjs --self-test     prove every check kind can fail
  *   node tools/check-invariants.mjs --list          list declared document checks
  *   node tools/check-invariants.mjs --changed BASE  run only checks reading changed paths
+ *
+ * The document checks import TypeScript source through the test hook, so Node
+ * prints an ExperimentalWarning for stripTypeScriptTypes on every run. The npm
+ * scripts pass --disable-warning=ExperimentalWarning for that one experimental
+ * warning; other warning types stay visible.
  */
 
 import { execFileSync } from 'node:child_process'

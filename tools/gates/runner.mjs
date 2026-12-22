@@ -42,7 +42,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectChangeScope } from '../../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
@@ -70,6 +70,8 @@ const FORMAT_VERSION = 1
 const DEFAULT_MAX_GATES = 6
 const DEFAULT_LOCK_WAIT_SECONDS = 3600
 const KILL_GRACE_MS = 500
+/** Per-gate memory cap before child output spills to a run log file. */
+const DEFAULT_GATE_OUTPUT_LIMIT_BYTES = 1024 * 1024
 /** States a gate never leaves. */
 const TERMINAL = new Set(['passed', 'failed', 'skipped', 'not-selected', 'reused'])
 
@@ -396,7 +398,7 @@ function killGroup(pid, signal) {
  * @param {string} [options.ledgerDir] Ledger directory (default: `<cwd>/.dsh-cowork/gates`).
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
  * @param {number} [options.killGraceMs] Time between SIGTERM and SIGKILL.
- * @param {import('node:child_process').StdioOptions} [options.stdio] Gate stdio.
+ * @param {number} [options.gateOutputLimitBytes] Memory cap before a gate's output spills to a log file.
  * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
  *   rows in aggregate order after each run (the heavy workflow's publisher input).
  * @param {boolean} [options.reuse] Reuse passing channel results; defaults to on
@@ -467,7 +469,7 @@ function resolveRunOptions(options, mode) {
     ...schedule,
     env: options.env ?? process.env,
     log: options.log ?? (() => {}),
-    stdio: options.stdio ?? 'inherit',
+    gateOutputLimitBytes: options.gateOutputLimitBytes ?? DEFAULT_GATE_OUTPUT_LIMIT_BYTES,
     runId: options.runId ?? createRunId(),
     ledgerDir: options.ledgerDir ?? join(schedule.cwd, ...LEDGER_HOME),
     lockWaitSeconds: options.lockWaitSeconds ?? DEFAULT_LOCK_WAIT_SECONDS,
@@ -781,6 +783,78 @@ function tryReuseGate(ctx, gate) {
   return true
 }
 
+/**
+ * Buffer one gate attempt's stdout/stderr, spilling to a log file past the cap.
+ * The first limit bytes stay in memory for the printed block; every byte also
+ * lands in the log file once the cap is crossed.
+ */
+function createGateCapture(limitBytes, logPath) {
+  const chunks = []
+  let previewBytes = 0
+  let totalBytes = 0
+  let spilled = false
+  const append = (chunk) => {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    totalBytes += buffer.length
+    if (spilled) {
+      appendFileSync(logPath, buffer)
+      return
+    }
+    const remaining = limitBytes - previewBytes
+    if (buffer.length <= remaining) {
+      chunks.push(buffer)
+      previewBytes += buffer.length
+      return
+    }
+    mkdirSync(dirname(logPath), { recursive: true })
+    writeFileSync(logPath, Buffer.concat(chunks))
+    appendFileSync(logPath, buffer)
+    if (remaining > 0) {
+      chunks.push(buffer.subarray(0, remaining))
+      previewBytes += remaining
+    }
+    spilled = true
+  }
+  return {
+    append,
+    finish: () => ({
+      text: Buffer.concat(chunks).toString('utf8'),
+      totalBytes,
+      spilled,
+    }),
+  }
+}
+
+function displayLogPath(ctx, logPath) {
+  const rel = relative(ctx.cwd, logPath)
+  return rel.startsWith('..') ? logPath : rel
+}
+
+function splitOutputLines(text) {
+  if (text === '') return []
+  const body = text.endsWith('\n') ? text.slice(0, -1) : text
+  return body.split(/\r?\n/u)
+}
+
+/** Print one complete gate block, grouped in Actions and expanded on failure. */
+function flushGateOutput(ctx, entry, footer, failed) {
+  const { text, totalBytes, spilled } = entry.capture.finish()
+  const actions = ctx.env.GITHUB_ACTIONS === 'true'
+  const lines = []
+  if (actions) lines.push(`::group::${entry.gate.id}`)
+  else lines.push(`START ${entry.gate.id}`)
+  lines.push(...splitOutputLines(text))
+  if (spilled) {
+    lines.push(`[output truncated after ${String(ctx.gateOutputLimitBytes)} of ${String(totalBytes)} bytes; full log: ${displayLogPath(ctx, entry.logPath)}]`)
+  }
+  lines.push(footer)
+  if (actions) {
+    lines.push('::endgroup::')
+    if (failed) lines.push(footer)
+  }
+  for (const line of lines) ctx.log(line)
+}
+
 /** Start one gate process, record its queue time, and enqueue its settle promise. */
 function startGate(ctx, gate) {
   const record = ctx.records.get(gate.id)
@@ -797,10 +871,19 @@ function startGate(ctx, gate) {
     record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
     record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
   }
-  const child = spawn(gate.command, args, { cwd: ctx.cwd, env: childEnv, detached: true, stdio: ctx.stdio })
-  const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined }
+  const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
+  const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath)
+  const child = spawn(gate.command, args, {
+    cwd: ctx.cwd,
+    env: childEnv,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout.on('data', capture.append)
+  child.stderr.on('data', capture.append)
+  const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined, capture, logPath }
   entry.settled = new Promise((resolveExit) => {
-    child.once('exit', (code, signal) => {
+    child.once('close', (code, signal) => {
       if (entry.result !== undefined) return
       entry.result = { code: code ?? 1, signal }
       resolveExit()
@@ -813,7 +896,6 @@ function startGate(ctx, gate) {
   })
   ctx.running.set(gate.id, entry)
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
-  ctx.log(`START ${gate.id}`)
 }
 
 /** Terminate the running group (and the failed gate) for fail-fast. */
@@ -861,15 +943,17 @@ function completeGate(ctx, entry) {
   if (entry.interrupted) {
     record.state = 'skipped'
     record.skipReason = 'fail-fast'
+    flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (interrupted)`, true)
     ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
     return
   }
   if (entry.result.code === 0) {
     record.state = 'passed'
-    ctx.log(`PASS ${entry.gate.id} ${String(record.durationMs)}ms`)
+    flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
     return
   }
   if (record.attempts <= entry.gate.retries) {
+    flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (exit=${String(entry.result.code)}, retrying)`, true)
     Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null })
     ctx.pending.push(entry.gate)
     ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
@@ -877,7 +961,8 @@ function completeGate(ctx, entry) {
   }
   record.state = 'failed'
   if (entry.result.error !== undefined) record.skipReason = entry.result.error
-  ctx.log(`FAIL ${entry.gate.id} exit=${String(entry.result.code)}`)
+  const failure = entry.result.error === undefined ? `exit=${String(entry.result.code)}` : entry.result.error
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failure})`, true)
   if (!entry.gate.allowFailure && ctx.failFast) {
     ctx.stopReason = 'fail-fast'
     void killForFailFast(ctx, entry)

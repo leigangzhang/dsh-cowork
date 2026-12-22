@@ -45,6 +45,7 @@ function cleanEnv(extra = {}) {
   const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
   if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
   if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
+  if (!Object.hasOwn(extra, 'GITHUB_ACTIONS')) delete env.GITHUB_ACTIONS
   return env
 }
 
