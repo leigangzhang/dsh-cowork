@@ -1013,7 +1013,7 @@ function staleReuseProblems(reused, { where, inputs, headSha, isAncestor, change
  * @param {unknown} input.report Parsed `tests/acceptance/evidence/release.json`, or null when absent.
  * @param {object} input.catalog Parsed `tests/acceptance/invariants.json`.
  * @param {string} input.packageVersion Version from `package.json`.
- * @param {'structure'|'full'} [input.mode] Structure only (the `check` gate) or structure plus freshness (release).
+ * @param {'structure'|'full'} [input.mode] Structure only (the `repo-rules-check` gate) or structure plus freshness (release).
  * @param {string} [input.headSha] Current HEAD.
  * @param {boolean} [input.headAncestor] Whether the recorded head is HEAD or an ancestor.
  * @param {string[]} [input.changedPathsSinceHead] Paths changed after the recorded head.

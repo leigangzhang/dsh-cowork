@@ -23,7 +23,7 @@
 | job | 显示名 | 运行条件 | 做什么 |
 |---|---|---|---|
 | `scope` | Scope the change | 非 push | 运行 [classify-change.mjs](../scripts/ci/classify-change.mjs)，输出 `base_sha`、`head_sha`、`docs_only`、`core_only`、`heavy`、`heavy_run` |
-| `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`check`、`self-test`、`invariant-delta`、`typecheck`，docs-only 也跑 |
+| `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`typescript-check`，docs-only 也跑 |
 | `unit` | Run unit tests with coverage | 非 docs-only | `npm run gates -- unit`；同一 job 内随后跑 `code-health`（`CODE_HEALTH=off` 时跳过该 step）并上传 `unit-coverage` |
 | `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true` | 在 `[self-hosted, heavy]` 上跑 `npm run gates -- heavy`，上传 `heavy-result`；不写 GitHub status 或 PR 评论 |
 | `pr-gate` | Require all checks to pass | 非 push，且 `!cancelled()` | 运行 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)：`scope`、`static` 必须成功；`unit` 只在 docs-only 时允许 skipped；`heavy` 只在 `scope` 判定为不需要时允许 skipped |

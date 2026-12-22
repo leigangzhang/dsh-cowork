@@ -134,7 +134,7 @@ async function inputFixture(name) {
 
 test('the reuse key covers input content, the build artifact, and toolchain versions', async () => {
   const cwd = await inputFixture('reuse-key')
-  const gate = { id: 'typecheck', inputs: ['inputs/**'], reuse: 'inputs' }
+  const gate = { id: 'typescript-check', inputs: ['inputs/**'], reuse: 'inputs' }
   const versions = { nodeVersion: 'v1', dshVersion: 'dsh1', modelVersion: null }
   const base = reuseKeyOf({ gate, cwd, versions })
   assert.match(base.key, /^[0-9a-f]{64}$/u)
@@ -185,21 +185,21 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     graph,
     ...overrides,
   })
-  const typecheck = { id: 'typecheck', inputs: ['inputs/**'], reuse: 'inputs' }
+  const typescriptCheck = { id: 'typescript-check', inputs: ['inputs/**'], reuse: 'inputs' }
   const budget = GATES.find((gate) => gate.id === 'budget')
   assert.match(findReusedGate({ gate: budget, context: contextOf() }).reason, /reuse: never/u)
   assert.match(findReusedGate({ gate: { ...budget, reuse: 'inputs' }, context: contextOf() }).reason, /exclusive gate always reruns/u)
-  assert.match(findReusedGate({ gate: typecheck, context: contextOf({ clean: false }) }).reason, /dirty/u)
-  assert.match(findReusedGate({ gate: typecheck, context: contextOf({ versions: { nodeVersion: 'v1', dshVersion: null, modelVersion: null } }) }).reason, /DSH version/u)
+  assert.match(findReusedGate({ gate: typescriptCheck, context: contextOf({ clean: false }) }).reason, /dirty/u)
+  assert.match(findReusedGate({ gate: typescriptCheck, context: contextOf({ versions: { nodeVersion: 'v1', dshVersion: null, modelVersion: null } }) }).reason, /DSH version/u)
   const noFiles = join(fixtures, 'reuse-empty')
   await mkdir(noFiles, { recursive: true })
   assert.match(
-    findReusedGate({ gate: typecheck, context: contextOf({ cwd: noFiles }) }).reason,
+    findReusedGate({ gate: typescriptCheck, context: contextOf({ cwd: noFiles }) }).reason,
     /no file matches/u,
   )
   const withInputs = await inputFixture('reuse-no-prior')
   assert.match(
-    findReusedGate({ gate: typecheck, context: contextOf({ cwd: withInputs }) }).reason,
+    findReusedGate({ gate: typescriptCheck, context: contextOf({ cwd: withInputs }) }).reason,
     /no prior passing run/u,
   )
   const dependentGraph = {

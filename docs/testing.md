@@ -18,7 +18,7 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 | Release gate | `npm run verify:release` | Recorded blocking lanes; critical/high hold; medium/low owned ([contract](../tests/acceptance.md#release-evidence)) | Before release, after evidence changes |
 | Seam | `npm test` | Real producer/consumer; only host, model, network, clock replaced | Seams and every seam check |
 | Transcript | `npm run transcripts:check` | Real-host prompts and tool schemas match normalized decision-bound snapshots ([contract](../tests/acceptance.md#transcripts)) | Transcript capture |
-| Static | `npm run gates -- static --base <merge-base>` | Repository conventions, guard negative controls, invariant delta, and typecheck | Every PR, including docs-only |
+| Static | `npm run gates -- static --base <merge-base>` | Repository rules, rule-checker self-tests, invariant delta check, and TypeScript check | Every PR, including docs-only |
 | PR gate | `pr-gate` | Static on every PR; coverage for non-docs; heavy per `scope` | Every PR to `main` |
 | Heavy | Heavy lane | Build, host smoke, browser, keyless E2E, transcript, layered coverage, mutation | Same-repo PR when `heavy_run` is true |
 
@@ -54,11 +54,11 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 |---|---|---|---|
 | `quick` | `npm run gates -- quick --affected` | Static gates, affected test gates, local `code-health` | Inner loop and pre-push hook |
 | `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, `code-health`, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
-| `static` | `npm run gates -- static --base <merge-base>` | Static gates: conventions, guard self-tests, invariant delta, typecheck | Hosted `static` job; every PR, including docs-only |
+| `static` | `npm run gates -- static --base <merge-base>` | Static gates: `repo-rules-check`, `rule-checker-test`, `invariant-delta-check`, `typescript-check` | Hosted `static` job; every PR, including docs-only |
 | `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; CI runs `code-health` in the same job | Hosted `unit` job on non-docs PRs |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repo PR with `heavy_run` |
 | `record` | `npm run gates -- record` | `pr` plus both hosts, live, budget, negative controls, reproductions, release build, compose | After review on the final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` without `visual` and `mutation`, plus `typecheck` and the floor host; [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` without `visual` and `mutation`, plus `typescript-check` and the floor host; [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 
@@ -78,7 +78,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 ## Blocking and observational lanes
 
-- Blocking: every blocking gate of the `pr`, `static`, `unit`, and `heavy` aggregates; `transcripts` and `invariant-delta` block wherever their aggregate includes them.
+- Blocking: every blocking gate of the `pr`, `static`, `unit`, and `heavy` aggregates; `transcripts` and `invariant-delta-check` block wherever their aggregate includes them.
 - Release-blocking: `verify:release` over committed evidence plus recorded `live`/`budgets`; critical/high must hold. Live runs in a secret workflow, not a PR check. Observational: `coverage-gaps`, `e2e-bash`, standalone `test:browser`.
 
 ## Flake policy

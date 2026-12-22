@@ -722,16 +722,16 @@ test('the job summary table lists gate, result, duration, and reuse', () => {
     mode: 'static',
     summary: { verdict: 'passed' },
     gates: [
-      { id: 'check', state: 'passed', durationMs: 1234, reusedFrom: null },
-      { id: 'typecheck', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
-      { id: 'invariant-delta', state: 'skipped', durationMs: null, reusedFrom: null },
+      { id: 'repo-rules-check', state: 'passed', durationMs: 1234, reusedFrom: null },
+      { id: 'typescript-check', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
+      { id: 'invariant-delta-check', state: 'skipped', durationMs: null, reusedFrom: null },
     ],
   })
   assert.match(table, /^### Gates \(`static`\): passed$/mu)
   assert.match(table, /^\| Gate \| Result \| Duration \| Reused \|$/mu)
-  assert.match(table, /^\| `check` \| passed \| 1\.2s \| no \|$/mu)
-  assert.match(table, /^\| `typecheck` \| reused \| 0ms \| yes \|$/mu)
-  assert.match(table, /^\| `invariant-delta` \| skipped \| - \| no \|$/mu)
+  assert.match(table, /^\| `repo-rules-check` \| passed \| 1\.2s \| no \|$/mu)
+  assert.match(table, /^\| `typescript-check` \| reused \| 0ms \| yes \|$/mu)
+  assert.match(table, /^\| `invariant-delta-check` \| skipped \| - \| no \|$/mu)
 })
 
 test('GITHUB_STEP_SUMMARY appends the gate table to an existing summary', async () => {

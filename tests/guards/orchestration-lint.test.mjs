@@ -86,19 +86,19 @@ test('a stage template missing, repeating, or reordering a field is red', () => 
 test('an asset that names a command, workflow, or gate the repository does not have is red', () => {
   const catalogues = {
     packageScripts: { check: 'node tools/check-invariants.mjs', gates: 'node tools/gates/cli.mjs' },
-    gateIds: ['check'],
+    gateIds: ['repo-rules-check'],
     aggregates: ['pr'],
     workflowNames: ['ci.yml'],
     fileExists: (rel) => rel === 'tools/check-invariants.mjs',
   }
   assert.deepEqual(referenceProblems([{
     path: '.agents/orchestration/stages/TEMPLATE.md',
-    text: 'npm run check\nnode tools/check-invariants.mjs\n.github/workflows/ci.yml\nnpm run gates -- pr\nnpm run gates -- report\ngates:pr/check\n',
+    text: 'npm run check\nnode tools/check-invariants.mjs\n.github/workflows/ci.yml\nnpm run gates -- pr\nnpm run gates -- report\ngates:pr/repo-rules-check\n',
   }], catalogues), [])
 
   const problems = referenceProblems([{
     path: '.agents/orchestration/stages/TEMPLATE.md',
-    text: 'npm run ghost\nnode tools/ghost.mjs\n.github/workflows/ghost.yml\nnpm run gates -- all\ngates:ghost/check\ngates:pr/ghost\n',
+    text: 'npm run ghost\nnode tools/ghost.mjs\n.github/workflows/ghost.yml\nnpm run gates -- all\ngates:ghost/repo-rules-check\ngates:pr/ghost\n',
   }], catalogues).join('\n')
   assert.match(problems, /npm run ghost is not a declared package script/u)
   assert.match(problems, /node tools\/ghost\.mjs does not exist/u)

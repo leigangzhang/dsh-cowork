@@ -131,7 +131,7 @@ heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它：
 
 ## 常见错误
 
-- **把 `heavy` job 绿色当成所有 host 行为通过**：heavy 只跑 `MODES.heavy`；`code-health` 在 `unit` job，`invariant-delta`/`typecheck` 在 `static` job。
+- **把 `heavy` job 绿色当成所有 host 行为通过**：heavy 只跑 `MODES.heavy`；`code-health` 在 `unit` job，`invariant-delta-check`/`typescript-check` 在 `static` job。
 - **依赖旧提交的结果**：新提交必须重新运行；`heavy-result.json` 按运行上传，不能跨提交引用。
 - **只看 job 状态不看结果文件**：`heavy-result.json` 记录 head/base/current main/diff/porcelain/各命令退出码；排查失败时读它和日志。
 - **工作区不干净**：runner 上的未跟踪文件会进入 `porcelain`，publisher 会写出失败结果。

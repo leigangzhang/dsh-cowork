@@ -53,7 +53,7 @@ test('the release workflow runs the gate after the evidence check and before pub
 test('the PR gate runs the static and heavy aggregates from the graph', () => {
   const ci = read('.github/workflows/ci.yml')
   assert.match(ci, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/u)
-  assert.ok(MODES.static.includes('invariant-delta'), 'the static aggregate keeps the catalog delta')
+  assert.ok(MODES.static.includes('invariant-delta-check'), 'the static aggregate keeps the catalog delta')
   assert.match(ci, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/u)
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...MODES.heavy])
   const scripts = JSON.parse(read('package.json')).scripts

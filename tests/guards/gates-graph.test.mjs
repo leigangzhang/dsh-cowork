@@ -305,12 +305,12 @@ test('every reusable gate hashes its own runner script through its inputs', () =
 })
 
 test('the machine-sensitive gates can never be reused', () => {
-  for (const id of ['budget', 'compose', 'release-build', 'layered', 'verify', 'invariant-delta']) {
+  for (const id of ['budget', 'compose', 'release-build', 'layered', 'verify', 'invariant-delta-check']) {
     const gate = GATES.find((entry) => entry.id === id)
     assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
   }
   assert.ok(
-    GATES.find((entry) => entry.id === 'invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    GATES.find((entry) => entry.id === 'invariant-delta-check').inputs.includes('scripts/ci/invariant-delta.mjs'),
     'the invariant-delta channel hashes its own runner script even though it always runs',
   )
   const budget = GATES.find((entry) => entry.id === 'budget')
@@ -326,19 +326,19 @@ test('the V9 replay change set reruns only the channels that own those files', (
   // PLAN-V0.4 §7 E6's acceptance experiment edits `scripts/ci/invariant-delta.mjs`
   // and `tests/guards/invariant-delta.test.mjs`, then records again: the heavy
   // channels must stay reusable or the second `gates record` cannot finish.
-  // `typecheck` reads `scripts/**`, `unit-coverage` reads `tests/**` and
+  // `typescript-check` reads `scripts/**`, `unit-coverage` reads `tests/**` and
   // `scripts/**`; every other reusable channel must stay outside the change set.
   const changed = ['scripts/ci/invariant-delta.mjs', 'tests/guards/invariant-delta.test.mjs']
   const touched = GATES
     .filter((gate) => gate.reuse === 'inputs')
     .filter((gate) => gate.inputs.some((pattern) => changed.some((path) => patternMatches(pattern, path))))
     .map((gate) => gate.id)
-  assert.deepEqual(touched, ['typecheck', 'unit-coverage'])
+  assert.deepEqual(touched, ['typescript-check', 'unit-coverage'])
   for (const id of ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'live', 'reproduce']) {
     assert.ok(!touched.includes(id), `${id} must reuse across the replay; its inputs must not cover the changed files`)
   }
   assert.ok(
-    GATES.find((gate) => gate.id === 'invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    GATES.find((gate) => gate.id === 'invariant-delta-check').inputs.includes('scripts/ci/invariant-delta.mjs'),
     'the replayed channel hashes its own runner script',
   )
   // A guard anywhere under tests/ also invalidates the mutation controls; the
@@ -385,9 +385,9 @@ test('MODES declares the seven aggregates and follows the mutation switch', () =
     [...known].sort(),
     'every declared gate is scheduled by an aggregate, declared standalone, or held by the mutation switch',
   )
-  assert.deepEqual(MODES.static, ['check', 'self-test', 'invariant-delta', 'typecheck'])
+  assert.deepEqual(MODES.static, ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check'])
   assert.deepEqual(MODES.unit, ['unit-coverage'])
-  assert.ok(!MODES.heavy.includes('typecheck'), 'typecheck belongs to the static lane, not heavy')
+  assert.ok(!MODES.heavy.includes('typescript-check'), 'typescript-check belongs to the static lane, not heavy')
   assert.ok(MODES.heavy.includes('layered'))
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
 })

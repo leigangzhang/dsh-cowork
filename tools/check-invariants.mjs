@@ -1430,7 +1430,7 @@ function gateEvidenceSelfTestCases() {
       name: 'workflow evidence accepts a known marker and a prose note',
       fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr', 'read the diff as its reviewer'] }]).length === 0
         && gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr/build'] }]).length === 0
-        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta'] }]).length === 1,
+        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta-check'] }]).length === 1,
     },
   ]
 }
@@ -1648,7 +1648,7 @@ function v05GateSelfTestCases() {
 function lintCatalogues() {
   return {
     packageScripts: { check: 'x', 'check:self-test': 'x', 'gates': 'x', 'review:marker': 'x' },
-    gateIds: ['check', 'self-test'],
+    gateIds: ['repo-rules-check', 'rule-checker-test'],
     aggregates: ['pr'],
     workflowNames: ['ci.yml'],
     fileExists: (rel) => rel === 'scripts/dev/heavy-lock.mjs',
@@ -1899,7 +1899,7 @@ const CLOSEOUT_LEDGER = {
   runId: 'run-1',
   mode: 'pr',
   identity: { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40) },
-  summary: { totalMs: 1000, passed: ['check', 'self-test'], reused: [], failed: [], skipped: [], notSelected: [] },
+  summary: { totalMs: 1000, passed: ['repo-rules-check', 'rule-checker-test'], reused: [], failed: [], skipped: [], notSelected: [] },
 }
 
 /** A synthetic closeout record that matches CLOSEOUT_LEDGER. */
