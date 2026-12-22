@@ -9,31 +9,68 @@ const pulls = [
   { number: 14, draft: false },
 ]
 
+const LABEL_PATHS = new Set([
+  '/repos/owner/repo/issues/12/labels',
+  '/repos/owner/repo/issues/14/labels',
+])
+
+function parseRequestBody(init) {
+  if (init.body === undefined) return undefined
+  return JSON.parse(init.body)
+}
+
+function requestRecord(url, init = {}) {
+  const parsed = new URL(url)
+  return {
+    method: init.method ?? 'GET',
+    path: `${parsed.pathname}${parsed.search}`,
+    pathname: parsed.pathname,
+    body: parseRequestBody(init),
+  }
+}
+
+function overrideResponse(status) {
+  return { ok: status < 400, status, text: async () => 'failed' }
+}
+
+function deleteResponse(missingLabel) {
+  if (missingLabel) return { ok: false, status: 404, text: async () => 'not found' }
+  return { ok: true, status: 204, json: async () => { throw new Error('204 has no body') } }
+}
+
+function labelResponse(record, body) {
+  if (record.method !== 'POST' || !LABEL_PATHS.has(record.pathname)) return null
+  return { ok: true, status: 200, json: async () => ({ labels: body.labels }) }
+}
+
+function pullPageResponse(record, page) {
+  if (record.method !== 'GET') return null
+  if (record.pathname !== '/repos/owner/repo/pulls') return null
+  return { ok: true, status: 200, json: async () => page }
+}
+
+function specialResponse(record, state) {
+  if (record.method === 'DELETE') return deleteResponse(state.missingLabel)
+  return labelResponse(record, record.body)
+}
+
+function responseFor(record, state) {
+  const override = state.statusOverrides[`${record.method} ${record.path}`]
+  if (override !== undefined) return overrideResponse(override)
+  const special = specialResponse(record, state)
+  if (special !== null) return special
+  const pullsResponse = pullPageResponse(record, state.page)
+  if (pullsResponse !== null) return pullsResponse
+  return { ok: false, status: 404, text: async () => 'unexpected request' }
+}
+
 function fakeFetch({ pulls: page = pulls, missingLabel = false, statusOverrides = {} } = {}) {
   const requests = []
+  const state = { page, missingLabel, statusOverrides }
   const fetchImpl = async (url, init = {}) => {
-    const parsed = new URL(url)
-    const method = init.method ?? 'GET'
-    const body = init.body === undefined ? undefined : JSON.parse(init.body)
-    requests.push({ method, path: `${parsed.pathname}${parsed.search}`, body })
-    const override = statusOverrides[`${method} ${parsed.pathname}`]
-    if (override !== undefined) {
-      return { ok: override < 400, status: override, text: async () => 'failed' }
-    }
-    if (method === 'GET' && parsed.pathname === '/repos/owner/repo/pulls') {
-      return { ok: true, status: 200, json: async () => page }
-    }
-    if (method === 'DELETE') {
-      if (missingLabel) return { ok: false, status: 404, text: async () => 'not found' }
-      return { ok: true, status: 204, json: async () => { throw new Error('204 has no body') } }
-    }
-    if (method === 'POST' && parsed.pathname === '/repos/owner/repo/issues/12/labels') {
-      return { ok: true, status: 200, json: async () => ({ labels: body.labels }) }
-    }
-    if (method === 'POST' && parsed.pathname === '/repos/owner/repo/issues/14/labels') {
-      return { ok: true, status: 200, json: async () => ({ labels: body.labels }) }
-    }
-    return { ok: false, status: 404, text: async () => 'unexpected request' }
+    const record = requestRecord(url, init)
+    requests.push({ method: record.method, path: record.path, body: record.body })
+    return responseFor(record, state)
   }
   return { fetchImpl, requests }
 }

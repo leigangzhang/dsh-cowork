@@ -19,6 +19,36 @@ function requiredEnv(env, name) {
   return value
 }
 
+function expectedNodeVersion(cwd) {
+  return `v${readFileSync(join(cwd, '.node-version'), 'utf8').trim()}`
+}
+
+function assertNodeVersion(nodeVersion, expected) {
+  if (nodeVersion !== expected) {
+    throw new Error(`runner Node ${nodeVersion} does not match .node-version (${expected})`)
+  }
+}
+
+function runnerEnv(env) {
+  return {
+    githubEnv: requiredEnv(env, 'GITHUB_ENV'),
+    commandsFile: requiredEnv(env, 'HEAVY_COMMANDS_FILE'),
+  }
+}
+
+function npmCacheDir(env) {
+  const home = env.HOME ?? homedir()
+  return join(home, '.cache', 'dsh-cowork', 'npm')
+}
+
+function configureGitBranch(cwd, env) {
+  const git = spawnSync('git', ['config', '--global', 'init.defaultBranch', 'main'], { cwd, env, encoding: 'utf8' })
+  if (git.error !== undefined) throw git.error
+  if (git.status !== 0) {
+    throw new Error(`git config --global init.defaultBranch main: ${String(git.stderr ?? '').trim()}`)
+  }
+}
+
 /**
  * Verify the Node version and write the runner defaults.
  *
@@ -27,20 +57,11 @@ function requiredEnv(env, name) {
  * @returns {{cacheDir: string, nodeVersion: string}} Prepared values.
  */
 export function prepareRunner({ cwd = process.cwd(), env = process.env, nodeVersion = process.version } = {}) {
-  const expected = `v${readFileSync(join(cwd, '.node-version'), 'utf8').trim()}`
-  if (nodeVersion !== expected) {
-    throw new Error(`runner Node ${nodeVersion} does not match .node-version (${expected})`)
-  }
-  const githubEnv = requiredEnv(env, 'GITHUB_ENV')
-  const commandsFile = requiredEnv(env, 'HEAVY_COMMANDS_FILE')
-  const home = env.HOME ?? homedir()
-  const cacheDir = join(home, '.cache', 'dsh-cowork', 'npm')
+  assertNodeVersion(nodeVersion, expectedNodeVersion(cwd))
+  const { githubEnv, commandsFile } = runnerEnv(env)
+  const cacheDir = npmCacheDir(env)
   appendFileSync(githubEnv, `npm_config_cache=${cacheDir}\n`)
-  const git = spawnSync('git', ['config', '--global', 'init.defaultBranch', 'main'], { cwd, env, encoding: 'utf8' })
-  if (git.error !== undefined) throw git.error
-  if (git.status !== 0) {
-    throw new Error(`git config --global init.defaultBranch main: ${String(git.stderr ?? '').trim()}`)
-  }
+  configureGitBranch(cwd, env)
   writeFileSync(commandsFile, '')
   return { cacheDir, nodeVersion }
 }

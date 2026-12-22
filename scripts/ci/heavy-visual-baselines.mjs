@@ -12,6 +12,22 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+function assertBaselinesDirectory(source, localRepo) {
+  if (!existsSync(source) || !statSync(source).isDirectory()) {
+    throw new Error(`visual baselines are missing; run npm run test:visual:update in ${localRepo}`)
+  }
+}
+
+function rsyncFailure(result) {
+  return String(result.stderr ?? '').trim()
+}
+
+function runRsync(source, destination) {
+  const result = spawnSync('rsync', ['-a', '--delete', `${source}/`, `${destination}/`], { encoding: 'utf8' })
+  if (result.error !== undefined) throw result.error
+  if (result.status !== 0) throw new Error(`rsync visual baselines failed: ${rsyncFailure(result)}`)
+}
+
 /**
  * Mirror the local baselines into the workspace.
  *
@@ -20,19 +36,12 @@ import { fileURLToPath } from 'node:url'
  */
 export function prepareVisualBaselines({ workspace = process.cwd(), localRepo }) {
   const source = join(localRepo, 'tests', 'visual', '__screenshots__')
-  if (!existsSync(source) || !statSync(source).isDirectory()) {
-    throw new Error(`visual baselines are missing; run npm run test:visual:update in ${localRepo}`)
-  }
+  assertBaselinesDirectory(source, localRepo)
   const destination = resolve(workspace, 'tests', 'visual', '__screenshots__')
   mkdirSync(dirname(destination), { recursive: true })
-  const result = spawnSync('rsync', ['-a', '--delete', `${source}/`, `${destination}/`], { encoding: 'utf8' })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`rsync visual baselines failed: ${String(result.stderr ?? '').trim()}`)
-  }
+  runRsync(source, destination)
   return { source, destination }
 }
-
 
 const invoked = process.argv[1]
 if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {

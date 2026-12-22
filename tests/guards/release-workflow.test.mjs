@@ -7,6 +7,8 @@ import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { latestNightlyState, requireHeavyNightly } from '../../scripts/ci/require-heavy-nightly.mjs'
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/release.yml'), 'utf8')
 const script = resolve(root, 'scripts/ci/require-heavy-nightly.mjs')
@@ -52,18 +54,20 @@ test('release requires a successful Heavy Nightly on the release head before pub
   )
 })
 
-async function fakeGhFixture(runs) {
+async function fakeGhFixture(runs, { exitCode = 0, body = null, stderr = '' } = {}) {
   const tmp = await mkdtemp(join(tmpdir(), 'cowork-release-workflow-'))
   const bin = join(tmp, 'bin')
   await mkdir(bin)
   const runsFile = join(tmp, 'runs.json')
-  await writeFile(runsFile, JSON.stringify({ total_count: runs.length, workflow_runs: runs }))
+  await writeFile(runsFile, body ?? JSON.stringify({ total_count: runs.length, workflow_runs: runs }))
   const gh = join(bin, 'gh')
   await writeFile(gh, [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
     'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
     'cat "$FAKE_GH_RUNS"',
+    'printf "%s" "$FAKE_GH_STDERR" >&2',
+    `exit ${String(exitCode)}`,
     '',
   ].join('\n'))
   await chmod(gh, 0o755)
@@ -75,6 +79,7 @@ async function fakeGhFixture(runs) {
       PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
       FAKE_GH_LOG: log,
       FAKE_GH_RUNS: runsFile,
+      FAKE_GH_STDERR: stderr,
       GH_TOKEN: 'test-token',
       GITHUB_REPOSITORY: 'owner/repo',
       RELEASE_SHA: releaseSha,
@@ -152,5 +157,82 @@ test('the release requirement passes only for the newest success on the release 
     assert.match(`${result.stdout}\n${result.stderr}`, /latest: cancelled/)
   } finally {
     await olderSuccess.cleanup()
+  }
+})
+
+test('latestNightlyState reports missing, status, conclusion, and the newest matching run', () => {
+  assert.equal(latestNightlyState(undefined, releaseSha), 'missing')
+  assert.equal(latestNightlyState([], releaseSha), 'missing')
+  const runs = [
+    { head_sha: releaseSha, status: 'completed', conclusion: 'failure', created_at: '2026-12-03T00:00:00Z' },
+    { head_sha: releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' },
+    { head_sha: 'e'.repeat(40), status: 'completed', conclusion: 'failure', created_at: '2026-12-05T00:00:00Z' },
+    null,
+  ]
+  assert.equal(latestNightlyState(runs, releaseSha), 'success')
+  assert.equal(
+    latestNightlyState([{ head_sha: releaseSha, status: 'in_progress', created_at: '2026-12-04T00:00:00Z' }], releaseSha),
+    'in_progress',
+  )
+  assert.equal(
+    latestNightlyState([{ head_sha: releaseSha, status: 'completed', created_at: '2026-12-04T00:00:00Z' }], releaseSha),
+    'unknown',
+  )
+  assert.equal(
+    latestNightlyState([{ head_sha: releaseSha, created_at: '2026-12-04T00:00:00Z' }], releaseSha),
+    'incomplete',
+  )
+})
+
+test('requireHeavyNightly reads the workflow runs through gh and surfaces API failures', async () => {
+  const fixture = await fakeGhFixture([
+    { head_sha: releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' },
+  ])
+  try {
+    const outcome = requireHeavyNightly({
+      repository: 'owner/repo',
+      releaseSha,
+      token: 'test-token',
+      env: { ...process.env, ...fixture.env },
+    })
+    assert.equal(outcome.ok, true)
+    assert.equal(outcome.state, 'success')
+    assert.match(
+      outcome.path,
+      new RegExp(`^repos/owner/repo/actions/workflows/heavy-nightly\\.yml/runs\\?head_sha=${releaseSha}&per_page=20$`),
+    )
+    assert.match(await readFile(fixture.log, 'utf8'), /actions\/workflows\/heavy-nightly\.yml\/runs/)
+  } finally {
+    await fixture.cleanup()
+  }
+
+  const failed = await fakeGhFixture([], { exitCode: 1, stderr: 'boom' })
+  try {
+    assert.throws(
+      () => requireHeavyNightly({
+        repository: 'owner/repo',
+        releaseSha,
+        token: 'test-token',
+        env: { ...process.env, ...failed.env },
+      }),
+      /gh api .* failed: boom/,
+    )
+  } finally {
+    await failed.cleanup()
+  }
+
+  const invalid = await fakeGhFixture([], { body: '{not json' })
+  try {
+    assert.throws(
+      () => requireHeavyNightly({
+        repository: 'owner/repo',
+        releaseSha,
+        token: 'test-token',
+        env: { ...process.env, ...invalid.env },
+      }),
+      /returned invalid JSON/,
+    )
+  } finally {
+    await invalid.cleanup()
   }
 })

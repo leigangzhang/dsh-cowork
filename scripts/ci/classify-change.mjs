@@ -109,19 +109,26 @@ function autoEnabled(value) {
  *   heavyLabel?: boolean | string }} input Event, classification, and PR facts.
  * @returns {{ heavy: 'required' | 'skip', heavyRun: boolean }} Scope decision.
  */
+function requiresHeavy(input, heavyLabel) {
+  if (input.eventName !== 'pull_request') return false
+  if (input.docsOnly === true) return false
+  if (input.coreOnly === true && !heavyLabel) return false
+  return true
+}
+
+function autoRuns(input) {
+  return autoEnabled(input.heavyAuto) && String(input.headRef ?? '').startsWith('agent/')
+}
+
+function shouldRunHeavy(input, heavyLabel) {
+  if (!isTrue(input.sameRepo)) return false
+  return heavyLabel || autoRuns(input)
+}
+
 export function decideHeavy(input) {
-  const isPullRequest = input.eventName === 'pull_request'
   const heavyLabel = isTrue(input.heavyLabel)
-  let heavy = 'required'
-  if (!isPullRequest) heavy = 'skip'
-  else if (input.docsOnly === true) heavy = 'skip'
-  else if (input.coreOnly === true && !heavyLabel) heavy = 'skip'
-  let heavyRun = false
-  if (heavy === 'required' && isTrue(input.sameRepo)) {
-    if (heavyLabel) heavyRun = true
-    else if (autoEnabled(input.heavyAuto) && String(input.headRef ?? '').startsWith('agent/')) heavyRun = true
-  }
-  return { heavy, heavyRun }
+  const heavy = requiresHeavy(input, heavyLabel) ? 'required' : 'skip'
+  return { heavy, heavyRun: heavy === 'required' && shouldRunHeavy(input, heavyLabel) }
 }
 
 /**
@@ -188,36 +195,60 @@ function parseOptions(args) {
  * @returns {{ docsOnly: boolean, coreOnly: boolean, paths: string[],
  *   heavy: 'required' | 'skip', heavyRun: boolean }} Classification and scope decision.
  */
-export function runClassifier(args, environment = {}) {
-  const options = parseOptions(args)
-  const env = environment.env ?? process.env
-  const result = classifyPaths(changedPaths({
+function flagOr(value, env, name, fallback) {
+  if (value !== undefined) return value
+  if (env[name] !== undefined) return env[name]
+  return fallback
+}
+
+function readChangedPaths(options, environment) {
+  return classifyPaths(changedPaths({
     base: options.base,
     head: options.head,
     cwd: environment.cwd ?? process.cwd(),
   }))
-  const decision = decideHeavy({
-    eventName: options.flags.eventName ?? env.EVENT_NAME ?? 'pull_request',
+}
+
+function heavyDecision(result, options, env) {
+  return decideHeavy({
+    eventName: flagOr(options.flags.eventName, env, 'EVENT_NAME', 'pull_request'),
     docsOnly: result.docsOnly,
     coreOnly: result.coreOnly,
-    headRef: options.flags.headRef ?? env.HEAD_REF ?? '',
-    sameRepo: options.flags.sameRepo ?? env.SAME_REPO ?? 'false',
-    heavyAuto: options.flags.heavyAuto ?? env.HEAVY_AUTO ?? '',
-    heavyLabel: options.flags.heavyLabel ?? env.HEAVY_LABEL ?? 'false',
+    headRef: flagOr(options.flags.headRef, env, 'HEAD_REF', ''),
+    sameRepo: flagOr(options.flags.sameRepo, env, 'SAME_REPO', 'false'),
+    heavyAuto: flagOr(options.flags.heavyAuto, env, 'HEAVY_AUTO', ''),
+    heavyLabel: flagOr(options.flags.heavyLabel, env, 'HEAVY_LABEL', 'false'),
   })
-  const output = { ...result, heavy: decision.heavy, heavyRun: decision.heavyRun }
-  if (options.githubOutput) {
-    const outputFile = environment.outputFile ?? env.GITHUB_OUTPUT
-    if (outputFile === undefined || outputFile === '') throw new Error('GITHUB_OUTPUT is not set')
-    appendFileSync(outputFile, [
-      `docs_only=${String(result.docsOnly)}`,
-      `core_only=${String(result.coreOnly)}`,
-      `heavy=${decision.heavy}`,
-      `heavy_run=${String(decision.heavyRun)}`,
-      '',
-    ].join('\n'))
-  }
-  return output
+}
+
+function outputFileFor(environment, env) {
+  const outputFile = environment.outputFile ?? env.GITHUB_OUTPUT
+  if (outputFile === undefined || outputFile === '') throw new Error('GITHUB_OUTPUT is not set')
+  return outputFile
+}
+
+function writeClassifierOutput(outputFile, result, decision) {
+  appendFileSync(outputFile, [
+    `docs_only=${String(result.docsOnly)}`,
+    `core_only=${String(result.coreOnly)}`,
+    `heavy=${decision.heavy}`,
+    `heavy_run=${String(decision.heavyRun)}`,
+    '',
+  ].join('\n'))
+}
+
+function maybeWriteOutput(options, result, decision, environment, env) {
+  if (!options.githubOutput) return
+  writeClassifierOutput(outputFileFor(environment, env), result, decision)
+}
+
+export function runClassifier(args, environment = {}) {
+  const options = parseOptions(args)
+  const env = environment.env ?? process.env
+  const result = readChangedPaths(options, environment)
+  const decision = heavyDecision(result, options, env)
+  maybeWriteOutput(options, result, decision, environment, env)
+  return { ...result, heavy: decision.heavy, heavyRun: decision.heavyRun }
 }
 
 const invoked = process.argv[1]

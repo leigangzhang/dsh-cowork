@@ -31,25 +31,37 @@ function requiredEnv(env, name) {
   return value
 }
 
-/** Find the unit-mode ledger the unit job published, or null when none exists. */
-export function findUnitLedger(unitDir) {
-  const directory = join(unitDir, '.dsh-cowork', 'gates')
+function ledgerDirectory(unitDir) {
+  return join(unitDir, '.dsh-cowork', 'gates')
+}
+
+function ledgerPaths(unitDir) {
+  const directory = ledgerDirectory(unitDir)
   let names
   try {
     names = readdirSync(directory).filter((name) => name.endsWith('.json')).sort()
   } catch {
-    return null
+    return []
   }
-  if (names.length === 0) return null
-  for (let index = names.length - 1; index >= 0; index -= 1) {
-    const path = join(directory, names[index])
-    try {
-      if (JSON.parse(readFileSync(path, 'utf8')).mode === 'unit') return path
-    } catch {
-      // A half-written ledger is not reusable; keep looking at older files.
-    }
+  return names.reverse().map((name) => join(directory, name))
+}
+
+function ledgerMode(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')).mode
+  } catch {
+    return undefined
   }
-  return null
+}
+
+function isUnitLedger(path) {
+  return ledgerMode(path) === 'unit'
+}
+
+/** Find the unit-mode ledger the unit job published, or null when none exists. */
+export function findUnitLedger(unitDir) {
+  const found = ledgerPaths(unitDir).find(isUnitLedger)
+  return found ?? null
 }
 
 function copyCoverage(unitDir, workspace) {
@@ -65,6 +77,49 @@ function copyCoverage(unitDir, workspace) {
   return copied
 }
 
+function reuseDecision(unitDir, artifactPath) {
+  const ledgerPath = findUnitLedger(unitDir)
+  if (ledgerPath === null) return { reuse: false, reason: 'the unit job published no unit ledger' }
+  return checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+}
+
+function normalizedReason(decision) {
+  return decision.reason.replaceAll(/\s+/gu, ' ').trim()
+}
+
+function runIdOf(env, runId) {
+  const value = runId ?? env.GITHUB_RUN_ID ?? ''
+  if (!RUN_ID.test(value)) throw new Error('GITHUB_RUN_ID is not a run id')
+  return value
+}
+
+function reuseEnvLines(reason, currentRunId) {
+  return [
+    'HEAVY_UNIT_COVERAGE_SOURCE=ci-run',
+    `HEAVY_UNIT_COVERAGE_RUN_ID=${currentRunId}`,
+    `HEAVY_UNIT_COVERAGE_REASON=${reason}`,
+  ]
+}
+
+function localEnvLines(reason) {
+  return [
+    'HEAVY_UNIT_COVERAGE_SOURCE=local',
+    `HEAVY_UNIT_COVERAGE_REASON=${reason}`,
+  ]
+}
+
+function recordOutcome({ env, decision, reason, copied, runId }) {
+  const githubEnv = requiredEnv(env, 'GITHUB_ENV')
+  if (decision.reuse) {
+    const currentRunId = runIdOf(env, runId)
+    appendFileSync(githubEnv, `${reuseEnvLines(reason, currentRunId).join('\n')}\n`)
+    process.stdout.write(`reused unit coverage from run ${currentRunId}: ${copied.join(', ')}\n`)
+    return
+  }
+  appendFileSync(githubEnv, `${localEnvLines(reason).join('\n')}\n`)
+  process.stdout.write(`::warning::unit coverage cannot be reused: ${reason}; running the unit lane locally\n`)
+}
+
 /**
  * Evaluate and apply the unit-coverage reuse decision.
  *
@@ -73,36 +128,17 @@ function copyCoverage(unitDir, workspace) {
  * @returns {{reuse: boolean, reason: string, copied: string[]}} Decision and copied files.
  */
 export function reuseUnitCoverage({ unitDir, artifactPath, workspace = process.cwd(), env = process.env, runId }) {
-  const ledgerPath = findUnitLedger(unitDir)
-  const decision = ledgerPath === null
-    ? { reuse: false, reason: 'the unit job published no unit ledger' }
-    : checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
-  const reason = decision.reason.replaceAll(/\s+/gu, ' ').trim()
+  const decision = reuseDecision(unitDir, artifactPath)
+  const reason = normalizedReason(decision)
   const copied = decision.reuse ? copyCoverage(unitDir, workspace) : []
-  const githubEnv = requiredEnv(env, 'GITHUB_ENV')
-  let lines
-  let currentRunId = null
-  if (decision.reuse) {
-    currentRunId = runId ?? env.GITHUB_RUN_ID ?? ''
-    if (!RUN_ID.test(currentRunId)) throw new Error('GITHUB_RUN_ID is not a run id')
-    lines = [
-      'HEAVY_UNIT_COVERAGE_SOURCE=ci-run',
-      `HEAVY_UNIT_COVERAGE_RUN_ID=${currentRunId}`,
-      `HEAVY_UNIT_COVERAGE_REASON=${reason}`,
-    ]
-  } else {
-    lines = [
-      'HEAVY_UNIT_COVERAGE_SOURCE=local',
-      `HEAVY_UNIT_COVERAGE_REASON=${reason}`,
-    ]
-  }
-  appendFileSync(githubEnv, `${lines.join('\n')}\n`)
-  if (!decision.reuse) {
-    process.stdout.write(`::warning::unit coverage cannot be reused: ${reason}; running the unit lane locally\n`)
-  } else {
-    process.stdout.write(`reused unit coverage from run ${currentRunId}: ${copied.join(', ')}\n`)
-  }
+  recordOutcome({ env, decision, reason, copied, runId })
   return { reuse: decision.reuse, reason, copied }
+}
+
+function requiredOption(values, name, flag) {
+  const value = values[name]
+  if (value === undefined || value.trim() === '') throw new Error(`missing required ${flag}`)
+  return value
 }
 
 function parseOptions(args) {
@@ -116,13 +152,11 @@ function parseOptions(args) {
     },
     strict: true,
   })
-  if (values['unit-dir'] === undefined || values['unit-dir'].trim() === '') {
-    throw new Error('missing required --unit-dir <dir>')
+  return {
+    unitDir: requiredOption(values, 'unit-dir', '--unit-dir <dir>'),
+    artifactPath: requiredOption(values, 'artifact', '--artifact <json>'),
+    githubOutput: values['github-output'],
   }
-  if (values.artifact === undefined || values.artifact.trim() === '') {
-    throw new Error('missing required --artifact <json>')
-  }
-  return { unitDir: values['unit-dir'], artifactPath: values.artifact, githubOutput: values['github-output'] }
 }
 
 function main(argv, env = process.env) {

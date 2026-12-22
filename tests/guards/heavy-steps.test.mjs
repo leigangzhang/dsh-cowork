@@ -7,6 +7,10 @@ import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { findUnitLedger, reuseUnitCoverage } from '../../scripts/ci/heavy-unit-coverage.mjs'
+import { prepareRunner } from '../../scripts/ci/heavy-prepare.mjs'
+import { prepareVisualBaselines } from '../../scripts/ci/heavy-visual-baselines.mjs'
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const scripts = {
   prepare: resolve(root, 'scripts/ci/heavy-prepare.mjs'),
@@ -165,4 +169,113 @@ test('heavy unit coverage requests the local lane when the identity or ledger do
   } finally {
     await rm(missingLedger.tmp, { recursive: true, force: true })
   }
+})
+
+test('heavy prepare API validates the Node version and writes runner defaults', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-prepare-unit-'))
+  try {
+    const workspace = join(tmp, 'workspace')
+    const home = join(tmp, 'home')
+    await mkdir(workspace)
+    await mkdir(home)
+    await writeFile(join(workspace, '.node-version'), `${process.version.slice(1)}\n`)
+    const githubEnv = join(tmp, 'github-env')
+    const commandsFile = join(tmp, 'commands.jsonl')
+    await writeFile(githubEnv, '')
+    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile }
+    const prepared = prepareRunner({ cwd: workspace, env, nodeVersion: process.version })
+    assert.equal(prepared.cacheDir, join(home, '.cache', 'dsh-cowork', 'npm'))
+    assert.match(await readFile(githubEnv, 'utf8'), /^npm_config_cache=.*\.cache\/dsh-cowork\/npm$/m)
+    assert.equal(await readFile(commandsFile, 'utf8'), '')
+    assert.match(await readFile(join(home, '.gitconfig'), 'utf8'), /defaultBranch = main/)
+    assert.throws(
+      () => prepareRunner({ cwd: workspace, env, nodeVersion: 'v0.0.0' }),
+      /runner Node v0\.0\.0 does not match \.node-version/,
+    )
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy visual baselines API mirrors the directory and rejects a missing source', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-visual-unit-'))
+  try {
+    const localRepo = join(tmp, 'local')
+    const workspace = join(tmp, 'workspace')
+    const source = join(localRepo, 'tests', 'visual', '__screenshots__')
+    const destination = join(workspace, 'tests', 'visual', '__screenshots__')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'a.png'), 'new\n')
+    assert.deepEqual(prepareVisualBaselines({ workspace, localRepo }), { source, destination })
+    assert.equal(await readFile(join(destination, 'a.png'), 'utf8'), 'new\n')
+    assert.throws(
+      () => prepareVisualBaselines({ workspace, localRepo: join(tmp, 'absent') }),
+      /visual baselines are missing; run npm run test:visual:update/,
+    )
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy unit coverage API finds the newest unit ledger and applies the reuse decision', async () => {
+  const fixture = await unitFixture()
+  try {
+    const gates = join(fixture.unitDir, '.dsh-cowork', 'gates')
+    await writeFile(join(gates, 'run-0.json'), JSON.stringify({ mode: 'unit', identity: {}, gates: [] }))
+    await writeFile(join(gates, 'run-2.json'), '{not json')
+    await writeFile(join(gates, 'run-3.json'), JSON.stringify({ mode: 'heavy' }))
+    assert.equal(findUnitLedger(fixture.unitDir), join(gates, 'run-1.json'))
+    const env = { ...process.env, GITHUB_ENV: fixture.githubEnv, GITHUB_RUN_ID: '4242' }
+    const outcome = reuseUnitCoverage({
+      unitDir: fixture.unitDir,
+      artifactPath: fixture.artifact,
+      workspace: fixture.workspace,
+      env,
+    })
+    assert.equal(outcome.reuse, true)
+    assert.deepEqual(outcome.copied, [
+      'coverage/unit.lcov',
+      'coverage/unit.json',
+      'coverage/istanbul/coverage-final.json',
+    ])
+    assert.match(await readFile(fixture.githubEnv, 'utf8'), /^HEAVY_UNIT_COVERAGE_SOURCE=ci-run$/m)
+    assert.throws(
+      () => reuseUnitCoverage({
+        unitDir: fixture.unitDir,
+        artifactPath: fixture.artifact,
+        workspace: fixture.workspace,
+        env: { ...env, GITHUB_RUN_ID: 'not-a-run-id' },
+      }),
+      /GITHUB_RUN_ID is not a run id/,
+    )
+  } finally {
+    await rm(fixture.tmp, { recursive: true, force: true })
+  }
+
+  const missing = await unitFixture()
+  try {
+    await rm(join(missing.unitDir, '.dsh-cowork'), { recursive: true, force: true })
+    assert.equal(findUnitLedger(missing.unitDir), null)
+    const outcome = reuseUnitCoverage({
+      unitDir: missing.unitDir,
+      artifactPath: missing.artifact,
+      workspace: missing.workspace,
+      env: { ...process.env, GITHUB_ENV: missing.githubEnv },
+    })
+    assert.equal(outcome.reuse, false)
+    assert.match(outcome.reason, /the unit job published no unit ledger/)
+    assert.match(await readFile(missing.githubEnv, 'utf8'), /^HEAVY_UNIT_COVERAGE_SOURCE=local$/m)
+    assert.equal(existsSync(join(missing.workspace, 'coverage')), false)
+  } finally {
+    await rm(missing.tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy unit coverage CLI rejects missing required flags', () => {
+  const missingUnit = spawnSync(process.execPath, [scripts.unit, '--artifact', 'artifact.json'], { encoding: 'utf8' })
+  assert.equal(missingUnit.status, 1)
+  assert.match(missingUnit.stderr, /missing required --unit-dir <dir>/)
+  const missingArtifact = spawnSync(process.execPath, [scripts.unit, '--unit-dir', 'unit'], { encoding: 'utf8' })
+  assert.equal(missingArtifact.status, 1)
+  assert.match(missingArtifact.stderr, /missing required --artifact <json>/)
 })

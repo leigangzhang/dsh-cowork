@@ -85,7 +85,7 @@ export function requireJobs(input) {
  * @param {Record<string, string | undefined>} [env] Injectable environment.
  * @returns {number} Zero when every needed job is satisfied, one otherwise.
  */
-export function runRequireJobs(args = [], env = process.env) {
+function parseRequireJobsArgs(args) {
   const { values } = parseArgs({
     args,
     allowPositionals: false,
@@ -100,18 +100,31 @@ export function runRequireJobs(args = [], env = process.env) {
     },
     strict: true,
   })
+  return values
+}
+
+function valueOr(values, key, env, envName) {
+  return values[key] ?? env[envName]
+}
+
+function requireJobsInput(values, env) {
+  return {
+    scope: valueOr(values, 'scope', env, 'SCOPE'),
+    static: valueOr(values, 'static', env, 'STATIC'),
+    unit: valueOr(values, 'unit', env, 'UNIT'),
+    heavy: valueOr(values, 'heavy', env, 'HEAVY'),
+    docsOnly: valueOr(values, 'docs-only', env, 'DOCS_ONLY'),
+    heavyRequired: valueOr(values, 'heavy-required', env, 'HEAVY_REQUIRED'),
+  }
+}
+
+export function runRequireJobs(args = [], env = process.env) {
+  const values = parseRequireJobsArgs(args)
   if (values.help) {
     console.log('usage: node scripts/ci/require-jobs.mjs (reads SCOPE STATIC UNIT HEAVY DOCS_ONLY HEAVY_REQUIRED)')
     return 0
   }
-  const verdict = requireJobs({
-    scope: values.scope ?? env.SCOPE,
-    static: values.static ?? env.STATIC,
-    unit: values.unit ?? env.UNIT,
-    heavy: values.heavy ?? env.HEAVY,
-    docsOnly: values['docs-only'] ?? env.DOCS_ONLY,
-    heavyRequired: values['heavy-required'] ?? env.HEAVY_REQUIRED,
-  })
+  const verdict = requireJobs(requireJobsInput(values, env))
   for (const line of verdict.lines) console.log(line)
   return verdict.ok ? 0 : 1
 }

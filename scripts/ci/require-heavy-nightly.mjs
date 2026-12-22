@@ -17,6 +17,18 @@ import { fileURLToPath } from 'node:url'
 
 const NIGHTLY_WORKFLOW = 'heavy-nightly.yml'
 
+function runsForCommit(runs, releaseSha) {
+  const list = Array.isArray(runs) ? runs : []
+  return list
+    .filter((run) => Boolean(run) && run.head_sha === releaseSha)
+    .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)))
+}
+
+function runState(run) {
+  if (run.status !== 'completed') return run.status ?? 'incomplete'
+  return run.conclusion ?? 'unknown'
+}
+
 /**
  * Pick the newest Heavy Nightly run for one commit and return its state.
  *
@@ -25,13 +37,34 @@ const NIGHTLY_WORKFLOW = 'heavy-nightly.yml'
  * @returns {string} `success`, `missing`, a non-completed status, or a conclusion.
  */
 export function latestNightlyState(runs, releaseSha) {
-  const matching = (Array.isArray(runs) ? runs : [])
-    .filter((run) => run?.head_sha === releaseSha)
-    .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)))
-  const latest = matching[0]
+  const latest = runsForCommit(runs, releaseSha)[0]
   if (latest === undefined) return 'missing'
-  if (latest.status !== 'completed') return latest.status ?? 'incomplete'
-  return latest.conclusion ?? 'unknown'
+  return runState(latest)
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function ghFailure(result) {
+  const detail = String(result.stderr ?? '').trim()
+  if (detail !== '') return detail
+  return `gh exited with status ${String(result.status)}`
+}
+
+function runGhApi(path, env) {
+  const result = spawnSync('gh', ['api', path], { encoding: 'utf8', env })
+  if (result.error !== undefined) throw result.error
+  if (result.status !== 0) throw new Error(`gh api ${path} failed: ${ghFailure(result)}`)
+  return result.stdout
+}
+
+function parseGhJson(path, stdout) {
+  try {
+    return JSON.parse(stdout)
+  } catch (error) {
+    throw new Error(`gh api ${path} returned invalid JSON: ${errorMessage(error)}`)
+  }
 }
 
 /**
@@ -43,21 +76,8 @@ export function latestNightlyState(runs, releaseSha) {
  */
 export function requireHeavyNightly({ repository, releaseSha, token, env = process.env }) {
   const path = `repos/${repository}/actions/workflows/${NIGHTLY_WORKFLOW}/runs?head_sha=${releaseSha}&per_page=20`
-  const result = spawnSync('gh', ['api', path], {
-    encoding: 'utf8',
-    env: { ...env, GH_TOKEN: token },
-  })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    const detail = String(result.stderr ?? '').trim() || `gh exited with status ${String(result.status)}`
-    throw new Error(`gh api ${path} failed: ${detail}`)
-  }
-  let parsed
-  try {
-    parsed = JSON.parse(result.stdout)
-  } catch (error) {
-    throw new Error(`gh api ${path} returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  const stdout = runGhApi(path, { ...env, GH_TOKEN: token })
+  const parsed = parseGhJson(path, stdout)
   const state = latestNightlyState(parsed?.workflow_runs, releaseSha)
   return { state, ok: state === 'success', path }
 }
