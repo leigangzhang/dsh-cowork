@@ -285,22 +285,22 @@ jobs:
           HEAVY_BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
           HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
           HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
-          HEAVY_RESULT_PATH: ${{ github.workspace }}/heavy-result.json
+          HEAVY_RESULT_PATH: ${{ github.workspace }}/heavy-result/heavy-result.json
         run: node scripts/ci/publish-heavy.mjs
 
-      # Upload the verdict and command ledger even on failure so the run can be
-      # inspected; missing files only warn rather than hide the original failure.
+      # Upload the staged result directory and gate ledgers even on failure so
+      # the run can be inspected. The publisher writes heavy-result.json before
+      # staging, so a missing result is already a failed step; upload itself
+      # errors instead of warning when no files match.
       - name: Upload heavy-result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heavy-result
           path: |
-            heavy-result.json
-            ${{ runner.temp }}/heavy-commands.jsonl
-            ${{ runner.temp }}/coverage-gaps.txt
+            heavy-result/
             .dsh-cowork/gates/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
   # pr-gate is the single required check. `!cancelled()` lets it report red

@@ -159,7 +159,7 @@ test('heavy runs one aggregate and writes its result artifact without publishing
     assert.match(publish, /HEAVY_WORKSPACE: \$\{\{ github\.workspace \}\}/)
     assert.match(publish, /HEAVY_BASE_REF: \$\{\{ needs\.scope\.outputs\.base_sha \}\}/)
     assert.match(publish, /HEAVY_BEFORE_ARTIFACT: \$\{\{ runner\.temp \}\}\/heavy-artifact\.before\.json/)
-    assert.match(publish, /HEAVY_RESULT_PATH: \$\{\{ github\.workspace \}\}\/heavy-result\.json/)
+    assert.match(publish, /HEAVY_RESULT_PATH: \$\{\{ github\.workspace \}\}\/heavy-result\/heavy-result\.json/)
     assert.match(publish, /run: node scripts\/ci\/publish-heavy\.mjs/)
     assert.doesNotMatch(heavy, /statuses: write|checks: write|gh pr comment|gh pr edit/)
     assert.doesNotMatch(heavy, /secrets\./)

@@ -360,10 +360,11 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
     const uploadHeavy = stepBlock(heavy, 'Upload heavy-result')
     assert.match(uploadHeavy, /^        if: always\(\)$/m)
     assert.match(uploadHeavy, /^          name: heavy-result$/m)
-    for (const path of ['heavy-result.json', 'heavy-commands.jsonl', 'coverage-gaps.txt', '.dsh-cowork/gates/*.json']) {
+    for (const path of ['heavy-result/', '.dsh-cowork/gates/*.json']) {
       assert.ok(uploadHeavy.includes(path), `heavy-result artifact is missing ${path}`)
     }
-    assert.match(uploadHeavy, /if-no-files-found: warn/)
+    assert.doesNotMatch(uploadHeavy, /runner\.temp|heavy-result\.json/, 'the heavy artifact must upload the staged directory, not loose files')
+    assert.match(uploadHeavy, /if-no-files-found: error/)
   }
   assertArtifacts(workflow)
   assert.throws(
@@ -374,6 +375,10 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
   assert.throws(
     () => assertArtifacts(workflow.replace('if-no-files-found: error', 'if-no-files-found: warn')),
     /if-no-files-found: error/u,
+  )
+  assert.throws(
+    () => assertArtifacts(workflow.replace('            heavy-result/\n', '            heavy-result.json\n')),
+    /staged directory|heavy-result\//u,
   )
 })
 

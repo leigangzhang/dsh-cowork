@@ -1,21 +1,24 @@
 #!/usr/bin/env node
 /**
- * Write the head-bound heavy result to `heavy-result.json`.
+ * Write the head-bound heavy result to `heavy-result.json` and stage its
+ * supporting files beside it.
  *
  * The heavy workflow records one `{name, exitCode}` row per command in a JSONL
  * file, then invokes this writer. It recomputes the current gate-artifact
  * identity, compares it with the identity captured before the lane started,
  * and records current `main`. The result file is its only GitHub-visible
  * output: it writes no commit status or check run, so the workflow uploads the
- * artifact instead of publishing a gate context.
+ * artifact instead of publishing a gate context. The command ledger and gap
+ * report are copied next to the result under fixed names so the uploaded
+ * artifact has one clean directory layout.
  *
  * A blocked result is still a successful writer run: the result file owns the
  * verdict. Only an unexpected writer failure exits non-zero.
  *
  * The writer never checks out or executes pull-request code.
  */
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
@@ -314,6 +317,34 @@ export function writeHeavyResult(path, result) {
   writeFileSync(path, `${JSON.stringify(result, null, 2)}\n`)
 }
 
+/** Copy one optional regular file to the artifact directory, skipping a missing source. */
+function copyIfPresent(source, destination) {
+  if (typeof source !== 'string' || source === '') return
+  let stat
+  try {
+    stat = lstatSync(source)
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return
+    throw error
+  }
+  if (!stat.isFile()) return
+  if (resolve(source) === resolve(destination)) return
+  mkdirSync(dirname(destination), { recursive: true })
+  copyFileSync(source, destination)
+}
+
+/**
+ * Stage the command ledger and coverage gap report next to the result file.
+ *
+ * @param {{resultPath: string, commandsPath: string, gapReportPath: string}} input Paths.
+ * @returns {void}
+ */
+export function stageHeavyResultFiles({ resultPath, commandsPath, gapReportPath }) {
+  const directory = dirname(resultPath)
+  copyIfPresent(commandsPath, join(directory, 'heavy-commands.jsonl'))
+  copyIfPresent(gapReportPath, join(directory, 'coverage-gaps.txt'))
+}
+
 /** The unit lane source the heavy workflow recorded before the aggregate ran. */
 function unitCoverageConfig() {
   const source = process.env.HEAVY_UNIT_COVERAGE_SOURCE ?? ''
@@ -365,6 +396,11 @@ async function publishFromGit(config) {
   })
   const result = buildHeavyResult({ artifact, currentMain, commands, decision, baseIsAncestor, coverageGaps, unitCoverage })
   writeHeavyResult(config.resultPath, result)
+  stageHeavyResultFiles({
+    resultPath: config.resultPath,
+    commandsPath: config.commandsPath,
+    gapReportPath: config.gapReportPath,
+  })
   return { decision, resultPath: config.resultPath }
 }
 

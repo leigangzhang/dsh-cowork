@@ -370,7 +370,7 @@ async function createPublisherFixture(project) {
     beforePath,
     commandsPath,
     gapReportPath,
-    resultPath: join(project, 'heavy-result.json'),
+    resultPath: join(project, 'heavy-result', 'heavy-result.json'),
   }
 }
 
@@ -442,7 +442,7 @@ function runPublisher(env) {
   })
 }
 
-test('the publisher writes only heavy-result.json and publishes no status or check', async () => {
+test('the publisher stages the result, command ledger, and gap report and publishes no status or check', async () => {
   const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-'))
   const requests = []
   let server
@@ -471,6 +471,9 @@ test('the publisher writes only heavy-result.json and publishes no status or che
     assert.equal(body.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
     assert.equal(body.coverageGaps.available, true)
     assert.match(body.coverageGaps.text, /changed uncovered lines/)
+    const staged = dirname(fixture.resultPath)
+    assert.equal(readFileSync(join(staged, 'heavy-commands.jsonl'), 'utf8'), readFileSync(fixture.commandsPath, 'utf8'))
+    assert.equal(readFileSync(join(staged, 'coverage-gaps.txt'), 'utf8'), readFileSync(fixture.gapReportPath, 'utf8'))
     assert.ok(requests.every((request) => request.method === 'GET'), 'the publisher must not write GitHub state')
     assert.ok(!requests.some((request) => request.path.includes('/statuses/') || request.path.includes('/check-runs')))
   } finally {
