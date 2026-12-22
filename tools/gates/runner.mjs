@@ -51,7 +51,7 @@ import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
 import { defaultFailFast } from './graph.mjs'
-import { renderGatesSummary, renderStaticSummary, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
+import { readJobFragments, renderGatesSummary, renderStaticSummary, renderUnitFragments, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
 import {
   budgetReportPath,
   createReuseContext,
@@ -439,6 +439,9 @@ function prepareRun(options) {
   const ctx = {
     ...run,
     graph, mode, modeGateIds, selection, identity, startedMs,
+    summaryDir: typeof run.env.DSH_SUMMARY_DIR === 'string' && run.env.DSH_SUMMARY_DIR !== ''
+      ? run.env.DSH_SUMMARY_DIR
+      : join(run.ledgerDir, run.runId, 'summary'),
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
@@ -862,7 +865,8 @@ function startGate(ctx, gate) {
   record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
   const args = gate.args.map((arg) => arg.replaceAll('{base}', ctx.base).replaceAll('{runId}', ctx.runId))
   const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
-  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId }
+  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
+  delete childEnv.GITHUB_STEP_SUMMARY
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
   if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
     record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
@@ -1069,6 +1073,7 @@ function finalizeRun(ctx) {
       durationMs: record.durationMs,
       queueMs: record.queueMs,
       skipReason: record.skipReason,
+      signal: record.signal ?? null,
       reusedFrom: record.reusedFrom,
       command: record.command,
       reuseKey: record.reuseKey,

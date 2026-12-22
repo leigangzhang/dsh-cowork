@@ -8,7 +8,9 @@
  * serializes environment variables, and keeps the whole file under 1 MiB by
  * truncating with a visible note.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** Ceiling for one job summary file. */
 export const MAX_SUMMARY_BYTES = 1024 * 1024
@@ -19,6 +21,71 @@ const STATUS_LABEL = Object.freeze({
   failed: '❌ failed',
   degraded: '⚠️ degraded',
 })
+
+/**
+ * Write a structured summary fragment for a multi-step job.
+ *
+ * Intermediate steps write fragments to the directory named by
+ * `DSH_SUMMARY_DIR`; the job's final step aggregates them into one summary.
+ *
+ * @param {string} name Fragment file name (without `.json`).
+ * @param {object} fragment Structured summary data.
+ * @param {{environment?: Record<string, string|undefined>}} [options] Environment with the fragment directory.
+ * @returns {boolean} True when a fragment was written.
+ */
+export function writeSummaryFragment(name, fragment, { environment = process.env } = {}) {
+  const directory = environment.DSH_SUMMARY_DIR
+  if (typeof directory !== 'string' || directory === '') return false
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, `${name}.json`), `${JSON.stringify(fragment, null, 2)}\n`)
+  return true
+}
+
+/**
+ * Read the fragments recorded for one job.
+ *
+ * @param {string} job Job id stored in each fragment.
+ * @param {{dir?: string|null, environment?: Record<string, string|undefined>}} [options] Fragment directory.
+ * @returns {object[]} Parsed fragments in deterministic file-name order.
+ */
+export function readJobFragments(job, { dir = null, environment = process.env } = {}) {
+  const directory = dir ?? environment.DSH_SUMMARY_DIR
+  if (typeof directory !== 'string' || directory === '' || !existsSync(directory)) return []
+  const fragments = []
+  for (const name of readdirSync(directory).filter((entry) => entry.endsWith('.json')).sort()) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(directory, name), 'utf8'))
+      if (parsed !== null && typeof parsed === 'object' && parsed.job === job) fragments.push(parsed)
+    } catch {
+      // A half-written fragment is not evidence; the aggregator ignores it.
+    }
+  }
+  return fragments
+}
+
+/** Aggregate the unit job's fragments into one summary document. */
+export function renderUnitFragments(fragments, { environment = process.env } = {}) {
+  const unit = fragments.find((fragment) => fragment.unit !== undefined)?.unit ?? null
+  const gate = fragments.find((fragment) => fragment.fallowGate !== undefined)?.fallowGate
+  const health = fragments.find((fragment) => fragment.fallowHealth !== undefined)?.fallowHealth
+  const codeHealth = {}
+  if (gate !== undefined) codeHealth.fallowGate = gate
+  if (health !== undefined) codeHealth.fallowHealth = health
+  const codeHealthValue = Object.keys(codeHealth).length > 0 ? codeHealth : null
+  const unitValue = unit ?? {
+    ok: false,
+    errors: [codeHealthValue === null ? 'no unit summary fragments were recorded' : 'no unit coverage summary fragment was recorded'],
+    owner: null,
+    modules: [],
+  }
+  return renderUnitSummary({
+    unit: unitValue,
+    codeHealth: codeHealthValue,
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: environment.BASE_SHA ?? unitValue.base ?? null,
+    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? unitValue.head ?? null,
+  })
+}
 
 /** The first eight hex characters of a commit-ish string, or `-`. */
 export function shortSha(value) {
@@ -322,7 +389,7 @@ export function formatModuleCoverageTable(rows) {
  *   base?: string|null, head?: string|null}} input Job results.
  * @returns {string} Summary Markdown.
  */
-export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null } = {}) {
+export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['unit-coverage'] } = {}) {
   const results = []
   const details = []
   const inputs = [
@@ -351,7 +418,7 @@ export function renderUnitSummary({ unit = null, codeHealth = null, event = 'loc
         + (!ownerOk && owner.failures?.length > 0 ? `; ${String(owner.failures.length)} failure(s): ${owner.failures[0]}` : '')
     results.push({ check: 'owner map', result: ownerOk ? 'passed' : 'failed', time: '-', reason: ownerReason })
     parts.push({ ok: unitOk && ownerOk, label: 'unit coverage', reason: unitOk && ownerOk ? `${String(unit.testFiles ?? 0)} test files, owner map ${owner ? percentage(owner.covered, owner.total) : '?'}%` : ownerReason })
-    if (Array.isArray(unit.modules)) {
+    if (Array.isArray(unit.modules) && unit.modules.length > 0) {
       const detail = detailsBlock('Coverage by src module', formatModuleCoverageTable(unit.modules))
       if (detail !== null) details.push(detail)
     }
@@ -379,13 +446,13 @@ export function renderUnitSummary({ unit = null, codeHealth = null, event = 'loc
   const failed = results.some((row) => row.result === 'failed')
   const degraded = !failed && codeHealth?.degraded === true
   return renderJobSummary({
-    title: 'Run unit tests with coverage',
+    title,
     status: failed ? 'failed' : degraded ? 'degraded' : 'passed',
     conclusion: conclusionOf(parts, 'no unit or code-health results recorded'),
     inputs,
     results,
     details,
-    artifacts: ['unit-coverage'],
+    artifacts,
   })
 }
 
@@ -528,4 +595,26 @@ export function renderBaseRecheckSummary({ label, outcome, failures = [], event 
     results,
     artifacts: [],
   })
+}
+
+function cliMain() {
+  const command = process.argv[2]
+  if (command !== 'write-unit') {
+    throw new Error('usage: node scripts/ci/job-summary.mjs write-unit (reads DSH_SUMMARY_DIR and GITHUB_STEP_SUMMARY)')
+  }
+  const fragments = readJobFragments('unit')
+  const content = renderUnitFragments(fragments)
+  if (!writeJobSummary(content, { environment: process.env })) {
+    throw new Error('GITHUB_STEP_SUMMARY is not set')
+  }
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  try {
+    cliMain()
+  } catch (error) {
+    process.stderr.write(`job-summary: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+  }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 
 import {
   MAX_SUMMARY_BYTES,
@@ -15,6 +16,7 @@ import {
   renderUnitSummary,
   truncateJobSummary,
   writeJobSummary,
+  writeSummaryFragment,
 } from '../../scripts/ci/job-summary.mjs'
 import { requireJobs } from '../../scripts/ci/require-jobs.mjs'
 
@@ -302,4 +304,64 @@ test('base-recheck summary lists each PR title, draft skip, label outcome, and f
   })
   assert.match(negative, /^❌ failed — 1 failure\(s\): DELETE .* failed \(500\)$/mu)
   assert.match(negative, /^\| #12 Fix routing \| failed \| - \| DELETE/mu)
+})
+
+test('the unit summary accepts an outer title/artifacts and the CLI aggregates fragments into one heading', () => {
+  const custom = renderUnitSummary({
+    unit: { ok: true, testFiles: 1, jobs: 1, durationMs: 5, modules: [], owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] } },
+    title: 'Heavy job fallback',
+    artifacts: [],
+  })
+  assert.match(custom, /^## Heavy job fallback$/mu)
+  assert.match(custom, /^### Artifacts\n\n- none$/mu)
+
+  const dir = tempDir()
+  const fragmentDir = join(dir, 'fragments')
+  const summaryPath = join(dir, 'summary.md')
+  try {
+    writeSummaryFragment('unit-coverage', {
+      job: 'unit',
+      unit: {
+        ok: true,
+        testFiles: 2,
+        jobs: 1,
+        durationMs: 10,
+        modules: [],
+        owner: { ok: true, files: 2, covered: 2, total: 2, failures: [] },
+        base: 'a'.repeat(40),
+        head: 'b'.repeat(40),
+      },
+    }, { environment: { DSH_SUMMARY_DIR: fragmentDir } })
+    writeSummaryFragment('fallow-gate', {
+      job: 'unit',
+      fallowGate: { ok: true, introduced: 0, exempted: 0, worsened: 0, problems: [] },
+    }, { environment: { DSH_SUMMARY_DIR: fragmentDir } })
+    writeSummaryFragment('fallow-health', {
+      job: 'unit',
+      fallowHealth: { ok: true, decisionLine: '✓ 3 above threshold', score: '91 A', report: '## Health Score: 91 (A)\n' },
+    }, { environment: { DSH_SUMMARY_DIR: fragmentDir } })
+    const result = spawnSync(process.execPath, ['scripts/ci/job-summary.mjs', 'write-unit'], {
+      cwd: join(import.meta.dirname, '..', '..'),
+      env: {
+        ...process.env,
+        DSH_SUMMARY_DIR: fragmentDir,
+        GITHUB_STEP_SUMMARY: summaryPath,
+        GITHUB_EVENT_NAME: 'pull_request',
+        BASE_SHA: 'a'.repeat(40),
+        HEAD_SHA: 'b'.repeat(40),
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.equal((summary.split('<details>')[0].match(/^## /gmu) ?? []).length, 1, 'one job summary file must have one top-level heading')
+    assert.equal((summary.match(/^## Run unit tests with coverage$/gmu) ?? []).length, 1)
+    assert.match(summary, /^\| unit-coverage \| passed \|/mu)
+    assert.match(summary, /^\| fallow-gate \| passed \|/mu)
+    assert.match(summary, /^\| fallow health \| passed \|/mu)
+    assert.match(summary, /<details><summary>Fallow health report<\/summary>/u)
+    assert.match(summary, /^- `unit-coverage`$/mu)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

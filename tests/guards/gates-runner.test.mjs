@@ -1005,3 +1005,45 @@ for (let i = 0; i < 80; i += 1) {
   assert.ok(full.includes('line-79-'))
   assert.ok(!text.includes('line-79-'), 'the printed block exceeded the preview cap')
 })
+
+test('unit mode aggregates summary fragments once, and external ownership writes no unit summary', async () => {
+  const fragmentScript = await fixture('unit-summary-fragment.mjs', `
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+mkdirSync(process.env.DSH_SUMMARY_DIR, { recursive: true })
+writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'unit-coverage.json'), JSON.stringify({
+  job: 'unit',
+  unit: {
+    ok: true,
+    testFiles: 1,
+    jobs: 1,
+    durationMs: 10,
+    modules: [],
+    owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] },
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+  },
+}))
+`)
+  const graph = graphOf([gate('unit-coverage', { args: [fragmentScript] })], { unit: ['unit-coverage'] })
+  const dir = await mkdtemp(join(tmpdir(), 'gates-unit-summary-'))
+  try {
+    const summaryPath = join(dir, 'owned.md')
+    const owned = await run(graph, 'unit', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }) })
+    assert.equal(owned.exitCode, 0)
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.equal((summary.match(/^## Run unit tests with coverage$/gmu) ?? []).length, 1)
+    assert.match(summary, /^- `unit-coverage`$/mu)
+    assert.match(summary, /^\| unit-coverage \| passed \|/mu)
+
+    const externalPath = join(dir, 'external.md')
+    const external = await run(graph, 'unit', {
+      env: cleanEnv({ GITHUB_STEP_SUMMARY: externalPath, DSH_JOB_SUMMARY_EXTERNAL: '1' }),
+    })
+    assert.equal(external.exitCode, 0)
+    assert.equal(existsSync(externalPath), false, 'an external owner suppresses the runner unit summary')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+

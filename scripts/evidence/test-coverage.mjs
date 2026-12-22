@@ -40,7 +40,7 @@ import { failureTail, runScript } from './cli-support.mjs'
 import { gitState } from './git-state.mjs'
 import { filesIn } from './file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
-import { renderUnitSummary, writeJobSummary } from '../ci/job-summary.mjs'
+import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../ci/job-summary.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -81,7 +81,11 @@ const DEFAULT_MAX_JOBS = 6
  */
 export function childTestEnvironment(environment = process.env) {
   return Object.fromEntries(Object.entries(environment).filter(
-    ([key]) => !key.startsWith('NODE_TEST_') && key !== 'NODE_V8_COVERAGE' && key !== 'GITHUB_STEP_SUMMARY',
+    ([key]) => !key.startsWith('NODE_TEST_')
+      && key !== 'NODE_V8_COVERAGE'
+      && key !== 'GITHUB_STEP_SUMMARY'
+      && key !== 'DSH_SUMMARY_DIR'
+      && key !== 'DSH_JOB_SUMMARY_EXTERNAL',
   ))
 }
 
@@ -592,6 +596,17 @@ export function formatCoverageModuleTable(rows) {
   return lines.join('\n')
 }
 
+function recordUnitSummary({ unit, environment = process.env }) {
+  if (writeSummaryFragment('unit-coverage', { job: 'unit', unit }, { environment })) return
+  if (environment.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+  writeJobSummary(renderUnitSummary({
+    unit,
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: unit.base ?? null,
+    head: unit.head ?? null,
+  }), { environment })
+}
+
 /** Line totals over the gate's unit-owned files, excluding dev records. */
 function ownerTotals(files) {
   const owned = files.filter((file) => file.lane === 'unit' && file.lines !== undefined)
@@ -616,7 +631,6 @@ async function main() {
     return
   }
   const jobs = resolveJobs({ jobs: values.jobs })
-  const event = process.env.GITHUB_EVENT_NAME ?? 'local'
   let unitRun
   try {
     unitRun = await runUnitCoverage({
@@ -626,12 +640,9 @@ async function main() {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    writeJobSummary(renderUnitSummary({
-      event,
-      base: process.env.BASE_SHA ?? null,
-      head: null,
-      unit: { ok: false, jobs, errors: [message], owner: null, modules: [] },
-    }), { environment: process.env })
+    recordUnitSummary({
+      unit: { ok: false, jobs, errors: [message], owner: null, modules: [], base: process.env.BASE_SHA ?? null, head: null },
+    })
     throw error
   }
   const { meta, tests, records } = unitRun
@@ -640,10 +651,7 @@ async function main() {
   const { runCoverageCheck } = await import('./coverage-check.mjs')
   const result = runCoverageCheck({ cwd: REPO_ROOT, updateDebt: values['update-debt'], acceptRegression: values['accept-regression'] })
   const owned = ownerTotals(result.files)
-  const unitSummary = renderUnitSummary({
-    event,
-    base: meta.gateArtifact?.resolved?.baseSha ?? process.env.BASE_SHA ?? null,
-    head: meta.artifact?.head ?? null,
+  recordUnitSummary({
     unit: {
       ok: result.ok,
       testFiles: meta.testFiles,
@@ -661,7 +669,6 @@ async function main() {
       head: meta.artifact?.head ?? null,
     },
   })
-  writeJobSummary(unitSummary, { environment: process.env })
   if (values.summary) {
     console.log(
       `unit coverage summary: ${meta.testFiles} test files, ${meta.modules} src modules, `

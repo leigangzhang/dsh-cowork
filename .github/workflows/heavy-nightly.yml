@@ -75,6 +75,8 @@ jobs:
       # has no CI run to download, so it produces `coverage/unit.lcov` here and
       # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge rather than a rerun.
       - name: Run unit coverage for the layered merge
+        env:
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
         run: npm run test:coverage
 
       # The nightly aggregate owns the host matrix (PLAN-V0.4 §7 E10): `heavy`

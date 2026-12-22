@@ -239,9 +239,18 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     assert.match(codeHealth, /if: \$\{\{ \(vars\.CODE_HEALTH \|\| 'on'\) == 'on' \}\}/)
     assert.match(codeHealth, /npm run gates -- code-health \\\n\s+--base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}" \\\n\s+--coverage coverage\/istanbul\/coverage-final\.json/)
     assert.match(codeHealth, /npm run fallow:health/)
+    for (const step of ['Run unit lane', 'Run code-health lane']) {
+      assert.match(stepBlock(unit, step), /^          DSH_SUMMARY_DIR: \$\{\{ runner\.temp \}\}\/job-summary$/m)
+      assert.match(stepBlock(unit, step), /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
+    }
+    const unitSummary = stepBlock(unit, 'Prepare job summary')
+    assert.match(unitSummary, /^        if: always\(\)$/m)
+    assert.match(unitSummary, /^          DSH_SUMMARY_DIR: \$\{\{ runner\.temp \}\}\/job-summary$/m)
+    assert.match(unitSummary, /run: node scripts\/ci\/job-summary\.mjs write-unit/)
 
     const heavy = jobSection(source, 'heavy')
     assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
+    assert.match(stepBlock(heavy, 'Run unit lane'), /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
 
     const prGate = jobSection(source, 'pr-gate')
     assert.match(prGate, /run: node scripts\/ci\/require-jobs\.mjs/)

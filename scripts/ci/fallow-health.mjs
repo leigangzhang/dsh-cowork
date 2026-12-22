@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runWhenMain } from './fallow-script-support.mjs'
-import { renderUnitSummary, writeJobSummary } from './job-summary.mjs'
+import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from './job-summary.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const FALLOW_ENTRY = resolve(REPOSITORY_ROOT, 'node_modules/fallow/bin/fallow')
@@ -236,19 +236,22 @@ function runSummaryMode({ invocation, spawn, entry, cwd, stdout, stderr, environ
   const ok = jsonRun.status === 0 && !healthFailed(report, findings)
   stdout(`${formatHealthLog(report, { baselinePath: baselineFromArgs(invocation.args) })}\n`)
   const fullReport = readSummaryMarkdown({ spawn, entry, cwd, invocation })
-  writeJobSummary(renderUnitSummary({
-    event: environment.GITHUB_EVENT_NAME ?? 'local',
-    base: environment.BASE_SHA ?? null,
-    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
-    codeHealth: {
-      fallowHealth: {
-        ok,
-        decisionLine: decisionLine(report, findings),
-        score: healthScoreText(report),
-        report: fullReport,
-      },
-    },
-  }), { environment, path: invocation.summaryPath, writeFile })
+  const fallowHealth = {
+    ok,
+    decisionLine: decisionLine(report, findings),
+    score: healthScoreText(report),
+    report: fullReport,
+  }
+  if (!writeSummaryFragment('fallow-health', { job: 'unit', fallowHealth }, { environment })) {
+    if (environment.DSH_JOB_SUMMARY_EXTERNAL !== '1') {
+      writeJobSummary(renderUnitSummary({
+        event: environment.GITHUB_EVENT_NAME ?? 'local',
+        base: environment.BASE_SHA ?? null,
+        head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
+        codeHealth: { fallowHealth },
+      }), { environment, path: invocation.summaryPath, writeFile })
+    }
+  }
   return ok ? jsonRun.status : Math.max(jsonRun.status, 1)
 }
 

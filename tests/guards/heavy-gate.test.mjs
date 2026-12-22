@@ -252,7 +252,7 @@ test('the CI heavy job runs one aggregate and writes its result artifact', () =>
   assert.match(heavy, /^        if: always\(\)$/m)
   // No per-lane commands survive; only the required local unit fallback does.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
-  assert.match(heavy, /if: steps\.unit\.outputs\.reuse == 'false'\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
+  assert.match(heavy, /if: steps\.unit\.outputs\.reuse == 'false'\n        env:\n          DSH_JOB_SUMMARY_EXTERNAL: "1"\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
 })
 
 test('the CI unit artifact is reused only for the same head, base, diff, and clean worktree', () => {
@@ -452,6 +452,12 @@ test('the publisher stages the result, command ledger, and gap report and publis
     const started = await startServer(makeHandler({ fixture, requests, mainSha: fixture.baseSha }))
     server = started.server
     const summaryPath = join(project, 'summary.md')
+    const fragmentDir = join(project, 'fragments')
+    mkdirSync(fragmentDir, { recursive: true })
+    writeFileSync(join(fragmentDir, 'unit-coverage.json'), JSON.stringify({
+      job: 'unit',
+      unit: { ok: true, testFiles: 1, jobs: 1, owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] }, modules: [] },
+    }))
     const result = await runPublisher({
       GITHUB_API_URL: started.baseUrl,
       HEAVY_UNIT_COVERAGE_SOURCE: 'ci-run',
@@ -459,6 +465,7 @@ test('the publisher stages the result, command ledger, and gap report and publis
       HEAVY_UNIT_COVERAGE_REASON: 'CI unit coverage identity matches this merge commit',
       GITHUB_EVENT_NAME: 'pull_request',
       GITHUB_STEP_SUMMARY: summaryPath,
+      DSH_SUMMARY_DIR: fragmentDir,
     })
     assert.equal(result.code, 0, result.stderr)
     const summary = readFileSync(summaryPath, 'utf8')
@@ -471,6 +478,8 @@ test('the publisher stages the result, command ledger, and gap report and publis
     assert.match(summary, /<details><summary>Coverage gaps<\/summary>/u)
     assert.match(summary, /^### Artifacts$/mu)
     assert.match(summary, /^- `heavy-result`$/mu)
+    assert.doesNotMatch(summary, /^## Run unit tests with coverage$/mu)
+    assert.doesNotMatch(summary, /^- `unit-coverage`$/mu)
     const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
     assert.equal(body.result, 'pass')
     assert.deepEqual(body.unitCoverage, {

@@ -131,7 +131,7 @@ test('heavy consumes the same-run unit artifact and falls back to the unit lane 
   }
   assertUnitReuse(workflow)
   assert.throws(
-    () => assertUnitReuse(workflow.replace("        if: steps.unit.outputs.reuse == 'false'\n        run: npm run gates -- unit --base \"$BASE_SHA\"", '        run: npm run gates -- unit --base "$BASE_SHA"')),
+    () => assertUnitReuse(workflow.replace("        if: steps.unit.outputs.reuse == 'false'\n", '')),
     /reuse/u,
     'an unconditional unit fallback must turn the guard red',
   )

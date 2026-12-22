@@ -17,7 +17,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { messageOf, readReport, runWhenMain } from './fallow-script-support.mjs'
-import { renderUnitSummary, writeJobSummary } from './job-summary.mjs'
+import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from './job-summary.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -267,19 +267,20 @@ function parseOptions(args) {
 
 function writeFallowGateSummary({ report, options, problems, introduced = [], exempted = 0 }) {
   const attribution = report?.attribution ?? {}
+  const fallowGate = {
+    ok: problems.length === 0,
+    introduced: introduced.length,
+    exempted,
+    worsened: Number.isInteger(attribution.complexity_worsened) ? attribution.complexity_worsened : 0,
+    problems,
+  }
+  if (writeSummaryFragment('fallow-gate', { job: 'unit', fallowGate }, { environment: process.env })) return
+  if (process.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
   writeJobSummary(renderUnitSummary({
     event: process.env.GITHUB_EVENT_NAME ?? 'local',
     base: options['expect-base'] ?? report?.base_ref ?? null,
     head: options['expect-head'] ?? report?.head_sha ?? null,
-    codeHealth: {
-      fallowGate: {
-        ok: problems.length === 0,
-        introduced: introduced.length,
-        exempted,
-        worsened: Number.isInteger(attribution.complexity_worsened) ? attribution.complexity_worsened : 0,
-        problems,
-      },
-    },
+    codeHealth: { fallowGate },
   }), { environment: process.env })
 }
 
