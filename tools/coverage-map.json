@@ -48,7 +48,7 @@
     {
       "path": "src/client/contracts.ts",
       "lane": "browser",
-      "reason": "Imports host-provided react; Node cannot load it, so the browser lane owns it.",
+      "reason": "Its React service store/hook (setClientService etc.) runs only in the browser runtime, so the browser lane owns it and gates it at a 100% browser floor.",
       "note": ".agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md"
     },
     {

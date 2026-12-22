@@ -313,6 +313,9 @@ test('the owner map classifies every source file exactly once', () => {
     assert.ok(entry.reason.trim().length > 0, `${entry.path} browser entry needs a reason`)
     assert.equal(entry.note, '.agents/notes/implemented/testing/2026-11-13-layered-100-coverage-gate.md')
   }
+  const contracts = map.files.find((entry) => entry.path === 'src/client/contracts.ts')
+  assert.match(contracts.reason, /setClientService/)
+  assert.match(contracts.reason, /browser floor/u)
 })
 
 test('the owner map rejects missing, duplicate, unknown, and invalid dev entries', () => {
