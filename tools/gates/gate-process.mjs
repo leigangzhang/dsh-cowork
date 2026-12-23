@@ -8,6 +8,7 @@
  */
 
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
+const STOP_POLL_MS = 50
 
 /**
  * Send one signal to a whole process group, forgiving an already-empty group.
@@ -38,45 +39,30 @@ export function processGroupAlive(pid) {
 /**
  * Terminate one gate's process group with SIGTERM, grace, then SIGKILL.
  *
- * The final probe still observes grandchildren when the group leader exited
- * earlier; an already-empty group skips the SIGKILL so a recycled pid is safe.
+ * The liveness probe observes grandchildren even after the group leader exits;
+ * an already-empty group returns immediately instead of holding the runner for
+ * the full grace, and an empty group skips SIGKILL so a recycled pid is safe.
  *
  * @param {number|undefined} pid Process group leader pid.
  * @param {number} graceMs Time between SIGTERM and SIGKILL.
  * @returns {Promise<void>}
  */
 export async function terminateProcessGroup(pid, graceMs) {
+  const alive = () => Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)
   let failure
   try {
     killGroup(pid, 'SIGTERM')
   } catch (error) {
     failure = error
   }
-  await delay(graceMs)
+  const deadline = Date.now() + graceMs
+  while (Date.now() < deadline && alive()) {
+    await delay(Math.min(STOP_POLL_MS, Math.max(1, deadline - Date.now())))
+  }
   try {
-    if (Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)) killGroup(pid, 'SIGKILL')
+    if (alive()) killGroup(pid, 'SIGKILL')
   } catch (error) {
     failure ??= error
   }
   if (failure !== undefined) throw failure
-}
-
-/**
- * Terminate the still-running gate groups for fail-fast.
- *
- * @param {object[]} entries Running entries plus the failed gate.
- * @param {number} graceMs Time between SIGTERM and SIGKILL.
- * @returns {Promise<void>}
- */
-export async function terminateForFailFast(entries, graceMs) {
-  const targets = entries.filter((entry) => entry.child.pid !== undefined)
-  for (const entry of targets) {
-    killGroup(entry.child.pid, 'SIGTERM')
-    if (entry.child.exitCode === null && entry.child.signalCode === null) entry.interrupted = true
-  }
-  await delay(graceMs)
-  for (const entry of targets) {
-    if (entry.child.exitCode !== null || entry.child.signalCode !== null) continue
-    killGroup(entry.child.pid, 'SIGKILL')
-  }
 }
