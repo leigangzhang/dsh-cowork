@@ -26,6 +26,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
 | [fallow-gate.test.mjs](fallow-gate.test.mjs) | The fallow gate accepts clean ranges and blocks introduced findings. |
 | [gate-artifact.test.mjs](gate-artifact.test.mjs) | Gate artifacts bind head, diff hash, porcelain, and scope groups. |
+| [gate-timeout.test.mjs](gate-timeout.test.mjs) | A hung gate is terminated as a group, recorded as a timeout, and does not block the run or release of the machine lock. |
 | [gates-cli.test.mjs](gates-cli.test.mjs) | The gates CLI parses options and rejects malformed invocations. |
 | [gates-graph.test.mjs](gates-graph.test.mjs) | The gate graph validates and every gate declares its legal fields. |
 | [gates-record.test.mjs](gates-record.test.mjs) | Reuse keys cover inputs, artifacts, and toolchain versions. |

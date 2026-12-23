@@ -133,6 +133,7 @@ const DEFAULTS = Object.freeze({
   releaseLane: null,
   prepare: null,
   hostRole: null,
+  timeoutMs: null,
 })
 
 /**
@@ -180,6 +181,14 @@ const SUPPORT_LIBRARY = Object.freeze([
 
 /**
  * Every check the repository can run, in scheduling preference order.
+ *
+ * Heavy gates declare `timeoutMs` from the historical heavy ledger durations
+ * (browser 106-112s, host-smoke 24s, e2e 66s, transcripts 23s), leaving a
+ * three-to-five-times margin so a hung process ends as a timeout failure
+ * instead of holding the single heavy runner. `mutation` keeps the engine's
+ * 15-minute deadline and gets five extra minutes for setup and partial ledger
+ * writing. Non-heavy gates leave `timeoutMs: null` and rely on their job's own
+ * timeout.
  *
  * `needs` gates must pass before this gate starts and propagate a skip when an
  * upstream fails or is skipped; `after` only orders and never propagates
@@ -244,12 +253,14 @@ export const GATES = Object.freeze([
   }),
   gate('build', '构建宿主与客户端', {
     args: ['run', 'build'],
+    timeoutMs: 180_000,
     inputs: ['src/**', 'scripts/build/**', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
     releaseLane: 'build',
   }),
   gate('host-smoke', '宿主冒烟（最新版）', {
     args: ['run', 'test:host-smoke'],
+    timeoutMs: 180_000,
     env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
     resource: 'host',
@@ -261,6 +272,7 @@ export const GATES = Object.freeze([
   }),
   gate('host-smoke-floor', '宿主冒烟（地板版）', {
     args: ['run', 'test:host-smoke'],
+    timeoutMs: 180_000,
     env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'floor' },
     needs: ['build'],
     resource: 'host',
@@ -272,6 +284,7 @@ export const GATES = Object.freeze([
   }),
   gate('e2e', '无密钥端到端（最新版）', {
     args: ['run', 'test:e2e'],
+    timeoutMs: 300_000,
     env: { DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
     resource: 'host',
@@ -288,6 +301,7 @@ export const GATES = Object.freeze([
   }),
   gate('e2e-floor', '无密钥端到端（地板版）', {
     args: ['run', 'test:e2e'],
+    timeoutMs: 300_000,
     env: { DSH_HOST_ROLE: 'floor' },
     needs: ['build'],
     resource: 'host',
@@ -303,6 +317,7 @@ export const GATES = Object.freeze([
   }),
   gate('transcripts', '转录声明校验', {
     args: ['run', 'transcripts:check'],
+    timeoutMs: 120_000,
     needs: ['build'],
     resource: 'host',
     reach: ['model'],
@@ -319,6 +334,7 @@ export const GATES = Object.freeze([
   }),
   gate('browser', '浏览器面板通道', {
     args: ['run', 'test:browser'],
+    timeoutMs: 600_000,
     needs: ['build'],
     resource: 'host',
     reach: ['ui'],
@@ -352,6 +368,7 @@ export const GATES = Object.freeze([
   // evidence set predates this channel.
   gate('visual', '视觉回归（darwin）', {
     args: ['run', 'test:visual'],
+    timeoutMs: 300_000,
     needs: ['build'],
     reach: ['ui'],
     inputs: [
@@ -445,6 +462,7 @@ export const GATES = Object.freeze([
   // never reuses a previous result and declares no inputs.
   gate('layered', '分层覆盖率合并', {
     args: ['run', 'test:coverage:layered', '--', '--base', '{base}'],
+    timeoutMs: 300_000,
     env: { DSH_COVERAGE_MERGE_ONLY: '1' },
     needs: ['unit-coverage', 'browser'],
     after: ['host-smoke', 'e2e', 'transcripts'],
@@ -462,6 +480,7 @@ export const GATES = Object.freeze([
   gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
+    timeoutMs: 300_000,
     // The report reads coverage/layered.json. `layered` also binds the shared
     // coverage/unit.json and coverage/client.json sidecars, so running the two
     // together makes the second binder fail with "already carries a layered
@@ -473,6 +492,7 @@ export const GATES = Object.freeze([
   }),
   gate('e2e-bash', 'bash 沙箱（观察）', {
     args: ['run', 'test:e2e:bash'],
+    timeoutMs: 180_000,
     // The scenario boots the built host and fails without `lib/` from `build`.
     after: ['build'],
     allowFailure: true,
@@ -491,6 +511,7 @@ export const GATES = Object.freeze([
   // (only `typescript-check` and `unit-coverage` may rerun there). The full-scope run
   // is not a graph gate: `.github/workflows/mutation-nightly.yml` owns it.
   gate('mutation', '变异测试（按改动）', {
+    timeoutMs: 1_200_000,
     args: [
       'run', 'test:mutation', '--',
       '--base', '{base}', '--deadline-minutes', '15',

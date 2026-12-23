@@ -59,6 +59,7 @@ const REQUIRED_FIELDS = [
   'retries',
   'releaseLane',
   'hostRole',
+  'timeoutMs',
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
@@ -128,6 +129,7 @@ function assertGateScalarFlags(gate) {
   assert.equal(typeof gate.retries, 'number')
   assert.equal(typeof gate.testGate, 'boolean')
   assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
+  assert.ok(gate.timeoutMs === null || (Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0), `${gate.id} timeoutMs must be null or a positive integer`)
 }
 
 /**
@@ -150,6 +152,20 @@ test('GATES declares every field with a legal shape on every gate', () => {
     assertGateReuse(gate)
   }
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
+})
+
+test('every heavy gate declares a bounded timeout with the browser margin documented', () => {
+  const byId = new Map(GATES.map((gate) => [gate.id, gate]))
+  for (const id of MODES.heavy) {
+    const gate = byId.get(id)
+    assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
+  }
+  assert.equal(byId.get('browser').timeoutMs, 600_000)
+  assert.equal(byId.get('host-smoke').timeoutMs, 180_000)
+  assert.equal(byId.get('e2e').timeoutMs, 300_000)
+  assert.equal(byId.get('e2e-bash').timeoutMs, 180_000)
+  assert.equal(byId.get('visual').timeoutMs, 300_000)
+  assert.equal(byId.get('mutation').timeoutMs, 1_200_000)
 })
 
 /**
@@ -505,6 +521,7 @@ test('the graph counterexamples stay wired into check:self-test through the shar
     'exclusive gate marked reusable',
     'input glob escaping the repository',
     'unknown reuse policy',
+    'non-positive gate timeout',
     'introduced complexity makes the local code-health gate red',
     'missing measured coverage degrades the local code-health gate to a warning',
   ])
