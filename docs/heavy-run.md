@@ -23,6 +23,7 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - `pr-gate` 在 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 中把 `heavy` 作为 need：成功即可；只有 `scope` 判定 `heavy=skip` 时才允许 skipped。`heavy=required` 但被跳过时 `pr-gate` 失败并提示需要 `heavy` label。
 - 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不写死在 workflow 中；本机 checkout 必须包含 `.git` 且 `origin` 指向仓库。visual baselines 使用该 checkout 的 `tests/visual/__screenshots__/`。
 - `heavy` 与 `scope`、`static`、`unit` 的 job summary 由 [job-summary.mjs](../scripts/ci/job-summary.mjs) 统一渲染；格式要点见 [development.md](development.md#job-summaries)。
+- `heavy-nightly` 与 `heavy` job 使用同一内联 checkout：从 `vars.HEAVY_REPO_PATH` 克隆、按 `github.sha` 从 origin 拉取并 detach，并把 `origin/main` 指向该提交（nightly 聚合用 `--base origin/main`）；该 workflow 没有 `uses:`。
 
 ## 3. 触发条件与信任边界
 

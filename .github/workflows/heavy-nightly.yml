@@ -34,18 +34,35 @@ jobs:
     # switch state.
     timeout-minutes: 240
     env:
+      LOCAL_REPO: ${{ vars.HEAVY_REPO_PATH }}
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       npm_config_registry: https://registry.npmjs.org
+    # $LOCAL_REPO is the persistent host clone named by HEAVY_REPO_PATH; it only
+    # carries its own refs (KI-88), so clone it without checkout, fetch the
+    # trigger commit from origin with an extraheader auth value (keeping the
+    # token out of the remote URL and logs), and pin origin/main to that commit
+    # because the nightly aggregate resolves `--base origin/main`.
     steps:
       - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -d "$LOCAL_REPO/.git" || {
+            echo "::error::local repository not found at $LOCAL_REPO"
+            exit 1
+          }
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
+          auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --no-tags "https://github.com/${{ github.repository }}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git update-ref refs/remotes/origin/main FETCH_HEAD
 
       - name: Verify the runner Node version
         run: test "$(node --version)" = "v$(cat .node-version)"
