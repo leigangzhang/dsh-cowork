@@ -8,8 +8,12 @@ import { spawnSync } from 'node:child_process'
 import {
   MAX_SUMMARY_BYTES,
   renderBaseRecheckSummary,
+  renderHeavyNightlySummary,
   renderHeavySummary,
   renderJobSummary,
+  renderMutationCollectSummary,
+  renderMutationPlanSummary,
+  renderMutationShardSummary,
   renderPrGateSummary,
   renderScopeSummary,
   renderStaticSummary,
@@ -438,4 +442,217 @@ test('the unit summary CLI writes a failed summary when a step failed before any
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, and artifacts', () => {
+  const ledger = {
+    mode: 'nightly',
+    gates: [
+      { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+      { id: 'unit-coverage', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
+      { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
+      {
+        id: 'host-smoke-floor',
+        state: 'reused',
+        durationMs: 0,
+        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
+        reusedFrom: { runId: '99', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+        command: { exitCode: 0 },
+      },
+      { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
+    ],
+  }
+  const labels = {
+    install: 'Install dependencies',
+    visual_baselines: 'Prepare visual baselines',
+    heavy: 'Run nightly lane',
+  }
+  const positive = renderHeavyNightlySummary({
+    event: 'schedule',
+    head,
+    runId: '99',
+    jobStatus: 'success',
+    heavyOutcome: 'failure',
+    steps: {
+      install: { outcome: 'success' },
+      visual_baselines: { outcome: 'success' },
+      heavy: { outcome: 'failure' },
+    },
+    labels,
+    ledger,
+  })
+  assert.match(positive, /^## Run the heavy nightly checks$/m)
+  assert.match(positive, /^❌ failed — Run nightly lane \(failure\)$/m)
+  assert.match(positive, /^- base: origin\/main$/m)
+  assert.match(positive, /^\| Install dependencies \| success \|/m)
+  assert.match(positive, /^\| Prepare visual baselines \| success \|/m)
+  assert.match(positive, /<details><summary>Gates \(5\)<\/summary>/u)
+  assert.match(positive, /\| unit-coverage \| passed \| 2\.5s \| exit 0 \|/u)
+  assert.match(positive, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
+  assert.match(positive, /\| host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke \|/u)
+  assert.match(positive, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
+  assert.match(positive, /^### Artifacts$/m)
+
+  const passed = renderHeavyNightlySummary({
+    head,
+    jobStatus: 'success',
+    heavyOutcome: 'success',
+    steps: { install: { outcome: 'success' }, heavy: { outcome: 'success' } },
+    labels,
+  })
+  assert.match(passed, /^✅ passed — all heavy nightly checks passed$/m)
+  const failedJob = renderHeavyNightlySummary({
+    head,
+    jobStatus: 'failure',
+    heavyOutcome: 'success',
+    steps: { install: { outcome: 'failure' }, heavy: { outcome: 'success' } },
+    labels,
+  })
+  assert.match(failedJob, /^❌ failed — Install dependencies \(failure\)$/m)
+})
+
+test('mutation plan summary marks a tolerated peer failure degraded and a required failure failed', () => {
+  const labels = { stage: 'Prepare run worktree', peer: 'Prepare peer worktree', deliver: 'Prepare peer plan' }
+  const plan = {
+    shards: [
+      { index: 0, files: ['a.ts'], mutants: [{}, {}], estimatedDurationMs: 60_000 },
+      { index: 1, files: [], mutants: [{}], estimatedDurationMs: 30_000 },
+    ],
+  }
+  const degraded = renderMutationPlanSummary({
+    head,
+    runId: '7',
+    deadline: '2026-01-02T05:45:00.000Z',
+    peerHost: 'macbook',
+    localRepo: '/local/repo',
+    shards: '2',
+    steps: { stage: { outcome: 'success' }, peer: { outcome: 'failure' }, deliver: { outcome: 'success' } },
+    labels,
+    tolerated: ['peer'],
+    runsOn: '["self-hosted","mutation","heavy"]',
+    shardPlan: plan,
+  })
+  assert.match(degraded, /^## Plan the mutation shards$/m)
+  assert.match(degraded, /^⚠️ degraded — peer not ready for shards \(Prepare peer worktree failure\)$/m)
+  assert.match(degraded, /^- deadline: 2026-01-02T05:45:00\.000Z$/m)
+  assert.match(degraded, /^- peer: macbook$/m)
+  assert.match(degraded, /^- local checkout: \/local\/repo$/m)
+  assert.match(degraded, /<details><summary>Shard plan \(2 shards\)<\/summary>/u)
+  assert.match(degraded, /<details><summary>Shard placement<\/summary>/u)
+
+  const failed = renderMutationPlanSummary({
+    head,
+    steps: { stage: { outcome: 'failure' }, peer: { outcome: 'success' } },
+    labels,
+    tolerated: ['peer'],
+    jobStatus: 'failure',
+  })
+  assert.match(failed, /^❌ failed — Prepare run worktree \(failure\)$/m)
+})
+
+test('mutation shard summary distinguishes complete, partial, failed, and missing metadata', () => {
+  const labels = { copy: 'Checkout staged worktree', run: 'Run mutation lane' }
+  const baseInput = {
+    shard: 2,
+    shards: 6,
+    head,
+    deadline: '2026-01-02T05:45:00.000Z',
+    runner: 'macbook-mutation',
+    planDelivery: 'success',
+    steps: { copy: { outcome: 'success' }, run: { outcome: 'success' } },
+    labels,
+  }
+  const passed = renderMutationShardSummary({ ...baseInput, meta: { exitCode: 0, runner: 'macbook-mutation' } })
+  assert.match(passed, /^## Run mutation shard 2 of 6$/m)
+  assert.match(passed, /^✅ passed — exit 0 on macbook-mutation$/m)
+  assert.match(passed, /^\| shard ledger \| complete \|/m)
+
+  const partial = renderMutationShardSummary({ ...baseInput, meta: { exitCode: 3, runner: 'macbook-mutation' } })
+  assert.match(partial, /^⚠️ degraded — partial ledger at deadline/m)
+  assert.match(partial, /^\| shard ledger \| partial \|/m)
+
+  const failed = renderMutationShardSummary({
+    ...baseInput,
+    steps: { copy: { outcome: 'success' }, run: { outcome: 'failure' } },
+    meta: { exitCode: 1, runner: 'macbook-mutation', reason: 'FAIL test:mutation: baseline' },
+    logTail: 'last log line',
+  })
+  assert.match(failed, /^❌ failed — FAIL test:mutation: baseline$/m)
+  assert.match(failed, /<details><summary>Shard log tail<\/summary>/u)
+  assert.match(failed, /last log line/u)
+
+  const missing = renderMutationShardSummary({
+    ...baseInput,
+    steps: { copy: { outcome: 'failure' } },
+    meta: null,
+  })
+  assert.match(missing, /^❌ failed — Checkout staged worktree \(failure\)$/m)
+  assert.match(missing, /^\| shard ledger \| missing \|/m)
+})
+
+test('mutation collect summary lists shard and gate rows, folds details, and degrades on peer sync', () => {
+  const statuses = [
+    { shard: 1, runner: 'r1', exitCode: 0, ledger: 'complete', mutants: 3, minutes: 1, failure: null },
+    { shard: 2, runner: 'r2', exitCode: 1, ledger: 'missing', mutants: null, minutes: null, failure: 'shard 2/2: r2 exited 1' },
+  ]
+  const failed = renderMutationCollectSummary({
+    head,
+    runUrl: 'https://github.com/owner/repo/actions/runs/5',
+    peer: 'macbook',
+    shards: '2',
+    planResult: 'success',
+    planPeer: 'success',
+    shardResult: 'failure',
+    syncOutcome: 'success',
+    mergeExit: '1',
+    floorsOutcome: 'skipped',
+    driftOutcome: 'skipped',
+    driftCount: null,
+    publishOutcome: 'skipped',
+    statuses,
+    failures: ['shard 2/2: r2 exited 1', 'merge: exit 1'],
+    shardMarkdown: '| shard | runner |\n| 1 | r1 |',
+    logs: { merge: 'merge tail', floors: '', drift: '' },
+    runDropFiles: ['a.json', 'b.json'],
+  })
+  assert.match(failed, /^## Collect and publish the mutation results$/m)
+  assert.match(failed, /^❌ failed — 2 failure\(s\): shard 2\/2: r2 exited 1; merge: exit 1$/m)
+  assert.match(failed, /^\| plan job \| success \|/m)
+  assert.match(failed, /^\| shard 1\/2 \| complete \| 1m \| r1 exit 0 \|$/m)
+  assert.match(failed, /^\| merge \| failed \|/m)
+  assert.match(failed, /<details><summary>Shard status<\/summary>/u)
+  assert.match(failed, /<details><summary>merge log<\/summary>/u)
+  assert.match(failed, /merge tail/u)
+  assert.match(failed, /<details><summary>Run drop files \(2\)<\/summary>/u)
+
+  const degraded = renderMutationCollectSummary({
+    head,
+    statuses: [],
+    failures: [],
+    syncOutcome: 'failure',
+    planPeer: 'success',
+    mergeExit: '0',
+    floorsOutcome: 'success',
+    driftOutcome: 'success',
+    driftCount: 0,
+    publishOutcome: 'success',
+    planResult: 'success',
+    shardResult: 'success',
+  })
+  assert.match(degraded, /^⚠️ degraded — night is green with a degraded peer \(peer cache sync: failure\)$/m)
+  const green = renderMutationCollectSummary({
+    head,
+    statuses: [],
+    failures: [],
+    syncOutcome: 'success',
+    planPeer: 'success',
+    mergeExit: '0',
+    floorsOutcome: 'success',
+    driftOutcome: 'success',
+    driftCount: 0,
+    publishOutcome: 'success',
+    planResult: 'success',
+    shardResult: 'success',
+  })
+  assert.match(green, /^✅ passed — every shard completed/m)
 })

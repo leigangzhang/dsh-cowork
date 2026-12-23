@@ -65,7 +65,7 @@ function git(args, cwd) {
 /** Commit the base floors, then let the test edit the worktree as the head. */
 function committedFixture(options) {
   const dir = fixture(options)
-  git(['init', '-q'], dir)
+  git(['init', '-q', '-b', 'main'], dir)
   git(['add', '-A'], dir)
   git(['-c', 'user.email=guard@example.com', '-c', 'user.name=guard', 'commit', '-qm', 'base'], dir)
   return dir

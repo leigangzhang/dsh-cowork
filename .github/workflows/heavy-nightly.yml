@@ -1,15 +1,18 @@
-name: Heavy Nightly
-
 # Nightly backstop for the risk-tiered heavy gate (PLAN-V0.4 §7 E7): core-only
 # and docs-only PRs skip heavy, so `main` itself must prove the host lanes still
-# pass. Runs at 15:05 UTC daily (07:05 PST / 08:05 PDT), away from the Live
-# evaluation schedule at 03:17 UTC and after the local 02:00-06:00 mutation
-# window closes; dispatch it by hand after a fix instead of waiting for the next
-# night. The full mutation sweep is not part of this aggregate any more: M7
-# moved it to `.github/workflows/mutation-nightly.yml`, so this job runs only the
-# heavy lanes and the floor host matrix. A failed run opens or updates one
-# `heavy-nightly` issue; a passing run comments the recovery and closes that
-# issue, so an open issue always means the current `main` is red.
+# pass. Runs the heavy lanes and floor host matrix; the full mutation sweep lives
+# in mutation-nightly.yml. A failed run opens or updates one `heavy-nightly`
+# issue; a passing run comments the recovery and closes that issue, so an open
+# issue always means the current `main` is red.
+#
+# Triggers: schedule (cron `5 15 * * *`, 07:05 PST / 08:05 PDT) and
+# workflow_dispatch.
+# Variables: HEAVY_REPO_PATH (persistent host clone), DSH_BIN_PATH (runner dsh
+# binary).
+# Secret: github.token for the inline checkout fetch and the issue API (passed
+# as GH_TOKEN).
+name: Heavy Nightly
+
 on:
   schedule:
     - cron: '5 15 * * *'
@@ -17,73 +20,118 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: heavy-nightly
   cancel-in-progress: false
 
 jobs:
+  # Runs the nightly aggregate and floor host matrix on main; expensive host
+  # work stays on the single self-hosted heavy runner. The issue reporter and
+  # summary run on success too so recovery closes the open issue and every job
+  # leaves one summary.
   heavy-nightly:
-    name: heavy-nightly
+    name: Run the heavy nightly checks
     runs-on: [self-hosted, heavy]
+    permissions:
+      contents: read
+      issues: write
     # The cap covers the heavy aggregate plus the floor host matrix on a
-    # machine that may still be finishing the mutation nightly's collect step.
-    # It no longer has to cover a mutation sweep: M7 moved the full-scope run to
-    # `mutation-nightly.yml`, and `nightly` schedules no mutation gate in either
-    # switch state.
+    # machine that may still be finishing the mutation nightly's collect step;
+    # `nightly` schedules no mutation gate in either switch state.
     timeout-minutes: 240
     env:
+      LOCAL_REPO: ${{ vars.HEAVY_REPO_PATH }}
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       npm_config_registry: https://registry.npmjs.org
     steps:
+      # $LOCAL_REPO is the persistent host clone named by HEAVY_REPO_PATH; it only
+      # carries its own refs (KI-88), so clone it without checkout, fetch the
+      # trigger commit from origin with a 0600 temporary git config so the token
+      # stays out of the remote URL, logs, and process arguments, and pin
+      # origin/main to that commit because the nightly aggregate resolves
+      # `--base origin/main`.
       - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Verify the runner Node version
-        run: test "$(node --version)" = "v$(cat .node-version)"
-
-      - name: Configure npm cache
+        id: checkout
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
         run: |
-          cache_dir="$HOME/.cache/dsh-cowork/npm"
-          cache_limit_kb=2097152
-          mkdir -p "$cache_dir"
-          cache_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
-          if [ "$cache_kb" -gt "$cache_limit_kb" ]; then
-            echo "npm cache is ${cache_kb}KB; clearing it before install"
-            npm cache clean --force --cache "$cache_dir"
-          fi
-          echo "npm_config_cache=$cache_dir" >> "$GITHUB_ENV"
+          set -euo pipefail
+          [ -n "${LOCAL_REPO:-}" ] || {
+            echo "::error::repository variable HEAVY_REPO_PATH is not set"
+            exit 1
+          }
+          test -d "$LOCAL_REPO/.git" || {
+            echo "::error::local repository not found at $LOCAL_REPO"
+            exit 1
+          }
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
+          auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
+          config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
+          chmod 600 "$config"
+          trap 'rm -f "$config"' EXIT INT TERM
+          printf '[http]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$config"
+          git -c "include.path=$config" \
+            fetch --no-tags "https://github.com/${{ github.repository }}.git" "$GITHUB_SHA"
+          rm -f "$config"
+          trap - EXIT INT TERM
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git update-ref refs/remotes/origin/main FETCH_HEAD
+
+      # Fail before install when the runner variable is unset or not executable,
+      # instead of passing an empty path to the host matrix later.
+      - name: Prepare runner variables
+        id: runner_vars
+        env:
+          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
+        run: node scripts/ci/heavy-nightly.mjs require-vars
+
+      # Runner drift fails here, before the expensive install and host lanes.
+      - name: Prepare Node version
+        id: node_version
+        run: node scripts/ci/heavy-nightly.mjs verify-node
+
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
+        id: npm_cache
+        run: node scripts/ci/heavy-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Install Chromium
+        id: chromium
         run: npx playwright install chromium
 
-      - name: Configure git defaults for temporary test repositories
-        run: git config --global init.defaultBranch main
+      # Visual baselines are darwin-only and untracked, so this fresh clone from
+      # origin cannot contain them; mirror them from the persistent host checkout
+      # before the nightly lane so the visual gate compares instead of failing on
+      # missing snapshots.
+      - name: Prepare visual baselines
+        id: visual_baselines
+        run: node scripts/ci/heavy-visual-baselines.mjs
 
-      # `MODES.heavy` merges the CI unit lane instead of rerunning it. A nightly
-      # has no CI run to download, so it produces `coverage/unit.lcov` here and
-      # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge rather than a rerun.
-      - name: Run unit coverage for the layered merge
-        env:
-          DSH_JOB_SUMMARY_EXTERNAL: "1"
-        run: npm run test:coverage
+      # Temporary test repositories assume a main default branch; pin it before
+      # any lane creates one.
+      - name: Prepare git defaults
+        id: git_defaults
+        run: node scripts/ci/heavy-nightly.mjs configure-git
 
-      # The nightly aggregate owns the host matrix (PLAN-V0.4 §7 E10): `heavy`
-      # plus the floor host channels, so an incompatible floor host shows up on
-      # `main` even when no PR touched the host wiring. A PR's `heavy` boots the
-      # latest host only.
-      - name: Run the nightly aggregate
+      # The nightly aggregate runs `unit-coverage` itself because a nightly has
+      # no CI unit artifact to reuse, then owns the host matrix (PLAN-V0.4 §7
+      # E10): `heavy` plus the floor host channels, so an incompatible floor
+      # host shows up on `main` even when no PR touched the host wiring. A PR's
+      # `heavy` boots the latest host only and merges the CI unit lane instead.
+      # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge of this run's unit and
+      # browser reports rather than rerunning either lane.
+      - name: Run nightly lane
         id: heavy
         continue-on-error: true
         env:
@@ -91,52 +139,104 @@ jobs:
           DSH_E2E_STRICT: "1"
           DSH_BROWSER_STRICT: "1"
           DSH_COVERAGE_MERGE_ONLY: "1"
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
           # Both roles point at the runner's installed DSH; docs/heavy-run.md
           # owns the matrix and the same-version caveat (KI-95).
-          DSH_BIN_LATEST: /Users/ray/bin/dsh
-          DSH_BIN_FLOOR: /Users/ray/bin/dsh
+          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
+          DSH_BIN_FLOOR: ${{ vars.DSH_BIN_PATH }}
         run: npm run gates -- nightly --base origin/main
 
-      - name: Open or update the heavy-nightly issue
-        if: steps.heavy.outcome == 'failure'
+      # Every key step has an id so the reporter can name the failing step from
+      # the `steps` context; this step runs on success too and closes the issue
+      # after recovery. When checkout failed and the workspace has no helper, the
+      # inline bootstrap fallback opens or updates the issue without depending
+      # on LOCAL_REPO or the checked-out tree.
+      - name: Prepare nightly issue
+        id: report_issue
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
-          set -euo pipefail
-          # The label is repository state, not workflow state: create or update
-          # it here so a fresh repository cannot fail the failure path itself.
-          gh label create heavy-nightly --force --description 'Nightly heavy aggregate failed on main' >/dev/null
-          existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          body="$(printf 'Nightly `gates nightly` failed on `main`.\n\nCommit: %s\nRun: %s\n' "$HEAD_SHA" "$RUN_URL")"
-          if [ -n "$existing" ]; then
-            echo "updating heavy-nightly issue #$existing"
-            gh issue comment "$existing" --body "$body"
+          script=scripts/ci/heavy-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
           else
-            echo "creating the heavy-nightly issue"
-            gh issue create --title 'heavy-nightly: main is red' --body "$body" --label heavy-nightly
+            echo "::warning::the heavy-nightly helper is missing from the workspace; reporting through the bootstrap fallback"
+            node --input-type=module -e '
+              import { spawnSync } from "node:child_process"
+              const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failures = Object.entries(steps)
+                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
+                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
+              const body = ["Nightly `gates nightly` failed on `main`.", "", `Commit: ${process.env.HEAD_SHA || "unknown"}`, `Run: ${process.env.RUN_URL || "unknown"}`, `Job status: ${process.env.JOB_STATUS || "unknown"}`, "", "Failed step(s):", ...(failures.length > 0 ? failures : [`- job (${process.env.JOB_STATUS || "unknown"})`])].join("\n") + "\n"
+              const gh = (args) => {
+                const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
+                if (result.error) throw result.error
+                if (result.status !== 0) { console.error(result.stderr || `gh ${args[0]} failed`); process.exit(1) }
+                return String(result.stdout || "").trim()
+              }
+              const existing = gh(["issue", "list", "--label", "heavy-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
+              gh(["label", "create", "heavy-nightly", "--force", "--description", "Nightly heavy failed on main"])
+              if (existing) gh(["issue", "comment", existing, "--body", body])
+              else gh(["issue", "create", "--title", "heavy-nightly: main is red", "--body", body, "--label", "heavy-nightly"])
+            '
           fi
 
-      - name: Close the heavy-nightly issue after recovery
-        if: steps.heavy.outcome == 'success'
+      # Always writes the unified summary, including after a failed checkout;
+      # the fallback writes a degraded summary directly when the workspace has
+      # no helper script instead of reading an outdated local clone.
+      - name: Prepare job summary
+        id: summary
+        if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
-          set -euo pipefail
-          existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          if [ -z "$existing" ]; then
-            echo "no open heavy-nightly issue"
-            exit 0
+          script=scripts/ci/heavy-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" write-summary
+          else
+            echo "::warning::the heavy-nightly helper is missing from the workspace; writing a degraded summary"
+            SUMMARY_TITLE='Run the heavy nightly checks' node --input-type=module -e '
+              import { appendFileSync } from "node:fs"
+              const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failures = Object.entries(steps)
+                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
+                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
+              const lines = [
+                `## ${process.env.SUMMARY_TITLE}`,
+                "",
+                "❌ failed — the heavy-nightly helper script was not staged in the workspace",
+                "",
+                `- job status: ${process.env.JOB_STATUS || "unknown"}`,
+                `- run: ${process.env.RUN_URL || "unknown"}`,
+                "",
+                "Failed step(s):",
+                ...(failures.length > 0 ? failures : ["- checkout (the run commit was not checked out)"]),
+              ]
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+            '
           fi
-          gh issue comment "$existing" --body "$(printf 'Nightly `gates nightly` passed again on `main`.\n\nRun: %s\nClosing; the next failure opens a new issue so an open issue always means main is red.' "$RUN_URL")"
-          gh issue close "$existing" --reason completed
 
-      - name: Fail the job when the nightly aggregate failed
-        if: steps.heavy.outcome == 'failure'
-        run: |
-          echo "::error::the nightly heavy aggregate failed on main; see the heavy-nightly issue and the run log"
-          exit 1
+      # The aggregate step tolerates a non-zero exit so the issue and summary
+      # still run; this final step makes any failed step fail the job.
+      - name: Require nightly success
+        id: fail_job
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
+        run: node scripts/ci/heavy-nightly.mjs fail-if-failed

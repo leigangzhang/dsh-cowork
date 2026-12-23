@@ -40,7 +40,7 @@ function git(cwd, args) {
 /** A tiny committed repository with a build artifact and a tracked source file. */
 function tempRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-lane-result-'))
-  git(dir, ['init', '-q'])
+  git(dir, ['init', '-q', '-b', 'main'])
   git(dir, ['config', 'user.email', 'lane@example.invalid'])
   git(dir, ['config', 'user.name', 'lane'])
   writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\ncoverage/\n')

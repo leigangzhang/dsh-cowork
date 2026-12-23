@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,8 @@ import {
 } from '../../scripts/evidence/dsh-host-session.mjs'
 import { parseHostVersion } from '../../tests/e2e/support/versions.mjs'
 import { hostProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { hostFloorReuse, writeHostFloorLane } from '../../tools/gates/host-floor.mjs'
+import { runGates } from '../../tools/gates/runner.mjs'
 import { hostMatrixWarnings } from '../../tools/invariant-evidence.mjs'
 
 /**
@@ -205,4 +207,333 @@ test('one binary recorded for both roles warns; two binaries do not', () => {
 
 test('the host roles the graph references are the roles this module defines', () => {
   assert.deepEqual([...HOST_ROLES], ['floor', 'latest'])
+})
+
+/** Write a latest-gate lane the floor decision can inspect. */
+function writeLatestLane(cwd, runId, latestGateId, version, binarySha256 = 'b'.repeat(64)) {
+  const time = '2026-01-01T00:00:00.000Z'
+  return writeLaneResult({
+    cwd,
+    gateId: latestGateId,
+    runId,
+    identity: { headSha: 'a'.repeat(40), diffSha256: 'c'.repeat(64), artifactSha256: 'd'.repeat(64) },
+    command: { command: `node ${latestGateId}.mjs`, exitCode: 0, startedAt: time, finishedAt: time },
+    results: { marker: latestGateId },
+    host: { role: 'latest', version, binarySha256 },
+  }).result
+}
+
+/** Host identity with the parsed version the preflight seam returns. */
+function identityOf(role, binary, version, binarySha256) {
+  return { role, binary, version, parsed: parseHostVersion(version), binarySha256 }
+}
+
+test('a same-version floor gate reuses the passing latest lane only when the latest gate passed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-floor-reuse-'))
+  const runId = 'run-floor-reuse'
+  const headSha = 'a'.repeat(40)
+  try {
+    const lane = writeLatestLane(dir, runId, 'host-smoke', '0.2.1-rc.2')
+    const preflight = () => ({
+      floor: identityOf('floor', '/opt/floor/dsh', '0.2.1-rc.2', 'e'.repeat(64)),
+      latest: identityOf('latest', '/opt/latest/dsh', '0.2.1-rc.2', 'b'.repeat(64)),
+      requirement: { range: '>=0.2.1-rc.2' },
+    })
+    const decision = hostFloorReuse({
+      gate: { id: 'host-smoke-floor', hostRole: 'floor' },
+      latestGateId: 'host-smoke',
+      latestRecord: { state: 'passed', reusedFrom: null },
+      context: { cwd: dir, runId, headSha },
+      preflight,
+    })
+    assert.equal(decision.reason, 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke')
+    assert.deepEqual(decision.reusedFrom, { runId, headSha, gateId: 'host-smoke' })
+    assert.equal(decision.lane.gateId, 'host-smoke')
+
+    const written = writeHostFloorLane({ cwd: dir, runId, gateId: 'host-smoke-floor', latestLane: lane, reusedFrom: decision.reusedFrom })
+    assert.equal(written.gateId, 'host-smoke-floor')
+    assert.equal(written.host.role, 'floor')
+    assert.equal(written.host.version, '0.2.1-rc.2')
+    assert.equal(written.host.binarySha256, 'b'.repeat(64))
+    assert.deepEqual(written.reusedFrom, decision.reusedFrom)
+
+    assert.equal(hostFloorReuse({
+      gate: { id: 'host-smoke-floor', hostRole: 'floor' },
+      latestGateId: 'host-smoke',
+      latestRecord: { state: 'failed', reusedFrom: null },
+      context: { cwd: dir, runId, headSha },
+      preflight,
+    }), null, 'a failed latest gate must not cover the floor gate')
+    assert.equal(hostFloorReuse({
+      gate: { id: 'host-smoke-floor', hostRole: 'floor' },
+      latestGateId: 'host-smoke',
+      latestRecord: { state: 'passed', reusedFrom: null },
+      context: { cwd: dir, runId: 'another-run', headSha },
+      preflight,
+    }), null, 'a missing latest lane in this run must not cover the floor gate')
+    assert.throws(
+      () => writeHostFloorLane({ cwd: dir, runId, gateId: 'host-smoke-floor', latestLane: { command: {}, results: {}, identity: {} }, reusedFrom: decision.reusedFrom }),
+      /carries no host block/u,
+      'a latest lane without a host block must be refused',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('different host versions run the floor gate, and a same-realpath binary still reuses', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-floor-diff-'))
+  const runId = 'run-floor-diff'
+  const headSha = 'a'.repeat(40)
+  try {
+    const real = join(dir, 'real-dsh')
+    const alias = join(dir, 'alias-dsh')
+    writeFileSync(real, '#!/bin/sh\n')
+    symlinkSync(real, alias)
+    writeLatestLane(dir, runId, 'host-smoke', '0.2.2-rc.5')
+    const record = { state: 'passed', reusedFrom: null }
+    const different = hostFloorReuse({
+      gate: { id: 'host-smoke-floor', hostRole: 'floor' },
+      latestGateId: 'host-smoke',
+      latestRecord: record,
+      context: { cwd: dir, runId, headSha },
+      preflight: () => ({
+        floor: identityOf('floor', join(dir, 'floor-only'), '0.2.1-rc.2', 'e'.repeat(64)),
+        latest: identityOf('latest', real, '0.2.2-rc.5', 'b'.repeat(64)),
+        requirement: { range: '>=0.2.1-rc.2' },
+      }),
+    })
+    assert.equal(different, null, 'different versions must run the floor gate')
+
+    const sameVersion = hostFloorReuse({
+      gate: { id: 'host-smoke-floor', hostRole: 'floor' },
+      latestGateId: 'host-smoke',
+      latestRecord: record,
+      context: { cwd: dir, runId, headSha },
+      preflight: () => ({
+        floor: identityOf('floor', join(dir, 'floor-only'), '0.2.2-rc.5', 'e'.repeat(64)),
+        latest: identityOf('latest', real, '0.2.2-rc.5', 'b'.repeat(64)),
+        requirement: { range: '>=0.2.1-rc.2' },
+      }),
+    })
+    assert.ok(sameVersion !== null, 'equal versions on different binaries must cover the floor gate')
+
+    const sameRealpath = hostFloorReuse({
+      gate: { id: 'host-smoke-floor', hostRole: 'floor' },
+      latestGateId: 'host-smoke',
+      latestRecord: record,
+      context: { cwd: dir, runId, headSha },
+      preflight: () => ({
+        floor: identityOf('floor', alias, '0.2.1-rc.2', 'e'.repeat(64)),
+        latest: identityOf('latest', real, '0.2.2-rc.5', 'b'.repeat(64)),
+        requirement: { range: '>=0.2.1-rc.2' },
+      }),
+    })
+    assert.match(sameRealpath.reason, /floor binary == latest binary.*covered by host-smoke/u, 'the same realpath must cover the floor gate')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** One synthetic gate declaration accepted by the graph validator. */
+function runnerGate(id, spec = {}) {
+  return {
+    id,
+    label: id,
+    command: process.execPath,
+    args: ['-e', ''],
+    env: {},
+    needs: [],
+    after: [],
+    resource: null,
+    exclusive: false,
+    reach: [],
+    inputs: [],
+    reuse: 'never',
+    shards: 0,
+    allowFailure: false,
+    testGate: false,
+    retries: 0,
+    retryReason: null,
+    releaseLane: null,
+    prepare: null,
+    hostRole: null,
+    ...spec,
+  }
+}
+
+/** A temporary git repository with two fake host binaries. */
+function floorRunFixture(name, { floorVersion = '0.2.1-rc.2', latestVersion = '0.2.1-rc.2' } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), `cowork-floor-run-${name}-`))
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'fixture', engines: { dsh: '>=0.2.1-rc.2' } }))
+  writeFileSync(join(cwd, '.gitignore'), '.dsh-cowork/\n')
+  mkdirSync(join(cwd, '.dsh-cowork'), { recursive: true })
+  const floor = fakeHost(cwd, 'floor-dsh', floorVersion)
+  const latest = fakeHost(cwd, 'latest-dsh', latestVersion)
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd, encoding: 'utf8' })
+  spawnSync('git', ['add', '.'], { cwd, encoding: 'utf8' })
+  spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd, encoding: 'utf8' })
+  const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).stdout.trim()
+  return {
+    cwd,
+    floor,
+    latest,
+    headSha,
+    cleanup: () => rmSync(cwd, { recursive: true, force: true }),
+  }
+}
+
+/** Run one floor scenario through the real runner. */
+async function runFloorScenario(fixture, {
+  runId,
+  mode = 'record',
+  latestExit = 0,
+  includeLatest = true,
+  latestLaneVersion = '0.2.1-rc.2',
+  commandsFile = null,
+} = {}) {
+  const time = '2026-01-01T00:00:00.000Z'
+  const marker = join(fixture.cwd, '.dsh-cowork', 'floor-ran.txt')
+  if (includeLatest) {
+    writeLaneResult({
+      cwd: fixture.cwd,
+      gateId: 'host-smoke',
+      runId,
+      identity: { headSha: fixture.headSha, diffSha256: 'c'.repeat(64), artifactSha256: null },
+      command: { command: 'node scripts/evidence/host-smoke.mjs', exitCode: 0, startedAt: time, finishedAt: time },
+      results: { marker: 'latest' },
+      host: { role: 'latest', version: latestLaneVersion, binarySha256: 'b'.repeat(64) },
+    })
+  }
+  const floorScript = `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`
+  const latestScript = latestExit === 0 ? '' : `process.exit(${String(latestExit)})`
+  const latestGate = runnerGate('host-smoke', {
+    hostRole: 'latest',
+    resource: 'host',
+    env: { DSH_HOST_ROLE: 'latest' },
+    needs: ['build'],
+    testGate: true,
+    args: ['-e', latestScript],
+  })
+  const floorGate = runnerGate('host-smoke-floor', {
+    hostRole: 'floor',
+    resource: 'host',
+    env: { DSH_HOST_ROLE: 'floor' },
+    needs: ['build'],
+    after: ['host-smoke'],
+    testGate: true,
+    args: ['-e', floorScript],
+  })
+  const gates = [runnerGate('build'), latestGate, floorGate]
+  const selected = includeLatest ? gates.map((entry) => entry.id) : ['build', 'host-smoke-floor']
+  const graph = {
+    gates,
+    modes: { [mode]: selected },
+    resources: { host: 1, live: 1 },
+    releaseLanes: ['unit'],
+  }
+  const env = {
+    ...process.env,
+    DSH_HEAVY_LOCK: join(fixture.cwd, '.dsh-cowork', 'heavy.lock'),
+    DSH_BIN_FLOOR: fixture.floor,
+    DSH_BIN_LATEST: fixture.latest,
+  }
+  delete env.DSH_HEAVY_LOCK_HELD
+  delete env.GITHUB_STEP_SUMMARY
+  delete env.GITHUB_ACTIONS
+  const result = await runGates({
+    graph,
+    mode,
+    cwd: fixture.cwd,
+    base: 'HEAD',
+    failFast: mode !== 'quick',
+    runId,
+    env,
+    ...(commandsFile === null ? {} : { commandsFile }),
+  })
+  return { result, marker }
+}
+
+test('the runner skips and reuses a floor gate with matching host versions and records the reason', async () => {
+  const fixture = floorRunFixture('same')
+  try {
+    const commandsPath = join(fixture.cwd, 'commands.jsonl')
+    const { result, marker } = await runFloorScenario(fixture, { runId: 'run-floor-same', commandsFile: commandsPath })
+    assert.equal(result.exitCode, 0)
+    const floor = result.ledger.gates.find((entry) => entry.id === 'host-smoke-floor')
+    assert.equal(floor.state, 'reused')
+    assert.notEqual(floor.state, 'passed', 'a skipped floor gate must never read as passed')
+    assert.equal(floor.exitCode, 0)
+    assert.equal(floor.skipReason, 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke')
+    assert.deepEqual(floor.reusedFrom, { runId: 'run-floor-same', headSha: fixture.headSha, gateId: 'host-smoke' })
+    assert.equal(existsSync(marker), false, 'the skipped floor gate must not execute')
+    assert.deepEqual(result.ledger.summary.passed, ['build', 'host-smoke'])
+    assert.deepEqual(result.ledger.summary.reused, ['host-smoke-floor'])
+    const lane = JSON.parse(readFileSync(join(fixture.cwd, '.dsh-cowork/lanes/run-floor-same/host-smoke-floor.json'), 'utf8'))
+    assert.equal(lane.host.role, 'floor')
+    assert.equal(lane.host.version, '0.2.1-rc.2')
+    assert.deepEqual(lane.reusedFrom, floor.reusedFrom)
+    const rows = readFileSync(commandsPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    const row = rows.find((entry) => entry.name === 'host-smoke-floor')
+    assert.equal(row.state, 'reused')
+    assert.equal(row.reason, floor.skipReason)
+    assert.deepEqual(row.reusedFrom, floor.reusedFrom)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('different host versions execute the floor gate instead of reusing it', async () => {
+  const fixture = floorRunFixture('different', { floorVersion: '0.2.1-rc.2', latestVersion: '0.2.2-rc.5' })
+  try {
+    const { result, marker } = await runFloorScenario(fixture, {
+      runId: 'run-floor-different',
+      mode: 'quick',
+      latestLaneVersion: '0.2.2-rc.5',
+    })
+    assert.equal(result.exitCode, 0)
+    const floor = result.ledger.gates.find((entry) => entry.id === 'host-smoke-floor')
+    assert.equal(floor.state, 'passed')
+    assert.notEqual(floor.state, 'reused', 'different versions must not reuse the floor gate')
+    assert.equal(floor.reusedFrom, null)
+    assert.equal(floor.skipReason, null)
+    assert.match(readFileSync(marker, 'utf8'), /^ran$/mu)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('a failed or absent latest gate lets the floor gate run normally and never reuses it', async () => {
+  const failedFixture = floorRunFixture('latest-failed')
+  try {
+    const { result, marker } = await runFloorScenario(failedFixture, {
+      runId: 'run-floor-failed',
+      mode: 'quick',
+      latestExit: 2,
+    })
+    assert.equal(result.exitCode, 1)
+    const latest = result.ledger.gates.find((entry) => entry.id === 'host-smoke')
+    const floor = result.ledger.gates.find((entry) => entry.id === 'host-smoke-floor')
+    assert.equal(latest.state, 'failed')
+    assert.equal(floor.state, 'passed', 'a failed latest gate must leave the floor gate unchanged')
+    assert.equal(floor.reusedFrom, null)
+    assert.match(readFileSync(marker, 'utf8'), /^ran$/mu)
+  } finally {
+    failedFixture.cleanup()
+  }
+  const absentFixture = floorRunFixture('latest-absent')
+  try {
+    const { result, marker } = await runFloorScenario(absentFixture, {
+      runId: 'run-floor-absent',
+      mode: 'quick',
+      includeLatest: false,
+    })
+    assert.equal(result.exitCode, 0)
+    const floor = result.ledger.gates.find((entry) => entry.id === 'host-smoke-floor')
+    assert.equal(floor.state, 'passed')
+    assert.equal(floor.reusedFrom, null)
+    assert.match(readFileSync(marker, 'utf8'), /^ran$/mu)
+  } finally {
+    absentFixture.cleanup()
+  }
 })

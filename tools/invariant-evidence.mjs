@@ -804,10 +804,12 @@ const HOST_ROLES = Object.freeze(['floor', 'latest'])
  * Shape and completeness problems in the optional `hosts[]` block.
  *
  * Each row names one role, the version that binary reported, a SHA-256 of its
- * path, and the matrix gates it passed. A present block must be well formed in
- * every mode; `required` additionally demands both roles, which is what
- * `verify:evidence` and `verify:release` enforce. Requiring them only when asked
- * keeps `npm run check` able to read evidence recorded before the matrix landed.
+ * path, and the matrix gates it passed; a reused floor role also carries the
+ * `reusedFrom` list naming the latest gates that covered it. A present block
+ * must be well formed in every mode; `required` additionally demands both
+ * roles, which is what `verify:evidence` and `verify:release` enforce.
+ * Requiring them only when asked keeps `npm run check` able to read evidence
+ * recorded before the matrix landed.
  *
  * @param {unknown} hosts Parsed `hosts` field.
  * @param {{required?: boolean}} [options] Whether both roles are mandatory.
@@ -872,7 +874,18 @@ function hostRowProblems(row, index, seen) {
   if (typeof row.version !== 'string' || row.version.trim() === '') problems.push(`${label}.version must be the reported DSH version`)
   if (typeof row.binarySha256 !== 'string' || !SHA256.test(row.binarySha256)) problems.push(`${label}.binarySha256 must be a binary-path SHA-256`)
   if (!isGateList(row.gates)) problems.push(`${label}.gates must list the matrix gates that host passed`)
+  problems.push(...hostRowReuseProblems(row, label))
   return problems
+}
+
+/** Shape problems in an optional host-row reuse annotation. */
+function hostRowReuseProblems(row, label) {
+  if (row.reusedFrom === undefined) return []
+  if (!Array.isArray(row.reusedFrom) || row.reusedFrom.length === 0) {
+    return [`${label}.reusedFrom must be a non-empty list of reuse records`]
+  }
+  return row.reusedFrom.flatMap((entry, index) => reusedFromProblems(entry)
+    .map((problem) => `${label}.reusedFrom[${index}]: ${problem}`))
 }
 
 /** The role problems of one host row; records a first claim in `seen`. */

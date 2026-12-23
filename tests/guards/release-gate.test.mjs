@@ -91,6 +91,28 @@ test('a single-binary host matrix is a warning, never an unqualified dual-versio
   assert.deepEqual(releaseGateReport({ catalog, report: two }).warnings, [], 'two binaries must stay quiet')
 })
 
+test('the release gate accepts a floor row annotated as reused from latest and rejects a malformed one', () => {
+  const annotated = structuredClone(report)
+  annotated.hosts = annotated.hosts.map((row) => row.role === 'floor'
+    ? {
+      ...row,
+      reusedFrom: [
+        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'e2e' },
+      ],
+    }
+    : row)
+  const decision = releaseGateReport({ catalog, report: annotated })
+  assert.equal(decision.blockers.some((blocker) => blocker.includes('host matrix:')), false, 'a valid reuse annotation must not block')
+  assert.match(decision.warnings[0], /same binary/u)
+  const malformed = structuredClone(annotated)
+  malformed.hosts[0].reusedFrom = [{ runId: 'run-2026-12-03' }]
+  assert.ok(
+    releaseGateReport({ catalog, report: malformed }).blockers.some((blocker) => blocker.includes('hosts[0].reusedFrom[0]: reusedFrom.headSha')),
+    'a malformed annotation must turn the release gate red',
+  )
+})
+
 test('a medium invariant without an owner or exit path becomes a blocker', () => {
   const broken = structuredClone(catalog)
   // A holds invariant is not a blocker to start with, so pick one the gate

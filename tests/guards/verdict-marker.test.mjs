@@ -26,7 +26,7 @@ function git(cwd, args) {
 function withRepo(fn) {
   const repo = mkdtempSync(join(tmpdir(), 'cowork-verdict-marker-'))
   try {
-    git(repo, ['init', '-q'])
+    git(repo, ['init', '-q', '-b', 'main'])
     git(repo, ['config', 'user.email', 'review@example.invalid'])
     git(repo, ['config', 'user.name', 'Verdict Marker Test'])
     writeFileSync(join(repo, 'tracked.txt'), 'base\n')

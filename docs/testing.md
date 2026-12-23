@@ -10,7 +10,7 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 | Coverage | `npm run test:coverage` | Owner-mapped modules at 100% lines; worker-count-independent merge | Every `src` change |
 | Layered coverage | `npm run test:coverage:layered -- --base <verified-base>` | Both lanes on one identity; owner map and browser floors | Before delivery or merge |
 | Browser | `npm run test:browser` | Packed plugin boots; one Chromium drives the sidebar; DOM/ARIA/HTTP and TSX coverage | `src/client/**/*.tsx`, `tests/browser/**`, browser scripts; after build |
-| Visual (darwin) | `npm run test:visual` | Host shell + theme tokens in four states against local baselines | `src/client/**`, `tests/visual/**`; `heavy`/`record` on the heavy Mac |
+| Visual (darwin) | `npm run test:visual` | Host shell + theme tokens in four states against local baselines | `src/client/**`, `tests/visual/**`; `heavy`/`nightly`/`record` on the heavy Mac |
 | Built artifact | `npm run test:host-smoke` | Packed `lib/` installs, boots, serves health, refuses an unauthenticated call | Package, bundle, build, or registration changes |
 | Versioned E2E | `npm run test:e2e` | Keyless real-host sessions, tools, stores, panel routes | `tests/e2e/**`, e2e scripts, version change |
 | Live + budget | `test:e2e:live`, `test:budget` | Real-provider trials and real-host p50/p95; missing identity fails preflight | Before release evidence |
@@ -22,9 +22,9 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 | PR gate | `pr-gate` | Static on every PR; coverage for non-docs; heavy per `scope` | Every PR to `main` |
 | Heavy | Heavy lane | Build, host smoke, browser, keyless E2E, transcript, layered coverage, mutation | Same-repo PR when `heavy_run` is true |
 
-Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke only proves loading.
+Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke proves loading.
 
-Visual baselines are darwin-only and gitignored; sync them between Macs with `rsync -a --delete` (`mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`). Run `npm run test:visual:update` only for intentional UI changes. The heavy/record checkout holds them locally; missing ones fail the lane; no linux lane.
+Visual baselines are darwin-only and gitignored; sync them between Macs with `rsync -a --delete` (`mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`). Run `npm run test:visual:update` only for intentional changes. The heavy/nightly/record checkout holds them locally; missing ones fail the lane; no linux lane.
 
 ## 开发中定向验证、收尾全量
 
@@ -44,7 +44,7 @@ The lane also writes `coverage/istanbul/coverage-final.json` from merged records
 
 Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits on `ctx.sessionNotices` (KI-40), type-only files need no report, and an unloaded runtime file fails. Every owner-mapped unit module must reach 100% lines; debt is empty and a stale report is red. The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible ([coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins it).
 
-`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing reports without rerunning a lane or rebuilding `lib/`. `pr`, `record`, and `heavy` set `DSH_COVERAGE_MERGE_ONLY=1`, so their layered gate merges the `unit-coverage` and `browser` gates instead of rerunning either.
+`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing reports without rerunning a lane or rebuilding `lib/`. `pr`, `record`, `heavy`, and `nightly` set `DSH_COVERAGE_MERGE_ONLY=1`; their layered gate merges the `unit-coverage` and `browser` gates without rerunning.
 
 ## Commands
 
@@ -57,14 +57,16 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `static` | `npm run gates -- static --base <merge-base>` | Static gates: `repo-rules-check`, `rule-checker-test`, `invariant-delta-check`, `typescript-check` | Hosted `static` job; every PR, including docs-only |
 | `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; CI runs `code-health` in the same job | Hosted `unit` job on non-docs PRs |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repo PR with `heavy_run` |
-| `record` | `npm run gates -- record` | `pr` plus both hosts, live, budget, negative controls, reproductions, release build, compose | After review on the final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` without `visual` and `mutation`, plus `typescript-check` and the floor host; [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
+| `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), live, budget, negatives, reproductions, release build, compose | After review on final HEAD |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `mutation`/`coverage-gaps`, with `unit-coverage` and `typescript-check` plus floor hosts (same-version reuse); [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 
-`test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; a missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
+`test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 
-`test:e2e` packs `lib/`, boots a temporary host, and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` run data is kept. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are a static ledger; `--fault <id>` expects the named check to fail, and `verify:negative` runs every control or one `--shard <i>/<n>` slice. `--mode live` needs `DEEPSEEK_API_KEY`, `DEEPSEEK_MODE`, and `DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three trials and records model, tokens, latency, and cost; a below-threshold scenario fails.
+`test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight. Each scenario runs three trials, records tokens/latency/cost; fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
+
+live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 
 `test:browser` packs the same artifact and drives the real right sidebar in one Chromium context; missing `dsh` or Chromium prints a named skip, `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
 

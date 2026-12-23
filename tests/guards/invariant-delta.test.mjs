@@ -136,7 +136,7 @@ test('the CLI compares the merge base and writes its JSON decision', () => {
   try {
     mkdirSync(join(cwd, 'tests/acceptance'), { recursive: true })
     writeFileSync(join(cwd, 'tests/acceptance/journeys.json'), `${JSON.stringify(journeys, null, 2)}\n`)
-    git(cwd, ['init', '-q'])
+    git(cwd, ['init', '-q', '-b', 'main'])
     commitCatalog(cwd, catalogOf(invariant()), 'base')
     const result = spawnSync('node', [DELTA_CLI, '--base', 'HEAD', '--head', 'HEAD', '--root', cwd], { encoding: 'utf8' })
     assert.equal(result.status, 0, result.stdout + result.stderr)

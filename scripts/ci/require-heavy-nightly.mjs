@@ -98,7 +98,7 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
     const outcome = requireHeavyNightly({ repository, releaseSha, token, env })
     if (!outcome.ok) {
       process.stderr.write(
-        `::error::release head ${releaseSha} has no successful Heavy Nightly run (latest: ${outcome.state}); run Heavy Nightly on this commit before tagging\n`,
+        `::error::release head ${releaseSha} has no successful Heavy Nightly run (latest: ${outcome.state}); dispatch heavy-nightly.yml with --ref <tag or branch at this commit> (only a branch or tag name is accepted, not a raw SHA), wait for success, then rerun the release workflow\n`,
       )
       process.exitCode = 1
     } else {

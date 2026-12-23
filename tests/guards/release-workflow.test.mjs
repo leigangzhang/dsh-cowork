@@ -182,6 +182,11 @@ test('latestNightlyState reports missing, status, conclusion, and the newest mat
     latestNightlyState([{ head_sha: releaseSha, created_at: '2026-12-04T00:00:00Z' }], releaseSha),
     'incomplete',
   )
+  assert.equal(
+    latestNightlyState([{ head_sha: 'e'.repeat(40), status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }], releaseSha),
+    'missing',
+    'a success on another commit must not satisfy the release head',
+  )
 })
 
 test('requireHeavyNightly reads the workflow runs through gh and surfaces API failures', async () => {

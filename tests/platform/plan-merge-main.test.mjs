@@ -21,7 +21,7 @@ function git(cwd, args) {
 function repository(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cowork-merge-main-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  git(dir, ['init', '-q'])
+  git(dir, ['init', '-q', '-b', 'main'])
   git(dir, ['config', 'user.email', 'cowork-test@example.invalid'])
   git(dir, ['config', 'user.name', 'Cowork Test'])
   writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\n')

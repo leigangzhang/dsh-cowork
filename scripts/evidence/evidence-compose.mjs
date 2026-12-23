@@ -301,20 +301,48 @@ export function hostRows(lanes) {
   const rows = []
   for (const role of HOST_ROLES) {
     const gates = HOST_MATRIX_GATES[role]
-    const roleLanes = gates.map((gateId) => {
-      const lane = lanes.get(gateId)
-      if (lane === undefined) throw new Error(`host matrix: ${gateId} lane is missing; both hosts must run ${gates.join(', ')}`)
-      if (lane.host?.role !== role) throw new Error(`host matrix: ${gateId} recorded role ${JSON.stringify(lane.host?.role)}, expected ${role}`)
-      return lane
-    })
-    const versions = new Set(roleLanes.map((lane) => lane.host.version))
-    const binaries = new Set(roleLanes.map((lane) => lane.host.binarySha256))
-    if (versions.size !== 1 || binaries.size !== 1) {
-      throw new Error(`host matrix: the ${role} lanes disagree on the host version or binary`)
-    }
-    rows.push({ role, version: [...versions][0], binarySha256: [...binaries][0], gates: [...gates] })
+    const roleLanes = hostRoleLanes(lanes, role, gates)
+    const agreed = hostRoleIdentity(role, roleLanes)
+    const row = { role, version: agreed.version, binarySha256: agreed.binarySha256, gates: [...gates] }
+    const reusedFrom = hostRowReuse(role, roleLanes)
+    if (reusedFrom !== undefined) row.reusedFrom = reusedFrom
+    rows.push(row)
   }
   return rows
+}
+
+/** The lane of every matrix gate for one host role, validated by role. */
+function hostRoleLanes(lanes, role, gates) {
+  return gates.map((gateId) => {
+    const lane = lanes.get(gateId)
+    if (lane === undefined) throw new Error(`host matrix: ${gateId} lane is missing; both hosts must run ${gates.join(', ')}`)
+    if (lane.host?.role !== role) throw new Error(`host matrix: ${gateId} recorded role ${JSON.stringify(lane.host?.role)}, expected ${role}`)
+    return lane
+  })
+}
+
+/** The single version and binary hash one role's lanes agree on. */
+function hostRoleIdentity(role, roleLanes) {
+  const versions = new Set(roleLanes.map((lane) => lane.host.version))
+  const binaries = new Set(roleLanes.map((lane) => lane.host.binarySha256))
+  if (versions.size !== 1 || binaries.size !== 1) {
+    throw new Error(`host matrix: the ${role} lanes disagree on the host version or binary`)
+  }
+  return { version: [...versions][0], binarySha256: [...binaries][0] }
+}
+
+/** The optional reuse provenance one role's lanes carry, or undefined. */
+function hostRowReuse(role, roleLanes) {
+  const reused = roleLanes.map((lane) => lane.reusedFrom).filter((entry) => entry !== undefined)
+  if (reused.length === 0) return undefined
+  if (reused.length !== roleLanes.length) {
+    throw new Error(`host matrix: the ${role} lanes disagree on reuse provenance`)
+  }
+  for (const provenance of reused) {
+    const problems = reusedFromProblems(provenance)
+    if (problems.length > 0) throw new Error(`host matrix: the ${role} lane reuse provenance: ${problems.join('; ')}`)
+  }
+  return reused.map(({ runId, headSha, gateId }) => ({ runId, headSha, gateId }))
 }
 
 /** The `tests/e2e` catalog digest, as the release report records it. */
