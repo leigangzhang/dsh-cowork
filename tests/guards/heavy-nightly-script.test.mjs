@@ -1,13 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  latestNightlyLedger,
   main,
+  parseStepOutcomes,
   requireNightlyGreen,
   requireRunnerVariables,
+  writeNightlySummary,
 } from '../../scripts/ci/heavy-nightly.mjs'
 
 test('requireRunnerVariables needs a set, executable DSH_BIN_PATH', () => {
@@ -54,4 +57,94 @@ test('the heavy-nightly CLI dispatches known commands and rejects an unknown one
     () => main(['require-vars'], { environment: {} }),
     /DSH_BIN_PATH is not set/,
   )
+})
+
+test('writeNightlySummary renders one unified summary with the gate ledger detail', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-heavy-nightly-summary-'))
+  try {
+    const gates = join(dir, '.dsh-cowork', 'gates')
+    mkdirSync(gates, { recursive: true })
+    writeFileSync(join(gates, 'run-1.json'), JSON.stringify({
+      mode: 'nightly',
+      gates: [
+        { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+        { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
+      ],
+    }))
+    writeFileSync(join(gates, 'run-2.json'), JSON.stringify({ mode: 'heavy', gates: [] }))
+    writeFileSync(join(gates, 'run-3.json'), '{broken')
+    assert.equal(latestNightlyLedger(dir).gates.length, 2)
+    assert.equal(latestNightlyLedger(join(dir, 'absent')), null)
+
+    const summary = join(dir, 'summary.md')
+    const environment = {
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_EVENT_NAME: 'schedule',
+      HEAD_SHA: 'a'.repeat(40),
+      RUN_ID: '4242',
+      JOB_STATUS: 'success',
+      HEAVY_OUTCOME: 'failure',
+      STEP_OUTCOMES: JSON.stringify({
+        install: { outcome: 'success' },
+        heavy: { outcome: 'failure' },
+      }),
+    }
+    assert.equal(writeNightlySummary({ environment, cwd: dir }), true)
+    const document = readFileSync(summary, 'utf8')
+    assert.match(document, /^## Run the heavy nightly checks$/m)
+    assert.match(document, /^❌ failed — /m)
+    assert.match(document, /^- base: origin\/main$/m)
+    assert.match(document, /^- head: aaaaaaaa$/m)
+    assert.match(document, /^- run: 4242$/m)
+    assert.match(document, /^\| Run the nightly aggregate \| failure \|/m)
+    assert.match(document, /<details><summary>Gates \(2\)<\/summary>/u)
+    assert.match(document, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
+    assert.match(document, /^### Artifacts$/m)
+    assert.match(document, /^- none$/m)
+
+    const passed = join(dir, 'passed.md')
+    assert.equal(writeNightlySummary({
+      environment: {
+        ...environment,
+        GITHUB_STEP_SUMMARY: passed,
+        JOB_STATUS: 'success',
+        HEAVY_OUTCOME: 'success',
+        STEP_OUTCOMES: JSON.stringify({ install: { outcome: 'success' }, heavy: { outcome: 'success' } }),
+      },
+      cwd: dir,
+    }), true)
+    assert.match(readFileSync(passed, 'utf8'), /^✅ passed — all heavy nightly checks passed$/m)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('writeNightlySummary skips silently without a summary path and warns on malformed step outcomes', () => {
+  assert.equal(writeNightlySummary({ environment: {}, cwd: '/nonexistent' }), false)
+
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-heavy-nightly-malformed-'))
+  try {
+    const summary = join(dir, 'summary.md')
+    const originalError = console.error
+    const errors = []
+    console.error = (line) => errors.push(String(line))
+    try {
+      writeNightlySummary({
+        environment: {
+          GITHUB_STEP_SUMMARY: summary,
+          JOB_STATUS: 'failure',
+          STEP_OUTCOMES: '{not json',
+        },
+        cwd: dir,
+      })
+    } finally {
+      console.error = originalError
+    }
+    assert.match(errors.join('\n'), /::warning::STEP_OUTCOMES is not valid JSON/u)
+    assert.match(readFileSync(summary, 'utf8'), /^❌ failed — job status failure/m)
+    assert.equal(existsSync(join(dir, 'absent.md')), false)
+    assert.deepEqual(parseStepOutcomes(''), {})
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

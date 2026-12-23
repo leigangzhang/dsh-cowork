@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HEAVY_NIGHTLY_STEPS } from './nightly-issue.mjs'
 
 /** Ceiling for one job summary file. */
 export const MAX_SUMMARY_BYTES = 1024 * 1024
@@ -835,6 +836,337 @@ export function renderBaseRecheckSummary({ label, outcome, failures = [], event 
     ],
     results,
     artifacts: [],
+  })
+}
+
+const FAILED_STEP_OUTCOMES = new Set(['failure', 'cancelled', 'timed_out'])
+
+function stepOutcomeOf(steps, id) {
+  const entry = steps?.[id]
+  const outcome = typeof entry?.outcome === 'string' && entry.outcome !== '' ? entry.outcome : ''
+  if (outcome !== '') return outcome
+  const conclusion = typeof entry?.conclusion === 'string' && entry.conclusion !== '' ? entry.conclusion : ''
+  return conclusion === '' ? 'unknown' : conclusion
+}
+
+function stepRowsOf(steps, labels) {
+  return Object.entries(labels).map(([id, label]) => {
+    const result = stepOutcomeOf(steps, id)
+    return { check: label, result, time: '-', reason: result === 'success' ? '-' : result }
+  })
+}
+
+function stepFailuresOf(steps, labels, ignored = []) {
+  const ignoredIds = new Set(ignored)
+  return Object.entries(labels)
+    .filter(([id]) => !ignoredIds.has(id))
+    .filter(([id]) => FAILED_STEP_OUTCOMES.has(stepOutcomeOf(steps, id)))
+    .map(([id, label]) => ({ id, label, outcome: stepOutcomeOf(steps, id) }))
+}
+
+function toleratedFailuresOf(steps, labels, ignored) {
+  return stepFailuresOf(steps, labels, []).filter((failure) => ignored.includes(failure.id))
+}
+
+function describeFailures(failures) {
+  return failures.map((failure) => `${failure.label} (${failure.outcome})`).join('; ')
+}
+
+function ledgerGateDetail(ledger) {
+  if (ledger === null || typeof ledger !== 'object' || !Array.isArray(ledger.gates)) return null
+  const rows = ledger.gates.map((gate) => [gate.id, gate.state, formatDuration(gate.durationMs), gateReason(gate)])
+  return detailsBlock(`Gates (${String(ledger.gates.length)})`, renderTable(['gate', 'result', 'time', 'reason'], rows))
+}
+
+/**
+ * Summary for the Heavy Nightly job.
+ *
+ * @param {{event?: string, head?: string|null, base?: string, runId?: string|null,
+ *   jobStatus?: string, heavyOutcome?: string, steps?: object, labels?: Record<string, string>,
+ *   ledger?: object|null, artifacts?: string[]}} input Nightly job facts.
+ * @returns {string} Summary Markdown.
+ */
+export function renderHeavyNightlySummary({
+  event = 'schedule',
+  head = null,
+  base = 'origin/main',
+  runId = null,
+  jobStatus = 'unknown',
+  heavyOutcome = '',
+  steps = {},
+  labels = HEAVY_NIGHTLY_STEPS,
+  ledger = null,
+  artifacts = [],
+}) {
+  const failures = stepFailuresOf(steps, labels)
+  const failed = jobStatus !== 'success' || (heavyOutcome !== '' && heavyOutcome !== 'success') || failures.length > 0
+  const reason = failures.length > 0
+    ? describeFailures(failures)
+    : `job status ${jobStatus}${heavyOutcome === '' ? '' : `; aggregate ${heavyOutcome}`}`
+  const detail = ledgerGateDetail(ledger)
+  return renderJobSummary({
+    title: 'Run the heavy nightly checks',
+    status: failed ? 'failed' : 'passed',
+    conclusion: failed ? reason : 'all heavy nightly checks passed',
+    inputs: [
+      { label: 'event', value: event },
+      { label: 'base', value: base },
+      { label: 'head', value: shortSha(head) },
+      { label: 'run', value: runId ?? '-' },
+    ],
+    results: stepRowsOf(steps, labels),
+    details: detail === null ? [] : [detail],
+    artifacts,
+  })
+}
+
+function planDetails(shardPlan, runsOn) {
+  const details = []
+  if (shardPlan !== null && typeof shardPlan === 'object' && Array.isArray(shardPlan.shards)) {
+    const rows = shardPlan.shards.map((shard) => [
+      `shard ${String(shard.index + 1)}/${String(shardPlan.shards.length)}`,
+      Array.isArray(shard.files) ? shard.files.length : 0,
+      Array.isArray(shard.mutants) ? shard.mutants.length : 0,
+      formatDuration(shard.estimatedDurationMs),
+    ])
+    details.push(detailsBlock(
+      `Shard plan (${String(shardPlan.shards.length)} shards)`,
+      renderTable(['shard', 'files', 'mutants', 'estimate'], rows),
+    ))
+  }
+  if (typeof runsOn === 'string' && runsOn !== '') {
+    details.push(detailsBlock('Shard placement', `runs-on: \`${runsOn}\``))
+  }
+  return details.filter((detail) => detail !== null)
+}
+
+/**
+ * Summary for the mutation plan job.
+ *
+ * @param {{event?: string, head?: string|null, runId?: string|null, deadline?: string|null,
+ *   peerHost?: string|null, localRepo?: string|null, shards?: string|null,
+ *   steps?: object, labels?: Record<string, string>, tolerated?: string[],
+ *   runsOn?: string|null, shardPlan?: object|null, jobStatus?: string, artifacts?: string[]}} input Plan job facts.
+ * @returns {string} Summary Markdown.
+ */
+export function renderMutationPlanSummary({
+  event = 'schedule',
+  head = null,
+  runId = null,
+  deadline = null,
+  peerHost = null,
+  localRepo = null,
+  shards = null,
+  steps = {},
+  labels = {},
+  tolerated = [],
+  runsOn = null,
+  shardPlan = null,
+  jobStatus = 'success',
+  artifacts = [],
+}) {
+  const failures = stepFailuresOf(steps, labels, tolerated)
+  const degradedSteps = toleratedFailuresOf(steps, labels, tolerated)
+  const failed = failures.length > 0 || jobStatus !== 'success'
+  const status = failed ? 'failed' : degradedSteps.length > 0 ? 'degraded' : 'passed'
+  const degradedReason = degradedSteps.map((step) => `${step.label} ${step.outcome}`).join('; ')
+  const conclusion = failed
+    ? describeFailures(failures) || `job status ${jobStatus}`
+    : status === 'degraded'
+      ? `peer not ready for shards (${degradedReason})`
+      : `plan built and delivered for ${shortSha(head)}`
+  return renderJobSummary({
+    title: 'Plan the mutation shards',
+    status,
+    conclusion,
+    inputs: [
+      { label: 'event', value: event },
+      { label: 'head', value: shortSha(head) },
+      { label: 'run', value: runId ?? '-' },
+      { label: 'shards', value: shards ?? '-' },
+      { label: 'deadline', value: deadline ?? '-' },
+      { label: 'peer', value: peerHost ?? '-' },
+      { label: 'local checkout', value: localRepo ?? '-' },
+    ],
+    results: stepRowsOf(steps, labels),
+    details: planDetails(shardPlan, runsOn),
+    artifacts,
+  })
+}
+
+function ledgerStateOf(meta) {
+  if (meta === null || typeof meta !== 'object') return { result: 'missing', reason: 'the shard wrote no metadata' }
+  const code = Number(meta.exitCode)
+  if (code === 0) return { result: 'complete', reason: `exit 0 on ${String(meta.runner ?? 'unknown')}` }
+  if (code === 3) return { result: 'partial', reason: `partial ledger at deadline on ${String(meta.runner ?? 'unknown')}` }
+  const reason = typeof meta.reason === 'string' && meta.reason !== '' ? meta.reason : `exit ${String(meta.exitCode)}`
+  return { result: 'failed', reason }
+}
+
+function shardStatusOf(steps, labels, meta) {
+  const failures = stepFailuresOf(steps, labels)
+  const ledger = ledgerStateOf(meta)
+  if (failures.length > 0 && meta === null) return { status: 'failed', reason: describeFailures(failures), ledger }
+  if (ledger.result === 'failed') return { status: 'failed', reason: ledger.reason, ledger }
+  if (ledger.result === 'partial' || (ledger.result === 'complete' && failures.length > 0)) {
+    return { status: 'degraded', reason: failures.length > 0 ? describeFailures(failures) : ledger.reason, ledger }
+  }
+  return { status: 'passed', reason: ledger.reason, ledger }
+}
+
+function shardLogDetail(logTail) {
+  if (typeof logTail !== 'string' || logTail.trim() === '') return null
+  return detailsBlock('Shard log tail', `\`\`\`\n${logTail.trimEnd()}\n\`\`\``)
+}
+
+/**
+ * Summary for one mutation shard matrix job.
+ *
+ * @param {{shard: string|number, shards: string|number, head?: string|null, deadline?: string|null,
+ *   runner?: string|null, planDelivery?: string|null, steps?: object,
+ *   labels?: Record<string, string>, meta?: object|null, logTail?: string, artifacts?: string[]}} input Shard facts.
+ * @returns {string} Summary Markdown.
+ */
+export function renderMutationShardSummary({
+  shard,
+  shards,
+  head = null,
+  deadline = null,
+  runner = null,
+  planDelivery = null,
+  steps = {},
+  labels = {},
+  meta = null,
+  logTail = '',
+  artifacts = [],
+}) {
+  const verdict = shardStatusOf(steps, labels, meta)
+  const rows = stepRowsOf(steps, labels)
+  rows.push({
+    check: 'shard ledger',
+    result: verdict.ledger.result,
+    time: '-',
+    reason: verdict.ledger.reason,
+  })
+  const detail = shardLogDetail(logTail)
+  return renderJobSummary({
+    title: `Run mutation shard ${String(shard)} of ${String(shards)}`,
+    status: verdict.status,
+    conclusion: verdict.reason,
+    inputs: [
+      { label: 'shard', value: `${String(shard)}/${String(shards)}` },
+      { label: 'head', value: shortSha(head) },
+      { label: 'deadline', value: deadline ?? '-' },
+      { label: 'runner', value: runner ?? '-' },
+      { label: 'plan delivery', value: planDelivery ?? '-' },
+    ],
+    results: rows,
+    details: detail === null ? [] : [detail],
+    artifacts,
+  })
+}
+
+function shardStatusRow(status, total) {
+  return {
+    check: `shard ${String(status.shard)}/${String(total)}`,
+    result: status.ledger,
+    time: status.minutes === null || status.minutes === undefined ? '-' : `${String(status.minutes)}m`,
+    reason: status.failure ?? `${String(status.runner ?? 'unknown')} exit ${String(status.exitCode ?? '?')}`,
+  }
+}
+
+function collectResultRows({ statuses, shards, planResult, planPeer, shardResult, syncOutcome, mergeExit, floorsOutcome, driftOutcome, driftCount, publishOutcome }) {
+  const rows = [
+    { check: 'plan job', result: planResult ?? 'unknown', time: '-', reason: `peer plan delivery: ${planPeer ?? 'unknown'}` },
+    { check: 'shard jobs', result: shardResult ?? 'unknown', time: '-', reason: '-' },
+    ...statuses.map((status) => shardStatusRow(status, shards)),
+    { check: 'merge', result: mergeExit === '0' ? 'passed' : 'failed', time: '-', reason: `exit ${mergeExit || 'none'}` },
+    { check: 'floors', result: floorsOutcome ?? 'unknown', time: '-', reason: floorsOutcome === 'success' ? '-' : `outcome ${floorsOutcome ?? 'unknown'}` },
+    { check: 'cache check', result: driftOutcome ?? 'unknown', time: '-', reason: driftCount === null || driftCount === undefined ? 'no drift report' : `drift ${String(driftCount)}` },
+    { check: 'baseline publish', result: publishOutcome ?? 'unknown', time: '-', reason: '-' },
+    { check: 'peer cache sync', result: syncOutcome ?? 'unknown', time: '-', reason: syncOutcome === 'success' ? '-' : `outcome ${syncOutcome ?? 'unknown'}` },
+  ]
+  return rows
+}
+
+function collectDetails({ shardMarkdown, logs = {}, runDropFiles = [] }) {
+  const details = []
+  if (typeof shardMarkdown === 'string' && shardMarkdown.trim() !== '') {
+    details.push(detailsBlock('Shard status', shardMarkdown.trimEnd()))
+  }
+  for (const name of ['merge', 'floors', 'drift']) {
+    const text = logs[name]
+    if (typeof text !== 'string' || text.trim() === '') continue
+    details.push(detailsBlock(`${name} log`, `\`\`\`\n${text.trimEnd()}\n\`\`\``))
+  }
+  if (Array.isArray(runDropFiles) && runDropFiles.length > 0) {
+    details.push(detailsBlock(`Run drop files (${String(runDropFiles.length)})`, runDropFiles.map((name) => `- \`${name}\``).join('\n')))
+  }
+  return details.filter((detail) => detail !== null)
+}
+
+/**
+ * Summary for the mutation collect job.
+ *
+ * @param {{event?: string, head?: string|null, runUrl?: string|null, peer?: string|null,
+ *   shards?: string, planResult?: string, planPeer?: string, shardResult?: string,
+ *   syncOutcome?: string, mergeExit?: string, floorsOutcome?: string, driftOutcome?: string,
+ *   driftCount?: number|null, publishOutcome?: string, statuses?: object[], failures?: string[],
+ *   shardMarkdown?: string, logs?: Record<string, string>, runDropFiles?: string[],
+ *   artifacts?: string[]}} input Collect job facts.
+ * @returns {string} Summary Markdown.
+ */
+export function renderMutationCollectSummary({
+  event = 'schedule',
+  head = null,
+  runUrl = null,
+  peer = null,
+  shards = '6',
+  planResult = 'unknown',
+  planPeer = 'unknown',
+  shardResult = 'unknown',
+  syncOutcome = 'unknown',
+  mergeExit = '',
+  floorsOutcome = 'unknown',
+  driftOutcome = 'unknown',
+  driftCount = null,
+  publishOutcome = 'unknown',
+  statuses = [],
+  failures = [],
+  shardMarkdown = '',
+  logs = {},
+  runDropFiles = [],
+  artifacts = [],
+}) {
+  const degraded = [
+    syncOutcome === 'success' ? null : `peer cache sync: ${syncOutcome}`,
+    planPeer === 'success' ? null : `peer plan delivery: ${planPeer}`,
+  ].filter((reason) => reason !== null)
+  const status = failures.length > 0 ? 'failed' : degraded.length > 0 ? 'degraded' : 'passed'
+  const conclusion = failures.length > 0
+    ? `${String(failures.length)} failure(s): ${failures.slice(0, 3).join('; ')}${failures.length > 3 ? `; +${String(failures.length - 3)} more` : ''}`
+    : degraded.length > 0
+      ? `night is green with a degraded peer (${degraded.join('; ')})`
+      : 'every shard completed, the merged ledger meets the floors, and the cache check found no drift'
+  const rows = collectResultRows({
+    statuses, shards, planResult, planPeer, shardResult, syncOutcome,
+    mergeExit, floorsOutcome, driftOutcome, driftCount, publishOutcome,
+  })
+  return renderJobSummary({
+    title: 'Collect and publish the mutation results',
+    status,
+    conclusion,
+    inputs: [
+      { label: 'event', value: event },
+      { label: 'head', value: shortSha(head) },
+      { label: 'run', value: runUrl ?? '-' },
+      { label: 'peer', value: peer ?? '-' },
+      { label: 'shards', value: String(shards) },
+      { label: 'plan peer delivery', value: planPeer },
+    ],
+    results: rows,
+    details: collectDetails({ shardMarkdown, logs, runDropFiles }),
+    artifacts,
   })
 }
 

@@ -32,7 +32,9 @@ import {
   shardFailureReason,
   shardRunsOn,
   summarizePlan,
+  writeShardSummary,
 } from '../../scripts/ci/mutation-nightly.mjs'
+import { main as reportMain } from '../../scripts/evidence/mutation-cache.mjs'
 
 function tempDir(prefix = 'cowork-mutation-nightly-') {
   return mkdtempSync(join(tmpdir(), prefix))
@@ -88,7 +90,7 @@ test('deadlineFrom returns the next local 05:45 and the deadline command exports
     const expected = new Date(2026, 0, 2, 5, 45, 0, 0).toISOString()
     resolveDeadlineCommand({ environment, now: before })
     assert.match(readFileSync(output, 'utf8'), new RegExp(`^deadline=${expected.replaceAll('.', '\\.')}$`, 'm'))
-    assert.ok(readFileSync(summary, 'utf8').includes(`night deadline: ${expected}`))
+    assert.equal(existsSync(summary), false, 'the deadline reaches the unified summary, not a hand-written block')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -101,7 +103,13 @@ test('shardRunsOn keeps both machines only when peer staging and plan delivery s
   const dir = tempDir()
   try {
     const output = join(dir, 'github-output')
+    const summary = join(dir, 'summary.md')
     writeFileSync(output, '')
+    const runDir = join(dir, 'run')
+    mkdirSync(runDir)
+    writeFileSync(join(runDir, 'plan.json'), JSON.stringify({
+      shards: [{ index: 0, files: ['a.ts'], mutants: [{}, {}], estimatedDurationMs: 60_000 }],
+    }))
     const originalError = console.error
     const errors = []
     console.error = (line) => errors.push(String(line))
@@ -109,14 +117,24 @@ test('shardRunsOn keeps both machines only when peer staging and plan delivery s
       summarizePlan({
         environment: {
           GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: summary,
+          GITHUB_EVENT_NAME: 'schedule',
           GITHUB_SHA: 'a'.repeat(40),
           GITHUB_REPOSITORY: 'owner/repo',
           GITHUB_RUN_ID: '7',
+          RUN_DIR: runDir,
           LOCAL_REPO: '/local/repo',
           PEER_HOST: 'macbook',
           PEER_OUTCOME: 'failure',
           SYNC_OUTCOME: 'success',
           DELIVER_OUTCOME: 'success',
+          DEADLINE: '2026-01-02T05:45:00.000Z',
+          STEP_OUTCOMES: JSON.stringify({
+            paths: { outcome: 'success' },
+            peer: { outcome: 'failure' },
+            deliver: { outcome: 'success' },
+          }),
+          SHARDS: '6',
         },
       })
     } finally {
@@ -124,6 +142,27 @@ test('shardRunsOn keeps both machines only when peer staging and plan delivery s
     }
     assert.match(readFileSync(output, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","heavy"\]$/m)
     assert.match(errors.join('\n'), /::warning::the peer is not ready for shards/u)
+    const document = readFileSync(summary, 'utf8')
+    assert.match(document, /^## Plan the mutation shards$/m)
+    assert.match(document, /^⚠️ degraded — peer not ready for shards/m)
+    assert.match(document, /^- deadline: 2026-01-02T05:45:00\.000Z$/m)
+    assert.match(document, /<details><summary>Shard plan \(1 shards\)<\/summary>/u)
+    assert.match(document, /<details><summary>Shard placement<\/summary>/u)
+    assert.match(document, /### Artifacts\n\n- none/u)
+
+    const failedSummary = join(dir, 'failed-summary.md')
+    summarizePlan({
+      environment: {
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: failedSummary,
+        GITHUB_SHA: 'a'.repeat(40),
+        GITHUB_RUN_ID: '7',
+        RUN_DIR: runDir,
+        STEP_OUTCOMES: JSON.stringify({ stage: { outcome: 'failure' } }),
+        SHARDS: '6',
+      },
+    })
+    assert.match(readFileSync(failedSummary, 'utf8'), /^❌ failed — Prepare run worktree \(failure\)$/m)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -253,7 +292,30 @@ test('runShardCommand writes meta and the exit output even when the plan never a
     assert.equal(meta.exitCode, 1)
     assert.match(meta.reason, /the shard plan did not reach this runner/u)
     assert.match(readFileSync(output, 'utf8'), /^exit_code=1$/m)
-    assert.match(readFileSync(summary, 'utf8'), /Mutation shard 2\/6/u)
+    assert.equal(existsSync(summary), false, 'the shard run no longer writes a hand-written summary')
+    writeShardSummary({
+      environment: {
+        ...environment,
+        GITHUB_STEP_SUMMARY: summary,
+        SHARD: '2',
+        DEADLINE: '2026-01-02T05:45:00.000Z',
+        PLAN_DELIVERY: 'failure',
+        STEP_OUTCOMES: JSON.stringify({
+          copy: { outcome: 'success' },
+          run: { outcome: 'failure' },
+          require: { outcome: 'success' },
+        }),
+      },
+      home,
+    })
+    const document = readFileSync(summary, 'utf8')
+    assert.match(document, /^## Run mutation shard 2 of 6$/m)
+    assert.match(document, /^❌ failed — /m)
+    assert.match(document, /the shard plan did not reach this runner/u)
+    assert.match(document, /^### Inputs$/m)
+    assert.match(document, /^### Results$/m)
+    assert.match(document, /^### Artifacts$/m)
+    assert.match(document, /\| shard ledger \| failed \|/u)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -307,9 +369,12 @@ test('composeSummary reports missing shards, drift, floors, and publish failures
   try {
     const runDir = join(dir, 'run')
     mkdirSync(runDir)
+    const summary = join(dir, 'job-summary.md')
+    writeFileSync(summary, '')
     const environment = {
       RUN_DIR: runDir,
       RUNNER_TEMP: dir,
+      GITHUB_STEP_SUMMARY: summary,
       SHARDS: '6',
       GITHUB_SHA: 'c'.repeat(40),
       RUN_URL: 'https://github.com/owner/repo/actions/runs/5',
@@ -327,6 +392,16 @@ test('composeSummary reports missing shards, drift, floors, and publish failures
     assert.match(failures, /merge: exit 1/u)
     assert.match(failures, /baseline publish: failure/u)
     assert.match(failures, /shard \d+\/6: no meta or ledger/u)
+    const document = readFileSync(summary, 'utf8')
+    assert.match(document, /^## Collect and publish the mutation results$/m)
+    assert.match(document, /^❌ failed — 10 failure\(s\):/m)
+    assert.match(document, /^### Inputs$/m)
+    assert.match(document, /^- run: https:\/\/github\.com\/owner\/repo\/actions\/runs\/5$/m)
+    assert.match(document, /^### Results$/m)
+    assert.match(document, /^\| plan job \| failure \|/m)
+    assert.match(document, /<details><summary>Shard status<\/summary>/u)
+    assert.match(document, /^### Artifacts$/m)
+    assert.equal(readFileSync(join(dir, 'nightly-summary.md'), 'utf8'), document, 'the issue body uses the unified summary')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -346,9 +421,12 @@ test('composeSummary goes green when every shard, floor, drift, and publish succ
       }))
     }
     writeFileSync(join(runDir, 'drift.json'), '{"drift":0}\n')
+    const summary = join(dir, 'job-summary.md')
+    writeFileSync(summary, '')
     const environment = {
       RUN_DIR: runDir,
       RUNNER_TEMP: dir,
+      GITHUB_STEP_SUMMARY: summary,
       SHARDS: '6',
       GITHUB_SHA: 'c'.repeat(40),
       RUN_URL: 'https://github.com/owner/repo/actions/runs/5',
@@ -363,6 +441,19 @@ test('composeSummary goes green when every shard, floor, drift, and publish succ
     }
     assert.equal(composeSummary({ environment, home: dir }), 0)
     assert.equal(readFileSync(join(dir, 'nightly-failures.txt'), 'utf8'), '')
+    const passed = readFileSync(summary, 'utf8')
+    assert.match(passed, /^✅ passed — every shard completed/m)
+    assert.match(passed, /^\| shard 1\/6 \| complete \|/m)
+    assert.match(passed, /<details><summary>Run drop files \(13\)<\/summary>/u)
+
+    const degradedSummary = join(dir, 'degraded.md')
+    writeFileSync(degradedSummary, '')
+    assert.equal(composeSummary({
+      environment: { ...environment, GITHUB_STEP_SUMMARY: degradedSummary, SYNC_OUTCOME: 'failure' },
+      home: dir,
+    }), 0)
+    const degraded = readFileSync(degradedSummary, 'utf8')
+    assert.match(degraded, /^⚠️ degraded — night is green with a degraded peer \(peer cache sync: failure\)$/m)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -448,4 +539,35 @@ test('the mutation-nightly CLI rejects an unknown command', async () => {
     () => main(['not-a-command'], { environment: {} }),
     /unknown command not-a-command/,
   )
+})
+
+test('the shard status report brief mode logs counts and failure lines only', () => {
+  const dir = tempDir()
+  try {
+    for (let shard = 1; shard <= 3; shard += 1) {
+      writeFileSync(join(dir, `meta-${shard}.json`), JSON.stringify({
+        shard, exitCode: shard === 2 ? 1 : 0, deadline: 'd', head: 'h', runner: 'r', reason: '',
+      }))
+      writeFileSync(join(dir, `shard-${shard}.json`), JSON.stringify({
+        complete: true, durationMs: 60_000, summary: { mutants: 3 },
+      }))
+    }
+    writeFileSync(join(dir, 'meta-3.json'), JSON.stringify({
+      shard: 3, exitCode: 3, deadline: 'd', head: 'h', runner: 'r', reason: '',
+    }))
+    writeFileSync(join(dir, 'shard-3.json'), JSON.stringify({
+      complete: false, durationMs: 60_000, summary: { mutants: 1 },
+    }))
+    let output = ''
+    const status = reportMain(['report', '--run-dir', dir, '--shards', '3', '--brief'], {
+      log: (line) => { output += `${line}\n` },
+    })
+    assert.equal(status, 0)
+    assert.match(output, /^shard report: 3 shard\(s\): 2 complete, 1 partial, 0 missing or unreadable$/m)
+    assert.match(output, /shard 2\/3: r exited 1 after writing a complete ledger/u)
+    assert.match(output, /shard 3\/3: partial ledger from r/u)
+    assert.doesNotMatch(output, /\| shard \| runner/, 'brief mode leaves the table to the summary')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

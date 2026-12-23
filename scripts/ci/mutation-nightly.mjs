@@ -31,6 +31,12 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { shardStatuses, renderShardStatus } from '../evidence/mutation-cache.mjs'
 import {
+  renderMutationCollectSummary,
+  renderMutationPlanSummary,
+  renderMutationShardSummary,
+  writeJobSummary,
+} from './job-summary.mjs'
+import {
   MUTATION_CACHE_ROOT,
   MUTATION_STAGE_REPO,
   checkedRun,
@@ -45,6 +51,33 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const RUN_RETENTION_MS = 30 * DAY_MS
 const FAIL_LINE_PREFIX = 'FAIL test:mutation'
 const REASON_LIMIT = 300
+const TAIL_LINES = 40
+
+const PLAN_STEP_LABELS = Object.freeze({
+  paths: 'Prepare run paths',
+  stage: 'Prepare run worktree',
+  peer: 'Prepare peer worktree',
+  copy: 'Checkout staged worktree',
+  node: 'Prepare runner Node',
+  npm_cache: 'Prepare npm cache',
+  install: 'Install dependencies',
+  deadline: 'Prepare night deadline',
+  sync: 'Prepare peer cache',
+  snapshot: 'Prepare cache snapshot',
+  plan: 'Prepare shard plan',
+  deliver: 'Prepare peer plan',
+})
+
+const PLAN_TOLERATED_STEPS = Object.freeze(['peer', 'sync', 'deliver'])
+
+const SHARD_STEP_LABELS = Object.freeze({
+  copy: 'Checkout staged worktree',
+  node: 'Prepare runner Node',
+  npm_cache: 'Prepare npm cache',
+  install: 'Install dependencies',
+  run: 'Run mutation lane',
+  require: 'Require shard ledger',
+})
 
 /** The home directory used for machine-local cache paths. */
 function homeOf(environment) {
@@ -73,12 +106,6 @@ function writeOutputs(environment, outputs) {
   appendFileSync(target, Object.entries(outputs).map(([key, value]) => `${key}=${String(value)}\n`).join(''), 'utf8')
 }
 
-/** Append legacy raw summary text when GITHUB_STEP_SUMMARY is set. */
-function appendStepSummary(environment, text) {
-  const target = environment.GITHUB_STEP_SUMMARY
-  if (typeof target === 'string' && target !== '') appendFileSync(target, text, 'utf8')
-}
-
 /** Read one `--name value` CLI option. */
 function optionValue(args, name, fallback = null) {
   const index = args.indexOf(name)
@@ -86,6 +113,49 @@ function optionValue(args, name, fallback = null) {
   const value = args[index + 1]
   if (value === undefined) throw new Error(`${name} needs a value`)
   return value
+}
+
+/** Parse the GitHub steps context JSON, warning on malformed input. */
+function parseSteps(raw) {
+  const text = String(raw ?? '').trim()
+  if (text === '') return {}
+  try {
+    const parsed = JSON.parse(text)
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    console.error('::warning::STEP_OUTCOMES is not valid JSON; the summary lists no step results')
+    return {}
+  }
+}
+
+/** Read one JSON file, returning null when absent or malformed. */
+function readJsonOrNull(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Last N lines of one file, or the empty string when unreadable. */
+function tailOfFile(path, lines = TAIL_LINES) {
+  try {
+    return readFileSync(path, 'utf8').trimEnd().split('\n').slice(-lines).join('\n')
+  } catch {
+    return ''
+  }
+}
+
+/** Emit one buffered check block with Actions group markers and a failure footer. */
+function emitBufferedOutput(name, output, status, environment) {
+  const text = String(output ?? '')
+  const actions = environment.GITHUB_ACTIONS === 'true'
+  if (actions) process.stdout.write(`::group::${name}\n`)
+  if (text !== '') process.stdout.write(text.endsWith('\n') ? text : `${text}\n`)
+  if (actions) process.stdout.write('::endgroup::\n')
+  if (status !== 0 && text.trim() !== '') {
+    process.stdout.write(`${text.trimEnd().split('\n').slice(-5).join('\n')}\n`)
+  }
 }
 
 /** Remove per-run drop directories older than the 30-day retention window. */
@@ -208,7 +278,6 @@ export function deadlineFrom(now = new Date()) {
 export function resolveDeadlineCommand({ environment = process.env, now = new Date() } = {}) {
   const deadline = deadlineFrom(now)
   writeOutputs(environment, { deadline })
-  appendStepSummary(environment, `night deadline: ${deadline}\n`)
   return deadline
 }
 
@@ -257,27 +326,30 @@ export function shardRunsOn({ peerOutcome = '', deliverOutcome = '' } = {}) {
     : '["self-hosted","mutation","heavy"]'
 }
 
-/** Write the plan summary outputs and legacy summary block. */
-export function summarizePlan({ environment = process.env } = {}) {
+/** Write the plan outputs, warn on an unready peer, and write the job summary. */
+export function summarizePlan({ environment = process.env, home = homeOf(environment), runDir = resolveExistingRunDir(environment, home) } = {}) {
   const runsOn = shardRunsOn({ peerOutcome: environment.PEER_OUTCOME, deliverOutcome: environment.DELIVER_OUTCOME })
   writeOutputs(environment, { shards_runs_on: runsOn })
   const ready = runsOn === '["self-hosted","mutation"]'
   if (!ready) {
     console.error(`::warning::the peer is not ready for shards (worktree: ${String(environment.PEER_OUTCOME ?? '')}, plan: ${String(environment.DELIVER_OUTCOME ?? '')}); scheduling every shard on mac-mini`)
   }
-  const lines = [
-    '### Mutation nightly plan',
-    '',
-    `- head: \`${String(environment.GITHUB_SHA ?? '')}\``,
-    `- run: https://github.com/${String(environment.GITHUB_REPOSITORY ?? '')}/actions/runs/${String(environment.GITHUB_RUN_ID ?? '')}`,
-    `- staged from: \`${String(environment.LOCAL_REPO ?? '')}\``,
-    `- peer staging: \`${String(environment.PEER_OUTCOME ?? '')}\``,
-    `- peer cache sync: \`${String(environment.SYNC_OUTCOME ?? '')}\``,
-    `- peer plan delivery: \`${String(environment.DELIVER_OUTCOME ?? '')}\``,
-    `- peer: \`${String(environment.PEER_HOST ?? '')}\``,
-    '',
-  ]
-  appendStepSummary(environment, lines.join('\n'))
+  const document = renderMutationPlanSummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'schedule',
+    head: environment.GITHUB_SHA ?? null,
+    runId: environment.GITHUB_RUN_ID ?? null,
+    deadline: environment.DEADLINE ?? null,
+    peerHost: environment.PEER_HOST ?? null,
+    localRepo: environment.LOCAL_REPO ?? null,
+    shards: environment.SHARDS ?? '6',
+    steps: parseSteps(environment.STEP_OUTCOMES),
+    labels: PLAN_STEP_LABELS,
+    tolerated: PLAN_TOLERATED_STEPS,
+    runsOn,
+    shardPlan: readJsonOrNull(join(runDir, 'plan.json')),
+    jobStatus: environment.JOB_STATUS ?? 'success',
+  })
+  writeJobSummary(document, { environment })
 }
 
 /** The line tracking helper for streamed child output. */
@@ -300,25 +372,38 @@ function lineCollector() {
   }
 }
 
-/** Stream one child's combined output to the job log and a shard log file. */
+/** Run one child, capture its output to the shard log, and print one buffered block. */
 function runTee({ command, args, cwd, env, logPath }) {
   return new Promise((resolve, reject) => {
     const log = createWriteStream(logPath, { flags: 'w' })
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     const stdoutLines = lineCollector()
     const stderrLines = lineCollector()
-    const write = (target) => (chunk) => {
-      target.write(chunk)
+    const capture = (collector) => (chunk) => {
+      collector.push(chunk)
       log.write(chunk)
     }
-    child.stdout.on('data', (chunk) => { stdoutLines.push(chunk); write(process.stdout)(chunk) })
-    child.stderr.on('data', (chunk) => { stderrLines.push(chunk); write(process.stderr)(chunk) })
-    child.on('error', reject)
-    child.on('close', (code, signal) => {
-      log.end(() => resolve({
-        status: typeof code === 'number' ? code : (signal === null ? 1 : 1),
-        failLine: stderrLines.failLine() || stdoutLines.failLine(),
-      }))
+    child.stdout.on('data', capture(stdoutLines))
+    child.stderr.on('data', capture(stderrLines))
+    child.on('error', (error) => {
+      log.end()
+      reject(error)
+    })
+    child.on('close', (code) => {
+      log.end(() => {
+        let output = ''
+        try {
+          output = readFileSync(logPath, 'utf8')
+        } catch {
+          output = ''
+        }
+        const status = typeof code === 'number' ? code : 1
+        emitBufferedOutput('mutation shard', output, status, env)
+        resolve({
+          status,
+          failLine: stderrLines.failLine() || stdoutLines.failLine(),
+        })
+      })
     })
   })
 }
@@ -335,19 +420,6 @@ export function shardFailureReason({ code, log = '', runner = '' } = {}) {
 /** The reason a shard reports when its plan did not arrive. */
 export function missingPlanReason({ plan, delivery = 'unknown' } = {}) {
   return `the shard plan did not reach this runner (${String(plan)}); the plan job's peer delivery was ${String(delivery || 'unknown')}`
-}
-
-/** The legacy per-shard summary block. */
-function appendShardSummary(environment, { shard, shards, code, deadline }) {
-  const lines = [
-    `### Mutation shard ${String(shard)}/${String(shards)}`,
-    '',
-    `- runner: \`${String(environment.RUNNER_NAME ?? '')}\``,
-    `- exit code: \`${String(code)}\` (\`3\` is a partial ledger at the deadline)`,
-    `- deadline: \`${String(deadline)}\``,
-    '',
-  ]
-  appendStepSummary(environment, lines.join('\n'))
 }
 
 /** Write one shard metadata file. */
@@ -391,7 +463,6 @@ export async function runShardCommand({ environment = process.env, home = homeOf
   }
   writeShardMeta(runDir, { shard, code, deadline, environment, reason })
   writeOutputs(environment, { exit_code: String(code) })
-  appendShardSummary(environment, { shard, shards, code, deadline })
   return code === 0 || code === 3 ? 0 : code
 }
 
@@ -400,9 +471,15 @@ export function collectLedgers({ environment = process.env, runDir, spawn = spaw
   const peer = String(environment.PEER_HOST ?? '')
   const result = runRaw('rsync', ['-a', '--ignore-existing', `${peer}:${MUTATION_CACHE_ROOT}/nightly/${String(environment.GITHUB_RUN_ID ?? '')}/`, `${runDir}/`], { env: environment, spawn })
   if (result.status !== 0) console.error("::warning::could not read the peer drop; using this machine's ledgers")
-  const listing = runRaw('ls', ['-l', runDir], { env: environment, spawn })
-  if (listing.stdout !== undefined) process.stdout.write(String(listing.stdout))
-  return listing.status === 0 ? 0 : 1
+  let files = []
+  try {
+    files = readdirSync(runDir).sort()
+  } catch {
+    files = []
+  }
+  const preview = files.slice(0, 5).join(', ')
+  console.log(`run drop: ${String(files.length)} file(s)${files.length === 0 ? '' : `: ${preview}${files.length > 5 ? ', ...' : ''}`}`)
+  return 0
 }
 
 /** List shard ledger files in plan order. */
@@ -432,10 +509,10 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
   })
   if (result.error !== undefined) throw result.error
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  if (output !== '') process.stdout.write(output)
   mkdirSync(dirname(logPath), { recursive: true })
   writeFileSync(logPath, output, 'utf8')
   const code = typeof result.status === 'number' ? result.status : 1
+  emitBufferedOutput('mutation merge', output, code, environment)
   writeOutputs(environment, { exit_code: String(code) })
   if (code !== 0) return code
   copyFileSync(merged, join(home, MUTATION_CACHE_ROOT, 'latest-ledger.json'))
@@ -443,15 +520,16 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
 }
 
 /** Run one logged gate command (floors or drift) and return its exit code. */
-function loggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync }) {
+function loggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync } = {}) {
   const logPath = join(runnerTempOf(environment), logName)
   const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8' })
   if (result.error !== undefined) throw result.error
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  if (output !== '') process.stdout.write(output)
   mkdirSync(dirname(logPath), { recursive: true })
   writeFileSync(logPath, output, 'utf8')
-  return typeof result.status === 'number' ? result.status : 1
+  const code = typeof result.status === 'number' ? result.status : 1
+  emitBufferedOutput(logName.replace(/\.log$/u, ''), output, code, environment)
+  return code
 }
 
 /** Publish the merged cache to the baseline branch via the publisher script. */
@@ -469,12 +547,12 @@ export function publishBaseline({ environment = process.env, home = homeOf(envir
 
 /** Render shard status with missing reasons when the run drop is readable. */
 function shardReport(runDir, shards) {
-  if (runDir === '' || !existsSync(runDir)) return { markdown: '', failures: [] }
+  if (runDir === '' || !existsSync(runDir)) return { markdown: '', failures: [], statuses: [] }
   try {
     const statuses = shardStatuses({ runDir, shards: Number(shards) })
-    return renderShardStatus(statuses)
+    return { ...renderShardStatus(statuses), statuses }
   } catch {
-    return { markdown: '', failures: [] }
+    return { markdown: '', failures: [], statuses: [] }
   }
 }
 
@@ -504,38 +582,30 @@ function collectFailureLines(environment, runDir, report) {
   return failures
 }
 
-/** The legacy summary markdown before the job-summary migration. */
-function legacySummary({ environment, runDir, report, failures, tempDir }) {
-  const lines = [
-    '### Mutation nightly',
-    '',
-    `- head: \`${String(environment.GITHUB_SHA ?? '')}\``,
-    `- run: ${String(environment.RUN_URL ?? '')}`,
-    `- peer sync: \`${String(environment.SYNC_OUTCOME ?? '')}\``,
-    `- plan peer delivery: \`${String(environment.PLAN_PEER ?? 'unknown')}\``,
-    `- shard jobs: \`${String(environment.SHARD_RESULT ?? '')}\`; merge: \`${String(environment.MERGE_EXIT || 'none')}\``,
-    '',
-    report.markdown,
-  ]
-  lines.push(...detailSections(tempDir), '')
-  if (failures.length > 0) {
-    lines.push('**Failures:**', ...failures.map((failure) => `- ${failure}`))
-  } else {
-    lines.push('**Green:** every shard completed, the merged ledger meets the floors, and the cache check found no drift.')
-  }
-  return `${lines.join('\n')}\n`
+/** The drift verdict count from drift.json, or null when unreadable. */
+function driftCountOf(runDir) {
+  const report = readJsonOrNull(join(runDir, 'drift.json'))
+  if (report === null || report.drift === undefined) return null
+  const value = Number(report.drift)
+  return Number.isFinite(value) ? value : null
 }
 
-/** Fold merge/floors/drift log tails into the summary. */
-function detailSections(tempDir) {
-  const lines = []
-  for (const log of ['merge', 'floors', 'drift']) {
-    const path = join(tempDir, `${log}.log`)
-    if (!existsSync(path)) continue
-    const tail = readFileSync(path, 'utf8').trimEnd().split('\n').slice(-40).join('\n')
-    lines.push(`<details><summary>${log}</summary>`, '', '```', tail, '```', '</details>', '')
+/** Read the folded log tails for merge, floors, and drift. */
+function collectLogs(tempDir) {
+  const logs = {}
+  for (const name of ['merge', 'floors', 'drift']) {
+    logs[name] = tailOfFile(join(tempDir, `${name}.log`))
   }
-  return lines
+  return logs
+}
+
+/** List files in the run drop for the summary detail. */
+function runDropFilesOf(runDir) {
+  try {
+    return readdirSync(runDir).sort()
+  } catch {
+    return []
+  }
 }
 
 /** Compose the nightly summary, write failure lines, and return the gate code. */
@@ -546,9 +616,29 @@ export function composeSummary({ environment = process.env, home = homeOf(enviro
   const failures = collectFailureLines(environment, runDir, report)
   mkdirSync(tempDir, { recursive: true })
   writeFileSync(join(tempDir, 'nightly-failures.txt'), failures.length === 0 ? '' : `${failures.join('\n')}\n`, 'utf8')
-  const summary = legacySummary({ environment, runDir, report, failures, tempDir })
+  const summary = renderMutationCollectSummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'schedule',
+    head: environment.GITHUB_SHA ?? null,
+    runUrl: environment.RUN_URL ?? null,
+    peer: environment.PEER_HOST ?? null,
+    shards: environment.SHARDS ?? '6',
+    planResult: environment.PLAN_RESULT,
+    planPeer: environment.PLAN_PEER,
+    shardResult: environment.SHARD_RESULT,
+    syncOutcome: environment.SYNC_OUTCOME,
+    mergeExit: environment.MERGE_EXIT,
+    floorsOutcome: environment.FLOORS_OUTCOME,
+    driftOutcome: environment.DRIFT_OUTCOME,
+    driftCount: driftCountOf(runDir),
+    publishOutcome: environment.PUBLISH_OUTCOME,
+    statuses: report.statuses,
+    failures,
+    shardMarkdown: report.markdown,
+    logs: collectLogs(tempDir),
+    runDropFiles: runDropFilesOf(runDir),
+  })
   writeFileSync(join(tempDir, 'nightly-summary.md'), summary, 'utf8')
-  appendStepSummary(environment, summary)
+  writeJobSummary(summary, { environment })
   return failures.length > 0 ? 1 : 0
 }
 
@@ -598,6 +688,33 @@ export function requireGreen({ environment = process.env } = {}) {
 }
 
 /**
+ * Write the unified summary for one shard matrix job.
+ *
+ * @param {{environment?: NodeJS.ProcessEnv, home?: string}} [input] Runtime seams.
+ * @returns {boolean} Whether a summary file was written.
+ */
+export function writeShardSummary({ environment = process.env, home = homeOf(environment) } = {}) {
+  const shard = String(environment.SHARD ?? '')
+  const shards = String(environment.SHARDS ?? '6')
+  const runDir = runDirOf(environment, home)
+  const meta = readJsonOrNull(join(runDir, `meta-${shard}.json`))
+  const document = renderMutationShardSummary({
+    shard,
+    shards,
+    head: environment.GITHUB_SHA ?? null,
+    deadline: environment.DEADLINE ?? null,
+    runner: environment.RUNNER_NAME ?? null,
+    planDelivery: environment.PLAN_DELIVERY ?? null,
+    steps: parseSteps(environment.STEP_OUTCOMES),
+    labels: SHARD_STEP_LABELS,
+    meta,
+    logTail: tailOfFile(join(runDir, `shard-${shard}.log`)),
+    artifacts: [],
+  })
+  return writeJobSummary(document, { environment })
+}
+
+/**
  * Dispatch one mutation-nightly command.
  *
  * @param {string[]} argv Arguments after the script path.
@@ -620,7 +737,7 @@ export async function main(argv = process.argv.slice(2), input = {}) {
   if (command === 'resolve-deadline') { resolveDeadlineCommand({ environment }); return }
   if (command === 'build-plan') { buildPlan({ environment, home, runDir: resolveExistingRunDir(environment, home) }); return }
   if (command === 'deliver-plan') { deliverPlan({ environment, home, runDir: resolveExistingRunDir(environment, home) }); return }
-  if (command === 'summarize-plan') { summarizePlan({ environment }); return }
+  if (command === 'summarize-plan') { summarizePlan({ environment, home }); return }
   if (command === 'shard') {
     return runShardCommand({
       environment,
@@ -652,6 +769,7 @@ export async function main(argv = process.argv.slice(2), input = {}) {
     })
   }
   if (command === 'publish') { return publishBaseline({ environment, home, runDir: resolveExistingRunDir(environment, home), cwd: environment.GITHUB_WORKSPACE ?? process.cwd() }) }
+  if (command === 'write-shard-summary') { writeShardSummary({ environment, home }); return }
   if (command === 'compose-summary') { return composeSummary({ environment, home }) }
   if (command === 'issue') { return issueCommand({ environment }) }
   if (command === 'require-green') { requireGreen({ environment }); return }

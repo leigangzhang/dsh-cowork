@@ -99,15 +99,19 @@ jobs:
         run: node scripts/ci/mutation-nightly.mjs stage-peer
 
       - name: Copy the worktree into this job
+        id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role plan
 
       - name: Verify the runner Node version
+        id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
       - name: Configure npm cache
+        id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       # One deadline for the whole night, fixed when the plan runs: a scheduled
@@ -127,9 +131,11 @@ jobs:
         run: npm run mutation:cache -- sync "$PEER_HOST"
 
       - name: Snapshot the pre-run cache index
+        id: snapshot
         run: node scripts/evidence/mutation-cache.mjs snapshot --out "${{ steps.paths.outputs.run_dir }}/snapshot.json"
 
       - name: Build the shard plan
+        id: plan
         run: node scripts/ci/mutation-nightly.mjs build-plan
 
       # The plan is the one input every shard must see byte for byte. mac-mini
@@ -149,7 +155,13 @@ jobs:
           PEER_OUTCOME: ${{ steps.peer.outcome }}
           SYNC_OUTCOME: ${{ steps.sync.outcome }}
           DELIVER_OUTCOME: ${{ steps.deliver.outcome }}
-        run: node scripts/ci/mutation-nightly.mjs summarize-plan
+          DEADLINE: ${{ steps.deadline.outputs.deadline }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          script=scripts/ci/mutation-nightly.mjs
+          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
+          node "$script" summarize-plan
 
   shards:
     name: shard ${{ matrix.shard }}/6
@@ -170,15 +182,19 @@ jobs:
       # The stage is machine-local: plan created it on mac-mini and rsynced it to
       # macbook before this job was scheduled.
       - name: Copy the staged worktree into this job
+        id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role shards
 
       - name: Verify the runner Node version
+        id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
       - name: Configure npm cache
+        id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       # `npm run test:mutation` holds the machine-wide heavy lock, reads the
@@ -197,13 +213,30 @@ jobs:
         env:
           GIT_CONFIG_GLOBAL: /dev/null
           PLAN_DELIVERY: ${{ needs.plan.outputs.peer_plan }}
+          RUNNER_NAME: ${{ runner.name }}
         run: node scripts/ci/mutation-nightly.mjs shard --shard "${{ matrix.shard }}" --plan-delivery "$PLAN_DELIVERY" --deadline "${{ needs.plan.outputs.deadline }}"
 
       - name: Fail the job when the shard crashed
+        id: require
         if: steps.run.outcome == 'failure'
         env:
           SHARD_OUTCOME: ${{ steps.run.outcome }}
         run: node scripts/ci/mutation-nightly.mjs require-shard
+
+      - name: Prepare job summary
+        id: summary
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+          PLAN_DELIVERY: ${{ needs.plan.outputs.peer_plan }}
+          RUNNER_NAME: ${{ runner.name }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          script=scripts/ci/mutation-nightly.mjs
+          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
+          node "$script" write-shard-summary
 
   collect:
     name: collect
@@ -223,15 +256,19 @@ jobs:
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
       - name: Copy the staged worktree into this job
+        id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role collect
 
       - name: Verify the runner Node version
+        id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
       - name: Configure npm cache
+        id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Resolve the run paths
@@ -247,6 +284,7 @@ jobs:
         run: npm run mutation:cache -- sync "$PEER_HOST"
 
       - name: Collect the shard ledgers and metadata
+        id: collect
         continue-on-error: true
         env:
           RUN_DIR: ${{ steps.paths.outputs.run_dir }}
@@ -255,7 +293,8 @@ jobs:
       # Print every shard's runner, exit, ledger state, and missing reason
       # before merge runs, so the log names why a shard left no ledger.
       - name: Report the shard status
-        run: node scripts/evidence/mutation-cache.mjs report --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS"
+        id: report
+        run: node scripts/evidence/mutation-cache.mjs report --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS" --brief
 
       # `merge` refuses a missing, duplicated, or partial piece and enforces the
       # per-file floors — the judgment the old `mutation-full` aggregate gate
@@ -317,6 +356,7 @@ jobs:
           node "$script" compose-summary
 
       - name: Open, update, or close the mutation-nightly issue
+        id: issue
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -328,6 +368,7 @@ jobs:
           node "$script" issue
 
       - name: Fail the run when the night is not green
+        id: fail
         if: always()
         run: |
           script=scripts/ci/mutation-nightly.mjs

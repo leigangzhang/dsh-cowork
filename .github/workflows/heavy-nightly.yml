@@ -102,7 +102,7 @@ jobs:
         id: unit_coverage
         env:
           DSH_JOB_SUMMARY_EXTERNAL: "1"
-        run: npm run test:coverage
+        run: npm run test:coverage -- --summary
 
       # The nightly aggregate owns the host matrix (PLAN-V0.4 §7 E10): `heavy`
       # plus the floor host channels, so an incompatible floor host shows up on
@@ -116,6 +116,7 @@ jobs:
           DSH_E2E_STRICT: "1"
           DSH_BROWSER_STRICT: "1"
           DSH_COVERAGE_MERGE_ONLY: "1"
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
           # Both roles point at the runner's installed DSH; docs/heavy-run.md
           # owns the matrix and the same-version caveat (KI-95).
           DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
@@ -140,6 +141,20 @@ jobs:
           script=scripts/ci/heavy-nightly.mjs
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"
           node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
+
+      - name: Prepare job summary
+        id: summary
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+        run: |
+          script=scripts/ci/heavy-nightly.mjs
+          test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"
+          node "$script" write-summary
 
       - name: Fail the job when any nightly step failed
         id: fail_job

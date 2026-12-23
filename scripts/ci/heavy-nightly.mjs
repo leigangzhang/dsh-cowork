@@ -10,8 +10,10 @@
  * Variables: HEAVY_REPO_PATH (local checkout), DSH_BIN_PATH (dsh binary).
  * Token: github.token for the checkout fetch and issue API.
  */
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseIssueArgs, reportNightly } from './nightly-issue.mjs'
+import { renderHeavyNightlySummary, writeJobSummary } from './job-summary.mjs'
 import {
   configureGitDefaults,
   configureNpmCache,
@@ -44,6 +46,64 @@ export function requireRunnerVariables({ environment = process.env, access = acc
 export function requireNightlyGreen({ jobStatus = '', heavyOutcome = '' } = {}) {
   if (jobStatus === 'success' && heavyOutcome === 'success') return
   throw new Error('the nightly heavy workflow failed on main; see the heavy-nightly issue and the run log')
+}
+
+/**
+ * Parse the GitHub `steps` context JSON passed as STEP_OUTCOMES.
+ *
+ * @param {string|undefined} raw Serialized steps context.
+ * @returns {Record<string, object>} Step entries, or an empty object when invalid.
+ */
+export function parseStepOutcomes(raw) {
+  const text = String(raw ?? '').trim()
+  if (text === '') return {}
+  try {
+    const parsed = JSON.parse(text)
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    console.error('::warning::STEP_OUTCOMES is not valid JSON; the summary lists no step results')
+    return {}
+  }
+}
+
+/** The newest gate ledger with mode `nightly`, or null. */
+export function latestNightlyLedger(cwd = process.cwd()) {
+  const directory = join(cwd, '.dsh-cowork', 'gates')
+  let names
+  try {
+    names = readdirSync(directory).filter((name) => name.endsWith('.json')).sort()
+  } catch {
+    return null
+  }
+  for (const name of [...names].reverse()) {
+    try {
+      const ledger = JSON.parse(readFileSync(join(directory, name), 'utf8'))
+      if (ledger !== null && typeof ledger === 'object' && ledger.mode === 'nightly') return ledger
+    } catch {
+      // A half-written ledger is not evidence; keep looking for the newest valid one.
+    }
+  }
+  return null
+}
+
+/**
+ * Write the unified Heavy Nightly job summary when Actions configured one.
+ *
+ * @param {{environment?: NodeJS.ProcessEnv, cwd?: string}} [input] Runtime seams.
+ * @returns {boolean} Whether a summary file was written.
+ */
+export function writeNightlySummary({ environment = process.env, cwd = environment.GITHUB_WORKSPACE ?? process.cwd() } = {}) {
+  const document = renderHeavyNightlySummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'schedule',
+    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
+    base: 'origin/main',
+    runId: environment.RUN_ID ?? environment.GITHUB_RUN_ID ?? null,
+    jobStatus: environment.JOB_STATUS ?? 'unknown',
+    heavyOutcome: environment.HEAVY_OUTCOME ?? '',
+    steps: parseStepOutcomes(environment.STEP_OUTCOMES),
+    ledger: latestNightlyLedger(cwd),
+  })
+  return writeJobSummary(document, { environment })
 }
 
 /**
@@ -81,7 +141,11 @@ export function main(argv = process.argv.slice(2), input = {}) {
     requireNightlyGreen({ jobStatus: environment.JOB_STATUS, heavyOutcome: environment.HEAVY_OUTCOME })
     return
   }
-  throw new Error(`unknown command ${String(command)}; expected require-vars, verify-node, configure-npm-cache, configure-git, report-issue, or fail-if-failed`)
+  if (command === 'write-summary') {
+    writeNightlySummary({ environment })
+    return
+  }
+  throw new Error(`unknown command ${String(command)}; expected require-vars, verify-node, configure-npm-cache, configure-git, report-issue, write-summary, or fail-if-failed`)
 }
 
 runCli(import.meta.url, () => {

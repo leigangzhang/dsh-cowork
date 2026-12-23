@@ -73,6 +73,7 @@ export function parseCacheArgs(argv) {
       'run-dir': { type: 'string' },
       shards: { type: 'string' },
       'failures-out': { type: 'string' },
+      brief: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
     strict: true,
@@ -102,6 +103,7 @@ function reportArgsOf(values) {
     runDir: values['run-dir'] ?? null,
     shards: values.shards ?? null,
     failuresOut: values['failures-out'] ?? null,
+    brief: values.brief === true,
   }
 }
 
@@ -568,7 +570,15 @@ function reportCommand({ values, log }) {
   }
   const statuses = shardStatuses({ runDir: resolve(values.runDir), shards })
   const { markdown, failures } = renderShardStatus(statuses)
-  for (const line of markdown.trimEnd().split('\n')) log(line)
+  if (values.brief) {
+    const complete = statuses.filter((status) => status.ledger === 'complete').length
+    const partial = statuses.filter((status) => status.ledger === 'partial').length
+    const missing = statuses.length - complete - partial
+    log(`shard report: ${String(shards)} shard(s): ${String(complete)} complete, ${String(partial)} partial, ${String(missing)} missing or unreadable`)
+    for (const failure of failures) log(failure)
+  } else {
+    for (const line of markdown.trimEnd().split('\n')) log(line)
+  }
   if (values.failuresOut !== null) {
     writeFileSync(resolve(values.failuresOut), failures.length === 0 ? '' : `${failures.join('\n')}\n`)
   }
