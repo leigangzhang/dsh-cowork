@@ -454,25 +454,89 @@ export function createLaneResources(laneRoot) {
   return resources
 }
 
+const CLEANUP_POLL_MS = 25
+const BROWSER_KILL_WAIT_MS = 1_000
+const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
+/** Best-effort Chromium pid from the Browser handle or Playwright internals. */
+function browserProcessPid(browser) {
+  let direct
+  try {
+    direct = browser?.pid ?? (typeof browser?.process === 'function' ? browser.process()?.pid : browser?.process?.pid)
+  } catch {
+    direct = undefined
+  }
+  if (Number.isSafeInteger(direct) && direct > 0) return direct
+  try {
+    const pid = browser?._connection?.toImpl?.(browser)?.options?.browserProcess?.process?.pid
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null
+  } catch {
+    return null
+  }
+}
+
+/** Force-terminate Chromium's process group after a failed graceful close. */
+async function forceKillBrowser(browser) {
+  const pid = browserProcessPid(browser)
+  if (pid === null) return false
+  if (!processAlive(pid)) return true
+  let signalled = false
+  for (const target of [-pid, pid]) {
+    try {
+      process.kill(target, 'SIGKILL')
+      signalled = true
+    } catch (error) {
+      if (error.code !== 'ESRCH') return false
+    }
+  }
+  if (!signalled) return !processAlive(pid)
+  const deadline = Date.now() + BROWSER_KILL_WAIT_MS
+  while (Date.now() < deadline) {
+    if (!processAlive(pid)) return true
+    await delay(CLEANUP_POLL_MS)
+  }
+  return !processAlive(pid)
+}
+
 async function closeResource(label, close, errors) {
   try {
     await close()
   } catch (error) {
-    errors.push(`${label}: ${errorText(error)}`)
+    errors.push({ message: `${label}: ${errorText(error)}`, fatal: false })
+  }
+}
+
+async function closeBrowserResource(browser, errors) {
+  try {
+    await browser.close()
+  } catch (error) {
+    const forced = await forceKillBrowser(browser)
+    const outcome = forced ? 'force-terminated the browser process group' : 'failed to force-terminate the browser process'
+    errors.push({ message: `browser: ${errorText(error)}; ${outcome}`, fatal: !forced })
   }
 }
 
 async function disposeLaneResources(resources) {
   const errors = []
   const tasks = []
-  if (resources.browser !== undefined) tasks.push(closeResource('browser', () => resources.browser.close(), errors))
+  if (resources.browser !== undefined) tasks.push(closeBrowserResource(resources.browser, errors))
   if (resources.host !== undefined) tasks.push(closeResource('host', () => resources.host.stop(), errors))
   if (resources.planHost !== undefined) tasks.push(closeResource('plan host', () => resources.planHost.stop(), errors))
   if (resources.model !== undefined) tasks.push(closeResource('model', () => resources.model.close(), errors))
   await Promise.all(tasks)
   rmSync(resources.laneRoot, { recursive: true, force: true })
   if (errors.length > 0) {
-    for (const error of errors) console.error(`WARN browser-panel cleanup: ${error}`)
+    for (const error of errors) console.error(`WARN browser-panel cleanup: ${error.message}`)
+    if (errors.some((error) => error.fatal)) process.exitCode = 1
   }
 }
 

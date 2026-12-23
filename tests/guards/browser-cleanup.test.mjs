@@ -53,6 +53,20 @@ function readEvents(path) {
   return readFileSync(path, 'utf8').split('\n').filter(Boolean)
 }
 
+/** Wait until a pid disappears so kill assertions are not racy. */
+async function waitUntilGone(pid, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if (error.code === 'ESRCH') return true
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+  }
+  return false
+}
+
 /** Resolve when the child exits, or reject after its bound. */
 function childExit(child, timeoutMs = 8_000) {
   return new Promise((resolveExit, rejectExit) => {
@@ -124,6 +138,8 @@ test('a failure after host and browser start closes the browser and stops the st
 test('disposing a lane resource keeps closing the others when one close rejects', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'browser-resources-'))
   const events = []
+  const warnings = []
+  const originalError = console.error
   writeFileSync(join(dir, 'marker'), 'x')
   const resources = createLaneResources(dir)
   resources.browser = { close: async () => { throw new Error('browser close failed') } }
@@ -131,14 +147,54 @@ test('disposing a lane resource keeps closing the others when one close rejects'
   resources.model = { close: async () => { events.push('model.close') } }
   const previousExitCode = process.exitCode
   process.exitCode = 0
+  console.error = (...args) => { warnings.push(args.join(' ')) }
   try {
     await resources.dispose()
     await resources.dispose()
     assert.deepEqual([...events].sort(), ['host.stop', 'model.close'], 'the failing browser close blocked another resource')
     assert.equal(existsSync(dir), false, 'the temporary lane root survived cleanup')
-    assert.equal(process.exitCode, 0, 'a cleanup warning must not fail a lane that already passed')
+    assert.ok(warnings.some((line) => line.includes('browser close failed')), 'the close failure was not reported')
+    assert.ok(warnings.some((line) => line.includes('failed to force-terminate the browser process')), 'the force-kill failure was not reported')
+    assert.equal(process.exitCode, 1, 'an unforced browser close failure must fail the lane')
   } finally {
+    console.error = originalError
     process.exitCode = previousExitCode
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('browser.close failure force-terminates the browser process group and keeps a passing lane green', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-force-kill-'))
+  const warnings = []
+  const originalError = console.error
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    detached: true,
+    stdio: 'ignore',
+  })
+  child.unref()
+  const pid = child.pid
+  const resources = createLaneResources(dir)
+  resources.browser = {
+    pid,
+    close: async () => { throw new Error('browser close hung') },
+  }
+  const previousExitCode = process.exitCode
+  process.exitCode = 0
+  console.error = (...args) => { warnings.push(args.join(' ')) }
+  try {
+    await resources.dispose()
+    assert.equal(process.exitCode, 0, 'a successful forced termination must keep the lane verdict')
+    assert.equal(await waitUntilGone(pid), true, `Chromium fixture ${String(pid)} survived forced termination`)
+    assert.ok(warnings.some((line) => line.includes('browser close hung')))
+    assert.ok(warnings.some((line) => line.includes('force-terminated the browser process group')))
+  } finally {
+    console.error = originalError
+    process.exitCode = previousExitCode
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // The fixture process group already exited.
+    }
     rmSync(dir, { recursive: true, force: true })
   }
 })
