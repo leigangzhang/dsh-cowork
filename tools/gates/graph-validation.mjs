@@ -65,6 +65,7 @@ function gateProblems(gate, index, ctx) {
     ...gateReachProblem(gate, label),
     ...gateInputProblems(gate, label),
     ...gateReuseProblems(gate, label),
+    ...gateRequiresBuildProblem(gate, label),
     ...gateShardsProblem(gate, label),
     ...gateBooleanAndRetryProblems(gate, label),
     ...gateReleaseLaneProblem(gate, label, ctx),
@@ -151,6 +152,11 @@ function gateReuseProblems(gate, label) {
     }
   }
   return problems
+}
+
+/** The `requiresBuild` type problem, when it is not a boolean. */
+function gateRequiresBuildProblem(gate, label) {
+  return typeof gate.requiresBuild === 'boolean' ? [] : [`${label} requiresBuild must be a boolean`]
 }
 
 /** The `shards` problem, when it is not a non-negative integer. */
@@ -262,6 +268,7 @@ export function validateGraph(graph) {
     ...gateDeclarationProblems(gates, ids, resources, releaseLanes),
     ...resourceLimitProblems(resources),
     ...modeDeclarationProblems(modes, ids),
+    ...buildDependencyProblems(gates, modes, ids),
     ...cycleProblems(gates, ids),
   ]
   if (problems.length > 0) throw new Error(`invalid gate graph: ${problems.join('; ')}`)
@@ -328,6 +335,63 @@ function modeDeclarationProblems(modes, ids) {
     if (new Set(list).size !== list.length) problems.push(`mode "${mode}" lists a gate twice`)
   }
   return problems
+}
+
+/**
+ * Build-artifact ordering problems.
+ *
+ * A gate declaring `requiresBuild` reads `lib/` (directly or through a packed
+ * tarball), so it needs a `needs`/`after` path to `build`. The full graph must
+ * carry that path, and every mode that schedules `build` must keep it inside
+ * the mode: the runner treats an upstream outside the mode as already
+ * satisfied, so a path through an unscheduled gate does not order the two.
+ */
+function buildDependencyProblems(gates, modes, ids) {
+  const byId = new Map()
+  for (const gate of gates) {
+    if (isObject(gate) && nonEmptyString(gate.id) && !byId.has(gate.id)) byId.set(gate.id, gate)
+  }
+  const problems = []
+  for (const gate of byId.values()) {
+    if (gate.requiresBuild !== true || gate.id === 'build') continue
+    if (!reachesBuild(gate, byId, ids)) {
+      problems.push(`gate "${gate.id}" requires the build artifact but has no needs/after path to "build"`)
+    }
+  }
+  for (const [mode, list] of Object.entries(modes)) {
+    if (!Array.isArray(list)) continue
+    const inMode = new Set(list)
+    if (!inMode.has('build') || !ids.has('build')) continue
+    for (const id of list) {
+      const gate = byId.get(id)
+      if (gate === undefined || gate.requiresBuild !== true || id === 'build') continue
+      if (!reachesBuild(gate, byId, inMode)) {
+        problems.push(`mode "${mode}" schedules gate "${id}" which requires the build artifact without a needs/after path to "build" in the mode`)
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Whether one gate reaches `build` through `needs`/`after` within `scope`.
+ *
+ * @param {object} gate Starting gate.
+ * @param {Map<string, object>} byId Declared gates by id.
+ * @param {Set<string>} scope Gate ids the walk may traverse.
+ * @returns {boolean} True when `build` is reachable.
+ */
+function reachesBuild(gate, byId, scope) {
+  const seen = new Set()
+  const pending = upstreamRefsOf(gate)
+  while (pending.length > 0) {
+    const ref = pending.pop()
+    if (ref === 'build') return byId.has('build')
+    if (seen.has(ref) || !byId.has(ref) || !scope.has(ref)) continue
+    seen.add(ref)
+    pending.push(...upstreamRefsOf(byId.get(ref)))
+  }
+  return false
 }
 
 /** The dependency-cycle problem, when the graph has one. */

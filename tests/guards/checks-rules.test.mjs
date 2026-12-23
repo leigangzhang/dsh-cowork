@@ -785,6 +785,7 @@ test('rule 5: a base-required gate records a real skip when base equals HEAD', a
         reach: [],
         inputs: [],
         reuse: 'never',
+        requiresBuild: false,
         shards: 0,
         allowFailure: false,
         testGate: false,

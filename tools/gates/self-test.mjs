@@ -115,6 +115,7 @@ export function syntheticGateGraph() {
         reach: [],
         inputs: [],
         reuse: 'never',
+        requiresBuild: false,
         shards: 0,
         allowFailure: false,
         testGate: false,
@@ -136,6 +137,7 @@ export function syntheticGateGraph() {
         reach: [],
         inputs: [],
         reuse: 'never',
+        requiresBuild: false,
         shards: 0,
         allowFailure: false,
         testGate: false,
@@ -157,6 +159,7 @@ export function syntheticGateGraph() {
         reach: ['state'],
         inputs: ['src/**'],
         reuse: 'inputs',
+        requiresBuild: false,
         shards: 0,
         allowFailure: false,
         testGate: true,
@@ -240,6 +243,27 @@ export function graphSelfTestCases() {
       pattern: /base must be "required", "identity-only", or "none"/u,
       mutate: (graph) => {
         graph.gates[2].base = 'sometimes'
+      },
+    },
+    {
+      name: 'non-boolean requiresBuild',
+      pattern: /requiresBuild must be a boolean/u,
+      mutate: (graph) => {
+        graph.gates[2].requiresBuild = 'yes'
+      },
+    },
+    {
+      name: 'build consumer without a mode-local build dependency',
+      pattern: /mode "quick" schedules gate "graph-test" which requires the build artifact/u,
+      mutate: (graph) => {
+        graph.gates.push({
+          ...graph.gates[0],
+          id: 'build',
+          label: 'synthetic artifact build',
+        })
+        graph.gates[2].requiresBuild = true
+        graph.gates[2].needs = []
+        graph.modes = { quick: ['graph-check', 'graph-build', 'build', 'graph-test'] }
       },
     },
     {

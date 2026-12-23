@@ -53,6 +53,7 @@ function gate(id, spec = {}) {
     reach: [],
     inputs: [],
     reuse: 'never',
+    requiresBuild: false,
     shards: 0,
     allowFailure: false,
     testGate: false,

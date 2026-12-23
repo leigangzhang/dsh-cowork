@@ -63,6 +63,7 @@ function gate(id, spec = {}) {
     exclusive: false,
     reach: [],
     inputs: [],
+    requiresBuild: false,
     shards: 0,
     allowFailure: false,
     testGate: false,
@@ -224,9 +225,10 @@ test('--dry-run plans the release aggregate with only release gates', async () =
   const releasePlan = await runCli(['release', '--dry-run'], { cwd: root })
   assert.equal(releasePlan.code, 0)
   assert.match(releasePlan.out, new RegExp(`gates release \\(dry run\\): ${MODES.release.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(releasePlan.out, /layer 0: build, verify/u)
-  assert.match(releasePlan.out, /release-verify/u)
-  assert.match(releasePlan.out, /release-pack-check/u)
+  assert.match(releasePlan.out, /layer 0: build/u)
+  assert.match(releasePlan.out, /layer 1: verify/u)
+  assert.match(releasePlan.out, /layer 2: release-verify/u)
+  assert.match(releasePlan.out, /layer 3: release-pack-check/u)
 })
 
 test('--dry-run follows the mutation switch for pr, record, heavy, and nightly', async () => {

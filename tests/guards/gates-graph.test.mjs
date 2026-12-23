@@ -59,6 +59,7 @@ const REQUIRED_FIELDS = [
   'reach',
   'inputs',
   'reuse',
+  'requiresBuild',
   'shards',
   'allowFailure',
   'retries',
@@ -132,6 +133,7 @@ function assertGateScalarFlags(gate) {
   assert.equal(typeof gate.exclusive, 'boolean')
   assert.equal(typeof gate.shards, 'number')
   assert.equal(typeof gate.allowFailure, 'boolean')
+  assert.equal(typeof gate.requiresBuild, 'boolean')
   assert.equal(typeof gate.retries, 'number')
   assert.equal(typeof gate.testGate, 'boolean')
   assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
@@ -634,9 +636,36 @@ test('base-required gates are the change-range gates and every gate declares bas
   for (const gate of GATES) assert.ok(['required', 'identity-only', 'none'].includes(gate.base), `${gate.id} has an invalid base`)
   const releaseMode = MODES.release
   assert.deepEqual(releaseMode, ['build', 'verify', 'release-verify', 'release-pack-check'])
-  assert.deepEqual(GATES.find((gate) => gate.id === 'release-verify').needs, ['verify'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'verify').needs, ['build', 'compose'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'release-verify').needs, ['build', 'verify'])
   assert.deepEqual(GATES.find((gate) => gate.id === 'release-pack-check').needs, ['build', 'release-verify'])
   assert.ok(!MODES.record.includes('verify'), 'verify still waits for the evidence-only commit')
+})
+
+test('every build-artifact consumer is ordered after build inside its modes', () => {
+  const consumers = GATES.filter((gate) => gate.requiresBuild).map((gate) => gate.id).sort()
+  assert.deepEqual(consumers, [
+    'browser', 'budget', 'compose', 'coverage-gaps', 'e2e', 'e2e-bash', 'e2e-floor',
+    'host-smoke', 'host-smoke-floor', 'layered', 'live', 'negative', 'release-pack-check',
+    'release-verify', 'reproduce', 'transcripts', 'unit-coverage', 'verify', 'visual',
+  ])
+  const withoutVerifyBuild = {
+    ...GRAPH,
+    gates: GRAPH.gates.map((gate) => (gate.id === 'verify' ? { ...gate, needs: ['compose'] } : gate)),
+  }
+  assert.throws(
+    () => validateGraph(withoutVerifyBuild),
+    /mode "release" schedules gate "verify" which requires the build artifact without a needs\/after path to "build" in the mode/u,
+    'removing verify\'s build dependency must turn the guard red',
+  )
+  const withoutReleaseVerifyBuild = {
+    ...GRAPH,
+    gates: GRAPH.gates.map((gate) => (gate.id === 'release-verify' ? { ...gate, needs: ['verify'] } : gate)),
+  }
+  assert.doesNotThrow(
+    () => validateGraph(withoutReleaseVerifyBuild),
+    'an indirect path through verify still orders release-verify after build',
+  )
 })
 
 test('the plan-named scheduling shape survives: budget alone, live on its own resource, outputs at the end', () => {
@@ -669,6 +698,8 @@ test('the graph counterexamples stay wired into check:self-test through the shar
     'input glob escaping the repository',
     'unknown reuse policy',
     'unknown base requirement',
+    'non-boolean requiresBuild',
+    'build consumer without a mode-local build dependency',
     'non-positive gate timeout',
     'introduced complexity makes the local code-health gate red',
     'missing measured coverage degrades the local code-health gate to a warning',
