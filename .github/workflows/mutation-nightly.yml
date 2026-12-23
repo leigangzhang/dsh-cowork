@@ -75,6 +75,8 @@ jobs:
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     outputs:
       deadline: ${{ steps.deadline.outputs.deadline }}
+      peer_plan: ${{ steps.deliver.outcome }}
+      shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}
     steps:
       - name: Resolve the run paths
         id: paths
@@ -212,16 +214,33 @@ jobs:
 
       # The plan is the one input every shard must see byte for byte. mac-mini
       # already has it; macbook receives it over the same SSH channel the cache
-      # sync uses. A peer that is offline here simply takes no shard tonight.
+      # sync uses. The step verifies the remote copy hash so a silently
+      # truncated transfer cannot look like a delivered plan; a peer that is
+      # offline here makes the summary schedule every shard on mac-mini.
       - name: Deliver the plan to the peer
+        id: deliver
         continue-on-error: true
         run: |
           set -euo pipefail
+          run_dir="${{ steps.paths.outputs.run_dir }}"
+          plan="$run_dir/plan.json"
+          remote=".cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID/plan.json"
+          test -s "$plan" || {
+            echo "::error::the shard plan is missing on this machine ($plan)"
+            exit 1
+          }
           ssh "$PEER_HOST" "mkdir -p .cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
-          scp -q "${{ steps.paths.outputs.run_dir }}/plan.json" \
-            "$PEER_HOST:.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID/plan.json"
+          scp -q "$plan" "$PEER_HOST:$remote"
+          expected="$(shasum -a 256 "$plan" | awk '{print $1}')"
+          actual="$(ssh "$PEER_HOST" "shasum -a 256 $remote" | awk '{print $1}')"
+          test "$actual" = "$expected" || {
+            echo "::error::the peer plan hash does not match this machine's plan ($PEER_HOST:$remote)"
+            exit 1
+          }
+          echo "plan delivered to $PEER_HOST:$remote (sha256 $actual)"
 
       - name: Summarize the plan
+        id: summarize
         if: always()
         run: |
           {
@@ -232,13 +251,25 @@ jobs:
             echo "- staged from: \`$LOCAL_REPO\`"
             echo "- peer staging: \`${{ steps.peer.outcome }}\`"
             echo "- peer cache sync: \`${{ steps.sync.outcome }}\`"
+            echo "- peer plan delivery: \`${{ steps.deliver.outcome }}\`"
             echo "- peer: \`$PEER_HOST\`"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.peer.outcome }}" = "success" ] && [ "${{ steps.deliver.outcome }}" = "success" ]; then
+            runs_on='["self-hosted","mutation"]'
+            echo "shards_runs_on=$runs_on" >> "$GITHUB_OUTPUT"
+          else
+            runs_on='["self-hosted","mutation","heavy"]'
+            echo "shards_runs_on=$runs_on" >> "$GITHUB_OUTPUT"
+            echo "::warning::the peer is not ready for shards (worktree: ${{ steps.peer.outcome }}, plan: ${{ steps.deliver.outcome }}); scheduling every shard on mac-mini"
+          fi
 
   shards:
     name: shard ${{ matrix.shard }}/6
     needs: plan
-    runs-on: [self-hosted, mutation]
+    # Both mutation machines share the stage and plan only after the plan job
+    # proves peer staging and plan delivery; otherwise every shard stays on
+    # mac-mini (the only runner with the `heavy` label).
+    runs-on: ${{ fromJSON(needs.plan.outputs.shards_runs_on) }}
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -287,37 +318,52 @@ jobs:
       # writes a `complete: false` ledger with exit code 3 when the deadline
       # hits. Exit 0 and 3 both count as the shard doing its job; collect decides
       # from the ledger whether it can merge.
+      # The baseline tests create temporary git repositories; the runner user's
+      # personal global hooks or signing config must not decide their commits,
+      # same isolation the baseline publisher uses.
       - name: Run the assigned shard cold
         id: run
         continue-on-error: true
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          PLAN_DELIVERY: ${{ needs.plan.outputs.peer_plan }}
         run: |
           set -uo pipefail
           run_dir="$HOME/.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
           mkdir -p "$run_dir"
           plan="$run_dir/plan.json"
+          log="$run_dir/shard-${{ matrix.shard }}.log"
+          reason=""
+          code=1
           if [ ! -f "$plan" ]; then
-            echo "::error::the shard plan did not reach this runner ($plan)"
-            exit 1
+            reason="the shard plan did not reach this runner ($plan); the plan job's peer delivery was ${PLAN_DELIVERY:-unknown}"
+            echo "::error::$reason"
+          else
+            set +e
+            npm run test:mutation -- --shard "${{ matrix.shard }}/$SHARDS" \
+              --plan "$plan" --no-cache-read \
+              --deadline-at "${{ needs.plan.outputs.deadline }}" \
+              --json "$run_dir/shard-${{ matrix.shard }}.json" 2>&1 | tee "$log"
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then
+              reason="$(grep -E '^FAIL test:mutation' "$log" | tail -n 1 | cut -c1-300 || true)"
+              [ -n "$reason" ] || reason="shard exited with code $code; see the shard log on $RUNNER_NAME"
+            fi
           fi
-          set +e
-          npm run test:mutation -- --shard "${{ matrix.shard }}/$SHARDS" \
-            --plan "$plan" --no-cache-read \
-            --deadline-at "${{ needs.plan.outputs.deadline }}" \
-            --json "$run_dir/shard-${{ matrix.shard }}.json"
-          code=$?
-          set -e
           node --input-type=module -e '
             import { writeFileSync } from "node:fs"
-            const [path, shard, code, deadline, head, runner] = process.argv.slice(1)
+            const [path, shard, code, deadline, head, runner, reason] = process.argv.slice(1)
             writeFileSync(path, JSON.stringify({
               shard: Number(shard),
               exitCode: Number(code),
               deadline,
               head,
               runner,
+              reason,
             }, null, 2) + "\n")
           ' "$run_dir/meta-${{ matrix.shard }}.json" "${{ matrix.shard }}" "$code" \
-            "${{ needs.plan.outputs.deadline }}" "$GITHUB_SHA" "$RUNNER_NAME"
+            "${{ needs.plan.outputs.deadline }}" "$GITHUB_SHA" "$RUNNER_NAME" "$reason"
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
             echo "### Mutation shard ${{ matrix.shard }}/$SHARDS"
@@ -410,6 +456,13 @@ jobs:
             || echo "::warning::could not read the peer drop; using this machine's ledgers"
           ls -l "$run_dir"
 
+      # Print every shard's runner, exit, ledger state, and missing reason
+      # before merge runs, so the log names why a shard left no ledger.
+      - name: Report the shard status
+        run: |
+          node scripts/evidence/mutation-cache.mjs report \
+            --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS"
+
       # `merge` refuses a missing, duplicated, or partial piece and enforces the
       # per-file floors — the judgment the old `mutation-full` aggregate gate
       # made. A red merge is a real night failure, so collect records it and
@@ -492,6 +545,7 @@ jobs:
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           SHARD_RESULT: ${{ needs.shards.result }}
           PLAN_RESULT: ${{ needs.plan.result }}
+          PLAN_PEER: ${{ needs.plan.outputs.peer_plan }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -uo pipefail
@@ -499,7 +553,12 @@ jobs:
           failures="$RUNNER_TEMP/nightly-failures.txt"
           : > "$failures"
           fail() { printf '%s\n' "$1" >> "$failures"; }
+          node scripts/evidence/mutation-cache.mjs report --run-dir "$run_dir" --shards "$SHARDS" \
+            --failures-out "$RUNNER_TEMP/shard-failures.txt" > "$RUNNER_TEMP/shards.md"
           [ "$PLAN_RESULT" = "success" ] || fail "plan job: $PLAN_RESULT"
+          if [ -s "$RUNNER_TEMP/shard-failures.txt" ]; then
+            while IFS= read -r line; do fail "$line"; done < "$RUNNER_TEMP/shard-failures.txt"
+          fi
           [ "$SHARD_RESULT" = "success" ] || fail "shard jobs: $SHARD_RESULT"
           [ "${MERGE_EXIT:-1}" = "0" ] || fail "merge: exit ${MERGE_EXIT:-none}"
           if [ "${MERGE_EXIT:-1}" = "0" ]; then
@@ -520,26 +579,10 @@ jobs:
             echo "- head: \`$GITHUB_SHA\`"
             echo "- run: $RUN_URL"
             echo "- peer sync: \`$SYNC_OUTCOME\`"
+            echo "- plan peer delivery: \`${PLAN_PEER:-unknown}\`"
             echo "- shard jobs: \`$SHARD_RESULT\`; merge: \`${MERGE_EXIT:-none}\`"
             echo ""
-            echo "| shard | runner | exit | mutants | minutes |"
-            echo "|---|---|---|---|---|"
-            for meta in "$run_dir"/meta-*.json; do
-              [ -f "$meta" ] || continue
-              node --input-type=module -e '
-                import { readFileSync, existsSync } from "node:fs"
-                const [metaPath, ledgerPath] = process.argv.slice(1)
-                const meta = JSON.parse(readFileSync(metaPath, "utf8"))
-                let mutants = "?"
-                let minutes = "?"
-                if (existsSync(ledgerPath)) {
-                  const ledger = JSON.parse(readFileSync(ledgerPath, "utf8"))
-                  mutants = String(ledger.summary?.mutants ?? "?")
-                  minutes = (Number(ledger.durationMs ?? 0) / 60000).toFixed(1)
-                }
-                process.stdout.write(`| ${meta.shard} | ${meta.runner} | ${meta.exitCode} | ${mutants} | ${minutes} |\n`)
-              ' "$meta" "$(printf '%s' "$meta" | sed 's#/meta-#/shard-#')"
-            done
+            cat "$RUNNER_TEMP/shards.md"
             echo ""
             for log in merge floors drift; do
               [ -f "$RUNNER_TEMP/$log.log" ] || continue

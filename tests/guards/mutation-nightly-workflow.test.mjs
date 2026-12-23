@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { main as reportMain } from '../../scripts/evidence/mutation-cache.mjs'
 
 /**
  * Guards for the two-machine mutation nightly workflow.
@@ -74,10 +76,11 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
   const plan = jobBlock(workflow, 'plan')
   assert.match(plan, /runs-on: \[self-hosted, mutation, heavy\]/u)
   assert.ok(plan.includes('deadline: ${{ steps.deadline.outputs.deadline }}'), 'the plan job publishes the night deadline')
+  assert.ok(plan.includes('shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}'), 'the plan publishes the shard placement')
   // One absolute deadline for the night, computed where the plan is built.
   assert.ok(plan.includes('setHours(5, 45, 0, 0)'), 'the plan fixes the next local 05:45')
   const shards = jobBlock(workflow, 'shards')
-  assert.match(shards, /runs-on: \[self-hosted, mutation\]/u)
+  assert.match(shards, /runs-on: \$\{\{ fromJSON\(needs\.plan\.outputs\.shards_runs_on\) \}\}/u)
   assert.match(shards, /needs: plan/u)
   assert.match(shards, /max-parallel: 2/u)
   const collect = jobBlock(workflow, 'collect')
@@ -105,6 +108,31 @@ test('the peer staging step reports its own outcome and prunes the peer run drop
   assert.ok(plan.includes('steps.peer.outcome'), 'the summary reports the peer staging outcome, not the local stage')
   assert.ok(!plan.includes('steps.stage.conclusion'), 'the local stage conclusion is not the peer staging outcome')
   assert.match(plan, /find \.cache\/dsh-cowork\/mutation\/nightly -mindepth 1 -maxdepth 1 -type d -mtime \+30/u, 'the peer keeps the same 30-day window')
+})
+
+test('plan delivery verifies the peer copy hash and falls back to one machine when the peer is not ready', () => {
+  function assertPlanDelivery(source) {
+    const plan = jobBlock(source, 'plan')
+    assert.ok(plan.includes('peer_plan: ${{ steps.deliver.outcome }}'), 'the plan publishes the peer delivery outcome')
+    assert.match(plan, /- name: Deliver the plan to the peer\n        id: deliver\n        continue-on-error: true/u)
+    assert.ok(plan.includes('scp -q "$plan" "$PEER_HOST:$remote"'), 'the plan reaches the peer over SSH')
+    assert.ok(plan.includes('shasum -a 256'), 'the delivery verifies the remote copy hash')
+    assert.ok(plan.includes('test "$actual" = "$expected" || {'), 'a hash mismatch fails the delivery step')
+    assert.ok(plan.includes("runs_on='[\"self-hosted\",\"mutation\"]'"), 'a ready peer keeps both machines')
+    assert.ok(plan.includes("runs_on='[\"self-hosted\",\"mutation\",\"heavy\"]'"), 'an unready peer keeps every shard on mac-mini')
+    assert.match(jobBlock(source, 'shards'), /fromJSON\(needs\.plan\.outputs\.shards_runs_on\)/u)
+  }
+  assertPlanDelivery(workflow)
+  assert.throws(
+    () => assertPlanDelivery(workflow.replace('          test "$actual" = "$expected" || {', '          true || {')),
+    /shasum|actual|expected|hash/u,
+    'dropping the peer hash check must turn the guard red',
+  )
+  assert.throws(
+    () => assertPlanDelivery(workflow.replace('    runs-on: ${{ fromJSON(needs.plan.outputs.shards_runs_on) }}', '    runs-on: [self-hosted, mutation]')),
+    /fromJSON|shards_runs_on/u,
+    'a static two-machine runs-on must turn the guard red',
+  )
 })
 
 test('a green night leaves no failure marker, so it files no issue and fails nothing', () => {
@@ -145,7 +173,91 @@ test('a slice needs the plan the plan job delivers over SSH', () => {
   const shards = jobBlock(workflow, 'shards')
   assert.match(shards, /plan="\$run_dir\/plan\.json"/u)
   assert.match(shards, /the shard plan did not reach this runner/u)
+  assert.ok(shards.includes("PLAN_DELIVERY: ${{ needs.plan.outputs.peer_plan }}"), 'a missing plan names the plan delivery outcome')
+  assert.match(shards, /GIT_CONFIG_GLOBAL: \/dev\/null/u, 'baseline tests must not inherit the runner user global git hooks or signing config')
+  assert.ok(shards.includes("reason=\"$(grep -E '^FAIL test:mutation' \"$log\" | tail -n 1"), 'a failed shard records its failure line for collect')
+  assert.ok(shards.includes(`          node --input-type=module -e '
+            import { writeFileSync } from "node:fs"
+            const [path, shard, code, deadline, head, runner, reason] = process.argv.slice(1)`), 'the shard always writes its meta even when the plan is missing')
 })
+
+test('shards isolate the runner global git config and always record a failure reason', () => {
+  function assertShardIsolation(source) {
+    const shards = jobBlock(source, 'shards')
+    assert.ok(shards.includes('GIT_CONFIG_GLOBAL: /dev/null'), 'GIT_CONFIG_GLOBAL must isolate baseline test commits')
+    assert.ok(shards.includes(`reason="$(grep -E '^FAIL test:mutation' "$log" | tail -n 1 | cut -c1-300 || true)"`), 'FAIL test:mutation reason must be captured')
+    assert.ok(shards.includes('"$run_dir/meta-${{ matrix.shard }}.json" "${{ matrix.shard }}" "$code"'), 'meta must be written in every path')
+  }
+  assertShardIsolation(workflow)
+  assert.throws(
+    () => assertShardIsolation(workflow.replace('          GIT_CONFIG_GLOBAL: /dev/null\n', '')),
+    /GIT_CONFIG_GLOBAL/u,
+    'dropping git config isolation must turn the guard red',
+  )
+  assert.throws(
+    () => assertShardIsolation(workflow.replace(`grep -E '^FAIL test:mutation' "$log"`, 'true')),
+    /FAIL test:mutation/u,
+    'dropping the failure reason capture must turn the guard red',
+  )
+})
+
+test('collect reports each shard\'s runner, exit, ledger state, and missing reason', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-nightly-report-'))
+  try {
+    writeJson(join(directory, 'meta-1.json'), { shard: 1, exitCode: 0, deadline: 'd', head: 'h', runner: 'dsh-cowork-local', reason: '' })
+    writeJson(join(directory, 'shard-1.json'), { complete: true, durationMs: 60000, summary: { mutants: 12 } })
+    writeJson(join(directory, 'meta-2.json'), {
+      shard: 2,
+      exitCode: 1,
+      deadline: 'd',
+      head: 'h',
+      runner: 'macbook-mutation',
+      reason: 'FAIL test:mutation: baseline test tests/domains/isolation/checkout.test.mjs failed (exit 1):',
+    })
+    writeJson(join(directory, 'meta-3.json'), { shard: 3, exitCode: 3, deadline: 'd', head: 'h', runner: 'macbook-mutation', reason: '' })
+    writeJson(join(directory, 'shard-3.json'), { complete: false, durationMs: 60000, summary: { mutants: 5 } })
+    const failuresOut = join(directory, 'failures.txt')
+    let output = ''
+    reportMain(['report', '--run-dir', directory, '--shards', '4', '--failures-out', failuresOut], { log: (line) => { output += `${line}\n` } })
+    assert.match(output, /\| 1 \| dsh-cowork-local \| 0 \| complete \| 12 \| 1\.0 \|/u)
+    assert.match(output, /\| 2 \| macbook-mutation \| 1 \| missing \| \? \| \? \|/u)
+    assert.match(output, /\| 3 \| macbook-mutation \| 3 \| partial \| 5 \| 1\.0 \|/u)
+    assert.match(output, /\| 4 \| unknown \| \? \| missing \| \? \| \? \|/u)
+    assert.match(output, /shard 2\/4: macbook-mutation exited 1: FAIL test:mutation: baseline test/u)
+    assert.match(output, /shard 3\/4: partial ledger from macbook-mutation \(deadline reached\)/u)
+    assert.match(output, /shard 4\/4: no meta or ledger; the shard job did not report/u)
+    const failures = readFileSync(failuresOut, 'utf8')
+    assert.match(failures, /shard 2\/4: macbook-mutation exited 1/u)
+    assert.match(failures, /shard 4\/4: no meta or ledger/u)
+    assert.doesNotMatch(failures, /shard 1\/4/u)
+    assert.throws(() => reportMain(['report', '--run-dir', directory, '--shards', '0'], { log: () => {} }), /positive integer/u)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+
+  function assertCollectDiagnostics(source) {
+    const collect = jobBlock(source, 'collect')
+    assert.ok(collect.includes('node scripts/evidence/mutation-cache.mjs report'), 'collect runs the shard report')
+    assert.ok(collect.includes('--failures-out "$RUNNER_TEMP/shard-failures.txt" > "$RUNNER_TEMP/shards.md"'), 'collect writes the report and --failures-out lines')
+    assert.ok(collect.includes('while IFS= read -r line; do fail "$line"; done < "$RUNNER_TEMP/shard-failures.txt"'), 'missing shard reasons enter the failure list and issue title')
+    assert.ok(collect.includes('cat "$RUNNER_TEMP/shards.md"'), 'the summary embeds the per-shard table')
+  }
+  assertCollectDiagnostics(workflow)
+  assert.throws(
+    () => assertCollectDiagnostics(workflow.replace('--failures-out "$RUNNER_TEMP/shard-failures.txt" > "$RUNNER_TEMP/shards.md"', '> "$RUNNER_TEMP/shards.md"')),
+    /failures-out/u,
+    'dropping the failure-line output must turn the guard red',
+  )
+  assert.throws(
+    () => assertCollectDiagnostics(workflow.replace('            while IFS= read -r line; do fail "$line"; done < "$RUNNER_TEMP/shard-failures.txt"\n', '')),
+    /failure list|while IFS/u,
+    'dropping the failure-list wiring must turn the guard red',
+  )
+})
+
+function writeJson(path, value) {
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
+}
 
 test('only collect writes the baseline branch, and it reports before failing', () => {
   for (const other of ['heavy-nightly.yml', 'ci.yml', 'release.yml', 'live.yml']) {

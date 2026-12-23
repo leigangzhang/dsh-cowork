@@ -71,7 +71,7 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [evidence/host-smoke.mjs](evidence/host-smoke.mjs) | Built-artifact host smoke in a temporary profile. | `npm run test:host-smoke` |
 | [evidence/lane-result.mjs](evidence/lane-result.mjs) | Machine-readable lane result record for one run. | imported by evidence scripts and gate tooling |
 | [evidence/mutation.mjs](evidence/mutation.mjs) | Mutation-testing CLI. | `npm run test:mutation` |
-| [evidence/mutation-cache.mjs](evidence/mutation-cache.mjs) | Two-machine mutation cache command. | `npm run mutation:cache`; `mutation-nightly.yml` jobs `plan` and `collect` |
+| [evidence/mutation-cache.mjs](evidence/mutation-cache.mjs) | Mutation cache, snapshot, and shard status command. | `npm run mutation:cache`; `mutation-nightly.yml` jobs `plan` and `collect` |
 | [evidence/mutation/baseline.mjs](evidence/mutation/baseline.mjs) | Per-file mutation score floors, equivalent registrations, and exceptions. | imported by mutation engine, CLI, self-test, and [check-invariants.mjs](../tools/check-invariants.mjs) |
 | [evidence/mutation/cache.mjs](evidence/mutation/cache.mjs) | Shared mutation result cache and cold-run journal. | imported by mutation publisher, cache, engine, project, and shard scripts |
 | [evidence/mutation/engine.mjs](evidence/mutation/engine.mjs) | Generates mutants, selects tests, and classifies every mutant. | imported by [mutation.mjs](evidence/mutation.mjs) |

@@ -14,6 +14,10 @@
  * under the same file environment is drift: either a global input is missing
  * from `tools/mutation-inputs.json` or a test is flaky.
  *
+ * `report` turns the per-shard meta and ledger files into one table with each
+ * shard's runner, exit, ledger state, and missing/partial reason, so collect
+ * explains why a shard left no ledger instead of only counting ledgers.
+ *
  * [tests/mutation.md](../../tests/mutation.md) owns the cache rules.
  */
 
@@ -42,13 +46,16 @@ const USAGE = [
   '       node scripts/evidence/mutation-cache.mjs pull [--root <path>] [--branch <name>] [--cache-dir <path>]',
   '       node scripts/evidence/mutation-cache.mjs snapshot --out <path> [--cache-dir <path>]',
   '       node scripts/evidence/mutation-cache.mjs verify --ledger <path> --snapshot <path> [--out <path>]',
+  '       node scripts/evidence/mutation-cache.mjs report --run-dir <path> --shards <n> [--failures-out <path>]',
 ].join('\n')
+
+const SHARD_REASON_LIMIT = 300
 
 /**
  * Parse the cache command line.
  *
  * @param {string[]} argv Arguments after the script path.
- * @returns {{command: 'sync' | 'pull' | 'snapshot' | 'verify' | null, host: string | null, cacheDir: string, remoteCache: string, root: string, branch: string, out: string | null, ledger: string | null, snapshot: string | null, help: boolean}} Parsed flags.
+ * @returns {{command: 'sync' | 'pull' | 'snapshot' | 'verify' | 'report' | null, host: string | null, cacheDir: string, remoteCache: string, root: string, branch: string, out: string | null, ledger: string | null, snapshot: string | null, runDir: string | null, shards: string | null, failuresOut: string | null, help: boolean}} Parsed flags.
  * @throws {Error} When the command is unknown.
  */
 export function parseCacheArgs(argv) {
@@ -63,13 +70,16 @@ export function parseCacheArgs(argv) {
       out: { type: 'string' },
       ledger: { type: 'string' },
       snapshot: { type: 'string' },
+      'run-dir': { type: 'string' },
+      shards: { type: 'string' },
+      'failures-out': { type: 'string' },
       help: { type: 'boolean', default: false },
     },
     strict: true,
   })
   const command = positionals[0] ?? null
-  if (command !== null && !['sync', 'pull', 'snapshot', 'verify'].includes(command)) {
-    throw new Error(`unknown command ${command}; expected sync, pull, snapshot, or verify`)
+  if (command !== null && !['sync', 'pull', 'snapshot', 'verify', 'report'].includes(command)) {
+    throw new Error(`unknown command ${command}; expected sync, pull, snapshot, verify, or report`)
   }
   return {
     command,
@@ -81,6 +91,9 @@ export function parseCacheArgs(argv) {
     out: values.out ?? null,
     ledger: values.ledger ?? null,
     snapshot: values.snapshot ?? null,
+    runDir: values['run-dir'] ?? null,
+    shards: values.shards ?? null,
+    failuresOut: values['failures-out'] ?? null,
     help: values.help,
   }
 }
@@ -318,6 +331,7 @@ export function main(argv = process.argv.slice(2), io = {}) {
     return 0
   }
   if (values.command === 'verify') return verifyCommand({ values, log, now: io.now })
+  if (values.command === 'report') return reportCommand({ values, log })
   const copied = pullCache({ root: resolve(values.root), cacheDir: resolve(values.cacheDir), branch: values.branch, run: io.run })
   log(`pulled ${String(copied)} missing cache file(s) from origin/${values.branch}`)
   return 0
@@ -335,6 +349,152 @@ function verifyCommand({ values, log, now }) {
   if (values.out !== null) writeJsonFile(resolve(values.out), report)
   log(`cache-check: compared ${String(report.compared)}, missing ${String(report.missing)}, skipped ${String(report.skipped)}, drift ${String(report.drift)}`)
   return report.drift === 0 ? 0 : 1
+}
+
+
+/**
+ * One bounded, single-line failure reason from the shard metadata.
+ *
+ * @param {unknown} value Raw reason.
+ * @returns {string} Bounded reason.
+ */
+function boundedShardReason(value) {
+  if (typeof value !== 'string') return ''
+  const line = value.replace(/\s+/gu, ' ').trim()
+  return line.length > SHARD_REASON_LIMIT ? `${line.slice(0, SHARD_REASON_LIMIT)}…` : line
+}
+
+/**
+ * Read one shard file, distinguishing absence from unreadable JSON.
+ *
+ * @param {string} path File path.
+ * @returns {{missing: true} | {invalid: string} | {value: unknown}} Parse result.
+ */
+function readShardFile(path) {
+  try {
+    return { value: JSON.parse(readFileSync(path, 'utf8')) }
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { missing: true }
+    return { invalid: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** A plain object guard for parsed JSON. */
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Compute one shard's reporting row and failure reason.
+ *
+ * @param {{shard: number, shards: number, meta: object, ledger: object}} input Files and plan size.
+ * @returns {object} Shard status row.
+ */
+function shardStatusOf({ shard, shards, meta, ledger }) {
+  const metaValue = 'value' in meta && isPlainObject(meta.value) ? meta.value : null
+  const ledgerValue = 'value' in ledger && isPlainObject(ledger.value) ? ledger.value : null
+  const runner = typeof metaValue?.runner === 'string' ? metaValue.runner : null
+  const exitCode = Number.isInteger(metaValue?.exitCode) ? metaValue.exitCode : null
+  const reason = boundedShardReason(metaValue?.reason)
+  const ledgerState = ledgerValue === null
+    ? ('missing' in ledger ? 'missing' : 'unreadable')
+    : (ledgerValue.complete === true ? 'complete' : 'partial')
+  const mutants = typeof ledgerValue?.summary?.mutants === 'number' ? ledgerValue.summary.mutants : null
+  const minutes = typeof ledgerValue?.durationMs === 'number'
+    ? (ledgerValue.durationMs / 60000).toFixed(1)
+    : null
+  return {
+    shard,
+    runner,
+    exitCode,
+    ledger: ledgerState,
+    mutants,
+    minutes,
+    failure: shardFailure({ shard, shards, meta, ledger, ledgerState, runner, exitCode, reason }),
+  }
+}
+
+/** The human-readable reason a shard is not a complete ledger, or null. */
+function shardFailure({ shard, shards, meta, ledger, ledgerState, runner, exitCode, reason }) {
+  const label = `shard ${String(shard)}/${String(shards)}`
+  if (ledgerState === 'missing' && 'missing' in meta) {
+    return `${label}: no meta or ledger; the shard job did not report`
+  }
+  if (ledgerState === 'missing' && 'invalid' in meta) {
+    return `${label}: meta-${String(shard)}.json is unreadable (${meta.invalid})`
+  }
+  if (ledgerState === 'unreadable') return `${label}: shard-${String(shard)}.json is unreadable (${ledger.invalid})`
+  if (ledgerState === 'partial') {
+    return `${label}: partial ledger from ${runner ?? 'unknown runner'}${reason === '' ? ' (deadline reached)' : `: ${reason}`}`
+  }
+  if (ledgerState === 'complete') {
+    if (exitCode !== null && exitCode !== 0 && exitCode !== 3) {
+      return `${label}: ${runner ?? 'unknown runner'} exited ${String(exitCode)} after writing a complete ledger${reason === '' ? '' : `: ${reason}`}`
+    }
+    return null
+  }
+  if (exitCode === null) {
+    return `${label}: ${runner ?? 'unknown runner'} reported no exit code${reason === '' ? '' : `: ${reason}`}`
+  }
+  if (exitCode !== 0 && exitCode !== 3) {
+    return `${label}: ${runner ?? 'unknown runner'} exited ${String(exitCode)}${reason === '' ? '; no reason recorded' : `: ${reason}`}`
+  }
+  return `${label}: ${runner ?? 'unknown runner'} exited ${String(exitCode)} but left no ledger`
+}
+
+/**
+ * Build the status rows for every planned shard.
+ *
+ * @param {{runDir: string, shards: number}} input Run drop and planned shard count.
+ * @returns {object[]} One row per shard, in shard order.
+ */
+export function shardStatuses({ runDir, shards }) {
+  const rows = []
+  for (let shard = 1; shard <= shards; shard += 1) {
+    const meta = readShardFile(join(runDir, `meta-${shard}.json`))
+    const ledger = readShardFile(join(runDir, `shard-${shard}.json`))
+    rows.push(shardStatusOf({ shard, shards, meta, ledger }))
+  }
+  return rows
+}
+
+/**
+ * Render the Markdown table and the list of missing or incomplete shards.
+ *
+ * @param {object[]} statuses Shard rows.
+ * @returns {{markdown: string, failures: string[]}} Report text and failure lines.
+ */
+export function renderShardStatus(statuses) {
+  const lines = [
+    '### Shards',
+    '',
+    '| shard | runner | exit | ledger | mutants | minutes |',
+    '|---|---|---|---|---|---|',
+  ]
+  for (const status of statuses) {
+    lines.push(`| ${String(status.shard)} | ${status.runner ?? 'unknown'} | ${status.exitCode ?? '?'} | ${status.ledger} | ${status.mutants ?? '?'} | ${status.minutes ?? '?'} |`)
+  }
+  const failures = statuses.map((status) => status.failure).filter((failure) => failure !== null)
+  if (failures.length > 0) {
+    lines.push('', '**Missing or incomplete shards:**', ...failures.map((failure) => `- ${failure}`))
+  }
+  return { markdown: `${lines.join('\n')}\n`, failures }
+}
+
+/** The `report` command: print the shard table and optionally write failure lines. */
+function reportCommand({ values, log }) {
+  if (values.runDir === null || values.runDir.trim() === '') throw new Error('report needs --run-dir')
+  const shards = Number(values.shards ?? '6')
+  if (!Number.isSafeInteger(shards) || shards < 1) {
+    throw new Error(`report --shards needs a positive integer, got ${JSON.stringify(values.shards)}`)
+  }
+  const statuses = shardStatuses({ runDir: resolve(values.runDir), shards })
+  const { markdown, failures } = renderShardStatus(statuses)
+  for (const line of markdown.trimEnd().split('\n')) log(line)
+  if (values.failuresOut !== null) {
+    writeFileSync(resolve(values.failuresOut), failures.length === 0 ? '' : `${failures.join('\n')}\n`)
+  }
+  return 0
 }
 
 runScript(import.meta.url, () => {
