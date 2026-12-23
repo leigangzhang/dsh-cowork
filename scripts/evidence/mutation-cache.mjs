@@ -91,10 +91,17 @@ export function parseCacheArgs(argv) {
     out: values.out ?? null,
     ledger: values.ledger ?? null,
     snapshot: values.snapshot ?? null,
+    ...reportArgsOf(values),
+    help: values.help,
+  }
+}
+
+/** The nightly report-only flags, kept out of the base cache parser. */
+function reportArgsOf(values) {
+  return {
     runDir: values['run-dir'] ?? null,
     shards: values.shards ?? null,
     failuresOut: values['failures-out'] ?? null,
-    help: values.help,
   }
 }
 
@@ -317,25 +324,46 @@ export function main(argv = process.argv.slice(2), io = {}) {
     log(USAGE)
     return 0
   }
-  if (values.command === 'sync') {
-    if (values.host === null) throw new Error('sync needs a host')
-    syncCache({ localDir: resolve(values.cacheDir), host: values.host, remoteCache: values.remoteCache, run: io.run })
-    log(`synced ${values.cacheDir} with ${values.host}:${values.remoteCache}`)
-    return 0
-  }
-  if (values.command === 'snapshot') {
-    if (values.out === null) throw new Error('snapshot needs --out')
-    const snapshot = buildSnapshot({ cacheDir: resolve(values.cacheDir), now: io.now })
-    writeJsonFile(resolve(values.out), snapshot)
-    log(`snapshot: ${String(snapshot.entries.length)} cache entries -> ${resolve(values.out)}`)
-    return 0
-  }
-  if (values.command === 'verify') return verifyCommand({ values, log, now: io.now })
-  if (values.command === 'report') return reportCommand({ values, log })
+  return CACHE_COMMANDS[values.command]({ values, io, log })
+}
+
+/** The `sync` command. */
+function syncCommand({ values, io, log }) {
+  if (values.host === null) throw new Error('sync needs a host')
+  syncCache({ localDir: resolve(values.cacheDir), host: values.host, remoteCache: values.remoteCache, run: io.run })
+  log(`synced ${values.cacheDir} with ${values.host}:${values.remoteCache}`)
+  return 0
+}
+
+/** The `snapshot` command. */
+function snapshotCommand({ values, io, log }) {
+  if (values.out === null) throw new Error('snapshot needs --out')
+  const snapshot = buildSnapshot({ cacheDir: resolve(values.cacheDir), now: io.now })
+  writeJsonFile(resolve(values.out), snapshot)
+  log(`snapshot: ${String(snapshot.entries.length)} cache entries -> ${resolve(values.out)}`)
+  return 0
+}
+
+/** The `verify` command. */
+function verifyHandler({ values, io, log }) {
+  return verifyCommand({ values, log, now: io.now })
+}
+
+/** The `pull` command. */
+function pullCommand({ values, io, log }) {
   const copied = pullCache({ root: resolve(values.root), cacheDir: resolve(values.cacheDir), branch: values.branch, run: io.run })
   log(`pulled ${String(copied)} missing cache file(s) from origin/${values.branch}`)
   return 0
 }
+
+/** Dispatch table for the cache CLI commands. */
+const CACHE_COMMANDS = Object.freeze({
+  sync: syncCommand,
+  snapshot: snapshotCommand,
+  verify: verifyHandler,
+  report: reportCommand,
+  pull: pullCommand,
+})
 
 /** The `verify` command: print every drift, then return its exit code. */
 function verifyCommand({ values, log, now }) {
@@ -385,61 +413,111 @@ function isPlainObject(value) {
 }
 
 /**
+ * Read the meta file fields the report needs.
+ *
+ * @param {object} meta Parsed meta file record.
+ * @returns {{runner: string | null, exitCode: number | null, reason: string}} Meta fields.
+ */
+function shardMetaFields(meta) {
+  const value = 'value' in meta && isPlainObject(meta.value) ? meta.value : null
+  return {
+    runner: typeof value?.runner === 'string' ? value.runner : null,
+    exitCode: Number.isInteger(value?.exitCode) ? value.exitCode : null,
+    reason: boundedShardReason(value?.reason),
+  }
+}
+
+/**
+ * Read the ledger file fields the report needs.
+ *
+ * @param {object} ledger Parsed ledger file record.
+ * @returns {{state: string, mutants: number | null, minutes: string | null}} Ledger fields.
+ */
+function shardLedgerFields(ledger) {
+  const value = 'value' in ledger && isPlainObject(ledger.value) ? ledger.value : null
+  if (value === null) {
+    return { state: 'missing' in ledger ? 'missing' : 'unreadable', mutants: null, minutes: null }
+  }
+  return {
+    state: value.complete === true ? 'complete' : 'partial',
+    mutants: typeof value.summary?.mutants === 'number' ? value.summary.mutants : null,
+    minutes: typeof value.durationMs === 'number' ? (value.durationMs / 60000).toFixed(1) : null,
+  }
+}
+
+/**
  * Compute one shard's reporting row and failure reason.
  *
  * @param {{shard: number, shards: number, meta: object, ledger: object}} input Files and plan size.
  * @returns {object} Shard status row.
  */
 function shardStatusOf({ shard, shards, meta, ledger }) {
-  const metaValue = 'value' in meta && isPlainObject(meta.value) ? meta.value : null
-  const ledgerValue = 'value' in ledger && isPlainObject(ledger.value) ? ledger.value : null
-  const runner = typeof metaValue?.runner === 'string' ? metaValue.runner : null
-  const exitCode = Number.isInteger(metaValue?.exitCode) ? metaValue.exitCode : null
-  const reason = boundedShardReason(metaValue?.reason)
-  const ledgerState = ledgerValue === null
-    ? ('missing' in ledger ? 'missing' : 'unreadable')
-    : (ledgerValue.complete === true ? 'complete' : 'partial')
-  const mutants = typeof ledgerValue?.summary?.mutants === 'number' ? ledgerValue.summary.mutants : null
-  const minutes = typeof ledgerValue?.durationMs === 'number'
-    ? (ledgerValue.durationMs / 60000).toFixed(1)
-    : null
+  const metaFields = shardMetaFields(meta)
+  const ledgerFields = shardLedgerFields(ledger)
+  const failure = shardFailure({
+    shard,
+    shards,
+    meta,
+    ledger,
+    ledgerState: ledgerFields.state,
+    runner: metaFields.runner,
+    exitCode: metaFields.exitCode,
+    reason: metaFields.reason,
+  })
   return {
     shard,
-    runner,
-    exitCode,
-    ledger: ledgerState,
-    mutants,
-    minutes,
-    failure: shardFailure({ shard, shards, meta, ledger, ledgerState, runner, exitCode, reason }),
+    runner: metaFields.runner,
+    exitCode: metaFields.exitCode,
+    ledger: ledgerFields.state,
+    mutants: ledgerFields.mutants,
+    minutes: ledgerFields.minutes,
+    failure,
   }
+}
+
+/** The display name of a runner, with a stable placeholder. */
+function runnerName(runner) {
+  return runner ?? 'unknown runner'
+}
+
+/** The reason fragment appended to a shard failure line. */
+function reasonSuffix(reason, empty = '') {
+  return reason === '' ? empty : `: ${reason}`
 }
 
 /** The human-readable reason a shard is not a complete ledger, or null. */
 function shardFailure({ shard, shards, meta, ledger, ledgerState, runner, exitCode, reason }) {
   const label = `shard ${String(shard)}/${String(shards)}`
-  if (ledgerState === 'missing' && 'missing' in meta) {
-    return `${label}: no meta or ledger; the shard job did not report`
-  }
-  if (ledgerState === 'missing' && 'invalid' in meta) {
-    return `${label}: meta-${String(shard)}.json is unreadable (${meta.invalid})`
-  }
+  if (ledgerState === 'missing') return missingLedgerFailure({ label, shard, meta, runner, exitCode, reason })
   if (ledgerState === 'unreadable') return `${label}: shard-${String(shard)}.json is unreadable (${ledger.invalid})`
-  if (ledgerState === 'partial') {
-    return `${label}: partial ledger from ${runner ?? 'unknown runner'}${reason === '' ? ' (deadline reached)' : `: ${reason}`}`
-  }
-  if (ledgerState === 'complete') {
-    if (exitCode !== null && exitCode !== 0 && exitCode !== 3) {
-      return `${label}: ${runner ?? 'unknown runner'} exited ${String(exitCode)} after writing a complete ledger${reason === '' ? '' : `: ${reason}`}`
-    }
-    return null
-  }
-  if (exitCode === null) {
-    return `${label}: ${runner ?? 'unknown runner'} reported no exit code${reason === '' ? '' : `: ${reason}`}`
-  }
-  if (exitCode !== 0 && exitCode !== 3) {
-    return `${label}: ${runner ?? 'unknown runner'} exited ${String(exitCode)}${reason === '' ? '; no reason recorded' : `: ${reason}`}`
-  }
-  return `${label}: ${runner ?? 'unknown runner'} exited ${String(exitCode)} but left no ledger`
+  if (ledgerState === 'partial') return partialLedgerFailure({ label, runner, reason })
+  return completeLedgerFailure({ label, runner, exitCode, reason })
+}
+
+/** A missing ledger's failure reason. */
+function missingLedgerFailure({ label, shard, meta, runner, exitCode, reason }) {
+  if ('missing' in meta) return `${label}: no meta or ledger; the shard job did not report`
+  if ('invalid' in meta) return `${label}: meta-${String(shard)}.json is unreadable (${meta.invalid})`
+  return exitedWithoutLedger({ label, runner, exitCode, reason })
+}
+
+/** A shard that exited without a ledger. */
+function exitedWithoutLedger({ label, runner, exitCode, reason }) {
+  const name = runnerName(runner)
+  if (exitCode === null) return `${label}: ${name} reported no exit code${reasonSuffix(reason)}`
+  if (exitCode !== 0 && exitCode !== 3) return `${label}: ${name} exited ${String(exitCode)}${reasonSuffix(reason, '; no reason recorded')}`
+  return `${label}: ${name} exited ${String(exitCode)} but left no ledger`
+}
+
+/** A partial ledger's failure reason. */
+function partialLedgerFailure({ label, runner, reason }) {
+  return `${label}: partial ledger from ${runnerName(runner)}${reason === '' ? ' (deadline reached)' : `: ${reason}`}`
+}
+
+/** A complete ledger's failure reason, or null. */
+function completeLedgerFailure({ label, runner, exitCode, reason }) {
+  if (exitCode === null || exitCode === 0 || exitCode === 3) return null
+  return `${label}: ${runnerName(runner)} exited ${String(exitCode)} after writing a complete ledger${reasonSuffix(reason)}`
 }
 
 /**

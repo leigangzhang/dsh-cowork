@@ -833,8 +833,27 @@ function liveModelStub() {
   return { calls: [], errors: [], setHandler() {}, reset() {}, close() {} }
 }
 
+/** Open the live budget proxy when the run has live-model scenarios. */
+async function openLiveBudget(live) {
+  if (live === null) return null
+  return startLiveBudgetProxy({ config: liveBudgetConfig(process.env) })
+}
+
+/** Close the live budget proxy when one was opened. */
+async function closeLiveBudget(budget) {
+  if (budget !== null) await budget.close()
+}
+
+/** Assert and log the live budget usage after the run. */
+function reportLiveBudget(budget) {
+  if (budget === null) return
+  budget.assertWithin()
+  const used = budget.snapshot()
+  console.log(`live budget: ${String(used.requests)}/${String(used.limit.maxRequests)} requests, ${String(used.tokens)}/${String(used.limit.maxTokens)} tokens`)
+}
+
 /** Boot the one host a run uses, with the provider patch the lane needs. */
-function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget, retryMaxRetries }) {
+function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
   return startDshHost({
     role,
     patchRepoPath: pluginProject,
@@ -847,7 +866,7 @@ function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget,
       routing: hasLive,
       idleAfterMs: 1,
       extraEntries: hasLive
-        ? livePatchEntries(live, { origin: budget.origin, retryMaxRetries })
+        ? livePatchEntries(live, { origin: budget.origin, retryMaxRetries: budget.config.maxRetries })
         : scriptedPatchEntries(model),
     },
   })
@@ -1241,7 +1260,6 @@ async function main() {
   const { activeFault, selected } = selectScenarios(values, manifest, mode, MODE_FILTER)
   const hasLive = selected.some((scenario) => scenario.mode === 'live-model')
   const live = validateLiveEntries(selected)
-  const budgetConfig = live === null ? null : liveBudgetConfig(process.env)
   const priceBasis = live === null ? null : priceBasisOf(live.model, new Date())
   const fixtures = scenarioFixtures(selected)
   const ledgers = new Map(selected.map((entry) => [entry.id, scenarioLedgerOf(entry.id)]))
@@ -1259,26 +1277,16 @@ async function main() {
   const results = []
   let model = null
   let host = null
-  let budget = null
   let artifact = null
   let runDir = null
+  const budget = await openLiveBudget(live)
 
   try {
     model = hasLive ? liveModelStub() : await startScriptedModel()
-    budget = hasLive ? await startLiveBudgetProxy({ config: budgetConfig }) : null
     mkdirSync(join(root, '.dsh-cowork/e2e'), { recursive: true })
     runDir = join(root, '.dsh-cowork/e2e', startedAt.replace(/[:.]/gu, '-'))
     mkdirSync(runDir, { recursive: true })
-    host = await startRunHost({
-      hasLive,
-      live,
-      model,
-      pluginProject,
-      keep: values.keep,
-      role,
-      budget,
-      retryMaxRetries: budgetConfig?.maxRetries,
-    })
+    host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep, role, budget })
     artifact = artifactIdentity(host.tarball)
     for (const entry of selected) {
       const scenario = loadScenario(entry)
@@ -1295,8 +1303,7 @@ async function main() {
               ledger: ledgers.get(entry.id),
               live,
               priceBasis,
-              keep: values.keep,
-              budget,
+              keep: values.keep, budget,
             }),
           }
         : await runKeylessScenario({
@@ -1317,17 +1324,13 @@ async function main() {
     }
   } finally {
     if (host !== null) await host.stop()
-    if (budget !== null) await budget.close()
+    await closeLiveBudget(budget)
     if (model !== null) await model.close()
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 
-  if (budget !== null) {
-    budget.assertWithin()
-    const used = budget.snapshot()
-    console.log(`live budget: ${String(used.requests)}/${String(used.limit.maxRequests)} requests, ${String(used.tokens)}/${String(used.limit.maxTokens)} tokens`)
-  }
+  reportLiveBudget(budget)
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })

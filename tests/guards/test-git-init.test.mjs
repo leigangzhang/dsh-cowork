@@ -21,28 +21,19 @@ const CODE_FILE = /\.(?:mjs|js|ts)$/u
 const CALL_PATTERN = /\b(?:git[A-Za-z0-9_]*|execFileSync|spawnSync|execSync|exec)\s*\(/gu
 const BRANCH_FLAG = /['"]-b['"]|['"]--initial-branch(?:=[^'"]*)?['"]/u
 
+const STRING_PATTERN = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/gu
+
+/** Blank quoted strings while preserving offsets so brackets inside them cannot count. */
+function maskStrings(text) {
+  return text.replace(STRING_PATTERN, (match) => ' '.repeat(match.length))
+}
+
 /** The closing paren of the call starting at the opening paren index. */
-function callEnd(text, open) {
+function callEnd(masked, open) {
   let depth = 0
-  let quote = null
-  let escaped = false
-  for (let index = open; index < text.length; index += 1) {
-    const char = text[index]
-    if (quote !== null) {
-      if (escaped) {
-        escaped = false
-      } else if (char === '\\') {
-        escaped = true
-      } else if (char === quote) {
-        quote = null
-      }
-      continue
-    }
-    if (char === "'" || char === '"' || char === '`') {
-      quote = char
-    } else if (char === '(') {
-      depth += 1
-    } else if (char === ')') {
+  for (let index = open; index < masked.length; index += 1) {
+    if (masked[index] === '(') depth += 1
+    else if (masked[index] === ')') {
       depth -= 1
       if (depth === 0) return index
     }
@@ -59,13 +50,14 @@ function callEnd(text, open) {
  */
 export function gitInitViolations(file, text) {
   const violations = []
+  const masked = maskStrings(text)
   CALL_PATTERN.lastIndex = 0
   for (;;) {
     const match = CALL_PATTERN.exec(text)
     if (match === null) break
     const name = match[0].slice(0, match[0].indexOf('(')).trim()
     const open = match.index + match[0].length - 1
-    const end = callEnd(text, open)
+    const end = callEnd(masked, open)
     if (end === -1) continue
     const call = text.slice(match.index, end + 1)
     const isGitHelper = name.startsWith('git')

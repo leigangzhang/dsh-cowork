@@ -305,26 +305,37 @@ export async function startLiveBudgetProxy(options = {}) {
   return { origin, config, snapshot, assertWithin, close }
 }
 
+/** Why a new request must be rejected before forwarding, or null. */
+function requestRejection(state, config, exceed) {
+  if (state.exceeded !== null) return state.exceeded.message
+  if (state.requests > config.maxRequests) return exceed('requests')
+  if (state.active > config.maxConcurrency) return exceed('concurrency')
+  return null
+}
+
 /** Handle one proxied model request with request/token/concurrency limits. */
-async function handleRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed }) {
+async function handleRequest(input) {
+  const { response, config, state, exceed } = input
   state.requests += 1
   state.active += 1
   try {
-    if (state.exceeded !== null) {
-      writeQuotaError(response, state.exceeded.message)
+    const rejected = requestRejection(state, config, exceed)
+    if (rejected !== null) {
+      writeQuotaError(response, rejected)
       return
     }
-    if (state.requests > config.maxRequests) {
-      writeQuotaError(response, exceed('requests'))
-      return
-    }
-    if (state.active > config.maxConcurrency) {
-      writeQuotaError(response, exceed('concurrency'))
-      return
-    }
-    const controller = new AbortController()
-    controllers.add(controller)
-    state.currentTokens = emptyBudgetTokens()
+    await forwardRequest(input)
+  } finally {
+    state.active -= 1
+  }
+}
+
+/** Forward one accepted request to the provider proxy target. */
+async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed }) {
+  const controller = new AbortController()
+  controllers.add(controller)
+  state.currentTokens = emptyBudgetTokens()
+  try {
     const upstream = await fetchImpl(`${targetBase}${request.url ?? ''}`, {
       method: 'POST',
       headers: forwardRequestHeaders(request.headers),
@@ -333,70 +344,90 @@ async function handleRequest({ request, response, body, targetBase, fetchImpl, c
       redirect: 'error',
     })
     if (!upstream.ok) {
-      const text = await upstream.text()
-      const quota = providerQuotaMessage({ status: upstream.status, body: text })
-      if (quota !== null) {
-        state.quotaMessage = quota
-        writeQuotaError(response, quota)
-        return
-      }
-      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' })
-      response.end(text)
+      await forwardUpstreamError({ upstream, response, state })
       return
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/json'
     if (!contentType.includes('text/event-stream') || upstream.body === null) {
-      const text = await upstream.text()
-      state.completedTokens = mergeCompletedTokens(state.completedTokens, state.currentTokens)
-      state.currentTokens = emptyBudgetTokens()
-      state.tokens = totalBudgetTokens(state.completedTokens)
-      response.writeHead(upstream.status, { 'content-type': contentType })
-      response.end(text)
+      await forwardBuffered({ upstream, response, state, contentType })
       return
     }
-    response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
-    const reader = upstream.body.getReader()
-    const decoder = new TextDecoder()
-    let pending = ''
-    let stopped = false
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (stopped) continue
-        const chunk = Buffer.from(value)
-        response.write(chunk)
-        pending += decoder.decode(value, { stream: true })
-        pending = takeSseEvents(pending, (event) => {
-          if (event?.type === 'message_start') applyUsage(state.currentTokens, event.message?.usage)
-          if (event?.type === 'message_delta') applyUsage(state.currentTokens, event.usage)
-          state.tokens = totalBudgetTokens(state.completedTokens) + totalBudgetTokens(state.currentTokens)
-          if (state.tokens > config.maxTokens && state.exceeded === null) {
-            stopped = true
-            const message = exceed('tokens')
-            void reader.cancel().catch(() => {})
-            response.destroy(new Error(message))
-          }
-        })
-        state.tokens = totalBudgetTokens(state.completedTokens) + totalBudgetTokens(state.currentTokens)
-        if (state.tokens > config.maxTokens && state.exceeded === null) {
-          stopped = true
-          const message = exceed('tokens')
-          void reader.cancel().catch(() => {})
-          response.destroy(new Error(message))
-        }
-      }
-    } finally {
-      controllers.delete(controller)
-    }
-    if (!stopped && !response.destroyed && !response.writableEnded) response.end()
-    if (!stopped) {
-      state.completedTokens = mergeCompletedTokens(state.completedTokens, state.currentTokens)
-      state.currentTokens = emptyBudgetTokens()
-      state.tokens = totalBudgetTokens(state.completedTokens)
-    }
+    await forwardSse({ upstream, response, state, config, exceed, contentType })
   } finally {
-    state.active -= 1
+    controllers.delete(controller)
+  }
+}
+
+/** Forward a provider error, rewriting balance/quota failures into the top-up message. */
+async function forwardUpstreamError({ upstream, response, state }) {
+  const text = await upstream.text()
+  const quota = providerQuotaMessage({ status: upstream.status, body: text })
+  if (quota !== null) {
+    state.quotaMessage = quota
+    writeQuotaError(response, quota)
+    return
+  }
+  response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' })
+  response.end(text)
+}
+
+/** Forward a non-SSE success response and count its completed request. */
+async function forwardBuffered({ upstream, response, state, contentType }) {
+  const text = await upstream.text()
+  response.writeHead(upstream.status, { 'content-type': contentType })
+  response.end(text)
+  recordCompletedTokens(state)
+}
+
+/** Fold the current request usage into the run totals. */
+function recordCompletedTokens(state) {
+  state.completedTokens = mergeCompletedTokens(state.completedTokens, state.currentTokens)
+  state.currentTokens = emptyBudgetTokens()
+  state.tokens = totalBudgetTokens(state.completedTokens)
+}
+
+/** Create the token-limit checker shared by SSE events and stream progress. */
+function tokenTracker({ state, config, exceed, reader, response }) {
+  let stopped = false
+  return {
+    check() {
+      state.tokens = totalBudgetTokens(state.completedTokens) + totalBudgetTokens(state.currentTokens)
+      if (stopped || state.tokens <= config.maxTokens || state.exceeded !== null) return stopped
+      stopped = true
+      const message = exceed('tokens')
+      void reader.cancel().catch(() => {})
+      response.destroy(new Error(message))
+      return stopped
+    },
+    isStopped() {
+      return stopped
+    },
+  }
+}
+
+/** Forward an SSE response while counting provider-reported token usage. */
+async function forwardSse({ upstream, response, state, config, exceed, contentType }) {
+  response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
+  const reader = upstream.body.getReader()
+  const decoder = new TextDecoder()
+  const tracker = tokenTracker({ state, config, exceed, reader, response })
+  let pending = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (tracker.isStopped()) continue
+    response.write(Buffer.from(value))
+    pending += decoder.decode(value, { stream: true })
+    pending = takeSseEvents(pending, (event) => {
+      if (event?.type === 'message_start') applyUsage(state.currentTokens, event.message?.usage)
+      if (event?.type === 'message_delta') applyUsage(state.currentTokens, event.usage)
+      tracker.check()
+    })
+    tracker.check()
+  }
+  if (!tracker.isStopped()) {
+    if (!response.destroyed && !response.writableEnded) response.end()
+    recordCompletedTokens(state)
   }
 }
 

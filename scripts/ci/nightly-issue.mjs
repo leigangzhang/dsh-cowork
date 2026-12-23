@@ -66,6 +66,12 @@ function isFailedResult(result) {
   return result !== '' && result !== 'success' && result !== 'skipped' && result !== 'null'
 }
 
+/** One failed step row, or null when the step succeeded or was skipped. */
+function failedStepOf(steps, id, label) {
+  const outcome = stepResult(steps[id])
+  return isFailedResult(outcome) ? { id, label, outcome } : null
+}
+
 /**
  * Collect every failed key step from the `steps` context.
  *
@@ -75,19 +81,15 @@ function isFailedResult(result) {
  */
 export function failedSteps(steps, labels = HEAVY_NIGHTLY_STEPS) {
   if (typeof steps !== 'object' || steps === null || Array.isArray(steps)) return []
-  const failures = []
-  const seen = new Set()
-  for (const [id, label] of Object.entries(labels)) {
-    seen.add(id)
-    const outcome = stepResult(steps[id])
-    if (isFailedResult(outcome)) failures.push({ id, label, outcome })
-  }
-  for (const [id, step] of Object.entries(steps)) {
-    if (seen.has(id) || REPORTING_STEP_IDS.has(id)) continue
-    const outcome = stepResult(step)
-    if (isFailedResult(outcome)) failures.push({ id, label: id, outcome })
-  }
-  return failures
+  const known = Object.keys(labels)
+  const mapped = known
+    .map((id) => failedStepOf(steps, id, labels[id]))
+    .filter((failure) => failure !== null)
+  const extras = Object.keys(steps)
+    .filter((id) => !known.includes(id) && !REPORTING_STEP_IDS.has(id))
+    .map((id) => failedStepOf(steps, id, id))
+    .filter((failure) => failure !== null)
+  return [...mapped, ...extras]
 }
 
 /**
@@ -144,43 +146,51 @@ function openIssue(env, label) {
   ], env)
 }
 
-/**
- * Apply the issue decision: open/update on red, comment recovery and close on green.
- *
- * @param {{options: {label: string, title: string}, env: Record<string, string | undefined>,
- *   log?: (line: string) => void}} input Run inputs.
- * @returns {string} Outcome (`created`, `updated`, `recovered`, or `clean`).
- */
-export function reportNightly({ options, env, log = (line) => console.log(line) }) {
-  const headSha = String(env.HEAD_SHA ?? '').trim()
-  const runUrl = String(env.RUN_URL ?? '').trim()
-  const jobStatus = String(env.JOB_STATUS ?? '').trim() || 'unknown'
-  if (headSha === '') throw new Error('HEAD_SHA is required')
-  if (runUrl === '') throw new Error('RUN_URL is required')
-  let steps = {}
-  const rawSteps = String(env.STEP_OUTCOMES ?? '').trim()
-  if (rawSteps !== '') {
-    try {
-      steps = JSON.parse(rawSteps)
-    } catch (error) {
-      throw new Error(`STEP_OUTCOMES is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
-    }
+/** Read one required environment value. */
+function requiredEnvironment(env, name) {
+  const value = String(env[name] ?? '').trim()
+  if (value === '') throw new Error(`${name} is required`)
+  return value
+}
+
+/** Parse the steps context JSON from the environment. */
+function stepOutcomesOf(rawSteps) {
+  const text = String(rawSteps ?? '').trim()
+  if (text === '') return {}
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw new Error(`STEP_OUTCOMES is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
   }
-  const { red, failures } = reportDecision({ jobStatus, steps })
-  const existing = openIssue(env, options.label)
-  if (!red) {
-    if (existing === '') {
-      log('no open heavy-nightly issue')
-      return 'clean'
-    }
-    checkedGh([
-      'issue', 'comment', existing,
-      '--body', `Nightly \`gates nightly\` passed again on \`main\`.\n\nRun: ${runUrl}\nClosing; the next failure opens a new issue so an open issue always means main is red.`,
-    ], env)
-    checkedGh(['issue', 'close', existing, '--reason', 'completed'], env)
-    log(`commented and closed heavy-nightly issue #${existing}`)
-    return 'recovered'
+}
+
+/** Read and validate the issue reporter inputs. */
+function issueInputsOf(env) {
+  return {
+    headSha: requiredEnvironment(env, 'HEAD_SHA'),
+    runUrl: requiredEnvironment(env, 'RUN_URL'),
+    jobStatus: String(env.JOB_STATUS ?? '').trim() || 'unknown',
+    steps: stepOutcomesOf(env.STEP_OUTCOMES),
   }
+}
+
+/** Comment the recovery and close the open issue, or report a clean night. */
+function recoverIssue({ existing, options, env, log, runUrl }) {
+  if (existing === '') {
+    log('no open heavy-nightly issue')
+    return 'clean'
+  }
+  checkedGh([
+    'issue', 'comment', existing,
+    '--body', `Nightly \`gates nightly\` passed again on \`main\`.\n\nRun: ${runUrl}\nClosing; the next failure opens a new issue so an open issue always means main is red.`,
+  ], env)
+  checkedGh(['issue', 'close', existing, '--reason', 'completed'], env)
+  log(`commented and closed heavy-nightly issue #${existing}`)
+  return 'recovered'
+}
+
+/** Open or update the issue for a red night. */
+function publishIssue({ existing, options, env, log, headSha, runUrl, jobStatus, failures }) {
   checkedGh(['label', 'create', options.label, '--force', '--description', 'Nightly heavy failed on main'], env)
   const body = issueBody({ headSha, runUrl, jobStatus, failures })
   if (existing !== '') {
@@ -191,6 +201,30 @@ export function reportNightly({ options, env, log = (line) => console.log(line) 
   log('creating the heavy-nightly issue')
   checkedGh(['issue', 'create', '--title', options.title, '--body', body, '--label', options.label], env)
   return 'created'
+}
+
+/**
+ * Apply the issue decision: open/update on red, comment recovery and close on green.
+ *
+ * @param {{options: {label: string, title: string}, env: Record<string, string | undefined>,
+ *   log?: (line: string) => void}} input Run inputs.
+ * @returns {string} Outcome (`created`, `updated`, `recovered`, or `clean`).
+ */
+export function reportNightly({ options, env, log = (line) => console.log(line) }) {
+  const inputs = issueInputsOf(env)
+  const { red, failures } = reportDecision({ jobStatus: inputs.jobStatus, steps: inputs.steps })
+  const existing = openIssue(env, options.label)
+  if (!red) return recoverIssue({ existing, options, env, log, runUrl: inputs.runUrl })
+  return publishIssue({
+    existing,
+    options,
+    env,
+    log,
+    headSha: inputs.headSha,
+    runUrl: inputs.runUrl,
+    jobStatus: inputs.jobStatus,
+    failures,
+  })
 }
 
 /**
