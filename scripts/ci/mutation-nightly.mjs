@@ -17,11 +17,15 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
+  closeSync,
   copyFileSync,
   createWriteStream,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   rmSync,
   statSync,
@@ -53,6 +57,10 @@ const RUN_RETENTION_MS = 30 * DAY_MS
 const FAIL_LINE_PREFIX = 'FAIL test:mutation'
 const REASON_LIMIT = 300
 const TAIL_LINES = 40
+const TAIL_MAX_BYTES = 64 * 1024
+const TAIL_LINE_MAX = 2000
+/** Maximum length of a mutation-nightly GitHub issue title. */
+export const ISSUE_TITLE_LIMIT = 200
 
 const PLAN_STEP_LABELS = Object.freeze({
   paths: 'Prepare run paths',
@@ -138,12 +146,63 @@ function readJsonOrNull(path) {
   }
 }
 
-/** Last N lines of one file, or the empty string when unreadable. */
+/** Last N lines of one file, read from a bounded tail window, or the empty string. */
 function tailOfFile(path, lines = TAIL_LINES) {
+  let fd
   try {
-    return readFileSync(path, 'utf8').trimEnd().split('\n').slice(-lines).join('\n')
+    fd = openSync(path, 'r')
+    const { size } = fstatSync(fd)
+    const start = Math.max(0, size - TAIL_MAX_BYTES)
+    const length = size - start
+    const buffer = Buffer.alloc(length)
+    let offset = 0
+    while (offset < length) {
+      const read = readSync(fd, buffer, offset, length - offset, start + offset)
+      if (read <= 0) break
+      offset += read
+    }
+    const parts = buffer.toString('utf8', 0, offset).split('\n')
+    if (start > 0 && parts.length > 0) parts.shift()
+    return parts.join('\n').trimEnd().split('\n').slice(-lines).join('\n')
   } catch {
     return ''
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/**
+ * Append streamed child output to a bounded tail buffer.
+ *
+ * @param {{maxLines?: number, maxBytes?: number, maxLine?: number}} [limits] Tail bounds.
+ * @returns {{push: (chunk: Buffer|string) => void, text: () => string}} Streaming tail.
+ */
+export function createTailBuffer({ maxLines = TAIL_LINES, maxBytes = TAIL_MAX_BYTES, maxLine = TAIL_LINE_MAX } = {}) {
+  const lines = []
+  let bytes = 0
+  let partial = ''
+  const append = (line) => {
+    const clean = line.endsWith('\r') ? line.slice(0, -1) : line
+    const bounded = clean.length > maxLine ? clean.slice(0, maxLine) : clean
+    lines.push(bounded)
+    bytes += Buffer.byteLength(bounded, 'utf8') + 1
+    while (lines.length > maxLines || (bytes > maxBytes && lines.length > 1)) {
+      const removed = lines.shift()
+      bytes -= Buffer.byteLength(removed, 'utf8') + 1
+    }
+  }
+  return {
+    push(chunk) {
+      const text = partial + chunk.toString()
+      const parts = text.split('\n')
+      partial = parts.pop() ?? ''
+      if (partial.length > maxLine) partial = partial.slice(0, maxLine)
+      for (const line of parts) append(line)
+    },
+    text() {
+      const all = partial === '' ? lines : [...lines, partial.slice(0, maxLine)]
+      return all.join('\n')
+    },
   }
 }
 
@@ -365,6 +424,7 @@ function lineCollector() {
       const text = remainder + chunk.toString()
       const lines = text.split('\n')
       remainder = lines.pop() ?? ''
+      if (remainder.length > TAIL_LINE_MAX) remainder = remainder.slice(0, TAIL_LINE_MAX)
       for (const line of lines) {
         const clean = line.replace(/\r$/u, '')
         if (clean.startsWith(FAIL_LINE_PREFIX)) lastFail = clean
@@ -383,8 +443,10 @@ function runTee({ command, args, cwd, env, logPath }) {
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     const stdoutLines = lineCollector()
     const stderrLines = lineCollector()
+    const tail = createTailBuffer()
     const capture = (collector) => (chunk) => {
       collector.push(chunk)
+      tail.push(chunk)
       log.write(chunk)
     }
     child.stdout.on('data', capture(stdoutLines))
@@ -395,17 +457,13 @@ function runTee({ command, args, cwd, env, logPath }) {
     })
     child.on('close', (code) => {
       log.end(() => {
-        let output = ''
-        try {
-          output = readFileSync(logPath, 'utf8')
-        } catch {
-          output = ''
-        }
         const status = typeof code === 'number' ? code : 1
+        const output = tail.text()
         emitBufferedOutput('mutation shard', output, status, env)
         resolve({
           status,
           failLine: stderrLines.failLine() || stdoutLines.failLine(),
+          logTail: output,
         })
       })
     })
@@ -478,8 +536,7 @@ export async function runShardCommand({ environment = process.env, home = homeOf
     })
     code = result.status
     if (code !== 0 && code !== 3) {
-      const log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
-      reason = shardFailureReason({ code, log, runner: environment.RUNNER_NAME ?? '' })
+      reason = shardFailureReason({ code, log: result.failLine || result.logTail, runner: environment.RUNNER_NAME ?? '' })
     }
   }
   writeShardMeta(runDir, { shard, code, deadline, environment, reason })
@@ -687,6 +744,17 @@ function runGh(args, environment) {
   return String(result.stdout ?? '').trim()
 }
 
+/**
+ * The bounded mutation-nightly issue title for one failure line.
+ *
+ * @param {string} failureLine First failure line from the run marker.
+ * @returns {string} Title no longer than ISSUE_TITLE_LIMIT characters.
+ */
+export function issueTitleOf(failureLine) {
+  const title = `mutation-nightly: ${String(failureLine ?? '').split('\n')[0].trim()}`
+  return title.length > ISSUE_TITLE_LIMIT ? `${title.slice(0, ISSUE_TITLE_LIMIT - 1)}…` : title
+}
+
 /** Open/update or close the mutation-nightly issue from the composed summary. */
 export function issueCommand({ environment = process.env } = {}) {
   const tempDir = runnerTempOf(environment)
@@ -696,7 +764,7 @@ export function issueCommand({ environment = process.env } = {}) {
   const existing = runGh(['issue', 'list', '--label', 'mutation-nightly', '--state', 'open', '--limit', '1', '--json', 'number', '--jq', '.[0].number // ""'], environment)
   if (failures.trim() !== '') {
     runRaw('gh', ['label', 'create', 'mutation-nightly', '--force', '--description', 'Mutation nightly did not finish green'], { env: environment })
-    const title = `mutation-nightly: ${failures.split('\n')[0]}`
+    const title = issueTitleOf(failures)
     if (existing !== '') {
       console.log(`updating mutation-nightly issue #${existing}`)
       runGh(['issue', 'comment', existing, '--body-file', summaryPath], environment)
@@ -751,6 +819,50 @@ export function writeShardSummary({ environment = process.env, home = homeOf(env
   return writeJobSummary(document, { environment })
 }
 
+/**
+ * Require a shard ledger after a failed shard run.
+ *
+ * @param {{environment?: NodeJS.ProcessEnv}} [input] Runtime seams.
+ * @returns {void}
+ */
+export function requireShard({ environment = process.env } = {}) {
+  if (environment.SHARD_OUTCOME === 'failure') throw new Error('the shard did not finish; its ledger is missing or partial')
+}
+
+/**
+ * Run the per-file mutation floors check for the merged ledger.
+ *
+ * @param {{environment?: NodeJS.ProcessEnv, home?: string, runDir?: string, cwd?: string, spawn?: typeof spawnSync}} [input] Runtime seams.
+ * @returns {number} Floors command exit code.
+ */
+export function runFloors({ environment = process.env, home = homeOf(environment), runDir = resolveExistingRunDir(environment, home), cwd = workspaceOf(environment), spawn = spawnSync } = {}) {
+  return loggedCommand({
+    environment,
+    command: 'npm',
+    args: ['run', 'test:mutation', '--', '--floors-from', join(runDir, 'merged.json')],
+    cwd,
+    logName: 'floors.log',
+    spawn,
+  })
+}
+
+/**
+ * Compare the merged ledger with the pre-run cache snapshot.
+ *
+ * @param {{environment?: NodeJS.ProcessEnv, home?: string, runDir?: string, cwd?: string, spawn?: typeof spawnSync}} [input] Runtime seams.
+ * @returns {number} Drift check exit code.
+ */
+export function runDrift({ environment = process.env, home = homeOf(environment), runDir = resolveExistingRunDir(environment, home), cwd = workspaceOf(environment), spawn = spawnSync } = {}) {
+  return loggedCommand({
+    environment,
+    command: process.execPath,
+    args: ['scripts/evidence/mutation-cache.mjs', 'verify', '--ledger', join(runDir, 'merged.json'), '--snapshot', join(runDir, 'snapshot.json'), '--out', join(runDir, 'drift.json')],
+    cwd,
+    logName: 'drift.log',
+    spawn,
+  })
+}
+
 const COMMAND_HANDLERS = Object.freeze({
   'resolve-paths': ({ argv, environment }) => { resolvePaths({ environment, prune: argv.includes('--prune') }) },
   'stage-worktree': ({ environment }) => { stageWorktree({ environment }) },
@@ -770,31 +882,11 @@ const COMMAND_HANDLERS = Object.freeze({
     deadline: optionValue(argv, '--deadline'),
     cwd: workspaceOf(environment),
   }),
-  'require-shard': ({ environment }) => {
-    if (environment.SHARD_OUTCOME === 'failure') throw new Error('the shard did not finish; its ledger is missing or partial')
-  },
+  'require-shard': ({ environment }) => { requireShard({ environment }) },
   'collect-ledgers': ({ environment, home }) => collectLedgers({ environment, runDir: resolveExistingRunDir(environment, home) }),
   merge: ({ environment, home }) => mergeCommand({ environment, home, runDir: resolveExistingRunDir(environment, home) }),
-  floors: ({ environment, home }) => {
-    const runDir = resolveExistingRunDir(environment, home)
-    return loggedCommand({
-      environment,
-      command: 'npm',
-      args: ['run', 'test:mutation', '--', '--floors-from', join(runDir, 'merged.json')],
-      cwd: workspaceOf(environment),
-      logName: 'floors.log',
-    })
-  },
-  drift: ({ environment, home }) => {
-    const runDir = resolveExistingRunDir(environment, home)
-    return loggedCommand({
-      environment,
-      command: process.execPath,
-      args: ['scripts/evidence/mutation-cache.mjs', 'verify', '--ledger', join(runDir, 'merged.json'), '--snapshot', join(runDir, 'snapshot.json'), '--out', join(runDir, 'drift.json')],
-      cwd: workspaceOf(environment),
-      logName: 'drift.log',
-    })
-  },
+  floors: ({ environment, home }) => runFloors({ environment, home }),
+  drift: ({ environment, home }) => runDrift({ environment, home }),
   publish: ({ environment, home }) => publishBaseline({ environment, home, runDir: resolveExistingRunDir(environment, home), cwd: workspaceOf(environment) }),
   'write-shard-summary': ({ environment, home }) => { writeShardSummary({ environment, home }) },
   'compose-summary': ({ environment, home }) => composeSummary({ environment, home }),

@@ -15,19 +15,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  ISSUE_TITLE_LIMIT,
   buildPlan,
   collectLedgers,
   composeSummary,
+  createTailBuffer,
   deadlineFrom,
   deliverPlan,
   issueCommand,
+  issueTitleOf,
   main,
   mergeCommand,
   missingPlanReason,
   publishBaseline,
   requireGreen,
+  requireShard,
   resolveDeadlineCommand,
   resolvePaths,
+  runDrift,
+  runFloors,
   runShardCommand,
   stagePeer,
   stageWorktree,
@@ -37,7 +43,7 @@ import {
   summarizePlan,
   writeShardSummary,
 } from '../../scripts/ci/mutation-nightly.mjs'
-import { main as reportMain } from '../../scripts/evidence/mutation-cache.mjs'
+import { main as reportMain, renderShardStatus, shardStatuses } from '../../scripts/evidence/mutation-cache.mjs'
 
 function tempDir(prefix = 'cowork-mutation-nightly-') {
   return mkdtempSync(join(tmpdir(), prefix))
@@ -666,4 +672,194 @@ test('shardArgs keeps the nightly slice cold and pins the plan, deadline, and le
     '--json', '/run/shard-2.json',
   ])
   assert.ok(!args.includes('--cache-read'), 'a nightly slice must never read the result cache')
+})
+
+test('requireShard rejects only a failed shard run', () => {
+  assert.doesNotThrow(() => requireShard({ environment: { SHARD_OUTCOME: 'success' } }))
+  assert.doesNotThrow(() => requireShard({ environment: {} }))
+  assert.throws(
+    () => requireShard({ environment: { SHARD_OUTCOME: 'failure' } }),
+    /the shard did not finish; its ledger is missing or partial/,
+  )
+})
+
+test('runFloors and runDrift run their commands, return the exit code, and capture logs', () => {
+  const dir = tempDir()
+  try {
+    const runDir = join(dir, 'run')
+    mkdirSync(runDir)
+    const environment = { RUNNER_TEMP: dir }
+    const floors = stubSpawn((command, args) => {
+      assert.equal(command, 'npm')
+      assert.deepEqual(args.slice(0, 4), ['run', 'test:mutation', '--', '--floors-from'])
+      return { status: 1, stdout: '', stderr: 'below floor\n' }
+    })
+    assert.equal(runFloors({ environment, home: dir, runDir, cwd: dir, spawn: floors.spawn }), 1)
+    assert.equal(floors.calls[0].args.at(-1), join(runDir, 'merged.json'))
+    assert.match(readFileSync(join(dir, 'floors.log'), 'utf8'), /below floor/)
+
+    const drift = stubSpawn((command, args) => {
+      assert.equal(command, process.execPath)
+      assert.equal(args[0], 'scripts/evidence/mutation-cache.mjs')
+      assert.deepEqual(args.slice(1, 5), ['verify', '--ledger', join(runDir, 'merged.json'), '--snapshot'])
+      return { status: 0, stdout: 'cache-check: drift 0\n', stderr: '' }
+    })
+    assert.equal(runDrift({ environment, home: dir, runDir, cwd: dir, spawn: drift.spawn }), 0)
+    assert.equal(drift.calls[0].args[5], join(runDir, 'snapshot.json'))
+    assert.equal(drift.calls[0].args[6], '--out')
+    assert.equal(drift.calls[0].args[7], join(runDir, 'drift.json'))
+    assert.match(readFileSync(join(dir, 'drift.log'), 'utf8'), /cache-check: drift 0/)
+
+    const failedDrift = stubSpawn(() => ({ status: 2, stdout: '', stderr: 'drift 3\n' }))
+    assert.equal(runDrift({ environment, home: dir, runDir, cwd: dir, spawn: failedDrift.spawn }), 2)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('createTailBuffer keeps only a bounded tail of lines and line length', () => {
+  const tail = createTailBuffer({ maxLines: 3, maxBytes: 100, maxLine: 10 })
+  tail.push(`${'a'.repeat(20)}\nsecond\nthird\nfourth\n`)
+  assert.equal(tail.text(), 'second\nthird\nfourth')
+  tail.push(`${'x'.repeat(100000)}`)
+  assert.ok(tail.text().split('\n').every((line) => line.length <= 10))
+})
+
+test('the mutation issue title is capped while the full failure line stays in the body', () => {
+  const dir = tempDir()
+  try {
+    const runDir = join(dir, 'run')
+    mkdirSync(runDir)
+    const longReason = `FAIL test:mutation: ${'z'.repeat(900)}`
+    writeFileSync(join(runDir, 'meta-1.json'), JSON.stringify({
+      shard: 1, exitCode: 1, deadline: 'd', head: 'h', runner: 'mac-mini', reason: longReason,
+    }))
+    const statuses = shardStatuses({ runDir, shards: 1 })
+    const { failures } = renderShardStatus(statuses)
+    assert.equal(failures.length, 1)
+    assert.ok(failures[0].length > ISSUE_TITLE_LIMIT, 'the mutation-cache failure line can exceed the issue title cap')
+
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const gh = join(bin, 'gh')
+    writeFileSync(gh, [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
+      'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then printf ""; fi',
+      'exit 0',
+      '',
+    ].join('\n'))
+    chmodSync(gh, 0o755)
+    const log = join(dir, 'gh.log')
+    writeFileSync(log, '')
+    writeFileSync(join(dir, 'nightly-failures.txt'), `${failures[0]}\n`)
+    writeFileSync(join(dir, 'nightly-summary.md'), `## Collect and publish the mutation results\n\n${failures[0]}\n`)
+    issueCommand({
+      environment: {
+        PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+        FAKE_GH_LOG: log,
+        RUNNER_TEMP: dir,
+        GITHUB_SHA: 'd'.repeat(40),
+        RUN_URL: 'https://github.com/owner/repo/actions/runs/6',
+      },
+    })
+    const calls = readFileSync(log, 'utf8')
+    const title = /issue create --title (.*) --body-file/u.exec(calls)?.[1] ?? ''
+    assert.ok(title.length > 0, 'issue create must carry a title')
+    assert.ok(title.length <= ISSUE_TITLE_LIMIT, `title length ${String(title.length)} exceeds ${String(ISSUE_TITLE_LIMIT)}`)
+    assert.ok(title.endsWith('…'), 'a capped title ends with an ellipsis')
+    assert.match(title, /^mutation-nightly: shard 1\/1: /u)
+    assert.ok(readFileSync(join(dir, 'nightly-summary.md'), 'utf8').includes(failures[0]), 'the full failure line stays in the body')
+    assert.equal(issueTitleOf('x'.repeat(500)).length, ISSUE_TITLE_LIMIT)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('issueCommand surfaces gh failures instead of hiding them', () => {
+  const dir = tempDir()
+  try {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const gh = join(bin, 'gh')
+    writeFileSync(gh, [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
+      'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then printf ""; exit 0; fi',
+      'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "create" ]; then echo "create boom" >&2; exit 1; fi',
+      'exit 0',
+      '',
+    ].join('\n'))
+    chmodSync(gh, 0o755)
+    const log = join(dir, 'gh.log')
+    writeFileSync(log, '')
+    writeFileSync(join(dir, 'nightly-failures.txt'), 'shard 1/6: failed\n')
+    writeFileSync(join(dir, 'nightly-summary.md'), 'summary body\n')
+    assert.throws(
+      () => issueCommand({
+        environment: {
+          PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+          FAKE_GH_LOG: log,
+          RUNNER_TEMP: dir,
+          GITHUB_SHA: 'd'.repeat(40),
+          RUN_URL: 'https://github.com/owner/repo/actions/runs/6',
+        },
+      }),
+      /gh issue failed: create boom/,
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runShardCommand streams a large log to disk, keeps a bounded tail, and records the failure line', async () => {
+  const dir = tempDir()
+  try {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const npm = join(bin, 'npm')
+    writeFileSync(npm, [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'i=0',
+      'while [ "$i" -lt 4000 ]; do echo "line $i"; i=$((i + 1)); done',
+      'echo "FAIL test:mutation: boom" >&2',
+      'exit 1',
+      '',
+    ].join('\n'))
+    chmodSync(npm, 0o755)
+    const home = join(dir, 'home')
+    const output = join(dir, 'github-output')
+    writeFileSync(output, '')
+    const environment = {
+      PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+      HOME: home,
+      GITHUB_RUN_ID: '15',
+      GITHUB_OUTPUT: output,
+      GITHUB_SHA: 'f'.repeat(40),
+      RUNNER_NAME: 'macbook-mutation',
+      SHARDS: '6',
+      GITHUB_ACTIONS: 'false',
+    }
+    const runDir = join(home, '.cache/dsh-cowork/mutation/nightly/15')
+    mkdirSync(runDir, { recursive: true })
+    writeFileSync(join(runDir, 'plan.json'), '{"shards":[]}\n')
+    const code = await runShardCommand({
+      environment,
+      home,
+      shard: 1,
+      planDelivery: 'success',
+      deadline: '2026-01-02T05:45:00.000Z',
+      cwd: dir,
+    })
+    assert.equal(code, 1)
+    const meta = JSON.parse(readFileSync(join(runDir, 'meta-1.json'), 'utf8'))
+    assert.equal(meta.reason, 'FAIL test:mutation: boom')
+    const log = readFileSync(join(runDir, 'shard-1.log'), 'utf8')
+    assert.ok(log.includes('line 3999'), 'the full shard log stays on disk')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
