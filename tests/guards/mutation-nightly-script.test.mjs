@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  ISSUE_TITLE_LIMIT,
   buildPlan,
   collectLedgers,
   composeSummary,
@@ -23,7 +22,6 @@ import {
   deadlineFrom,
   deliverPlan,
   issueCommand,
-  issueTitleOf,
   main,
   mergeCommand,
   missingPlanReason,
@@ -494,7 +492,7 @@ test('composeSummary goes green when every shard, floor, drift, and publish succ
   }
 })
 
-test('issueCommand opens or updates on failure and closes on recovery', () => {
+test('issueCommand opens, updates, and closes the mutation-nightly issue with the shared template', () => {
   const dir = tempDir()
   try {
     const bin = join(dir, 'bin')
@@ -511,41 +509,77 @@ test('issueCommand opens or updates on failure and closes on recovery', () => {
     chmodSync(gh, 0o755)
     const log = join(dir, 'gh.log')
     writeFileSync(log, '')
-    const baseEnv = {
+    const runDir = join(dir, 'run')
+    writeCompleteShards(runDir, 6)
+    const greenEnv = {
       PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
       FAKE_GH_LOG: log,
       RUNNER_TEMP: dir,
+      RUN_DIR: runDir,
+      GH_REPO: 'owner/repo',
       GITHUB_SHA: 'd'.repeat(40),
+      GITHUB_EVENT_NAME: 'schedule',
       RUN_URL: 'https://github.com/owner/repo/actions/runs/6',
+      SHARDS: '6',
+      MERGE_EXIT: '0',
+      FLOORS_OUTCOME: 'success',
+      DRIFT_OUTCOME: 'success',
+      SHARD_RESULT: 'success',
+      PLAN_RESULT: 'success',
+      STEP_OUTCOMES: JSON.stringify({ floors: { outcome: 'success' } }),
     }
-    writeFileSync(join(dir, 'nightly-failures.txt'), 'shard 2/6: macbook exited 1\nshard 4/6: missing\n')
-    writeFileSync(join(dir, 'nightly-summary.md'), 'summary body\n')
-    issueCommand({ environment: baseEnv })
+    const redEnv = {
+      ...greenEnv,
+      FLOORS_OUTCOME: 'failure',
+      STEP_OUTCOMES: JSON.stringify({ floors: { outcome: 'failure' } }),
+    }
+    issueCommand({ environment: redEnv })
     let calls = readFileSync(log, 'utf8')
     assert.match(calls, /label create mutation-nightly --force/u)
-    assert.match(calls, /issue create --title mutation-nightly: shard 2\/6: macbook exited 1 --body-file .*nightly-summary\.md --label mutation-nightly/u)
+    assert.match(calls, /issue create --title mutation-nightly: main is red/u)
+    assert.match(calls, /--label mutation-nightly/u)
+    assert.match(calls, /## mutation-nightly failed on main/u)
+    assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 1 gate\(s\) failed/u)
+    assert.match(calls, /### Failed steps\n- Require mutation floors \(failure\)/u)
+    assert.match(calls, /floors \(failed\): floors: failure/u)
 
     writeFileSync(log, '')
-    issueCommand({ environment: { ...baseEnv, FAKE_GH_OPEN_ISSUE: '42' } })
+    issueCommand({ environment: { ...redEnv, FAKE_GH_OPEN_ISSUE: '42' } })
     calls = readFileSync(log, 'utf8')
-    assert.match(calls, /issue comment 42 --body-file .*nightly-summary\.md/u)
+    assert.match(calls, /issue edit 42 --body /u)
+    assert.match(calls, /issue comment 42 --body /u)
     assert.doesNotMatch(calls, /issue create/u)
 
     writeFileSync(log, '')
-    writeFileSync(join(dir, 'nightly-failures.txt'), '')
-    issueCommand({ environment: { ...baseEnv, FAKE_GH_OPEN_ISSUE: '42' } })
+    issueCommand({ environment: { ...greenEnv, FAKE_GH_OPEN_ISSUE: '42' } })
     calls = readFileSync(log, 'utf8')
     assert.match(calls, /issue comment 42 --body /u)
     assert.match(calls, /issue close 42 --reason completed/u)
+    assert.match(calls, /Commit: dddddddddddddddddddddddddddddddddddddddd/u)
+    assert.match(calls, /Run: https:\/\/github\.com\/owner\/repo\/actions\/runs\/6/u)
 
     writeFileSync(log, '')
-    issueCommand({ environment: baseEnv })
+    issueCommand({ environment: greenEnv })
     calls = readFileSync(log, 'utf8')
-    assert.doesNotMatch(calls, /issue (?:create|comment|close)/u)
+    assert.doesNotMatch(calls, /issue (?:create|edit|comment|close)/u)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+/** Write complete shard meta and ledger files for a green run drop. */
+function writeCompleteShards(runDir, shards) {
+  mkdirSync(runDir, { recursive: true })
+  for (let shard = 1; shard <= shards; shard += 1) {
+    writeFileSync(join(runDir, `meta-${shard}.json`), JSON.stringify({
+      shard, exitCode: 0, deadline: 'd', head: 'd', runner: `runner-${shard}`, reason: '',
+    }))
+    writeFileSync(join(runDir, `shard-${shard}.json`), JSON.stringify({
+      complete: true, durationMs: 60_000, summary: { mutants: 3 },
+    }))
+  }
+  writeFileSync(join(runDir, 'drift.json'), '{"drift":0}\n')
+}
 
 test('publishBaseline forwards the ledger, cache, sha, and run id and returns its status', () => {
   const dir = tempDir()
@@ -725,7 +759,7 @@ test('createTailBuffer keeps only a bounded tail of lines and line length', () =
   assert.ok(tail.text().split('\n').every((line) => line.length <= 10))
 })
 
-test('the mutation issue title is capped while the full failure line stays in the body', () => {
+test('the mutation issue keeps the fixed title and lists incomplete shards with their reasons', () => {
   const dir = tempDir()
   try {
     const runDir = join(dir, 'run')
@@ -734,11 +768,6 @@ test('the mutation issue title is capped while the full failure line stays in th
     writeFileSync(join(runDir, 'meta-1.json'), JSON.stringify({
       shard: 1, exitCode: 1, deadline: 'd', head: 'h', runner: 'mac-mini', reason: longReason,
     }))
-    const statuses = shardStatuses({ runDir, shards: 1 })
-    const { failures } = renderShardStatus(statuses)
-    assert.equal(failures.length, 1)
-    assert.ok(failures[0].length > ISSUE_TITLE_LIMIT, 'the mutation-cache failure line can exceed the issue title cap')
-
     const bin = join(dir, 'bin')
     mkdirSync(bin)
     const gh = join(bin, 'gh')
@@ -753,25 +782,63 @@ test('the mutation issue title is capped while the full failure line stays in th
     chmodSync(gh, 0o755)
     const log = join(dir, 'gh.log')
     writeFileSync(log, '')
-    writeFileSync(join(dir, 'nightly-failures.txt'), `${failures[0]}\n`)
-    writeFileSync(join(dir, 'nightly-summary.md'), `## Collect and publish the mutation results\n\n${failures[0]}\n`)
     issueCommand({
       environment: {
         PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
         FAKE_GH_LOG: log,
         RUNNER_TEMP: dir,
+        RUN_DIR: runDir,
+        SHARDS: '1',
         GITHUB_SHA: 'd'.repeat(40),
         RUN_URL: 'https://github.com/owner/repo/actions/runs/6',
+        STEP_OUTCOMES: JSON.stringify({ floors: { outcome: 'failure' } }),
       },
     })
     const calls = readFileSync(log, 'utf8')
-    const title = /issue create --title (.*) --body-file/u.exec(calls)?.[1] ?? ''
-    assert.ok(title.length > 0, 'issue create must carry a title')
-    assert.ok(title.length <= ISSUE_TITLE_LIMIT, `title length ${String(title.length)} exceeds ${String(ISSUE_TITLE_LIMIT)}`)
-    assert.ok(title.endsWith('…'), 'a capped title ends with an ellipsis')
-    assert.match(title, /^mutation-nightly: shard 1\/1: /u)
-    assert.ok(readFileSync(join(dir, 'nightly-summary.md'), 'utf8').includes(failures[0]), 'the full failure line stays in the body')
-    assert.equal(issueTitleOf('x'.repeat(500)).length, ISSUE_TITLE_LIMIT)
+    assert.match(calls, /issue create --title mutation-nightly: main is red /u)
+    assert.match(calls, /Failed steps\n- Require mutation floors \(failure\)/u)
+    assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 1 gate\(s\) failed/u)
+    assert.match(calls, /shard 1\/1 \(failed\): shard 1\/1: mac-mini exited 1: FAIL test:mutation/u)
+    assert.match(calls, /\*\*Failure class:\*\* gate fault/u)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the mutation issue writes a diagnostic body when the run drop is missing', () => {
+  const dir = tempDir()
+  try {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const gh = join(bin, 'gh')
+    writeFileSync(gh, [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
+      'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then printf ""; fi',
+      'exit 0',
+      '',
+    ].join('\n'))
+    chmodSync(gh, 0o755)
+    const log = join(dir, 'gh.log')
+    writeFileSync(log, '')
+    issueCommand({
+      environment: {
+        PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+        FAKE_GH_LOG: log,
+        RUN_DIR: join(dir, 'missing-run'),
+        SHARDS: '6',
+        GITHUB_SHA: 'd'.repeat(40),
+        RUN_URL: 'https://github.com/owner/repo/actions/runs/6',
+        STEP_OUTCOMES: JSON.stringify({ install: { outcome: 'success' } }),
+      },
+    })
+    const calls = readFileSync(log, 'utf8')
+    assert.match(calls, /\*\*Result:\*\* ❌ failed — 0 step\(s\) failed, 0 gate\(s\) failed/u)
+    assert.match(calls, /\*\*Failure class:\*\* gate fault/u)
+    assert.match(calls, /ledger missing: run drop .*missing-run is missing/u)
+    assert.match(calls, /Step results: .*Install dependencies=success/u)
+    assert.match(calls, /### Reproduce/u)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -795,16 +862,16 @@ test('issueCommand surfaces gh failures instead of hiding them', () => {
     chmodSync(gh, 0o755)
     const log = join(dir, 'gh.log')
     writeFileSync(log, '')
-    writeFileSync(join(dir, 'nightly-failures.txt'), 'shard 1/6: failed\n')
-    writeFileSync(join(dir, 'nightly-summary.md'), 'summary body\n')
     assert.throws(
       () => issueCommand({
         environment: {
           PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
           FAKE_GH_LOG: log,
           RUNNER_TEMP: dir,
+          RUN_DIR: join(dir, 'run'),
           GITHUB_SHA: 'd'.repeat(40),
           RUN_URL: 'https://github.com/owner/repo/actions/runs/6',
+          STEP_OUTCOMES: JSON.stringify({ bootstrap: { outcome: 'failure' } }),
         },
       }),
       /gh issue failed: create boom/,

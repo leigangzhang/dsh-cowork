@@ -34,6 +34,8 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { shardStatuses, renderShardStatus } from '../evidence/mutation-cache.mjs'
+import { mutationGateProblems, readMutationBaseline } from '../evidence/mutation/baseline.mjs'
+import { reportNightly } from './nightly-issue.mjs'
 import {
   renderMutationCollectSummary,
   renderMutationPlanSummary,
@@ -59,8 +61,29 @@ const REASON_LIMIT = 300
 const TAIL_LINES = 40
 const TAIL_MAX_BYTES = 64 * 1024
 const TAIL_LINE_MAX = 2000
-/** Maximum length of a mutation-nightly GitHub issue title. */
-export const ISSUE_TITLE_LIMIT = 200
+const DEFAULT_SHARDS = 6
+
+const COLLECT_STEP_LABELS = Object.freeze({
+  bootstrap: 'Checkout run scripts',
+  copy: 'Checkout staged worktree',
+  node: 'Prepare Node version',
+  npm_cache: 'Prepare npm cache',
+  install: 'Install dependencies',
+  paths: 'Prepare run paths',
+  sync: 'Prepare post-run peer cache',
+  collect: 'Download shard ledgers',
+  report: 'Prepare shard status',
+  merge: 'Prepare merged ledger',
+  floors: 'Require mutation floors',
+  drift: 'Require cache match',
+  publish: 'Upload mutation baseline',
+  summary: 'Prepare job summary',
+  issue: 'Prepare nightly issue',
+  fail: 'Require nightly success',
+})
+
+/** Steps tolerated as a degraded night or used only for reporting. */
+const ISSUE_IGNORED_STEPS = Object.freeze(['sync', 'summary', 'issue', 'fail'])
 
 const PLAN_STEP_LABELS = Object.freeze({
   paths: 'Prepare run paths',
@@ -736,52 +759,117 @@ export function composeSummary({ environment = process.env, home = homeOf(enviro
   return failures.length > 0 ? 1 : 0
 }
 
-/** Run one gh command for the issue lifecycle. */
-function runGh(args, environment) {
-  const result = spawnSync('gh', args, { encoding: 'utf8', env: environment })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) throw new Error(`gh ${args[0] ?? ''} failed: ${String(result.stderr ?? '').trim()}`)
-  return String(result.stdout ?? '').trim()
+/** The shard count from the environment, falling back to the workflow default. */
+function shardCountOf(environment) {
+  const value = Number(environment.SHARDS ?? DEFAULT_SHARDS)
+  return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_SHARDS
 }
 
-/**
- * The bounded mutation-nightly issue title for one failure line.
- *
- * @param {string} failureLine First failure line from the run marker.
- * @returns {string} Title no longer than ISSUE_TITLE_LIMIT characters.
- */
-export function issueTitleOf(failureLine) {
-  const title = `mutation-nightly: ${String(failureLine ?? '').split('\n')[0].trim()}`
-  return title.length > ISSUE_TITLE_LIMIT ? `${title.slice(0, ISSUE_TITLE_LIMIT - 1)}…` : title
+/** The run drop directory used for the issue report. */
+function issueRunDirOf(environment, home) {
+  const explicit = String(environment.RUN_DIR ?? '').trim()
+  return explicit === '' ? runDirOf(environment, home) : explicit
 }
 
-/** Open/update or close the mutation-nightly issue from the composed summary. */
-export function issueCommand({ environment = process.env } = {}) {
-  const tempDir = runnerTempOf(environment)
-  const failuresPath = join(tempDir, 'nightly-failures.txt')
-  const summaryPath = join(tempDir, 'nightly-summary.md')
-  const failures = existsSync(failuresPath) ? readFileSync(failuresPath, 'utf8') : ''
-  const existing = runGh(['issue', 'list', '--label', 'mutation-nightly', '--state', 'open', '--limit', '1', '--json', 'number', '--jq', '.[0].number // ""'], environment)
-  if (failures.trim() !== '') {
-    runRaw('gh', ['label', 'create', 'mutation-nightly', '--force', '--description', 'Mutation nightly did not finish green'], { env: environment })
-    const title = issueTitleOf(failures)
-    if (existing !== '') {
-      console.log(`updating mutation-nightly issue #${existing}`)
-      runGh(['issue', 'comment', existing, '--body-file', summaryPath], environment)
-    } else {
-      console.log('creating the mutation-nightly issue')
-      runGh(['issue', 'create', '--title', title, '--body-file', summaryPath, '--label', 'mutation-nightly'], environment)
+/** Map shard status rows to gate entries, marking missing ledgers as faults. */
+function shardGateEntries(statuses, shards) {
+  return statuses.filter((status) => status.failure !== null).map((status) => {
+    const missing = status.ledger === 'missing' || status.ledger === 'unreadable'
+    const statusKind = status.ledger === 'partial' ? 'interrupted' : 'failed'
+    const fault = missing || /timeout|signal|exited 2\b/u.test(status.failure)
+    return { id: `shard ${String(status.shard)}/${String(shards)}`, status: statusKind, reason: status.failure, fault }
+  })
+}
+
+/** Gate entries for plan and shard job results not already explained by shards. */
+function jobGateEntries(environment, statuses) {
+  const entries = []
+  if (environment.PLAN_RESULT !== undefined && environment.PLAN_RESULT !== 'success') {
+    entries.push({ id: 'plan job', status: 'failed', reason: `plan job: ${String(environment.PLAN_RESULT)}`, fault: false })
+  }
+  const shardFailed = environment.SHARD_RESULT !== undefined && environment.SHARD_RESULT !== 'success'
+  if (shardFailed && !statuses.some((status) => status.failure !== null)) {
+    entries.push({ id: 'shard jobs', status: 'failed', reason: `shard jobs: ${String(environment.SHARD_RESULT)}`, fault: false })
+  }
+  return entries
+}
+
+/** The reason line for a failed floors check, using the merged ledger when readable. */
+function floorsFailureReason(environment, runDir, workspace) {
+  const fallback = `floors: ${String(environment.FLOORS_OUTCOME || 'unknown')}`
+  const merged = readJsonOrNull(join(runDir, 'merged.json'))
+  if (merged === null || typeof merged.perFile !== 'object' || merged.perFile === null) return fallback
+  try {
+    const baseline = readMutationBaseline(join(workspace, 'tools', 'mutation-baseline.json'))
+    const problems = mutationGateProblems({ baseline, perFile: merged.perFile })
+    return problems.length > 0 ? problems.join('; ') : fallback
+  } catch {
+    return fallback
+  }
+}
+
+/** Gate entries for the merge and floors checks. */
+function floorGateEntries(environment, runDir, workspace) {
+  const entries = []
+  const mergeExit = String(environment.MERGE_EXIT ?? '')
+  if (mergeExit !== '' && mergeExit !== '0') {
+    entries.push({ id: 'merge', status: 'failed', reason: `merge: exit ${mergeExit}`, fault: false })
+  }
+  if (!environment.FLOORS_OUTCOME || environment.FLOORS_OUTCOME === 'success') return entries
+  const reason = floorsFailureReason(environment, runDir, workspace)
+  entries.push({ id: 'floors', status: 'failed', reason, fault: false })
+  return entries
+}
+
+/** Gate entries for the cache drift check. */
+function driftGateEntries(environment, runDir) {
+  if (environment.DRIFT_OUTCOME === undefined || environment.DRIFT_OUTCOME === 'success') return []
+  const reason = driftFailure(runDir, environment) ?? `cache check: ${String(environment.DRIFT_OUTCOME)}`
+  return [{ id: 'cache drift', status: 'failed', reason, fault: false }]
+}
+
+/** Build gate entries and ledger availability for the mutation-nightly issue. */
+function mutationIssueData({ environment, home }) {
+  const runDir = issueRunDirOf(environment, home)
+  const shards = shardCountOf(environment)
+  const hasRunDir = existsSync(runDir)
+  let statuses = []
+  if (hasRunDir) {
+    try {
+      statuses = shardStatuses({ runDir, shards })
+    } catch {
+      statuses = []
     }
-    return 0
   }
-  if (existing === '') {
-    console.log('no open mutation-nightly issue')
-    return 0
-  }
-  const body = `Mutation nightly is green again on \`${String(environment.GITHUB_SHA ?? '')}\`.\n\nRun: ${String(environment.RUN_URL ?? '')}\nClosing; the next failure opens a new issue so an open issue always means the nightly is not green.`
-  runGh(['issue', 'comment', existing, '--body', body], environment)
-  runGh(['issue', 'close', existing, '--reason', 'completed'], environment)
-  return 0
+  const gates = [
+    ...shardGateEntries(statuses, shards),
+    ...jobGateEntries(environment, statuses),
+    ...floorGateEntries(environment, runDir, workspaceOf(environment)),
+    ...driftGateEntries(environment, runDir),
+  ]
+  const ledgerStatus = hasRunDir
+    ? { state: 'ok' }
+    : { state: 'missing', reason: `run drop ${runDir} is missing` }
+  const merged = readJsonOrNull(join(runDir, 'merged.json'))
+  const startedAt = typeof merged?.startedAt === 'string' ? merged.startedAt : ''
+  return { gates, ledgerStatus, startedAt }
+}
+
+/** Open/update or close the mutation-nightly issue through the shared template. */
+export function issueCommand({ environment = process.env, home = homeOf(environment), log } = {}) {
+  const data = mutationIssueData({ environment, home })
+  return reportNightly({
+    options: { label: 'mutation-nightly', title: 'mutation-nightly: main is red', workflow: 'mutation-nightly' },
+    env: environment,
+    workflow: 'mutation-nightly',
+    labels: COLLECT_STEP_LABELS,
+    ignoredSteps: ISSUE_IGNORED_STEPS,
+    gates: data.gates,
+    ledgerStatus: data.ledgerStatus,
+    startedAt: data.startedAt,
+    extraInfrastructure: environment.PLAN_RESULT !== undefined && environment.PLAN_RESULT !== 'success',
+    log,
+  })
 }
 
 /** Fail the run when the composed failure marker is non-empty. */

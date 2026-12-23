@@ -49,15 +49,20 @@ export function requireNightlyGreen({ jobStatus = '', heavyOutcome = '' } = {}) 
   throw new Error('the nightly heavy workflow failed on main; see the heavy-nightly issue and the run log')
 }
 
+/** Read the gate ledger directory path and its JSON file names, or null when absent. */
+function gateLedgerNames(cwd) {
+  const directory = join(cwd, '.dsh-cowork', 'gates')
+  try {
+    return { directory, names: readdirSync(directory).filter((name) => name.endsWith('.json')).sort() }
+  } catch {
+    return { directory, names: null }
+  }
+}
+
 /** The newest gate ledger with mode `nightly`, or null. */
 export function latestNightlyLedger(cwd = process.cwd()) {
-  const directory = join(cwd, '.dsh-cowork', 'gates')
-  let names
-  try {
-    names = readdirSync(directory).filter((name) => name.endsWith('.json')).sort()
-  } catch {
-    return null
-  }
+  const { directory, names } = gateLedgerNames(cwd)
+  if (names === null) return null
   for (const name of [...names].reverse()) {
     try {
       const ledger = JSON.parse(readFileSync(join(directory, name), 'utf8'))
@@ -90,10 +95,39 @@ export function writeNightlySummary({ environment = process.env, cwd = environme
   return writeJobSummary(document, { environment })
 }
 
-/** The nightly ledger of the Actions workspace, when the step set one. */
+/**
+ * Read the newest nightly ledger and report whether usable data exists.
+ *
+ * A missing or unparseable ledger still produces a diagnostic issue, so the
+ * reporter needs the reason rather than only a null ledger.
+ */
+function nightlyLedgerReport(cwd) {
+  const { directory, names } = gateLedgerNames(cwd)
+  if (names === null) {
+    return { ledger: null, ledgerStatus: { state: 'missing', reason: `no gate ledger directory at ${directory}` } }
+  }
+  let invalid = null
+  for (const name of [...names].reverse()) {
+    try {
+      const ledger = JSON.parse(readFileSync(join(directory, name), 'utf8'))
+      if (ledger !== null && typeof ledger === 'object' && ledger.mode === 'nightly') {
+        return { ledger, ledgerStatus: { state: 'ok' } }
+      }
+    } catch {
+      invalid ??= name
+    }
+  }
+  if (invalid !== null) {
+    return { ledger: null, ledgerStatus: { state: 'invalid', reason: `${join(directory, invalid)} is not valid JSON` } }
+  }
+  return { ledger: null, ledgerStatus: { state: 'missing', reason: `no nightly ledger under ${directory}` } }
+}
+
+/** The nightly ledger data of the Actions workspace, when the step set one. */
 function nightlyLedgerForIssue(environment) {
   const workspace = String(environment.GITHUB_WORKSPACE ?? '').trim()
-  return workspace === '' ? null : latestNightlyLedger(workspace)
+  if (workspace === '') return { ledger: null, ledgerStatus: { state: 'missing', reason: 'GITHUB_WORKSPACE is not set' } }
+  return nightlyLedgerReport(workspace)
 }
 
 const COMMAND_HANDLERS = Object.freeze({
@@ -101,11 +135,15 @@ const COMMAND_HANDLERS = Object.freeze({
   'verify-node': ({ cwd }) => verifyNodeVersion({ cwd }),
   'configure-npm-cache': ({ environment, cwd, spawn }) => configureNpmCache({ cwd, env: environment, spawn }),
   'configure-git': ({ environment, cwd, spawn }) => configureGitDefaults({ cwd, env: environment, spawn }),
-  'report-issue': ({ argv, environment }) => reportNightly({
-    options: parseIssueArgs(argv.slice(1)),
-    env: environment,
-    ledger: nightlyLedgerForIssue(environment),
-  }),
+  'report-issue': ({ argv, environment }) => {
+    const { ledger, ledgerStatus } = nightlyLedgerForIssue(environment)
+    return reportNightly({
+      options: parseIssueArgs(argv.slice(1)),
+      env: environment,
+      ledger,
+      ledgerStatus,
+    })
+  },
   'fail-if-failed': ({ environment }) => requireNightlyGreen({ jobStatus: environment.JOB_STATUS, heavyOutcome: environment.HEAVY_OUTCOME }),
   'write-summary': ({ environment }) => writeNightlySummary({ environment }),
 })

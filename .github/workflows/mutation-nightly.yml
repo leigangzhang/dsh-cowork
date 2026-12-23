@@ -222,7 +222,7 @@ jobs:
               let steps = {}
               try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
               const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
-              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
               if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
               if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `shards_runs_on=${process.env.SHARDS_RUNS_ON}\n`)
             '
@@ -360,7 +360,7 @@ jobs:
               let steps = {}
               try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
               const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
-              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
               if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
             '
           fi
@@ -543,7 +543,7 @@ jobs:
               let steps = {}
               try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
               const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
-              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
               const document = `${lines.join("\n")}\n`
               if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, document)
               if (process.env.RUNNER_TEMP) {
@@ -562,7 +562,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          JOB_STATUS: ${{ job.status }}
+          HEAD_SHA: ${{ github.sha }}
+          TRIGGER: ${{ github.event_name }}
+          RUN_DIR: ${{ steps.paths.outputs.run_dir }}
+          MERGE_EXIT: ${{ steps.merge.outputs.exit_code }}
+          FLOORS_OUTCOME: ${{ steps.floors.outcome }}
+          DRIFT_OUTCOME: ${{ steps.drift.outcome }}
+          SHARD_RESULT: ${{ needs.shards.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/mutation-nightly.mjs
@@ -572,21 +579,15 @@ jobs:
             echo "::warning::the mutation-nightly helper is missing from the workspace; opening the issue through the bootstrap fallback"
             node --input-type=module -e '
               import { spawnSync } from "node:child_process"
-              import { existsSync, readFileSync } from "node:fs"
-              import { join } from "node:path"
-              const labels = { bootstrap: "Checkout run scripts", paths: "Prepare run paths", stage: "Prepare run worktree", peer: "Prepare peer worktree", copy: "Checkout staged worktree", node: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", deadline: "Prepare night deadline", sync: "Prepare peer cache", snapshot: "Prepare cache snapshot", plan: "Prepare shard plan", deliver: "Prepare peer plan", run: "Run mutation lane", require: "Require shard ledger", collect: "Download shard ledgers", report: "Prepare shard status", merge: "Prepare merged ledger", floors: "Require mutation floors", drift: "Require cache match", publish: "Upload mutation baseline", summarize: "Prepare job summary", summary: "Prepare job summary", issue: "Prepare nightly issue", fail: "Require nightly success" }
+              const labels = { bootstrap: "Checkout run scripts", paths: "Prepare run paths", stage: "Prepare run worktree", copy: "Checkout staged worktree", node: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", deadline: "Prepare night deadline", snapshot: "Prepare cache snapshot", plan: "Prepare shard plan", collect: "Download shard ledgers", report: "Prepare shard status", merge: "Prepare merged ledger", floors: "Require mutation floors", drift: "Require cache match", publish: "Upload mutation baseline" }
+              const ignored = new Set(["sync", "summary", "issue", "fail"])
               let steps = {}
               try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
-              const failuresPath = join(process.env.RUNNER_TEMP || "", "nightly-failures.txt")
-              const firstFailure = existsSync(failuresPath) ? (readFileSync(failuresPath, "utf8").split("\n").find((line) => line.trim() !== "") || "") : ""
-              const fallbackFailure = failed.length > 0 ? failed[0].replace(/^- /, "").replace(/ \([^)]*\)$/, "") : "bootstrap: the run scripts were not staged in the workspace"
-              const titleLine = `mutation-nightly: ${firstFailure || fallbackFailure}`
-              const title = titleLine.length > 200 ? `${titleLine.slice(0, 199)}…` : titleLine
-              const summaryPath = join(process.env.RUNNER_TEMP || "", "nightly-summary.md")
-              const body = existsSync(summaryPath)
-                ? readFileSync(summaryPath, "utf8")
-                : [`# Mutation nightly failed`, "", "Failed step(s):", ...(failed.length > 0 ? failed : [`- ${fallbackFailure}`]), "", `Run: ${process.env.RUN_URL || "unknown"}`, ""].join("\n")
+              const failures = Object.keys(labels)
+                .filter((id) => !ignored.has(id) && steps[id]?.outcome && !["success", "skipped"].includes(steps[id].outcome))
+                .map((id) => `- ${labels[id]} (${steps[id].outcome})`)
+              if (failures.length === 0) process.exit(0)
+              const body = ["## mutation-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "", "### Failed steps", ...failures].join("\n") + "\n"
               const gh = (args) => {
                 const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
                 if (result.error) throw result.error
@@ -595,8 +596,8 @@ jobs:
               }
               const existing = gh(["issue", "list", "--label", "mutation-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
               spawnSync("gh", ["label", "create", "mutation-nightly", "--force", "--description", "Mutation nightly did not finish green"], { encoding: "utf8", env: process.env })
-              if (existing) gh(["issue", "comment", existing, "--body", body])
-              else gh(["issue", "create", "--title", title, "--body", body, "--label", "mutation-nightly"])
+              if (existing) { gh(["issue", "edit", existing, "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
+              else gh(["issue", "create", "--title", "mutation-nightly: main is red", "--body", body, "--label", "mutation-nightly"])
             '
           fi
 
