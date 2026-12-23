@@ -1193,8 +1193,9 @@ function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
   })
 }
 
-async function main() {
-  const { values } = parseArgs({
+/** Parse the E2E lane CLI flags. */
+function parseE2eOptions() {
+  return parseArgs({
     options: {
       scenario: { type: 'string', multiple: true },
       mode: { type: 'string', default: 'keyless' },
@@ -1206,7 +1207,17 @@ async function main() {
       help: { type: 'boolean', default: false },
     },
     strict: true,
-  })
+  }).values
+}
+
+/** Stop the started host and scripted model. */
+async function stopE2eResources({ host, model }) {
+  if (host !== null) await host.stop()
+  if (model !== null) await model.close()
+}
+
+async function main() {
+  const values = parseE2eOptions()
   if (values.help) {
     console.log('usage: node scripts/evidence/e2e.mjs [--mode keyless|live|bash] [--scenario <id>]... [--fault <id>] [--out <path>] [--keep] [--list] [--allow-untested-host]')
     return
@@ -1242,10 +1253,7 @@ async function main() {
   let host = null
   let artifact = null
   let runDir = null
-  const uninstall = installSignalCleanup(async () => {
-    if (host !== null) await host.stop()
-    if (model !== null) await model.close()
-  })
+  const uninstall = installSignalCleanup(() => stopE2eResources({ host, model }))
 
   try {
     model = hasLive ? liveModelStub() : await startScriptedModel()
@@ -1290,8 +1298,7 @@ async function main() {
     }
   } finally {
     uninstall()
-    if (host !== null) await host.stop()
-    if (model !== null) await model.close()
+    await stopE2eResources({ host, model })
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

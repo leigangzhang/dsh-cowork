@@ -455,6 +455,13 @@ function prepareRun(options) {
   return ctx
 }
 
+/** Resolve fail-fast and timeout kill grace bounds. */
+function resolveGraceOptions(options) {
+  const killGraceMs = options.killGraceMs ?? KILL_GRACE_MS
+  const timeoutKillGraceMs = options.timeoutKillGraceMs ?? options.killGraceMs ?? TIMEOUT_KILL_GRACE_MS
+  return { killGraceMs, timeoutKillGraceMs }
+}
+
 /** Resolve the run's scalar options, applying defaults and validating `max`. */
 function resolveRunOptions(options, mode) {
   const schedule = resolveSchedulerOptions(options, mode)
@@ -466,8 +473,7 @@ function resolveRunOptions(options, mode) {
     runId: options.runId ?? createRunId(),
     ledgerDir: options.ledgerDir ?? join(schedule.cwd, ...LEDGER_HOME),
     lockWaitSeconds: options.lockWaitSeconds ?? DEFAULT_LOCK_WAIT_SECONDS,
-    killGraceMs: options.killGraceMs ?? KILL_GRACE_MS,
-    timeoutKillGraceMs: options.timeoutKillGraceMs ?? options.killGraceMs ?? TIMEOUT_KILL_GRACE_MS,
+    ...resolveGraceOptions(options),
     argv: options.argv ?? [],
   }
 }
