@@ -678,7 +678,7 @@ test('projectIdFor prefers a normalized origin remote and hashes the path otherw
         env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
       })
 
-    await git(['init'])
+    await git(['init', '-q', '-b', 'main'])
     // No remote yet: the id is the truncated hash of the real path.
     const expected = createHash('sha256').update(await realpath(repoPath)).digest('hex').slice(0, 12)
     assert.equal(await projectIdFor(repoPath), expected)

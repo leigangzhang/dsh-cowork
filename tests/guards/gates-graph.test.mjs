@@ -9,11 +9,14 @@ import {
   GRAPH,
   HEAVY_JOB_RESERVE_MS,
   HEAVY_JOB_TIMEOUT_MS,
+  HOST_FLOOR_COVERING_GATE,
   HOST_MATRIX_GATES,
   HOST_ROLES,
   MODES,
   MUTATION_GATES_ENABLED,
   MUTATION_MODE_GATES,
+  NIGHTLY_JOB_RESERVE_MS,
+  NIGHTLY_JOB_TIMEOUT_MS,
   RELEASE_LANES,
   RESOURCES,
   STANDALONE_GATES,
@@ -185,13 +188,28 @@ test('every heavy gate declares a bounded timeout within the heavy job budget', 
   assert.ok(totalMs < budgetMs, `heavy timeouts plus cleanup total ${String(totalMs)}ms must stay below the ${String(budgetMs)}ms job budget`)
 })
 
-test('every nightly gate declares a bounded timeout', () => {
+test('every nightly gate declares a bounded timeout within the nightly job budget', () => {
   const byId = new Map(GATES.map((gate) => [gate.id, gate]))
   for (const id of MODES.nightly) {
     const gate = byId.get(id)
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `nightly gate ${id} has no timeoutMs`)
   }
   assert.equal(byId.get('typescript-check').timeoutMs, 90_000)
+  assert.equal(byId.get('unit-coverage').timeoutMs, 240_000)
+  assert.equal(byId.get('visual').timeoutMs, 90_000)
+  assert.equal(byId.get('host-smoke-floor').timeoutMs, 120_000)
+  assert.equal(byId.get('e2e-floor').timeoutMs, 240_000)
+  const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
+  const budgetMs = NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS
+  for (const id of MODES.nightly) {
+    const gate = byId.get(id)
+    assert.ok(
+      gate.timeoutMs + cleanupMs < budgetMs,
+      `nightly gate ${id} timeout ${String(gate.timeoutMs)}ms plus cleanup ${String(cleanupMs)}ms must stay below the ${String(budgetMs)}ms job budget`,
+    )
+  }
+  const totalMs = MODES.nightly.reduce((sum, id) => sum + byId.get(id).timeoutMs + cleanupMs, 0)
+  assert.ok(totalMs < budgetMs, `nightly timeouts plus cleanup total ${String(totalMs)}ms must stay below the ${String(budgetMs)}ms job budget`)
 })
 
 /**
@@ -434,6 +452,66 @@ test('MODES declares the seven aggregates and follows the mutation switch', () =
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
 })
 
+test('nightly schedules visual after browser with the same build dependency as heavy', () => {
+  function assertNightlyVisual(mode) {
+    assert.ok(mode.includes('visual'), 'nightly must schedule visual')
+    assert.ok(mode.indexOf('visual') > mode.indexOf('browser'), 'nightly places visual after browser')
+    assert.ok(mode.indexOf('visual') < mode.indexOf('layered'), 'nightly places visual before layered')
+  }
+  assertNightlyVisual(MODES.nightly)
+  assert.equal(MODES.nightly.indexOf('visual'), MODES.nightly.indexOf('browser') + 1, 'nightly places visual beside browser like heavy')
+  assert.equal(MODES.heavy.indexOf('visual'), MODES.heavy.indexOf('browser') + 1, 'heavy keeps visual beside browser')
+  assert.deepEqual(GATES.find((gate) => gate.id === 'visual').needs, ['build'], 'visual still depends on build')
+  assert.throws(
+    () => assertNightlyVisual(MODES.nightly.filter((id) => id !== 'visual')),
+    /nightly must schedule visual/u,
+    'dropping visual from nightly must turn the guard red',
+  )
+})
+
+test('nightly runs unit-coverage in the aggregate, omits coverage-gaps, and keeps the dependency order', () => {
+  function assertNightlyCoverage(mode, gates) {
+    const byId = new Map(gates.map((gate) => [gate.id, gate]))
+    assert.ok(mode.includes('unit-coverage'), 'nightly must schedule unit-coverage')
+    assert.ok(!mode.includes('coverage-gaps'), 'nightly must not schedule coverage-gaps')
+    assert.ok(byId.get('unit-coverage').needs.includes('build'), 'unit-coverage must depend on build')
+    assert.ok(byId.get('layered').needs.includes('unit-coverage'), 'layered must depend on unit-coverage')
+    assert.ok(mode.indexOf('build') < mode.indexOf('unit-coverage'), 'nightly places build before unit-coverage')
+    assert.ok(mode.indexOf('unit-coverage') < mode.indexOf('layered'), 'nightly places unit-coverage before layered')
+  }
+  assertNightlyCoverage(MODES.nightly, GATES)
+  assert.ok(MODES.heavy.includes('coverage-gaps'), 'PR heavy keeps coverage-gaps')
+  assert.ok(!MODES.heavy.includes('unit-coverage'), 'PR heavy keeps reusing the CI unit artifact instead of scheduling unit-coverage')
+  assert.throws(
+    () => assertNightlyCoverage(MODES.nightly.filter((id) => id !== 'unit-coverage'), GATES),
+    /nightly must schedule unit-coverage/u,
+    'dropping unit-coverage from nightly must turn the guard red',
+  )
+  assert.throws(
+    () => assertNightlyCoverage([...MODES.nightly, 'coverage-gaps'], GATES),
+    /nightly must not schedule coverage-gaps/u,
+    'adding coverage-gaps back to nightly must turn the guard red',
+  )
+  const withoutBuildDependency = GATES.map((gate) => (gate.id === 'unit-coverage' ? { ...gate, needs: [] } : gate))
+  assert.throws(
+    () => assertNightlyCoverage(MODES.nightly, withoutBuildDependency),
+    /unit-coverage must depend on build/u,
+    'a unit-coverage gate without its build dependency must turn the guard red',
+  )
+  const withoutLayeredDependency = GATES.map((gate) => (gate.id === 'layered' ? { ...gate, needs: ['browser'] } : gate))
+  assert.throws(
+    () => assertNightlyCoverage(MODES.nightly, withoutLayeredDependency),
+    /layered must depend on unit-coverage/u,
+    'a layered gate without unit-coverage must turn the guard red',
+  )
+  const outOfOrder = ['unit-coverage', ...MODES.nightly.filter((id) => id !== 'unit-coverage')]
+  assert.throws(
+    () => assertNightlyCoverage(outOfOrder, GATES),
+    /nightly places build before unit-coverage/u,
+    'placing unit-coverage before build must turn the guard red',
+  )
+})
+
 test('the mutation switch schedules its gate in the on build and none in the off build', () => {
   const off = buildModes(false)
   const on = buildModes(true)
@@ -493,6 +571,34 @@ test('the host matrix declares one gate family per role', () => {
     gates: GRAPH.gates.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
   }
   assert.throws(() => validateGraph(mutated), /gate "e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
+})
+
+test('floor host gates pair with and wait for their latest gate', () => {
+  function assertFloorPairs(gates) {
+    const byId = new Map(gates.map((gate) => [gate.id, gate]))
+    assert.deepEqual(Object.keys(HOST_FLOOR_COVERING_GATE), [...HOST_MATRIX_GATES.floor])
+    assert.deepEqual(Object.values(HOST_FLOOR_COVERING_GATE), [...HOST_MATRIX_GATES.latest])
+    for (const [floorId, latestId] of Object.entries(HOST_FLOOR_COVERING_GATE)) {
+      const floor = byId.get(floorId)
+      const latest = byId.get(latestId)
+      assert.equal(floor.hostRole, 'floor', `${floorId} must declare the floor role`)
+      assert.equal(latest.hostRole, 'latest', `${latestId} must declare the latest role`)
+      assert.ok(floor.after.includes(latestId), `${floorId} must wait for ${latestId} to settle`)
+    }
+  }
+  assertFloorPairs(GATES)
+  const withoutAfter = GATES.map((gate) => (gate.id === 'host-smoke-floor' ? { ...gate, after: [] } : gate))
+  assert.throws(
+    () => assertFloorPairs(withoutAfter),
+    /host-smoke-floor must wait for host-smoke/u,
+    'dropping the latest ordering dependency must turn the guard red',
+  )
+  const swapped = GATES.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, after: ['host-smoke'] } : gate))
+  assert.throws(
+    () => assertFloorPairs(swapped),
+    /e2e-floor must wait for e2e/u,
+    'pointing a floor gate at the wrong latest gate must turn the guard red',
+  )
 })
 
 test('RESOURCES starts host and live at one, and release lanes cover every blocking lane', () => {

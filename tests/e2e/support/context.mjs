@@ -144,9 +144,10 @@ function addSessionUsage(total, values) {
  * @param {object} input.model `startScriptedModel` result.
  * @param {string | null} [input.faultId] Active negative-control fault id.
  * @param {object | null} [input.fault] Active fault descriptor from `tests/e2e/support/faults.mjs`.
+ * @param {object | null} [input.budget] Optional live budget proxy handle.
  * @returns {object} Helpers used by scenario modules.
  */
-export function createScenarioContext({ scenarioId, fixture, client, host, model, faultId = null, fault = null }) {
+export function createScenarioContext({ scenarioId, fixture, client, host, model, faultId = null, fault = null, budget = null }) {
   const checks = []
   const turns = createTurnLedger()
   const notes = {}
@@ -224,7 +225,12 @@ export function createScenarioContext({ scenarioId, fixture, client, host, model
      * are skipped, while independent turns keep running.
      */
     turn(name, options, operation) {
-      return turns.run(name, options, operation)
+      return turns.run(name, options, async () => {
+        budget?.assertWithin()
+        const value = await operation()
+        budget?.assertWithin()
+        return value
+      })
     },
 
     /** The active fault id, or null during a normal run. */

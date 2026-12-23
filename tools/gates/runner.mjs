@@ -52,6 +52,7 @@ import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
 import { defaultFailFast } from './graph.mjs'
+import { commandResultRow, reuseHostFloorGates } from './host-floor.mjs'
 import { readJobFragments, renderGatesSummary, renderStaticSummary, renderUnitFragments, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
 import {
   budgetReportPath,
@@ -599,6 +600,12 @@ async function runGateLoop(ctx) {
       settleBlocked(ctx)
       prepareReadyGates(ctx)
       markReady(ctx)
+      reuseHostFloorGates(ctx, {
+        ready: (gate) => needsSatisfied(ctx, gate) && afterSettled(ctx, gate),
+        participates: (id) => participates(ctx, id),
+        now: nowIso,
+        flushCommands: writeCommandResults,
+      })
       reuseReadyGates(ctx)
       startReadyGates(ctx)
       assertSchedulingProgress({ pendingCount: ctx.pending.length, runningCount: ctx.running.size, acquiring: ctx.lock.acquiring !== null })
@@ -1209,11 +1216,12 @@ function writeCommandResults(ctx) {
   mkdirSync(dirname(ctx.commandsPath), { recursive: true })
   const rows = ctx.modeGateIds
     .filter((id) => ctx.commandResults.has(id))
-    .map((id) => JSON.stringify({
-      name: id,
+    .map((id) => JSON.stringify(commandResultRow({
+      id,
       exitCode: ctx.commandResults.get(id),
       signal: ctx.commandSignals.get(id) ?? null,
-    }))
+      record: ctx.records.get(id),
+    })))
   writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
 }
 

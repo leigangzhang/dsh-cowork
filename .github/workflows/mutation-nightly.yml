@@ -1,36 +1,33 @@
+# Two-machine nightly mutation sweep (PLAN-V0.6 M7, design record §5.2):
+# `plan` prepares the run worktree at the run sha from mac-mini's local
+# checkout, stages it on macbook over the LAN, syncs the two caches, snapshots
+# the pre-run cache index, builds the shard plan, and delivers it. `shards` runs
+# one cold slice per matrix job on whichever `mutation` runner is free; each
+# slice copies the staged worktree, takes the machine-wide heavy lock through
+# `npm run test:mutation`, writes verdicts to the local cache, and drops its
+# ledger for `collect`. `collect` (mac-mini, always) syncs both caches, merges
+# the shard ledgers, checks the merged ledger against the pre-run cache index,
+# pushes the cache to orphan branch `baseline/mutation`, and opens or closes one
+# `mutation-nightly` issue. `merge` enforces the per-file floors.
+#
+# Triggers: schedule (cron `5 10 * * *`, 02:05 PST / 03:05 PDT) and
+# workflow_dispatch (inputs peer_host, repo_path). Only these triggers run
+# self-hosted code; the schedule resolves once this file is on the default
+# branch.
+#
+# Variables: HEAVY_REPO_PATH (mac-mini local checkout; repo_path overrides),
+# PEER_HOST (default macbook; peer_host overrides), SHARDS=6.
+# Secret: github.token for the peer push and issue API; collect is the only job
+# with contents: write.
+#
+# Jobs never fetch the repository from GitHub and no step uses `uses:`: the LAN
+# link moves tens of MB/s while both machines reach GitHub at single-digit KB/s,
+# so plan reads the local checkout, stages the worktree on macbook, and each job
+# copies it from that machine-local stage. One absolute deadline (the next local
+# 05:45, fixed by plan) stops every slice; a slow night leaves a partial ledger
+# and a filed issue instead of running into the morning.
 name: Mutation Nightly
 
-# Two-machine nightly mutation sweep (PLAN-V0.6 M7, design record §5.2).
-#
-# `plan` (mac-mini) prepares the run worktree at the run sha from the local
-# checkout, stages it on macbook over the LAN, then syncs the two caches,
-# snapshots the pre-run cache index, builds the shard plan, and hands the plan
-# to both machines. `shards` runs one cold slice per matrix job on whichever
-# `mutation` runner is free; each slice copies the staged worktree, takes the
-# machine-wide heavy lock through `npm run test:mutation`, writes verdicts to
-# the local cache, and drops its ledger for `collect`. `collect` (mac-mini,
-# always) syncs both caches, merges the shard ledgers, checks the merged ledger
-# against the pre-run cache index, pushes the cache to the orphan branch
-# `baseline/mutation`, and opens or closes one `mutation-nightly` issue. The
-# per-file floors are enforced by `merge`, which is where the old
-# `mutation-full` gate judgment now lives.
-#
-# Only `schedule` and `workflow_dispatch` trigger this workflow: a pull request
-# never runs self-hosted code. The schedule takes effect once this file is on
-# the default branch; before that it cannot be dispatched either (GitHub only
-# resolves workflows that exist on the default branch).
-#
-# Cron `5 10 * * *` is 02:05 PST / 03:05 PDT. The window the user reserved for
-# the two machines is 02:00–06:00 local, and one absolute deadline (the next
-# local 05:45, fixed by `plan`) stops every slice; a slow night leaves a partial
-# ledger and a filed issue instead of running into the morning.
-#
-# The jobs never fetch the repository from GitHub, and no step uses `uses:`.
-# Both machines reach GitHub at single-digit KB/s while their LAN link moves
-# tens of MB/s, so `plan` reads the local checkout on mac-mini (the heavy
-# workflow's `repo_path` convention), then rsyncs the worktree to macbook; each
-# job copies it from that machine-local stage. The heavy runner's action-archive
-# download is the other documented slow step (docs/heavy-run.md).
 on:
   schedule:
     - cron: '5 10 * * *'
@@ -41,9 +38,9 @@ on:
         required: false
         default: macbook
       repo_path:
-        description: Local checkout on mac-mini that owns the run commit
+        description: Local checkout on mac-mini that owns the run commit (defaults to vars.HEAVY_REPO_PATH)
         required: false
-        default: /Users/ray/Workspace/dsh-cowork
+        default: ''
 
 permissions:
   contents: read
@@ -55,14 +52,18 @@ concurrency:
 env:
   npm_config_registry: https://registry.npmjs.org
   PEER_HOST: ${{ inputs.peer_host || 'macbook' }}
-  LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}
+  LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}
   # 6 slices: two machines, three rounds each; one machine alone still fits the
   # window because a round is roughly the full sweep divided by six.
   SHARDS: '6'
 
 jobs:
+  # Prepares the run worktree from mac-mini's local checkout, stages it on the
+  # peer, syncs both caches, and builds and delivers one shard plan. The cache
+  # hub stays on mac-mini so every shard reads one plan and collect has a single
+  # writer for baseline/mutation.
   plan:
-    name: plan
+    name: Plan the mutation shards
     # mac-mini carries both the `heavy` and `mutation` labels; `mutation` alone
     # would also match macbook. The plan and collect jobs own the cache hub, the
     # peer staging, and the orphan-branch push, so they stay on mac-mini.
@@ -75,170 +76,168 @@ jobs:
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     outputs:
       deadline: ${{ steps.deadline.outputs.deadline }}
+      peer_plan: ${{ steps.deliver.outcome }}
+      shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}
     steps:
-      - name: Resolve the run paths
-        id: paths
+      # Inline bootstrap exception: this workflow does not use actions/checkout,
+      # so before any repository script runs, copy the run commit's scripts from
+      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # are validated here before they reach git or ssh.
+      - name: Checkout run scripts
+        id: bootstrap
         run: |
           set -euo pipefail
-          run_dir="$HOME/.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
-          mkdir -p "$run_dir"
-          echo "run_dir=$run_dir" >> "$GITHUB_OUTPUT"
-          # Per-run drops hold ledgers and metadata; 30 days are enough to audit
-          # a night and keep the cache directory from growing without bound.
-          find "$(dirname "$run_dir")" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
+          for value in "${PEER_HOST:-}" "${LOCAL_REPO:-}"; do
+            case "$value" in
+              -*) echo "::error::workflow_dispatch inputs must not start with '-'"; exit 1 ;;
+            esac
+            case "$value" in
+              *[[:cntrl:]]*) echo "::error::workflow_dispatch inputs must not contain control characters"; exit 1 ;;
+            esac
+          done
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          source=""
+          fetch_error=""
+          for candidate in "$stage" "${LOCAL_REPO:-}"; do
+            [ -n "$candidate" ] || continue
+            [ -d "$candidate/.git" ] || continue
+            if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              if ! fetch_output="$(git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+                fetch_error="$(printf '%s\n' "$fetch_output" | tail -n 1)"
+              fi
+            fi
+            if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              source="$candidate"
+              break
+            fi
+          done
+          if [ -z "$source" ]; then
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
+            exit 1
+          fi
+          workspace="${GITHUB_WORKSPACE:-$PWD}"
+          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+
+      - name: Prepare run paths
+        id: paths
+        run: node scripts/ci/mutation-nightly.mjs resolve-paths --prune
 
       # The run worktree comes from the local checkout, not from GitHub: a
       # shallow fetch of this repository measured single-digit KB/s on both
       # machines, while the LAN link between them moves tens of MB/s. The fetch
       # is skipped when the commit is already there, which is the normal case
       # for a scheduled run whose commit the checkout already has.
-      - name: Stage the run worktree from the local checkout
+      - name: Prepare run worktree
         id: stage
-        run: |
-          set -euo pipefail
-          stage="$HOME/.cache/dsh-cowork/mutation/repo"
-          git -C "$LOCAL_REPO" rev-parse --git-dir >/dev/null 2>&1 || {
-            echo "::error::no local checkout at $LOCAL_REPO"
-            exit 1
-          }
-          if ! git -C "$LOCAL_REPO" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
-            git -C "$LOCAL_REPO" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
-          fi
-          git -C "$LOCAL_REPO" cat-file -e "$GITHUB_SHA^{commit}" || {
-            echo "::error::$GITHUB_SHA is not in $LOCAL_REPO after the fetch"
-            exit 1
-          }
-          if [ ! -d "$stage/.git" ]; then
-            mkdir -p "$(dirname "$stage")"
-            git clone --no-hardlinks --quiet "$LOCAL_REPO" "$stage"
-          fi
-          git -C "$stage" fetch --no-tags "$LOCAL_REPO" '+refs/remotes/origin/*:refs/remotes/origin/*' 2>/dev/null || true
-          git -C "$stage" checkout --quiet --force --detach "$GITHUB_SHA"
-          git -C "$stage" clean -ffdxq -e node_modules -e .dsh-cowork
-          test "$(git -C "$stage" rev-parse HEAD)" = "$GITHUB_SHA" || {
-            echo "::error::the staged worktree is not at $GITHUB_SHA"
-            exit 1
-          }
+        run: node scripts/ci/mutation-nightly.mjs stage-worktree
 
       # macbook has no usable GitHub link, so the worktree arrives over the same
       # LAN channel as the cache and the shard plan.
-      - name: Stage the worktree on the peer
+      - name: Prepare peer worktree
         id: peer
         continue-on-error: true
-        run: |
-          set -euo pipefail
-          stage="$HOME/.cache/dsh-cowork/mutation/repo"
-          ssh "$PEER_HOST" 'mkdir -p .cache/dsh-cowork/mutation'
-          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" \
-            "$PEER_HOST:.cache/dsh-cowork/mutation/repo/"
-          # The per-run drops live on both machines; prune the peer's copies on
-          # the same 30-day window plan uses for its own.
-          ssh "$PEER_HOST" 'find .cache/dsh-cowork/mutation/nightly -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true'
+        run: node scripts/ci/mutation-nightly.mjs stage-peer
 
-      - name: Copy the worktree into this job
-        run: |
-          set -euo pipefail
-          stage="$HOME/.cache/dsh-cowork/mutation/repo"
-          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" "$GITHUB_WORKSPACE/"
-          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA" || {
-            echo "::error::the copied worktree is not at $GITHUB_SHA"
-            exit 1
-          }
+      # Reads the machine-local stage created above and rejects a HEAD that is
+      # not the run commit.
+      - name: Checkout staged worktree
+        id: copy
+        run: node scripts/ci/mutation-nightly.mjs copy-worktree --role plan
 
-      - name: Verify the runner Node version
-        run: test "$(node --version)" = "v$(cat .node-version)"
+      # Runner PATH must resolve the same Node version as .node-version; drift
+      # fails here before install.
+      - name: Prepare Node version
+        id: node
+        run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      - name: Configure npm cache
-        run: |
-          cache_dir="$HOME/.cache/dsh-cowork/npm"
-          cache_limit_kb=2097152
-          mkdir -p "$cache_dir"
-          cache_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
-          if [ "$cache_kb" -gt "$cache_limit_kb" ]; then
-            echo "npm cache is ${cache_kb}KB; clearing it before install"
-            npm cache clean --force --cache "$cache_dir"
-          fi
-          echo "npm_config_cache=$cache_dir" >> "$GITHUB_ENV"
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
+        id: npm_cache
+        run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       # One deadline for the whole night, fixed when the plan runs: a scheduled
       # night stops every slice at the same local 05:45, even when a slice only
       # starts after that, while a manual daytime dispatch gets tomorrow's 05:45
       # so the verification run can complete.
-      - name: Resolve the night deadline
+      - name: Prepare night deadline
         id: deadline
-        run: |
-          set -euo pipefail
-          deadline="$(node --input-type=module -e '
-            const deadline = new Date()
-            deadline.setHours(5, 45, 0, 0)
-            if (deadline <= new Date()) deadline.setDate(deadline.getDate() + 1)
-            process.stdout.write(deadline.toISOString())
-          ')"
-          echo "deadline=$deadline" >> "$GITHUB_OUTPUT"
-          echo "night deadline: $deadline" >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/ci/mutation-nightly.mjs resolve-deadline
 
       # Both machines share one cache per night so the snapshot below is the
       # union a PR session would read, and macbook starts the night warm. An
       # offline peer is expected: the snapshot then covers mac-mini only.
-      - name: Sync the peer cache before the run
+      - name: Prepare pre-run peer cache
         id: sync
         continue-on-error: true
         run: npm run mutation:cache -- sync "$PEER_HOST"
 
-      - name: Snapshot the pre-run cache index
-        run: |
-          set -euo pipefail
-          node scripts/evidence/mutation-cache.mjs snapshot \
-            --out "${{ steps.paths.outputs.run_dir }}/snapshot.json"
+      # The pre-run cache index that the post-run drift check compares against.
+      - name: Prepare cache snapshot
+        id: snapshot
+        run: node scripts/evidence/mutation-cache.mjs snapshot --out "${{ steps.paths.outputs.run_dir }}/snapshot.json"
 
-      - name: Build the shard plan
-        run: |
-          set -euo pipefail
-          run_dir="${{ steps.paths.outputs.run_dir }}"
-          args=(plan --shards "$SHARDS" --out "$run_dir/plan.json")
-          # The previous merged ledger gives the LPT scheduler per-file
-          # durations; without it (first night) the plan weights by mutant count.
-          previous="$HOME/.cache/dsh-cowork/mutation/latest-ledger.json"
-          if [ -f "$previous" ]; then
-            args+=(--from "$previous")
-            echo "plan durations: $previous"
-          else
-            echo "plan durations: none yet; weighting by mutant count"
-          fi
-          npm run test:mutation -- "${args[@]}"
+      # Uses the previous merged ledger's per-file durations when present; a
+      # first night weights by mutant count.
+      - name: Prepare shard plan
+        id: plan
+        run: node scripts/ci/mutation-nightly.mjs build-plan
 
       # The plan is the one input every shard must see byte for byte. mac-mini
       # already has it; macbook receives it over the same SSH channel the cache
-      # sync uses. A peer that is offline here simply takes no shard tonight.
-      - name: Deliver the plan to the peer
+      # sync uses. The step verifies the remote copy hash so a silently
+      # truncated transfer cannot look like a delivered plan; a peer that is
+      # offline here makes the summary schedule every shard on mac-mini.
+      - name: Prepare peer plan
+        id: deliver
         continue-on-error: true
-        run: |
-          set -euo pipefail
-          ssh "$PEER_HOST" "mkdir -p .cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
-          scp -q "${{ steps.paths.outputs.run_dir }}/plan.json" \
-            "$PEER_HOST:.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID/plan.json"
+        run: node scripts/ci/mutation-nightly.mjs deliver-plan
 
-      - name: Summarize the plan
+      # Always writes the plan's unified summary and exports the shard
+      # placement; a tolerated peer failure degrades the summary and schedules
+      # every shard on mac-mini.
+      - name: Prepare job summary
+        id: summarize
         if: always()
+        env:
+          PEER_OUTCOME: ${{ steps.peer.outcome }}
+          SYNC_OUTCOME: ${{ steps.sync.outcome }}
+          DELIVER_OUTCOME: ${{ steps.deliver.outcome }}
+          DEADLINE: ${{ steps.deadline.outputs.deadline }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          {
-            echo "### Mutation nightly plan"
-            echo ""
-            echo "- head: \`$GITHUB_SHA\`"
-            echo "- run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- staged from: \`$LOCAL_REPO\`"
-            echo "- peer staging: \`${{ steps.peer.outcome }}\`"
-            echo "- peer cache sync: \`${{ steps.sync.outcome }}\`"
-            echo "- peer: \`$PEER_HOST\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          script=scripts/ci/mutation-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" summarize-plan
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded plan summary"
+            SUMMARY_TITLE='Plan the mutation shards' SHARDS_RUNS_ON='["self-hosted","mutation","heavy"]' node --input-type=module -e '
+              import { appendFileSync } from "node:fs"
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+              if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `shards_runs_on=${process.env.SHARDS_RUNS_ON}\n`)
+            '
+          fi
 
+  # Runs one cold matrix slice per job on whichever mutation runner is free;
+  # placement follows plan's peer probe, so an offline macbook leaves every
+  # shard on mac-mini (the only runner carrying the `heavy` label).
   shards:
-    name: shard ${{ matrix.shard }}/6
+    name: Run mutation shard ${{ matrix.shard }} of 6
     needs: plan
-    runs-on: [self-hosted, mutation]
+    # Both mutation machines share the stage and plan only after the plan job
+    # proves peer staging and plan delivery; otherwise every shard stays on
+    # mac-mini (the only runner with the `heavy` label).
+    runs-on: ${{ fromJSON(needs.plan.outputs.shards_runs_on) }}
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -250,36 +249,63 @@ jobs:
     steps:
       # The stage is machine-local: plan created it on mac-mini and rsynced it to
       # macbook before this job was scheduled.
-      - name: Copy the staged worktree into this job
+      # Inline bootstrap exception: this workflow does not use actions/checkout,
+      # so before any repository script runs, copy the run commit's scripts from
+      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # are validated here before they reach git or ssh.
+      - name: Checkout run scripts
+        id: bootstrap
         run: |
           set -euo pipefail
+          for value in "${PEER_HOST:-}" "${LOCAL_REPO:-}"; do
+            case "$value" in
+              -*) echo "::error::workflow_dispatch inputs must not start with '-'"; exit 1 ;;
+            esac
+            case "$value" in
+              *[[:cntrl:]]*) echo "::error::workflow_dispatch inputs must not contain control characters"; exit 1 ;;
+            esac
+          done
           stage="$HOME/.cache/dsh-cowork/mutation/repo"
-          test -d "$stage/.git" || {
-            echo "::error::the run worktree did not reach this machine ($stage)"
+          source=""
+          fetch_error=""
+          for candidate in "$stage" "${LOCAL_REPO:-}"; do
+            [ -n "$candidate" ] || continue
+            [ -d "$candidate/.git" ] || continue
+            if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              if ! fetch_output="$(git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+                fetch_error="$(printf '%s\n' "$fetch_output" | tail -n 1)"
+              fi
+            fi
+            if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              source="$candidate"
+              break
+            fi
+          done
+          if [ -z "$source" ]; then
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
             exit 1
-          }
-          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" "$GITHUB_WORKSPACE/"
-          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA" || {
-            echo "::error::the staged worktree is not at $GITHUB_SHA"
-            exit 1
-          }
-
-      - name: Verify the runner Node version
-        run: test "$(node --version)" = "v$(cat .node-version)"
-
-      - name: Configure npm cache
-        run: |
-          cache_dir="$HOME/.cache/dsh-cowork/npm"
-          cache_limit_kb=2097152
-          mkdir -p "$cache_dir"
-          cache_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
-          if [ "$cache_kb" -gt "$cache_limit_kb" ]; then
-            echo "npm cache is ${cache_kb}KB; clearing it before install"
-            npm cache clean --force --cache "$cache_dir"
           fi
-          echo "npm_config_cache=$cache_dir" >> "$GITHUB_ENV"
+          workspace="${GITHUB_WORKSPACE:-$PWD}"
+          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+
+      - name: Checkout staged worktree
+        id: copy
+        run: node scripts/ci/mutation-nightly.mjs copy-worktree --role shards
+
+      # Runner PATH must resolve the same Node version as .node-version; drift
+      # fails here before install.
+      - name: Prepare Node version
+        id: node
+        run: node scripts/ci/mutation-nightly.mjs verify-node
+
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
+        id: npm_cache
+        run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       # `npm run test:mutation` holds the machine-wide heavy lock, reads the
@@ -287,57 +313,63 @@ jobs:
       # writes a `complete: false` ledger with exit code 3 when the deadline
       # hits. Exit 0 and 3 both count as the shard doing its job; collect decides
       # from the ledger whether it can merge.
-      - name: Run the assigned shard cold
+      # Baseline tests create temporary repositories with an explicit
+      # `git init -q -b main`; they must not depend on the runner's global git
+      # config. The runner user's personal hooks or signing config must not
+      # decide their commits, same isolation the baseline publisher uses, so
+      # GIT_CONFIG_GLOBAL is cleared for the shard run.
+      - name: Run mutation lane
         id: run
         continue-on-error: true
-        run: |
-          set -uo pipefail
-          run_dir="$HOME/.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
-          mkdir -p "$run_dir"
-          plan="$run_dir/plan.json"
-          if [ ! -f "$plan" ]; then
-            echo "::error::the shard plan did not reach this runner ($plan)"
-            exit 1
-          fi
-          set +e
-          npm run test:mutation -- --shard "${{ matrix.shard }}/$SHARDS" \
-            --plan "$plan" --no-cache-read \
-            --deadline-at "${{ needs.plan.outputs.deadline }}" \
-            --json "$run_dir/shard-${{ matrix.shard }}.json"
-          code=$?
-          set -e
-          node --input-type=module -e '
-            import { writeFileSync } from "node:fs"
-            const [path, shard, code, deadline, head, runner] = process.argv.slice(1)
-            writeFileSync(path, JSON.stringify({
-              shard: Number(shard),
-              exitCode: Number(code),
-              deadline,
-              head,
-              runner,
-            }, null, 2) + "\n")
-          ' "$run_dir/meta-${{ matrix.shard }}.json" "${{ matrix.shard }}" "$code" \
-            "${{ needs.plan.outputs.deadline }}" "$GITHUB_SHA" "$RUNNER_NAME"
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Mutation shard ${{ matrix.shard }}/$SHARDS"
-            echo ""
-            echo "- runner: \`$RUNNER_NAME\`"
-            echo "- exit code: \`$code\` (\`3\` is a partial ledger at the deadline)"
-            echo "- deadline: \`${{ needs.plan.outputs.deadline }}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then
-            exit "$code"
-          fi
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          PLAN_DELIVERY: ${{ needs.plan.outputs.peer_plan }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: node scripts/ci/mutation-nightly.mjs shard --shard "${{ matrix.shard }}" --plan-delivery "$PLAN_DELIVERY" --deadline "${{ needs.plan.outputs.deadline }}"
 
-      - name: Fail the job when the shard crashed
+      # The run step tolerates a non-zero exit so collect still reports; this
+      # step fails the shard job when the shard did not finish.
+      - name: Require shard ledger
+        id: require
         if: steps.run.outcome == 'failure'
-        run: |
-          echo "::error::the shard did not finish; its ledger is missing or partial"
-          exit 1
+        env:
+          SHARD_OUTCOME: ${{ steps.run.outcome }}
+        run: node scripts/ci/mutation-nightly.mjs require-shard
 
+      # Always writes the shard's unified summary, including failed steps that
+      # ran before any shard metadata existed.
+      - name: Prepare job summary
+        id: summary
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+          PLAN_DELIVERY: ${{ needs.plan.outputs.peer_plan }}
+          RUNNER_NAME: ${{ runner.name }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          script=scripts/ci/mutation-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" write-shard-summary
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded shard summary"
+            SUMMARY_TITLE="Run mutation shard $SHARD of $SHARDS" node --input-type=module -e '
+              import { appendFileSync } from "node:fs"
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+            '
+          fi
+
+  # Always collects and reports after a dead shard: syncs both caches, merges
+  # the ledgers, enforces the floors and cache check, publishes baseline/mutation,
+  # and opens or closes one mutation-nightly issue.
   collect:
-    name: collect
+    name: Collect and publish the mutation results
     needs: [plan, shards]
     # A dead shard must still produce the issue and the cache sync, so collect
     # always runs and reports before it fails the run.
@@ -353,134 +385,137 @@ jobs:
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
-      - name: Copy the staged worktree into this job
+      # The stage lives on this machine; collect reads the same copy plan
+      # created before the shards ran.
+      # Inline bootstrap exception: this workflow does not use actions/checkout,
+      # so before any repository script runs, copy the run commit's scripts from
+      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # are validated here before they reach git or ssh.
+      - name: Checkout run scripts
+        id: bootstrap
         run: |
           set -euo pipefail
+          for value in "${PEER_HOST:-}" "${LOCAL_REPO:-}"; do
+            case "$value" in
+              -*) echo "::error::workflow_dispatch inputs must not start with '-'"; exit 1 ;;
+            esac
+            case "$value" in
+              *[[:cntrl:]]*) echo "::error::workflow_dispatch inputs must not contain control characters"; exit 1 ;;
+            esac
+          done
           stage="$HOME/.cache/dsh-cowork/mutation/repo"
-          test -d "$stage/.git" || {
-            echo "::error::the run worktree is missing on this machine ($stage)"
+          source=""
+          fetch_error=""
+          for candidate in "$stage" "${LOCAL_REPO:-}"; do
+            [ -n "$candidate" ] || continue
+            [ -d "$candidate/.git" ] || continue
+            if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              if ! fetch_output="$(git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+                fetch_error="$(printf '%s\n' "$fetch_output" | tail -n 1)"
+              fi
+            fi
+            if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              source="$candidate"
+              break
+            fi
+          done
+          if [ -z "$source" ]; then
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
             exit 1
-          }
-          rsync -a --delete --exclude node_modules --exclude .dsh-cowork "$stage/" "$GITHUB_WORKSPACE/"
-          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA" || {
-            echo "::error::the staged worktree is not at $GITHUB_SHA"
-            exit 1
-          }
-
-      - name: Verify the runner Node version
-        run: test "$(node --version)" = "v$(cat .node-version)"
-
-      - name: Configure npm cache
-        run: |
-          cache_dir="$HOME/.cache/dsh-cowork/npm"
-          cache_limit_kb=2097152
-          mkdir -p "$cache_dir"
-          cache_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
-          if [ "$cache_kb" -gt "$cache_limit_kb" ]; then
-            echo "npm cache is ${cache_kb}KB; clearing it before install"
-            npm cache clean --force --cache "$cache_dir"
           fi
-          echo "npm_config_cache=$cache_dir" >> "$GITHUB_ENV"
+          workspace="${GITHUB_WORKSPACE:-$PWD}"
+          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+
+      - name: Checkout staged worktree
+        id: copy
+        run: node scripts/ci/mutation-nightly.mjs copy-worktree --role collect
+
+      # Runner PATH must resolve the same Node version as .node-version; drift
+      # fails here before install.
+      - name: Prepare Node version
+        id: node
+        run: node scripts/ci/mutation-nightly.mjs verify-node
+
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
+        id: npm_cache
+        run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
-      - name: Resolve the run paths
+      - name: Prepare run paths
         id: paths
-        run: |
-          set -euo pipefail
-          run_dir="$HOME/.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID"
-          mkdir -p "$run_dir"
-          echo "run_dir=$run_dir" >> "$GITHUB_OUTPUT"
+        run: node scripts/ci/mutation-nightly.mjs resolve-paths
 
       # The union sync is what makes mac-mini's cache the two-machine cache.
       # macbook offline is a warning here: the night can still be complete if
       # every shard ran on mac-mini, and the issue body names the degraded sync.
-      - name: Sync the peer cache after the run
+      - name: Prepare post-run peer cache
         id: sync
         continue-on-error: true
         run: npm run mutation:cache -- sync "$PEER_HOST"
 
-      - name: Collect the shard ledgers and metadata
+      - name: Download shard ledgers
+        id: collect
         continue-on-error: true
-        run: |
-          set -uo pipefail
-          run_dir="${{ steps.paths.outputs.run_dir }}"
-          rsync -a --ignore-existing "$PEER_HOST:.cache/dsh-cowork/mutation/nightly/$GITHUB_RUN_ID/" "$run_dir/" \
-            || echo "::warning::could not read the peer drop; using this machine's ledgers"
-          ls -l "$run_dir"
+        env:
+          RUN_DIR: ${{ steps.paths.outputs.run_dir }}
+        run: node scripts/ci/mutation-nightly.mjs collect-ledgers
+
+      # The log prints counts and failure lines; the full per-shard table goes
+      # into the job summary, and missing reasons also feed the failure marker.
+      - name: Prepare shard status
+        id: report
+        run: node scripts/evidence/mutation-cache.mjs report --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS" --brief
 
       # `merge` refuses a missing, duplicated, or partial piece and enforces the
       # per-file floors — the judgment the old `mutation-full` aggregate gate
       # made. A red merge is a real night failure, so collect records it and
       # still files the issue.
-      - name: Merge the shard ledgers and check the floors
+      - name: Prepare merged ledger
         id: merge
         continue-on-error: true
-        run: |
-          set -uo pipefail
-          run_dir="${{ steps.paths.outputs.run_dir }}"
-          merged="$run_dir/merged.json"
-          plan="$run_dir/plan.json"
-          shards=("$run_dir"/shard-*.json)
-          if [ ! -e "${shards[0]}" ]; then
-            echo "no shard ledger reached collect"
-            echo "exit_code=1" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          set +e
-          npm run test:mutation -- merge --plan "$plan" --json "$merged" "${shards[@]}" \
-            2>&1 | tee "$RUNNER_TEMP/merge.log"
-          code=${PIPESTATUS[0]}
-          set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" -ne 0 ]; then
-            exit "$code"
-          fi
-          # The next plan uses this ledger's per-file durations.
-          cp "$merged" "$HOME/.cache/dsh-cowork/mutation/latest-ledger.json"
+        env:
+          RUN_DIR: ${{ steps.paths.outputs.run_dir }}
+        run: node scripts/ci/mutation-nightly.mjs merge
 
-      - name: Compare the merged ledger with the committed floors
+      - name: Require mutation floors
         id: floors
         if: steps.merge.outputs.exit_code == '0'
         continue-on-error: true
-        run: |
-          set -uo pipefail
-          npm run test:mutation -- --floors-from "${{ steps.paths.outputs.run_dir }}/merged.json" \
-            2>&1 | tee "$RUNNER_TEMP/floors.log"
+        env:
+          RUN_DIR: ${{ steps.paths.outputs.run_dir }}
+        run: node scripts/ci/mutation-nightly.mjs floors
 
       # The cache check: the cold run re-executed every mutant, so any verdict
       # that differs from the pre-run cache under the same file environment is
       # drift — a missing global input or a flaky test. The report is filed, not
       # silently dropped; the branch still gets tonight's verdicts.
-      - name: Compare the cold ledger with the pre-run cache
+      - name: Require cache match
         id: drift
         if: steps.merge.outputs.exit_code == '0'
         continue-on-error: true
-        run: |
-          set -uo pipefail
-          run_dir="${{ steps.paths.outputs.run_dir }}"
-          node scripts/evidence/mutation-cache.mjs verify \
-            --ledger "$run_dir/merged.json" \
-            --snapshot "$run_dir/snapshot.json" \
-            --out "$run_dir/drift.json" 2>&1 | tee "$RUNNER_TEMP/drift.log"
+        env:
+          RUN_DIR: ${{ steps.paths.outputs.run_dir }}
+        run: node scripts/ci/mutation-nightly.mjs drift
 
-      - name: Publish the cache to the baseline branch
+      # Only collect holds contents: write; the publisher refuses missing or
+      # partial ledgers and never force-pushes.
+      - name: Upload mutation baseline
         id: publish
         if: steps.merge.outputs.exit_code == '0'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          node scripts/ci/publish-mutation-baseline.mjs \
-            --ledger "${{ steps.paths.outputs.run_dir }}/merged.json" \
-            --cache-dir "$HOME/.cache/dsh-cowork/mutation" \
-            --sha "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID"
+        run: node scripts/ci/mutation-nightly.mjs publish
 
-      - name: Compose the nightly summary
+      # Writes the unified summary and the issue body file, then returns
+      # non-zero on failures; the issue step still runs because it is always().
+      - name: Prepare job summary
         id: summary
         if: always()
         env:
@@ -492,109 +527,88 @@ jobs:
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           SHARD_RESULT: ${{ needs.shards.result }}
           PLAN_RESULT: ${{ needs.plan.result }}
+          PLAN_PEER: ${{ needs.plan.outputs.peer_plan }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
-          set -uo pipefail
-          run_dir="$RUN_DIR"
-          failures="$RUNNER_TEMP/nightly-failures.txt"
-          : > "$failures"
-          fail() { printf '%s\n' "$1" >> "$failures"; }
-          [ "$PLAN_RESULT" = "success" ] || fail "plan job: $PLAN_RESULT"
-          [ "$SHARD_RESULT" = "success" ] || fail "shard jobs: $SHARD_RESULT"
-          [ "${MERGE_EXIT:-1}" = "0" ] || fail "merge: exit ${MERGE_EXIT:-none}"
-          if [ "${MERGE_EXIT:-1}" = "0" ]; then
-            if [ ! -s "$run_dir/drift.json" ]; then
-              fail "cache check: no drift report (${DRIFT_OUTCOME:-unknown})"
-            else
-              drift="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; process.stdout.write(String(JSON.parse(readFileSync(process.argv[1], "utf8")).drift))' "$run_dir/drift.json")"
-              [ "$drift" = "0" ] || fail "cache drift: $drift verdict(s) differ from the pre-run cache"
-            fi
-          fi
-          if [ "${MERGE_EXIT:-1}" = "0" ] && [ "$FLOORS_OUTCOME" != "success" ]; then
-            fail "floors: ${FLOORS_OUTCOME:-unknown}"
-          fi
-          [ "$PUBLISH_OUTCOME" = "success" ] || fail "baseline publish: $PUBLISH_OUTCOME"
-          {
-            echo "### Mutation nightly"
-            echo ""
-            echo "- head: \`$GITHUB_SHA\`"
-            echo "- run: $RUN_URL"
-            echo "- peer sync: \`$SYNC_OUTCOME\`"
-            echo "- shard jobs: \`$SHARD_RESULT\`; merge: \`${MERGE_EXIT:-none}\`"
-            echo ""
-            echo "| shard | runner | exit | mutants | minutes |"
-            echo "|---|---|---|---|---|"
-            for meta in "$run_dir"/meta-*.json; do
-              [ -f "$meta" ] || continue
-              node --input-type=module -e '
-                import { readFileSync, existsSync } from "node:fs"
-                const [metaPath, ledgerPath] = process.argv.slice(1)
-                const meta = JSON.parse(readFileSync(metaPath, "utf8"))
-                let mutants = "?"
-                let minutes = "?"
-                if (existsSync(ledgerPath)) {
-                  const ledger = JSON.parse(readFileSync(ledgerPath, "utf8"))
-                  mutants = String(ledger.summary?.mutants ?? "?")
-                  minutes = (Number(ledger.durationMs ?? 0) / 60000).toFixed(1)
-                }
-                process.stdout.write(`| ${meta.shard} | ${meta.runner} | ${meta.exitCode} | ${mutants} | ${minutes} |\n`)
-              ' "$meta" "$(printf '%s' "$meta" | sed 's#/meta-#/shard-#')"
-            done
-            echo ""
-            for log in merge floors drift; do
-              [ -f "$RUNNER_TEMP/$log.log" ] || continue
-              echo "<details><summary>$log</summary>"
-              echo ""
-              echo '```'
-              tail -n 40 "$RUNNER_TEMP/$log.log"
-              echo '```'
-              echo "</details>"
-              echo ""
-            done
-            if [ -s "$failures" ]; then
-              echo "**Failures:**"
-              while IFS= read -r failure; do echo "- $failure"; done < "$failures"
-            else
-              echo "**Green:** every shard completed, the merged ledger meets the floors, and the cache check found no drift."
-            fi
-          } > "$RUNNER_TEMP/nightly-summary.md"
-          cat "$RUNNER_TEMP/nightly-summary.md" >> "$GITHUB_STEP_SUMMARY"
-          if [ -s "$failures" ]; then
-            exit 1
+          script=scripts/ci/mutation-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" compose-summary
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded collect summary"
+            SUMMARY_TITLE='Collect and publish the mutation results' node --input-type=module -e '
+              import { appendFileSync, writeFileSync } from "node:fs"
+              import { join } from "node:path"
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              const document = `${lines.join("\n")}\n`
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, document)
+              if (process.env.RUNNER_TEMP) {
+                writeFileSync(join(process.env.RUNNER_TEMP, "nightly-summary.md"), document)
+                writeFileSync(join(process.env.RUNNER_TEMP, "nightly-failures.txt"), "bootstrap: the run scripts were not staged in the workspace\n")
+              }
+            '
           fi
 
-      - name: Open, update, or close the mutation-nightly issue
+      # Always runs so a green night comments recovery and closes the open issue;
+      # a red night opens or updates the single mutation-nightly issue.
+      - name: Prepare nightly issue
+        id: issue
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
-          set -uo pipefail
-          existing="$(gh issue list --label mutation-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          if [ -s "$RUNNER_TEMP/nightly-failures.txt" ]; then
-            gh label create mutation-nightly --force --description 'Mutation nightly did not finish green' >/dev/null 2>&1 || true
-            title="mutation-nightly: $(head -n 1 "$RUNNER_TEMP/nightly-failures.txt")"
-            if [ -n "$existing" ]; then
-              echo "updating mutation-nightly issue #$existing"
-              gh issue comment "$existing" --body-file "$RUNNER_TEMP/nightly-summary.md"
-            else
-              echo "creating the mutation-nightly issue"
-              gh issue create --title "$title" --body-file "$RUNNER_TEMP/nightly-summary.md" --label mutation-nightly
-            fi
-            exit 0
+          script=scripts/ci/mutation-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" issue
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; opening the issue through the bootstrap fallback"
+            node --input-type=module -e '
+              import { spawnSync } from "node:child_process"
+              import { existsSync, readFileSync } from "node:fs"
+              import { join } from "node:path"
+              const labels = { bootstrap: "Checkout run scripts", paths: "Prepare run paths", stage: "Prepare run worktree", peer: "Prepare peer worktree", copy: "Checkout staged worktree", node: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", deadline: "Prepare night deadline", sync: "Prepare peer cache", snapshot: "Prepare cache snapshot", plan: "Prepare shard plan", deliver: "Prepare peer plan", run: "Run mutation lane", require: "Require shard ledger", collect: "Download shard ledgers", report: "Prepare shard status", merge: "Prepare merged ledger", floors: "Require mutation floors", drift: "Require cache match", publish: "Upload mutation baseline", summarize: "Prepare job summary", summary: "Prepare job summary", issue: "Prepare nightly issue", fail: "Require nightly success" }
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
+              const failuresPath = join(process.env.RUNNER_TEMP || "", "nightly-failures.txt")
+              const firstFailure = existsSync(failuresPath) ? (readFileSync(failuresPath, "utf8").split("\n").find((line) => line.trim() !== "") || "") : ""
+              const fallbackFailure = failed.length > 0 ? failed[0].replace(/^- /, "").replace(/ \([^)]*\)$/, "") : "bootstrap: the run scripts were not staged in the workspace"
+              const titleLine = `mutation-nightly: ${firstFailure || fallbackFailure}`
+              const title = titleLine.length > 200 ? `${titleLine.slice(0, 199)}…` : titleLine
+              const summaryPath = join(process.env.RUNNER_TEMP || "", "nightly-summary.md")
+              const body = existsSync(summaryPath)
+                ? readFileSync(summaryPath, "utf8")
+                : [`# Mutation nightly failed`, "", "Failed step(s):", ...(failed.length > 0 ? failed : [`- ${fallbackFailure}`]), "", `Run: ${process.env.RUN_URL || "unknown"}`, ""].join("\n")
+              const gh = (args) => {
+                const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
+                if (result.error) throw result.error
+                if (result.status !== 0) { console.error(result.stderr || `gh ${args[0]} failed`); process.exit(1) }
+                return String(result.stdout || "").trim()
+              }
+              const existing = gh(["issue", "list", "--label", "mutation-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
+              spawnSync("gh", ["label", "create", "mutation-nightly", "--force", "--description", "Mutation nightly did not finish green"], { encoding: "utf8", env: process.env })
+              if (existing) gh(["issue", "comment", existing, "--body", body])
+              else gh(["issue", "create", "--title", title, "--body", body, "--label", "mutation-nightly"])
+            '
           fi
-          if [ -z "$existing" ]; then
-            echo "no open mutation-nightly issue"
-            exit 0
-          fi
-          gh issue comment "$existing" --body "$(printf 'Mutation nightly is green again on `%s`.\n\nRun: %s\nClosing; the next failure opens a new issue so an open issue always means the nightly is not green.' "$GITHUB_SHA" "$RUN_URL")"
-          gh issue close "$existing" --reason completed
 
-      - name: Fail the run when the night is not green
+      # Repeats the failure after the issue and summary have been written.
+      - name: Require nightly success
+        id: fail
         if: always()
         run: |
-          if [ -s "$RUNNER_TEMP/nightly-failures.txt" ]; then
-            echo "::error::mutation nightly is not green; see the mutation-nightly issue and the step summary"
+          script=scripts/ci/mutation-nightly.mjs
+          if [ -f "$script" ]; then
+            node "$script" require-green
+          else
+            echo "::error::the mutation-nightly helper is missing from the workspace; the run is red"
             exit 1
           fi

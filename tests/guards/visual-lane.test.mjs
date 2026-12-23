@@ -25,7 +25,7 @@ import {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
-test('the visual lane is wired into heavy and record for darwin', () => {
+test('the visual lane is wired into heavy, nightly, and record for darwin', () => {
   assert.deepEqual(visualLaneProblems(visualLaneInputs(root)), [])
 })
 

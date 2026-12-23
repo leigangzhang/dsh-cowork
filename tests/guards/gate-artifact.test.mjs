@@ -23,7 +23,7 @@ function git(cwd, args) {
 function withRepo(fn) {
   const repo = mkdtempSync(join(tmpdir(), 'cowork-gate-artifact-'))
   try {
-    git(repo, ['init', '-q'])
+    git(repo, ['init', '-q', '-b', 'main'])
     git(repo, ['config', 'user.email', 'review@example.invalid'])
     git(repo, ['config', 'user.name', 'Gate Artifact Test'])
     writeFileSync(join(repo, 'tracked.txt'), 'base\n')

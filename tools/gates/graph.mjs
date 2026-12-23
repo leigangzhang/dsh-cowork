@@ -55,6 +55,16 @@ export const HOST_MATRIX_GATES = Object.freeze({
 })
 
 /**
+ * The latest-role gate that covers each floor gate when both roles run one
+ * host version. The runner records a floor gate as reused from this gate only
+ * when the latest gate passed on the same version in the current run.
+ */
+export const HOST_FLOOR_COVERING_GATE = Object.freeze({
+  'host-smoke-floor': 'host-smoke',
+  'e2e-floor': 'e2e',
+})
+
+/**
  * The blocking lanes `npm run verify:release` expects in recorded evidence.
  * A gate names its lane in `releaseLane`, or `null` when the release gate does
  * not require it (for example the conditional transcript lane).
@@ -192,6 +202,17 @@ export const HEAVY_JOB_TIMEOUT_MS = 60 * 60 * 1000
 export const HEAVY_JOB_RESERVE_MS = 10 * 60 * 1000
 
 /**
+ * The nightly job's wall-clock budget and the time reserved around the gate run.
+ *
+ * `.github/workflows/heavy-nightly.yml` gives the job 240 minutes. Setup,
+ * dependency and Chromium installation, visual baselines, and issue reporting
+ * run outside the aggregate, so every nightly gate plus cleanup and the total
+ * nightly timeout stay below the job timeout minus this reserve.
+ */
+export const NIGHTLY_JOB_TIMEOUT_MS = 240 * 60 * 1000
+export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
+
+/**
  * Every check the repository can run, in scheduling preference order.
  *
  * Heavy and nightly gates declare `timeoutMs` from historical heavy ledger
@@ -200,9 +221,11 @@ export const HEAVY_JOB_RESERVE_MS = 10 * 60 * 1000
  * margin so a hung process ends as a timeout failure instead of holding the
  * single heavy runner past its job timeout. `mutation` keeps the engine's
  * 15-minute deadline and gets five extra minutes for setup and partial ledger
- * writing. `typescript-check` runs in the nightly aggregate, so it also carries
- * a bound. Other non-heavy gates leave `timeoutMs: null` and rely on their job
- * timeout; local pr/record runs have no job timeout for those gates.
+ * writing. `typescript-check` and `unit-coverage` run in the nightly aggregate,
+ * so they also carry bounds (`unit-coverage` measured ~75-113s locally, given
+ * 240s); `visual` and the floor host gates carry bounds too. Other non-heavy
+ * gates leave `timeoutMs: null` and rely on their job timeout; local pr/record
+ * runs have no job timeout for those gates.
  *
  * `needs` gates must pass before this gate starts and propagate a skip when an
  * upstream fails or is skipped; `after` only orders and never propagates
@@ -258,6 +281,7 @@ export const GATES = Object.freeze([
   }),
   gate('unit-coverage', '单元覆盖率门禁', {
     args: ['run', 'test:coverage'],
+    timeoutMs: 240_000,
     needs: ['build'],
     after: ['repo-rules-check', 'rule-checker-test', 'typescript-check', 'invariant-delta-check'],
     reach: ['state'],
@@ -290,6 +314,7 @@ export const GATES = Object.freeze([
     timeoutMs: 120_000,
     env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'floor' },
     needs: ['build'],
+    after: ['host-smoke'],
     resource: 'host',
     reach: ['cross-process'],
     hostRole: 'floor',
@@ -319,6 +344,7 @@ export const GATES = Object.freeze([
     timeoutMs: 240_000,
     env: { DSH_HOST_ROLE: 'floor' },
     needs: ['build'],
+    after: ['e2e'],
     resource: 'host',
     reach: ['user-flow', 'cross-process'],
     hostRole: 'floor',
@@ -625,16 +651,24 @@ const BASE_MODES = Object.freeze({
   // The nightly backstop owns the host matrix (PLAN-V0.4 §7 E10): it runs the
   // heavy aggregate plus the floor host channels, while a PR's `heavy` boots
   // only the latest host. `record` runs the same two roles through its own
-  // aggregate so its evidence can prove both.
+  // aggregate so its evidence can prove both. `visual` sits beside `browser`
+  // just like `heavy`; both workflows prepare the local baselines before their
+  // lane, and `nightly` drops `mutation` because mutation-nightly.yml owns it.
+  // `nightly` runs `unit-coverage` in the aggregate because it has no CI unit
+  // artifact to reuse; it omits `coverage-gaps` because the nightly checkout
+  // pins `origin/main` to the tested commit itself, so the changed-line list
+  // is always empty. PR `heavy` keeps `coverage-gaps` and reuses the CI unit
+  // artifact instead.
   nightly: Object.freeze([
     'typescript-check',
     'build',
+    'unit-coverage',
     'host-smoke',
     'e2e',
     'transcripts',
     'browser',
+    'visual',
     'layered',
-    'coverage-gaps',
     'e2e-bash',
     'host-smoke-floor',
     'e2e-floor',

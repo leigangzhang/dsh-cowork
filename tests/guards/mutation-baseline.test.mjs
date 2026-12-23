@@ -26,7 +26,7 @@ function git(cwd, ...args) {
 function makeRemote(root) {
   const path = join(root, 'remote.git')
   mkdirSync(path)
-  git(path, 'init', '--bare', '--quiet')
+  git(path, 'init', '--bare', '--initial-branch=main', '--quiet')
   return `file://${path}`
 }
 

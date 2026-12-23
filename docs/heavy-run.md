@@ -23,6 +23,10 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - `pr-gate` 在 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 中把 `heavy` 作为 need：成功即可；除 `static`/`unit` 失败导致 `heavy` 被依赖自动跳过外，只有 `scope` 判定 `heavy=skip` 时才允许 skipped。依赖失败时 `heavy` 虽然 skipped，`pr-gate` 仍因 `static`/`unit` 失败而失败；`heavy=required` 且不是依赖失败导致的 skipped 时，`pr-gate` 失败并提示需要 `heavy` label。
 - 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不写死在 workflow 中；本机 checkout 必须包含 `.git` 且 `origin` 指向仓库。visual baselines 使用该 checkout 的 `tests/visual/__screenshots__/`。
 - `heavy` 与 `scope`、`static`、`unit` 的 job summary 由 [job-summary.mjs](../scripts/ci/job-summary.mjs) 统一渲染；格式要点见 [development.md](development.md#job-summaries)。
+- `heavy-nightly` 与 `heavy` job 使用同一内联 checkout：从 `vars.HEAVY_REPO_PATH` 克隆、按 `github.sha` 从 origin 拉取并 detach，并把 `origin/main` 指向该提交（nightly 聚合用 `--base origin/main`）；该 workflow 没有 `uses:`。宿主二进制来自仓库变量 `DSH_BIN_PATH`（同时传给 `DSH_BIN_LATEST` 与 `DSH_BIN_FLOOR`）；两个变量未设置或二进制不可执行时在 checkout 后明确报错，不继续使用空路径。
+- 两种 heavy 都包含 `visual` gate；`MODES.heavy` 另含 `mutation` 与观察项 `coverage-gaps`，`MODES.nightly` 不含这两项，改为在同一个聚合里跑 `typescript-check`、`unit-coverage` 与 floor 宿主通道（清单由 [graph.mjs](../tools/gates/graph.mjs) 拥有）。nightly 不跑 `coverage-gaps`，因为它的 checkout 把 `origin/main` 指向被测提交本身，changed-line 列表恒为空；PR heavy 保留该观察项并复用同 run 的 CI unit artifact，nightly 没有 CI run 可复用，因此没有单独的 unit 步骤，`unit-coverage` 作为 gate 在 `Run nightly lane` 内运行（`needs: build`），随后由 `DSH_COVERAGE_MERGE_ONLY=1` 的 `layered` 合并它与 `browser` 生成的报告。`heavy-nightly` 复用 PR heavy 的 `Prepare visual baselines` step（`id: visual_baselines`）：在 `Install Chromium` 之后、`Run nightly lane` 之前调用 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，从 `HEAVY_REPO_PATH` 的 `tests/visual/__screenshots__/` 把 darwin-only 基线镜像进 workspace；基线缺失会直接失败，并由工单列为失败步骤。
+- 发布要求：`release.yml` 通过 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 检查 tag 提交（`head_sha == RELEASE_SHA`）上最新 Heavy Nightly 成功。若该提交没有成功记录，用 `gh workflow run heavy-nightly.yml --ref <tag 或分支>` 补跑；`--ref` 只接受分支或 tag 名（不能传任意 SHA），run 的 `head_sha` 与 workflow 检出的 `$GITHUB_SHA` 都是该 ref 当前指向的提交，成功后重跑 release workflow。
+- 工单：`heavy-nightly` 的 `Prepare nightly issue`（`if: always()`）把 `job.status` 与关键 step outcomes 交给 [nightly-issue.mjs](../scripts/ci/nightly-issue.mjs)：任一步失败（含 checkout、install、visual baselines、aggregate）都开/更新一个 `heavy-nightly` issue 并列出失败步骤，成功时关闭；checkout 失败导致 workspace 没有脚本时，step 的 inline bootstrap 兜底直接用 `gh issue` 写出失败步骤与运行链接，再往 `$GITHUB_STEP_SUMMARY` 写降级摘要；兜底不依赖 `HEAVY_REPO_PATH` 或尚未检出的工作树。
 
 ## 3. 触发条件与信任边界
 
@@ -82,10 +86,10 @@ sequenceDiagram
 
 步骤含义：
 
-1. **Checkout merge commit**：workflow 内联 bootstrap。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用 extraheader 从真实 origin 按 SHA 拉取合并提交并 `git checkout --detach FETCH_HEAD`。这是“逻辑在脚本里”的唯一例外，因为 checkout 之前仓库脚本还不存在（支持本地 checkout 只有自己 refs、提交只存在于 origin 的 KI-88 情形）。
+1. **Checkout merge commit**：workflow 内联 bootstrap。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用权限 0600 的临时 git 配置文件注入 extraheader，从真实 origin 按 SHA 拉取合并提交并 `git checkout --detach FETCH_HEAD`（token 不进入命令行参数，trap 覆盖 EXIT/INT/TERM 删除配置文件）；`ci.yml` 的 heavy job 复用同一写法。这是 heavy 的内联 bootstrap 例外，因为 checkout 之前仓库脚本还不存在（支持本地 checkout 只有自己 refs、提交只存在于 origin 的 KI-88 情形）；mutation-nightly 的 job 也有同类内联 bootstrap。
 2. **Prepare runner**：运行 [heavy-prepare.mjs](../scripts/ci/heavy-prepare.mjs)，要求 runner 的 `node --version` 与 `.node-version` 一致，写入 `npm_config_cache=$HOME/.cache/dsh-cowork/npm`，设置临时测试仓库默认分支为 `main`，初始化 `HEAVY_COMMANDS_FILE`。
 3. **Install dependencies**：`npm ci --prefer-offline --no-audit --no-fund` 与 `npx playwright install chromium`。
-4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run test:visual:update`。
+4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run test:visual:update`。`heavy-nightly` 在 `Install Chromium` 后、`Run nightly lane` 前运行同一个脚本，输入同样是 `LOCAL_REPO`（`HEAVY_REPO_PATH`）与 workspace 路径。
 5. **Prepare pre-run identity**：用 [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 记录运行前的 head/base/diff/porcelain。
 6. **Download unit-coverage**：下载同一运行的 `unit` job 上传的 `unit-coverage` artifact 到临时目录。
 7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/ci/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `unit-coverage` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `HEAVY_UNIT_COVERAGE_RUN_ID`；不匹配时记录原因，下一步本地补跑。
@@ -161,10 +165,11 @@ heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
 | `floor` | `DSH_BIN_FLOOR`（必填，无回退） | 满足 `package.json` `engines.dsh`（当前 `>=0.2.1-rc.2`）的最低版本二进制 |
 
 - 地板车道（`host-smoke-floor`、`e2e-floor`）启动前跑一次矩阵预检：两个二进制都必须能报出版本；`floor` 的版本必须满足 `engines.dsh`，`latest` 不得低于 `floor`。`floor` 缺失、不可执行、版本不可解析或低于地板时，预检报出期望范围并以非零退出；`DSH_HOST_SMOKE_STRICT` / `DSH_E2E_STRICT` 关闭时只跳过并打印原因，graph 与 heavy workflow 都设为 strict。最新车道只解析自己的二进制，所以 PR 的 heavy 只依赖 `latest`。
+- 同一宿主版本时跳过地板车道：floor 门禁启动前，runner 复用矩阵预检解析两个二进制；若 floor 版本等于 latest 版本，或两者 realpath 指向同一文件，且本次运行对应的 latest 门禁（`host-smoke` / `e2e`）已在该版本的 lane 上通过，则该 floor 门禁不执行，在 ledger 记成 `reused`（不是 `passed`），`skipReason` 写明例如 `floor == latest (dsh 0.2.1-rc.2); covered by host-smoke`，`reusedFrom` 指向被复用的 latest 门禁记录，同时把 latest lane 复制成带 `reusedFrom` 的 floor lane。ledger、job summary、`--commands-file` 和 nightly issue 都显示这条跳过及原因；floor 门禁在 graph 里排在对应 latest 门禁之后。若 latest 门禁失败、未运行，或两个版本不同/预检失败，floor 仍按原规则执行。
 - 负向控制：把 `DSH_BIN_FLOOR` 指向低于地板或不可执行的二进制，再以 `DSH_HOST_ROLE=floor DSH_HOST_SMOKE_STRICT=1` 跑 `npm run test:host-smoke`，会以非零退出并报出 `expected >=0.2.1-rc.2 (package.json engines.dsh)`。
 - 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；其它车道（browser、budget、live）始终用 `latest`。
-- 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。
-- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 `evidence:compose` 与 `verify:release` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
+- 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。同一版本时 `record` 的 floor 门禁也按上述规则跳过，floor lane 带 `reusedFrom`，`hosts[]` 的 floor 行带 `reusedFrom` 列表标注复用来源（`host-smoke`、`e2e`）；`verify:release` 接受这种带标注的同版本记录并保留同二进制警告，但缺任一角色或标注格式错误仍阻塞。
+- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 nightly/record 的 floor 门禁按同版本规则复用 latest 并带 `reusedFrom` 标注；`evidence:compose` 与 `verify:release` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
 - 本地录制示例（路径按机器替换）：
 
 ```sh
@@ -179,12 +184,13 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在 mac-mini（runner `dsh-cowork-local`，标签 `self-hosted`、`macOS`、`ARM64`、`heavy`、`mutation`）与 macbook（runner `macbook-mutation`，标签 `self-hosted`、`macOS`、`ARM64`、`mutation`）上每晚分片跑一次冷全量的变异测试。它只由 `schedule`（cron `5 10 * * *`，本地 02:05 / 03:05）与 `workflow_dispatch` 触发；变异规则见 [tests/mutation.md](../tests/mutation.md)。
 
 - 窗口：本地 02:00–06:00 留给两台机器。每片的 deadline 是当晚本地 05:45，到点写部分账本并开工单，不会跑进上午。
-- 角色：`plan` 与 `collect` 钉在 mac-mini（`runs-on: [self-hosted, mutation, heavy]`，标签交集只匹配 mac-mini）；分片矩阵 `runs-on: [self-hosted, mutation]`，两台机器各接一片，`max-parallel: 2`。
-- 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（dispatch 输入 `repo_path`，默认 `/Users/ray/Workspace/dsh-cowork`）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 从本机 stage 复制进工作区。
-- plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook。
-- shards：checkout 当晚 sha、`npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`。
-- collect（`if: always()`）：同步缓存、取回 macbook 的账本、`merge` 并判下限、用运行前快照核对漂移、推孤立分支 `baseline/mutation`、开关 `mutation-nightly` 工单。
-- 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。macbook 离线本身不判红，但会让 mac-mini 独自跑完或产出部分账本。
+- 角色：`plan` 与 `collect` 固定在 mac-mini（`runs-on: [self-hosted, mutation, heavy]`，只有 mac-mini 同时带 `heavy` 与 `mutation`）；分片矩阵 `max-parallel: 2`，`runs-on` 由 plan 输出 `shards_runs_on` 决定：peer 就绪时为 `[self-hosted, mutation]`（两台机器各接一片），否则为 `[self-hosted, mutation, heavy]`（留在 mac-mini）。
+- 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（仓库变量 `HEAVY_REPO_PATH`，dispatch 输入 `repo_path` 可覆盖）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 先从本机 stage（或 plan 的 `LOCAL_REPO`）的 git 对象里把 `$GITHUB_SHA` 的 `scripts/` 取进工作区，再从本机 stage 复制完整 worktree；`LOCAL_REPO` 为空时 plan 明确报错。`scripts/` 尚未进入工作区时，summary/issue step 走 inline bootstrap 兜底（`gh issue` 与 `$GITHUB_STEP_SUMMARY`，含失败步骤与运行链接），不读取 `$LOCAL_REPO/scripts/`。
+- plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook 并校验 sha256；peer 铺树或 plan 送达失败时用带 `heavy` 标签的 mac-mini 单机跑全部分片。
+- shards：从本机 stage 复制 worktree 到工作区并校验 `HEAD == $GITHUB_SHA`（`Checkout staged worktree`，不从 GitHub checkout），再 `npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`；每个分片在 `GIT_CONFIG_GLOBAL=/dev/null` 下运行，把失败首行 `FAIL test:mutation` 和 runner 写进 `meta-<n>.json`，并保留 `shard-<n>.log`（计划缺失时也写 meta）。
+- 测试仓库分支：测试与测试支持代码建仓必须显式 `git init -q -b main`，不能依赖 runner 的全局 `init.defaultBranch`。根因是 macbook 的 PATH 先解析到 `/usr/local/bin/git` 2.33.0，它不读 Apple 系统级 gitconfig 的 `init.defaultBranch=main`，`git init -q` 建出 `master` 使 `tests/domains/isolation/checkout.test.mjs` 的 `checkout/main-required` 用例失败；`-b` 需要 git ≥ 2.28（两台机器最旧 2.33.0）。分片保留 `GIT_CONFIG_GLOBAL=/dev/null` 隔离个人 hook/签名配置，因此测试必须自带分支名；guard 禁止测试代码出现不带 `-b`/`--initial-branch` 的 `git init`。
+- collect（`if: always()`）：同步缓存、取回 macbook 的账本、用 `mutation-cache report --brief` 在日志打印分片计数与失败行（完整分片表进 job summary）、`merge` 并判下限；只有 `merge` 退出码为 0 时才执行 `Require mutation floors`、`Require cache match` 和 `Upload mutation baseline`（都以 `steps.merge.outputs.exit_code == '0'` 门控），随后始终写 summary 并开关 `mutation-nightly` 工单。
+- 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。macbook 离线本身不判红，分片会退回 mac-mini 独自跑完。
 
 ### 9.1 两机维护
 
@@ -195,6 +201,7 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 5. 缓存目录：`~/.cache/dsh-cowork/mutation/{results,selection}` 两机各一份，由 collect 并集同步；`nightly/<run-id>/` 存当晚的 plan、快照、分片账本与漂移报告，保留 30 天。
 6. 提交身份：collect 用固定 `github-actions[bot]` 身份推 `baseline/mutation`。该分支是生成数据，缓存里的 `key` 是高熵哈希，个人全局 gitleaks hook 会把它当成疑似密钥；publisher 只在这条子进程链里把 `GIT_CONFIG_GLOBAL` 指向空配置，项目仓库自己的 hook 不受影响。
 7. `heavy-nightly` 使用 `5 15 * * *`（本地 07:05 / 08:05），不与变异窗口重叠，也不跑变异全量。
+8. 仓库变量：`HEAVY_REPO_PATH`（mac-mini 本地 checkout，建议 `/Users/ray/Workspace/dsh-cowork`）与 `DSH_BIN_PATH`（runner 的 dsh 二进制，建议 `/Users/ray/bin/dsh`）；`mutation-nightly` 的 dispatch 输入 `repo_path` 留空时取 `HEAVY_REPO_PATH`。未设置时 workflow 明确报错，不用空路径继续。
 
 ## 10. 排查
 
@@ -209,9 +216,9 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 
 ### 10.1 gate 超时与进程清理
 
-heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中声明 `timeoutMs`，按历史 heavy 账本耗时的约 3–5 倍核定，避免单个挂起进程占住唯一的 runner：`typescript-check` 90s（不在 heavy 账本中，按 static/本地实测约 4–5s 并给冷启动留余量保守估算）、`build` 60s（heavy 账本约 7s）、`host-smoke`/`host-smoke-floor` 120s（历史 24s）、`e2e`/`e2e-floor` 240s（历史 66s）、`transcripts` 90s（历史 23s）、`browser` 480s（历史 106–112s）、`visual` 90s（heavy 账本 21s）、`layered` 45s（heavy 账本 0.35s）、`coverage-gaps` 45s（heavy 账本 0.34s）、`e2e-bash` 90s（heavy 账本约 4s）、`mutation` 1200s（引擎自带 15 分钟 deadline，另留 5 分钟收尾）。heavy 模式各 gate 的 `timeoutMs` 合计 2460s，加上每个 gate 的清理宽限与兜底仍小于 heavy job 的 60 分钟减去前后步骤预留的 10 分钟（3000s）；[gates-graph.test.mjs](../tests/guards/gates-graph.test.mjs) 同时断言任一 heavy gate 的 `timeoutMs` 加清理宽限与兜底小于该预算，以及 nightly 模式没有 `timeoutMs: null` 的 gate。注意这条「2460s 加清理时间小于 3000s」的断言默认所有 heavy gate 都串行跑满超时；它没有把 setup/install 和 unit 补跑算进求和，这些前序工作依赖 60 分钟 job timeout 减去 10 分钟预留后的剩余余额。
+heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中声明 `timeoutMs`，按历史 heavy 账本耗时的约 3–5 倍核定，避免单个挂起进程占住唯一的 runner：`typescript-check` 90s（不在 heavy 账本中，按 static/本地实测约 4–5s 并给冷启动留余量保守估算）、`unit-coverage` 240s（本地 unit 通道实测约 75–113s，为冷启动与负载留余量）、`build` 60s（heavy 账本约 7s）、`host-smoke`/`host-smoke-floor` 120s（历史 24s）、`e2e`/`e2e-floor` 240s（历史 66s）、`transcripts` 90s（历史 23s）、`browser` 480s（历史 106–112s）、`visual` 90s（heavy 账本 21s）、`layered` 45s（heavy 账本 0.35s）、`coverage-gaps` 45s（heavy 账本 0.34s）、`e2e-bash` 90s（heavy 账本约 4s）、`mutation` 1200s（引擎自带 15 分钟 deadline，另留 5 分钟收尾）。heavy 模式各 gate 的 `timeoutMs` 合计 2460s，加上每个 gate 的清理宽限与兜底仍小于 heavy job 的 60 分钟减去前后步骤预留的 10 分钟（3000s）；nightly 模式各 gate 的 timeoutMs 加上清理宽限与兜底也小于 heavy-nightly job 的 240 分钟减去 60 分钟预留（10800s）。[gates-graph.test.mjs](../tests/guards/gates-graph.test.mjs) 同时断言任一 heavy/nightly gate 的 `timeoutMs` 加清理宽限与兜底小于对应预算，heavy/nightly 合计也小于预算，且两个模式都没有 `timeoutMs: null` 的 gate。注意「2460s 加清理时间小于 3000s」的断言默认所有 heavy gate 都串行跑满超时；它没有把 setup/install 和 unit 补跑算进求和，这些前序工作依赖 60 分钟 job timeout 减去 10 分钟预留后的剩余余额。
 
-其余 gate（`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`code-health`、`unit-coverage`、`live`、`budget`、`negative`、`reproduce`、`release-build`、`compose`、`verify`）的 `timeoutMs` 为 `null`，在 CI 由所在 job 的超时兜底；本地 `pr`/`record` 模式没有 job 超时，这些 gate 不受 runner 超时限制。
+其余 gate（`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`code-health`、`live`、`budget`、`negative`、`reproduce`、`release-build`、`compose`、`verify`）的 `timeoutMs` 为 `null`，在 CI 由所在 job 的超时兜底；本地 `pr`/`record` 模式没有 job 超时，这些 gate 不受 runner 超时限制。
 
 超时与中断后的行为：
 
@@ -221,6 +228,7 @@ heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中�
 - runner 自身监听 `SIGINT`/`SIGTERM`：收到信号时不再启动新 gate；如果正在等待机器锁，就终止正在等待的 `heavy-lock` 子进程并唤醒主循环；如果锁已经拿到，则在 `finally` 里释放。随后终止 `ctx.running` 里每一个 gate 进程组，等待这些终止完成并释放机器锁后才退出，避免 job 被取消时留下宿主或浏览器进程。信号 handler 保留到 `finally` 全部结束（终止完成且锁已释放）之后才卸载；清理期间再收到信号只打印一行 `SIGNAL …: cleanup already in progress`，不会让 runner 被默认信号处理直接杀掉。外层 `heavy-lock -- npm run gates` 场景下，外层 wrapper 持有锁并给子进程设置 `DSH_HEAVY_LOCK_HELD=1`，内层 runner 不申请也不释放锁；runner 收到信号终止自己的 gate 进程组并退出后，外层 wrapper 在自身 `finally` 中释放锁文件。
 - 宽限时间与清理链对齐：宿主进程在独立进程组（`detached: true`），runner 发给 gate 进程组的信号到不了它，只能靠 gate 脚本的 `installSignalCleanup` 清理——先执行 lane 自己的清理回调并并行关闭浏览器（`browser.close`）、宿主（`host.stop`）、plan 宿主（`planHost.stop`）与模型（`model.close`，`Promise.all`），再执行 `terminateActiveHostChildren()`；`stopChild` 先 `SIGTERM`，最多等 `SHUTDOWN_TIMEOUT_MS` 5s，再 `SIGKILL`；`CLEANUP_FORCE_EXIT_MS` 10s 的强制退出计时器在收到信号时启动，与上述清理并行计时，到点无论清理是否结束都退出。`installSignalCleanup` 的清理回调抛错只记录错误，之后仍会执行 `terminateActiveHostChildren()`，并在强制退出计时器之内等它完成。`SHUTDOWN_TIMEOUT_MS` 与 `CLEANUP_FORCE_EXIT_MS` 由 [dsh-host-session.mjs](../scripts/evidence/dsh-host-session.mjs) 导出，[runner.mjs](../tools/gates/runner.mjs) 的 `CLEANUP_KILL_GRACE_MS` 取两者之和再加 5s 余量（默认 20s）；宽限若只有 6s，脚本会先被 SIGKILL，宿主进程组反而留下。
 - `browser-panel` 的 `browser.close()` 失败时，先从 Browser 句柄或 Playwright 内部结构取 Chromium pid，并按进程组发送 `SIGKILL` 强制终止；失败原因与强制终止结果都会写入输出。强制终止成功时 lane 结果维持原样，只打印 `WARN browser-panel cleanup`；取不到 pid 或强制终止失败时把 `process.exitCode` 置为非 0。其它资源清理错误只打印 warning，不改变已有退出码。`browser-panel` 启动的宿主进程使用独立进程组（`detached: true`）；任何失败、异常、`SIGINT`/`SIGTERM` 都会按上述清理链关闭 Chromium、对每个宿主进程组发 `SIGTERM`、超时后 `SIGKILL`，再以非 0 退出。`heavy-lock.mjs` 包装的子进程仍在 gate 进程组内，信号不会被拦截，外层锁由对应持锁者的 `finally` 释放，锁文件不会残留。
+- 同版本 floor 复用在 gate 启动前完成：被复用的 floor gate 不启动子进程，也不启动 `timeoutMs` 计时，在 ledger 中直接记为 `reused`；它不在 `ctx.running` 中，fail-fast 或 runner 信号不会把它改成 `skipped`，只有实际运行的 gate 会被中断或超时。
 - 该失败按普通 blocking/observational 失败处理：`failFast` 开启时其余运行中 gate 走同一个终止路径、未开始的 gate 标记 `skipped (fail-fast)`；`failFast` 关闭或 gate 是 `allowFailure` 时后续 gate 继续运行。无论哪种路径，runner 都会继续收尾、写 ledger 与 job summary（含 `--commands-file` 的 `exitCode=1` 行），并在调度循环结束时释放机器锁。
 
 如果 CI 取消或超时后仍怀疑有残留进程，只查询 PID 与可执行名，**不要打印完整命令行**（`ps -ef`、`pgrep -fl` 或读取锁文件的 command 字段都包含完整命令行）：

@@ -256,7 +256,7 @@ test('childEnvironment strips the test context and the coverage sink', () => {
 test('gitChangedLineRanges reads replacements, treats new files as fully changed, and rejects a bad ref', () => {
   const root = makeProject({ 'src/a.ts': 'one\ntwo\nthree\n', 'src/other.ts': 'stable\n' })
   try {
-    assert.equal(git(root, 'init').status, 0)
+    assert.equal(git(root, 'init', '-b', 'main').status, 0)
     git(root, 'config', 'user.email', 'guard@example.test')
     git(root, 'config', 'user.name', 'guard')
     assert.equal(git(root, 'add', '.').status, 0)
@@ -691,7 +691,7 @@ test('changed-line mode mutates only the lines a base ref changed', async () => 
     ].join('\n')),
   })
   try {
-    assert.equal(git(root, 'init').status, 0)
+    assert.equal(git(root, 'init', '-b', 'main').status, 0)
     git(root, 'config', 'user.email', 'guard@example.test')
     git(root, 'config', 'user.name', 'guard')
     assert.equal(git(root, 'add', '.').status, 0)
@@ -722,7 +722,7 @@ test('a changed-line run refuses a floor lowered against the base baseline', asy
     'tools/mutation-baseline.json': floors(90, 9),
   })
   try {
-    assert.equal(git(root, 'init').status, 0)
+    assert.equal(git(root, 'init', '-b', 'main').status, 0)
     git(root, 'config', 'user.email', 'guard@example.test')
     git(root, 'config', 'user.name', 'guard')
     assert.equal(git(root, 'add', '.').status, 0)

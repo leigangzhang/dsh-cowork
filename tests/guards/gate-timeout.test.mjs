@@ -657,11 +657,19 @@ test('SIGTERM while waiting for the machine lock cancels the waiter and exits pr
   const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-signal-'))
   const lockPath = join(dir, 'heavy.lock')
   const markerPath = join(dir, 'runner.started')
+  const handlerMarkerPath = join(dir, 'handler.installed')
   const runnerUrl = new URL('../../tools/gates/runner.mjs', import.meta.url).href
   const childScript = join(dir, 'lock-wait-runner.mjs')
   await writeFile(childScript, `
 import { writeFileSync } from 'node:fs'
 import { runGates } from ${JSON.stringify(runnerUrl)}
+
+const installOn = process.on.bind(process)
+process.on = (event, listener) => {
+  const result = installOn(event, listener)
+  if (event === 'SIGTERM' || event === 'SIGINT') writeFileSync(process.env.HANDLER_MARKER, event)
+  return result
+}
 
 const gate = {
   id: 'locked',
@@ -712,13 +720,13 @@ process.exitCode = result.exitCode
     assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
     runner = spawn(process.execPath, [childScript], {
       cwd: repo,
-      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath }),
+      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath, HANDLER_MARKER: handlerMarkerPath }),
       stdio: ['ignore', 'ignore', 'pipe'],
     })
     let stderr = ''
     runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
     assert.equal(await waitForFileState(markerPath, true), true, `runner did not start: ${stderr}`)
-    await new Promise((resolveWait) => setTimeout(resolveWait, 300))
+    assert.equal(await waitForFileState(handlerMarkerPath, true), true, `runner did not install its signal handler: ${stderr}`)
     const started = Date.now()
     runner.kill('SIGTERM')
     const runnerExit = await waitChildClose(runner, 5_000)

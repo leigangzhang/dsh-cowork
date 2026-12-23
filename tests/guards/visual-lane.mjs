@@ -6,7 +6,7 @@
  * test-only host fixture and compares four shell screenshots against baselines
  * that live only on the machine. The baselines are deliberately not in git
  * (decision D4), so what a repository check can prove is the wiring: the gate
- * joins `heavy` and `record`, the config keeps the darwin path template and the
+ * joins `heavy`, `nightly`, and `record`, the config keeps the darwin path template and the
  * 0.2% tolerance, the baseline directory is ignored, and no baseline file is
  * tracked.
  *
@@ -37,7 +37,7 @@ export const MAX_DIFF_PIXEL_RATIO = 0.002
 export const VISUAL_GATE_ID = 'visual'
 
 /** The aggregates the plan puts the lane in. */
-export const VISUAL_AGGREGATES = Object.freeze(['heavy', 'record'])
+export const VISUAL_AGGREGATES = Object.freeze(['heavy', 'nightly', 'record'])
 
 /** The aggregates the lane must stay out of. */
 const FORBIDDEN_AGGREGATES = Object.freeze(['pr', 'quick', 'static', 'unit'])
@@ -265,6 +265,7 @@ function syntheticLaneInputs() {
     modes: {
       ...MODES,
       heavy: [...MODES.heavy, VISUAL_GATE_ID],
+      nightly: [...MODES.nightly, VISUAL_GATE_ID],
       record: [...MODES.record, VISUAL_GATE_ID],
     },
     packageJson: {
@@ -297,6 +298,14 @@ export function visualLaneSelfTestCases() {
         const input = syntheticLaneInputs()
         input.modes.heavy = input.modes.heavy.filter((id) => id !== VISUAL_GATE_ID)
         return visualLaneProblems(input).some((problem) => problem.includes('heavy does not schedule visual'))
+      },
+    },
+    {
+      name: 'visual lane dropped from nightly is red',
+      fail: () => {
+        const input = syntheticLaneInputs()
+        input.modes.nightly = input.modes.nightly.filter((id) => id !== VISUAL_GATE_ID)
+        return visualLaneProblems(input).some((problem) => problem.includes('nightly does not schedule visual'))
       },
     },
     {
