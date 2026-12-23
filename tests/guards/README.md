@@ -45,7 +45,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
 | [index-coverage.test.mjs](index-coverage.test.mjs) | The architecture map and index coverage gates go red on their negative controls. |
 | [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
-| [job-summary.test.mjs](job-summary.test.mjs) | Shared job-summary format, truncation, skip, and per-job renderers. |
+| [job-summary.test.mjs](job-summary.test.mjs) | Job-summary format, truncation, skip, renderers. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
 | [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
@@ -63,7 +63,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
 | [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
-| [nightly-issue.test.mjs](nightly-issue.test.mjs) | Issue guards. |
+| [nightly-issue.test.mjs](nightly-issue.test.mjs) | Guards. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
