@@ -58,7 +58,7 @@ const PLAN_STEP_LABELS = Object.freeze({
   stage: 'Prepare run worktree',
   peer: 'Prepare peer worktree',
   copy: 'Checkout staged worktree',
-  node: 'Prepare runner Node',
+  node: 'Prepare Node version',
   npm_cache: 'Prepare npm cache',
   install: 'Install dependencies',
   deadline: 'Prepare night deadline',
@@ -72,7 +72,7 @@ const PLAN_TOLERATED_STEPS = Object.freeze(['peer', 'sync', 'deliver'])
 
 const SHARD_STEP_LABELS = Object.freeze({
   copy: 'Checkout staged worktree',
-  node: 'Prepare runner Node',
+  node: 'Prepare Node version',
   npm_cache: 'Prepare npm cache',
   install: 'Install dependencies',
   run: 'Run mutation lane',

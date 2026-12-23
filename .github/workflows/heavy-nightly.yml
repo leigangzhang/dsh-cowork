@@ -1,15 +1,16 @@
-name: Heavy Nightly
-
 # Nightly backstop for the risk-tiered heavy gate (PLAN-V0.4 §7 E7): core-only
 # and docs-only PRs skip heavy, so `main` itself must prove the host lanes still
-# pass. Runs at 15:05 UTC daily (07:05 PST / 08:05 PDT), away from the Live
-# evaluation schedule at 03:17 UTC and after the local 02:00-06:00 mutation
-# window closes; dispatch it by hand after a fix instead of waiting for the next
-# night. The full mutation sweep is not part of this aggregate any more: M7
-# moved it to `.github/workflows/mutation-nightly.yml`, so this job runs only the
-# heavy lanes and the floor host matrix. A failed run opens or updates one
-# `heavy-nightly` issue; a passing run comments the recovery and closes that
-# issue, so an open issue always means the current `main` is red.
+# pass. Runs the heavy lanes and floor host matrix; the full mutation sweep lives
+# in mutation-nightly.yml. A failed run opens or updates one `heavy-nightly`
+# issue; a passing run comments the recovery and closes that issue, so an open
+# issue always means the current `main` is red.
+#
+# Triggers: schedule (cron `5 15 * * *`, 07:05 PST / 08:05 PDT) and
+# workflow_dispatch. Variables: HEAVY_REPO_PATH (persistent host clone) and
+# DSH_BIN_PATH (runner dsh binary). Secret: github.token for the inline checkout
+# fetch and the issue API (passed as GH_TOKEN).
+name: Heavy Nightly
+
 on:
   schedule:
     - cron: '5 15 * * *'
@@ -17,21 +18,25 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: heavy-nightly
   cancel-in-progress: false
 
 jobs:
+  # Runs the nightly aggregate and floor host matrix on main; expensive host
+  # work stays on the single self-hosted heavy runner. The issue reporter and
+  # summary run on success too so recovery closes the open issue and every job
+  # leaves one summary.
   heavy-nightly:
-    name: heavy-nightly
+    name: Run the heavy nightly checks
     runs-on: [self-hosted, heavy]
+    permissions:
+      contents: read
+      issues: write
     # The cap covers the heavy aggregate plus the floor host matrix on a
-    # machine that may still be finishing the mutation nightly's collect step.
-    # It no longer has to cover a mutation sweep: M7 moved the full-scope run to
-    # `mutation-nightly.yml`, and `nightly` schedules no mutation gate in either
-    # switch state.
+    # machine that may still be finishing the mutation nightly's collect step;
+    # `nightly` schedules no mutation gate in either switch state.
     timeout-minutes: 240
     env:
       LOCAL_REPO: ${{ vars.HEAVY_REPO_PATH }}
@@ -40,12 +45,12 @@ jobs:
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       npm_config_registry: https://registry.npmjs.org
-    # $LOCAL_REPO is the persistent host clone named by HEAVY_REPO_PATH; it only
-    # carries its own refs (KI-88), so clone it without checkout, fetch the
-    # trigger commit from origin with an extraheader auth value (keeping the
-    # token out of the remote URL and logs), and pin origin/main to that commit
-    # because the nightly aggregate resolves `--base origin/main`.
     steps:
+      # $LOCAL_REPO is the persistent host clone named by HEAVY_REPO_PATH; it only
+      # carries its own refs (KI-88), so clone it without checkout, fetch the
+      # trigger commit from origin with an extraheader auth value (keeping the
+      # token out of the remote URL and logs), and pin origin/main to that commit
+      # because the nightly aggregate resolves `--base origin/main`.
       - name: Checkout main
         id: checkout
         env:
@@ -69,17 +74,22 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git update-ref refs/remotes/origin/main FETCH_HEAD
 
-      - name: Verify nightly runner variables
+      # Fail before install when the runner variable is unset or not executable,
+      # instead of passing an empty path to the host matrix later.
+      - name: Prepare runner variables
         id: runner_vars
         env:
           DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
         run: node scripts/ci/heavy-nightly.mjs require-vars
 
-      - name: Verify the runner Node version
+      # Runner drift fails here, before the expensive install and host lanes.
+      - name: Prepare Node version
         id: node_version
         run: node scripts/ci/heavy-nightly.mjs verify-node
 
-      - name: Configure npm cache
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/heavy-nightly.mjs configure-npm-cache
 
@@ -91,14 +101,16 @@ jobs:
         id: chromium
         run: npx playwright install chromium
 
-      - name: Configure git defaults for temporary test repositories
+      # Temporary test repositories assume a main default branch; pin it before
+      # any lane creates one.
+      - name: Prepare git defaults
         id: git_defaults
         run: node scripts/ci/heavy-nightly.mjs configure-git
 
       # `MODES.heavy` merges the CI unit lane instead of rerunning it. A nightly
       # has no CI run to download, so it produces `coverage/unit.lcov` here and
       # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge rather than a rerun.
-      - name: Run unit coverage for the layered merge
+      - name: Run unit lane
         id: unit_coverage
         env:
           DSH_JOB_SUMMARY_EXTERNAL: "1"
@@ -108,7 +120,7 @@ jobs:
       # plus the floor host channels, so an incompatible floor host shows up on
       # `main` even when no PR touched the host wiring. A PR's `heavy` boots the
       # latest host only.
-      - name: Run the nightly aggregate
+      - name: Run nightly lane
         id: heavy
         continue-on-error: true
         env:
@@ -127,7 +139,7 @@ jobs:
       # the `steps` context; this step runs on success too and closes the issue
       # after recovery. The path fallback covers a checkout failure that left
       # the workspace without the helper by using the persistent local clone.
-      - name: Report the nightly issue
+      - name: Prepare nightly issue
         id: report_issue
         if: always()
         env:
@@ -142,6 +154,8 @@ jobs:
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"
           node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
 
+      # Always writes the unified summary, including after a failed checkout,
+      # using the persistent clone's copy when the workspace has none.
       - name: Prepare job summary
         id: summary
         if: always()
@@ -156,7 +170,9 @@ jobs:
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"
           node "$script" write-summary
 
-      - name: Fail the job when any nightly step failed
+      # The aggregate step tolerates a non-zero exit so the issue and summary
+      # still run; this final step makes any failed step fail the job.
+      - name: Require nightly success
         id: fail_job
         if: always()
         env:

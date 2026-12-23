@@ -96,7 +96,7 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
     assert.match(document, /^- base: origin\/main$/m)
     assert.match(document, /^- head: aaaaaaaa$/m)
     assert.match(document, /^- run: 4242$/m)
-    assert.match(document, /^\| Run the nightly aggregate \| failure \|/m)
+    assert.match(document, /^\| Run nightly lane \| failure \|/m)
     assert.match(document, /<details><summary>Gates \(2\)<\/summary>/u)
     assert.match(document, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
     assert.match(document, /^### Artifacts$/m)

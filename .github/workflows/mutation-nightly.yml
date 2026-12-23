@@ -1,36 +1,32 @@
+# Two-machine nightly mutation sweep (PLAN-V0.6 M7, design record §5.2):
+# `plan` prepares the run worktree at the run sha from mac-mini's local
+# checkout, stages it on macbook over the LAN, syncs the two caches, snapshots
+# the pre-run cache index, builds the shard plan, and delivers it. `shards` runs
+# one cold slice per matrix job on whichever `mutation` runner is free; each
+# slice copies the staged worktree, takes the machine-wide heavy lock through
+# `npm run test:mutation`, writes verdicts to the local cache, and drops its
+# ledger for `collect`. `collect` (mac-mini, always) syncs both caches, merges
+# the shard ledgers, checks the merged ledger against the pre-run cache index,
+# pushes the cache to orphan branch `baseline/mutation`, and opens or closes one
+# `mutation-nightly` issue. `merge` enforces the per-file floors.
+#
+# Triggers: schedule (cron `5 10 * * *`, 02:05 PST / 03:05 PDT) and
+# workflow_dispatch (inputs peer_host, repo_path). Only these triggers run
+# self-hosted code; the schedule resolves once this file is on the default
+# branch.
+#
+# Variables: HEAVY_REPO_PATH (mac-mini local checkout; repo_path overrides),
+# PEER_HOST (default macbook; peer_host overrides), SHARDS=6. Secret:
+# github.token for the peer push and issue API; collect is the only job with
+# contents: write.
+#
+# Jobs never fetch the repository from GitHub and no step uses `uses:`: the LAN
+# link moves tens of MB/s while both machines reach GitHub at single-digit KB/s,
+# so plan reads the local checkout, stages the worktree on macbook, and each job
+# copies it from that machine-local stage. One absolute deadline (the next local
+# 05:45, fixed by plan) stops every slice; a slow night leaves a partial ledger
+# and a filed issue instead of running into the morning.
 name: Mutation Nightly
-
-# Two-machine nightly mutation sweep (PLAN-V0.6 M7, design record §5.2).
-#
-# `plan` (mac-mini) prepares the run worktree at the run sha from the local
-# checkout, stages it on macbook over the LAN, then syncs the two caches,
-# snapshots the pre-run cache index, builds the shard plan, and hands the plan
-# to both machines. `shards` runs one cold slice per matrix job on whichever
-# `mutation` runner is free; each slice copies the staged worktree, takes the
-# machine-wide heavy lock through `npm run test:mutation`, writes verdicts to
-# the local cache, and drops its ledger for `collect`. `collect` (mac-mini,
-# always) syncs both caches, merges the shard ledgers, checks the merged ledger
-# against the pre-run cache index, pushes the cache to the orphan branch
-# `baseline/mutation`, and opens or closes one `mutation-nightly` issue. The
-# per-file floors are enforced by `merge`, which is where the old
-# `mutation-full` gate judgment now lives.
-#
-# Only `schedule` and `workflow_dispatch` trigger this workflow: a pull request
-# never runs self-hosted code. The schedule takes effect once this file is on
-# the default branch; before that it cannot be dispatched either (GitHub only
-# resolves workflows that exist on the default branch).
-#
-# Cron `5 10 * * *` is 02:05 PST / 03:05 PDT. The window the user reserved for
-# the two machines is 02:00–06:00 local, and one absolute deadline (the next
-# local 05:45, fixed by `plan`) stops every slice; a slow night leaves a partial
-# ledger and a filed issue instead of running into the morning.
-#
-# The jobs never fetch the repository from GitHub, and no step uses `uses:`.
-# Both machines reach GitHub at single-digit KB/s while their LAN link moves
-# tens of MB/s, so `plan` reads the local checkout on mac-mini (the heavy
-# workflow's `repo_path` convention), then rsyncs the worktree to macbook; each
-# job copies it from that machine-local stage. The heavy runner's action-archive
-# download is the other documented slow step (docs/heavy-run.md).
 on:
   schedule:
     - cron: '5 10 * * *'
@@ -61,8 +57,12 @@ env:
   SHARDS: '6'
 
 jobs:
+  # Prepares the run worktree from mac-mini's local checkout, stages it on the
+  # peer, syncs both caches, and builds and delivers one shard plan. The cache
+  # hub stays on mac-mini so every shard reads one plan and collect has a single
+  # writer for baseline/mutation.
   plan:
-    name: plan
+    name: Plan the mutation shards
     # mac-mini carries both the `heavy` and `mutation` labels; `mutation` alone
     # would also match macbook. The plan and collect jobs own the cache hub, the
     # peer staging, and the orphan-branch push, so they stay on mac-mini.
@@ -78,7 +78,7 @@ jobs:
       peer_plan: ${{ steps.deliver.outcome }}
       shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}
     steps:
-      - name: Resolve the run paths
+      - name: Prepare run paths
         id: paths
         run: node scripts/ci/mutation-nightly.mjs resolve-paths --prune
 
@@ -87,26 +87,32 @@ jobs:
       # machines, while the LAN link between them moves tens of MB/s. The fetch
       # is skipped when the commit is already there, which is the normal case
       # for a scheduled run whose commit the checkout already has.
-      - name: Stage the run worktree from the local checkout
+      - name: Prepare run worktree
         id: stage
         run: node scripts/ci/mutation-nightly.mjs stage-worktree
 
       # macbook has no usable GitHub link, so the worktree arrives over the same
       # LAN channel as the cache and the shard plan.
-      - name: Stage the worktree on the peer
+      - name: Prepare peer worktree
         id: peer
         continue-on-error: true
         run: node scripts/ci/mutation-nightly.mjs stage-peer
 
-      - name: Copy the worktree into this job
+      # Reads the machine-local stage created above and rejects a HEAD that is
+      # not the run commit.
+      - name: Checkout staged worktree
         id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role plan
 
-      - name: Verify the runner Node version
+      # Runner PATH must resolve the same Node version as .node-version; drift
+      # fails here before install.
+      - name: Prepare Node version
         id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      - name: Configure npm cache
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
@@ -118,23 +124,26 @@ jobs:
       # night stops every slice at the same local 05:45, even when a slice only
       # starts after that, while a manual daytime dispatch gets tomorrow's 05:45
       # so the verification run can complete.
-      - name: Resolve the night deadline
+      - name: Prepare night deadline
         id: deadline
         run: node scripts/ci/mutation-nightly.mjs resolve-deadline
 
       # Both machines share one cache per night so the snapshot below is the
       # union a PR session would read, and macbook starts the night warm. An
       # offline peer is expected: the snapshot then covers mac-mini only.
-      - name: Sync the peer cache before the run
+      - name: Prepare pre-run peer cache
         id: sync
         continue-on-error: true
         run: npm run mutation:cache -- sync "$PEER_HOST"
 
-      - name: Snapshot the pre-run cache index
+      # The pre-run cache index that the post-run drift check compares against.
+      - name: Prepare cache snapshot
         id: snapshot
         run: node scripts/evidence/mutation-cache.mjs snapshot --out "${{ steps.paths.outputs.run_dir }}/snapshot.json"
 
-      - name: Build the shard plan
+      # Uses the previous merged ledger's per-file durations when present; a
+      # first night weights by mutant count.
+      - name: Prepare shard plan
         id: plan
         run: node scripts/ci/mutation-nightly.mjs build-plan
 
@@ -143,12 +152,15 @@ jobs:
       # sync uses. The step verifies the remote copy hash so a silently
       # truncated transfer cannot look like a delivered plan; a peer that is
       # offline here makes the summary schedule every shard on mac-mini.
-      - name: Deliver the plan to the peer
+      - name: Prepare peer plan
         id: deliver
         continue-on-error: true
         run: node scripts/ci/mutation-nightly.mjs deliver-plan
 
-      - name: Summarize the plan
+      # Always writes the plan's unified summary and exports the shard
+      # placement; a tolerated peer failure degrades the summary and schedules
+      # every shard on mac-mini.
+      - name: Prepare job summary
         id: summarize
         if: always()
         env:
@@ -163,8 +175,11 @@ jobs:
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
           node "$script" summarize-plan
 
+  # Runs one cold matrix slice per job on whichever mutation runner is free;
+  # placement follows plan's peer probe, so an offline macbook leaves every
+  # shard on mac-mini (the only runner carrying the `heavy` label).
   shards:
-    name: shard ${{ matrix.shard }}/6
+    name: Run mutation shard ${{ matrix.shard }} of 6
     needs: plan
     # Both mutation machines share the stage and plan only after the plan job
     # proves peer staging and plan delivery; otherwise every shard stays on
@@ -181,15 +196,19 @@ jobs:
     steps:
       # The stage is machine-local: plan created it on mac-mini and rsynced it to
       # macbook before this job was scheduled.
-      - name: Copy the staged worktree into this job
+      - name: Checkout staged worktree
         id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role shards
 
-      - name: Verify the runner Node version
+      # Runner PATH must resolve the same Node version as .node-version; drift
+      # fails here before install.
+      - name: Prepare Node version
         id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      - name: Configure npm cache
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
@@ -207,7 +226,7 @@ jobs:
       # config. The runner user's personal hooks or signing config must not
       # decide their commits, same isolation the baseline publisher uses, so
       # GIT_CONFIG_GLOBAL is cleared for the shard run.
-      - name: Run the assigned shard cold
+      - name: Run mutation lane
         id: run
         continue-on-error: true
         env:
@@ -216,13 +235,17 @@ jobs:
           RUNNER_NAME: ${{ runner.name }}
         run: node scripts/ci/mutation-nightly.mjs shard --shard "${{ matrix.shard }}" --plan-delivery "$PLAN_DELIVERY" --deadline "${{ needs.plan.outputs.deadline }}"
 
-      - name: Fail the job when the shard crashed
+      # The run step tolerates a non-zero exit so collect still reports; this
+      # step fails the shard job when the shard did not finish.
+      - name: Require shard ledger
         id: require
         if: steps.run.outcome == 'failure'
         env:
           SHARD_OUTCOME: ${{ steps.run.outcome }}
         run: node scripts/ci/mutation-nightly.mjs require-shard
 
+      # Always writes the shard's unified summary, including failed steps that
+      # ran before any shard metadata existed.
       - name: Prepare job summary
         id: summary
         if: always()
@@ -238,8 +261,11 @@ jobs:
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
           node "$script" write-shard-summary
 
+  # Always collects and reports after a dead shard: syncs both caches, merges
+  # the ledgers, enforces the floors and cache check, publishes baseline/mutation,
+  # and opens or closes one mutation-nightly issue.
   collect:
-    name: collect
+    name: Collect and publish the mutation results
     needs: [plan, shards]
     # A dead shard must still produce the issue and the cache sync, so collect
     # always runs and reports before it fails the run.
@@ -255,15 +281,21 @@ jobs:
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
-      - name: Copy the staged worktree into this job
+      # The stage lives on this machine; collect reads the same copy plan
+      # created before the shards ran.
+      - name: Checkout staged worktree
         id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role collect
 
-      - name: Verify the runner Node version
+      # Runner PATH must resolve the same Node version as .node-version; drift
+      # fails here before install.
+      - name: Prepare Node version
         id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      - name: Configure npm cache
+      # The persistent npm cache is shared across nights; clear it above 2 GiB
+      # so a disk-constrained runner does not fail mid-install.
+      - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
 
@@ -271,28 +303,28 @@ jobs:
         id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
-      - name: Resolve the run paths
+      - name: Prepare run paths
         id: paths
         run: node scripts/ci/mutation-nightly.mjs resolve-paths
 
       # The union sync is what makes mac-mini's cache the two-machine cache.
       # macbook offline is a warning here: the night can still be complete if
       # every shard ran on mac-mini, and the issue body names the degraded sync.
-      - name: Sync the peer cache after the run
+      - name: Prepare post-run peer cache
         id: sync
         continue-on-error: true
         run: npm run mutation:cache -- sync "$PEER_HOST"
 
-      - name: Collect the shard ledgers and metadata
+      - name: Download shard ledgers
         id: collect
         continue-on-error: true
         env:
           RUN_DIR: ${{ steps.paths.outputs.run_dir }}
         run: node scripts/ci/mutation-nightly.mjs collect-ledgers
 
-      # Print every shard's runner, exit, ledger state, and missing reason
-      # before merge runs, so the log names why a shard left no ledger.
-      - name: Report the shard status
+      # The log prints counts and failure lines; the full per-shard table goes
+      # into the job summary, and missing reasons also feed the failure marker.
+      - name: Prepare shard status
         id: report
         run: node scripts/evidence/mutation-cache.mjs report --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS" --brief
 
@@ -300,14 +332,14 @@ jobs:
       # per-file floors — the judgment the old `mutation-full` aggregate gate
       # made. A red merge is a real night failure, so collect records it and
       # still files the issue.
-      - name: Merge the shard ledgers and check the floors
+      - name: Prepare merged ledger
         id: merge
         continue-on-error: true
         env:
           RUN_DIR: ${{ steps.paths.outputs.run_dir }}
         run: node scripts/ci/mutation-nightly.mjs merge
 
-      - name: Compare the merged ledger with the committed floors
+      - name: Require mutation floors
         id: floors
         if: steps.merge.outputs.exit_code == '0'
         continue-on-error: true
@@ -319,7 +351,7 @@ jobs:
       # that differs from the pre-run cache under the same file environment is
       # drift — a missing global input or a flaky test. The report is filed, not
       # silently dropped; the branch still gets tonight's verdicts.
-      - name: Compare the cold ledger with the pre-run cache
+      - name: Require cache match
         id: drift
         if: steps.merge.outputs.exit_code == '0'
         continue-on-error: true
@@ -327,7 +359,9 @@ jobs:
           RUN_DIR: ${{ steps.paths.outputs.run_dir }}
         run: node scripts/ci/mutation-nightly.mjs drift
 
-      - name: Publish the cache to the baseline branch
+      # Only collect holds contents: write; the publisher refuses missing or
+      # partial ledgers and never force-pushes.
+      - name: Upload mutation baseline
         id: publish
         if: steps.merge.outputs.exit_code == '0'
         continue-on-error: true
@@ -336,7 +370,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/mutation-nightly.mjs publish
 
-      - name: Compose the nightly summary
+      # Writes the unified summary and the issue body file, then returns
+      # non-zero on failures; the issue step still runs because it is always().
+      - name: Prepare job summary
         id: summary
         if: always()
         env:
@@ -355,7 +391,9 @@ jobs:
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
           node "$script" compose-summary
 
-      - name: Open, update, or close the mutation-nightly issue
+      # Always runs so a green night comments recovery and closes the open issue;
+      # a red night opens or updates the single mutation-nightly issue.
+      - name: Prepare nightly issue
         id: issue
         if: always()
         env:
@@ -367,7 +405,8 @@ jobs:
           test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
           node "$script" issue
 
-      - name: Fail the run when the night is not green
+      # Repeats the failure after the issue and summary have been written.
+      - name: Require nightly success
         id: fail
         if: always()
         run: |

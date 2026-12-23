@@ -19,14 +19,14 @@ import { runScript } from '../cli-entry.mjs'
 /** The key heavy-nightly steps and their display names in issue reports. */
 export const HEAVY_NIGHTLY_STEPS = Object.freeze({
   checkout: 'Checkout main',
-  runner_vars: 'Verify nightly runner variables',
-  node_version: 'Verify the runner Node version',
-  npm_cache: 'Configure npm cache',
+  runner_vars: 'Prepare runner variables',
+  node_version: 'Prepare Node version',
+  npm_cache: 'Prepare npm cache',
   install: 'Install dependencies',
   chromium: 'Install Chromium',
-  git_defaults: 'Configure git defaults for temporary test repositories',
-  unit_coverage: 'Run unit coverage for the layered merge',
-  heavy: 'Run the nightly aggregate',
+  git_defaults: 'Prepare git defaults',
+  unit_coverage: 'Run unit lane',
+  heavy: 'Run nightly lane',
 })
 
 /** Step ids that report the result itself and are never failure entries. */
