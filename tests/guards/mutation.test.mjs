@@ -517,7 +517,16 @@ test('a failing or hanging baseline test fails the selection instead of guessing
     'tests/bad.test.mjs': "import test from 'node:test'\ntest('fails', () => { throw new Error('boom') })\n",
   })
   try {
-    assert.throws(() => project.buildSelection({ root: failing, sourceFiles: ['src/a.ts'], testFiles: ['tests/bad.test.mjs'], candidates: { 'src/a.ts': ['tests/bad.test.mjs'] } }), /baseline test tests\/bad\.test\.mjs failed/u)
+    assert.throws(
+      () => project.buildSelection({ root: failing, sourceFiles: ['src/a.ts'], testFiles: ['tests/bad.test.mjs'], candidates: { 'src/a.ts': ['tests/bad.test.mjs'] } }),
+      (error) => {
+        assert.match(error.message, /baseline test tests\/bad\.test\.mjs failed/u)
+        assert.match(error.message, /stdout:\n/u, 'stdout is included when stderr is empty')
+        assert.match(error.message, /Failed tests:/u, 'node --test writes failure summaries to stdout')
+        assert.match(error.message, /boom/u, 'the assertion message must reach the error')
+        return true
+      },
+    )
   } finally {
     removeProject(failing)
   }

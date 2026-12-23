@@ -264,6 +264,22 @@ export function fileEnvironmentHash({ root, file, testFiles, inputs }) {
   return hashParts(parts)
 }
 
+/** The last lines of one captured stream. */
+function tailLines(text, maxLines = 40) {
+  const lines = String(text ?? '').replace(/\r\n/gu, '\n').trimEnd().split('\n')
+  return lines.slice(-maxLines).join('\n')
+}
+
+/** Failure detail with both streams: node --test writes assertions to stdout. */
+function baselineFailureOutput(result) {
+  const sections = []
+  const stdout = tailLines(result.stdout)
+  if (stdout !== '') sections.push(`stdout:\n${stdout}`)
+  const stderr = tailLines(result.stderr)
+  if (stderr !== '') sections.push(`stderr:\n${stderr}`)
+  return sections.length > 0 ? sections.join('\n') : '(no output)'
+}
+
 /**
  * Run one baseline test file and read the source lines it executed.
  *
@@ -294,7 +310,7 @@ function baselineTestRun({ root, testFile, timeoutMs = BASELINE_TEST_TIMEOUT_MS 
     const durationMs = Date.now() - started
     if (result.error?.code === 'ETIMEDOUT') throw new Error(`baseline test ${testFile} timed out`)
     if (result.status !== 0) {
-      throw new Error(`baseline test ${testFile} failed (exit ${String(result.status)}): ${(result.stderr ?? '').slice(-1500)}`)
+      throw new Error(`baseline test ${testFile} failed (exit ${String(result.status)}): ${baselineFailureOutput(result)}`)
     }
     return { lines: executedSourceLines(report), durationMs }
   } finally {
