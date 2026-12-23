@@ -9,7 +9,7 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | One subsystem's vocabulary, data structures, state machine, and wiring | [subsystems/README.md](subsystems/README.md); routing, topic, work item, inbox, artifact, context, decision and handoff each have a page |
 | Which version is current, and where its plans and records are | [plan/README.md](plan/README.md) |
 | A feature's design intent, research, and template assets | [plan/README.md](plan/README.md) (the current version's `design/`) |
-| How to set up, build, and link the package locally | [development.md](development.md) |
+| How to set up, build, and link the package locally; GitHub Actions index for agents | [development.md](development.md#github-actions-与-ci) |
 | How to change the UI: rules, components, geometry, states | [client-ui-write](../.agents/skills/client-ui-write/SKILL.md) and its [references](../.agents/skills/client-ui-write/references/cowork-ui.md) |
 | How a UI change is judged: impact scope, evidence, findings, verdict | [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) and its [cases](../.agents/skills/client-ui-review/references/review-cases.md) |
 | Current panel screens, style homes, and UI verification | [cowork-ui.md](../.agents/skills/client-ui-write/references/cowork-ui.md); width, touch, and truncation rules are in [responsive-ui](../.agents/skills/responsive-ui/SKILL.md) |
@@ -23,8 +23,8 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | What "verified" means here | [testing.md](testing.md) |
 | How a product promise becomes release evidence: invariants, environments, transcripts | [tests/acceptance.md](../tests/acceptance.md) |
 | How mutation testing selects, scores, gates, and ratchets | [tests/mutation.md](../tests/mutation.md) |
-| How a change travels from a branch to `main` | [github-workflow.md](github-workflow.md) |
-| How to trigger heavy, read its result, or debug the heavy lane | [heavy-run.md](heavy-run.md) |
+| Why a change travels from a branch to `main` this way: end-to-end process and design | [github-workflow.md](github-workflow.md) |
+| Why heavy exists, how it runs end-to-end, and how to debug or roll it back | [heavy-run.md](heavy-run.md) |
 | Who executes work, and how it is reviewed and delivered | [agent-teams.md](agent-teams.md) |
 | Why a failure happened, and how to classify and reproduce it | [postmortem/README.md](postmortem/README.md) |
 | Which problems stay unfixed, and when to revisit them | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
