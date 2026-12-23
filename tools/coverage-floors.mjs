@@ -12,7 +12,7 @@
  * - `measurement-noise`: the same clean head measured unstable values; the
  *   reason must carry at least three runs.
  *
- * The static half (`--check`) runs in `npm run check` through
+ * The static half (`--check`) runs in `npm run check:repo-rules` through
  * `tools/check-invariants.mjs`; the diff half (`--diff --base <ref>`) is run by
  * the reviewer and the heavy lane. Existing floors below 100 need no
  * retroactive debt: only a change to that file's floor enters the rule.
@@ -356,7 +356,7 @@ export function floorDiffProblems({
 }
 
 /**
- * The static debt check used by `npm run check`.
+ * The static debt check used by `npm run check:repo-rules`.
  *
  * @param {string} [root] Repository root.
  * @returns {string[]} One message per violation.

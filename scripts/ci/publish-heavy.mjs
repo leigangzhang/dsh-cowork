@@ -225,10 +225,10 @@ const PIPELINE_OUTCOMES = Object.freeze([
   ['INSTALL_DEPS_OUTCOME', 'install dependencies'],
   ['PREPARE_VISUAL_OUTCOME', 'prepare visual baselines'],
   ['PRE_IDENTITY_OUTCOME', 'prepare pre-run identity'],
-  ['DOWNLOAD_UNIT_OUTCOME', 'download unit-coverage'],
+  ['DOWNLOAD_UNIT_OUTCOME', 'download test-unit'],
   ['PREPARE_UNIT_OUTCOME', 'prepare unit coverage reuse'],
-  ['UNIT_LANE_OUTCOME', 'run unit lane'],
-  ['HEAVY_LANE_OUTCOME', 'run heavy lane'],
+  ['UNIT_LANE_OUTCOME', 'run unit mode'],
+  ['HEAVY_LANE_OUTCOME', 'run heavy mode'],
 ])
 
 /**
@@ -460,22 +460,22 @@ function latestHeavyLedger(workspace) {
 
 function extractGateCount(logText, name) {
   const patterns = {
-    e2e: /^(?:PASS|FAIL)\s+e2e[^:]*:\s+.*\bscenarios\b.*\bchecks\b.*$/mu,
-    browser: /^(?:PASS\s+)?browser-panel:.*\bscenarios\b.*\bchecks\b.*$/mu,
-    visual: /^visual:\s+\d+ passed,.*$/mu,
+    'test-e2e': /^(?:PASS|FAIL)\s+e2e[^:]*:\s+.*\bscenarios\b.*\bchecks\b.*$/mu,
+    'test-browser': /^(?:PASS\s+)?browser-panel:.*\bscenarios\b.*\bchecks\b.*$/mu,
+    'test-visual': /^visual:\s+\d+ passed,.*$/mu,
   }
   const pattern = patterns[name]
   if (pattern === undefined) return null
   const matches = [...String(logText).matchAll(new RegExp(pattern.source, `${pattern.flags.replace('u', '')}gu`))]
   if (matches.length === 0) return null
   const line = matches[matches.length - 1][0].trim()
-  return name === 'browser' && line.startsWith('PASS browser-panel:') ? null : line
+  return name === 'test-browser' && line.startsWith('PASS browser-panel:') ? null : line
 }
 
 function gateCountDetails(ledgerInfo) {
   if (ledgerInfo === null) return {}
   const details = {}
-  for (const name of ['e2e', 'browser', 'visual']) {
+  for (const name of ['test-e2e', 'test-browser', 'test-visual']) {
     const path = join(ledgerInfo.logDir, `${name}.log`)
     if (!existsSync(path)) continue
     const line = extractGateCount(readFileSync(path, 'utf8'), name)

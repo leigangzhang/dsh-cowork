@@ -1,7 +1,7 @@
 /**
  * 尚未实现的规则模块：`tests/rules/<模块>.pending` 文件存在，就表示该模块还没实现，
  * 它的表格用例以 node:test 的 todo 运行——失败会在输出里显示（# TODO），但不让
- * `npm run check` 变红。
+ * `npm run check:repo-rules` 变红。
  *
  * DSH 补完某个模块的实现后删掉它的 `.pending` 文件；从此它的用例就是硬门禁。
  * 只能删，不能加回去；用例的期望值不能改（见 AGENTS.md）。

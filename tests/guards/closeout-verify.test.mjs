@@ -17,7 +17,7 @@ import {
 /**
  * The `closeout-verify` guard.
  *
- * A closeout record is generated from gate ledgers and `session:cost`, never
+ * A closeout record is generated from gate ledgers and `dev:session-cost`, never
  * typed: the gate re-reads both sources so a mistyped failure count or a token
  * total quoted from the wrong session is red. The guard proves the record
  * format, the source comparisons (including a headless session without
@@ -66,7 +66,7 @@ test('an edited failure count or token total is red against its sources', () => 
 
   const tokens = fixtureRecord()
   tokens.sessions[0].tokens = 1
-  assert.match(report(tokens), /session session-k7 records tokens=1 but session:cost says 6200/u)
+  assert.match(report(tokens), /session session-k7 records tokens=1 but dev:session-cost says 6200/u)
 })
 
 test('a missing ledger or session row is a problem, never a zero', () => {
@@ -100,7 +100,7 @@ test('a headless session records steps as null and the totals follow', () => {
   assert.match(closeoutRecordProblems({ record: zero, ledgers: ledgers(), costs: headlessCosts }).join('\n'), /totals steps=0 do not equal the rows \(null\)/u)
 
   const typed = { ...record, sessions: [{ id: 'session-headless', tokens: 16645, steps: 3 }] }
-  assert.match(closeoutRecordProblems({ record: typed, ledgers: ledgers(), costs: headlessCosts }).join('\n'), /records steps=3 but session:cost says null/u)
+  assert.match(closeoutRecordProblems({ record: typed, ledgers: ledgers(), costs: headlessCosts }).join('\n'), /records steps=3 but dev:session-cost says null/u)
 })
 
 test('a malformed record is rejected before any comparison', () => {
@@ -175,7 +175,7 @@ function permissionEntry(overrides = {}) {
   return {
     at: '2026-12-09T05:20:00.000Z',
     sessionId: 'session-k7',
-    title: '【执行】K7 记录闸门与 headless session:cost (V0.5)',
+    title: '【执行】K7 记录闸门与 headless dev:session-cost (V0.5)',
     previousValue: 'workspace-write',
     newValue: 'danger-full-access',
     stageId: 'K7',

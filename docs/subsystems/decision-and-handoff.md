@@ -255,7 +255,7 @@ cowork_handoff({
   status: "blocked",
   summary: "需要确认是否允许修改索引版本号，确认后才能继续迁移。",
   verification: [
-    { command: "npm run typecheck", exitCode: 0, evidence: "通过" }
+    { command: "npm run check:typescript", exitCode: 0, evidence: "通过" }
   ],
   nextStep: "等待用户确认后继续"
 })

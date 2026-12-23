@@ -28,7 +28,7 @@ Use when a coverage report, `npm run coverage:gaps`, or a mutation ledger lists 
 ## Verification
 
 - The final full-scope ledger at the reviewed head has `survived = 0`, and `summary.rechecked` equals the first-pass timeout count.
-- `npm run check` passes after `--floors-from --write`; `git diff tools/mutation-baseline.json` shows only raised or new floors unless a matching `floorExceptions` entry exists.
+- `npm run check:repo-rules` passes after `--floors-from --write`; `git diff tools/mutation-baseline.json` shows only raised or new floors unless a matching `floorExceptions` entry exists.
 - Every new test was seen failing against its mutant; the command is in the commit message or report.
 - Every new equivalent entry has a category other than `unclassified` and a reason that meets its category's condition.
 

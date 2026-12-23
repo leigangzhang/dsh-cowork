@@ -232,7 +232,7 @@ test('addPolicy：check 里的非字符串字段整条拒绝且不抛错', async
   const rejected = { ok: false, policyId: null, rev: null }
   const checks = [
     { kind: 'forbid_command', pattern: 42 },
-    { kind: 'require_before', trigger: 42, required: 'npm run check' },
+    { kind: 'require_before', trigger: 42, required: 'npm run check:repo-rules' },
     { kind: 'require_before', trigger: 'gh pr merge', required: 42 },
   ]
   for (const check of checks) {

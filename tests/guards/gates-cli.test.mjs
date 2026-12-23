@@ -116,9 +116,9 @@ test('parseGatesArgs defaults and options', () => {
   assert.equal(parseGatesArgs(['record', '--no-fail-fast']).failFast, false)
   assert.equal(parseGatesArgs(['record', '--no-reuse']).reuse, false)
   assert.equal(parseGatesArgs(['record']).reuse, undefined)
-  assert.deepEqual(parseGatesArgs(['run', 'repo-rules-check']), {
+  assert.deepEqual(parseGatesArgs(['run', 'check-repo-rules']), {
     command: 'run-gate',
-    gate: 'repo-rules-check',
+    gate: 'check-repo-rules',
     base: 'HEAD',
     failFast: true,
     max: undefined,
@@ -176,11 +176,11 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates pr \\(dry run\\): ${MODES.pr.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(out, /failFast=on max=\d+/u)
-  const prLayerZero = MODES.pr.filter((id) => ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health', 'build', 'mutation'].includes(id))
+  const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health', 'build', 'test-mutation'].includes(id))
   assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
-  assert.match(out, /layer 1: .*unit-coverage/u)
-  assert.match(out, /layer 2: layered/u)
-  assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
+  assert.match(out, /layer 1: .*test-unit/u)
+  assert.match(out, /layer 2: coverage-layered/u)
+  assert.ok(!out.includes('evidence-compose'), 'record-only gates stay out of pr')
 })
 
 test('gates run <gate> runs only that gate through the runner and writes a ledger', async () => {
@@ -214,11 +214,11 @@ test('--dry-run plans the static and unit lanes', async () => {
   const staticPlan = await runCli(['static', '--dry-run'], { cwd: root })
   assert.equal(staticPlan.code, 0)
   assert.match(staticPlan.out, new RegExp(`gates static \\(dry run\\): ${MODES.static.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(staticPlan.out, /layer 0: repo-rules-check, rule-checker-test, invariant-delta-check, typescript-check/u)
+  assert.match(staticPlan.out, /layer 0: check-repo-rules, check-rules-self-test, check-invariant-delta, check-typescript/u)
   const unitPlan = await runCli(['unit', '--dry-run'], { cwd: root })
   assert.equal(unitPlan.code, 0)
   assert.match(unitPlan.out, new RegExp(`gates unit \\(dry run\\): ${MODES.unit.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(unitPlan.out, /layer 0: unit-coverage/u)
+  assert.match(unitPlan.out, /layer 0: test-unit/u)
 })
 
 test('--dry-run plans the release aggregate with only release gates', async () => {
@@ -226,29 +226,29 @@ test('--dry-run plans the release aggregate with only release gates', async () =
   assert.equal(releasePlan.code, 0)
   assert.match(releasePlan.out, new RegExp(`gates release \\(dry run\\): ${MODES.release.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(releasePlan.out, /layer 0: build/u)
-  assert.match(releasePlan.out, /layer 1: verify/u)
+  assert.match(releasePlan.out, /layer 1: evidence-verify/u)
   assert.match(releasePlan.out, /layer 2: release-verify/u)
   assert.match(releasePlan.out, /layer 3: release-pack-check/u)
 })
 
 test('--dry-run follows the mutation switch for pr, record, heavy, and nightly', async () => {
-  for (const [mode, gate] of [['pr', 'mutation'], ['record', 'mutation'], ['heavy', 'mutation']]) {
+  for (const [mode, gate] of [['pr', 'test-mutation'], ['record', 'test-mutation'], ['heavy', 'test-mutation']]) {
     const { code, out } = await runCli([mode, '--dry-run'], { cwd: root })
     assert.equal(code, 0)
     assert.equal(out.includes(gate), MODES[mode].includes(gate), `${mode} dry-run must mirror MODES for ${gate}`)
   }
   const nightly = await runCli(['nightly', '--dry-run'], { cwd: root })
   assert.equal(nightly.code, 0)
-  assert.ok(!nightly.out.includes('mutation'), 'nightly never lists a mutation gate; the mutation workflow owns the full run')
+  assert.ok(!nightly.out.includes('test-mutation'), 'nightly never lists a mutation gate; the mutation workflow owns the full run')
 })
 
 test('--dry-run ends record at compose and keeps the standalone verify step out', async () => {
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates record \\(dry run\\): ${MODES.record.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(out, /layer 2: layered, host-smoke-floor, e2e-floor, release-build/u)
-  assert.match(out, /^layer 3: coverage-gaps, compose$/mu)
-  assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
+  assert.match(out, /layer 2: coverage-layered, test-host-smoke-floor, test-e2e-floor, release-build/u)
+  assert.match(out, /^layer 3: coverage-gaps, evidence-compose$/mu)
+  assert.ok(!out.includes('evidence-verify'), 'verify runs after the evidence-only commit, not inside record')
 })
 
 test('--dry-run schedules the heavy observation gates after their inputs', async () => {
@@ -259,9 +259,9 @@ test('--dry-run schedules the heavy observation gates after their inputs', async
     for (const id of match[2].split(', ')) layers.set(id, Number(match[1]))
   }
   assert.equal(layers.get('build'), 0)
-  assert.ok(layers.get('e2e-bash') > layers.get('build'), 'e2e-bash starts after build')
-  assert.ok(layers.get('coverage-gaps') > layers.get('browser'), 'coverage-gaps starts after browser')
-  assert.ok(layers.get('coverage-gaps') > layers.get('layered'), 'coverage-gaps starts after layered coverage')
+  assert.ok(layers.get('test-e2e-bash') > layers.get('build'), 'test-e2e-bash starts after build')
+  assert.ok(layers.get('coverage-gaps') > layers.get('test-browser'), 'coverage-gaps starts after browser')
+  assert.ok(layers.get('coverage-gaps') > layers.get('coverage-layered'), 'coverage-gaps starts after layered coverage')
 })
 
 test('--dry-run --affected marks the unaffected gates not-selected', async () => {

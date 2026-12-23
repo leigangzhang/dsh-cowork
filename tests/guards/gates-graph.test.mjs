@@ -73,27 +73,27 @@ const REQUIRED_FIELDS = [
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
-const RECORD_EXTRAS = ['host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
+const RECORD_EXTRAS = ['test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']
 
 /** The pre-R2 mode sets; the composition guard pins every allowed delta. */
 const PRE_R2_MODES = Object.freeze({
-  quick: ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health'],
+  quick: ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health'],
   pr: [
-    'repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health',
-    'unit-coverage', 'build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'layered', 'mutation',
+    'check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health',
+    'test-unit', 'build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'coverage-layered', 'test-mutation',
   ],
   record: [
-    'repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health',
-    'unit-coverage', 'build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'layered', 'mutation',
-    'visual', 'host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose',
+    'check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health',
+    'test-unit', 'build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'coverage-layered', 'test-mutation',
+    'test-visual', 'test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose',
   ],
-  static: ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check'],
-  unit: ['unit-coverage'],
-  release: ['build', 'verify', 'release-verify', 'release-pack-check'],
-  heavy: ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'visual', 'layered', 'mutation', 'coverage-gaps', 'e2e-bash'],
+  static: ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript'],
+  unit: ['test-unit'],
+  release: ['build', 'evidence-verify', 'release-verify', 'release-pack-check'],
+  heavy: ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'],
   nightly: [
-    'typescript-check', 'build', 'unit-coverage', 'host-smoke', 'e2e', 'transcripts', 'browser', 'visual',
-    'layered', 'e2e-bash', 'host-smoke-floor', 'e2e-floor',
+    'check-typescript', 'build', 'test-unit', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual',
+    'coverage-layered', 'test-e2e-bash', 'test-host-smoke-floor', 'test-e2e-floor',
   ],
 })
 
@@ -101,7 +101,7 @@ const PRE_R2_MODES = Object.freeze({
  * The gate-set deltas R2 allows against {@link PRE_R2_MODES}.
  *
  * The plan names three intentional differences: visual joins pr and record,
- * nightly expands from typescript-check to the whole static set, and release
+ * nightly expands from check-typescript to the whole static set, and release
  * stays unchanged. `coverage-gaps` belongs to the `change` base set, so the
  * composed `pr` and `record` also gain it; the base-set table and the
  * `pr = static ∪ health ∪ unit ∪ (heavy − observe)` relation require that
@@ -110,13 +110,13 @@ const PRE_R2_MODES = Object.freeze({
  */
 const ALLOWED_MODE_DELTAS = Object.freeze({
   quick: { added: [], removed: [] },
-  pr: { added: ['coverage-gaps', 'visual'], removed: [] },
+  pr: { added: ['coverage-gaps', 'test-visual'], removed: [] },
   record: { added: ['coverage-gaps'], removed: [] },
   static: { added: [], removed: [] },
   unit: { added: [], removed: [] },
   release: { added: [], removed: [] },
   heavy: { added: [], removed: [] },
-  nightly: { added: ['invariant-delta-check', 'repo-rules-check', 'rule-checker-test'], removed: [] },
+  nightly: { added: ['check-invariant-delta', 'check-repo-rules', 'check-rules-self-test'], removed: [] },
 })
 
 /** Whether two id collections hold the same members. */
@@ -174,7 +174,7 @@ function modeDeltaProblems(modes, baseline = PRE_R2_MODES) {
 /**
  * Missing and unexpected ids when `record` is compared with `pr` plus the
  * record-only lanes. The R1 order keeps `verify` out of `record`: `compose`
- * writes the evidence file and `verify:evidence` only passes after that
+ * writes the evidence file and `evidence:verify` only passes after that
  * evidence-only change is committed.
  *
  * @param {readonly string[]} record Aggregate under test.
@@ -269,15 +269,15 @@ test('every heavy gate declares a bounded timeout within the heavy job budget', 
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
   }
   assert.equal(byId.get('build').timeoutMs, 60_000)
-  assert.equal(byId.get('host-smoke').timeoutMs, 120_000)
-  assert.equal(byId.get('e2e').timeoutMs, 240_000)
-  assert.equal(byId.get('transcripts').timeoutMs, 90_000)
-  assert.equal(byId.get('browser').timeoutMs, 480_000)
-  assert.equal(byId.get('visual').timeoutMs, 90_000)
-  assert.equal(byId.get('layered').timeoutMs, 45_000)
+  assert.equal(byId.get('test-host-smoke').timeoutMs, 120_000)
+  assert.equal(byId.get('test-e2e').timeoutMs, 240_000)
+  assert.equal(byId.get('check-transcripts').timeoutMs, 90_000)
+  assert.equal(byId.get('test-browser').timeoutMs, 480_000)
+  assert.equal(byId.get('test-visual').timeoutMs, 90_000)
+  assert.equal(byId.get('coverage-layered').timeoutMs, 45_000)
   assert.equal(byId.get('coverage-gaps').timeoutMs, 45_000)
-  assert.equal(byId.get('e2e-bash').timeoutMs, 90_000)
-  assert.equal(byId.get('mutation').timeoutMs, 1_200_000)
+  assert.equal(byId.get('test-e2e-bash').timeoutMs, 90_000)
+  assert.equal(byId.get('test-mutation').timeoutMs, 1_200_000)
   const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
   const budgetMs = HEAVY_JOB_TIMEOUT_MS - HEAVY_JOB_RESERVE_MS
   for (const id of MODES.heavy) {
@@ -297,14 +297,14 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
     const gate = byId.get(id)
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `nightly gate ${id} has no timeoutMs`)
   }
-  assert.equal(byId.get('typescript-check').timeoutMs, 90_000)
-  assert.equal(byId.get('repo-rules-check').timeoutMs, 90_000)
-  assert.equal(byId.get('rule-checker-test').timeoutMs, 90_000)
-  assert.equal(byId.get('invariant-delta-check').timeoutMs, 90_000)
-  assert.equal(byId.get('unit-coverage').timeoutMs, 240_000)
-  assert.equal(byId.get('visual').timeoutMs, 90_000)
-  assert.equal(byId.get('host-smoke-floor').timeoutMs, 120_000)
-  assert.equal(byId.get('e2e-floor').timeoutMs, 240_000)
+  assert.equal(byId.get('check-typescript').timeoutMs, 90_000)
+  assert.equal(byId.get('check-repo-rules').timeoutMs, 90_000)
+  assert.equal(byId.get('check-rules-self-test').timeoutMs, 90_000)
+  assert.equal(byId.get('check-invariant-delta').timeoutMs, 90_000)
+  assert.equal(byId.get('test-unit').timeoutMs, 240_000)
+  assert.equal(byId.get('test-visual').timeoutMs, 90_000)
+  assert.equal(byId.get('test-host-smoke-floor').timeoutMs, 120_000)
+  assert.equal(byId.get('test-e2e-floor').timeoutMs, 240_000)
   const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
   const budgetMs = NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS
   for (const id of MODES.nightly) {
@@ -447,16 +447,16 @@ test('every reusable gate hashes its runner import closure through its inputs', 
   assert.deepEqual(importClosureProblems(GATES), [])
   // The exact regression t6 found: a shared runner outside the key. Dropping it
   // must turn the guard red, not merely shrink the list silently.
-  const droppedE2e = GATES.map((gate) => (gate.id === 'e2e'
+  const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e'
     ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/evidence/lane-result.mjs') }
     : gate))
-  assert.deepEqual(importClosureProblems(droppedE2e), ['e2e: scripts/evidence/lane-result.mjs'])
+  assert.deepEqual(importClosureProblems(droppedE2e), ['test-e2e: scripts/evidence/lane-result.mjs'])
   // The browser lane reaches store fixtures through the TS hook; a module that
   // is only visible in the closure must also be reported.
-  const droppedBrowser = GATES.map((gate) => (gate.id === 'browser'
+  const droppedBrowser = GATES.map((gate) => (gate.id === 'test-browser'
     ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'src/store/activity.ts') }
     : gate))
-  assert.deepEqual(importClosureProblems(droppedBrowser), ['browser: src/store/activity.ts'])
+  assert.deepEqual(importClosureProblems(droppedBrowser), ['test-browser: src/store/activity.ts'])
 })
 
 test('every reusable gate hashes its own runner script through its inputs', () => {
@@ -471,19 +471,19 @@ test('every reusable gate hashes its own runner script through its inputs', () =
 })
 
 test('the machine-sensitive gates can never be reused', () => {
-  for (const id of ['budget', 'compose', 'release-build', 'layered', 'verify', 'invariant-delta-check']) {
+  for (const id of ['test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta']) {
     const gate = GATES.find((entry) => entry.id === id)
     assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
   }
   assert.ok(
-    GATES.find((entry) => entry.id === 'invariant-delta-check').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    GATES.find((entry) => entry.id === 'check-invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
     'the invariant-delta channel hashes its own runner script even though it always runs',
   )
-  const budget = GATES.find((entry) => entry.id === 'budget')
+  const budget = GATES.find((entry) => entry.id === 'test-budget')
   assert.equal(budget.exclusive, true)
   const mutated = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'budget' ? { ...gate, reuse: 'inputs' } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'test-budget' ? { ...gate, reuse: 'inputs' } : gate)),
   }
   assert.throws(() => validateGraph(mutated), /is exclusive and must not be reusable/u, 'the budget guard must be able to go red')
 })
@@ -492,19 +492,19 @@ test('the V9 replay change set reruns only the channels that own those files', (
   // PLAN-V0.4 §7 E6's acceptance experiment edits `scripts/ci/invariant-delta.mjs`
   // and `tests/guards/invariant-delta.test.mjs`, then records again: the heavy
   // channels must stay reusable or the second `gates record` cannot finish.
-  // `typescript-check` reads `scripts/**`, `unit-coverage` reads `tests/**` and
+  // `check-typescript` reads `scripts/**`, `test-unit` reads `tests/**` and
   // `scripts/**`; every other reusable channel must stay outside the change set.
   const changed = ['scripts/ci/invariant-delta.mjs', 'tests/guards/invariant-delta.test.mjs']
   const touched = GATES
     .filter((gate) => gate.reuse === 'inputs')
     .filter((gate) => gate.inputs.some((pattern) => changed.some((path) => patternMatches(pattern, path))))
     .map((gate) => gate.id)
-  assert.deepEqual(touched, ['typescript-check', 'unit-coverage'])
-  for (const id of ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'live', 'reproduce']) {
+  assert.deepEqual(touched, ['check-typescript', 'test-unit'])
+  for (const id of ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-reproductions']) {
     assert.ok(!touched.includes(id), `${id} must reuse across the replay; its inputs must not cover the changed files`)
   }
   assert.ok(
-    GATES.find((gate) => gate.id === 'invariant-delta-check').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    GATES.find((gate) => gate.id === 'check-invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
     'the replayed channel hashes its own runner script',
   )
   // A guard anywhere under tests/ also invalidates the mutation controls; the
@@ -542,7 +542,7 @@ test('every gate belongs to one base set and every mode is its composed union', 
     modes: { ...MODES, nightly: MODES.nightly.filter((id) => !BASE_SETS.floor.includes(id)) },
   }), ['mode nightly does not equal its base-set composition'], 'dropping the floor set from nightly must turn the guard red')
   assert.ok(modeDeltaProblems({ ...MODES, pr: [...MODES.pr, 'rogue-gate'] }).some((problem) => problem.startsWith('pr added') && problem.includes('rogue-gate')), 'an unplanned mode delta must turn the guard red')
-  assert.deepEqual(modeDeltaProblems({ ...MODES, heavy: MODES.heavy.filter((id) => id !== 'visual') }), ['heavy removed visual'], 'dropping a heavy gate must turn the guard red')
+  assert.deepEqual(modeDeltaProblems({ ...MODES, heavy: MODES.heavy.filter((id) => id !== 'test-visual') }), ['heavy removed test-visual'], 'dropping a heavy gate must turn the guard red')
 })
 
 test('CI static, unit, and heavy cover pr except health, which the unit job runs separately', () => {
@@ -559,7 +559,7 @@ test('CI static, unit, and heavy cover pr except health, which the unit job runs
     /npm run gates -- static /u,
     /npm run gates -- unit /u,
     /npm run gates -- heavy /u,
-    /npm run gates -- code-health \\/u,
+    /npm run gates -- run check-code-health /u,
   ]) assert.match(ci, pattern)
   for (const id of BASE_SETS.health) assert.ok(!ciUnion.has(id), `${id} is the health gate and runs outside the three mode invocations`)
 })
@@ -592,72 +592,72 @@ test('MODES declares the eight aggregates and follows the mutation switch', () =
     [...known].sort(),
     'every declared gate is scheduled by an aggregate, declared standalone, or held by the mutation switch',
   )
-  assert.deepEqual(MODES.static, ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check'])
-  assert.deepEqual(MODES.unit, ['unit-coverage'])
-  assert.deepEqual(MODES.release, ['build', 'verify', 'release-verify', 'release-pack-check'])
-  assert.ok(MODES.release.includes('verify'), 'verify belongs to the release aggregate')
-  assert.ok(!MODES.heavy.includes('typescript-check'), 'typescript-check belongs to the static lane, not heavy')
-  assert.ok(MODES.heavy.includes('layered'))
+  assert.deepEqual(MODES.static, ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript'])
+  assert.deepEqual(MODES.unit, ['test-unit'])
+  assert.deepEqual(MODES.release, ['build', 'evidence-verify', 'release-verify', 'release-pack-check'])
+  assert.ok(MODES.release.includes('evidence-verify'), 'verify belongs to the release aggregate')
+  assert.ok(!MODES.heavy.includes('check-typescript'), 'check-typescript belongs to the static lane, not heavy')
+  assert.ok(MODES.heavy.includes('coverage-layered'))
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
 })
 
 test('nightly schedules visual after browser with the same build dependency as heavy', () => {
   function assertNightlyVisual(mode) {
-    assert.ok(mode.includes('visual'), 'nightly must schedule visual')
-    assert.ok(mode.indexOf('visual') > mode.indexOf('browser'), 'nightly places visual after browser')
-    assert.ok(mode.indexOf('visual') < mode.indexOf('layered'), 'nightly places visual before layered')
+    assert.ok(mode.includes('test-visual'), 'nightly must schedule visual')
+    assert.ok(mode.indexOf('test-visual') > mode.indexOf('test-browser'), 'nightly places visual after browser')
+    assert.ok(mode.indexOf('test-visual') < mode.indexOf('coverage-layered'), 'nightly places visual before layered')
   }
   assertNightlyVisual(MODES.nightly)
-  assert.equal(MODES.nightly.indexOf('visual'), MODES.nightly.indexOf('browser') + 1, 'nightly places visual beside browser like heavy')
-  assert.equal(MODES.heavy.indexOf('visual'), MODES.heavy.indexOf('browser') + 1, 'heavy keeps visual beside browser')
-  assert.deepEqual(GATES.find((gate) => gate.id === 'visual').needs, ['build'], 'visual still depends on build')
+  assert.equal(MODES.nightly.indexOf('test-visual'), MODES.nightly.indexOf('test-browser') + 1, 'nightly places visual beside browser like heavy')
+  assert.equal(MODES.heavy.indexOf('test-visual'), MODES.heavy.indexOf('test-browser') + 1, 'heavy keeps visual beside browser')
+  assert.deepEqual(GATES.find((gate) => gate.id === 'test-visual').needs, ['build'], 'visual still depends on build')
   assert.throws(
-    () => assertNightlyVisual(MODES.nightly.filter((id) => id !== 'visual')),
+    () => assertNightlyVisual(MODES.nightly.filter((id) => id !== 'test-visual')),
     /nightly must schedule visual/u,
     'dropping visual from nightly must turn the guard red',
   )
 })
 
-test('nightly runs unit-coverage in the aggregate, omits coverage-gaps, and keeps the dependency order', () => {
+test('nightly runs test-unit in the aggregate, omits coverage-gaps, and keeps the dependency order', () => {
   function assertNightlyCoverage(mode, gates) {
     const byId = new Map(gates.map((gate) => [gate.id, gate]))
-    assert.ok(mode.includes('unit-coverage'), 'nightly must schedule unit-coverage')
+    assert.ok(mode.includes('test-unit'), 'nightly must schedule test-unit')
     assert.ok(!mode.includes('coverage-gaps'), 'nightly must not schedule coverage-gaps')
-    assert.ok(byId.get('unit-coverage').needs.includes('build'), 'unit-coverage must depend on build')
-    assert.ok(byId.get('layered').needs.includes('unit-coverage'), 'layered must depend on unit-coverage')
-    assert.ok(mode.indexOf('build') < mode.indexOf('unit-coverage'), 'nightly places build before unit-coverage')
-    assert.ok(mode.indexOf('unit-coverage') < mode.indexOf('layered'), 'nightly places unit-coverage before layered')
+    assert.ok(byId.get('test-unit').needs.includes('build'), 'test-unit must depend on build')
+    assert.ok(byId.get('coverage-layered').needs.includes('test-unit'), 'layered must depend on test-unit')
+    assert.ok(mode.indexOf('build') < mode.indexOf('test-unit'), 'nightly places build before test-unit')
+    assert.ok(mode.indexOf('test-unit') < mode.indexOf('coverage-layered'), 'nightly places test-unit before layered')
   }
   assertNightlyCoverage(MODES.nightly, GATES)
   assert.ok(MODES.heavy.includes('coverage-gaps'), 'PR heavy keeps coverage-gaps')
-  assert.ok(!MODES.heavy.includes('unit-coverage'), 'PR heavy keeps reusing the CI unit artifact instead of scheduling unit-coverage')
+  assert.ok(!MODES.heavy.includes('test-unit'), 'PR heavy keeps reusing the CI unit artifact instead of scheduling test-unit')
   assert.throws(
-    () => assertNightlyCoverage(MODES.nightly.filter((id) => id !== 'unit-coverage'), GATES),
-    /nightly must schedule unit-coverage/u,
-    'dropping unit-coverage from nightly must turn the guard red',
+    () => assertNightlyCoverage(MODES.nightly.filter((id) => id !== 'test-unit'), GATES),
+    /nightly must schedule test-unit/u,
+    'dropping test-unit from nightly must turn the guard red',
   )
   assert.throws(
     () => assertNightlyCoverage([...MODES.nightly, 'coverage-gaps'], GATES),
     /nightly must not schedule coverage-gaps/u,
     'adding coverage-gaps back to nightly must turn the guard red',
   )
-  const withoutBuildDependency = GATES.map((gate) => (gate.id === 'unit-coverage' ? { ...gate, needs: [] } : gate))
+  const withoutBuildDependency = GATES.map((gate) => (gate.id === 'test-unit' ? { ...gate, needs: [] } : gate))
   assert.throws(
     () => assertNightlyCoverage(MODES.nightly, withoutBuildDependency),
-    /unit-coverage must depend on build/u,
-    'a unit-coverage gate without its build dependency must turn the guard red',
+    /test-unit must depend on build/u,
+    'a test-unit gate without its build dependency must turn the guard red',
   )
-  const withoutLayeredDependency = GATES.map((gate) => (gate.id === 'layered' ? { ...gate, needs: ['browser'] } : gate))
+  const withoutLayeredDependency = GATES.map((gate) => (gate.id === 'coverage-layered' ? { ...gate, needs: ['test-browser'] } : gate))
   assert.throws(
     () => assertNightlyCoverage(MODES.nightly, withoutLayeredDependency),
-    /layered must depend on unit-coverage/u,
-    'a layered gate without unit-coverage must turn the guard red',
+    /layered must depend on test-unit/u,
+    'a layered gate without test-unit must turn the guard red',
   )
-  const outOfOrder = ['unit-coverage', ...MODES.nightly.filter((id) => id !== 'unit-coverage')]
+  const outOfOrder = ['test-unit', ...MODES.nightly.filter((id) => id !== 'test-unit')]
   assert.throws(
     () => assertNightlyCoverage(outOfOrder, GATES),
-    /nightly places build before unit-coverage/u,
-    'placing unit-coverage before build must turn the guard red',
+    /nightly places build before test-unit/u,
+    'placing test-unit before build must turn the guard red',
   )
 })
 
@@ -665,7 +665,7 @@ test('the mutation switch schedules its gate in the on build and none in the off
   const off = buildModes(false)
   const on = buildModes(true)
   for (const ids of Object.values(off)) {
-    assert.ok(!ids.includes('mutation'), 'the off build schedules no mutation gate')
+    assert.ok(!ids.includes('test-mutation'), 'the off build schedules no mutation gate')
   }
   for (const [mode, gates] of Object.entries(MUTATION_MODE_GATES)) {
     for (const id of gates) assert.ok(on[mode].includes(id), `the on build schedules ${id} in ${mode}`)
@@ -673,7 +673,7 @@ test('the mutation switch schedules its gate in the on build and none in the off
   // The full-scope run is not an aggregate in either state: the mutation
   // nightly workflow shards it and its collect job owns the floor judgment.
   for (const build of [off, on]) {
-    assert.ok(!build.nightly.some((id) => id.startsWith('mutation')), 'nightly never schedules a mutation gate')
+    assert.ok(!build.nightly.some((id) => id.startsWith('test-mutation')), 'nightly never schedules a mutation gate')
   }
   assert.deepEqual(mutationSwitchSelfTestCases().map((testCase) => testCase.name), [
     'switch off schedules no mutation gate',
@@ -691,14 +691,14 @@ test('the mutation switch schedules its gate in the on build and none in the off
 test('record is exactly the pr aggregate plus the record-only lanes', () => {
   assert.deepEqual(recordAggregateProblems(MODES.record), { missing: [], unexpected: [] })
   assert.deepEqual(MODES.record.slice(0, MODES.pr.length), [...MODES.pr], 'record starts with every pr gate in order')
-  assert.ok(MODES.record.includes('layered'), 'record includes the layered coverage merge that pr runs')
-  assert.equal(MODES.record.at(-1), 'compose', 'record ends at the evidence compose step')
-  assert.ok(!MODES.record.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
+  assert.ok(MODES.record.includes('coverage-layered'), 'record includes the layered coverage merge that pr runs')
+  assert.equal(MODES.record.at(-1), 'evidence-compose', 'record ends at the evidence compose step')
+  assert.ok(!MODES.record.includes('evidence-verify'), 'verify runs after the evidence-only commit, not inside record')
 })
 
 test('the record aggregate guard rejects a dropped pr gate and a re-added verify', () => {
-  assert.deepEqual(recordAggregateProblems(MODES.record.filter((id) => id !== 'layered')).missing, ['layered'])
-  assert.deepEqual(recordAggregateProblems([...MODES.record, 'verify']).unexpected, ['verify'])
+  assert.deepEqual(recordAggregateProblems(MODES.record.filter((id) => id !== 'coverage-layered')).missing, ['coverage-layered'])
+  assert.deepEqual(recordAggregateProblems([...MODES.record, 'evidence-verify']).unexpected, ['evidence-verify'])
 })
 
 test('the host matrix declares one gate family per role', () => {
@@ -711,20 +711,20 @@ test('the host matrix declares one gate family per role', () => {
       assert.equal(gate.resource, 'host', `${gate.id} must hold the host resource`)
     }
   }
-  assert.ok(!MODES.pr.includes('host-smoke-floor'), 'pr never boots the floor host')
-  assert.ok(!MODES.heavy.includes('e2e-floor'), 'PR heavy boots the latest host only')
-  assert.ok(MODES.record.includes('host-smoke-floor') && MODES.record.includes('e2e-floor'), 'record boots both hosts')
-  assert.ok(MODES.nightly.includes('host-smoke-floor') && MODES.nightly.includes('e2e-floor'), 'nightly boots both hosts')
+  assert.ok(!MODES.pr.includes('test-host-smoke-floor'), 'pr never boots the floor host')
+  assert.ok(!MODES.heavy.includes('test-e2e-floor'), 'PR heavy boots the latest host only')
+  assert.ok(MODES.record.includes('test-host-smoke-floor') && MODES.record.includes('test-e2e-floor'), 'record boots both hosts')
+  assert.ok(MODES.nightly.includes('test-host-smoke-floor') && MODES.nightly.includes('test-e2e-floor'), 'nightly boots both hosts')
   const mutated = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'test-e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
   }
-  assert.throws(() => validateGraph(mutated), /gate "e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
+  assert.throws(() => validateGraph(mutated), /gate "test-e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
 })
 
 test('host roles expand one declaration into latest and floor instances', () => {
   const byId = new Map(GATES.map((gate) => [gate.id, gate]))
-  for (const latestId of ['host-smoke', 'e2e']) {
+  for (const latestId of ['test-host-smoke', 'test-e2e']) {
     const floorId = `${latestId}-floor`
     const latest = byId.get(latestId)
     const floor = byId.get(floorId)
@@ -739,14 +739,14 @@ test('host roles expand one declaration into latest and floor instances', () => 
   }
   const badRole = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e' ? { ...gate, roles: ['latest', 'nope'] } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'test-e2e' ? { ...gate, roles: ['latest', 'nope'] } : gate)),
   }
-  assert.throws(() => validateGraph(badRole), /gate "e2e" roles must use floor\|latest/u, 'an unknown expanded role must turn the guard red')
+  assert.throws(() => validateGraph(badRole), /gate "test-e2e" roles must use floor\|latest/u, 'an unknown expanded role must turn the guard red')
   const missingHostRole = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e' ? { ...gate, hostRole: null } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'test-e2e' ? { ...gate, hostRole: null } : gate)),
   }
-  assert.throws(() => validateGraph(missingHostRole), /gate "e2e" roles require an expanded hostRole/u, 'a role declaration without its expanded instance must turn the guard red')
+  assert.throws(() => validateGraph(missingHostRole), /gate "test-e2e" roles require an expanded hostRole/u, 'a role declaration without its expanded instance must turn the guard red')
 })
 
 test('floor host gates pair with and wait for their latest gate', () => {
@@ -763,16 +763,16 @@ test('floor host gates pair with and wait for their latest gate', () => {
     }
   }
   assertFloorPairs(GATES)
-  const withoutAfter = GATES.map((gate) => (gate.id === 'host-smoke-floor' ? { ...gate, after: [] } : gate))
+  const withoutAfter = GATES.map((gate) => (gate.id === 'test-host-smoke-floor' ? { ...gate, after: [] } : gate))
   assert.throws(
     () => assertFloorPairs(withoutAfter),
-    /host-smoke-floor must wait for host-smoke/u,
+    /test-host-smoke-floor must wait for test-host-smoke/u,
     'dropping the latest ordering dependency must turn the guard red',
   )
-  const swapped = GATES.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, after: ['host-smoke'] } : gate))
+  const swapped = GATES.map((gate) => (gate.id === 'test-e2e-floor' ? { ...gate, after: ['test-host-smoke'] } : gate))
   assert.throws(
     () => assertFloorPairs(swapped),
-    /e2e-floor must wait for e2e/u,
+    /test-e2e-floor must wait for test-e2e/u,
     'pointing a floor gate at the wrong latest gate must turn the guard red',
   )
 })
@@ -782,10 +782,10 @@ test('RESOURCES starts host and live at one, and release lanes cover every block
   const declared = new Set(GATES.map((gate) => gate.releaseLane).filter((lane) => lane !== null))
   assert.deepEqual([...declared].sort(), [...RELEASE_LANES].sort())
   assert.equal(GATES.find((gate) => gate.id === 'build').releaseLane, 'build')
-  assert.equal(GATES.find((gate) => gate.id === 'unit-coverage').releaseLane, 'unit')
-  assert.equal(GATES.find((gate) => gate.id === 'e2e').releaseLane, 'keyless-e2e')
-  assert.equal(GATES.find((gate) => gate.id === 'live').releaseLane, 'live')
-  assert.equal(GATES.find((gate) => gate.id === 'budget').releaseLane, 'budget')
+  assert.equal(GATES.find((gate) => gate.id === 'test-unit').releaseLane, 'unit')
+  assert.equal(GATES.find((gate) => gate.id === 'test-e2e').releaseLane, 'keyless-e2e')
+  assert.equal(GATES.find((gate) => gate.id === 'test-e2e-live').releaseLane, 'live')
+  assert.equal(GATES.find((gate) => gate.id === 'test-budget').releaseLane, 'budget')
 })
 
 test('fail-fast defaults on for CI aggregates and off for quick', () => {
@@ -794,7 +794,7 @@ test('fail-fast defaults on for CI aggregates and off for quick', () => {
 })
 
 test('the layered gate merges the coverage lanes instead of rerunning them', () => {
-  const layered = GATES.find((gate) => gate.id === 'layered')
+  const layered = GATES.find((gate) => gate.id === 'coverage-layered')
   // Without this flag the command rebuilds `lib/` and reruns the unit and
   // browser lanes, which is exactly what a record run just reused.
   assert.equal(layered.env.DSH_COVERAGE_MERGE_ONLY, '1')
@@ -802,38 +802,38 @@ test('the layered gate merges the coverage lanes instead of rerunning them', () 
 
 test('base-required gates are the change-range gates and every gate declares base', () => {
   const required = GATES.filter((gate) => gate.base === 'required').map((gate) => gate.id).sort()
-  assert.deepEqual(required, ['code-health', 'coverage-gaps', 'invariant-delta-check', 'mutation'])
+  assert.deepEqual(required, ['check-code-health', 'check-invariant-delta', 'coverage-gaps', 'test-mutation'])
   for (const gate of GATES) assert.ok(['required', 'identity-only', 'none'].includes(gate.base), `${gate.id} has an invalid base`)
   const releaseMode = MODES.release
-  assert.deepEqual(releaseMode, ['build', 'verify', 'release-verify', 'release-pack-check'])
-  assert.deepEqual(GATES.find((gate) => gate.id === 'verify').needs, ['build', 'compose'])
-  assert.deepEqual(GATES.find((gate) => gate.id === 'release-verify').needs, ['build', 'verify'])
+  assert.deepEqual(releaseMode, ['build', 'evidence-verify', 'release-verify', 'release-pack-check'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'evidence-verify').needs, ['build', 'evidence-compose'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'release-verify').needs, ['build', 'evidence-verify'])
   assert.deepEqual(GATES.find((gate) => gate.id === 'release-pack-check').needs, ['build', 'release-verify'])
-  assert.ok(!MODES.record.includes('verify'), 'verify still waits for the evidence-only commit')
+  assert.ok(!MODES.record.includes('evidence-verify'), 'verify still waits for the evidence-only commit')
 })
 
 test('every build-artifact consumer is ordered after build inside its modes', () => {
   const consumers = GATES.filter((gate) => gate.requiresBuild).map((gate) => gate.id).sort()
   assert.deepEqual(consumers, [
-    'browser', 'budget', 'compose', 'e2e', 'e2e-bash', 'e2e-floor',
-    'host-smoke', 'host-smoke-floor', 'layered', 'live', 'negative', 'release-pack-check',
-    'release-verify', 'reproduce', 'transcripts', 'verify', 'visual',
+    'check-transcripts', 'coverage-layered', 'evidence-compose', 'evidence-verify', 'release-pack-check',
+    'release-verify', 'test-browser', 'test-budget', 'test-e2e', 'test-e2e-bash', 'test-e2e-floor',
+    'test-e2e-live', 'test-host-smoke', 'test-host-smoke-floor', 'test-negative-controls', 'test-reproductions', 'test-visual',
   ])
-  for (const id of ['unit-coverage', 'coverage-gaps']) {
+  for (const id of ['test-unit', 'coverage-gaps']) {
     assert.equal(GATES.find((gate) => gate.id === id).requiresBuild, false, `${id} does not read the build artifact`)
   }
   const withoutVerifyBuild = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'verify' ? { ...gate, needs: ['compose'] } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'evidence-verify' ? { ...gate, needs: ['evidence-compose'] } : gate)),
   }
   assert.throws(
     () => validateGraph(withoutVerifyBuild),
-    /mode "release" schedules gate "verify" which requires the build artifact without a needs\/after path to "build" in the mode/u,
+    /mode "release" schedules gate "evidence-verify" which requires the build artifact without a needs\/after path to "build" in the mode/u,
     'removing verify\'s build dependency must turn the guard red',
   )
   const withoutReleaseVerifyBuild = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'release-verify' ? { ...gate, needs: ['verify'] } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'release-verify' ? { ...gate, needs: ['evidence-verify'] } : gate)),
   }
   assert.doesNotThrow(
     () => validateGraph(withoutReleaseVerifyBuild),
@@ -842,24 +842,24 @@ test('every build-artifact consumer is ordered after build inside its modes', ()
 })
 
 test('the plan-named scheduling shape survives: budget alone, live on its own resource, outputs at the end', () => {
-  const budget = GATES.find((gate) => gate.id === 'budget')
+  const budget = GATES.find((gate) => gate.id === 'test-budget')
   assert.equal(budget.exclusive, true)
   assert.equal(budget.resource, 'host')
-  assert.equal(GATES.find((gate) => gate.id === 'live').resource, 'live')
-  assert.equal(GATES.find((gate) => gate.id === 'negative').shards, 2)
-  assert.equal(GATES.find((gate) => gate.id === 'verify').needs.includes('compose'), true)
-  assert.equal(GATES.find((gate) => gate.id === 'compose').needs.includes('release-build'), true)
+  assert.equal(GATES.find((gate) => gate.id === 'test-e2e-live').resource, 'live')
+  assert.equal(GATES.find((gate) => gate.id === 'test-negative-controls').shards, 2)
+  assert.equal(GATES.find((gate) => gate.id === 'evidence-verify').needs.includes('evidence-compose'), true)
+  assert.equal(GATES.find((gate) => gate.id === 'evidence-compose').needs.includes('release-build'), true)
   assert.equal(GATES.find((gate) => gate.id === 'release-build').exclusive, true)
   assert.equal(GATES.find((gate) => gate.id === 'coverage-gaps').allowFailure, true)
-  assert.equal(GATES.find((gate) => gate.id === 'e2e-bash').allowFailure, true)
+  assert.equal(GATES.find((gate) => gate.id === 'test-e2e-bash').allowFailure, true)
 })
 
 test('observation gates wait for the input they read', () => {
-  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['browser', 'layered'])
-  assert.deepEqual(GATES.find((gate) => gate.id === 'e2e-bash').after, ['build'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['test-browser', 'coverage-layered'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'test-e2e-bash').after, ['build'])
 })
 
-test('the graph counterexamples stay wired into check:self-test through the shared validator', () => {
+test('the graph counterexamples stay wired into check:rules-self-test through the shared validator', () => {
   const cases = graphSelfTestCases()
   assert.deepEqual(cases.map((testCase) => testCase.name), [
     'misspelled dependency name',

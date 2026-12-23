@@ -19,7 +19,7 @@ const call = (min, command, exitCode = 0) =>
 
 const POLICY = {
   policyId: 'R1', text: '合并前跑检查', enforcedBy: null, createdAt: at(0),
-  check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' },
+  check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check:repo-rules' },
 }
 
 test('policyViolations：assignment 未记录派发时间时不过滤任何调用', () => {
@@ -51,11 +51,11 @@ test('policyViolations：require_before 按时间排序后判定，与输入顺�
     tasks: [task('T1', 'F1')],
     assignments: [assignment('A1', 'T1', { sessionId: 'S1', dispatchedAt: null })],
     toolCalls: new Map([['S1', [
-      call(12, 'npm run check'),
+      call(12, 'npm run check:repo-rules'),
       call(11, 'gh pr merge 1'),
     ]]]),
   })
-  assert.deepEqual(result.map((violation) => violation.evidence), ['「gh pr merge」之前没有成功的「npm run check」'])
+  assert.deepEqual(result.map((violation) => violation.evidence), ['「gh pr merge」之前没有成功的「npm run check:repo-rules」'])
 })
 
 function snapshotStore(overrides) {

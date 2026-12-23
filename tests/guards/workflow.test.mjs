@@ -87,7 +87,7 @@ function assertKinds(kinds) {
 }
 
 function assertPackageScripts(pkg) {
-  for (const script of ['test', 'test:browser', 'test:coverage', 'test:host-smoke', 'coverage:gaps', 'check:clean', 'change-scope', 'typecheck', 'build']) {
+  for (const script of ['test', 'test:browser', 'test:unit', 'test:host-smoke', 'coverage:gaps', 'dev:clean-check', 'dev:change-scope', 'check:typescript', 'build']) {
     assert.equal(typeof pkg.scripts?.[script], 'string', `package.json is missing script ${script}`)
   }
 }
@@ -101,7 +101,7 @@ function declaredSurface(workflow, name) {
 function assertSourceSurface(workflow) {
   const source = declaredSurface(workflow, 'source')
   assert.deepEqual(source.evidence, ['gates:pr'], 'source evidence is the pr aggregate marker')
-  for (const gate of ['unit-coverage', 'typescript-check', 'build', 'host-smoke']) {
+  for (const gate of ['test-unit', 'check-typescript', 'build', 'test-host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing source gate ${gate}`)
   }
 }
@@ -110,12 +110,12 @@ function assertBrowserSurface(workflow) {
   const browser = declaredSurface(workflow, 'browser')
   assert.equal(browser.mode, 'blocking', 'the browser lane blocks through the layered gate')
   assert.ok(browser.patterns.includes('src/client/**/*.tsx'), 'the browser surface must own TSX')
-  assert.deepEqual(browser.evidence, ['gates:pr', 'gates:heavy/coverage-gaps', 'gates:heavy/visual'], 'browser evidence names the aggregates that run its gates')
-  for (const gate of ['browser', 'layered', 'build']) {
+  assert.deepEqual(browser.evidence, ['gates:pr', 'gates:heavy/coverage-gaps', 'gates:heavy/test-visual'], 'browser evidence names the aggregates that run its gates')
+  for (const gate of ['test-browser', 'coverage-layered', 'build']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing browser gate ${gate}`)
   }
   assert.ok(MODES.heavy.includes('coverage-gaps'), 'the heavy aggregate is missing the gap report')
-  assert.ok(MODES.heavy.includes('visual'), 'the heavy aggregate is missing the visual lane')
+  assert.ok(MODES.heavy.includes('test-visual'), 'the heavy aggregate is missing the visual lane')
   assert.ok(browser.patterns.includes('tools/coverage-gaps.mjs'), 'the browser surface must own the gap report tool')
   assert.ok(existsSync(resolve(root, 'tools/coverage-browser-floors.json')), 'a blocking browser surface needs reviewed per-file floors')
 }
@@ -136,7 +136,7 @@ function assertLockfile(pkg) {
 function assertPackagingSurface(workflow) {
   const packaging = declaredSurface(workflow, 'packaging')
   assert.deepEqual(packaging.evidence, ['gates:pr'], 'packaging evidence is the pr aggregate marker')
-  for (const gate of ['repo-rules-check', 'unit-coverage', 'typescript-check', 'build', 'host-smoke']) {
+  for (const gate of ['check-repo-rules', 'test-unit', 'check-typescript', 'build', 'test-host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing packaging gate ${gate}`)
   }
   assert.ok(packaging.patterns.includes('cordis.patch.yml'), 'packaging must own the bundle patch')
@@ -147,7 +147,7 @@ function assertTestingGuide(testing) {
   for (const mode of Object.keys(MODES)) {
     assert.ok(testing.includes(`npm run gates -- ${mode}`), `docs/testing.md is missing aggregate ${mode}`)
   }
-  assert.ok(!/npm run test:coverage:layered -- --base <verified-base>\n/.test(testing), 'docs/testing.md must not copy the lane command table')
+  assert.ok(!/npm run coverage:layered -- --base <verified-base>\n/.test(testing), 'docs/testing.md must not copy the lane command table')
 }
 
 test('tools/workflow.json declares unique surfaces with non-empty evidence', () => {
@@ -164,7 +164,7 @@ test('pr-description owns the PR structure and no separate template exists', () 
     assert.ok(skill.includes(`${heading}\n`), `pr-description is missing ${heading}`)
   }
   assert.match(skill, /### Not run/)
-  assert.match(skill, /npm run change-scope -- --base/)
+  assert.match(skill, /npm run dev:change-scope -- --base/)
   assert.equal(existsSync(resolve(root, '.github/pull_request_template.md')), false, 'the PR template must live in the skill, not a separate file')
 })
 

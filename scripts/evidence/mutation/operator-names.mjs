@@ -1,7 +1,7 @@
 /**
  * The operator names M1 §2 declares.
  *
- * This module imports nothing, because `npm run check` loads the baseline
+ * This module imports nothing, because `npm run check:repo-rules` loads the baseline
  * validator in a clean copy without `node_modules`; the parser that implements
  * the operators needs the TypeScript dependency, the name list does not.
  */

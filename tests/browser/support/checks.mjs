@@ -5,7 +5,7 @@
  * `check('<name>', conditionOrThunk, detail)`. The name is a stable evidence id:
  * `tests/acceptance/invariants.json` cites `browser:<scenario>#<check>` and the
  * runner records the same name. `scenarioCheckNames` scans module source
- * instead of executing it, so `npm run check` can reject a citation of a name
+ * instead of executing it, so `npm run check:repo-rules` can reject a citation of a name
  * that no longer exists.
  *
  * Only a quoted string literal counts as a name. A template literal or variable
@@ -120,7 +120,7 @@ export function scenarioCheckLedger({ scenarios, readText }) {
  * Problems in the browser manifest's structure and declared checks.
  *
  * The executable registry check stays in the lane (it imports the modules);
- * this part is shared so `npm run check` can validate the manifest without
+ * this part is shared so `npm run check:repo-rules` can validate the manifest without
  * booting Chromium.
  *
  * @param {object} manifest Parsed `tests/browser/manifest.json`.

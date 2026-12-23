@@ -115,7 +115,7 @@ async function scenarioPanelLiveRefresh(page, fixtures) {
  *
  * The single check states the current behaviour: a change written by another
  * session is not visible without a manual refresh. Its detail carries the
- * reproduction fragment so `npm run reproduce` can match it.
+ * reproduction fragment so `npm run test:reproductions` can match it.
  */
 export async function runPanelRefresh(page, fixtures) {
   await check("the panel does not show another session change without a manual refresh", () => scenarioPanelLiveRefresh(page, fixtures), 'no auto refresh')

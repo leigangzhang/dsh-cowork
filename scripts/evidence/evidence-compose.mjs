@@ -23,7 +23,7 @@
  *
  * A lane that `gates record` copied from an ancestor run carries
  * `reusedFrom: { runId, headSha, gateId }`; every command row it contributes
- * repeats that record so `verify:evidence` can check the changed paths against
+ * repeats that record so `evidence:verify` can check the changed paths against
  * the gate's inputs. A reuse record without both the original run and HEAD is
  * refused here rather than written into the evidence (PLAN-V0.4 §7 E6).
  *
@@ -68,10 +68,10 @@ export const EVIDENCE_PATH = 'tests/acceptance/evidence/release.json'
 export const REPORT_COMMAND = 'npm run evidence:record'
 
 /** The blocking release lanes every record run must produce. */
-export const REQUIRED_LANES = Object.freeze(['build', 'unit', 'e2e', 'browser', 'live', 'budget', 'negative', 'reproduction'])
+export const REQUIRED_LANES = Object.freeze(['build', 'unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
 
 /** The lane the transcript capture writes when the catalog has transcript checks. */
-const TRANSCRIPT_LANE = 'transcripts'
+const TRANSCRIPT_LANE = 'check-transcripts'
 
 /** Upper bound for `npm pack`. */
 const PACK_TIMEOUT_MS = 300_000
@@ -288,7 +288,7 @@ export function dshVersion() {
  * exists, every role and every matrix gate must be present, both lanes of a
  * role must agree on version and binary-path hash, and the rows list the gates
  * that passed on that host. A run with no host lane returns `[]`: the serial
- * compatibility recorder does not boot the matrix, and `verify:release` refuses
+ * compatibility recorder does not boot the matrix, and `release:verify` refuses
  * evidence without both roles instead of this composer inventing them.
  *
  * @param {Map<string, object>} lanes Lane results by gate id.
@@ -913,13 +913,13 @@ function commandsFromLanes(lanes, transcriptsRequired) {
   return [
     { gateId: 'build', command: build[0] },
     ...group('unit'),
-    ...group('e2e'),
+    ...group('test-e2e'),
     ...transcripts,
-    ...group('browser'),
-    ...group('live'),
+    ...group('test-browser'),
+    ...group('test-e2e-live'),
     ...group('budget'),
-    ...group('negative'),
-    ...group('reproduction'),
+    ...group('test-negative-controls'),
+    ...group('test-reproductions'),
     { gateId: 'build', command: build[1] },
   ]
 }
@@ -960,14 +960,14 @@ export function composeReport({ catalog, lanes, identity }) {
     if (result === undefined) throw new Error(`lane result ${gateId}.json is missing`)
     return result
   }
-  const controls = new Map((lane('negative').results.controls ?? []).map((control) => [control.id, control]))
-  const reproductions = new Map((lane('reproduction').results.reproductions ?? []).map((row) => [row.id, row]))
+  const controls = new Map((lane('test-negative-controls').results.controls ?? []).map((control) => [control.id, control]))
+  const reproductions = new Map((lane('test-reproductions').results.reproductions ?? []).map((row) => [row.id, row]))
   const measured = {
     units: unitResults(passing, lane('unit')),
-    e2e: e2eResults(passing, lane('e2e')),
-    browser: browserResults(passing, lane('browser')),
+    e2e: e2eResults(passing, lane('test-e2e')),
+    browser: browserResults(passing, lane('test-browser')),
     transcripts: transcriptResults(passing, lanes.get(TRANSCRIPT_LANE)),
-    live: liveResults(passing, lane('live').results.live),
+    live: liveResults(passing, lane('test-e2e-live').results.live),
     budgets: budgetResults(passing, lane('budget').results.budgets),
     controls,
     reproductions,
@@ -1007,7 +1007,7 @@ export function composeReport({ catalog, lanes, identity }) {
     commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes),
     checks,
     reproductions: reproductionRows,
-    live: lane('live').results.live,
+    live: lane('test-e2e-live').results.live,
     budgets: lane('budget').results.budgets,
     notRun: [],
   }

@@ -1,7 +1,7 @@
 /**
  * Synthetic counterexamples for the gate-graph validator.
  *
- * `npm run check:self-test` runs these through the same `validateGraph` the
+ * `npm run check:rules-self-test` runs these through the same `validateGraph` the
  * scheduler calls before the first process starts, so a graph that the runner
  * would reject is rejected here too. The cases are the ones PLAN-V0.4 §7 E4 and
  * E6 name: a misspelled dependency, a dependency cycle (the message must carry
@@ -88,10 +88,10 @@ function introducedComplexityGoesRed() {
   return result.status === 1 && /introduced complexity finding src\/a\.ts:1 a has effective severity error/u.test(result.stderr)
 }
 
-/** Missing measured coverage degrades to a warning that names test:coverage. */
+/** Missing measured coverage degrades to a warning that names test:unit. */
 function missingCoverageDegrades() {
   const result = runCodeHealthFixture(codeHealthFixture(), true)
-  return result.status === 0 && /npm run test:coverage/u.test(result.stderr)
+  return result.status === 0 && /npm run test:unit/u.test(result.stderr)
 }
 
 /**
@@ -316,19 +316,19 @@ export function graphSelfTestFailures() {
 
 /** The mutation gate each aggregate must gain when the switch is on. */
 const EXPECTED_MUTATION_MODES = Object.freeze({
-  pr: 'mutation',
-  record: 'mutation',
-  heavy: 'mutation',
+  pr: 'test-mutation',
+  record: 'test-mutation',
+  heavy: 'test-mutation',
 })
 
 /** The gate ids the mutation switch owns. */
-const MUTATION_GATE_IDS = Object.freeze(['mutation'])
+const MUTATION_GATE_IDS = Object.freeze(['test-mutation'])
 
 /** Whether one gate id belongs to the mutation switch. */
 const isMutationGate = (id) => MUTATION_GATE_IDS.includes(id)
 
 /**
- * The mutation-switch cases `npm run check:self-test` reports.
+ * The mutation-switch cases `npm run check:rules-self-test` reports.
  *
  * @returns {Array<{name: string}>} Case names.
  */

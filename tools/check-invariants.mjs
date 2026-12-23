@@ -126,7 +126,7 @@ async function e2eErrors() {
 /**
  * The release evidence structure, bound to the catalog and package version.
  *
- * Freshness is `npm run verify:evidence`, not this check: a PR may legitimately
+ * Freshness is `npm run evidence:verify`, not this check: a PR may legitimately
  * carry stale evidence while it changes code, but a missing or malformed report
  * is always a convention violation.
  *
@@ -147,7 +147,7 @@ function evidenceErrors(packageJson) {
 /**
  * The committed transcript snapshots' structure, decision reference, preset
  * set, and the normalized text files with their byte cap. The real-host capture
- * is `npm run transcripts:check`; this is the half that must run on every
+ * is `npm run check:transcripts`; this is the half that must run on every
  * change without starting a host.
  *
  * @returns {string[]} One message per violation.
@@ -349,7 +349,7 @@ function unnamedAggregateProblems(mentioned) {
  * Prove the shard planner partitions a representative scope exactly once.
  *
  * A runtime shard plan is gitignored and depends on the previous ledger, so
- * `npm run check` cannot read "the" plan, and the clean-tree check has no
+ * `npm run check:repo-rules` cannot read "the" plan, and the clean-tree check has no
  * `node_modules` to parse TypeScript. The check therefore validates the
  * planner's contract on the committed file list with a deterministic mutant
  * shape: every mutant lands in exactly one shard, and a forced heavy file is
@@ -533,7 +533,7 @@ function indexCoverage() {
 /**
  * The `ki-evidence` verdict over the live known-issue table.
  *
- * `npm run check:clean` runs the conventions from a copy without `.git`, so the
+ * `npm run dev:clean-check` runs the conventions from a copy without `.git`, so the
  * tracked-path probe is genuinely unavailable there; that is reported as
  * not-applicable instead of a violation. Every checkout and CI run has git, so
  * the strict comparison is what normally runs.
@@ -1431,7 +1431,7 @@ function gateEvidenceSelfTestCases() {
       name: 'workflow evidence accepts a known marker and a prose note',
       fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr', 'read the diff as its reviewer'] }]).length === 0
         && gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr/build'] }]).length === 0
-        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta-check'] }]).length === 1,
+        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/check-invariant-delta'] }]).length === 1,
     },
   ]
 }
@@ -1441,7 +1441,7 @@ function gatesDocSelfTestCases() {
   return [
     {
       name: 'the testing guide names every aggregate and rejects an unknown one',
-      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- static\nnpm run gates -- unit\nnpm run gates -- release\nnpm run gates -- run repo-rules-check\n').length === 0
+      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- static\nnpm run gates -- unit\nnpm run gates -- release\nnpm run gates -- run check-repo-rules\n').length === 0
         && gatesDocProblems('npm run gates -- nowhere').some((problem) => problem.includes('names no declared aggregate'))
         && gatesDocProblems('npm run gates -- pr').some((problem) => problem.includes('aggregate heavy is not named')),
     },
@@ -1454,8 +1454,8 @@ function mutationSwitchSelfTestCases() {
   return [
     {
       name: 'mutation switch: a hand-added gate while off is red',
-      fail: () => mutationSwitchProblems({ enabled: false, modes: { ...off, pr: [...off.pr, 'mutation'] } })
-        .some((problem) => problem.includes('aggregate "pr" schedules mutation')),
+      fail: () => mutationSwitchProblems({ enabled: false, modes: { ...off, pr: [...off.pr, 'test-mutation'] } })
+        .some((problem) => problem.includes('aggregate "pr" schedules test-mutation')),
     },
     {
       name: 'mutation switch: an on state without its gates is red',
@@ -1648,8 +1648,8 @@ function v05GateSelfTestCases() {
 /** A synthetic orchestration catalogue every reference resolves against. */
 function lintCatalogues() {
   return {
-    packageScripts: { check: 'x', 'check:self-test': 'x', 'gates': 'x', 'review:marker': 'x' },
-    gateIds: ['repo-rules-check', 'rule-checker-test'],
+    packageScripts: { check: 'x', 'check:rules-self-test': 'x', 'gates': 'x', 'dev:review-marker': 'x' },
+    gateIds: ['check-repo-rules', 'check-rules-self-test'],
     aggregates: ['pr'],
     workflowNames: ['ci.yml'],
     fileExists: (rel) => rel === 'scripts/dev/heavy-lock.mjs',
@@ -1871,14 +1871,14 @@ function restatementSelfTestCases() {
       name: 'restatement: a copied pre-push command list is red',
       fail: () => restatementProblems([{
         path: 'AGENTS.md',
-        text: 'Run `npm run change-scope -- --base origin/main` then `npm run gates -- pr --base origin/main`.\n',
+        text: 'Run `npm run dev:change-scope -- --base origin/main` then `npm run gates -- pr --base origin/main`.\n',
       }]).some((problem) => problem.includes('pre-push-selection')),
     },
     {
       name: 'restatement: the owning skill is exempt',
       fail: () => restatementProblems([{
         path: '.agents/skills/pre-push-checks/SKILL.md',
-        text: 'Run `npm run change-scope -- --base origin/main` then `npm run gates -- pr --base origin/main`.\n',
+        text: 'Run `npm run dev:change-scope -- --base origin/main` then `npm run gates -- pr --base origin/main`.\n',
       }]).length === 0,
     },
     {
@@ -1900,7 +1900,7 @@ const CLOSEOUT_LEDGER = {
   runId: 'run-1',
   mode: 'pr',
   identity: { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40) },
-  summary: { totalMs: 1000, passed: ['repo-rules-check', 'rule-checker-test'], reused: [], failed: [], skipped: [], notSelected: [] },
+  summary: { totalMs: 1000, passed: ['check-repo-rules', 'check-rules-self-test'], reused: [], failed: [], skipped: [], notSelected: [] },
 }
 
 /** A synthetic closeout record that matches CLOSEOUT_LEDGER. */
@@ -1923,7 +1923,7 @@ function closeoutRecord() {
     }],
     sessions: [{ id: 'session-x', tokens: 100, steps: 4 }],
     totals: { totalMs: 1000, failed: 0, tokens: 100, steps: 4 },
-    commands: { gates: 'npm run gates -- report --since b', sessionCost: 'npm run session:cost -- --session session-x' },
+    commands: { gates: 'npm run gates -- report --since b', sessionCost: 'npm run dev:session-cost -- --session session-x' },
   }
 }
 
@@ -1961,7 +1961,7 @@ function closeoutSelfTestCases() {
         const record = closeoutRecord()
         record.sessions[0].tokens = 99
         record.totals.tokens = 99
-        return closeoutProblems(record).some((problem) => problem.includes('tokens=99') && problem.includes('session:cost says 100'))
+        return closeoutProblems(record).some((problem) => problem.includes('tokens=99') && problem.includes('dev:session-cost says 100'))
       },
     },
     {

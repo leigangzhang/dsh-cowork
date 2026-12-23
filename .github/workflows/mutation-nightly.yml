@@ -181,7 +181,7 @@ jobs:
       - name: Prepare pre-run peer cache
         id: sync
         continue-on-error: true
-        run: npm run mutation:cache -- sync "$PEER_HOST"
+        run: npm run evidence:mutation-cache -- sync "$PEER_HOST"
 
       # The pre-run cache index that the post-run drift check compares against.
       - name: Prepare cache snapshot
@@ -328,7 +328,7 @@ jobs:
       # config. The runner user's personal hooks or signing config must not
       # decide their commits, same isolation the baseline publisher uses, so
       # GIT_CONFIG_GLOBAL is cleared for the shard run.
-      - name: Run mutation lane
+      - name: Run mutation mode
         id: run
         continue-on-error: true
         env:
@@ -469,7 +469,7 @@ jobs:
       - name: Prepare post-run peer cache
         id: sync
         continue-on-error: true
-        run: npm run mutation:cache -- sync "$PEER_HOST"
+        run: npm run evidence:mutation-cache -- sync "$PEER_HOST"
 
       - name: Download shard ledgers
         id: collect

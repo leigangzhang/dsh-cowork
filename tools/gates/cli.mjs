@@ -9,7 +9,7 @@
  *   npm run gates -- run <gate> [--base <ref>] [--dry-run]
  *   npm run gates -- report --since <ref>
  *   npm run gates -- heavy:rerun <run-id>
- *   npm run gates -- code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]
+ *   npm run check:code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]
  *
  * The graph is validated before anything runs, so an invalid graph costs no
  * process. `--dry-run` prints the selected gates and their scheduler layers
@@ -39,7 +39,7 @@ const USAGE = [
   '       npm run gates -- run <gate> [--base <ref>] [--dry-run]',
   '       npm run gates -- report --since <ref>',
   '       npm run gates -- heavy:rerun <run-id>',
-  '       npm run gates -- code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]',
+  '       npm run check:code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]',
 ].join('\n')
 
 /** Options `parseGatesArgs` accepts; anything else is a usage error. */
@@ -73,7 +73,7 @@ const COVERAGE_PATH = 'coverage/istanbul/coverage-final.json'
  */
 function missingCoverageWarning(coveragePath = COVERAGE_PATH) {
   return `code-health: ${coveragePath} is missing; local complexity judgement is downgraded to a warning ` +
-    '(CI code-health still blocks). Run npm run test:coverage, then rerun this gate, for measured introduced/worsened counters.'
+    '(CI code-health still blocks). Run npm run test:unit, then rerun this gate, for measured introduced/worsened counters.'
 }
 
 /** Reject an empty value for an optional path flag. */

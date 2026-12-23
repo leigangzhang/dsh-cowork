@@ -4,8 +4,8 @@
  * `tests/acceptance/evidence/release.json` is the only release evidence source:
  * it records the HEAD, the worktree digest, the packed artifact, every passing
  * check's execution and negative control, and every reproduction's result.
- * `npm run check` validates its structure against the catalog; `npm run
- * verify:evidence` additionally binds it to the current HEAD, artifact, catalog,
+ * `npm run check:repo-rules` validates its structure against the catalog; `npm run
+ * evidence:verify` additionally binds it to the current HEAD, artifact, catalog,
  * and worktree. Statuses are recomputed from these rows, never hand-written.
  *
  * This module is pure: the caller supplies the parsed files and the git/artifact
@@ -807,8 +807,8 @@ const HOST_ROLES = Object.freeze(['floor', 'latest'])
  * path, and the matrix gates it passed; a reused floor role also carries the
  * `reusedFrom` list naming the latest gates that covered it. A present block
  * must be well formed in every mode; `required` additionally demands both
- * roles, which is what `verify:evidence` and `verify:release` enforce.
- * Requiring them only when asked keeps `npm run check` able to read evidence
+ * roles, which is what `evidence:verify` and `release:verify` enforce.
+ * Requiring them only when asked keeps `npm run check:repo-rules` able to read evidence
  * recorded before the matrix landed.
  *
  * @param {unknown} hosts Parsed `hosts` field.
@@ -1026,7 +1026,7 @@ function staleReuseProblems(reused, { where, inputs, headSha, isAncestor, change
  * @param {unknown} input.report Parsed `tests/acceptance/evidence/release.json`, or null when absent.
  * @param {object} input.catalog Parsed `tests/acceptance/invariants.json`.
  * @param {string} input.packageVersion Version from `package.json`.
- * @param {'structure'|'full'} [input.mode] Structure only (the `repo-rules-check` gate) or structure plus freshness (release).
+ * @param {'structure'|'full'} [input.mode] Structure only (the `check-repo-rules` gate) or structure plus freshness (release).
  * @param {string} [input.headSha] Current HEAD.
  * @param {boolean} [input.headAncestor] Whether the recorded head is HEAD or an ancestor.
  * @param {string[]} [input.changedPathsSinceHead] Paths changed after the recorded head.

@@ -13,7 +13,7 @@ const lockScript = resolve(root, 'scripts/dev/heavy-lock.mjs')
 
 /**
  * Isolate fixtures from the heavy wrapper that may be running this test file.
- * `test:coverage:layered` itself runs under `heavy-lock`, so its
+ * `coverage:layered` itself runs under `heavy-lock`, so its
  * `DSH_HEAVY_LOCK_HELD=1` would otherwise make every fixture wrapper bypass
  * its own lock. The nested test opts back in explicitly.
  */
@@ -89,14 +89,14 @@ test('every heavy npm entry point uses the machine lock wrapper', () => {
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
   for (const name of [
     'test:browser',
-    'test:coverage:layered',
+    'coverage:layered',
     'test:e2e',
     'test:e2e:live',
     'test:e2e:bash',
     'test:budget',
-    'verify:negative',
-    'reproduce',
-    'transcripts:check',
+    'test:negative-controls',
+    'test:reproductions',
+    'check:transcripts',
     'evidence:record',
   ]) {
     assert.match(pkg.scripts[name], /^node scripts\/dev\/heavy-lock\.mjs -- /, `${name} is not lock-wrapped`)

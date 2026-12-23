@@ -12,7 +12,7 @@
  *
  * `visualLaneSelfTestCases` feeds the same function malformed copies. The
  * pixel-offset cases are synthetic RGBA frames, not screenshots:
- * `npm run check:self-test` runs on hosted Linux with no browser and no local
+ * `npm run check:rules-self-test` runs on hosted Linux with no browser and no local
  * baselines, so they prove the channel's tolerance rule (changed pixels
  * divided by total pixels against `maxDiffPixelRatio`), which is the rule
  * Playwright's screenshot matcher applies after pixelmatch marks a pixel
@@ -34,7 +34,7 @@ export const SNAPSHOT_TEMPLATE = '{testDir}/__screenshots__/{testFileName}/{arg}
 export const MAX_DIFF_PIXEL_RATIO = 0.002
 
 /** The gate id this guard owns. */
-export const VISUAL_GATE_ID = 'visual'
+export const VISUAL_GATE_ID = 'test-visual'
 
 /** The aggregates the plan puts the lane in. */
 export const VISUAL_AGGREGATES = Object.freeze(['pr', 'heavy', 'nightly', 'record'])
@@ -43,7 +43,7 @@ export const VISUAL_AGGREGATES = Object.freeze(['pr', 'heavy', 'nightly', 'recor
 const FORBIDDEN_AGGREGATES = Object.freeze(['quick', 'static', 'unit'])
 
 /** The two npm scripts the lane exposes. */
-const VISUAL_SCRIPTS = Object.freeze(['test:visual', 'test:visual:update'])
+const VISUAL_SCRIPTS = Object.freeze(['test:visual', 'dev:visual-update'])
 
 /** The workflow surface whose changes need a visual run. */
 const CLIENT_SURFACE_PATTERN = 'src/client/**/*.tsx'
@@ -266,7 +266,7 @@ function syntheticLaneInputs() {
     packageJson: {
       scripts: {
         'test:visual': 'node tests/visual/harness/run.mjs',
-        'test:visual:update': 'node tests/visual/harness/run.mjs --update',
+        'dev:visual-update': 'node tests/visual/harness/run.mjs --update',
       },
       devDependencies: { playwright: '1.65.1', '@playwright/test': '1.65.1' },
     },
@@ -284,7 +284,7 @@ function syntheticLaneInputs() {
   }
 }
 
-/** The counterexamples `npm run check:self-test` runs. */
+/** The counterexamples `npm run check:rules-self-test` runs. */
 export function visualLaneSelfTestCases() {
   return [
     {
@@ -292,7 +292,7 @@ export function visualLaneSelfTestCases() {
       fail: () => {
         const input = syntheticLaneInputs()
         input.modes.heavy = input.modes.heavy.filter((id) => id !== VISUAL_GATE_ID)
-        return visualLaneProblems(input).some((problem) => problem.includes('heavy does not schedule visual'))
+        return visualLaneProblems(input).some((problem) => problem.includes(`heavy does not schedule ${VISUAL_GATE_ID}`))
       },
     },
     {
@@ -300,7 +300,7 @@ export function visualLaneSelfTestCases() {
       fail: () => {
         const input = syntheticLaneInputs()
         input.modes.nightly = input.modes.nightly.filter((id) => id !== VISUAL_GATE_ID)
-        return visualLaneProblems(input).some((problem) => problem.includes('nightly does not schedule visual'))
+        return visualLaneProblems(input).some((problem) => problem.includes(`nightly does not schedule ${VISUAL_GATE_ID}`))
       },
     },
     {
@@ -308,7 +308,7 @@ export function visualLaneSelfTestCases() {
       fail: () => {
         const input = syntheticLaneInputs()
         input.modes.pr = input.modes.pr.filter((id) => id !== VISUAL_GATE_ID)
-        return visualLaneProblems(input).some((problem) => problem.includes('pr does not schedule visual'))
+        return visualLaneProblems(input).some((problem) => problem.includes(`pr does not schedule ${VISUAL_GATE_ID}`))
       },
     },
     {
@@ -316,7 +316,7 @@ export function visualLaneSelfTestCases() {
       fail: () => {
         const input = syntheticLaneInputs()
         input.modes.quick = [...input.modes.quick, VISUAL_GATE_ID]
-        return visualLaneProblems(input).some((problem) => problem.includes('quick must not schedule visual'))
+        return visualLaneProblems(input).some((problem) => problem.includes(`quick must not schedule ${VISUAL_GATE_ID}`))
       },
     },
     {

@@ -132,10 +132,10 @@ test('static summary includes the four gates and invariant-delta counts, and fai
     identity: { baseSha: base, headSha: head },
     summary: { verdict: 'passed', totalMs: 1200 },
     gates: [
-      { id: 'repo-rules-check', state: 'passed', durationMs: 800, command: { exitCode: 0 } },
-      { id: 'rule-checker-test', state: 'passed', durationMs: 300, command: { exitCode: 0 } },
-      { id: 'invariant-delta-check', state: 'passed', durationMs: 50, command: { exitCode: 0 } },
-      { id: 'typescript-check', state: 'passed', durationMs: 50, command: { exitCode: 0 } },
+      { id: 'check-repo-rules', state: 'passed', durationMs: 800, command: { exitCode: 0 } },
+      { id: 'check-rules-self-test', state: 'passed', durationMs: 300, command: { exitCode: 0 } },
+      { id: 'check-invariant-delta', state: 'passed', durationMs: 50, command: { exitCode: 0 } },
+      { id: 'check-typescript', state: 'passed', durationMs: 50, command: { exitCode: 0 } },
     ],
   }
   const positive = renderStaticSummary({
@@ -144,19 +144,19 @@ test('static summary includes the four gates and invariant-delta counts, and fai
     event: 'pull_request',
   })
   assert.match(positive, /^## Run static checks$/mu)
-  assert.match(positive, /^\| repo-rules-check \| passed \| 800ms \| exit 0 \|$/mu)
+  assert.match(positive, /^\| check-repo-rules \| passed \| 800ms \| exit 0 \|$/mu)
   assert.match(positive, /^\| invariant-delta affected \| 1 \|/mu)
   assert.match(positive, /^\| invariant-delta unchanged red \| 2 \|/mu)
   const negative = renderStaticSummary({
     ledger: {
       ...ledger,
       summary: { verdict: 'failed', totalMs: 900 },
-      gates: [{ id: 'repo-rules-check', state: 'failed', durationMs: 900, command: { exitCode: 1 } }, { id: 'rule-checker-test', state: 'skipped', durationMs: null, skipReason: 'needs repo-rules-check failed' }],
+      gates: [{ id: 'check-repo-rules', state: 'failed', durationMs: 900, command: { exitCode: 1 } }, { id: 'check-rules-self-test', state: 'skipped', durationMs: null, skipReason: 'needs check-repo-rules failed' }],
     },
     event: 'pull_request',
   })
-  assert.match(negative, /^❌ failed — static aggregate failed: repo-rules-check/mu)
-  assert.match(negative, /^\| repo-rules-check \| failed \| 900ms \| exit 1 \|$/mu)
+  assert.match(negative, /^❌ failed — static aggregate failed: check-repo-rules/mu)
+  assert.match(negative, /^\| check-repo-rules \| failed \| 900ms \| exit 1 \|$/mu)
 })
 
 test('unit summary carries coverage, owner map, module table, fallow gate, and fallow health report', () => {
@@ -182,7 +182,7 @@ test('unit summary carries coverage, owner map, module table, fallow gate, and f
   }
   const positive = renderUnitSummary({ unit, codeHealth, event: 'pull_request' })
   assert.match(positive, /^## Run unit tests with coverage$/mu)
-  assert.match(positive, /^\| unit-coverage \| passed \| 1\.0s \|/mu)
+  assert.match(positive, /^\| test-unit \| passed \| 1\.0s \|/mu)
   assert.match(positive, /^\| owner map \| passed \| - \|/mu)
   assert.match(positive, /<details><summary>Coverage by src module<\/summary>/u)
   assert.match(positive, /^\| `src\/app` \| 1 \| 100\.00% \| 100\.00% \| 100\.00% \|$/mu)
@@ -190,7 +190,7 @@ test('unit summary carries coverage, owner map, module table, fallow gate, and f
   assert.match(positive, /^\| fallow health \| passed \| - \| .*; health score 90 A \|$/mu)
   assert.match(positive, /<details><summary>Fallow health report<\/summary>/u)
   assert.match(positive, /^## Health Score: 90 \(A\)$/mu)
-  assert.match(positive, /^- `unit-coverage`$/mu)
+  assert.match(positive, /^- `test-unit`$/mu)
 
   const negative = renderUnitSummary({
     unit: {
@@ -219,18 +219,18 @@ test('heavy summary shows reuse source, ten gates with blocking markers, key cou
   }
   const commands = [
     { name: 'build', blocking: true, exitCode: 0, durationMs: 100, state: 'passed' },
-    { name: 'e2e', blocking: true, exitCode: 0, durationMs: 200, state: 'passed', detail: 'PASS e2e (latest): 19 scenarios, 291 checks' },
-    { name: 'browser', blocking: true, exitCode: 0, durationMs: 300, state: 'passed', detail: 'browser-panel: 25 scenarios, 76 named checks: 76 passed, 0 failed' },
-    { name: 'visual', blocking: true, exitCode: 0, durationMs: 400, state: 'passed', detail: 'visual: 168 passed, 0 failed, 0 flaky, 0 skipped' },
+    { name: 'test-e2e', blocking: true, exitCode: 0, durationMs: 200, state: 'passed', detail: 'PASS e2e (latest): 19 scenarios, 291 checks' },
+    { name: 'test-browser', blocking: true, exitCode: 0, durationMs: 300, state: 'passed', detail: 'browser-panel: 25 scenarios, 76 named checks: 76 passed, 0 failed' },
+    { name: 'test-visual', blocking: true, exitCode: 0, durationMs: 400, state: 'passed', detail: 'visual: 168 passed, 0 failed, 0 flaky, 0 skipped' },
     { name: 'coverage-gaps', blocking: false, exitCode: 0, durationMs: 10, state: 'passed' },
   ]
   const positive = renderHeavySummary({ result, ledger: { runId: 'run-1' }, commands, event: 'pull_request' })
   assert.match(positive, /^## Run host checks on the heavy runner$/mu)
   assert.match(positive, /^✅ passed — heavy result pass/mu)
-  assert.match(positive, /^\| unit-coverage source \| reused \| - \| .*run 424242 \|$/mu)
-  assert.match(positive, /^\| e2e \| passed \| 200ms \| blocking; exit 0; PASS e2e \(latest\): 19 scenarios, 291 checks \|$/mu)
-  assert.match(positive, /^\| browser \| passed \| 300ms \| blocking; exit 0; browser-panel: 25 scenarios, 76 named checks/mu)
-  assert.match(positive, /^\| visual \| passed \| 400ms \| blocking; exit 0; visual: 168 passed/mu)
+  assert.match(positive, /^\| test-unit source \| reused \| - \| .*run 424242 \|$/mu)
+  assert.match(positive, /^\| test-e2e \| passed \| 200ms \| blocking; exit 0; PASS e2e \(latest\): 19 scenarios, 291 checks \|$/mu)
+  assert.match(positive, /^\| test-browser \| passed \| 300ms \| blocking; exit 0; browser-panel: 25 scenarios, 76 named checks/mu)
+  assert.match(positive, /^\| test-visual \| passed \| 400ms \| blocking; exit 0; visual: 168 passed/mu)
   assert.match(positive, /^\| coverage-gaps \| passed \| 10ms \| observational; exit 0 \|$/mu)
   assert.match(positive, /^\| heavy-result \| pass \| - \| no blocking reasons \|$/mu)
   assert.match(positive, /<details><summary>Coverage gaps<\/summary>/u)
@@ -247,7 +247,7 @@ test('heavy summary shows reuse source, ten gates with blocking markers, key cou
     commands: [{ name: 'build', blocking: true, exitCode: 1, durationMs: 100, state: 'failed' }],
   })
   assert.match(negative, /^❌ failed — heavy result fail: blocking command build exited 1$/mu)
-  assert.match(negative, /^\| unit-coverage source \| local \| - \| CI unit diff SHA-256/mu)
+  assert.match(negative, /^\| test-unit source \| local \| - \| CI unit diff SHA-256/mu)
   assert.match(negative, /^\| heavy-result \| fail \| - \| blocking command build exited 1 \|$/mu)
 })
 
@@ -325,7 +325,7 @@ test('the unit summary accepts an outer title/artifacts and the CLI aggregates f
   const fragmentDir = join(dir, 'fragments')
   const summaryPath = join(dir, 'summary.md')
   try {
-    writeSummaryFragment('unit-coverage', {
+    writeSummaryFragment('test-unit', {
       job: 'unit',
       unit: {
         ok: true,
@@ -361,11 +361,11 @@ test('the unit summary accepts an outer title/artifacts and the CLI aggregates f
     const summary = readFileSync(summaryPath, 'utf8')
     assert.equal((summary.split('<details>')[0].match(/^## /gmu) ?? []).length, 1, 'one job summary file must have one top-level heading')
     assert.equal((summary.match(/^## Run unit tests with coverage$/gmu) ?? []).length, 1)
-    assert.match(summary, /^\| unit-coverage \| passed \|/mu)
+    assert.match(summary, /^\| test-unit \| passed \|/mu)
     assert.match(summary, /^\| fallow-gate \| passed \|/mu)
     assert.match(summary, /^\| fallow health \| passed \|/mu)
     assert.match(summary, /<details><summary>Fallow health report<\/summary>/u)
-    assert.match(summary, /^- `unit-coverage`$/mu)
+    assert.match(summary, /^- `test-unit`$/mu)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -383,7 +383,7 @@ test('unit fragments turn failed step outcomes and degraded code-health into non
   })
   assert.match(missing, /^## Run unit tests with coverage$/mu)
   assert.match(missing, /^❌ failed —/mu)
-  assert.match(missing, /unit lane step outcome failure; no unit-coverage fragment recorded/u)
+  assert.match(missing, /unit lane step outcome failure; no test-unit fragment recorded/u)
   assert.match(missing, /code-health lane step outcome failure; no fallow-gate fragment recorded/u)
   assert.match(missing, /code-health lane step outcome failure; no fallow-health fragment recorded/u)
 
@@ -437,7 +437,7 @@ test('the unit summary CLI writes a failed summary when a step failed before any
     })
     assert.equal(result.status, 0, result.stderr)
     const summary = readFileSync(summaryPath, 'utf8')
-    assert.match(summary, /^❌ failed — unit coverage: unit lane step outcome failure; no unit-coverage fragment recorded$/mu)
+    assert.match(summary, /^❌ failed — unit coverage: unit lane step outcome failure; no test-unit fragment recorded$/mu)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -447,24 +447,24 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
   const ledger = {
     mode: 'nightly',
     gates: [
-      { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
-      { id: 'unit-coverage', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
-      { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
+      { id: 'check-typescript', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+      { id: 'test-unit', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
+      { id: 'test-visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
       {
-        id: 'host-smoke-floor',
+        id: 'test-host-smoke-floor',
         state: 'reused',
         durationMs: 0,
-        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
-        reusedFrom: { runId: '99', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by test-host-smoke',
+        reusedFrom: { runId: '99', headSha: 'a'.repeat(40), gateId: 'test-host-smoke' },
         command: { exitCode: 0 },
       },
-      { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
+      { id: 'test-host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
     ],
   }
   const labels = {
     install: 'Install dependencies',
     visual_baselines: 'Prepare visual baselines',
-    heavy: 'Run nightly lane',
+    heavy: 'Run nightly mode',
   }
   const positive = renderHeavyNightlySummary({
     event: 'schedule',
@@ -481,15 +481,15 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
     ledger,
   })
   assert.match(positive, /^## Run the heavy nightly checks$/m)
-  assert.match(positive, /^❌ failed — Run nightly lane \(failure\)$/m)
+  assert.match(positive, /^❌ failed — Run nightly mode \(failure\)$/m)
   assert.match(positive, /^- base: origin\/main$/m)
   assert.match(positive, /^\| Install dependencies \| success \|/m)
   assert.match(positive, /^\| Prepare visual baselines \| success \|/m)
   assert.match(positive, /<details><summary>Gates \(5\)<\/summary>/u)
-  assert.match(positive, /\| unit-coverage \| passed \| 2\.5s \| exit 0 \|/u)
-  assert.match(positive, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
-  assert.match(positive, /\| host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke \|/u)
-  assert.match(positive, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
+  assert.match(positive, /\| test-unit \| passed \| 2\.5s \| exit 0 \|/u)
+  assert.match(positive, /\| test-visual \| passed \| 4\.0s \| exit 0 \|/u)
+  assert.match(positive, /\| test-host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by test-host-smoke \|/u)
+  assert.match(positive, /\| test-host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
   assert.match(positive, /^### Artifacts$/m)
 
   const passed = renderHeavyNightlySummary({
@@ -550,7 +550,7 @@ test('mutation plan summary marks a tolerated peer failure degraded and a requir
 })
 
 test('mutation shard summary distinguishes complete, partial, failed, and missing metadata', () => {
-  const labels = { copy: 'Checkout staged worktree', run: 'Run mutation lane' }
+  const labels = { copy: 'Checkout staged worktree', run: 'Run mutation mode' }
   const baseInput = {
     shard: 2,
     shards: 6,

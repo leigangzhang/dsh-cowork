@@ -131,7 +131,7 @@ test('a shell call and its result fold into one recent tool call with output, ex
   const detach = host.attach()
   assert.equal(host.attach(), detach)
 
-  emit('s1', callEvent('c1', 'bash', { command: 'npm run check', description: 'check' }))
+  emit('s1', callEvent('c1', 'bash', { command: 'npm run check:repo-rules', description: 'check' }))
   emit('s1', callEvent('c2', 'write', { file_path: 'src/a.ts' }))
   emit('s1', callEvent('c3', 'write', { file_path: 'src/b.ts' }, 1_700_000_000_500))
   emit('s1', resultEvent('c1', 'all good\n[exit code: 0]'))

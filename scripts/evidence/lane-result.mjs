@@ -21,7 +21,7 @@
  * `reusedFrom: { runId, headSha, gateId }` — the run and HEAD that measured it —
  * and `reuse: { key, files }`, the reuse-key digest and how many input files it
  * hashed. Its `identity.headSha` names the HEAD the result is claimed for, while
- * `reusedFrom.headSha` keeps the measurement traceable; `verify:evidence`
+ * `reusedFrom.headSha` keeps the measurement traceable; `evidence:verify`
  * refuses the record when paths changed between the two touch the gate's
  * declared `inputs`.
  *
@@ -102,7 +102,7 @@ export function laneDirectory(cwd, runId) {
  *
  * @param {string} cwd Repository root.
  * @param {string} runId Run id.
- * @param {string} gateId Gate id, e.g. `unit` or `unit-coverage`.
+ * @param {string} gateId Gate id, e.g. `unit` or `test-unit`.
  * @returns {string} Absolute path.
  */
 export function laneResultPath(cwd, runId, gateId) {

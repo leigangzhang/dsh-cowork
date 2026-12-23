@@ -22,7 +22,7 @@ import {
  *
  * The rules live in `tools/invariant-catalog.mjs`; this file proves them on the
  * real repository and runs every synthetic counterexample the rules declare, so
- * `npm test` and `npm run check:self-test` exercise the same single home. The
+ * `npm test` and `npm run check:rules-self-test` exercise the same single home. The
  * contract itself is `tests/acceptance/invariants.json` plus
  * `tests/acceptance/journeys.json`; why it exists is PLAN-V0.3 and
  * `.agents/notes/implemented/testing/2026-12-01-verification-contract.md`.

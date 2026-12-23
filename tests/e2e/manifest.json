@@ -425,7 +425,7 @@
       "journeys": [
         "J-HOST"
       ],
-      "summary": "Keyless negative-control replay for the live-model assertions: clean state passes, one registered fault corrupts one assertion so verify:negative can prove the live check can fail without a provider. It does not execute a product surface.",
+      "summary": "Keyless negative-control replay for the live-model assertions: clean state passes, one registered fault corrupts one assertion so test:negative-controls can prove the live check can fail without a provider. It does not execute a product surface.",
       "covers": [
         "tool:cowork_route"
       ]

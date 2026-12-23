@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 function assertBaselinesDirectory(source, localRepo) {
   if (!existsSync(source) || !statSync(source).isDirectory()) {
-    throw new Error(`visual baselines are missing; run npm run test:visual:update in ${localRepo}`)
+    throw new Error(`visual baselines are missing; run npm run dev:visual-update in ${localRepo}`)
   }
 }
 

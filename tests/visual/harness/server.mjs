@@ -625,7 +625,7 @@ async function main() {
   try {
     await readFile(CLIENT_BUNDLE)
   } catch {
-    console.error(`visual harness: missing ${CLIENT_BUNDLE}; run "npm run build:client" first`)
+    console.error(`visual harness: missing ${CLIENT_BUNDLE}; run "npm run dev:build-client" first`)
     process.exitCode = 1
     return
   }

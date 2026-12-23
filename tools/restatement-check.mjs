@@ -13,7 +13,7 @@
  * such as "follow the root hard rule" does not match. History (plans, notes,
  * postmortems) is exempt because it records what was true then.
  *
- * The module is pure for `npm run check`, the guard test, and the self-test.
+ * The module is pure for `npm run check:repo-rules`, the guard test, and the self-test.
  */
 
 import { patternMatches } from './doc-gate-engine.mjs'

@@ -5,7 +5,7 @@
  * the panel network, or the fixture repository — never a change to `src/**` and
  * never an inverted assertion. A scenario declares the faults it supports in its
  * own `faults` export and branches on `ctx.fault(id)` at the point where the
- * fault is injected. `npm run verify:negative` must see the named check fail,
+ * fault is injected. `npm run test:negative-controls` must see the named check fail,
  * and the failure message must name that check.
  *
  * Every entry is one of the `passing` checks in

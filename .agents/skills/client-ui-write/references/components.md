@@ -49,6 +49,6 @@ Geometric similarity is not a selection reason. Decide semantics, keyboard path 
 
 ## Verification
 
-- `npm run check` covers the executable parts: style guard, documentation links and primitive structure.
+- `npm run check:repo-rules` covers the executable parts: style guard, documentation links and primitive structure.
 - A shared primitive change is checked against every affected consumer per [review.md](../../client-ui-review/references/review.md) and runs `npm run test:browser`.
 - A new interactive primitive gets a behaviour test; do not assert CSS declarations only.

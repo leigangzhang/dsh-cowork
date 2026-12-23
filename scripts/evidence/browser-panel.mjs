@@ -920,7 +920,7 @@ function emptyState() {
 function writeFullLaneResult(summary) {
   writeLaneResult({
     cwd: root,
-    gateId: 'browser',
+    gateId: 'test-browser',
     command: commandRecord({ cwd: root, envPrefix: STRICT ? ['DSH_BROWSER_STRICT=1'] : [] }),
     results: summary,
     inputsSha256: hashInputs(root, ['package.json', 'tests/browser/manifest.json']),

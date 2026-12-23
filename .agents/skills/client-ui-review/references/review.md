@@ -41,8 +41,8 @@ An ordinary local change does not need a separate plan, a full-page screenshot, 
 
 | Evidence | Proves | Does not prove |
 |---|---|---|
-| Automated metadata: `npm run check`, the style guard, documentation checks | rules and links are valid | that the interface works |
-| Behaviour: `npm test`, `npm run test:coverage`, `npm run test:browser` | state and interaction logic | visible relationships |
+| Automated metadata: `npm run check:repo-rules`, the style guard, documentation checks | rules and links are valid | that the interface works |
+| Behaviour: `npm test`, `npm run test:unit`, `npm run test:browser` | state and interaction logic | visible relationships |
 | Human visual: runtime screenshots and the coverage record | whole-page relationships, themes, constrained widths | that the logic is correct |
 
 The three grades do not substitute for each other. A rendered change under `src/client/**` needs a real `npm run test:browser` result; green tests are not a visual pass, and a good-looking screenshot is not proof of correct interaction.
@@ -99,7 +99,7 @@ Every finding must be locatable, reproducible and fixable:
 
 ## Verification
 
-- Documentation or rule change: `npm run check`.
+- Documentation or rule change: `npm run check:repo-rules`.
 - Visible UI change: complete the runtime checks for the impact scope and run `npm run test:browser` or the equivalent browser lane that the change hits.
-- Change to the guard, a skill, or `tools/workflow.json`: also run `npm run check:self-test`.
+- Change to the guard, a skill, or `tools/workflow.json`: also run `npm run check:rules-self-test`.
 - The report states the commands actually run, their results, what did not run, and conclusions that cannot be falsified.

@@ -20,7 +20,7 @@
  * each file. The client TSX files are browser-rendered surfaces owned by
  * `test:browser`, and the six legacy M12 drivers are explicit `dev` entries.
  *
- * `npm run test:coverage` collects and then runs `coverage-check.mjs`; use
+ * `npm run test:unit` collects and then runs `coverage-check.mjs`; use
  * `--update-debt` after an intentional coverage change to refresh the reviewed
  * baseline. `--summary` suppresses the per-module progress and console coverage
  * table and prints only the final counts plus any coverage failures. Test
@@ -54,7 +54,7 @@ const defaultLog = (message) => console.log(message)
 /** Directory holding generated reports; it is gitignored. */
 const COVERAGE_DIR = join(REPO_ROOT, 'coverage')
 
-/** Merged unit report consumed by `coverage:check`. */
+/** Merged unit report consumed by `evidence:coverage-check`. */
 const UNIT_REPORT = join(COVERAGE_DIR, 'unit.lcov')
 
 /** Istanbul report consumed by the hosted `code-health` audit's CRAP scoring. */
@@ -164,7 +164,7 @@ export function unitCoverageArgs(testFile, reportPath, tapPath) {
 }
 
 /**
- * Read the layered identity passed by `test:coverage:layered`.
+ * Read the layered identity passed by `coverage:layered`.
  *
  * A malformed value fails closed: a lane must never report an identity it did
  * not receive.
@@ -600,7 +600,7 @@ export function formatCoverageModuleTable(rows) {
 }
 
 function recordUnitSummary({ unit, environment = process.env }) {
-  if (writeSummaryFragment('unit-coverage', { job: 'unit', unit }, { environment })) return
+  if (writeSummaryFragment('test-unit', { job: 'unit', unit }, { environment })) return
   if (environment.DSH_JOB_SUMMARY_EXTERNAL === '1') return
   writeJobSummary(renderUnitSummary({
     unit,
@@ -714,7 +714,7 @@ function reportCoverageFailures(result, values) {
 function writeCoverageLane({ jobs, tests, meta }) {
   writeLaneResult({
     cwd: REPO_ROOT,
-    gateId: 'unit-coverage',
+    gateId: 'test-unit',
     runId: resolveRunId(),
     command: commandRecord({ cwd: REPO_ROOT }),
     results: {
@@ -732,7 +732,7 @@ function writeCoverageLane({ jobs, tests, meta }) {
 async function main() {
   const values = parseCoverageCli()
   if (values.help) {
-    console.log('usage: npm run test:coverage [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
+    console.log('usage: npm run test:unit [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
     return
   }
   const jobs = resolveJobs({ jobs: values.jobs })

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `npm run mutation:cache`: the two-machine cache command.
+ * `npm run evidence:mutation-cache`: the two-machine cache command.
  *
  * `sync <host>` copies missing result and selection files in both directions
  * with `rsync --ignore-existing`, so a union merge can only add a verdict,

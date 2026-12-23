@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `npm run test:visual` / `npm run test:visual:update`.
+ * `npm run test:visual` / `npm run dev:visual-update`.
  *
  * The heavy aggregate's `build` gate already produced `lib/client.js`, so this
  * runner only rebuilds it when it is missing or older than `src/client` (a
@@ -15,7 +15,7 @@
  *
  * Usage:
  *   npm run test:visual [-- --spec <spec>]... [--grep <pattern>] [--detail]
- *   npm run test:visual:update [-- --spec <spec>]... [--grep <pattern>]
+ *   npm run dev:visual-update [-- --spec <spec>]... [--grep <pattern>]
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
@@ -33,7 +33,7 @@ const CONFIG = join(HERE, '..', 'playwright.config.ts')
 const FAILED_STATUSES = new Set(['failed', 'timedOut', 'interrupted'])
 const USAGE = [
   'usage: npm run test:visual -- [--spec <file>]... [--grep <pattern>] [--detail]',
-  '       npm run test:visual:update -- [--spec <file>]... [--grep <pattern>] [--detail]',
+  '       npm run dev:visual-update -- [--spec <file>]... [--grep <pattern>] [--detail]',
 ].join('\n')
 
 /** Parse the harness options; unknown flags and positionals are usage errors. */

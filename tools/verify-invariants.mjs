@@ -4,8 +4,8 @@
  *
  * Reads the invariant catalog, the user-journey catalog, the environment
  * registry, the E2E manifest, decision records, and the product source tree,
- * then runs every rule in tools/invariant-catalog.mjs. `npm run check` runs this
- * after the document conventions; `npm run check:self-test` runs `--self-test`,
+ * then runs every rule in tools/invariant-catalog.mjs. `npm run check:repo-rules` runs this
+ * after the document conventions; `npm run check:rules-self-test` runs `--self-test`,
  * which proves each rule rejects a synthetic counterexample.
  *
  * Usage:

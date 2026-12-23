@@ -3,8 +3,8 @@
  * Layered coverage evidence: run both lanes against one artifact identity.
  *
  * Usage:
- *   npm run test:coverage:layered -- --base <verified-base>
- *   DSH_COVERAGE_MERGE_ONLY=1 npm run test:coverage:layered -- --base <verified-base>
+ *   npm run coverage:layered -- --base <verified-base>
+ *   DSH_COVERAGE_MERGE_ONLY=1 npm run coverage:layered -- --base <verified-base>
  *
  * The unit lane runs every test file in its own process. The browser lane packs
  * the current `lib/`, boots a temporary DSH host, drives Chromium, and maps the
@@ -12,7 +12,7 @@
  * gate artifact (HEAD, base, binary diff SHA-256, porcelain) and write it into
  * their sidecars. The merge step then reads those sidecars, refuses a missing or
  * mismatched identity, applies the layered gate, and writes
- * `coverage/layered.json`; `npm run coverage:merge` runs the same merge over
+ * `coverage/layered.json`; `npm run evidence:coverage-merge` runs the same merge over
  * reports another run produced.
  *
  * `DSH_COVERAGE_MERGE_ONLY=1` is the heavy runner's mode: the `browser` gate has
@@ -243,7 +243,7 @@ async function main() {
     strict: true,
   })
   if (values.help) {
-    console.log('usage: npm run test:coverage:layered -- --base <verified-base>')
+    console.log('usage: npm run coverage:layered -- --base <verified-base>')
     return
   }
   const base = requireBase(values)

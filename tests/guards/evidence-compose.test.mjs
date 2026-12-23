@@ -112,15 +112,15 @@ function lanePayloads() {
       top: unitCommand,
       results: { tests: { 'tests/a.test.mjs': { 'a works': true } }, commands: [unitCommand] },
     },
-    e2e: {
+    'test-e2e': {
       top: commandLine('node scripts/evidence/e2e.mjs --out <tmp>/e2e.json'),
       results: { scenarios: [{ id: 'e2e-x', checks: [{ name: 'x', passed: true }] }] },
     },
-    browser: {
+    'test-browser': {
       top: commandLine('DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json'),
       results: { scenarios: [{ id: 'browser-x', checks: [{ name: 'x', passed: true }] }] },
     },
-    live: {
+    'test-e2e-live': {
       top: commandLine('node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json'),
       results: { live: LIVE_SECTION },
     },
@@ -128,7 +128,7 @@ function lanePayloads() {
       top: budgetCommand,
       results: { budgets: BUDGET_SECTION, commands: [budgetCommand] },
     },
-    negative: {
+    'test-negative-controls': {
       top: commandLine('node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json'),
       results: {
         controls: [
@@ -139,7 +139,7 @@ function lanePayloads() {
         ],
       },
     },
-    reproduction: {
+    'test-reproductions': {
       top: commandLine('node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json'),
       results: { reproductions: [] },
     },
@@ -232,13 +232,13 @@ test('a failed or mismatched lane is refused before composition', () => {
     assert.ok(laneRunProblems({ lanes: failed, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
       .some((problem) => problem.includes('the recorded command exited 1')))
     const mismatched = new Map(lanes)
-    mismatched.set('browser', { ...lanes.get('browser'), identity: { ...lanes.get('browser').identity, artifactSha256: 'f'.repeat(64) } })
+    mismatched.set('test-browser', { ...lanes.get('test-browser'), identity: { ...lanes.get('test-browser').identity, artifactSha256: 'f'.repeat(64) } })
     assert.ok(laneRunProblems({ lanes: mismatched, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
       .some((problem) => problem.includes('identity.artifactSha256 does not match')))
     const missing = new Map(lanes)
-    missing.delete('live')
+    missing.delete('test-e2e-live')
     assert.ok(laneRunProblems({ lanes: missing, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
-      .some((problem) => problem.includes('lane result live.json is missing')))
+      .some((problem) => problem.includes('lane result test-e2e-live.json is missing')))
   } finally {
     fixture.cleanup()
   }
@@ -249,24 +249,24 @@ test('host lanes compose one row per role and refuse a missing or disagreeing ho
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     const HOST = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary })
-    lanes.set('e2e', { ...lanes.get('e2e'), host: HOST('latest', 'b'.repeat(64)) })
-    lanes.set('host-smoke', { ...lanes.get('e2e'), gateId: 'host-smoke', host: HOST('latest', 'b'.repeat(64)) })
-    lanes.set('e2e-floor', { ...lanes.get('e2e'), gateId: 'e2e-floor', host: HOST('floor', 'a'.repeat(64)) })
-    lanes.set('host-smoke-floor', { ...lanes.get('e2e'), gateId: 'host-smoke-floor', host: HOST('floor', 'a'.repeat(64)) })
+    lanes.set('test-e2e', { ...lanes.get('test-e2e'), host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('test-host-smoke', { ...lanes.get('test-e2e'), gateId: 'test-host-smoke', host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('test-e2e-floor', { ...lanes.get('test-e2e'), gateId: 'test-e2e-floor', host: HOST('floor', 'a'.repeat(64)) })
+    lanes.set('test-host-smoke-floor', { ...lanes.get('test-e2e'), gateId: 'test-host-smoke-floor', host: HOST('floor', 'a'.repeat(64)) })
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
     assert.deepEqual(report.hosts, [
-      { role: 'floor', version: '0.2.1-rc.2', binarySha256: 'a'.repeat(64), gates: ['host-smoke-floor', 'e2e-floor'] },
-      { role: 'latest', version: '0.2.1-rc.2', binarySha256: 'b'.repeat(64), gates: ['host-smoke', 'e2e'] },
+      { role: 'floor', version: '0.2.1-rc.2', binarySha256: 'a'.repeat(64), gates: ['test-host-smoke-floor', 'test-e2e-floor'] },
+      { role: 'latest', version: '0.2.1-rc.2', binarySha256: 'b'.repeat(64), gates: ['test-host-smoke', 'test-e2e'] },
     ])
     assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
     const missing = new Map(lanes)
-    missing.delete('e2e-floor')
-    assert.throws(() => composeReport({ catalog: CATALOG, lanes: missing, identity: reportIdentity(fixture) }), /e2e-floor lane is missing/u)
+    missing.delete('test-e2e-floor')
+    assert.throws(() => composeReport({ catalog: CATALOG, lanes: missing, identity: reportIdentity(fixture) }), /test-e2e-floor lane is missing/u)
     const disagreeing = new Map(lanes)
-    disagreeing.set('host-smoke-floor', { ...lanes.get('host-smoke-floor'), host: HOST('floor', 'c'.repeat(64)) })
+    disagreeing.set('test-host-smoke-floor', { ...lanes.get('test-host-smoke-floor'), host: HOST('floor', 'c'.repeat(64)) })
     assert.throws(() => composeReport({ catalog: CATALOG, lanes: disagreeing, identity: reportIdentity(fixture) }), /disagree on the host version or binary/u)
     const wrongRole = new Map(lanes)
-    wrongRole.set('e2e-floor', { ...lanes.get('e2e-floor'), host: HOST('latest', 'a'.repeat(64)) })
+    wrongRole.set('test-e2e-floor', { ...lanes.get('test-e2e-floor'), host: HOST('latest', 'a'.repeat(64)) })
     assert.throws(() => composeReport({ catalog: CATALOG, lanes: wrongRole, identity: reportIdentity(fixture) }), /recorded role "latest"/u)
   } finally {
     fixture.cleanup()
@@ -279,24 +279,24 @@ test('a floor host row reused from the latest lanes carries its provenance annot
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     const HOST = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary })
     const reused = (gateId) => ({ runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId })
-    lanes.set('e2e', { ...lanes.get('e2e'), host: HOST('latest', 'b'.repeat(64)) })
-    lanes.set('host-smoke', { ...lanes.get('e2e'), gateId: 'host-smoke', host: HOST('latest', 'b'.repeat(64)) })
-    lanes.set('e2e-floor', { ...lanes.get('e2e'), gateId: 'e2e-floor', host: HOST('floor', 'b'.repeat(64)), reusedFrom: reused('e2e') })
-    lanes.set('host-smoke-floor', { ...lanes.get('e2e'), gateId: 'host-smoke-floor', host: HOST('floor', 'b'.repeat(64)), reusedFrom: reused('host-smoke') })
+    lanes.set('test-e2e', { ...lanes.get('test-e2e'), host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('test-host-smoke', { ...lanes.get('test-e2e'), gateId: 'test-host-smoke', host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('test-e2e-floor', { ...lanes.get('test-e2e'), gateId: 'test-e2e-floor', host: HOST('floor', 'b'.repeat(64)), reusedFrom: reused('test-e2e') })
+    lanes.set('test-host-smoke-floor', { ...lanes.get('test-e2e'), gateId: 'test-host-smoke-floor', host: HOST('floor', 'b'.repeat(64)), reusedFrom: reused('test-host-smoke') })
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
-    assert.deepEqual(report.hosts[0].reusedFrom, [reused('host-smoke'), reused('e2e')])
+    assert.deepEqual(report.hosts[0].reusedFrom, [reused('test-host-smoke'), reused('test-e2e')])
     assert.equal(report.hosts[1].reusedFrom, undefined, 'the latest row ran and carries no reuse annotation')
     assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
 
     const partial = new Map(lanes)
-    partial.set('e2e-floor', { ...lanes.get('e2e-floor'), reusedFrom: undefined })
+    partial.set('test-e2e-floor', { ...lanes.get('test-e2e-floor'), reusedFrom: undefined })
     assert.throws(
       () => composeReport({ catalog: CATALOG, lanes: partial, identity: reportIdentity(fixture) }),
       /disagree on reuse provenance/u,
       'one annotated floor lane and one plain lane must be refused',
     )
     const malformed = new Map(lanes)
-    malformed.set('e2e-floor', { ...lanes.get('e2e-floor'), reusedFrom: { runId: 'run-x' } })
+    malformed.set('test-e2e-floor', { ...lanes.get('test-e2e-floor'), reusedFrom: { runId: 'run-x' } })
     assert.throws(
       () => composeReport({ catalog: CATALOG, lanes: malformed, identity: reportIdentity(fixture) }),
       /reuse provenance: reusedFrom\.headSha/u,
@@ -317,6 +317,8 @@ test('a floor host row reused from the latest lanes carries its provenance annot
  * @param {string} floorBinary SHA-256 the floor role recorded.
  * @param {string} latestBinary SHA-256 the latest role recorded.
  */
+const HOST_SCRIPTS = Object.freeze({ 'test-e2e': 'e2e', 'test-host-smoke': 'host-smoke', 'test-e2e-floor': 'e2e', 'test-host-smoke-floor': 'host-smoke' })
+
 function writeHostLanes(fixture, floorBinary, latestBinary) {
   const existing = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
   const lane = (gateId, role, binary) => writeLaneResult({
@@ -324,14 +326,14 @@ function writeHostLanes(fixture, floorBinary, latestBinary) {
     gateId,
     runId: fixture.runId,
     identity: fixture.identity,
-    command: commandLine(`node scripts/evidence/${gateId}.mjs`),
+    command: commandLine(`node scripts/evidence/${HOST_SCRIPTS[gateId]}.mjs`),
     results: existing.get(gateId)?.results ?? { checks: [] },
     host: { role, version: '0.2.1-rc.2', binarySha256: binary },
   })
-  lane('e2e', 'latest', latestBinary)
-  lane('host-smoke', 'latest', latestBinary)
-  lane('e2e-floor', 'floor', floorBinary)
-  lane('host-smoke-floor', 'floor', floorBinary)
+  lane('test-e2e', 'latest', latestBinary)
+  lane('test-host-smoke', 'latest', latestBinary)
+  lane('test-e2e-floor', 'floor', floorBinary)
+  lane('test-host-smoke-floor', 'floor', floorBinary)
 }
 
 /** Compose one fixture run and return the recorded log lines. */
@@ -387,7 +389,7 @@ test('requiredLanes adds transcripts only when a passing check cites one', () =>
     evidence: ['transcript:suite#claim'],
     negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
   })
-  assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'transcripts'])
+  assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'check-transcripts'])
 })
 
 
@@ -395,14 +397,14 @@ test('requiredLanes adds transcripts only when a passing check cites one', () =>
 const REUSED = Object.freeze({
   runId: 'run-2026-12-03-origin',
   headSha: 'e'.repeat(40),
-  gateId: 'e2e',
+  gateId: 'test-e2e',
 })
 
 test('compose writes reusedFrom on every command row of a reused lane', () => {
   const fixture = fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    lanes.set('e2e', { ...lanes.get('e2e'), reusedFrom: REUSED })
+    lanes.set('test-e2e', { ...lanes.get('test-e2e'), reusedFrom: REUSED })
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
     const e2eRow = report.commands.find((row) => row.command.includes('scripts/evidence/e2e.mjs'))
     assert.deepEqual(e2eRow.reusedFrom, REUSED)
@@ -420,7 +422,7 @@ test('a lane-level reuse record reaches the derived unit rows through their own 
   const fixture = fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    const reused = { runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId: 'unit-coverage' }
+    const reused = { runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId: 'test-unit' }
     lanes.set('unit', {
       ...lanes.get('unit'),
       reusedFrom: reused,
@@ -441,9 +443,9 @@ test('a lane-level reuse record reaches the derived unit rows through their own 
 test('an incomplete reuse record is refused before composing', async () => {
   const fixture = fixtureRepo()
   try {
-    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'e2e.json')
+    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'test-e2e.json')
     const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
-    lane.reusedFrom = { runId: 'run-2026-12-03-origin', gateId: 'e2e' }
+    lane.reusedFrom = { runId: 'run-2026-12-03-origin', gateId: 'test-e2e' }
     writeFileSync(lanePath, `${JSON.stringify(lane, null, 2)}\n`)
     await assert.rejects(
       composeReleaseEvidence({
@@ -455,7 +457,7 @@ test('an incomplete reuse record is refused before composing', async () => {
         catalogDigest: async () => 'd'.repeat(64),
         log: () => {},
       }),
-      /lane e2e: reusedFrom\.headSha must be a full commit SHA/u,
+      /lane test-e2e: reusedFrom\.headSha must be a full commit SHA/u,
     )
     assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false, 'the refusal writes no report')
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
@@ -514,7 +516,7 @@ function reportIdentity(fixture) {
 function transcriptsLane(fixture) {
   return {
     formatVersion: 1,
-    gateId: 'transcripts',
+    gateId: 'check-transcripts',
     runId: fixture.runId,
     identity: fixture.identity,
     command: commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json'),
@@ -527,7 +529,7 @@ test('an incidental transcripts lane adds no command when the catalog does not r
   const fixture = fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    lanes.set('transcripts', transcriptsLane(fixture))
+    lanes.set('check-transcripts', transcriptsLane(fixture))
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
     assert.equal(report.commands.length, 9)
     assert.ok(!report.commands.some((row) => row.command.includes('scripts/evidence/transcripts.mjs')))
@@ -550,8 +552,8 @@ test('a required transcripts lane contributes exactly one command in order', () 
       negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
     })
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    lanes.set('transcripts', transcriptsLane(fixture))
-    lanes.get('negative').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
+    lanes.set('check-transcripts', transcriptsLane(fixture))
+    lanes.get('test-negative-controls').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
     const report = composeReport({ catalog, lanes, identity: reportIdentity(fixture) })
     const transcriptCommands = report.commands.filter((row) => row.command.includes('scripts/evidence/transcripts.mjs'))
     assert.equal(transcriptCommands.length, 1)
@@ -577,7 +579,7 @@ test('a required transcripts lane contributes exactly one command in order', () 
 test('compose refuses commands that do not cover every blocking lane and writes no report', async () => {
   const fixture = fixtureRepo()
   try {
-    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'e2e.json')
+    const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'test-e2e.json')
     const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
     lane.command = commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/wrong.json')
     writeFileSync(lanePath, `${JSON.stringify(lane, null, 2)}\n`)
@@ -624,7 +626,7 @@ test('the CLI refuses lanes whose identity disagrees, before packing', () => {
         formatVersion: 1,
         gateId,
         runId,
-        identity: gateId === 'e2e' ? { ...identity, artifactSha256: 'b'.repeat(64) } : identity,
+        identity: gateId === 'test-e2e' ? { ...identity, artifactSha256: 'b'.repeat(64) } : identity,
         command,
         results: {},
         inputsSha256: {},
@@ -638,7 +640,7 @@ test('the CLI refuses lanes whose identity disagrees, before packing', () => {
       timeout: 60_000,
     })
     assert.equal(result.status, 1)
-    assert.match(result.stderr, /lane e2e: identity\.artifactSha256 does not match lane build/)
+    assert.match(result.stderr, /lane test-e2e: identity\.artifactSha256 does not match lane build/)
     assert.equal(existsSync(join(directory, 'release.json')), false, 'the refusal writes no report')
   } finally {
     rmSync(directory, { recursive: true, force: true })

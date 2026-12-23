@@ -50,7 +50,7 @@ function commandsWith(overrides = {}) {
 
 test('heavyDecision passes only for a clean matching artifact and blocking exits', () => {
   const before = artifact()
-  const commands = commandsWith({ 'e2e-bash': { exitCode: 1 } })
+  const commands = commandsWith({ 'test-e2e-bash': { exitCode: 1 } })
   assert.deepEqual(heavyDecision({
     artifact: artifact(),
     beforeArtifact: before,
@@ -99,7 +99,7 @@ test('heavyDecision rejects a dirty pre-run tree, a mismatched diff, and a non-a
 })
 
 test('heavyDecision names a missing pre-run identity and every missing or failed blocking command', () => {
-  const commands = commandsWith({ build: { exitCode: 1 }, e2e: { exitCode: null } })
+  const commands = commandsWith({ build: { exitCode: 1 }, 'test-e2e': { exitCode: null } })
   const decision = heavyDecision({
     artifact: artifact(),
     beforeArtifact: null,
@@ -113,8 +113,8 @@ test('heavyDecision names a missing pre-run identity and every missing or failed
   assert.match(reasons, /pre-run gate artifact is missing/)
   assert.match(reasons, /does not match HEAD_SHA/)
   assert.match(reasons, /blocking command build exited 1/)
-  assert.match(reasons, /blocking command e2e has no exit code/)
-  assert.doesNotMatch(reasons, /e2e-bash/)
+  assert.match(reasons, /blocking command test-e2e has no exit code/)
+  assert.doesNotMatch(reasons, /test-e2e-bash/)
 })
 
 test('command results reject duplicate and unknown names and preserve missing exits', () => {
@@ -122,24 +122,24 @@ test('command results reject duplicate and unknown names and preserve missing ex
   try {
     const path = join(project, 'commands.jsonl')
     writeFileSync(path, [
-      '{"name":"e2e","exitCode":0}',
+      '{"name":"test-e2e","exitCode":0}',
       '{"name":"build","exitCode":2,"signal":"SIGTERM"}',
       '',
     ].join('\n'))
     const exits = readCommandResults(path)
     assert.deepEqual([...exits.entries()], [
-      ['e2e', { exitCode: 0, signal: null }],
+      ['test-e2e', { exitCode: 0, signal: null }],
       ['build', { exitCode: 2, signal: 'SIGTERM' }],
     ])
     const merged = mergeCommandResults(exits)
-    assert.equal(merged.find((command) => command.name === 'e2e').exitCode, 0)
-    assert.equal(merged.find((command) => command.name === 'e2e').signal, null)
+    assert.equal(merged.find((command) => command.name === 'test-e2e').exitCode, 0)
+    assert.equal(merged.find((command) => command.name === 'test-e2e').signal, null)
     assert.equal(merged.find((command) => command.name === 'build').exitCode, 2)
     assert.equal(merged.find((command) => command.name === 'build').signal, 'SIGTERM')
-    assert.equal(merged.find((command) => command.name === 'host-smoke').exitCode, null)
-    assert.equal(merged.find((command) => command.name === 'host-smoke').signal, null)
+    assert.equal(merged.find((command) => command.name === 'test-host-smoke').exitCode, null)
+    assert.equal(merged.find((command) => command.name === 'test-host-smoke').signal, null)
 
-    writeFileSync(path, '{"name":"e2e","exitCode":0}\n{"name":"e2e","exitCode":1}\n')
+    writeFileSync(path, '{"name":"test-e2e","exitCode":0}\n{"name":"test-e2e","exitCode":1}\n')
     assert.throws(() => readCommandResults(path), /appears more than once/)
     writeFileSync(path, '{"name":"unknown","exitCode":0}\n')
     assert.throws(() => mergeCommandResults(readCommandResults(path)), /unknown command/)
@@ -150,7 +150,7 @@ test('command results reject duplicate and unknown names and preserve missing ex
 })
 
 test('buildHeavyResult records the result identity and every command exit and signal', () => {
-  const commands = commandsWith({ 'e2e-bash': { exitCode: 1, signal: 'SIGTERM' } })
+  const commands = commandsWith({ 'test-e2e-bash': { exitCode: 1, signal: 'SIGTERM' } })
   const decision = { pass: true, reasons: [] }
   const coverageGaps = { available: true, text: 'changed uncovered lines:\n  none', truncated: false }
   const unitCoverage = { source: 'ci-run', runId: '12345', reason: 'CI unit coverage identity matches this heavy job' }
@@ -171,10 +171,10 @@ test('buildHeavyResult records the result identity and every command exit and si
   assert.equal(result.clean, true)
   assert.equal(result.result, 'pass')
   assert.equal(result.commands.length, HEAVY_COMMANDS.length)
-  assert.equal(result.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
-  assert.equal(result.commands.find((command) => command.name === 'e2e-bash').signal, 'SIGTERM')
+  assert.equal(result.commands.find((command) => command.name === 'test-e2e-bash').exitCode, 1)
+  assert.equal(result.commands.find((command) => command.name === 'test-e2e-bash').signal, 'SIGTERM')
   assert.equal(result.commands.find((command) => command.name === 'build').signal, null)
-  assert.equal(result.commands.find((command) => command.name === 'e2e-bash').blocking, false)
+  assert.equal(result.commands.find((command) => command.name === 'test-e2e-bash').blocking, false)
   assert.deepEqual(result.coverageGaps, coverageGaps)
   assert.deepEqual(result.unitCoverage, unitCoverage)
   assert.equal(result.commands.find((command) => command.name === 'coverage-gaps').blocking, false)
@@ -238,7 +238,7 @@ test('writeHeavyResult writes one stable JSON artifact', () => {
 })
 
 test('the heavy contract derives from the graph and keeps the plan-named gate ids', () => {
-  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'visual', 'layered', 'mutation', 'coverage-gaps', 'e2e-bash'])
+  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'])
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...HEAVY_GATE_IDS])
   for (const command of HEAVY_COMMANDS) {
     const gate = GATES.find((entry) => entry.id === command.name)
@@ -259,7 +259,7 @@ test('the CI heavy job runs one aggregate and writes its result artifact', () =>
   assert.match(heavy, /run: node scripts\/ci\/publish-heavy\.mjs/)
   assert.match(heavy, /^        if: always\(\)$/m)
   // No per-lane commands survive; only the required local unit fallback does.
-  assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
+  assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|coverage:layered|coverage:gaps|test:e2e(?::bash)?|check:transcripts|invariant-delta)\b/u)
   assert.match(heavy, /if: steps\.unit\.outputs\.reuse == 'false'\n        env:\n          DSH_JOB_SUMMARY_EXTERNAL: "1"\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
 })
 
@@ -268,7 +268,7 @@ test('the CI unit artifact is reused only for the same head, base, diff, and cle
   const ledger = {
     mode: 'unit',
     identity: { headSha: head, baseSha: base, diffSha256: diff, porcelain: [] },
-    gates: [{ id: 'unit-coverage', state: 'passed' }],
+    gates: [{ id: 'test-unit', state: 'passed' }],
   }
   assert.deepEqual(ciUnitIdentityProblems({ ledger, artifact }), [])
   const problems = (mutate) => ciUnitIdentityProblems({ ledger: mutate(structuredClone(ledger)), artifact }).join('\n')
@@ -276,7 +276,7 @@ test('the CI unit artifact is reused only for the same head, base, diff, and cle
   assert.match(problems((value) => { value.identity.baseSha = 'f'.repeat(40); return value }), /does not match this job's base/)
   assert.match(problems((value) => { value.identity.diffSha256 = 'f'.repeat(64); return value }), /diff SHA-256 does not match/)
   assert.match(problems((value) => { value.identity.porcelain = ['?? x']; return value }), /dirty worktree/)
-  assert.match(problems((value) => { value.gates[0].state = 'skipped'; return value }), /records unit-coverage as skipped/)
+  assert.match(problems((value) => { value.gates[0].state = 'skipped'; return value }), /records test-unit as skipped/)
   assert.match(problems((value) => { value.mode = 'heavy'; return value }), /not unit/)
   assert.match(problems((value) => { value.mode = 'ci-unit'; return value }), /not unit/)
   assert.match(ciUnitIdentityProblems({ ledger, artifact: null }).join('\n'), /no pre-run gate artifact/)
@@ -293,7 +293,7 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
     writeFileSync(ledgerPath, `${JSON.stringify({
       mode: 'unit',
       identity: { headSha: head, baseSha: base, diffSha256: diff, porcelain: [] },
-      gates: [{ id: 'unit-coverage', state: 'passed' }],
+      gates: [{ id: 'test-unit', state: 'passed' }],
     })}\n`)
     const unitDir = join(project, 'unit')
     mkdirSync(join(unitDir, 'coverage'), { recursive: true })
@@ -306,7 +306,7 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
     const mismatch = checkCiUnitArtifact({ ledgerPath, artifactPath: join(project, 'missing.json'), unitDir })
     assert.equal(mismatch.reuse, false)
     assert.match(mismatch.reason, /not readable JSON/)
-    writeFileSync(ledgerPath, `${JSON.stringify({ mode: 'unit', identity: { headSha: 'f'.repeat(40), baseSha: base, diffSha256: diff, porcelain: [] }, gates: [{ id: 'unit-coverage', state: 'passed' }] })}\n`)
+    writeFileSync(ledgerPath, `${JSON.stringify({ mode: 'unit', identity: { headSha: 'f'.repeat(40), baseSha: base, diffSha256: diff, porcelain: [] }, gates: [{ id: 'test-unit', state: 'passed' }] })}\n`)
     assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }).reuse, false)
     rmSync(join(unitDir, 'coverage', 'unit.lcov'), { force: true })
     assert.match(checkCiUnitArtifact({ ledgerPath: ledgerPath.replace('ledger.json', 'no-such.json'), artifactPath, unitDir }).reason, /not readable JSON/)
@@ -324,7 +324,7 @@ test('the merge-only layered gate binds a standalone lane pair and refuses a mov
     writeLane('coverage/unit.json', { artifact: { head, gitStatus: [] }, gateArtifact: null })
     writeLane('coverage/client.json', { artifact: { head, gitStatus: [], gateArtifact: null } })
     bindStandaloneLane({ cwd: project, rel: 'coverage/unit.json', lane: 'unit', artifact: identity })
-    bindStandaloneLane({ cwd: project, rel: 'coverage/client.json', lane: 'browser', artifact: identity })
+    bindStandaloneLane({ cwd: project, rel: 'coverage/client.json', lane: 'test-browser', artifact: identity })
     assert.deepEqual(JSON.parse(readFileSync(join(project, 'coverage/unit.json'), 'utf8')).gateArtifact, identity)
     assert.deepEqual(JSON.parse(readFileSync(join(project, 'coverage/client.json'), 'utf8')).artifact.gateArtifact, identity)
     assert.throws(() => bindStandaloneLane({ cwd: project, rel: 'coverage/unit.json', lane: 'unit', artifact: identity }), /already carries a layered identity/)
@@ -367,8 +367,8 @@ async function createPublisherFixture(project) {
   const commandsPath = join(project, 'commands.jsonl')
   writeFileSync(commandsPath, HEAVY_COMMANDS.map((command) => JSON.stringify({
     name: command.name,
-    exitCode: command.name === 'e2e-bash' ? 1 : 0,
-    signal: command.name === 'e2e-bash' ? 'SIGTERM' : null,
+    exitCode: command.name === 'test-e2e-bash' ? 1 : 0,
+    signal: command.name === 'test-e2e-bash' ? 'SIGTERM' : null,
   })).join('\n') + '\n')
   const gapReportPath = join(project, 'coverage-gaps.txt')
   writeFileSync(gapReportPath, 'coverage gaps: base fixture head fixture\n\nchanged uncovered lines:\n  none\n')
@@ -463,7 +463,7 @@ test('the publisher stages the result, command ledger, and gap report and publis
     const summaryPath = join(project, 'summary.md')
     const fragmentDir = join(project, 'fragments')
     mkdirSync(fragmentDir, { recursive: true })
-    writeFileSync(join(fragmentDir, 'unit-coverage.json'), JSON.stringify({
+    writeFileSync(join(fragmentDir, 'test-unit.json'), JSON.stringify({
       job: 'unit',
       unit: { ok: true, testFiles: 1, jobs: 1, owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] }, modules: [] },
     }))
@@ -480,7 +480,7 @@ test('the publisher stages the result, command ledger, and gap report and publis
     const summary = readFileSync(summaryPath, 'utf8')
     assert.match(summary, /^## Run host checks on the heavy runner$/mu)
     assert.match(summary, /^✅ passed — heavy result pass/mu)
-    assert.match(summary, /^\| unit-coverage source \| reused \| - \| .*run 424242 \|$/mu)
+    assert.match(summary, /^\| test-unit source \| reused \| - \| .*run 424242 \|$/mu)
     assert.match(summary, /^\| build \| passed \| .*blocking; exit 0 \|$/mu)
     assert.match(summary, /^\| coverage-gaps \| passed \| .*observational; exit 0 \|$/mu)
     assert.match(summary, /^\| heavy-result \| pass \| - \| no blocking reasons \|$/mu)
@@ -488,7 +488,7 @@ test('the publisher stages the result, command ledger, and gap report and publis
     assert.match(summary, /^### Artifacts$/mu)
     assert.match(summary, /^- `heavy-result`$/mu)
     assert.doesNotMatch(summary, /^## Run unit tests with coverage$/mu)
-    assert.doesNotMatch(summary, /^- `unit-coverage`$/mu)
+    assert.doesNotMatch(summary, /^- `test-unit`$/mu)
     const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
     assert.equal(body.result, 'pass')
     assert.deepEqual(body.unitCoverage, {
@@ -499,8 +499,8 @@ test('the publisher stages the result, command ledger, and gap report and publis
     assert.equal(body.head, fixture.headSha)
     assert.equal(body.base, fixture.baseSha)
     assert.equal(body.currentMain, fixture.baseSha)
-    assert.equal(body.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
-    assert.equal(body.commands.find((command) => command.name === 'e2e-bash').signal, 'SIGTERM')
+    assert.equal(body.commands.find((command) => command.name === 'test-e2e-bash').exitCode, 1)
+    assert.equal(body.commands.find((command) => command.name === 'test-e2e-bash').signal, 'SIGTERM')
     assert.equal(body.commands.find((command) => command.name === 'build').signal, null)
     assert.equal(body.coverageGaps.available, true)
     assert.match(body.coverageGaps.text, /changed uncovered lines/)
@@ -534,10 +534,10 @@ test('the publisher fails the heavy result and summary when a heavy workflow ste
     assert.equal(result.code, 0, result.stderr)
     const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
     assert.equal(body.result, 'fail')
-    assert.match(body.reasons.join('\n'), /run heavy lane step outcome failure/)
+    assert.match(body.reasons.join('\n'), /run heavy mode step outcome failure/)
     const summary = readFileSync(summaryPath, 'utf8')
-    assert.match(summary, /^❌ failed — heavy result fail: .*run heavy lane step outcome failure/mu)
-    assert.match(summary, /^\| heavy-result \| fail \| - \| .*run heavy lane step outcome failure/mu)
+    assert.match(summary, /^❌ failed — heavy result fail: .*run heavy mode step outcome failure/mu)
+    assert.match(summary, /^\| heavy-result \| fail \| - \| .*run heavy mode step outcome failure/mu)
   } finally {
     if (server !== undefined) await stopServer(server)
     Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
@@ -637,7 +637,7 @@ test('heavy reuses a unit ledger from a clone whose object abbreviation differs,
     const writeLedger = (identity) => writeFileSync(ledgerPath, `${JSON.stringify({
       mode: 'unit',
       identity,
-      gates: [{ id: 'unit-coverage', state: 'passed' }],
+      gates: [{ id: 'test-unit', state: 'passed' }],
     })}\n`)
     const ledgerIdentity = {
       headSha: headSha,

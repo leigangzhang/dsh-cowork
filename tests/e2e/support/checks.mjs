@@ -4,7 +4,7 @@
  * A scenario's `ctx.check('<name>', …)` call makes `name` a stable evidence id:
  * the invariant catalog cites `e2e:<scenario>#<check>`, and the runner records
  * the same name. The scan reads the module source instead of executing it, so
- * `npm run check` can reject a citation of a name that no longer exists.
+ * `npm run check:repo-rules` can reject a citation of a name that no longer exists.
  *
  * Only a quoted string literal counts. A template literal or a variable is a
  * dynamic name: it has no static identity, so it is reported instead of

@@ -45,8 +45,8 @@ Leakage is prose whose **vantage is the authoring session rather than the reposi
 
 - Re-run the probes: the only remaining hits are sanctioned keeps.
 - Every remaining citation resolves at the current revision.
-- Run the checks for the touched surfaces: `npm run check`.
-- If the change touches the checker itself, also run `npm run check:self-test`.
+- Run the checks for the touched surfaces: `npm run check:repo-rules`.
+- If the change touches the checker itself, also run `npm run check:rules-self-test`.
 
 ## Anti-patterns
 

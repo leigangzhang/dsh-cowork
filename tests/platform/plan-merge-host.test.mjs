@@ -82,7 +82,7 @@ function handoffOf(head, overrides = {}) {
     summary: 'done',
     head,
     changedPaths: ['src/a/x.ts'],
-    commands: [{ command: 'npm run check', exitCode: 0 }],
+    commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
     openQuestions: [],
     outputs: [],
     ...overrides,
@@ -178,7 +178,7 @@ function hostFor(fixture, options = {}) {
 
 test('a permitted merge holds the lease, lands a merge commit and releases the lock', async (t) => {
   const fixture = await setup(t)
-  const host = hostFor(fixture, { requiredGates: ['npm run check'] })
+  const host = hostFor(fixture, { requiredGates: ['npm run check:repo-rules'] })
   assert.equal(await host.acquire('T1'), true)
   assert.equal(await host.acquire('T1'), true)
   assert.equal(await host.acquire('T2'), false)
@@ -223,7 +223,7 @@ test('the adapter refuses a request the host permit rejects or a moved handoff h
     { ok: false, refused: 'merge permit refused: out_of_scope' },
   )
 
-  const failedGate = await setup(t, { handoff: { commands: [{ command: 'npm run check', exitCode: 1 }] } })
+  const failedGate = await setup(t, { handoff: { commands: [{ command: 'npm run check:repo-rules', exitCode: 1 }] } })
   assert.deepEqual(
     await hostFor(failedGate).merge({ taskId: 'T1', head: failedGate.head }),
     { ok: false, refused: 'merge permit refused: gates_failed' },

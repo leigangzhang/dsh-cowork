@@ -344,7 +344,7 @@ function selectedControls(all, requested) {
 function writeLane(results, shard) {
   writeLaneResult({
     cwd: ACCEPTANCE_ROOT,
-    gateId: 'negative',
+    gateId: 'test-negative-controls',
     runId: resolveRunId(),
     command: commandRecord({ cwd: ACCEPTANCE_ROOT }),
     results: { controls: results, shard },
@@ -385,7 +385,7 @@ function writeControlJson(jsonPath, results) {
   if (jsonPath === undefined) return
   writeJsonFile(jsonPath, {
     formatVersion: 1,
-    command: 'npm run verify:negative',
+    command: 'npm run test:negative-controls',
     generatedAt: new Date().toISOString(),
     result: results.every((result) => result.passed) ? 'pass' : 'fail',
     controls: results,

@@ -5,7 +5,7 @@
  * The nightly collect job is the only writer of that branch (design record §4.6
  * and §5.2): the branch carries the union cache (`results/`, `selection/`), the
  * merged cold ledger (`ledger/latest.json`), last night's `manifest.json`, and
- * one dated manifest per night the cache was validated. `mutation:cache pull`
+ * one dated manifest per night the cache was validated. `evidence:mutation-cache pull`
  * reads the two cache trees to seed a new machine or a new worktree.
  *
  * The cache trees use a union copy: a file the branch already has is never

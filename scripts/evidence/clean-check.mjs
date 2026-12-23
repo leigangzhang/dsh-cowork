@@ -2,7 +2,7 @@
 /**
  * Run the executable conventions in a tree that has no local runtime data.
  *
- * `npm run check` must pass in a fresh checkout or CI, not only on a machine
+ * `npm run check:repo-rules` must pass in a fresh checkout or CI, not only on a machine
  * that happens to have `.dsh-cowork/`, `lib/`, or `node_modules/` next to the
  * sources. This copies every tracked or untracked-but-not-ignored file (or
  * extracts `git archive <ref>`) into a temporary directory, proves the ignored
@@ -23,7 +23,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const MAX_BUFFER = 64 * 1024 * 1024
 
 /** Directory prefixes that must never be part of the clean copy. */
-/** The convention runners `npm run check` chains; both must run in the copy. */
+/** The convention runners `npm run check:repo-rules` chains; both must run in the copy. */
 const CHECK_SCRIPTS = ['tools/check-invariants.mjs', 'tools/verify-invariants.mjs']
 
 export const LOCAL_ONLY_PREFIXES = [
@@ -124,7 +124,7 @@ function main() {
     const count = values.ref === undefined ? copyWorktree(directory).length : extractArchive(directory, values.ref)
     const problems = assertCleanTree(directory)
     if (problems.length > 0) {
-      console.error('FAIL check:clean')
+      console.error('FAIL dev:clean-check')
       for (const problem of problems) console.error(`  ${problem}`)
       process.exitCode = 1
       return

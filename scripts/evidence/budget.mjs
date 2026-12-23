@@ -21,7 +21,7 @@
  * `--fault <id>` runs the same metric evaluation against a controlled
  * over-budget fixture (a fixed delay or an inflated sample) and exits non-zero
  * with `EXPECTED-FAILURE <metric>: ...`; that is the runner behind
- * `npm run verify:negative` for each passing budget check.
+ * `npm run test:negative-controls` for each passing budget check.
  *
  * Normal measurement runs wait up to 180 seconds for the host's one-minute load
  * per available CPU to fall below `BUDGET_MAX_LOAD` (default 0.7), rechecking

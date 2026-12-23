@@ -4,7 +4,7 @@ Each directory here is one trigger layer: a single `SKILL.md` an agent loads onl
 
 ## Using one
 
-An agent loads a skill by name once its `description` matches the work. Skills are loaded, not read in order, so the table below is a way in rather than a sequence. Every skill carries the same four sections — `## When to use`, `## How`, `## Verification`, `## Anti-patterns` — and `npm run check` proves those sections exist and the description opens with a load trigger. Skills are agent inputs, not reader-facing pages, so they stay in one language.
+An agent loads a skill by name once its `description` matches the work. Skills are loaded, not read in order, so the table below is a way in rather than a sequence. Every skill carries the same four sections — `## When to use`, `## How`, `## Verification`, `## Anti-patterns` — and `npm run check:repo-rules` proves those sections exist and the description opens with a load trigger. Skills are agent inputs, not reader-facing pages, so they stay in one language.
 
 ## Which one to reach for
 

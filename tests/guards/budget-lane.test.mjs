@@ -126,13 +126,13 @@ test('KI-89: an empty or whitespace wait bound means unset, other invalid values
  * reused, and the graph rule that makes that structural must be able to fail.
  */
 test('budget is never reusable and the guard can go red', () => {
-  const budget = GATES.find((gate) => gate.id === 'budget')
+  const budget = GATES.find((gate) => gate.id === 'test-budget')
   assert.equal(budget.reuse, 'never')
   assert.equal(budget.exclusive, true)
   assert.match(findReusedGate({ gate: budget, context: {} }).reason, /reuse: never/u)
   const mutated = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'budget' ? { ...gate, reuse: 'inputs' } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'test-budget' ? { ...gate, reuse: 'inputs' } : gate)),
   }
   assert.throws(() => validateGraph(mutated), /is exclusive and must not be reusable/u)
   assert.match(findReusedGate({ gate: { ...budget, reuse: 'inputs' }, context: {} }).reason, /exclusive gate always reruns/u)

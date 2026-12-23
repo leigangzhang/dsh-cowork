@@ -10,10 +10,10 @@
  * <path> [--unit-dir <dir>] [--github-output]` decides whether the heavy job may
  * reuse the unit coverage from the same CI run. Every ledger identity field must
  * equal this job's pre-run artifact identity for the same merge commit: head,
- * base, diff SHA-256, and a clean worktree, with a passing `unit-coverage` gate
+ * base, diff SHA-256, and a clean worktree, with a passing `test-unit` gate
  * and the downloaded coverage files present. A mismatch prints `reuse=false`
  * plus a reason the workflow records before falling back to a local
- * `unit-coverage` run.
+ * `test-unit` run.
  */
 
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
@@ -48,7 +48,7 @@ export const HEAVY_COMMANDS = Object.freeze(HEAVY_GATE_IDS.map((id) => {
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/u
 const SHA256 = /^[0-9a-f]{64}$/u
-const UNIT_GATE = 'unit-coverage'
+const UNIT_GATE = 'test-unit'
 
 /** Read one JSON file, returning a failure reason instead of throwing. */
 function readJson(path) {
@@ -115,7 +115,7 @@ function identityProblems(identity, artifact) {
 }
 
 /**
- * The `unit-coverage` gate problem, or null when the ledger recorded it passed.
+ * The `test-unit` gate problem, or null when the ledger recorded it passed.
  *
  * @param {any} ledger CI unit ledger.
  * @returns {string|null} Blocking gate problem.

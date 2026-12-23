@@ -17,7 +17,7 @@ import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.
  * `scripts/ci/fallow-gate.mjs` exactly as `.github/workflows/ci.yml` does when
  * measured coverage exists; a missing coverage artifact degrades to a warning
  * instead of a static-estimate red. The negative control proves the local gate
- * and the CI assertion both exit 1 on one regression fixture. `npm run check`
+ * and the CI assertion both exit 1 on one regression fixture. `npm run check:repo-rules`
  * separately proves the workflow evidence marker resolves to a gate in its
  * aggregate.
  */
@@ -93,17 +93,17 @@ function run(script, args) {
 }
 
 test('the gate graph schedules code-health as a blocking lane in quick, pr, and record', () => {
-  const gate = GATES.find((entry) => entry.id === 'code-health')
-  assert.ok(gate, 'the graph is missing the code-health gate')
+  const gate = GATES.find((entry) => entry.id === 'check-code-health')
+  assert.ok(gate, 'the graph is missing the check-code-health gate')
   assert.equal(gate.allowFailure, false, 'the local code-health lane must block an aggregate')
   assert.equal(gate.reuse, 'never', 'the result depends on the base ref and must always rerun')
-  assert.deepEqual(gate.args.slice(0, 6), ['run', 'gates', '--', 'code-health', '--base', '{base}'])
+  assert.deepEqual(gate.args, ['run', 'check:code-health', '--', '--base', '{base}'])
   assert.ok(gate.inputs.includes('src/**'), 'source changes select the lane under --affected')
   assert.ok(gate.inputs.includes('tools/gates/cli.mjs'), 'the lane hashes its own runner')
   assert.ok(gate.inputs.includes('scripts/ci/fallow-gate.mjs'), 'the lane hashes the shared judgement script')
-  assert.ok(MODES.quick.includes('code-health'), 'pre-push quick must judge local code health')
-  assert.ok(MODES.pr.includes('code-health'), 'pr must run the local gate')
-  assert.ok(MODES.record.includes('code-health'), 'record runs the whole pr aggregate')
+  assert.ok(MODES.quick.includes('check-code-health'), 'pre-push quick must judge local code health')
+  assert.ok(MODES.pr.includes('check-code-health'), 'pr must run the local gate')
+  assert.ok(MODES.record.includes('check-code-health'), 'record runs the whole pr aggregate')
 })
 
 test('the local code-health gate exits 1 on an introduced complexity finding', () => {
@@ -147,7 +147,7 @@ test('the local code-health gate degrades to a warning when measured coverage is
     ])
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stderr, /is missing; local complexity judgement is downgraded to a warning/u)
-    assert.match(result.stderr, /npm run test:coverage/u)
+    assert.match(result.stderr, /npm run test:unit/u)
     assert.doesNotMatch(result.stdout, /audit passed/u)
   } finally {
     report.cleanup()
@@ -191,7 +191,7 @@ test('the CI assertion exits 1 on the same regression fixture', () => {
 })
 
 
-test('the local fallow:audit wrapper mirrors the hosted coverage inputs', () => {
+test('the local dev:fallow-audit wrapper mirrors the hosted coverage inputs', () => {
   const measured = resolveAuditInvocation({ args: ['--base', base], coverageExists: true, baselineExists: true })
   assert.deepEqual(measured.args, [
     '--base', base,
@@ -202,7 +202,7 @@ test('the local fallow:audit wrapper mirrors the hosted coverage inputs', () => 
 
   const missing = resolveAuditInvocation({ args: ['--base', base], coverageExists: false, baselineExists: true })
   assert.deepEqual(missing.args, ['--base', base], 'without the artifact, the current static-estimate command is unchanged')
-  assert.match(missing.hint, /run npm run test:coverage/)
+  assert.match(missing.hint, /run npm run test:unit/)
 
   const explicit = resolveAuditInvocation({
     args: ['--coverage', 'given.json', '--dupes-baseline', 'given-baseline.json'],
@@ -213,11 +213,11 @@ test('the local fallow:audit wrapper mirrors the hosted coverage inputs', () => 
   assert.equal(explicit.hint, null)
 
   const scripts = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).scripts
-  assert.equal(scripts['fallow:audit'], 'node scripts/ci/fallow-audit.mjs', 'the npm script must route through the wrapper')
+  assert.equal(scripts['dev:fallow-audit'], 'node scripts/ci/fallow-audit.mjs', 'the npm script must route through the wrapper')
   assert.equal(
-    scripts['fallow:health'],
+    scripts['dev:fallow-health'],
     'node scripts/ci/fallow-health.mjs --baseline tools/fallow-health-baseline.json',
-    'fallow:health must route through the concise output wrapper',
+    'dev:fallow-health must route through the concise output wrapper',
   )
 })
 
@@ -225,7 +225,7 @@ test('the workflow surface names the code-health lane and its policy files', () 
   const workflow = JSON.parse(readFileSync(resolve(root, 'tools/workflow.json'), 'utf8'))
   const surface = workflow.surfaces.find((entry) => entry.name === 'code-health')
   assert.ok(surface, 'tools/workflow.json is missing the code-health surface')
-  assert.ok(surface.evidence.includes('gates:pr/code-health'), 'the surface must name the pr lane')
+  assert.ok(surface.evidence.includes('gates:pr/check-code-health'), 'the surface must name the pr lane')
   for (const path of ['scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-health.mjs', 'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs', '.fallowrc.jsonc']) {
     assert.ok(surface.patterns.includes(path), `the code-health surface must own ${path}`)
   }

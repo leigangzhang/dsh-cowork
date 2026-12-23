@@ -21,7 +21,7 @@ The default cap is 300,000 tokens to hand over and 400,000 to stop — for a sin
 - **One delivery order.** Branch → local checks and evidence → PR → independent review → fixes → one evidence recording → delta confirmation on the final HEAD → the user's merge. A later commit invalidates that evidence and review.
 - **A handoff is the next session's input.** It carries what is done and not done, the evidence location, open questions, the HEAD, the changed paths, the commands with exit codes, and the open findings; a reader continues without the transcript.
 - **Stop or wait on an event, not a clock.** Stop at the context cap, after a second identical failure, or before an action the user has not authorized; report what ran and what did not. A wait over two minutes ends the turn: `cowork_wait` (GitHub run, PR checks, session event), one background `gh run watch <id>`, a handoff, or a terminal task state. The guard refuses `sleep`, polling loops, and direct `gh run rerun`; reruns go through `npm run gates -- heavy:rerun <runId>`, counted, with one-time approval on the second.
-- **Numbers come from their source.** Counts, durations, and tokens come from the task ledger and `npm run session:cost -- --team <name>`; an executing session never self-reports its cost.
+- **Numbers come from their source.** Counts, durations, and tokens come from the task ledger and `npm run dev:session-cost -- --team <name>`; an executing session never self-reports its cost.
 - **Parallel branches need disjoint ownership.** Inside one wave of the current [plan](./plan/README.md), one worktree per writer, the merge order written down before the work starts, and the last merger records the evidence.
 - **A base advance is rechecked, not re-reviewed.** When `main` moves, compare reviewed paths with its new hunks: no overlap means recheck only. Overlap or conflict means `git merge origin/main` (never rebase), rerun the affected checks, and delta-review at the new head the conflict resolution plus the new hunks touching reviewed paths, naming the last full-review head on the first line; that head needs a new gate artifact and verdict. Resume the original execution session while it is idle and below its stop line; open a new one only past that line, when unavailable, or when the sync outgrows its scope ([dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review)).
 - **Two heavy execution sessions per host at most.** The third goes to the second host (`127.0.0.1:3081`, its own session store) or waits; neither opens the other's session, and a host at a 2.5–3GB footprint takes none ([host budget](../.agents/skills/dispatcher-sessions/SKILL.md#host-budget)).
@@ -72,16 +72,16 @@ Create a worktree before dispatch, put its path in the task, and require all wor
 ### Rotate on context
 
 - At 300k, rotate: remove the member and add a numbered fresh one (e.g. `implementer-e3-2`), keeping it only while the next task reads the same files and stays below the cap. At 400k, stop and hand over; the captain has the same caps.
-- After each task the captain runs `npm run session:cost -- --team <name>`; `avgContextTokens` and `contextPressureTokens` decide, not a task count.
+- After each task the captain runs `npm run dev:session-cost -- --team <name>`; `avgContextTokens` and `contextPressureTokens` decide, not a task count.
 - A reassigned task carries its checkpoint in `handoffProgress`; a fresh member starts from that, the task output, the PR, and the open findings, never the old context.
 - Role, model, effort, and tool policy come from the profile; task detail lives only in the description.
 
 ### Evidence and review
 
-- The first verification records the gate artifact (`npm run gate-artifact -- --base <verified-base>`: HEAD, binary-diff SHA-256, porcelain, the four scope groups). Reuse it while that identity is unchanged; reconcile the scope groups against every task's `inScope` union.
+- The first verification records the gate artifact (`npm run dev:gate-artifact -- --base <verified-base>`: HEAD, binary-diff SHA-256, porcelain, the four scope groups). Reuse it while that identity is unchanged; reconcile the scope groups against every task's `inScope` union.
 - A member report is evidence, not fact: the captain rechecks critical claims against the artifact or command output.
 - `review` and `requirements` complete only with `verdict=pass`; `needs_revision` and `reject` fail with findings naming a relative path, a line, and the required fix.
-- Batch findings into one repair. A behavior change restarts `integration-ready`, then verification and review; a comments-or-docs repair runs `npm run check` and a delta review.
+- Batch findings into one repair. A behavior change restarts `integration-ready`, then verification and review; a comments-or-docs repair runs `npm run check:repo-rules` and a delta review.
 - PR open starts review: delivery creates an independent review on the current head; a new commit needs a new verdict. When a gate fails, decide whether the contract or the code is wrong; amend an unsatisfiable contract, never bypass it or rerun identical evidence.
 - Read-only is a tool policy, not a prompt sentence: `readonly` has no shell, `verify-only` runs commands but must not edit, commit, or push, and neither is assigned a write task. The execution guard refuses a delegated session without visible `write`/`edit` when it writes, commits, or pushes, failing open without `tools.schemas`; the captain checks the route. `verify-only` is not a sandbox: `bash -c` is outside the shell scanner.
 - Heavy channels serialize on the machine lock ([heavy-run.md](./heavy-run.md)); a temporary worktree must not write shared git identity, so it sets `user.name` and `user.email` per command and checks each new commit's author.
@@ -90,9 +90,9 @@ Create a worktree before dispatch, put its path in the task, and require all wor
 
 ### Delivery and closeout
 
-`delivery` records integration-ready times, marker wait, E2E attempts, gate runs, injections, artifact identity, and failure causes; the task ledger and `session:cost` are the source, and evidence is never fabricated or coverage lowered to hit a target. Leftovers are fixed in scope or recorded in [KNOWN_ISSUES](./KNOWN_ISSUES.md) with owner and exit condition. No per-step handoff, result, or decision files, and no leftovers in the PR body.
+`delivery` records integration-ready times, marker wait, E2E attempts, gate runs, injections, artifact identity, and failure causes; the task ledger and `dev:session-cost` are the source, and evidence is never fabricated or coverage lowered to hit a target. Leftovers are fixed in scope or recorded in [KNOWN_ISSUES](./KNOWN_ISSUES.md) with owner and exit condition. No per-step handoff, result, or decision files, and no leftovers in the PR body.
 
-Closeout records are generated, not typed: `npm run closeout:record` writes `.dsh-cowork/closeout/<stage>.json` from the gate ledgers and `session:cost`, and `node tools/closeout-verify.mjs --record <path> --head <sha>` fails on an edited count or token. CI reports records `not-applicable`.
+Closeout records are generated, not typed: `npm run dev:closeout-record` writes `.dsh-cowork/closeout/<stage>.json` from the gate ledgers and `dev:session-cost`, and `node tools/closeout-verify.mjs --record <path> --head <sha>` fails on an edited count or token. CI reports records `not-applicable`.
 
 ## When it fails
 

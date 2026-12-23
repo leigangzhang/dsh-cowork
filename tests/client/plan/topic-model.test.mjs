@@ -381,14 +381,14 @@ test('inbox head and pending thread model variants', () => {
     kind: 'approval',
     title: '批准执行',
     body: '命令',
-    approval: { requestId: 'R1', tool: 'shell', command: 'npm run check' },
+    approval: { requestId: 'R1', tool: 'shell', command: 'npm run check:repo-rules' },
     actions: [{ actionId: 'allow_once', label: '允许一次', primary: true }, { actionId: 'open_session', label: '去处理', primary: false }],
   })
   const approvalView = pendingThreadModel(approval, NOW)
   assert.equal(approvalView.lead, '命令')
   assert.equal(approvalView.isApproval, true)
   assert.equal(approvalView.isAlert, false)
-  assert.equal(approvalView.code, 'npm run check')
+  assert.equal(approvalView.code, 'npm run check:repo-rules')
   assert.equal(approvalView.body, null)
   assert.equal(approvalView.metaText, '挂起 16 分钟')
   assert.equal(approvalView.metaTone, 'warn')

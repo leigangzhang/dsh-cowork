@@ -3,7 +3,7 @@
  * The `closeout-verify` gate: stage closeout numbers must be reproducible from
  * their sources.
  *
- * A closeout record is generated from gate ledgers and `session:cost`, not
+ * A closeout record is generated from gate ledgers and `dev:session-cost`, not
  * hand-written. It carries the stage head, one row per gate run (run id, mode,
  * duration, and gate counts), one row per counted session (tokens and steps),
  * and the totals. Verification reloads every named ledger and session
@@ -12,7 +12,7 @@
  *
  * Records are process evidence, not tracked files: the executing session writes
  * `.dsh-cowork/closeout/<stage>.json` (gitignored) and the dispatcher verifies
- * it at the stage boundary. `npm run check` verifies any such local records and
+ * it at the stage boundary. `npm run check:repo-rules` verifies any such local records and
  * prints an explicit `not-applicable` when none exist; CI has none.
  *
  * The same local pass audits the permission log. Every `dsh-orch permission`
@@ -251,16 +251,16 @@ function sessionValueProblems(session) {
   return problems
 }
 
-/** One session row against its `session:cost` row. */
+/** One session row against its `dev:session-cost` row. */
 function oneSessionCompare(session, row) {
   if (row === undefined) return [`closeout session ${session.id} has no loaded cost row`]
   if (row.missing === true) return [`closeout session ${session.id} is missing from the projection cache`]
   const problems = []
   if (row.tokens !== session.tokens) {
-    problems.push(`closeout session ${session.id} records tokens=${String(session.tokens)} but session:cost says ${String(row.tokens)}`)
+    problems.push(`closeout session ${session.id} records tokens=${String(session.tokens)} but dev:session-cost says ${String(row.tokens)}`)
   }
   if ((row.steps ?? null) !== session.steps) {
-    problems.push(`closeout session ${session.id} records steps=${String(session.steps)} but session:cost says ${String(row.steps ?? null)}`)
+    problems.push(`closeout session ${session.id} records steps=${String(session.steps)} but dev:session-cost says ${String(row.steps ?? null)}`)
   }
   return problems
 }

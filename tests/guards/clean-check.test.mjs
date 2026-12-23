@@ -18,7 +18,7 @@ test('the clean copy lists tracked files and excludes local-only trees', () => {
   assert.deepEqual(local, [])
 })
 
-test('check:clean runs the executable conventions without .dsh-cowork/ or lib/', () => {
+test('dev:clean-check runs the executable conventions without .dsh-cowork/ or lib/', () => {
   const result = spawnSync(process.execPath, [resolve(root, 'scripts/evidence/clean-check.mjs')], {
     cwd: root,
     encoding: 'utf8',
@@ -27,7 +27,7 @@ test('check:clean runs the executable conventions without .dsh-cowork/ or lib/',
   assert.equal(
     result.status,
     0,
-    `check:clean must pass in a clean tree\n${result.stdout}\n${result.stderr}`,
+    `dev:clean-check must pass in a clean tree\n${result.stdout}\n${result.stderr}`,
   )
   assert.match(result.stdout, /check-invariants: ok/)
   assert.match(result.stdout, /PASS check:clean:/)

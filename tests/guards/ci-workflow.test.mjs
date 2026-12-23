@@ -230,16 +230,16 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
 
     const staticJob = jobSection(source, 'static')
     assert.match(staticJob, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/)
-    assert.doesNotMatch(staticJob, /run: npm run check$/)
+    assert.doesNotMatch(staticJob, /run: npm run check:repo-rules$/)
 
     const unit = jobSection(source, 'unit')
     assert.match(unit, /run: npm run gates -- unit --base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}"/)
-    assert.match(stepBlock(unit, 'Run unit lane'), /^          BASE_SHA: \$\{\{ needs\.scope\.outputs\.base_sha \}\}$/m)
-    const codeHealth = stepBlock(unit, 'Run code-health lane')
+    assert.match(stepBlock(unit, 'Run unit mode'), /^          BASE_SHA: \$\{\{ needs\.scope\.outputs\.base_sha \}\}$/m)
+    const codeHealth = stepBlock(unit, 'Run code-health mode')
     assert.match(codeHealth, /if: \$\{\{ \(vars\.CODE_HEALTH \|\| 'on'\) == 'on' \}\}/)
-    assert.match(codeHealth, /npm run gates -- code-health \\\n\s+--base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}" \\\n\s+--coverage coverage\/istanbul\/coverage-final\.json/)
-    assert.match(codeHealth, /npm run fallow:health/)
-    for (const [step, id] of [['Run unit lane', 'unit_lane'], ['Run code-health lane', 'code_health']]) {
+    assert.match(codeHealth, /npm run gates -- run check-code-health --base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}"/)
+    assert.match(codeHealth, /npm run dev:fallow-health/)
+    for (const [step, id] of [['Run unit mode', 'unit_lane'], ['Run code-health mode', 'code_health']]) {
       const block = stepBlock(unit, step)
       assert.match(block, new RegExp(`^        id: ${id}$`, 'm'))
       assert.match(block, /^          DSH_SUMMARY_DIR: \$\{\{ runner\.temp \}\}\/job-summary$/m)
@@ -254,7 +254,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
 
     const heavy = jobSection(source, 'heavy')
     assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
-    assert.match(stepBlock(heavy, 'Run unit lane'), /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
+    assert.match(stepBlock(heavy, 'Run unit mode'), /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
     const heavyResult = stepBlock(heavy, 'Prepare heavy result')
     for (const env of ['UNIT_LANE_OUTCOME', 'HEAVY_LANE_OUTCOME', 'PRE_IDENTITY_OUTCOME', 'INSTALL_DEPS_OUTCOME']) {
       assert.ok(heavyResult.includes('          ' + env + ': ${{ steps.'), `heavy summary must pass ${env}`)
@@ -376,20 +376,20 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
   }
   function assertArtifacts(source) {
     const unit = jobSection(source, 'unit')
-    const uploadUnit = stepBlock(unit, 'Upload unit-coverage')
+    const uploadUnit = stepBlock(unit, 'Upload test-unit')
     assert.match(uploadUnit, /^        if: always\(\)$/m)
     assert.match(uploadUnit, /uses: actions\/upload-artifact@[0-9a-f]{40}/)
-    assert.match(uploadUnit, /^          name: unit-coverage$/m)
+    assert.match(uploadUnit, /^          name: test-unit$/m)
     for (const path of ['coverage/unit.lcov', 'coverage/unit.json', 'coverage/istanbul/coverage-final.json']) {
-      assert.ok(uploadUnit.includes(path), `unit-coverage artifact is missing ${path}`)
+      assert.ok(uploadUnit.includes(path), `test-unit artifact is missing ${path}`)
     }
     assert.deepEqual(gateUploadPaths(uploadUnit), ['.dsh-cowork/gates/*.json', '.dsh-cowork/gates/*/*.log'], 'unit gate upload paths')
     assert.match(uploadUnit, /if-no-files-found: error/)
 
     const heavy = jobSection(source, 'heavy')
-    const download = stepBlock(heavy, 'Download unit-coverage')
+    const download = stepBlock(heavy, 'Download test-unit')
     assert.match(download, /uses: actions\/download-artifact@[0-9a-f]{40}/)
-    assert.match(download, /^          name: unit-coverage$/m)
+    assert.match(download, /^          name: test-unit$/m)
     const uploadHeavy = stepBlock(heavy, 'Upload heavy-result')
     assert.match(uploadHeavy, /^        if: always\(\)$/m)
     assert.match(uploadHeavy, /^          name: heavy-result$/m)

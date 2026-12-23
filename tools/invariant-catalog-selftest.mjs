@@ -2,7 +2,7 @@
  * Synthetic contract fixtures and negative controls for the verification rules.
  *
  * The rules live in tools/invariant-catalog.mjs; this file owns one green
- * synthetic contract and one mutation per rule, so `npm run check:self-test`
+ * synthetic contract and one mutation per rule, so `npm run check:rules-self-test`
  * and tests/guards/invariants.test.mjs can prove every rule rejects its own
  * counterexample without a second copy of the rule set.
  */
@@ -397,7 +397,7 @@ export function syntheticInvariantContract(mutate = () => {}) {
  *
  * A case with `accept: true` must leave the synthetic contract green; every
  * other mutation must produce a message matching its pattern. `named` marks the
- * controls whose names the `check:self-test` pass line prints, so a required
+ * controls whose names the `check:rules-self-test` pass line prints, so a required
  * format change is visible in CI output.
  *
  * @returns {Array<{ name: string, mutate: (input: object) => void, pattern?: RegExp, accept?: boolean, named?: boolean }>} Self-test cases.

@@ -1,6 +1,6 @@
 # Check-system rules
 
-The rules every check, gate, command, and workflow follows in this repository. The guard for each rule lives in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs); a rule that the tree does not satisfy yet is recorded there with the PR that will fix it, and the guard fails whenever that list changes.
+The rules every check, gate, command, and workflow follows here. The guard for each rule lives in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs); a rule that the tree does not satisfy yet is recorded there with the PR that will fix it, and the guard fails whenever that list changes.
 
 ## Terms
 
@@ -15,7 +15,7 @@ Use these words consistently in code, documentation, and CI step names, and do n
 
 Use **gate**, **mode**, **job**, and **lane** only with the meanings above in code, documentation, and CI step names. A CI step that runs a mode is named for the mode as a job step, never `Run <mode> lane`.
 
-Guard: reject workflow step names that use `lane` for a mode and the `.github/AGENTS.md` step-prefix rule that prescribes one.
+Guard: reject workflow step names and documentation that use `lane` for a non-evidence item, and the `.github/AGENTS.md` step-prefix rule that prescribes one.
 
 ## Rule 2 — One entry point
 
@@ -25,11 +25,11 @@ Guard: scan every workflow's `run` commands for calls to a script referenced by 
 
 ## Rule 3 — Naming
 
-npm scripts are named `<domain>:<object>`, where the domain is one of `check`, `test`, `coverage`, `evidence`, `release`, or `dev`. Every `check:`, `test:`, and `coverage:` script has a gate whose id is the script name with `:` replaced by `-`; a host-role variant adds the `-floor` suffix. `dev:`, `evidence:`, and `release:` scripts change or generate files and need no gate. CI display names remain descriptive phrases, not gate ids.
+npm scripts are named `<domain>:<object>`; the domain is one of `check`, `test`, `coverage`, `evidence`, `release`, or `dev`. Every `check:`, `test:`, and `coverage:` script has a gate whose id is the script name with `:` replaced by `-`; a host-role variant adds the `-floor` suffix. A gate invokes the script whose name converts to its id; a `-floor` instance reuses its latest script. `dev:`, `evidence:`, and `release:` scripts change or generate files and need no gate. CI display names remain descriptive phrases, not gate ids.
 
 The entry-point scripts `build`, `test`, and `gates`, and npm lifecycle scripts such as `prepack` and `prepublishOnly`, are not named by this rule.
 
-Guard: assert that script names and gate ids infer each other and that every name uses a declared domain.
+Guard: assert script names and gate ids infer each other, every gate calls its same-name script, and every name uses a declared domain.
 
 ## Rule 4 — One definition
 
@@ -51,9 +51,9 @@ Guard: check the release precheck for main ancestry, merged-PR required-check, m
 
 ## Rule 7 — Processes and locks belong to the runner
 
-Only the gate runner acquires the machine lock. Every gate runs in its own process group, and timeout, fail-fast, and job cancellation share one sequence: SIGTERM, a grace period, SIGKILL, then a bounded fallback wait. The grace is derived from each lane's declared cleanup budget, not from constants aligned by hand. A gate's timeout plus its grace is shorter than its job's time limit. A lane script cleans up only the processes it started.
+Only the gate runner acquires the machine lock. Every gate runs in its own process group, and timeout, fail-fast, and job cancellation share one sequence: SIGTERM, a grace period, SIGKILL, then a bounded fallback wait. The grace is derived from each gate's declared cleanup budget, not from constants aligned by hand. A gate's timeout plus its grace is shorter than its job's time limit. A gate script cleans up only the processes it started.
 
-Guard: check the runner's lock cancellation and grace handling, the lane cleanup paths, and the timeout-plus-grace bound.
+Guard: check the runner's lock cancellation and grace handling, the gate cleanup paths, and the timeout-plus-grace bound.
 
 ## Rule 8 — Module boundaries
 

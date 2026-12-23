@@ -2,7 +2,7 @@
 /**
  * Map Chromium V8 coverage for the built client bundle back to client sources.
  *
- * The browser lane owns TSX coverage; Node `test:coverage` keeps ownership of
+ * The browser lane owns TSX coverage; Node `test:unit` keeps ownership of
  * the client TypeScript modules. This module is deliberately independent of Playwright
  * and the repository build so its mapping and gate can be exercised with a
  * synthetic bundle in the ordinary Node test lane.

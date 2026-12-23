@@ -28,7 +28,7 @@ const QUOTE = '以后子代理除了 reviewer 只用 deepseek-flash。'
 const P_PLAN = pol('pPlan', 0)
 const P_MASTER = pol('pMaster', 2)
 const P_USER = { ...pol('pUser', 4, '派生子代理时，除 reviewer 外只用 deepseek-flash'), enforcedBy: 'subagentModel' }
-const P_PANEL = pol('pPanel', 6, '每个 PR 合并前跑 npm run check')
+const P_PANEL = pol('pPanel', 6, '每个 PR 合并前跑 npm run check:repo-rules')
 
 const PLANS = [
   plan({ planId: 'P1', status: 'active', policiesRev: 2, policies: [P_PANEL, P_USER, P_PLAN] }),
@@ -162,15 +162,15 @@ test('addPolicy / removePolicy：写 plan.policy_changed（actor user），空�
   ports.clock.set(at(3))
   assert.deepEqual(await commands.addPolicy({ text: '  ' }), { ok: false, policyId: null, rev: null })
   assert.deepEqual(await commands.addPolicy({ planId: 'P9', text: 'x' }), { ok: false, policyId: null, rev: null })
-  assert.deepEqual(await commands.addPolicy({ text: ' 每个 PR 合并前跑 npm run check ' }), { ok: true, policyId: 'POL1', rev: 2 })
+  assert.deepEqual(await commands.addPolicy({ text: ' 每个 PR 合并前跑 npm run check:repo-rules ' }), { ok: true, policyId: 'POL1', rev: 2 })
   assert.deepEqual((await store.snapshot()).plans.get('P1')?.policies, [
-    { policyId: 'POL1', text: '每个 PR 合并前跑 npm run check', enforcedBy: null, createdAt: at(3) },
+    { policyId: 'POL1', text: '每个 PR 合并前跑 npm run check:repo-rules', enforcedBy: null, createdAt: at(3) },
   ])
   assert.deepEqual(await commands.removePolicy('nope'), { ok: false })
   assert.deepEqual(await commands.removePolicy('POL1'), { ok: true })
   const changes = (await ports.events.read()).filter((e) => e.type === 'plan.policy_changed')
   assert.deepEqual(changes.map((e) => [e.actor, e.payload]), [
-    ['user', { planId: 'P1', rev: 2, policiesRev: 1, added: { policyId: 'POL1', text: '每个 PR 合并前跑 npm run check', enforcedBy: null, createdAt: at(3) }, removedPolicyId: null }],
+    ['user', { planId: 'P1', rev: 2, policiesRev: 1, added: { policyId: 'POL1', text: '每个 PR 合并前跑 npm run check:repo-rules', enforcedBy: null, createdAt: at(3) }, removedPolicyId: null }],
     ['user', { planId: 'P1', rev: 3, policiesRev: 2, added: null, removedPolicyId: 'POL1' }],
   ])
 

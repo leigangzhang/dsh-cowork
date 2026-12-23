@@ -52,7 +52,7 @@ Substantial as both means two documents. Classification comes first, then the ki
 ## Verification
 
 - Every command on the page has been run, and its result is cited.
-- Links resolve and budgets hold: `npm run check`.
+- Links resolve and budgets hold: `npm run check:repo-rules`.
 - A new page is classified in `tools/publish.json`, and the publication set contains no broken promise.
 - If a generated page was introduced, its generator's `--check` command is green; there are no generated pages today.
 - If the reading surface changed, re-read the text the agent actually sees, starting at [docs/README.md](../../../docs/README.md).

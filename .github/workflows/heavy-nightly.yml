@@ -126,14 +126,14 @@ jobs:
         id: git_defaults
         run: node scripts/ci/heavy-nightly.mjs configure-git
 
-      # The nightly aggregate runs `unit-coverage` itself because a nightly has
+      # The nightly aggregate runs `test-unit` itself because a nightly has
       # no CI unit artifact to reuse, then owns the host matrix (PLAN-V0.4 §7
       # E10): `heavy` plus the floor host channels, so an incompatible floor
       # host shows up on `main` even when no PR touched the host wiring. A PR's
       # `heavy` boots the latest host only and merges the CI unit lane instead.
       # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge of this run's unit and
       # browser reports rather than rerunning either lane.
-      - name: Run nightly lane
+      - name: Run nightly mode
         id: heavy
         continue-on-error: true
         env:

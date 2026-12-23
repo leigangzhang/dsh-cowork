@@ -467,7 +467,7 @@ function reportReproductions(results, jsonPath) {
 function writeReproductionLane(results) {
   writeLaneResult({
     cwd: root,
-    gateId: 'reproduction',
+    gateId: 'test-reproductions',
     command: commandRecord({ cwd: root }),
     results: { reproductions: results },
     inputsSha256: hashInputs(root, ['package.json', 'tests/acceptance/invariants.json']),
@@ -485,7 +485,7 @@ function writeReproductionJson(jsonPath, results) {
   if (jsonPath === undefined) return
   writeJsonFile(jsonPath, {
     formatVersion: 1,
-    command: 'npm run reproduce',
+    command: 'npm run test:reproductions',
     generatedAt: new Date().toISOString(),
     result: results.every((result) => result.matched) ? 'pass' : 'fail',
     reproductions: results,

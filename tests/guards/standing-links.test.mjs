@@ -14,7 +14,7 @@ import { STANDING_DOCS, standingLinkProblems } from '../../tools/standing-links.
  * closed version look current and breaks when that directory is archived, and
  * a plan-era status word describes an intention where the reader needs current
  * behaviour. The rules run on synthetic documents and on the live standing
- * files, and the CLI run proves `npm run check` still wires them.
+ * files, and the CLI run proves `npm run check:repo-rules` still wires them.
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')

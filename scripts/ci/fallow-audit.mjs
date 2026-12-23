@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The local `fallow:audit` entry point.
+ * The local `dev:fallow-audit` entry point.
  *
  * The hosted `code-health` job passes measured coverage and the reviewed dupes
  * baseline explicitly. Locally, deriving the same flags from what the worktree
@@ -51,7 +51,7 @@ export function resolveAuditInvocation({ args = [], coverageExists = false, base
   if (!coverageExists) {
     return {
       args: resolved,
-      hint: `${COVERAGE_PATH} is missing; run npm run test:coverage first for measured CRAP (fallow uses its static estimate)`,
+      hint: `${COVERAGE_PATH} is missing; run npm run test:unit first for measured CRAP (fallow uses its static estimate)`,
     }
   }
   resolved.push('--coverage', COVERAGE_PATH)

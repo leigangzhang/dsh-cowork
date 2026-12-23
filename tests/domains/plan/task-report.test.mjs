@@ -18,7 +18,7 @@ const HANDOFF = {
   summary: '完成',
   head: 'abc123',
   changedPaths: ['src/a.ts'],
-  commands: [{ command: 'npm run check', exitCode: 0 }],
+  commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
   openQuestions: [],
   outputs: [],
 }
@@ -144,7 +144,7 @@ test('上报：done 复核不过 → suspect + 收件箱 alert', opts, () => {
         head: null,
         changedPaths: ['src/a.ts', 'web/x.tsx', 'docs/y.md'],
         commands: [
-          { command: 'npm run check', exitCode: 0 },
+          { command: 'npm run check:repo-rules', exitCode: 0 },
           { command: 'npm run e2e', exitCode: 1 },
         ],
       },

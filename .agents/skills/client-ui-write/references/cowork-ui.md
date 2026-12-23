@@ -47,14 +47,14 @@ Styles are CSS string constants, injected once per screen as `<style data-plugin
 2. Locate the screen, code entry and style owner on this page; `src/client/**` is the current rendered fact.
 3. Read the feature's design record to confirm intent; read [geometry.md](./geometry.md) for geometry values and [components.md](./components.md) for control choice.
 4. Choose the impact scope and evidence per [review.md](../../client-ui-review/references/review.md); an ordinary local change does not need a fixed screenshot matrix.
-5. After the change, run the style guard, the browser lane and the behaviour tests the change hits; separate inspected-clean, defect and uninspected in the report.
+5. After the change, run the style guard, the browser check and the behaviour tests the change hits; separate inspected-clean, defect and uninspected in the report.
 
 ## Verification
 
-- Style, documentation, rule or skill change: `npm run check`.
-- Change to `.tsx`/`.ts` behaviour: `npm run test:coverage`, `npm run typecheck`, `npm run build`; add `npm run test:browser` for a rendering change.
-- Change to `tools/workflow.json`, the guard, or a skill: also run `npm run check:self-test`.
-- Before delivery, select the final evidence set with `npm run change-scope -- --base <verified-base>`; the evidence commands are owned by [tools/workflow.json](../../../../tools/workflow.json).
+- Style, documentation, rule or skill change: `npm run check:repo-rules`.
+- Change to `.tsx`/`.ts` behaviour: `npm run test:unit`, `npm run check:typescript`, `npm run build`; add `npm run test:browser` for a rendering change.
+- Change to `tools/workflow.json`, the guard, or a skill: also run `npm run check:rules-self-test`.
+- Before delivery, select the final evidence set with `npm run dev:change-scope -- --base <verified-base>`; the evidence commands are owned by [tools/workflow.json](../../../../tools/workflow.json).
 - Put runtime screenshots in `.dsh-cowork/ui-review/` or another local directory, not in the design system; long-lived process evidence is a separate historical decision, not a current rule.
 
 ## Related

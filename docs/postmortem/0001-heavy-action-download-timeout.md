@@ -46,7 +46,7 @@ heavy 的 self-hosted job 在准备阶段（`Set up job`）从 codeload 下载 `
 
 ## Guardrails added
 
-- ``.github/workflows/heavy.yml``：删除唯一的 `uses:`，`Download the CI unit coverage` 改为 `gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$RUNNER_TEMP/ci-unit"`；`workflow_run` 仍取同一个 CI run id 和 `ci-unit-coverage` 工件，`continue-on-error`、身份校验（head/base/diff/porcelain）与本地 `unit-coverage` 回退不变。合并后 heavy 的 `Set up job` 不再下载任何 action。
+- ``.github/workflows/heavy.yml``：删除唯一的 `uses:`，`Download the CI unit coverage` 改为 `gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$RUNNER_TEMP/ci-unit"`；`workflow_run` 仍取同一个 CI run id 和 `ci-unit-coverage` 工件，`continue-on-error`、身份校验（head/base/diff/porcelain）与本地 `test-unit` 回退不变。合并后 heavy 的 `Set up job` 不再下载任何 action。
 - [`tests/guards/heavy-workflow.test.mjs`](../../tests/guards/heavy-workflow.test.mjs)：断言 heavy workflow 的 `uses:` 列表为空、不含 `actions/download-artifact`、`gh run download` 参数与 `continue-on-error`/`GH_TOKEN`/`RUN_ID` 完整；负向对照把 action 加回去必须让 guard 变红。docs-only 分类、发布步骤、权限等原有断言保留。
 - 本机 runner `~/actions-runners/dsh-cowork/.env`：把 `ACTIONS_ARCHIVE_CACHE_DIRECTORY` 改名为 `ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE`（值不变），作为以后新增 `uses:` 时的兜底；runner 在启动时读取环境变量，改动需要重启 runner 才生效。
 - [`docs/heavy-run.md`](../heavy-run.md)：runner 前提写明正确的归档缓存变量名、目录布局，以及“改完需重启 runner”；`gh run download` 不经过这个缓存，也不产生 action 下载。

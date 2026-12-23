@@ -4,7 +4,7 @@
  * A transcript claim is a property of a captured preset (its system prompt and
  * the tools the host mounts for it), not of a single product module. The
  * registry is the only place a `transcript:<suite>#<claim>` evidence reference
- * may resolve, and it is static so `npm run check` can reject an invented claim
+ * may resolve, and it is static so `npm run check:repo-rules` can reject an invented claim
  * without starting a host. Evaluation runs on the live capture supplied by
  * `scripts/evidence/transcripts.mjs`; the snapshot only stores hashes, so a claim
  * never compares a full prompt against disk.

@@ -4,7 +4,7 @@
  *
  * Both jobs test the same merge commit. `heavy-contract.mjs check-unit` proves
  * that the downloaded unit ledger records the same head, base, diff, clean
- * worktree, and a passing `unit-coverage` gate as this job's pre-run artifact.
+ * worktree, and a passing `test-unit` gate as this job's pre-run artifact.
  * When it does, the coverage files are copied into the workspace and the
  * publisher records the CI source; otherwise the workflow runs the unit lane
  * locally and the publisher records that fallback reason.
@@ -121,7 +121,7 @@ function recordOutcome({ env, decision, reason, copied, runId }) {
 }
 
 /**
- * Evaluate and apply the unit-coverage reuse decision.
+ * Evaluate and apply the test-unit reuse decision.
  *
  * @param {{unitDir: string, artifactPath: string, workspace?: string,
  *   env?: Record<string, string | undefined>, runId?: string}} input Decision inputs.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Write one stage closeout record from its sources: gate ledgers and
- * `session:cost`. The record is generated, not hand-typed, so its counts,
+ * `dev:session-cost`. The record is generated, not hand-typed, so its counts,
  * durations, and tokens start equal to the sources; `tools/closeout-verify.mjs`
  * re-reads the sources and fails if the record was edited afterwards.
  *
@@ -11,7 +11,7 @@
  * only stable once the session stops.
  *
  * Usage:
- *   npm run closeout:record -- --stage <id> --run <runId> [--run ...]
+ *   npm run dev:closeout-record -- --stage <id> --run <runId> [--run ...]
  *     --session <id> [--session ...] [--base <sha>] [--head <sha>]
  *     [--ledger-dir <dir>] [--projcache <dir>] [--out <path>]
  */
@@ -122,7 +122,7 @@ function totalsOf(runs, sessions) {
  * @param {string[]} options.runIds Gate run ids to read from `ledgerDir`.
  * @param {string[]} options.sessionIds Session ids to read from `cacheDir`.
  * @param {string} options.ledgerDir Directory holding `<runId>.json`.
- * @param {string} options.cacheDir Projection-cache directory for `session:cost`.
+ * @param {string} options.cacheDir Projection-cache directory for `dev:session-cost`.
  * @param {string} options.cwd Directory the recorded ledger paths are relative to.
  * @param {string} options.headSha Full commit id the record is bound to.
  * @param {string} [options.baseSha] Verified base; defaults to the ledger identity.
@@ -144,7 +144,7 @@ function buildRecord(options) {
     totals: totalsOf(runs, sessions),
     commands: {
       gates: `npm run gates -- report --since ${String(base)}`,
-      sessionCost: `npm run session:cost -- ${options.sessionIds.map((id) => `--session ${id}`).join(' ')}`,
+      sessionCost: `npm run dev:session-cost -- ${options.sessionIds.map((id) => `--session ${id}`).join(' ')}`,
     },
   }
 }

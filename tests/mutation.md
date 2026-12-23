@@ -18,10 +18,10 @@
 | `npm run test:mutation -- plan --shards <n> [--from <账本>]` | 按上一份账本的逐文件耗时做 LPT 分配，写 `.dsh-cowork/mutation/shard-plan.json` |
 | `npm run test:mutation -- --shard <k>/<n> [--plan <path>]` | 只跑计划中的第 k 片，写分片账本 |
 | `npm run test:mutation -- merge <账本>... [--plan <path>]` | 校验每个变异恰好一次后合并分片账本 |
-| `npm run mutation:cache -- sync <host>` | 经 rsync/SSH 双向并集合并两机缓存 |
-| `npm run mutation:cache -- pull` | 从孤立分支 `baseline/mutation` 取缺失缓存（只有 nightly collect 写这个分支） |
-| `npm run mutation:cache -- snapshot --out <path>` | 把本机缓存写成运行前索引，nightly 的 plan 用它核对漂移 |
-| `npm run mutation:cache -- verify --ledger <账本> --snapshot <快照>` | 逐键比较冷跑账本与运行前索引；状态不同即漂移，打印每条并非零退出 |
+| `npm run evidence:mutation-cache -- sync <host>` | 经 rsync/SSH 双向并集合并两机缓存 |
+| `npm run evidence:mutation-cache -- pull` | 从孤立分支 `baseline/mutation` 取缺失缓存（只有 nightly collect 写这个分支） |
+| `npm run evidence:mutation-cache -- snapshot --out <path>` | 把本机缓存写成运行前索引，nightly 的 plan 用它核对漂移 |
+| `npm run evidence:mutation-cache -- verify --ledger <账本> --snapshot <快照>` | 逐键比较冷跑账本与运行前索引；状态不同即漂移，打印每条并非零退出 |
 | `--concurrency <n>` | 首轮并发，默认 `min(6, CPU 数 − 1)`（2026-12-12 两台 10 核机器的定标结果：8/10 并发首轮 timeout 明显上升且更慢） |
 | `--no-recheck` | 不复核 timeout；这样的账本不能用来定下限，只用于诊断 |
 | `--json <path>` | 另存一份账本副本，供门禁读取 |
@@ -43,7 +43,7 @@
 ## 分片与合并
 
 - `plan` 按上一份账本的逐文件耗时降序分配；单个文件超过总量的 `1/n` 时按 `ordinal` 区间拆开。没有上一份账本时按变异数加权。
-- 计划的并集必须等于范围且两两不相交；`npm run check` 在真实范围上校验这条契约，`plan` 写盘前也校验一次。
+- 计划的并集必须等于范围且两两不相交；`npm run check:repo-rules` 在真实范围上校验这条契约，`plan` 写盘前也校验一次。
 - `--shard` 只运行计划中的一片；分片账本 `complete: true` 且带 `shard: { index, total }`。
 - `merge` 要求片数、片号齐全且各片 `complete`，然后按计划顺序合并；缺一片、重复一片、多一个变异或少一个变异都非零退出。合并后的账本才是下限与全量门禁的输入。
 - `tools/mutation-baseline.json` 的数值只能由冷全量（或合并后的冷全量）账本经 `--floors-from --write` 生成。
@@ -53,8 +53,8 @@
 - [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`（cron `5 10 * * *`，PST 02:05 / PDT 03:05）与 `workflow_dispatch` 触发；fork PR 不会在 self-hosted 上运行。每片在当晚本地 05:45 前结束。
 - job 不从 GitHub 取仓库：plan 从 mac-mini 本地 checkout 取当晚 sha（本地已有对象就跳过 fetch），把 worktree rsync 给 macbook，每片从本机 stage 复制。之后 plan 合并两机缓存、快照运行前索引、`plan --shards 6` 写本次 run 的 plan，经 SSH 交给 macbook。
 - 矩阵 6 片、`max-parallel: 2`：每片 checkout 当晚 sha，经 `npm run test:mutation` 拿机器级 heavy 锁，跑 `--shard k/6 --plan <本次 plan> --no-cache-read --deadline-at <当晚 05:45>`；结果写本机缓存，账本与运行信息落到 `~/.cache/dsh-cowork/mutation/nightly/<run>/`。
-- collect（mac-mini，`if: always()`）再同步缓存并取回 macbook 的账本，`merge` 得完整账本（缺片、重复、部分账本都失败）并判下限；`mutation:cache verify` 用运行前快照逐键比较冷跑结果，漂移非零即开工单，逐条列出缓存状态、冷跑状态与来源文件。
-- 只有 collect 写孤立分支 `baseline/mutation`：`results/`、`selection/` 并集复制，加 `ledger/latest.json`、`manifest.json` 与 `manifest/<日期>.json`；14 天内没有 manifest 引用的 `results/<envHash>` 被清理，`mutation:cache pull` 从这两个缓存目录取缺失条目。
+- collect（mac-mini，`if: always()`）再同步缓存并取回 macbook 的账本，`merge` 得完整账本（缺片、重复、部分账本都失败）并判下限；`evidence:mutation-cache verify` 用运行前快照逐键比较冷跑结果，漂移非零即开工单，逐条列出缓存状态、冷跑状态与来源文件。
+- 只有 collect 写孤立分支 `baseline/mutation`：`results/`、`selection/` 并集复制，加 `ledger/latest.json`、`manifest.json` 与 `manifest/<日期>.json`；14 天内没有 manifest 引用的 `results/<envHash>` 被清理，`evidence:mutation-cache pull` 从这两个缓存目录取缺失条目。
 - 分片缺失、merge 不过、下限跌破、漂移非零或推分支失败时开或更新 `mutation-nightly` 工单，恢复后评论并关闭；macbook 离线时 mac-mini 独自跑，到 05:45 未完成的片写部分账本并开工单。
 
 ## 状态与分数
@@ -98,7 +98,7 @@
 
 ## 基线
 
-[tools/mutation-baseline.json](../tools/mutation-baseline.json) 入库，`npm run check` 校验它的结构：
+[tools/mutation-baseline.json](../tools/mutation-baseline.json) 入库，`npm run check:repo-rules` 校验它的结构：
 
 - `floors`：逐文件 `{ score, mutants, killed }`，`score` 必须与 `killed / mutants` 一致到一位小数，源文件必须存在。
 - `equivalent`：见上一节。`fingerprint` 是算子名、被替换片段的规范化文本、所在语句的规范化文本三者 SHA-256 的前 16 位，只改行号不会让登记失效；一次运行里没有匹配到任何变异的登记会被列为 stale。
@@ -116,7 +116,7 @@
 - 开启时（当前提交）：`npm run gates -- pr --dry-run`、`-- record --dry-run` 与 `-- heavy --dry-run` 列出 `mutation`；
 - 关闭时：三者都不含 `mutation`；两种状态下 `-- nightly --dry-run` 都不含任何变异门禁。
 
-`npm run check` 校验开关、`buildModes` 与 `MODES` 的一致性；`npm run check:self-test` 覆盖关闭与打开两种状态。
+`npm run check:repo-rules` 校验开关、`buildModes` 与 `MODES` 的一致性；`npm run check:rules-self-test` 覆盖关闭与打开两种状态。
 
 ## 门禁
 
@@ -132,12 +132,12 @@
 
 - 分数下限只能上调。下调必须带结构化例外 `{ file, from, to, kind: 'measurement-noise' | 'test-debt', reason, exitWhen, reviewedBy }`；删除仍存在的源文件的下限也不允许。`measurement-noise` 必须附复核账本的 run id。
 - 新登记的等价必须有 `unclassified` 以外的类别。
-- 两条都由按改动运行（`npm run test:mutation -- --base <ref>`，无论经门禁还是手动）的 `ratchetProblems` 执行；`npm run check` 只校验结构。等价数量计入发布报告，新增登记由评审逐条看。
+- 两条都由按改动运行（`npm run test:mutation -- --base <ref>`，无论经门禁还是手动）的 `ratchetProblems` 执行；`npm run check:repo-rules` 只校验结构。等价数量计入发布报告，新增登记由评审逐条看。
 
 ## 完成判定
 
 一个处理存活变异的阶段，在同时满足下面几条时才算完成：
 
 - 最终 head 上，用默认参数跑完目标范围的全量运行，`survived = 0`，timeout 已复核；
-- 下限由这份账本经 `--floors-from --write` 生成，`npm run check` 通过；
+- 下限由这份账本经 `--floors-from --write` 生成，`npm run check:repo-rules` 通过；
 - 新增的等价登记都有类别和独立评审者，报告写明等价数量与剩余的 `unclassified` 数量。

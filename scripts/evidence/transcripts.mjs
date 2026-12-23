@@ -12,7 +12,7 @@
  * and tool schema hashes in `snapshots.json`. Text drift prints a unified diff
  * with line numbers and context and exits non-zero. `--record` replaces both
  * snapshots only with an explicit `--decision` record and `--reason`; the
- * decision guard lives in `tests/guards/transcripts.test.mjs` and `npm run check`
+ * decision guard lives in `tests/guards/transcripts.test.mjs` and `npm run check:repo-rules`
  * validates the structure, size, and decision binding without a host. `--json`
  * writes the claim results for the release evidence and the reproduction runner.
  * `--fault` applies one registered capture-layer fault and expects the named
@@ -299,7 +299,7 @@ function readSnapshot() {
   try {
     return readJson(SNAPSHOT_PATH)
   } catch (error) {
-    throw new Error(`${SNAPSHOT_PATH} is missing; run \`npm run transcripts:record\` with a decision record: ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(`${SNAPSHOT_PATH} is missing; run \`npm run evidence:transcripts-record\` with a decision record: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -389,7 +389,7 @@ async function jsonMode(values) {
   if (values.fault === undefined) {
     writeLaneResult({
       cwd: root,
-      gateId: 'transcripts',
+      gateId: 'check-transcripts',
       command: commandRecord({ cwd: root }),
       results: { claims },
       inputsSha256: hashInputs(root, [
@@ -412,7 +412,7 @@ async function jsonMode(values) {
 function jsonReport(values, capture, claims) {
   return {
     formatVersion: 1,
-    command: values.fault === undefined ? 'npm run transcripts:check' : `node scripts/evidence/transcripts.mjs --fault ${values.fault}`,
+    command: values.fault === undefined ? 'npm run check:transcripts' : `node scripts/evidence/transcripts.mjs --fault ${values.fault}`,
     generatedAt: new Date().toISOString(),
     dshVersion: capture.dshVersion,
     pluginVersion: capture.pluginVersion,

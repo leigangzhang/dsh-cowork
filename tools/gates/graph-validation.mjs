@@ -2,7 +2,7 @@
  * Gate-graph declaration validation for `tools/gates/runner.mjs`.
  *
  * `validateGraph` rejects a graph the scheduler cannot run before the first
- * process starts. The same validator runs in `npm run check:self-test` against
+ * process starts. The same validator runs in `npm run check:rules-self-test` against
  * synthetic counterexamples, and the gate-graph guard asserts the error text.
  * The field validators under `gateProblems` keep every message and check order
  * stable, so a rejected graph names each problem it finds.
@@ -275,7 +275,7 @@ function gateTimeoutProblem(gate, label) {
 /**
  * Reject a graph the scheduler cannot run, before any process starts.
  *
- * The same function runs in `npm run check:self-test` against four synthetic
+ * The same function runs in `npm run check:rules-self-test` against four synthetic
  * counterexamples (a misspelled dependency, a cycle, an unknown resource, and a
  * test gate with retries), so a graph that fails here fails there too.
  *

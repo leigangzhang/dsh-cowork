@@ -82,7 +82,7 @@ function unitFragmentValue(unit, unitOutcome) {
       ok: false,
       errors: [unitOutcome === null
         ? 'no unit coverage summary fragment was recorded'
-        : `unit lane step outcome ${unitOutcome}; no unit-coverage fragment recorded`],
+        : `unit lane step outcome ${unitOutcome}; no test-unit fragment recorded`],
       owner: null,
       modules: [],
     }
@@ -559,14 +559,14 @@ function unitErrors(unit) {
 function unitCoverageRow(unit, unitOk, errors) {
   if (unitOk) {
     return {
-      check: 'unit-coverage',
+      check: 'test-unit',
       result: 'passed',
       time: formatDuration(unit.durationMs),
       reason: `${String(unit.testFiles ?? 0)} test files on ${String(unit.jobs ?? 0)} worker(s)`,
     }
   }
   return {
-    check: 'unit-coverage',
+    check: 'test-unit',
     result: 'failed',
     time: formatDuration(unit.durationMs),
     reason: errors === '' ? 'unit coverage failed' : errors,
@@ -663,7 +663,7 @@ function unitSummaryStatus(sections, results, codeHealth) {
  *   base?: string|null, head?: string|null}} input Job results.
  * @returns {string} Summary Markdown.
  */
-export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['unit-coverage'] } = {}) {
+export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['test-unit'] } = {}) {
   const sections = unitSections(unit, codeHealth)
   const results = sections.flatMap((section) => section.results)
   const details = sections.flatMap((section) => section.details)
@@ -684,7 +684,7 @@ function heavyUnitSourceRow(source) {
   const reasonParts = [source.reason ?? 'no reuse reason']
   if (source.runId !== null && source.runId !== undefined) reasonParts.push(`run ${String(source.runId)}`)
   return {
-    check: 'unit-coverage source',
+    check: 'test-unit source',
     result: source.source === 'ci-run' ? 'reused' : 'local',
     time: '-',
     reason: reasonParts.join('; '),

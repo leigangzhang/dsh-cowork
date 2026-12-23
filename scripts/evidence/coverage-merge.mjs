@@ -2,21 +2,21 @@
 /**
  * Merge the two coverage lanes from their existing reports.
  *
- * `npm run coverage:merge` reads `coverage/unit.lcov` + `coverage/unit.json`
+ * `npm run evidence:coverage-merge` reads `coverage/unit.lcov` + `coverage/unit.json`
  * (the unit lane) and `coverage/browser.lcov` + `coverage/client.json` (the
  * browser lane), refuses reports whose artifact identities disagree or whose
  * worktree identity is stale, applies the layered gate
  * (`runCoverageCheck` with the browser lane required), and writes
  * `coverage/layered.json`. It never reruns a lane or rebuilds `lib/`.
  *
- * The layered runner (`npm run test:coverage:layered -- --base <ref>`) runs the
+ * The layered runner (`npm run coverage:layered -- --base <ref>`) runs the
  * build and both lanes against one `COVERAGE_GATE_ARTIFACT`, then calls this
  * merge with that identity. A standalone merge compares the worktree identity
  * each lane recorded; a pair that carries only one side of a layered identity is
  * rejected because neither report can prove it measured the same tree.
  *
  * Usage:
- *   npm run coverage:merge [-- --base <verified-base>]
+ *   npm run evidence:coverage-merge [-- --base <verified-base>]
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -47,7 +47,7 @@ export const COVERAGE_INPUTS = Object.freeze({
 
 /** The command each lane needs before its sidecar can exist. */
 const LANE_COMMAND = Object.freeze({
-  unitMeta: 'npm run test:coverage',
+  unitMeta: 'npm run test:unit',
   browserClient: 'npm run test:browser',
 })
 
@@ -100,7 +100,7 @@ function layeredIdentityProblems(unitGate, browserGate, expectedArtifact) {
  */
 function oneSidedIdentityProblem(unitGate, browserGate) {
   if ((unitGate === null) === (browserGate === null)) return null
-  return 'the coverage lanes did not measure one artifact identity; rerun both through npm run test:coverage:layered'
+  return 'the coverage lanes did not measure one artifact identity; rerun both through npm run coverage:layered'
 }
 
 /**
@@ -112,7 +112,7 @@ function oneSidedIdentityProblem(unitGate, browserGate) {
  */
 function sharedIdentityProblems(unitGate, browserGate) {
   if (isDeepStrictEqual(unitGate, browserGate)) return []
-  return ['unit lane and browser lane artifact identities differ; rerun npm run test:coverage:layered']
+  return ['unit lane and browser lane artifact identities differ; rerun npm run coverage:layered']
 }
 
 /** The recorded porcelain list, or an empty list for an older sidecar. */
@@ -131,7 +131,7 @@ function gitStatusOf(artifact) {
  */
 function missingWorktreeIdentityProblems(unitArtifact, browserArtifact) {
   const rows = [
-    ['coverage/unit.json', unitArtifact, 'npm run test:coverage'],
+    ['coverage/unit.json', unitArtifact, 'npm run test:unit'],
     ['coverage/client.json', browserArtifact, 'npm run test:browser'],
   ]
   return rows
@@ -328,7 +328,7 @@ async function main() {
     strict: true,
   })
   if (values.help) {
-    console.log('usage: npm run coverage:merge [-- --base <verified-base>]')
+    console.log('usage: npm run evidence:coverage-merge [-- --base <verified-base>]')
     return
   }
   let expectedArtifact = null

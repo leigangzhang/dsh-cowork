@@ -68,8 +68,8 @@ function gateCommands({ buildExit = 0, omit = [] } = {}) {
   const entries = [
     { id: 'build', command: 'npm run build', exitCode: buildExit, ...TIMES },
     { id: 'release-build', command: 'DSH_COWORK_SOURCEMAP=0 npm run build', exitCode: 0, ...TIMES },
-    { id: 'unit-coverage', command: 'npm run test:coverage', exitCode: 0, ...TIMES },
-    { id: 'budget', command: `npm run test:budget -- --json ${budgetReportPath(RUN_ID)}`, exitCode: 0, ...TIMES },
+    { id: 'test-unit', command: 'npm run test:unit', exitCode: 0, ...TIMES },
+    { id: 'test-budget', command: `npm run test:budget -- --json ${budgetReportPath(RUN_ID)}`, exitCode: 0, ...TIMES },
   ]
   return JSON.stringify(entries.filter((entry) => !omit.includes(entry.id)))
 }
@@ -88,7 +88,7 @@ async function makeRun(name = 'run', options = {}) {
   await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
   const lanes = [
-    lane('unit-coverage', 'node scripts/evidence/test-coverage.mjs', {
+    lane('test-unit', 'node scripts/evidence/test-coverage.mjs', {
       jobs: 2,
       testFiles: {
         'tests/tools/route.test.mjs': { 'layer 1 reuses the focus topic': true },
@@ -99,12 +99,12 @@ async function makeRun(name = 'run', options = {}) {
       modules: 1,
       testFileCount: 2,
     }),
-    lane('e2e', 'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json', { scenarios: [] }),
-    lane('browser', 'node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json', { scenarios: [] }),
-    lane('live', 'node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json', { live: [] }),
-    lane('negative', 'node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json', { controls: [] }),
-    lane('reproduction', 'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json', { reproductions: [] }),
-    lane('transcripts', 'node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json', { transcripts: [] }),
+    lane('test-e2e', 'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json', { scenarios: [] }),
+    lane('test-browser', 'node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json', { scenarios: [] }),
+    lane('test-e2e-live', 'node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json', { live: [] }),
+    lane('test-negative-controls', 'node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json', { controls: [] }),
+    lane('test-reproductions', 'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json', { reproductions: [] }),
+    lane('check-transcripts', 'node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json', { transcripts: [] }),
   ]
   for (const entry of lanes) {
     if (options.omitLane === entry.gateId) continue
@@ -121,7 +121,7 @@ async function makeRun(name = 'run', options = {}) {
 const REUSED = Object.freeze({
   runId: 'run-2026-12-03-origin',
   headSha: 'e'.repeat(40),
-  gateId: 'unit-coverage',
+  gateId: 'test-unit',
 })
 
 /** A directory with one input file, for reuse-key tests. */
@@ -134,7 +134,7 @@ async function inputFixture(name) {
 
 test('the reuse key covers input content, the build artifact, and toolchain versions', async () => {
   const cwd = await inputFixture('reuse-key')
-  const gate = { id: 'typescript-check', inputs: ['inputs/**'], reuse: 'inputs' }
+  const gate = { id: 'check-typescript', inputs: ['inputs/**'], reuse: 'inputs' }
   const versions = { nodeVersion: 'v1', dshVersion: 'dsh1', modelVersion: null }
   const base = reuseKeyOf({ gate, cwd, versions })
   assert.match(base.key, /^[0-9a-f]{64}$/u)
@@ -158,7 +158,7 @@ test('the reuse key covers input content, the build artifact, and toolchain vers
     reuseKeyOf({ gate, cwd, versions }).key,
     'the DSH version is part of the key',
   )
-  const live = { ...gate, id: 'live' }
+  const live = { ...gate, id: 'test-e2e-live' }
   assert.notEqual(
     reuseKeyOf({ gate: live, cwd, versions: { ...versions, modelVersion: 'deepseek-official/m1@high' } }).key,
     reuseKeyOf({ gate: live, cwd, versions: { ...versions, modelVersion: 'deepseek-official/m2@high' } }).key,
@@ -185,8 +185,8 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     graph,
     ...overrides,
   })
-  const typescriptCheck = { id: 'typescript-check', inputs: ['inputs/**'], reuse: 'inputs' }
-  const budget = GATES.find((gate) => gate.id === 'budget')
+  const typescriptCheck = { id: 'check-typescript', inputs: ['inputs/**'], reuse: 'inputs' }
+  const budget = GATES.find((gate) => gate.id === 'test-budget')
   assert.match(findReusedGate({ gate: budget, context: contextOf() }).reason, /reuse: never/u)
   assert.match(findReusedGate({ gate: { ...budget, reuse: 'inputs' }, context: contextOf() }).reason, /exclusive gate always reruns/u)
   assert.match(findReusedGate({ gate: typescriptCheck, context: contextOf({ clean: false }) }).reason, /dirty/u)
@@ -203,7 +203,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     /no prior passing run/u,
   )
   const dependentGraph = {
-    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'e2e')],
+    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'test-e2e')],
     modes: {},
     resources: {},
     releaseLanes: [],
@@ -218,7 +218,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     graph: dependentGraph,
   })
   assert.match(
-    findReusedGate({ gate: GATES.find((gate) => gate.id === 'e2e'), context: missingArtifact }).reason,
+    findReusedGate({ gate: GATES.find((gate) => gate.id === 'test-e2e'), context: missingArtifact }).reason,
     /build artifact hash is missing/u,
     'a gate that depends on build must not reuse without the artifact digest',
   )
@@ -248,7 +248,7 @@ test('a reused channel contributes its provenance to the derived unit lane', asy
   const cwd = await makeRun('reuse-derived')
   writeLaneResult({
     cwd,
-    gateId: 'unit-coverage',
+    gateId: 'test-unit',
     runId: RUN_ID,
     identity: IDENTITY,
     command: command('node scripts/evidence/test-coverage.mjs'),
@@ -256,7 +256,7 @@ test('a reused channel contributes its provenance to the derived unit lane', asy
     reusedFrom: REUSED,
   })
   const payload = JSON.parse(gateCommands())
-  payload.find((entry) => entry.id === 'unit-coverage').reusedFrom = REUSED
+  payload.find((entry) => entry.id === 'test-unit').reusedFrom = REUSED
   deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(JSON.stringify(payload)) })
   const lanes = readLaneResults({ cwd, runId: RUN_ID })
   const unit = lanes.get('unit')
@@ -275,19 +275,19 @@ test('a reuse record without the original HEAD is refused by the command reader 
   assert.throws(
     () => writeLaneResult({
       cwd,
-      gateId: 'unit-coverage',
+      gateId: 'test-unit',
       runId: RUN_ID,
       identity: IDENTITY,
       command: command('node fixture'),
       results: {},
-      reusedFrom: { runId: 'run-x', gateId: 'unit-coverage' },
+      reusedFrom: { runId: 'run-x', gateId: 'test-unit' },
     }),
     /reusedFrom\.headSha/u,
   )
   assert.throws(
     () => writeLaneResult({
       cwd,
-      gateId: 'unit-coverage',
+      gateId: 'test-unit',
       runId: RUN_ID,
       identity: IDENTITY,
       command: command('node fixture'),
@@ -319,10 +319,10 @@ test('a reused coverage lane re-points its sidecar for the merge-only layered ga
   writeReusedLane({
     cwd,
     runId: RUN_ID,
-    gateId: 'browser',
-    reusedFrom: reuse('browser'),
+    gateId: 'test-browser',
+    reusedFrom: reuse('test-browser'),
     key: { key: 'd'.repeat(64), files: 3 },
-    lane: laneFor('browser', { scenarios: [] }),
+    lane: laneFor('test-browser', { scenarios: [] }),
     headSha: currentHead,
     diffSha256: 'b'.repeat(64),
   })
@@ -338,10 +338,10 @@ test('a reused coverage lane re-points its sidecar for the merge-only layered ga
   writeReusedLane({
     cwd,
     runId: RUN_ID,
-    gateId: 'unit-coverage',
-    reusedFrom: reuse('unit-coverage'),
+    gateId: 'test-unit',
+    reusedFrom: reuse('test-unit'),
     key: { key: 'e'.repeat(64), files: 2 },
-    lane: laneFor('unit-coverage', { testFiles: { 'tests/tools/route.test.mjs': { ok: true } } }),
+    lane: laneFor('test-unit', { testFiles: { 'tests/tools/route.test.mjs': { ok: true } } }),
     headSha: currentHead,
     diffSha256: 'b'.repeat(64),
   })
@@ -354,12 +354,12 @@ test('a reused coverage lane re-points its sidecar for the merge-only layered ga
 test('a missing or invalid coverage sidecar is left to the layered gate to report', async () => {
   const cwd = await makeRun('reuse-sidecar-missing')
   const headSha = 'f'.repeat(40)
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'browser', headSha }), false, 'an absent sidecar is not invented')
+  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-browser', headSha }), false, 'an absent sidecar is not invented')
   await mkdir(join(cwd, 'coverage'), { recursive: true })
   await writeFile(join(cwd, 'coverage/client.json'), '{"formatVersion":1}\n')
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'browser', headSha }), false, 'a sidecar without an identity is not stamped')
+  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-browser', headSha }), false, 'a sidecar without an identity is not stamped')
   await writeFile(join(cwd, 'coverage/unit.json'), '{"artifact":null}\n')
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'unit-coverage', headSha }), false)
+  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-unit', headSha }), false)
 })
 
 /** The commands one lane contributed, in compose's order. */
@@ -392,8 +392,8 @@ test('the record graph derives the three lanes no channel script writes', async 
     startedAt: TIMES.startedAt,
     finishedAt: TIMES.finishedAt,
   })
-  assert.match(unit.results.derivedFrom.command, /npm run test:coverage/u)
-  assert.equal(unit.command.command, 'npm run test:coverage')
+  assert.match(unit.results.derivedFrom.command, /npm run test:unit/u)
+  assert.equal(unit.command.command, 'npm run test:unit')
   assert.deepEqual(unit.identity, IDENTITY)
 
   const build = lanes.get('build')
@@ -417,7 +417,7 @@ test('compose accepts the derived run: lane shapes, identities, and release-lane
 })
 
 test('the derived run is refused when a lane source is deleted', async () => {
-  const cwd = await makeRun('missing-source', { omitLane: 'e2e' })
+  const cwd = await makeRun('missing-source', { omitLane: 'test-e2e' })
   assert.throws(
     () => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }),
     /missing required lane\(s\).*e2e/u,
@@ -426,10 +426,10 @@ test('the derived run is refused when a lane source is deleted', async () => {
 })
 
 test('the unit lane needs the coverage lane it derives from', async () => {
-  const cwd = await makeRun('missing-coverage', { omitLane: 'unit-coverage' })
+  const cwd = await makeRun('missing-coverage', { omitLane: 'test-unit' })
   assert.throws(
     () => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }),
-    /unit-coverage lane is missing.*no measured identity/u,
+    /test-unit lane is missing.*no measured identity/u,
   )
 })
 
@@ -458,10 +458,10 @@ test('a lane is never derived from a missing or failing command record', async (
 })
 
 test('every required lane keeps a writer in the record graph', () => {
-  assert.deepEqual([...REQUIRED_LANES], ['build', 'unit', 'e2e', 'browser', 'live', 'budget', 'negative', 'reproduction'])
+  assert.deepEqual([...REQUIRED_LANES], ['build', 'unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
   assert.deepEqual([...DERIVED_LANES], ['build', 'unit', 'budget'])
   const recordGates = new Set(MODES.record)
-  const channelLanes = Object.keys(LANE_GATES).filter((laneId) => laneId !== 'transcripts' || REQUIRED_LANES.includes(laneId))
+  const channelLanes = Object.keys(LANE_GATES).filter((laneId) => laneId !== 'check-transcripts' || REQUIRED_LANES.includes(laneId))
   // Deleting one lane writer (or one derivation branch) leaves a required lane
   // with no source, which this partition rejects.
   assert.deepEqual(
@@ -472,7 +472,7 @@ test('every required lane keeps a writer in the record graph', () => {
     assert.ok(GATES.some((gate) => gate.id === gateId), `lane ${laneId} names missing gate ${gateId}`)
     assert.ok(recordGates.has(gateId), `lane ${laneId} needs gate ${gateId} in record mode`)
   }
-  const compose = GATES.find((gate) => gate.id === 'compose')
+  const compose = GATES.find((gate) => gate.id === 'evidence-compose')
   assert.equal(compose.prepare, 'record-lanes', 'compose must prepare the derived lanes first')
   assert.deepEqual(compose.needs, ['release-build'])
   assert.ok(recordGates.has('release-build'), 'release-build must still run before compose')
@@ -487,7 +487,7 @@ test('the CLI writes the lanes for a run and refuses an incomplete one', async (
   assert.match(ok.stdout, new RegExp(`PASS record-lanes: ${String(REQUIRED_LANES.length)} required lanes for ${RUN_ID}`, 'u'))
   for (const gateId of DERIVED_LANES) assert.ok(existsSync(join(cwd, '.dsh-cowork/lanes', RUN_ID, `${gateId}.json`)))
 
-  const incomplete = await makeRun('cli-incomplete', { omitLane: 'browser' })
+  const incomplete = await makeRun('cli-incomplete', { omitLane: 'test-browser' })
   await assert.rejects(
     exec(process.execPath, [recordLanesScript, '--run', RUN_ID], { cwd: incomplete, env: { ...process.env, DSH_GATE_COMMANDS: gateCommands() } }),
     (error) => {

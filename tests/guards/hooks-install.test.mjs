@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * `hooks:install` and the `.githooks` scripts.
+ * `dev:hooks-install` and the `.githooks` scripts.
  *
  * Every fixture repository runs with an empty global and system git config, so
  * the tests prove the installer neither reads nor writes the machine's identity
@@ -132,7 +132,7 @@ test('the checked-in hooks are executable', () => {
   }
 })
 
-test('hooks:install is idempotent and keeps the hook path out of the shared config', async () => {
+test('dev:hooks-install is idempotent and keeps the hook path out of the shared config', async () => {
   const { root, repo } = await fixture()
   try {
     const first = install(repo)
