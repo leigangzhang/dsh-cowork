@@ -10,7 +10,7 @@ import { failedSteps, issueBody, reportDecision } from '../../scripts/ci/nightly
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
-const KEY_STEP_IDS = ['checkout', 'node_version', 'npm_cache', 'install', 'chromium', 'git_defaults', 'unit_coverage', 'heavy']
+const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'git_defaults', 'unit_coverage', 'heavy']
 
 /** The lines of the heavy-nightly job block. */
 function jobBlock(source) {
@@ -41,8 +41,10 @@ test('heavy nightly runs daily on main and reports failures as one labeled issue
   assert.match(workflow, /^    runs-on: \[self-hosted, heavy\]$/m)
   assert.match(workflow, /timeout-minutes: 240/)
   assert.match(workflow, /run: npm run gates -- nightly --base origin\/main/)
-  assert.match(workflow, /DSH_BIN_LATEST: \/Users\/ray\/bin\/dsh/)
-  assert.match(workflow, /DSH_BIN_FLOOR: \/Users\/ray\/bin\/dsh/)
+  assert.match(workflow, /DSH_BIN_LATEST: \$\{\{ vars\.DSH_BIN_PATH \}\}/)
+  assert.match(workflow, /DSH_BIN_FLOOR: \$\{\{ vars\.DSH_BIN_PATH \}\}/)
+  assert.match(workflow, /DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}/)
+  assert.doesNotMatch(workflow, /\/Users\/ray\/bin\/dsh/, 'the workflow must not hardcode the dsh binary path')
   assert.match(workflow, /run: npm run test:coverage/)
   assert.match(workflow, /DSH_HOST_SMOKE_STRICT: "1"/)
   assert.match(workflow, /DSH_COVERAGE_MERGE_ONLY: "1"/)
@@ -95,6 +97,8 @@ test('heavy nightly checks out the trigger commit inline from the local clone', 
     assert.equal(job.slice(stepsStart + '    steps:\n'.length, firstStepAt).trim(), '', 'nothing may run before checkout')
     const checkout = stepBlock(job, 'Checkout main')
     assert.match(checkout, /SOURCE_TOKEN: \$\{\{ github\.token \}\}/)
+    assert.match(checkout, /\[ -n "\$\{LOCAL_REPO:-\}" \]/)
+    assert.match(checkout, /repository variable HEAVY_REPO_PATH is not set/u)
     assert.match(checkout, /test -d "\$LOCAL_REPO\/\.git" \|\|/)
     assert.match(checkout, /find "\$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf \{\} \+/)
     assert.match(checkout, /git clone --no-hardlinks --no-checkout "\$LOCAL_REPO" \./)
@@ -123,6 +127,38 @@ test('heavy nightly checks out the trigger commit inline from the local clone', 
   assert.throws(() => assertCheckout(withoutBaseRef), /origin\/main/u, 'dropping the origin/main pin must turn the guard red')
   const wrongHeadCheck = workflow.replace('          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"\n', '')
   assert.throws(() => assertCheckout(wrongHeadCheck), /rev-parse HEAD|github\.sha/u, 'dropping the HEAD check must turn the guard red')
+})
+
+test('heavy nightly requires the repository variables instead of continuing with an empty path', () => {
+  function assertRunnerVars(source) {
+    const job = jobBlock(source)
+    assert.match(job, /^      LOCAL_REPO: \$\{\{ vars\.HEAVY_REPO_PATH \}\}$/m)
+    assert.match(job, /- name: Verify nightly runner variables\n        id: runner_vars\n        env:\n          DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}\n/u)
+    assert.ok(job.includes('[ -n "${DSH_BIN_PATH:-}" ] ||'), 'an unset DSH_BIN_PATH must fail explicitly')
+    assert.ok(job.includes('repository variable DSH_BIN_PATH is not set'), 'the failure must name DSH_BIN_PATH')
+    assert.ok(job.includes('test -x "$DSH_BIN_PATH"'), 'the dsh binary must be executable')
+    assert.ok(job.includes('[ -n "${LOCAL_REPO:-}" ] ||'), 'an unset HEAVY_REPO_PATH must fail explicitly')
+    assert.ok(job.includes('repository variable HEAVY_REPO_PATH is not set'), 'the failure must name HEAVY_REPO_PATH')
+    assert.ok(job.includes('DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}'))
+    assert.ok(job.includes('DSH_BIN_FLOOR: ${{ vars.DSH_BIN_PATH }}'))
+    assert.doesNotMatch(job, /\/Users\/ray\/bin\/dsh/u)
+  }
+  assertRunnerVars(workflow)
+  assert.throws(
+    () => assertRunnerVars(workflow.replace('          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}', '          DSH_BIN_LATEST: /Users/ray/bin/dsh')),
+    /DSH_BIN_PATH|literal binary path/u,
+    'a literal binary path must turn the guard red',
+  )
+  assert.throws(
+    () => assertRunnerVars(workflow.replace('          test -x "$DSH_BIN_PATH" || {\n            echo "::error::DSH_BIN_PATH is not executable: $DSH_BIN_PATH"\n            exit 1\n          }\n', '')),
+    /executable/u,
+    'dropping the executable check must turn the guard red',
+  )
+  assert.throws(
+    () => assertRunnerVars(workflow.replace(`          [ -n "$\{DSH_BIN_PATH:-}" ] || {\n            echo "::error::repository variable DSH_BIN_PATH is not set (the runner's dsh binary path)"\n            exit 1\n          }\n`, '')),
+    /DSH_BIN_PATH/u,
+    'dropping the unset-variable guard must turn the guard red',
+  )
 })
 
 test('the nightly issue decision names every failed step, including non-aggregate failures', () => {

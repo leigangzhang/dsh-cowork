@@ -19,6 +19,7 @@ import { runScript } from '../cli-entry.mjs'
 /** The key heavy-nightly steps and their display names in issue reports. */
 export const HEAVY_NIGHTLY_STEPS = Object.freeze({
   checkout: 'Checkout main',
+  runner_vars: 'Verify nightly runner variables',
   node_version: 'Verify the runner Node version',
   npm_cache: 'Configure npm cache',
   install: 'Install dependencies',

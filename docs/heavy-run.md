@@ -23,7 +23,7 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - `pr-gate` 在 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 中把 `heavy` 作为 need：成功即可；只有 `scope` 判定 `heavy=skip` 时才允许 skipped。`heavy=required` 但被跳过时 `pr-gate` 失败并提示需要 `heavy` label。
 - 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不写死在 workflow 中；本机 checkout 必须包含 `.git` 且 `origin` 指向仓库。visual baselines 使用该 checkout 的 `tests/visual/__screenshots__/`。
 - `heavy` 与 `scope`、`static`、`unit` 的 job summary 由 [job-summary.mjs](../scripts/ci/job-summary.mjs) 统一渲染；格式要点见 [development.md](development.md#job-summaries)。
-- `heavy-nightly` 与 `heavy` job 使用同一内联 checkout：从 `vars.HEAVY_REPO_PATH` 克隆、按 `github.sha` 从 origin 拉取并 detach，并把 `origin/main` 指向该提交（nightly 聚合用 `--base origin/main`）；该 workflow 没有 `uses:`。
+- `heavy-nightly` 与 `heavy` job 使用同一内联 checkout：从 `vars.HEAVY_REPO_PATH` 克隆、按 `github.sha` 从 origin 拉取并 detach，并把 `origin/main` 指向该提交（nightly 聚合用 `--base origin/main`）；该 workflow 没有 `uses:`。宿主二进制来自仓库变量 `DSH_BIN_PATH`（同时传给 `DSH_BIN_LATEST` 与 `DSH_BIN_FLOOR`）；两个变量未设置或二进制不可执行时在 checkout 后明确报错，不继续使用空路径。
 - 发布要求：`release.yml` 通过 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 检查 tag 提交（`head_sha == RELEASE_SHA`）上最新 Heavy Nightly 成功。若该提交没有成功记录，用 `gh workflow run heavy-nightly.yml --ref <tag 或分支>` 补跑；`--ref` 只接受分支或 tag 名（不能传任意 SHA），run 的 `head_sha` 与 workflow 检出的 `$GITHUB_SHA` 都是该 ref 当前指向的提交，成功后重跑 release workflow。
 - 工单：`heavy-nightly` 的 `Report the nightly issue`（`if: always()`）把 `job.status` 与关键 step outcomes 交给 [nightly-issue.mjs](../scripts/ci/nightly-issue.mjs)：任一步失败（含 checkout、install、aggregate）都开/更新一个 `heavy-nightly` issue 并列出失败步骤，成功时关闭；checkout 失败导致脚本不存在时用 `gh` 兜底报告 Checkout main。
 
@@ -182,7 +182,7 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 
 - 窗口：本地 02:00–06:00 留给两台机器。每片的 deadline 是当晚本地 05:45，到点写部分账本并开工单，不会跑进上午。
 - 角色：`plan` 与 `collect` 钉在 mac-mini（`runs-on: [self-hosted, mutation, heavy]`，标签交集只匹配 mac-mini）；分片矩阵 `max-parallel: 2`，`runs-on` 由 plan 输出决定：peer 就绪时两台机器各接一片，否则带 `heavy` 标签留在 mac-mini。
-- 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（dispatch 输入 `repo_path`，默认 `/Users/ray/Workspace/dsh-cowork`）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 从本机 stage 复制进工作区。
+- 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（仓库变量 `HEAVY_REPO_PATH`，dispatch 输入 `repo_path` 可覆盖）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 从本机 stage 复制进工作区；`LOCAL_REPO` 为空时 plan 明确报错。
 - plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook 并校验 sha256；peer 铺树或 plan 送达失败时用带 `heavy` 标签的 mac-mini 单机跑全部分片。
 - shards：checkout 当晚 sha、`npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`；每个分片在 `GIT_CONFIG_GLOBAL=/dev/null` 下运行，把失败首行 `FAIL test:mutation` 和 runner 写进 `meta-<n>.json`，并保留 `shard-<n>.log`（计划缺失时也写 meta）。
 - collect（`if: always()`）：同步缓存、取回 macbook 的账本、用 `mutation:cache -- report` 汇总每个分片的 runner、exit、账本状态和缺失原因、`merge` 并判下限、用运行前快照核对漂移、推孤立分支 `baseline/mutation`、开关 `mutation-nightly` 工单。
@@ -197,6 +197,7 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 5. 缓存目录：`~/.cache/dsh-cowork/mutation/{results,selection}` 两机各一份，由 collect 并集同步；`nightly/<run-id>/` 存当晚的 plan、快照、分片账本与漂移报告，保留 30 天。
 6. 提交身份：collect 用固定 `github-actions[bot]` 身份推 `baseline/mutation`。该分支是生成数据，缓存里的 `key` 是高熵哈希，个人全局 gitleaks hook 会把它当成疑似密钥；publisher 只在这条子进程链里把 `GIT_CONFIG_GLOBAL` 指向空配置，项目仓库自己的 hook 不受影响。
 7. `heavy-nightly` 使用 `5 15 * * *`（本地 07:05 / 08:05），不与变异窗口重叠，也不跑变异全量。
+8. 仓库变量：`HEAVY_REPO_PATH`（mac-mini 本地 checkout，建议 `/Users/ray/Workspace/dsh-cowork`）与 `DSH_BIN_PATH`（runner 的 dsh 二进制，建议 `/Users/ray/bin/dsh`）；`mutation-nightly` 的 dispatch 输入 `repo_path` 留空时取 `HEAVY_REPO_PATH`。未设置时 workflow 明确报错，不用空路径继续。
 
 ## 10. 排查
 

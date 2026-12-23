@@ -41,9 +41,9 @@ on:
         required: false
         default: macbook
       repo_path:
-        description: Local checkout on mac-mini that owns the run commit
+        description: Local checkout on mac-mini that owns the run commit (defaults to vars.HEAVY_REPO_PATH)
         required: false
-        default: /Users/ray/Workspace/dsh-cowork
+        default: ''
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ concurrency:
 env:
   npm_config_registry: https://registry.npmjs.org
   PEER_HOST: ${{ inputs.peer_host || 'macbook' }}
-  LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}
+  LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}
   # 6 slices: two machines, three rounds each; one machine alone still fits the
   # window because a round is roughly the full sweep divided by six.
   SHARDS: '6'
@@ -99,6 +99,10 @@ jobs:
         run: |
           set -euo pipefail
           stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          [ -n "${LOCAL_REPO:-}" ] || {
+            echo "::error::LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path"
+            exit 1
+          }
           git -C "$LOCAL_REPO" rev-parse --git-dir >/dev/null 2>&1 || {
             echo "::error::no local checkout at $LOCAL_REPO"
             exit 1

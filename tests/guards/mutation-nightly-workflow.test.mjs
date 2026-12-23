@@ -154,6 +154,10 @@ test('a failing floors step fails the night and the envHash check cannot be skip
 test('the run worktree is staged from the local checkout over the LAN, never fetched from GitHub', () => {
   const plan = jobBlock(workflow, 'plan')
   assert.match(plan, /LOCAL_REPO/u, 'plan reads the local checkout named by repo_path')
+  assert.ok(workflow.includes("  LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}"), 'the checkout defaults to the HEAVY_REPO_PATH variable')
+  assert.ok(plan.includes('[ -n "${LOCAL_REPO:-}" ] ||'), 'an empty LOCAL_REPO must fail before touching git')
+  assert.ok(plan.includes('LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path'), 'the empty-path error names the variable')
+  assert.ok(!plan.includes('/Users/ray/Workspace/dsh-cowork'), 'the workflow must not hardcode the local checkout path')
   assert.ok(plan.includes('git clone --no-hardlinks --quiet "$LOCAL_REPO" "$stage"'), 'the stage is a local clone')
   assert.ok(plan.includes('cat-file -e "$GITHUB_SHA^{commit}"'), 'the fetch is skipped when the commit is already local')
   assert.ok(plan.includes('rsync -a --delete'), 'the worktree reaches macbook over rsync/SSH')
@@ -163,6 +167,25 @@ test('the run worktree is staged from the local checkout over the LAN, never fet
     assert.match(jobBlock(workflow, job), /Copy the staged worktree into this job/u)
     assert.match(jobBlock(workflow, job), /the run worktree (?:did not reach|is missing)/u)
   }
+  function assertLocalRepoSource(source) {
+    const plan = jobBlock(source, 'plan')
+    assert.ok(source.includes("  LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}"), 'the checkout defaults to HEAVY_REPO_PATH')
+    assert.ok(plan.includes('LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path'), 'an empty checkout must fail clearly')
+    assert.ok(!source.includes('/Users/ray/Workspace/dsh-cowork'), 'no hardcoded checkout path may remain')
+    assert.ok(source.includes(`description: Local checkout on mac-mini that owns the run commit (defaults to vars.HEAVY_REPO_PATH)`), 'the dispatch input documents the variable default')
+    assert.ok(source.includes("        default: ''\n"), 'the dispatch input default is empty so the variable applies')
+  }
+  assertLocalRepoSource(workflow)
+  assert.throws(
+    () => assertLocalRepoSource(workflow.replace("LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}", "LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}")),
+    /hardcoded|HEAVY_REPO_PATH/u,
+    'a literal checkout path must turn the guard red',
+  )
+  assert.throws(
+    () => assertLocalRepoSource(workflow.replace('          [ -n "${LOCAL_REPO:-}" ] || {\n            echo "::error::LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path"\n            exit 1\n          }\n', '')),
+    /empty checkout|HEAVY_REPO_PATH/u,
+    'dropping the empty-path guard must turn the guard red',
+  )
 })
 
 test('a slice needs the plan the plan job delivers over SSH', () => {
