@@ -50,13 +50,11 @@ test('the release workflow runs the gate after the evidence check and before pub
   assert.ok(publish > gate, 'verify:release must run before npm publish')
 })
 
-test('the PR gate compares the catalog against its merge base and the heavy list stays derived', () => {
+test('the PR gate runs the static and heavy aggregates from the graph', () => {
   const ci = read('.github/workflows/ci.yml')
-  assert.match(ci, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" "\$\{\{ github\.event\.pull_request\.head\.sha \}\}"/u)
-  assert.match(ci, /npm run invariant-delta -- --base "?\$?\{?base\}?"?/u)
-  assert.ok(MODES.pr.includes('invariant-delta'), 'the PR aggregate keeps the catalog delta')
-  const heavy = read('.github/workflows/heavy.yml')
-  assert.match(heavy, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/u)
+  assert.match(ci, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/u)
+  assert.ok(MODES.static.includes('invariant-delta-check'), 'the static aggregate keeps the catalog delta')
+  assert.match(ci, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/u)
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...MODES.heavy])
   const scripts = JSON.parse(read('package.json')).scripts
   assert.equal(scripts['verify:release'], 'node scripts/evidence/release-gate.mjs')

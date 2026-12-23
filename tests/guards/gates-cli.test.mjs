@@ -44,6 +44,8 @@ async function git(args) {
 function cleanEnv(extra = {}) {
   const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
   if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
+  if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
+  if (!Object.hasOwn(extra, 'GITHUB_ACTIONS')) delete env.GITHUB_ACTIONS
   return env
 }
 
@@ -149,7 +151,7 @@ test('main rejects an invalid graph and an unknown mode before running anything'
   const unknown = await runCli(['nowhere'])
   assert.equal(unknown.code, 2)
   assert.match(unknown.err, /unknown mode "nowhere"/u)
-  assert.match(unknown.err, /known modes: quick, pr, record, ci-unit, pre-merge, heavy, nightly/u)
+  assert.match(unknown.err, /known modes: quick, pr, record, static, unit, heavy, nightly/u)
 })
 
 test('--dry-run prints the selected gates and their layers for the real graph', async () => {
@@ -157,11 +159,22 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates pr \\(dry run\\): ${MODES.pr.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(out, /failFast=on max=\d+/u)
-  const prLayerZero = MODES.pr.filter((id) => ['check', 'self-test', 'invariant-delta', 'typecheck', 'code-health', 'build', 'mutation'].includes(id))
+  const prLayerZero = MODES.pr.filter((id) => ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health', 'build', 'mutation'].includes(id))
   assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
   assert.match(out, /layer 1: .*unit-coverage/u)
   assert.match(out, /layer 2: layered/u)
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
+})
+
+test('--dry-run plans the static and unit lanes', async () => {
+  const staticPlan = await runCli(['static', '--dry-run'], { cwd: root })
+  assert.equal(staticPlan.code, 0)
+  assert.match(staticPlan.out, new RegExp(`gates static \\(dry run\\): ${MODES.static.length} selected, 0 not-selected, 0 skipped`, 'u'))
+  assert.match(staticPlan.out, /layer 0: repo-rules-check, rule-checker-test, invariant-delta-check, typescript-check/u)
+  const unitPlan = await runCli(['unit', '--dry-run'], { cwd: root })
+  assert.equal(unitPlan.code, 0)
+  assert.match(unitPlan.out, new RegExp(`gates unit \\(dry run\\): ${MODES.unit.length} selected, 0 not-selected, 0 skipped`, 'u'))
+  assert.match(unitPlan.out, /layer 0: unit-coverage/u)
 })
 
 test('--dry-run follows the mutation switch for pr, record, heavy, and nightly', async () => {
@@ -241,8 +254,8 @@ test('--commands-file reaches the runner and records the gate exits', async () =
   const { code } = await runCli(['quick', '--commands-file', commandsPath], { graph })
   assert.equal(code, 0)
   assert.deepEqual((await readFile(commandsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)), [
-    { name: 'one', exitCode: 0 },
-    { name: 'two', exitCode: 0 },
+    { name: 'one', exitCode: 0, signal: null },
+    { name: 'two', exitCode: 0, signal: null },
   ])
 })
 

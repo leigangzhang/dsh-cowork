@@ -28,6 +28,7 @@ import { parseArgs } from 'node:util'
 import { GRAPH, defaultFailFast } from './graph.mjs'
 import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { affectedFromChange, defaultMaxGates, readLedgers, runGates, selectGates, validateGraph } from './runner.mjs'
+import { readJobFragments, renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/ci/job-summary.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const USAGE = [
@@ -165,7 +166,7 @@ function judgeReport({ cwd, reportText, baseSha, headSha, coveragePath }) {
  * Run the local code-health gate.
  *
  * @param {{cwd?: string, base?: string, audit?: string, coverage?: string, stderr?: (line: string) => void}} [options] Gate inputs.
- * @returns {{exitCode: number, degraded: boolean}} Verdict and whether coverage was missing.
+ * @returns {{exitCode: number, degraded: boolean, reason?: string}} Verdict and whether coverage was missing.
  * @throws {Error} When the audit cannot produce a report or the gate script cannot start.
  */
 function runCodeHealth({
@@ -176,8 +177,9 @@ function runCodeHealth({
   stderr = (line) => process.stderr.write(`${line}\n`),
 } = {}) {
   if (!existsSync(resolve(cwd, coverage))) {
-    stderr(missingCoverageWarning(coverage))
-    return { exitCode: 0, degraded: true }
+    const reason = missingCoverageWarning(coverage)
+    stderr(reason)
+    return { exitCode: 0, degraded: true, reason }
   }
   let reportText
   let baseSha
@@ -484,17 +486,50 @@ function runReportCommand(parsed, cwd, stdout, stderr) {
  * @param {(line: string) => void} stderr Error sink.
  * @returns {number} 0 passed or degraded, 1 failed.
  */
+function recordCodeHealthFragment(fallowGate) {
+  const environment = process.env
+  if (writeSummaryFragment('fallow-gate', { job: 'unit', fallowGate }, { environment })) return
+  if (environment.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+  writeJobSummary(renderUnitSummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: environment.BASE_SHA ?? null,
+    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
+    codeHealth: { fallowGate },
+  }), { environment })
+}
+
+function hasFallowGateFragment(environment = process.env) {
+  if (typeof environment.DSH_SUMMARY_DIR !== 'string' || environment.DSH_SUMMARY_DIR === '') return false
+  return readJobFragments('unit', { dir: environment.DSH_SUMMARY_DIR })
+    .some((fragment) => fragment.fallowGate !== undefined)
+}
+
 function runCodeHealthCommand(parsed, cwd, stderr) {
   try {
-    return runCodeHealth({
+    const result = runCodeHealth({
       cwd,
       base: parsed.base,
       audit: parsed.audit,
       coverage: parsed.coverage,
       stderr,
-    }).exitCode
+    })
+    if (result.degraded) {
+      recordCodeHealthFragment({
+        ok: true,
+        degraded: true,
+        problems: [result.reason ?? 'code-health degraded: measured coverage missing'],
+      })
+    } else if (result.exitCode !== 0 && process.env.DSH_SUMMARY_DIR && !hasFallowGateFragment()) {
+      recordCodeHealthFragment({
+        ok: false,
+        problems: [`code-health gate exited ${String(result.exitCode)} without a fallow-gate fragment`],
+      })
+    }
+    return result.exitCode
   } catch (error) {
-    stderr(`gates: code-health: ${error instanceof Error ? error.message : String(error)}`)
+    const message = `gates: code-health: ${error instanceof Error ? error.message : String(error)}`
+    stderr(message)
+    recordCodeHealthFragment({ ok: false, problems: [message] })
     return 1
   }
 }

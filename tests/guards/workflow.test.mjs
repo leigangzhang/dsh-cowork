@@ -101,7 +101,7 @@ function declaredSurface(workflow, name) {
 function assertSourceSurface(workflow) {
   const source = declaredSurface(workflow, 'source')
   assert.deepEqual(source.evidence, ['gates:pr'], 'source evidence is the pr aggregate marker')
-  for (const gate of ['unit-coverage', 'typecheck', 'build', 'host-smoke']) {
+  for (const gate of ['unit-coverage', 'typescript-check', 'build', 'host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing source gate ${gate}`)
   }
 }
@@ -136,7 +136,7 @@ function assertLockfile(pkg) {
 function assertPackagingSurface(workflow) {
   const packaging = declaredSurface(workflow, 'packaging')
   assert.deepEqual(packaging.evidence, ['gates:pr'], 'packaging evidence is the pr aggregate marker')
-  for (const gate of ['check', 'unit-coverage', 'typecheck', 'build', 'host-smoke']) {
+  for (const gate of ['repo-rules-check', 'unit-coverage', 'typescript-check', 'build', 'host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing packaging gate ${gate}`)
   }
   assert.ok(packaging.patterns.includes('cordis.patch.yml'), 'packaging must own the bundle patch')
@@ -189,6 +189,22 @@ test('AGENTS.md keeps the context budget and the required pointers', () => {
   for (const token of ['## Read first', '## Commands', 'docs/plan/', 'tools/workflow.json']) {
     assert.ok(agents.includes(token), `AGENTS.md missing ${token}`)
   }
+})
+
+test('directory rule budgets cap .github/AGENTS.md at 120 lines and keep the other files at 600 words', () => {
+  const workflow = JSON.parse(read('tools/workflow.json'))
+  const budgets = workflow.checks.filter((check) => check.kind === 'budget')
+  const github = budgets.find((check) => check.patterns.includes('.github/AGENTS.md'))
+  assert.deepEqual(github.patterns, ['.github/AGENTS.md'])
+  assert.equal(github.maxLines, 120)
+  assert.equal(github.maxWords, undefined)
+  const directory = budgets.find((check) => check.patterns.includes('src/AGENTS.md'))
+  assert.deepEqual(directory.patterns, ['src/AGENTS.md', 'tests/AGENTS.md'])
+  assert.equal(directory.maxWords, 600)
+  assert.equal(directory.maxLines, undefined)
+  const githubRules = read('.github/AGENTS.md')
+  const lines = (githubRules.match(/\n/g) ?? []).length + (githubRules.endsWith('\n') ? 0 : 1)
+  assert.ok(lines <= github.maxLines, `.github/AGENTS.md exceeds ${github.maxLines} lines`)
 })
 
 test('decision templates carry non-empty lifecycle sections', () => {

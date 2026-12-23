@@ -67,6 +67,7 @@
         "tools/fallow-health-baseline.json",
         "scripts/ci/fallow-gate.mjs",
         "scripts/ci/fallow-audit.mjs",
+        "scripts/ci/fallow-health.mjs",
         "scripts/ci/fallow-report.mjs",
         "scripts/ci/fallow-script-support.mjs",
         "tools/fallow-dupes-baseline.json"
@@ -311,6 +312,15 @@
       ],
       "maxWords": 600,
       "why": "Directory rules load on entering the directory, so each is capped at 600 words; anything that holds everywhere belongs in the root AGENTS.md."
+    },
+    {
+      "id": "github-rules-budget",
+      "kind": "budget",
+      "patterns": [
+        ".github/AGENTS.md"
+      ],
+      "maxLines": 120,
+      "why": "GitHub workflow rules are read before changing .github/**; 120 lines replaces the word ceiling so the file can keep complete logging and job-summary formats instead of externalizing them."
     },
     {
       "id": "architecture-budget",

@@ -23,6 +23,10 @@
       "reason": "directory-bound standing rules for tests: behavior assertions, coverage ownership, determinism, negative controls and the source/artifact plane split; loaded only under tests/"
     },
     {
+      "pattern": ".github/AGENTS.md",
+      "reason": "directory-bound standing rules for workflows: one file per run frequency, lane-aligned names, the single required check and runner trust; loaded only under .github/"
+    },
+    {
       "pattern": "tests/acceptance.md",
       "reason": "verification-contract rules beside the invariant, environment, and evidence files they govern; contributor reference, not user-facing guidance"
     },

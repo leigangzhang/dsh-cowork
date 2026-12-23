@@ -22,9 +22,11 @@
  *
  * `npm run test:coverage` collects and then runs `coverage-check.mjs`; use
  * `--update-debt` after an intentional coverage change to refresh the reviewed
- * baseline. `--summary` suppresses the per-10-file progress and prints only the
- * final counts plus any coverage failures. The gate itself never writes the
- * baseline.
+ * baseline. `--summary` suppresses the per-module progress and console coverage
+ * table and prints only the final counts plus any coverage failures. Test
+ * output is grouped by the first two directories below `tests/`; the complete
+ * per-module coverage table also appends to `GITHUB_STEP_SUMMARY` when Actions
+ * sets it. The gate itself never writes the baseline.
  */
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,17 +34,21 @@ import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { mergeLcovRecords, parseLcov, renderLcov, totalsOf } from './coverage-lcov.mjs'
+import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from './coverage-lcov.mjs'
 import { writeIstanbulCoverage } from './coverage-istanbul.mjs'
 import { failureTail, runScript } from './cli-support.mjs'
 import { gitState } from './git-state.mjs'
 import { filesIn } from './file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
+import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../ci/job-summary.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
 /** Repository root, used as the coverage working directory. */
 export const REPO_ROOT = resolve(here, '../..')
+
+/** Default line sink; identity is used to gate TTY-only live progress. */
+const defaultLog = (message) => console.log(message)
 
 /** Directory holding generated reports; it is gitignored. */
 const COVERAGE_DIR = join(REPO_ROOT, 'coverage')
@@ -75,7 +81,11 @@ const DEFAULT_MAX_JOBS = 6
  */
 export function childTestEnvironment(environment = process.env) {
   return Object.fromEntries(Object.entries(environment).filter(
-    ([key]) => !key.startsWith('NODE_TEST_') && key !== 'NODE_V8_COVERAGE',
+    ([key]) => !key.startsWith('NODE_TEST_')
+      && key !== 'NODE_V8_COVERAGE'
+      && key !== 'GITHUB_STEP_SUMMARY'
+      && key !== 'DSH_SUMMARY_DIR'
+      && key !== 'DSH_JOB_SUMMARY_EXTERNAL',
   ))
 }
 
@@ -88,6 +98,39 @@ export function childTestEnvironment(environment = process.env) {
  */
 export function testFilesIn(directory) {
   return filesIn(directory, (name) => name.endsWith('.test.mjs'))
+}
+
+/**
+ * The test module of one test file: the first two directory levels below
+ * `tests/` (for example `tests/domains/isolation` or `tests/guards`). Top-level
+ * test files belong to `tests`.
+ *
+ * @param {string} testFile Absolute test file path.
+ * @param {string} [cwd] Repository root.
+ * @returns {string} Module label used for grouped logging.
+ */
+export function testModuleOf(testFile, cwd = REPO_ROOT) {
+  const relativePath = relative(cwd, testFile).split(/[\\/]+/u)
+  const testsIndex = relativePath.indexOf('tests')
+  if (testsIndex < 0) return 'tests'
+  const parts = relativePath.slice(testsIndex + 1)
+  const directories = parts.slice(0, -1).slice(0, 2)
+  return directories.length === 0 ? 'tests' : ['tests', ...directories].join('/')
+}
+
+/**
+ * The first `not ok` test name found in TAP text, or null when absent.
+ *
+ * @param {string} tapText TAP reporter output.
+ * @param {string} [output] Fallback process output.
+ * @returns {string|null} First failing test name.
+ */
+export function firstNotOkName(tapText, output = '') {
+  for (const text of [tapText, output]) {
+    const match = /^\s*not ok \d+ - (.+)$/mu.exec(String(text ?? ''))
+    if (match !== null) return match[1].trim()
+  }
+  return null
 }
 
 /**
@@ -199,13 +242,14 @@ function canonicalRecords(records) {
  * @param {string} input.reportPath LCOV destination.
  * @param {string} input.tapPath TAP destination.
  * @param {(testFile: string, reportPath: string, tapPath: string) => string[]} input.argsFor Argv seam.
+ * @param {Record<string, string|undefined>} [input.environment] Parent environment.
  * @returns {Promise<{code: number|null, output: string}>} Exit status and combined output.
  */
-function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor }) {
+function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment = process.env }) {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, argsFor(testFile, reportPath, tapPath), {
       cwd,
-      env: childTestEnvironment(),
+      env: childTestEnvironment(environment),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let output = ''
@@ -243,8 +287,8 @@ function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor }) {
 /**
  * Run `worker` over `items` with at most `limit` in flight, preserving order.
  *
- * The first failure stops new work but lets in-flight children finish, so a
- * failing file does not leave orphan processes behind.
+ * Per-file failures are returned as outcomes so every test file finishes; a
+ * throwing worker still stops new work and lets in-flight children finish.
  *
  * @template T, R
  * @param {T[]} items Work items.
@@ -273,6 +317,106 @@ async function workerPool(items, limit, worker) {
   return results
 }
 
+/** Build the per-module counters from the sorted test file list. */
+function createModuleGroups(ordered, cwd) {
+  const groups = new Map()
+  for (const testFile of ordered) {
+    const module = testModuleOf(testFile, cwd)
+    const group = groups.get(module) ?? {
+      module,
+      total: 0,
+      completed: 0,
+      failures: [],
+      startedAtMs: null,
+      finishedAtMs: null,
+      durationMs: 0,
+    }
+    group.total += 1
+    groups.set(module, group)
+  }
+  return groups
+}
+
+function updateGroupTiming(group, startedAt, finishedAt) {
+  group.startedAtMs = group.startedAtMs === null ? startedAt : Math.min(group.startedAtMs, startedAt)
+  group.finishedAtMs = Math.max(group.finishedAtMs ?? finishedAt, finishedAt)
+}
+
+function finishAttempt(group, log, environment, result) {
+  group.completed += 1
+  group.durationMs = group.finishedAtMs - group.startedAtMs
+  if (group.completed === group.total) emitModuleGroup(group, log, environment)
+  return result
+}
+
+function thrownFailure(relativeFile, error) {
+  const message = error instanceof Error ? error.message : String(error)
+  return { ok: false, failure: { file: relativeFile, firstNotOk: null, message }, error: message }
+}
+
+function failedFileOutcome({ relativeFile, reportPath, tapPath, outcome }) {
+  if (outcome.code !== 0) {
+    const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
+    const firstNotOk = firstNotOkName(tapText, outcome.output)
+    return {
+      ok: false,
+      failure: { file: relativeFile, firstNotOk, message: `exit ${String(outcome.code)}` },
+      error: `unit coverage failed for ${relativeFile} (exit ${String(outcome.code)})\n${failureTail({ stdout: outcome.output })}`,
+    }
+  }
+  const missing = !existsSync(reportPath) ? 'LCOV' : 'TAP'
+  const message = `unit coverage for ${relativeFile} wrote no ${missing} report`
+  return { ok: false, failure: { file: relativeFile, firstNotOk: null, message }, error: message }
+}
+
+function classifyAttempt({ cwd, testFile, reportPath, tapPath, outcome }) {
+  const relativeFile = relative(cwd, testFile)
+  if (outcome.code === 0 && existsSync(reportPath) && existsSync(tapPath)) {
+    return {
+      ok: true,
+      record: parseLcov(readFileSync(reportPath, 'utf8')),
+      tests: tapStatuses(readFileSync(tapPath, 'utf8')),
+    }
+  }
+  return failedFileOutcome({ relativeFile, reportPath, tapPath, outcome })
+}
+
+async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment, log, testFile, index }) {
+  const group = moduleGroups.get(testModuleOf(testFile, cwd))
+  const reportPath = join(rawDir, reportSlug(index, testFile, cwd))
+  const tapPath = tapPathOf(reportPath)
+  const relativeFile = relative(cwd, testFile)
+  const startedAt = Date.now()
+  let result
+  try {
+    const outcome = await runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment })
+    result = classifyAttempt({ cwd, testFile, reportPath, tapPath, outcome })
+  } catch (error) {
+    result = thrownFailure(relativeFile, error)
+  }
+  updateGroupTiming(group, startedAt, Date.now())
+  if (!result.ok) group.failures.push(result.failure)
+  return finishAttempt(group, log, environment, result)
+}
+
+/** Emit one completed test module block; Actions wraps it in a collapsible group. */
+function emitModuleGroup(group, log, environment) {
+  const status = group.failures.length === 0 ? 'ok' : 'FAIL'
+  const seconds = (group.durationMs / 1000).toFixed(2)
+  const summary = `${group.module}  ${String(group.total)} files  ${status}  ${seconds}s`
+  const actions = environment.GITHUB_ACTIONS === 'true'
+  group.failures.sort((left, right) => left.file.localeCompare(right.file))
+  if (actions) log(`::group::${group.module}`)
+  log(summary)
+  for (const failure of group.failures) {
+    const detail = failure.firstNotOk === null
+      ? `  FAIL ${failure.file} (${failure.message})`
+      : `  FAIL ${failure.file} (first not ok: ${failure.firstNotOk})`
+    log(detail)
+  }
+  if (actions) log('::endgroup::')
+}
+
 /**
  * Run every test file in its own process and merge the LCOV reports.
  *
@@ -284,6 +428,8 @@ async function workerPool(items, limit, worker) {
  * @param {object|null} [options.gateArtifact] Identity bound by the layered runner.
  * @param {(testFile: string, reportPath: string, tapPath: string) => string[]} [options.argsFor] Argv seam for the missing-report control.
  * @param {number} [options.jobs] Worker count; defaults to {@link resolveJobs}.
+ * @param {boolean} [options.isTTY] Show single-line live progress only on a TTY.
+ * @param {(text: string) => void} [options.progressWrite] Progress stream sink.
  * @returns {Promise<{reportPath: string, metaPath: string, meta: object, records: Map, tests: Map<string, Map<string, boolean>>}>}
  * @throws {Error} when a test process fails or writes no report.
  */
@@ -291,10 +437,13 @@ export async function runUnitCoverage({
   cwd = REPO_ROOT,
   testFiles = testFilesIn(join(cwd, 'tests')),
   outputDir = COVERAGE_DIR,
-  log = (message) => console.log(message),
+  log = defaultLog,
   gateArtifact = gateArtifactFromEnv(),
   argsFor = unitCoverageArgs,
   jobs = resolveJobs(),
+  environment = process.env,
+  isTTY = process.stdout.isTTY === true,
+  progressWrite = (text) => process.stdout.write(text),
 } = {}) {
   mkdirSync(outputDir, { recursive: true })
   const reportPath = join(outputDir, 'unit.lcov')
@@ -308,28 +457,42 @@ export async function runUnitCoverage({
   const startedAt = new Date()
   const started = Date.now()
   const ordered = [...testFiles].sort()
-  let completed = 0
+  const moduleGroups = createModuleGroups(ordered, cwd)
+  const showProgress = isTTY && environment.GITHUB_ACTIONS !== 'true' && log === defaultLog
+  let progressDone = 0
+  let progressShown = false
+  const clearProgress = () => {
+    if (!progressShown) return
+    progressWrite('\r\x1b[K')
+    progressShown = false
+  }
+  const logLine = (line) => {
+    clearProgress()
+    log(line)
+  }
+  const renderProgress = () => {
+    if (!showProgress) return
+    progressWrite(`\r\x1b[Kunit coverage: ${String(progressDone)}/${String(ordered.length)} test files`)
+    progressShown = true
+  }
   const measured = await workerPool(ordered, jobs, async (testFile, index) => {
-    const reportPath = join(rawDir, reportSlug(index, testFile, cwd))
-    const tapPath = tapPathOf(reportPath)
-    const outcome = await runTestFile({ cwd, testFile, reportPath, tapPath, argsFor })
-    if (outcome.code !== 0) {
-      throw new Error(
-        `unit coverage failed for ${relative(cwd, testFile)} (exit ${String(outcome.code)})\n${failureTail({ stdout: outcome.output })}`,
-      )
-    }
-    if (!existsSync(reportPath)) {
-      throw new Error(`unit coverage for ${relative(cwd, testFile)} wrote no LCOV report`)
-    }
-    if (!existsSync(tapPath)) {
-      throw new Error(`unit coverage for ${relative(cwd, testFile)} wrote no TAP report`)
-    }
-    const record = parseLcov(readFileSync(reportPath, 'utf8'))
-    const tests = tapStatuses(readFileSync(tapPath, 'utf8'))
-    completed += 1
-    if (completed % 10 === 0 || completed === ordered.length) log(`unit coverage: ${completed}/${ordered.length} test files`)
-    return { record, tests }
+    const result = await measureTestFile({
+      cwd,
+      rawDir,
+      moduleGroups,
+      argsFor,
+      environment,
+      log: logLine,
+      testFile,
+      index,
+    })
+    progressDone += 1
+    renderProgress()
+    return result
   })
+  clearProgress()
+  const failures = measured.filter((entry) => !entry.ok)
+  if (failures.length > 0) throw new Error(failures.map((entry) => entry.error).join('\n'))
   const records = mergeLcovRecords(...measured.map((entry) => entry.record))
   const canonical = canonicalRecords(records)
   const tests = new Map(ordered.map((file, index) => [file, measured[index].tests]))
@@ -372,20 +535,91 @@ export async function runUnitCoverage({
   renameSync(`${metaPath}.tmp`, metaPath)
   return { reportPath, metaPath, meta, records, tests }
 }
-
 function percentage(covered, total) {
   return total === 0 ? '100.00' : ((covered / total) * 100).toFixed(2)
+}
+
+/** The `src/` bucket for one coverage record: first-level subdirectory, or `src`. */
+export function srcModuleOf(file) {
+  const parts = String(file).split('/')
+  if (parts[0] !== 'src') return parts[0] ?? '(unknown)'
+  return parts.length > 2 ? `src/${parts[1]}` : 'src'
+}
+
+/**
+ * Aggregate line, branch, and function totals per `src/` first-level module.
+ *
+ * @param {Map<string, object>} records Merged LCOV records.
+ * @returns {Array<{module: string, files: number, lines: {total: number, covered: number},
+ *   branches: {total: number, covered: number}, functions: {total: number, covered: number}}>}
+ *   Rows sorted by module name.
+ */
+export function coverageModuleRows(records) {
+  const buckets = new Map()
+  for (const [file, record] of records) {
+    const module = srcModuleOf(file)
+    const row = buckets.get(module) ?? {
+      module,
+      files: 0,
+      lines: { total: 0, covered: 0 },
+      branches: { total: 0, covered: 0 },
+      functions: { total: 0, covered: 0 },
+    }
+    row.files += 1
+    for (const [key, totals] of [['lines', lineTotals], ['branches', branchTotals], ['functions', functionTotals]]) {
+      const value = totals(record)
+      row[key].total += value.total
+      row[key].covered += value.covered
+    }
+    buckets.set(module, row)
+  }
+  return [...buckets.values()].sort((left, right) => left.module.localeCompare(right.module))
+}
+
+/** Render the per-module coverage table printed in the console. */
+export function formatCoverageModuleTable(rows) {
+  const columns = ['module', 'files', 'lines', 'branches', 'functions']
+  const widths = [Math.max(6, ...rows.map((row) => row.module.length)), 5, 8, 9, 10]
+  const render = (cells) => cells
+    .map((cell, index) => (index === 0 ? cell.padEnd(widths[0]) : cell.padStart(widths[index])))
+    .join('  ')
+  const lines = ['coverage by src module:', `  ${render(columns)}`]
+  for (const row of rows) {
+    lines.push(`  ${render([
+      row.module,
+      String(row.files),
+      `${percentage(row.lines.covered, row.lines.total)}%`,
+      `${percentage(row.branches.covered, row.branches.total)}%`,
+      `${percentage(row.functions.covered, row.functions.total)}%`,
+    ])}`)
+  }
+  return lines.join('\n')
+}
+
+function recordUnitSummary({ unit, environment = process.env }) {
+  if (writeSummaryFragment('unit-coverage', { job: 'unit', unit }, { environment })) return
+  if (environment.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+  writeJobSummary(renderUnitSummary({
+    unit,
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: unit.base ?? null,
+    head: unit.head ?? null,
+  }), { environment })
 }
 
 /** Line totals over the gate's unit-owned files, excluding dev records. */
 function ownerTotals(files) {
   const owned = files.filter((file) => file.lane === 'unit' && file.lines !== undefined)
-  const total = owned.reduce((sum, file) => sum + file.lines.total, 0)
-  const covered = owned.reduce((sum, file) => sum + file.lines.covered, 0)
+  let total = 0
+  let covered = 0
+  for (const file of owned) {
+    total += file.lines.total
+    covered += file.lines.covered
+  }
   return { files: owned.length, total, covered }
 }
 
-async function main() {
+function parseCoverageCli() {
   const { values } = parseArgs({
     options: {
       'update-debt': { type: 'boolean', default: false },
@@ -396,43 +630,85 @@ async function main() {
     },
     strict: true,
   })
-  if (values.help) {
-    console.log('usage: npm run test:coverage [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
-    return
+  return values
+}
+
+async function collectUnitRun(jobs, values) {
+  try {
+    return await runUnitCoverage({
+      jobs,
+      environment: process.env,
+      ...(values.summary ? { log: () => {} } : {}),
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    recordUnitSummary({
+      unit: { ok: false, jobs, errors: [message], owner: null, modules: [], base: process.env.BASE_SHA ?? null, head: null },
+    })
+    throw error
   }
-  const jobs = resolveJobs({ jobs: values.jobs })
-  const { meta, tests } = await runUnitCoverage({ jobs, ...(values.summary ? { log: () => {} } : {}) })
-  const totals = meta.totals.lines
-  const diagnostics = meta.diagnostics
+}
+
+async function runCoverageResult(values) {
   const { runCoverageCheck } = await import('./coverage-check.mjs')
-  const result = runCoverageCheck({ cwd: REPO_ROOT, updateDebt: values['update-debt'], acceptRegression: values['accept-regression'] })
-  const owned = ownerTotals(result.files)
+  return runCoverageCheck({
+    cwd: REPO_ROOT,
+    updateDebt: values['update-debt'],
+    acceptRegression: values['accept-regression'],
+  })
+}
+
+function unitOutcome({ meta, records, result, owned, jobs }) {
+  return {
+    ok: result.ok,
+    testFiles: meta.testFiles,
+    jobs,
+    durationMs: meta.durationMs,
+    modules: coverageModuleRows(records),
+    owner: {
+      ok: result.ok,
+      files: owned.files,
+      covered: owned.covered,
+      total: owned.total,
+      failures: result.failures,
+    },
+    base: meta.gateArtifact?.resolved?.baseSha ?? process.env.BASE_SHA ?? null,
+    head: meta.artifact?.head ?? null,
+  }
+}
+
+function printCoverageReport({ values, meta, jobs, owned, records, totals, diagnostics }) {
   if (values.summary) {
     console.log(
       `unit coverage summary: ${meta.testFiles} test files, ${meta.modules} src modules, `
         + `line ${percentage(totals.covered, totals.total)}%, owner map ${owned.files} files line `
         + `${percentage(owned.covered, owned.total)}%`,
     )
-  } else {
-    console.log(
-      `all src records: ${meta.modules} modules, line ${percentage(totals.covered, totals.total)}% `
-        + `(${totals.covered}/${totals.total}), branch ${percentage(diagnostics.branches.covered, diagnostics.branches.total)}%, `
-        + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
-    )
-    console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
-    console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
-    console.log(
-      `unit coverage (owner map): ${owned.files} files, line ${percentage(owned.covered, owned.total)}% `
-        + `(${owned.covered}/${owned.total})`,
-    )
-  }
-  for (const failure of result.failures) console.error(`coverage: ${failure}`)
-  if (!result.ok) {
-    if (values.summary) console.error(`unit coverage: FAIL (${result.failures.length} coverage failures)`)
-    process.exitCode = 1
     return
   }
-  if (values.summary) console.log('unit coverage: PASS')
+  console.log(
+    `all src records: ${meta.modules} modules, line ${percentage(totals.covered, totals.total)}% `
+      + `(${totals.covered}/${totals.total}), branch ${percentage(diagnostics.branches.covered, diagnostics.branches.total)}%, `
+      + `function ${percentage(diagnostics.functions.covered, diagnostics.functions.total)}% (observed ranges)`,
+  )
+  console.log(`unit coverage: ${meta.testFiles} test files on ${jobs} worker(s), report ${relative(REPO_ROOT, UNIT_REPORT)} in ${String(meta.durationMs)} ms`)
+  console.log(`istanbul coverage: ${meta.istanbul.files} files, ${meta.istanbul.functions} functions -> ${relative(REPO_ROOT, ISTANBUL_REPORT)}`)
+  console.log(
+    `unit coverage (owner map): ${owned.files} files, line ${percentage(owned.covered, owned.total)}% `
+      + `(${owned.covered}/${owned.total})`,
+  )
+  console.log(formatCoverageModuleTable(coverageModuleRows(records)))
+}
+
+function reportCoverageFailures(result, values) {
+  for (const failure of result.failures) console.error(`coverage: ${failure}`)
+  if (result.ok) return true
+  if (values.summary) console.error(`unit coverage: FAIL (${result.failures.length} coverage failures)`)
+  process.exitCode = 1
+  return false
+}
+
+function writeCoverageLane({ jobs, tests, meta }) {
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'unit-coverage',
@@ -450,4 +726,28 @@ async function main() {
   })
 }
 
+async function main() {
+  const values = parseCoverageCli()
+  if (values.help) {
+    console.log('usage: npm run test:coverage [-- --jobs <n>] [--summary] [--update-debt [--accept-regression]]')
+    return
+  }
+  const jobs = resolveJobs({ jobs: values.jobs })
+  const { meta, tests, records } = await collectUnitRun(jobs, values)
+  const result = await runCoverageResult(values)
+  const owned = ownerTotals(result.files)
+  recordUnitSummary({ unit: unitOutcome({ meta, records, result, owned, jobs }) })
+  printCoverageReport({
+    values,
+    meta,
+    jobs,
+    owned,
+    records,
+    totals: meta.totals.lines,
+    diagnostics: meta.diagnostics,
+  })
+  if (!reportCoverageFailures(result, values)) return
+  if (values.summary) console.log('unit coverage: PASS')
+  writeCoverageLane({ jobs, tests, meta })
+}
 runScript(import.meta.url, main, 'test-coverage')

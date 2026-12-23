@@ -1,153 +1,149 @@
 #!/usr/bin/env node
 /**
- * Invalidate a previous derived-gate success after main advances.
+ * Re-add the `recheck` label to every open, non-draft PR after main advances.
  *
- * Without a merge queue, a PR branch may stay behind main by design. The gate
- * is valid only when `pre-merge` tested the current main. This trusted
- * post-main workflow writes a pending `gate-artifact` status on each open PR
- * whose previous gate was green, so an old success cannot be merged by mistake.
- * It also marks the non-required `gate-artifact-v2` display check stale.
+ * A label event starts a fresh CI run on the current merge commit. Removing and
+ * re-adding the label is required because adding a label that is already present
+ * is a no-op; the token must be a PAT (`GH_TOKEN`, from `RECHECK_LABEL_TOKEN`),
+ * because labels written by the workflow's `GITHUB_TOKEN` start no workflow.
  *
- * It does not notify, label, resolve, or modify any PR branch.
+ * Usage:
+ *   GH_TOKEN=<pat> GITHUB_REPOSITORY=owner/repo node scripts/ci/base-recheck.mjs --label recheck
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GATE_DISPLAY_CHECK, REQUIRED_GATE_CONTEXT } from './publish-gate.mjs'
+import { parseArgs } from 'node:util'
+import { renderBaseRecheckSummary, writeJobSummary } from './job-summary.mjs'
 
-const GATE_CONTEXTS = [REQUIRED_GATE_CONTEXT, GATE_DISPLAY_CHECK]
-
-/**
- * Return whether this PR needs a stale-gate marker.
- *
- * @param {{ draft: boolean, statuses: Array<{ context: string, state: string }>,
- *   checkRuns: Array<{ name: string, conclusion: string }> }} input
- *   PR state, commit statuses, and check runs on the current head.
- * @param {string | string[]} contexts Gate contexts to invalidate.
- * @returns {boolean} True when the PR is open for merge and had a green gate.
- */
-export function shouldInvalidateGate(input, contexts) {
-  if (input.draft) return false
-  const names = new Set(Array.isArray(contexts) ? contexts : [contexts])
-  return input.statuses.some((status) => names.has(status.context) && status.state === 'success')
-    || input.checkRuns.some((check) => names.has(check.name) && check.conclusion === 'success')
-}
-
-async function github({ token, apiUrl, path, method = 'GET', body }) {
-  const response = await fetch(`${apiUrl}${path}`, {
-    method,
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  })
-  if (!response.ok) {
-    const detail = await response.text()
-    throw new Error(`GitHub API ${method} ${path} failed (${String(response.status)}): ${detail}`)
-  }
-  return response.json()
-}
-
-function headers(token) {
+/** Shared GitHub API headers. */
+function headers(token, body) {
   return {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28',
+    ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
   }
 }
 
 /**
- * Publish a pending required status, invalidate a legacy required check run,
- * and mark the display check stale.
+ * Call one GitHub API path, returning the parsed JSON body.
  *
- * The status is the gate; the check run is best-effort UI. A failed display
- * write is reported but does not undo the stale status. A green legacy
- * `gate-artifact` check run is patched to `action_required` so a head created
- * before the status migration cannot keep a frozen success.
+ * The label DELETE treats 404 as the label already being absent; every other
+ * non-2xx response throws with the path and status so a failure is visible.
  *
- * @param {{ token: string, repository: string, apiUrl: string,
- *   head: string, mainSha: string, runUrl: string, fetchImpl?: typeof fetch }} input
- * @returns {Promise<void>} Resolves after the blocking status is published.
+ * @param {{ token: string, apiUrl: string, path: string, method?: string,
+ *   body?: object, allowNotFound?: boolean, fetchImpl?: typeof fetch }} input Request.
+ * @returns {Promise<any>} Parsed JSON response, or null for an allowed 404.
  */
-export async function publishStaleGate(input) {
-  const summary = JSON.stringify({
-    pass: false,
-    reason: 'base-advanced',
-    currentMain: input.mainSha,
-    head: input.head,
-    requiredAction: 'run pre-merge against the current main, then let the derived gate recompute',
-  })
+export async function githubRequest(input) {
   const fetchImpl = input.fetchImpl ?? fetch
-  const statusResponse = await fetchImpl(`${input.apiUrl}/repos/${input.repository}/statuses/${input.head}`, {
-    method: 'POST',
-    headers: headers(input.token),
-    body: JSON.stringify({
-      state: 'pending',
-      context: REQUIRED_GATE_CONTEXT,
-      description: 'base advanced; recheck required',
-      target_url: input.runUrl,
-    }),
+  const method = input.method ?? 'GET'
+  const response = await fetchImpl(`${input.apiUrl}${input.path}`, {
+    method,
+    headers: headers(input.token, input.body),
+    ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
   })
-  if (!statusResponse.ok) {
-    const detail = await statusResponse.text()
-    throw new Error(`publishing stale ${REQUIRED_GATE_CONTEXT} status failed (${String(statusResponse.status)}): ${detail}`)
+  if (input.allowNotFound === true && response.status === 404) return null
+  if (!response.ok) {
+    const detail = await response.text()
+    throw new Error(`GitHub API ${method} ${input.path} failed (${String(response.status)}): ${detail}`)
   }
-  const legacyResponse = await fetchImpl(
-    `${input.apiUrl}/repos/${input.repository}/commits/${input.head}/check-runs?check_name=${encodeURIComponent(REQUIRED_GATE_CONTEXT)}&filter=all&per_page=100`,
-    { headers: headers(input.token) },
-  )
-  if (!legacyResponse.ok) {
-    const detail = await legacyResponse.text()
-    throw new Error(`listing legacy ${REQUIRED_GATE_CONTEXT} checks failed (${String(legacyResponse.status)}): ${detail}`)
-  }
-  const legacy = await legacyResponse.json()
-  const legacyRuns = Array.isArray(legacy.check_runs) ? legacy.check_runs : []
-  for (const run of legacyRuns) {
-    if (run.conclusion !== 'success') continue
-    const patchResponse = await fetchImpl(`${input.apiUrl}/repos/${input.repository}/check-runs/${String(run.id)}`, {
-      method: 'PATCH',
-      headers: headers(input.token),
-      body: JSON.stringify({
-        status: 'completed',
-        conclusion: 'action_required',
-        details_url: input.runUrl,
-        output: {
-          title: 'base advanced; pre-merge recheck required',
-          summary,
-        },
-      }),
+  if (response.status === 204) return null
+  return response.json()
+}
+
+/**
+ * List every open PR, following pages of 100 until a short page arrives.
+ *
+ * @param {{ token: string, repository: string, apiUrl: string, fetchImpl?: typeof fetch }} input Request context.
+ * @returns {Promise<Array<{ number: number, title?: string, draft: boolean }>>} Open pull requests.
+ */
+export async function listOpenPulls(input) {
+  const pulls = []
+  for (let page = 1; ; page += 1) {
+    const pageItems = await githubRequest({
+      ...input,
+      path: `/repos/${input.repository}/pulls?state=open&per_page=100&page=${String(page)}`,
     })
-    if (!patchResponse.ok) {
-      const detail = await patchResponse.text()
-      throw new Error(`invalidating legacy ${REQUIRED_GATE_CONTEXT} check ${String(run.id)} failed (${String(patchResponse.status)}): ${detail}`)
+    if (!Array.isArray(pageItems)) throw new Error('GitHub API returned a non-array pull request page')
+    pulls.push(...pageItems)
+    if (pageItems.length < 100) return pulls
+  }
+}
+
+/**
+ * Remove and re-add one label on every open, non-draft PR.
+ *
+ * @param {{ token: string, repository: string, apiUrl: string, label: string,
+ *   fetchImpl?: typeof fetch }} input Request context.
+ * @returns {Promise<{ label: string, relabeled: number[], skippedDrafts: number[] }>} PR numbers.
+ */
+export async function relabelOpenPulls({ token, repository, apiUrl, label, fetchImpl }) {
+  const pulls = await listOpenPulls({ token, repository, apiUrl, fetchImpl })
+  const relabeled = []
+  const skippedDrafts = []
+  const entries = []
+  const failures = []
+  for (const pull of pulls) {
+    const title = typeof pull.title === 'string' ? pull.title : ''
+    if (pull.draft === true) {
+      skippedDrafts.push(pull.number)
+      entries.push({ number: pull.number, title, draft: true, action: 'skipped-draft', reason: 'draft PR skipped' })
+      continue
+    }
+    const labelPath = `/repos/${repository}/issues/${String(pull.number)}/labels/${encodeURIComponent(label)}`
+    try {
+      const removed = await githubRequest({ token, apiUrl, fetchImpl, path: labelPath, method: 'DELETE', allowNotFound: true })
+      await githubRequest({
+        token,
+        apiUrl,
+        fetchImpl,
+        path: `/repos/${repository}/issues/${String(pull.number)}/labels`,
+        method: 'POST',
+        body: { labels: [label] },
+      })
+      relabeled.push(pull.number)
+      entries.push({
+        number: pull.number,
+        title,
+        draft: false,
+        action: 'relabeled',
+        reason: `${removed === null ? 'label absent' : 'label removed'}, label re-added`,
+      })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      failures.push(reason)
+      entries.push({ number: pull.number, title, draft: false, action: 'failed', reason })
     }
   }
-  try {
-    const checkResponse = await fetchImpl(`${input.apiUrl}/repos/${input.repository}/check-runs`, {
-      method: 'POST',
-      headers: headers(input.token),
-      body: JSON.stringify({
-        name: GATE_DISPLAY_CHECK,
-        head_sha: input.head,
-        status: 'completed',
-        conclusion: 'action_required',
-        details_url: input.runUrl,
-        output: {
-          title: 'base advanced; pre-merge recheck required',
-          summary,
-        },
-      }),
-    })
-    if (!checkResponse.ok) {
-      const detail = await checkResponse.text()
-      throw new Error(`publishing stale ${GATE_DISPLAY_CHECK} check failed (${String(checkResponse.status)}): ${detail}`)
-    }
-  } catch (error) {
-    process.stderr.write(`base-recheck: display check not published: ${error instanceof Error ? error.message : String(error)}\n`)
+  const outcome = { label, relabeled, skippedDrafts, pulls: entries, failures }
+  if (failures.length > 0) {
+    const error = new Error(failures.join('; '))
+    error.outcome = outcome
+    throw error
   }
+  return outcome
+}
+
+/**
+ * Parse the CLI options.
+ *
+ * @param {string[]} args CLI arguments.
+ * @returns {{ label: string }} Parsed options.
+ */
+export function parseBaseRecheckOptions(args) {
+  const { values } = parseArgs({
+    args,
+    allowPositionals: false,
+    options: {
+      label: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    strict: true,
+  })
+  if (values.help) return { label: '' }
+  if (values.label === undefined || values.label.trim() === '') throw new Error('missing required --label <name>')
+  return { label: values.label.trim() }
 }
 
 function requiredEnv(name) {
@@ -156,49 +152,61 @@ function requiredEnv(name) {
   return value
 }
 
+/**
+ * Render the bounded base-recheck log line: counts plus the first five PRs.
+ *
+ * @param {{label: string, pulls?: object[], relabeled?: number[], skippedDrafts?: number[]}} outcome Relabel outcome.
+ * @returns {string} One-line log summary.
+ */
+function arrayLength(value) {
+  return Array.isArray(value) ? value.length : 0
+}
+
+function pullPreview(entries) {
+  const preview = entries.slice(0, 5).map((entry) => `#${String(entry.number)} ${entry.title || '(untitled)'} ${String(entry.action)}`)
+  if (preview.length === 0) return ''
+  const more = entries.length > preview.length ? `; ${String(entries.length - preview.length)} more` : ''
+  return `: ${preview.join('; ')}${more}`
+}
+
+export function formatBaseRecheckLog(outcome) {
+  const entries = Array.isArray(outcome?.pulls) ? outcome.pulls : []
+  return `base-recheck: label ${String(outcome?.label ?? '')}; relabeled ${String(arrayLength(outcome?.relabeled))}; `
+    + `skipped ${String(arrayLength(outcome?.skippedDrafts))} draft(s); total ${String(entries.length)} PR(s)${pullPreview(entries)}`
+}
+
+function writeBaseRecheckSummary({ label, outcome, failures = [] }) {
+  const env = process.env
+  writeJobSummary(renderBaseRecheckSummary({
+    label,
+    outcome,
+    failures,
+    event: env.EVENT_NAME ?? env.GITHUB_EVENT_NAME ?? 'local',
+    base: env.BASE_SHA ?? null,
+    head: env.HEAD_SHA ?? env.GITHUB_SHA ?? null,
+  }), { environment: env })
+}
+
 const invoked = process.argv[1]
 if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  let label = ''
   try {
-    const token = requiredEnv('GH_TOKEN')
-    const repository = requiredEnv('GITHUB_REPOSITORY')
-    const apiUrl = process.env.GITHUB_API_URL ?? 'https://api.github.com'
-    const runUrl = process.env.RUN_URL ?? ''
-    const mainSha = (await github({
-      token,
-      apiUrl,
-      path: `/repos/${repository}/git/ref/heads/main`,
-    })).object.sha
-    const pulls = await github({
-      token,
-      apiUrl,
-      path: `/repos/${repository}/pulls?state=open&per_page=100`,
-    })
-    let invalidated = 0
-    for (const pull of pulls) {
-      const statuses = (await github({
-        token,
-        apiUrl,
-        path: `/repos/${repository}/commits/${pull.head.sha}/status`,
-      })).statuses ?? []
-      const checks = (await github({
-        token,
-        apiUrl,
-        path: `/repos/${repository}/commits/${pull.head.sha}/check-runs?per_page=100`,
-      })).check_runs
-      if (!shouldInvalidateGate({ draft: pull.draft, statuses, checkRuns: checks }, GATE_CONTEXTS)) continue
-      await publishStaleGate({
-        token,
-        repository,
-        apiUrl,
-        head: pull.head.sha,
-        mainSha,
-        runUrl,
-      })
-      invalidated += 1
+    const options = parseBaseRecheckOptions(process.argv.slice(2))
+    label = options.label
+    if (label !== '') {
+      const token = requiredEnv('GH_TOKEN')
+      const repository = requiredEnv('GITHUB_REPOSITORY')
+      const apiUrl = process.env.GITHUB_API_URL ?? 'https://api.github.com'
+      const outcome = await relabelOpenPulls({ token, repository, apiUrl, label })
+      process.stdout.write(`${formatBaseRecheckLog(outcome)}\n`)
+      writeBaseRecheckSummary({ label, outcome })
     }
-    process.stdout.write(`${JSON.stringify({ mainSha, contexts: GATE_CONTEXTS, invalidated })}\n`)
   } catch (error) {
-    process.stderr.write(`base-recheck: ${error instanceof Error ? error.message : String(error)}\n`)
+    const message = error instanceof Error ? error.message : String(error)
+    const outcome = error?.outcome ?? null
+    const failures = outcome === null ? [message] : []
+    if (label !== '') writeBaseRecheckSummary({ label, outcome, failures })
+    process.stderr.write(`base-recheck: ${message}\n`)
     process.exitCode = 1
   }
 }

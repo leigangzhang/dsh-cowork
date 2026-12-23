@@ -15,33 +15,36 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Invalidates a previous derived-gate success after main advances. | `base-recheck.yml` job `base-recheck` |
-| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths for the smallest hosted lane. | `ci.yml` job `classify`, `heavy.yml` job `heavy-gate`, `pre-merge.yml` job `pre-merge-test` |
+| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Removes and re-adds one label on every open non-draft PR after main advances. | `ci.yml` job `base-recheck` |
+| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths and decides the heavy scope outputs. | `ci.yml` job `scope` |
 | [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
-| [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `code-health` |
+| [ci/fallow-health.mjs](ci/fallow-health.mjs) | Concise `fallow:health` log plus full Markdown report in `GITHUB_STEP_SUMMARY`. | `npm run fallow:health` |
+| [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `unit` (code-health step) |
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
 | [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |
-| [ci/github-response.mjs](ci/github-response.mjs) | GitHub API response helpers for trusted CI publishers. | imported by heavy and derived-gate publishers |
-| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Shared identity between the heavy publisher and the derived gate. | imported by publisher and gate scripts; `heavy.yml` job `heavy-gate` |
+| [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI scripts. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
+| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy command table and same-merge-commit unit coverage reuse identity. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs), [heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs), and guard tests |
+| [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Verifies the runner Node version, sets npm cache, git default branch, and command ledger. | `ci.yml` job `heavy` |
+| [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses the same-run unit coverage by merge-commit identity or asks for the local unit lane. | `ci.yml` job `heavy` |
+| [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors the machine-local visual baselines into the heavy checkout. | `ci.yml` job `heavy` |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
-| [ci/pr-metadata.mjs](ci/pr-metadata.mjs) | Validates PR title and description structure. | imported by [publish-gate.mjs](ci/publish-gate.mjs) |
-| [ci/publish-gate.mjs](ci/publish-gate.mjs) | Publishes the derived `gate-artifact` commit status. | `gate-artifact-v2.yml` job `policy-gate`; imported by base-recheck, heavy publishers, and verdict-marker |
-| [ci/publish-heavy-comment.mjs](ci/publish-heavy-comment.mjs) | Publishes the idempotent heavy summary and coverage-gap comments. | `heavy-comment.yml` job `publish` |
-| [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Publishes the head-bound `heavy-gate` result. | `heavy.yml` job `heavy-gate` |
+| [ci/job-summary.mjs](ci/job-summary.mjs) | Shared job-summary format and 1 MiB writer. | imported by CI scripts |
+| [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes the head-bound `heavy-result.json` artifact. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
-| [ci/publish-pre-merge.mjs](ci/publish-pre-merge.mjs) | Publishes the trusted `pre-merge` check run. | `pre-merge.yml` job `publish` |
-| [ci/resolve-heavy-pr.mjs](ci/resolve-heavy-pr.mjs) | Resolves the open PR and tested head for a completed heavy run. | `heavy-comment.yml` job `publish` |
-| [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates that a GitHub review carries a marker for the reviewed commit. | imported by [publish-gate.mjs](ci/publish-gate.mjs) and [verdict-marker.mjs](review/verdict-marker.mjs) |
+| [ci/require-heavy-nightly.mjs](ci/require-heavy-nightly.mjs) | Requires a successful Heavy Nightly run on the release head. | `release.yml` job `publish` |
+| [ci/require-jobs.mjs](ci/require-jobs.mjs) | Applies the pr-gate need rule: success, or a skip scope declared. | `ci.yml` job `pr-gate` |
+| [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates a review-verdict marker for the reviewed commit. | imported by [verdict-marker.mjs](review/verdict-marker.mjs) |
 
 ## Dev utilities
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes one stage closeout record from gate ledgers and `session:cost`. | `npm run closeout:record` |
-| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands through a machine-wide lock file. | wraps heavy npm scripts such as `test:browser`, `test:e2e`, and `test:mutation`; referenced as a gate input by [graph.mjs](../tools/gates/graph.mjs) |
-| [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs the repository's local git hooks in the current worktree. | `npm run hooks:install` |
+| [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes a stage closeout record from gate ledgers and `session:cost`. | `npm run closeout:record` |
+| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands with a machine-wide lock. | wraps heavy npm scripts (`test:browser`, `test:e2e`, `test:mutation`); gate input in [graph.mjs](../tools/gates/graph.mjs) |
+| [dev/heavy-runner-action-cache.mjs](dev/heavy-runner-action-cache.mjs) | Prefills/checks the heavy runner's action archive cache. | manual runner maintenance; `--check` |
+| [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs local git hooks in the current worktree. | `npm run hooks:install` |
 | [dev/plugin-profile.sh](dev/plugin-profile.sh) | Manages the local plugin profile: status, install, uninstall, hot | `npm run plugin:status`, `plugin:install`, `plugin:uninstall`, `plugin:hot` |
-| [dev/session-cost.mjs](dev/session-cost.mjs) | Reports token, step, and context pressure for a team or session list. | `npm run session:cost`; imported by [closeout-verify.mjs](../tools/closeout-verify.mjs) and [closeout-record.mjs](dev/closeout-record.mjs) |
+| [dev/session-cost.mjs](dev/session-cost.mjs) | Reports token, step, and context pressure for teams/sessions. | `npm run session:cost`; imported by [closeout-verify.mjs](../tools/closeout-verify.mjs) and [closeout-record.mjs](dev/closeout-record.mjs) |
 
 ## Evidence lanes
 
@@ -102,5 +105,5 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 |---|---|---|
 | [release/pack-check.mjs](release/pack-check.mjs) | Validates the publish artifact without writing a tarball. | `npm run pack:check` |
 | [review/change-scope.mjs](review/change-scope.mjs) | Reports committed, staged, unstaged, and untracked paths for a review. | `npm run change-scope`; imported by [gate-artifact.mjs](review/gate-artifact.mjs), [verdict-marker.mjs](review/verdict-marker.mjs), [runner.mjs](../tools/gates/runner.mjs), and [coverage-gaps.mjs](../tools/coverage-gaps.mjs) |
-| [review/gate-artifact.mjs](review/gate-artifact.mjs) | Binds a verification or review to one artifact identity. | `npm run gate-artifact`; `ci.yml` job `pr-gate`, `heavy.yml` job `heavy-gate` |
+| [review/gate-artifact.mjs](review/gate-artifact.mjs) | Binds a verification or review to one artifact identity. | `npm run gate-artifact`; `ci.yml` job `heavy`; imported by gate runner and coverage-gaps |
 | [review/verdict-marker.mjs](review/verdict-marker.mjs) | Generates the v2 review-verdict marker for a review body. | `npm run review:marker` |

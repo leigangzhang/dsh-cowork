@@ -15,6 +15,10 @@
  * the caller already inherited `DSH_HEAVY_LOCK_HELD=1` the run does not take it
  * again, and the ledger records how long the lock queue cost.
  *
+ * When the run environment sets `GITHUB_STEP_SUMMARY`, a finished run also
+ * appends one Markdown table of its gates to that file: gate, result, duration,
+ * and whether the result was reused. Without the variable no summary is written.
+ *
  * The ledger is `.dsh-cowork/gates/<runId>.json`; PLAN-V0.4 §4.2 owns its
  * fields. A record run also keeps intermediate recorder inputs under
  * `.dsh-cowork/gates/<runId>/`, and the gate that declares
@@ -36,9 +40,9 @@
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectChangeScope } from '../../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
@@ -47,6 +51,7 @@ import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
 import { defaultFailFast } from './graph.mjs'
+import { readJobFragments, renderGatesSummary, renderStaticSummary, renderUnitFragments, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
 import {
   budgetReportPath,
   createReuseContext,
@@ -66,6 +71,8 @@ const FORMAT_VERSION = 1
 const DEFAULT_MAX_GATES = 6
 const DEFAULT_LOCK_WAIT_SECONDS = 3600
 const KILL_GRACE_MS = 500
+/** Per-gate memory cap before child output spills to a run log file. */
+const DEFAULT_GATE_OUTPUT_LIMIT_BYTES = 1024 * 1024
 /** States a gate never leaves. */
 const TERMINAL = new Set(['passed', 'failed', 'skipped', 'not-selected', 'reused'])
 
@@ -386,11 +393,13 @@ function killGroup(pid, signal) {
  * @param {string[]} [options.skip] Gate ids the user skipped.
  * @param {string[]} [options.argv] Invocation recorded in the ledger.
  * @param {string} [options.runId] Run id (default: generated).
- * @param {object} [options.env] Environment for gate processes (default: `process.env`).
+ * @param {object} [options.env] Environment for gate processes; its
+ *   `GITHUB_STEP_SUMMARY` selects the file that receives the gate summary table
+ *   (default: `process.env`).
  * @param {string} [options.ledgerDir] Ledger directory (default: `<cwd>/.dsh-cowork/gates`).
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
  * @param {number} [options.killGraceMs] Time between SIGTERM and SIGKILL.
- * @param {import('node:child_process').StdioOptions} [options.stdio] Gate stdio.
+ * @param {number} [options.gateOutputLimitBytes] Memory cap before a gate's output spills to a log file.
  * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
  *   rows in aggregate order after each run (the heavy workflow's publisher input).
  * @param {boolean} [options.reuse] Reuse passing channel results; defaults to on
@@ -430,6 +439,9 @@ function prepareRun(options) {
   const ctx = {
     ...run,
     graph, mode, modeGateIds, selection, identity, startedMs,
+    summaryDir: typeof run.env.DSH_SUMMARY_DIR === 'string' && run.env.DSH_SUMMARY_DIR !== ''
+      ? run.env.DSH_SUMMARY_DIR
+      : join(run.ledgerDir, run.runId, 'summary'),
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
@@ -446,6 +458,7 @@ function prepareRun(options) {
     lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 },
     stopReason: null,
     commandResults: new Map(),
+    commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
   }
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
@@ -461,7 +474,7 @@ function resolveRunOptions(options, mode) {
     ...schedule,
     env: options.env ?? process.env,
     log: options.log ?? (() => {}),
-    stdio: options.stdio ?? 'inherit',
+    gateOutputLimitBytes: options.gateOutputLimitBytes ?? DEFAULT_GATE_OUTPUT_LIMIT_BYTES,
     runId: options.runId ?? createRunId(),
     ledgerDir: options.ledgerDir ?? join(schedule.cwd, ...LEDGER_HOME),
     lockWaitSeconds: options.lockWaitSeconds ?? DEFAULT_LOCK_WAIT_SECONDS,
@@ -514,6 +527,7 @@ function initialRecords(modeGateIds) {
     id,
     state: 'pending',
     exitCode: null,
+    signal: null,
     startedAt: null,
     finishedAt: null,
     durationMs: null,
@@ -770,9 +784,78 @@ function tryReuseGate(ctx, gate) {
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
   ctx.gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
   ctx.commandResults.set(gate.id, 0)
+  ctx.commandSignals.set(gate.id, null)
   writeCommandResults(ctx)
   ctx.log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
   return true
+}
+
+/**
+ * Buffer one gate attempt's stdout/stderr, spilling to a log file past the cap.
+ * The first limit bytes stay in memory for the printed block; every byte also
+ * lands in the log file once the cap is crossed.
+ */
+function createGateCapture(limitBytes, logPath) {
+  const chunks = []
+  let previewBytes = 0
+  let totalBytes = 0
+  let initialized = false
+  const append = (chunk) => {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    if (!initialized) {
+      mkdirSync(dirname(logPath), { recursive: true })
+      initialized = true
+    }
+    totalBytes += buffer.length
+    appendFileSync(logPath, buffer)
+    if (previewBytes >= limitBytes) return
+    const remaining = limitBytes - previewBytes
+    if (buffer.length <= remaining) {
+      chunks.push(buffer)
+      previewBytes += buffer.length
+      return
+    }
+    chunks.push(buffer.subarray(0, remaining))
+    previewBytes += remaining
+  }
+  return {
+    append,
+    finish: () => ({
+      text: Buffer.concat(chunks).toString('utf8'),
+      totalBytes,
+      spilled: totalBytes > previewBytes,
+    }),
+  }
+}
+
+function displayLogPath(ctx, logPath) {
+  const rel = relative(ctx.cwd, logPath)
+  return rel.startsWith('..') ? logPath : rel
+}
+
+function splitOutputLines(text) {
+  if (text === '') return []
+  const body = text.endsWith('\n') ? text.slice(0, -1) : text
+  return body.split(/\r?\n/u)
+}
+
+/** Print one complete gate block, grouped in Actions and expanded on failure. */
+function flushGateOutput(ctx, entry, footer, failed) {
+  const { text, totalBytes, spilled } = entry.capture.finish()
+  const actions = ctx.env.GITHUB_ACTIONS === 'true'
+  const lines = []
+  if (actions) lines.push(`::group::${entry.gate.id}`)
+  else lines.push(`START ${entry.gate.id}`)
+  lines.push(...splitOutputLines(text))
+  if (spilled) {
+    lines.push(`[output truncated after ${String(ctx.gateOutputLimitBytes)} of ${String(totalBytes)} bytes; full log: ${displayLogPath(ctx, entry.logPath)}]`)
+  }
+  lines.push(footer)
+  if (actions) {
+    lines.push('::endgroup::')
+    if (failed) lines.push(footer)
+  }
+  for (const line of lines) ctx.log(line)
 }
 
 /** Start one gate process, record its queue time, and enqueue its settle promise. */
@@ -785,29 +868,38 @@ function startGate(ctx, gate) {
   record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
   const args = gate.args.map((arg) => arg.replaceAll('{base}', ctx.base).replaceAll('{runId}', ctx.runId))
   const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
-  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId }
+  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
+  delete childEnv.GITHUB_STEP_SUMMARY
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
   if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
     record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
     record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
   }
-  const child = spawn(gate.command, args, { cwd: ctx.cwd, env: childEnv, detached: true, stdio: ctx.stdio })
-  const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined }
+  const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
+  const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath)
+  const child = spawn(gate.command, args, {
+    cwd: ctx.cwd,
+    env: childEnv,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout.on('data', capture.append)
+  child.stderr.on('data', capture.append)
+  const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined, capture, logPath }
   entry.settled = new Promise((resolveExit) => {
-    child.once('exit', (code, signal) => {
+    child.once('close', (code, signal) => {
       if (entry.result !== undefined) return
-      entry.result = { code: code ?? 1, signal }
+      entry.result = { code, signal }
       resolveExit()
     })
     child.once('error', (error) => {
       if (entry.result !== undefined) return
-      entry.result = { code: 1, error: error.message }
+      entry.result = { code: 1, signal: null, error: error.message }
       resolveExit()
     })
   })
   ctx.running.set(gate.id, entry)
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
-  ctx.log(`START ${gate.id}`)
 }
 
 /** Terminate the running group (and the failed gate) for fail-fast. */
@@ -828,15 +920,25 @@ async function killForFailFast(ctx, failedEntry) {
  * Finish one settled gate: record its command, handle reuse re-keying, retries,
  * and fail-fast, then update the record and possibly the pending list.
  */
-function completeGate(ctx, entry) {
-  ctx.running.delete(entry.gate.id)
-  const record = ctx.records.get(entry.gate.id)
+function exitCodeOf(result) {
+  return Number.isInteger(result.code) ? result.code : 1
+}
+
+function failureDetail(result) {
+  if (result.error !== undefined) return result.error
+  if (result.signal !== null && result.signal !== undefined) return `signal ${result.signal}`
+  return `exit=${String(result.code)}`
+}
+
+function recordGateCommand(ctx, entry, record) {
   record.exitCode = entry.result.code
+  record.signal = entry.result.signal ?? null
   record.finishedAt = nowIso()
   record.durationMs = Date.now() - entry.startedAtMs
   record.command = {
     command: entry.commandLine,
     exitCode: entry.result.code,
+    signal: entry.result.signal ?? null,
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
   }
@@ -844,38 +946,60 @@ function completeGate(ctx, entry) {
     id: entry.gate.id,
     command: entry.commandLine,
     exitCode: entry.result.code,
+    signal: entry.result.signal ?? null,
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
   })
   recordBuildArtifact(ctx, entry, record)
   if (!entry.interrupted) {
-    ctx.commandResults.set(entry.gate.id, entry.result.code)
+    ctx.commandResults.set(entry.gate.id, exitCodeOf(entry.result))
+    ctx.commandSignals.set(entry.gate.id, entry.result.signal ?? null)
     writeCommandResults(ctx)
   }
-  if (entry.interrupted) {
-    record.state = 'skipped'
-    record.skipReason = 'fail-fast'
-    ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
-    return
-  }
-  if (entry.result.code === 0) {
-    record.state = 'passed'
-    ctx.log(`PASS ${entry.gate.id} ${String(record.durationMs)}ms`)
-    return
-  }
-  if (record.attempts <= entry.gate.retries) {
-    Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null })
-    ctx.pending.push(entry.gate)
-    ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
-    return
-  }
+}
+
+function skipInterruptedGate(ctx, entry, record) {
+  record.state = 'skipped'
+  record.skipReason = 'fail-fast'
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (interrupted)`, true)
+  ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
+}
+
+function retryGate(ctx, entry, record) {
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
+  Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
+  ctx.pending.push(entry.gate)
+  ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
+}
+
+function failGate(ctx, entry, record) {
   record.state = 'failed'
   if (entry.result.error !== undefined) record.skipReason = entry.result.error
-  ctx.log(`FAIL ${entry.gate.id} exit=${String(entry.result.code)}`)
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)})`, true)
   if (!entry.gate.allowFailure && ctx.failFast) {
     ctx.stopReason = 'fail-fast'
     void killForFailFast(ctx, entry)
   }
+}
+
+function completeGate(ctx, entry) {
+  ctx.running.delete(entry.gate.id)
+  const record = ctx.records.get(entry.gate.id)
+  recordGateCommand(ctx, entry, record)
+  if (entry.interrupted) {
+    skipInterruptedGate(ctx, entry, record)
+    return
+  }
+  if (entry.result.code === 0) {
+    record.state = 'passed'
+    flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
+    return
+  }
+  if (record.attempts <= entry.gate.retries) {
+    retryGate(ctx, entry, record)
+    return
+  }
+  failGate(ctx, entry, record)
 }
 
 /**
@@ -896,8 +1020,96 @@ function writeCommandResults(ctx) {
   mkdirSync(dirname(ctx.commandsPath), { recursive: true })
   const rows = ctx.modeGateIds
     .filter((id) => ctx.commandResults.has(id))
-    .map((id) => JSON.stringify({ name: id, exitCode: ctx.commandResults.get(id) }))
+    .map((id) => JSON.stringify({
+      name: id,
+      exitCode: ctx.commandResults.get(id),
+      signal: ctx.commandSignals.get(id) ?? null,
+    }))
   writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
+}
+
+/** Summary title for each aggregate; CI job display names match their mode. */
+const MODE_TITLES = Object.freeze({
+  static: 'Run static checks',
+  unit: 'Run unit tests with coverage',
+  heavy: 'Run host checks on the heavy runner',
+  quick: 'Quick aggregate',
+  pr: 'PR aggregate',
+  record: 'Record aggregate',
+  nightly: 'Heavy Nightly',
+  live: 'Live evaluation',
+})
+
+function readInvariantDelta(ledgerDir, runId) {
+  const path = join(ledgerDir, runId, 'invariant-delta.json')
+  if (!existsSync(path)) return null
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Format a run's gates as its GitHub job summary using the shared summary module.
+ *
+ * @param {object} ledger Run ledger.
+ * @param {{title?: string, invariantDelta?: object|null, event?: string}} [options] Summary options.
+ * @returns {string} Summary Markdown.
+ */
+export function formatJobSummary(ledger, options = {}) {
+  const event = options.event ?? 'local'
+  if (ledger.mode === 'static') {
+    return renderStaticSummary({ ledger, invariantDelta: options.invariantDelta ?? null, event })
+  }
+  return renderGatesSummary({
+    ledger,
+    title: options.title ?? MODE_TITLES[ledger.mode] ?? `Gates (${String(ledger.mode)})`,
+    event,
+  })
+}
+
+/**
+ * Append the job summary when Actions provided `GITHUB_STEP_SUMMARY`.
+ *
+ * `unit` and `heavy` have dedicated producers (test coverage and the heavy
+ * publisher) that include more than the gate table, so the runner leaves those
+ * summaries to them. A write failure is logged instead of replacing the gate
+ * verdict with a runner error.
+ *
+ * @param {object} ctx Scheduler context.
+ * @param {object} ledger Run ledger.
+ * @returns {void}
+ */
+function unitSummaryForRun(ctx) {
+  const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
+  return renderUnitFragments(fragments, {
+    environment: {
+      ...ctx.env,
+      BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
+      HEAD_SHA: ctx.env.HEAD_SHA ?? ctx.identity.headSha,
+    },
+  })
+}
+
+function formatRunSummary(ctx, ledger) {
+  if (ctx.mode === 'unit') return unitSummaryForRun(ctx)
+  const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
+  return formatJobSummary(ledger, {
+    invariantDelta,
+    event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
+  })
+}
+
+function writeJobSummaryForRun(ctx, ledger) {
+  if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+  const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
+  if (typeof summaryPath !== 'string' || summaryPath === '') return
+  try {
+    writeJobSummary(formatRunSummary(ctx, ledger), { path: summaryPath })
+  } catch (error) {
+    ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
+  }
 }
 
 /** Build and write the run ledger, then return it with the verdict exit code. */
@@ -913,6 +1125,7 @@ function finalizeRun(ctx) {
       durationMs: record.durationMs,
       queueMs: record.queueMs,
       skipReason: record.skipReason,
+      signal: record.signal ?? null,
       reusedFrom: record.reusedFrom,
       command: record.command,
       reuseKey: record.reuseKey,
@@ -935,6 +1148,7 @@ function finalizeRun(ctx) {
   mkdirSync(ctx.ledgerDir, { recursive: true })
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
   writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
+  writeJobSummaryForRun(ctx, ledger)
   return { ledger, ledgerPath, exitCode: summary.verdict === 'passed' ? 0 : 1 }
 }
 

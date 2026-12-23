@@ -3,10 +3,11 @@
  * Validate that a GitHub review carries a review-verdict marker for the exact
  * commit under review.
  *
- * v2 adds the review base and the binary-diff SHA-256. The derived gate uses
- * those fields to prove that a base advance did not silently change the
- * reviewed patch. v1 remains accepted by the legacy review workflow during the
- * rollout so existing open PRs do not lose their recorded verdict.
+ * v2 adds the review base and the binary-diff SHA-256, so a recorded review
+ * names the reviewed patch. CI does not consume the marker: `review:marker`
+ * uses the parser to round-trip its local output, and the marker is a local
+ * review record rather than a gate input. v1 remains parseable for older
+ * review bodies.
  *
  * Marker recognition is strict: a comment counts only when every
  * whitespace-separated token after the version is `name=value` with no
@@ -14,7 +15,7 @@
  * therefore not a marker, while a real marker that drifted from the schema
  * fails with a named error instead of the generic no-marker message:
  * `unknown marker field: <name>` or `malformed marker field: <name>`.
- * `findPassingReview` in `publish-gate.mjs` reuses that text as the gate reason.
+ * `verdict-marker.mjs` reuses the same parser for its local round-trip check.
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

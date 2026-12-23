@@ -163,3 +163,7 @@ function stepRun(source, name) {
   }
   return run.join('\n')
 }
+
+test('the nightly unit coverage step does not write a unit job summary', () => {
+  assert.match(workflow, /- name: Run unit coverage for the layered merge\n        env:\n          DSH_JOB_SUMMARY_EXTERNAL: "1"\n        run: npm run test:coverage/)
+})

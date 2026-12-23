@@ -17,7 +17,8 @@
       "patterns": [
         "AGENTS.md",
         "src/AGENTS.md",
-        "tests/AGENTS.md"
+        "tests/AGENTS.md",
+        ".github/AGENTS.md"
       ]
     },
     {

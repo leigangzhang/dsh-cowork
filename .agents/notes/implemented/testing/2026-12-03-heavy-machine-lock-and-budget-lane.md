@@ -12,7 +12,7 @@ V0.4 的重负载命令共用一台 Mac：heavy 聚合、分层覆盖率、brows
 
 - [scripts/dev/heavy-lock.mjs](../../../../scripts/dev/heavy-lock.mjs) 是唯一的机器锁：固定路径 `/tmp/dsh-cowork-heavy.lock`（`DSH_HEAVY_LOCK` 可覆盖），锁文件写 `pid`、`startedAt`、`token` 与 `command`；持有者不存在时接管，malformed 锁超过 1 秒宽限后接管；子进程继承 `DSH_HEAVY_LOCK_HELD=1`，嵌套包装直接执行，避免自锁；退出码和 SIGINT/SIGTERM/SIGHUP 透传，退出前释放锁。
 - [package.json](../../../../package.json) 的 `test:browser`、`test:coverage:layered`、`test:e2e`、`test:e2e:live`、`test:e2e:bash`、`test:budget`、`verify:negative`、`reproduce`、`transcripts:check`、`evidence:record` 都经 `node scripts/dev/heavy-lock.mjs -- <command>` 运行。`evidence:record` 现在是 heavy 锁包装的 `gates -- record`，不再直接调 `verification-report.mjs --record`。
-- [.github/workflows/heavy.yml](../../../../.github/workflows/heavy.yml) 的 `workflow_run` 自动路径增加 `vars.HEAVY_AUTO != 'false'`；手动 dispatch 与 `heavy` label 路径不变。这样 R1 之后可以在保留 Heavy 的同时关闭自动触发。
+- `.github/workflows/heavy.yml` 的 `workflow_run` 自动路径增加 `vars.HEAVY_AUTO != 'false'`；手动 dispatch 与 `heavy` label 路径不变。这样 R1 之后可以在保留 Heavy 的同时关闭自动触发。
 - [scripts/evidence/budget.mjs](../../../../scripts/evidence/budget.mjs) 的正常测量先做负载预检：`BUDGET_MAX_LOAD` 默认 0.7，超过时最长等待 180 秒、每 15 秒复查一次；负载降到阈值以下才开始测量，超时以退出码 3 打印 `BLOCKED-ENV`，不启动宿主、不写结果行。`BUDGET_LOADAVG` 与 `BUDGET_LOAD_WAIT_MS` 只供确定性测试使用，后者只允许 0–180000。
 - `--fault <id>` 跳过负载预检，直接运行故障夹具，并且只测量被故障的指标（`panel-api-latency` 或 `tool-schema-bytes`），不为一次故障启动无关宿主。故障结论与负载无关；负载只影响正常测量的 p95。
 - `startDshHost` 失败时，脚本化模型与 metric 临时目录立即进入清理范围；这是 W1 挂起的修复。KI-89 的空 `BUDGET_LOAD_WAIT_MS` 按未设置处理（空串或空白不再抛错），由 E6 一并落地。

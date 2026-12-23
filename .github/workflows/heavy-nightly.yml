@@ -41,7 +41,7 @@ jobs:
       npm_config_registry: https://registry.npmjs.org
     steps:
       - name: Checkout main
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
@@ -75,6 +75,8 @@ jobs:
       # has no CI run to download, so it produces `coverage/unit.lcov` here and
       # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge rather than a rerun.
       - name: Run unit coverage for the layered merge
+        env:
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
         run: npm run test:coverage
 
       # The nightly aggregate owns the host matrix (PLAN-V0.4 §7 E10): `heavy`

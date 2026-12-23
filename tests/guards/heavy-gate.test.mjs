@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
@@ -22,9 +22,6 @@ import {
 import {
   buildHeavyResult,
   heavyDecision,
-  heavyStatusDescription,
-  HEAVY_DISPLAY_CHECK,
-  HEAVY_GATE_CONTEXT,
   MISSING_COVERAGE_GAPS,
   mergeCommandResults,
   readCommandResults,
@@ -102,7 +99,7 @@ test('heavyDecision rejects a dirty pre-run tree, a mismatched diff, and a non-a
 })
 
 test('heavyDecision names a missing pre-run identity and every missing or failed blocking command', () => {
-  const commands = commandsWith({ typecheck: { exitCode: 1 }, e2e: { exitCode: null } })
+  const commands = commandsWith({ build: { exitCode: 1 }, e2e: { exitCode: null } })
   const decision = heavyDecision({
     artifact: artifact(),
     beforeArtifact: null,
@@ -115,7 +112,7 @@ test('heavyDecision names a missing pre-run identity and every missing or failed
   const reasons = decision.reasons.join('\n')
   assert.match(reasons, /pre-run gate artifact is missing/)
   assert.match(reasons, /does not match HEAD_SHA/)
-  assert.match(reasons, /blocking command typecheck exited 1/)
+  assert.match(reasons, /blocking command build exited 1/)
   assert.match(reasons, /blocking command e2e has no exit code/)
   assert.doesNotMatch(reasons, /e2e-bash/)
 })
@@ -125,18 +122,24 @@ test('command results reject duplicate and unknown names and preserve missing ex
   try {
     const path = join(project, 'commands.jsonl')
     writeFileSync(path, [
-      '{"name":"typecheck","exitCode":0}',
-      '{"name":"build","exitCode":2}',
+      '{"name":"e2e","exitCode":0}',
+      '{"name":"build","exitCode":2,"signal":"SIGTERM"}',
       '',
     ].join('\n'))
     const exits = readCommandResults(path)
-    assert.deepEqual([...exits.entries()], [['typecheck', 0], ['build', 2]])
+    assert.deepEqual([...exits.entries()], [
+      ['e2e', { exitCode: 0, signal: null }],
+      ['build', { exitCode: 2, signal: 'SIGTERM' }],
+    ])
     const merged = mergeCommandResults(exits)
-    assert.equal(merged.find((command) => command.name === 'typecheck').exitCode, 0)
+    assert.equal(merged.find((command) => command.name === 'e2e').exitCode, 0)
+    assert.equal(merged.find((command) => command.name === 'e2e').signal, null)
     assert.equal(merged.find((command) => command.name === 'build').exitCode, 2)
+    assert.equal(merged.find((command) => command.name === 'build').signal, 'SIGTERM')
     assert.equal(merged.find((command) => command.name === 'host-smoke').exitCode, null)
+    assert.equal(merged.find((command) => command.name === 'host-smoke').signal, null)
 
-    writeFileSync(path, '{"name":"typecheck","exitCode":0}\n{"name":"typecheck","exitCode":1}\n')
+    writeFileSync(path, '{"name":"e2e","exitCode":0}\n{"name":"e2e","exitCode":1}\n')
     assert.throws(() => readCommandResults(path), /appears more than once/)
     writeFileSync(path, '{"name":"unknown","exitCode":0}\n')
     assert.throws(() => mergeCommandResults(readCommandResults(path)), /unknown command/)
@@ -146,8 +149,8 @@ test('command results reject duplicate and unknown names and preserve missing ex
   }
 })
 
-test('buildHeavyResult records the result identity and every command exit', () => {
-  const commands = commandsWith({ 'e2e-bash': { exitCode: 1 } })
+test('buildHeavyResult records the result identity and every command exit and signal', () => {
+  const commands = commandsWith({ 'e2e-bash': { exitCode: 1, signal: 'SIGTERM' } })
   const decision = { pass: true, reasons: [] }
   const coverageGaps = { available: true, text: 'changed uncovered lines:\n  none', truncated: false }
   const unitCoverage = { source: 'ci-run', runId: '12345', reason: 'CI unit coverage identity matches this heavy job' }
@@ -169,6 +172,8 @@ test('buildHeavyResult records the result identity and every command exit', () =
   assert.equal(result.result, 'pass')
   assert.equal(result.commands.length, HEAVY_COMMANDS.length)
   assert.equal(result.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
+  assert.equal(result.commands.find((command) => command.name === 'e2e-bash').signal, 'SIGTERM')
+  assert.equal(result.commands.find((command) => command.name === 'build').signal, null)
   assert.equal(result.commands.find((command) => command.name === 'e2e-bash').blocking, false)
   assert.deepEqual(result.coverageGaps, coverageGaps)
   assert.deepEqual(result.unitCoverage, unitCoverage)
@@ -232,15 +237,8 @@ test('writeHeavyResult writes one stable JSON artifact', () => {
   }
 })
 
-test('heavyStatusDescription names the heavy verdict and stays within 140 characters', () => {
-  assert.equal(heavyStatusDescription({ pass: true, reasons: [] }), 'heavy: passed')
-  const blocked = heavyStatusDescription({ pass: false, reasons: ['x'.repeat(200)] })
-  assert.match(blocked, /^blocked: /)
-  assert.equal(blocked.length, 140)
-})
-
 test('the heavy contract derives from the graph and keeps the plan-named gate ids', () => {
-  assert.deepEqual(HEAVY_GATE_IDS, ['typecheck', 'build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'visual', 'layered', 'mutation', 'coverage-gaps', 'e2e-bash'])
+  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'visual', 'layered', 'mutation', 'coverage-gaps', 'e2e-bash'])
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...HEAVY_GATE_IDS])
   for (const command of HEAVY_COMMANDS) {
     const gate = GATES.find((entry) => entry.id === command.name)
@@ -250,31 +248,25 @@ test('the heavy contract derives from the graph and keeps the plan-named gate id
   }
 })
 
-test('the heavy workflow runs one aggregate and publishes from trusted main', () => {
-  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/heavy.yml'), 'utf8')
-  assert.match(workflow, /workflow_dispatch:/)
-  assert.match(workflow, /workflow_run:/)
-  assert.match(workflow, /pull_request_target:/)
-  assert.match(workflow, /group: heavy-\$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
-  assert.match(workflow, /statuses: write/)
-  assert.match(workflow, /checks: write/)
-  assert.match(workflow, /actions: read/)
-  assert.match(workflow, /HEAVY_BEFORE_ARTIFACT/)
-  assert.match(workflow, /HEAVY_RESULT_PATH/)
-  assert.match(workflow, /npm run gates -- heavy\n\s+--base "\$\{\{ steps\.base\.outputs\.sha \}\}"/)
-  assert.match(workflow, /--commands-file "\$RUNNER_TEMP\/heavy-commands\.jsonl"/)
-  assert.match(workflow, /DSH_COVERAGE_MERGE_ONLY: "1"/)
-  assert.match(workflow, /node "\$RUNNER_TEMP\/heavy-trusted\/scripts\/ci\/publish-heavy\.mjs"/)
-  assert.match(workflow, /if: \$\{\{ always\(\) && steps\.scope\.outputs\.run_full == 'true' \}\}/)
+test('the CI heavy job runs one aggregate and writes its result artifact', () => {
+  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+  const heavy = workflow.slice(workflow.indexOf('\n  heavy:\n'))
+  assert.match(heavy, /^    runs-on: \[self-hosted, heavy\]$/m)
+  assert.match(heavy, /HEAVY_BEFORE_ARTIFACT/)
+  assert.match(heavy, /HEAVY_RESULT_PATH/)
+  assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
+  assert.match(heavy, /DSH_COVERAGE_MERGE_ONLY: "1"/)
+  assert.match(heavy, /run: node scripts\/ci\/publish-heavy\.mjs/)
+  assert.match(heavy, /^        if: always\(\)$/m)
   // No per-lane commands survive; only the required local unit fallback does.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
-  assert.match(workflow, /if: steps\.scope\.outputs\.run_full == 'true' && steps\.unit\.outputs\.reuse != 'true'\n        run: npm run test:coverage$/mu)
+  assert.match(heavy, /if: steps\.unit\.outputs\.reuse == 'false'\n        env:\n          DSH_JOB_SUMMARY_EXTERNAL: "1"\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
 })
 
 test('the CI unit artifact is reused only for the same head, base, diff, and clean worktree', () => {
   const artifact = { resolved: { headSha: head, baseSha: base }, diff: { sha256: diff } }
   const ledger = {
-    mode: 'ci-unit',
+    mode: 'unit',
     identity: { headSha: head, baseSha: base, diffSha256: diff, porcelain: [] },
     gates: [{ id: 'unit-coverage', state: 'passed' }],
   }
@@ -285,7 +277,8 @@ test('the CI unit artifact is reused only for the same head, base, diff, and cle
   assert.match(problems((value) => { value.identity.diffSha256 = 'f'.repeat(64); return value }), /diff SHA-256 does not match/)
   assert.match(problems((value) => { value.identity.porcelain = ['?? x']; return value }), /dirty worktree/)
   assert.match(problems((value) => { value.gates[0].state = 'skipped'; return value }), /records unit-coverage as skipped/)
-  assert.match(problems((value) => { value.mode = 'heavy'; return value }), /not ci-unit/)
+  assert.match(problems((value) => { value.mode = 'heavy'; return value }), /not unit/)
+  assert.match(problems((value) => { value.mode = 'ci-unit'; return value }), /not unit/)
   assert.match(ciUnitIdentityProblems({ ledger, artifact: null }).join('\n'), /no pre-run gate artifact/)
   assert.match(ciUnitIdentityProblems({ ledger: null, artifact }).join('\n'), /not a JSON object/)
 })
@@ -298,7 +291,7 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
     const ledgerPath = join(project, 'ledger.json')
     writeFileSync(artifactPath, `${JSON.stringify(artifact)}\n`)
     writeFileSync(ledgerPath, `${JSON.stringify({
-      mode: 'ci-unit',
+      mode: 'unit',
       identity: { headSha: head, baseSha: base, diffSha256: diff, porcelain: [] },
       gates: [{ id: 'unit-coverage', state: 'passed' }],
     })}\n`)
@@ -308,12 +301,12 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
     writeFileSync(join(unitDir, 'coverage', 'unit.json'), '{}\n')
     assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }), {
       reuse: true,
-      reason: 'CI unit coverage identity matches this heavy job',
+      reason: 'CI unit coverage identity matches this merge commit',
     })
     const mismatch = checkCiUnitArtifact({ ledgerPath, artifactPath: join(project, 'missing.json'), unitDir })
     assert.equal(mismatch.reuse, false)
     assert.match(mismatch.reason, /not readable JSON/)
-    writeFileSync(ledgerPath, `${JSON.stringify({ mode: 'ci-unit', identity: { headSha: 'f'.repeat(40), baseSha: base, diffSha256: diff, porcelain: [] }, gates: [{ id: 'unit-coverage', state: 'passed' }] })}\n`)
+    writeFileSync(ledgerPath, `${JSON.stringify({ mode: 'unit', identity: { headSha: 'f'.repeat(40), baseSha: base, diffSha256: diff, porcelain: [] }, gates: [{ id: 'unit-coverage', state: 'passed' }] })}\n`)
     assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }).reuse, false)
     rmSync(join(unitDir, 'coverage', 'unit.lcov'), { force: true })
     assert.match(checkCiUnitArtifact({ ledgerPath: ledgerPath.replace('ledger.json', 'no-such.json'), artifactPath, unitDir }).reason, /not readable JSON/)
@@ -375,6 +368,7 @@ async function createPublisherFixture(project) {
   writeFileSync(commandsPath, HEAVY_COMMANDS.map((command) => JSON.stringify({
     name: command.name,
     exitCode: command.name === 'e2e-bash' ? 1 : 0,
+    signal: command.name === 'e2e-bash' ? 'SIGTERM' : null,
   })).join('\n') + '\n')
   const gapReportPath = join(project, 'coverage-gaps.txt')
   writeFileSync(gapReportPath, 'coverage gaps: base fixture head fixture\n\nchanged uncovered lines:\n  none\n')
@@ -385,7 +379,7 @@ async function createPublisherFixture(project) {
     beforePath,
     commandsPath,
     gapReportPath,
-    resultPath: join(project, 'heavy-result.json'),
+    resultPath: join(project, 'heavy-result', 'heavy-result.json'),
   }
 }
 
@@ -457,7 +451,7 @@ function runPublisher(env) {
   })
 }
 
-test('the publisher writes a clean success status and display check for the dispatched head', async () => {
+test('the publisher stages the result, command ledger, and gap report and publishes no status or check', async () => {
   const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-'))
   const requests = []
   let server
@@ -466,33 +460,55 @@ test('the publisher writes a clean success status and display check for the disp
     Object.assign(prFixture, fixture)
     const started = await startServer(makeHandler({ fixture, requests, mainSha: fixture.baseSha }))
     server = started.server
+    const summaryPath = join(project, 'summary.md')
+    const fragmentDir = join(project, 'fragments')
+    mkdirSync(fragmentDir, { recursive: true })
+    writeFileSync(join(fragmentDir, 'unit-coverage.json'), JSON.stringify({
+      job: 'unit',
+      unit: { ok: true, testFiles: 1, jobs: 1, owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] }, modules: [] },
+    }))
     const result = await runPublisher({
       GITHUB_API_URL: started.baseUrl,
       HEAVY_UNIT_COVERAGE_SOURCE: 'ci-run',
       HEAVY_UNIT_COVERAGE_RUN_ID: '424242',
-      HEAVY_UNIT_COVERAGE_REASON: 'CI unit coverage identity matches this heavy job',
+      HEAVY_UNIT_COVERAGE_REASON: 'CI unit coverage identity matches this merge commit',
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_STEP_SUMMARY: summaryPath,
+      DSH_SUMMARY_DIR: fragmentDir,
     })
     assert.equal(result.code, 0, result.stderr)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^## Run host checks on the heavy runner$/mu)
+    assert.match(summary, /^✅ passed — heavy result pass/mu)
+    assert.match(summary, /^\| unit-coverage source \| reused \| - \| .*run 424242 \|$/mu)
+    assert.match(summary, /^\| build \| passed \| .*blocking; exit 0 \|$/mu)
+    assert.match(summary, /^\| coverage-gaps \| passed \| .*observational; exit 0 \|$/mu)
+    assert.match(summary, /^\| heavy-result \| pass \| - \| no blocking reasons \|$/mu)
+    assert.match(summary, /<details><summary>Coverage gaps<\/summary>/u)
+    assert.match(summary, /^### Artifacts$/mu)
+    assert.match(summary, /^- `heavy-result`$/mu)
+    assert.doesNotMatch(summary, /^## Run unit tests with coverage$/mu)
+    assert.doesNotMatch(summary, /^- `unit-coverage`$/mu)
     const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
     assert.equal(body.result, 'pass')
     assert.deepEqual(body.unitCoverage, {
       source: 'ci-run',
       runId: '424242',
-      reason: 'CI unit coverage identity matches this heavy job',
+      reason: 'CI unit coverage identity matches this merge commit',
     })
     assert.equal(body.head, fixture.headSha)
     assert.equal(body.base, fixture.baseSha)
     assert.equal(body.currentMain, fixture.baseSha)
     assert.equal(body.commands.find((command) => command.name === 'e2e-bash').exitCode, 1)
+    assert.equal(body.commands.find((command) => command.name === 'e2e-bash').signal, 'SIGTERM')
+    assert.equal(body.commands.find((command) => command.name === 'build').signal, null)
     assert.equal(body.coverageGaps.available, true)
     assert.match(body.coverageGaps.text, /changed uncovered lines/)
-    const status = requests.find((request) => request.method === 'POST' && request.path.includes('/statuses/'))
-    assert.equal(status.body.context, HEAVY_GATE_CONTEXT)
-    assert.equal(status.body.state, 'success')
-    const check = requests.find((request) => request.method === 'POST' && request.path === '/repos/owner/repo/check-runs')
-    assert.equal(check.body.name, HEAVY_DISPLAY_CHECK)
-    assert.equal(check.body.conclusion, 'success')
-    assert.equal(JSON.parse(check.body.output.summary).result, 'pass')
+    const staged = dirname(fixture.resultPath)
+    assert.equal(readFileSync(join(staged, 'heavy-commands.jsonl'), 'utf8'), readFileSync(fixture.commandsPath, 'utf8'))
+    assert.equal(readFileSync(join(staged, 'coverage-gaps.txt'), 'utf8'), readFileSync(fixture.gapReportPath, 'utf8'))
+    assert.ok(requests.every((request) => request.method === 'GET'), 'the publisher must not write GitHub state')
+    assert.ok(!requests.some((request) => request.path.includes('/statuses/') || request.path.includes('/check-runs')))
   } finally {
     if (server !== undefined) await stopServer(server)
     Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
@@ -500,7 +516,36 @@ test('the publisher writes a clean success status and display check for the disp
   }
 })
 
-test('the publisher writes a failure status for a dirty tree and leaves the workflow exit clean', async () => {
+test('the publisher fails the heavy result and summary when a heavy workflow step failed', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-step-'))
+  const requests = []
+  let server
+  try {
+    const fixture = await createPublisherFixture(project)
+    Object.assign(prFixture, fixture)
+    const started = await startServer(makeHandler({ fixture, requests, mainSha: fixture.baseSha }))
+    server = started.server
+    const summaryPath = join(project, 'summary.md')
+    const result = await runPublisher({
+      GITHUB_API_URL: started.baseUrl,
+      HEAVY_LANE_OUTCOME: 'failure',
+      GITHUB_STEP_SUMMARY: summaryPath,
+    })
+    assert.equal(result.code, 0, result.stderr)
+    const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
+    assert.equal(body.result, 'fail')
+    assert.match(body.reasons.join('\n'), /run heavy lane step outcome failure/)
+    const summary = readFileSync(summaryPath, 'utf8')
+    assert.match(summary, /^❌ failed — heavy result fail: .*run heavy lane step outcome failure/mu)
+    assert.match(summary, /^\| heavy-result \| fail \| - \| .*run heavy lane step outcome failure/mu)
+  } finally {
+    if (server !== undefined) await stopServer(server)
+    Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('the publisher writes a failure result for a dirty tree and makes no status request', async () => {
   const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-dirty-'))
   const requests = []
   let server
@@ -515,9 +560,7 @@ test('the publisher writes a failure status for a dirty tree and leaves the work
     const body = JSON.parse(readFileSync(fixture.resultPath, 'utf8'))
     assert.equal(body.result, 'fail')
     assert.match(body.reasons.join('\n'), /worktree is dirty/)
-    const status = requests.find((request) => request.method === 'POST' && request.path.includes('/statuses/'))
-    assert.equal(status.body.context, HEAVY_GATE_CONTEXT)
-    assert.equal(status.body.state, 'failure')
+    assert.ok(requests.every((request) => request.method === 'GET'), 'a failed result must not publish a status')
   } finally {
     if (server !== undefined) await stopServer(server)
     Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
@@ -525,27 +568,21 @@ test('the publisher writes a failure status for a dirty tree and leaves the work
   }
 })
 
-test('a missing structured display check turns the published status into an error', async () => {
-  const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-check-fail-'))
+test('an unexpected publisher failure exits non-zero without publishing an error status', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-publish-error-'))
   const requests = []
   let server
   try {
     const fixture = await createPublisherFixture(project)
     Object.assign(prFixture, fixture)
-    const started = await startServer(makeHandler({
-      fixture,
-      requests,
-      mainSha: fixture.baseSha,
-      failCheck: true,
-    }))
+    writeFileSync(fixture.commandsPath, '{"name":"unknown","exitCode":0}\n')
+    const started = await startServer(makeHandler({ fixture, requests, mainSha: fixture.baseSha }))
     server = started.server
     const result = await runPublisher({ GITHUB_API_URL: started.baseUrl })
     assert.equal(result.code, 1)
-    assert.match(result.stderr, /display check not published/)
-    const statuses = requests.filter((request) =>
-      request.method === 'POST' && request.path.includes('/statuses/'))
-    assert.equal(statuses.at(-1).body.state, 'error')
-    assert.match(statuses.at(-1).body.description, /publisher failed/)
+    assert.match(result.stderr, /unknown command/)
+    assert.ok(requests.every((request) => request.method === 'GET'), 'the error path must not publish a status')
+    assert.ok(!requests.some((request) => request.path.includes('/statuses/') || request.path.includes('/check-runs')))
   } finally {
     if (server !== undefined) await stopServer(server)
     Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
@@ -558,3 +595,72 @@ function git(cwd, args) {
   assert.equal(result.status, 0, result.stderr)
   return result.stdout
 }
+
+test('heavy reuses a unit ledger from a clone whose object abbreviation differs, and rejects another base or head', () => {
+  const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-reuse-abbrev-'))
+  try {
+    const git = (cwd, args) => {
+      const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout.trim()
+    }
+    const unitRepo = join(project, 'unit-repo')
+    const heavyRepo = join(project, 'heavy-repo')
+    mkdirSync(unitRepo)
+    git(unitRepo, ['init', '-q'])
+    git(unitRepo, ['config', 'user.email', 'fixture@example.invalid'])
+    git(unitRepo, ['config', 'user.name', 'Fixture'])
+    writeFileSync(join(unitRepo, 'tracked.txt'), 'base\n')
+    git(unitRepo, ['add', 'tracked.txt'])
+    git(unitRepo, ['commit', '-q', '-m', 'base'])
+    const baseSha = git(unitRepo, ['rev-parse', 'HEAD'])
+    git(unitRepo, ['checkout', '-q', '-b', 'feature'])
+    writeFileSync(join(unitRepo, 'tracked.txt'), 'feature\n')
+    git(unitRepo, ['add', 'tracked.txt'])
+    git(unitRepo, ['commit', '-q', '-m', 'feature'])
+    const headSha = git(unitRepo, ['rev-parse', 'HEAD'])
+    git(unitRepo, ['config', 'core.abbrev', '7'])
+    execFileSync('git', ['clone', '-q', '--no-hardlinks', unitRepo, heavyRepo], { stdio: ['ignore', 'pipe', 'pipe'] })
+    git(heavyRepo, ['config', 'core.abbrev', '8'])
+
+    const unitIdentity = collectGateArtifact(['--base', baseSha, '--head', headSha], unitRepo)
+    const heavyIdentity = collectGateArtifact(['--base', baseSha, '--head', headSha], heavyRepo)
+    assert.equal(unitIdentity.diff.sha256, heavyIdentity.diff.sha256)
+
+    const unitDir = join(project, 'unit')
+    mkdirSync(join(unitDir, 'coverage'), { recursive: true })
+    writeFileSync(join(unitDir, 'coverage', 'unit.lcov'), 'TN:\n')
+    writeFileSync(join(unitDir, 'coverage', 'unit.json'), '{}\n')
+    const ledgerPath = join(unitDir, 'ledger.json')
+    const artifactPath = join(project, 'heavy-before.json')
+    writeFileSync(artifactPath, `${JSON.stringify(heavyIdentity)}\n`)
+    const writeLedger = (identity) => writeFileSync(ledgerPath, `${JSON.stringify({
+      mode: 'unit',
+      identity,
+      gates: [{ id: 'unit-coverage', state: 'passed' }],
+    })}\n`)
+    const ledgerIdentity = {
+      headSha: headSha,
+      baseSha: baseSha,
+      diffSha256: unitIdentity.diff.sha256,
+      porcelain: unitIdentity.porcelain,
+    }
+    writeLedger(ledgerIdentity)
+    assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }), {
+      reuse: true,
+      reason: 'CI unit coverage identity matches this merge commit',
+    })
+
+    writeLedger({ ...ledgerIdentity, headSha: 'f'.repeat(40) })
+    const wrongHead = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+    assert.equal(wrongHead.reuse, false)
+    assert.match(wrongHead.reason, /does not match this job's head/)
+
+    writeLedger({ ...ledgerIdentity, baseSha: 'f'.repeat(40) })
+    const wrongBase = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+    assert.equal(wrongBase.reuse, false)
+    assert.match(wrongBase.reason, /does not match this job's base/)
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})

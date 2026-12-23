@@ -148,7 +148,7 @@ test('a slice needs the plan the plan job delivers over SSH', () => {
 })
 
 test('only collect writes the baseline branch, and it reports before failing', () => {
-  for (const other of ['heavy.yml', 'heavy-nightly.yml', 'ci.yml', 'pre-merge.yml']) {
+  for (const other of ['heavy-nightly.yml', 'ci.yml', 'release.yml', 'live.yml']) {
     assert.ok(!read(`.github/workflows/${other}`).includes('baseline/mutation'), `${other} must not write the baseline branch`)
   }
   const collect = jobBlock(workflow, 'collect')

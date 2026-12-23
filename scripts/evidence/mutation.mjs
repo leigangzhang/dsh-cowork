@@ -505,7 +505,7 @@ function reportRun({ values, result, log, error }) {
     return DEADLINE_EXIT_CODE
   }
   log(summaryLine(result.ledger.summary))
-  if (result.ledger.staleEquivalent.length > 0) {
+  if (result.ledger.summary.mutants > 0 && result.ledger.staleEquivalent.length > 0) {
     log(`NOTE ${String(result.ledger.staleEquivalent.length)} registered equivalent(s) matched no mutant; remove or re-register them`)
   }
   if (result.ledgerPath !== null) log(`ledger: ${result.ledgerPath}`)

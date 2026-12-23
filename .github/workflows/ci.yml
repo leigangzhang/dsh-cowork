@@ -1,63 +1,103 @@
+# PR-level checks live in this one workflow. Nightly and release files own their
+# own trigger frequency (see .github/AGENTS.md). Every PR job checks out the
+# same merge commit (`refs/pull/N/merge`): HEAD^1 is the base and HEAD^2 is the
+# PR head. Branching decisions live in scripts/ci/*.mjs, where they have unit
+# tests; this YAML keeps triggers, permissions, needs, if, and script calls.
+# Runs the PR checks (scope, static, unit with code-health, heavy, pr-gate) and
+# invalidates stale PR verdicts on pushes to main. PR updates and every labeled
+# event trigger a full rerun; a skipped required check counts as passing, so
+# labels must never reuse a partial run. Repository variables: HEAVY_AUTO
+# enables automatic heavy runs on agent/** PRs, HEAVY_REPO_PATH points at the
+# self-hosted clone, and CODE_HEALTH=off disables the code-health step. Secret:
+# RECHECK_LABEL_TOKEN is the PAT used by base-recheck.
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+# A new push supersedes the old PR run so a stale full run does not queue
+# behind the fresh head.
 concurrency:
-  group: ci-pr-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# On pull requests github.sha is the merge commit (refs/pull/N/merge), so
+# every job checks out the same tree the workflow is gating.
+env:
+  MERGE_REF: ${{ github.sha }}
+
 jobs:
-  classify:
-    name: classify
+  # Scope is the single owner of lane selection: changed paths, event type, and
+  # labels become docs_only, core_only, heavy, and heavy_run for the other jobs.
+  scope:
+    name: Scope the change
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     outputs:
-      docs_only: ${{ steps.classify.outputs.docs_only }}
+      base_sha: ${{ steps.scope.outputs.base_sha }}
+      head_sha: ${{ steps.scope.outputs.head_sha }}
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      core_only: ${{ steps.scope.outputs.core_only }}
+      heavy: ${{ steps.scope.outputs.heavy }}
+      heavy_run: ${{ steps.scope.outputs.heavy_run }}
     steps:
-      - name: Checkout PR head
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # fetch-depth: 2 keeps the merge commit's two parents: HEAD^1 is the base
+      # and HEAD^2 is the PR head the scope lane reads.
+      - name: Checkout merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          ref: ${{ env.MERGE_REF }}
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Fetch base branch
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
 
-      - name: Classify changed paths
-        id: classify
-        run: >-
-          node scripts/ci/classify-change.mjs
-          --base "origin/${{ github.base_ref }}"
-          --github-output
+      # The merge commit's parent SHAs are the diff endpoints; taking base_sha
+      # from HEAD^1 instead of the event keeps the comparison tied to the exact
+      # checkout even when the PR base moved.
+      - name: Run scope lane
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          HEAVY_AUTO: ${{ vars.HEAVY_AUTO }}
+          HEAVY_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'heavy') }}
+        run: |
+          base="$(git rev-parse HEAD^1)"
+          head="$(git rev-parse HEAD^2)"
+          echo "base_sha=$base" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head" >> "$GITHUB_OUTPUT"
+          node scripts/ci/classify-change.mjs --base "$base" --head "$head" --github-output
 
-  docs-check:
-    name: docs-check
+  # Static has no scope dependency so cheap repository checks still report when
+  # scope fails or a lane is skipped.
+  static:
+    name: Run static checks
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout PR head
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          ref: ${{ env.MERGE_REF }}
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Fetch base branch
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -65,38 +105,38 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run conventions
-        run: npm run check
+      - name: Run static lane
+        run: npm run gates -- static --base "$(git rev-parse HEAD^1)"
 
+  # Unit owns the measured coverage artifact and runs both code-health checks
+  # against it, so the expensive install happens once.
   unit:
-    name: unit
-    needs: classify
-    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only != 'true' }}
+    name: Run unit tests with coverage
+    needs: scope
+    if: needs.scope.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Temporary repositories created by the tests make commits; hosted runners
-      # have no global git identity.
       GIT_AUTHOR_NAME: github-actions[bot]
       GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
       GIT_COMMITTER_NAME: github-actions[bot]
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
-      - name: Checkout PR head
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # fallow's change-hotspot analysis needs full history; a shallow clone warns and reports zero hotspots.
+      - name: Checkout merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.MERGE_REF }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Fetch base branch
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
-      - name: Configure git defaults for temporary test repositories
+      # Temporary git repositories created by the guard tests assume a main
+      # default branch; pin the runner default before any test runs.
+      - name: Prepare git defaults
         run: git config --global init.defaultBranch main
 
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -104,172 +144,273 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # The heavy job downloads this artifact and compares its recorded identity
-      # with its own checkout, so the base must be the merge base both sides can
-      # resolve: the base-branch tip would keep moving.
-      - name: Resolve the compared base
-        id: base
-        run: echo "sha=$(git merge-base "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}")" >> "$GITHUB_OUTPUT"
+      - name: Run unit lane
+        id: unit_lane
+        env:
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
+        run: npm run gates -- unit --base "${{ needs.scope.outputs.base_sha }}"
 
-      - name: Run the ci-unit aggregate
-        run: npm run gates -- ci-unit --base "${{ steps.base.outputs.sha }}"
+      # The health baseline was saved under fallow's static CRAP model, so
+      # fallow:health compares against it without --coverage while the audit gate
+      # above uses the measured Istanbul report.
+      - name: Run code-health lane
+        id: code_health
+        if: ${{ (vars.CODE_HEALTH || 'on') == 'on' }}
+        env:
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
+        run: |
+          npm run gates -- code-health \
+            --base "${{ needs.scope.outputs.base_sha }}" \
+            --coverage coverage/istanbul/coverage-final.json
+          npm run fallow:health
 
-      # Fixed artifact name: the heavy workflow downloads it by the CI run id.
-      - name: Upload unit coverage and the gate identity
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      # Upload even when tests or code-health fail so the coverage report and
+      # gate ledger remain available for triage; without always() a red lane
+      # would hide the artifacts that explain it.
+      - name: Upload unit-coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-unit-coverage
+          name: unit-coverage
           path: |
             coverage/unit.lcov
             coverage/unit.json
             coverage/istanbul/coverage-final.json
             .dsh-cowork/gates/*.json
+            .dsh-cowork/gates/*/*.log
           if-no-files-found: error
           retention-days: 14
 
-  code-health:
-    name: code-health
-    needs: [classify, unit]
-    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only != 'true' && needs.unit.result == 'success' && vars.CODE_HEALTH != 'off' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+      - name: Prepare job summary
+        if: always()
+        env:
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary
+          UNIT_LANE_OUTCOME: ${{ steps.unit_lane.outcome }}
+          CODE_HEALTH_OUTCOME: ${{ steps.code_health.outcome }}
+        run: node scripts/ci/job-summary.mjs write-unit
+
+  # Heavy runs only on the self-hosted runner for same-repository PRs; scope
+  # never sets heavy_run for forks, and core-only PRs opt in with the heavy
+  # label. Its checkout stays inline because it runs before any repository
+  # script exists.
+  heavy:
+    name: Run host checks on the heavy runner
+    needs: [scope, static, unit]
+    if: needs.scope.outputs.heavy_run == 'true'
+    runs-on: [self-hosted, heavy]
+    timeout-minutes: 60
+    env:
+      LOCAL_REPO: ${{ vars.HEAVY_REPO_PATH }}
+      BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+      HEAD_SHA: ${{ github.sha }}
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    # $LOCAL_REPO is a persistent host clone that only carries its own refs
+    # (KI-88), so clone it without checkout, fetch the merge SHA from origin with
+    # an extraheader auth value (keeping the token out of the remote URL and
+    # logged output), clear the workspace first so stale host files cannot leak
+    # in, and detach at FETCH_HEAD to test exactly that commit.
     steps:
-      - name: Checkout PR head
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Checkout merge commit
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+        run: |
+          test -d "$LOCAL_REPO/.git" || {
+            echo "::error::local repository not found at $LOCAL_REPO"
+            exit 1
+          }
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
+          auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --no-tags "https://github.com/${{ github.repository }}.git" "$MERGE_REF"
+          git checkout --detach FETCH_HEAD
 
-      - name: Fetch base branch
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .node-version
-          cache: npm
+      # Guards against runner drift before install: checks Node against
+      # .node-version, points npm at the persistent machine cache, sets the
+      # default branch for temporary test repos, and truncates the
+      # command-results file so a previous run's rows cannot be published.
+      - name: Prepare runner
+        id: prepare_runner
+        env:
+          HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
+        run: node scripts/ci/heavy-prepare.mjs
 
       - name: Install dependencies
-        run: npm ci
+        id: install_deps
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npx playwright install chromium
 
-      # The audit's CRAP scores need measured function coverage. The unit lane
-      # owns the report, so this job consumes its artifact instead of running
-      # the tests a second time; a missing artifact fails the gate below rather
-      # than silently reverting to the static zero-coverage estimate.
-      - name: Download the measured unit coverage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      # Visual baselines are darwin-only and untracked, so a fresh clone from
+      # origin cannot contain them; mirror them from the persistent host checkout
+      # or fail before the visual lane silently skips comparisons.
+      - name: Prepare visual baselines
+        id: visual_baselines
+        run: node scripts/ci/heavy-visual-baselines.mjs
+
+      # Capture the clean checkout identity before install or tests can touch the
+      # workspace; publish-heavy compares it with the post-run identity and
+      # rejects a shifted head or dirty tree.
+      - name: Prepare pre-run identity
+        id: pre_identity
+        run: node scripts/review/gate-artifact.mjs --base "$BASE_SHA" --head "$HEAD_SHA" > "$RUNNER_TEMP/heavy-artifact.before.json"
+
+      - name: Download unit-coverage
+        id: download_unit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ci-unit-coverage
-          path: ${{ runner.temp }}/ci-unit-coverage
+          name: unit-coverage
+          path: ${{ runner.temp }}/unit-coverage
 
-      # Compare against the merge base rather than the base branch tip: the PR
-      # changeset is what this gate judges, and a branch that is behind main
-      # must not audit main's own commits as part of the pull request.
-      - name: Resolve the compared base
-        id: base
-        run: echo "sha=$(git merge-base "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}")" >> "$GITHUB_OUTPUT"
+      # The heavy lane reuses this run's unit coverage only when the ledger
+      # proves the same merge commit and a clean worktree; otherwise it reruns
+      # the unit lane locally.
+      - name: Prepare unit coverage reuse
+        id: unit
+        env:
+          UNIT_DIR: ${{ runner.temp }}/unit-coverage
+          BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
+        run: node scripts/ci/heavy-unit-coverage.mjs --unit-dir "$UNIT_DIR" --artifact "$BEFORE_ARTIFACT" --github-output
 
-      - name: Audit changed files
-        run: >-
-          npm run --silent fallow:audit --
-          --base "${{ steps.base.outputs.sha }}"
-          --coverage "${{ runner.temp }}/ci-unit-coverage/coverage/istanbul/coverage-final.json"
-          --dupes-baseline tools/fallow-dupes-baseline.json
-          --format json > "$RUNNER_TEMP/fallow-audit.json"
+      # The unit lane here is the fallback for a reuse miss; on reuse the earlier
+      # step has already copied the coverage files into the workspace and set
+      # steps.unit.outputs.reuse=true.
+      - name: Run unit lane
+        id: unit_lane
+        if: steps.unit.outputs.reuse == 'false'
+        env:
+          DSH_JOB_SUMMARY_EXTERNAL: "1"
+        run: npm run gates -- unit --base "$BASE_SHA"
 
-      # The exit code is a coarse aggregate; assert the attribution counters
-      # explicitly and bind the report to the compared commits and the pinned
-      # CLI version, which the exit code alone cannot prove. The coverage input
-      # is re-read and the report must show matched Istanbul entries, so a
-      # missing or empty artifact cannot pass as static-estimate evidence.
-      - name: Require zero introduced and worsened complexity
-        run: >-
-          node scripts/ci/fallow-gate.mjs
-          --audit "$RUNNER_TEMP/fallow-audit.json"
-          --expect-base "${{ steps.base.outputs.sha }}"
-          --expect-head "${{ github.event.pull_request.head.sha }}"
-          --coverage-input "${{ runner.temp }}/ci-unit-coverage/coverage/istanbul/coverage-final.json"
+      - name: Run heavy lane
+        id: heavy_lane
+        env:
+          DSH_HOST_SMOKE_STRICT: "1"
+          DSH_E2E_STRICT: "1"
+          DSH_BROWSER_STRICT: "1"
+          DSH_COVERAGE_MERGE_ONLY: "1"
+          HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
+          HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
+        run: npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"
 
-      - name: Health baseline gate
-        run: npm run fallow:health
+      # Always write the result artifact, even when the heavy lane fails or stops
+      # early: publish-heavy recomputes head/diff identity and turns missing
+      # command rows into a fail verdict instead of a silent success.
+      - name: Prepare heavy result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAVY_WORKSPACE: ${{ github.workspace }}
+          HEAVY_BASE_REF: ${{ needs.scope.outputs.base_sha }}
+          HEAVY_BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
+          HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
+          HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
+          HEAVY_RESULT_PATH: ${{ github.workspace }}/heavy-result/heavy-result.json
+          PREPARE_RUNNER_OUTCOME: ${{ steps.prepare_runner.outcome }}
+          INSTALL_DEPS_OUTCOME: ${{ steps.install_deps.outcome }}
+          PREPARE_VISUAL_OUTCOME: ${{ steps.visual_baselines.outcome }}
+          PRE_IDENTITY_OUTCOME: ${{ steps.pre_identity.outcome }}
+          DOWNLOAD_UNIT_OUTCOME: ${{ steps.download_unit.outcome }}
+          PREPARE_UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          UNIT_LANE_OUTCOME: ${{ steps.unit_lane.outcome }}
+          HEAVY_LANE_OUTCOME: ${{ steps.heavy_lane.outcome }}
+        run: node scripts/ci/publish-heavy.mjs
 
+      # Upload the staged result directory and gate ledgers even on failure so
+      # the run can be inspected. The publisher writes heavy-result.json before
+      # staging, so a missing result is already a failed step; upload itself
+      # errors instead of warning when no files match.
+      - name: Upload heavy-result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heavy-result
+          path: |
+            heavy-result/
+            .dsh-cowork/gates/*.json
+            .dsh-cowork/gates/*/*.log
+          if-no-files-found: error
+          retention-days: 14
+
+  # pr-gate is the single required check. `!cancelled()` lets it report red
+  # even after an upstream failure or cancellation, and a skipped job counts as
+  # passing only when scope declared it not required.
   pr-gate:
-    name: pr-gate
-    needs: [classify, docs-check, unit, code-health]
-    if: ${{ always() }}
+    name: Require all checks to pass
+    needs: [scope, static, unit, heavy]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - name: Require classification
-        if: ${{ needs.classify.result != 'success' }}
-        run: |
-          echo "::error::classification did not succeed"
-          exit 1
-
-      - name: Require documentation conventions
-        if: ${{ needs.docs-check.result != 'success' }}
-        run: |
-          echo "::error::docs-check did not succeed"
-          exit 1
-
-      - name: Require source lane for source changes
-        if: ${{ needs.classify.outputs.docs_only != 'true' && needs.unit.result != 'success' }}
-        run: |
-          echo "::error::unit did not succeed for a source change"
-          exit 1
-
-      - name: Reject unexpected source lane on docs-only changes
-        if: ${{ needs.classify.outputs.docs_only == 'true' && needs.unit.result != 'skipped' }}
-        run: |
-          echo "::error::unit ran or failed although the change was classified as docs-only"
-          exit 1
-
-      - name: Require code health for source changes
-        if: ${{ vars.CODE_HEALTH != 'off' && needs.classify.outputs.docs_only != 'true' && needs.code-health.result != 'success' }}
-        run: |
-          echo "::error::code-health did not succeed for a source change"
-          exit 1
-
-      - name: Reject unexpected code health lane on docs-only changes
-        if: ${{ needs.classify.outputs.docs_only == 'true' && needs.code-health.result != 'skipped' }}
-        run: |
-          echo "::error::code-health ran or failed although the change was classified as docs-only"
-          exit 1
-
-      - name: Checkout PR head
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          ref: ${{ env.MERGE_REF }}
+          fetch-depth: 1
           persist-credentials: false
 
-      - name: Fetch base branch
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
 
-      - name: Compare affected invariants with the merge base
-        run: |
-          base="$(git merge-base "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}")"
-          npm run invariant-delta -- --base "$base"
+      # Raw needs.*.result values drive require-jobs along with scope's docs_only
+      # and heavy decision, so a skipped unit/heavy passes only when scope said
+      # it was not required and any other skip or failure turns the check red.
+      - name: Require every needed job
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs.unit.result }}
+          HEAVY: ${{ needs.heavy.result }}
+          DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}
+          HEAVY_REQUIRED: ${{ needs.scope.outputs.heavy }}
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node scripts/ci/require-jobs.mjs
 
-      # typecheck/build require a DSH source checkout and the installed app's
-      # runtime packages; they run in the local heavy lane, not on a hosted runner.
-      - name: Write review context
-        run: >-
-          node scripts/review/gate-artifact.mjs
-          --base "origin/${{ github.base_ref }}"
-          --head "${{ github.event.pull_request.head.sha }}"
-          > review-context.json
-
-      - name: Upload review context
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+  # Pushes to main invalidate open PR verdicts by removing and re-adding the
+  # recheck label. It uses RECHECK_LABEL_TOKEN because labels applied with
+  # GITHUB_TOKEN do not start workflows.
+  base-recheck:
+    name: Invalidate stale PR verdicts
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The job reads the main tree and PR metadata, so its own token needs only
+    # read scopes; the label mutation rides the PAT supplied as GH_TOKEN.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: review-context
-          path: review-context.json
-          if-no-files-found: error
-          retention-days: 14
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Run base-recheck lane
+        env:
+          GH_TOKEN: ${{ secrets.RECHECK_LABEL_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node scripts/ci/base-recheck.mjs --label recheck

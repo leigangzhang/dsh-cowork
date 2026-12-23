@@ -2,7 +2,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +13,7 @@ import {
   assertSchedulingProgress,
   createRunId,
   defaultMaxGates,
+  formatJobSummary,
   readLedgers,
   runGates,
   selectGates,
@@ -61,6 +62,8 @@ async function git(args) {
 function cleanEnv(extra = {}) {
   const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
   if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
+  if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
+  if (!Object.hasOwn(extra, 'GITHUB_ACTIONS')) delete env.GITHUB_ACTIONS
   return env
 }
 
@@ -370,10 +373,10 @@ test('--commands-file writes one name/exit row per completed gate and none for s
     assert.equal(result.exitCode, 1)
     const rows = (await readFile(commandsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
     assert.deepEqual(rows, [
-      { name: 'first', exitCode: 0 },
-      { name: 'second', exitCode: 0 },
-      { name: 'observational', exitCode: 7 },
-      { name: 'blocked', exitCode: 4 },
+      { name: 'first', exitCode: 0, signal: null },
+      { name: 'second', exitCode: 0, signal: null },
+      { name: 'observational', exitCode: 7, signal: null },
+      { name: 'blocked', exitCode: 4, signal: null },
     ])
     assert.equal(rows.some((row) => row.name === 'skipped'), false, 'a skipped gate has no exit code to record')
   } finally {
@@ -403,7 +406,7 @@ process.exit(attempts === 0 ? 1 : 0)
     ], { quick: ['flaky'] })
     const result = await run(graph, 'quick', { commandsFile: commandsPath, env: cleanEnv({ FIXTURE_COUNTER: counter }) })
     assert.equal(result.exitCode, 0)
-    assert.equal((await readFile(commandsPath, 'utf8')).trim(), '{"name":"flaky","exitCode":0}')
+    assert.equal((await readFile(commandsPath, 'utf8')).trim(), '{"name":"flaky","exitCode":0,"signal":null}')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -714,6 +717,99 @@ test('a failed preparation fails the compose gate with its reason', async () => 
   await rm(cwd, { recursive: true, force: true })
 })
 
+test('the job summary renders the unified static format with invariant counts', () => {
+  const table = formatJobSummary({
+    mode: 'static',
+    runId: 'run-1',
+    identity: { baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) },
+    summary: { verdict: 'passed', totalMs: 2500 },
+    gates: [
+      { id: 'repo-rules-check', state: 'passed', durationMs: 1234, command: { exitCode: 0 }, reusedFrom: null },
+      { id: 'typescript-check', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
+      { id: 'invariant-delta-check', state: 'skipped', durationMs: null, skipReason: 'needs build failed', reusedFrom: null },
+    ],
+  }, {
+    invariantDelta: { affected: [{ id: 'INV-A-1' }], reportOnly: [{ id: 'INV-B-1' }, { id: 'INV-C-1' }] },
+    event: 'pull_request',
+  })
+  assert.match(table, /^## Run static checks$/mu)
+  assert.match(table, /^✅ passed — static aggregate passed in 2\.5s$/mu)
+  assert.match(table, /^### Inputs$/mu)
+  assert.match(table, /^- event: pull_request$/mu)
+  assert.match(table, /^### Results$/mu)
+  assert.match(table, /^\| check \| result \| time \| reason \|$/mu)
+  assert.match(table, /^\| repo-rules-check \| passed \| 1\.2s \| exit 0 \|$/mu)
+  assert.match(table, /^\| typescript-check \| reused \| 0ms \| reused from prior at aaaaaaaa \|$/mu)
+  assert.match(table, /^\| invariant-delta-check \| skipped \| - \| needs build failed \|$/mu)
+  assert.match(table, /^\| invariant-delta affected \| 1 \|/mu)
+  assert.match(table, /^\| invariant-delta unchanged red \| 2 \|/mu)
+  assert.match(table, /^### Artifacts$/mu)
+})
+
+test('GITHUB_STEP_SUMMARY appends the gate table to an existing summary', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-summary-'))
+  const summaryPath = join(dir, 'summary.md')
+  await writeFile(summaryPath, '# Existing summary\n')
+  try {
+    const graph = graphOf([
+      gate('first'),
+      gate('second', { args: ['-e', 'process.exit(2)'], allowFailure: true }),
+    ], { quick: ['first', 'second'] })
+    const result = await run(graph, 'quick', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }) })
+    assert.equal(result.exitCode, 0)
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.ok(summary.startsWith('# Existing summary\n'), 'the summary is appended, not replaced')
+    assert.match(summary, /^## Quick aggregate$/mu)
+    assert.match(summary, /^\| check \| result \| time \| reason \|$/mu)
+    assert.match(summary, /^\| first \| passed \| .+ \| exit 0 \|$/mu)
+    assert.match(summary, /^\| second \| failed \| .+ \| exit 2 \|$/mu)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('without GITHUB_STEP_SUMMARY the runner writes no summary in its cwd', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'gates-no-summary-'))
+  await writeFile(join(cwd, 'README.md'), '# fixture\n')
+  await exec('git', ['init', '-q', '-b', 'main'], { cwd })
+  await exec('git', ['add', '.'], { cwd })
+  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
+  const logs = []
+  try {
+    const before = await readdir(cwd)
+    const graph = graphOf([gate('only')], { quick: ['only'] })
+    const result = await run(graph, 'quick', { cwd, log: (line) => logs.push(line) })
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.ledger.summary.verdict, 'passed')
+    const added = (await readdir(cwd)).filter((name) => !before.includes(name))
+    assert.deepEqual(added, ['.dsh-cowork'], 'the run writes its ledger, never a summary file')
+    assert.ok(!logs.some((line) => line.includes('WARN job summary')), 'an unset GITHUB_STEP_SUMMARY must not be treated as a path')
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test('an unwritable GITHUB_STEP_SUMMARY logs a warning and keeps the verdict', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-summary-unwritable-'))
+  const blocker = join(dir, 'not-a-directory')
+  const summaryPath = join(blocker, 'summary.md')
+  await writeFile(blocker, 'file\n')
+  const logs = []
+  try {
+    const graph = graphOf([
+      gate('first'),
+      gate('second', { args: ['-e', 'process.exit(2)'], allowFailure: true }),
+    ], { quick: ['first', 'second'] })
+    const result = await run(graph, 'quick', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }), log: (line) => logs.push(line) })
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.ledger.summary.verdict, 'passed')
+    assert.ok(logs.some((line) => line.includes('WARN job summary')), 'the failed summary write is reported')
+    assert.equal(existsSync(summaryPath), false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('createRunId is sortable and defaultMaxGates is at least one', () => {
   const id = createRunId(new Date('2026-12-03T10:00:00.123Z'))
   assert.match(id, /^2026-12-03T10-00-00-123Z-[0-9a-f]{8}$/u)
@@ -781,3 +877,201 @@ async function waitUntilGone(pid, timeoutMs = 3000) {
   }
   return false
 }
+
+test('parallel gate output is buffered and printed per gate block', async () => {
+  const script = await fixture('buffered-parallel.mjs', `
+const [id] = process.argv.slice(2)
+console.log(\`\${id}-out-first\`)
+console.error(\`\${id}-err\`)
+setTimeout(() => {
+  console.log(\`\${id}-out-last\`)
+  process.exit(0)
+}, 80)
+`)
+  const graph = graphOf([
+    gate('alpha', { args: [script, 'alpha'] }),
+    gate('beta', { args: [script, 'beta'] }),
+  ], { quick: ['alpha', 'beta'] })
+  const logs = []
+  const result = await run(graph, 'quick', { max: 2, env: cleanEnv(), log: (line) => logs.push(line) })
+  assert.equal(result.exitCode, 0)
+  for (const id of ['alpha', 'beta']) {
+    const start = logs.indexOf(`START ${id}`)
+    const end = logs.findIndex((line, index) => index > start && line.startsWith(`PASS ${id} `))
+    assert.ok(start >= 0 && end > start, `missing ${id} block markers`)
+    const block = logs.slice(start, end + 1).join('\n')
+    assert.ok(block.includes(`${id}-out-first`))
+    assert.ok(block.includes(`${id}-err`))
+    assert.ok(block.includes(`${id}-out-last`))
+    const other = id === 'alpha' ? 'beta' : 'alpha'
+    assert.ok(!block.includes(`${other}-`), `${id} block contains ${other} output`)
+  }
+  assert.ok(Math.min(logs.indexOf('START alpha'), logs.indexOf('START beta')) >= 0)
+})
+
+test('a failed gate keeps its complete buffered output and failure footer', async () => {
+  const script = await fixture('buffered-fail.mjs', `
+console.log('fail-line-1')
+console.error('fail-line-2')
+setTimeout(() => {
+  console.log('fail-line-3')
+  process.exit(3)
+}, 30)
+`)
+  const graph = graphOf([gate('broken', { args: [script] })], { quick: ['broken'] })
+  const logs = []
+  const result = await run(graph, 'quick', { failFast: false, env: cleanEnv(), log: (line) => logs.push(line) })
+  assert.equal(result.exitCode, 1)
+  const start = logs.indexOf('START broken')
+  const end = logs.findIndex((line, index) => index > start && line.startsWith('FAIL broken '))
+  assert.ok(start >= 0 && end > start)
+  const block = logs.slice(start, end + 1).join('\n')
+  for (const line of ['fail-line-1', 'fail-line-2', 'fail-line-3']) assert.ok(block.includes(line), `missing ${line}`)
+  assert.match(block, /^FAIL broken \d+ms \(exit=3\)$/m)
+})
+
+test('an interrupted gate flushes its buffered output before the skip line', async () => {
+  const slow = await fixture('buffered-interrupted.mjs', `
+console.log('slow-output-before-kill')
+setInterval(() => {}, 1000)
+`)
+  const graph = graphOf([
+    gate('slow', { args: [slow] }),
+    gate('boom', { args: ['-e', "setTimeout(() => process.exit(1), 200)"] }),
+  ], { quick: ['slow', 'boom'] })
+  const logs = []
+  const result = await run(graph, 'quick', {
+    max: 2,
+    failFast: true,
+    killGraceMs: 120,
+    env: cleanEnv(),
+    log: (line) => logs.push(line),
+  })
+  assert.equal(result.exitCode, 1)
+  const text = logs.join('\n')
+  assert.ok(text.includes('slow-output-before-kill'), 'interrupted gate output was lost')
+  assert.match(text, /^FAIL slow \d+ms \(interrupted\)$/m)
+  assert.match(text, /^SKIP slow \(fail-fast\)$/m)
+  const start = logs.indexOf('START slow')
+  const footer = logs.findIndex((line, index) => index > start && line.startsWith('FAIL slow '))
+  assert.ok(start >= 0 && footer > start)
+  assert.ok(logs.slice(start, footer + 1).join('\n').includes('slow-output-before-kill'))
+})
+
+test('Actions groups wrap gate blocks while local runs stay ungrouped', async () => {
+  const graph = graphOf([gate('grouped', { args: ['-e', "console.log('group-body')"] })], { quick: ['grouped'] })
+  const actionsLogs = []
+  const actions = await run(graph, 'quick', {
+    env: cleanEnv({ GITHUB_ACTIONS: 'true' }),
+    log: (line) => actionsLogs.push(line),
+  })
+  assert.equal(actions.exitCode, 0)
+  assert.equal(actionsLogs[0], '::group::grouped')
+  assert.ok(actionsLogs.includes('group-body'))
+  assert.equal(actionsLogs.at(-1), '::endgroup::')
+  assert.ok(!actionsLogs.join('\n').includes('START grouped'))
+  const localLogs = []
+  const local = await run(graph, 'quick', {
+    env: cleanEnv({ GITHUB_ACTIONS: 'false' }),
+    log: (line) => localLogs.push(line),
+  })
+  assert.equal(local.exitCode, 0)
+  assert.ok(!localLogs.join('\n').includes('::group::'), 'local terminal must not get Actions group markers')
+  assert.equal(localLogs[0], 'START grouped')
+  assert.ok(localLogs.some((line) => line.startsWith('PASS grouped ')))
+})
+
+test('large gate output spills to a run log file and prints a bounded preview', async () => {
+  const script = await fixture('buffered-spill.mjs', `
+for (let i = 0; i < 80; i += 1) {
+  console.log(\`line-\${String(i).padStart(2, '0')}-\${'x'.repeat(20)}\`)
+}
+`)
+  const graph = graphOf([gate('noisy', { args: [script] })], { quick: ['noisy'] })
+  const logs = []
+  const result = await run(graph, 'quick', {
+    env: cleanEnv(),
+    gateOutputLimitBytes: 256,
+    log: (line) => logs.push(line),
+  })
+  assert.equal(result.exitCode, 0)
+  const text = logs.join('\n')
+  const match = /output truncated after 256 of \d+ bytes; full log: ([^\]]+)/u.exec(text)
+  assert.ok(match, `missing spill hint in: ${text.slice(0, 200)}`)
+  const logPath = join(repo, match[1])
+  assert.ok(existsSync(logPath), `spill log missing: ${logPath}`)
+  const full = await readFile(logPath, 'utf8')
+  assert.ok(full.includes('line-00-'))
+  assert.ok(full.includes('line-79-'))
+  assert.ok(!text.includes('line-79-'), 'the printed block exceeded the preview cap')
+})
+
+test('unit mode aggregates summary fragments once, and external ownership writes no unit summary', async () => {
+  const fragmentScript = await fixture('unit-summary-fragment.mjs', `
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+mkdirSync(process.env.DSH_SUMMARY_DIR, { recursive: true })
+writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'unit-coverage.json'), JSON.stringify({
+  job: 'unit',
+  unit: {
+    ok: true,
+    testFiles: 1,
+    jobs: 1,
+    durationMs: 10,
+    modules: [],
+    owner: { ok: true, files: 1, covered: 1, total: 1, failures: [] },
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+  },
+}))
+`)
+  const graph = graphOf([gate('unit-coverage', { args: [fragmentScript] })], { unit: ['unit-coverage'] })
+  const dir = await mkdtemp(join(tmpdir(), 'gates-unit-summary-'))
+  try {
+    const summaryPath = join(dir, 'owned.md')
+    const owned = await run(graph, 'unit', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }) })
+    assert.equal(owned.exitCode, 0)
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.equal((summary.match(/^## Run unit tests with coverage$/gmu) ?? []).length, 1)
+    assert.match(summary, /^- `unit-coverage`$/mu)
+    assert.match(summary, /^\| unit-coverage \| passed \|/mu)
+
+    const externalPath = join(dir, 'external.md')
+    const external = await run(graph, 'unit', {
+      env: cleanEnv({ GITHUB_STEP_SUMMARY: externalPath, DSH_JOB_SUMMARY_EXTERNAL: '1' }),
+    })
+    assert.equal(external.exitCode, 0)
+    assert.equal(existsSync(externalPath), false, 'an external owner suppresses the runner unit summary')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a signaled gate records its signal and raw exit code while the run still fails', async () => {
+  const script = await fixture('self-signal.mjs', "process.kill(process.pid, 'SIGTERM')\n")
+  const dir = await mkdtemp(join(tmpdir(), 'gates-signal-'))
+  try {
+    const summaryPath = join(dir, 'summary.md')
+    const commandsPath = join(dir, 'commands.jsonl')
+    const graph = graphOf([gate('signaled', { args: [script] })], { quick: ['signaled'] })
+    const result = await run(graph, 'quick', {
+      failFast: false,
+      commandsFile: commandsPath,
+      env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }),
+    })
+    assert.equal(result.exitCode, 1)
+    const entry = result.ledger.gates.find((gateEntry) => gateEntry.id === 'signaled')
+    assert.equal(entry.state, 'failed')
+    assert.equal(entry.exitCode, null)
+    assert.equal(entry.signal, 'SIGTERM')
+    assert.equal(entry.command.exitCode, null)
+    assert.equal(entry.command.signal, 'SIGTERM')
+    const row = JSON.parse((await readFile(commandsPath, 'utf8')).trim())
+    assert.deepEqual(row, { name: 'signaled', exitCode: 1, signal: 'SIGTERM' })
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.match(summary, /^❌ failed — quick aggregate failed: signaled$/mu)
+    assert.match(summary, /^\| signaled \| failed \| .+ \| signal SIGTERM; exit null \|$/mu)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

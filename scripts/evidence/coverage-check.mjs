@@ -95,7 +95,7 @@ function loadOwnership({ cwd, paths, discovered }) {
   }
   const validation = map === null
     ? { failures: [], byPath: new Map() }
-    : validateOwnershipMap(map, discovered)
+    : validateOwnershipMap(map, discovered, { cwd })
   failures.push(...validation.failures)
   return { failures, validation }
 }

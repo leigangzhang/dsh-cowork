@@ -18,10 +18,9 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 | Release gate | `npm run verify:release` | Recorded blocking lanes; critical/high hold; medium/low owned ([contract](../tests/acceptance.md#release-evidence)) | Before release, after evidence changes |
 | Seam | `npm test` | Real producer/consumer; only host, model, network, clock replaced | Seams and every seam check |
 | Transcript | `npm run transcripts:check` | Real-host prompts and tool schemas match normalized decision-bound snapshots ([contract](../tests/acceptance.md#transcripts)) | Transcript capture |
-| PR gate | `pr-gate` | Conventions on every PR; coverage for non-docs; affected invariants against merge base | Every PR to `main` |
-| Pre-merge | `pre-merge` | Temporary merge of current `main` and PR head | Every PR before merge; rerun after `main` advances |
-| Local build gate | Heavy lane | Typecheck, build, host smoke, browser, keyless E2E, transcript, delta | Affected same-repo PR after CI |
-| Derived gate | `gate-artifact` | Review, `pr-gate`, current-main identity; `v2` display-only | Required; block mode uses v2 + pre-merge |
+| Static | `npm run gates -- static --base <merge-base>` | Repository rules, rule-checker self-tests, invariant delta check, and TypeScript check | Every PR, including docs-only |
+| PR gate | `pr-gate` | Static on every PR; coverage for non-docs; heavy per `scope` | Every PR to `main` |
+| Heavy | Heavy lane | Build, host smoke, browser, keyless E2E, transcript, layered coverage, mutation | Same-repo PR when `heavy_run` is true |
 
 Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke only proves loading.
 
@@ -35,9 +34,9 @@ While iterating, run only the affected spec or one scenario; run full lanes once
 
 `npm run check` requires a floor for every non-blocked browser TSX in [coverage-browser-floors.json](../tools/coverage-browser-floors.json) and a keyless scenario or debt entry per public surface.
 
-`npm run coverage:gaps -- --base <verified-base>` reuses identity-matching reports, else runs the layered lane, then prints changed uncovered lines and public keys absent from `covers`. It writes only gitignored data; heavy posts the bounded report ([runbook](./heavy-run.md)).
+`npm run coverage:gaps -- --base <verified-base>` reuses identity-matching reports, else runs the layered lane, then prints changed uncovered lines and public keys absent from `covers`. It writes only gitignored data; heavy writes it to `heavy-result.json` ([runbook](./heavy-run.md)).
 
-A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; other PRs need a head-bound `heavy-gate`.
+A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; others run the required `heavy` job.
 
 `test:coverage` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union, then [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt. Merged totals do not depend on worker count; a pass writes a `unit-coverage` lane result under `.dsh-cowork/lanes/<runId>/`.
 
@@ -55,11 +54,11 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 |---|---|---|---|
 | `quick` | `npm run gates -- quick --affected` | Static gates, affected test gates, local `code-health` | Inner loop and pre-push hook |
 | `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, `code-health`, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
-| `ci-unit` | `npm run gates -- ci-unit --base <merge-base>` | Static gates and unit coverage; uploads `coverage/unit.lcov` and the run identity | Hosted `unit` job |
-| `pre-merge` | `npm run gates -- pre-merge` | Conventions and unit coverage on the temp merge | Before merge |
-| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repository `agent/*` PRs after CI |
+| `static` | `npm run gates -- static --base <merge-base>` | Static gates: `repo-rules-check`, `rule-checker-test`, `invariant-delta-check`, `typescript-check` | Hosted `static` job; every PR, including docs-only |
+| `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; CI runs `code-health` in the same job | Hosted `unit` job on non-docs PRs |
+| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repo PR with `heavy_run` |
 | `record` | `npm run gates -- record` | `pr` plus both hosts, live, budget, negative controls, reproductions, release build, compose | After review on the final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` plus floor host | Nightly on `main` |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` without `visual` and `mutation`, plus `typescript-check` and the floor host; [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 
@@ -79,7 +78,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 ## Blocking and observational lanes
 
-- Blocking: every blocking gate of the `pr`, `ci-unit`, `pre-merge`, and `heavy` aggregates; `transcripts` and `invariant-delta` block wherever their aggregate includes them.
+- Blocking: every blocking gate of the `pr`, `static`, `unit`, and `heavy` aggregates; `transcripts` and `invariant-delta-check` block wherever their aggregate includes them.
 - Release-blocking: `verify:release` over committed evidence plus recorded `live`/`budgets`; critical/high must hold. Live runs in a secret workflow, not a PR check. Observational: `coverage-gaps`, `e2e-bash`, standalone `test:browser`.
 
 ## Flake policy

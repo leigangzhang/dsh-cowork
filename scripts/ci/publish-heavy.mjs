@@ -1,30 +1,29 @@
 #!/usr/bin/env node
 /**
- * Publish the head-bound `heavy-gate` result that the derived gate consumes.
+ * Write the head-bound heavy result to `heavy-result.json` and stage its
+ * supporting files beside it.
  *
  * The heavy workflow records one `{name, exitCode}` row per command in a JSONL
- * file, then invokes this publisher. The publisher recomputes the current
- * gate-artifact identity, compares it with the identity captured before the
- * lane started, fetches current `main`, writes `heavy-result.json`, and
- * publishes a commit status plus the structured display check. The display
- * check is mandatory: it carries the head/base/diff identity the gate verifies.
+ * file, then invokes this writer. It recomputes the current gate-artifact
+ * identity, compares it with the identity captured before the lane started,
+ * and records current `main`. The result file is its only GitHub-visible
+ * output: it writes no commit status or check run, so the workflow uploads the
+ * artifact instead of publishing a gate context. The command ledger and gap
+ * report are copied next to the result under fixed names so the uploaded
+ * artifact has one clean directory layout.
  *
- * A published blocked result is still a successful publisher run: the status
- * and result file own the verdict. Only an unexpected publisher failure exits
- * non-zero, after attempting to write an `error` status on the same head.
+ * A blocked result is still a successful writer run: the result file owns the
+ * verdict. Only an unexpected writer failure exits non-zero.
  *
- * The publisher never checks out or executes pull-request code; the workflow
- * already ran the target head on the self-hosted runner.
+ * The writer never checks out or executes pull-request code.
  */
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectGateArtifact } from '../review/gate-artifact.mjs'
+import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
-import { HEAVY_COMMANDS, HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
-import { isAncestor, publishGateCheck, publishGateStatus } from './publish-gate.mjs'
-
-export { HEAVY_DISPLAY_CHECK, HEAVY_GATE_CONTEXT } from './heavy-contract.mjs'
+import { HEAVY_COMMANDS } from './heavy-contract.mjs'
+import { renderHeavySummary, writeJobSummary } from './job-summary.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const RUN_ID = /^[1-9][0-9]*$/u
@@ -129,20 +128,41 @@ export function readCoverageGapReport(path) {
   }
 }
 
+function isCommandRowObject(row) {
+  return row !== null && typeof row === 'object' && !Array.isArray(row)
+}
+
+function commandRowNameProblem(row, index) {
+  if (typeof row.name === 'string' && row.name.trim() !== '') return null
+  return `command result row ${String(index)} needs a name`
+}
+
+function commandRowSignalProblem(row) {
+  if (row.signal === undefined || row.signal === null) return null
+  if (typeof row.signal === 'string') return null
+  return `command result ${row.name}.signal must be a string or null`
+}
+
+function commandRowProblem(row, index) {
+  if (!isCommandRowObject(row)) return `command result row ${String(index)} must be an object`
+  const nameProblem = commandRowNameProblem(row, index)
+  if (nameProblem !== null) return nameProblem
+  if (!Number.isInteger(row.exitCode)) return `command result ${row.name}.exitCode must be an integer`
+  return commandRowSignalProblem(row)
+}
+
+function commandEntry(row) {
+  const signal = typeof row.signal === 'string' && row.signal !== '' ? row.signal : null
+  return { exitCode: row.exitCode, signal }
+}
+
 function commandMap(rows) {
   const byName = new Map()
   for (const [index, row] of rows.entries()) {
-    if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-      throw new Error(`command result row ${String(index)} must be an object`)
-    }
-    if (typeof row.name !== 'string' || row.name.trim() === '') {
-      throw new Error(`command result row ${String(index)} needs a name`)
-    }
-    if (!Number.isInteger(row.exitCode)) {
-      throw new Error(`command result ${row.name}.exitCode must be an integer`)
-    }
+    const problem = commandRowProblem(row, index)
+    if (problem !== null) throw new Error(problem)
     if (byName.has(row.name)) throw new Error(`command result ${row.name} appears more than once`)
-    byName.set(row.name, row.exitCode)
+    byName.set(row.name, commandEntry(row))
   }
   return byName
 }
@@ -155,7 +175,7 @@ function commandMap(rows) {
  * `fail` result that names every missing command.
  *
  * @param {string} path JSONL path.
- * @returns {Map<string, number>} Command name to integer exit code.
+ * @returns {Map<string, {exitCode: number, signal: string|null}>} Command name to exit and signal.
  */
 export function readCommandResults(path) {
   if (!existsSync(path)) return new Map()
@@ -179,9 +199,9 @@ export function readCommandResults(path) {
  * workflow step must fail the publisher, not produce a green result with a
  * missing check.
  *
- * @param {Map<string, number>} exits Recorded command exits.
+ * @param {Map<string, {exitCode: number, signal: string|null}|number>} exits Recorded command exits.
  * @param {typeof HEAVY_COMMANDS} specs Expected commands.
- * @returns {Array<{name: string, command: string, blocking: boolean, exitCode: number|null}>}
+ * @returns {Array<{name: string, command: string, blocking: boolean, exitCode: number|null, signal: string|null}>}
  *   One merged row per expected command.
  */
 export function mergeCommandResults(exits, specs = HEAVY_COMMANDS) {
@@ -189,10 +209,78 @@ export function mergeCommandResults(exits, specs = HEAVY_COMMANDS) {
   for (const name of exits.keys()) {
     if (!expected.has(name)) throw new Error(`command result names unknown command: ${name}`)
   }
-  return specs.map((spec) => ({
-    ...spec,
-    exitCode: exits.get(spec.name) ?? null,
-  }))
+  return specs.map((spec) => {
+    const recorded = exits.get(spec.name)
+    const value = typeof recorded === 'number' ? { exitCode: recorded, signal: null } : recorded
+    return {
+      ...spec,
+      exitCode: value?.exitCode ?? null,
+      signal: value?.signal ?? null,
+    }
+  })
+}
+
+const PIPELINE_OUTCOMES = Object.freeze([
+  ['PREPARE_RUNNER_OUTCOME', 'prepare runner'],
+  ['INSTALL_DEPS_OUTCOME', 'install dependencies'],
+  ['PREPARE_VISUAL_OUTCOME', 'prepare visual baselines'],
+  ['PRE_IDENTITY_OUTCOME', 'prepare pre-run identity'],
+  ['DOWNLOAD_UNIT_OUTCOME', 'download unit-coverage'],
+  ['PREPARE_UNIT_OUTCOME', 'prepare unit coverage reuse'],
+  ['UNIT_LANE_OUTCOME', 'run unit lane'],
+  ['HEAVY_LANE_OUTCOME', 'run heavy lane'],
+])
+
+/**
+ * Turn failed/cancelled heavy workflow step outcomes into heavy-result reasons.
+ *
+ * @param {Record<string, string|undefined>} [environment] Workflow step outcomes.
+ * @returns {string[]} One reason per failed or cancelled step.
+ */
+export function heavyPipelineReasons(environment = process.env) {
+  const reasons = []
+  for (const [key, label] of PIPELINE_OUTCOMES) {
+    const outcome = environment[key]
+    if (typeof outcome === 'string' && outcome !== '' && outcome !== 'success' && outcome !== 'skipped') {
+      reasons.push(`${label} step outcome ${outcome}`)
+    }
+  }
+  return reasons
+}
+
+function commandState(command, gate) {
+  if (gate !== undefined && gate.state !== undefined) return gate.state
+  if (command.exitCode === 0) return 'passed'
+  if (command.exitCode === null) return 'missing'
+  return 'failed'
+}
+
+function summaryExitCode(command, gate) {
+  if (gate !== undefined && Object.hasOwn(gate, 'exitCode')) return gate.exitCode
+  return command.exitCode
+}
+
+function summarySignal(command, gate) {
+  if (gate !== undefined && gate.signal !== undefined && gate.signal !== null) return gate.signal
+  if (command.signal !== undefined && command.signal !== null) return command.signal
+  return null
+}
+
+function summaryGateField(gate, key, fallback) {
+  if (gate !== undefined && gate[key] !== undefined) return gate[key]
+  return fallback
+}
+
+function summaryCommand(command, gate, detail) {
+  return {
+    ...command,
+    exitCode: summaryExitCode(command, gate),
+    signal: summarySignal(command, gate),
+    state: commandState(command, gate),
+    durationMs: summaryGateField(gate, 'durationMs', null),
+    reason: summaryGateField(gate, 'skipReason', null),
+    detail,
+  }
 }
 
 function porcelainSummary(porcelain) {
@@ -302,6 +390,7 @@ export function buildHeavyResult(input) {
       command: command.command,
       blocking: command.blocking,
       exitCode: command.exitCode,
+      signal: command.signal ?? null,
     })),
     result: input.decision.pass ? 'pass' : 'fail',
     reasons: input.decision.reasons,
@@ -319,62 +408,80 @@ export function writeHeavyResult(path, result) {
   writeFileSync(path, `${JSON.stringify(result, null, 2)}\n`)
 }
 
-/**
- * Render the commit-status description for the observe result.
- *
- * @param {{pass: boolean, reasons: string[]}} decision Heavy decision.
- * @returns {string} Description of at most 140 characters.
- */
-export function heavyStatusDescription(decision) {
-  const text = decision.pass
-    ? 'heavy: passed'
-    : `blocked: ${decision.reasons[0] ?? 'heavy result blocked'}`
-  return text.length <= 140 ? text : `${text.slice(0, 137)}...`
+/** Copy one optional regular file to the artifact directory, skipping a missing source. */
+function copyIfPresent(source, destination) {
+  if (typeof source !== 'string' || source === '') return
+  let stat
+  try {
+    stat = lstatSync(source)
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return
+    throw error
+  }
+  if (!stat.isFile()) return
+  if (resolve(source) === resolve(destination)) return
+  mkdirSync(dirname(destination), { recursive: true })
+  copyFileSync(source, destination)
 }
 
 /**
- * Publish the heavy commit status and its non-required display check.
+ * Stage the command ledger and coverage gap report next to the result file.
  *
- * The display check is best effort: the commit status carries the auditable
- * verdict even when the Checks API is unavailable.
- *
- * @param {{token: string, checkToken?: string, repository: string, apiUrl: string,
- *   head: string, decision: {pass: boolean, reasons: string[]}, result: object,
- *   detailsUrl: string, fetchImpl?: typeof fetch}} input Publication inputs.
- * @returns {Promise<{status: object, check: object|null, checkError: string|null}>} Published identities.
+ * @param {{resultPath: string, commandsPath: string, gapReportPath: string}} input Paths.
+ * @returns {void}
  */
-export async function publishHeavy(input) {
-  const token = input.token
-  const status = await publishGateStatus({
-    token,
-    repository: input.repository,
-    apiUrl: input.apiUrl,
-    head: input.head,
-    state: input.decision.pass ? 'success' : 'failure',
-    description: heavyStatusDescription(input.decision),
-    detailsUrl: input.detailsUrl,
-    context: HEAVY_GATE_CONTEXT,
-    fetchImpl: input.fetchImpl,
-  })
-  let check = null
-  let checkError = null
+export function stageHeavyResultFiles({ resultPath, commandsPath, gapReportPath }) {
+  const directory = dirname(resultPath)
+  copyIfPresent(commandsPath, join(directory, 'heavy-commands.jsonl'))
+  copyIfPresent(gapReportPath, join(directory, 'coverage-gaps.txt'))
+}
+
+
+function latestHeavyLedger(workspace) {
+  const directory = resolve(workspace, '.dsh-cowork', 'gates')
+  let names
   try {
-    check = await publishGateCheck({
-      token: input.checkToken ?? token,
-      repository: input.repository,
-      apiUrl: input.apiUrl,
-      head: input.head,
-      name: HEAVY_DISPLAY_CHECK,
-      conclusion: input.decision.pass ? 'success' : 'failure',
-      title: input.decision.pass ? 'heavy-gate: pass' : 'heavy-gate: blocked',
-      summary: JSON.stringify(input.result),
-      detailsUrl: input.detailsUrl,
-      fetchImpl: input.fetchImpl,
-    })
-  } catch (error) {
-    checkError = error instanceof Error ? error.message : String(error)
+    names = readdirSync(directory).filter((name) => name.endsWith('.json')).sort().reverse()
+  } catch {
+    return null
   }
-  return { status, check, checkError }
+  for (const name of names) {
+    try {
+      const ledger = JSON.parse(readFileSync(join(directory, name), 'utf8'))
+      if (ledger?.mode === 'heavy') {
+        return { ledger, logDir: join(directory, String(ledger.runId ?? '')) }
+      }
+    } catch {
+      // A half-written ledger is not this run's result; try the next one.
+    }
+  }
+  return null
+}
+
+function extractGateCount(logText, name) {
+  const patterns = {
+    e2e: /^(?:PASS|FAIL)\s+e2e[^:]*:\s+.*\bscenarios\b.*\bchecks\b.*$/mu,
+    browser: /^(?:PASS\s+)?browser-panel:.*\bscenarios\b.*\bchecks\b.*$/mu,
+    visual: /^visual:\s+\d+ passed,.*$/mu,
+  }
+  const pattern = patterns[name]
+  if (pattern === undefined) return null
+  const matches = [...String(logText).matchAll(new RegExp(pattern.source, `${pattern.flags.replace('u', '')}gu`))]
+  if (matches.length === 0) return null
+  const line = matches[matches.length - 1][0].trim()
+  return name === 'browser' && line.startsWith('PASS browser-panel:') ? null : line
+}
+
+function gateCountDetails(ledgerInfo) {
+  if (ledgerInfo === null) return {}
+  const details = {}
+  for (const name of ['e2e', 'browser', 'visual']) {
+    const path = join(ledgerInfo.logDir, `${name}.log`)
+    if (!existsSync(path)) continue
+    const line = extractGateCount(readFileSync(path, 'utf8'), name)
+    if (line !== null) details[name] = line
+  }
+  return details
 }
 
 /** The unit lane source the heavy workflow recorded before the aggregate ran. */
@@ -394,11 +501,9 @@ function publisherConfig() {
   return {
     unitCoverage: unitCoverageConfig(),
     token: requiredEnv('GH_TOKEN'),
-    checkToken: process.env.GATE_CHECK_TOKEN || requiredEnv('GH_TOKEN'),
     repository: requiredEnv('GITHUB_REPOSITORY'),
     expectedHead: requiredEnv('HEAD_SHA'),
     apiUrl: process.env.GITHUB_API_URL ?? 'https://api.github.com',
-    runUrl: process.env.RUN_URL ?? '',
     workspace,
     baseRef: process.env.HEAVY_BASE_REF ?? 'origin/main',
     commandsPath: requiredEnv('HEAVY_COMMANDS_FILE'),
@@ -428,49 +533,39 @@ async function publishFromGit(config) {
     commands,
     baseIsAncestor,
   })
-  const result = buildHeavyResult({ artifact, currentMain, commands, decision, baseIsAncestor, coverageGaps, unitCoverage })
+  const pipelineReasons = heavyPipelineReasons()
+  const finalDecision = pipelineReasons.length > 0
+    ? { pass: false, reasons: [...decision.reasons, ...pipelineReasons] }
+    : decision
+  const result = buildHeavyResult({ artifact, currentMain, commands, decision: finalDecision, baseIsAncestor, coverageGaps, unitCoverage })
   writeHeavyResult(config.resultPath, result)
-  const published = await publishHeavy({
-    token: config.token,
-    checkToken: config.checkToken,
-    repository: config.repository,
-    apiUrl: config.apiUrl,
-    head: artifact.resolved.headSha,
-    decision,
-    result,
-    detailsUrl: config.runUrl,
+  stageHeavyResultFiles({
+    resultPath: config.resultPath,
+    commandsPath: config.commandsPath,
+    gapReportPath: config.gapReportPath,
   })
-  if (published.checkError !== null) throw new Error(`display check not published: ${published.checkError}`)
-  return { decision, published, resultPath: config.resultPath }
-}
-
-async function publishFailure(config) {
-  try {
-    await publishGateStatus({
-      token: config.token,
-      repository: config.repository,
-      apiUrl: config.apiUrl,
-      head: config.expectedHead,
-      state: 'error',
-      description: 'heavy publisher failed',
-      detailsUrl: config.runUrl,
-      context: HEAVY_GATE_CONTEXT,
-    })
-  } catch (statusError) {
-    process.stderr.write(`publish-heavy: error status not published: ${statusError instanceof Error ? statusError.message : String(statusError)}\n`)
-  }
+  const ledgerInfo = latestHeavyLedger(config.workspace)
+  const ledgerGates = new Map((ledgerInfo?.ledger?.gates ?? []).map((gate) => [gate.id, gate]))
+  const details = gateCountDetails(ledgerInfo)
+  const summaryCommands = commands.map((command) => summaryCommand(command, ledgerGates.get(command.name), details[command.name] ?? null))
+  writeJobSummary(renderHeavySummary({
+    result,
+    ledger: ledgerInfo?.ledger ?? null,
+    commands: summaryCommands,
+    unitCoverage,
+    event: process.env.GITHUB_EVENT_NAME ?? 'local',
+  }), { environment: process.env })
+  return { decision, resultPath: config.resultPath }
 }
 
 async function main() {
-  let config = null
   try {
-    config = publisherConfig()
+    const config = publisherConfig()
     const output = await publishFromGit(config)
     process.stdout.write(`${JSON.stringify(output)}\n`)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     process.stderr.write(`publish-heavy: ${message}\n`)
-    if (config !== null) await publishFailure(config)
     process.exitCode = 1
   }
 }

@@ -86,7 +86,57 @@ npm run test:host-smoke    # 临时 DSH profile 启动检查，需要 dsh
 npm run test:e2e           # keyless E2E，需要 dsh
 ```
 
-`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 是观测 lane，需要 `DEEPSEEK_API_KEY`，不作为发布证据。
+`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 需要 `DEEPSEEK_API_KEY` 等提供方配置；它写入 `release.json` 的 `live` 段，是 `evidence-compose` 的 `REQUIRED_LANES` 与 `verify:release` 的 blocking lane，不是仅观测 lane。
+
+## GitHub Actions 与 CI
+
+这一节是给 agent 的 GitHub Actions 操作索引：workflow 文件、六个 job、跳过规则、base 前进、job summary 格式要点和本地核对命令。为什么这样设计见 [github-workflow.md](github-workflow.md)，heavy 端到端流程、信任边界、宿主矩阵与 action 缓存见 [heavy-run.md](heavy-run.md)，workflow YAML、注释、日志与 summary 规则见 [.github/AGENTS.md](../.github/AGENTS.md)。
+
+### Workflow 分工
+
+| 文件 | `name:` | 触发 | 职责 |
+|---|---|---|---|
+| [ci.yml](../.github/workflows/ci.yml) | CI | PR 更新或任何 label 事件；push 到 `main` | `scope`、`static`、`unit`、`heavy`、`pr-gate`；push 时只跑 `base-recheck` |
+| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合和 host 矩阵 |
+| [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | Mutation Nightly | `schedule`、`workflow_dispatch` | 每晚分片跑完整变异测试 |
+| [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
+| [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag | 校验证据与 Heavy Nightly 后发布 npm 包 |
+
+`ci.yml` 的 PR job 都检出同一个合并提交 `refs/pull/N/merge`：`HEAD^1` 是 base，`HEAD^2` 是 PR head；PR job 不检出或修改 PR 分支本身。
+
+### ci.yml 的六个 job
+
+| job | 显示名 | 运行条件 | 做什么 |
+|---|---|---|---|
+| `scope` | Scope the change | 非 push | 运行 [classify-change.mjs](../scripts/ci/classify-change.mjs)，输出 `base_sha`、`head_sha`、`docs_only`、`core_only`、`heavy`、`heavy_run` |
+| `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`typescript-check`，docs-only 也跑 |
+| `unit` | Run unit tests with coverage | 非 docs-only | `npm run gates -- unit`，同一 job 内跑 `code-health`（`CODE_HEALTH=off` 时跳过）和 `fallow:health`，上传 `unit-coverage` |
+| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true`，且依赖的 `static`/`unit` 成功（依赖失败时自动 skipped，`pr-gate` 仍因失败 job 失败） | 在 `[self-hosted, heavy]` 上运行 heavy 聚合，上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
+| `pr-gate` | Require all checks to pass | 非 push，且 `!cancelled()` | 运行 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)：`scope`、`static` 必须成功；`unit` 只在 docs-only 时允许 skipped；`heavy` 只在 `scope` 判定不需要时允许 skipped（`static`/`unit` 失败导致 `heavy` 被依赖跳过时，仍按 `static`/`unit` 失败判红） |
+| `base-recheck` | Invalidate stale PR verdicts | 仅 push 到 `main` | 用 `secrets.RECHECK_LABEL_TOKEN` 给每个打开的非草稿 PR 先摘再挂 `recheck` 标签 |
+
+唯一的 required check 是 `pr-gate` 的显示名 `Require all checks to pass`；ruleset 按显示名匹配，改名时两边一起改。`pr-gate` 被取消或跳过不算通过；PR 修改 `.github/workflows/ci.yml` 会改变自己运行的检查，因此这类改动需要人工审查。`scope` 非 success 时 `pr-gate` 只报 scope 结论，`static`/`unit`/`heavy` 行标为 `not evaluated (scope failed)`。
+
+### 跳过规则与 base 前进
+
+- 除依赖 job 失败导致的跳过外，`scope` 是唯一决定 skipped 的地方：docs-only（只改 `docs/**` 和 `README.md`）跳过 `unit` 与 `heavy`；core-only（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`。`heavy` 的 `needs` 含 `static`、`unit`，它们失败时 GitHub 会自动跳过 `heavy`；这不是 `scope` 放宽，`pr-gate` 仍因 `static`/`unit` 失败而失败。
+- `heavy_run=true` 只有同仓库 PR 且满足下列之一：带 `heavy` label，或 head 分支以 `agent/` 开头且仓库变量 `HEAVY_AUTO` 不为 `false`。fork 的 `heavy_run` 恒为 `false`，非 docs-only 时 `pr-gate` 失败并提示改为同仓库分支；信任边界见 [heavy-run.md#3-触发条件与信任边界](heavy-run.md#3-触发条件与信任边界)。
+- 不因 `main` 前进更新 PR 分支。`push: main` 的 `base-recheck` 摘挂 `recheck` 标签触发新合并提交上的完整重跑；`GITHUB_TOKEN` 打的标签不会触发 workflow，所以使用 PAT；解决冲突会改变 head，需要重新审查。
+
+### Job summaries
+
+每个 job 追加一份 [job-summary.mjs](../scripts/ci/job-summary.mjs) 渲染的 Markdown summary：`## <job 显示名>`、一句 `✅ passed`/`❌ failed`/`⚠️ degraded` 结论与原因、`### Inputs`、`### Results` 表格、折叠在 `<details>` 中的长内容、`### Artifacts`；不写 token 或凭据。本地未设置 `GITHUB_STEP_SUMMARY` 时静默跳过，单文件到 1 MiB 截断并写明提示。格式、日志和 YAML 约束以 [.github/AGENTS.md](../.github/AGENTS.md) 为准；为什么统一格式和失败/降级语义见 [github-workflow.md](github-workflow.md)。
+
+### 本地检查与核对
+
+```sh
+npm run change-scope -- --base origin/main
+npm run gate-artifact -- --base origin/main
+node scripts/dev/heavy-runner-action-cache.mjs --cache-dir "$ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE" --check
+```
+
+- 本地证据选择见 [检查命令](#检查命令)、[testing.md](testing.md) 与 [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md)。
+- 核对设置：workflow 与命令看 [.github/workflows/](../.github/workflows/ci.yml)、[tools/workflow.json](../tools/workflow.json)、[tools/gates/graph.mjs](../tools/gates/graph.mjs)；跳过与聚合看 [classify-change.mjs](../scripts/ci/classify-change.mjs)、[require-jobs.mjs](../scripts/ci/require-jobs.mjs) 及其 guard；heavy 看 [.github/workflows/ci.yml](../.github/workflows/ci.yml)、[heavy-run.md](heavy-run.md)、[heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)；发布看 [release.yml](../.github/workflows/release.yml)、[require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs)；GitHub 远端 Rules 页面只要求 `Require all checks to pass`，合并方式为 merge commit。
 
 ## 本地 git 钩子（可选）
 
@@ -109,7 +159,7 @@ git config --worktree --unset core.hooksPath
 
 `extensions.worktreeConfig` 是共享配置，其他 worktree 可能仍在使用，安装器不会替你撤销它；确认没有 worktree 依赖 per-worktree 配置后，再执行 `git config --local --unset extensions.worktreeConfig`。
 
-`--no-verify` 的边界：钩子只是本地提速手段，CI（`pr-gate`、`pre-merge`）才是唯一权威。只有明确知道某个钩子在本机不可用、并且已经用等价命令完成验证时，才可以用 `git commit --no-verify` 或 `git push --no-verify`，并在提交说明或 PR 里写明替代命令；不得用 `--no-verify` 绕过已知失败。
+`--no-verify` 的边界：钩子只是本地提速手段，CI（`pr-gate` 汇总的 `static`、`unit`、`heavy` lane）才是唯一权威。只有明确知道某个钩子在本机不可用、并且已经用等价命令完成验证时，才可以用 `git commit --no-verify` 或 `git push --no-verify`，并在提交说明或 PR 里写明替代命令；不得用 `--no-verify` 绕过已知失败。
 
 ## 常见问题
 

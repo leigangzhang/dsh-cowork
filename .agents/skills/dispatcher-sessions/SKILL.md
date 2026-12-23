@@ -81,7 +81,7 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 
 ### Baseline sync and delta review
 
-- A base advance is not a re-review. When `main` moves, compare the reviewed paths with `main`'s new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and the pre-merge freshness) and keep the existing verdict; the reviewed diff did not change.
+- A base advance is not a re-review. When `main` moves, compare the reviewed paths with `main`'s new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and let `pr-gate` re-evaluate the unchanged head (after a push to `main`, `base-recheck` re-adds `recheck`)) and keep the existing verdict; the reviewed diff did not change.
 - A shared path or a conflict → `git merge origin/main` (never rebase), resolve on the branch, rerun the checks the merge invalidates, and request a delta review at the new head. The request's first line names the previous full-review head; its scope is the conflict resolution plus every new `main` hunk touching a reviewed path — not a full re-review. The reviewer stays independent.
 - The head created by merging `main` needs its own gate artifact and verdict; the previous verdict is void. Base freshness alone never needs a review.
 - Before dispatching the sync, read the original execution session's `contextPressure.pressureTokens`. If the session is idle or at a turn boundary and the reading is below its stop line (500k), send the sync to that same session — same stage, same session — with the task's first line stating it is a same-session continuation, and write the pressure reading in the dispatch log. Create a new session only when it is at or above the stop line, unavailable, or the sync would leave its original scope. A sync already under way is never interrupted and redone: finishing is cheaper than repeating (C4).
@@ -98,8 +98,8 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 ### Merge handoff
 
 - Merge only on an explicit user instruction, and treat a high-sensitivity path (tools, guards, e2e, workflows, testing policy, skills) as needing its own approval. A stage's completion is not merge authorization.
-- Review the current head with an independent reviewer. A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `gate-artifact` on the final head. Merge with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and `Policy Base`.
-- The verdict is published by the review session. A read-only reviewer that cannot post it has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`; `gate-artifact` warns when a marked repost omits that line even though it does not fail the gate.
+- Review the current head with an independent reviewer. A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `pr-gate` (static, unit, and heavy as `scope` requires) on the final head; merging is a manual maintainer action with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and the `base-recheck` run on `main`.
+- The verdict is published by the review session. A read-only reviewer that cannot post it has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`; The review marker is a local record, not a CI check; no gate reads it.
 - Roll back by reverting the merge commit through a PR; never reset or rewrite pushed history.
 
 ### Auto-merge by the dispatcher (调度会话自动合并)
@@ -107,9 +107,9 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 This section is the only exception to the manual-merge rule, and it is narrower than a blank check.
 
 - **Precondition.** The user names auto-merge in the current authorization for this run. "The stage did not forbid it", a previous run's permission, or a green gate is not that authorization; without the sentence, every merge stays manual.
-- **Conditions on the current head.** `pr-gate` success; `heavy-gate` success for a non-docs change; `gate-artifact` success; an independent review verdict `pass` whose marker head equals the current head, with no open finding; `gh pr view <n> --json mergeable` reports `MERGEABLE`. A new commit resets every condition.
+- **Conditions on the current head.** `pr-gate` success (static, unit, and heavy as `scope` requires); an independent review verdict `pass` recorded on the current head, with no open finding; `gh pr view <n> --json mergeable` reports `MERGEABLE`. A new commit resets every condition.
 - **Hand it to the owner instead** when the PR raises any budget, threshold, coverage floor, or score floor; deletes or relaxes a check; changes a `docs/KNOWN_ISSUES.md` row marked 人工决策; or its verdict was not published by the review session itself (a repost missing `转贴自 <会话 id>`).
-- Merge with `gh pr merge --merge` (never `--auto`, never admin), record the merge commit in the dispatch log, and confirm `Policy Base` on the new `main`. Nothing here authorizes a branch deletion, a force push, or a revert of the merge.
+- Merge with `gh pr merge --merge` (never `--auto`, never admin), record the merge commit in the dispatch log, and confirm the new `main` commit. Nothing here authorizes a branch deletion, a force push, or a revert of the merge.
 
 ### Dispatch log
 
@@ -137,7 +137,7 @@ Use the stage report format: stage, status, branch and PR, head, commands with e
 - `node scripts/orchestration/event-watch.mjs --once --dry-run` stays silent on a normal session.
 - `npm run check` passes before a stage report is accepted as complete.
 - `gh pr view <n> --json state,headRefOid,mergeable`, `gh pr checks <n>`, and the gate status agree with the report; a review marker's head equals the current head.
-- After a merge, `git log --oneline -5 origin/main` contains the merge commit and `Policy Base` is green on the new main.
+- After a merge, `git log --oneline -5 origin/main` contains the merge commit and the `base-recheck` job has run on the new main.
 - No wait used `sleep` polling, no secret was printed, and no approval was reused for a different action.
 
 ## Anti-patterns

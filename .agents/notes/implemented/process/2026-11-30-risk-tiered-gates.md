@@ -11,11 +11,11 @@ Class: process
 ## Decision
 
 - [scripts/ci/classify-change.mjs](../../../../scripts/ci/classify-change.mjs) 增加 `core-only` 类别：只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`README.md`、`.agents/**` 的 diff 为 core-only；`src/app/**`、`src/client/**`、`src/dev/**`、`src/panel/**`、`src/platform/**`、`src/tools/**`、`src/index.ts` 仍是宿主接线。diff 里出现 `package.json`、`package-lock.json`、`cordis.patch.yml` 任一项，或 diff 为空、core 与宿主路径混合时，都不返回 core-only。CLI 与 Actions 输出 `core_only`，与 `docs_only` 并列；分类器在可信 main 上运行。
-- [scripts/ci/publish-gate.mjs](../../../../scripts/ci/publish-gate.mjs) 接受 `coreOnly` 与 `coreOnlyError`：core-only PR 与 docs-only 一样不要求 `heavy-gate`；非 core-only 仍要求；分类失败直接阻塞，不把“无法分类”当成豁免。
+- `scripts/ci/publish-gate.mjs`（已删除） 接受 `coreOnly` 与 `coreOnlyError`：core-only PR 与 docs-only 一样不要求 `heavy-gate`；非 core-only 仍要求；分类失败直接阻塞，不把“无法分类”当成豁免。
 - [.github/workflows/heavy-nightly.yml](../../../../.github/workflows/heavy-nightly.yml) 在 `main` 上每晚 09:27 UTC 运行 `npm run gates -- heavy --base origin/main`，也支持 `workflow_dispatch`；失败时创建或更新带 `heavy-nightly` 标签的 issue，恢复时评论并关闭该 issue。
 - [.github/workflows/release.yml](../../../../.github/workflows/release.yml) 在发布前查询被发布 SHA 的 commit status：没有 `heavy-gate` success 就失败，不打包。
-- [.github/workflows/heavy.yml](../../../../.github/workflows/heavy.yml) 的 checkout 先 clone 本地 runner 检出，再从真实 `origin` 以只读 token 取 `HEAD_SHA`，使只存在于 `refs/remotes/origin/*` 的 PR 头也能被检出（KI-88）。同一文件修正 `cancel-in-progress` 表达式，使 `HEAVY_AUTO=false` 时产生的 skipped `workflow_run` 不再取消同一 head 上正在运行的 label run。
-- 现状必须分清：`publish-gate` 的 core-only 豁免、`heavy-nightly` 和发版 heavy 要求都已落地；但 [.github/workflows/heavy.yml](../../../../.github/workflows/heavy.yml) 尚未消费 `core_only`。R2 之后 `HEAVY_AUTO=true`，core-only PR 仍会自动跑完整 heavy，只是不再被要求 `heavy-gate`。这是 KI-91，消费在 V0.5 C3，本记录不写成已完成。
+- `.github/workflows/heavy.yml` 的 checkout 先 clone 本地 runner 检出，再从真实 `origin` 以只读 token 取 `HEAD_SHA`，使只存在于 `refs/remotes/origin/*` 的 PR 头也能被检出（KI-88）。同一文件修正 `cancel-in-progress` 表达式，使 `HEAVY_AUTO=false` 时产生的 skipped `workflow_run` 不再取消同一 head 上正在运行的 label run。
+- 现状必须分清：`publish-gate` 的 core-only 豁免、`heavy-nightly` 和发版 heavy 要求都已落地；但 `.github/workflows/heavy.yml` 尚未消费 `core_only`。R2 之后 `HEAVY_AUTO=true`，core-only PR 仍会自动跑完整 heavy，只是不再被要求 `heavy-gate`。这是 KI-91，消费在 V0.5 C3，本记录不写成已完成。
 - 前后度量使用同一口径：`t_push` 是最终 head 首条 CI `pull_request` run 的 `created_at`，`t_green` 是最后一条 `gate-artifact` success 的 `created_at`。落地前样本：docs-only #129 16m43s、docs/tooling #126 3m17s、host 接线 #91 10m22s、full-lane #128 8m02s、core-only #96 17m35s；其中 #91/#96 是 block 模式，#126/#128/#129 是 report 模式。落地后 V0.4 没有 core-only 样本（KI-94，R2 补测），因此“core-only 是否缩短”**未核实**，不补推测。
 
 ## Invariant impact

@@ -15,7 +15,7 @@ Class: testing
 - [scripts/evidence/dsh-host-session.mjs](../../../../scripts/evidence/dsh-host-session.mjs) 的 `hostMatrixPreflight` 在启动前检查：地板二进制报告一个满足 `engines.dsh` 的版本，latest 不低于地板，两个路径都可读。strict lane（`DSH_HOST_SMOKE_STRICT=1`、`DSH_E2E_STRICT=1`）失败时给出期望范围；非 strict 只记为具名 skip，不静默通过。
 - [scripts/evidence/host-smoke.mjs](../../../../scripts/evidence/host-smoke.mjs) 与 [scripts/evidence/e2e.mjs](../../../../scripts/evidence/e2e.mjs) 写 `.dsh-cowork/lanes/<runId>/host-smoke[-floor].json`、`e2e[-floor].json`，lane 的 `host` 块记录角色、报告的版本与二进制路径哈希；复用会复制该身份。
 - [scripts/evidence/evidence-compose.mjs](../../../../scripts/evidence/evidence-compose.mjs) 的 `hostRows` 把两个角色的 lane 合成 `release.json` 的 `hosts[]`：`role`、`version`、二进制路径 SHA-256、通过的 matrix gate。`verify:evidence` 的完整模式和 `verify:release` 要求两个角色都有记录；只跑一个角色的录制被拒绝。
-- [.github/workflows/heavy-nightly.yml](../../../../.github/workflows/heavy-nightly.yml) 导出两个二进制并运行 `gates -- nightly`；[.github/workflows/heavy.yml](../../../../.github/workflows/heavy.yml) 保持 latest-only，不要求 PR 提供一个只存在于 PR 的环境变量。
+- [.github/workflows/heavy-nightly.yml](../../../../.github/workflows/heavy-nightly.yml) 导出两个二进制并运行 `gates -- nightly`；`.github/workflows/heavy.yml` 保持 latest-only，不要求 PR 提供一个只存在于 PR 的环境变量。
 - 度量：R2 的 `gates record` 双宿主 319,313 ms；nightly 双宿主 190,425 ms；V0.4 收尾 `gates record` 360,901 ms，floor/latest 两条记录都在。来源：PR #140、[交付台账](../../../../docs/plan/v0.4/handoff/ENGINEERING_REDUCED_LOAD_HANDOFF.md)。
 - 已知限制：2026-12-05 的两次矩阵运行中 floor 与 latest 都指向 `0.2.1-rc.2`，两者的二进制版本相同（KI-95）；矩阵的管线、身份和拒绝路径已被证明，但“两个不同版本同时通过”尚未在真实的不同版本上验证。
 

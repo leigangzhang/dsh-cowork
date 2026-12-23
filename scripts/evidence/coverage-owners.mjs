@@ -9,7 +9,7 @@
  * leaves the lane. A file with no runtime statements is detected by type
  * stripping, not by a hand-written allowlist.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { join, resolve, sep } from 'node:path'
 import { filesIn } from './file-walk.mjs'
@@ -58,8 +58,21 @@ function validateDevEntry(path, entry, failures) {
   }
 }
 
+/** Validate optional reason/note metadata when an entry carries it. */
+function validateEntryMetadata(entry, path, cwd, failures) {
+  if (entry.reason !== undefined && (typeof entry.reason !== 'string' || entry.reason.trim() === '')) {
+    failures.push(`${path}: reason must be a non-empty string when present`)
+  }
+  if (entry.note === undefined) return
+  if (typeof entry.note !== 'string' || entry.note.trim() === '') {
+    failures.push(`${path}: note must be a non-empty path when present`)
+  } else if (!existsSync(resolve(cwd, entry.note))) {
+    failures.push(`${path}: note path does not exist: ${entry.note}`)
+  }
+}
+
 /** Validate one map entry and add it to `byPath` when usable. */
-function validateEntry(entry, index, byPath, failures) {
+function validateEntry(entry, index, byPath, failures, cwd) {
   const where = `tools/coverage-map.json files[${String(index)}]`
   if (entry === null || typeof entry !== 'object') {
     failures.push(`${where}: entry must be an object`)
@@ -78,6 +91,7 @@ function validateEntry(entry, index, byPath, failures) {
     return
   }
   if (entry.lane === 'dev') validateDevEntry(entry.path, entry, failures)
+  validateEntryMetadata(entry, entry.path, cwd, failures)
   byPath.set(entry.path, entry)
 }
 
@@ -86,20 +100,19 @@ function validateEntry(entry, index, byPath, failures) {
  *
  * @param {unknown} map Parsed `tools/coverage-map.json`.
  * @param {string[]} sourceFiles Every source path the map must cover.
+ * @param {{cwd?: string}} [options] Repository root used to resolve note paths.
  * @returns {{failures: string[], byPath: Map<string, object>}}
  */
-export function validateOwnershipMap(map, sourceFiles) {
-  const failures = []
-  const byPath = new Map()
+function mapShapeProblem(map) {
   if (map === null || typeof map !== 'object' || Array.isArray(map) || map.version !== 1) {
-    failures.push('tools/coverage-map.json must be an object with version 1')
-    return { failures, byPath }
+    return 'tools/coverage-map.json must be an object with version 1'
   }
-  if (!Array.isArray(map.files)) {
-    failures.push('tools/coverage-map.json must carry a files array')
-    return { failures, byPath }
-  }
-  map.files.forEach((entry, index) => validateEntry(entry, index, byPath, failures))
+  if (!Array.isArray(map.files)) return 'tools/coverage-map.json must carry a files array'
+  return null
+}
+
+function ownershipCoverageProblems(byPath, sourceFiles) {
+  const failures = []
   const sources = new Set(sourceFiles)
   for (const file of sourceFiles) {
     if (!byPath.has(file)) failures.push(`${file}: source file has no coverage owner`)
@@ -107,5 +120,16 @@ export function validateOwnershipMap(map, sourceFiles) {
   for (const file of byPath.keys()) {
     if (!sources.has(file)) failures.push(`${file}: owner entry names no source file`)
   }
+  return failures
+}
+
+export function validateOwnershipMap(map, sourceFiles, options = {}) {
+  const shape = mapShapeProblem(map)
+  if (shape !== null) return { failures: [shape], byPath: new Map() }
+  const cwd = options.cwd ?? process.cwd()
+  const failures = []
+  const byPath = new Map()
+  map.files.forEach((entry, index) => validateEntry(entry, index, byPath, failures, cwd))
+  failures.push(...ownershipCoverageProblems(byPath, sourceFiles))
   return { failures, byPath }
 }

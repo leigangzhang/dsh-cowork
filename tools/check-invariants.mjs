@@ -12,6 +12,11 @@
  *   node tools/check-invariants.mjs --self-test     prove every check kind can fail
  *   node tools/check-invariants.mjs --list          list declared document checks
  *   node tools/check-invariants.mjs --changed BASE  run only checks reading changed paths
+ *
+ * The document checks import TypeScript source through the test hook, so Node
+ * prints an ExperimentalWarning for stripTypeScriptTypes on every run. The npm
+ * scripts pass --disable-warning=ExperimentalWarning for that one experimental
+ * warning; other warning types stay visible.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -1425,7 +1430,7 @@ function gateEvidenceSelfTestCases() {
       name: 'workflow evidence accepts a known marker and a prose note',
       fail: () => gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr', 'read the diff as its reviewer'] }]).length === 0
         && gateEvidenceProblems([{ name: 'source', evidence: ['gates:pr/build'] }]).length === 0
-        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta'] }]).length === 1,
+        && gateEvidenceProblems([{ name: 'source', evidence: ['gates:heavy/invariant-delta-check'] }]).length === 1,
     },
   ]
 }
@@ -1435,7 +1440,7 @@ function gatesDocSelfTestCases() {
   return [
     {
       name: 'the testing guide names every aggregate and rejects an unknown one',
-      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- ci-unit\nnpm run gates -- pre-merge\n').length === 0
+      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- static\nnpm run gates -- unit\n').length === 0
         && gatesDocProblems('npm run gates -- nowhere').some((problem) => problem.includes('names no declared aggregate'))
         && gatesDocProblems('npm run gates -- pr').some((problem) => problem.includes('aggregate heavy is not named')),
     },
@@ -1643,7 +1648,7 @@ function v05GateSelfTestCases() {
 function lintCatalogues() {
   return {
     packageScripts: { check: 'x', 'check:self-test': 'x', 'gates': 'x', 'review:marker': 'x' },
-    gateIds: ['check', 'self-test'],
+    gateIds: ['repo-rules-check', 'rule-checker-test'],
     aggregates: ['pr'],
     workflowNames: ['ci.yml'],
     fileExists: (rel) => rel === 'scripts/dev/heavy-lock.mjs',
@@ -1894,7 +1899,7 @@ const CLOSEOUT_LEDGER = {
   runId: 'run-1',
   mode: 'pr',
   identity: { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40) },
-  summary: { totalMs: 1000, passed: ['check', 'self-test'], reused: [], failed: [], skipped: [], notSelected: [] },
+  summary: { totalMs: 1000, passed: ['repo-rules-check', 'rule-checker-test'], reused: [], failed: [], skipped: [], notSelected: [] },
 }
 
 /** A synthetic closeout record that matches CLOSEOUT_LEDGER. */

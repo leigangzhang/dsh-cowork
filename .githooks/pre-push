@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local pre-push gate: run the fast gate aggregate against this branch's base.
 #
-# Hooks are a speed aid, not the authority: CI (pr-gate, pre-merge) decides
+# Hooks are a speed aid, not the authority: CI (`pr-gate`, covering `static`, `unit`, and `heavy`) decides
 # whether a change may merge. A hook that cannot pass honestly is a gate defect;
 # fix the change instead of bypassing with --no-verify.
 #

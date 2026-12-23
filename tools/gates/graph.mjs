@@ -138,7 +138,7 @@ const DEFAULTS = Object.freeze({
 /**
  * Declare one gate with the graph's field defaults filled in.
  *
- * @param {string} id Stable gate id; never renamed (a rename is a delete plus an add).
+ * @param {string} id Stable gate id; an old ledger entry under a previous id simply misses reuse and reruns.
  * @param {string} label Human-readable name for the ledger and console.
  * @param {object} spec Fields that differ from `DEFAULTS`.
  * @returns {object} A frozen gate declaration.
@@ -198,12 +198,12 @@ const SUPPORT_LIBRARY = Object.freeze([
  * today only `compose` prepares the record lanes that no channel script writes.
  */
 export const GATES = Object.freeze([
-  // `check` and `self-test` read the whole repository and finish in seconds;
+  // `repo-rules-check` and `rule-checker-test` read the whole repository and finish in seconds;
   // an empty `inputs` list means they always rerun rather than reason about a
   // change set, and `reuse: 'never'` states that explicitly.
-  gate('check', '文档、工作流与导出约定', { args: ['run', 'check'] }),
-  gate('self-test', '守卫负向控制自测', { args: ['run', 'check:self-test'] }),
-  gate('typecheck', 'TypeScript 类型检查', {
+  gate('repo-rules-check', '文档、工作流与导出约定', { args: ['run', 'check'] }),
+  gate('rule-checker-test', '守卫负向控制自测', { args: ['run', 'check:self-test'] }),
+  gate('typescript-check', 'TypeScript 类型检查', {
     args: ['run', 'typecheck'],
     inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
@@ -224,8 +224,8 @@ export const GATES = Object.freeze([
     ],
     reuse: 'never',
   }),
-  gate('invariant-delta', '不变量目录回归', {
-    args: ['run', 'invariant-delta', '--', '--base', '{base}'],
+  gate('invariant-delta-check', '不变量目录回归', {
+    args: ['run', 'invariant-delta', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/invariant-delta.json'],
     // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
     // must rerun the gate, so it stays in `inputs`. The gate always runs: its
     // result depends on the `{base}` ref, which the reuse key does not carry.
@@ -235,7 +235,7 @@ export const GATES = Object.freeze([
   gate('unit-coverage', '单元覆盖率门禁', {
     args: ['run', 'test:coverage'],
     needs: ['build'],
-    after: ['check', 'self-test', 'typecheck', 'invariant-delta'],
+    after: ['repo-rules-check', 'rule-checker-test', 'typescript-check', 'invariant-delta-check'],
     reach: ['state'],
     inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
@@ -330,7 +330,7 @@ export const GATES = Object.freeze([
       'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
       'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-istanbul.mjs',
       'scripts/evidence/coverage-owners.mjs',
-      'scripts/evidence/test-coverage.mjs', 'scripts/review/change-scope.mjs',
+      'scripts/evidence/test-coverage.mjs', 'scripts/ci/job-summary.mjs', 'scripts/review/change-scope.mjs',
       'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
       // The browser scenarios load the inbox/store fixtures through the TS hook,
@@ -488,7 +488,7 @@ export const GATES = Object.freeze([
   // exits 3 when the deadline hits, which fails the gate instead of passing it.
   // `reuse: 'never'` on purpose: a mutation result depends on the `{base}` ref,
   // and a reusable gate that hashed `tests/**` would break the V9 replay rule
-  // (only `typecheck` and `unit-coverage` may rerun there). The full-scope run
+  // (only `typescript-check` and `unit-coverage` may rerun there). The full-scope run
   // is not a graph gate: `.github/workflows/mutation-nightly.yml` owns it.
   gate('mutation', '变异测试（按改动）', {
     args: [
@@ -532,12 +532,12 @@ export const STANDALONE_GATES = Object.freeze(['verify'])
  * so the off and on states cannot drift from each other or from the switch.
  */
 const BASE_MODES = Object.freeze({
-  quick: Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck', 'code-health']),
+  quick: Object.freeze(['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health']),
   pr: Object.freeze([
-    'check',
-    'self-test',
-    'invariant-delta',
-    'typecheck',
+    'repo-rules-check',
+    'rule-checker-test',
+    'invariant-delta-check',
+    'typescript-check',
     'code-health',
     'unit-coverage',
     'build',
@@ -549,10 +549,10 @@ const BASE_MODES = Object.freeze({
     'mutation',
   ]),
   record: Object.freeze([
-    'check',
-    'self-test',
-    'invariant-delta',
-    'typecheck',
+    'repo-rules-check',
+    'rule-checker-test',
+    'invariant-delta-check',
+    'typescript-check',
     'code-health',
     'unit-coverage',
     'build',
@@ -572,10 +572,9 @@ const BASE_MODES = Object.freeze({
     'release-build',
     'compose',
   ]),
-  'ci-unit': Object.freeze(['check', 'self-test', 'invariant-delta', 'typecheck', 'unit-coverage']),
-  'pre-merge': Object.freeze(['check', 'unit-coverage']),
+  static: Object.freeze(['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check']),
+  unit: Object.freeze(['unit-coverage']),
   heavy: Object.freeze([
-    'typecheck',
     'build',
     'host-smoke',
     'e2e',
@@ -592,7 +591,7 @@ const BASE_MODES = Object.freeze({
   // only the latest host. `record` runs the same two roles through its own
   // aggregate so its evidence can prove both.
   nightly: Object.freeze([
-    'typecheck',
+    'typescript-check',
     'build',
     'host-smoke',
     'e2e',
@@ -629,8 +628,9 @@ export function buildModes(enabled = MUTATION_GATES_ENABLED) {
  * Aggregate name to the gate ids it runs, in scheduling preference order.
  *
  * A mode may name a gate whose `needs` reference gates outside that mode (for
- * example `heavy` merges the CI unit lane); the runner treats an upstream that
- * is not part of the run as satisfied instead of skipping the downstream gate.
+ * example `unit` runs `unit-coverage`, whose `build` dependency is not part of
+ * that mode); the runner treats an upstream that is not part of the run as
+ * satisfied instead of skipping the downstream gate.
  *
  * `record` runs the whole `pr` aggregate, including `layered`, plus its own
  * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why

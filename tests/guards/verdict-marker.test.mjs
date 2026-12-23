@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { binaryDiffSha } from '../../scripts/ci/publish-gate.mjs'
 import { parseReviewMarker } from '../../scripts/ci/review-verdict.mjs'
+import { binaryDiffSha, collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
 import { collectVerdictMarker, renderVerdictMarker } from '../../scripts/review/verdict-marker.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -17,7 +17,7 @@ const markerScript = resolve(root, 'scripts/review/verdict-marker.mjs')
  * The marker generator is the reviewer's only writer of the reviewed identity,
  * so these tests run it against real temporary repositories: the head, the merge
  * base, and the diff SHA-256 must come from git, not from a mock of the thing
- * `publish-gate.mjs` re-measures at gate time.
+ * a reviewer measures.
  */
 function git(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -106,6 +106,24 @@ test('review:marker binds the merge base, not an advanced base tip', () => {
     assert.equal(fields.reviewer, 'agentteam')
     assert.match(fields.marker, new RegExp(`^<!-- review-verdict:v2 head=${head} base=${base} diffSha=${fields.diffSha}`))
     assert.match(fields.marker, /verdict=needs_revision reviewer=agentteam model=reviewer-model -->$/)
+  })
+})
+
+test('review:marker and the gate artifact keep one diff identity under another diff.algorithm', () => {
+  withRepo((repo, base) => {
+    git(repo, ['config', 'diff.algorithm', 'histogram'])
+    const baseBranch = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    git(repo, ['checkout', '-q', '-b', 'feature'])
+    writeFileSync(join(repo, 'feature.txt'), 'feature\n')
+    git(repo, ['add', 'feature.txt'])
+    git(repo, ['commit', '-q', '-m', 'feature'])
+    const head = git(repo, ['rev-parse', 'HEAD'])
+
+    const fields = collectVerdictMarker(['--base', baseBranch, '--verdict', 'pass', '--model', 'test-model'], repo)
+    const artifact = collectGateArtifact(['--base', baseBranch, '--head', head], repo)
+    assert.equal(fields.baseSha, base)
+    assert.equal(fields.diffSha, artifact.diff.sha256)
+    assert.equal(fields.diffSha, binaryDiffSha(repo, base, head))
   })
 })
 

@@ -17,6 +17,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { messageOf, readReport, runWhenMain } from './fallow-script-support.mjs'
+import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from './job-summary.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -264,9 +265,51 @@ function parseOptions(args) {
   return { audit, ...values }
 }
 
+function fallowGateModel({ report, problems, introduced, exempted }) {
+  const worsened = report?.attribution?.complexity_worsened
+  return {
+    ok: problems.length === 0,
+    introduced: introduced.length,
+    exempted,
+    worsened: Number.isInteger(worsened) ? worsened : 0,
+    problems,
+  }
+}
+
+function fallowGateIdentity(report, options) {
+  const base = options['expect-base'] ?? report?.base_ref ?? null
+  const head = options['expect-head'] ?? report?.head_sha ?? null
+  return { base, head }
+}
+
+function fallowGateCanWriteDirect(environment) {
+  return environment.DSH_JOB_SUMMARY_EXTERNAL !== '1'
+}
+
+function writeFallowGateSummary({ report, options, problems, introduced = [], exempted = 0 }) {
+  const fallowGate = fallowGateModel({ report, problems, introduced, exempted })
+  const environment = process.env
+  if (writeSummaryFragment('fallow-gate', { job: 'unit', fallowGate }, { environment })) return
+  if (!fallowGateCanWriteDirect(environment)) return
+  const identity = fallowGateIdentity(report, options)
+  writeJobSummary(renderUnitSummary({
+    event: environment.GITHUB_EVENT_NAME ?? 'local',
+    base: identity.base,
+    head: identity.head,
+    codeHealth: { fallowGate },
+  }), { environment })
+}
+
 function main() {
   const options = parseOptions(process.argv.slice(2))
-  const report = readReport(options.audit)
+  let report
+  try {
+    report = readReport(options.audit)
+  } catch (error) {
+    const message = messageOf(error)
+    writeFallowGateSummary({ report: null, options, problems: [message], introduced: [], exempted: 0 })
+    throw error
+  }
   const problems = fallowGateProblems(report, {
     expectBase: options['expect-base'],
     expectHead: options['expect-head'],
@@ -275,14 +318,16 @@ function main() {
   if (options['coverage-input'] !== undefined) {
     problems.push(...coverageInputProblems(options['coverage-input']), ...measuredCoverageProblems(report))
   }
+  const findings = Array.isArray(report?.complexity?.findings) ? report.complexity.findings : []
+  const introduced = findings.filter((finding) => finding.introduced === true)
+  const exempted = introduced.filter((finding) => finding.effective_severity === 'warn' && hasToolExemption(finding)).length
+  writeFallowGateSummary({ report, options, problems, introduced, exempted })
   if (problems.length > 0) {
     for (const problem of problems) process.stderr.write(`fallow-gate: ${problem}\n`)
     process.exitCode = 1
     return
   }
   const attribution = report.attribution
-  const introduced = report.complexity.findings.filter((finding) => finding.introduced === true)
-  const exempted = introduced.filter((finding) => finding.effective_severity === 'warn' && hasToolExemption(finding)).length
   const measured = options['coverage-input'] === undefined
     ? ''
     : ` with ${String(report.complexity.summary.istanbul_files_matched)} measured coverage files`
