@@ -509,6 +509,11 @@ test('collect gates floors, drift, and publish on a successful merge and reports
     assert.match(issue, /^        if: always\(\)$/m)
     assert.match(issue, /^          GH_TOKEN: \$\{\{ github\.token \}\}$/m)
     assert.match(issue, /^          GH_REPO: \$\{\{ github\.repository \}\}$/m)
+    assert.doesNotMatch(issue, /JOB_STATUS|job\.status/u, 'the issue step must not read job.status')
+    assert.match(issue, /^          RUN_DIR: \$\{\{ steps\.paths\.outputs\.run_dir \}\}$/m)
+    for (const env of ['MERGE_SIGNAL', 'FLOORS_EXIT', 'FLOORS_SIGNAL', 'DRIFT_EXIT', 'DRIFT_SIGNAL']) {
+      assert.match(issue, new RegExp(`^          ${env}:`, 'm'), `issue env ${env}`)
+    }
     assert.match(issue, /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
     assert.ok(stepRun(issue).includes('node "$script" issue'), 'the issue lifecycle runs the mutation helper when present')
     const fail = stepBlock(collect, 'Require nightly success')
@@ -626,9 +631,11 @@ test('the mutation issue and summary fallbacks open an issue and write a summary
       const result = runStep(workflow, jobBlock(workflow, 'collect'), 'Prepare nightly issue', { ...baseEnv, ...env, RUNNER_TEMP: runnerTemp }, workspace)
       assert.equal(result.status, 0, `${label}: ${result.stderr}`)
       const calls = readFileSync(log, 'utf8')
-      assert.match(calls, /issue create --title mutation-nightly: /u, `${label} must still open the issue`)
+      assert.match(calls, /issue create --title mutation-nightly: main is red/u, `${label} must still open the issue`)
       assert.match(calls, /Checkout run scripts \(failure\)/u, `${label} must name the failed step`)
-      assert.match(calls, /actions\/runs\/9/u, `${label} must include the run link`)
+      assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u, `${label} must derive Result from steps`)
+      assert.match(calls, /\*\*Failure class:\*\* infrastructure/u, `${label} must mark the missing helper as infrastructure`)
+      assert.doesNotMatch(calls, /Job status:/u, `${label} must not print job.status`)
     }
 
     const summaryEnvironment = {

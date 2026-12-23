@@ -27,6 +27,10 @@
       "reason": "directory-bound standing rules for workflows: one file per run frequency, lane-aligned names, the single required check and runner trust; loaded only under .github/"
     },
     {
+      "pattern": ".github/ISSUE_TEMPLATE/*.md",
+      "reason": "hand-written issue templates for bug and task reports; reporter forms, not published documentation"
+    },
+    {
       "pattern": "tests/acceptance.md",
       "reason": "verification-contract rules beside the invariant, environment, and evidence files they govern; contributor reference, not user-facing guidance"
     },

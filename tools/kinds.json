@@ -155,7 +155,8 @@
     {
       "kind": "template",
       "patterns": [
-        ".agents/orchestration/stages/TEMPLATE.md"
+        ".agents/orchestration/stages/TEMPLATE.md",
+        ".github/ISSUE_TEMPLATE/*.md"
       ]
     },
     {
