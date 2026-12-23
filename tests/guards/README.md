@@ -8,7 +8,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | The CI workflow owns six jobs, triggers, permissions, the job graph, pinned actions, and the removed old workflows. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, and removed workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | The first-screen client bundle stays under the 4 MiB guard and an oversized synthetic bundle is rejected. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
@@ -36,8 +36,8 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, prepares visual baselines, reports one issue, and keeps triggers. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Heavy-nightly variables and final verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | The heavy runner action archive scan, validation, retry, and check modes hold. |
-| [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy checkout, prepare, visual baseline, and unit-reuse scripts branch correctly and fail on missing inputs. |
-| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | The CI heavy job runs same-repo only, uses the helper scripts, reuses unit coverage by identity, and writes only its result artifact. |
+| [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy checkout, prepare, visual, and unit-reuse scripts fail on missing inputs. |
+| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | The heavy job runs same-repo only, uses helper scripts, reuses unit coverage by identity, and writes one result artifact. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
 | [host-matrix.test.mjs](host-matrix.test.mjs) | Host version comparison and floor parsing follow prerelease ordering. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
@@ -46,7 +46,8 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [job-summary.test.mjs](job-summary.test.mjs) | The shared job-summary format, truncation, skip, and per-job renderers hold. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
-| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id and results land under lanes. |
+| [lane-environment.test.mjs](lane-environment.test.mjs) | Unit tests strip lane switches; negative control proves it. |
+| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id; results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
 | [live-budget.test.mjs](live-budget.test.mjs) | The live lane budget proxy counts requests/tokens, stops on limits, and names balance failures. |
 | [live-preflight.test.mjs](live-preflight.test.mjs) | The live lane fails without a provider key or declared model identity. |

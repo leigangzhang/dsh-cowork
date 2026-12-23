@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runGates } from '../../tools/gates/runner.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * E6 channel-result reuse: the scheduler-level behavior of
@@ -32,8 +33,7 @@ after(async () => {
 
 /** An environment that never inherits a held machine lock from the test runner. */
 function cleanEnv(extra = {}) {
-  const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
-  if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
+  const env = withoutLaneEnvironment(process.env, { DSH_HEAVY_LOCK: lockPath, ...extra })
   if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
   return env
 }

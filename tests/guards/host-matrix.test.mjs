@@ -20,6 +20,7 @@ import { hostProblems, writeLaneResult } from '../../scripts/evidence/lane-resul
 import { hostFloorReuse, writeHostFloorLane } from '../../tools/gates/host-floor.mjs'
 import { runGates } from '../../tools/gates/runner.mjs'
 import { hostMatrixWarnings } from '../../tools/invariant-evidence.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * The host matrix contract (PLAN-V0.4 §7 E10).
@@ -58,13 +59,13 @@ function hostFixture() {
   }
 }
 
-/** Run the host-smoke entry point with an explicit host environment. */
+/** Run the host-smoke entry point with only the host variables this test sets. */
 function runHostSmoke(env) {
   return spawnSync(process.execPath, ['scripts/evidence/host-smoke.mjs'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { ...process.env, DSH_BIN_LATEST: '', DSH_BIN_FLOOR: '', DSH_BIN: '', DSH_HOST_ROLE: '', ...env },
+    env: withoutLaneEnvironment(process.env, env),
   })
 }
 
@@ -432,13 +433,11 @@ async function runFloorScenario(fixture, {
     resources: { host: 1, live: 1 },
     releaseLanes: ['unit'],
   }
-  const env = {
-    ...process.env,
+  const env = withoutLaneEnvironment(process.env, {
     DSH_HEAVY_LOCK: join(fixture.cwd, '.dsh-cowork', 'heavy.lock'),
     DSH_BIN_FLOOR: fixture.floor,
     DSH_BIN_LATEST: fixture.latest,
-  }
-  delete env.DSH_HEAVY_LOCK_HELD
+  })
   delete env.GITHUB_STEP_SUMMARY
   delete env.GITHUB_ACTIONS
   const result = await runGates({

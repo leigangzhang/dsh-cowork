@@ -9,6 +9,7 @@ import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, loadWaitTimeout, pe
 import { GATES, GRAPH } from '../../tools/gates/graph.mjs'
 import { findReusedGate } from '../../tools/gates/record-lanes.mjs'
 import { validateGraph } from '../../tools/gates/runner.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -148,7 +149,7 @@ test('a loaded host exits 3 before writing a result', () => {
         cwd: root,
         encoding: 'utf8',
         timeout: 10_000,
-        env: { ...process.env, BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7', BUDGET_LOAD_WAIT_MS: '100' },
+        env: withoutLaneEnvironment(process.env, { BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7', BUDGET_LOAD_WAIT_MS: '100' }),
       },
     )
     assert.equal(result.status, 3, result.stderr)
@@ -168,7 +169,7 @@ test('a fault run skips the high-load precheck', () => {
       cwd: root,
       encoding: 'utf8',
       timeout: 10_000,
-      env: { ...process.env, BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7' },
+      env: withoutLaneEnvironment(process.env, { BUDGET_LOADAVG: '1000000', BUDGET_MAX_LOAD: '0.7' }),
     },
   )
   assert.equal(result.status, 1, result.stderr)
@@ -187,8 +188,7 @@ test('host startup failure exits without hanging and removes metric temp roots',
         cwd: root,
         encoding: 'utf8',
         timeout: 10_000,
-        env: {
-          ...process.env,
+        env: withoutLaneEnvironment(process.env, {
           TMPDIR: directory,
           // Isolate the host matrix: an ambient DSH_BIN_LATEST/DSH_BIN_FLOOR
           // would satisfy the role resolution and boot a real host.
@@ -197,7 +197,7 @@ test('host startup failure exits without hanging and removes metric temp roots',
           DSH_BIN_FLOOR: '',
           BUDGET_LOADAVG: '0',
           BUDGET_MAX_LOAD: '0.7',
-        },
+        }),
       },
     )
     const elapsedMs = Date.now() - startedAt

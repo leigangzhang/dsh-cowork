@@ -86,7 +86,7 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | [evidence/mutation/shards.mjs](evidence/mutation/shards.mjs) | Shard planning and merging for mutation runs. | imported by mutation CLI, engine, self-test, and check-invariants |
 | [evidence/negative-controls.mjs](evidence/negative-controls.mjs) | Negative-control runner. | `npm run verify:negative` |
 | [evidence/release-gate.mjs](evidence/release-gate.mjs) | Proves recorded release evidence allows a release. | `npm run verify:release` |
-| [evidence/test-coverage.mjs](evidence/test-coverage.mjs) | Deterministic unit coverage lane and gate entry point. | `npm run test:coverage` |
+| [evidence/test-coverage.mjs](evidence/test-coverage.mjs) | Unit coverage lane; isolates [lane-environment.mjs](evidence/lane-environment.mjs). | `npm run test:coverage` |
 | [evidence/transcripts.mjs](evidence/transcripts.mjs) | Transcript lane capturing preset prompts and mounted tools. | `npm run transcripts:check`, `transcripts:record` |
 | [evidence/ui-capture-support.mjs](evidence/ui-capture-support.mjs) | Shared plumbing for the two browser evidence lanes. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) and [ui-capture.mjs](evidence/ui-capture.mjs) |
 | [evidence/ui-capture.mjs](evidence/ui-capture.mjs) | Replayable UI screenshot matrix. | `npm run ui:capture` |
