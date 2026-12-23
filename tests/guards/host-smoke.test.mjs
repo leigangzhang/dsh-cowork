@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -268,5 +269,102 @@ test('startDshHost escalates to SIGKILL when the host group ignores SIGTERM', as
     if (childPid !== undefined && processAlive(childPid)) process.kill(childPid, 'SIGKILL')
     await new Promise((resolveClose) => { server.close(resolveClose) })
     rmSync(fixture, { recursive: true, force: true })
+  }
+})
+
+/** Start a loopback server that accepts the fake host's token exchange. */
+async function startTokenServer() {
+  const server = createServer((request, response) => {
+    response.writeHead(303, { location: '/', 'set-cookie': 'dsh-auth-test=1; Path=/' })
+    response.end()
+  })
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+  return { server, port: server.address().port }
+}
+
+/** Resolve when a child closes, or kill it after the bound. */
+function waitChildClose(child, timeoutMs = 10_000) {
+  return new Promise((resolveClose, rejectClose) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      rejectClose(new Error('child did not exit within its bound'))
+    }, timeoutMs)
+    child.once('close', (code, signal) => {
+      clearTimeout(timer)
+      resolveClose({ code, signal })
+    })
+  })
+}
+
+test('installSignalCleanup still stops active host children when cleanup throws', { timeout: 20_000 }, async () => {
+  const { server, port } = await startTokenServer()
+  const { fixture, fakeDsh, pidFile, childPidFile } = fakeHostFixture('cowork-host-signal-throw-', {
+    port,
+    scriptTail: [
+      'sleep 300 &',
+      'echo $! > "$CHILD_PID_FILE"',
+      "trap 'exit 0' TERM INT",
+    ].join('\n'),
+  })
+  const scriptDir = mkdtempSync(join(tmpdir(), 'cowork-signal-child-'))
+  const readyFile = join(scriptDir, 'ready')
+  const scriptPath = join(scriptDir, 'signal-child.mjs')
+  const dshSessionUrl = new URL('../../scripts/evidence/dsh-host-session.mjs', import.meta.url).href
+  writeFileSync(scriptPath, `
+import { writeFileSync } from 'node:fs'
+import { installSignalCleanup, startDshHost } from ${JSON.stringify(dshSessionUrl)}
+
+const host = await startDshHost({
+  packageRoot: process.env.FIXTURE_ROOT,
+  patchRepoPath: process.env.FIXTURE_ROOT,
+  cwd: process.env.FIXTURE_ROOT,
+  profileName: 'cowork-test',
+  prefix: 'cowork-host-signal-throw-',
+  shutdownTimeoutMs: 200,
+})
+void host
+installSignalCleanup(() => { throw new Error('cleanup exploded') }, { forceExitMs: 5_000 })
+writeFileSync(process.env.READY_FILE, 'ready')
+setInterval(() => {}, 1000)
+`, 'utf8')
+  const child = spawn(process.execPath, [scriptPath], {
+    cwd: fixture,
+    env: {
+      ...process.env,
+      FIXTURE_ROOT: fixture,
+      DSH_BIN: fakeDsh,
+      DSH_BIN_LATEST: '',
+      DSH_BIN_FLOOR: '',
+      PID_FILE: pidFile,
+      CHILD_PID_FILE: childPidFile,
+      READY_FILE: readyFile,
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => { stderr += String(chunk) })
+  let hostPid
+  let grandchildPid
+  try {
+    const deadline = Date.now() + 15_000
+    while (Date.now() < deadline && !existsSync(readyFile)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 50))
+    }
+    assert.equal(existsSync(readyFile), true, `signal child did not start: ${stderr}`)
+    hostPid = Number(readFileSync(pidFile, 'utf8'))
+    grandchildPid = Number(readFileSync(childPidFile, 'utf8'))
+    child.kill('SIGTERM')
+    const result = await waitChildClose(child)
+    assert.equal(result.code, 143, `expected signal exit code 143, got code=${String(result.code)} signal=${String(result.signal)}`)
+    assert.match(stderr, /cleanup after SIGTERM failed: cleanup exploded/u)
+    assert.equal(await waitUntilGone(hostPid), true, 'host leader survived a throwing cleanup callback')
+    assert.equal(await waitUntilGone(grandchildPid), true, `host grandchild ${String(grandchildPid)} survived a throwing cleanup callback`)
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    if (hostPid !== undefined && processAlive(hostPid)) process.kill(hostPid, 'SIGKILL')
+    if (grandchildPid !== undefined && processAlive(grandchildPid)) process.kill(grandchildPid, 'SIGKILL')
+    await new Promise((resolveClose) => { server.close(resolveClose) })
+    rmSync(fixture, { recursive: true, force: true })
+    rmSync(scriptDir, { recursive: true, force: true })
   }
 })

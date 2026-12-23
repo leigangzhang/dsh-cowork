@@ -474,9 +474,12 @@ export function installSignalCleanup(cleanup, options = {}) {
     const timer = setTimeout(() => process.exit(code), forceExitMs)
     Promise.resolve()
       .then(() => cleanup(signal))
-      .then(() => terminateActiveHostChildren())
       .catch((error) => {
         console.error(`cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      .then(() => terminateActiveHostChildren())
+      .catch((error) => {
+        console.error(`host cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
       })
       .finally(() => {
         clearTimeout(timer)

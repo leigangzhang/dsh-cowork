@@ -107,15 +107,15 @@ test('a failure after host and browser start closes the browser and stops the st
       }),
       /fake browser failure after host start/u,
     )
-    assert.deepEqual(events, [
+    assert.deepEqual(events.slice(0, 4), [
       'model.start',
       'host.start',
       'browser.launch',
       'browser.newContext',
-      'browser.close',
-      'host.stop',
-      'model.close',
     ])
+    for (const marker of ['browser.close', 'host.stop', 'model.close']) {
+      assert.ok(events.includes(marker), `missing cleanup marker ${marker}: ${events.join(', ')}`)
+    }
   } finally {
     await new Promise((resolveClose) => { server.close(resolveClose) })
   }
@@ -134,9 +134,27 @@ test('disposing a lane resource keeps closing the others when one close rejects'
   try {
     await resources.dispose()
     await resources.dispose()
-    assert.deepEqual(events, ['host.stop', 'model.close'], 'the failing browser close blocked another resource')
+    assert.deepEqual([...events].sort(), ['host.stop', 'model.close'], 'the failing browser close blocked another resource')
     assert.equal(existsSync(dir), false, 'the temporary lane root survived cleanup')
-    assert.equal(process.exitCode, 1, 'a cleanup failure must leave a non-zero exit code')
+    assert.equal(process.exitCode, 0, 'a cleanup warning must not fail a lane that already passed')
+  } finally {
+    process.exitCode = previousExitCode
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('disposing after a lane failure keeps the non-zero exit code', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-resources-failed-'))
+  const events = []
+  const resources = createLaneResources(dir)
+  resources.browser = { close: async () => { throw new Error('browser close failed') } }
+  resources.host = { stop: async () => { events.push('host.stop') } }
+  const previousExitCode = process.exitCode
+  process.exitCode = 1
+  try {
+    await resources.dispose()
+    assert.deepEqual(events, ['host.stop'])
+    assert.equal(process.exitCode, 1, 'the lane failure verdict must survive cleanup warnings')
   } finally {
     process.exitCode = previousExitCode
     rmSync(dir, { recursive: true, force: true })

@@ -473,7 +473,6 @@ async function disposeLaneResources(resources) {
   rmSync(resources.laneRoot, { recursive: true, force: true })
   if (errors.length > 0) {
     for (const error of errors) console.error(`WARN browser-panel cleanup: ${error}`)
-    process.exitCode = 1
   }
 }
 
