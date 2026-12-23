@@ -82,7 +82,7 @@ export function requireHeavyNightly({ repository, releaseSha, token, env = proce
   return { state, ok: state === 'success', path }
 }
 
-function requiredEnv(env, name) {
+export function requiredEnv(env, name) {
   const value = env[name]
   if (value === undefined || value === '') throw new Error(`${name} is not set`)
   return value

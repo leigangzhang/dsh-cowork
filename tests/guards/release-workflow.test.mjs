@@ -8,39 +8,86 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { latestNightlyState, requireHeavyNightly } from '../../scripts/ci/require-heavy-nightly.mjs'
+import { requiredCheckState } from '../../scripts/ci/release-precheck.mjs'
+import { publishAllowed } from '../../scripts/release/publish-guard.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/release.yml'), 'utf8')
 const script = resolve(root, 'scripts/ci/require-heavy-nightly.mjs')
+const precheckScript = resolve(root, 'scripts/ci/release-precheck.mjs')
+const publishGuardScript = resolve(root, 'scripts/release/publish-guard.mjs')
 const releaseSha = 'f'.repeat(40)
 
 function assertReleaseStructure(source) {
   assert.match(source, /^name: Publish plugin$/m)
-  assert.match(source, /^on:\n  push:\n    tags:\n      - 'v\*'$/m)
+  assert.match(
+    source,
+    /^on:\n  push:\n    tags:\n      - 'v\*'\n  workflow_dispatch:\n    inputs:\n      dry_run:\n        description: .+\n        type: boolean\n        default: true$/m,
+  )
   assert.match(source, /^permissions:\n  contents: write\n  id-token: write\n  actions: read$/m)
   assert.doesNotMatch(source, /statuses:|heavy-gate|checks: write/)
-  const step = source.slice(source.indexOf('      - name: Require a passing Heavy Nightly on the release head'))
-  assert.match(step, /GH_TOKEN: \$\{\{ github\.token \}\}/)
-  assert.match(step, /GITHUB_REPOSITORY: \$\{\{ github\.repository \}\}/)
-  assert.match(step, /RELEASE_SHA: \$\{\{ github\.sha \}\}/)
-  assert.match(step, /run: node scripts\/ci\/require-heavy-nightly\.mjs/)
+  const precheck = source.indexOf('run: node scripts/ci/release-precheck.mjs')
+  const precheckStep = source.slice(source.lastIndexOf('      - name: Precheck the release head', precheck))
+  assert.match(precheckStep, /GH_TOKEN: \$\{\{ github\.token \}\}/)
+  assert.match(precheckStep, /GITHUB_REPOSITORY: \$\{\{ github\.repository \}\}/)
+  assert.match(precheckStep, /RELEASE_SHA: \$\{\{ github\.sha \}\}/)
   assert.doesNotMatch(source, /secrets\./)
   const uses = [...source.matchAll(/^\s+(?:- )?uses:\s+(\S+)(?:\s+#.*)?$/gm)].map((match) => match[1])
   assert.ok(uses.length >= 2, 'expected checkout and setup-node')
   for (const use of uses) assert.match(use, /^[^@]+@[0-9a-f]{40}$/u, `action is not pinned: ${use}`)
   assert.match(source, /node-version-file: \.node-version/)
-  const evidence = source.indexOf('npm run verify:evidence')
-  const gate = source.indexOf('npm run verify:release')
-  const nightly = source.indexOf('name: Require a passing Heavy Nightly on the release head')
-  const packCheck = source.indexOf('name: Check publish artifact')
+  assert.match(source, /fetch-depth: 0/)
+  const gates = source.indexOf('run: npm run gates -- release')
   const publish = source.indexOf('name: Publish to npm')
-  assert.ok(
-    evidence >= 0 && gate > evidence && nightly > gate && packCheck > nightly && publish > packCheck,
-    'the Heavy Nightly requirement must sit between the release gate and pack/publish',
-  )
+  assert.ok(precheck >= 0 && gates > precheck && publish > gates, 'precheck must precede gates release and publish')
+  for (const removed of ['npm run typecheck', 'npm test', 'npm run check', 'npm run verify:evidence', 'npm run verify:release']) {
+    assert.equal(source.includes(removed), false, `release workflow must not rerun ${removed}`)
+  }
 }
 
-test('release requires a successful Heavy Nightly on the release head before publishing', () => {
+/** Steps in the release job, split on six-space list markers. */
+function releaseStepBlocks(source) {
+  const start = source.indexOf('    steps:\n')
+  assert.ok(start >= 0, 'release workflow has no steps block')
+  const lines = source.slice(start + '    steps:\n'.length).split('\n')
+  const steps = []
+  let current = null
+  for (const line of lines) {
+    if (/^      - /.test(line)) {
+      if (current !== null) steps.push(current)
+      current = line
+      continue
+    }
+    if (/^\S/.test(line)) break
+    if (current !== null) current += `\n${line}`
+  }
+  if (current !== null) steps.push(current)
+  return steps
+}
+
+function dryRunDefaultProblems(source) {
+  return /^  workflow_dispatch:\n    inputs:\n      dry_run:\n(?:        .+\n)*?        default: true$/m.test(source)
+    ? []
+    : ['release.yml: workflow_dispatch dry_run must default to true']
+}
+
+function publishStepProblems(step) {
+  if (!/npm publish|gh release create|--provenance|npm pack/u.test(step)) return []
+  const name = /-\s*name:\s*(.+)$/m.exec(step)?.[1] ?? 'publish step'
+  const condition = /^\s*if:\s*(.+)$/m.exec(step)?.[1] ?? ''
+  const guarded = /github\.event_name == 'push'/u.test(condition) && /inputs\.dry_run == false/u.test(condition)
+  return guarded ? [] : [`release.yml: ${name} can run during dry-run`]
+}
+
+/** Problems that would let a dry-run dispatch execute publishing steps. */
+function dryRunPublishProblems(source) {
+  return [
+    ...dryRunDefaultProblems(source),
+    ...releaseStepBlocks(source).flatMap(publishStepProblems),
+  ]
+}
+
+test('release validates the release head before running release gates', () => {
   assertReleaseStructure(workflow)
   assert.throws(
     () => assertReleaseStructure(workflow.replace(/uses: actions\/checkout@[0-9a-f]{40}/u, 'uses: actions/checkout@v4')),
@@ -52,6 +99,187 @@ test('release requires a successful Heavy Nightly on the release head before pub
     /actions: read/u,
     'reading commit statuses instead of Actions runs must turn the guard red',
   )
+})
+
+test('release dry-run skips every publish step, and the guard turns red without the condition', () => {
+  assert.deepEqual(dryRunPublishProblems(workflow), [])
+  assert.ok(dryRunPublishProblems(workflow.replace(
+    '      - name: Publish to npm\n        if: github.event_name == \'push\' || inputs.dry_run == false\n',
+    '      - name: Publish to npm\n',
+  )).some((problem) => problem.includes('Publish to npm can run during dry-run')))
+  assert.ok(dryRunPublishProblems(workflow.replace('        default: true', '        default: false'))
+    .some((problem) => problem.includes('dry_run must default to true')))
+})
+
+test('requiredCheckState picks the newest required check for the release head', () => {
+  const sha = 'f'.repeat(40)
+  assert.equal(requiredCheckState(undefined, sha), 'missing')
+  assert.equal(requiredCheckState({ check_runs: [] }, sha), 'missing')
+  assert.equal(requiredCheckState({
+    check_runs: [{ name: 'Require all checks to pass', head_sha: sha, status: 'in_progress', conclusion: null, started_at: '2026-12-04T00:00:00Z' }],
+  }, sha), 'in_progress')
+  assert.equal(requiredCheckState({
+    check_runs: [
+      { name: 'Require all checks to pass', head_sha: sha, status: 'completed', conclusion: 'failure', started_at: '2026-12-03T00:00:00Z' },
+      { name: 'Require all checks to pass', head_sha: sha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' },
+      { name: 'Require all checks to pass', head_sha: 'e'.repeat(40), status: 'completed', conclusion: 'failure', started_at: '2026-12-05T00:00:00Z' },
+    ],
+  }, sha), 'success')
+  assert.equal(requiredCheckState({
+    check_runs: [{ name: 'Require all checks to pass', head_sha: sha, status: 'completed', conclusion: null, started_at: '2026-12-04T00:00:00Z' }],
+  }, sha), 'unknown')
+})
+
+async function gitReleaseFixture({ main = true } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'cowork-release-precheck-'))
+  const git = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
+  await writeFile(join(dir, 'README.md'), '# fixture\n')
+  git(['init', '-q', '-b', 'main'])
+  git(['add', 'README.md'])
+  git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'])
+  const mainSha = git(['rev-parse', 'HEAD']).stdout.trim()
+  git(['update-ref', 'refs/remotes/origin/main', mainSha])
+  let releaseSha = mainSha
+  if (!main) {
+    git(['checkout', '-q', '-b', 'feature'])
+    await writeFile(join(dir, 'feature.txt'), 'feature\n')
+    git(['add', 'feature.txt'])
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'feature'])
+    releaseSha = git(['rev-parse', 'HEAD']).stdout.trim()
+  }
+  return { dir, releaseSha, cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
+}
+
+async function fakePrecheckGh({ checks, runs }) {
+  const tmp = await mkdtemp(join(tmpdir(), 'cowork-release-precheck-gh-'))
+  const bin = join(tmp, 'bin')
+  await mkdir(bin)
+  const checksFile = join(tmp, 'checks.json')
+  const runsFile = join(tmp, 'runs.json')
+  await writeFile(checksFile, JSON.stringify(checks))
+  await writeFile(runsFile, JSON.stringify(runs))
+  const gh = join(bin, 'gh')
+  await writeFile(gh, [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'case "$*" in',
+    '  *"/check-runs"*) cat "$FAKE_GH_CHECKS" ;;',
+    '  *) cat "$FAKE_GH_RUNS" ;;',
+    'esac',
+    '',
+  ].join('\n'))
+  await chmod(gh, 0o755)
+  return {
+    env: {
+      PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+      FAKE_GH_CHECKS: checksFile,
+      FAKE_GH_RUNS: runsFile,
+      GH_TOKEN: 'test-token',
+      GITHUB_REPOSITORY: 'owner/repo',
+    },
+    cleanup: () => rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+  }
+}
+
+function successPrecheckGh(sha) {
+  return fakePrecheckGh({
+    checks: {
+      check_runs: [{ name: 'Require all checks to pass', head_sha: sha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
+    },
+    runs: {
+      workflow_runs: [{ head_sha: sha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }],
+    },
+  })
+}
+
+test('the release precheck requires main ancestry, required check success, and Heavy Nightly success', async () => {
+  const repo = await gitReleaseFixture()
+  const gh = await successPrecheckGh(repo.releaseSha)
+  try {
+    const ok = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...gh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.match(ok.stdout, new RegExp(`Release precheck for ${repo.releaseSha}: on main, required check success, Heavy Nightly success`))
+  } finally {
+    await gh.cleanup()
+    await repo.cleanup()
+  }
+
+  const offMainRepo = await gitReleaseFixture({ main: false })
+  const offMainGh = await successPrecheckGh(offMainRepo.releaseSha)
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: offMainRepo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...offMainGh.env, RELEASE_SHA: offMainRepo.releaseSha },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /is not on origin\/main/u)
+    assert.match(result.stderr, /Merge the commit to main/u)
+  } finally {
+    await offMainGh.cleanup()
+    await offMainRepo.cleanup()
+  }
+})
+
+test('the release precheck names how to fix missing required checks or Heavy Nightly', async () => {
+  const repo = await gitReleaseFixture()
+  const noCheckGh = await fakePrecheckGh({
+    checks: { check_runs: [] },
+    runs: { workflow_runs: [{ head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+  })
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...noCheckGh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /required check "Require all checks to pass" is missing/u)
+    assert.match(result.stderr, /rerun CI on that commit/u)
+  } finally {
+    await noCheckGh.cleanup()
+  }
+
+  const noNightlyGh = await fakePrecheckGh({
+    checks: {
+      check_runs: [{ name: 'Require all checks to pass', head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
+    },
+    runs: { workflow_runs: [] },
+  })
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...noNightlyGh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /has no successful Heavy Nightly run \(latest: missing\)/u)
+    assert.match(result.stderr, /dispatch heavy-nightly\.yml/u)
+  } finally {
+    await noNightlyGh.cleanup()
+    await repo.cleanup()
+  }
+})
+
+test('publish guard refuses local publish and allows only the release workflow', () => {
+  assert.equal(publishAllowed({}), false)
+  assert.equal(publishAllowed({ GITHUB_ACTIONS: 'true', GITHUB_WORKFLOW_REF: 'owner/repo/.github/workflows/ci.yml@refs/heads/main' }), false)
+  assert.equal(publishAllowed({ GITHUB_ACTIONS: 'true', GITHUB_WORKFLOW_REF: 'owner/repo/.github/workflows/release.yml@refs/tags/v0.2.1' }), true)
+  const baseEnv = { ...process.env, GITHUB_ACTIONS: '', GITHUB_WORKFLOW_REF: '', GITHUB_WORKFLOW: '' }
+  const local = spawnSync(process.execPath, [publishGuardScript], { cwd: root, encoding: 'utf8', env: baseEnv })
+  assert.equal(local.status, 1)
+  assert.match(local.stderr, /local publishing is forbidden/u)
+  assert.match(local.stderr, /release workflow/u)
+  const release = spawnSync(process.execPath, [publishGuardScript], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...baseEnv, GITHUB_ACTIONS: 'true', GITHUB_WORKFLOW_REF: 'owner/repo/.github/workflows/release.yml@refs/tags/v0.2.1' },
+  })
+  assert.equal(release.status, 0, release.stderr)
 })
 
 async function fakeGhFixture(runs, { exitCode = 0, body = null, stderr = '' } = {}) {

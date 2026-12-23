@@ -6,6 +6,7 @@
  *   npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]
  *                          [--max <n>] [--skip <id,...>] [--dry-run]
  *                          [--commands-file <path>] [--no-reuse]
+ *   npm run gates -- run <gate> [--base <ref>] [--dry-run]
  *   npm run gates -- report --since <ref>
  *   npm run gates -- heavy:rerun <run-id>
  *   npm run gates -- code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]
@@ -35,6 +36,7 @@ const USAGE = [
   'usage: npm run gates -- <mode> [--base <ref>] [--affected] [--no-fail-fast]',
   '                         [--max <n>] [--skip <id,...>] [--dry-run]',
   '                         [--commands-file <path>] [--no-reuse]',
+  '       npm run gates -- run <gate> [--base <ref>] [--dry-run]',
   '       npm run gates -- report --since <ref>',
   '       npm run gates -- heavy:rerun <run-id>',
   '       npm run gates -- code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]',
@@ -214,9 +216,41 @@ export function parseGatesArgs(argv) {
   })
   if (values.help) return { command: 'help', help: true }
   if (positionals[0] === 'heavy:rerun') return heavyRerunRequest(positionals, values)
+  if (positionals[0] === 'run') return singleGateRequest(positionals, values)
   const mode = onlyMode(positionals)
   if (mode === 'report') return reportRequest(values)
   return runRequest(mode, values)
+}
+
+/**
+ * Validate `run <gate>`: exactly one gate id and the run flags that apply.
+ *
+ * @param {string[]} positionals Positional arguments, `run` first.
+ * @param {object} values Parsed option values.
+ * @returns {object} Single-gate run request.
+ * @throws {Error} On a missing/extra gate, or a flag a single gate cannot use.
+ */
+function singleGateRequest(positionals, values) {
+  if (positionals.length !== 2) {
+    throw new Error('run takes exactly one gate id: npm run gates -- run <gate>')
+  }
+  const gate = positionals[1].trim()
+  if (gate === '') throw new Error('run needs a non-empty gate id')
+  if (values.affected) throw new Error('run does not take --affected')
+  if (values.skip !== undefined) throw new Error('run does not take --skip')
+  if (values.since !== undefined) throw new Error('--since is only valid for report')
+  const max = values.max === undefined ? undefined : positiveMax(values.max)
+  return {
+    command: 'run-gate',
+    gate,
+    base: values.base ?? 'HEAD',
+    failFast: !values['no-fail-fast'],
+    max,
+    skip: [],
+    dryRun: values['dry-run'],
+    commandsFile: values['commands-file'],
+    reuse: values['no-reuse'] ? false : undefined,
+  }
 }
 
 /**
@@ -552,6 +586,62 @@ function runBuiltinCommand(parsed, cwd, stdout, stderr, options) {
 }
 
 /**
+ * Resolve a mode or single-gate request to the graph view and mode to run.
+ *
+ * @param {object} parsed Parsed command.
+ * @param {object} graph Validated graph.
+ * @param {(line: string) => void} stderr Error sink.
+ * @returns {{graph: object, mode: string} | null} Target, or null after reporting an unknown name.
+ */
+function resolveRunTarget(parsed, graph, stderr) {
+  if (parsed.command === 'run-gate') {
+    if (!graph.gates.some((gate) => gate.id === parsed.gate)) {
+      stderr(`gates: unknown gate "${parsed.gate}"; known gates: ${graph.gates.map((gate) => gate.id).join(', ')}`)
+      return null
+    }
+    return { graph: { ...graph, modes: { ...graph.modes, run: [parsed.gate] } }, mode: 'run' }
+  }
+  if (!Object.hasOwn(graph.modes, parsed.mode)) {
+    stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)
+    return null
+  }
+  return { graph, mode: parsed.mode }
+}
+
+/**
+ * Run one resolved mode or single gate, or print its dry-run plan.
+ *
+ * @param {{parsed: object, target: {graph: object, mode: string}, cwd: string,
+ *   stdout: (line: string) => void, env?: object, argv: string[]}} input Run context.
+ * @returns {Promise<number>} Exit code.
+ */
+async function executeModeRun({ parsed, target, cwd, stdout, env, argv }) {
+  const affected = parsed.affected ? affectedFromChange({ cwd, base: parsed.base }) : null
+  const selection = selectGates(target.graph, target.mode, { affected, skip: parsed.skip })
+  if (parsed.dryRun) {
+    printPlan(selection, { failFast: parsed.failFast, max: parsed.max ?? defaultMaxGates() }, stdout)
+    return 0
+  }
+  const result = await runGates({
+    graph: target.graph,
+    mode: target.mode,
+    cwd,
+    base: parsed.base,
+    max: parsed.max,
+    failFast: parsed.failFast,
+    affected,
+    skip: parsed.skip,
+    commandsFile: parsed.commandsFile,
+    reuse: parsed.reuse,
+    argv,
+    env,
+    log: stdout,
+  })
+  printSummary(result.ledger, stdout)
+  return result.exitCode
+}
+
+/**
  * Run the CLI and return its exit code instead of setting it.
  *
  * @param {string[]} argv Arguments after the script path.
@@ -583,34 +673,10 @@ export async function main(argv, options = {}) {
   }
   const builtin = runBuiltinCommand(parsed, cwd, stdout, stderr, options)
   if (builtin !== null) return builtin
-  if (!Object.hasOwn(graph.modes, parsed.mode)) {
-    stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)
-    return 2
-  }
+  const target = resolveRunTarget(parsed, graph, stderr)
+  if (target === null) return 2
   try {
-    const affected = parsed.affected ? affectedFromChange({ cwd, base: parsed.base }) : null
-    const selection = selectGates(graph, parsed.mode, { affected, skip: parsed.skip })
-    if (parsed.dryRun) {
-      printPlan(selection, { failFast: parsed.failFast, max: parsed.max ?? defaultMaxGates() }, stdout)
-      return 0
-    }
-    const result = await runGates({
-      graph,
-      mode: parsed.mode,
-      cwd,
-      base: parsed.base,
-      max: parsed.max,
-      failFast: parsed.failFast,
-      affected,
-      skip: parsed.skip,
-      commandsFile: parsed.commandsFile,
-      reuse: parsed.reuse,
-      argv,
-      env: options.env,
-      log: stdout,
-    })
-    printSummary(result.ledger, stdout)
-    return result.exitCode
+    return await executeModeRun({ parsed, target, cwd, stdout, env: options.env, argv })
   } catch (error) {
     stderr(`gates: ${error.message}`)
     return 2

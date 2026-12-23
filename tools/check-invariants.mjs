@@ -164,6 +164,7 @@ function transcriptSnapshotErrors() {
 
 const GATE_EVIDENCE_MARKER = /^gates:([a-z][a-z0-9-]*)(?:\/([a-z][a-z0-9-]*))?$/u
 const GATE_AGGREGATE_MENTION = /npm run gates -- ([a-z][a-z0-9-]*)/gu
+const GATE_NON_AGGREGATE_COMMANDS = new Set(['report', 'run'])
 const GATE_IDS = new Set(GATES.map((gate) => gate.id))
 
 /**
@@ -328,7 +329,7 @@ function namedAggregateProblems(text, mentioned) {
   const problems = []
   for (const match of text.matchAll(GATE_AGGREGATE_MENTION)) {
     const mode = match[1]
-    if (mode === 'report') continue
+    if (GATE_NON_AGGREGATE_COMMANDS.has(mode)) continue
     mentioned.add(mode)
     if (!Object.hasOwn(MODES, mode)) problems.push(`docs/testing.md: npm run gates -- ${mode} names no declared aggregate`)
   }
@@ -1440,7 +1441,7 @@ function gatesDocSelfTestCases() {
   return [
     {
       name: 'the testing guide names every aggregate and rejects an unknown one',
-      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- static\nnpm run gates -- unit\n').length === 0
+      fail: () => gatesDocProblems('npm run gates -- pr\nnpm run gates -- heavy\nnpm run gates -- nightly\nnpm run gates -- record\nnpm run gates -- quick\nnpm run gates -- static\nnpm run gates -- unit\nnpm run gates -- release\nnpm run gates -- run repo-rules-check\n').length === 0
         && gatesDocProblems('npm run gates -- nowhere').some((problem) => problem.includes('names no declared aggregate'))
         && gatesDocProblems('npm run gates -- pr').some((problem) => problem.includes('aggregate heavy is not named')),
     },

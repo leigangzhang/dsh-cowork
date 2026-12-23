@@ -21,7 +21,7 @@ Guard: reject workflow step names that use `lane` for a mode and the `.github/AG
 
 PR, nightly, release, and pre-push workflows run their checks through `npm run gates -- <mode>`. Only local iteration and a gate's internal steps may call npm scripts directly; to run one gate, use `npm run gates -- run <gate>`. A workflow must not call a script owned by a gate.
 
-Guard: scan every workflow's `run` commands for calls to a script referenced by a gate declaration.
+Guard: scan every workflow's `run` commands for calls to a script referenced by a gate declaration, and assert PR, nightly, release, and pre-push run a `gates` mode.
 
 ## Rule 3 — Naming
 
@@ -41,13 +41,13 @@ Guard: check every gate declares its base and cleanup budget, and reject second 
 
 A mode is the union of base gate sets. A mode never hand-lists gates, and a gate that belongs to no mode is removed. A guard pins the differences between modes, for example `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. When the base equals HEAD, a gate that requires a base is recorded as skipped instead of silently running with an empty range.
 
-Guard: require composed base sets, reject a gate outside every mode, and check the base-equals-HEAD skip.
+Guard: require composed base sets, reject a gate outside every mode, and assert the real base-equals-HEAD skip record.
 
 ## Rule 6 — Release validates, it does not rerun
 
 Before publishing, release verification checks that the tag commit is on `main`, that the commit's required checks passed, and that Heavy Nightly succeeded on that commit. Release then runs only its own gates. Local publish is forbidden: `prepublishOnly` refuses to run outside the release workflow.
 
-Guard: check the release workflow for the ancestry check, the required-checks check, a `gates release` run, no reruns of PR checks, and the local-publish refusal.
+Guard: check the release precheck for main ancestry, required-check, and Heavy Nightly checks; check the workflow's `gates release` run, a dry-run that skips publishing, no PR-check reruns, and the local-publish refusal.
 
 ## Rule 7 — Processes and locks belong to the runner
 

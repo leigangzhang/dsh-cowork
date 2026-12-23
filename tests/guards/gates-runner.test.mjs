@@ -105,6 +105,7 @@ function gate(id, spec = {}) {
     retries: 0,
     retryReason: null,
     releaseLane: null,
+    base: 'none',
     prepare: null,
     ...spec,
   }
@@ -601,6 +602,7 @@ test('validateGraph names every declaration problem it finds', () => {
       'reach must list values from',
       'inputs must be an array of globs',
       'shards must be a non-negative integer',
+      'base must be "required", "identity-only", or "none"',
       'allowFailure must be a boolean',
       'testGate must be a boolean',
       'retries must be a non-negative integer',
@@ -617,6 +619,44 @@ test('validateGraph names every declaration problem it finds', () => {
   })
   assert.throws(() => validateGraph({ gates: [], modes: {}, resources: [] }), /gates must be a non-empty array/u)
   assert.throws(() => validateGraph(null), /expected an object/u)
+})
+
+test('base-required gates skip with a real record when base equals HEAD, and run when base differs', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'gates-runner-base-'))
+  try {
+    await writeFile(join(project, 'README.md'), '# fixture\n')
+    const gitRun = (args) => exec('git', args, { cwd: project })
+    await gitRun(['init', '-q', '-b', 'main'])
+    await gitRun(['add', 'README.md'])
+    await gitRun(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'])
+    await writeFile(join(project, 'next.txt'), 'next\n')
+    await gitRun(['add', 'next.txt'])
+    await gitRun(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'next'])
+    const marker = join(project, 'ran.txt')
+    const graph = graphOf([
+      gate('needs-base', {
+        base: 'required',
+        args: ['-e', "require('node:fs').writeFileSync(process.env.MARKER, 'ran')"],
+        env: { MARKER: marker },
+      }),
+      gate('no-base'),
+    ], { quick: ['needs-base', 'no-base'] })
+    const skipped = await runGates({ graph, mode: 'quick', cwd: project, base: 'HEAD', log: () => {} })
+    assert.equal(skipped.ledger.gates.find((entry) => entry.id === 'needs-base').state, 'skipped')
+    assert.match(skipped.ledger.gates.find((entry) => entry.id === 'needs-base').skipReason, /no change scope \(base equals HEAD\)/u)
+    assert.equal(skipped.ledger.gates.find((entry) => entry.id === 'no-base').state, 'passed')
+    assert.deepEqual(skipped.ledger.summary.skipped, ['needs-base'])
+    assert.ok(!skipped.ledger.summary.passed.includes('needs-base'))
+    assert.equal(skipped.exitCode, 0)
+    assert.deepEqual(skipped.ledger.summary.passed, ['no-base'])
+    assert.equal(existsSync(marker), false)
+    const ran = await runGates({ graph, mode: 'quick', cwd: project, base: 'HEAD~1', log: () => {} })
+    assert.equal(ran.exitCode, 0)
+    assert.deepEqual(states(ran.ledger), { 'needs-base': 'passed', 'no-base': 'passed' })
+    assert.equal(existsSync(marker), true)
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
 })
 
 test('selectGates rejects an unknown mode and an out-of-mode --skip', () => {

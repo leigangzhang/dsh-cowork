@@ -10,7 +10,7 @@ One file per frequency:
 |---|---|---|---|
 | `ci.yml` | CI | each PR update or label; push to `main` | `scope`, `static`, `unit` (runs code-health), `heavy`, `pr-gate`; `base-recheck` on push only |
 | `heavy-nightly.yml`, `mutation-nightly.yml`, `live.yml` | Heavy Nightly; Mutation Nightly; Live evaluation | `schedule` / `workflow_dispatch`; `live` also on a `live-eval` label | own jobs |
-| `release.yml` | Release | `v*` tag push | `precheck`, then build, verify and publish |
+| `release.yml` | Release | `v*` tag push; `workflow_dispatch` (`dry_run` default true) | `precheck`, `gates release`, then publish (skipped in dry-run) |
 
 live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 

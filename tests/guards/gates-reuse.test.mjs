@@ -59,6 +59,7 @@ function gate(id, spec = {}) {
     retries: 0,
     retryReason: null,
     releaseLane: null,
+    base: 'none',
     prepare: null,
     ...spec,
   }

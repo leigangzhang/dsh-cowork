@@ -28,7 +28,7 @@ Visual baselines are darwin-only and gitignored; sync them between Macs with `rs
 
 ## 开发中定向验证、收尾全量
 
-While iterating, run only the affected spec or one scenario; run full lanes once before the final push. `npm run test:visual -- --spec tests/visual/plan-dag.spec.ts --grep "DAG：默认视图"` filters by spec (repeatable, under `tests/visual/`) and test title; `--detail` replaces the default pass/fail count and failure summary with Playwright's per-test list. `npm run test:browser -- --scenario <id>` runs one manifest scenario, `--list` prints ids, and `--detail` adds per-scenario counts and per-file coverage lines to the default counts. `npm run test:coverage -- --summary` suppresses progress and prints only counts and coverage failures; omit `--summary` for the full report. The local `code-health` gate runs inside `gates -- quick --affected` (pre-push) and `pr`: with `coverage/istanbul/coverage-final.json` present it applies CI's `fallow-gate.mjs` judgement and fails on introduced or worsened complexity; without it, it warns and names `npm run test:coverage` instead of failing on static estimates. Pre-push adds audit time when coverage exists.
+While iterating, run only the affected spec or scenario; full lanes run once before the final push. `test:visual` filters with `--spec`/`--grep`, `test:browser` with `--scenario`/`--list`, `test:coverage` with `--summary`; `--detail` lists per-test counts. The local `code-health` gate runs in `gates -- quick --affected` and `pr`: with `coverage/istanbul/coverage-final.json` present it applies CI's `fallow-gate.mjs` judgement and fails on introduced or worsened complexity; without it, it warns and names `npm run test:coverage`. Pre-push adds audit time when coverage exists.
 
 ## Coverage contract
 
@@ -48,7 +48,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 ## Commands
 
-`npm run gates -- <mode>` schedules [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check` rejects an aggregate or `gates:<mode>` marker the graph lacks, so no workflow or document copies the list.
+`npm run gates -- <mode>` schedules [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check` rejects an aggregate or `gates:<mode>` marker the graph lacks, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
 
 | Aggregate | Command | Runs | When |
 |---|---|---|---|
@@ -56,6 +56,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `pr` | `npm run gates -- pr --base <verified-base>` | Static gates, `code-health`, unit coverage, build, latest host, layered merge | Before opening/updating a PR |
 | `static` | `npm run gates -- static --base <merge-base>` | Static gates: `repo-rules-check`, `rule-checker-test`, `invariant-delta-check`, `typescript-check` | Hosted `static` job; every PR, including docs-only |
 | `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; CI runs `code-health` in the same job | Hosted `unit` job on non-docs PRs |
+| `release` | `npm run gates -- release` | `build`, `verify`, `release-verify`, `release-pack-check`; precheck first | Release workflow; `dry_run` dispatch |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repo PR with `heavy_run` |
 | `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), live, budget, negatives, reproductions, release build, compose | After review on final HEAD |
 | `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `mutation`/`coverage-gaps`, with `unit-coverage` and `typescript-check` plus floor hosts (same-version reuse); [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
@@ -64,11 +65,11 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 
-`test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight. Each scenario runs three trials, records tokens/latency/cost; fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
+`test:e2e` packs `lib/`, boots a temporary host, drives real sessions/tools/panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects failure; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing fails preflight. Each scenario runs three trials and records tokens/latency/cost. live 使用独立 CI 账号（余额即硬上限）；护栏 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
 
 live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 
-`test:browser` packs the same artifact and drives the real right sidebar in one Chromium context; missing `dsh` or Chromium prints a named skip, `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
+`test:browser` packs the same artifact and drives the real right sidebar in one Chromium context; missing `dsh` or Chromium prints a named skip, `DSH_BROWSER_STRICT=1` is fatal, page errors fail. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
 
 ## Determinism
 

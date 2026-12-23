@@ -144,10 +144,16 @@ const DEFAULTS = Object.freeze({
   prepare: null,
   hostRole: null,
   timeoutMs: null,
+  base: null,
 })
 
 /**
  * Declare one gate with the graph's field defaults filled in.
+ *
+ * `base` declares whether the gate consumes a base range: `required` gates
+ * skip when base equals HEAD (no change scope), `identity-only` gates bind
+ * their result to the artifact identity without needing a non-empty range, and
+ * `none` gates do not use a base at all.
  *
  * @param {string} id Stable gate id; an old ledger entry under a previous id simply misses reuse and reruns.
  * @param {string} label Human-readable name for the ledger and console.
@@ -247,10 +253,11 @@ export const GATES = Object.freeze([
   // `repo-rules-check` and `rule-checker-test` read the whole repository and finish in seconds;
   // an empty `inputs` list means they always rerun rather than reason about a
   // change set, and `reuse: 'never'` states that explicitly.
-  gate('repo-rules-check', '文档、工作流与导出约定', { args: ['run', 'check'] }),
-  gate('rule-checker-test', '守卫负向控制自测', { args: ['run', 'check:self-test'] }),
+  gate('repo-rules-check', '文档、工作流与导出约定', { args: ['run', 'check'], base: 'none' }),
+  gate('rule-checker-test', '守卫负向控制自测', { args: ['run', 'check:self-test'], base: 'none' }),
   gate('typescript-check', 'TypeScript 类型检查', {
     args: ['run', 'typecheck'],
+    base: 'none',
     timeoutMs: 90_000,
     inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
@@ -263,6 +270,7 @@ export const GATES = Object.freeze([
   // depends on the `{base}` ref, which the reuse key does not carry.
   gate('code-health', '代码健康复杂度（本地与 CI 同口径）', {
     args: ['run', 'gates', '--', 'code-health', '--base', '{base}'],
+    base: 'required',
     inputs: [
       '.fallowrc.jsonc', 'tools/fallow-health-baseline.json', 'tools/fallow-dupes-baseline.json',
       'scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs',
@@ -273,6 +281,7 @@ export const GATES = Object.freeze([
   }),
   gate('invariant-delta-check', '不变量目录回归', {
     args: ['run', 'invariant-delta', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/invariant-delta.json'],
+    base: 'required',
     // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
     // must rerun the gate, so it stays in `inputs`. The gate always runs: its
     // result depends on the `{base}` ref, which the reuse key does not carry.
@@ -281,6 +290,7 @@ export const GATES = Object.freeze([
   }),
   gate('unit-coverage', '单元覆盖率门禁', {
     args: ['run', 'test:coverage'],
+    base: 'none',
     timeoutMs: 240_000,
     needs: ['build'],
     after: ['repo-rules-check', 'rule-checker-test', 'typescript-check', 'invariant-delta-check'],
@@ -292,6 +302,7 @@ export const GATES = Object.freeze([
   }),
   gate('build', '构建宿主与客户端', {
     args: ['run', 'build'],
+    base: 'none',
     timeoutMs: 60_000,
     inputs: ['src/**', 'scripts/build/**', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
@@ -299,6 +310,7 @@ export const GATES = Object.freeze([
   }),
   gate('host-smoke', '宿主冒烟（最新版）', {
     args: ['run', 'test:host-smoke'],
+    base: 'none',
     timeoutMs: 120_000,
     env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
@@ -311,6 +323,7 @@ export const GATES = Object.freeze([
   }),
   gate('host-smoke-floor', '宿主冒烟（地板版）', {
     args: ['run', 'test:host-smoke'],
+    base: 'none',
     timeoutMs: 120_000,
     env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'floor' },
     needs: ['build'],
@@ -324,6 +337,7 @@ export const GATES = Object.freeze([
   }),
   gate('e2e', '无密钥端到端（最新版）', {
     args: ['run', 'test:e2e'],
+    base: 'none',
     timeoutMs: 240_000,
     env: { DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
@@ -341,6 +355,7 @@ export const GATES = Object.freeze([
   }),
   gate('e2e-floor', '无密钥端到端（地板版）', {
     args: ['run', 'test:e2e'],
+    base: 'none',
     timeoutMs: 240_000,
     env: { DSH_HOST_ROLE: 'floor' },
     needs: ['build'],
@@ -358,6 +373,7 @@ export const GATES = Object.freeze([
   }),
   gate('transcripts', '转录声明校验', {
     args: ['run', 'transcripts:check'],
+    base: 'none',
     timeoutMs: 90_000,
     needs: ['build'],
     resource: 'host',
@@ -375,6 +391,7 @@ export const GATES = Object.freeze([
   }),
   gate('browser', '浏览器面板通道', {
     args: ['run', 'test:browser'],
+    base: 'none',
     timeoutMs: 480_000,
     needs: ['build'],
     resource: 'host',
@@ -410,6 +427,7 @@ export const GATES = Object.freeze([
   // evidence set predates this channel.
   gate('visual', '视觉回归（darwin）', {
     args: ['run', 'test:visual'],
+    base: 'none',
     timeoutMs: 90_000,
     needs: ['build'],
     reach: ['ui'],
@@ -423,6 +441,7 @@ export const GATES = Object.freeze([
   }),
   gate('live', '真实提供方评估', {
     args: ['run', 'test:e2e:live'],
+    base: 'none',
     needs: ['build'],
     resource: 'live',
     reach: ['model'],
@@ -442,6 +461,7 @@ export const GATES = Object.freeze([
   }),
   gate('budget', '预算测量（独占）', {
     args: ['run', 'test:budget', '--', '--json', '.dsh-cowork/gates/{runId}/budget.raw.json'],
+    base: 'none',
     needs: ['build'],
     resource: 'host',
     exclusive: true,
@@ -455,6 +475,7 @@ export const GATES = Object.freeze([
   }),
   gate('negative', '变异负向控制', {
     args: ['run', 'verify:negative'],
+    base: 'none',
     after: ['build'],
     resource: 'host',
     shards: 2,
@@ -476,6 +497,7 @@ export const GATES = Object.freeze([
   }),
   gate('reproduce', '缺陷复现运行器', {
     args: ['run', 'reproduce'],
+    base: 'none',
     after: ['build'],
     resource: 'host',
     inputs: [
@@ -491,6 +513,7 @@ export const GATES = Object.freeze([
   // measurement build it reuses is keyed by the artifact it measured.
   gate('release-build', '发布构建（去 sourcemap）', {
     args: ['run', 'build'],
+    base: 'none',
     env: { DSH_COWORK_SOURCEMAP: '0' },
     needs: ['build', 'host-smoke', 'e2e', 'transcripts', 'browser', 'live', 'budget', 'negative', 'reproduce'],
     exclusive: true,
@@ -504,6 +527,7 @@ export const GATES = Object.freeze([
   // never reuses a previous result and declares no inputs.
   gate('layered', '分层覆盖率合并', {
     args: ['run', 'test:coverage:layered', '--', '--base', '{base}'],
+    base: 'identity-only',
     timeoutMs: 45_000,
     env: { DSH_COVERAGE_MERGE_ONLY: '1' },
     needs: ['unit-coverage', 'browser'],
@@ -514,14 +538,29 @@ export const GATES = Object.freeze([
   }),
   gate('compose', '证据组装', {
     args: ['run', 'evidence:compose', '--', '--run', '{runId}'],
+    base: 'identity-only',
     needs: ['release-build'],
     prepare: 'record-lanes',
   }),
   // Standalone: `compose` writes the evidence file, and `verify:evidence` can
   // only pass once that evidence-only change is committed. No aggregate runs it.
-  gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'] }),
+  gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'], base: 'identity-only' }),
+  // Release-only gates: the release workflow validates the tag commit, then
+  // runs only these gates (`release` mode). Both names are reserved for the
+  // R3 rename table (`release:verify` / `release:pack-check`).
+  gate('release-verify', '发布证据判定', {
+    args: ['run', 'verify:release'],
+    needs: ['verify'],
+    base: 'identity-only',
+  }),
+  gate('release-pack-check', '发布产物检查', {
+    args: ['run', 'pack:check'],
+    needs: ['build', 'release-verify'],
+    base: 'none',
+  }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
+    base: 'required',
     timeoutMs: 45_000,
     // The report reads coverage/layered.json. `layered` also binds the shared
     // coverage/unit.json and coverage/client.json sidecars, so running the two
@@ -534,6 +573,7 @@ export const GATES = Object.freeze([
   }),
   gate('e2e-bash', 'bash 沙箱（观察）', {
     args: ['run', 'test:e2e:bash'],
+    base: 'none',
     timeoutMs: 90_000,
     // The scenario boots the built host and fails without `lib/` from `build`.
     after: ['build'],
@@ -553,6 +593,7 @@ export const GATES = Object.freeze([
   // (only `typescript-check` and `unit-coverage` may rerun there). The full-scope run
   // is not a graph gate: `.github/workflows/mutation-nightly.yml` owns it.
   gate('mutation', '变异测试（按改动）', {
+    base: 'required',
     timeoutMs: 1_200_000,
     args: [
       'run', 'test:mutation', '--',
@@ -580,10 +621,11 @@ export const GATES = Object.freeze([
  * leaves the worktree dirty, so the current worktree diff no longer matches the
  * identity the lanes recorded and `verify:evidence` can only pass after that
  * evidence-only change is committed. R1's order is `npm run gates -- record`
- * → commit the evidence-only change → `npm run verify:evidence`; adding this
- * gate back to `record` would make every record run fail at its last step.
+ * → commit the evidence-only change → `npm run gates -- release`; adding `verify`
+ * back to `record` would make every record run fail at its last step. Every
+ * gate now belongs to a mode; this list stays empty.
  */
-export const STANDALONE_GATES = Object.freeze(['verify'])
+export const STANDALONE_GATES = Object.freeze([])
 
 /**
  * The aggregate gate lists in their on-switch shape.
@@ -637,6 +679,10 @@ const BASE_MODES = Object.freeze({
   ]),
   static: Object.freeze(['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check']),
   unit: Object.freeze(['unit-coverage']),
+  // Release validates an already-verified commit: build, evidence verification,
+  // the release evidence judgement, and the publish artifact check. The
+  // workflow's precheck owns the tag/passing-PR/heavy-nightly requirements.
+  release: Object.freeze(['build', 'verify', 'release-verify', 'release-pack-check']),
   heavy: Object.freeze([
     'build',
     'host-smoke',
@@ -704,8 +750,8 @@ export function buildModes(enabled = MUTATION_GATES_ENABLED) {
  * satisfied instead of skipping the downstream gate.
  *
  * `record` runs the whole `pr` aggregate, including `layered`, plus its own
- * release lanes, and ends at `compose`; see `STANDALONE_GATES` for why
- * `verify` is not part of it. The mutation gates sit in `BASE_MODES` and are
+ * release lanes, and ends at `compose`; `verify` runs in `release` after the
+ * evidence-only commit, not inside `record`. The mutation gates sit in `BASE_MODES` and are
  * filtered out by the switch when it is off (`MUTATION_GATES_ENABLED`), so the
  * lists here carry the on shape.
  */

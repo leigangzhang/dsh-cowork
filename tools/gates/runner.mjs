@@ -93,6 +93,8 @@ const TERMINAL = new Set(['passed', 'failed', 'skipped', 'not-selected', 'reused
 
 /** States that satisfy a `needs` dependency: a reused result passed too. */
 const PASSING = new Set(['passed', 'reused'])
+/** Skip reason recorded when a base-required gate has no change range. */
+export const BASE_EQUALS_HEAD_SKIP_REASON = 'no change scope (base equals HEAD)'
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const LOCK_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock.mjs', import.meta.url))
 /**
@@ -576,12 +578,23 @@ function initialRecords(modeGateIds) {
   }]))
 }
 
-/** Mark user-skipped and not-selected gates terminal before the loop starts. */
+/** Mark user-skipped, not-selected, and base-less gates terminal before the loop starts. */
 function markInitialStates(ctx, selection, run) {
   for (const id of selection.notSelected) ctx.records.get(id).state = 'not-selected'
   for (const id of ctx.skippedByUser) {
     Object.assign(ctx.records.get(id), { state: 'skipped', skipReason: 'user skip', finishedAt: nowIso() })
     run.log(`SKIP ${id} (user skip)`)
+  }
+  if (ctx.identity.baseSha !== ctx.identity.headSha) return
+  for (const gate of [...ctx.pending]) {
+    if (gate.base !== 'required') continue
+    Object.assign(ctx.records.get(gate.id), {
+      state: 'skipped',
+      skipReason: BASE_EQUALS_HEAD_SKIP_REASON,
+      finishedAt: nowIso(),
+    })
+    ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+    run.log(`SKIP ${gate.id} (${BASE_EQUALS_HEAD_SKIP_REASON})`)
   }
 }
 
@@ -1235,6 +1248,7 @@ const MODE_TITLES = Object.freeze({
   record: 'Record aggregate',
   nightly: 'Heavy Nightly',
   live: 'Live evaluation',
+  release: 'Publish plugin',
 })
 
 function readInvariantDelta(ledgerDir, runId) {
@@ -1379,7 +1393,8 @@ function summarizeRun(ctx, ledgerGates) {
 function runVerdict(byId, ledgerGates) {
   const blocking = (gate) => !byId.get(gate.id).allowFailure
   const failedBlocking = ledgerGates.filter((gate) => gate.state === 'failed' && blocking(gate))
-  const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate) && gate.skipReason !== 'user skip')
+  const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate)
+    && gate.skipReason !== 'user skip' && gate.skipReason !== BASE_EQUALS_HEAD_SKIP_REASON)
   const userSkippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate) && gate.skipReason === 'user skip')
   if (failedBlocking.length + skippedBlocking.length > 0) return 'failed'
   return userSkippedBlocking.length > 0 ? 'incomplete' : 'passed'

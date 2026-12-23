@@ -110,7 +110,7 @@
     "plugin:hot": "bash scripts/dev/plugin-profile.sh hot",
     "pack:check": "node scripts/release/pack-check.mjs",
     "prepack": "npm run build && npm run pack:check",
-    "prepublishOnly": "npm run typecheck && npm test",
+    "prepublishOnly": "node scripts/release/publish-guard.mjs",
     "release": "npm publish --access public",
     "test:mutation": "node scripts/dev/heavy-lock.mjs -- node scripts/evidence/mutation.mjs",
     "mutation:cache": "node scripts/evidence/mutation-cache.mjs",
