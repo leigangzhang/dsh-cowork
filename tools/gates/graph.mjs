@@ -135,6 +135,7 @@ const DEFAULTS = Object.freeze({
   reach: Object.freeze([]),
   inputs: Object.freeze([]),
   reuse: 'never',
+  requiresBuild: false,
   shards: 0,
   allowFailure: false,
   testGate: false,
@@ -235,8 +236,11 @@ export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
  *
  * `needs` gates must pass before this gate starts and propagate a skip when an
  * upstream fails or is skipped; `after` only orders and never propagates
- * failure. `reach` names the invariant reaches a gate covers, and an empty
- * `reach` marks a static gate that always runs. `inputs` are the path globs
+ * failure. `requiresBuild` marks a gate that reads the built `lib/` artifact;
+ * `graph-validation` requires a `needs`/`after` path to `build` in the full
+ * graph and inside every mode that schedules the gate with `build`. `reach`
+ * names the invariant reaches a gate covers, and an empty `reach` marks a
+ * static gate that always runs. `inputs` are the path globs
  * that select the gate under `--affected` and decide whether its recorded
  * result is still current (PLAN-V0.4 §4.6, §7 E6). `reuse` is `'inputs'` when a
  * passing result may be reused while `inputs`, the build artifact, and the
@@ -297,6 +301,7 @@ export const GATES = Object.freeze([
     reach: ['state'],
     inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'unit',
   }),
@@ -319,6 +324,7 @@ export const GATES = Object.freeze([
     hostRole: 'latest',
     inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
   }),
   gate('host-smoke-floor', '宿主冒烟（地板版）', {
@@ -333,6 +339,7 @@ export const GATES = Object.freeze([
     hostRole: 'floor',
     inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
   }),
   gate('e2e', '无密钥端到端（最新版）', {
@@ -350,6 +357,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'keyless-e2e',
   }),
@@ -369,6 +377,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
   }),
   gate('transcripts', '转录声明校验', {
@@ -387,6 +396,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
   }),
   gate('browser', '浏览器面板通道', {
@@ -415,6 +425,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'browser',
   }),
@@ -437,6 +448,7 @@ export const GATES = Object.freeze([
       'package.json', 'package-lock.json',
     ],
     reuse: 'never',
+    requiresBuild: true,
     testGate: true,
   }),
   gate('live', '真实提供方评估', {
@@ -456,6 +468,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'live',
   }),
@@ -470,6 +483,7 @@ export const GATES = Object.freeze([
     // it is never reused, even when every input file is unchanged.
     inputs: ['scripts/evidence/budget.mjs', 'scripts/evidence/dsh-host-session.mjs', 'tests/e2e/**', 'tests/acceptance/invariants.json', 'package.json'],
     reuse: 'never',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'budget',
   }),
@@ -492,6 +506,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'negative',
   }),
@@ -506,6 +521,7 @@ export const GATES = Object.freeze([
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',
+    requiresBuild: true,
     testGate: true,
     releaseLane: 'reproduction',
   }),
@@ -534,6 +550,7 @@ export const GATES = Object.freeze([
     after: ['host-smoke', 'e2e', 'transcripts'],
     resource: 'host',
     reach: ['ui', 'state'],
+    requiresBuild: true,
     testGate: true,
   }),
   gate('compose', '证据组装', {
@@ -541,22 +558,30 @@ export const GATES = Object.freeze([
     base: 'identity-only',
     needs: ['release-build'],
     prepare: 'record-lanes',
+    requiresBuild: true,
   }),
-  // Standalone: `compose` writes the evidence file, and `verify:evidence` can
-  // only pass once that evidence-only change is committed. No aggregate runs it.
-  gate('verify', '证据绑定校验', { args: ['run', 'verify:evidence'], needs: ['compose'], base: 'identity-only' }),
+  // `verify` needs `build` directly as well as `compose`: `release` runs it to
+  // re-pack the committed evidence and has no `compose` gate in the aggregate.
+  gate('verify', '证据绑定校验', {
+    args: ['run', 'verify:evidence'],
+    needs: ['build', 'compose'],
+    base: 'identity-only',
+    requiresBuild: true,
+  }),
   // Release-only gates: the release workflow validates the tag commit, then
   // runs only these gates (`release` mode). Both names are reserved for the
   // R3 rename table (`release:verify` / `release:pack-check`).
   gate('release-verify', '发布证据判定', {
     args: ['run', 'verify:release'],
-    needs: ['verify'],
+    needs: ['build', 'verify'],
     base: 'identity-only',
+    requiresBuild: true,
   }),
   gate('release-pack-check', '发布产物检查', {
     args: ['run', 'pack:check'],
     needs: ['build', 'release-verify'],
     base: 'none',
+    requiresBuild: true,
   }),
   gate('coverage-gaps', '改动未覆盖行（观察）', {
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
@@ -569,6 +594,7 @@ export const GATES = Object.freeze([
     after: ['browser', 'layered'],
     allowFailure: true,
     inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
+    requiresBuild: true,
     testGate: true,
   }),
   gate('e2e-bash', 'bash 沙箱（观察）', {
@@ -580,6 +606,7 @@ export const GATES = Object.freeze([
     allowFailure: true,
     resource: 'host',
     inputs: ['tests/e2e/**'],
+    requiresBuild: true,
     testGate: true,
   }),
   // The changed-line mutation gate is declared here but scheduled only while
