@@ -559,9 +559,10 @@ export async function mutationControl(checkId) {
     if (status === 0) {
       throw new Error(`${checkId}: the mutated copy passed; the evidence test does not detect: ${mutation.description}`)
     }
-    const failed = testNames.filter((name) => tapTestFailed(output, name))
-    if (failed.length !== testNames.length) {
-      throw new Error(`${checkId}: ${testNames.length - failed.length} evidence test(s) did not go red under the mutation: ${output.slice(-3000)}`)
+    const failed = new Set(testNames.filter((name) => tapTestFailed(output, name)))
+    const missing = testNames.filter((name) => !failed.has(name))
+    if (missing.length !== 0) {
+      throw new Error(`${checkId}: ${missing.length} evidence test(s) did not go red under the mutation: ${missing.join(', ')}\n${output.slice(-3000)}`)
     }
     if (!output.includes(control.expectedFailure)) {
       throw new Error(`${checkId}: the failure does not contain the declared fragment ${JSON.stringify(control.expectedFailure)}: ${output.slice(-3000)}`)

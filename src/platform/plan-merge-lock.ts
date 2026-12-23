@@ -37,6 +37,7 @@ export function withHostMergeLock<T>(
   repoPath: string,
   waitMs: number,
   operation: () => Promise<T>,
+  host: MergeLockHost = HOST_LOCK,
 ): Promise<MergeLockOutcome<T>> {
-  return withDomainMergeLock(repoPath, waitMs, operation, HOST_LOCK)
+  return withDomainMergeLock(repoPath, waitMs, operation, host)
 }
