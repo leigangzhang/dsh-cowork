@@ -347,30 +347,54 @@ function modeDeclarationProblems(modes, ids) {
  * satisfied, so a path through an unscheduled gate does not order the two.
  */
 function buildDependencyProblems(gates, modes, ids) {
+  const byId = declaredGates(gates)
+  const problems = graphBuildProblems(byId, ids)
+  for (const [mode, list] of Object.entries(modes)) {
+    problems.push(...modeBuildProblems(mode, list, byId, ids))
+  }
+  return problems
+}
+
+/** Declared gates by id, keeping the first declaration of a duplicate. */
+function declaredGates(gates) {
   const byId = new Map()
   for (const gate of gates) {
     if (isObject(gate) && nonEmptyString(gate.id) && !byId.has(gate.id)) byId.set(gate.id, gate)
   }
+  return byId
+}
+
+/** Full-graph build-artifact problems, in declaration order. */
+function graphBuildProblems(byId, ids) {
   const problems = []
   for (const gate of byId.values()) {
-    if (gate.requiresBuild !== true || gate.id === 'build') continue
+    if (!isBuildConsumer(gate, gate.id)) continue
     if (!reachesBuild(gate, byId, ids)) {
       problems.push(`gate "${gate.id}" requires the build artifact but has no needs/after path to "build"`)
     }
   }
-  for (const [mode, list] of Object.entries(modes)) {
-    if (!Array.isArray(list)) continue
-    const inMode = new Set(list)
-    if (!inMode.has('build') || !ids.has('build')) continue
-    for (const id of list) {
-      const gate = byId.get(id)
-      if (gate === undefined || gate.requiresBuild !== true || id === 'build') continue
-      if (!reachesBuild(gate, byId, inMode)) {
-        problems.push(`mode "${mode}" schedules gate "${id}" which requires the build artifact without a needs/after path to "build" in the mode`)
-      }
+  return problems
+}
+
+/** One mode's build-artifact problems, skipping modes that do not schedule `build`. */
+function modeBuildProblems(mode, list, byId, ids) {
+  if (!Array.isArray(list)) return []
+  const inMode = new Set(list)
+  if (!inMode.has('build') || !ids.has('build')) return []
+  const problems = []
+  for (const id of list) {
+    const gate = byId.get(id)
+    if (!isBuildConsumer(gate, id)) continue
+    if (!reachesBuild(gate, byId, inMode)) {
+      problems.push(`mode "${mode}" schedules gate "${id}" which requires the build artifact without a needs/after path to "build" in the mode`)
     }
   }
   return problems
+}
+
+/** Whether a declared gate reads the built artifact and is not `build` itself. */
+function isBuildConsumer(gate, id) {
+  return gate !== undefined && gate.requiresBuild === true && id !== 'build'
 }
 
 /**
