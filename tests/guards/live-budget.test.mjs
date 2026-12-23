@@ -11,6 +11,7 @@ import {
   budgetMessage,
   liveBudgetConfig,
   liveFailureMessage,
+  parseBufferedUsage,
   providerQuotaMessage,
   startLiveBudgetProxy,
 } from '../e2e/support/live-budget.mjs'
@@ -242,6 +243,102 @@ test('a provider balance error becomes the top-up message instead of a raw HTTP 
     assert.match(body.error.message, /请为 CI 账号充值/u)
     assert.match(body.error.message, /Insufficient Balance/u)
     assert.match(proxy.snapshot().quotaMessage, /请为 CI 账号充值/u)
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
+
+test('a provider balance error is terminal: later requests are rejected and the run fails with the top-up hint', async () => {
+  let forwarded = 0
+  const provider = await startFakeProvider((_request, response) => {
+    forwarded += 1
+    response.writeHead(402, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ type: 'error', error: { type: 'insufficient_balance', message: 'Insufficient Balance' } }))
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    const first = await post(proxy)
+    assert.equal(first.status, 402)
+    assert.match((await first.json()).error.message, /请为 CI 账号充值/u)
+    const snapshot = proxy.snapshot()
+    assert.equal(snapshot.exceeded?.reason, 'quota')
+    assert.match(snapshot.exceeded?.message, /请为 CI 账号充值/u)
+    assert.match(snapshot.quotaMessage, /请为 CI 账号充值/u)
+    assert.throws(() => proxy.assertWithin(), /请为 CI 账号充值/u)
+    const second = await post(proxy)
+    assert.equal(second.status, 402)
+    assert.match((await second.json()).error.message, /请为 CI 账号充值/u)
+    assert.equal(forwarded, 1, 'a request after a quota failure must not reach the provider')
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
+
+test('a non-SSE 200 response meters its usage and fails closed when usage is missing or invalid', async () => {
+  assert.deepEqual(parseBufferedUsage(JSON.stringify({ usage: { input_tokens: 4, output_tokens: 2 } })), {
+    uncachedInputTokens: 4,
+    outputTokens: 2,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  })
+  assert.equal(parseBufferedUsage('{not json'), null)
+  assert.equal(parseBufferedUsage(JSON.stringify({ ok: true })), null)
+  assert.equal(parseBufferedUsage(JSON.stringify({ usage: { input_tokens: 'many' } })), null)
+
+  const metered = await startFakeProvider((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ type: 'message', usage: { input_tokens: 7, output_tokens: 2, cache_read_input_tokens: 1 } }))
+  })
+  const meteredProxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: metered.url })
+  try {
+    const response = await post(meteredProxy)
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), /"type":"message"/u)
+    const snapshot = meteredProxy.snapshot()
+    assert.equal(snapshot.tokens, 10)
+    assert.equal(snapshot.exceeded, null)
+    assert.doesNotThrow(() => meteredProxy.assertWithin())
+  } finally {
+    await meteredProxy.close()
+    await metered.close()
+  }
+
+  let unmeteredForwarded = 0
+  const unmetered = await startFakeProvider((_request, response) => {
+    unmeteredForwarded += 1
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true }))
+  })
+  const unmeteredProxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: unmetered.url })
+  try {
+    const response = await post(unmeteredProxy)
+    assert.equal(response.status, 502)
+    assert.match((await response.json()).error.message, /without parseable token usage/u)
+    assert.equal(unmeteredProxy.snapshot().exceeded?.reason, 'usage')
+    assert.throws(() => unmeteredProxy.assertWithin(), /without parseable token usage/u)
+    const second = await post(unmeteredProxy)
+    assert.equal(second.status, 402)
+    assert.equal(unmeteredForwarded, 1, 'an unmetered 200 response must not be forwarded and later requests stay rejected')
+  } finally {
+    await unmeteredProxy.close()
+    await unmetered.close()
+  }
+})
+
+test('a non-SSE 200 response over the token limit is rejected and marks the run over budget', async () => {
+  const provider = await startFakeProvider((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ usage: { input_tokens: 120, output_tokens: 1 } }))
+  })
+  const proxy = await startLiveBudgetProxy({ config: config({ maxTokens: 100 }), targetBaseURL: provider.url })
+  try {
+    const response = await post(proxy)
+    assert.equal(response.status, 402)
+    assert.match((await response.json()).error.message, /hit the live budget: 1 requests \/ 121 tokens/u)
+    assert.equal(proxy.snapshot().exceeded?.reason, 'tokens')
+    assert.throws(() => proxy.assertWithin(), /hit the live budget: 1 requests \/ 121 tokens/u)
   } finally {
     await proxy.close()
     await provider.close()

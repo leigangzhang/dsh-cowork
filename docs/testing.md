@@ -64,9 +64,9 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; a missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 
-`test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three trials, records tokens/latency/cost, and fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
+`test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight. Each scenario runs three trials and fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
 
-live 已暂停，待重新设计。
+live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 
 `test:browser` packs the same artifact and drives the real right sidebar in one Chromium context; missing `dsh` or Chromium prints a named skip, `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
 

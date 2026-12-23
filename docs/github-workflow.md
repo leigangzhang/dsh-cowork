@@ -73,7 +73,7 @@ flowchart TD
 | CI 托管检查 | [ci.yml](../.github/workflows/ci.yml) 的 `scope`、`static`、`unit`、`pr-gate` | 合并提交上的静态检查、覆盖率、code-health 与是否满足必需 job | 运行日志、job summary、`pr-gate` check |
 | 本机 heavy | [ci.yml](../.github/workflows/ci.yml) 的 `heavy` job，`[self-hosted, heavy]` | 真实宿主、浏览器、分层覆盖率和 keyless E2E | `heavy-result` artifact、日志；见 [heavy-run.md](heavy-run.md) |
 | 每晚兜底 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | `main` 上的 nightly 聚合（含 `unit-coverage` 与 `visual`）、宿主矩阵与完整变异测试 | Heavy Nightly issue、`baseline/mutation`、nightly run |
-| 每晚兜底（已暂停） | [live.yml](../.github/workflows/live.yml)：live 已暂停，待重新设计 | — | — |
+| 每晚兜底（已暂停） | [live.yml](../.github/workflows/live.yml)：live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计 | — | — |
 | 独立审查 | 审查者在 PR 当前提交上阅读差异、测试和证据 | 代码、测试设计和证据是否足以合并 | PR review 评论；可选的本地 `review-verdict` 标记 |
 | 合并与发布 | 维护者按 ruleset 手动合并；`v*` tag 触发 [release.yml](../.github/workflows/release.yml) | 是否允许合并、是否允许发布 | merge commit、GitHub Release、npm 包、发布证据 |
 

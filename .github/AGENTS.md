@@ -12,7 +12,7 @@ One file per frequency:
 | `heavy-nightly.yml`, `mutation-nightly.yml`, `live.yml` | Heavy Nightly; Mutation Nightly; Live evaluation | `schedule` / `workflow_dispatch`; `live` also on a `live-eval` label | own jobs |
 | `release.yml` | Release | `v*` tag push | `precheck`, then build, verify and publish |
 
-live 已暂停，待重新设计。
+live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 
 ## Rules
 

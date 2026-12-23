@@ -77,10 +77,10 @@ export function budgetMessage(requests, tokens) {
 /** A thrown budget stop carrying the observed totals. */
 export class LiveBudgetError extends Error {
   /**
-   * @param {{reason: string, requests: number, tokens: number, maxRequests: number, maxTokens: number}} input Observed state.
+   * @param {{reason: string, requests: number, tokens: number, maxRequests: number, maxTokens: number, message?: string}} input Observed state.
    */
   constructor(input) {
-    const detail = `${budgetMessage(input.requests, input.tokens)} (limit ${String(input.maxRequests)} requests / ${String(input.maxTokens)} tokens; ${input.reason})`
+    const detail = input.message ?? `${budgetMessage(input.requests, input.tokens)} (limit ${String(input.maxRequests)} requests / ${String(input.maxTokens)} tokens; ${input.reason})`
     super(detail)
     this.name = 'LiveBudgetError'
     this.requests = input.requests
@@ -140,19 +140,43 @@ export function appendLiveFailureSummary(summaryPath, message) {
   return true
 }
 
+/** The provider usage fields the proxy accounts for. */
+const USAGE_FIELDS = Object.freeze([
+  ['input_tokens', 'uncachedInputTokens'],
+  ['output_tokens', 'outputTokens'],
+  ['cache_read_input_tokens', 'cacheReadTokens'],
+  ['cache_creation_input_tokens', 'cacheWriteTokens'],
+])
+
 /** Apply one provider usage payload onto the current request's token row. */
 function applyUsage(tokens, raw) {
   if (typeof raw !== 'object' || raw === null) return
-  const fields = [
-    ['input_tokens', 'uncachedInputTokens'],
-    ['output_tokens', 'outputTokens'],
-    ['cache_read_input_tokens', 'cacheReadTokens'],
-    ['cache_creation_input_tokens', 'cacheWriteTokens'],
-  ]
-  for (const [wire, local] of fields) {
+  for (const [wire, local] of USAGE_FIELDS) {
     const value = raw[wire]
     if (Number.isSafeInteger(value) && value >= 0) tokens[local] = value
   }
+}
+
+/** Parse a complete non-SSE provider usage payload, or null when unmetered. */
+export function parseBufferedUsage(text) {
+  let payload
+  try {
+    payload = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const raw = payload?.usage ?? payload?.message?.usage
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const tokens = emptyBudgetTokens()
+  let seen = 0
+  for (const [wire, local] of USAGE_FIELDS) {
+    if (!Object.hasOwn(raw, wire)) continue
+    const value = raw[wire]
+    if (!Number.isSafeInteger(value) || value < 0) return null
+    tokens[local] = value
+    seen += 1
+  }
+  return seen === 0 ? null : tokens
 }
 
 /** Parse complete SSE frames from a growing text buffer. */
@@ -176,14 +200,16 @@ function takeSseEvents(buffer, onEvent) {
   return rest
 }
 
+/** Write one JSON error response unless the client already closed. */
+function writeErrorResponse(response, status, type, message) {
+  if (response.destroyed || response.writableEnded) return
+  response.writeHead(status, { 'content-type': 'application/json' })
+  response.end(JSON.stringify({ type: 'error', error: { type, code: type, message } }))
+}
+
 /** Write a 402 QUOTA response so the host does not retry the request. */
 function writeQuotaError(response, message) {
-  if (response.destroyed || response.writableEnded) return
-  response.writeHead(402, { 'content-type': 'application/json' })
-  response.end(JSON.stringify({
-    type: 'error',
-    error: { type: 'insufficient_balance', code: 'insufficient_balance', message },
-  }))
+  writeErrorResponse(response, 402, 'insufficient_balance', message)
 }
 
 /** Headers safe to copy from the host request to the upstream fetch. */
@@ -230,7 +256,7 @@ export async function startLiveBudgetProxy(options = {}) {
     quotaMessage: state.quotaMessage,
   })
 
-  const exceed = (reason) => {
+  const stop = (reason, message = null) => {
     if (state.exceeded !== null) return state.exceeded.message
     state.exceeded = {
       reason,
@@ -238,10 +264,11 @@ export async function startLiveBudgetProxy(options = {}) {
       tokens: state.tokens,
       maxRequests: config.maxRequests,
       maxTokens: config.maxTokens,
-      message: `${budgetMessage(state.requests, state.tokens)} (${reason})`,
+      message: message ?? `${budgetMessage(state.requests, state.tokens)} (${reason})`,
     }
     return state.exceeded.message
   }
+  const exceed = (reason) => stop(reason)
 
   const assertWithin = () => {
     if (state.exceeded === null) return
@@ -251,6 +278,7 @@ export async function startLiveBudgetProxy(options = {}) {
       tokens: state.exceeded.tokens,
       maxRequests: config.maxRequests,
       maxTokens: config.maxTokens,
+      message: state.exceeded.message,
     })
   }
 
@@ -275,6 +303,7 @@ export async function startLiveBudgetProxy(options = {}) {
         state,
         controllers,
         exceed,
+        stop,
       }).catch((error) => {
         if (!response.destroyed && !response.writableEnded) {
           response.writeHead(502, { 'content-type': 'application/json' })
@@ -331,7 +360,7 @@ async function handleRequest(input) {
 }
 
 /** Forward one accepted request to the provider proxy target. */
-async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed }) {
+async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed, stop }) {
   const controller = new AbortController()
   controllers.add(controller)
   state.currentTokens = emptyBudgetTokens()
@@ -344,12 +373,12 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
       redirect: 'error',
     })
     if (!upstream.ok) {
-      await forwardUpstreamError({ upstream, response, state })
+      await forwardUpstreamError({ upstream, response, state, stop })
       return
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/json'
     if (!contentType.includes('text/event-stream') || upstream.body === null) {
-      await forwardBuffered({ upstream, response, state, contentType })
+      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop })
       return
     }
     await forwardSse({ upstream, response, state, config, exceed, contentType })
@@ -359,11 +388,12 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
 }
 
 /** Forward a provider error, rewriting balance/quota failures into the top-up message. */
-async function forwardUpstreamError({ upstream, response, state }) {
+async function forwardUpstreamError({ upstream, response, state, stop }) {
   const text = await upstream.text()
   const quota = providerQuotaMessage({ status: upstream.status, body: text })
   if (quota !== null) {
     state.quotaMessage = quota
+    stop('quota', quota)
     writeQuotaError(response, quota)
     return
   }
@@ -371,12 +401,24 @@ async function forwardUpstreamError({ upstream, response, state }) {
   response.end(text)
 }
 
-/** Forward a non-SSE success response and count its completed request. */
-async function forwardBuffered({ upstream, response, state, contentType }) {
+/** Forward a non-SSE success response only after metering its usage payload. */
+async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop }) {
   const text = await upstream.text()
+  const usage = parseBufferedUsage(text)
+  if (usage === null) {
+    const message = stop('usage', 'live provider returned HTTP 200 without parseable token usage; failing closed so an unmetered response cannot pass')
+    writeErrorResponse(response, 502, 'invalid_usage', message)
+    return
+  }
+  state.currentTokens = usage
+  recordCompletedTokens(state)
+  if (state.tokens > config.maxTokens) {
+    const message = exceed('tokens')
+    writeQuotaError(response, message)
+    return
+  }
   response.writeHead(upstream.status, { 'content-type': contentType })
   response.end(text)
-  recordCompletedTokens(state)
 }
 
 /** Fold the current request usage into the run totals. */
