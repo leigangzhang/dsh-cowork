@@ -150,11 +150,28 @@ const USAGE_FIELDS = Object.freeze([
 
 /** Apply one provider usage payload onto the current request's token row. */
 function applyUsage(tokens, raw) {
-  if (typeof raw !== 'object' || raw === null) return
+  if (typeof raw !== 'object' || raw === null) return false
+  let seen = false
   for (const [wire, local] of USAGE_FIELDS) {
     const value = raw[wire]
-    if (Number.isSafeInteger(value) && value >= 0) tokens[local] = value
+    if (Number.isSafeInteger(value) && value >= 0) {
+      tokens[local] = value
+      seen = true
+    }
   }
+  return seen
+}
+
+/**
+ * Whether a buffered response must carry usage before it is forwarded.
+ *
+ * Only the Messages generation endpoint is enforced; count_tokens and other
+ * endpoints stay pass-through. Before re-enabling live, verify the provider's
+ * response shape (重新启用 live 前，要先核实 provider 的响应结构).
+ */
+function requiresBufferedUsage(requestUrl) {
+  const path = String(requestUrl ?? '').split('?')[0].replace(/\/+$/u, '')
+  return /(?:^|\/)messages$/u.test(path)
 }
 
 /** Parse one JSON text into a non-null object, or null. */
@@ -393,10 +410,10 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/json'
     if (!contentType.includes('text/event-stream') || upstream.body === null) {
-      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop })
+      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url })
       return
     }
-    await forwardSse({ upstream, response, state, config, exceed, contentType })
+    await forwardSse({ upstream, response, state, config, exceed, stop, contentType })
   } finally {
     controllers.delete(controller)
   }
@@ -416,16 +433,16 @@ async function forwardUpstreamError({ upstream, response, state, stop }) {
   response.end(text)
 }
 
-/** Forward a non-SSE success response only after metering its usage payload. */
-async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop }) {
+/** Forward a non-SSE success response only after metering the Messages usage payload. */
+async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl }) {
   const text = await upstream.text()
   const usage = parseBufferedUsage(text)
-  if (usage === null) {
+  if (requiresBufferedUsage(requestUrl) && usage === null) {
     const message = stop('usage', 'live provider returned HTTP 200 without parseable token usage; failing closed so an unmetered response cannot pass')
     writeErrorResponse(response, 502, 'invalid_usage', message)
     return
   }
-  state.currentTokens = usage
+  if (usage !== null) state.currentTokens = usage
   recordCompletedTokens(state)
   if (state.tokens > config.maxTokens) {
     const message = exceed('tokens')
@@ -463,12 +480,13 @@ function tokenTracker({ state, config, exceed, reader, response }) {
 }
 
 /** Forward an SSE response while counting provider-reported token usage. */
-async function forwardSse({ upstream, response, state, config, exceed, contentType }) {
+async function forwardSse({ upstream, response, state, config, exceed, stop, contentType }) {
   response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
   const reader = upstream.body.getReader()
   const decoder = new TextDecoder()
   const tracker = tokenTracker({ state, config, exceed, reader, response })
   let pending = ''
+  let usageSeen = false
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -476,13 +494,18 @@ async function forwardSse({ upstream, response, state, config, exceed, contentTy
     response.write(Buffer.from(value))
     pending += decoder.decode(value, { stream: true })
     pending = takeSseEvents(pending, (event) => {
-      if (event?.type === 'message_start') applyUsage(state.currentTokens, event.message?.usage)
-      if (event?.type === 'message_delta') applyUsage(state.currentTokens, event.usage)
+      if (event?.type === 'message_start' && applyUsage(state.currentTokens, event.message?.usage)) usageSeen = true
+      if (event?.type === 'message_delta' && applyUsage(state.currentTokens, event.usage)) usageSeen = true
       tracker.check()
     })
     tracker.check()
   }
   if (!tracker.isStopped()) {
+    if (!usageSeen) {
+      const message = stop('usage', 'live provider returned an SSE stream without token usage; failing closed so an unmetered response cannot pass')
+      response.destroy(new Error(message))
+      return
+    }
     if (!response.destroyed && !response.writableEnded) response.end()
     recordCompletedTokens(state)
   }

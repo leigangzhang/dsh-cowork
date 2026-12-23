@@ -62,9 +62,9 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 
-`test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; a missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
+`test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 
-`test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight. Each scenario runs three trials and fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
+`test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight. Each scenario runs three trials, records tokens/latency/cost; fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
 
 live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 

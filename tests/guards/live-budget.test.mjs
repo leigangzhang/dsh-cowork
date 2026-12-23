@@ -344,3 +344,57 @@ test('a non-SSE 200 response over the token limit is rejected and marks the run 
     await provider.close()
   }
 })
+
+test('buffered usage enforcement applies only to the Messages generation endpoint', async () => {
+  const provider = await startFakeProvider((request, response) => {
+    assert.match(request.url, /\/v1\/messages\/count_tokens$/u)
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ input_tokens: 12 }))
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    const response = await fetch(`${proxy.origin}/v1/messages/count_tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'test-key' },
+      body: '{}',
+    })
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), /"input_tokens":12/u)
+    assert.equal(proxy.snapshot().exceeded, null)
+    assert.doesNotThrow(() => proxy.assertWithin())
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
+
+test('an SSE 200 stream without usage frames fails closed', async () => {
+  let forwarded = 0
+  const provider = await startFakeProvider((_request, response) => {
+    forwarded += 1
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end([
+      `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: {} })}\n\n`,
+      `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
+    ].join(''))
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    try {
+      const response = await post(proxy)
+      await response.text()
+    } catch {
+      // Destroying the stream closes the client connection; the snapshot below is the assertion.
+    }
+    const snapshot = proxy.snapshot()
+    assert.equal(snapshot.exceeded?.reason, 'usage')
+    assert.match(snapshot.exceeded?.message, /SSE stream without token usage/u)
+    assert.throws(() => proxy.assertWithin(), /SSE stream without token usage/u)
+    const next = await post(proxy)
+    assert.equal(next.status, 402)
+    assert.equal(forwarded, 1, 'a later request must not reach the provider after an unmetered SSE stream')
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
