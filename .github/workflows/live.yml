@@ -1,10 +1,21 @@
 name: Live evaluation
 
-# The real-model lane needs a provider secret and real spend, so it never runs
+# The real-model lane needs provider secrets and real spend, so it never runs
 # on ordinary pull request events. It is trusted-event only: manual dispatch,
-# the nightly schedule, and a pull request explicitly labeled `live-eval` in
-# this repository. Missing secrets fail the preflight; the lane never skips its
-# way to green. Results are evidence for the release workflow, not a PR gate.
+# the nightly schedule, and a same-repository pull request explicitly labeled
+# `live-eval`. Missing secrets fail the preflight; the lane never skips its way
+# to green. Results are evidence for the release workflow, not a PR gate.
+#
+# Trust boundary:
+# - NEVER change the `pull_request` trigger to `pull_request_target`: target
+#   runs in the base repository context with secrets while still able to check
+#   out untrusted PR head code, which leaks the provider key.
+# - A same-repository PR runs PR head code with the provider key; that is a
+#   residual risk accepted for users with write access. Fork PRs and PRs
+#   authored by `dependabot[bot]` are excluded by the job `if:` because GitHub
+#   withholds secrets from them and the suite must fail loudly, not self-skip.
+# - Re-evaluate this workflow before making the repository public (for example
+#   restrict it to schedule/workflow_dispatch or require Environment approval).
 
 on:
   workflow_dispatch:
@@ -23,13 +34,15 @@ concurrency:
 jobs:
   live:
     name: live-eval
-    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'live-eval' }}
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request'
+          && github.event.label.name == 'live-eval'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && !(github.event.pull_request.user.login == 'dependabot[bot]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      DEEPSEEK_MODE: ${{ secrets.DEEPSEEK_MODE }}
-      DEEPSEEK_MODE_LEVEL: ${{ secrets.DEEPSEEK_MODE_LEVEL }}
     steps:
       - name: Checkout evaluated ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,13 +58,21 @@ jobs:
           cache: npm
 
       - name: Preflight the live provider identity
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODE: ${{ secrets.DEEPSEEK_MODE }}
+          DEEPSEEK_MODE_LEVEL: ${{ secrets.DEEPSEEK_MODE_LEVEL }}
         run: |
+          missing=0
           for name in DEEPSEEK_API_KEY DEEPSEEK_MODE DEEPSEEK_MODE_LEVEL; do
             if [ -z "${!name:-}" ]; then
               echo "::error::live evaluation needs $name; configure the repository secrets"
-              exit 1
+              missing=1
+            else
+              echo "$name present"
             fi
           done
+          exit "$missing"
 
       - name: Install dependencies
         run: npm ci
@@ -60,4 +81,8 @@ jobs:
         run: npm run build
 
       - name: Run the live evaluation
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODE: ${{ secrets.DEEPSEEK_MODE }}
+          DEEPSEEK_MODE_LEVEL: ${{ secrets.DEEPSEEK_MODE_LEVEL }}
         run: npm run test:e2e:live
