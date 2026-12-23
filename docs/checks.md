@@ -1,0 +1,74 @@
+# Check-system rules
+
+The rules every check, gate, command, and workflow follows in this repository. The guard for each rule lives in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs); a rule that the tree does not satisfy yet is recorded there with the PR that will fix it, and the guard fails whenever that list changes.
+
+## Terms
+
+- **gate** — one check that passes or fails, declared in [tools/gates/graph.mjs](../tools/gates/graph.mjs).
+- **mode** — a named set of gates that one `npm run gates -- <mode>` run schedules.
+- **job** — one GitHub Actions job in a workflow under `.github/workflows/`.
+- **lane** — only one column of the release evidence record (`release.json`). Do not use it for a mode, a gate, a job, or a script.
+
+Use these words consistently in code, documentation, and CI step names, and do not call a single script a lane.
+
+## Rule 1 — Terms
+
+Use **gate**, **mode**, **job**, and **lane** only with the meanings above in code, documentation, and CI step names. A CI step that runs a mode is named for the mode as a job step, never `Run <mode> lane`.
+
+Guard: reject workflow step names that use `lane` for a mode and the `.github/AGENTS.md` step-prefix rule that prescribes one.
+
+## Rule 2 — One entry point
+
+PR, nightly, release, and pre-push workflows run their checks through `npm run gates -- <mode>`. Only local iteration and a gate's internal steps may call npm scripts directly; to run one gate, use `npm run gates -- run <gate>`. A workflow must not call a script owned by a gate.
+
+Guard: scan every workflow's `run` commands for calls to a script referenced by a gate declaration.
+
+## Rule 3 — Naming
+
+npm scripts are named `<domain>:<object>`, where the domain is one of `check`, `test`, `coverage`, `evidence`, `release`, or `dev`. Every `check:`, `test:`, and `coverage:` script has a gate whose id is the script name with `:` replaced by `-`; a host-role variant adds the `-floor` suffix. `dev:`, `evidence:`, and `release:` scripts change or generate files and need no gate. CI display names remain descriptive phrases, not gate ids.
+
+The entry-point scripts `build`, `test`, and `gates`, and npm lifecycle scripts such as `prepack` and `prepublishOnly`, are not named by this rule.
+
+Guard: assert that script names and gate ids infer each other and that every name uses a declared domain.
+
+## Rule 4 — One definition
+
+A gate's command, dependencies, base requirement (`required`, `identity-only`, or `none`), host role, timeout, and cleanup budget are declared only in [tools/gates/graph.mjs](../tools/gates/graph.mjs). Workflows, job summaries, and nightly issues read the graph or the workflow YAML itself; they do not keep a second hand-written list. `graph-validation` rejects a graph that omits these declarations.
+
+Guard: check every gate declares its base and cleanup budget, and reject second step lists in summaries, issues, and workflows.
+
+## Rule 5 — Modes compose from base sets
+
+A mode is the union of base gate sets. A mode never hand-lists gates, and a gate that belongs to no mode is removed. A guard pins the differences between modes, for example `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. When the base equals HEAD, a gate that requires a base is recorded as skipped instead of silently running with an empty range.
+
+Guard: require composed base sets, reject a gate outside every mode, and check the base-equals-HEAD skip.
+
+## Rule 6 — Release validates, it does not rerun
+
+Before publishing, release verification checks that the tag commit is on `main`, that the commit's required checks passed, and that Heavy Nightly succeeded on that commit. Release then runs only its own gates. Local publish is forbidden: `prepublishOnly` refuses to run outside the release workflow.
+
+Guard: check the release workflow for the ancestry check, the required-checks check, a `gates release` run, no reruns of PR checks, and the local-publish refusal.
+
+## Rule 7 — Processes and locks belong to the runner
+
+Only the gate runner acquires the machine lock. Every gate runs in its own process group, and timeout, fail-fast, and job cancellation share one sequence: SIGTERM, a grace period, SIGKILL, then a bounded fallback wait. The grace is derived from each lane's declared cleanup budget, not from constants aligned by hand. A gate's timeout plus its grace is shorter than its job's time limit. A lane script cleans up only the processes it started.
+
+Guard: check the runner's lock cancellation and grace handling, the lane cleanup paths, and the timeout-plus-grace bound.
+
+## Rule 8 — Module boundaries
+
+- Runtime code (`src/**` and `scripts/**`) never imports `tests/`.
+- `scripts/ci/` holds GitHub integration only.
+- The scheduling layer (`tools/gates/`) never depends on `scripts/ci/`.
+- Before the checkout has repository code, a workflow may run only an inline bootstrap.
+
+Guard: scan imports and script paths for the first three boundaries, and scan workflow job steps for a repository command before checkout.
+
+## Rule 9 — Change and evidence
+
+- One PR changes one dimension: behavior, structure, or naming.
+- Changing a gate id requires re-recording `release.json`.
+- Historical plans and handoffs under `docs/plan/**` stay frozen; renames change link targets only.
+- A new rule ships with its guard in the same PR.
+
+Guard: verify the rules document and the review checklist carry rule 9, every documented rule has a guard, and every gate id in `release.json` still exists in the graph.

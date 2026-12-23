@@ -7,9 +7,10 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
 | [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
-| [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close the browser and host groups. |
+| [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow owns six jobs, triggers, permissions, the graph, pinned actions, and removed old workflows. |
+| [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow owns six jobs, triggers, permissions, graph, pinned actions, and removed workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
@@ -28,7 +29,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [gate-artifact.test.mjs](gate-artifact.test.mjs) | Gate artifacts bind head, diff hash, porcelain, and scope groups. |
 | [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate with their groups and release the lock. |
 | [gates-cli.test.mjs](gates-cli.test.mjs) | The gates CLI parses options and rejects malformed invocations. |
-| [gates-graph.test.mjs](gates-graph.test.mjs) | The gate graph validates and every gate declares its legal fields. |
+| [gates-graph.test.mjs](gates-graph.test.mjs) | The gate graph validates and every gate declares legal fields. |
 | [gates-record.test.mjs](gates-record.test.mjs) | Reuse keys cover inputs, artifacts, and toolchain versions. |
 | [gates-rerun.test.mjs](gates-rerun.test.mjs) | Heavy reruns are counted and later reruns need approval. |
 | [gates-reuse.test.mjs](gates-reuse.test.mjs) | Record mode reuses passing channels at the same or ancestor head. |
@@ -43,11 +44,11 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
 | [host-matrix.test.mjs](host-matrix.test.mjs) | Host matrix and floor parsing follow prerelease order. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
-| [index-coverage.test.mjs](index-coverage.test.mjs) | The architecture map and index coverage gates go red on their negative controls. |
+| [index-coverage.test.mjs](index-coverage.test.mjs) | Architecture and index coverage gates fail on negative controls. |
 | [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
 | [job-summary.test.mjs](job-summary.test.mjs) | Job-summary format, truncation, skip, renderers. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
-| [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
+| [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite evidence. |
 | [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
 | [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id; results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |

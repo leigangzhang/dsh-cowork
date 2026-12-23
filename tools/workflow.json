@@ -400,6 +400,15 @@
       "why": "The documentation standard is directory-loaded context, so it is a word budget. Relocate, then condense, then raise the number and say why. The kept rules fit 1,460 words after tests/<lane>.md joined the kind and layout tables; the numbers themselves live in these budget checks."
     },
     {
+      "id": "checks-budget",
+      "kind": "budget",
+      "patterns": [
+        "docs/checks.md"
+      ],
+      "maxWords": 1000,
+      "why": "The check-system rule guide is current-state contributor context; its 9 rules fit 885 words, so 1,000 words leaves room for clarifications without becoming a handbook."
+    },
+    {
       "id": "testing-policy",
       "kind": "required-sections",
       "patterns": [
