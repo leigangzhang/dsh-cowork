@@ -233,6 +233,13 @@ export function graphSelfTestCases() {
       },
     },
     {
+      name: 'non-positive gate timeout',
+      pattern: /timeoutMs must be a positive integer or null/u,
+      mutate: (graph) => {
+        graph.gates[2].timeoutMs = 0
+      },
+    },
+    {
       name: 'introduced complexity makes the local code-health gate red',
       check: introducedComplexityGoesRed,
     },

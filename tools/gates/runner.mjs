@@ -47,6 +47,7 @@ import { fileURLToPath } from 'node:url'
 import { collectChangeScope } from '../../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
 import { buildArtifactSha256 } from '../../scripts/evidence/lane-result.mjs'
+import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
 import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
@@ -64,6 +65,7 @@ import {
   writeReusedLane,
 } from './record-lanes.mjs'
 import { isObject, isStringArray, validateGraph } from './graph-validation.mjs'
+import { processGroupAlive, terminateProcessGroup } from './gate-process.mjs'
 
 export { validateGraph }
 
@@ -71,7 +73,19 @@ export { validateGraph }
 const FORMAT_VERSION = 1
 const DEFAULT_MAX_GATES = 6
 const DEFAULT_LOCK_WAIT_SECONDS = 3600
-const KILL_GRACE_MS = 500
+/**
+ * Time a terminating gate gets for its own cleanup before the group SIGKILL.
+ *
+ * Both timeout and fail-fast share this cleanup grace. Detached host processes
+ * receive their signal only through the gate script's `installSignalCleanup`,
+ * which can spend `SHUTDOWN_TIMEOUT_MS` per `stopChild` grace and
+ * `CLEANUP_FORCE_EXIT_MS` on its hard exit. The grace must cover that whole
+ * chain plus a margin for browser close and event-loop work, or the runner
+ * SIGKILLs the script before it can clean up the host groups.
+ */
+export const CLEANUP_KILL_GRACE_MS = SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS + 5_000
+/** Bound for a terminating gate's still-open output pipes after escalation. */
+export const TIMEOUT_EXIT_FALLBACK_MS = 2_000
 /** Per-gate memory cap before child output spills to a run log file. */
 const DEFAULT_GATE_OUTPUT_LIMIT_BYTES = 1024 * 1024
 /** States a gate never leaves. */
@@ -88,7 +102,6 @@ const LOCK_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock.mjs', im
  */
 const LOCK_HOLD_SCRIPT = "process.stdout.write('LOCKED\\n');process.stdin.resume();process.stdin.on('end',() => process.exit(0))"
 
-const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 const nowIso = () => new Date().toISOString()
 
 /**
@@ -322,10 +335,10 @@ function needsMachineLock(gate) {
  * Take the machine-wide heavy lock through `scripts/dev/heavy-lock.mjs` and keep
  * it until the returned release is called.
  *
- * @param {{cwd: string, env: object, waitSeconds: number}} options Lock options.
+ * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal}} options Lock options.
  * @returns {Promise<{queueMs: number, release: () => Promise<void>}>} Held lock and its queue time.
  */
-function acquireMachineLock({ cwd, env, waitSeconds }) {
+function acquireMachineLock({ cwd, env, waitSeconds, signal }) {
   const lockEnv = { ...env }
   delete lockEnv.DSH_HEAVY_LOCK_HELD
   return new Promise((resolveLock, rejectLock) => {
@@ -338,10 +351,31 @@ function acquireMachineLock({ cwd, env, waitSeconds }) {
     let output = ''
     let stderr = ''
     let settled = false
+    let cancelled = false
+    let killTimer
+    const cleanupListeners = () => {
+      if (killTimer !== undefined) clearTimeout(killTimer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const failLock = (error) => {
+      if (settled) return
+      settled = true
+      cleanupListeners()
+      rejectLock(error)
+    }
+    const onAbort = () => {
+      if (settled || cancelled) return
+      cancelled = true
+      child.kill('SIGTERM')
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      }, LOCK_CANCEL_GRACE_MS)
+    }
     child.stdout.on('data', (chunk) => {
       output += chunk.toString()
       if (settled || !output.includes('LOCKED\n')) return
       settled = true
+      cleanupListeners()
       resolveLock({
         queueMs: Date.now() - queuedAt,
         release: async () => {
@@ -355,29 +389,14 @@ function acquireMachineLock({ cwd, env, waitSeconds }) {
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString()
     })
-    const failLock = (error) => {
-      if (settled) return
-      settled = true
-      rejectLock(error)
-    }
-    child.once('error', failLock)
-    child.once('exit', (code) => failLock(new Error(stderr.trim() || `heavy-lock exited with ${String(code)}`)))
+    child.once('error', (error) => failLock(error))
+    child.once('exit', (code) => {
+      if (cancelled) failLock(new Error('machine lock acquisition cancelled'))
+      else failLock(new Error(stderr.trim() || `heavy-lock exited with ${String(code)}`))
+    })
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
   })
-}
-
-/**
- * Send one signal to a whole process group, forgiving an already-empty group.
- *
- * @param {number} pid Process group leader pid.
- * @param {string} signal Signal name.
- * @returns {void}
- */
-function killGroup(pid, signal) {
-  try {
-    process.kill(-pid, signal)
-  } catch (error) {
-    if (error?.code !== 'ESRCH') throw error
-  }
 }
 
 /**
@@ -399,7 +418,8 @@ function killGroup(pid, signal) {
  *   (default: `process.env`).
  * @param {string} [options.ledgerDir] Ledger directory (default: `<cwd>/.dsh-cowork/gates`).
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
- * @param {number} [options.killGraceMs] Time between SIGTERM and SIGKILL.
+ * @param {number} [options.timeoutKillGraceMs] Time between SIGTERM and SIGKILL for a timed-out or interrupted gate.
+ * @param {number} [options.timeoutExitFallbackMs] Bound on draining pipes of a terminating gate after escalation.
  * @param {number} [options.gateOutputLimitBytes] Memory cap before a gate's output spills to a log file.
  * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
  *   rows in aggregate order after each run (the heavy workflow's publisher input).
@@ -454,9 +474,10 @@ function prepareRun(options) {
     prepared: new Set(),
     pending: [...selection.gates],
     running: new Map(),
+    terminations: new Set(),
     // An inherited lock means an outer heavy command already owns the machine;
     // taking it again would deadlock, so gates run directly and inherit the flag.
-    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 },
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0 },
     stopReason: null,
     commandResults: new Map(),
     commandSignals: new Map(),
@@ -466,6 +487,19 @@ function prepareRun(options) {
   if (ctx.commandsPath !== null) writeCommandResults(ctx)
   markInitialStates(ctx, selection, run)
   return ctx
+}
+
+/** Resolve the cleanup grace and pipe-drain fallback bounds. */
+function resolveGraceOptions(options) {
+  const timeoutKillGraceMs = options.timeoutKillGraceMs ?? CLEANUP_KILL_GRACE_MS
+  if (!Number.isSafeInteger(timeoutKillGraceMs) || timeoutKillGraceMs <= 0) {
+    throw new Error(`timeoutKillGraceMs must be a positive integer, got ${String(timeoutKillGraceMs)}`)
+  }
+  const timeoutExitFallbackMs = options.timeoutExitFallbackMs ?? TIMEOUT_EXIT_FALLBACK_MS
+  if (!Number.isSafeInteger(timeoutExitFallbackMs) || timeoutExitFallbackMs <= 0) {
+    throw new Error(`timeoutExitFallbackMs must be a positive integer, got ${String(timeoutExitFallbackMs)}`)
+  }
+  return { timeoutKillGraceMs, timeoutExitFallbackMs }
 }
 
 /** Resolve the run's scalar options, applying defaults and validating `max`. */
@@ -479,7 +513,7 @@ function resolveRunOptions(options, mode) {
     runId: options.runId ?? createRunId(),
     ledgerDir: options.ledgerDir ?? join(schedule.cwd, ...LEDGER_HOME),
     lockWaitSeconds: options.lockWaitSeconds ?? DEFAULT_LOCK_WAIT_SECONDS,
-    killGraceMs: options.killGraceMs ?? KILL_GRACE_MS,
+    ...resolveGraceOptions(options),
     argv: options.argv ?? [],
   }
 }
@@ -559,6 +593,7 @@ function markInitialStates(ctx, selection, run) {
  * @returns {Promise<void>}
  */
 async function runGateLoop(ctx) {
+  const uninstallSignals = installRunnerSignals(ctx)
   try {
     while (ctx.pending.length > 0 || ctx.running.size > 0) {
       collectCompleted(ctx)
@@ -577,8 +612,61 @@ async function runGateLoop(ctx) {
       await nextSettle(ctx)
     }
   } finally {
-    if (ctx.lock.release !== null) await ctx.lock.release()
+    try {
+      await Promise.allSettled([...ctx.terminations])
+      if (ctx.lock.release !== null) await ctx.lock.release()
+    } finally {
+      uninstallSignals()
+    }
   }
+}
+
+/** Install the runner's SIGINT/SIGTERM handling for one run. */
+function installRunnerSignals(ctx) {
+  let received = false
+  let repeatedLogged = false
+  const onSignal = (signal) => {
+    if (received) {
+      if (!repeatedLogged) {
+        repeatedLogged = true
+        ctx.log(`SIGNAL ${signal}: cleanup already in progress`)
+      }
+      return
+    }
+    received = true
+    ctx.stopReason = 'signal'
+    ctx.log(`SIGNAL ${signal}: terminating running gates`)
+    cancelLockAcquisition(ctx)
+    interruptRunningGates(ctx)
+  }
+  const signals = ['SIGINT', 'SIGTERM']
+  for (const signal of signals) process.on(signal, onSignal)
+  return () => {
+    for (const signal of signals) process.off(signal, onSignal)
+  }
+}
+
+/** Abort a lock waiter so its child exits and nextSettle wakes. */
+function cancelLockAcquisition(ctx) {
+  if (ctx.lock.acquiring !== null && ctx.lock.abort !== null) ctx.lock.abort.abort()
+}
+
+/** Track one background termination promise until it settles before lock release. */
+function trackTermination(ctx, promise) {
+  const tracked = promise.catch(() => {}).finally(() => ctx.terminations.delete(tracked))
+  ctx.terminations.add(tracked)
+}
+
+/** Terminate every running gate group and mark its gate interrupted. */
+function interruptRunningGates(ctx) {
+  for (const entry of ctx.running.values()) interruptGate(ctx, entry)
+}
+
+/** Immediately stop one gate's process group for fail-fast or a runner signal. */
+function interruptGate(ctx, entry) {
+  if (entry.result !== undefined || entry.timedOut || entry.interrupted) return
+  entry.interrupted = true
+  beginTermination(ctx, entry)
 }
 
 /** Complete every running entry whose process already settled. */
@@ -592,7 +680,7 @@ function collectCompleted(ctx) {
 function settleBlocked(ctx) {
   for (const gate of [...ctx.pending]) {
     if (ctx.stopReason !== null) {
-      settle(ctx, gate, 'skipped', 'fail-fast')
+      settle(ctx, gate, 'skipped', ctx.stopReason)
       continue
     }
     const blocker = needsBlocker(ctx, gate)
@@ -712,17 +800,26 @@ function settle(ctx, gate, state, reason) {
 /** Take the machine lock once, if it is needed and not already held. */
 function requestLock(ctx) {
   if (ctx.lock.held || ctx.lock.acquiring !== null || ctx.lock.error !== null) return
-  ctx.lock.acquiring = acquireMachineLock({ cwd: ctx.cwd, env: ctx.env, waitSeconds: ctx.lockWaitSeconds }).then(
+  const controller = new AbortController()
+  ctx.lock.abort = controller
+  ctx.lock.acquiring = acquireMachineLock({
+    cwd: ctx.cwd,
+    env: ctx.env,
+    waitSeconds: ctx.lockWaitSeconds,
+    signal: controller.signal,
+  }).then(
     (held) => {
       ctx.lock.held = true
       ctx.lock.release = held.release
       ctx.lock.queueMs += held.queueMs
       ctx.lock.acquiring = null
+      ctx.lock.abort = null
       ctx.log(`LOCK acquired after ${String(held.queueMs)}ms`)
     },
     (error) => {
       ctx.lock.error = error.message
       ctx.lock.acquiring = null
+      ctx.lock.abort = null
     },
   ).then(() => undefined)
 }
@@ -892,35 +989,111 @@ function startGate(ctx, gate) {
   })
   child.stdout.on('data', capture.append)
   child.stderr.on('data', capture.append)
-  const entry = { gate, child, startedAtMs, commandLine, interrupted: false, result: undefined, capture, logPath }
+  const entry = {
+    gate, child, startedAtMs, commandLine, interrupted: false, timedOut: false,
+    terminationStarted: false, terminationEscalated: false,
+    timeoutHandle: undefined, terminationFallbackHandle: undefined,
+    exitInfo: undefined, result: undefined, capture, logPath,
+  }
   entry.settled = new Promise((resolveExit) => {
+    const settle = () => {
+      if (entry.result === undefined) return
+      if (isTerminatingEntry(entry) && !entry.terminationEscalated) return
+      resolveExit()
+    }
+    entry.checkSettled = settle
+    child.once('exit', (code, signal) => noteChildExit(ctx, entry, code, signal))
     child.once('close', (code, signal) => {
       if (entry.result !== undefined) return
       entry.result = { code, signal }
-      resolveExit()
+      settle()
     })
     child.once('error', (error) => {
       if (entry.result !== undefined) return
       entry.result = { code: 1, signal: null, error: error.message }
-      resolveExit()
+      settle()
     })
   })
   ctx.running.set(gate.id, entry)
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+  armGateTimeout(ctx, entry)
 }
 
-/** Terminate the running group (and the failed gate) for fail-fast. */
-async function killForFailFast(ctx, failedEntry) {
-  const entries = [...ctx.running.values(), failedEntry].filter((entry) => entry.child.pid !== undefined)
-  for (const entry of entries) {
-    killGroup(entry.child.pid, 'SIGTERM')
-    if (entry.child.exitCode === null && entry.child.signalCode === null) entry.interrupted = true
+/** Whether a timeout or fail-fast termination owns this gate's settlement. */
+function isTerminatingEntry(entry) {
+  return entry.timedOut || entry.interrupted
+}
+
+/** Record the gate process exit without waiting for its stdio pipes to close. */
+function noteChildExit(ctx, entry, code, signal) {
+  entry.exitInfo = { code, signal }
+  if (isTerminatingEntry(entry) && entry.terminationEscalated) armTerminationFallback(ctx, entry)
+  entry.checkSettled?.()
+}
+
+/** Destroy the gate's pipes so a detached grandchild holding them cannot block close. */
+function destroyGateStreams(entry) {
+  entry.child.stdout?.destroy()
+  entry.child.stderr?.destroy()
+}
+
+/** The result to record when a terminating gate's pipes never close. */
+function terminationFallbackResult(entry) {
+  if (entry.exitInfo !== undefined && (entry.exitInfo.code !== null || entry.exitInfo.signal !== null)) {
+    return { ...entry.exitInfo }
   }
-  await delay(ctx.killGraceMs)
-  for (const entry of entries) {
-    if (entry.child.exitCode !== null || entry.child.signalCode !== null) continue
-    killGroup(entry.child.pid, 'SIGKILL')
+  const code = entry.child.exitCode
+  const signal = entry.child.signalCode
+  return code !== null || signal !== null ? { code, signal } : { code: null, signal: 'SIGKILL' }
+}
+
+/**
+ * Bound how long a terminating gate may keep its output pipes open after
+ * escalation. Exit status (or an empty process group) supplies the result;
+ * the fallback timer destroys the pipes and settles the gate.
+ */
+function armTerminationFallback(ctx, entry) {
+  if (entry.terminationFallbackHandle !== undefined) return
+  if (entry.exitInfo === undefined && !processGroupAlive(entry.child.pid)) {
+    entry.exitInfo = { code: entry.child.exitCode, signal: entry.child.signalCode }
   }
+  entry.terminationFallbackHandle = setTimeout(() => {
+    if (entry.result === undefined) entry.result = terminationFallbackResult(entry)
+    destroyGateStreams(entry)
+    entry.checkSettled?.()
+  }, ctx.timeoutExitFallbackMs)
+}
+
+/** Start one shared SIGTERM -> grace -> SIGKILL termination for a gate group. */
+function beginTermination(ctx, entry) {
+  if (entry.terminationStarted) return
+  entry.terminationStarted = true
+  const termination = terminateProcessGroup(entry.child.pid, ctx.timeoutKillGraceMs)
+    .catch((error) => ctx.log(`WARN terminate ${entry.gate.id}: ${error.message}`))
+    .finally(() => {
+      entry.terminationEscalated = true
+      armTerminationFallback(ctx, entry)
+      entry.checkSettled?.()
+    })
+  trackTermination(ctx, termination)
+}
+
+/** Terminate the failed gate's leftover process group after it settled. */
+function terminateGateGroup(ctx, entry) {
+  trackTermination(ctx, terminateProcessGroup(entry.child.pid, ctx.timeoutKillGraceMs)
+    .catch((error) => ctx.log(`WARN terminate ${entry.gate.id}: ${error.message}`)))
+}
+
+/** Start one gate's timeout clock, sharing the fail-fast termination path. */
+function armGateTimeout(ctx, entry) {
+  const timeoutMs = entry.gate.timeoutMs
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) return
+  entry.timeoutHandle = setTimeout(() => {
+    if (entry.result !== undefined || entry.interrupted || entry.timedOut) return
+    entry.timedOut = true
+    ctx.log(`TIMEOUT ${entry.gate.id} after ${String(timeoutMs)}ms`)
+    beginTermination(ctx, entry)
+  }, timeoutMs)
 }
 
 /**
@@ -935,6 +1108,14 @@ function failureDetail(result) {
   if (result.error !== undefined) return result.error
   if (result.signal !== null && result.signal !== undefined) return `signal ${result.signal}`
   return `exit=${String(result.code)}`
+}
+
+function timeoutDetail(entry) {
+  const signal = entry.result?.signal
+  const ended = signal !== null && signal !== undefined
+    ? `signal ${String(signal)}`
+    : `exit ${String(entry.result?.code)}`
+  return `timeout after ${String(entry.gate.timeoutMs)}ms; ${ended}`
 }
 
 function recordGateCommand(ctx, entry, record) {
@@ -966,10 +1147,11 @@ function recordGateCommand(ctx, entry, record) {
 }
 
 function skipInterruptedGate(ctx, entry, record) {
+  const reason = ctx.stopReason ?? 'fail-fast'
   record.state = 'skipped'
-  record.skipReason = 'fail-fast'
+  record.skipReason = reason
   flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (interrupted)`, true)
-  ctx.log(`SKIP ${entry.gate.id} (fail-fast)`)
+  ctx.log(`SKIP ${entry.gate.id} (${reason})`)
 }
 
 function retryGate(ctx, entry, record) {
@@ -979,20 +1161,27 @@ function retryGate(ctx, entry, record) {
   ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
 }
 
-function failGate(ctx, entry, record) {
+function failGate(ctx, entry, record, detail = failureDetail(entry.result), reason = entry.result.error) {
   record.state = 'failed'
-  if (entry.result.error !== undefined) record.skipReason = entry.result.error
-  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)})`, true)
+  if (reason !== undefined) record.skipReason = reason
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${detail})`, true)
   if (!entry.gate.allowFailure && ctx.failFast) {
     ctx.stopReason = 'fail-fast'
-    void killForFailFast(ctx, entry)
+    interruptRunningGates(ctx)
+    if (!entry.terminationStarted) terminateGateGroup(ctx, entry)
   }
 }
 
 function completeGate(ctx, entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
   ctx.running.delete(entry.gate.id)
   const record = ctx.records.get(entry.gate.id)
   recordGateCommand(ctx, entry, record)
+  if (entry.timedOut) {
+    failGate(ctx, entry, record, timeoutDetail(entry), `timeout after ${String(entry.gate.timeoutMs)}ms`)
+    return
+  }
   if (entry.interrupted) {
     skipInterruptedGate(ctx, entry, record)
     return

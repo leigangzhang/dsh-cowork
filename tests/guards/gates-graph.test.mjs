@@ -7,12 +7,16 @@ import ts from 'typescript'
 import {
   GATES,
   GRAPH,
+  HEAVY_JOB_RESERVE_MS,
+  HEAVY_JOB_TIMEOUT_MS,
   HOST_FLOOR_COVERING_GATE,
   HOST_MATRIX_GATES,
   HOST_ROLES,
   MODES,
   MUTATION_GATES_ENABLED,
   MUTATION_MODE_GATES,
+  NIGHTLY_JOB_RESERVE_MS,
+  NIGHTLY_JOB_TIMEOUT_MS,
   RELEASE_LANES,
   RESOURCES,
   STANDALONE_GATES,
@@ -20,7 +24,7 @@ import {
   defaultFailFast,
 } from '../../tools/gates/graph.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
-import { validateGraph } from '../../tools/gates/runner.mjs'
+import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS, validateGraph } from '../../tools/gates/runner.mjs'
 import {
   graphSelfTestCases,
   graphSelfTestFailures,
@@ -60,6 +64,7 @@ const REQUIRED_FIELDS = [
   'retries',
   'releaseLane',
   'hostRole',
+  'timeoutMs',
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
@@ -129,6 +134,7 @@ function assertGateScalarFlags(gate) {
   assert.equal(typeof gate.retries, 'number')
   assert.equal(typeof gate.testGate, 'boolean')
   assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
+  assert.ok(gate.timeoutMs === null || (Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0), `${gate.id} timeoutMs must be null or a positive integer`)
 }
 
 /**
@@ -151,6 +157,59 @@ test('GATES declares every field with a legal shape on every gate', () => {
     assertGateReuse(gate)
   }
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
+})
+
+test('every heavy gate declares a bounded timeout within the heavy job budget', () => {
+  const byId = new Map(GATES.map((gate) => [gate.id, gate]))
+  for (const id of MODES.heavy) {
+    const gate = byId.get(id)
+    assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
+  }
+  assert.equal(byId.get('build').timeoutMs, 60_000)
+  assert.equal(byId.get('host-smoke').timeoutMs, 120_000)
+  assert.equal(byId.get('e2e').timeoutMs, 240_000)
+  assert.equal(byId.get('transcripts').timeoutMs, 90_000)
+  assert.equal(byId.get('browser').timeoutMs, 480_000)
+  assert.equal(byId.get('visual').timeoutMs, 90_000)
+  assert.equal(byId.get('layered').timeoutMs, 45_000)
+  assert.equal(byId.get('coverage-gaps').timeoutMs, 45_000)
+  assert.equal(byId.get('e2e-bash').timeoutMs, 90_000)
+  assert.equal(byId.get('mutation').timeoutMs, 1_200_000)
+  const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
+  const budgetMs = HEAVY_JOB_TIMEOUT_MS - HEAVY_JOB_RESERVE_MS
+  for (const id of MODES.heavy) {
+    const gate = byId.get(id)
+    assert.ok(
+      gate.timeoutMs + cleanupMs < budgetMs,
+      `heavy gate ${id} timeout ${String(gate.timeoutMs)}ms plus cleanup ${String(cleanupMs)}ms must stay below the ${String(budgetMs)}ms job budget`,
+    )
+  }
+  const totalMs = MODES.heavy.reduce((sum, id) => sum + byId.get(id).timeoutMs + cleanupMs, 0)
+  assert.ok(totalMs < budgetMs, `heavy timeouts plus cleanup total ${String(totalMs)}ms must stay below the ${String(budgetMs)}ms job budget`)
+})
+
+test('every nightly gate declares a bounded timeout within the nightly job budget', () => {
+  const byId = new Map(GATES.map((gate) => [gate.id, gate]))
+  for (const id of MODES.nightly) {
+    const gate = byId.get(id)
+    assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `nightly gate ${id} has no timeoutMs`)
+  }
+  assert.equal(byId.get('typescript-check').timeoutMs, 90_000)
+  assert.equal(byId.get('unit-coverage').timeoutMs, 240_000)
+  assert.equal(byId.get('visual').timeoutMs, 90_000)
+  assert.equal(byId.get('host-smoke-floor').timeoutMs, 120_000)
+  assert.equal(byId.get('e2e-floor').timeoutMs, 240_000)
+  const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
+  const budgetMs = NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS
+  for (const id of MODES.nightly) {
+    const gate = byId.get(id)
+    assert.ok(
+      gate.timeoutMs + cleanupMs < budgetMs,
+      `nightly gate ${id} timeout ${String(gate.timeoutMs)}ms plus cleanup ${String(cleanupMs)}ms must stay below the ${String(budgetMs)}ms job budget`,
+    )
+  }
+  const totalMs = MODES.nightly.reduce((sum, id) => sum + byId.get(id).timeoutMs + cleanupMs, 0)
+  assert.ok(totalMs < budgetMs, `nightly timeouts plus cleanup total ${String(totalMs)}ms must stay below the ${String(budgetMs)}ms job budget`)
 })
 
 /**
@@ -594,6 +653,7 @@ test('the graph counterexamples stay wired into check:self-test through the shar
     'exclusive gate marked reusable',
     'input glob escaping the repository',
     'unknown reuse policy',
+    'non-positive gate timeout',
     'introduced complexity makes the local code-health gate red',
     'missing measured coverage degrades the local code-health gate to a warning',
   ])

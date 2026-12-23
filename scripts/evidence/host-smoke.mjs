@@ -32,6 +32,7 @@ import {
   hostMatrixPreflight,
   hostRoleFrom,
   profilePatch,
+  installSignalCleanup,
   readyUrlFrom,
   startDshHost,
 } from './dsh-host-session.mjs'
@@ -90,15 +91,17 @@ async function main() {
 
   const repoPath = realpathSync(root)
   const startedAt = new Date().toISOString()
-  const host = await startDshHost({
-    role,
-    patchRepoPath: repoPath,
-    cwd: root,
-    profileName: 'cowork-smoke',
-    prefix: 'cowork-host-smoke-',
-    patchOptions: { superAgent: true },
-  })
+  let host
+  const uninstall = installSignalCleanup(async () => { if (host !== undefined) await host.stop() })
   try {
+    host = await startDshHost({
+      role,
+      patchRepoPath: repoPath,
+      cwd: root,
+      profileName: 'cowork-smoke',
+      prefix: 'cowork-host-smoke-',
+      patchOptions: { superAgent: true },
+    })
     const [unauthApi, unauthPlanApi, healthResponse] = await Promise.all([
       fetch(`${host.origin}/api/cowork.overview?sessionId=host-smoke-missing`, { redirect: 'manual' }),
       fetch(`${host.origin}/api/cowork/snapshot?sessionId=host-smoke-missing`, { redirect: 'manual' }),
@@ -125,7 +128,8 @@ async function main() {
     const matrixNote = matrix === null ? '' : ` (matrix floor ${matrix.floor.version}, latest ${matrix.latest.version})`
     console.log(`PASS host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version}${matrixNote}`)
   } finally {
-    await host.stop()
+    uninstall()
+    if (host !== undefined) await host.stop()
   }
 }
 

@@ -35,8 +35,17 @@ const packageRoot = resolve(here, '../..')
 const READY_PATTERN = /dsh web: (http:\/\/[^\s]+)/
 const READY_TIMEOUT_MS = 90_000
 const COMMAND_TIMEOUT_MS = 180_000
-const SHUTDOWN_TIMEOUT_MS = 5_000
+export const SHUTDOWN_TIMEOUT_MS = 5_000
+const STOP_POLL_MS = 50
+export const CLEANUP_FORCE_EXIT_MS = 10_000
 const HOST_LOG_TAIL_CHARS = 64 * 1024
+const SIGNAL_EXIT_CODES = Object.freeze({ SIGHUP: 129, SIGINT: 130, SIGABRT: 134, SIGTERM: 143 })
+
+/** Host children currently owned by a session, so signal cleanup can reach them all. */
+const activeHostChildren = new Set()
+
+/** Wait without busy-spinning. */
+const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 
 /** The two hosts every release record must cover. */
 export const HOST_ROLES = Object.freeze(['floor', 'latest'])
@@ -384,23 +393,105 @@ function waitForExit(child) {
   return new Promise((resolveExit) => child.once('exit', () => resolveExit()))
 }
 
-async function stopChild(child) {
-  if (child === null) return
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
-  let timer
+/**
+ * Send one signal to a child's process group, forgiving an already-empty group.
+ *
+ * @param {number|undefined} pid Process group leader pid.
+ * @param {string} signal Signal name.
+ * @returns {void}
+ */
+function killProcessGroup(pid, signal) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return
   try {
-    const graceful = await Promise.race([
-      waitForExit(child).then(() => true),
-      new Promise((resolveTimeout) => {
-        timer = setTimeout(() => resolveTimeout(false), SHUTDOWN_TIMEOUT_MS)
-      }),
-    ])
-    if (!graceful && child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL')
-      await waitForExit(child)
-    }
-  } finally {
-    clearTimeout(timer)
+    process.kill(-pid, signal)
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code !== 'ESRCH') throw error
+  }
+}
+
+/** Whether any process still belongs to the group led by `pid`. */
+function processGroupAlive(pid) {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error) {
+    return /** @type {{code?: string}} */ (error).code === 'EPERM'
+  }
+}
+
+/**
+ * Stop a detached host process and every process in its group.
+ *
+ * SIGTERM first so the host can close cleanly, then SIGKILL after the bounded
+ * shutdown grace. The group probe covers grandchildren that outlive the leader.
+ *
+ * @param {import('node:child_process').ChildProcess|null} child Host process.
+ * @returns {Promise<void>}
+ */
+async function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
+  if (child === null) return
+  const pid = child.pid
+  const exited = () => child.exitCode !== null || child.signalCode !== null
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    if (!exited()) child.kill('SIGTERM')
+    return
+  }
+  killProcessGroup(pid, 'SIGTERM')
+  const deadline = Date.now() + shutdownTimeoutMs
+  while (Date.now() < deadline) {
+    if (exited() && !processGroupAlive(pid)) return
+    await delay(STOP_POLL_MS)
+  }
+  killProcessGroup(pid, 'SIGKILL')
+  if (!exited()) await Promise.race([waitForExit(child), delay(shutdownTimeoutMs)])
+}
+
+/** Stop every host process currently owned by a starting or running session. */
+async function terminateActiveHostChildren() {
+  await Promise.all([...activeHostChildren].map((child) => stopChild(child)))
+}
+
+/**
+ * Run a cleanup callback when a termination signal arrives, then exit non-zero.
+ *
+ * The first signal starts cleanup once; duplicate signals from a wrapper that
+ * also forwards the group signal are ignored while cleanup is in flight. A
+ * cleanup that stalls still exits after `forceExitMs`.
+ *
+ * @param {(signal: string) => void|Promise<void>} cleanup Lane teardown.
+ * @param {{forceExitMs?: number}} [options] Bounded cleanup wait.
+ * @returns {() => void} Uninstaller for the active handlers.
+ */
+export function installSignalCleanup(cleanup, options = {}) {
+  const forceExitMs = options.forceExitMs ?? CLEANUP_FORCE_EXIT_MS
+  const handlers = new Map()
+  let cleaning = false
+  const onSignal = (signal) => {
+    if (cleaning) return
+    cleaning = true
+    const code = SIGNAL_EXIT_CODES[signal] ?? 1
+    process.exitCode = code
+    const timer = setTimeout(() => process.exit(code), forceExitMs)
+    Promise.resolve()
+      .then(() => cleanup(signal))
+      .catch((error) => {
+        console.error(`cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      .then(() => terminateActiveHostChildren())
+      .catch((error) => {
+        console.error(`host cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      .finally(() => {
+        clearTimeout(timer)
+        process.exit(code)
+      })
+  }
+  for (const signal of Object.keys(SIGNAL_EXIT_CODES)) {
+    handlers.set(signal, onSignal)
+    process.on(signal, onSignal)
+  }
+  return () => {
+    for (const [signal, handler] of handlers) process.off(signal, handler)
   }
 }
 
@@ -459,10 +550,11 @@ function removeTempRoot(tempRoot, keep) {
   if (keep !== true) rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }
 
-async function stopConnection(connection) {
+async function stopConnection(connection, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
   if (connection === null) return
   connection.output.detach()
-  await stopChild(connection.child)
+  await stopChild(connection.child, shutdownTimeoutMs)
+  activeHostChildren.delete(connection.child)
 }
 
 /** Install the current package artifact into the temporary profile. */
@@ -505,8 +597,10 @@ function spawnHostProcess({ layout, hostEnv, dsh }) {
   const child = spawn(dsh, ['--profile', layout.profileName, '--patch', layout.patchPath, '--port', '0', '--no-open'], {
     cwd: layout.cwd,
     env: hostEnv,
+    detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  activeHostChildren.add(child)
   return { child, output: attachHostOutput(child) }
 }
 
@@ -567,7 +661,8 @@ export async function startDshHost(options = {}) {
     throw error
   }
   const dsh = identity.binary
-  let stopped = false
+  const shutdownTimeoutMs = options.shutdownTimeoutMs ?? SHUTDOWN_TIMEOUT_MS
+  let stopPromise = null
   let connection = null
   let retainedLog = ''
 
@@ -586,20 +681,22 @@ export async function startDshHost(options = {}) {
     host.cookie = auth.cookie
   }
 
-  const stop = async () => {
-    if (stopped) return
-    stopped = true
-    retainLog()
-    await stopConnection(connection)
-    connection = null
-    host.child = null
-    removeTempRoot(layout.tempRoot, options.keep)
+  const stop = () => {
+    if (stopPromise !== null) return stopPromise
+    stopPromise = (async () => {
+      retainLog()
+      await stopConnection(connection, shutdownTimeoutMs)
+      connection = null
+      host.child = null
+      removeTempRoot(layout.tempRoot, options.keep)
+    })()
+    return stopPromise
   }
 
   const restart = async () => {
-    if (stopped) throw new Error('the host session was already stopped; a stopped session cannot restart')
+    if (stopPromise !== null) throw new Error('the host session was already stopped; a stopped session cannot restart')
     retainLog()
-    await stopConnection(connection)
+    await stopConnection(connection, shutdownTimeoutMs)
     connection = null
     host.child = null
     try {

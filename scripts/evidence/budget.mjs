@@ -45,7 +45,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { runScript } from '../cli-entry.mjs'
-import { startDshHost } from './dsh-host-session.mjs'
+import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
 import { createDefaultFixture } from '../../tests/e2e/support/fixture.mjs'
 import { startScriptedModel, text, tool } from '../../tests/e2e/support/scripted-model.mjs'
@@ -337,6 +337,7 @@ async function panelApiLatencyMetric({ samples, warmup, fault }) {
   const model = await startScriptedModel()
   let runRoot = null
   let host = null
+  const uninstall = installSignalCleanup(() => closeMetricResources({ host, model, runRoot }))
   try {
     runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-latency-'))
     const fixture = await createDefaultFixture(runRoot)
@@ -399,6 +400,7 @@ async function panelApiLatencyMetric({ samples, warmup, fault }) {
       ...(fault ? { fault: fault.id } : {}),
     }
   } finally {
+    uninstall()
     await closeMetricResources({ host, model, runRoot })
   }
 }
@@ -481,6 +483,7 @@ async function progressRowsMetric(fault = null) {
   const model = await startScriptedModel()
   let runRoot = null
   let host = null
+  const uninstall = installSignalCleanup(() => closeMetricResources({ host, model, runRoot }))
   try {
     runRoot = await mkdtemp(join(tmpdir(), 'cowork-budget-progress-'))
     const fixture = await createDefaultFixture(runRoot)
@@ -536,6 +539,7 @@ async function progressRowsMetric(fault = null) {
       ...(fault === null ? {} : { fault: fault.id }),
     }
   } finally {
+    uninstall()
     await closeMetricResources({ host, model, runRoot })
   }
 }
