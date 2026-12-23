@@ -1,34 +1,156 @@
-# Heavy runner 运维手册
+# Heavy runner 运行与设计
 
-本文回答 heavy 何时运行、如何复用 unit 覆盖率、结果放在哪里，以及失败时怎么排查和回滚。流程总览见 [github-workflow.md](github-workflow.md)，宿主矩阵与 nightly 规则见 [testing.md](testing.md)。
+本文说明 heavy 为什么存在、在什么条件下运行、如何复用 unit 覆盖率、结果怎样进入 `pr-gate`，以及 self-hosted runner 的信任边界、action 归档缓存、宿主矩阵、排查和回滚。GitHub 流程总览见 [github-workflow.md](github-workflow.md)，workflow/job 速查见 [development.md](development.md#github-actions-与-ci)，宿主矩阵与 nightly 规则也见 [testing.md](testing.md)。
 
-## 现状
+## 1. 为什么需要 heavy
 
-- heavy 是 [ci.yml](../.github/workflows/ci.yml) 中的 `heavy` job，不再有独立 workflow。它在 PR 事件（`opened`、`synchronize`、`reopened`、`ready_for_review`、`labeled`）和 `push: main` 上随 CI 一起调度；`push` 时 job 被 `if` 跳过。
-- heavy 只在 `[self-hosted, heavy]` 上运行。`scope` 决定 `heavy_run`：只有同仓库 PR，且带 `heavy` label，或 head 分支以 `agent/` 开头且 `HEAVY_AUTO` 不为 `false` 时才为 true。fork PR 永远不进入 self-hosted 运行器；非 docs-only 的 fork PR 的 `heavy` 仍为 required 而 `heavy_run=false`，`pr-gate` 会失败并提示需要同仓库 PR。docs-only 跳过 unit 和 heavy，core-only 在没有 `heavy` label 时跳过 heavy。
-- `heavy` 与同一运行的 `scope`、`static`、`unit` 检查同一个合并提交（`github.sha`）；base 是 `HEAD^1`。每个 PR 都是独立的新运行，没有可复用的旧 status；新提交必须重新运行。
-- `heavy-result.json` 记录 head、base、current main、diff SHA-256、porcelain、每个命令的退出码、unit 覆盖率来源，以及覆盖率缺口报告的有界文本。它作为 `heavy-result` artifact 上传（保留 14 天），不发布 commit status 或 check，也不写 PR 评论。
-- `pr-gate` 是唯一 required check：`heavy` job 必须成功，或在 `scope` 判定 `heavy=skip` 时被允许跳过；`heavy=required` 但被跳过时 `pr-gate` 失败并提示需要 `heavy` label。
-- 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不在 workflow 中写死。本机 checkout 必须包含 `.git`，且 `origin` 指向仓库；visual baselines 在该 checkout 的 `tests/visual/__screenshots__/`。
-- `heavy` job 不写 GitHub 状态、不评论；工作流权限保持 `contents: read`。
+GitHub 提供的 Ubuntu runner 能稳定运行 `npm run check`、静态 gate、unit 测试与覆盖率、code-health；它没有安装真实 DSH 宿主、Chromium、机器本地 visual baselines，也不适合承担需要数分钟真实进程、浏览器和宿主交互的测试。heavy 在本机 `[self-hosted, heavy]` runner 上补上这些证据：
 
-## job 步骤
+- `host-smoke` 启动真实 DSH profile，打包后的插件在临时宿主中加载；
+- `test:browser` 与 layered coverage 需要真实宿主和 Chromium，并合并 unit/browser 两车道；
+- `test:e2e` 运行 keyless E2E 场景，覆盖跨进程会话、工具执行、store 写入和面板路由；
+- visual baselines 是 darwin 机器本地数据，不能从 git 或干净的 origin clone 得到；
+- coverage-gaps 作为观测输出记录 changed uncovered lines，不阻塞判定。
 
-1. **Checkout merge commit**：workflow 内联 bootstrap（checkout 之前仓库脚本还不存在，是「逻辑在脚本里」的唯一例外）。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用 extraheader 从真实 origin 按 SHA 拉取当前合并提交并 `git checkout --detach FETCH_HEAD`。本地 checkout 只有自己的 refs；提交只存在于 origin 时也能检出（KI-88）。
-2. **Prepare runner**：运行 [heavy-prepare.mjs](../scripts/ci/heavy-prepare.mjs)。要求 runner 的 `node --version` 与 `.node-version` 一致，写入 `npm_config_cache=$HOME/.cache/dsh-cowork/npm`，设置临时测试仓库的默认分支为 `main`，并初始化 `HEAVY_COMMANDS_FILE`。
+heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gate` 需要的 `heavy` job，补充托管 runner 无法提供的真实环境测试。`pr-gate` 只保证被选中的命令在同一次运行中成功，不保证行为一定被断言覆盖。
+
+## 2. 适用范围与当前状态
+
+- heavy 是 [ci.yml](../.github/workflows/ci.yml) 的 `heavy` job，不再有独立 workflow；它随 PR 事件与 `push: main` 的 CI run 一起调度，`push` 时被 `if` 跳过。
+- 它只在 `[self-hosted, heavy]` 上运行，权限保持 `contents: read`；不写 commit status、不创建 PR 评论，只上传 `heavy-result` artifact。
+- 所有 job 检查同一个合并提交 `github.sha`；base 是 `HEAD^1`，PR head 是 `HEAD^2`。每个新提交或新的合并提交都需要新的运行，没有跨 run 或跨提交复用的 heavy 结果。
+- `heavy-result.json` 记录 head、base、currentMain、diff SHA-256、porcelain、每条命令的退出码与信号、unit 覆盖率来源和 coverage-gaps 的有界文本；artifact 保留 14 天，被 `.gitignore` 忽略，不提交，也不当作 release evidence。
+- `pr-gate` 在 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 中把 `heavy` 作为 need：成功即可；只有 `scope` 判定 `heavy=skip` 时才允许 skipped。`heavy=required` 但被跳过时 `pr-gate` 失败并提示需要 `heavy` label。
+- 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不写死在 workflow 中；本机 checkout 必须包含 `.git` 且 `origin` 指向仓库。visual baselines 使用该 checkout 的 `tests/visual/__screenshots__/`。
+- `heavy` 与 `scope`、`static`、`unit` 的 job summary 由 [job-summary.mjs](../scripts/ci/job-summary.mjs) 统一渲染；格式要点见 [development.md](development.md#job-summaries)。
+
+## 3. 触发条件与信任边界
+
+### 3.1 触发条件的设计
+
+`scope` 是唯一决定 heavy 是否运行的 job；高风险改动才付出本机 runner 的时间成本：
+
+- **docs-only**（只改 `docs/**` 与 `README.md`）跳过 `unit` 和 `heavy`；
+- **core-only**（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`；
+- 其余同仓库 PR 的 `heavy` 为 required；`heavy_run` 只有在 head 分支是 `agent/**` 且仓库变量 `HEAVY_AUTO` 不为 `false`，或者 PR 带 `heavy` label 时为 true；
+- 非 docs-only 的 fork PR 的 `heavy` 仍为 required，但 `heavy_run=false`，`pr-gate` 失败并提示需要同仓库 PR；需要先把改动转到同仓库分支；
+- 任何 label 事件都会完整重跑当前合并提交；`recheck` 用于重新运行，`heavy` 强制需要 heavy 的同仓库 PR 运行它；
+- `main` 上的 [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 与 [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`/`workflow_dispatch` 触发，不执行 PR head。
+
+设计理由：docs-only 改动不改变运行时行为；core-only 改动限定了影响面，显式 label 可以让人选择加强验证；`agent/**` 自动路径让日常开发默认获得本机证据，同时保留 `HEAVY_AUTO=false` 关闭自动运行的退路。分类逻辑和反例在 [classify-change.mjs](../scripts/ci/classify-change.mjs) 及其 guard 中。
+
+### 3.2 信任边界与旧设计取舍
+
+self-hosted runner 执行的是**同仓库 PR 的合并提交**：不仅测试代码和 `scripts/ci/*.mjs`，workflow 文件本身也随 PR 走。能向同仓库分支 push 的协作者已经可以修改 runner 上执行的代码，因此 heavy 只对同仓库可信协作者开放，fork 永远不进入 self-hosted runner。这是当前流程最重要的边界：
+
+- 旧设计把 publisher、pre-run identity 和 classifier 从 `main` 的可信树导出到临时目录执行，避免 PR checkout 改写 `publish-heavy.mjs` 等脚本；代价是需要维护可信树导出、多个 workflow 和派生 gate。现在 heavy 在同一个 `ci.yml` 中执行合并提交里的脚本，信任域从“只信 main 树上的脚本”改为“信任有同仓库写权限的协作者”；因为真实宿主测试本来就要执行 PR 代码，只隔离 publisher 并不能把恶意 PR 挡在 runner 之外。
+- 取舍后仍保留的保护：fork 不进入 self-hosted；PR 的 heavy job 没有写 GitHub 权限，不发布状态或评论；`heavy-result.json` 只是 artifact；release、nightly 和 live 的触发面与权限独立；`.github/**` 和 `scripts/ci/*.mjs` 的改动需要人工审查。
+- 不要在 heavy job 中加入持有写权限的 token、`pull-requests: write` 或执行 fork 输入的分支；如果将来需要把结果发布成 GitHub 状态，必须重新设计信任边界，而不是直接把写权限交给 PR 代码。
+
+## 4. 一次 heavy 运行的时序
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant G as GitHub Actions
+  participant S as scope（hosted）
+  participant U as unit（hosted）
+  participant H as heavy（self-hosted）
+  participant P as pr-gate（hosted）
+
+  G->>S: pull_request / label，合并提交
+  S->>S: classify-change，输出 docs_only / core_only / heavy / heavy_run
+  S-->>G: heavy_run=true
+  G->>U: 非 docs-only 时运行 unit + code-health + fallow:health
+  U-->>G: 上传 unit-coverage artifact（含覆盖率与 gate ledgers）
+  G->>H: 同一 run 启动 heavy job
+  H->>H: 内联 checkout 合并提交 → Prepare runner
+  H->>H: Install dependencies → Prepare visual baselines → Prepare pre-run identity
+  H->>H: Download unit-coverage → Prepare unit coverage reuse
+  alt 复用成功
+    H->>H: 复制 coverage/unit.*，记录 HEAVY_UNIT_COVERAGE_SOURCE=ci-run
+  else 复用失败
+    H->>H: Run unit lane，本地补跑并记录原因
+  end
+  H->>H: Run heavy lane（MODES.heavy）
+  H->>H: Prepare heavy result，写 heavy-result.json 并 staging
+  H-->>G: Upload heavy-result artifact
+  G->>P: 汇总 scope / static / unit / heavy 结果
+  P-->>G: pr-gate 成功或失败
+```
+
+步骤含义：
+
+1. **Checkout merge commit**：workflow 内联 bootstrap。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用 extraheader 从真实 origin 按 SHA 拉取合并提交并 `git checkout --detach FETCH_HEAD`。这是“逻辑在脚本里”的唯一例外，因为 checkout 之前仓库脚本还不存在（支持本地 checkout 只有自己 refs、提交只存在于 origin 的 KI-88 情形）。
+2. **Prepare runner**：运行 [heavy-prepare.mjs](../scripts/ci/heavy-prepare.mjs)，要求 runner 的 `node --version` 与 `.node-version` 一致，写入 `npm_config_cache=$HOME/.cache/dsh-cowork/npm`，设置临时测试仓库默认分支为 `main`，初始化 `HEAVY_COMMANDS_FILE`。
 3. **Install dependencies**：`npm ci --prefer-offline --no-audit --no-fund` 与 `npx playwright install chromium`。
-4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)。mirror 本地 baselines 到检出的 workspace；缺失时给出路径和 `npm run test:visual:update`。
+4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run test:visual:update`。
 5. **Prepare pre-run identity**：用 [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 记录运行前的 head/base/diff/porcelain。
-6. **Download unit-coverage**：下载同一运行 `unit` job 上传的 `unit-coverage` artifact 到临时目录。
+6. **Download unit-coverage**：下载同一运行的 `unit` job 上传的 `unit-coverage` artifact 到临时目录。
 7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/ci/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `unit-coverage` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `GITHUB_RUN_ID`；不匹配时记录原因，下一步本地补跑。
-8. **Run unit lane**（仅复用失败时）：`npm run gates -- unit --base "$BASE_SHA"`。本地补跑同样写入合并提交身份，供 layered 合并。
+8. **Run unit lane**（仅复用失败时）：`npm run gates -- unit --base "$BASE_SHA"`；本地补跑同样写入合并提交身份，供 layered 合并。
 9. **Run heavy lane**：`npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"`，并设置 `DSH_HOST_SMOKE_STRICT=1`、`DSH_E2E_STRICT=1`、`DSH_BROWSER_STRICT=1`、`DSH_COVERAGE_MERGE_ONLY=1`。命令清单由 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 的 `MODES.heavy` 拥有，不在 workflow 重复列出。
-10. **Prepare heavy result**：运行 [publish-heavy.mjs](../scripts/ci/publish-heavy.mjs)，比较运行前后身份和当前 `main`，写出 `heavy-result.json`。`e2e-bash` 只作观测；脏工作区、head/base/diff 不匹配、base 不再是 head 祖先、阻塞命令失败都会让结果不是 `pass`。
-11. **Upload heavy-result**：上传 `heavy-result.json`、命令结果 JSONL、`coverage-gaps.txt` 和 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。`heavy-result.json` 被 `.gitignore` 忽略，不要提交，也不要当作 release evidence。
+10. **Prepare heavy result**：始终运行（`if: always()`）[publish-heavy.mjs](../scripts/ci/publish-heavy.mjs)，比较运行前后身份和当前 `main`，写出 `heavy-result.json` 并 staging 命令结果、gap 报告与 gate ledger。`e2e-bash` 只作观测；脏工作区、head/base/diff 不匹配、base 不再是 head 祖先、阻塞命令失败或 workflow 步骤 outcome 异常都会让结果不是 `pass`。
+11. **Upload heavy-result**：上传 `heavy-result.json`、命令结果 JSONL、`coverage-gaps.txt` 和 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。
 
 `unit` job 的 `unit-coverage` artifact 包含 `coverage/unit.lcov`、`coverage/unit.json`、`coverage/istanbul/coverage-final.json` 与 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。heavy 不跨 workflow run 或跨提交复用 artifact。
 
-## 宿主矩阵：地板与最新
+## 5. 身份与覆盖率复用的设计
+
+- **合并提交身份。** PR job 的 `github.sha` 是 `refs/pull/N/merge` 合并提交，`HEAD^1` 是当时的 base，`HEAD^2` 是 PR head。重跑或 base 前进会得到不同合并提交，因此旧结果不能迁移；新提交必须重新运行。`publish-heavy` 会校验 base 仍是 head 的祖先、运行前后 head/base/diff/porcelain 一致、记录当前 `main`，并把不匹配写成失败原因。
+- **`--full-index` 与可复现的 diff。** [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 使用固定参数 `-c diff.algorithm=myers diff --no-ext-diff --no-textconv --binary --full-index` 计算 base..head 的二进制 diff SHA-256。`--full-index` 让 blob id 不依赖 `core.abbrev=auto`：完整 clone 与 ref-limited clone 的 `index` 行可能因对象数量不同而缩写不同，固定 full index 后同一对提交在不同检出得到同一个 `diffSha256`。unit 复用因此不依赖 runner 或工作区的 git 缩写配置。
+- **覆盖率复用。** `unit` job 上传同一次运行的覆盖率 artifact 与 gate ledger；heavy 的 `heavy-contract` 只在 artifact 的 head/base/diff、干净工作树和通过的 `unit-coverage` gate 全部匹配时才复用，并记录 `source=ci-run`、`runId`、`reason`。任何不匹配都回退到本地 `Run unit lane`，原因写入结果；heavy 不会在 `coverage-gaps` 不可用时伪造覆盖率。这样既省去重复的 2–3 分钟 unit lane，也避免把其他提交或脏工作区的覆盖率拼进来。
+- **结果结构。** `heavy-result.json` 包括 `formatVersion`、`head`、`base`、`currentMain`、`diffSha256`、`porcelain`、`commands[]`（name、command、blocking、exitCode、signal）、`result`（pass/fail）、`reasons[]`、`unitCoverage` 与有界 `coverageGaps`（最多读取 64 KiB，清洗控制字符并限制为 12,000 字符 / 300 行）。`publish-heavy` 还会把 `Prepare runner`、`Install dependencies`、`Prepare visual baselines`、`Prepare pre-run identity`、`Download unit-coverage`、`Prepare unit coverage reuse`、`Run unit lane`、`Run heavy lane` 的 step outcome 纳入失败原因，避免前序步骤失败却被聚合器当作通过。
+
+## 6. action 下载与归档缓存
+
+heavy 使用的 action（当前为 `actions/checkout`、`actions/download-artifact`、`actions/upload-artifact`）会在 job 的第一条 `run:` 之前由 runner 下载并解包到 `_work/_actions`。若 runner 到 codeload 的链路慢，1–2 MB 的归档超过 runner HttpClient 的 100 秒超时，重试后仍会让整个 job 卡在 `Set up job`，且发生在仓库脚本之前；[postmortem 0001](postmortem/0001-heavy-action-download-timeout.md) 记录了这个失败模式。优先方案是给 self-hosted runner 配置 **action 归档缓存**，让 action 归档从本机磁盘复制而不是每次从 codeload 下载。
+
+### 6.1 runner 机制（源码依据）
+
+以下结论来自 `actions/runner` 官方源码（v2.338.2 对应实现）：
+
+- 环境变量名是 **`ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE`**（[Constants.cs](https://github.com/actions/runner/blob/main/src/Runner.Common/Constants.cs#L293)），旧文档里的 `ACTIONS_ARCHIVE_CACHE_DIRECTORY` 不是有效变量名。
+- runner 在进程启动时读取 runner 根目录下的 `.env`，逐行 `KEY=VALUE` 写入进程环境（[Program.cs](https://github.com/actions/runner/blob/main/src/Runner.Listener/Program.cs#L174-L198)）；也可以通过 launchd 服务的 `EnvironmentVariables` 注入。变量在启动时读取，**修改后必须重启 runner 服务**。
+- 只有该环境变量非空且目录存在时才启用缓存（[ActionManager.cs](https://github.com/actions/runner/blob/main/src/Runner.Worker/ActionManager.cs#L1230-L1236)）；目录不存在时 runner 直接按未命中处理。
+- 缓存布局：目录名是 `ResolvedNameWithOwner`（`owner/repo`）把路径分隔符替换成 `_`，即 `<cache>/<owner>_<repo>/`；文件名是 `<ResolvedSha>.tar.gz`（macOS/Linux）或 `<ResolvedSha>.zip`（Windows）（[ActionManager.cs](https://github.com/actions/runner/blob/main/src/Runner.Worker/ActionManager.cs#L1281-L1287)）。本机 macOS 使用 `.tar.gz`，例如 `actions_upload-artifact/cf430e...tar.gz`。
+- 命中时 runner 把缓存归档复制到 `_work/_actions` 的临时文件，再通过 `tar -xzf` 解包；归档必须非空、可被 tar 解开，并且只包含一个根目录（[ActionManager.cs](https://github.com/actions/runner/blob/main/src/Runner.Worker/ActionManager.cs#L1310-L1369)、[ActionManagerL0.cs](https://github.com/actions/runner/blob/main/src/Test/L0/Worker/ActionManagerL0.cs#L357-L459)）。
+- 日志与观测：命中时 runner 诊断日志出现 `Found action archive '<cache>/<owner>_<repo>/<sha>.tar.gz' in cache directory '<cacheDir>'`，并记录 `Action archive cache usage: <action>@<sha> use cache True has cache True size <bytes> bytes`；未命中时出现 `Check if action archive '<action>@<sha>' already exists in cache directory '<cacheDir>'`，随后 `Download action repository '<action>@<ref>' (SHA:<sha>)` 并走 codeload 下载。`Set up job` 步骤日志里通常只看到 `Download action repository ...`；命中时它立即完成且没有 `Failed to download action ... HttpClient.Timeout` warning，精确的 `Found action archive` / `use cache True` 行在 runner 的 `_diag/Worker_*.log` 中。开启 step debug 时还能看到 `Copied action archive ...`。
+
+### 6.2 缓存填充脚本与维护
+
+仓库提供 [scripts/dev/heavy-runner-action-cache.mjs](../scripts/dev/heavy-runner-action-cache.mjs)：
+
+- 扫描 `.github/workflows/*.yml` 中 `runs-on` 含 `self-hosted` 的 job 所使用的全部 `uses: owner/repo@<40 位 sha>`；
+- 把缺失归档从 `https://codeload.github.com/<owner>/<repo>/tar.gz/<sha>` 下载到 `<cache-dir>/<owner>_<repo>/<sha>.tar.gz`（不需要 token）；每个下载有超时和重试，写临时文件后校验非空、能被 `tar -tzf` 列出且只有一个根目录，再原子改名；
+- `--cache-dir` 缺省读取 `ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE`；`--check` 只报告 `missing`/`invalid` 并以非 0 退出，不下载。
+
+本机 runner 目录 `/Users/ray/actions-runners/dsh-cowork` 的 `.env` 已有：
+
+```text
+ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE=/Users/ray/actions-runners/action-archive-cache
+```
+
+launchd 服务的 `EnvironmentVariables` 也设置了同一路径；若重建或换机，把这一行写入 `/Users/ray/actions-runners/dsh-cowork/.env`（或 plist 的 `EnvironmentVariables`）并重启服务。填充与检查命令：
+
+```sh
+node scripts/dev/heavy-runner-action-cache.mjs --cache-dir /Users/ray/actions-runners/action-archive-cache
+node scripts/dev/heavy-runner-action-cache.mjs --cache-dir /Users/ray/actions-runners/action-archive-cache --check
+```
+
+runner 以 launchd 服务运行，服务名 `actions.runner.leigangzhang-dsh-cowork.dsh-cowork-local`（plist 在 `~/Library/LaunchAgents/`）。修改 `.env` 或 plist 后需要重启才能让 runner 进程重新读取；使用 `launchctl kickstart -k "gui/$(id -u)/actions.runner.leigangzhang-dsh-cowork.dsh-cowork-local"`（或在确认服务状态后使用 `cd /Users/ray/actions-runners/dsh-cowork && ./svc.sh stop && ./svc.sh start`）。重启前确认没有正在运行的 heavy/nightly job。
+
+维护规则：
+
+- action 版本（SHA）升级后，先运行填充命令把新 SHA 的归档放进缓存，再推送修改了 `uses:` 的 workflow；旧 SHA 的归档可以保留，`--check` 会按当前 workflow 报告缺失或损坏项。
+- 每次遇到 `Set up job` 的 codeload 超时，先运行 `--check`，再看 runner 的 `_diag/Worker_*.log` 是否出现 `use cache True`；不要用跳过 heavy 或放宽检查来规避。
+- `scripts/dev/heavy-runner-action-cache.mjs --check` 可以在本地或 CI 的普通 shell 步骤中运行（脚本不依赖额外 action）；当前没有把网络填充放进 workflow。
+
+## 7. 结果如何进入 pr-gate
+
+`heavy` job 自身的成功或失败决定 `pr-gate` 对这个 need 的判定：`pr-gate` 用 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 接收 `scope`/`static`/`unit`/`heavy` 的结果，只允许成功，或 `scope` 声明为不需要的 skipped。`heavy-result.json` 是排查 artifact，不生成 commit status 或 check run，也没有评论流程；PR 的审查者和维护者通过下载 artifact 与查看日志核对结果，但不能把它当作 CI 自动强制。
+
+## 8. 宿主矩阵：地板与最新
 
 heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
 
@@ -51,47 +173,9 @@ set -a; . ./.env; set +a
 node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 ```
 
-## 触发方式
+## 9. 变异 nightly 与两机 runner
 
-给同仓库 PR 强制 heavy：
-
-```sh
-gh pr edit <pr-number> --add-label heavy
-```
-
-任何 label 事件都会完整重跑当前合并提交；`heavy` label 同时让 core-only 的 heavy 变为 required 并运行。自动路径只覆盖同仓库、`agent/*` 分支、`HEAVY_AUTO` 不为 `false` 的 PR。fork PR 没有 heavy 入口。
-
-查看最近一次 CI 运行（heavy 是其中的 `heavy` job）：
-
-```sh
-gh run list --workflow=ci.yml --limit 5 \
-  --json databaseId,status,conclusion,headBranch,headSha,createdAt \
-  --jq '.[] | [.databaseId,.status,.conclusion,.headBranch,.headSha,.createdAt] | @tsv'
-```
-
-## 查看结果
-
-先取被测试的 head。`heavy` 与 `scope` 使用同一个合并提交 `github.sha`；publish-heavy 记录的 `head`、`base`、`diffSha256` 和 `currentMain` 都在 `heavy-result.json` 里。
-
-- 运行页面：`gh run view <database-id>`，查看 `heavy` job 的日志；`Run heavy lane` 的 job summary 由 gates runner 写入。
-- 下载结果：`gh run download <database-id> -n heavy-result`，读取 `heavy-result.json`、`heavy-commands.jsonl`、`coverage-gaps.txt`。
-- 本地复跑同一车道：`npm run gates -- heavy --base <base-sha>`；需要 unit 覆盖率时先跑 `npm run test:coverage`，或带 `DSH_COVERAGE_MERGE_ONLY=1` 合并已有 lane 报告。
-
-`coverage:gaps` 是 observational 门禁，输出写到 `HEAVY_GAP_REPORT`；publisher 最多读取 64 KiB，清洗终端控制字符并限制为 12,000 字符 / 300 行后写入 `heavy-result.json` 的 `coverageGaps`。
-
-## 结果如何进入 pr-gate
-
-`heavy` job 自身的成功或失败决定 `pr-gate` 对这个 need 的判定：`pr-gate` 用 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 接收 `scope`/`static`/`unit`/`heavy` 的结果，只允许成功，或 `scope` 声明为不需要的 skipped。`heavy-result.json` 是排查 artifact，不生成 commit status 或 check run，也没有评论流程。
-
-## 每晚与发布
-
-[heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 每天 `5 15 * * *`（UTC）在 `main` 上跑 `npm run gates -- nightly --base origin/main`；失败创建或更新 `heavy-nightly` issue，恢复后评论并关闭。也可以手动 `gh workflow run heavy-nightly.yml --ref main`。
-
-[release.yml](../.github/workflows/release.yml) 要求发布 head（tag 指向的提交）上最近一次 Heavy Nightly 运行成功；由 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 查询 Actions runs 并按 `created_at` 取最新一条。nightly 未覆盖该提交时，先手动 dispatch Heavy Nightly，成功后再打 tag。
-
-## 变异 nightly 与两机 runner
-
-[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在 mac-mini（runner `dsh-cowork-local`，标签 `self-hosted`、`macOS`、`ARM64`、`heavy`、`mutation`）与 macbook（runner `macbook-mutation`，标签 `self-hosted`、`macOS`、`ARM64`、`mutation`）上每晚分片跑一次冷全量的变异测试。它只由 `schedule`（cron `5 10 * * *`，本地 02:05 / 03:05）与 `workflow_dispatch` 触发，fork PR 不会在 self-hosted 上运行。变异规则见 [tests/mutation.md](../tests/mutation.md)。
+[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在 mac-mini（runner `dsh-cowork-local`，标签 `self-hosted`、`macOS`、`ARM64`、`heavy`、`mutation`）与 macbook（runner `macbook-mutation`，标签 `self-hosted`、`macOS`、`ARM64`、`mutation`）上每晚分片跑一次冷全量的变异测试。它只由 `schedule`（cron `5 10 * * *`，本地 02:05 / 03:05）与 `workflow_dispatch` 触发；变异规则见 [tests/mutation.md](../tests/mutation.md)。
 
 - 窗口：本地 02:00–06:00 留给两台机器。每片的 deadline 是当晚本地 05:45，到点写部分账本并开工单，不会跑进上午。
 - 角色：`plan` 与 `collect` 钉在 mac-mini（`runs-on: [self-hosted, mutation, heavy]`，标签交集只匹配 mac-mini）；分片矩阵 `runs-on: [self-hosted, mutation]`，两台机器各接一片，`max-parallel: 2`。
@@ -101,7 +185,7 @@ gh run list --workflow=ci.yml --limit 5 \
 - collect（`if: always()`）：同步缓存、取回 macbook 的账本、`merge` 并判下限、用运行前快照核对漂移、推孤立分支 `baseline/mutation`、开关 `mutation-nightly` 工单。
 - 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。macbook 离线本身不判红，但会让 mac-mini 独自跑完或产出部分账本。
 
-### 两机维护
+### 9.1 两机维护
 
 1. runner 作为 launchd 服务运行：`cd ~/actions-runners/dsh-cowork && ./svc.sh status`；不在线时 `./svc.sh start`。mac-mini 的 runner 需要 `heavy` 与 `mutation` 两个标签，macbook 只需要 `mutation`。
 2. 唤醒：两台机器各执行 `sudo pmset repeat wakeorpoweron MTWRFSU 01:55:00`，排在 cron 之前。macbook 接电源并 `sudo pmset -c sleep 0`（只在电源下禁用休眠）；合盖或电池供电仍可能掉线。
@@ -111,31 +195,47 @@ gh run list --workflow=ci.yml --limit 5 \
 6. 提交身份：collect 用固定 `github-actions[bot]` 身份推 `baseline/mutation`。该分支是生成数据，缓存里的 `key` 是高熵哈希，个人全局 gitleaks hook 会把它当成疑似密钥；publisher 只在这条子进程链里把 `GIT_CONFIG_GLOBAL` 指向空配置，项目仓库自己的 hook 不受影响。
 7. `heavy-nightly` 使用 `5 15 * * *`（本地 07:05 / 08:05），不与变异窗口重叠，也不跑变异全量。
 
-### 排查
+## 10. 排查
 
-- 列出运行：`gh run list --workflow=mutation-nightly.yml --limit 5 --json databaseId,status,conclusion,headSha,createdAt`。
-- 每晚结果：run 的 step summary 有分片表（runner、退出码、变异数、分钟数）与 merge / floors / 漂移日志；工单正文与 summary 相同。
-- 只有一片失败：`gh run rerun <run-id> --failed`；同一 sha 的冷跑有进度日志，重跑只补未完成的变异。
-- 孤立分支：`git ls-remote origin baseline/mutation`；换机或新 worktree 用 `npm run mutation:cache -- pull` 取缺失缓存。
-- `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha；dispatch 一个未合并的分支时传 `-f repo_path=<该分支的本地 worktree>`。
-- 分片在 macbook 失败先确认 `node --version` 是 22.22.1，以及 `~/.cache/dsh-cowork/mutation/repo` 是否被 plan rsync 到位（macbook 离线时 plan 的 peer staging 是 `skipped`）。
-- macbook 首次 `npm ci` 冷装慢时，先从 mac-mini `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/` 预热；2026-12-12 演练里缓存命中后单 shard 从复制到跑完是 78 秒。
+- 列出 CI 运行：`gh run list --workflow=ci.yml --limit 5 --json databaseId,status,conclusion,headBranch,headSha,createdAt`；heavy 是其中的 `heavy` job。
+- 列出 nightly：`gh run list --workflow=heavy-nightly.yml --limit 5 --json databaseId,status,conclusion,headSha,createdAt`。
+- 看 heavy 结果：`gh run download <database-id> -n heavy-result`，读取 `heavy-result.json`、命令 JSONL、`coverage-gaps.txt`；先核对 head/base/currentMain/diff/porcelain 和 reasons，再看失败命令日志。
+- 本地复跑同一车道：`npm run gates -- heavy --base <base-sha>`；需要覆盖率时先跑 `npm run test:coverage`，或带 `DSH_COVERAGE_MERGE_ONLY=1` 合并已有 lane 报告。
+- `Set up job` 阶段超时或失败：先确认 action 归档在缓存里（`heavy-runner-action-cache.mjs --check`），再看 runner `_diag/Worker_*.log` 的 `Found action archive` / `use cache True` 与 `_work/_actions`；必要时重启 launchd runner（先确认没有运行中的 job）。
+- 只有分片失败：`gh run rerun <run-id> --failed`；同一 sha 的冷跑有进度日志，重跑只补未完成的变异。
+- `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha。
+- macbook 首次 `npm ci` 冷装慢时，先从 mac-mini `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/` 预热。
 
-## 回滚
+## 11. 回滚
 
-heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它：
+heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不需要改 ruleset：
 
-1. 回退 `.github/workflows/ci.yml` 的 `heavy` job、`scripts/ci/heavy-*.mjs`、`scripts/ci/publish-heavy.mjs`、`scripts/ci/heavy-contract.mjs` 或相关 guard 测试；
+1. 回退 `.github/workflows/ci.yml` 的 `heavy` job、相关 `scripts/ci/heavy-*.mjs`、`scripts/ci/publish-heavy.mjs`、`scripts/ci/heavy-contract.mjs`、`scripts/dev/heavy-runner-action-cache.mjs` 或相关 guard 测试；
 2. 需要撤销某次 heavy 结果时，重新 push 或加 `heavy`/`recheck` 标签触发新的运行；artifact 每次运行独立上传；
-3. 不要因为某个 head 的 heavy 失败而删除或放宽 `pr-gate` 规则。
+3. action 归档缓存是 runner 本机优化：清空或删除缓存目录不会改变仓库判定，只是重新触发下载；不要通过删除 `pr-gate` 规则或跳过 heavy 来回滚；
+4. 不要因某个 head 的 heavy 失败而修改分支保护规则；修复后重新运行即可。
 
-## 常见错误
+## 12. 常见错误
 
-- **把 `heavy` job 绿色当成所有 host 行为通过**：heavy 只跑 `MODES.heavy`；`code-health` 在 `unit` job，`invariant-delta-check`/`typescript-check` 在 `static` job。
-- **依赖旧提交的结果**：新提交必须重新运行；`heavy-result.json` 按运行上传，不能跨提交引用。
-- **只看 job 状态不看结果文件**：`heavy-result.json` 记录 head/base/current main/diff/porcelain/各命令退出码；排查失败时读它和日志。
+- **把 heavy job 绿色当成所有 host 行为通过**：heavy 只跑 `MODES.heavy`；`code-health` 在 `unit` job，`invariant-delta-check`/`typescript-check` 在 `static` job。
+- **依赖旧提交或旧合并提交的结果**：新提交必须重新运行；`heavy-result.json` 按运行上传，不能跨提交引用。
+- **只看 job 状态不看结果文件**：`heavy-result.json` 记录 head/base/current main/diff/porcelain/各命令退出码与信号；排查失败时读它和日志。
 - **工作区不干净**：runner 上的未跟踪文件会进入 `porcelain`，publisher 会写出失败结果。
 - **`npm ci` 慢**：先看 npm debug log 里大 tarball 的下载源与耗时，再确认持久 cache 是否命中；不要靠修改 runner 的 `~/.npmrc` 回退到不稳定的镜像。
 - **把 visual baselines 放进 git**：baselines 是机器本地数据，缺失时在 `HEAVY_REPO_PATH` 执行 `npm run test:visual:update`。
-- **在默认分支还没有 workflow 改动时期待 PR 触发**：workflow 文件以 PR 合并提交/默认分支上的版本运行，合并前先在分支上验证 guard 和脚本。
-- **重放 action 下载失败**：`heavy` 使用固定的 `actions/download-artifact` 与 `actions/upload-artifact`；如果 runner 在 job 启动前的 action 归档下载超时，按 [postmortem 0001](postmortem/0001-heavy-action-download-timeout.md) 检查 runner 缓存与网络，而不是跳过 heavy。
+- **在默认分支还没有 workflow 改动时期待 PR 触发**：workflow 文件以 PR 合并提交/默认分支上的版本运行；合并前先在分支上验证 guard 和脚本。
+- **重放 action 下载失败**：先看 `Set up job` 是否只有 `Download action repository ...` 后出现 `HttpClient.Timeout`；按 §6 检查变量名、目录布局和缓存命中，不要把超时当作测试失败，也不要跳过 heavy。
+- **在 self-hosted job 里给 PR 代码写权限**：heavy 只读且不做 PR 评论/状态；需要发布状态时先重新设计信任边界，不要直接加 `pull-requests: write` 或 fork 入口。
+
+## 13. 事实来源
+
+| 事实 | 来源 |
+|---|---|
+| heavy job、触发、步骤与权限 | [ci.yml](../.github/workflows/ci.yml) |
+| 分类与触发条件 | [classify-change.mjs](../scripts/ci/classify-change.mjs)、[require-jobs.mjs](../scripts/ci/require-jobs.mjs) |
+| heavy 身份、覆盖率复用与结果 | [gate-artifact.mjs](../scripts/review/gate-artifact.mjs)、[heavy-contract.mjs](../scripts/ci/heavy-contract.mjs)、[heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)、[publish-heavy.mjs](../scripts/ci/publish-heavy.mjs) |
+| action 归档缓存机制 | [actions/runner Constants.cs](https://github.com/actions/runner/blob/main/src/Runner.Common/Constants.cs#L293)、[ActionManager.cs](https://github.com/actions/runner/blob/main/src/Runner.Worker/ActionManager.cs#L1218-L1369)、[Program.cs](https://github.com/actions/runner/blob/main/src/Runner.Listener/Program.cs#L170-L199)、[ActionManagerL0.cs](https://github.com/actions/runner/blob/main/src/Test/L0/Worker/ActionManagerL0.cs#L357-L459) |
+| action 缓存填充脚本 | [heavy-runner-action-cache.mjs](../scripts/dev/heavy-runner-action-cache.mjs) |
+| Heavy Nightly 与变异 nightly | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml)、[tests/mutation.md](../tests/mutation.md) |
+| 宿主矩阵与发布要求 | [testing.md](testing.md)、[heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[release.yml](../.github/workflows/release.yml) |
+| action 超时事故与教训 | [postmortem 0001](postmortem/0001-heavy-action-download-timeout.md) |
