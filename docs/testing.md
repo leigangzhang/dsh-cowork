@@ -22,9 +22,9 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 | PR gate | `pr-gate` | Static on every PR; coverage for non-docs; heavy per `scope` | Every PR to `main` |
 | Heavy | Heavy lane | Build, host smoke, browser, keyless E2E, transcript, layered coverage, mutation | Same-repo PR when `heavy_run` is true |
 
-Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke only proves loading.
+Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke proves loading.
 
-Visual baselines are darwin-only and gitignored; sync them between Macs with `rsync -a --delete` (`mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`). Run `npm run test:visual:update` only for intentional UI changes. The heavy/record checkout holds them locally; missing ones fail the lane; no linux lane.
+Visual baselines are darwin-only and gitignored; sync them between Macs with `rsync -a --delete` (`mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`). Run `npm run test:visual:update` only for intentional changes. The heavy/record checkout holds them locally; missing ones fail the lane; no linux lane.
 
 ## 开发中定向验证、收尾全量
 
@@ -65,6 +65,8 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; a missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 
 `test:e2e` packs `lib/`, boots a temporary host and drives real sessions, tools, and panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects that check to fail; `verify:negative` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing values fail preflight, never skip. Each scenario runs three trials, records tokens/latency/cost, and fails below threshold. live 使用独立 CI 账号（余额即硬上限）；护栏变量 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
+
+live 已暂停，待重新设计。
 
 `test:browser` packs the same artifact and drives the real right sidebar in one Chromium context; missing `dsh` or Chromium prints a named skip, `DSH_BROWSER_STRICT=1` is fatal, and page errors fail the run. Journey modules declare literal check names in [manifest.json](../tests/browser/manifest.json); the runner rejects a dynamic, duplicated, unexecuted, or unrecorded name. `--fault` expects its check to fail, and a full run writes the browser lane result that `evidence:compose` reads.
 

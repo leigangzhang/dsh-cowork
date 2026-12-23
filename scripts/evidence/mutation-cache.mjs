@@ -38,6 +38,22 @@ const DEFAULT_REMOTE_CACHE = '.cache/dsh-cowork/mutation'
 /** The orphan branch the nightly collect owns. */
 const DEFAULT_BRANCH = 'baseline/mutation'
 
+/** The shared `parseArgs` option schema for the cache CLI. */
+const CACHE_OPTIONS = Object.freeze({
+  'cache-dir': { type: 'string' },
+  'remote-cache': { type: 'string' },
+  root: { type: 'string' },
+  branch: { type: 'string' },
+  out: { type: 'string' },
+  ledger: { type: 'string' },
+  snapshot: { type: 'string' },
+  'run-dir': { type: 'string' },
+  shards: { type: 'string' },
+  'failures-out': { type: 'string' },
+  brief: { type: 'boolean', default: false },
+  help: { type: 'boolean', default: false },
+})
+
 /** The snapshot and drift-report format; bump when the stored shape changes. */
 export const SNAPSHOT_FORMAT = 1
 
@@ -62,20 +78,7 @@ export function parseCacheArgs(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: {
-      'cache-dir': { type: 'string' },
-      'remote-cache': { type: 'string' },
-      root: { type: 'string' },
-      branch: { type: 'string' },
-      out: { type: 'string' },
-      ledger: { type: 'string' },
-      snapshot: { type: 'string' },
-      'run-dir': { type: 'string' },
-      shards: { type: 'string' },
-      'failures-out': { type: 'string' },
-      brief: { type: 'boolean', default: false },
-      help: { type: 'boolean', default: false },
-    },
+    options: CACHE_OPTIONS,
     strict: true,
   })
   const command = positionals[0] ?? null
@@ -561,6 +564,35 @@ export function renderShardStatus(statuses) {
   return { markdown: `${lines.join('\n')}\n`, failures }
 }
 
+/** Count shards in one ledger state. */
+function ledgerStateCount(statuses, state) {
+  return statuses.filter((status) => status.ledger === state).length
+}
+
+/** Log the concise shard counts plus every missing or partial failure line. */
+function logBriefReport({ statuses, failures, shards, log }) {
+  const complete = ledgerStateCount(statuses, 'complete')
+  const partial = ledgerStateCount(statuses, 'partial')
+  const missing = statuses.length - complete - partial
+  log(`shard report: ${String(shards)} shard(s): ${String(complete)} complete, ${String(partial)} partial, ${String(missing)} missing or unreadable`)
+  for (const failure of failures) log(failure)
+}
+
+/** Log either the concise report or the full Markdown table. */
+function logShardReport({ statuses, failures, markdown, values, shards, log }) {
+  if (values.brief) {
+    logBriefReport({ statuses, failures, shards, log })
+    return
+  }
+  for (const line of markdown.trimEnd().split('\n')) log(line)
+}
+
+/** Write the failure lines file when requested. */
+function writeFailureLines(values, failures) {
+  if (values.failuresOut === null) return
+  writeFileSync(resolve(values.failuresOut), failures.length === 0 ? '' : `${failures.join('\n')}\n`)
+}
+
 /** The `report` command: print the shard table and optionally write failure lines. */
 function reportCommand({ values, log }) {
   if (values.runDir === null || values.runDir.trim() === '') throw new Error('report needs --run-dir')
@@ -570,18 +602,8 @@ function reportCommand({ values, log }) {
   }
   const statuses = shardStatuses({ runDir: resolve(values.runDir), shards })
   const { markdown, failures } = renderShardStatus(statuses)
-  if (values.brief) {
-    const complete = statuses.filter((status) => status.ledger === 'complete').length
-    const partial = statuses.filter((status) => status.ledger === 'partial').length
-    const missing = statuses.length - complete - partial
-    log(`shard report: ${String(shards)} shard(s): ${String(complete)} complete, ${String(partial)} partial, ${String(missing)} missing or unreadable`)
-    for (const failure of failures) log(failure)
-  } else {
-    for (const line of markdown.trimEnd().split('\n')) log(line)
-  }
-  if (values.failuresOut !== null) {
-    writeFileSync(resolve(values.failuresOut), failures.length === 0 ? '' : `${failures.join('\n')}\n`)
-  }
+  logShardReport({ statuses, failures, markdown, values, shards, log })
+  writeFailureLines(values, failures)
   return 0
 }
 

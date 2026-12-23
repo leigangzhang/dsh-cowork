@@ -7,11 +7,11 @@ import { join } from 'node:path'
 import {
   latestNightlyLedger,
   main,
-  parseStepOutcomes,
   requireNightlyGreen,
   requireRunnerVariables,
   writeNightlySummary,
 } from '../../scripts/ci/heavy-nightly.mjs'
+import { parseStepOutcomes } from '../../scripts/ci/nightly-common.mjs'
 
 test('requireRunnerVariables needs a set, executable DSH_BIN_PATH', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-heavy-nightly-vars-'))

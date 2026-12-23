@@ -16,9 +16,9 @@
 # branch.
 #
 # Variables: HEAVY_REPO_PATH (mac-mini local checkout; repo_path overrides),
-# PEER_HOST (default macbook; peer_host overrides), SHARDS=6. Secret:
-# github.token for the peer push and issue API; collect is the only job with
-# contents: write.
+# PEER_HOST (default macbook; peer_host overrides), SHARDS=6.
+# Secret: github.token for the peer push and issue API; collect is the only job
+# with contents: write.
 #
 # Jobs never fetch the repository from GitHub and no step uses `uses:`: the LAN
 # link moves tens of MB/s while both machines reach GitHub at single-digit KB/s,
@@ -27,6 +27,7 @@
 # 05:45, fixed by plan) stops every slice; a slow night leaves a partial ledger
 # and a filed issue instead of running into the morning.
 name: Mutation Nightly
+
 on:
   schedule:
     - cron: '5 10 * * *'

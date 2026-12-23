@@ -11,6 +11,7 @@ import { failedSteps, issueBody, reportDecision } from '../../scripts/ci/nightly
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
 const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'git_defaults', 'unit_coverage', 'heavy']
+const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
 
 /** The lines of the heavy-nightly job block. */
 function jobBlock(source) {
@@ -21,9 +22,45 @@ function jobBlock(source) {
   return lines.slice(start, end === -1 ? lines.length : end).join('\n')
 }
 
+/** One named step block, or the empty string when absent. */
+function stepBlock(source, name) {
+  const lines = source.split('\n')
+  const start = lines.findIndex((line) => line === `      - name: ${name}`)
+  if (start === -1) return ''
+  const end = lines.findIndex((line, index) => index > start && line.startsWith('      - name:'))
+  return lines.slice(start, end === -1 ? undefined : end).join('\n')
+}
+
+/** The run scalar of one step: a single line or a literal block. */
+function stepRun(step) {
+  const lines = step.split('\n')
+  const single = lines.find((line) => /^        run: (?!\|$)/.test(line))
+  if (single !== undefined) return single.replace(/^        run: /u, '')
+  const at = lines.findIndex((line) => line === '        run: |')
+  if (at === -1) return ''
+  const body = []
+  for (let index = at + 1; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (line === '') continue
+    if (!line.startsWith('          ')) break
+    body.push(line.slice(10))
+  }
+  return body.join('\n')
+}
+
 /** Step names in workflow order. */
 function stepNames(source) {
   return [...source.matchAll(/^      - name: (.+)$/gmu)].map((match) => match[1].trim())
+}
+
+/** Comments attached directly above one top-level job key. */
+function jobComments(source, jobId) {
+  const lines = source.split('\n')
+  const at = lines.findIndex((line) => line === `  ${jobId}:`)
+  assert.notEqual(at, -1, `workflow has no ${jobId} job`)
+  const comments = []
+  for (let index = at - 1; index >= 0 && lines[index].trimStart().startsWith('#'); index -= 1) comments.unshift(lines[index].trim())
+  return comments.join('\n')
 }
 
 /** One steps-context JSON value with every key step successful unless overridden. */
@@ -31,70 +68,55 @@ function stepOutcomes(overrides = {}) {
   return JSON.stringify(Object.fromEntries(KEY_STEP_IDS.map((id) => [id, { outcome: 'success', ...overrides[id] }])))
 }
 
-test('heavy nightly runs daily on main and reports failures as one labeled issue', () => {
+test('heavy nightly runs daily on main with least privilege and one reporting job', () => {
   assert.match(workflow, /^name: Heavy Nightly$/m)
-  // 15:05 UTC is 07:05 PST / 08:05 PDT: after the local 02:00-06:00 mutation
-  // window, which mutation-nightly.yml owns (see mutation-nightly-workflow.test).
   assert.match(workflow, /^on:\n  schedule:\n    - cron: '5 15 \* \* \*'\n  workflow_dispatch:$/m)
-  assert.match(workflow, /^permissions:\n  contents: read\n  issues: write$/m)
+  assert.match(workflow, /^permissions:\n  contents: read\n/m, 'workflow permissions start at contents: read')
+  const beforeJobs = workflow.slice(0, workflow.indexOf('\njobs:\n'))
+  assert.doesNotMatch(beforeJobs, /issues:/u, 'issues: write belongs on the job, not the workflow')
   assert.match(workflow, /^concurrency:\n  group: heavy-nightly\n  cancel-in-progress: false$/m)
-  assert.match(workflow, /^    runs-on: \[self-hosted, heavy\]$/m)
-  assert.match(workflow, /timeout-minutes: 240/)
-  assert.match(workflow, /run: npm run gates -- nightly --base origin\/main/)
+  const job = jobBlock(workflow)
+  assert.match(job, /^    name: Run the heavy nightly checks$/m)
+  assert.match(job, /^    runs-on: \[self-hosted, heavy\]$/m)
+  assert.match(job, /^    permissions:\n      contents: read\n      issues: write$/m)
+  assert.match(job, /timeout-minutes: 240/)
+  assert.match(job, /^      LOCAL_REPO: \$\{\{ vars\.HEAVY_REPO_PATH \}\}$/m)
   assert.match(workflow, /DSH_BIN_LATEST: \$\{\{ vars\.DSH_BIN_PATH \}\}/)
   assert.match(workflow, /DSH_BIN_FLOOR: \$\{\{ vars\.DSH_BIN_PATH \}\}/)
   assert.match(workflow, /DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}/)
   assert.doesNotMatch(workflow, /\/Users\/ray\/bin\/dsh/, 'the workflow must not hardcode the dsh binary path')
-  assert.match(workflow, /run: npm run test:coverage/)
-  assert.match(workflow, /DSH_HOST_SMOKE_STRICT: "1"/)
-  assert.match(workflow, /DSH_COVERAGE_MERGE_ONLY: "1"/)
-  assert.match(workflow, /id: heavy\n        continue-on-error: true/)
-  assert.match(workflow, /exit 1/)
-  assert.doesNotMatch(workflow, /secrets\./)
+  assert.doesNotMatch(workflow, /secrets\./, 'heavy nightly uses github.token, not repository secrets')
   assert.ok(!/^\s+uses:/mu.test(workflow), 'heavy-nightly must not download any action')
+  assert.doesNotMatch(workflow, /statuses: write|checks: write|pull-requests: write/)
 })
 
-test('heavy nightly reports every failed key step through the issue helper', () => {
-  function assertIssueReporting(source) {
-    const job = jobBlock(source)
-    for (const id of KEY_STEP_IDS) {
-      assert.ok(job.includes(`id: ${id}`), `key step ${id} must carry an id for the issue report`)
-    }
-    assert.match(job, /- name: Report the nightly issue\n        id: report_issue\n        if: always\(\)/u)
-    assert.ok(job.includes('JOB_STATUS: ${{ job.status }}'), 'the reporter must receive the job status')
-    assert.ok(job.includes('STEP_OUTCOMES: ${{ toJSON(steps) }}'), 'the reporter must receive STEP_OUTCOMES')
-    assert.ok(job.includes(`node "$script" --label heavy-nightly --title 'heavy-nightly: main is red'`), 'the reporter calls the nightly script')
-    assert.match(job, /- name: Fail the job when any nightly step failed\n        id: fail_job\n        if: always\(\)/u)
-    assert.ok(job.includes('if [ "${{ job.status }}" = "success" ] && [ "${{ steps.heavy.outcome }}" = "success" ]; then'), 'the final step fails on non-aggregate failures too')
+test('heavy nightly states its purpose, triggers, variables, secrets, and job responsibility', () => {
+  function assertComments(source) {
+    assert.match(source, /^# .*heavy/imu)
+    assert.match(source, /^# Triggers: schedule/mu)
+    assert.match(source, /^# Variables: HEAVY_REPO_PATH/mu)
+    assert.match(source, /^# Secret: github\.token/mu)
+    const comments = jobComments(source, 'heavy-nightly')
+    assert.match(comments, /Runs the nightly aggregate/u)
+    assert.match(comments, /expensive host/u)
+    assert.match(comments, /single self-hosted heavy runner/u)
   }
-  assertIssueReporting(workflow)
-  assert.throws(
-    () => assertIssueReporting(workflow.replace('        id: report_issue\n        if: always()\n', '        id: report_issue\n        if: success()\n')),
-    /always\(\)/u,
-    'a success()-only reporter must turn the guard red',
-  )
-  assert.throws(
-    () => assertIssueReporting(workflow.replace('          STEP_OUTCOMES: ${{ toJSON(steps) }}\n', '')),
-    /STEP_OUTCOMES/u,
-    'dropping the steps context must turn the guard red',
-  )
-  assert.throws(
-    () => assertIssueReporting(workflow.replace('        id: install\n', '')),
-    /key step install/u,
-    'dropping a key step id must turn the guard red',
-  )
+  assertComments(workflow)
+  assert.throws(() => assertComments(workflow.replace('# Triggers: schedule', '# When')), /Triggers/u)
+  assert.throws(() => assertComments(workflow.replace(/# Runs the nightly aggregate[^\n]*\n/u, '')), /Runs the nightly aggregate/u)
 })
 
-test('heavy nightly checks out the trigger commit inline from the local clone', () => {
+test('heavy nightly keeps its inline checkout as the first bootstrap step', () => {
   function assertCheckout(source) {
     assert.ok(!/^\s+uses:/mu.test(source), 'heavy-nightly must not use actions/checkout')
     const job = jobBlock(source)
-    assert.match(job, /^      LOCAL_REPO: \$\{\{ vars\.HEAVY_REPO_PATH \}\}$/m)
     assert.equal(stepNames(job)[0], 'Checkout main', 'checkout must be the first heavy-nightly step')
     const stepsStart = job.indexOf('    steps:\n')
     const firstStepAt = job.indexOf('      - name: Checkout main')
     assert.ok(stepsStart >= 0 && firstStepAt > stepsStart)
-    assert.equal(job.slice(stepsStart + '    steps:\n'.length, firstStepAt).trim(), '', 'nothing may run before checkout')
+    const between = job.slice(stepsStart + '    steps:\n'.length, firstStepAt)
+    const nonComments = between.split('\n').filter((line) => line.trim() !== '' && !line.trim().startsWith('#'))
+    assert.deepEqual(nonComments, [], 'nothing may run before checkout')
     const checkout = stepBlock(job, 'Checkout main')
     assert.match(checkout, /SOURCE_TOKEN: \$\{\{ github\.token \}\}/)
     assert.match(checkout, /\[ -n "\$\{LOCAL_REPO:-\}" \]/)
@@ -129,35 +151,157 @@ test('heavy nightly checks out the trigger commit inline from the local clone', 
   assert.throws(() => assertCheckout(wrongHeadCheck), /rev-parse HEAD|github\.sha/u, 'dropping the HEAD check must turn the guard red')
 })
 
-test('heavy nightly requires the repository variables instead of continuing with an empty path', () => {
-  function assertRunnerVars(source) {
+test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to script calls', () => {
+  function assertScripts(source) {
     const job = jobBlock(source)
-    assert.match(job, /^      LOCAL_REPO: \$\{\{ vars\.HEAVY_REPO_PATH \}\}$/m)
-    assert.match(job, /- name: Verify nightly runner variables\n        id: runner_vars\n        env:\n          DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}\n/u)
-    assert.ok(job.includes('[ -n "${DSH_BIN_PATH:-}" ] ||'), 'an unset DSH_BIN_PATH must fail explicitly')
-    assert.ok(job.includes('repository variable DSH_BIN_PATH is not set'), 'the failure must name DSH_BIN_PATH')
-    assert.ok(job.includes('test -x "$DSH_BIN_PATH"'), 'the dsh binary must be executable')
-    assert.ok(job.includes('[ -n "${LOCAL_REPO:-}" ] ||'), 'an unset HEAVY_REPO_PATH must fail explicitly')
-    assert.ok(job.includes('repository variable HEAVY_REPO_PATH is not set'), 'the failure must name HEAVY_REPO_PATH')
-    assert.ok(job.includes('DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}'))
-    assert.ok(job.includes('DSH_BIN_FLOOR: ${{ vars.DSH_BIN_PATH }}'))
-    assert.doesNotMatch(job, /\/Users\/ray\/bin\/dsh/u)
+    for (const name of stepNames(job)) {
+      if (name === 'Checkout main') continue
+      const run = stepRun(stepBlock(job, name))
+      assert.notEqual(run, '', `${name} has no run command`)
+      const lines = run.split('\n')
+      assert.ok(lines.length <= 3, `${name} has more than a script call: ${run}`)
+      assert.doesNotMatch(run, /set -euo pipefail|\bif \[|\bfor |\bwhile |node --input-type=module|::error::/u, `${name} inlines shell logic`)
+      if (lines.length > 1) {
+        assert.equal(lines[0], 'script=scripts/ci/heavy-nightly.mjs', `${name} must use the bootstrap helper fallback`)
+        assert.equal(lines[1], 'test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"')
+        assert.match(lines[2], /^node "\$script" /u)
+      }
+    }
+    const runnerVars = stepBlock(job, 'Prepare runner variables')
+    assert.match(runnerVars, /^        id: runner_vars$/m)
+    assert.match(runnerVars, /^          DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}$/m)
+    assert.match(runnerVars, /^        run: node scripts\/ci\/heavy-nightly\.mjs require-vars$/m)
+    assert.match(stepBlock(job, 'Prepare Node version'), /run: node scripts\/ci\/heavy-nightly\.mjs verify-node/)
+    assert.match(stepBlock(job, 'Prepare npm cache'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-npm-cache/)
+    assert.match(stepBlock(job, 'Prepare git defaults'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-git/)
+    const unit = stepBlock(job, 'Run unit lane')
+    assert.match(unit, /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
+    assert.match(unit, /^        run: npm run test:coverage -- --summary$/m)
+    const lane = stepBlock(job, 'Run nightly lane')
+    assert.match(lane, /^        id: heavy$/m)
+    assert.match(lane, /^        continue-on-error: true$/m)
+    assert.match(lane, /DSH_HOST_SMOKE_STRICT: "1"/)
+    assert.match(lane, /DSH_E2E_STRICT: "1"/)
+    assert.match(lane, /DSH_BROWSER_STRICT: "1"/)
+    assert.match(lane, /DSH_COVERAGE_MERGE_ONLY: "1"/)
+    assert.match(lane, /DSH_JOB_SUMMARY_EXTERNAL: "1"/)
+    assert.match(lane, /^        run: npm run gates -- nightly --base origin\/main$/m)
   }
-  assertRunnerVars(workflow)
+  assertScripts(workflow)
+  const runnerVars = stepBlock(workflow, 'Prepare runner variables')
   assert.throws(
-    () => assertRunnerVars(workflow.replace('          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}', '          DSH_BIN_LATEST: /Users/ray/bin/dsh')),
-    /DSH_BIN_PATH|literal binary path/u,
-    'a literal binary path must turn the guard red',
+    () => assertScripts(workflow.replace(runnerVars, runnerVars.replace('run: node scripts/ci/heavy-nightly.mjs require-vars', 'run: |\n          set -euo pipefail\n          test -n "$DSH_BIN_PATH"'))),
+    /inlines shell logic|more than a script call|require-vars/u,
+    'inline runner shell must turn the guard red',
   )
   assert.throws(
-    () => assertRunnerVars(workflow.replace('          test -x "$DSH_BIN_PATH" || {\n            echo "::error::DSH_BIN_PATH is not executable: $DSH_BIN_PATH"\n            exit 1\n          }\n', '')),
-    /executable/u,
-    'dropping the executable check must turn the guard red',
+    () => assertScripts(workflow.replace('run: npm run test:coverage -- --summary', 'run: npm run test:coverage')),
+    /test:coverage -- --summary/u,
+    'printing per-module progress must turn the guard red',
   )
   assert.throws(
-    () => assertRunnerVars(workflow.replace(`          [ -n "$\{DSH_BIN_PATH:-}" ] || {\n            echo "::error::repository variable DSH_BIN_PATH is not set (the runner's dsh binary path)"\n            exit 1\n          }\n`, '')),
-    /DSH_BIN_PATH/u,
-    'dropping the unset-variable guard must turn the guard red',
+    () => assertScripts(workflow.replace('run: npm run gates -- nightly --base origin/main', 'run: echo skipped')),
+    /gates -- nightly/u,
+  )
+})
+
+test('heavy nightly reports every failed key step through the issue helper', () => {
+  function assertIssueReporting(source) {
+    const job = jobBlock(source)
+    for (const id of KEY_STEP_IDS) {
+      assert.ok(job.includes(`id: ${id}`), `key step ${id} must carry an id for the issue report`)
+    }
+    const issue = stepBlock(job, 'Prepare nightly issue')
+    assert.match(issue, /^        id: report_issue$/m)
+    assert.match(issue, /^        if: always\(\)$/m)
+    assert.match(issue, /^          JOB_STATUS: \$\{\{ job\.status \}\}$/m)
+    assert.match(issue, /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
+    assert.match(issue, /^        run: \|$/m)
+    assert.ok(issue.includes(`node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'`), 'the reporter calls the nightly script')
+    const final = stepBlock(job, 'Require nightly success')
+    assert.match(final, /^        id: fail_job$/m)
+    assert.match(final, /^        if: always\(\)$/m)
+    assert.match(final, /^          JOB_STATUS: \$\{\{ job\.status \}\}$/m)
+    assert.match(final, /^          HEAVY_OUTCOME: \$\{\{ steps\.heavy\.outcome \}\}$/m)
+    assert.match(final, /^        run: node scripts\/ci\/heavy-nightly\.mjs fail-if-failed$/m)
+    assert.doesNotMatch(job, /gh issue (?:create|comment|close)/, 'issue handling lives in the helper script')
+  }
+  assertIssueReporting(workflow)
+  const issue = stepBlock(workflow, 'Prepare nightly issue')
+  assert.throws(
+    () => assertIssueReporting(workflow.replace(issue, issue.replace('        if: always()\n', '        if: success()\n'))),
+    /if: always|always/u,
+    'a success()-only reporter must turn the guard red',
+  )
+  assert.throws(
+    () => assertIssueReporting(workflow.replace('          STEP_OUTCOMES: ${{ toJSON(steps) }}\n', '')),
+    /STEP_OUTCOMES/u,
+    'dropping the steps context must turn the guard red',
+  )
+  assert.throws(
+    () => assertIssueReporting(workflow.replace('        id: install\n', '')),
+    /key step install/u,
+    'dropping a key step id must turn the guard red',
+  )
+  assert.throws(
+    () => assertIssueReporting(workflow.replace('run: node scripts/ci/heavy-nightly.mjs fail-if-failed', 'run: |\n          if [ "$JOB_STATUS" = "success" ]; then exit 0; fi\n          exit 1')),
+    /fail-if-failed|inlines/u,
+    'inlining the final fail gate must turn the guard red',
+  )
+})
+
+test('heavy nightly writes one unified job summary and keeps hand-written summaries out', () => {
+  function assertSummary(source) {
+    const job = jobBlock(source)
+    const summary = stepBlock(job, 'Prepare job summary')
+    assert.match(summary, /^        id: summary$/m)
+    assert.match(summary, /^        if: always\(\)$/m)
+    assert.match(summary, /^          JOB_STATUS: \$\{\{ job\.status \}\}$/m)
+    assert.match(summary, /^          HEAVY_OUTCOME: \$\{\{ steps\.heavy\.outcome \}\}$/m)
+    assert.match(summary, /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
+    assert.ok(summary.includes('node "$script" write-summary'), 'the summary goes through the nightly helper')
+    assert.doesNotMatch(source, /GITHUB_STEP_SUMMARY|\$\{\{.*rstrip.*\}\}/u, 'the workflow must not hand-write a summary')
+    const script = readFileSync(resolve(root, 'scripts/ci/heavy-nightly.mjs'), 'utf8')
+    assert.match(script, /renderHeavyNightlySummary/u)
+    assert.match(script, /writeJobSummary\(/u)
+  }
+  assertSummary(workflow)
+  const summary = stepBlock(workflow, 'Prepare job summary')
+  assert.throws(
+    () => assertSummary(workflow.replace(summary, summary.replace('        if: always()\n', '        if: success()\n'))),
+    /if: always|always/u,
+    'a summary that skips failed jobs must turn the guard red',
+  )
+  assert.throws(
+    () => assertSummary(workflow.replace('node "$script" write-summary', 'node "$script" report-issue')),
+    /summary goes through|write-summary/u,
+  )
+})
+
+test('heavy nightly step names keep the shared prefixes', () => {
+  function assertStepNames(source) {
+    const names = stepNames(jobBlock(source))
+    assert.deepEqual(names, [
+      'Checkout main',
+      'Prepare runner variables',
+      'Prepare Node version',
+      'Prepare npm cache',
+      'Install dependencies',
+      'Install Chromium',
+      'Prepare git defaults',
+      'Run unit lane',
+      'Run nightly lane',
+      'Prepare nightly issue',
+      'Prepare job summary',
+      'Require nightly success',
+    ])
+    for (const name of names) assert.match(name, STEP_PREFIX, `step name prefix: ${name}`)
+  }
+  assertStepNames(workflow)
+  assert.throws(
+    () => assertStepNames(workflow.replace('      - name: Prepare git defaults', '      - name: Configure git defaults')),
+    /Configure git defaults/u,
+    'a step name outside the shared prefixes must turn the guard red',
   )
 })
 
@@ -166,7 +310,7 @@ test('the nightly issue decision names every failed step, including non-aggregat
   const failures = failedSteps(steps)
   assert.deepEqual(failures.map((failure) => [failure.label, failure.outcome]), [
     ['Install dependencies', 'failure'],
-    ['Run the nightly aggregate', 'failure'],
+    ['Run nightly lane', 'failure'],
   ])
   assert.equal(reportDecision({ jobStatus: 'failure', steps }).red, true)
   assert.equal(reportDecision({ jobStatus: 'success', steps: JSON.parse(stepOutcomes()) }).red, false)
@@ -177,115 +321,8 @@ test('the nightly issue decision names every failed step, including non-aggregat
     jobStatus: 'failure',
     failures,
   })
-  assert.match(body, /Failed step\(s\):\n- Install dependencies \(failure\)\n- Run the nightly aggregate \(failure\)/u)
+  assert.match(body, /Failed step\(s\):\n- Install dependencies \(failure\)\n- Run nightly lane \(failure\)/u)
   assert.equal(failedSteps({ checkout: { outcome: 'skipped' } }).length, 0, 'skipped steps are not failures')
-})
-
-test('a failed nightly creates the heavy-nightly issue when none is open', async () => {
-  const fixture = await fakeGhFixture()
-  try {
-    const result = runStep(workflow, 'Report the nightly issue', fixture, {
-      JOB_STATUS: 'success',
-      STEP_OUTCOMES: stepOutcomes({ heavy: { outcome: 'failure' } }),
-    })
-    assert.equal(result.status, 0, result.stderr)
-    const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue list --label heavy-nightly --state open/)
-    assert.match(calls, /issue create --title heavy-nightly: main is red/)
-    assert.match(calls, /--label heavy-nightly/)
-    assert.match(calls, /Commit: aabbccddeeff/)
-    assert.match(calls, /Run the nightly aggregate \(failure\)/)
-    assert.doesNotMatch(calls, /issue comment/)
-  } finally {
-    await fixture.cleanup()
-  }
-})
-
-test('an install failure creates the issue even though the aggregate never ran', async () => {
-  const fixture = await fakeGhFixture()
-  try {
-    const result = runStep(workflow, 'Report the nightly issue', fixture, {
-      JOB_STATUS: 'failure',
-      STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
-    })
-    assert.equal(result.status, 0, result.stderr)
-    const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue create --title heavy-nightly: main is red/)
-    assert.match(calls, /Install dependencies \(failure\)/)
-  } finally {
-    await fixture.cleanup()
-  }
-})
-
-test('a checkout failure still opens the issue through the fallback reporter', async () => {
-  const fixture = await fakeGhFixture()
-  const empty = join(fixture.tmp, 'empty')
-  await mkdir(empty)
-  try {
-    const result = runStep(workflow, 'Report the nightly issue', fixture, {
-      JOB_STATUS: 'failure',
-      STEP_OUTCOMES: stepOutcomes({ checkout: { outcome: 'failure' } }),
-      LOCAL_REPO: '',
-    }, empty)
-    assert.equal(result.status, 0, result.stderr)
-    const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue create --title heavy-nightly: main is red/)
-    assert.match(calls, /Failed step\(s\):\n- Checkout main \(failure\)/)
-  } finally {
-    await fixture.cleanup()
-  }
-})
-
-test('a failed nightly updates the open heavy-nightly issue instead of opening another', async () => {
-  const fixture = await fakeGhFixture()
-  try {
-    const result = runStep(workflow, 'Report the nightly issue', fixture, {
-      FAKE_GH_OPEN_ISSUE: '42',
-      JOB_STATUS: 'failure',
-      STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
-    })
-    assert.equal(result.status, 0, result.stderr)
-    const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue comment 42 --body /)
-    assert.match(calls, /Install dependencies \(failure\)/)
-    assert.doesNotMatch(calls, /issue create/)
-  } finally {
-    await fixture.cleanup()
-  }
-})
-
-test('a recovered nightly comments the recovery and closes the open issue', async () => {
-  const fixture = await fakeGhFixture()
-  try {
-    const result = runStep(workflow, 'Report the nightly issue', fixture, {
-      FAKE_GH_OPEN_ISSUE: '42',
-      JOB_STATUS: 'success',
-      STEP_OUTCOMES: stepOutcomes(),
-    })
-    assert.equal(result.status, 0, result.stderr)
-    const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue comment 42 --body /)
-    assert.match(calls, /issue close 42 --reason completed/)
-    assert.match(calls, /passed again on `main`/)
-  } finally {
-    await fixture.cleanup()
-  }
-})
-
-test('a recovered nightly with no open issue makes no issue mutation', async () => {
-  const fixture = await fakeGhFixture()
-  try {
-    const result = runStep(workflow, 'Report the nightly issue', fixture, {
-      JOB_STATUS: 'success',
-      STEP_OUTCOMES: stepOutcomes(),
-    })
-    assert.equal(result.status, 0, result.stderr)
-    const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue list --label heavy-nightly --state open/)
-    assert.doesNotMatch(calls, /issue (?:create|comment|close)/)
-  } finally {
-    await fixture.cleanup()
-  }
 })
 
 async function fakeGhFixture() {
@@ -319,7 +356,7 @@ async function fakeGhFixture() {
 }
 
 function runStep(source, name, fixture, extraEnv, cwd = root) {
-  const script = stepRun(source, name)
+  const script = stepRun(stepBlock(source, name))
   assert.notEqual(script, '', `step has no run block: ${name}`)
   return spawnSync('bash', ['-c', script], {
     cwd,
@@ -336,28 +373,115 @@ function runStep(source, name, fixture, extraEnv, cwd = root) {
   })
 }
 
-function stepBlock(source, name) {
-  const lines = source.split('\n')
-  const start = lines.indexOf(`      - name: ${name}`)
-  if (start === -1) return ''
-  const end = lines.findIndex((line, index) => index > start && line.startsWith('      - name:'))
-  return lines.slice(start, end === -1 ? undefined : end).join('\n')
-}
-
-function stepRun(source, name) {
-  const lines = stepBlock(source, name).split('\n')
-  const runAt = lines.findIndex((line) => /^\s+run: \|\s*$/.test(line))
-  if (runAt === -1) return ''
-  const run = []
-  for (let index = runAt + 1; index < lines.length; index += 1) {
-    const line = lines[index]
-    if (line === '') continue
-    if (!line.startsWith('          ')) break
-    run.push(line.slice(10))
+test('a failed nightly creates the heavy-nightly issue when none is open', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      JOB_STATUS: 'success',
+      STEP_OUTCOMES: stepOutcomes({ heavy: { outcome: 'failure' } }),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue list --label heavy-nightly --state open/)
+    assert.match(calls, /issue create --title heavy-nightly: main is red/)
+    assert.match(calls, /--label heavy-nightly/)
+    assert.match(calls, /Commit: aabbccddeeff/)
+    assert.match(calls, /Run nightly lane \(failure\)/)
+    assert.doesNotMatch(calls, /issue comment/)
+  } finally {
+    await fixture.cleanup()
   }
-  return run.join('\n')
-}
+})
+
+test('an install failure creates the issue even though the aggregate never ran', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue create --title heavy-nightly: main is red/)
+    assert.match(calls, /Install dependencies \(failure\)/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a checkout failure still opens the issue through the persistent-clone helper', async () => {
+  const fixture = await fakeGhFixture()
+  const empty = join(fixture.tmp, 'empty')
+  await mkdir(empty)
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: stepOutcomes({ checkout: { outcome: 'failure' } }),
+      LOCAL_REPO: root,
+    }, empty)
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue create --title heavy-nightly: main is red/)
+    assert.match(calls, /Failed step\(s\):\n- Checkout main \(failure\)/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a failed nightly updates the open heavy-nightly issue instead of opening another', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      FAKE_GH_OPEN_ISSUE: '42',
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue comment 42 --body /)
+    assert.match(calls, /Install dependencies \(failure\)/)
+    assert.doesNotMatch(calls, /issue create/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a recovered nightly comments the recovery and closes the open issue', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      FAKE_GH_OPEN_ISSUE: '42',
+      JOB_STATUS: 'success',
+      STEP_OUTCOMES: stepOutcomes(),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue comment 42 --body /)
+    assert.match(calls, /issue close 42 --reason completed/)
+    assert.match(calls, /passed again on `main`/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a recovered nightly with no open issue makes no issue mutation', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      JOB_STATUS: 'success',
+      STEP_OUTCOMES: stepOutcomes(),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue list --label heavy-nightly --state open/)
+    assert.doesNotMatch(calls, /issue (?:create|comment|close)/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
 
 test('the nightly unit coverage step does not write a unit job summary', () => {
-  assert.match(workflow, /- name: Run unit coverage for the layered merge\n        id: unit_coverage\n        env:\n          DSH_JOB_SUMMARY_EXTERNAL: "1"\n        run: npm run test:coverage/)
+  const unit = stepBlock(jobBlock(workflow), 'Run unit lane')
+  assert.match(unit, /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
+  assert.match(unit, /^        run: npm run test:coverage -- --summary$/m)
 })

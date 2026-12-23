@@ -29,6 +29,9 @@ import {
   resolveDeadlineCommand,
   resolvePaths,
   runShardCommand,
+  stagePeer,
+  stageWorktree,
+  shardArgs,
   shardFailureReason,
   shardRunsOn,
   summarizePlan,
@@ -47,6 +50,32 @@ function stubSpawn(handler) {
     return handler(command, args, options)
   }
   return { calls, spawn }
+}
+
+function okResult(stdout = '') {
+  return { status: 0, stdout, stderr: '' }
+}
+
+function failedResult() {
+  return { status: 1, stdout: '', stderr: '' }
+}
+
+function gitStageResult(args, localRepo, sha, state) {
+  const isLocal = args[1] === localRepo
+  if (args.includes('cat-file')) return isLocal && state.hasCommit ? okResult() : failedResult()
+  if (args.includes('fetch') && isLocal) {
+    state.hasCommit = true
+    return okResult()
+  }
+  if (args.includes('rev-parse') && args.includes('HEAD')) return okResult(`${sha}\n`)
+  return okResult()
+}
+
+function stageSpawn(calls, localRepo, sha, state) {
+  return (command, args) => {
+    calls.push(`${command} ${args.join(' ')}`)
+    return command === 'git' ? gitStageResult(args, localRepo, sha, state) : okResult()
+  }
 }
 
 test('resolvePaths creates and exports the run drop, prunes only old drops, and requires GITHUB_OUTPUT', () => {
@@ -570,4 +599,71 @@ test('the shard status report brief mode logs counts and failure lines only', ()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('stageWorktree clones the local checkout, fetches only when the commit is missing, and rejects an empty repo path', () => {
+  assert.throws(
+    () => stageWorktree({ environment: { GITHUB_SHA: 'a'.repeat(40) }, home: '/tmp', spawn: stubSpawn(() => ({ status: 0, stdout: '', stderr: '' })).spawn }),
+    /LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path/,
+  )
+  const dir = tempDir()
+  try {
+    const home = join(dir, 'home')
+    const localRepo = join(dir, 'local')
+    mkdirSync(localRepo)
+    const sha = 'a'.repeat(40)
+    const calls = []
+    const state = { hasCommit: false }
+    const spawn = stageSpawn(calls, localRepo, sha, state)
+    const stage = stageWorktree({ environment: { LOCAL_REPO: localRepo, GITHUB_SHA: sha, HOME: home }, home, cwd: dir, spawn })
+    assert.equal(stage, join(home, '.cache/dsh-cowork/mutation/repo'))
+    assert.ok(calls.some((line) => line.startsWith(`git -C ${localRepo} fetch --no-tags origin`)))
+    assert.ok(calls.some((line) => line.startsWith(`git clone --no-hardlinks --quiet ${localRepo} ${stage}`)))
+    assert.ok(calls.some((line) => line.includes(`git -C ${stage} checkout --quiet --force --detach ${sha}`)))
+    assert.ok(calls.some((line) => line.includes(`git -C ${stage} clean -ffdxq -e node_modules -e .dsh-cowork`)))
+
+    const neverFetched = (command, args) => (command === 'git' && args.includes('cat-file') ? failedResult() : okResult())
+    assert.throws(
+      () => stageWorktree({
+        environment: { LOCAL_REPO: localRepo, GITHUB_SHA: sha, HOME: home },
+        home,
+        cwd: dir,
+        spawn: neverFetched,
+      }),
+      /is not in .* after the fetch/,
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('stagePeer mirrors the stage over SSH and prunes the peer run drops', () => {
+  assert.throws(
+    () => stagePeer({ environment: {}, home: '/tmp', spawn: stubSpawn(() => ({ status: 0, stdout: '', stderr: '' })).spawn }),
+    /PEER_HOST is not set/,
+  )
+  const result = stubSpawn(() => ({ status: 0, stdout: '', stderr: '' }))
+  stagePeer({ environment: { PEER_HOST: 'macbook' }, home: '/home/runner', spawn: result.spawn })
+  assert.deepEqual(result.calls.map((call) => call.command), ['ssh', 'rsync', 'ssh'])
+  assert.match(result.calls[0].args[1], /mkdir -p \.cache\/dsh-cowork\/mutation/u)
+  assert.match(result.calls[1].args.join(' '), /macbook:\.cache\/dsh-cowork\/mutation\/repo\//u)
+  assert.match(result.calls[2].args[1], /mtime \+30 -exec rm -rf/u)
+  const failed = stubSpawn(() => ({ status: 1, stdout: '', stderr: 'ssh refused' }))
+  assert.throws(
+    () => stagePeer({ environment: { PEER_HOST: 'macbook' }, home: '/home/runner', spawn: failed.spawn }),
+    /ssh macbook failed: ssh refused/,
+  )
+})
+
+test('shardArgs keeps the nightly slice cold and pins the plan, deadline, and ledger output', () => {
+  const args = shardArgs({ shard: 2, shards: 6, plan: '/run/plan.json', deadline: '2026-01-02T05:45:00.000Z', json: '/run/shard-2.json' })
+  assert.deepEqual(args, [
+    'run', 'test:mutation', '--',
+    '--shard', '2/6',
+    '--plan', '/run/plan.json',
+    '--no-cache-read',
+    '--deadline-at', '2026-01-02T05:45:00.000Z',
+    '--json', '/run/shard-2.json',
+  ])
+  assert.ok(!args.includes('--cache-read'), 'a nightly slice must never read the result cache')
 })

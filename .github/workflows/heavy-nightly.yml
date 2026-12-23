@@ -6,9 +6,11 @@
 # issue always means the current `main` is red.
 #
 # Triggers: schedule (cron `5 15 * * *`, 07:05 PST / 08:05 PDT) and
-# workflow_dispatch. Variables: HEAVY_REPO_PATH (persistent host clone) and
-# DSH_BIN_PATH (runner dsh binary). Secret: github.token for the inline checkout
-# fetch and the issue API (passed as GH_TOKEN).
+# workflow_dispatch.
+# Variables: HEAVY_REPO_PATH (persistent host clone), DSH_BIN_PATH (runner dsh
+# binary).
+# Secret: github.token for the inline checkout fetch and the issue API (passed
+# as GH_TOKEN).
 name: Heavy Nightly
 
 on:

@@ -12,11 +12,12 @@
  */
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseIssueArgs, reportNightly } from './nightly-issue.mjs'
+import { HEAVY_NIGHTLY_STEPS, parseIssueArgs, reportNightly } from './nightly-issue.mjs'
 import { renderHeavyNightlySummary, writeJobSummary } from './job-summary.mjs'
 import {
   configureGitDefaults,
   configureNpmCache,
+  parseStepOutcomes,
   runCli,
   verifyNodeVersion,
 } from './nightly-common.mjs'
@@ -46,24 +47,6 @@ export function requireRunnerVariables({ environment = process.env, access = acc
 export function requireNightlyGreen({ jobStatus = '', heavyOutcome = '' } = {}) {
   if (jobStatus === 'success' && heavyOutcome === 'success') return
   throw new Error('the nightly heavy workflow failed on main; see the heavy-nightly issue and the run log')
-}
-
-/**
- * Parse the GitHub `steps` context JSON passed as STEP_OUTCOMES.
- *
- * @param {string|undefined} raw Serialized steps context.
- * @returns {Record<string, object>} Step entries, or an empty object when invalid.
- */
-export function parseStepOutcomes(raw) {
-  const text = String(raw ?? '').trim()
-  if (text === '') return {}
-  try {
-    const parsed = JSON.parse(text)
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch {
-    console.error('::warning::STEP_OUTCOMES is not valid JSON; the summary lists no step results')
-    return {}
-  }
 }
 
 /** The newest gate ledger with mode `nightly`, or null. */
@@ -101,10 +84,21 @@ export function writeNightlySummary({ environment = process.env, cwd = environme
     jobStatus: environment.JOB_STATUS ?? 'unknown',
     heavyOutcome: environment.HEAVY_OUTCOME ?? '',
     steps: parseStepOutcomes(environment.STEP_OUTCOMES),
+    labels: HEAVY_NIGHTLY_STEPS,
     ledger: latestNightlyLedger(cwd),
   })
   return writeJobSummary(document, { environment })
 }
+
+const COMMAND_HANDLERS = Object.freeze({
+  'require-vars': ({ environment }) => requireRunnerVariables({ environment }),
+  'verify-node': ({ cwd }) => verifyNodeVersion({ cwd }),
+  'configure-npm-cache': ({ environment, cwd, spawn }) => configureNpmCache({ cwd, env: environment, spawn }),
+  'configure-git': ({ environment, cwd, spawn }) => configureGitDefaults({ cwd, env: environment, spawn }),
+  'report-issue': ({ argv, environment }) => reportNightly({ options: parseIssueArgs(argv.slice(1)), env: environment }),
+  'fail-if-failed': ({ environment }) => requireNightlyGreen({ jobStatus: environment.JOB_STATUS, heavyOutcome: environment.HEAVY_OUTCOME }),
+  'write-summary': ({ environment }) => writeNightlySummary({ environment }),
+})
 
 /**
  * Dispatch one heavy-nightly command.
@@ -115,37 +109,11 @@ export function writeNightlySummary({ environment = process.env, cwd = environme
  */
 export function main(argv = process.argv.slice(2), input = {}) {
   const environment = input.environment ?? process.env
-  const cwd = input.cwd ?? process.cwd()
-  const command = argv[0]
-  if (command === 'require-vars') {
-    requireRunnerVariables({ environment })
-    return
+  const handler = COMMAND_HANDLERS[argv[0]]
+  if (typeof handler !== 'function') {
+    throw new Error(`unknown command ${String(argv[0])}; expected require-vars, verify-node, configure-npm-cache, configure-git, report-issue, write-summary, or fail-if-failed`)
   }
-  if (command === 'verify-node') {
-    verifyNodeVersion({ cwd })
-    return
-  }
-  if (command === 'configure-npm-cache') {
-    configureNpmCache({ cwd, env: environment, spawn: input.spawn })
-    return
-  }
-  if (command === 'configure-git') {
-    configureGitDefaults({ cwd, env: environment, spawn: input.spawn })
-    return
-  }
-  if (command === 'report-issue') {
-    reportNightly({ options: parseIssueArgs(argv.slice(1)), env: environment })
-    return
-  }
-  if (command === 'fail-if-failed') {
-    requireNightlyGreen({ jobStatus: environment.JOB_STATUS, heavyOutcome: environment.HEAVY_OUTCOME })
-    return
-  }
-  if (command === 'write-summary') {
-    writeNightlySummary({ environment })
-    return
-  }
-  throw new Error(`unknown command ${String(command)}; expected require-vars, verify-node, configure-npm-cache, configure-git, report-issue, write-summary, or fail-if-failed`)
+  handler({ argv, environment, cwd: input.cwd ?? process.cwd(), spawn: input.spawn })
 }
 
 runCli(import.meta.url, () => {

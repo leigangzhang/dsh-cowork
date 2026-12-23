@@ -12,6 +12,8 @@ One file per frequency:
 | `heavy-nightly.yml`, `mutation-nightly.yml`, `live.yml` | Heavy Nightly; Mutation Nightly; Live evaluation | `schedule` / `workflow_dispatch`; `live` also on a `live-eval` label | own jobs |
 | `release.yml` | Release | `v*` tag push | `precheck`, then build, verify and publish |
 
+live 已暂停，待重新设计。
+
 ## Rules
 
 - **Frequency decides the file.** A new job joins its frequency's file.
@@ -46,14 +48,14 @@ One file per frequency:
 - Step prefix: Checkout, Prepare, Set up, Install, Download, Run `<lane>` lane, Upload, Require; one `Run` step per lane; gates write job summary.
 - Artifacts: `<job>-<content>`.
 
-**Logging.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs; `live.yml` is paused pending redesign.)
+**Logging.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs.)
 - Buffer each check's output and print it as one contiguous block after it finishes; parallel checks must never write directly to the terminal. In Actions wrap each block in `::group::<gate>` / `::endgroup::`; a failed gate repeats its footer outside the group so the failure summary stays visible.
 - Decision steps print their inputs (base/head and the env facts that drive the decision), every decision with its reason, and only the count plus the first few items of long lists; the full list goes to `$GITHUB_STEP_SUMMARY`.
 - CI logs do not print progress lines; only a local TTY refreshes in place. Long reports such as fallow health print the decision line, score, and baseline comparison to the log and put the full Markdown report in `$GITHUB_STEP_SUMMARY`; on failure every finding prints in full.
 - Suppress only a named harmless warning, with the reason documented in the owning script; never silence warnings globally (`NODE_NO_WARNINGS`).
 - Failure and degradation paths should emit `::warning::` / `::error::` annotations; current examples are the unit-coverage reuse fallback (`::warning::`) and `pr-gate` required-job failures (`::error::`).
 
-**Job summaries.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs; `live.yml` is paused pending redesign.)
+**Job summaries.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs.)
 - Every job appends one shared-format summary to `$GITHUB_STEP_SUMMARY`: `## <job display name>`, a `✅ passed` / `❌ failed` / `⚠️ degraded` verdict line with its reason, Inputs, a Results table, folded long content, and Artifacts; never include tokens or credentials.
 - Render only through [job-summary.mjs](../scripts/ci/job-summary.mjs); it skips silently when the variable is unset and truncates the file at 1 MiB with a note. Full format and per-job contents live in [docs/development.md](../docs/development.md#job-summaries).
 

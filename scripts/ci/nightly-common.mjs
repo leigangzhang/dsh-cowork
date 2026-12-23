@@ -116,6 +116,24 @@ export function copyStagedWorktree({ workspace, stage, sha, missingMessage, mism
 }
 
 /**
+ * Parse the GitHub `steps` context JSON passed as STEP_OUTCOMES.
+ *
+ * @param {string|undefined} raw Serialized steps context.
+ * @returns {Record<string, object>} Step entries, or an empty object when invalid.
+ */
+export function parseStepOutcomes(raw) {
+  const text = String(raw ?? '').trim()
+  if (text === '') return {}
+  try {
+    const parsed = JSON.parse(text)
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    console.error('::warning::STEP_OUTCOMES is not valid JSON; the summary lists no step results')
+    return {}
+  }
+}
+
+/**
  * Run one CLI only when its file is the process entry point, annotating errors.
  *
  * @param {string} importMetaUrl `import.meta.url` of the calling script.
