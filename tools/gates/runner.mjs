@@ -334,10 +334,10 @@ function needsMachineLock(gate) {
  * Take the machine-wide heavy lock through `scripts/dev/heavy-lock.mjs` and keep
  * it until the returned release is called.
  *
- * @param {{cwd: string, env: object, waitSeconds: number}} options Lock options.
+ * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal}} options Lock options.
  * @returns {Promise<{queueMs: number, release: () => Promise<void>}>} Held lock and its queue time.
  */
-function acquireMachineLock({ cwd, env, waitSeconds }) {
+function acquireMachineLock({ cwd, env, waitSeconds, signal }) {
   const lockEnv = { ...env }
   delete lockEnv.DSH_HEAVY_LOCK_HELD
   return new Promise((resolveLock, rejectLock) => {
@@ -350,10 +350,31 @@ function acquireMachineLock({ cwd, env, waitSeconds }) {
     let output = ''
     let stderr = ''
     let settled = false
+    let cancelled = false
+    let killTimer
+    const cleanupListeners = () => {
+      if (killTimer !== undefined) clearTimeout(killTimer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const failLock = (error) => {
+      if (settled) return
+      settled = true
+      cleanupListeners()
+      rejectLock(error)
+    }
+    const onAbort = () => {
+      if (settled || cancelled) return
+      cancelled = true
+      child.kill('SIGTERM')
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      }, LOCK_CANCEL_GRACE_MS)
+    }
     child.stdout.on('data', (chunk) => {
       output += chunk.toString()
       if (settled || !output.includes('LOCKED\n')) return
       settled = true
+      cleanupListeners()
       resolveLock({
         queueMs: Date.now() - queuedAt,
         release: async () => {
@@ -367,13 +388,13 @@ function acquireMachineLock({ cwd, env, waitSeconds }) {
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString()
     })
-    const failLock = (error) => {
-      if (settled) return
-      settled = true
-      rejectLock(error)
-    }
-    child.once('error', failLock)
-    child.once('exit', (code) => failLock(new Error(stderr.trim() || `heavy-lock exited with ${String(code)}`)))
+    child.once('error', (error) => failLock(error))
+    child.once('exit', (code) => {
+      if (cancelled) failLock(new Error('machine lock acquisition cancelled'))
+      else failLock(new Error(stderr.trim() || `heavy-lock exited with ${String(code)}`))
+    })
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -455,7 +476,7 @@ function prepareRun(options) {
     terminations: new Set(),
     // An inherited lock means an outer heavy command already owns the machine;
     // taking it again would deadlock, so gates run directly and inherit the flag.
-    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, release: null, error: null, queueMs: 0 },
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0 },
     stopReason: null,
     commandResults: new Map(),
     commandSignals: new Map(),
@@ -584,20 +605,31 @@ async function runGateLoop(ctx) {
       await nextSettle(ctx)
     }
   } finally {
-    uninstallSignals()
-    await Promise.allSettled([...ctx.terminations])
-    if (ctx.lock.release !== null) await ctx.lock.release()
+    try {
+      await Promise.allSettled([...ctx.terminations])
+      if (ctx.lock.release !== null) await ctx.lock.release()
+    } finally {
+      uninstallSignals()
+    }
   }
 }
 
 /** Install the runner's SIGINT/SIGTERM handling for one run. */
 function installRunnerSignals(ctx) {
   let received = false
+  let repeatedLogged = false
   const onSignal = (signal) => {
-    if (received) return
+    if (received) {
+      if (!repeatedLogged) {
+        repeatedLogged = true
+        ctx.log(`SIGNAL ${signal}: cleanup already in progress`)
+      }
+      return
+    }
     received = true
     ctx.stopReason = 'signal'
     ctx.log(`SIGNAL ${signal}: terminating running gates`)
+    cancelLockAcquisition(ctx)
     interruptRunningGates(ctx)
   }
   const signals = ['SIGINT', 'SIGTERM']
@@ -605,6 +637,11 @@ function installRunnerSignals(ctx) {
   return () => {
     for (const signal of signals) process.off(signal, onSignal)
   }
+}
+
+/** Abort a lock waiter so its child exits and nextSettle wakes. */
+function cancelLockAcquisition(ctx) {
+  if (ctx.lock.acquiring !== null && ctx.lock.abort !== null) ctx.lock.abort.abort()
 }
 
 /** Track one background termination promise until it settles before lock release. */
@@ -756,17 +793,26 @@ function settle(ctx, gate, state, reason) {
 /** Take the machine lock once, if it is needed and not already held. */
 function requestLock(ctx) {
   if (ctx.lock.held || ctx.lock.acquiring !== null || ctx.lock.error !== null) return
-  ctx.lock.acquiring = acquireMachineLock({ cwd: ctx.cwd, env: ctx.env, waitSeconds: ctx.lockWaitSeconds }).then(
+  const controller = new AbortController()
+  ctx.lock.abort = controller
+  ctx.lock.acquiring = acquireMachineLock({
+    cwd: ctx.cwd,
+    env: ctx.env,
+    waitSeconds: ctx.lockWaitSeconds,
+    signal: controller.signal,
+  }).then(
     (held) => {
       ctx.lock.held = true
       ctx.lock.release = held.release
       ctx.lock.queueMs += held.queueMs
       ctx.lock.acquiring = null
+      ctx.lock.abort = null
       ctx.log(`LOCK acquired after ${String(held.queueMs)}ms`)
     },
     (error) => {
       ctx.lock.error = error.message
       ctx.lock.acquiring = null
+      ctx.lock.abort = null
     },
   ).then(() => undefined)
 }

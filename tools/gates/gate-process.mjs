@@ -49,6 +49,7 @@ export function processGroupAlive(pid) {
  */
 export async function terminateProcessGroup(pid, graceMs) {
   const alive = () => Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)
+  if (!alive()) return
   let failure
   try {
     killGroup(pid, 'SIGTERM')

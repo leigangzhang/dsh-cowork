@@ -356,6 +356,7 @@ test('removing the timeout exit fallback turns the detached-grandchild regressio
 
 function assertFailFastGroupLivenessWiring(processSource, runnerSource) {
   assert.match(processSource, /const alive = \(\) => Number\.isSafeInteger\(pid\) && pid > 0 && processGroupAlive\(pid\)/u)
+  assert.match(processSource, /if \(!alive\(\)\) return/u)
   assert.match(processSource, /while \(Date\.now\(\) < deadline && alive\(\)\)/u)
   assert.match(processSource, /if \(alive\(\)\) killGroup\(pid, 'SIGKILL'\)/u)
   assert.match(runnerSource, /function isTerminatingEntry\(entry\) \{\s*return entry\.timedOut \|\| entry\.interrupted\s*\}/u)
@@ -508,7 +509,7 @@ test('fail-fast kills a stubborn grandchild after its leader exits and still set
   }
 })
 
-test('a timed-out heavy-lock wrapped gate still releases the machine lock', { timeout: 15_000 }, async () => {
+test('a timed-out gate whose heavy-lock wrapper holds the lock still releases it', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-timeout-lock-'))
   const lockPath = join(dir, 'heavy.lock')
   const pidFile = join(dir, 'grandchild.pid')
@@ -518,7 +519,6 @@ test('a timed-out heavy-lock wrapped gate still releases the machine lock', { ti
     const graph = graphOf([
       gate('locked', {
         args: [lockScript, '--', node, script],
-        resource: 'host',
         timeoutMs: 400,
         env: { PID_FILE: pidFile },
       }),
@@ -563,7 +563,7 @@ test('SIGTERM to the runner terminates running gate groups and releases the mach
   const dir = await mkdtemp(join(tmpdir(), 'gate-runner-signal-'))
   const pidFile = join(dir, 'grandchild.pid')
   const lockPath = join(dir, 'heavy.lock')
-  const script = await fixture('signal-runner-gate.mjs', SPAWNING_GATE)
+  const script = await fixture('signal-runner-gate.mjs', STUBBORN_GATE)
   const runnerUrl = new URL('../../tools/gates/runner.mjs', import.meta.url).href
   const childScript = join(dir, 'signal-runner.mjs')
   await writeFile(childScript, `
@@ -602,7 +602,7 @@ const result = await runGates({
   cwd: process.env.REPO,
   base: 'HEAD',
   failFast: true,
-  timeoutKillGraceMs: 300,
+  timeoutKillGraceMs: 600,
   env,
   log: (line) => console.error(line),
 })
@@ -624,9 +624,12 @@ process.exitCode = result.exitCode
     assert.equal(existsSync(pidFile), true, `gate did not start: ${stderr}`)
     assert.equal(existsSync(lockPath), true, `machine lock was not taken: ${stderr}`)
     child.kill('SIGTERM')
+    await new Promise((resolveWait) => setTimeout(resolveWait, 150))
+    child.kill('SIGTERM')
     const result = await waitChildClose(child)
     assert.equal(result.code, 1, `expected runner exit 1, got code=${String(result.code)} signal=${String(result.signal)}`)
     assert.match(stderr, /SIGNAL SIGTERM: terminating running gates/u)
+    assert.match(stderr, /SIGNAL SIGTERM: cleanup already in progress/u)
     assert.match(stderr, /SKIP locked \(signal\)/u)
     grandchildPid = Number(await readFile(pidFile, 'utf8'))
     assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived runner SIGTERM`)
@@ -634,6 +637,102 @@ process.exitCode = result.exitCode
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await killFixture(pidFile, grandchildPid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-signal-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const markerPath = join(dir, 'runner.started')
+  const runnerUrl = new URL('../../tools/gates/runner.mjs', import.meta.url).href
+  const childScript = join(dir, 'lock-wait-runner.mjs')
+  await writeFile(childScript, `
+import { writeFileSync } from 'node:fs'
+import { runGates } from ${JSON.stringify(runnerUrl)}
+
+const gate = {
+  id: 'locked',
+  label: 'locked',
+  command: process.execPath,
+  args: ['-e', 'setInterval(() => {}, 1000)'],
+  env: {},
+  needs: [],
+  after: [],
+  resource: 'host',
+  exclusive: false,
+  reach: [],
+  inputs: [],
+  reuse: 'never',
+  shards: 0,
+  allowFailure: false,
+  testGate: false,
+  retries: 0,
+  retryReason: null,
+  releaseLane: null,
+  prepare: null,
+  hostRole: null,
+  timeoutMs: null,
+}
+const graph = { gates: [gate], modes: { quick: ['locked'] }, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
+const env = { ...process.env, DSH_HEAVY_LOCK: process.env.LOCK_PATH }
+delete env.DSH_HEAVY_LOCK_HELD
+delete env.GITHUB_STEP_SUMMARY
+writeFileSync(process.env.MARKER, 'started')
+const result = await runGates({
+  graph,
+  mode: 'quick',
+  cwd: process.env.REPO,
+  base: 'HEAD',
+  lockWaitSeconds: 3600,
+  env,
+  log: (line) => console.error(line),
+})
+process.exitCode = result.exitCode
+`, 'utf8')
+  const holder = spawn(
+    process.execPath,
+    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore' },
+  )
+  let runner
+  let runnerExit
+  try {
+    const deadline = Date.now() + 5_000
+    while (Date.now() < deadline && !existsSync(lockPath)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+    }
+    assert.equal(existsSync(lockPath), true, 'the holder did not acquire the machine lock')
+    runner = spawn(process.execPath, [childScript], {
+      cwd: repo,
+      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath }),
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    let stderr = ''
+    runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
+    const markerDeadline = Date.now() + 5_000
+    while (Date.now() < markerDeadline && !existsSync(markerPath)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+    }
+    assert.equal(existsSync(markerPath), true, `runner did not start: ${stderr}`)
+    await new Promise((resolveWait) => setTimeout(resolveWait, 300))
+    const started = Date.now()
+    runner.kill('SIGTERM')
+    runnerExit = await waitChildClose(runner, 5_000)
+    const elapsed = Date.now() - started
+    assert.equal(runnerExit.code, 1, `expected runner exit 1, got code=${String(runnerExit.code)} signal=${String(runnerExit.signal)}; stderr=${stderr}`)
+    assert.ok(elapsed < 3_000, `runner took ${String(elapsed)}ms to exit while waiting for the lock`)
+    assert.equal(existsSync(lockPath), true, 'the runner removed the other process lock')
+    holder.kill('SIGTERM')
+    await waitChildClose(holder, 5_000)
+    const goneDeadline = Date.now() + 3_000
+    while (Date.now() < goneDeadline && existsSync(lockPath)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+    }
+    assert.equal(existsSync(lockPath), false, 'the machine lock survived after the holder exited')
+  } finally {
+    if (runner !== undefined && runner.exitCode === null && runner.signalCode === null) runner.kill('SIGKILL')
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL')
     await rm(dir, { recursive: true, force: true })
   }
 })
