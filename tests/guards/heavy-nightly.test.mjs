@@ -395,6 +395,64 @@ test('the nightly issue decision names every failed step, including non-aggregat
   assert.equal(failedSteps({ checkout: { outcome: 'skipped' } }).length, 0, 'skipped steps are not failures')
 })
 
+test('the nightly issue body names a reused floor gate and its reason', () => {
+  const ledger = {
+    mode: 'nightly',
+    gates: [
+      { id: 'host-smoke', state: 'passed' },
+      {
+        id: 'host-smoke-floor',
+        state: 'reused',
+        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
+        reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+      },
+    ],
+  }
+  const body = issueBody({
+    headSha: 'aabbccddeeff',
+    runUrl: 'https://github.com/owner/repo/actions/runs/1',
+    jobStatus: 'failure',
+    failures: [{ label: 'Run nightly lane', outcome: 'failure' }],
+    ledger,
+  })
+  assert.match(body, /Skipped\/reused floor gate\(s\):\n- host-smoke-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke/u)
+  const passedFloor = issueBody({
+    headSha: 'aabbccddeeff',
+    runUrl: 'https://github.com/owner/repo/actions/runs/1',
+    jobStatus: 'failure',
+    failures: [{ label: 'Run nightly lane', outcome: 'failure' }],
+    ledger: { mode: 'nightly', gates: [{ id: 'host-smoke-floor', state: 'passed' }] },
+  })
+  assert.doesNotMatch(passedFloor, /Skipped\/reused floor gate/u, 'a passed floor gate must not render as skipped')
+})
+
+test('the nightly issue reporter reads a reused floor gate from the workspace ledger', async () => {
+  const fixture = await fakeGhFixture()
+  const workspace = join(fixture.tmp, 'workspace')
+  await mkdir(join(workspace, '.dsh-cowork', 'gates'), { recursive: true })
+  await writeFile(join(workspace, '.dsh-cowork', 'gates', 'run.json'), JSON.stringify({
+    mode: 'nightly',
+    gates: [{
+      id: 'e2e-floor',
+      state: 'reused',
+      skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by e2e',
+      reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'e2e' },
+    }],
+  }))
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      GITHUB_WORKSPACE: workspace,
+      JOB_STATUS: 'success',
+      STEP_OUTCOMES: stepOutcomes({ heavy: { outcome: 'failure' } }),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /e2e-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by e2e/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('the nightly issue decision names a failed visual baseline preparation', () => {
   const steps = JSON.parse(stepOutcomes({ visual_baselines: { outcome: 'failure' } }))
   const failures = failedSteps(steps)

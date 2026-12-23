@@ -192,7 +192,7 @@ test('--dry-run ends record at compose and keeps the standalone verify step out'
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates record \\(dry run\\): ${MODES.record.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(out, /layer 2: layered, release-build/u)
+  assert.match(out, /layer 2: layered, host-smoke-floor, e2e-floor, release-build/u)
   assert.match(out, /^layer 3: compose$/mu)
   assert.ok(!out.includes('verify'), 'verify runs after the evidence-only commit, not inside record')
 })

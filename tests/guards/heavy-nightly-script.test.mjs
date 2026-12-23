@@ -70,12 +70,20 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
         { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
         { id: 'unit-coverage', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
         { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
+        {
+          id: 'host-smoke-floor',
+          state: 'reused',
+          durationMs: 0,
+          skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
+          reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+          command: { exitCode: 0 },
+        },
         { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
       ],
     }))
     writeFileSync(join(gates, 'run-2.json'), JSON.stringify({ mode: 'heavy', gates: [] }))
     writeFileSync(join(gates, 'run-3.json'), '{broken')
-    assert.equal(latestNightlyLedger(dir).gates.length, 4)
+    assert.equal(latestNightlyLedger(dir).gates.length, 5)
     assert.equal(latestNightlyLedger(join(dir, 'absent')), null)
 
     const summary = join(dir, 'summary.md')
@@ -102,9 +110,10 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
     assert.match(document, /^\| Prepare visual baselines \| success \|/m)
     assert.match(document, /^\| Run nightly lane \| failure \|/m)
     assert.doesNotMatch(document, /^\| Run unit lane \|/mu)
-    assert.match(document, /<details><summary>Gates \(4\)<\/summary>/u)
+    assert.match(document, /<details><summary>Gates \(5\)<\/summary>/u)
     assert.match(document, /\| unit-coverage \| passed \| 2\.5s \| exit 0 \|/u)
     assert.match(document, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
+    assert.match(document, /\| host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke \|/u)
     assert.match(document, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
     assert.match(document, /^### Artifacts$/m)
     assert.match(document, /^- none$/m)

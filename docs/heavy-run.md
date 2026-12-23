@@ -165,10 +165,11 @@ heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
 | `floor` | `DSH_BIN_FLOOR`（必填，无回退） | 满足 `package.json` `engines.dsh`（当前 `>=0.2.1-rc.2`）的最低版本二进制 |
 
 - 地板车道（`host-smoke-floor`、`e2e-floor`）启动前跑一次矩阵预检：两个二进制都必须能报出版本；`floor` 的版本必须满足 `engines.dsh`，`latest` 不得低于 `floor`。`floor` 缺失、不可执行、版本不可解析或低于地板时，预检报出期望范围并以非零退出；`DSH_HOST_SMOKE_STRICT` / `DSH_E2E_STRICT` 关闭时只跳过并打印原因，graph 与 heavy workflow 都设为 strict。最新车道只解析自己的二进制，所以 PR 的 heavy 只依赖 `latest`。
+- 同一宿主版本时跳过地板车道：floor 门禁启动前，runner 复用矩阵预检解析两个二进制；若 floor 版本等于 latest 版本，或两者 realpath 指向同一文件，且本次运行对应的 latest 门禁（`host-smoke` / `e2e`）已在该版本的 lane 上通过，则该 floor 门禁不执行，在 ledger 记成 `reused`（不是 `passed`），`skipReason` 写明例如 `floor == latest (dsh 0.2.1-rc.2); covered by host-smoke`，`reusedFrom` 指向被复用的 latest 门禁记录，同时把 latest lane 复制成带 `reusedFrom` 的 floor lane。ledger、job summary、`--commands-file` 和 nightly issue 都显示这条跳过及原因；floor 门禁在 graph 里排在对应 latest 门禁之后。若 latest 门禁失败、未运行，或两个版本不同/预检失败，floor 仍按原规则执行。
 - 负向控制：把 `DSH_BIN_FLOOR` 指向低于地板或不可执行的二进制，再以 `DSH_HOST_ROLE=floor DSH_HOST_SMOKE_STRICT=1` 跑 `npm run test:host-smoke`，会以非零退出并报出 `expected >=0.2.1-rc.2 (package.json engines.dsh)`。
 - 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；其它车道（browser、budget、live）始终用 `latest`。
-- 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。
-- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 `evidence:compose` 与 `verify:release` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
+- 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`verify:release` 要求两个角色都有记录，缺地板记录时阻塞。同一版本时 `record` 的 floor 门禁也按上述规则跳过，floor lane 带 `reusedFrom`，`hosts[]` 的 floor 行带 `reusedFrom` 列表标注复用来源（`host-smoke`、`e2e`）；`verify:release` 接受这种带标注的同版本记录并保留同二进制警告，但缺任一角色或标注格式错误仍阻塞。
+- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 nightly/record 的 floor 门禁按同版本规则复用 latest 并带 `reusedFrom` 标注；`evidence:compose` 与 `verify:release` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
 - 本地录制示例（路径按机器替换）：
 
 ```sh

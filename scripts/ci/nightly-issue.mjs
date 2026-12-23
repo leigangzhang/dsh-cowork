@@ -103,13 +103,23 @@ export function reportDecision({ jobStatus, steps, labels = HEAVY_NIGHTLY_STEPS 
   return { red: jobStatus !== 'success' || failures.length > 0, failures }
 }
 
+/** The floor gates the ledger skipped or reused, with their reasons. */
+function floorGateNotes(ledger) {
+  if (ledger === null || typeof ledger !== 'object' || !Array.isArray(ledger.gates)) return []
+  return ledger.gates
+    .filter((gate) => gate !== null && typeof gate === 'object')
+    .filter((gate) => typeof gate.id === 'string' && gate.id.endsWith('-floor'))
+    .filter((gate) => gate.state === 'reused' || gate.state === 'skipped')
+    .map((gate) => `- ${gate.id} (${gate.state}): ${typeof gate.skipReason === 'string' && gate.skipReason !== '' ? gate.skipReason : 'no reason recorded'}`)
+}
+
 /**
  * Compose the issue body for a red night, naming every failed step.
  *
- * @param {{headSha: string, runUrl: string, jobStatus: string, failures: Array<{label: string, outcome: string}>}} input Issue inputs.
+ * @param {{headSha: string, runUrl: string, jobStatus: string, failures: Array<{label: string, outcome: string}>, ledger?: object|null}} input Issue inputs.
  * @returns {string} Markdown issue body.
  */
-export function issueBody({ headSha, runUrl, jobStatus, failures }) {
+export function issueBody({ headSha, runUrl, jobStatus, failures, ledger = null }) {
   const lines = [
     'Nightly `gates nightly` failed on `main`.',
     '',
@@ -124,6 +134,8 @@ export function issueBody({ headSha, runUrl, jobStatus, failures }) {
   } else {
     for (const failure of failures) lines.push(`- ${failure.label} (${failure.outcome})`)
   }
+  const notes = floorGateNotes(ledger)
+  if (notes.length > 0) lines.push('', 'Skipped/reused floor gate(s):', ...notes)
   return `${lines.join('\n')}\n`
 }
 
@@ -190,9 +202,9 @@ function recoverIssue({ existing, options, env, log, runUrl }) {
 }
 
 /** Open or update the issue for a red night. */
-function publishIssue({ existing, options, env, log, headSha, runUrl, jobStatus, failures }) {
+function publishIssue({ existing, options, env, log, headSha, runUrl, jobStatus, failures, ledger }) {
   checkedGh(['label', 'create', options.label, '--force', '--description', 'Nightly heavy failed on main'], env)
-  const body = issueBody({ headSha, runUrl, jobStatus, failures })
+  const body = issueBody({ headSha, runUrl, jobStatus, failures, ledger })
   if (existing !== '') {
     log(`updating heavy-nightly issue #${existing}`)
     checkedGh(['issue', 'comment', existing, '--body', body], env)
@@ -207,10 +219,10 @@ function publishIssue({ existing, options, env, log, headSha, runUrl, jobStatus,
  * Apply the issue decision: open/update on red, comment recovery and close on green.
  *
  * @param {{options: {label: string, title: string}, env: Record<string, string | undefined>,
- *   log?: (line: string) => void}} input Run inputs.
+ *   ledger?: object|null, log?: (line: string) => void}} input Run inputs.
  * @returns {string} Outcome (`created`, `updated`, `recovered`, or `clean`).
  */
-export function reportNightly({ options, env, log = (line) => console.log(line) }) {
+export function reportNightly({ options, env, ledger = null, log = (line) => console.log(line) }) {
   const inputs = issueInputsOf(env)
   const { red, failures } = reportDecision({ jobStatus: inputs.jobStatus, steps: inputs.steps })
   const existing = openIssue(env, options.label)
@@ -224,6 +236,7 @@ export function reportNightly({ options, env, log = (line) => console.log(line) 
     runUrl: inputs.runUrl,
     jobStatus: inputs.jobStatus,
     failures,
+    ledger,
   })
 }
 

@@ -44,7 +44,7 @@ The lane also writes `coverage/istanbul/coverage-final.json` from merged records
 
 Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits on `ctx.sessionNotices` (KI-40), type-only files need no report, and an unloaded runtime file fails. Every owner-mapped unit module must reach 100% lines; debt is empty and a stale report is red. The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible ([coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins it).
 
-`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing reports without rerunning a lane or rebuilding `lib/`. `pr`, `record`, `heavy`, and `nightly` set `DSH_COVERAGE_MERGE_ONLY=1`; their layered gate merges the `unit-coverage` and `browser` gates instead of rerunning either.
+`test:coverage:layered` rebuilds `lib/` and binds both lanes to one `gate-artifact`, rejecting missing lanes, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `coverage:merge` applies the same checks to existing reports without rerunning a lane or rebuilding `lib/`. `pr`, `record`, `heavy`, and `nightly` set `DSH_COVERAGE_MERGE_ONLY=1`; their layered gate merges the `unit-coverage` and `browser` gates without rerunning.
 
 ## Commands
 
@@ -57,8 +57,8 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `static` | `npm run gates -- static --base <merge-base>` | Static gates: `repo-rules-check`, `rule-checker-test`, `invariant-delta-check`, `typescript-check` | Hosted `static` job; every PR, including docs-only |
 | `unit` | `npm run gates -- unit --base <merge-base>` | Unit coverage; CI runs `code-health` in the same job | Hosted `unit` job on non-docs PRs |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit lane | Same-repo PR with `heavy_run` |
-| `record` | `npm run gates -- record` | `pr` plus both hosts, live, budget, negative controls, reproductions, release build, compose | After review on the final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `mutation`/`coverage-gaps`, with `unit-coverage` and `typescript-check` plus floor hosts; [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
+| `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), live, budget, negatives, reproductions, release build, compose | After review on final HEAD |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `mutation`/`coverage-gaps`, with `unit-coverage` and `typescript-check` plus floor hosts (same-version reuse); [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
 

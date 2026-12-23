@@ -7,6 +7,7 @@ import ts from 'typescript'
 import {
   GATES,
   GRAPH,
+  HOST_FLOOR_COVERING_GATE,
   HOST_MATRIX_GATES,
   HOST_ROLES,
   MODES,
@@ -511,6 +512,34 @@ test('the host matrix declares one gate family per role', () => {
     gates: GRAPH.gates.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
   }
   assert.throws(() => validateGraph(mutated), /gate "e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
+})
+
+test('floor host gates pair with and wait for their latest gate', () => {
+  function assertFloorPairs(gates) {
+    const byId = new Map(gates.map((gate) => [gate.id, gate]))
+    assert.deepEqual(Object.keys(HOST_FLOOR_COVERING_GATE), [...HOST_MATRIX_GATES.floor])
+    assert.deepEqual(Object.values(HOST_FLOOR_COVERING_GATE), [...HOST_MATRIX_GATES.latest])
+    for (const [floorId, latestId] of Object.entries(HOST_FLOOR_COVERING_GATE)) {
+      const floor = byId.get(floorId)
+      const latest = byId.get(latestId)
+      assert.equal(floor.hostRole, 'floor', `${floorId} must declare the floor role`)
+      assert.equal(latest.hostRole, 'latest', `${latestId} must declare the latest role`)
+      assert.ok(floor.after.includes(latestId), `${floorId} must wait for ${latestId} to settle`)
+    }
+  }
+  assertFloorPairs(GATES)
+  const withoutAfter = GATES.map((gate) => (gate.id === 'host-smoke-floor' ? { ...gate, after: [] } : gate))
+  assert.throws(
+    () => assertFloorPairs(withoutAfter),
+    /host-smoke-floor must wait for host-smoke/u,
+    'dropping the latest ordering dependency must turn the guard red',
+  )
+  const swapped = GATES.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, after: ['host-smoke'] } : gate))
+  assert.throws(
+    () => assertFloorPairs(swapped),
+    /e2e-floor must wait for e2e/u,
+    'pointing a floor gate at the wrong latest gate must turn the guard red',
+  )
 })
 
 test('RESOURCES starts host and live at one, and release lanes cover every blocking lane', () => {

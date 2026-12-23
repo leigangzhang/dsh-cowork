@@ -90,12 +90,22 @@ export function writeNightlySummary({ environment = process.env, cwd = environme
   return writeJobSummary(document, { environment })
 }
 
+/** The nightly ledger of the Actions workspace, when the step set one. */
+function nightlyLedgerForIssue(environment) {
+  const workspace = String(environment.GITHUB_WORKSPACE ?? '').trim()
+  return workspace === '' ? null : latestNightlyLedger(workspace)
+}
+
 const COMMAND_HANDLERS = Object.freeze({
   'require-vars': ({ environment }) => requireRunnerVariables({ environment }),
   'verify-node': ({ cwd }) => verifyNodeVersion({ cwd }),
   'configure-npm-cache': ({ environment, cwd, spawn }) => configureNpmCache({ cwd, env: environment, spawn }),
   'configure-git': ({ environment, cwd, spawn }) => configureGitDefaults({ cwd, env: environment, spawn }),
-  'report-issue': ({ argv, environment }) => reportNightly({ options: parseIssueArgs(argv.slice(1)), env: environment }),
+  'report-issue': ({ argv, environment }) => reportNightly({
+    options: parseIssueArgs(argv.slice(1)),
+    env: environment,
+    ledger: nightlyLedgerForIssue(environment),
+  }),
   'fail-if-failed': ({ environment }) => requireNightlyGreen({ jobStatus: environment.JOB_STATUS, heavyOutcome: environment.HEAVY_OUTCOME }),
   'write-summary': ({ environment }) => writeNightlySummary({ environment }),
 })

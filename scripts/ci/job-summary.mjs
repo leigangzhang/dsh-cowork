@@ -410,9 +410,12 @@ function failedGateReason(gate) {
 }
 
 const GATE_REASON = Object.freeze({
-  reused: (gate) => gate.reusedFrom === null
-    ? 'reused'
-    : `reused from ${String(gate.reusedFrom.runId)} at ${shortSha(gate.reusedFrom.headSha)}`,
+  reused: (gate) => {
+    if (typeof gate.skipReason === 'string' && gate.skipReason !== '') return gate.skipReason
+    return gate.reusedFrom === null || gate.reusedFrom === undefined
+      ? 'reused'
+      : `reused from ${String(gate.reusedFrom.runId)} at ${shortSha(gate.reusedFrom.headSha)}`
+  },
   skipped: (gate) => gate.skipReason ?? gate.state,
   failed: failedGateReason,
   'not-selected': () => 'not selected',

@@ -272,6 +272,40 @@ test('host lanes compose one row per role and refuse a missing or disagreeing ho
   }
 })
 
+test('a floor host row reused from the latest lanes carries its provenance annotation', () => {
+  const fixture = fixtureRepo()
+  try {
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    const HOST = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary })
+    const reused = (gateId) => ({ runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId })
+    lanes.set('e2e', { ...lanes.get('e2e'), host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('host-smoke', { ...lanes.get('e2e'), gateId: 'host-smoke', host: HOST('latest', 'b'.repeat(64)) })
+    lanes.set('e2e-floor', { ...lanes.get('e2e'), gateId: 'e2e-floor', host: HOST('floor', 'b'.repeat(64)), reusedFrom: reused('e2e') })
+    lanes.set('host-smoke-floor', { ...lanes.get('e2e'), gateId: 'host-smoke-floor', host: HOST('floor', 'b'.repeat(64)), reusedFrom: reused('host-smoke') })
+    const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
+    assert.deepEqual(report.hosts[0].reusedFrom, [reused('host-smoke'), reused('e2e')])
+    assert.equal(report.hosts[1].reusedFrom, undefined, 'the latest row ran and carries no reuse annotation')
+    assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
+
+    const partial = new Map(lanes)
+    partial.set('e2e-floor', { ...lanes.get('e2e-floor'), reusedFrom: undefined })
+    assert.throws(
+      () => composeReport({ catalog: CATALOG, lanes: partial, identity: reportIdentity(fixture) }),
+      /disagree on reuse provenance/u,
+      'one annotated floor lane and one plain lane must be refused',
+    )
+    const malformed = new Map(lanes)
+    malformed.set('e2e-floor', { ...lanes.get('e2e-floor'), reusedFrom: { runId: 'run-x' } })
+    assert.throws(
+      () => composeReport({ catalog: CATALOG, lanes: malformed, identity: reportIdentity(fixture) }),
+      /reuse provenance: reusedFrom\.headSha/u,
+      'a malformed reuse annotation must be refused',
+    )
+  } finally {
+    fixture.cleanup()
+  }
+})
+
 /**
  * Write the four matrix lanes on one run, recording the binary each role ran.
  *
