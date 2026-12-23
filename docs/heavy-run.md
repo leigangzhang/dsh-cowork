@@ -24,8 +24,9 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不写死在 workflow 中；本机 checkout 必须包含 `.git` 且 `origin` 指向仓库。visual baselines 使用该 checkout 的 `tests/visual/__screenshots__/`。
 - `heavy` 与 `scope`、`static`、`unit` 的 job summary 由 [job-summary.mjs](../scripts/ci/job-summary.mjs) 统一渲染；格式要点见 [development.md](development.md#job-summaries)。
 - `heavy-nightly` 与 `heavy` job 使用同一内联 checkout：从 `vars.HEAVY_REPO_PATH` 克隆、按 `github.sha` 从 origin 拉取并 detach，并把 `origin/main` 指向该提交（nightly 聚合用 `--base origin/main`）；该 workflow 没有 `uses:`。宿主二进制来自仓库变量 `DSH_BIN_PATH`（同时传给 `DSH_BIN_LATEST` 与 `DSH_BIN_FLOOR`）；两个变量未设置或二进制不可执行时在 checkout 后明确报错，不继续使用空路径。
+- 两种 heavy 都包含 `visual` gate；`MODES.heavy` 另含 `mutation`，`MODES.nightly` 不含 `mutation`，改为 `typescript-check` 与 floor 宿主通道（清单由 [graph.mjs](../tools/gates/graph.mjs) 拥有）。`heavy-nightly` 复用 PR heavy 的 `Prepare visual baselines` step（`id: visual_baselines`）：在 `Install Chromium` 之后、`Run nightly lane` 之前调用 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，从 `HEAVY_REPO_PATH` 的 `tests/visual/__screenshots__/` 把 darwin-only 基线镜像进 workspace；基线缺失会直接失败，并由工单列为失败步骤。
 - 发布要求：`release.yml` 通过 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 检查 tag 提交（`head_sha == RELEASE_SHA`）上最新 Heavy Nightly 成功。若该提交没有成功记录，用 `gh workflow run heavy-nightly.yml --ref <tag 或分支>` 补跑；`--ref` 只接受分支或 tag 名（不能传任意 SHA），run 的 `head_sha` 与 workflow 检出的 `$GITHUB_SHA` 都是该 ref 当前指向的提交，成功后重跑 release workflow。
-- 工单：`heavy-nightly` 的 `Prepare nightly issue`（`if: always()`）把 `job.status` 与关键 step outcomes 交给 [nightly-issue.mjs](../scripts/ci/nightly-issue.mjs)：任一步失败（含 checkout、install、aggregate）都开/更新一个 `heavy-nightly` issue 并列出失败步骤，成功时关闭；checkout 失败导致 workspace 没有脚本时从 `HEAVY_REPO_PATH` 的持久 clone 调用同一 helper。
+- 工单：`heavy-nightly` 的 `Prepare nightly issue`（`if: always()`）把 `job.status` 与关键 step outcomes 交给 [nightly-issue.mjs](../scripts/ci/nightly-issue.mjs)：任一步失败（含 checkout、install、visual baselines、aggregate）都开/更新一个 `heavy-nightly` issue 并列出失败步骤，成功时关闭；checkout 失败导致 workspace 没有脚本时从 `HEAVY_REPO_PATH` 的持久 clone 调用同一 helper。
 
 ## 3. 触发条件与信任边界
 
@@ -88,7 +89,7 @@ sequenceDiagram
 1. **Checkout merge commit**：workflow 内联 bootstrap。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用 extraheader 从真实 origin 按 SHA 拉取合并提交并 `git checkout --detach FETCH_HEAD`。这是“逻辑在脚本里”的唯一例外，因为 checkout 之前仓库脚本还不存在（支持本地 checkout 只有自己 refs、提交只存在于 origin 的 KI-88 情形）。
 2. **Prepare runner**：运行 [heavy-prepare.mjs](../scripts/ci/heavy-prepare.mjs)，要求 runner 的 `node --version` 与 `.node-version` 一致，写入 `npm_config_cache=$HOME/.cache/dsh-cowork/npm`，设置临时测试仓库默认分支为 `main`，初始化 `HEAVY_COMMANDS_FILE`。
 3. **Install dependencies**：`npm ci --prefer-offline --no-audit --no-fund` 与 `npx playwright install chromium`。
-4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run test:visual:update`。
+4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run test:visual:update`。`heavy-nightly` 在 `Install Chromium` 后、`Run nightly lane` 前运行同一个脚本，输入同样是 `LOCAL_REPO`（`HEAVY_REPO_PATH`）与 workspace 路径。
 5. **Prepare pre-run identity**：用 [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 记录运行前的 head/base/diff/porcelain。
 6. **Download unit-coverage**：下载同一运行的 `unit` job 上传的 `unit-coverage` artifact 到临时目录。
 7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/ci/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `unit-coverage` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `HEAVY_UNIT_COVERAGE_RUN_ID`；不匹配时记录原因，下一步本地补跑。

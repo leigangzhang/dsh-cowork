@@ -97,7 +97,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | 文件 | `name:` | 触发 | 职责 |
 |---|---|---|---|
 | [ci.yml](../.github/workflows/ci.yml) | CI | PR 更新或任何 label 事件；push 到 `main` | `scope`、`static`、`unit`、`heavy`、`pr-gate`；push 时只跑 `base-recheck` |
-| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合和 host 矩阵 |
+| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `visual`，`Run nightly lane` 前用 `heavy-visual-baselines.mjs` 准备 baselines）和 host 矩阵 |
 | [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | Mutation Nightly | `schedule`、`workflow_dispatch` | 每晚分片跑完整变异测试 |
 | [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
 | [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag | 校验证据与 Heavy Nightly 后发布 npm 包 |
@@ -112,7 +112,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | `scope` | Scope the change | 非 push | 运行 [classify-change.mjs](../scripts/ci/classify-change.mjs)，输出 `base_sha`、`head_sha`、`docs_only`、`core_only`、`heavy`、`heavy_run` |
 | `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`typescript-check`，docs-only 也跑 |
 | `unit` | Run unit tests with coverage | 非 docs-only | `npm run gates -- unit`，同一 job 内跑 `code-health`（`CODE_HEALTH=off` 时跳过）和 `fallow:health`，上传 `unit-coverage` |
-| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true`，且依赖的 `static`/`unit` 成功（依赖失败时自动 skipped，`pr-gate` 仍因失败 job 失败） | 在 `[self-hosted, heavy]` 上运行 heavy 聚合，上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
+| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true`，且依赖的 `static`/`unit` 成功（依赖失败时自动 skipped，`pr-gate` 仍因失败 job 失败） | 在 `[self-hosted, heavy]` 上运行 heavy 聚合（含 `visual`，`Run heavy lane` 前准备视觉 baselines），上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
 | `pr-gate` | Require all checks to pass | 非 push，且 `!cancelled()` | 运行 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)：`scope`、`static` 必须成功；`unit` 只在 docs-only 时允许 skipped；`heavy` 只在 `scope` 判定不需要时允许 skipped（`static`/`unit` 失败导致 `heavy` 被依赖跳过时，仍按 `static`/`unit` 失败判红） |
 | `base-recheck` | Invalidate stale PR verdicts | 仅 push 到 `main` | 用 `secrets.RECHECK_LABEL_TOKEN` 给每个打开的非草稿 PR 先摘再挂 `recheck` 标签 |
 

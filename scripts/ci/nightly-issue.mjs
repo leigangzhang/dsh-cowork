@@ -24,6 +24,7 @@ export const HEAVY_NIGHTLY_STEPS = Object.freeze({
   npm_cache: 'Prepare npm cache',
   install: 'Install dependencies',
   chromium: 'Install Chromium',
+  visual_baselines: 'Prepare visual baselines',
   git_defaults: 'Prepare git defaults',
   unit_coverage: 'Run unit lane',
   heavy: 'Run nightly lane',

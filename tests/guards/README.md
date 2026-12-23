@@ -33,7 +33,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
-| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, reports one labeled issue, and keeps its triggers. |
+| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, prepares visual baselines, reports one issue, and keeps triggers. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Heavy-nightly variables and final verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | The heavy runner action archive scan, validation, retry, and check modes hold. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy checkout, prepare, visual baseline, and unit-reuse scripts branch correctly and fail on missing inputs. |

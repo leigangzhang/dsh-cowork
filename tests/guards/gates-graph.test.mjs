@@ -392,6 +392,23 @@ test('MODES declares the seven aggregates and follows the mutation switch', () =
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
 })
 
+test('nightly schedules visual after browser with the same build dependency as heavy', () => {
+  function assertNightlyVisual(mode) {
+    assert.ok(mode.includes('visual'), 'nightly must schedule visual')
+    assert.ok(mode.indexOf('visual') > mode.indexOf('browser'), 'nightly places visual after browser')
+    assert.ok(mode.indexOf('visual') < mode.indexOf('layered'), 'nightly places visual before layered')
+  }
+  assertNightlyVisual(MODES.nightly)
+  assert.equal(MODES.nightly.indexOf('visual'), MODES.nightly.indexOf('browser') + 1, 'nightly places visual beside browser like heavy')
+  assert.equal(MODES.heavy.indexOf('visual'), MODES.heavy.indexOf('browser') + 1, 'heavy keeps visual beside browser')
+  assert.deepEqual(GATES.find((gate) => gate.id === 'visual').needs, ['build'], 'visual still depends on build')
+  assert.throws(
+    () => assertNightlyVisual(MODES.nightly.filter((id) => id !== 'visual')),
+    /nightly must schedule visual/u,
+    'dropping visual from nightly must turn the guard red',
+  )
+})
+
 test('the mutation switch schedules its gate in the on build and none in the off build', () => {
   const off = buildModes(false)
   const on = buildModes(true)

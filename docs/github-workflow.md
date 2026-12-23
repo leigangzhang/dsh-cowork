@@ -72,7 +72,7 @@ flowchart TD
 | 本地 | 作者从 `change-scope` 选择受影响证据并运行命令 | 本机当前改动是否通过 | PR 的 `Testing`、`Evidence`、`Not run` |
 | CI 托管检查 | [ci.yml](../.github/workflows/ci.yml) 的 `scope`、`static`、`unit`、`pr-gate` | 合并提交上的静态检查、覆盖率、code-health 与是否满足必需 job | 运行日志、job summary、`pr-gate` check |
 | 本机 heavy | [ci.yml](../.github/workflows/ci.yml) 的 `heavy` job，`[self-hosted, heavy]` | 真实宿主、浏览器、分层覆盖率和 keyless E2E | `heavy-result` artifact、日志；见 [heavy-run.md](heavy-run.md) |
-| 每晚兜底 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | `main` 上的宿主矩阵与完整变异测试 | Heavy Nightly issue、`baseline/mutation`、nightly run |
+| 每晚兜底 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)、[mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | `main` 上的 nightly 聚合（含 `visual`）、宿主矩阵与完整变异测试 | Heavy Nightly issue、`baseline/mutation`、nightly run |
 | 每晚兜底（已暂停） | [live.yml](../.github/workflows/live.yml)：live 已暂停，待重新设计 | — | — |
 | 独立审查 | 审查者在 PR 当前提交上阅读差异、测试和证据 | 代码、测试设计和证据是否足以合并 | PR review 评论；可选的本地 `review-verdict` 标记 |
 | 合并与发布 | 维护者按 ruleset 手动合并；`v*` tag 触发 [release.yml](../.github/workflows/release.yml) | 是否允许合并、是否允许发布 | merge commit、GitHub Release、npm 包、发布证据 |
@@ -282,6 +282,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 - **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；fork 永不进入。
 - **一次运行。** 内联 checkout → 复用同一合并提交的 `unit-coverage` 或本地回退 → `npm run gates -- heavy` → 上传 `heavy-result` artifact → `pr-gate` 校验 need。
 - **heavy lane 的检查。** `build`、`host-smoke`、`e2e`、`transcripts`、`browser`、`visual`、`layered`、`mutation`、`coverage-gaps`、`e2e-bash`；其中 `coverage-gaps` 与 `e2e-bash` 是观察项、不阻断。
+- **nightly lane 的检查。** `gates nightly` 同样包含 `visual`，不含 `mutation`，另跑 `typescript-check` 与 floor 宿主通道；workflow 在 `Run nightly lane` 前用 `Prepare visual baselines` 从 `HEAVY_REPO_PATH` 镜像 darwin baselines，失败步骤会进入 issue 和 summary。
 - **风险分层。** docs-only 跳过 unit 与 heavy（`heavy` label 也不改变）；core-only 没有 `heavy` label 时跳过 heavy（即使 `agent/**` 且 `HEAVY_AUTO` 开启）。
 
 触发条件的设计、信任边界、身份与 `--full-index`、action 归档缓存、宿主矩阵、排查和回滚详见 [heavy-run.md](heavy-run.md)。审查者引用 heavy 结果时要核对 head/base/current main/diff、命令退出码和日志，不能引用其他提交或其他 run 的结果。
@@ -300,7 +301,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 
 ## 7. 合并之后与发布
 
-合并到 `main` 产生一个 merge commit，来源分支自动删除；`push: main` 上的 `base-recheck` 会给其他打开的非草稿 PR 摘挂 `recheck`，使它们测试新的合并提交。合并后没有单独的 `main` 测试 workflow 兜底 PR 之外的变化；Heavy Nightly 负责每夜在 `main` 上验证宿主矩阵。
+合并到 `main` 产生一个 merge commit，来源分支自动删除；`push: main` 上的 `base-recheck` 会给其他打开的非草稿 PR 摘挂 `recheck`，使它们测试新的合并提交。合并后没有单独的 `main` 测试 workflow 兜底 PR 之外的变化；Heavy Nightly 负责每夜在 `main` 上验证 nightly 聚合（含 `visual`）与宿主矩阵。
 
 合并到 `main` 不等于发布。与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：先校验版本与发布证据，运行测试、仓库约定和发布 gate，并通过 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 要求发布 head（tag 指向的提交）上最近一次 Heavy Nightly 成功（run 的 `head_sha` 必须等于 `RELEASE_SHA`）。若该提交没有成功的 Heavy Nightly 记录，先在指向该提交的 tag 或分支上 dispatch [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)：`gh workflow run heavy-nightly.yml --ref <tag 或分支>`。`--ref` 只接受分支或 tag 名，不能直接传任意提交 SHA；run 的 `head_sha` 是该 ref 当前指向的提交，workflow 内也按 `github.sha` 检出并记录同一提交。等待该 ref 的 Heavy Nightly 成功后再重跑 release；nightly 未覆盖该提交时不要发版。发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`（`npm run evidence:record` 录制、`npm run verify:evidence` 校验 freshness、`npm run verify:release` 判定）。发布只在 tag 上发生，不随合并发生。
 

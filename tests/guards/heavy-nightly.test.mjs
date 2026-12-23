@@ -10,7 +10,7 @@ import { failedSteps, issueBody, reportDecision } from '../../scripts/ci/nightly
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
-const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'git_defaults', 'unit_coverage', 'heavy']
+const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'visual_baselines', 'git_defaults', 'unit_coverage', 'heavy']
 const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
 
 /** The lines of the heavy-nightly job block. */
@@ -173,6 +173,7 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
     assert.match(runnerVars, /^        run: node scripts\/ci\/heavy-nightly\.mjs require-vars$/m)
     assert.match(stepBlock(job, 'Prepare Node version'), /run: node scripts\/ci\/heavy-nightly\.mjs verify-node/)
     assert.match(stepBlock(job, 'Prepare npm cache'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-npm-cache/)
+    assert.match(stepBlock(job, 'Prepare visual baselines'), /run: node scripts\/ci\/heavy-visual-baselines\.mjs/)
     assert.match(stepBlock(job, 'Prepare git defaults'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-git/)
     const unit = stepBlock(job, 'Run unit lane')
     assert.match(unit, /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
@@ -202,6 +203,53 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
   assert.throws(
     () => assertScripts(workflow.replace('run: npm run gates -- nightly --base origin/main', 'run: echo skipped')),
     /gates -- nightly/u,
+  )
+})
+
+test('heavy nightly prepares visual baselines after Chromium and before the nightly lane', () => {
+  function assertVisualBaselines(source) {
+    const job = jobBlock(source)
+    const step = stepBlock(job, 'Prepare visual baselines')
+    assert.notEqual(step, '', 'workflow must contain the Prepare visual baselines step')
+    assert.match(step, /^        id: visual_baselines$/m)
+    assert.match(step, /^        run: node scripts\/ci\/heavy-visual-baselines\.mjs$/m)
+    assert.doesNotMatch(step, /^        if:/m, 'Prepare visual baselines must use the default success path')
+    assert.match(job, /# Visual baselines are darwin-only/u, 'the step explains why the untracked baselines are mirrored')
+    const names = ['Install Chromium', 'Prepare visual baselines', 'Run nightly lane']
+    const positions = names.map((name) => job.indexOf(`      - name: ${name}`))
+    assert.ok(positions.every((position) => position >= 0), 'the baseline step must sit between Chromium and the nightly lane')
+    assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]), 'visual baselines must be prepared before Run nightly lane')
+  }
+  assertVisualBaselines(workflow)
+  const step = stepBlock(workflow, 'Prepare visual baselines')
+  assert.throws(
+    () => assertVisualBaselines(workflow.replace(step, '')),
+    /Prepare visual baselines/u,
+    'removing the baseline step must turn the guard red',
+  )
+  assert.throws(
+    () => assertVisualBaselines(workflow.replace('run: node scripts/ci/heavy-visual-baselines.mjs', 'run: rsync -a "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/')),
+    /heavy-visual-baselines/u,
+    'bypassing the shared helper must turn the guard red',
+  )
+  assert.throws(
+    () => assertVisualBaselines(workflow.replace(step, step.replace('      - name: Prepare visual baselines', '      - name: Copy visual baselines'))),
+    /Prepare visual baselines/u,
+    'renaming the step outside the shared Prepare prefix must turn the guard red',
+  )
+  const movedStep = [
+    '      - name: Prepare visual baselines',
+    '        id: visual_baselines',
+    '        run: node scripts/ci/heavy-visual-baselines.mjs',
+  ].join('\n')
+  const moved = workflow.replace(step, '').replace(
+    '      - name: Prepare nightly issue\n',
+    `${movedStep}\n\n      - name: Prepare nightly issue\n`,
+  )
+  assert.throws(
+    () => assertVisualBaselines(moved),
+    /before Run nightly lane/u,
+    'moving the baseline step after the nightly lane must turn the guard red',
   )
 })
 
@@ -288,6 +336,7 @@ test('heavy nightly step names keep the shared prefixes', () => {
       'Prepare npm cache',
       'Install dependencies',
       'Install Chromium',
+      'Prepare visual baselines',
       'Prepare git defaults',
       'Run unit lane',
       'Run nightly lane',
@@ -323,6 +372,21 @@ test('the nightly issue decision names every failed step, including non-aggregat
   })
   assert.match(body, /Failed step\(s\):\n- Install dependencies \(failure\)\n- Run nightly lane \(failure\)/u)
   assert.equal(failedSteps({ checkout: { outcome: 'skipped' } }).length, 0, 'skipped steps are not failures')
+})
+
+test('the nightly issue decision names a failed visual baseline preparation', () => {
+  const steps = JSON.parse(stepOutcomes({ visual_baselines: { outcome: 'failure' } }))
+  const failures = failedSteps(steps)
+  assert.deepEqual(failures.map((failure) => [failure.id, failure.label, failure.outcome]), [
+    ['visual_baselines', 'Prepare visual baselines', 'failure'],
+  ])
+  const body = issueBody({
+    headSha: 'aabbccddeeff',
+    runUrl: 'https://github.com/owner/repo/actions/runs/1',
+    jobStatus: 'failure',
+    failures,
+  })
+  assert.match(body, /Failed step\(s\):\n- Prepare visual baselines \(failure\)/u)
 })
 
 async function fakeGhFixture() {
@@ -388,6 +452,22 @@ test('a failed nightly creates the heavy-nightly issue when none is open', async
     assert.match(calls, /Commit: aabbccddeeff/)
     assert.match(calls, /Run nightly lane \(failure\)/)
     assert.doesNotMatch(calls, /issue comment/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a visual baseline failure creates the issue with its step name', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: stepOutcomes({ visual_baselines: { outcome: 'failure' } }),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue create --title heavy-nightly: main is red/)
+    assert.match(calls, /Prepare visual baselines \(failure\)/)
   } finally {
     await fixture.cleanup()
   }

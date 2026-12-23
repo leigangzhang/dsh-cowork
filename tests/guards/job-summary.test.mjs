@@ -449,17 +449,26 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
     mode: 'nightly',
     gates: [
       { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+      { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
       { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
     ],
   }
-  const labels = { install: 'Install dependencies', heavy: 'Run nightly lane' }
+  const labels = {
+    install: 'Install dependencies',
+    visual_baselines: 'Prepare visual baselines',
+    heavy: 'Run nightly lane',
+  }
   const positive = renderHeavyNightlySummary({
     event: 'schedule',
     head,
     runId: '99',
     jobStatus: 'success',
     heavyOutcome: 'failure',
-    steps: { install: { outcome: 'success' }, heavy: { outcome: 'failure' } },
+    steps: {
+      install: { outcome: 'success' },
+      visual_baselines: { outcome: 'success' },
+      heavy: { outcome: 'failure' },
+    },
     labels,
     ledger,
   })
@@ -467,7 +476,9 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
   assert.match(positive, /^❌ failed — Run nightly lane \(failure\)$/m)
   assert.match(positive, /^- base: origin\/main$/m)
   assert.match(positive, /^\| Install dependencies \| success \|/m)
-  assert.match(positive, /<details><summary>Gates \(2\)<\/summary>/u)
+  assert.match(positive, /^\| Prepare visual baselines \| success \|/m)
+  assert.match(positive, /<details><summary>Gates \(3\)<\/summary>/u)
+  assert.match(positive, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
   assert.match(positive, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
   assert.match(positive, /^### Artifacts$/m)
 

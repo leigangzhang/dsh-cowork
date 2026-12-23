@@ -27,7 +27,7 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | [ci/heavy-nightly.mjs](ci/heavy-nightly.mjs) | Heavy Nightly runner commands. | `heavy-nightly.yml` |
 | [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Runner Node check, npm cache, git default, command ledger. | `ci.yml` job `heavy` |
 | [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses same-run unit coverage by identity or requests the unit lane. | `ci.yml` job `heavy` |
-| [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors the machine-local visual baselines into the heavy checkout. | `ci.yml` job `heavy` |
+| [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors the machine-local visual baselines into the heavy checkout. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
 | [ci/job-summary.mjs](ci/job-summary.mjs) | Shared job-summary format and 1 MiB writer. | imported by CI scripts |
 | [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue reporter. | `heavy-nightly.yml` |

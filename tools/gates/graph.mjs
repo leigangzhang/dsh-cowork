@@ -589,7 +589,9 @@ const BASE_MODES = Object.freeze({
   // The nightly backstop owns the host matrix (PLAN-V0.4 §7 E10): it runs the
   // heavy aggregate plus the floor host channels, while a PR's `heavy` boots
   // only the latest host. `record` runs the same two roles through its own
-  // aggregate so its evidence can prove both.
+  // aggregate so its evidence can prove both. `visual` sits beside `browser`
+  // just like `heavy`; both workflows prepare the local baselines before their
+  // lane, and `nightly` drops `mutation` because mutation-nightly.yml owns it.
   nightly: Object.freeze([
     'typescript-check',
     'build',
@@ -597,6 +599,7 @@ const BASE_MODES = Object.freeze({
     'e2e',
     'transcripts',
     'browser',
+    'visual',
     'layered',
     'coverage-gaps',
     'e2e-bash',

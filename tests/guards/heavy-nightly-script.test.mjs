@@ -68,12 +68,13 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
       mode: 'nightly',
       gates: [
         { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+        { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
         { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
       ],
     }))
     writeFileSync(join(gates, 'run-2.json'), JSON.stringify({ mode: 'heavy', gates: [] }))
     writeFileSync(join(gates, 'run-3.json'), '{broken')
-    assert.equal(latestNightlyLedger(dir).gates.length, 2)
+    assert.equal(latestNightlyLedger(dir).gates.length, 3)
     assert.equal(latestNightlyLedger(join(dir, 'absent')), null)
 
     const summary = join(dir, 'summary.md')
@@ -86,6 +87,7 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
       HEAVY_OUTCOME: 'failure',
       STEP_OUTCOMES: JSON.stringify({
         install: { outcome: 'success' },
+        visual_baselines: { outcome: 'success' },
         heavy: { outcome: 'failure' },
       }),
     }
@@ -96,8 +98,10 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
     assert.match(document, /^- base: origin\/main$/m)
     assert.match(document, /^- head: aaaaaaaa$/m)
     assert.match(document, /^- run: 4242$/m)
+    assert.match(document, /^\| Prepare visual baselines \| success \|/m)
     assert.match(document, /^\| Run nightly lane \| failure \|/m)
-    assert.match(document, /<details><summary>Gates \(2\)<\/summary>/u)
+    assert.match(document, /<details><summary>Gates \(3\)<\/summary>/u)
+    assert.match(document, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
     assert.match(document, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
     assert.match(document, /^### Artifacts$/m)
     assert.match(document, /^- none$/m)
@@ -114,6 +118,24 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
       cwd: dir,
     }), true)
     assert.match(readFileSync(passed, 'utf8'), /^✅ passed — all heavy nightly checks passed$/m)
+
+    const baselineFailed = join(dir, 'baseline-failed.md')
+    assert.equal(writeNightlySummary({
+      environment: {
+        ...environment,
+        GITHUB_STEP_SUMMARY: baselineFailed,
+        JOB_STATUS: 'failure',
+        HEAVY_OUTCOME: 'skipped',
+        STEP_OUTCOMES: JSON.stringify({
+          visual_baselines: { outcome: 'failure' },
+          heavy: { outcome: 'skipped' },
+        }),
+      },
+      cwd: dir,
+    }), true)
+    const failedDocument = readFileSync(baselineFailed, 'utf8')
+    assert.match(failedDocument, /^❌ failed — Prepare visual baselines \(failure\)$/m)
+    assert.match(failedDocument, /^\| Prepare visual baselines \| failure \|/m)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

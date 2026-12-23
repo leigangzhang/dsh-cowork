@@ -103,6 +103,14 @@ jobs:
         id: chromium
         run: npx playwright install chromium
 
+      # Visual baselines are darwin-only and untracked, so this fresh clone from
+      # origin cannot contain them; mirror them from the persistent host checkout
+      # before the nightly lane so the visual gate compares instead of failing on
+      # missing snapshots.
+      - name: Prepare visual baselines
+        id: visual_baselines
+        run: node scripts/ci/heavy-visual-baselines.mjs
+
       # Temporary test repositories assume a main default branch; pin it before
       # any lane creates one.
       - name: Prepare git defaults
