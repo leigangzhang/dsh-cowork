@@ -39,11 +39,12 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes one stage closeout record from gate ledgers and `session:cost`. | `npm run closeout:record` |
-| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands through a machine-wide lock file. | wraps heavy npm scripts such as `test:browser`, `test:e2e`, and `test:mutation`; referenced as a gate input by [graph.mjs](../tools/gates/graph.mjs) |
-| [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs the repository's local git hooks in the current worktree. | `npm run hooks:install` |
+| [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes a stage closeout record from gate ledgers and `session:cost`. | `npm run closeout:record` |
+| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands with a machine-wide lock. | wraps heavy npm scripts (`test:browser`, `test:e2e`, `test:mutation`); gate input in [graph.mjs](../tools/gates/graph.mjs) |
+| [dev/heavy-runner-action-cache.mjs](dev/heavy-runner-action-cache.mjs) | Prefills/checks the heavy runner's action archive cache. | manual runner maintenance; `--check` |
+| [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs local git hooks in the current worktree. | `npm run hooks:install` |
 | [dev/plugin-profile.sh](dev/plugin-profile.sh) | Manages the local plugin profile: status, install, uninstall, hot | `npm run plugin:status`, `plugin:install`, `plugin:uninstall`, `plugin:hot` |
-| [dev/session-cost.mjs](dev/session-cost.mjs) | Reports token, step, and context pressure for a team or session list. | `npm run session:cost`; imported by [closeout-verify.mjs](../tools/closeout-verify.mjs) and [closeout-record.mjs](dev/closeout-record.mjs) |
+| [dev/session-cost.mjs](dev/session-cost.mjs) | Reports token, step, and context pressure for teams/sessions. | `npm run session:cost`; imported by [closeout-verify.mjs](../tools/closeout-verify.mjs) and [closeout-record.mjs](dev/closeout-record.mjs) |
 
 ## Evidence lanes
 

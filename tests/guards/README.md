@@ -34,6 +34,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, reports one labeled issue, and keeps its triggers. |
+| [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | The heavy runner action archive scan, validation, retry, and check modes hold. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy checkout, prepare, visual baseline, and unit-reuse scripts branch correctly and fail on missing inputs. |
 | [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | The CI heavy job runs same-repo only, uses the helper scripts, reuses unit coverage by identity, and writes only its result artifact. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
