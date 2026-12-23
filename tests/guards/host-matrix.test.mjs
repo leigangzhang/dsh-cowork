@@ -392,6 +392,8 @@ async function runFloorScenario(fixture, {
   includeLatest = true,
   latestLaneVersion = '0.2.1-rc.2',
   commandsFile = null,
+  floorTimeoutMs = null,
+  trailingFailure = false,
 } = {}) {
   const time = '2026-01-01T00:00:00.000Z'
   const marker = join(fixture.cwd, '.dsh-cowork', 'floor-ran.txt')
@@ -424,9 +426,11 @@ async function runFloorScenario(fixture, {
     after: ['host-smoke'],
     testGate: true,
     args: ['-e', floorScript],
+    ...(floorTimeoutMs === null ? {} : { timeoutMs: floorTimeoutMs }),
   })
-  const gates = [runnerGate('build'), latestGate, floorGate]
-  const selected = includeLatest ? gates.map((entry) => entry.id) : ['build', 'host-smoke-floor']
+  const boomGate = runnerGate('boom', { after: ['host-smoke-floor'], args: ['-e', 'process.exit(1)'] })
+  const gates = [runnerGate('build'), latestGate, floorGate, ...(trailingFailure ? [boomGate] : [])]
+  const selected = includeLatest ? gates.map((entry) => entry.id) : ['build', 'host-smoke-floor', ...(trailingFailure ? ['boom'] : [])]
   const graph = {
     gates,
     modes: { [mode]: selected },
@@ -534,5 +538,25 @@ test('a failed or absent latest gate lets the floor gate run normally and never 
     assert.match(readFileSync(marker, 'utf8'), /^ran$/mu)
   } finally {
     absentFixture.cleanup()
+  }
+})
+
+test('a reused floor gate arms no timeout timer and stays reused under fail-fast', async () => {
+  const fixture = floorRunFixture('reuse-failfast')
+  try {
+    const { result, marker } = await runFloorScenario(fixture, {
+      runId: 'run-floor-reuse-failfast',
+      floorTimeoutMs: 1,
+      trailingFailure: true,
+    })
+    assert.equal(result.exitCode, 1)
+    const floor = result.ledger.gates.find((entry) => entry.id === 'host-smoke-floor')
+    assert.equal(floor.state, 'reused')
+    assert.equal(floor.skipReason, 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke')
+    assert.equal(floor.durationMs, 0)
+    assert.equal(result.ledger.gates.find((entry) => entry.id === 'boom').state, 'failed')
+    assert.equal(existsSync(marker), false, 'the reused floor gate must not execute or time out')
+  } finally {
+    fixture.cleanup()
   }
 })

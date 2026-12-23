@@ -38,7 +38,7 @@ import { parseArgs } from 'node:util'
 import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
 import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
 import { faultById } from '../../tests/e2e/support/faults.mjs'
-import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, startDshHost } from './dsh-host-session.mjs'
+import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
@@ -1230,8 +1230,9 @@ function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
   })
 }
 
-async function main() {
-  const { values } = parseArgs({
+/** Parse the E2E lane CLI flags. */
+function parseE2eOptions() {
+  return parseArgs({
     options: {
       scenario: { type: 'string', multiple: true },
       mode: { type: 'string', default: 'keyless' },
@@ -1243,7 +1244,18 @@ async function main() {
       help: { type: 'boolean', default: false },
     },
     strict: true,
-  })
+  }).values
+}
+
+/** Stop the started host, live budget proxy, and scripted model. */
+async function stopE2eResources({ host, model, budget = null }) {
+  if (host !== null) await host.stop()
+  await closeLiveBudget(budget)
+  if (model !== null) await model.close()
+}
+
+async function main() {
+  const values = parseE2eOptions()
   if (values.help) {
     console.log('usage: node scripts/evidence/e2e.mjs [--mode keyless|live|bash] [--scenario <id>]... [--fault <id>] [--out <path>] [--keep] [--list] [--allow-untested-host]')
     return
@@ -1280,6 +1292,7 @@ async function main() {
   let artifact = null
   let runDir = null
   const budget = await openLiveBudget(live)
+  const uninstall = installSignalCleanup(() => stopE2eResources({ host, model, budget }))
 
   try {
     model = hasLive ? liveModelStub() : await startScriptedModel()
@@ -1323,9 +1336,8 @@ async function main() {
       if (outcome.timedOut) break
     }
   } finally {
-    if (host !== null) await host.stop()
-    await closeLiveBudget(budget)
-    if (model !== null) await model.close()
+    uninstall()
+    await stopE2eResources({ host, model, budget })
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

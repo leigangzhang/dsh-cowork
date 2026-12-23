@@ -32,7 +32,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { startDshHost } from './dsh-host-session.mjs'
+import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 import {
   dismissFirstRun,
@@ -981,6 +981,7 @@ async function capture({ phase, interfaces, outArg, outDir }) {
   let model
   let host
   let browser
+  const uninstall = installSignalCleanup(() => closeLane({ browser, host, model }))
   try {
     const started = await startScriptedHost()
     model = started.model
@@ -993,6 +994,7 @@ async function capture({ phase, interfaces, outArg, outDir }) {
     await reportFailure(state, error)
     throw error
   } finally {
+    uninstall()
     await closeLane({ browser, host, model })
   }
 }

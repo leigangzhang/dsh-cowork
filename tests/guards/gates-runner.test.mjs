@@ -306,7 +306,7 @@ setTimeout(() => process.exit(0), 60000)
     gate('boom', { args: ['-e', 'setTimeout(() => process.exit(1), 300)'] }),
     gate('never', { needs: ['boom'] }),
   ], { quick: ['slow', 'boom', 'never'] })
-  const result = await run(graph, 'quick', { max: 3, failFast: true, killGraceMs: 100, env: cleanEnv({ FIXTURE_PID_FILE: pidFile }) })
+  const result = await run(graph, 'quick', { max: 3, failFast: true, timeoutKillGraceMs: 100, env: cleanEnv({ FIXTURE_PID_FILE: pidFile }) })
   assert.equal(result.exitCode, 1)
   assert.equal(result.ledger.summary.verdict, 'failed')
   assert.equal(states(result.ledger).boom, 'failed')
@@ -328,7 +328,7 @@ setTimeout(() => process.exit(0), 60000)
     gate('stubborn', { args: [await fixture('stubborn.mjs', stubborn)] }),
     gate('boom', { args: ['-e', 'setTimeout(() => process.exit(1), 80)'] }),
   ], { quick: ['stubborn', 'boom'] })
-  const result = await run(graph, 'quick', { max: 2, failFast: true, killGraceMs: 120 })
+  const result = await run(graph, 'quick', { max: 2, failFast: true, timeoutKillGraceMs: 120 })
   assert.equal(states(result.ledger).stubborn, 'skipped')
   assert.equal(result.ledger.gates.find((entry) => entry.id === 'stubborn').skipReason, 'fail-fast')
 })
@@ -943,7 +943,7 @@ setInterval(() => {}, 1000)
   const result = await run(graph, 'quick', {
     max: 2,
     failFast: true,
-    killGraceMs: 120,
+    timeoutKillGraceMs: 120,
     env: cleanEnv(),
     log: (line) => logs.push(line),
   })

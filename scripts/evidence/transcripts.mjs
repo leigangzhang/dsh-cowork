@@ -60,7 +60,7 @@ import {
   transcriptTextProblems,
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
-import { startDshHost } from './dsh-host-session.mjs'
+import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
 import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -101,6 +101,10 @@ async function captureLive(options = {}) {
   const fixture = await createDefaultFixture(runRoot)
   let host = null
   const model = await startScriptedModel()
+  const uninstall = installSignalCleanup(async () => {
+    if (host !== null) await host.stop()
+    await model.close()
+  })
   try {
     host = await startDshHost({
       patchRepoPath: fixture.path,
@@ -137,6 +141,7 @@ async function captureLive(options = {}) {
     }
     return { presets, dshVersion: dshVersion(), pluginVersion: host.packageJson.version }
   } finally {
+    uninstall()
     if (host !== null) await host.stop()
     await model.close()
     rmSync(runRoot, { recursive: true, force: true })

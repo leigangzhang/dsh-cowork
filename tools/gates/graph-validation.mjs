@@ -70,6 +70,7 @@ function gateProblems(gate, index, ctx) {
     ...gateReleaseLaneProblem(gate, label, ctx),
     ...gatePrepareProblem(gate, label),
     ...gateHostRoleProblem(gate, label),
+    ...gateTimeoutProblem(gate, label),
   ]
 }
 
@@ -215,6 +216,16 @@ function gateHostRoleProblem(gate, label) {
     problems.push(`${label} hostRole ${gate.hostRole} must be exported as DSH_HOST_ROLE in env`)
   }
   return problems
+}
+
+/** The `timeoutMs` problem, when a gate declares an invalid bound. */
+function gateTimeoutProblem(gate, label) {
+  const timeoutMs = gate.timeoutMs ?? null
+  if (timeoutMs === null) return []
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    return [`${label} timeoutMs must be a positive integer or null`]
+  }
+  return []
 }
 
 /**

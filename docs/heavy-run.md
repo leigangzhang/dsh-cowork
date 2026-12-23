@@ -214,6 +214,36 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 - `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha。
 - macbook 首次 `npm ci` 冷装慢时，先从 mac-mini `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/` 预热。
 
+### 10.1 gate 超时与进程清理
+
+heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中声明 `timeoutMs`，按历史 heavy 账本耗时的约 3–5 倍核定，避免单个挂起进程占住唯一的 runner：`typescript-check` 90s（不在 heavy 账本中，按 static/本地实测约 4–5s 并给冷启动留余量保守估算）、`unit-coverage` 240s（本地 unit 通道实测约 75–113s，为冷启动与负载留余量）、`build` 60s（heavy 账本约 7s）、`host-smoke`/`host-smoke-floor` 120s（历史 24s）、`e2e`/`e2e-floor` 240s（历史 66s）、`transcripts` 90s（历史 23s）、`browser` 480s（历史 106–112s）、`visual` 90s（heavy 账本 21s）、`layered` 45s（heavy 账本 0.35s）、`coverage-gaps` 45s（heavy 账本 0.34s）、`e2e-bash` 90s（heavy 账本约 4s）、`mutation` 1200s（引擎自带 15 分钟 deadline，另留 5 分钟收尾）。heavy 模式各 gate 的 `timeoutMs` 合计 2460s，加上每个 gate 的清理宽限与兜底仍小于 heavy job 的 60 分钟减去前后步骤预留的 10 分钟（3000s）；nightly 模式各 gate 的 timeoutMs 加上清理宽限与兜底也小于 heavy-nightly job 的 240 分钟减去 60 分钟预留（10800s）。[gates-graph.test.mjs](../tests/guards/gates-graph.test.mjs) 同时断言任一 heavy/nightly gate 的 `timeoutMs` 加清理宽限与兜底小于对应预算，heavy/nightly 合计也小于预算，且两个模式都没有 `timeoutMs: null` 的 gate。注意「2460s 加清理时间小于 3000s」的断言默认所有 heavy gate 都串行跑满超时；它没有把 setup/install 和 unit 补跑算进求和，这些前序工作依赖 60 分钟 job timeout 减去 10 分钟预留后的剩余余额。
+
+其余 gate（`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`code-health`、`live`、`budget`、`negative`、`reproduce`、`release-build`、`compose`、`verify`）的 `timeoutMs` 为 `null`，在 CI 由所在 job 的超时兜底；本地 `pr`/`record` 模式没有 job 超时，这些 gate 不受 runner 超时限制。
+
+超时与中断后的行为：
+
+- runner 向该 gate 的整个进程组发送 `SIGTERM`，等待 `timeoutKillGraceMs`（默认即统一清理宽限 `CLEANUP_KILL_GRACE_MS`＝20s，严格大于宿主清理链，见下条）；进程组已经空了就提前返回，不再固定等满宽限。宽限后若进程组仍存活才发送 `SIGKILL`，再用 `processGroupAlive` 而不是 leader 的 `exitCode`/`signalCode` 判断，覆盖 leader 先退出但同组孙进程仍存活的情况。
+- 超时的 gate 账本状态记为 `failed`，`skipReason` 为 `timeout after <ms>ms`，命令记录保留 `signal`（若进程以信号退出）和缓存输出，失败 footer 也会打印 `timeout after <ms>ms; signal …`；超时的 gate 不进入重试路径。
+- 超时和 fail-fast 共用同一套终止路径与清理宽限：被中断的 gate 在升级后同样以 `exit` 事件或已空的进程组确定退出结果，设 `TIMEOUT_EXIT_FALLBACK_MS`（默认 2s）兜底；到点主动 destroy 该 gate 的 `stdout`/`stderr`，以 `skipped`/`fail-fast`（runner 收到信号时为 `signal`）结束，已缓存输出仍保留。即使 detach 的孙进程继承了管道且 `close` 一直不来，runner 也不会永久挂住。失败 gate 自己的进程组也会在 fail-fast 时被清理。
+- runner 自身监听 `SIGINT`/`SIGTERM`：收到信号时不再启动新 gate；如果正在等待机器锁，就终止正在等待的 `heavy-lock` 子进程并唤醒主循环；如果锁已经拿到，则在 `finally` 里释放。随后终止 `ctx.running` 里每一个 gate 进程组，等待这些终止完成并释放机器锁后才退出，避免 job 被取消时留下宿主或浏览器进程。信号 handler 保留到 `finally` 全部结束（终止完成且锁已释放）之后才卸载；清理期间再收到信号只打印一行 `SIGNAL …: cleanup already in progress`，不会让 runner 被默认信号处理直接杀掉。外层 `heavy-lock -- npm run gates` 场景下，外层 wrapper 持有锁并给子进程设置 `DSH_HEAVY_LOCK_HELD=1`，内层 runner 不申请也不释放锁；runner 收到信号终止自己的 gate 进程组并退出后，外层 wrapper 在自身 `finally` 中释放锁文件。
+- 宽限时间与清理链对齐：宿主进程在独立进程组（`detached: true`），runner 发给 gate 进程组的信号到不了它，只能靠 gate 脚本的 `installSignalCleanup` 清理——先执行 lane 自己的清理回调并并行关闭浏览器（`browser.close`）、宿主（`host.stop`）、plan 宿主（`planHost.stop`）与模型（`model.close`，`Promise.all`），再执行 `terminateActiveHostChildren()`；`stopChild` 先 `SIGTERM`，最多等 `SHUTDOWN_TIMEOUT_MS` 5s，再 `SIGKILL`；`CLEANUP_FORCE_EXIT_MS` 10s 的强制退出计时器在收到信号时启动，与上述清理并行计时，到点无论清理是否结束都退出。`installSignalCleanup` 的清理回调抛错只记录错误，之后仍会执行 `terminateActiveHostChildren()`，并在强制退出计时器之内等它完成。`SHUTDOWN_TIMEOUT_MS` 与 `CLEANUP_FORCE_EXIT_MS` 由 [dsh-host-session.mjs](../scripts/evidence/dsh-host-session.mjs) 导出，[runner.mjs](../tools/gates/runner.mjs) 的 `CLEANUP_KILL_GRACE_MS` 取两者之和再加 5s 余量（默认 20s）；宽限若只有 6s，脚本会先被 SIGKILL，宿主进程组反而留下。
+- `browser-panel` 的 `browser.close()` 失败时，先从 Browser 句柄或 Playwright 内部结构取 Chromium pid，并按进程组发送 `SIGKILL` 强制终止；失败原因与强制终止结果都会写入输出。强制终止成功时 lane 结果维持原样，只打印 `WARN browser-panel cleanup`；取不到 pid 或强制终止失败时把 `process.exitCode` 置为非 0。其它资源清理错误只打印 warning，不改变已有退出码。`browser-panel` 启动的宿主进程使用独立进程组（`detached: true`）；任何失败、异常、`SIGINT`/`SIGTERM` 都会按上述清理链关闭 Chromium、对每个宿主进程组发 `SIGTERM`、超时后 `SIGKILL`，再以非 0 退出。`heavy-lock.mjs` 包装的子进程仍在 gate 进程组内，信号不会被拦截，外层锁由对应持锁者的 `finally` 释放，锁文件不会残留。
+- 同版本 floor 复用在 gate 启动前完成：被复用的 floor gate 不启动子进程，也不启动 `timeoutMs` 计时，在 ledger 中直接记为 `reused`；它不在 `ctx.running` 中，fail-fast 或 runner 信号不会把它改成 `skipped`，只有实际运行的 gate 会被中断或超时。
+- 该失败按普通 blocking/observational 失败处理：`failFast` 开启时其余运行中 gate 走同一个终止路径、未开始的 gate 标记 `skipped (fail-fast)`；`failFast` 关闭或 gate 是 `allowFailure` 时后续 gate 继续运行。无论哪种路径，runner 都会继续收尾、写 ledger 与 job summary（含 `--commands-file` 的 `exitCode=1` 行），并在调度循环结束时释放机器锁。
+
+如果 CI 取消或超时后仍怀疑有残留进程，只查询 PID 与可执行名，**不要打印完整命令行**（`ps -ef`、`pgrep -fl` 或读取锁文件的 command 字段都包含完整命令行）：
+
+```sh
+pgrep -f 'cowork-browser'          # 只输出 PID
+pgrep -f 'playwright|chromium'     # 只输出 PID
+ps -o pid=,pgid=,comm= -p <pid>    # 核对可执行名与进程组
+kill -TERM -- -<pgid>              # 向整个进程组发 SIGTERM
+# 等待几秒仍存活时再对同一 pgid 发 SIGKILL；确认 comm 后再执行
+kill -KILL -- -<pgid>
+```
+
+机器锁 `/tmp/dsh-cowork-heavy.lock` 若其 holder pid 已不存在会被下一次 `heavy-lock.mjs` 自动回收；不要用 `cat` 打印整个锁文件。只有确认 pid 对应本仓库的宿主的可执行名后才整组清理。
+
 ## 11. 回滚
 
 heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不需要改 ruleset：
@@ -233,6 +263,7 @@ heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不�
 - **把 visual baselines 放进 git**：baselines 是机器本地数据，缺失时在 `HEAVY_REPO_PATH` 执行 `npm run test:visual:update`。
 - **在默认分支还没有 workflow 改动时期待 PR 触发**：workflow 文件以 PR 合并提交/默认分支上的版本运行；合并前先在分支上验证 guard 和脚本。
 - **重放 action 下载失败**：先看 `Set up job` 是否只有 `Download action repository ...` 后出现 `HttpClient.Timeout`；按 §6 检查变量名、目录布局和缓存命中，不要把超时当作测试失败，也不要跳过 heavy。
+- **gate 超时后留下宿主或浏览器进程**：先读 ledger/summary 中的 `timeout after <ms>ms`、`signal` 与机器锁状态，再按 §10.1 只查 PID 与可执行名并整组清理；确认 `browser-panel` 的失败/信号路径已关闭它自己启动的浏览器和 detached 宿主进程组，不要把残留进程当成测试本身偶发失败。
 - **在 self-hosted job 里给 PR 代码写权限**：heavy 只读且不做 PR 评论/状态；需要发布状态时先重新设计信任边界，不要直接加 `pull-requests: write` 或 fork 入口。
 
 ## 13. 事实来源
