@@ -86,7 +86,7 @@ npm run test:host-smoke    # 临时 DSH profile 启动检查，需要 dsh
 npm run test:e2e           # keyless E2E，需要 dsh
 ```
 
-`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 是观测 lane，需要 `DEEPSEEK_API_KEY`，不作为发布证据。
+`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 需要 `DEEPSEEK_API_KEY` 等提供方配置；它写入 `release.json` 的 `live` 段，是 `evidence-compose` 的 `REQUIRED_LANES` 与 `verify:release` 的 blocking lane，不是仅观测 lane。
 
 ## GitHub Actions 与 CI
 
