@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { fallowGateProblems, pinnedFallowVersion } from '../../scripts/ci/fallow-gate.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const base = 'a'.repeat(40)
@@ -161,12 +162,12 @@ test('fallow gate CLI blocks an error finding and reports a tool-declared exempt
     })))
 
     const args = ['scripts/ci/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
-    const ok = spawnSync(process.execPath, [...args, '--audit', passing], { cwd: root, encoding: 'utf8' })
+    const ok = spawnSync(process.execPath, [...args, '--audit', passing], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(ok.status, 0, ok.stderr)
     assert.match(ok.stdout, /1 introduced complexity findings \(1 tool-declared warnings\)/)
     assert.match(ok.stdout, /0 worsened/)
 
-    const blocked = spawnSync(process.execPath, [...args, '--audit', failing], { cwd: root, encoding: 'utf8' })
+    const blocked = spawnSync(process.execPath, [...args, '--audit', failing], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(blocked.status, 1)
     assert.match(blocked.stderr, /introduced complexity finding src\/a\.ts:1 a has effective severity error/)
     assert.match(blocked.stderr, /introduced complexity finding src\/a\.ts:2 b has effective severity error/)
@@ -207,21 +208,21 @@ test('fallow gate proves the audit consumed a non-empty Istanbul input', () => {
     })))
     const args = ['scripts/ci/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
 
-    const ok = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', coverage], { cwd: root, encoding: 'utf8' })
+    const ok = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', coverage], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(ok.status, 0, ok.stderr)
     assert.match(ok.stdout, /with 1 measured coverage files/)
 
-    const fallback = spawnSync(process.execPath, [...args, '--audit', estimated, '--coverage-input', coverage], { cwd: root, encoding: 'utf8' })
+    const fallback = spawnSync(process.execPath, [...args, '--audit', estimated, '--coverage-input', coverage], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(fallback.status, 1)
     assert.match(fallback.stderr, /istanbul_files_matched is undefined/)
 
     const empty = join(project, 'empty.json')
     writeFileSync(empty, '{}')
-    const noEntries = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', empty], { cwd: root, encoding: 'utf8' })
+    const noEntries = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', empty], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(noEntries.status, 1)
     assert.match(noEntries.stderr, /has no file entries/)
 
-    const missing = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', join(project, 'missing.json')], { cwd: root, encoding: 'utf8' })
+    const missing = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', join(project, 'missing.json')], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(missing.status, 1)
     assert.match(missing.stderr, /coverage input is unreadable/)
   } finally {

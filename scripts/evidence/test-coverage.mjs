@@ -41,6 +41,7 @@ import { gitState } from './git-state.mjs'
 import { filesIn } from './file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
 import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../ci/job-summary.mjs'
+import { LANE_ENV_PREFIX } from './lane-environment.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -78,14 +79,16 @@ const DEFAULT_MAX_JOBS = 6
  * child runner must start fresh instead of inheriting the parent's
  * `NODE_TEST_*` context. A parent coverage run's `NODE_V8_COVERAGE` must not
  * receive the child's raw files either; the child writes its own LCOV report.
+ * Every `DSH_*` lane switch is stripped at this boundary too: the nightly lane
+ * exports strictness and summary ownership for its host channels, and a unit
+ * test must enable one of those behaviors explicitly.
  */
 export function childTestEnvironment(environment = process.env) {
   return Object.fromEntries(Object.entries(environment).filter(
     ([key]) => !key.startsWith('NODE_TEST_')
       && key !== 'NODE_V8_COVERAGE'
       && key !== 'GITHUB_STEP_SUMMARY'
-      && key !== 'DSH_SUMMARY_DIR'
-      && key !== 'DSH_JOB_SUMMARY_EXTERNAL',
+      && !key.startsWith(LANE_ENV_PREFIX),
   ))
 }
 

@@ -24,6 +24,7 @@ import {
   writeSummaryFragment,
 } from '../../scripts/ci/job-summary.mjs'
 import { requireJobs } from '../../scripts/ci/require-jobs.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 const base = 'a'.repeat(40)
 const head = 'b'.repeat(40)
@@ -347,14 +348,13 @@ test('the unit summary accepts an outer title/artifacts and the CLI aggregates f
     }, { environment: { DSH_SUMMARY_DIR: fragmentDir } })
     const result = spawnSync(process.execPath, ['scripts/ci/job-summary.mjs', 'write-unit'], {
       cwd: join(import.meta.dirname, '..', '..'),
-      env: {
-        ...process.env,
+      env: withoutLaneEnvironment(process.env, {
         DSH_SUMMARY_DIR: fragmentDir,
         GITHUB_STEP_SUMMARY: summaryPath,
         GITHUB_EVENT_NAME: 'pull_request',
         BASE_SHA: 'a'.repeat(40),
         HEAD_SHA: 'b'.repeat(40),
-      },
+      }),
       encoding: 'utf8',
     })
     assert.equal(result.status, 0, result.stderr)
@@ -424,8 +424,7 @@ test('the unit summary CLI writes a failed summary when a step failed before any
   try {
     const result = spawnSync(process.execPath, ['scripts/ci/job-summary.mjs', 'write-unit'], {
       cwd: join(import.meta.dirname, '..', '..'),
-      env: {
-        ...process.env,
+      env: withoutLaneEnvironment(process.env, {
         DSH_SUMMARY_DIR: fragmentDir,
         GITHUB_STEP_SUMMARY: summaryPath,
         GITHUB_EVENT_NAME: 'pull_request',
@@ -433,7 +432,7 @@ test('the unit summary CLI writes a failed summary when a step failed before any
         HEAD_SHA: head,
         UNIT_LANE_OUTCOME: 'failure',
         CODE_HEALTH_OUTCOME: 'skipped',
-      },
+      }),
       encoding: 'utf8',
     })
     assert.equal(result.status, 0, result.stderr)

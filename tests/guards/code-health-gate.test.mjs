@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { GATES, MODES } from '../../tools/gates/graph.mjs'
 import { resolveAuditInvocation } from '../../scripts/ci/fallow-audit.mjs'
 import { formatHealthLog, resolveHealthInvocation, runFallowHealth } from '../../scripts/ci/fallow-health.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * The `code-health` lane and its two consumers.
@@ -83,8 +84,12 @@ function measuredAudit({ findings = [], introduced = 0, worsened = 0 } = {}) {
   })
 }
 
+function childEnv(extra = {}) {
+  return withoutLaneEnvironment(process.env, extra)
+}
+
 function run(script, args) {
-  return spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8' })
+  return spawnSync(process.execPath, [script, ...args], { cwd: root, env: childEnv(), encoding: 'utf8' })
 }
 
 test('the gate graph schedules code-health as a blocking lane in quick, pr, and record', () => {
@@ -370,7 +375,7 @@ test('the fallow health CLI wrapper fails when fallow fails', () => {
         cwd: root,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, GITHUB_STEP_SUMMARY: summaryPath },
+        env: childEnv({ GITHUB_STEP_SUMMARY: summaryPath }),
       },
     )
     assert.equal(result.status, 1, result.stderr)
@@ -403,12 +408,11 @@ test('fallow-gate writes a unified unit-job summary for pass and fail verdicts',
       introduced: 2,
       worsened: 1,
     })))
-    const env = {
-      ...process.env,
+    const env = childEnv({
       GITHUB_EVENT_NAME: 'pull_request',
       BASE_SHA: base,
       HEAD_SHA: head,
-    }
+    })
     const ok = spawnSync(process.execPath, [
       'scripts/ci/fallow-gate.mjs', '--audit', passing,
       '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head,
@@ -488,14 +492,13 @@ test('code-health writes degraded and exception fragments for the unit summary a
   const report = localFixture(measuredAudit())
   const dir = mkdtempSync(join(tmpdir(), 'cowork-code-health-fragment-'))
   try {
-    const env = {
-      ...process.env,
+    const env = childEnv({
       DSH_SUMMARY_DIR: join(dir, 'fragments'),
       GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
       GITHUB_EVENT_NAME: 'pull_request',
       BASE_SHA: base,
       HEAD_SHA: head,
-    }
+    })
     const degraded = spawnSync(process.execPath, [
       'tools/gates/cli.mjs', 'code-health',
       '--audit', report.auditPath,

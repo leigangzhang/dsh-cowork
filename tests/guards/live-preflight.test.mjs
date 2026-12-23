@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * The live lane's strict preflight.
@@ -26,13 +27,12 @@ function runLive(overrides) {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,
-    env: {
-      ...process.env,
+    env: withoutLaneEnvironment(process.env, {
       DEEPSEEK_API_KEY: '',
       DEEPSEEK_MODE: '',
       DEEPSEEK_MODE_LEVEL: '',
       ...overrides,
-    },
+    }),
   })
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` }
 }
