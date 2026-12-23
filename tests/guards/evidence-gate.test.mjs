@@ -74,8 +74,8 @@ const REPORT = {
   pluginVersion: '1.0.0',
   dshVersion: '1.0.0',
   hosts: [
-    { role: 'floor', version: '1.0.0', binarySha256: 'f'.repeat(64), gates: ['test-host-smoke-floor', 'test-e2e-floor'] },
-    { role: 'latest', version: '1.0.0', binarySha256: 'e'.repeat(64), gates: ['test-host-smoke', 'test-e2e'] },
+    { role: 'floor', version: '1.0.0', binarySha256: 'f'.repeat(64), gates: ['host-smoke-floor', 'e2e-floor'] },
+    { role: 'latest', version: '1.0.0', binarySha256: 'e'.repeat(64), gates: ['host-smoke', 'e2e'] },
   ],
   nodeVersion: 'v22.0.0',
   commands: [{ command: 'npm test', exitCode: 0, startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z' }],
@@ -250,7 +250,7 @@ test('freshness rejects a moved tree, a changed catalog, and a changed artifact'
 
 
 /** A release report whose single command is reused from `headSha` at `gateId`. */
-function reusedReport({ headSha, gateId = 'test-e2e', reusedFrom } = {}) {
+function reusedReport({ headSha, gateId = 'e2e', reusedFrom } = {}) {
   return {
     ...structuredClone(REPORT),
     commands: [{
@@ -264,7 +264,7 @@ function reusedReport({ headSha, gateId = 'test-e2e', reusedFrom } = {}) {
 }
 
 /** One reuse-freshness evaluation with injectable git facts. */
-function reuseProblems({ report, gateInputs = new Map([['test-e2e', ['tests/e2e/**']]]), headSha = 'f'.repeat(40), ancestor = true, changed = [] }) {
+function reuseProblems({ report, gateInputs = new Map([['e2e', ['tests/e2e/**']]]), headSha = 'f'.repeat(40), ancestor = true, changed = [] }) {
   return reuseFreshnessProblems({
     report,
     gateInputs,
@@ -296,7 +296,7 @@ test('reuse freshness accepts a current record and rejects every stale one', () 
     changed: ['src/app/apply.ts', 'tests/e2e/scenarios/x.mjs'],
   })
   assert.equal(stale.length, 1)
-  assert.match(stale[0], /gate test-e2e/u)
+  assert.match(stale[0], /gate e2e/u)
   assert.match(stale[0], /HEAD e{40}/u)
   assert.match(stale[0], /current HEAD f{40}/u)
   assert.match(stale[0], /tests\/e2e\/scenarios\/x\.mjs/u)
@@ -309,18 +309,18 @@ test('reuse freshness accepts a current record and rejects every stale one', () 
   const unknown = reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40), gateId: 'ghost' }) })
   assert.match(unknown[0], /does not declare that gate/u)
 
-  const noInputs = reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40) }), gateInputs: new Map([['test-e2e', []]]) })
+  const noInputs = reuseProblems({ report: reusedReport({ headSha: 'e'.repeat(40) }), gateInputs: new Map([['e2e', []]]) })
   assert.match(noInputs[0], /declares no inputs/u)
 
-  const malformed = reuseProblems({ report: reusedReport({ reusedFrom: { runId: 'run-x', gateId: 'test-e2e' } }) })
+  const malformed = reuseProblems({ report: reusedReport({ reusedFrom: { runId: 'run-x', gateId: 'e2e' } }) })
   assert.match(malformed[0], /reusedFrom\.headSha must be a full commit SHA/u)
 })
 
 test('structure rejects a malformed reuse record before freshness runs', () => {
   const report = reusedReport({ headSha: 'e'.repeat(40) })
-  report.commands[0].reusedFrom = { runId: 'run-x', gateId: 'test-e2e' }
+  report.commands[0].reusedFrom = { runId: 'run-x', gateId: 'e2e' }
   assert.ok(structureProblems((value) => { value.commands = report.commands }).some((problem) => problem.includes('commands[0].reusedFrom.headSha')))
-  const missingRun = reusedReport({ reusedFrom: { headSha: 'e'.repeat(40), gateId: 'test-e2e' } })
+  const missingRun = reusedReport({ reusedFrom: { headSha: 'e'.repeat(40), gateId: 'e2e' } })
   assert.ok(structureProblems((value) => { value.commands = missingRun.commands }).some((problem) => problem.includes('commands[0].reusedFrom.runId')))
 })
 
@@ -345,7 +345,7 @@ test('a real changed path inside the reuse inputs marks that channel stale', asy
     const report = reusedReport({ headSha: originHead })
     const problems = reuseFreshnessProblems({
       report,
-      gateInputs: new Map([['test-e2e', ['tests/e2e/**']]]),
+      gateInputs: new Map([['e2e', ['tests/e2e/**']]]),
       headSha: head,
       isAncestor: (prior) => {
         try {
@@ -379,7 +379,7 @@ test('committing the evidence file keeps the reused channels current', async () 
     const git = (args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim()
     const evaluate = (head) => reuseFreshnessProblems({
       report: reusedReport({ headSha: originHead }),
-      gateInputs: new Map([['test-e2e', ['tests/**']]]),
+      gateInputs: new Map([['e2e', ['tests/**']]]),
       headSha: head,
       isAncestor: () => true,
       changedPathsBetween: (prior) => git(['diff', '--name-only', '--no-renames', `${prior}..${head}`]).split('\n').filter(Boolean),

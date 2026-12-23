@@ -98,8 +98,8 @@ test('the release gate accepts a floor row annotated as reused from latest and r
     ? {
       ...row,
       reusedFrom: [
-        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'test-host-smoke' },
-        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'test-e2e' },
+        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'e2e' },
       ],
     }
     : row)

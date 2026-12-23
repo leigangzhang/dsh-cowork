@@ -58,30 +58,39 @@ const DOC_LANE_PATTERNS = Object.freeze([
   [/\b(?:gate|mode|job|script|step)\s+lane\b/iu, 'uses lane for a non-evidence item'],
 ])
 
-function rule1Problems({ workflows, githubAgents, docs = [] }) {
+function workflowLaneProblems(workflow) {
   const problems = []
-  for (const workflow of workflows) {
-    const occurrences = new Map()
-    for (const match of workflow.text.matchAll(/^\s*- name:\s*(.+?)\s*$/gm)) {
-      const name = match[1].replace(/^['"]|['"]$/gu, '')
-      if (!/\bRun\b.*\blane\b/iu.test(name)) continue
-      const count = (occurrences.get(name) ?? 0) + 1
-      occurrences.set(name, count)
-      problems.push(`${workflow.path}: step name "${name}"${count > 1 ? ` #${count}` : ''} uses lane for a mode`)
+  const occurrences = new Map()
+  for (const match of workflow.text.matchAll(/^\s*- name:\s*(.+?)\s*$/gm)) {
+    const name = match[1].replace(/^['"]|['"]$/gu, '')
+    if (!/\bRun\b.*\blane\b/iu.test(name)) continue
+    const count = (occurrences.get(name) ?? 0) + 1
+    occurrences.set(name, count)
+    problems.push(`${workflow.path}: step name "${name}"${count > 1 ? ` #${count}` : ''} uses lane for a mode`)
+  }
+  return problems
+}
+
+function documentationLaneProblems(doc) {
+  const problems = []
+  for (const [index, line] of doc.text.split('\n').entries()) {
+    for (const [pattern, reason] of DOC_LANE_PATTERNS) {
+      if (pattern.test(line)) problems.push(`${doc.path}:${index + 1}: ${reason}`)
     }
   }
+  return problems
+}
+
+function rule1Problems({ workflows, githubAgents, docs = [] }) {
+  const problems = [
+    ...workflows.flatMap(workflowLaneProblems),
+    ...docs.flatMap(documentationLaneProblems),
+  ]
   if (/Run\s+`?<lane>`?\s+lane/u.test(githubAgents)) {
     problems.push('.github/AGENTS.md: step-prefix rule prescribes Run `<lane>` lane')
   }
   if (/gate\s+lanes\b/iu.test(githubAgents)) {
     problems.push('.github/AGENTS.md: uses lane for gates')
-  }
-  for (const doc of docs) {
-    for (const [index, line] of doc.text.split('\n').entries()) {
-      for (const [pattern, reason] of DOC_LANE_PATTERNS) {
-        if (pattern.test(line)) problems.push(`${doc.path}:${index + 1}: ${reason}`)
-      }
-    }
   }
   return [...new Set(problems)].sort()
 }
@@ -144,32 +153,62 @@ function rule2Problems({ workflows, gates = GATES }) {
 }
 
 // Rule 3: naming.
-// R3 cleared the naming violations; any regression reddens this guard.
-const KNOWN_R3_VIOLATIONS = Object.freeze([])
+// Four host-matrix gate ids are still referenced by committed release evidence
+// (release.json); re-recording that evidence needs live credentials and a heavy
+// host, so their rename waits for that re-record (docs/checks.md rule 9). Any
+// other naming violation reddens this guard.
+const RELEASE_EVIDENCE_DEFERRAL = '发布证据 release.json 引用；随证据重录一起改名（docs/checks.md 规则 9）'
+const DEFERRED_GATE_SCRIPTS = new Map([
+  ['host-smoke', 'test:host-smoke'],
+  ['host-smoke-floor', 'test:host-smoke'],
+  ['e2e', 'test:e2e'],
+  ['e2e-floor', 'test:e2e'],
+])
+const KNOWN_R3_VIOLATIONS = Object.freeze(
+  [...DEFERRED_GATE_SCRIPTS.keys()]
+    .map((gateId) => ({ reason: RELEASE_EVIDENCE_DEFERRAL, problem: `gate ${gateId}: no script name converts to ${gateId}` }))
+    .sort((a, b) => (a.problem < b.problem ? -1 : a.problem > b.problem ? 1 : 0)),
+)
 const SCRIPT_DOMAINS = new Set(['check', 'test', 'coverage', 'evidence', 'release', 'dev'])
+const GATED_DOMAINS = new Set(['check', 'test', 'coverage'])
 const SCRIPT_ENTRY_POINTS = new Set(['build', 'test', 'gates', 'prepack', 'prepublishOnly'])
 
 function transformedScriptNames(scripts) {
   return new Map(Object.keys(scripts).map((name) => [name.replaceAll(':', '-'), name]))
 }
 
-function scriptNamingProblems(name, gateIds) {
-  if (SCRIPT_ENTRY_POINTS.has(name)) return []
+function scriptDomain(name) {
   const match = /^([a-z]+):(.+)$/u.exec(name)
-  if (match === null || !SCRIPT_DOMAINS.has(match[1])) {
+  return match === null ? null : match[1]
+}
+
+function scriptNameProblems(name) {
+  if (SCRIPT_ENTRY_POINTS.has(name)) return []
+  const domain = scriptDomain(name)
+  if (domain === null || !SCRIPT_DOMAINS.has(domain)) {
     return [`script ${name}: name is not <domain>:<object> with a declared domain`]
   }
-  const domain = match[1]
-  if (!['check', 'test', 'coverage'].includes(domain)) return []
-  const problems = []
+  return []
+}
+
+function scriptMissingGateProblems(name, gateIds, deferredScripts) {
+  if (!GATED_DOMAINS.has(scriptDomain(name)) || deferredScripts.has(name)) return []
   const expected = name.replaceAll(':', '-')
-  if (!gateIds.has(expected) && !gateIds.has(`${expected}-floor`)) {
-    problems.push(`script ${name}: has no gate named ${expected}`)
-  }
-  if (domain === 'test' && /:(?:update|record|capture|install)$/u.test(name)) {
-    problems.push(`script ${name}: changes files, so its domain must be dev, evidence, or release`)
-  }
-  return problems
+  if (gateIds.has(expected) || gateIds.has(`${expected}-floor`)) return []
+  return [`script ${name}: has no gate named ${expected}`]
+}
+
+function scriptMutationProblems(name) {
+  if (scriptDomain(name) !== 'test' || !/:(?:update|record|capture|install)$/u.test(name)) return []
+  return [`script ${name}: changes files, so its domain must be dev, evidence, or release`]
+}
+
+function scriptNamingProblems(name, gateIds, deferredScripts = new Set()) {
+  return [
+    ...scriptNameProblems(name),
+    ...scriptMissingGateProblems(name, gateIds, deferredScripts),
+    ...scriptMutationProblems(name),
+  ]
 }
 
 function gateNamingProblems(gate, transformed) {
@@ -180,9 +219,11 @@ function gateNamingProblems(gate, transformed) {
 
 /**
  * The same-name script each gate must invoke: the script whose name converts
- * to the gate id, or to the base id for a `-floor` instance.
+ * to the gate id, or to the base id for a `-floor` instance. A deferred gate
+ * keeps the script it was paired with before the rename.
  */
 function expectedGateScript(gate, transformed) {
+  if (DEFERRED_GATE_SCRIPTS.has(gate.id)) return DEFERRED_GATE_SCRIPTS.get(gate.id)
   const baseId = gate.id.endsWith('-floor') ? gate.id.slice(0, -'-floor'.length) : gate.id
   return transformed.get(baseId)
 }
@@ -196,8 +237,9 @@ function gateCallProblems(gate, expected) {
 function rule3Problems({ scripts, gates = GATES }) {
   const gateIds = new Set(gates.map((gate) => gate.id))
   const transformed = transformedScriptNames(scripts)
+  const deferredScripts = new Set(DEFERRED_GATE_SCRIPTS.values())
   const problems = [
-    ...Object.keys(scripts).flatMap((name) => scriptNamingProblems(name, gateIds)),
+    ...Object.keys(scripts).flatMap((name) => scriptNamingProblems(name, gateIds, deferredScripts)),
     ...gates.flatMap((gate) => gateNamingProblems(gate, transformed)),
     ...gates.flatMap((gate) => gateCallProblems(gate, expectedGateScript(gate, transformed))),
   ]
@@ -216,19 +258,19 @@ const KNOWN_R4_VIOLATIONS = Object.freeze([
   "gate check-typescript: missing cleanupBudgetMs",
   "gate coverage-gaps: missing cleanupBudgetMs",
   "gate coverage-layered: missing cleanupBudgetMs",
+  "gate e2e-floor: missing cleanupBudgetMs",
+  "gate e2e: missing cleanupBudgetMs",
   "gate evidence-compose: missing cleanupBudgetMs",
   "gate evidence-verify: missing cleanupBudgetMs",
+  "gate host-smoke-floor: missing cleanupBudgetMs",
+  "gate host-smoke: missing cleanupBudgetMs",
   "gate release-build: missing cleanupBudgetMs",
   "gate release-pack-check: missing cleanupBudgetMs",
   "gate release-verify: missing cleanupBudgetMs",
   "gate test-browser: missing cleanupBudgetMs",
   "gate test-budget: missing cleanupBudgetMs",
   "gate test-e2e-bash: missing cleanupBudgetMs",
-  "gate test-e2e-floor: missing cleanupBudgetMs",
   "gate test-e2e-live: missing cleanupBudgetMs",
-  "gate test-e2e: missing cleanupBudgetMs",
-  "gate test-host-smoke-floor: missing cleanupBudgetMs",
-  "gate test-host-smoke: missing cleanupBudgetMs",
   "gate test-mutation: missing cleanupBudgetMs",
   "gate test-negative-controls: missing cleanupBudgetMs",
   "gate test-reproductions: missing cleanupBudgetMs",
@@ -694,7 +736,10 @@ test('rule 2: workflows do not call scripts owned by a gate directly (entry poin
 
 test('rule 3: npm script names and gate ids infer each other', () => {
   const input = liveInputs()
-  assert.deepEqual(rule3Problems({ scripts: input.scripts, gates: input.gates }), KNOWN_R3_VIOLATIONS)
+  assert.deepEqual(rule3Problems({ scripts: input.scripts, gates: input.gates }), knownProblems(KNOWN_R3_VIOLATIONS))
+  for (const entry of KNOWN_R3_VIOLATIONS) {
+    assert.ok(entry.reason.trim() !== '', `${entry.problem} needs a reason`)
+  }
   assert.ok(rule3Problems({
     scripts: { 'test:unit': 'node x', 'other:thing': 'node y' },
     gates: [{ id: 'test-unit', command: 'npm', args: ['run', 'test:unit'] }],
@@ -704,9 +749,17 @@ test('rule 3: npm script names and gate ids infer each other', () => {
     gates: [{ id: 'test-unit', command: 'npm', args: ['run', 'test:e2e'] }],
   }).some((problem) => problem.includes('gate test-unit: does not call its same-name script test:unit')))
   assert.ok(rule3Problems({
-    scripts: { 'test:e2e': 'node y' },
-    gates: [{ id: 'test-e2e-floor', command: 'npm', args: ['run', 'test:e2e'] }],
+    scripts: { 'test:unit': 'node y' },
+    gates: [{ id: 'test-unit-floor', command: 'npm', args: ['run', 'test:unit'] }],
   }).length === 0, 'a floor instance calls the same script as its latest instance')
+  assert.ok(rule3Problems({
+    scripts: { 'test:unit': 'node x' },
+    gates: [{ id: 'unit', command: 'npm', args: ['run', 'test:unit'] }],
+  }).some((problem) => problem.includes('gate unit: no script name converts to unit')), 'a gate id outside the release-evidence deferral must turn the guard red')
+  assert.ok(rule3Problems({
+    scripts: input.scripts,
+    gates: input.gates.map((gate) => (gate.id === 'host-smoke' ? { ...gate, args: ['run', 'test:e2e'] } : gate)),
+  }).some((problem) => problem.includes('gate host-smoke: does not call its same-name script test:host-smoke')), 'a deferred gate must still call its own script')
 })
 
 test('rule 4: gate definitions and step lists have one owner (known pending: R2/R4)', () => {

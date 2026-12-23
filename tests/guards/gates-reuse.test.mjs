@@ -458,41 +458,41 @@ test('the build artifact hash is recorded and gates dependents reuse it', async 
         reuse: 'inputs',
         env: { ...repo.env, FIXTURE_NAME: 'build', FIXTURE_WRITE_LIB: '1' },
       }),
-      channelGate(repo, 'test-host-smoke', {
+      channelGate(repo, 'host-smoke', {
         needs: ['build'],
         inputs: ['inputs/**'],
         reuse: 'inputs',
         resource: 'host',
-        env: { ...repo.env, FIXTURE_NAME: 'test-host-smoke', FIXTURE_LANE: 'test-host-smoke' },
+        env: { ...repo.env, FIXTURE_NAME: 'host-smoke', FIXTURE_LANE: 'host-smoke' },
         testGate: true,
       }),
-    ], { record: ['build', 'test-host-smoke'] })
+    ], { record: ['build', 'host-smoke'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
     const buildRecord = first.ledger.gates.find((entry) => entry.id === 'build')
     assert.match(buildRecord.artifactSha256, /^[0-9a-f]{64}$/u)
     const artifact = buildRecord.artifactSha256
-    assert.equal(first.ledger.gates.find((entry) => entry.id === 'test-host-smoke').artifactSha256, artifact)
+    assert.equal(first.ledger.gates.find((entry) => entry.id === 'host-smoke').artifactSha256, artifact)
     assert.equal(buildRecord.reuseKey !== null, true)
 
     // Same artifact on disk: the build and its dependent may both reuse.
     const second = await runReuse(graph, 'record', repo)
-    assert.deepEqual(states(second.ledger), { build: 'reused', 'test-host-smoke': 'reused' })
-    assert.deepEqual(await channelCounts(repo), { build: 1, 'test-host-smoke': 1 })
+    assert.deepEqual(states(second.ledger), { build: 'reused', 'host-smoke': 'reused' })
+    assert.deepEqual(await channelCounts(repo), { build: 1, 'host-smoke': 1 })
 
     // A missing artifact is never treated as unchanged: the build must rerun.
     await rm(join(repo.cwd, 'lib'), { recursive: true, force: true })
     const third = await runReuse(graph, 'record', repo)
     assert.equal(states(third.ledger).build, 'passed')
     assert.equal(third.ledger.gates.find((entry) => entry.id === 'build').reusedFrom, null)
-    assert.deepEqual(await channelCounts(repo), { build: 2, 'test-host-smoke': 1 })
+    assert.deepEqual(await channelCounts(repo), { build: 2, 'host-smoke': 1 })
 
     // A changed build input changes the artifact, so the dependent reruns.
     await writeFile(join(repo.cwd, 'inputs/data.txt'), 'three\n')
     await gitIn(repo.cwd, ['add', '-A'])
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'change build input'])
     const fourth = await runReuse(graph, 'record', repo)
-    assert.deepEqual(states(fourth.ledger), { build: 'passed', 'test-host-smoke': 'passed' })
+    assert.deepEqual(states(fourth.ledger), { build: 'passed', 'host-smoke': 'passed' })
     assert.notEqual(fourth.ledger.gates.find((entry) => entry.id === 'build').artifactSha256, artifact)
   } finally {
     await repo.cleanup()

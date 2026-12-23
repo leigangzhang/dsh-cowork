@@ -68,7 +68,7 @@ export const EVIDENCE_PATH = 'tests/acceptance/evidence/release.json'
 export const REPORT_COMMAND = 'npm run evidence:record'
 
 /** The blocking release lanes every record run must produce. */
-export const REQUIRED_LANES = Object.freeze(['build', 'unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
+export const REQUIRED_LANES = Object.freeze(['build', 'unit', 'e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
 
 /** The lane the transcript capture writes when the catalog has transcript checks. */
 const TRANSCRIPT_LANE = 'check-transcripts'
@@ -913,7 +913,7 @@ function commandsFromLanes(lanes, transcriptsRequired) {
   return [
     { gateId: 'build', command: build[0] },
     ...group('unit'),
-    ...group('test-e2e'),
+    ...group('e2e'),
     ...transcripts,
     ...group('test-browser'),
     ...group('test-e2e-live'),
@@ -964,7 +964,7 @@ export function composeReport({ catalog, lanes, identity }) {
   const reproductions = new Map((lane('test-reproductions').results.reproductions ?? []).map((row) => [row.id, row]))
   const measured = {
     units: unitResults(passing, lane('unit')),
-    e2e: e2eResults(passing, lane('test-e2e')),
+    e2e: e2eResults(passing, lane('e2e')),
     browser: browserResults(passing, lane('test-browser')),
     transcripts: transcriptResults(passing, lanes.get(TRANSCRIPT_LANE)),
     live: liveResults(passing, lane('test-e2e-live').results.live),

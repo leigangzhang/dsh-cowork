@@ -101,7 +101,7 @@ function declaredSurface(workflow, name) {
 function assertSourceSurface(workflow) {
   const source = declaredSurface(workflow, 'source')
   assert.deepEqual(source.evidence, ['gates:pr'], 'source evidence is the pr aggregate marker')
-  for (const gate of ['test-unit', 'check-typescript', 'build', 'test-host-smoke']) {
+  for (const gate of ['test-unit', 'check-typescript', 'build', 'host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing source gate ${gate}`)
   }
 }
@@ -136,7 +136,7 @@ function assertLockfile(pkg) {
 function assertPackagingSurface(workflow) {
   const packaging = declaredSurface(workflow, 'packaging')
   assert.deepEqual(packaging.evidence, ['gates:pr'], 'packaging evidence is the pr aggregate marker')
-  for (const gate of ['check-repo-rules', 'test-unit', 'check-typescript', 'build', 'test-host-smoke']) {
+  for (const gate of ['check-repo-rules', 'test-unit', 'check-typescript', 'build', 'host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing packaging gate ${gate}`)
   }
   assert.ok(packaging.patterns.includes('cordis.patch.yml'), 'packaging must own the bundle patch')

@@ -73,27 +73,27 @@ const REQUIRED_FIELDS = [
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
-const RECORD_EXTRAS = ['test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']
+const RECORD_EXTRAS = ['host-smoke-floor', 'e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']
 
 /** The pre-R2 mode sets; the composition guard pins every allowed delta. */
 const PRE_R2_MODES = Object.freeze({
   quick: ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health'],
   pr: [
     'check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health',
-    'test-unit', 'build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'coverage-layered', 'test-mutation',
+    'test-unit', 'build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'coverage-layered', 'test-mutation',
   ],
   record: [
     'check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health',
-    'test-unit', 'build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'coverage-layered', 'test-mutation',
-    'test-visual', 'test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose',
+    'test-unit', 'build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'coverage-layered', 'test-mutation',
+    'test-visual', 'host-smoke-floor', 'e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose',
   ],
   static: ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript'],
   unit: ['test-unit'],
   release: ['build', 'evidence-verify', 'release-verify', 'release-pack-check'],
-  heavy: ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'],
+  heavy: ['build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'],
   nightly: [
-    'check-typescript', 'build', 'test-unit', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual',
-    'coverage-layered', 'test-e2e-bash', 'test-host-smoke-floor', 'test-e2e-floor',
+    'check-typescript', 'build', 'test-unit', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'test-visual',
+    'coverage-layered', 'test-e2e-bash', 'host-smoke-floor', 'e2e-floor',
   ],
 })
 
@@ -269,8 +269,8 @@ test('every heavy gate declares a bounded timeout within the heavy job budget', 
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
   }
   assert.equal(byId.get('build').timeoutMs, 60_000)
-  assert.equal(byId.get('test-host-smoke').timeoutMs, 120_000)
-  assert.equal(byId.get('test-e2e').timeoutMs, 240_000)
+  assert.equal(byId.get('host-smoke').timeoutMs, 120_000)
+  assert.equal(byId.get('e2e').timeoutMs, 240_000)
   assert.equal(byId.get('check-transcripts').timeoutMs, 90_000)
   assert.equal(byId.get('test-browser').timeoutMs, 480_000)
   assert.equal(byId.get('test-visual').timeoutMs, 90_000)
@@ -303,8 +303,8 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
   assert.equal(byId.get('check-invariant-delta').timeoutMs, 90_000)
   assert.equal(byId.get('test-unit').timeoutMs, 240_000)
   assert.equal(byId.get('test-visual').timeoutMs, 90_000)
-  assert.equal(byId.get('test-host-smoke-floor').timeoutMs, 120_000)
-  assert.equal(byId.get('test-e2e-floor').timeoutMs, 240_000)
+  assert.equal(byId.get('host-smoke-floor').timeoutMs, 120_000)
+  assert.equal(byId.get('e2e-floor').timeoutMs, 240_000)
   const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
   const budgetMs = NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS
   for (const id of MODES.nightly) {
@@ -447,10 +447,10 @@ test('every reusable gate hashes its runner import closure through its inputs', 
   assert.deepEqual(importClosureProblems(GATES), [])
   // The exact regression t6 found: a shared runner outside the key. Dropping it
   // must turn the guard red, not merely shrink the list silently.
-  const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e'
+  const droppedE2e = GATES.map((gate) => (gate.id === 'e2e'
     ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/evidence/lane-result.mjs') }
     : gate))
-  assert.deepEqual(importClosureProblems(droppedE2e), ['test-e2e: scripts/evidence/lane-result.mjs'])
+  assert.deepEqual(importClosureProblems(droppedE2e), ['e2e: scripts/evidence/lane-result.mjs'])
   // The browser lane reaches store fixtures through the TS hook; a module that
   // is only visible in the closure must also be reported.
   const droppedBrowser = GATES.map((gate) => (gate.id === 'test-browser'
@@ -500,7 +500,7 @@ test('the V9 replay change set reruns only the channels that own those files', (
     .filter((gate) => gate.inputs.some((pattern) => changed.some((path) => patternMatches(pattern, path))))
     .map((gate) => gate.id)
   assert.deepEqual(touched, ['check-typescript', 'test-unit'])
-  for (const id of ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-reproductions']) {
+  for (const id of ['build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-reproductions']) {
     assert.ok(!touched.includes(id), `${id} must reuse across the replay; its inputs must not cover the changed files`)
   }
   assert.ok(
@@ -711,20 +711,20 @@ test('the host matrix declares one gate family per role', () => {
       assert.equal(gate.resource, 'host', `${gate.id} must hold the host resource`)
     }
   }
-  assert.ok(!MODES.pr.includes('test-host-smoke-floor'), 'pr never boots the floor host')
-  assert.ok(!MODES.heavy.includes('test-e2e-floor'), 'PR heavy boots the latest host only')
-  assert.ok(MODES.record.includes('test-host-smoke-floor') && MODES.record.includes('test-e2e-floor'), 'record boots both hosts')
-  assert.ok(MODES.nightly.includes('test-host-smoke-floor') && MODES.nightly.includes('test-e2e-floor'), 'nightly boots both hosts')
+  assert.ok(!MODES.pr.includes('host-smoke-floor'), 'pr never boots the floor host')
+  assert.ok(!MODES.heavy.includes('e2e-floor'), 'PR heavy boots the latest host only')
+  assert.ok(MODES.record.includes('host-smoke-floor') && MODES.record.includes('e2e-floor'), 'record boots both hosts')
+  assert.ok(MODES.nightly.includes('host-smoke-floor') && MODES.nightly.includes('e2e-floor'), 'nightly boots both hosts')
   const mutated = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'test-e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, env: { DSH_HOST_ROLE: 'latest' } } : gate)),
   }
-  assert.throws(() => validateGraph(mutated), /gate "test-e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
+  assert.throws(() => validateGraph(mutated), /gate "e2e-floor" hostRole floor must be exported as DSH_HOST_ROLE/u, 'the role guard must be able to go red')
 })
 
 test('host roles expand one declaration into latest and floor instances', () => {
   const byId = new Map(GATES.map((gate) => [gate.id, gate]))
-  for (const latestId of ['test-host-smoke', 'test-e2e']) {
+  for (const latestId of ['host-smoke', 'e2e']) {
     const floorId = `${latestId}-floor`
     const latest = byId.get(latestId)
     const floor = byId.get(floorId)
@@ -739,14 +739,14 @@ test('host roles expand one declaration into latest and floor instances', () => 
   }
   const badRole = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'test-e2e' ? { ...gate, roles: ['latest', 'nope'] } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e' ? { ...gate, roles: ['latest', 'nope'] } : gate)),
   }
-  assert.throws(() => validateGraph(badRole), /gate "test-e2e" roles must use floor\|latest/u, 'an unknown expanded role must turn the guard red')
+  assert.throws(() => validateGraph(badRole), /gate "e2e" roles must use floor\|latest/u, 'an unknown expanded role must turn the guard red')
   const missingHostRole = {
     ...GRAPH,
-    gates: GRAPH.gates.map((gate) => (gate.id === 'test-e2e' ? { ...gate, hostRole: null } : gate)),
+    gates: GRAPH.gates.map((gate) => (gate.id === 'e2e' ? { ...gate, hostRole: null } : gate)),
   }
-  assert.throws(() => validateGraph(missingHostRole), /gate "test-e2e" roles require an expanded hostRole/u, 'a role declaration without its expanded instance must turn the guard red')
+  assert.throws(() => validateGraph(missingHostRole), /gate "e2e" roles require an expanded hostRole/u, 'a role declaration without its expanded instance must turn the guard red')
 })
 
 test('floor host gates pair with and wait for their latest gate', () => {
@@ -763,16 +763,16 @@ test('floor host gates pair with and wait for their latest gate', () => {
     }
   }
   assertFloorPairs(GATES)
-  const withoutAfter = GATES.map((gate) => (gate.id === 'test-host-smoke-floor' ? { ...gate, after: [] } : gate))
+  const withoutAfter = GATES.map((gate) => (gate.id === 'host-smoke-floor' ? { ...gate, after: [] } : gate))
   assert.throws(
     () => assertFloorPairs(withoutAfter),
-    /test-host-smoke-floor must wait for test-host-smoke/u,
+    /host-smoke-floor must wait for host-smoke/u,
     'dropping the latest ordering dependency must turn the guard red',
   )
-  const swapped = GATES.map((gate) => (gate.id === 'test-e2e-floor' ? { ...gate, after: ['test-host-smoke'] } : gate))
+  const swapped = GATES.map((gate) => (gate.id === 'e2e-floor' ? { ...gate, after: ['host-smoke'] } : gate))
   assert.throws(
     () => assertFloorPairs(swapped),
-    /test-e2e-floor must wait for test-e2e/u,
+    /e2e-floor must wait for e2e/u,
     'pointing a floor gate at the wrong latest gate must turn the guard red',
   )
 })
@@ -783,7 +783,7 @@ test('RESOURCES starts host and live at one, and release lanes cover every block
   assert.deepEqual([...declared].sort(), [...RELEASE_LANES].sort())
   assert.equal(GATES.find((gate) => gate.id === 'build').releaseLane, 'build')
   assert.equal(GATES.find((gate) => gate.id === 'test-unit').releaseLane, 'unit')
-  assert.equal(GATES.find((gate) => gate.id === 'test-e2e').releaseLane, 'keyless-e2e')
+  assert.equal(GATES.find((gate) => gate.id === 'e2e').releaseLane, 'keyless-e2e')
   assert.equal(GATES.find((gate) => gate.id === 'test-e2e-live').releaseLane, 'live')
   assert.equal(GATES.find((gate) => gate.id === 'test-budget').releaseLane, 'budget')
 })
@@ -815,9 +815,9 @@ test('base-required gates are the change-range gates and every gate declares bas
 test('every build-artifact consumer is ordered after build inside its modes', () => {
   const consumers = GATES.filter((gate) => gate.requiresBuild).map((gate) => gate.id).sort()
   assert.deepEqual(consumers, [
-    'check-transcripts', 'coverage-layered', 'evidence-compose', 'evidence-verify', 'release-pack-check',
-    'release-verify', 'test-browser', 'test-budget', 'test-e2e', 'test-e2e-bash', 'test-e2e-floor',
-    'test-e2e-live', 'test-host-smoke', 'test-host-smoke-floor', 'test-negative-controls', 'test-reproductions', 'test-visual',
+    'check-transcripts', 'coverage-layered', 'e2e', 'e2e-floor', 'evidence-compose', 'evidence-verify',
+    'host-smoke', 'host-smoke-floor', 'release-pack-check', 'release-verify', 'test-browser', 'test-budget',
+    'test-e2e-bash', 'test-e2e-live', 'test-negative-controls', 'test-reproductions', 'test-visual',
   ])
   for (const id of ['test-unit', 'coverage-gaps']) {
     assert.equal(GATES.find((gate) => gate.id === id).requiresBuild, false, `${id} does not read the build artifact`)

@@ -99,7 +99,7 @@ test('heavyDecision rejects a dirty pre-run tree, a mismatched diff, and a non-a
 })
 
 test('heavyDecision names a missing pre-run identity and every missing or failed blocking command', () => {
-  const commands = commandsWith({ build: { exitCode: 1 }, 'test-e2e': { exitCode: null } })
+  const commands = commandsWith({ build: { exitCode: 1 }, 'e2e': { exitCode: null } })
   const decision = heavyDecision({
     artifact: artifact(),
     beforeArtifact: null,
@@ -113,7 +113,7 @@ test('heavyDecision names a missing pre-run identity and every missing or failed
   assert.match(reasons, /pre-run gate artifact is missing/)
   assert.match(reasons, /does not match HEAD_SHA/)
   assert.match(reasons, /blocking command build exited 1/)
-  assert.match(reasons, /blocking command test-e2e has no exit code/)
+  assert.match(reasons, /blocking command e2e has no exit code/)
   assert.doesNotMatch(reasons, /test-e2e-bash/)
 })
 
@@ -122,24 +122,24 @@ test('command results reject duplicate and unknown names and preserve missing ex
   try {
     const path = join(project, 'commands.jsonl')
     writeFileSync(path, [
-      '{"name":"test-e2e","exitCode":0}',
+      '{"name":"e2e","exitCode":0}',
       '{"name":"build","exitCode":2,"signal":"SIGTERM"}',
       '',
     ].join('\n'))
     const exits = readCommandResults(path)
     assert.deepEqual([...exits.entries()], [
-      ['test-e2e', { exitCode: 0, signal: null }],
+      ['e2e', { exitCode: 0, signal: null }],
       ['build', { exitCode: 2, signal: 'SIGTERM' }],
     ])
     const merged = mergeCommandResults(exits)
-    assert.equal(merged.find((command) => command.name === 'test-e2e').exitCode, 0)
-    assert.equal(merged.find((command) => command.name === 'test-e2e').signal, null)
+    assert.equal(merged.find((command) => command.name === 'e2e').exitCode, 0)
+    assert.equal(merged.find((command) => command.name === 'e2e').signal, null)
     assert.equal(merged.find((command) => command.name === 'build').exitCode, 2)
     assert.equal(merged.find((command) => command.name === 'build').signal, 'SIGTERM')
-    assert.equal(merged.find((command) => command.name === 'test-host-smoke').exitCode, null)
-    assert.equal(merged.find((command) => command.name === 'test-host-smoke').signal, null)
+    assert.equal(merged.find((command) => command.name === 'host-smoke').exitCode, null)
+    assert.equal(merged.find((command) => command.name === 'host-smoke').signal, null)
 
-    writeFileSync(path, '{"name":"test-e2e","exitCode":0}\n{"name":"test-e2e","exitCode":1}\n')
+    writeFileSync(path, '{"name":"e2e","exitCode":0}\n{"name":"e2e","exitCode":1}\n')
     assert.throws(() => readCommandResults(path), /appears more than once/)
     writeFileSync(path, '{"name":"unknown","exitCode":0}\n')
     assert.throws(() => mergeCommandResults(readCommandResults(path)), /unknown command/)
@@ -238,7 +238,7 @@ test('writeHeavyResult writes one stable JSON artifact', () => {
 })
 
 test('the heavy contract derives from the graph and keeps the plan-named gate ids', () => {
-  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'])
+  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'])
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...HEAVY_GATE_IDS])
   for (const command of HEAVY_COMMANDS) {
     const gate = GATES.find((entry) => entry.id === command.name)

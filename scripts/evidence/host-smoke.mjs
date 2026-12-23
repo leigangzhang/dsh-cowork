@@ -61,7 +61,7 @@ function resolveLaneMatrix(role, packageJson) {
 
 /** The lane id one role writes: the floor role is its own evidence channel. */
 function laneIdFor(role) {
-  return role === 'floor' ? 'test-host-smoke-floor' : 'test-host-smoke'
+  return role === 'floor' ? 'host-smoke-floor' : 'host-smoke'
 }
 
 /** Record one passing smoke for the host matrix. */

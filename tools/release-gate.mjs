@@ -199,8 +199,8 @@ function selfTestReport(catalog) {
     { command: 'node tests/acceptance/reproductions/index.mjs --json /tmp/reproduce.json', exitCode: 0 },
   ]
   const hosts = [
-    { role: 'floor', version: '0.2.1-rc.2', binarySha256: 'a'.repeat(64), gates: ['test-host-smoke-floor', 'test-e2e-floor'] },
-    { role: 'latest', version: '0.2.1-rc.2', binarySha256: 'b'.repeat(64), gates: ['test-host-smoke', 'test-e2e'] },
+    { role: 'floor', version: '0.2.1-rc.2', binarySha256: 'a'.repeat(64), gates: ['host-smoke-floor', 'e2e-floor'] },
+    { role: 'latest', version: '0.2.1-rc.2', binarySha256: 'b'.repeat(64), gates: ['host-smoke', 'e2e'] },
   ]
   const report = {
     hosts,

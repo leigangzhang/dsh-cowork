@@ -1192,7 +1192,7 @@ function laneHostOf(host) {
 
 /** The lane result id of a completed full run; the observational bash mode has none. */
 function evidenceLaneId(mode, role) {
-  if (mode === 'keyless') return role === 'floor' ? 'test-e2e-floor' : 'test-e2e'
+  if (mode === 'keyless') return role === 'floor' ? 'e2e-floor' : 'e2e'
   if (mode === 'live') return 'test-e2e-live'
   return null
 }

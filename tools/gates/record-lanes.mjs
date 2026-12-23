@@ -60,10 +60,10 @@ export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])
  * is conditional: it appears only when the catalog cites a transcript check.
  */
 export const LANE_GATES = Object.freeze({
-  'test-e2e': 'test-e2e',
-  'test-e2e-floor': 'test-e2e-floor',
-  'test-host-smoke': 'test-host-smoke',
-  'test-host-smoke-floor': 'test-host-smoke-floor',
+  'e2e': 'e2e',
+  'e2e-floor': 'e2e-floor',
+  'host-smoke': 'host-smoke',
+  'host-smoke-floor': 'host-smoke-floor',
   'test-browser': 'test-browser',
   'test-e2e-live': 'test-e2e-live',
   'test-negative-controls': 'test-negative-controls',

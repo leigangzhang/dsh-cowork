@@ -88,7 +88,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 
 单个 gate 的本地入口是 `npm run gates -- run <gate>`，由 runner 负责机器锁、超时并写 ledger；本地发布被 `prepublishOnly` 拒绝，只能由 release workflow 发布。
 
-新旧命令对照（gate id 等于脚本名把 `:` 换成 `-`）：
+新旧命令对照（除下方 4 个暂不改的 gate 外，gate id 等于脚本名把 `:` 换成 `-`）：
 
 | 旧 | 新 |
 |---|---|
@@ -100,6 +100,10 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | `npm run transcripts:check` | `npm run check:transcripts` |
 | `npm run test:coverage` | `npm run test:unit` |
 | `npm run test:coverage:layered` | `npm run coverage:layered` |
+| 旧 gate `host-smoke`（脚本 `npm run test:host-smoke`） | 暂不改，随证据重录 |
+| 旧 gate `host-smoke-floor`（脚本 `npm run test:host-smoke`） | 暂不改，随证据重录 |
+| 旧 gate `e2e`（脚本 `npm run test:e2e`） | 暂不改，随证据重录 |
+| 旧 gate `e2e-floor`（脚本 `npm run test:e2e`） | 暂不改，随证据重录 |
 | `npm run verify:negative` | `npm run test:negative-controls` |
 | `npm run reproduce` | `npm run test:reproductions` |
 | `npm run verify:evidence` | `npm run evidence:verify` |

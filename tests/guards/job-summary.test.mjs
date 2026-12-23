@@ -219,7 +219,7 @@ test('heavy summary shows reuse source, ten gates with blocking markers, key cou
   }
   const commands = [
     { name: 'build', blocking: true, exitCode: 0, durationMs: 100, state: 'passed' },
-    { name: 'test-e2e', blocking: true, exitCode: 0, durationMs: 200, state: 'passed', detail: 'PASS e2e (latest): 19 scenarios, 291 checks' },
+    { name: 'e2e', blocking: true, exitCode: 0, durationMs: 200, state: 'passed', detail: 'PASS e2e (latest): 19 scenarios, 291 checks' },
     { name: 'test-browser', blocking: true, exitCode: 0, durationMs: 300, state: 'passed', detail: 'browser-panel: 25 scenarios, 76 named checks: 76 passed, 0 failed' },
     { name: 'test-visual', blocking: true, exitCode: 0, durationMs: 400, state: 'passed', detail: 'visual: 168 passed, 0 failed, 0 flaky, 0 skipped' },
     { name: 'coverage-gaps', blocking: false, exitCode: 0, durationMs: 10, state: 'passed' },
@@ -228,7 +228,7 @@ test('heavy summary shows reuse source, ten gates with blocking markers, key cou
   assert.match(positive, /^## Run host checks on the heavy runner$/mu)
   assert.match(positive, /^✅ passed — heavy result pass/mu)
   assert.match(positive, /^\| test-unit source \| reused \| - \| .*run 424242 \|$/mu)
-  assert.match(positive, /^\| test-e2e \| passed \| 200ms \| blocking; exit 0; PASS e2e \(latest\): 19 scenarios, 291 checks \|$/mu)
+  assert.match(positive, /^\| e2e \| passed \| 200ms \| blocking; exit 0; PASS e2e \(latest\): 19 scenarios, 291 checks \|$/mu)
   assert.match(positive, /^\| test-browser \| passed \| 300ms \| blocking; exit 0; browser-panel: 25 scenarios, 76 named checks/mu)
   assert.match(positive, /^\| test-visual \| passed \| 400ms \| blocking; exit 0; visual: 168 passed/mu)
   assert.match(positive, /^\| coverage-gaps \| passed \| 10ms \| observational; exit 0 \|$/mu)
@@ -451,14 +451,14 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
       { id: 'test-unit', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
       { id: 'test-visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
       {
-        id: 'test-host-smoke-floor',
+        id: 'host-smoke-floor',
         state: 'reused',
         durationMs: 0,
-        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by test-host-smoke',
-        reusedFrom: { runId: '99', headSha: 'a'.repeat(40), gateId: 'test-host-smoke' },
+        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
+        reusedFrom: { runId: '99', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
         command: { exitCode: 0 },
       },
-      { id: 'test-host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
+      { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
     ],
   }
   const labels = {
@@ -488,8 +488,8 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
   assert.match(positive, /<details><summary>Gates \(5\)<\/summary>/u)
   assert.match(positive, /\| test-unit \| passed \| 2\.5s \| exit 0 \|/u)
   assert.match(positive, /\| test-visual \| passed \| 4\.0s \| exit 0 \|/u)
-  assert.match(positive, /\| test-host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by test-host-smoke \|/u)
-  assert.match(positive, /\| test-host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
+  assert.match(positive, /\| host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke \|/u)
+  assert.match(positive, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
   assert.match(positive, /^### Artifacts$/m)
 
   const passed = renderHeavyNightlySummary({

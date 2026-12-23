@@ -71,14 +71,14 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
         { id: 'test-unit', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
         { id: 'test-visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
         {
-          id: 'test-host-smoke-floor',
+          id: 'host-smoke-floor',
           state: 'reused',
           durationMs: 0,
-          skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by test-host-smoke',
-          reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'test-host-smoke' },
+          skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
+          reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
           command: { exitCode: 0 },
         },
-        { id: 'test-host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
+        { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
       ],
     }))
     writeFileSync(join(gates, 'run-2.json'), JSON.stringify({ mode: 'heavy', gates: [] }))
@@ -113,8 +113,8 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
     assert.match(document, /<details><summary>Gates \(5\)<\/summary>/u)
     assert.match(document, /\| test-unit \| passed \| 2\.5s \| exit 0 \|/u)
     assert.match(document, /\| test-visual \| passed \| 4\.0s \| exit 0 \|/u)
-    assert.match(document, /\| test-host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by test-host-smoke \|/u)
-    assert.match(document, /\| test-host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
+    assert.match(document, /\| host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke \|/u)
+    assert.match(document, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
     assert.match(document, /^### Artifacts$/m)
     assert.match(document, /^- none$/m)
 

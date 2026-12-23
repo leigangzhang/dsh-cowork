@@ -229,7 +229,7 @@ const HOST_LIBRARY = Object.freeze([
   'tests/e2e/support/versions.mjs',
 ])
 
-/** The scripted-host modules the `check-transcripts` and `test-e2e` lanes import. */
+/** The scripted-host modules the `check-transcripts` and `e2e` lanes import. */
 const SUPPORT_LIBRARY = Object.freeze([
   'tests/e2e/support/fixture.mjs',
   'tests/e2e/support/host-client.mjs',
@@ -354,7 +354,7 @@ const GATE_DECLARATIONS = [
     reuse: 'inputs',
     releaseLane: 'build',
   }),
-  gate('test-host-smoke', '宿主冒烟', {
+  gate('host-smoke', '宿主冒烟', {
     args: ['run', 'test:host-smoke'],
     base: 'none',
     timeoutMs: 120_000,
@@ -368,7 +368,7 @@ const GATE_DECLARATIONS = [
     requiresBuild: true,
     testGate: true,
   }),
-  gate('test-e2e', '无密钥端到端', {
+  gate('e2e', '无密钥端到端', {
     args: ['run', 'test:e2e'],
     base: 'none',
     timeoutMs: 240_000,
@@ -537,7 +537,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'release:build'],
     base: 'none',
     env: { DSH_COWORK_SOURCEMAP: '0' },
-    needs: ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions'],
+    needs: ['build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions'],
     exclusive: true,
     reuse: 'never',
   }),
@@ -553,7 +553,7 @@ const GATE_DECLARATIONS = [
     timeoutMs: 45_000,
     env: { DSH_COVERAGE_MERGE_ONLY: '1' },
     needs: ['test-unit', 'test-browser'],
-    after: ['test-host-smoke', 'test-e2e', 'check-transcripts'],
+    after: ['host-smoke', 'e2e', 'check-transcripts'],
     resource: 'host',
     reach: ['ui', 'state'],
     requiresBuild: true,
@@ -698,10 +698,10 @@ export const BASE_SETS = Object.freeze({
   static: Object.freeze(['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript']),
   health: Object.freeze(['check-code-health']),
   unit: Object.freeze(['test-unit']),
-  host: Object.freeze(['build', 'test-host-smoke', 'test-e2e', 'check-transcripts']),
+  host: Object.freeze(['build', 'host-smoke', 'e2e', 'check-transcripts']),
   ui: Object.freeze(['test-browser', 'test-visual', 'coverage-layered']),
   change: Object.freeze(['test-mutation', 'coverage-gaps']),
-  floor: Object.freeze(['test-host-smoke-floor', 'test-e2e-floor']),
+  floor: Object.freeze(['host-smoke-floor', 'e2e-floor']),
   observe: Object.freeze(['test-e2e-bash']),
   evidence: Object.freeze(['test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']),
 })
