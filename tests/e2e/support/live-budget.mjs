@@ -157,16 +157,25 @@ function applyUsage(tokens, raw) {
   }
 }
 
-/** Parse a complete non-SSE provider usage payload, or null when unmetered. */
-export function parseBufferedUsage(text) {
-  let payload
+/** Parse one JSON text into a non-null object, or null. */
+function parseJsonObject(text) {
   try {
-    payload = JSON.parse(text)
+    const payload = JSON.parse(text)
+    return typeof payload === 'object' && payload !== null ? payload : null
   } catch {
     return null
   }
-  const raw = payload?.usage ?? payload?.message?.usage
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+}
+
+/** The provider usage object of one buffered message payload, or null. */
+function bufferedUsageRaw(payload) {
+  const raw = payload.usage ?? payload.message?.usage
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : null
+}
+
+/** Convert one usage object into a token row, or null when it is not metered. */
+function usageTokensOf(raw) {
+  if (raw === null) return null
   const tokens = emptyBudgetTokens()
   let seen = 0
   for (const [wire, local] of USAGE_FIELDS) {
@@ -177,6 +186,12 @@ export function parseBufferedUsage(text) {
     seen += 1
   }
   return seen === 0 ? null : tokens
+}
+
+/** Parse a complete non-SSE provider usage payload, or null when unmetered. */
+export function parseBufferedUsage(text) {
+  const payload = parseJsonObject(text)
+  return payload === null ? null : usageTokensOf(bufferedUsageRaw(payload))
 }
 
 /** Parse complete SSE frames from a growing text buffer. */
