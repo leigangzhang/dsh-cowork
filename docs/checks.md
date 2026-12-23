@@ -33,7 +33,7 @@ Guard: assert that script names and gate ids infer each other and that every nam
 
 ## Rule 4 — One definition
 
-A gate's command, dependencies, build-artifact requirement (`requiresBuild`), base requirement (`required`, `identity-only`, or `none`), host role, timeout, and cleanup budget are declared only in [tools/gates/graph.mjs](../tools/gates/graph.mjs). A gate that declares `requiresBuild` must reach `build` through `needs`/`after` in the full graph and inside every mode that schedules it with `build`. Workflows, job summaries, and nightly issues read the graph or the workflow YAML itself; they do not keep a second hand-written list. `graph-validation` rejects a graph that omits these declarations.
+A gate's command, dependencies, build-artifact requirement (`requiresBuild`), base requirement (`required`, `identity-only`, or `none`), host roles (`roles`, expanded to `-floor` instances), timeout, and cleanup budget are declared only in [tools/gates/graph.mjs](../tools/gates/graph.mjs). A gate that declares `requiresBuild` must reach `build` through `needs`/`after` in the full graph and inside every mode that schedules it with `build`. Workflows, job summaries, and nightly issues read the graph or the workflow YAML itself; they do not keep a second hand-written list. `graph-validation` rejects a graph that omits these declarations.
 
 Guard: check every gate declares its base and cleanup budget, and reject second step lists in summaries, issues, and workflows.
 

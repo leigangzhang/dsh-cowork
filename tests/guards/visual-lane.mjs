@@ -6,7 +6,7 @@
  * test-only host fixture and compares four shell screenshots against baselines
  * that live only on the machine. The baselines are deliberately not in git
  * (decision D4), so what a repository check can prove is the wiring: the gate
- * joins `heavy`, `nightly`, and `record`, the config keeps the darwin path template and the
+ * joins `pr`, `heavy`, `nightly`, and `record`, the config keeps the darwin path template and the
  * 0.2% tolerance, the baseline directory is ignored, and no baseline file is
  * tracked.
  *
@@ -37,10 +37,10 @@ export const MAX_DIFF_PIXEL_RATIO = 0.002
 export const VISUAL_GATE_ID = 'visual'
 
 /** The aggregates the plan puts the lane in. */
-export const VISUAL_AGGREGATES = Object.freeze(['heavy', 'nightly', 'record'])
+export const VISUAL_AGGREGATES = Object.freeze(['pr', 'heavy', 'nightly', 'record'])
 
 /** The aggregates the lane must stay out of. */
-const FORBIDDEN_AGGREGATES = Object.freeze(['pr', 'quick', 'static', 'unit'])
+const FORBIDDEN_AGGREGATES = Object.freeze(['quick', 'static', 'unit'])
 
 /** The two npm scripts the lane exposes. */
 const VISUAL_SCRIPTS = Object.freeze(['test:visual', 'test:visual:update'])
@@ -262,12 +262,7 @@ function syntheticLaneInputs() {
         allowFailure: false,
       },
     ],
-    modes: {
-      ...MODES,
-      heavy: [...MODES.heavy, VISUAL_GATE_ID],
-      nightly: [...MODES.nightly, VISUAL_GATE_ID],
-      record: [...MODES.record, VISUAL_GATE_ID],
-    },
+    modes: { ...MODES },
     packageJson: {
       scripts: {
         'test:visual': 'node tests/visual/harness/run.mjs',
@@ -309,11 +304,19 @@ export function visualLaneSelfTestCases() {
       },
     },
     {
-      name: 'visual lane added to pr is red',
+      name: 'visual lane dropped from pr is red',
       fail: () => {
         const input = syntheticLaneInputs()
-        input.modes.pr = [...input.modes.pr, VISUAL_GATE_ID]
-        return visualLaneProblems(input).some((problem) => problem.includes('pr must not schedule visual'))
+        input.modes.pr = input.modes.pr.filter((id) => id !== VISUAL_GATE_ID)
+        return visualLaneProblems(input).some((problem) => problem.includes('pr does not schedule visual'))
+      },
+    },
+    {
+      name: 'visual lane added to quick is red',
+      fail: () => {
+        const input = syntheticLaneInputs()
+        input.modes.quick = [...input.modes.quick, VISUAL_GATE_ID]
+        return visualLaneProblems(input).some((problem) => problem.includes('quick must not schedule visual'))
       },
     },
     {
