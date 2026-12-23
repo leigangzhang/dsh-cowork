@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const workflow = read('.github/workflows/mutation-nightly.yml')
 const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
-const SCRIPT_CALL = /(?:^|[;&|]\s*|\s)(?:node\s+(?:--[^\s]+\s+)*scripts\/[^\s]+|npm\s+run\b)/mu
+const SCRIPT_CALL = /(?:^|[;&|]\s*|\s)(?:node\s+(?:--[^\s]+\s+)*(?:"?\$script"?(?=$|[\s;&|])|(?:\.\/)?scripts\/[^\s"';|]+)|bash\s+(?:\.\/)?scripts\/[^\s"';|]+|npm\s+run\b)/mu
 
 /** The lines of one top-level job block. */
 function jobBlock(source, job) {
@@ -89,16 +89,29 @@ function stepsOf(jobText) {
   if (current !== null) steps.push(current)
   return steps.map((step) => {
     const block = step.lines.join('\n')
+    const id = /^        id: (.+)$/mu.exec(block)?.[1]?.trim() ?? ''
     const name = /^      - name: (.+)$/mu.exec(block)?.[1]?.trim() ?? ''
     const uses = /^(?:      - |        )uses: (.+)$/mu.exec(block)?.[1]?.split(/\s+/u)[0] ?? ''
-    return { name: name === '' ? uses : name, run: stepRun(block), uses }
+    return { id, name: name === '' ? uses : name, run: stepRun(block), uses }
   })
+}
+
+/** Inline bootstrap steps allowed to populate the workspace before scripts run. */
+const BOOTSTRAP_STEP_IDS = new Set(['bootstrap'])
+const BOOTSTRAP_STEP_NAMES = new Set(['Checkout main', 'Checkout merge commit', 'Checkout run scripts'])
+
+/** Whether a bootstrap step actually materializes the repository's scripts directory. */
+function extractsScripts(run) {
+  const archive = /\bgit\b[^\n]*\barchive\b/u.test(run) && /\bscripts\b/u.test(run) && /\btar\b[^\n]*-[A-Za-z]*x[A-Za-z]*/u.test(run)
+  const checkout = /\bgit\s+clone\b/u.test(run) && /\bgit\s+checkout\s+--detach\b/u.test(run)
+  return archive || checkout
 }
 
 /** Whether one step puts repository code into the job workspace. */
 function providesWorkspaceCode(step) {
   if (step.uses.startsWith('actions/checkout@')) return true
-  return /\bgit\b[^\n]*\b(?:clone|archive|checkout)\b/u.test(step.run)
+  if (!BOOTSTRAP_STEP_IDS.has(step.id) && !BOOTSTRAP_STEP_NAMES.has(step.name)) return false
+  return extractsScripts(step.run)
 }
 
 /** Assert no job invokes a repository script before its workspace has code. */
@@ -174,6 +187,30 @@ test('no workflow job calls repository scripts before its workspace has code', (
     /calls a repository script before workspace code/u,
     'a multi-line script call before bootstrap must turn the guard red',
   )
+  for (const [label, command] of [
+    ['quoted script variable', 'node "$script" summarize-plan'],
+    ['relative scripts path', 'node ./scripts/ci/mutation-nightly.mjs resolve-paths'],
+    ['bash scripts path', 'bash scripts/ci/mutation-nightly.mjs summarize-plan'],
+  ]) {
+    const early = workflow.replace(anchor, `      - name: Prepare early ${label}\n        run: ${command}\n\n${anchor}`)
+    assert.throws(
+      () => assertNoScriptBeforeWorkspace(early),
+      /calls a repository script before workspace code/u,
+      `${label} before bootstrap must turn the guard red`,
+    )
+  }
+  const unlistedBootstrap = workflow.replace('      - name: Checkout run scripts\n        id: bootstrap\n', '      - name: Prepare scripts\n        id: prepare_scripts\n')
+  assert.throws(
+    () => assertNoScriptBeforeWorkspace(unlistedBootstrap),
+    /calls a repository script before workspace code/u,
+    'a bootstrap step outside the whitelist must turn the guard red',
+  )
+  const bootstrapWithoutScripts = workflow.replace('          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"', '          git -C "$source" archive "$GITHUB_SHA" docs | tar -x -C "$workspace"')
+  assert.throws(
+    () => assertNoScriptBeforeWorkspace(bootstrapWithoutScripts),
+    /calls a repository script before workspace code/u,
+    'a bootstrap that does not extract scripts/ must turn the guard red',
+  )
 })
 
 test('the mutation bootstrap rejects option-like or control-character dispatch inputs', () => {
@@ -199,6 +236,34 @@ test('the mutation bootstrap rejects option-like or control-character dispatch i
       assert.notEqual(result.status, 0, `${label} must be rejected`)
       assert.match(`${result.stdout}${result.stderr}`, pattern, label)
     }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('the mutation bootstrap reports the last fetch stderr line when the commit stays missing', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-fetch-error-'))
+  try {
+    const repo = join(tmp, 'repo')
+    const workspace = join(tmp, 'workspace')
+    const home = join(tmp, 'home')
+    mkdirSync(repo)
+    mkdirSync(workspace)
+    mkdirSync(home)
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: gitEnv })
+    assert.equal(git(['init', '-q', '-b', 'main']).status, 0)
+    assert.equal(git(['remote', 'add', 'origin', join(tmp, 'missing-origin')]).status, 0)
+    const result = runStep(workflow, jobBlock(workflow, 'plan'), 'Checkout run scripts', {
+      HOME: home,
+      GITHUB_WORKSPACE: workspace,
+      GITHUB_SHA: 'a'.repeat(40),
+      LOCAL_REPO: repo,
+      PEER_HOST: 'macbook',
+    }, workspace)
+    assert.notEqual(result.status, 0)
+    const output = `${result.stdout}${result.stderr}`
+    assert.match(output, /last fetch error: .+; cannot start the job/u)
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

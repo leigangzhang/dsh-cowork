@@ -97,11 +97,14 @@ jobs:
           done
           stage="$HOME/.cache/dsh-cowork/mutation/repo"
           source=""
+          fetch_error=""
           for candidate in "$stage" "${LOCAL_REPO:-}"; do
             [ -n "$candidate" ] || continue
             [ -d "$candidate/.git" ] || continue
             if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-              git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+              if ! fetch_output="$(git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+                fetch_error="$(printf '%s\n' "$fetch_output" | tail -n 1)"
+              fi
             fi
             if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
               source="$candidate"
@@ -109,7 +112,7 @@ jobs:
             fi
           done
           if [ -z "$source" ]; then
-            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO; cannot start the job"
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
@@ -264,11 +267,14 @@ jobs:
           done
           stage="$HOME/.cache/dsh-cowork/mutation/repo"
           source=""
+          fetch_error=""
           for candidate in "$stage" "${LOCAL_REPO:-}"; do
             [ -n "$candidate" ] || continue
             [ -d "$candidate/.git" ] || continue
             if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-              git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+              if ! fetch_output="$(git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+                fetch_error="$(printf '%s\n' "$fetch_output" | tail -n 1)"
+              fi
             fi
             if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
               source="$candidate"
@@ -276,7 +282,7 @@ jobs:
             fi
           done
           if [ -z "$source" ]; then
-            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO; cannot start the job"
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
@@ -399,11 +405,14 @@ jobs:
           done
           stage="$HOME/.cache/dsh-cowork/mutation/repo"
           source=""
+          fetch_error=""
           for candidate in "$stage" "${LOCAL_REPO:-}"; do
             [ -n "$candidate" ] || continue
             [ -d "$candidate/.git" ] || continue
             if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-              git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+              if ! fetch_output="$(git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+                fetch_error="$(printf '%s\n' "$fetch_output" | tail -n 1)"
+              fi
             fi
             if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
               source="$candidate"
@@ -411,7 +420,7 @@ jobs:
             fi
           done
           if [ -z "$source" ]; then
-            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO; cannot start the job"
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
