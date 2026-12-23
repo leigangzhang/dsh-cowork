@@ -120,6 +120,49 @@ sequenceDiagram
 - 测试：某条命令是否在当前提交上实际运行，结果是什么。
 - 审查：代码、测试设计和证据是否足以支持合并；断言是否验证外部结果；`Not run` 是否如实。
 
+图 3 展示作者、GitHub 托管检查、本机 heavy、独立审查、`pr-gate` 与发布证据之间的关系。
+
+```mermaid
+flowchart LR
+  subgraph AUTH[作者]
+    A["按改动范围选择测试"]
+    B["记录实际命令、结果和 Not run"]
+  end
+  subgraph HOST[GitHub 托管检查]
+    S["scope<br/>路径分类与跳过条件"]
+    ST["static<br/>静态 gate"]
+    U["unit<br/>覆盖率 + code-health"]
+  end
+  subgraph LOCAL[本机 heavy]
+    H["heavy<br/>同仓库、heavy_run"]
+    L["发布证据<br/>npm run evidence:record"]
+  end
+  subgraph REVIEW[独立审查]
+    D["读需求、差异和测试设计"]
+    E["核对断言与证据，必要时复跑"]
+    F["给出审查结论"]
+  end
+  P["pr-gate<br/>唯一 required"]
+  M["维护者核对后合并"]
+  A --> B
+  B --> S
+  B --> ST
+  B --> U
+  A -. 需要真实环境 .-> H
+  S --> P
+  ST --> P
+  U --> P
+  H --> P
+  H -. heavy 结果 .-> D
+  L -. 发布证据 .-> D
+  P --> D
+  D --> E --> F
+  P --> M
+  F --> M
+```
+
+注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。合并需要两者都成立：`pr-gate` 由 ruleset 强制，审查由维护者核对。
+
 | 环节 | 测试行为 | 审查行为 | 记录位置 | 是否自动强制 |
 |---|---|---|---|---|
 | 本地 | 作者按改动范围运行命令 | 作者自查，不是独立审查 | PR 的 `Testing`、`Evidence`、`Not run` | 否 |
@@ -129,10 +172,12 @@ sequenceDiagram
 | 合并 | 不运行测试 | 维护者核对审查、检查与规则 | merge commit | 是（ruleset 只要求 `pr-gate`） |
 | 发布 | `verify:evidence`、`verify:release` 与 Heavy Nightly 要求 | 维护者核对发布证据 | `release.json`、release run | tag 触发的 release workflow |
 
+审查者不需要不加选择地重跑所有 CI 命令，而要按改动范围选择针对性验证。重点是确认测试是否覆盖了 PR 声称的行为、断言是否验证外部结果、`Not run` 是否写明，以及测试结果是否属于当前提交。`review-verdict:v2` 标记只记录审查身份、提交和结论，不记录测试命令；测试行为仍要看 PR 描述、review 内容和运行日志。
+
 ### 3.4 设计论证：为什么改成现在这样
 
-- **一个 `ci.yml`、六个 job、唯一 required `pr-gate`。** PR 的所有自动检查在同一个合并提交上运行，`scope`、`static`、`unit`、`heavy` 各自报告结果，`pr-gate` 只做聚合。以前的基础检查、合并结果检查、派生 gate、评论和 review 状态分散在多个 workflow 与 job 里，需要同步 `pre-merge`、`gate-artifact`、`review-verdict`、Report/block 和 Bootstrap；现在删除这些中间状态，减少“旧 base 上的成功”“同名 check 落在旧 suite”一类失败面；旧的 `pre-merge`、`gate-artifact`/`gate-artifact-v2`、Policy V2 的 Report/block 双模式、Bootstrap 和由 `review-verdict` 驱动的派生检查不再存在。代价是 PR 修改 `.github/workflows/ci.yml` 会改变自己运行的检查，因此 `.github/**` 始终人工审查和合并。
-- **skipped 由 `scope` 统一判定。** 哪些改动需要 `unit`、哪些需要 `heavy`、同仓库自动路径是否运行，都只由 [classify-change.mjs](../scripts/ci/classify-change.mjs) 根据 base/merge/merge commit 的路径和事件事实决定。其他 job 不再重复分类；`pr-gate` 只接受成功或 `scope` 明确允许的 skipped，避免同一规则在多个 job 中漂移。
+- **一个 `ci.yml`、六个 job、唯一 required `pr-gate`。** PR 的所有自动检查在同一个合并提交上运行，`scope`、`static`、`unit`、`heavy` 各自报告结果，`pr-gate` 只做聚合。以前的基础检查、合并结果检查、派生 gate、评论和 review 状态分散在多个 workflow 与 job 里，需要同步 `pre-merge`、`gate-artifact`、`review-verdict`、Report/block 和 Bootstrap；PR #202 移除旧的 `pre-merge`、`gate-artifact`/`gate-artifact-v2` 派生 gate、Policy V2 的 Report/block 双模式、Bootstrap 和由 `review-verdict` 驱动的派生检查，它们不再作为 CI 必需检查；`scripts/review/gate-artifact.mjs` 与 `npm run gate-artifact` 仍保留为本地身份记录和 review marker 工具。代价是 PR 修改 `.github/workflows/ci.yml` 会改变自己运行的检查，因此 `.github/**` 始终人工审查和合并。
+- **skipped 由 `scope` 统一判定（依赖失败导致的跳过除外）。** 哪些改动需要 `unit`、哪些需要 `heavy`、同仓库自动路径是否运行，由 [classify-change.mjs](../scripts/ci/classify-change.mjs) 用两点 `git diff <base> HEAD`（`HEAD` 为合并提交，`base` 为 `HEAD^1`，不依赖 merge base）比较路径，再结合事件事实决定。其他 job 不再重复分类；`pr-gate` 只接受成功或 `scope` 明确允许的 skipped，避免同一规则在多个 job 中漂移。`heavy` 的 `needs` 还包含 `static`、`unit`：任一失败时 GitHub 自动跳过 `heavy`，这不是 `scope` 放宽，`pr-gate` 仍因 `static`/`unit` 失败而失败。
 - **base 前进用 `base-recheck` 重挂 `recheck`（PAT）。** PR 检查的是合并提交，当前 `main` 前进后合并结果会变化，旧运行不再代表新的合并结果。仓库不更新 PR 分支，也不把 `main` 合入分支；`push: main` 由 [base-recheck.mjs](../scripts/ci/base-recheck.mjs) 给每个打开的非草稿 PR 先摘再挂 `recheck` 标签，触发一次新合并提交上的完整重跑。`GITHUB_TOKEN` 打的标签不会触发 workflow，所以这一步使用 `secrets.RECHECK_LABEL_TOKEN`（PAT）。解决冲突会改变 PR head，必须重新审查。
 - **review 不再是 CI 输入。** 以前派生 gate 读取 `review-verdict`、比较 reviewed paths、处理 base 前进后的 stale review，把“谁在什么提交上审查”编码进多个 workflow。现在 CI 只证明测试与检查，审查仍由独立审查者在 **PR 当前 head** 上完成并写在 PR review 评论中；实现者不能担任自己改动的最终审查者。合并前由维护者确认审查覆盖当前 head、未解决的 review 讨论已处理；新提交或冲突解决产生新 head 时重新审查，`main` 前进但 PR head 和改动未变时由维护者判断审查结论是否仍适用。`npm run review:marker` 生成的 `review-verdict:v2` 标记只是本地记录，当前没有 workflow 读取它。
 - **heavy 放在同一 `ci.yml`，但只在同仓库可信协作者的分支上执行。** heavy 的 self-hosted runner 会运行 PR 合并提交里的代码和 `scripts/ci/*.mjs`，信任边界与成本取舍见 [heavy-run.md](heavy-run.md#3-触发条件与信任边界)。
@@ -150,14 +195,29 @@ sequenceDiagram
 
 ### 4.3 本地测试并生成证据
 
-先从实际改动和当前基线确定范围：
+先从实际改动范围和当前基线确定范围：
 
 ```sh
 npm run change-scope -- --base origin/main
+```
+
+`change-scope` 列出 committed、staged、unstaged、untracked 四组路径。测试范围由改动路径决定：
+
+- **文档改动至少运行 `npm run check`；**
+- **源码和测试改动按 [testing.md](testing.md) 选择单元测试、覆盖率和相关检查；**
+- **客户端、打包、构建或 host 相关改动还要在具备环境时运行 browser、host smoke 或分层覆盖率；**
+- **版本或 E2E 范围变化要按 [testing.md](testing.md) 运行 `npm run test:e2e`，并在干净工作区更新当前版本的证据；**
+- **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时运行；fork PR 不进入 self-hosted；没有手动 dispatch；其中 host-bash 只作观测；live 是固定评测，在专用 secret workflow 运行。**
+
+**测试失败时先修复或补测试，不要通过放宽断言、跳过测试或删除覆盖来变绿；无法运行时，要在 PR 里写明原因，不能写成通过。**
+
+记录当前提交对应的本地身份（仅用于本地身份记录，不是 CI 必需检查）：
+
+```sh
 npm run gate-artifact -- --base origin/main
 ```
 
-`change-scope` 列出 committed、staged、unstaged、untracked 四组路径；`gate-artifact` 输出候选 HEAD、合并 base、二进制 diff SHA-256、porcelain 和四组路径，用于把审查或验证绑定到当前提交。按 [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) 和 [tools/workflow.json](../tools/workflow.json) 选择最小但完整的证据；文档改动至少运行 `npm run check`。本地通过只证明本机运行过，不能替代 `pr-gate`、heavy 或独立审查。
+`gate-artifact` 输出候选 HEAD、合并 base、二进制 diff SHA-256、porcelain 和四组路径；任何一次编辑、暂存或新文件都会改变这些内容，改动后必须重新生成。按 [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) 和 [tools/workflow.json](../tools/workflow.json) 选择最小但完整的证据。本地测试通过只证明本机运行过，不能替代 CI 的 `pr-gate`、heavy 和 4.6 的独立审查。
 
 ### 4.4 创建 PR
 
@@ -165,19 +225,35 @@ npm run gate-artifact -- --base origin/main
 
 ### 4.5 CI 与 `pr-gate`
 
-PR 更新（`opened`、`synchronize`、`reopened`、`ready_for_review`、`labeled`）触发 `ci.yml`，所有 job 检出同一个合并提交。`scope` 先分类；`static` 始终运行；`unit` 在非 docs-only 时运行并包含 `code-health` 与 `fallow:health`；`heavy` 只在 `scope` 判定 `heavy_run=true` 时运行；`pr-gate` 在 `!cancelled()` 下汇总这些 needs，任一必需 job 失败或属于不允许的 skipped 就失败。
+PR 更新（`opened`、`synchronize`、`reopened`、`ready_for_review`、`labeled`）触发 `ci.yml`，所有 job 检出同一个合并提交。`scope` 先分类；`static` 始终运行；`unit` 在非 docs-only 时运行并包含 `code-health` 与 `fallow:health`；`heavy` 在 `scope` 判定 `heavy_run=true` 时运行，除依赖 job `static`/`unit` 失败导致其被自动跳过外；`pr-gate` 在 `!cancelled()` 下汇总这些 needs，任一必需 job 失败或属于不允许的 skipped 就失败，`static`/`unit` 失败时即使 `heavy` 被依赖跳过，`pr-gate` 仍因 `static`/`unit` 失败而失败。
 
 任何 label 事件都会重跑完整合并提交，`recheck` 用于重新运行，`heavy` 额外要求 heavy 运行。`pr-gate` 本身被取消或跳过不算通过。各 job 的精确条件、跳过规则、本地命令和 job summary 要点统一见 [development.md](development.md#github-actions-与-ci)；heavy 的完整流程见 [heavy-run.md](heavy-run.md)。
+
+以前 `pre-merge` 在临时合并结果上测试、`gate-artifact` 汇总判定；现在 CI 直接检出合并提交，判定由 `pr-gate` 承担。
 
 `main` 前进时由 `push: main` 上的 `base-recheck` 给打开的非草稿 PR 摘挂 `recheck`；新运行检出新的合并提交并重跑全部 job。普通 label 事件同样会重跑，但只有 `base-recheck` 会在 `main` 更新后主动触发其他 PR。
 
 ### 4.6 独立审查
 
-审查在 `pr-gate` 通过后进行（也可以提前读，但结论必须对应当前 PR head）。实现者不能担任自己改动的最终审查者；项目内使用 AgentTeams 时，审查者使用新上下文和只读方式工作，规则见 [agent-teams.md](agent-teams.md) 与 [code-review](../.agents/skills/code-review/SKILL.md)。
+审查在 `pr-gate` 通过后进行（也可以提前读，但结论必须对应当前 PR head）。实现者不能担任自己改动的最终审查者。项目内使用 AgentTeams 时，审查者使用新上下文和只读方式工作；详细规则见 [agent-teams.md](agent-teams.md) 和 [code-review](../.agents/skills/code-review/SKILL.md)。
 
-审查对象是 **PR 当前 head 及其合并提交上的证据**：差异、调用方、测试设计、断言是否验证外部结果、失败场景、资源清理、文档一致性，以及 `Testing`/`Not run` 与日志是否一致。审查者至少用 `change-scope` 固定范围，按 [code-review](../.agents/skills/code-review/SKILL.md) 选择针对性验证；不能实际运行时说明这是静态审查。发现问题时写 `路径:行号`、影响和修复要求；不能只因为 `pr-gate` 是绿色就给出通过。
+审查的范围包括**代码是否正确、失败时如何处理、状态如何变化、安全、兼容性、测试设计、断言质量和文档是否一致**。审查者不直接修改代码；发现问题时提出审查意见，由作者修复。审查对象是 **PR 当前 head 及其合并提交上的证据**，包括差异、调用方、测试设计、断言是否验证外部结果、失败场景、资源清理、文档一致性，以及 `Testing`/`Not run` 与日志是否一致。
 
-审查结论发布在 PR review 评论中。可选的 `review-verdict:v2` 本地标记记录 head、base、diffSha、审查者和结论，但它不是 CI 输入，也不被任何 workflow 校验。实现者修复后 push 新提交时，旧结论不再对应当前 head，需要重新审查；解决冲突也会产生新 head，需要重新审查。`main` 前进只改变合并提交的 base，不改变 PR head 和 diff；维护者需要确认审查者看到的是当前 PR 改动，并在合并前核对新合并提交上的 `pr-gate` 通过。
+审查者至少要做这些事：
+
+> - **用 `change-scope` 固定审查范围，确认 committed、staged、unstaged、untracked 四组路径；**
+> - **先读需求和验收，再读代码差异、调用方和测试；**
+> - **检查测试是否覆盖了 PR 声称的行为，断言是否验证外部结果，以及测试是否会在修复前失败；**
+> - **核对 PR 的 `Testing`、实际测试命令、结果和 `Not run` 是否一致；**
+> - **E2E 范围或版本变化时，核对 `tests/acceptance/evidence/release.json` 与当前 HEAD、catalog 和测试清单；`test:e2e:live` 的 trials 与失败轨迹进入 `release.json` 的 `live` 段，`test:e2e:bash` 不能当作发布证据；**
+> - **对必要的行为变更在隔离副本中运行针对性测试；不能运行时说明这是静态审查，不能把别人的运行结果写成自己运行；**
+> - **检查失败场景的测试、资源清理，以及涉及打包或加载时是否走真实启动路径；**
+> - **给出 `路径:行号`、影响和修复要求；**
+> - **在同一提交上给出结论。**
+
+**GitHub 的 review 不要求审查者把所有测试不加选择地重跑一遍。审查者按 [code-review](../.agents/skills/code-review/SKILL.md) 选择最小但完整的验证：文档改动运行 `npm run check`；行为变更运行覆盖率、构建和 host smoke；交付、浏览器或 E2E 变更再核对分层覆盖率和 heavy 的 E2E 结果，并检查当前版本证据。**AgentTeams 的独立验证任务会另外运行仓库检查，见 [agent-teams.md](agent-teams.md)。
+
+PR 创建后，交付方立即派发一个独立 review，不要等用户发现检查失败或审查缺失后再要求；新提交会让旧结论失效，必须在新 head 上重新派发 review。审查结论发布在 PR review 评论中。可选地，`npm run review:marker` 生成的 `review-verdict:v2` 本地标记记录 head、base、diffSha、审查者和结论；它只是本地记录，不是 CI 输入，也不被任何 workflow 校验。实现者修复后 push 新提交时，旧结论不再对应当前 head，需要重新审查；解决冲突也会产生新 head，需要重新审查。`main` 前进只改变合并提交的 base，不改变 PR head 和 diff；维护者需要确认审查者看到的是当前 PR 改动，并在合并前核对新合并提交上的 `pr-gate` 通过。
 
 ### 4.7 `main` 规则集与合并
 
@@ -199,7 +275,13 @@ ruleset 不能判断测试覆盖、审查独立性或证据质量；维护者在
 
 ## 5. Heavy 本机测试
 
-heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、机器本地 visual baselines 和较慢真实环境测试的问题；它不替代 `static`/`unit`，也不审查代码。当前 heavy 是 `ci.yml` 的 `heavy` job，只在 `scope` 判定 `heavy_run=true` 的同仓库 PR 上运行，在 `[self-hosted, heavy]` 上执行内联 checkout、准备、unit 覆盖率复用或回退、heavy lane、结果发布，并上传 `heavy-result` artifact。
+heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、机器本地 visual baselines 和较慢真实环境测试的问题；它不替代 `static`/`unit`，也不审查代码。
+
+- **解决什么问题。** GitHub 托管 runner 没有真实 DSH 宿主、Chromium 和机器本地 visual baselines，heavy 在只能在自托管机器上运行的测试中补充证据。
+- **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；fork 永不进入。
+- **一次运行。** 内联 checkout → 复用同一合并提交的 `unit-coverage` 或本地回退 → `npm run gates -- heavy` → 上传 `heavy-result` artifact → `pr-gate` 校验 need。
+- **heavy lane 的检查。** `build`、`host-smoke`、`e2e`、`transcripts`、`browser`、`visual`、`layered`、`mutation`、`coverage-gaps`、`e2e-bash`；其中 `coverage-gaps` 与 `e2e-bash` 是观察项、不阻断。
+- **风险分层。** docs-only 跳过 unit 与 heavy（`heavy` label 也不改变）；core-only 没有 `heavy` label 时跳过 heavy（即使 `agent/**` 且 `HEAVY_AUTO` 开启）。
 
 触发条件的设计、信任边界、身份与 `--full-index`、action 归档缓存、宿主矩阵、排查和回滚详见 [heavy-run.md](heavy-run.md)。审查者引用 heavy 结果时要核对 head/base/current main/diff、命令退出码和日志，不能引用其他提交或其他 run 的结果。
 
@@ -264,7 +346,7 @@ stateDiagram-v2
 ## 9. 当前流程的优点
 
 1. **只有一个必需检查。** `pr-gate` 聚合同一合并提交上的所有自动检查，ruleset 只需维护一个 required check；不再有 commit status 与 check run 双写或同名 check 落旧 suite 的问题。
-2. **分类只有一个所有者。** `scope` 同时决定 docs-only、core-only、同仓库自动路径和跳过，`pr-gate` 只校验结果；规则和测试集中在一个脚本及其 guard。
+2. **分类只有一个所有者。** `scope` 同时决定 docs-only、core-only、同仓库自动路径和主动跳过（依赖 job 失败导致的自动 skipped 除外），`pr-gate` 只校验结果；规则和测试集中在一个脚本及其 guard。
 3. **合并结果与 base 前进处理一致。** 每个 PR 运行都检出当前合并提交；`base-recheck` 用 PAT 重挂 `recheck`，不需要更新 PR 分支或把 `main` 合入 PR。
 4. **审查不再伪装成 CI。** CI 只证明测试和检查；审查者在当前 PR head 上给出结论，维护者核对独立性；`review-verdict` 只是本地记录，不再有跨 workflow 的 stale review 状态机。
 5. **测试分层清楚。** 本地按路径选证据，GitHub 托管 runner 跑可复现的静态/覆盖率/code-health，heavy 补充真实宿主、浏览器和 E2E，nightly 兜底 `main`。

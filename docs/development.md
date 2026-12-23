@@ -86,7 +86,7 @@ npm run test:host-smoke    # 临时 DSH profile 启动检查，需要 dsh
 npm run test:e2e           # keyless E2E，需要 dsh
 ```
 
-`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 是观测 lane，需要 `DEEPSEEK_API_KEY`，不作为发布证据。
+`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 需要 `DEEPSEEK_API_KEY` 等提供方配置；它写入 `release.json` 的 `live` 段，是 `evidence-compose` 的 `REQUIRED_LANES` 与 `verify:release` 的 blocking lane，不是仅观测 lane。
 
 ## GitHub Actions 与 CI
 
@@ -112,15 +112,15 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | `scope` | Scope the change | 非 push | 运行 [classify-change.mjs](../scripts/ci/classify-change.mjs)，输出 `base_sha`、`head_sha`、`docs_only`、`core_only`、`heavy`、`heavy_run` |
 | `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`typescript-check`，docs-only 也跑 |
 | `unit` | Run unit tests with coverage | 非 docs-only | `npm run gates -- unit`，同一 job 内跑 `code-health`（`CODE_HEALTH=off` 时跳过）和 `fallow:health`，上传 `unit-coverage` |
-| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true` | 在 `[self-hosted, heavy]` 上运行 heavy 聚合，上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
-| `pr-gate` | Require all checks to pass | 非 push，且 `!cancelled()` | 运行 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)：`scope`、`static` 必须成功；`unit` 只在 docs-only 时允许 skipped；`heavy` 只在 `scope` 判定不需要时允许 skipped |
+| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true`，且依赖的 `static`/`unit` 成功（依赖失败时自动 skipped，`pr-gate` 仍因失败 job 失败） | 在 `[self-hosted, heavy]` 上运行 heavy 聚合，上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
+| `pr-gate` | Require all checks to pass | 非 push，且 `!cancelled()` | 运行 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)：`scope`、`static` 必须成功；`unit` 只在 docs-only 时允许 skipped；`heavy` 只在 `scope` 判定不需要时允许 skipped（`static`/`unit` 失败导致 `heavy` 被依赖跳过时，仍按 `static`/`unit` 失败判红） |
 | `base-recheck` | Invalidate stale PR verdicts | 仅 push 到 `main` | 用 `secrets.RECHECK_LABEL_TOKEN` 给每个打开的非草稿 PR 先摘再挂 `recheck` 标签 |
 
 唯一的 required check 是 `pr-gate` 的显示名 `Require all checks to pass`；ruleset 按显示名匹配，改名时两边一起改。`pr-gate` 被取消或跳过不算通过；PR 修改 `.github/workflows/ci.yml` 会改变自己运行的检查，因此这类改动需要人工审查。`scope` 非 success 时 `pr-gate` 只报 scope 结论，`static`/`unit`/`heavy` 行标为 `not evaluated (scope failed)`。
 
 ### 跳过规则与 base 前进
 
-- `scope` 是唯一决定 skipped 的地方：docs-only（只改 `docs/**` 和 `README.md`）跳过 `unit` 与 `heavy`；core-only（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`。
+- 除依赖 job 失败导致的跳过外，`scope` 是唯一决定 skipped 的地方：docs-only（只改 `docs/**` 和 `README.md`）跳过 `unit` 与 `heavy`；core-only（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`。`heavy` 的 `needs` 含 `static`、`unit`，它们失败时 GitHub 会自动跳过 `heavy`；这不是 `scope` 放宽，`pr-gate` 仍因 `static`/`unit` 失败而失败。
 - `heavy_run=true` 只有同仓库 PR 且满足下列之一：带 `heavy` label，或 head 分支以 `agent/` 开头且仓库变量 `HEAVY_AUTO` 不为 `false`。fork 的 `heavy_run` 恒为 `false`，非 docs-only 时 `pr-gate` 失败并提示改为同仓库分支；信任边界见 [heavy-run.md#3-触发条件与信任边界](heavy-run.md#3-触发条件与信任边界)。
 - 不因 `main` 前进更新 PR 分支。`push: main` 的 `base-recheck` 摘挂 `recheck` 标签触发新合并提交上的完整重跑；`GITHUB_TOKEN` 打的标签不会触发 workflow，所以使用 PAT；解决冲突会改变 head，需要重新审查。
 
