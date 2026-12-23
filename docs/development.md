@@ -97,7 +97,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | 文件 | `name:` | 触发 | 职责 |
 |---|---|---|---|
 | [ci.yml](../.github/workflows/ci.yml) | CI | PR 更新或任何 label 事件；push 到 `main` | `scope`、`static`、`unit`、`heavy`、`pr-gate`；push 时只跑 `base-recheck` |
-| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `visual`，`Run nightly lane` 前用 `heavy-visual-baselines.mjs` 准备 baselines）和 host 矩阵 |
+| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `unit-coverage` 与 `visual`，`Run nightly lane` 前用 `heavy-visual-baselines.mjs` 准备 baselines；不含 `coverage-gaps`）和 host 矩阵 |
 | [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | Mutation Nightly | `schedule`、`workflow_dispatch` | 每晚分片跑完整变异测试 |
 | [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
 | [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag | 校验证据与 Heavy Nightly 后发布 npm 包 |

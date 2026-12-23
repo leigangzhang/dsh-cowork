@@ -449,6 +449,7 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
     mode: 'nightly',
     gates: [
       { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+      { id: 'unit-coverage', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
       { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
       { id: 'host-smoke', state: 'failed', durationMs: 1500, command: { exitCode: 1 } },
     ],
@@ -477,7 +478,8 @@ test('heavy nightly summary reports step outcomes, inputs, folded ledger gates, 
   assert.match(positive, /^- base: origin\/main$/m)
   assert.match(positive, /^\| Install dependencies \| success \|/m)
   assert.match(positive, /^\| Prepare visual baselines \| success \|/m)
-  assert.match(positive, /<details><summary>Gates \(3\)<\/summary>/u)
+  assert.match(positive, /<details><summary>Gates \(4\)<\/summary>/u)
+  assert.match(positive, /\| unit-coverage \| passed \| 2\.5s \| exit 0 \|/u)
   assert.match(positive, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
   assert.match(positive, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
   assert.match(positive, /^### Artifacts$/m)

@@ -592,16 +592,21 @@ const BASE_MODES = Object.freeze({
   // aggregate so its evidence can prove both. `visual` sits beside `browser`
   // just like `heavy`; both workflows prepare the local baselines before their
   // lane, and `nightly` drops `mutation` because mutation-nightly.yml owns it.
+  // `nightly` runs `unit-coverage` in the aggregate because it has no CI unit
+  // artifact to reuse; it omits `coverage-gaps` because the nightly checkout
+  // pins `origin/main` to the tested commit itself, so the changed-line list
+  // is always empty. PR `heavy` keeps `coverage-gaps` and reuses the CI unit
+  // artifact instead.
   nightly: Object.freeze([
     'typescript-check',
     'build',
+    'unit-coverage',
     'host-smoke',
     'e2e',
     'transcripts',
     'browser',
     'visual',
     'layered',
-    'coverage-gaps',
     'e2e-bash',
     'host-smoke-floor',
     'e2e-floor',

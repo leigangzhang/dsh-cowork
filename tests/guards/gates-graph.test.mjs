@@ -409,6 +409,49 @@ test('nightly schedules visual after browser with the same build dependency as h
   )
 })
 
+test('nightly runs unit-coverage in the aggregate, omits coverage-gaps, and keeps the dependency order', () => {
+  function assertNightlyCoverage(mode, gates) {
+    const byId = new Map(gates.map((gate) => [gate.id, gate]))
+    assert.ok(mode.includes('unit-coverage'), 'nightly must schedule unit-coverage')
+    assert.ok(!mode.includes('coverage-gaps'), 'nightly must not schedule coverage-gaps')
+    assert.ok(byId.get('unit-coverage').needs.includes('build'), 'unit-coverage must depend on build')
+    assert.ok(byId.get('layered').needs.includes('unit-coverage'), 'layered must depend on unit-coverage')
+    assert.ok(mode.indexOf('build') < mode.indexOf('unit-coverage'), 'nightly places build before unit-coverage')
+    assert.ok(mode.indexOf('unit-coverage') < mode.indexOf('layered'), 'nightly places unit-coverage before layered')
+  }
+  assertNightlyCoverage(MODES.nightly, GATES)
+  assert.ok(MODES.heavy.includes('coverage-gaps'), 'PR heavy keeps coverage-gaps')
+  assert.ok(!MODES.heavy.includes('unit-coverage'), 'PR heavy keeps reusing the CI unit artifact instead of scheduling unit-coverage')
+  assert.throws(
+    () => assertNightlyCoverage(MODES.nightly.filter((id) => id !== 'unit-coverage'), GATES),
+    /nightly must schedule unit-coverage/u,
+    'dropping unit-coverage from nightly must turn the guard red',
+  )
+  assert.throws(
+    () => assertNightlyCoverage([...MODES.nightly, 'coverage-gaps'], GATES),
+    /nightly must not schedule coverage-gaps/u,
+    'adding coverage-gaps back to nightly must turn the guard red',
+  )
+  const withoutBuildDependency = GATES.map((gate) => (gate.id === 'unit-coverage' ? { ...gate, needs: [] } : gate))
+  assert.throws(
+    () => assertNightlyCoverage(MODES.nightly, withoutBuildDependency),
+    /unit-coverage must depend on build/u,
+    'a unit-coverage gate without its build dependency must turn the guard red',
+  )
+  const withoutLayeredDependency = GATES.map((gate) => (gate.id === 'layered' ? { ...gate, needs: ['browser'] } : gate))
+  assert.throws(
+    () => assertNightlyCoverage(MODES.nightly, withoutLayeredDependency),
+    /layered must depend on unit-coverage/u,
+    'a layered gate without unit-coverage must turn the guard red',
+  )
+  const outOfOrder = ['unit-coverage', ...MODES.nightly.filter((id) => id !== 'unit-coverage')]
+  assert.throws(
+    () => assertNightlyCoverage(outOfOrder, GATES),
+    /nightly places build before unit-coverage/u,
+    'placing unit-coverage before build must turn the guard red',
+  )
+})
+
 test('the mutation switch schedules its gate in the on build and none in the off build', () => {
   const off = buildModes(false)
   const on = buildModes(true)

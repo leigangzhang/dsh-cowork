@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { failedSteps, issueBody, reportDecision } from '../../scripts/ci/nightly-issue.mjs'
+import { HEAVY_NIGHTLY_STEPS, failedSteps, issueBody, reportDecision } from '../../scripts/ci/nightly-issue.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
-const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'visual_baselines', 'git_defaults', 'unit_coverage', 'heavy']
+const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'visual_baselines', 'git_defaults', 'heavy']
 const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
 
 /** The lines of the heavy-nightly job block. */
@@ -175,9 +175,6 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
     assert.match(stepBlock(job, 'Prepare npm cache'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-npm-cache/)
     assert.match(stepBlock(job, 'Prepare visual baselines'), /run: node scripts\/ci\/heavy-visual-baselines\.mjs/)
     assert.match(stepBlock(job, 'Prepare git defaults'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-git/)
-    const unit = stepBlock(job, 'Run unit lane')
-    assert.match(unit, /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
-    assert.match(unit, /^        run: npm run test:coverage -- --summary$/m)
     const lane = stepBlock(job, 'Run nightly lane')
     assert.match(lane, /^        id: heavy$/m)
     assert.match(lane, /^        continue-on-error: true$/m)
@@ -196,13 +193,38 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
     'inline runner shell must turn the guard red',
   )
   assert.throws(
-    () => assertScripts(workflow.replace('run: npm run test:coverage -- --summary', 'run: npm run test:coverage')),
-    /test:coverage -- --summary/u,
-    'printing per-module progress must turn the guard red',
-  )
-  assert.throws(
     () => assertScripts(workflow.replace('run: npm run gates -- nightly --base origin/main', 'run: echo skipped')),
     /gates -- nightly/u,
+  )
+})
+
+test('heavy nightly has no separate unit step because the nightly aggregate runs unit-coverage', () => {
+  function assertNoSeparateUnitStep(source) {
+    const job = jobBlock(source)
+    assert.equal(stepBlock(job, 'Run unit lane'), '', 'the workflow must not keep a separate Run unit lane step')
+    assert.doesNotMatch(job, /^      - name: Run unit lane$/mu, 'the workflow must not keep a separate Run unit lane step')
+    assert.doesNotMatch(job, /npm run test:coverage\b/u, 'unit coverage runs through the unit-coverage gate inside Run nightly lane')
+    assert.equal(Object.hasOwn(HEAVY_NIGHTLY_STEPS, 'unit_coverage'), false, 'the step label list omits the removed unit step')
+    assert.equal(Object.values(HEAVY_NIGHTLY_STEPS).includes('Run unit lane'), false, 'the summary and issue labels omit Run unit lane')
+  }
+  assertNoSeparateUnitStep(workflow)
+  const withUnitStep = workflow.replace(
+    '      - name: Run nightly lane\n',
+    [
+      '      - name: Run unit lane',
+      '        id: unit_coverage',
+      '        env:',
+      '          DSH_JOB_SUMMARY_EXTERNAL: "1"',
+      '        run: npm run test:coverage -- --summary',
+      '',
+      '      - name: Run nightly lane',
+      '',
+    ].join('\n'),
+  )
+  assert.throws(
+    () => assertNoSeparateUnitStep(withUnitStep),
+    /Run unit lane|test:coverage/u,
+    're-adding a separate unit step must turn the guard red',
   )
 })
 
@@ -338,7 +360,6 @@ test('heavy nightly step names keep the shared prefixes', () => {
       'Install Chromium',
       'Prepare visual baselines',
       'Prepare git defaults',
-      'Run unit lane',
       'Run nightly lane',
       'Prepare nightly issue',
       'Prepare job summary',
@@ -558,10 +579,4 @@ test('a recovered nightly with no open issue makes no issue mutation', async () 
   } finally {
     await fixture.cleanup()
   }
-})
-
-test('the nightly unit coverage step does not write a unit job summary', () => {
-  const unit = stepBlock(jobBlock(workflow), 'Run unit lane')
-  assert.match(unit, /^          DSH_JOB_SUMMARY_EXTERNAL: "1"$/m)
-  assert.match(unit, /^        run: npm run test:coverage -- --summary$/m)
 })
