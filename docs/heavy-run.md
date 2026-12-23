@@ -207,6 +207,29 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 - `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha。
 - macbook 首次 `npm ci` 冷装慢时，先从 mac-mini `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/` 预热。
 
+### 10.1 gate 超时与进程清理
+
+heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中声明 `timeoutMs`，缺省值取历史 heavy 账本耗时的约 3–5 倍，避免单个挂起进程占住唯一的 runner：`build` 180s、`host-smoke`/`host-smoke-floor` 180s、`e2e`/`e2e-floor` 300s、`transcripts` 120s、`browser` 600s（历史 106–112s）、`visual` 300s、`layered` 300s、`coverage-gaps` 300s、`e2e-bash` 180s、`mutation` 1200s（引擎自带 15 分钟 deadline，另留 5 分钟收尾）；其余 gate 的 `timeoutMs` 为 `null`，由所在 job 的超时兜底。
+
+超时后的行为：
+
+- runner 向该 gate 的整个进程组发送 `SIGTERM`，等待 `timeoutKillGraceMs`（默认 6s，此时 browser-panel 会先关闭浏览器、终止自己启动的宿主进程组）后发送 `SIGKILL`；gate 的账本状态记为 `failed`，`skipReason` 为 `timeout after <ms>ms`，命令记录保留 `signal`（若进程以信号退出）和缓存输出，失败 footer 也会打印 `timeout after <ms>ms; signal …`。
+- 该失败按普通 blocking/observational 失败处理：`failFast` 开启时其余运行中 gate 照常被终止、未开始的 gate 标记 `skipped (fail-fast)`；`failFast` 关闭或 gate 是 `allowFailure` 时后续 gate 继续运行。无论哪种路径，runner 都会继续收尾、写 ledger 与 job summary（含 `--commands-file` 的 `exitCode=1` 行），并在调度循环结束时释放机器锁。
+- `browser-panel` 启动的宿主进程使用独立进程组（`detached: true`）；任何失败、异常、`SIGINT`/`SIGTERM` 都会先关闭 Chromium、对每个宿主进程组发 `SIGTERM`、超时后 `SIGKILL`，再以非 0 退出。`heavy-lock.mjs` 包装的子进程仍在 gate 进程组内，信号不会被拦截，外层锁由 runner 的 `finally` 释放，锁文件不会残留。
+
+如果 CI 取消或超时后仍怀疑有残留进程，只查询 PID 与可执行名，**不要打印完整命令行**（`ps -ef`、`pgrep -fl` 或读取锁文件的 command 字段都包含完整命令行）：
+
+```sh
+pgrep -f 'cowork-browser'          # 只输出 PID
+pgrep -f 'playwright|chromium'     # 只输出 PID
+ps -o pid=,pgid=,comm= -p <pid>    # 核对可执行名与进程组
+kill -TERM -- -<pgid>              # 向整个进程组发 SIGTERM
+# 等待几秒仍存活时再对同一 pgid 发 SIGKILL；确认 comm 后再执行
+kill -KILL -- -<pgid>
+```
+
+机器锁 `/tmp/dsh-cowork-heavy.lock` 若其 holder pid 已不存在会被下一次 `heavy-lock.mjs` 自动回收；不要用 `cat` 打印整个锁文件。只有确认 pid 对应本仓库的宿主的可执行名后才整组清理。
+
 ## 11. 回滚
 
 heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不需要改 ruleset：
@@ -226,6 +249,7 @@ heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不�
 - **把 visual baselines 放进 git**：baselines 是机器本地数据，缺失时在 `HEAVY_REPO_PATH` 执行 `npm run test:visual:update`。
 - **在默认分支还没有 workflow 改动时期待 PR 触发**：workflow 文件以 PR 合并提交/默认分支上的版本运行；合并前先在分支上验证 guard 和脚本。
 - **重放 action 下载失败**：先看 `Set up job` 是否只有 `Download action repository ...` 后出现 `HttpClient.Timeout`；按 §6 检查变量名、目录布局和缓存命中，不要把超时当作测试失败，也不要跳过 heavy。
+- **gate 超时后留下宿主或浏览器进程**：先读 ledger/summary 中的 `timeout after <ms>ms`、`signal` 与机器锁状态，再按 §10.1 只查 PID 与可执行名并整组清理；确认 `browser-panel` 的失败/信号路径已关闭它自己启动的浏览器和 detached 宿主进程组，不要把残留进程当成测试本身偶发失败。
 - **在 self-hosted job 里给 PR 代码写权限**：heavy 只读且不做 PR 评论/状态；需要发布状态时先重新设计信任边界，不要直接加 `pull-requests: write` 或 fork 入口。
 
 ## 13. 事实来源
