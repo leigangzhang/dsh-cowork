@@ -20,7 +20,7 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - 它只在 `[self-hosted, heavy]` 上运行，权限保持 `contents: read`；不写 commit status、不创建 PR 评论，只上传 `heavy-result` artifact。
 - 所有 job 检查同一个合并提交 `github.sha`；base 是 `HEAD^1`，PR head 是 `HEAD^2`。每个新提交或新的合并提交都需要新的运行，没有跨 run 或跨提交复用的 heavy 结果。
 - `heavy-result.json` 记录 head、base、currentMain、diff SHA-256、porcelain、每条命令的退出码与信号、unit 覆盖率来源和 coverage-gaps 的有界文本；artifact 保留 14 天，被 `.gitignore` 忽略，不提交，也不当作 release evidence。
-- `pr-gate` 在 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 中把 `heavy` 作为 need：成功即可；只有 `scope` 判定 `heavy=skip` 时才允许 skipped。`heavy=required` 但被跳过时 `pr-gate` 失败并提示需要 `heavy` label。
+- `pr-gate` 在 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 中把 `heavy` 作为 need：成功即可；除 `static`/`unit` 失败导致 `heavy` 被依赖自动跳过外，只有 `scope` 判定 `heavy=skip` 时才允许 skipped。依赖失败时 `heavy` 虽然 skipped，`pr-gate` 仍因 `static`/`unit` 失败而失败；`heavy=required` 且不是依赖失败导致的 skipped 时，`pr-gate` 失败并提示需要 `heavy` label。
 - 机器路径来自仓库变量 `HEAVY_REPO_PATH`，不写死在 workflow 中；本机 checkout 必须包含 `.git` 且 `origin` 指向仓库。visual baselines 使用该 checkout 的 `tests/visual/__screenshots__/`。
 - `heavy` 与 `scope`、`static`、`unit` 的 job summary 由 [job-summary.mjs](../scripts/ci/job-summary.mjs) 统一渲染；格式要点见 [development.md](development.md#job-summaries)。
 
@@ -28,12 +28,13 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 ### 3.1 触发条件的设计
 
-`scope` 是唯一决定 heavy 是否运行的 job；高风险改动才付出本机 runner 的时间成本：
+除依赖 job 失败导致 `heavy` 被自动跳过外，`scope` 是唯一决定主动 skipped 的 job；高风险改动才付出本机 runner 的时间成本：
 
 - **docs-only**（只改 `docs/**` 与 `README.md`）跳过 `unit` 和 `heavy`；
 - **core-only**（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`；
 - 其余同仓库 PR 的 `heavy` 为 required；`heavy_run` 只有在 head 分支是 `agent/**` 且仓库变量 `HEAVY_AUTO` 不为 `false`，或者 PR 带 `heavy` label 时为 true；
 - 非 docs-only 的 fork PR 的 `heavy` 仍为 required，但 `heavy_run=false`，`pr-gate` 失败并提示需要同仓库 PR；需要先把改动转到同仓库分支；
+- `heavy` 的 `needs` 是 `[scope, static, unit]`：`static` 或 `unit` 失败时 GitHub 自动把 `heavy` 标记为 skipped，这不是 `scope` 的跳过判定，`pr-gate` 仍因 `static`/`unit` 失败而失败；
 - 任何 label 事件都会完整重跑当前合并提交；`recheck` 用于重新运行，`heavy` 强制需要 heavy 的同仓库 PR 运行它；
 - `main` 上的 [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 与 [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`/`workflow_dispatch` 触发，不执行 PR head。
 
@@ -87,10 +88,10 @@ sequenceDiagram
 4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/ci/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run test:visual:update`。
 5. **Prepare pre-run identity**：用 [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 记录运行前的 head/base/diff/porcelain。
 6. **Download unit-coverage**：下载同一运行的 `unit` job 上传的 `unit-coverage` artifact 到临时目录。
-7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/ci/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `unit-coverage` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `GITHUB_RUN_ID`；不匹配时记录原因，下一步本地补跑。
+7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/ci/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `unit-coverage` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `HEAVY_UNIT_COVERAGE_RUN_ID`；不匹配时记录原因，下一步本地补跑。
 8. **Run unit lane**（仅复用失败时）：`npm run gates -- unit --base "$BASE_SHA"`；本地补跑同样写入合并提交身份，供 layered 合并。
 9. **Run heavy lane**：`npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"`，并设置 `DSH_HOST_SMOKE_STRICT=1`、`DSH_E2E_STRICT=1`、`DSH_BROWSER_STRICT=1`、`DSH_COVERAGE_MERGE_ONLY=1`。命令清单由 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 的 `MODES.heavy` 拥有，不在 workflow 重复列出。
-10. **Prepare heavy result**：始终运行（`if: always()`）[publish-heavy.mjs](../scripts/ci/publish-heavy.mjs)，比较运行前后身份和当前 `main`，写出 `heavy-result.json` 并 staging 命令结果、gap 报告与 gate ledger。`e2e-bash` 只作观测；脏工作区、head/base/diff 不匹配、base 不再是 head 祖先、阻塞命令失败或 workflow 步骤 outcome 异常都会让结果不是 `pass`。
+10. **Prepare heavy result**：始终运行（`if: always()`）[publish-heavy.mjs](../scripts/ci/publish-heavy.mjs)，比较运行前后身份和当前 `main`，写出 `heavy-result.json` 并 staging 命令结果与 gap 报告（gate ledger 由 workflow 的 Upload heavy-result 步骤单独上传）。`e2e-bash` 只作观测；脏工作区、head/base/diff 不匹配、base 不再是 head 祖先、阻塞命令失败或 workflow 步骤 outcome 异常都会让结果不是 `pass`。
 11. **Upload heavy-result**：上传 `heavy-result.json`、命令结果 JSONL、`coverage-gaps.txt` 和 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。
 
 `unit` job 的 `unit-coverage` artifact 包含 `coverage/unit.lcov`、`coverage/unit.json`、`coverage/istanbul/coverage-final.json` 与 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）。heavy 不跨 workflow run 或跨提交复用 artifact。
@@ -104,7 +105,7 @@ sequenceDiagram
 
 ## 6. action 下载与归档缓存
 
-heavy 使用的 action（当前为 `actions/checkout`、`actions/download-artifact`、`actions/upload-artifact`）会在 job 的第一条 `run:` 之前由 runner 下载并解包到 `_work/_actions`。若 runner 到 codeload 的链路慢，1–2 MB 的归档超过 runner HttpClient 的 100 秒超时，重试后仍会让整个 job 卡在 `Set up job`，且发生在仓库脚本之前；[postmortem 0001](postmortem/0001-heavy-action-download-timeout.md) 记录了这个失败模式。优先方案是给 self-hosted runner 配置 **action 归档缓存**，让 action 归档从本机磁盘复制而不是每次从 codeload 下载。
+自托管 job 当前使用的 action（当前为 `actions/checkout`、`actions/download-artifact`、`actions/upload-artifact`；`ci.yml` heavy 的 checkout 是内联脚本）会在 job 的第一条 `run:` 之前由 runner 下载并解包到 `_work/_actions`。若 runner 到 codeload 的链路慢，1–2 MB 的归档超过 runner HttpClient 的 100 秒超时，重试后仍会让整个 job 卡在 `Set up job`，且发生在仓库脚本之前；[postmortem 0001](postmortem/0001-heavy-action-download-timeout.md) 记录了这个失败模式。优先方案是给 self-hosted runner 配置 **action 归档缓存**，让 action 归档从本机磁盘复制而不是每次从 codeload 下载。
 
 ### 6.1 runner 机制（源码依据）
 
@@ -121,7 +122,7 @@ heavy 使用的 action（当前为 `actions/checkout`、`actions/download-artifa
 
 仓库提供 [scripts/dev/heavy-runner-action-cache.mjs](../scripts/dev/heavy-runner-action-cache.mjs)：
 
-- 扫描 `.github/workflows/*.yml` 中 `runs-on` 含 `self-hosted` 的 job 所使用的全部 `uses: owner/repo@<40 位 sha>`；
+- 扫描 `.github/workflows/*.yml` 中 `runs-on` 含 `self-hosted` 的 job 所使用的全部 action：支持 `owner/repo[/path]@<40 位 sha>`（按 `owner/repo` 与 sha 缓存），递归读取本地 composite action（`./path/action.yml` 或 `action.yaml`）里的 `uses:`，跳过 `docker://`；
 - 把缺失归档从 `https://codeload.github.com/<owner>/<repo>/tar.gz/<sha>` 下载到 `<cache-dir>/<owner>_<repo>/<sha>.tar.gz`（不需要 token）；每个下载有超时和重试，写临时文件后校验非空、能被 `tar -tzf` 列出且只有一个根目录，再原子改名；
 - `--cache-dir` 缺省读取 `ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE`；`--check` 只报告 `missing`/`invalid` 并以非 0 退出，不下载。
 
@@ -148,7 +149,7 @@ runner 以 launchd 服务运行，服务名 `actions.runner.leigangzhang-dsh-cow
 
 ## 7. 结果如何进入 pr-gate
 
-`heavy` job 自身的成功或失败决定 `pr-gate` 对这个 need 的判定：`pr-gate` 用 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 接收 `scope`/`static`/`unit`/`heavy` 的结果，只允许成功，或 `scope` 声明为不需要的 skipped。`heavy-result.json` 是排查 artifact，不生成 commit status 或 check run，也没有评论流程；PR 的审查者和维护者通过下载 artifact 与查看日志核对结果，但不能把它当作 CI 自动强制。
+`heavy` job 自身的成功或失败决定 `pr-gate` 对这个 need 的判定：`pr-gate` 用 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 接收 `scope`/`static`/`unit`/`heavy` 的结果，只允许成功，或 `scope` 声明为不需要的 skipped；`static`/`unit` 失败导致 `heavy` 被依赖自动跳过时，`pr-gate` 仍因 `static`/`unit` 失败而失败。`heavy-result.json` 是排查 artifact，不生成 commit status 或 check run，也没有评论流程；PR 的审查者和维护者通过下载 artifact 与查看日志核对结果，但不能把它当作 CI 自动强制。
 
 ## 8. 宿主矩阵：地板与最新
 
