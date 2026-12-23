@@ -641,6 +641,18 @@ process.exitCode = result.exitCode
   }
 })
 
+async function waitForFileState(path, present, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline && existsSync(path) !== present) {
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+  }
+  return existsSync(path) === present
+}
+
+function killSpawned(child) {
+  if (child !== undefined && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+}
+
 test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-signal-'))
   const lockPath = join(dir, 'heavy.lock')
@@ -696,13 +708,8 @@ process.exitCode = result.exitCode
     { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore' },
   )
   let runner
-  let runnerExit
   try {
-    const deadline = Date.now() + 5_000
-    while (Date.now() < deadline && !existsSync(lockPath)) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-    }
-    assert.equal(existsSync(lockPath), true, 'the holder did not acquire the machine lock')
+    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
     runner = spawn(process.execPath, [childScript], {
       cwd: repo,
       env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath }),
@@ -710,29 +717,21 @@ process.exitCode = result.exitCode
     })
     let stderr = ''
     runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
-    const markerDeadline = Date.now() + 5_000
-    while (Date.now() < markerDeadline && !existsSync(markerPath)) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-    }
-    assert.equal(existsSync(markerPath), true, `runner did not start: ${stderr}`)
+    assert.equal(await waitForFileState(markerPath, true), true, `runner did not start: ${stderr}`)
     await new Promise((resolveWait) => setTimeout(resolveWait, 300))
     const started = Date.now()
     runner.kill('SIGTERM')
-    runnerExit = await waitChildClose(runner, 5_000)
+    const runnerExit = await waitChildClose(runner, 5_000)
     const elapsed = Date.now() - started
     assert.equal(runnerExit.code, 1, `expected runner exit 1, got code=${String(runnerExit.code)} signal=${String(runnerExit.signal)}; stderr=${stderr}`)
     assert.ok(elapsed < 3_000, `runner took ${String(elapsed)}ms to exit while waiting for the lock`)
     assert.equal(existsSync(lockPath), true, 'the runner removed the other process lock')
     holder.kill('SIGTERM')
     await waitChildClose(holder, 5_000)
-    const goneDeadline = Date.now() + 3_000
-    while (Date.now() < goneDeadline && existsSync(lockPath)) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-    }
-    assert.equal(existsSync(lockPath), false, 'the machine lock survived after the holder exited')
+    assert.equal(await waitForFileState(lockPath, false, 3_000), true, 'the machine lock survived after the holder exited')
   } finally {
-    if (runner !== undefined && runner.exitCode === null && runner.signalCode === null) runner.kill('SIGKILL')
-    if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL')
+    killSpawned(runner)
+    killSpawned(holder)
     await rm(dir, { recursive: true, force: true })
   }
 })

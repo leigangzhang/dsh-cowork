@@ -467,21 +467,30 @@ function processAlive(pid) {
   }
 }
 
-/** Best-effort Chromium pid from the Browser handle or Playwright internals. */
-function browserProcessPid(browser) {
-  let direct
+function isPositivePid(value) {
+  return Number.isSafeInteger(value) && value > 0
+}
+
+function directBrowserPid(browser) {
   try {
-    direct = browser?.pid ?? (typeof browser?.process === 'function' ? browser.process()?.pid : browser?.process?.pid)
-  } catch {
-    direct = undefined
-  }
-  if (Number.isSafeInteger(direct) && direct > 0) return direct
-  try {
-    const pid = browser?._connection?.toImpl?.(browser)?.options?.browserProcess?.process?.pid
-    return Number.isSafeInteger(pid) && pid > 0 ? pid : null
+    return isPositivePid(browser.pid) ? browser.pid : null
   } catch {
     return null
   }
+}
+
+function internalBrowserPid(browser) {
+  try {
+    const pid = browser._connection.toImpl(browser).options.browserProcess.process.pid
+    return isPositivePid(pid) ? pid : null
+  } catch {
+    return null
+  }
+}
+
+/** Best-effort Chromium pid from the Browser handle or Playwright internals. */
+function browserProcessPid(browser) {
+  return directBrowserPid(browser) ?? internalBrowserPid(browser)
 }
 
 /** Force-terminate Chromium's process group after a failed graceful close. */
