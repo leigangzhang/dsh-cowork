@@ -47,6 +47,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
 | [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id and results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
+| [live-budget.test.mjs](live-budget.test.mjs) | The live lane budget proxy counts requests/tokens, stops on limits, and names balance failures. |
 | [live-preflight.test.mjs](live-preflight.test.mjs) | The live lane fails without a provider key or declared model identity. |
 | [live-workflow.test.mjs](live-workflow.test.mjs) | The live workflow runs only on trusted events and requires its secrets. |
 | [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | The v1-to-v2 migration drill prints and writes machine-readable evidence. |

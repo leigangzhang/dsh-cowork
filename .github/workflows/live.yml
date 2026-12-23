@@ -80,9 +80,15 @@ jobs:
       - name: Build the artifact under test
         run: npm run build
 
+      # The CI account balance is the hard cap; these request/token limits are
+      # the second cap the lane enforces before the account is drained. Defaults
+      # are about twice one complete live run's recorded usage.
       - name: Run the live evaluation
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           DEEPSEEK_MODE: ${{ secrets.DEEPSEEK_MODE }}
           DEEPSEEK_MODE_LEVEL: ${{ secrets.DEEPSEEK_MODE_LEVEL }}
+          LIVE_MAX_REQUESTS: '110'
+          LIVE_MAX_TOKENS: '2200000'
+          LIVE_MAX_RETRIES: '1'
         run: npm run test:e2e:live

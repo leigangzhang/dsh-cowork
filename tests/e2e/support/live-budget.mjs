@@ -1,0 +1,411 @@
+/**
+ * CI-side budget guard for the real-provider live lane.
+ *
+ * The live scenarios boot a real host whose `llm-deepseek` adapter talks to the
+ * official Messages endpoint. This module sits between the host and that
+ * endpoint as a loopback proxy: it counts every provider request and the
+ * provider-reported token usage (uncached input, cache read, cache write, and
+ * output), enforces concurrency 1, rejects requests beyond the configured
+ * limits with a QUOTA error, and turns a provider balance/billing error into a
+ * clear "top up the CI account" message. The proxy never logs credentials or
+ * request bodies.
+ *
+ * Historical full-run usage (committed live record, 2026-12-05): 9 trials,
+ * 1,090,164 total tokens (output 26,463; uncached input 22,421; cache read
+ * 1,041,280; cache write 0). The defaults below are about twice that run:
+ * 110 requests and 2,200,000 tokens.
+ */
+
+import { createServer } from 'node:http'
+import { appendFileSync } from 'node:fs'
+
+/** The official Messages endpoint root the proxy forwards to. */
+export const OFFICIAL_LIVE_BASE_URL = 'https://api.deepseek.com/anthropic'
+
+/** Default limits, about twice one complete live run's recorded usage. */
+export const LIVE_BUDGET_DEFAULTS = Object.freeze({
+  maxRequests: 110,
+  maxTokens: 2_200_000,
+  maxRetries: 1,
+})
+
+/** Provider concurrency is fixed: one model request in flight at a time. */
+export const LIVE_PROVIDER_CONCURRENCY = 1
+
+/** A provider balance/quota error we should explain as "top up the CI account". */
+const QUOTA_MESSAGE_PATTERN = /\binsufficient[\s_-]+(?:quota|balance|credits?)\b|\b(?:quota|usage[\s_-]+limit)[\s_-]+(?:exceeded|exhausted|reached)\b|\bexceed(?:ed|s)?[\s_-]+(?:(?:your|the)[\s_-]+)?(?:current[\s_-]+)?quota\b|\b(?:balance|credits?)[\s_-]+(?:exhausted|depleted)\b|\bout[\s_-]+of[\s_-]+(?:credits?|budget)\b|余额不足|欠费|请充值/iu
+
+/** The zero token row. */
+export function emptyBudgetTokens() {
+  return { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+}
+
+/** Total accounted tokens in one usage row. */
+export function totalBudgetTokens(tokens) {
+  return tokens.uncachedInputTokens + tokens.outputTokens + tokens.cacheReadTokens + tokens.cacheWriteTokens
+}
+
+/** Parse one positive integer environment override. */
+function positiveEnv(environment, name, fallback) {
+  const raw = environment[name]
+  if (raw === undefined || raw === '') return fallback
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer, got ${JSON.stringify(raw)}`)
+  return value
+}
+
+/**
+ * Resolve the live budget from the workflow step environment.
+ *
+ * @param {Record<string, string | undefined>} [environment] Process environment.
+ * @returns {{maxRequests: number, maxTokens: number, maxRetries: number, maxConcurrency: number}} Validated limits.
+ */
+export function liveBudgetConfig(environment = process.env) {
+  return {
+    maxRequests: positiveEnv(environment, 'LIVE_MAX_REQUESTS', LIVE_BUDGET_DEFAULTS.maxRequests),
+    maxTokens: positiveEnv(environment, 'LIVE_MAX_TOKENS', LIVE_BUDGET_DEFAULTS.maxTokens),
+    maxRetries: positiveEnv(environment, 'LIVE_MAX_RETRIES', LIVE_BUDGET_DEFAULTS.maxRetries),
+    maxConcurrency: LIVE_PROVIDER_CONCURRENCY,
+  }
+}
+
+/** The exact budget-exceeded line written to logs and the job summary. */
+export function budgetMessage(requests, tokens) {
+  return `hit the live budget: ${String(requests)} requests / ${String(tokens)} tokens`
+}
+
+/** A thrown budget stop carrying the observed totals. */
+export class LiveBudgetError extends Error {
+  /**
+   * @param {{reason: string, requests: number, tokens: number, maxRequests: number, maxTokens: number}} input Observed state.
+   */
+  constructor(input) {
+    const detail = `${budgetMessage(input.requests, input.tokens)} (limit ${String(input.maxRequests)} requests / ${String(input.maxTokens)} tokens; ${input.reason})`
+    super(detail)
+    this.name = 'LiveBudgetError'
+    this.requests = input.requests
+    this.tokens = input.tokens
+    this.reason = input.reason
+  }
+}
+
+/**
+ * Whether a provider response body/status names a terminal balance or billing error.
+ *
+ * @param {{status?: number, body?: string}} input Upstream status and body text.
+ * @returns {string | null} The clear top-up message, or null for other errors.
+ */
+export function providerQuotaMessage({ status, body = '' }) {
+  if (status === 402 || QUOTA_MESSAGE_PATTERN.test(body)) {
+    let detail = ''
+    try {
+      const parsed = JSON.parse(body)
+      const message = parsed?.error?.message ?? parsed?.message
+      if (typeof message === 'string') detail = message
+    } catch {
+      detail = ''
+    }
+    const head = 'live provider balance/quota exhausted; 请为 CI 账号充值 (the CI account balance is the live hard limit)'
+    return detail === '' ? head : `${head}: ${detail.slice(0, 300)}`
+  }
+  return null
+}
+
+/**
+ * Normalize any live-lane failure so a budget or balance stop is recognizable.
+ *
+ * @param {unknown} error Caught failure.
+ * @returns {string} One actionable failure line.
+ */
+export function liveFailureMessage(error) {
+  const detail = error instanceof Error ? error.message : String(error)
+  if (detail.includes('hit the live budget:')) return detail
+  if (QUOTA_MESSAGE_PATTERN.test(detail) || detail.includes('live provider balance/quota exhausted')) {
+    if (detail.includes('请为 CI 账号充值')) return detail
+    return `live provider balance/quota exhausted; 请为 CI 账号充值 (the CI account balance is the live hard limit): ${detail}`
+  }
+  return detail
+}
+
+/**
+ * Append the live failure line to the Actions job summary when configured.
+ *
+ * @param {string | undefined} summaryPath `GITHUB_STEP_SUMMARY` path.
+ * @param {string} message Failure line.
+ * @returns {boolean} Whether a summary file was written.
+ */
+export function appendLiveFailureSummary(summaryPath, message) {
+  if (summaryPath === undefined || summaryPath.trim() === '') return false
+  appendFileSync(summaryPath, `## Live evaluation\n\n❌ failed\n\n- ${message}\n`, 'utf8')
+  return true
+}
+
+/** Apply one provider usage payload onto the current request's token row. */
+function applyUsage(tokens, raw) {
+  if (typeof raw !== 'object' || raw === null) return
+  const fields = [
+    ['input_tokens', 'uncachedInputTokens'],
+    ['output_tokens', 'outputTokens'],
+    ['cache_read_input_tokens', 'cacheReadTokens'],
+    ['cache_creation_input_tokens', 'cacheWriteTokens'],
+  ]
+  for (const [wire, local] of fields) {
+    const value = raw[wire]
+    if (Number.isSafeInteger(value) && value >= 0) tokens[local] = value
+  }
+}
+
+/** Parse complete SSE frames from a growing text buffer. */
+function takeSseEvents(buffer, onEvent) {
+  const frames = buffer.split('\n\n')
+  const rest = frames.pop() ?? ''
+  for (const frame of frames) {
+    const data = frame
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice('data:'.length).trim())
+      .join('\n')
+    if (data === '') continue
+    try {
+      onEvent(JSON.parse(data))
+    } catch {
+      // A malformed provider frame is the host adapter's failure to report;
+      // the proxy only counts well-formed usage frames.
+    }
+  }
+  return rest
+}
+
+/** Write a 402 QUOTA response so the host does not retry the request. */
+function writeQuotaError(response, message) {
+  if (response.destroyed || response.writableEnded) return
+  response.writeHead(402, { 'content-type': 'application/json' })
+  response.end(JSON.stringify({
+    type: 'error',
+    error: { type: 'insufficient_balance', code: 'insufficient_balance', message },
+  }))
+}
+
+/** Headers safe to copy from the host request to the upstream fetch. */
+function forwardRequestHeaders(headers) {
+  const out = {}
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined) continue
+    if (['host', 'connection', 'content-length', 'accept-encoding'].includes(name.toLowerCase())) continue
+    out[name] = value
+  }
+  return out
+}
+
+/**
+ * Start the loopback budget proxy in front of the real provider.
+ *
+ * @param {{config?: object, environment?: Record<string, string | undefined>,
+ *   targetBaseURL?: string, fetchImpl?: typeof fetch}} [options] Proxy options.
+ * @returns {Promise<{origin: string, config: object, snapshot: () => object,
+ *   assertWithin: () => void, close: () => Promise<void>}>} Proxy handle.
+ */
+export async function startLiveBudgetProxy(options = {}) {
+  const config = options.config ?? liveBudgetConfig(options.environment)
+  const targetBase = String(options.targetBaseURL ?? OFFICIAL_LIVE_BASE_URL).replace(/\/+$/u, '')
+  const fetchImpl = options.fetchImpl ?? fetch
+  const state = {
+    requests: 0,
+    active: 0,
+    completedTokens: emptyBudgetTokens(),
+    currentTokens: emptyBudgetTokens(),
+    tokens: 0,
+    exceeded: null,
+    quotaMessage: null,
+  }
+  const controllers = new Set()
+
+  const snapshot = () => ({
+    requests: state.requests,
+    tokens: state.tokens,
+    active: state.active,
+    limit: config,
+    tokensDetail: mergeCompletedTokens(state.completedTokens, state.currentTokens),
+    exceeded: state.exceeded === null ? null : { ...state.exceeded },
+    quotaMessage: state.quotaMessage,
+  })
+
+  const exceed = (reason) => {
+    if (state.exceeded !== null) return state.exceeded.message
+    state.exceeded = {
+      reason,
+      requests: state.requests,
+      tokens: state.tokens,
+      maxRequests: config.maxRequests,
+      maxTokens: config.maxTokens,
+      message: `${budgetMessage(state.requests, state.tokens)} (${reason})`,
+    }
+    return state.exceeded.message
+  }
+
+  const assertWithin = () => {
+    if (state.exceeded === null) return
+    throw new LiveBudgetError({
+      reason: state.exceeded.reason,
+      requests: state.exceeded.requests,
+      tokens: state.exceeded.tokens,
+      maxRequests: config.maxRequests,
+      maxTokens: config.maxTokens,
+    })
+  }
+
+  const server = createServer((request, response) => {
+    response.on('error', () => {})
+    if (request.method !== 'POST' || request.url === undefined || request.url === null) {
+      response.writeHead(405, { 'content-type': 'text/plain' })
+      response.end('method not allowed')
+      return
+    }
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('error', () => {})
+    request.on('end', () => {
+      void handleRequest({
+        request,
+        response,
+        body: Buffer.concat(chunks),
+        targetBase,
+        fetchImpl,
+        config,
+        state,
+        controllers,
+        exceed,
+      }).catch((error) => {
+        if (!response.destroyed && !response.writableEnded) {
+          response.writeHead(502, { 'content-type': 'application/json' })
+          response.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `live budget proxy failed: ${error instanceof Error ? error.message : String(error)}` } }))
+        }
+      })
+    })
+  })
+
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', rejectListen)
+      resolveListen()
+    })
+  })
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('live budget proxy has no loopback port')
+  const origin = `http://127.0.0.1:${String(address.port)}`
+
+  const close = async () => {
+    for (const controller of controllers) controller.abort()
+    controllers.clear()
+    server.closeAllConnections?.()
+    await new Promise((resolveClose) => server.close(() => resolveClose()))
+  }
+
+  return { origin, config, snapshot, assertWithin, close }
+}
+
+/** Handle one proxied model request with request/token/concurrency limits. */
+async function handleRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed }) {
+  state.requests += 1
+  state.active += 1
+  try {
+    if (state.exceeded !== null) {
+      writeQuotaError(response, state.exceeded.message)
+      return
+    }
+    if (state.requests > config.maxRequests) {
+      writeQuotaError(response, exceed('requests'))
+      return
+    }
+    if (state.active > config.maxConcurrency) {
+      writeQuotaError(response, exceed('concurrency'))
+      return
+    }
+    const controller = new AbortController()
+    controllers.add(controller)
+    state.currentTokens = emptyBudgetTokens()
+    const upstream = await fetchImpl(`${targetBase}${request.url ?? ''}`, {
+      method: 'POST',
+      headers: forwardRequestHeaders(request.headers),
+      body,
+      signal: controller.signal,
+      redirect: 'error',
+    })
+    if (!upstream.ok) {
+      const text = await upstream.text()
+      const quota = providerQuotaMessage({ status: upstream.status, body: text })
+      if (quota !== null) {
+        state.quotaMessage = quota
+        writeQuotaError(response, quota)
+        return
+      }
+      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' })
+      response.end(text)
+      return
+    }
+    const contentType = upstream.headers.get('content-type') ?? 'application/json'
+    if (!contentType.includes('text/event-stream') || upstream.body === null) {
+      const text = await upstream.text()
+      state.completedTokens = mergeCompletedTokens(state.completedTokens, state.currentTokens)
+      state.currentTokens = emptyBudgetTokens()
+      state.tokens = totalBudgetTokens(state.completedTokens)
+      response.writeHead(upstream.status, { 'content-type': contentType })
+      response.end(text)
+      return
+    }
+    response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
+    const reader = upstream.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ''
+    let stopped = false
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (stopped) continue
+        const chunk = Buffer.from(value)
+        response.write(chunk)
+        pending += decoder.decode(value, { stream: true })
+        pending = takeSseEvents(pending, (event) => {
+          if (event?.type === 'message_start') applyUsage(state.currentTokens, event.message?.usage)
+          if (event?.type === 'message_delta') applyUsage(state.currentTokens, event.usage)
+          state.tokens = totalBudgetTokens(state.completedTokens) + totalBudgetTokens(state.currentTokens)
+          if (state.tokens > config.maxTokens && state.exceeded === null) {
+            stopped = true
+            const message = exceed('tokens')
+            void reader.cancel().catch(() => {})
+            response.destroy(new Error(message))
+          }
+        })
+        state.tokens = totalBudgetTokens(state.completedTokens) + totalBudgetTokens(state.currentTokens)
+        if (state.tokens > config.maxTokens && state.exceeded === null) {
+          stopped = true
+          const message = exceed('tokens')
+          void reader.cancel().catch(() => {})
+          response.destroy(new Error(message))
+        }
+      }
+    } finally {
+      controllers.delete(controller)
+    }
+    if (!stopped && !response.destroyed && !response.writableEnded) response.end()
+    if (!stopped) {
+      state.completedTokens = mergeCompletedTokens(state.completedTokens, state.currentTokens)
+      state.currentTokens = emptyBudgetTokens()
+      state.tokens = totalBudgetTokens(state.completedTokens)
+    }
+  } finally {
+    state.active -= 1
+  }
+}
+
+/** Add one completed request's usage into the run totals. */
+function mergeCompletedTokens(total, current) {
+  return {
+    uncachedInputTokens: total.uncachedInputTokens + current.uncachedInputTokens,
+    outputTokens: total.outputTokens + current.outputTokens,
+    cacheReadTokens: total.cacheReadTokens + current.cacheReadTokens,
+    cacheWriteTokens: total.cacheWriteTokens + current.cacheWriteTokens,
+  }
+}

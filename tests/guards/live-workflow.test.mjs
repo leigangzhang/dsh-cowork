@@ -114,6 +114,32 @@ test('the live workflow injects the provider secrets only in preflight and the l
   )
 })
 
+test('the live run passes the CI-side budget limits', () => {
+  const limits = [['LIVE_MAX_REQUESTS', '110'], ['LIVE_MAX_TOKENS', '2200000'], ['LIVE_MAX_RETRIES', '1']]
+  function assertBudgetEnv(source) {
+    const job = jobBlock(source)
+    assert.doesNotMatch(job.slice(0, job.indexOf('    steps:\n')), /LIVE_MAX_/u, 'budget env must stay on the step, not the job')
+    const step = stepBlock(job, 'Run the live evaluation')
+    for (const [name, value] of limits) {
+      assert.ok(step.includes(`${name}: '${value}'`), `Run the live evaluation must pass ${name}=${value}`)
+      assert.equal(source.split(name).length - 1, 1, `${name} must appear in exactly one step`)
+    }
+  }
+  assertBudgetEnv(live)
+  for (const [name, value] of limits) {
+    assert.throws(
+      () => assertBudgetEnv(live.replace(`          ${name}: '${value}'\n`, '')),
+      new RegExp(name, 'u'),
+      `dropping ${name} must turn the guard red`,
+    )
+  }
+  assert.throws(
+    () => assertBudgetEnv(live.replace("          LIVE_MAX_TOKENS: '2200000'\n", "          LIVE_MAX_TOKENS: '0'\n")),
+    /LIVE_MAX_TOKENS/u,
+    'a zero token limit must turn the guard red',
+  )
+})
+
 test('the preflight names missing variables and never prints values or lengths', () => {
   const preflight = stepBlock(jobBlock(live), 'Preflight the live provider identity')
   assert.match(preflight, /live evaluation needs \$name; configure the repository secrets/u)

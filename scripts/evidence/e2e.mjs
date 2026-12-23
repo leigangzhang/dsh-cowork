@@ -9,8 +9,9 @@
  *
  * The keyless run needs no model credentials and opens no provider connection.
  * `--mode live` is the observational lane: it uses the deployment's real provider
- * and `DEEPSEEK_API_KEY`, so it is opt-in and never written to the release
- * summary. Neither run writes the user's profile; sessions, workspaces, and
+ * and `DEEPSEEK_API_KEY`, routed through the loopback live-budget proxy (request,
+ * token, concurrency, and retry limits), so it is opt-in and never written to the
+ * release summary. Neither run writes the user's profile; sessions, workspaces, and
  * fixtures live under one temporary root removed in `finally`. The only local
  * output is the gitignored `.dsh-cowork/e2e/<run>/` evidence directory, which
  * is intentionally kept for inspection.
@@ -45,6 +46,12 @@ import { fixtureFactoryFor, removeFixture } from '../../tests/e2e/support/fixtur
 import { startScriptedModel } from '../../tests/e2e/support/scripted-model.mjs'
 import { scenarioTimeoutOf } from '../../tests/e2e/support/lane-timeouts.mjs'
 import { hostSupport } from '../../tests/e2e/support/versions.mjs'
+import {
+  appendLiveFailureSummary,
+  liveBudgetConfig,
+  liveFailureMessage as liveGuardFailureMessage,
+  startLiveBudgetProxy,
+} from '../../tests/e2e/support/live-budget.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -419,12 +426,14 @@ function liveEnvironment() {
 }
 
 /**
- * The live host's model selection and disabled title model.
+ * The live host's model selection, budget proxy endpoint, bounded retry policy,
+ * and disabled title model.
  *
  * @param {{model: string, effort: string}} live Declared identity.
+ * @param {{origin: string, retryMaxRetries: number}} budget Proxy origin and retry cap.
  * @returns {string[]} Patch lines appended after the plugin entry.
  */
-function livePatchEntries(live) {
+function livePatchEntries(live, budget) {
   return [
     '- id: agent-default-model',
     '  config:',
@@ -433,6 +442,12 @@ function livePatchEntries(live) {
     `    reasoningEffort: ${live.effort}`,
     '- id: session-title-llm',
     '  disabled: true',
+    '- id: llm-deepseek',
+    '  config:',
+    `    baseURL: ${budget.origin}`,
+    '    retryPolicy:',
+    '      mode: normal',
+    `      maxRetries: ${String(budget.retryMaxRetries)}`,
   ]
 }
 
@@ -640,9 +655,9 @@ function liveTrialError({ error, context, ledger, live, usage, turnStats }) {
 }
 
 /** Run one live trial and keep its ledger row. */
-async function runLiveTrial({ entry, scenario, index, runRoot, host, fixture, model, ledger, live, priceBasis, keep }) {
+async function runLiveTrial({ entry, scenario, index, runRoot, host, fixture, model, ledger, live, priceBasis, keep, budget }) {
   const trialFixture = await fixture(runRoot)
-  const context = createScenarioContext({ scenarioId: entry.id, fixture: trialFixture, host, model })
+  const context = createScenarioContext({ scenarioId: entry.id, fixture: trialFixture, host, model, budget })
   const startedAt = Date.now()
   const executed = await executeLiveTrial(scenario, context, entry, index)
   const measured = await readTrialUsage(context, index, executed.error)
@@ -661,6 +676,7 @@ async function runLiveTrial({ entry, scenario, index, runRoot, host, fixture, mo
     durationMs: Date.now() - startedAt,
   }
   if (keep !== true && !executed.timedOut) await removeFixture(trialFixture.path)
+  budget?.assertWithin()
   return trial
 }
 
@@ -818,7 +834,7 @@ function liveModelStub() {
 }
 
 /** Boot the one host a run uses, with the provider patch the lane needs. */
-function startRunHost({ hasLive, live, model, pluginProject, keep, role }) {
+function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget, retryMaxRetries }) {
   return startDshHost({
     role,
     patchRepoPath: pluginProject,
@@ -830,7 +846,9 @@ function startRunHost({ hasLive, live, model, pluginProject, keep, role }) {
       enableDevRoutes: false,
       routing: hasLive,
       idleAfterMs: 1,
-      extraEntries: hasLive ? livePatchEntries(live) : scriptedPatchEntries(model),
+      extraEntries: hasLive
+        ? livePatchEntries(live, { origin: budget.origin, retryMaxRetries })
+        : scriptedPatchEntries(model),
     },
   })
 }
@@ -1223,6 +1241,7 @@ async function main() {
   const { activeFault, selected } = selectScenarios(values, manifest, mode, MODE_FILTER)
   const hasLive = selected.some((scenario) => scenario.mode === 'live-model')
   const live = validateLiveEntries(selected)
+  const budgetConfig = live === null ? null : liveBudgetConfig(process.env)
   const priceBasis = live === null ? null : priceBasisOf(live.model, new Date())
   const fixtures = scenarioFixtures(selected)
   const ledgers = new Map(selected.map((entry) => [entry.id, scenarioLedgerOf(entry.id)]))
@@ -1240,15 +1259,26 @@ async function main() {
   const results = []
   let model = null
   let host = null
+  let budget = null
   let artifact = null
   let runDir = null
 
   try {
     model = hasLive ? liveModelStub() : await startScriptedModel()
+    budget = hasLive ? await startLiveBudgetProxy({ config: budgetConfig }) : null
     mkdirSync(join(root, '.dsh-cowork/e2e'), { recursive: true })
     runDir = join(root, '.dsh-cowork/e2e', startedAt.replace(/[:.]/gu, '-'))
     mkdirSync(runDir, { recursive: true })
-    host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep, role })
+    host = await startRunHost({
+      hasLive,
+      live,
+      model,
+      pluginProject,
+      keep: values.keep,
+      role,
+      budget,
+      retryMaxRetries: budgetConfig?.maxRetries,
+    })
     artifact = artifactIdentity(host.tarball)
     for (const entry of selected) {
       const scenario = loadScenario(entry)
@@ -1266,6 +1296,7 @@ async function main() {
               live,
               priceBasis,
               keep: values.keep,
+              budget,
             }),
           }
         : await runKeylessScenario({
@@ -1286,11 +1317,17 @@ async function main() {
     }
   } finally {
     if (host !== null) await host.stop()
+    if (budget !== null) await budget.close()
     if (model !== null) await model.close()
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 
+  if (budget !== null) {
+    budget.assertWithin()
+    const used = budget.snapshot()
+    console.log(`live budget: ${String(used.requests)}/${String(used.limit.maxRequests)} requests, ${String(used.tokens)}/${String(used.limit.maxTokens)} tokens`)
+  }
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })
@@ -1298,6 +1335,10 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`FAIL e2e: ${error instanceof Error ? error.message : String(error)}`)
+  const message = liveGuardFailureMessage(error)
+  console.error(`FAIL e2e: ${message}`)
+  if (message.includes('hit the live budget:') || message.includes('请为 CI 账号充值')) {
+    appendLiveFailureSummary(process.env.GITHUB_STEP_SUMMARY, message)
+  }
   process.exitCode = 1
 })
