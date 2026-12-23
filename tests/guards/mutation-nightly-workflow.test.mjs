@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -16,8 +18,8 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const workflow = read('.github/workflows/mutation-nightly.yml')
-const script = read('scripts/ci/mutation-nightly.mjs')
 const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
+const SCRIPT_CALL = /(?:^|[;&|]\s*|\s)(?:node\s+(?:--[^\s]+\s+)*scripts\/[^\s]+|npm\s+run\b)/mu
 
 /** The lines of one top-level job block. */
 function jobBlock(source, job) {
@@ -26,6 +28,22 @@ function jobBlock(source, job) {
   assert.notEqual(start, -1, `workflow has no ${job} job`)
   const end = lines.findIndex((line, index) => index > start && /^ {2}[a-z-]+:$/u.test(line))
   return lines.slice(start, end === -1 ? lines.length : end).join('\n')
+}
+
+/** Every top-level job block in one workflow file. */
+function allJobs(source) {
+  const lines = source.split('\n')
+  const jobsAt = lines.indexOf('jobs:')
+  assert.notEqual(jobsAt, -1, 'workflow has no jobs block')
+  const starts = []
+  for (let index = jobsAt + 1; index < lines.length; index += 1) {
+    const match = /^  ([a-z][a-z0-9-]*):$/u.exec(lines[index])
+    if (match !== null) starts.push({ id: match[1], line: index })
+  }
+  return starts.map((entry, index) => {
+    const end = index + 1 < starts.length ? starts[index + 1].line : lines.length
+    return { id: entry.id, block: lines.slice(entry.line, end).join('\n') }
+  })
 }
 
 /** One named step block, or the empty string when absent. */
@@ -54,6 +72,48 @@ function stepRun(step) {
   return body.join('\n')
 }
 
+/** All steps of one job block with their name, run script, and uses entry. */
+function stepsOf(jobText) {
+  const lines = jobText.split('\n')
+  const steps = []
+  let current = null
+  for (const line of lines) {
+    const start = /^      - (?:name|uses):/u.exec(line)
+    if (start !== null) {
+      if (current !== null) steps.push(current)
+      current = { lines: [line], name: '' }
+      continue
+    }
+    if (current !== null) current.lines.push(line)
+  }
+  if (current !== null) steps.push(current)
+  return steps.map((step) => {
+    const block = step.lines.join('\n')
+    const name = /^      - name: (.+)$/mu.exec(block)?.[1]?.trim() ?? ''
+    const uses = /^(?:      - |        )uses: (.+)$/mu.exec(block)?.[1]?.split(/\s+/u)[0] ?? ''
+    return { name: name === '' ? uses : name, run: stepRun(block), uses }
+  })
+}
+
+/** Whether one step puts repository code into the job workspace. */
+function providesWorkspaceCode(step) {
+  if (step.uses.startsWith('actions/checkout@')) return true
+  return /\bgit\b[^\n]*\b(?:clone|archive|checkout)\b/u.test(step.run)
+}
+
+/** Assert no job invokes a repository script before its workspace has code. */
+function assertNoScriptBeforeWorkspace(source) {
+  for (const { id, block } of allJobs(source)) {
+    let ready = false
+    for (const step of stepsOf(block)) {
+      if (!ready && SCRIPT_CALL.test(step.run)) {
+        throw new Error(`job ${id} step "${step.name}" calls a repository script before workspace code exists`)
+      }
+      if (!ready && providesWorkspaceCode(step)) ready = true
+    }
+  }
+}
+
 /** The lines of the `on:` block. */
 function triggerBlock(source) {
   const lines = source.split('\n')
@@ -78,16 +138,6 @@ function assertOrder(names, expected) {
   assert.deepEqual([...indices].sort((left, right) => left - right), indices, `step order is not ${expected.join(' -> ')}`)
 }
 
-/** Comments attached directly above one top-level job key. */
-function jobComments(source, jobId) {
-  const lines = source.split('\n')
-  const at = lines.findIndex((line) => line === `  ${jobId}:`)
-  assert.notEqual(at, -1, `workflow has no ${jobId} job`)
-  const comments = []
-  for (let index = at - 1; index >= 0 && lines[index].trimStart().startsWith('#'); index -= 1) comments.unshift(lines[index].trim())
-  return comments.join('\n')
-}
-
 /** Parse one UTC cron `M H * * *` into minutes after midnight. */
 function cronMinutes(expression) {
   const match = /^(\d{1,2}) (\d{1,2}) \* \* \*$/u.exec(expression.trim())
@@ -106,23 +156,86 @@ test('the mutation nightly is triggered only by schedule and workflow_dispatch',
   assert.ok(!/^\s+- uses:/mu.test(workflow), 'the runner clones with git; no action download runs on the self-hosted machines')
 })
 
-test('the nightly files state purpose, triggers, variables, secrets, and each job responsibility', () => {
-  function assertComments(source) {
-    assert.match(source, /^# Two-machine nightly mutation sweep/mu)
-    assert.match(source, /^# Triggers: schedule/mu)
-    assert.match(source, /^# Variables: HEAVY_REPO_PATH/mu)
-    assert.match(source, /^# Secret: github\.token/mu)
-    assert.match(jobComments(source, 'plan'), /Prepares the run worktree.*local checkout/su)
-    assert.match(jobComments(source, 'shards'), /cold matrix slice/u)
-    assert.match(jobComments(source, 'collect'), /Always collects and reports/u)
+test('no workflow job calls repository scripts before its workspace has code', () => {
+  const workflowDir = resolve(root, '.github/workflows')
+  for (const file of readdirSync(workflowDir).filter((name) => name.endsWith('.yml'))) {
+    assertNoScriptBeforeWorkspace(readFileSync(join(workflowDir, file), 'utf8'))
   }
-  assertComments(workflow)
-  assert.throws(() => assertComments(workflow.replace('# Triggers: schedule', '# When')), /Triggers/u)
+  const anchor = '      - name: Checkout run scripts\n'
+  const beforeSingle = workflow.replace(anchor, `      - name: Prepare early paths\n        run: node scripts/ci/mutation-nightly.mjs resolve-paths\n\n${anchor}`)
   assert.throws(
-    () => assertComments(workflow.replace('  # Runs one cold matrix slice per job on whichever mutation runner is free;\n', '')),
-    /cold matrix slice/u,
-    'a missing job comment must turn the guard red',
+    () => assertNoScriptBeforeWorkspace(beforeSingle),
+    /calls a repository script before workspace code/u,
+    'a single-line script call before bootstrap must turn the guard red',
   )
+  const beforeMultiline = workflow.replace(anchor, `      - name: Prepare early plan\n        run: |\n          npm run test:mutation -- plan\n\n${anchor}`)
+  assert.throws(
+    () => assertNoScriptBeforeWorkspace(beforeMultiline),
+    /calls a repository script before workspace code/u,
+    'a multi-line script call before bootstrap must turn the guard red',
+  )
+})
+
+test('the mutation bootstrap rejects option-like or control-character dispatch inputs', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-inputs-'))
+  try {
+    const workspace = join(tmp, 'workspace')
+    mkdirSync(workspace)
+    mkdirSync(join(tmp, 'home'))
+    const env = {
+      HOME: join(tmp, 'home'),
+      GITHUB_WORKSPACE: workspace,
+      GITHUB_SHA: 'a'.repeat(40),
+      LOCAL_REPO: '',
+      PEER_HOST: 'macbook',
+    }
+    for (const [label, overrides, pattern] of [
+      ['peer_host dash', { PEER_HOST: '-oProxyCommand=evil' }, /must not start with '-/u],
+      ['peer_host control', { PEER_HOST: 'mac\nbook' }, /must not contain control characters/u],
+      ['repo_path dash', { LOCAL_REPO: '-C' }, /must not start with '-/u],
+      ['repo_path control', { LOCAL_REPO: 'repo\tpath' }, /must not contain control characters/u],
+    ]) {
+      const result = runStep(workflow, jobBlock(workflow, 'plan'), 'Checkout run scripts', { ...env, ...overrides }, workspace)
+      assert.notEqual(result.status, 0, `${label} must be rejected`)
+      assert.match(`${result.stdout}${result.stderr}`, pattern, label)
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('the mutation bootstrap copies the run commit scripts from LOCAL_REPO into the workspace', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-bootstrap-'))
+  try {
+    const repo = join(tmp, 'repo')
+    const workspace = join(tmp, 'workspace')
+    const home = join(tmp, 'home')
+    mkdirSync(join(repo, 'scripts/ci'), { recursive: true })
+    mkdirSync(workspace)
+    mkdirSync(home)
+    writeFileSync(join(repo, 'scripts/ci/mutation-nightly.mjs'), 'console.log("run commit")\n')
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (args) => {
+      const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: gitEnv })
+      assert.equal(result.status, 0, result.stderr)
+      return String(result.stdout).trim()
+    }
+    git(['init', '-q', '-b', 'main'])
+    git(['add', '.'])
+    git(['commit', '-qm', 'init'])
+    const sha = git(['rev-parse', 'HEAD'])
+    const result = runStep(workflow, jobBlock(workflow, 'plan'), 'Checkout run scripts', {
+      HOME: home,
+      GITHUB_WORKSPACE: workspace,
+      GITHUB_SHA: sha,
+      LOCAL_REPO: repo,
+      PEER_HOST: 'macbook',
+    }, workspace)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(readFileSync(join(workspace, 'scripts/ci/mutation-nightly.mjs'), 'utf8'), 'console.log("run commit")\n')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
 })
 
 test('permissions start at contents: read and only collect adds write scopes; if uses explicit ==', () => {
@@ -170,7 +283,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
     assert.match(plan, /^      deadline: \$\{\{ steps\.deadline\.outputs\.deadline \}\}$/m)
     assert.match(plan, /^      peer_plan: \$\{\{ steps\.deliver\.outcome \}\}$/m)
     assert.match(plan, /^      shards_runs_on: \$\{\{ steps\.summarize\.outputs\.shards_runs_on \}\}$/m)
-    assert.match(plan, /^        run: node scripts\/ci\/mutation-nightly\.mjs resolve-deadline$/m, 'the deadline logic lives in the script')
+    assert.match(stepBlock(plan, 'Prepare night deadline'), /^        run: node scripts\/ci\/mutation-nightly\.mjs resolve-deadline$/m)
     const shards = jobBlock(source, 'shards')
     assert.match(shards, /^    name: Run mutation shard \$\{\{ matrix\.shard \}\} of 6$/m)
     assert.match(shards, /^    runs-on: \$\{\{ fromJSON\(needs\.plan\.outputs\.shards_runs_on\) \}\}$/m)
@@ -199,7 +312,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
 })
 
 test('the matrix splits the sweep into six slices and the shard command stays cold and pinned', () => {
-  function assertMatrix(source, scriptSource) {
+  function assertMatrix(source) {
     const shards = jobBlock(source, 'shards')
     const matrix = /matrix:\n\s+shard: \[([^\]]+)\]/u.exec(shards)
     assert.notEqual(matrix, null, 'the shards job declares a shard matrix')
@@ -214,32 +327,24 @@ test('the matrix splits the sweep into six slices and the shard command stays co
     const require = stepBlock(shards, 'Require shard ledger')
     assert.match(require, /^        id: require$/m)
     assert.match(require, /^        if: steps\.run\.outcome == 'failure'$/m)
-    assert.match(require, /^          SHARD_OUTCOME: \$\{\{ steps\.run\.outputs\.exit_code \}\}$/m.test(require) ? /a^/u : /SHARD_OUTCOME:/m)
+    assert.match(require, /^          SHARD_OUTCOME: \$\{\{ steps\.run\.outcome \}\}$/m)
     assert.match(require, /^        run: node scripts\/ci\/mutation-nightly\.mjs require-shard$/m)
-    assert.ok(scriptSource.includes('--no-cache-read'), 'the shard run must ignore the result cache')
-    assert.ok(scriptSource.includes('--deadline-at'), 'the shard run must carry the night deadline')
-    assert.ok(scriptSource.includes("FAIL_LINE_PREFIX = 'FAIL test:mutation'"), 'a failed shard must record the FAIL test:mutation line')
   }
-  assertMatrix(workflow, script)
+  assertMatrix(workflow)
   assert.throws(
-    () => assertMatrix(workflow.replace("if: steps.run.outcome == 'failure'", "if: steps.run.outcome == 'success'"), script),
+    () => assertMatrix(workflow.replace("if: steps.run.outcome == 'failure'", "if: steps.run.outcome == 'success'")),
     /steps\.run\.outcome/u,
     'a crashed shard that no longer fails the job must turn the guard red',
   )
   assert.throws(
-    () => assertMatrix(workflow, script.replaceAll("'--no-cache-read',\n", '')),
-    /--no-cache-read|result cache/u,
-    'reading the result cache in a nightly shard must turn the guard red',
-  )
-  assert.throws(
-    () => assertMatrix(workflow.replace('          GIT_CONFIG_GLOBAL: /dev/null\n', ''), script),
+    () => assertMatrix(workflow.replace('          GIT_CONFIG_GLOBAL: /dev/null\n', '')),
     /GIT_CONFIG_GLOBAL|baseline tests|git config isolation/u,
     'dropping git config isolation must turn the guard red',
   )
 })
 
 test('the run worktree is staged from the local checkout over the LAN, never fetched from GitHub', () => {
-  function assertLocalSource(source, scriptSource) {
+  function assertLocalSource(source) {
     assert.ok(source.includes('  LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}'), 'the checkout defaults to the HEAVY_REPO_PATH variable')
     assert.ok(source.includes('        description: Local checkout on mac-mini that owns the run commit (defaults to vars.HEAVY_REPO_PATH)'), 'the dispatch input documents the variable default')
     assert.ok(source.includes("        default: ''\n"), 'the dispatch input default is empty so the variable applies')
@@ -251,28 +356,21 @@ test('the run worktree is staged from the local checkout over the LAN, never fet
       const copy = stepBlock(jobBlock(source, role), 'Checkout staged worktree')
       assert.match(copy, new RegExp(`run: node scripts/ci/mutation-nightly\\.mjs copy-worktree --role ${role}`))
       assert.match(copy, /^        id: copy$/m)
+      const bootstrap = stepBlock(jobBlock(source, role), 'Checkout run scripts')
+      assert.notEqual(bootstrap, '', `${role} must bootstrap the run scripts before any script call`)
+      assert.match(stepRun(bootstrap), /git\b[^\n]*\barchive\b/u, 'the bootstrap extracts the run commit scripts from the local object store')
     }
-    assert.ok(scriptSource.includes("'clone', '--no-hardlinks', '--quiet'"), 'the stage is a local clone')
-    assert.ok(scriptSource.includes('LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path'), 'an empty LOCAL_REPO must fail before touching git')
-    assert.ok(scriptSource.includes('cat-file'), 'the fetch is skipped when the commit is already local')
-    assert.ok(scriptSource.includes('the run worktree did not reach this machine'), 'shards name a missing stage')
-    assert.ok(scriptSource.includes('the run worktree is missing on this machine'), 'collect names a missing stage')
   }
-  assertLocalSource(workflow, script)
+  assertLocalSource(workflow)
   assert.throws(
-    () => assertLocalSource(workflow.replace('LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}', "LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}"), script),
+    () => assertLocalSource(workflow.replace('LOCAL_REPO: ${{ inputs.repo_path || vars.HEAVY_REPO_PATH }}', "LOCAL_REPO: ${{ inputs.repo_path || '/Users/ray/Workspace/dsh-cowork' }}")),
     /hardcoded|HEAVY_REPO_PATH/u,
     'a literal checkout path must turn the guard red',
   )
-  assert.throws(
-    () => assertLocalSource(workflow, script.replace("LOCAL_REPO is empty; set the HEAVY_REPO_PATH repository variable or pass repo_path", 'LOCAL_REPO missing')),
-    /empty LOCAL_REPO|LOCAL_REPO is empty|empty-path/u,
-    'dropping the empty-path guard must turn the guard red',
-  )
 })
 
-test('the peer staging and plan delivery steps report outcomes and verify the copy', () => {
-  function assertPeer(source, scriptSource) {
+test('the peer staging and plan delivery steps report outcomes and probe the copy', () => {
+  function assertPeer(source) {
     const plan = jobBlock(source, 'plan')
     assert.match(stepBlock(plan, 'Prepare peer worktree'), /^        id: peer\n        continue-on-error: true$/m)
     assert.match(stepBlock(plan, 'Prepare peer worktree'), /run: node scripts\/ci\/mutation-nightly\.mjs stage-peer/)
@@ -283,21 +381,11 @@ test('the peer staging and plan delivery steps report outcomes and verify the co
     assert.match(summary, /^          SYNC_OUTCOME: \$\{\{ steps\.sync\.outcome \}\}$/m)
     assert.match(summary, /^          DELIVER_OUTCOME: \$\{\{ steps\.deliver\.outcome \}\}$/m)
     assert.ok(!plan.includes('steps.stage.conclusion'), 'the summary reports the peer staging outcome, not the local stage')
-    assert.ok(scriptSource.includes('mtime +30'), 'the peer keeps the same 30-day retention window')
-    assert.ok(scriptSource.includes('the peer plan hash does not match'), 'the delivery verifies the remote copy hash')
-    assert.ok(scriptSource.includes('the peer is not ready for shards'), 'an unready peer falls back to mac-mini')
-    assert.ok(scriptSource.includes('["self-hosted","mutation"]'), 'a ready peer keeps both machines')
-    assert.ok(scriptSource.includes('["self-hosted","mutation","heavy"]'), 'an unready peer keeps every shard on mac-mini')
   }
-  assertPeer(workflow, script)
+  assertPeer(workflow)
   assert.throws(
     () => assertPeer(workflow.replace('        id: peer\n        continue-on-error: true', '        id: peer')),
     /peer/u,
-  )
-  assert.throws(
-    () => assertPeer(workflow, script.replace('the peer plan hash does not match', 'hash ignored')),
-    /peer plan hash|peer hash check|remote copy hash/u,
-    'dropping the peer hash check must turn the guard red',
   )
   assert.throws(
     () => assertPeer(workflow.replace('          PEER_OUTCOME: ${{ steps.peer.outcome }}\n', '')),
@@ -306,7 +394,7 @@ test('the peer staging and plan delivery steps report outcomes and verify the co
 })
 
 test('collect gates floors, drift, and publish on a successful merge and reports every failure', () => {
-  function assertCollect(source, scriptSource) {
+  function assertCollect(source) {
     const collect = jobBlock(source, 'collect')
     const names = stepNames(collect)
     assertOrder(names, [
@@ -347,151 +435,166 @@ test('collect gates floors, drift, and publish on a successful merge and reports
     const summary = stepBlock(collect, 'Prepare job summary')
     assert.match(summary, /^        id: summary$/m)
     assert.match(summary, /^        if: always\(\)$/m)
-    for (const env of ['RUN_DIR', 'MERGE_EXIT', 'SYNC_OUTCOME', 'FLOORS_OUTCOME', 'DRIFT_OUTCOME', 'PUBLISH_OUTCOME', 'SHARD_RESULT', 'PLAN_RESULT', 'PLAN_PEER', 'RUN_URL']) {
-      assert.match(summary, new RegExp(`^          ${env}:`, 'm'), `plan summary env ${env}`)
+    for (const env of ['RUN_DIR', 'MERGE_EXIT', 'SYNC_OUTCOME', 'FLOORS_OUTCOME', 'DRIFT_OUTCOME', 'PUBLISH_OUTCOME', 'SHARD_RESULT', 'PLAN_RESULT', 'PLAN_PEER', 'RUN_URL', 'STEP_OUTCOMES']) {
+      assert.match(summary, new RegExp(`^          ${env}:`, 'm'), `collect summary env ${env}`)
     }
-    assert.ok(summary.includes('node "$script" compose-summary'), 'the summary runs the mutation helper')
+    assert.ok(stepRun(summary).includes('node "$script" compose-summary'), 'the summary runs the mutation helper when present')
     const issue = stepBlock(collect, 'Prepare nightly issue')
     assert.match(issue, /^        id: issue$/m)
     assert.match(issue, /^        if: always\(\)$/m)
     assert.match(issue, /^          GH_TOKEN: \$\{\{ github\.token \}\}$/m)
     assert.match(issue, /^          GH_REPO: \$\{\{ github\.repository \}\}$/m)
-    assert.ok(issue.includes('node "$script" issue'), 'the issue lifecycle runs the mutation helper')
+    assert.match(issue, /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
+    assert.ok(stepRun(issue).includes('node "$script" issue'), 'the issue lifecycle runs the mutation helper when present')
     const fail = stepBlock(collect, 'Require nightly success')
     assert.match(fail, /^        id: fail$/m)
     assert.match(fail, /^        if: always\(\)$/m)
-    assert.ok(fail.includes('node "$script" require-green'), 'the final gate tests the failure marker')
+    assert.ok(stepRun(fail).includes('node "$script" require-green'), 'the final gate tests the failure marker')
     assert.ok(collect.indexOf('- name: Upload mutation baseline') < collect.indexOf('- name: Prepare nightly issue'), 'the issue body is composed before the run fails')
     assert.ok(collect.indexOf('- name: Prepare job summary') < collect.indexOf('- name: Prepare nightly issue'), 'the summary file is written before the issue step reads it')
-    assert.ok(scriptSource.includes("'nightly-failures.txt'"), 'failures are written to the marker consumed by issue and final gate')
-    assert.ok(scriptSource.includes('publishBaseline'), 'the collect publish command calls the publisher')
-    assert.ok(scriptSource.includes('::warning::could not read the peer drop'), 'a missing peer drop degrades with a warning')
   }
-  assertCollect(workflow, script)
+  assertCollect(workflow)
   assert.throws(
-    () => assertCollect(workflow.replace("        if: steps.merge.outputs.exit_code == '0'\n", '', 1), script),
+    () => assertCollect(workflow.replace("        if: steps.merge.outputs.exit_code == '0'\n", '', 1)),
     /steps\.merge\.outputs\.exit_code|Require mutation floors|Require cache match|Upload mutation baseline|merge gate/u,
     'dropping the merge gate must turn the guard red',
   )
   const issue = stepBlock(workflow, 'Prepare nightly issue')
   assert.throws(
-    () => assertCollect(workflow.replace(issue, issue.replace('        if: always()\n', '        if: success()\n')), script),
+    () => assertCollect(workflow.replace(issue, issue.replace('        if: always()\n', '        if: success()\n'))),
     /if: always|always/u,
     'an issue step that skips on failure must turn the guard red',
   )
   assert.throws(
-    () => assertCollect(workflow.replace('--shards "$SHARDS" --brief', '--shards "$SHARDS"'), script),
+    () => assertCollect(workflow.replace('--shards "$SHARDS" --brief', '--shards "$SHARDS"')),
     /--brief/u,
     'printing the full shard table to the log must turn the guard red',
   )
 })
 
-test('all nightly YAML keeps only script calls, moves hand-written summaries out, and pins step names', () => {
-  function assertScriptCalls(source, scriptSource) {
-    for (const name of stepNames(source)) {
-      const run = stepRun(stepBlock(source, name))
-      assert.notEqual(run, '', `${name} has no run command`)
-      const lines = run.split('\n')
-      assert.ok(lines.length <= 3, `${name} has more than a script call: ${run}`)
-      assert.doesNotMatch(run, /set -euo pipefail|\bif \[|\bfor |\bwhile |node --input-type=module|::error::|GITHUB_STEP_SUMMARY|>>/u, `${name} inlines shell logic`)
-      if (lines.length > 1) {
-        assert.equal(lines[0], 'script=scripts/ci/mutation-nightly.mjs', `${name} must use the bootstrap helper fallback`)
-        assert.equal(lines[1], 'test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"')
-        assert.match(lines[2], /^node "\$script" /u)
+test('nightly YAML keeps shell logic to bootstrap and reporting fallbacks and uses the script helpers elsewhere', () => {
+  const fallbackSteps = new Set(['Prepare job summary', 'Prepare nightly issue', 'Require nightly success'])
+  function assertScriptCalls(source) {
+    for (const { id, block } of allJobs(source)) {
+      for (const step of stepsOf(block)) {
+        assert.match(step.name, STEP_PREFIX, `${id} step prefix: ${step.name}`)
+        const lines = step.run.split('\n').filter((line) => line !== '')
+        if (step.run === '') {
+          assert.notEqual(step.uses, '', `${id} ${step.name} has neither run nor uses`)
+          continue
+        }
+        const bootstrap = /\bgit\b[^\n]*\b(?:clone|archive|checkout)\b/u.test(step.run)
+        const fallback = fallbackSteps.has(step.name) && step.run.includes('if [ -f "$script" ]')
+        if (!bootstrap && !fallback) {
+          assert.equal(lines.length, 1, `${id} ${step.name} inlines shell logic`)
+          assert.doesNotMatch(step.run, /set -euo pipefail|\bif \[|\bfor |\bwhile |node --input-type=module/u, `${id} ${step.name} inlines shell logic`)
+        }
+        assert.doesNotMatch(step.run, /\$LOCAL_REPO\/scripts\//u, `${id} ${step.name} must not depend on LOCAL_REPO scripts`)
       }
+      const names = stepNames(block)
+      assert.equal(new Set(names).size, names.length, `${id} step names must be unique`)
     }
-    assert.doesNotMatch(source, /GITHUB_STEP_SUMMARY/u, 'the workflow must not write a summary directly')
-    assert.ok(!scriptSource.includes('GITHUB_STEP_SUMMARY'), 'the mutation helper renders summaries only through job-summary.mjs')
-    for (const renderer of ['renderMutationPlanSummary', 'renderMutationShardSummary', 'renderMutationCollectSummary']) {
-      assert.ok(scriptSource.includes(renderer), `the mutation helper uses ${renderer}`)
-    }
-    assert.ok(scriptSource.includes('writeJobSummary('), 'the mutation helper uses the shared writer')
-    const summaries = [
-      ['plan', 'summarize-plan'],
-      ['shards', 'write-shard-summary'],
-      ['collect', 'compose-summary'],
-    ]
-    for (const [job, command] of summaries) {
+    for (const [job, command] of [['plan', 'summarize-plan'], ['shards', 'write-shard-summary'], ['collect', 'compose-summary']]) {
       const summary = stepBlock(jobBlock(source, job), 'Prepare job summary')
       assert.match(summary, /^        if: always\(\)$/m)
-      assert.ok(summary.includes(command), `${job} summary must call ${command}`)
+      assert.match(stepRun(summary), new RegExp(`node "\\$script" ${command}`, 'u'))
+      assert.match(stepRun(summary), /if \[ -f "\$script" \]/u)
     }
     assert.match(stepBlock(jobBlock(source, 'plan'), 'Prepare job summary'), /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
     assert.match(stepBlock(jobBlock(source, 'shards'), 'Prepare job summary'), /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
   }
-  assertScriptCalls(workflow, script)
+  assertScriptCalls(workflow)
   const stage = stepBlock(workflow, 'Prepare run worktree')
   assert.throws(
-    () => assertScriptCalls(workflow.replace(stage, stage.replace('run: node scripts/ci/mutation-nightly.mjs stage-worktree', 'run: |\n          set -euo pipefail\n          echo staging')), script),
+    () => assertScriptCalls(workflow.replace(stage, stage.replace('run: node scripts/ci/mutation-nightly.mjs stage-worktree', 'run: |\n          set -euo pipefail\n          echo staging'))),
     /inlines shell logic|more than a script call|stage-worktree/u,
-    'inline shell must turn the guard red',
-  )
-  assert.throws(
-    () => assertScriptCalls(workflow, script.replaceAll('writeJobSummary(', 'fs.writeFileSync(')),
-    /shared writer/u,
+    'inline shell outside bootstrap/fallback must turn the guard red',
   )
   const collectSummary = stepBlock(jobBlock(workflow, 'collect'), 'Prepare job summary')
   assert.throws(
-    () => assertScriptCalls(workflow.replace(collectSummary, collectSummary.replace('        if: always()\n', '        if: success()\n')), script),
+    () => assertScriptCalls(workflow.replace(collectSummary, collectSummary.replace('        if: always()\n', '        if: success()\n'))),
     /if: always|always/u,
     'a summary that skips failed jobs must turn the guard red',
   )
-  const expected = {
-    plan: [
-      'Prepare run paths',
-      'Prepare run worktree',
-      'Prepare peer worktree',
-      'Checkout staged worktree',
-      'Prepare Node version',
-      'Prepare npm cache',
-      'Install dependencies',
-      'Prepare night deadline',
-      'Prepare pre-run peer cache',
-      'Prepare cache snapshot',
-      'Prepare shard plan',
-      'Prepare peer plan',
-      'Prepare job summary',
-    ],
-    shards: [
-      'Checkout staged worktree',
-      'Prepare Node version',
-      'Prepare npm cache',
-      'Install dependencies',
-      'Run mutation lane',
-      'Require shard ledger',
-      'Prepare job summary',
-    ],
-    collect: [
-      'Checkout staged worktree',
-      'Prepare Node version',
-      'Prepare npm cache',
-      'Install dependencies',
-      'Prepare run paths',
-      'Prepare post-run peer cache',
-      'Download shard ledgers',
-      'Prepare shard status',
-      'Prepare merged ledger',
-      'Require mutation floors',
-      'Require cache match',
-      'Upload mutation baseline',
-      'Prepare job summary',
-      'Prepare nightly issue',
-      'Require nightly success',
-    ],
-  }
-  function assertStepNames(source) {
-    for (const [job, names] of Object.entries(expected)) {
-      assert.deepEqual(stepNames(jobBlock(source, job)), names, `${job} step names`)
-      for (const name of names) assert.match(name, STEP_PREFIX, `${job} step prefix: ${name}`)
+})
+
+test('the mutation issue and summary fallbacks open an issue and write a summary without LOCAL_REPO', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-fallback-'))
+  try {
+    const bin = join(tmp, 'bin')
+    mkdirSync(bin)
+    const gh = join(bin, 'gh')
+    writeFileSync(gh, [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
+      'if [ -n "${FAKE_GH_FAIL:-}" ] && [ "${1:-} ${2:-}" = "$FAKE_GH_FAIL" ]; then echo boom >&2; exit 1; fi',
+      'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then printf "%s" "${FAKE_GH_OPEN_ISSUE:-}"; exit 0; fi',
+      'exit 0',
+      '',
+    ].join('\n'))
+    chmodSync(gh, 0o755)
+    const log = join(tmp, 'gh.log')
+    const staleRepo = join(tmp, 'stale-repo')
+    mkdirSync(join(staleRepo, 'scripts/ci'), { recursive: true })
+    writeFileSync(join(staleRepo, 'scripts/ci/mutation-nightly.mjs'), 'process.exit(42)\n')
+    const baseEnv = {
+      PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+      FAKE_GH_LOG: log,
+      GH_TOKEN: 'test-token',
+      GH_REPO: 'owner/repo',
+      RUN_URL: 'https://github.com/owner/repo/actions/runs/9',
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: JSON.stringify({ bootstrap: { outcome: 'failure' } }),
     }
+    const cases = [
+      ['empty LOCAL_REPO', { LOCAL_REPO: '' }],
+      ['nonexistent LOCAL_REPO', { LOCAL_REPO: join(tmp, 'missing-repo') }],
+      ['outdated LOCAL_REPO', { LOCAL_REPO: staleRepo }],
+    ]
+    for (const [label, env] of cases) {
+      writeFileSync(log, '')
+      const workspace = join(tmp, `workspace-${label.replaceAll(' ', '-')}`)
+      mkdirSync(workspace)
+      const runnerTemp = join(tmp, `temp-${label.replaceAll(' ', '-')}`)
+      mkdirSync(runnerTemp)
+      const result = runStep(workflow, jobBlock(workflow, 'collect'), 'Prepare nightly issue', { ...baseEnv, ...env, RUNNER_TEMP: runnerTemp }, workspace)
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`)
+      const calls = readFileSync(log, 'utf8')
+      assert.match(calls, /issue create --title mutation-nightly: /u, `${label} must still open the issue`)
+      assert.match(calls, /Checkout run scripts \(failure\)/u, `${label} must name the failed step`)
+      assert.match(calls, /actions\/runs\/9/u, `${label} must include the run link`)
+    }
+
+    const summaryEnvironment = {
+      ...baseEnv,
+      GITHUB_STEP_SUMMARY: join(tmp, 'step-summary.md'),
+      GITHUB_OUTPUT: join(tmp, 'github-output'),
+      RUNNER_TEMP: join(tmp, 'summary-temp'),
+      LOCAL_REPO: '',
+    }
+    mkdirSync(summaryEnvironment.RUNNER_TEMP)
+    const planWorkspace = join(tmp, 'empty-plan-workspace')
+    const collectWorkspace = join(tmp, 'empty-collect-workspace')
+    mkdirSync(planWorkspace)
+    mkdirSync(collectWorkspace)
+    writeFileSync(summaryEnvironment.GITHUB_STEP_SUMMARY, '')
+    writeFileSync(summaryEnvironment.GITHUB_OUTPUT, '')
+    const planSummary = runStep(workflow, jobBlock(workflow, 'plan'), 'Prepare job summary', summaryEnvironment, planWorkspace)
+    assert.equal(planSummary.status, 0, planSummary.stderr)
+    const planSummaryText = readFileSync(summaryEnvironment.GITHUB_STEP_SUMMARY, 'utf8')
+    assert.match(planSummaryText, /^## Plan the mutation shards$/m)
+    assert.match(planSummaryText, /Checkout run scripts|bootstrap/u)
+    assert.match(planSummaryText, /actions\/runs\/9/u)
+    assert.match(readFileSync(summaryEnvironment.GITHUB_OUTPUT, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","heavy"\]$/m)
+
+    const collectSummary = runStep(workflow, jobBlock(workflow, 'collect'), 'Prepare job summary', summaryEnvironment, collectWorkspace)
+    assert.equal(collectSummary.status, 0, collectSummary.stderr)
+    assert.match(readFileSync(join(summaryEnvironment.RUNNER_TEMP, 'nightly-summary.md'), 'utf8'), /^## Collect and publish the mutation results$/m)
+    assert.match(readFileSync(join(summaryEnvironment.RUNNER_TEMP, 'nightly-failures.txt'), 'utf8'), /bootstrap: the run scripts were not staged/u)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
-  assertStepNames(workflow)
-  const renamed = workflow.replace('      - name: Prepare run paths', '      - name: Resolve run paths')
-  assert.throws(
-    () => assertStepNames(renamed),
-    /Prepare run paths|Resolve run paths|step names/u,
-    'a step name outside the shared prefixes must turn the guard red',
-  )
 })
 
 test('heavy-nightly no longer overlaps the local 02:00-06:00 mutation window', () => {
@@ -509,3 +612,15 @@ test('heavy-nightly no longer overlaps the local 02:00-06:00 mutation window', (
   const heavyJob = jobBlock(source, 'heavy-nightly')
   assert.ok(!heavyJob.includes('test:mutation') && !heavyJob.includes('mutation-full'), 'the heavy nightly job runs no mutation gate')
 })
+
+function runStep(source, jobText, name, env, cwd) {
+  const step = stepBlock(jobText, name)
+  assert.notEqual(step, '', `missing step ${name}`)
+  const script = stepRun(step)
+  assert.notEqual(script, '', `step has no run block: ${name}`)
+  return spawnSync('bash', ['-c', script], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  })
+}

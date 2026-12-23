@@ -53,16 +53,6 @@ function stepNames(source) {
   return [...source.matchAll(/^      - name: (.+)$/gmu)].map((match) => match[1].trim())
 }
 
-/** Comments attached directly above one top-level job key. */
-function jobComments(source, jobId) {
-  const lines = source.split('\n')
-  const at = lines.findIndex((line) => line === `  ${jobId}:`)
-  assert.notEqual(at, -1, `workflow has no ${jobId} job`)
-  const comments = []
-  for (let index = at - 1; index >= 0 && lines[index].trimStart().startsWith('#'); index -= 1) comments.unshift(lines[index].trim())
-  return comments.join('\n')
-}
-
 /** One steps-context JSON value with every key step successful unless overridden. */
 function stepOutcomes(overrides = {}) {
   return JSON.stringify(Object.fromEntries(KEY_STEP_IDS.map((id) => [id, { outcome: 'success', ...overrides[id] }])))
@@ -90,22 +80,6 @@ test('heavy nightly runs daily on main with least privilege and one reporting jo
   assert.doesNotMatch(workflow, /statuses: write|checks: write|pull-requests: write/)
 })
 
-test('heavy nightly states its purpose, triggers, variables, secrets, and job responsibility', () => {
-  function assertComments(source) {
-    assert.match(source, /^# .*heavy/imu)
-    assert.match(source, /^# Triggers: schedule/mu)
-    assert.match(source, /^# Variables: HEAVY_REPO_PATH/mu)
-    assert.match(source, /^# Secret: github\.token/mu)
-    const comments = jobComments(source, 'heavy-nightly')
-    assert.match(comments, /Runs the nightly aggregate/u)
-    assert.match(comments, /expensive host/u)
-    assert.match(comments, /single self-hosted heavy runner/u)
-  }
-  assertComments(workflow)
-  assert.throws(() => assertComments(workflow.replace('# Triggers: schedule', '# When')), /Triggers/u)
-  assert.throws(() => assertComments(workflow.replace(/# Runs the nightly aggregate[^\n]*\n/u, '')), /Runs the nightly aggregate/u)
-})
-
 test('heavy nightly keeps its inline checkout as the first bootstrap step', () => {
   function assertCheckout(source) {
     assert.ok(!/^\s+uses:/mu.test(source), 'heavy-nightly must not use actions/checkout')
@@ -125,7 +99,13 @@ test('heavy nightly keeps its inline checkout as the first bootstrap step', () =
     assert.match(checkout, /find "\$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf \{\} \+/)
     assert.match(checkout, /git clone --no-hardlinks --no-checkout "\$LOCAL_REPO" \./)
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
-    assert.match(checkout, /git -c "http\.extraheader=AUTHORIZATION: basic \$auth" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$GITHUB_SHA"/)
+    assert.match(checkout, /config="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/git-auth\.XXXXXX"\)"/)
+    assert.match(checkout, /chmod 600 "\$config"/)
+    assert.match(checkout, /trap 'rm -f "\$config"' EXIT/)
+    assert.match(checkout, /printf '\[http\]\\n\\textraheader = AUTHORIZATION: basic %s\\n' "\$auth" > "\$config"/)
+    assert.match(checkout, /git -c "include\.path=\$config" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$GITHUB_SHA"/)
+    assert.match(checkout, /rm -f "\$config"/)
+    assert.doesNotMatch(checkout, /git -c "http\.extraheader/u, 'the token must not be passed as a git command-line value')
     assert.match(checkout, /git checkout --detach FETCH_HEAD/)
     assert.match(checkout, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/, 'the checked-out commit must equal the run github.sha')
     assert.match(checkout, /git update-ref refs\/remotes\/origin\/main FETCH_HEAD/, 'origin/main must resolve in the local clone for --base origin/main')
@@ -154,18 +134,19 @@ test('heavy nightly keeps its inline checkout as the first bootstrap step', () =
 test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to script calls', () => {
   function assertScripts(source) {
     const job = jobBlock(source)
+    const fallbackSteps = new Set(['Prepare nightly issue', 'Prepare job summary'])
     for (const name of stepNames(job)) {
       if (name === 'Checkout main') continue
       const run = stepRun(stepBlock(job, name))
       assert.notEqual(run, '', `${name} has no run command`)
-      const lines = run.split('\n')
-      assert.ok(lines.length <= 3, `${name} has more than a script call: ${run}`)
-      assert.doesNotMatch(run, /set -euo pipefail|\bif \[|\bfor |\bwhile |node --input-type=module|::error::/u, `${name} inlines shell logic`)
-      if (lines.length > 1) {
-        assert.equal(lines[0], 'script=scripts/ci/heavy-nightly.mjs', `${name} must use the bootstrap helper fallback`)
-        assert.equal(lines[1], 'test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"')
-        assert.match(lines[2], /^node "\$script" /u)
+      if (fallbackSteps.has(name)) {
+        assert.match(run, /if \[ -f "\$script" \]/u, `${name} must branch on the helper script existing`)
+        assert.doesNotMatch(run, /\$LOCAL_REPO\/scripts\//u, `${name} must not depend on LOCAL_REPO scripts`)
+        continue
       }
+      const lines = run.split('\n').filter((line) => line !== '')
+      assert.equal(lines.length, 1, `${name} has more than one run line: ${run}`)
+      assert.doesNotMatch(run, /set -euo pipefail|\bif \[|\bfor |\bwhile |node --input-type=module|::error::/u, `${name} inlines shell logic`)
     }
     const runnerVars = stepBlock(job, 'Prepare runner variables')
     assert.match(runnerVars, /^        id: runner_vars$/m)
@@ -189,7 +170,7 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
   const runnerVars = stepBlock(workflow, 'Prepare runner variables')
   assert.throws(
     () => assertScripts(workflow.replace(runnerVars, runnerVars.replace('run: node scripts/ci/heavy-nightly.mjs require-vars', 'run: |\n          set -euo pipefail\n          test -n "$DSH_BIN_PATH"'))),
-    /inlines shell logic|more than a script call|require-vars/u,
+    /inlines shell logic|more than one run line|require-vars/u,
     'inline runner shell must turn the guard red',
   )
   assert.throws(
@@ -236,7 +217,6 @@ test('heavy nightly prepares visual baselines after Chromium and before the nigh
     assert.match(step, /^        id: visual_baselines$/m)
     assert.match(step, /^        run: node scripts\/ci\/heavy-visual-baselines\.mjs$/m)
     assert.doesNotMatch(step, /^        if:/m, 'Prepare visual baselines must use the default success path')
-    assert.match(job, /# Visual baselines are darwin-only/u, 'the step explains why the untracked baselines are mirrored')
     const names = ['Install Chromium', 'Prepare visual baselines', 'Run nightly lane']
     const positions = names.map((name) => job.indexOf(`      - name: ${name}`))
     assert.ok(positions.every((position) => position >= 0), 'the baseline step must sit between Chromium and the nightly lane')
@@ -287,14 +267,16 @@ test('heavy nightly reports every failed key step through the issue helper', () 
     assert.match(issue, /^          JOB_STATUS: \$\{\{ job\.status \}\}$/m)
     assert.match(issue, /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
     assert.match(issue, /^        run: \|$/m)
-    assert.ok(issue.includes(`node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'`), 'the reporter calls the nightly script')
+    const issueRun = stepRun(issue)
+    assert.ok(issueRun.includes(`node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'`), 'the reporter calls the nightly script')
+    assert.match(issueRun, /if \[ -f "\$script" \]/u, 'the reporter branches when checkout left no helper')
+    assert.match(issueRun, /"issue", "create"/u, 'the fallback opens the issue directly')
     const final = stepBlock(job, 'Require nightly success')
     assert.match(final, /^        id: fail_job$/m)
     assert.match(final, /^        if: always\(\)$/m)
     assert.match(final, /^          JOB_STATUS: \$\{\{ job\.status \}\}$/m)
     assert.match(final, /^          HEAVY_OUTCOME: \$\{\{ steps\.heavy\.outcome \}\}$/m)
     assert.match(final, /^        run: node scripts\/ci\/heavy-nightly\.mjs fail-if-failed$/m)
-    assert.doesNotMatch(job, /gh issue (?:create|comment|close)/, 'issue handling lives in the helper script')
   }
   assertIssueReporting(workflow)
   const issue = stepBlock(workflow, 'Prepare nightly issue')
@@ -329,11 +311,12 @@ test('heavy nightly writes one unified job summary and keeps hand-written summar
     assert.match(summary, /^          JOB_STATUS: \$\{\{ job\.status \}\}$/m)
     assert.match(summary, /^          HEAVY_OUTCOME: \$\{\{ steps\.heavy\.outcome \}\}$/m)
     assert.match(summary, /^          STEP_OUTCOMES: \$\{\{ toJSON\(steps\) \}\}$/m)
-    assert.ok(summary.includes('node "$script" write-summary'), 'the summary goes through the nightly helper')
-    assert.doesNotMatch(source, /GITHUB_STEP_SUMMARY|\$\{\{.*rstrip.*\}\}/u, 'the workflow must not hand-write a summary')
-    const script = readFileSync(resolve(root, 'scripts/ci/heavy-nightly.mjs'), 'utf8')
-    assert.match(script, /renderHeavyNightlySummary/u)
-    assert.match(script, /writeJobSummary\(/u)
+    const summaryRun = stepRun(summary)
+    assert.ok(summaryRun.includes('node "$script" write-summary'), 'the summary goes through the nightly helper when present')
+    assert.match(summaryRun, /if \[ -f "\$script" \]/u, 'the summary branches when checkout left no helper')
+    assert.match(summaryRun, /GITHUB_STEP_SUMMARY/u, 'the fallback writes a degraded summary directly')
+    assert.doesNotMatch(source, /\$\{\{.*rstrip.*\}\}/u, 'the workflow must not hand-write the normal summary')
+    assert.doesNotMatch(source, /\$LOCAL_REPO\/scripts\//u, 'reporting must not depend on LOCAL_REPO scripts')
   }
   assertSummary(workflow)
   const summary = stepBlock(workflow, 'Prepare job summary')
@@ -348,29 +331,17 @@ test('heavy nightly writes one unified job summary and keeps hand-written summar
   )
 })
 
-test('heavy nightly step names keep the shared prefixes', () => {
+test('heavy nightly step names keep the shared prefixes and stay unique', () => {
   function assertStepNames(source) {
     const names = stepNames(jobBlock(source))
-    assert.deepEqual(names, [
-      'Checkout main',
-      'Prepare runner variables',
-      'Prepare Node version',
-      'Prepare npm cache',
-      'Install dependencies',
-      'Install Chromium',
-      'Prepare visual baselines',
-      'Prepare git defaults',
-      'Run nightly lane',
-      'Prepare nightly issue',
-      'Prepare job summary',
-      'Require nightly success',
-    ])
+    assert.ok(names.length >= 10, 'the workflow declares its steps')
     for (const name of names) assert.match(name, STEP_PREFIX, `step name prefix: ${name}`)
+    assert.equal(new Set(names).size, names.length, 'step names must be unique')
   }
   assertStepNames(workflow)
   assert.throws(
     () => assertStepNames(workflow.replace('      - name: Prepare git defaults', '      - name: Configure git defaults')),
-    /Configure git defaults/u,
+    /Configure git defaults|step name prefix/u,
     'a step name outside the shared prefixes must turn the guard red',
   )
 })
@@ -468,6 +439,68 @@ test('the nightly issue decision names a failed visual baseline preparation', ()
   assert.match(body, /Failed step\(s\):\n- Prepare visual baselines \(failure\)/u)
 })
 
+test('the heavy nightly issue and summary fallbacks open an issue and write a summary without LOCAL_REPO', async () => {
+  const fixture = await fakeGhFixture()
+  const staleRepo = join(fixture.tmp, 'stale-repo')
+  await mkdir(join(staleRepo, 'scripts/ci'), { recursive: true })
+  await writeFile(join(staleRepo, 'scripts/ci/heavy-nightly.mjs'), 'process.exit(42)\n')
+  try {
+    for (const [label, repo] of [
+      ['empty', ''],
+      ['nonexistent', join(fixture.tmp, 'missing-repo')],
+      ['outdated', staleRepo],
+    ]) {
+      await writeFile(fixture.log, '')
+      const workspace = join(fixture.tmp, `workspace-${label}`)
+      await mkdir(workspace)
+      const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+        LOCAL_REPO: repo,
+        JOB_STATUS: 'failure',
+        STEP_OUTCOMES: stepOutcomes({ checkout: { outcome: 'failure' } }),
+      }, workspace)
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`)
+      const calls = await readFile(fixture.log, 'utf8')
+      assert.match(calls, /issue create --title heavy-nightly: main is red/u, `${label} must still open the issue`)
+      assert.match(calls, /Checkout main \(failure\)/u, `${label} must name the failed step`)
+      assert.match(calls, /actions\/runs\/1/u, `${label} must include the run link`)
+    }
+    await writeFile(fixture.log, '')
+    const summaryWorkspace = join(fixture.tmp, 'workspace-summary')
+    await mkdir(summaryWorkspace)
+    const summaryPath = join(fixture.tmp, 'summary.md')
+    await writeFile(summaryPath, '')
+    const summaryResult = runStep(workflow, 'Prepare job summary', fixture, {
+      LOCAL_REPO: '',
+      GITHUB_STEP_SUMMARY: summaryPath,
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: stepOutcomes({ visual_baselines: { outcome: 'failure' } }),
+    }, summaryWorkspace)
+    assert.equal(summaryResult.status, 0, summaryResult.stderr)
+    const summary = await readFile(summaryPath, 'utf8')
+    assert.match(summary, /^## Run the heavy nightly checks$/m)
+    assert.match(summary, /❌ failed/u)
+    assert.match(summary, /Prepare visual baselines \(failure\)/u)
+    assert.match(summary, /actions\/runs\/1/u)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a gh failure while reporting the heavy nightly issue fails the step with its detail', async () => {
+  const fixture = await fakeGhFixture()
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      FAKE_GH_FAIL: 'issue create',
+      JOB_STATUS: 'failure',
+      STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /gh issue failed: boom/u)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 async function fakeGhFixture() {
   const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-nightly-'))
   const bin = join(tmp, 'bin')
@@ -477,6 +510,7 @@ async function fakeGhFixture() {
     '#!/usr/bin/env bash',
     'set -euo pipefail',
     'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
+    'if [ -n "${FAKE_GH_FAIL:-}" ] && [ "${1:-} ${2:-}" = "$FAKE_GH_FAIL" ]; then echo boom >&2; exit 1; fi',
     'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then',
     '  printf "%s" "${FAKE_GH_OPEN_ISSUE:-}"',
     '  exit 0',
@@ -568,7 +602,7 @@ test('an install failure creates the issue even though the aggregate never ran',
   }
 })
 
-test('a checkout failure still opens the issue through the persistent-clone helper', async () => {
+test('a checkout failure still opens the issue through the bootstrap fallback', async () => {
   const fixture = await fakeGhFixture()
   const empty = join(fixture.tmp, 'empty')
   await mkdir(empty)

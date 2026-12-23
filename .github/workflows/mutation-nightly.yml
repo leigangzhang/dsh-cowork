@@ -79,6 +79,42 @@ jobs:
       peer_plan: ${{ steps.deliver.outcome }}
       shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}
     steps:
+      # Inline bootstrap exception: this workflow does not use actions/checkout,
+      # so before any repository script runs, copy the run commit's scripts from
+      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # are validated here before they reach git or ssh.
+      - name: Checkout run scripts
+        id: bootstrap
+        run: |
+          set -euo pipefail
+          for value in "${PEER_HOST:-}" "${LOCAL_REPO:-}"; do
+            case "$value" in
+              -*) echo "::error::workflow_dispatch inputs must not start with '-'"; exit 1 ;;
+            esac
+            case "$value" in
+              *[[:cntrl:]]*) echo "::error::workflow_dispatch inputs must not contain control characters"; exit 1 ;;
+            esac
+          done
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          source=""
+          for candidate in "$stage" "${LOCAL_REPO:-}"; do
+            [ -n "$candidate" ] || continue
+            [ -d "$candidate/.git" ] || continue
+            if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+            fi
+            if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              source="$candidate"
+              break
+            fi
+          done
+          if [ -z "$source" ]; then
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO; cannot start the job"
+            exit 1
+          fi
+          workspace="${GITHUB_WORKSPACE:-$PWD}"
+          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+
       - name: Prepare run paths
         id: paths
         run: node scripts/ci/mutation-nightly.mjs resolve-paths --prune
@@ -171,10 +207,23 @@ jobs:
           DEADLINE: ${{ steps.deadline.outputs.deadline }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
           JOB_STATUS: ${{ job.status }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           script=scripts/ci/mutation-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
-          node "$script" summarize-plan
+          if [ -f "$script" ]; then
+            node "$script" summarize-plan
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded plan summary"
+            SUMMARY_TITLE='Plan the mutation shards' SHARDS_RUNS_ON='["self-hosted","mutation","heavy"]' node --input-type=module -e '
+              import { appendFileSync } from "node:fs"
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+              if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `shards_runs_on=${process.env.SHARDS_RUNS_ON}\n`)
+            '
+          fi
 
   # Runs one cold matrix slice per job on whichever mutation runner is free;
   # placement follows plan's peer probe, so an offline macbook leaves every
@@ -197,6 +246,42 @@ jobs:
     steps:
       # The stage is machine-local: plan created it on mac-mini and rsynced it to
       # macbook before this job was scheduled.
+      # Inline bootstrap exception: this workflow does not use actions/checkout,
+      # so before any repository script runs, copy the run commit's scripts from
+      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # are validated here before they reach git or ssh.
+      - name: Checkout run scripts
+        id: bootstrap
+        run: |
+          set -euo pipefail
+          for value in "${PEER_HOST:-}" "${LOCAL_REPO:-}"; do
+            case "$value" in
+              -*) echo "::error::workflow_dispatch inputs must not start with '-'"; exit 1 ;;
+            esac
+            case "$value" in
+              *[[:cntrl:]]*) echo "::error::workflow_dispatch inputs must not contain control characters"; exit 1 ;;
+            esac
+          done
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          source=""
+          for candidate in "$stage" "${LOCAL_REPO:-}"; do
+            [ -n "$candidate" ] || continue
+            [ -d "$candidate/.git" ] || continue
+            if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+            fi
+            if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              source="$candidate"
+              break
+            fi
+          done
+          if [ -z "$source" ]; then
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO; cannot start the job"
+            exit 1
+          fi
+          workspace="${GITHUB_WORKSPACE:-$PWD}"
+          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+
       - name: Checkout staged worktree
         id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role shards
@@ -257,10 +342,22 @@ jobs:
           RUNNER_NAME: ${{ runner.name }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
           JOB_STATUS: ${{ job.status }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           script=scripts/ci/mutation-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
-          node "$script" write-shard-summary
+          if [ -f "$script" ]; then
+            node "$script" write-shard-summary
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded shard summary"
+            SUMMARY_TITLE="Run mutation shard $SHARD of $SHARDS" node --input-type=module -e '
+              import { appendFileSync } from "node:fs"
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+            '
+          fi
 
   # Always collects and reports after a dead shard: syncs both caches, merges
   # the ledgers, enforces the floors and cache check, publishes baseline/mutation,
@@ -284,6 +381,42 @@ jobs:
     steps:
       # The stage lives on this machine; collect reads the same copy plan
       # created before the shards ran.
+      # Inline bootstrap exception: this workflow does not use actions/checkout,
+      # so before any repository script runs, copy the run commit's scripts from
+      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # are validated here before they reach git or ssh.
+      - name: Checkout run scripts
+        id: bootstrap
+        run: |
+          set -euo pipefail
+          for value in "${PEER_HOST:-}" "${LOCAL_REPO:-}"; do
+            case "$value" in
+              -*) echo "::error::workflow_dispatch inputs must not start with '-'"; exit 1 ;;
+            esac
+            case "$value" in
+              *[[:cntrl:]]*) echo "::error::workflow_dispatch inputs must not contain control characters"; exit 1 ;;
+            esac
+          done
+          stage="$HOME/.cache/dsh-cowork/mutation/repo"
+          source=""
+          for candidate in "$stage" "${LOCAL_REPO:-}"; do
+            [ -n "$candidate" ] || continue
+            [ -d "$candidate/.git" ] || continue
+            if ! git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              git -C "$candidate" fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+            fi
+            if git -C "$candidate" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              source="$candidate"
+              break
+            fi
+          done
+          if [ -z "$source" ]; then
+            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO; cannot start the job"
+            exit 1
+          fi
+          workspace="${GITHUB_WORKSPACE:-$PWD}"
+          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+
       - name: Checkout staged worktree
         id: copy
         run: node scripts/ci/mutation-nightly.mjs copy-worktree --role collect
@@ -387,10 +520,29 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           PLAN_PEER: ${{ needs.plan.outputs.peer_plan }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/mutation-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
-          node "$script" compose-summary
+          if [ -f "$script" ]; then
+            node "$script" compose-summary
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded collect summary"
+            SUMMARY_TITLE='Collect and publish the mutation results' node --input-type=module -e '
+              import { appendFileSync, writeFileSync } from "node:fs"
+              import { join } from "node:path"
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
+              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- job status: ${process.env.JOB_STATUS || "unknown"}`, `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
+              const document = `${lines.join("\n")}\n`
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, document)
+              if (process.env.RUNNER_TEMP) {
+                writeFileSync(join(process.env.RUNNER_TEMP, "nightly-summary.md"), document)
+                writeFileSync(join(process.env.RUNNER_TEMP, "nightly-failures.txt"), "bootstrap: the run scripts were not staged in the workspace\n")
+              }
+            '
+          fi
 
       # Always runs so a green night comments recovery and closes the open issue;
       # a red night opens or updates the single mutation-nightly issue.
@@ -401,10 +553,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/mutation-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
-          node "$script" issue
+          if [ -f "$script" ]; then
+            node "$script" issue
+          else
+            echo "::warning::the mutation-nightly helper is missing from the workspace; opening the issue through the bootstrap fallback"
+            node --input-type=module -e '
+              import { spawnSync } from "node:child_process"
+              import { existsSync, readFileSync } from "node:fs"
+              import { join } from "node:path"
+              const labels = { bootstrap: "Checkout run scripts", paths: "Prepare run paths", stage: "Prepare run worktree", peer: "Prepare peer worktree", copy: "Checkout staged worktree", node: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", deadline: "Prepare night deadline", sync: "Prepare peer cache", snapshot: "Prepare cache snapshot", plan: "Prepare shard plan", deliver: "Prepare peer plan", run: "Run mutation lane", require: "Require shard ledger", collect: "Download shard ledgers", report: "Prepare shard status", merge: "Prepare merged ledger", floors: "Require mutation floors", drift: "Require cache match", publish: "Upload mutation baseline", summarize: "Prepare job summary", summary: "Prepare job summary", issue: "Prepare nightly issue", fail: "Require nightly success" }
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
+              const failuresPath = join(process.env.RUNNER_TEMP || "", "nightly-failures.txt")
+              const firstFailure = existsSync(failuresPath) ? (readFileSync(failuresPath, "utf8").split("\n").find((line) => line.trim() !== "") || "") : ""
+              const fallbackFailure = failed.length > 0 ? failed[0].replace(/^- /, "").replace(/ \([^)]*\)$/, "") : "bootstrap: the run scripts were not staged in the workspace"
+              const titleLine = `mutation-nightly: ${firstFailure || fallbackFailure}`
+              const title = titleLine.length > 200 ? `${titleLine.slice(0, 199)}…` : titleLine
+              const summaryPath = join(process.env.RUNNER_TEMP || "", "nightly-summary.md")
+              const body = existsSync(summaryPath)
+                ? readFileSync(summaryPath, "utf8")
+                : [`# Mutation nightly failed`, "", "Failed step(s):", ...(failed.length > 0 ? failed : [`- ${fallbackFailure}`]), "", `Run: ${process.env.RUN_URL || "unknown"}`, ""].join("\n")
+              const gh = (args) => {
+                const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
+                if (result.error) throw result.error
+                if (result.status !== 0) { console.error(result.stderr || `gh ${args[0]} failed`); process.exit(1) }
+                return String(result.stdout || "").trim()
+              }
+              const existing = gh(["issue", "list", "--label", "mutation-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
+              spawnSync("gh", ["label", "create", "mutation-nightly", "--force", "--description", "Mutation nightly did not finish green"], { encoding: "utf8", env: process.env })
+              if (existing) gh(["issue", "comment", existing, "--body", body])
+              else gh(["issue", "create", "--title", title, "--body", body, "--label", "mutation-nightly"])
+            '
+          fi
 
       # Repeats the failure after the issue and summary have been written.
       - name: Require nightly success
@@ -412,5 +597,9 @@ jobs:
         if: always()
         run: |
           script=scripts/ci/mutation-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/mutation-nightly.mjs"
-          node "$script" require-green
+          if [ -f "$script" ]; then
+            node "$script" require-green
+          else
+            echo "::error::the mutation-nightly helper is missing from the workspace; the run is red"
+            exit 1
+          fi

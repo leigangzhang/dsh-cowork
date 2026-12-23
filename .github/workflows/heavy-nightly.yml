@@ -50,9 +50,10 @@ jobs:
     steps:
       # $LOCAL_REPO is the persistent host clone named by HEAVY_REPO_PATH; it only
       # carries its own refs (KI-88), so clone it without checkout, fetch the
-      # trigger commit from origin with an extraheader auth value (keeping the
-      # token out of the remote URL and logs), and pin origin/main to that commit
-      # because the nightly aggregate resolves `--base origin/main`.
+      # trigger commit from origin with a 0600 temporary git config so the token
+      # stays out of the remote URL, logs, and process arguments, and pin
+      # origin/main to that commit because the nightly aggregate resolves
+      # `--base origin/main`.
       - name: Checkout main
         id: checkout
         env:
@@ -70,8 +71,14 @@ jobs:
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
-          git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+          config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
+          chmod 600 "$config"
+          trap 'rm -f "$config"' EXIT
+          printf '[http]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$config"
+          git -c "include.path=$config" \
             fetch --no-tags "https://github.com/${{ github.repository }}.git" "$GITHUB_SHA"
+          rm -f "$config"
+          trap - EXIT
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git update-ref refs/remotes/origin/main FETCH_HEAD
@@ -141,8 +148,9 @@ jobs:
 
       # Every key step has an id so the reporter can name the failing step from
       # the `steps` context; this step runs on success too and closes the issue
-      # after recovery. The path fallback covers a checkout failure that left
-      # the workspace without the helper by using the persistent local clone.
+      # after recovery. When checkout failed and the workspace has no helper, the
+      # inline bootstrap fallback opens or updates the issue without depending
+      # on LOCAL_REPO or the checked-out tree.
       - name: Prepare nightly issue
         id: report_issue
         if: always()
@@ -155,24 +163,73 @@ jobs:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/heavy-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"
-          node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
+          if [ -f "$script" ]; then
+            node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
+          else
+            echo "::warning::the heavy-nightly helper is missing from the workspace; reporting through the bootstrap fallback"
+            node --input-type=module -e '
+              import { spawnSync } from "node:child_process"
+              const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failures = Object.entries(steps)
+                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
+                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
+              const body = ["Nightly `gates nightly` failed on `main`.", "", `Commit: ${process.env.HEAD_SHA || "unknown"}`, `Run: ${process.env.RUN_URL || "unknown"}`, `Job status: ${process.env.JOB_STATUS || "unknown"}`, "", "Failed step(s):", ...(failures.length > 0 ? failures : [`- job (${process.env.JOB_STATUS || "unknown"})`])].join("\n") + "\n"
+              const gh = (args) => {
+                const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
+                if (result.error) throw result.error
+                if (result.status !== 0) { console.error(result.stderr || `gh ${args[0]} failed`); process.exit(1) }
+                return String(result.stdout || "").trim()
+              }
+              const existing = gh(["issue", "list", "--label", "heavy-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
+              gh(["label", "create", "heavy-nightly", "--force", "--description", "Nightly heavy failed on main"])
+              if (existing) gh(["issue", "comment", existing, "--body", body])
+              else gh(["issue", "create", "--title", "heavy-nightly: main is red", "--body", body, "--label", "heavy-nightly"])
+            '
+          fi
 
-      # Always writes the unified summary, including after a failed checkout,
-      # using the persistent clone's copy when the workspace has none.
+      # Always writes the unified summary, including after a failed checkout;
+      # the fallback writes a degraded summary directly when the workspace has
+      # no helper script instead of reading an outdated local clone.
       - name: Prepare job summary
         id: summary
         if: always()
         env:
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           JOB_STATUS: ${{ job.status }}
           HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/heavy-nightly.mjs
-          test -f "$script" || script="$LOCAL_REPO/scripts/ci/heavy-nightly.mjs"
-          node "$script" write-summary
+          if [ -f "$script" ]; then
+            node "$script" write-summary
+          else
+            echo "::warning::the heavy-nightly helper is missing from the workspace; writing a degraded summary"
+            SUMMARY_TITLE='Run the heavy nightly checks' node --input-type=module -e '
+              import { appendFileSync } from "node:fs"
+              const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
+              let steps = {}
+              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
+              const failures = Object.entries(steps)
+                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
+                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
+              const lines = [
+                `## ${process.env.SUMMARY_TITLE}`,
+                "",
+                "❌ failed — the heavy-nightly helper script was not staged in the workspace",
+                "",
+                `- job status: ${process.env.JOB_STATUS || "unknown"}`,
+                `- run: ${process.env.RUN_URL || "unknown"}`,
+                "",
+                "Failed step(s):",
+                ...(failures.length > 0 ? failures : ["- checkout (the run commit was not checked out)"]),
+              ]
+              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+            '
+          fi
 
       # The aggregate step tolerates a non-zero exit so the issue and summary
       # still run; this final step makes any failed step fail the job.
