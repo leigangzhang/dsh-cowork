@@ -456,6 +456,8 @@ export function createLaneResources(laneRoot) {
 
 const CLEANUP_POLL_MS = 25
 const BROWSER_KILL_WAIT_MS = 1_000
+const BROWSER_CLOSE_TIMEOUT_MS = 5_000
+const CHROMIUM_NAME = /^(?:chromium|chromium-browser|chrome|google-chrome|chrome-headless-shell|chrome-headless|headless_shell)$/u
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 
 function processAlive(pid) {
@@ -467,8 +469,62 @@ function processAlive(pid) {
   }
 }
 
+function processGroupAlive(pid) {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
 function isPositivePid(value) {
   return Number.isSafeInteger(value) && value > 0
+}
+
+/**
+ * Read one process identity without logging it.
+ *
+ * Linux exposes the full command line in `/proc/<pid>/cmdline` and the
+ * (possibly 15-character-truncated) comm in `/proc/<pid>/comm`; macOS has no
+ * `/proc`, so it falls back to `pgrep -l -f`, which prints the command line on
+ * that platform. On Linux a pgrep fallback only yields the truncated comm, so
+ * the name matcher accepts the truncated headless-shell comm as well.
+ */
+function processIdentityOf(pid) {
+  try {
+    const comm = readFileSync(`/proc/${String(pid)}/comm`, 'utf8').trim()
+    const commandLine = readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8')
+      .split('\0')
+      .filter((part) => part !== '')
+      .join(' ')
+    return { comm, commandLine }
+  } catch {
+    // macOS has no /proc; fall through to pgrep.
+  }
+  const result = spawnSync('pgrep', ['-l', '-f', '.'], { encoding: 'utf8' })
+  if (result.error !== undefined || result.status !== 0) return { comm: '', commandLine: '' }
+  const prefix = `${String(pid)} `
+  const line = String(result.stdout ?? '').split('\n').find((entry) => entry.startsWith(prefix))
+  return line === undefined ? { comm: '', commandLine: '' } : { comm: '', commandLine: line.slice(prefix.length) }
+}
+
+function childPidsOf(parentPid) {
+  const result = spawnSync('pgrep', ['-P', String(parentPid)], { encoding: 'utf8' })
+  if (result.error !== undefined || result.status !== 0) return []
+  return String(result.stdout ?? '').split('\n')
+    .map((line) => Number(line.trim()))
+    .filter(isPositivePid)
+}
+
+function executableNameOf(commandLine) {
+  const token = commandLine.trim().split(/\s+/u)[0] ?? ''
+  return token.replace(/^['"]|['"]$/gu, '').split(/[\\/]/u).pop()?.toLowerCase() ?? ''
+}
+
+function isChromiumIdentity({ comm, commandLine }) {
+  const name = comm.toLowerCase()
+  return CHROMIUM_NAME.test(name) || CHROMIUM_NAME.test(executableNameOf(commandLine))
 }
 
 function directBrowserPid(browser) {
@@ -479,41 +535,63 @@ function directBrowserPid(browser) {
   }
 }
 
-function internalBrowserPid(browser) {
-  try {
-    const pid = browser._connection.toImpl(browser).options.browserProcess.process.pid
-    return isPositivePid(pid) ? pid : null
-  } catch {
-    return null
+/** Find the Chromium process launched by this lane as a descendant of this process. */
+function discoverChromiumPid() {
+  const queue = childPidsOf(process.pid)
+  const seen = new Set()
+  while (queue.length > 0) {
+    const pid = queue.shift()
+    if (seen.has(pid)) continue
+    seen.add(pid)
+    if (isChromiumProcess(pid)) return pid
+    queue.push(...childPidsOf(pid))
   }
+  return null
 }
 
-/** Best-effort Chromium pid from the Browser handle or Playwright internals. */
+/** Best-effort Chromium pid from the explicit handle or the lane's process tree. */
 function browserProcessPid(browser) {
-  return directBrowserPid(browser) ?? internalBrowserPid(browser)
+  return directBrowserPid(browser) ?? discoverChromiumPid()
 }
 
-/** Force-terminate Chromium's process group after a failed graceful close. */
-async function forceKillBrowser(browser) {
-  const pid = browserProcessPid(browser)
-  if (pid === null) return false
-  if (!processAlive(pid)) return true
+/** Whether `pid` belongs to a Chromium process; reads the OS process table, never logs it. */
+function isChromiumProcess(pid) {
+  return isChromiumIdentity(processIdentityOf(pid))
+}
+
+/** Signal a Chromium pid and its group; null when a signal unexpectedly fails. */
+function signalBrowserGroup(pid) {
   let signalled = false
   for (const target of [-pid, pid]) {
     try {
       process.kill(target, 'SIGKILL')
       signalled = true
     } catch (error) {
-      if (error.code !== 'ESRCH') return false
+      if (error.code !== 'ESRCH') return null
     }
   }
-  if (!signalled) return !processAlive(pid)
+  return signalled
+}
+
+/** Wait for the whole Chromium process group to empty after SIGKILL. */
+async function waitForBrowserGroupExit(pid) {
   const deadline = Date.now() + BROWSER_KILL_WAIT_MS
   while (Date.now() < deadline) {
-    if (!processAlive(pid)) return true
+    if (!processGroupAlive(pid)) return true
     await delay(CLEANUP_POLL_MS)
   }
-  return !processAlive(pid)
+  return !processGroupAlive(pid)
+}
+
+/** Force-terminate Chromium's process group after a failed graceful close. */
+async function forceKillBrowser(browser) {
+  const pid = browserProcessPid(browser)
+  if (pid === null) return false
+  if (!processGroupAlive(pid) && !processAlive(pid)) return true
+  if (!isChromiumProcess(pid)) return false
+  const signalled = signalBrowserGroup(pid)
+  if (signalled === null) return false
+  return signalled ? waitForBrowserGroupExit(pid) : !processGroupAlive(pid)
 }
 
 async function closeResource(label, close, errors) {
@@ -524,9 +602,19 @@ async function closeResource(label, close, errors) {
   }
 }
 
+function timeoutAfter(promise, ms, message) {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
 async function closeBrowserResource(browser, errors) {
   try {
-    await browser.close()
+    await timeoutAfter(browser.close(), BROWSER_CLOSE_TIMEOUT_MS, `browser.close timed out after ${String(BROWSER_CLOSE_TIMEOUT_MS)}ms`)
   } catch (error) {
     const forced = await forceKillBrowser(browser)
     const outcome = forced ? 'force-terminated the browser process group' : 'failed to force-terminate the browser process'

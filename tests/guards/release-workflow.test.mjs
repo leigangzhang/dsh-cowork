@@ -150,21 +150,30 @@ async function gitReleaseFixture({ main = true } = {}) {
   return { dir, releaseSha, cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 }
 
-async function fakePrecheckGh({ checks, runs }) {
+async function fakePrecheckGh({ checks, pulls, ciRuns, heavyRuns, failPath = '' }) {
   const tmp = await mkdtemp(join(tmpdir(), 'cowork-release-precheck-gh-'))
   const bin = join(tmp, 'bin')
   await mkdir(bin)
-  const checksFile = join(tmp, 'checks.json')
-  const runsFile = join(tmp, 'runs.json')
-  await writeFile(checksFile, JSON.stringify(checks))
-  await writeFile(runsFile, JSON.stringify(runs))
+  const files = {
+    checks: join(tmp, 'checks.json'),
+    pulls: join(tmp, 'pulls.json'),
+    ciRuns: join(tmp, 'ci-runs.json'),
+    heavyRuns: join(tmp, 'heavy-runs.json'),
+  }
+  await writeFile(files.checks, JSON.stringify(checks))
+  await writeFile(files.pulls, JSON.stringify(pulls))
+  await writeFile(files.ciRuns, JSON.stringify(ciRuns))
+  await writeFile(files.heavyRuns, JSON.stringify(heavyRuns))
   const gh = join(bin, 'gh')
   await writeFile(gh, [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
+    'if [ -n "${FAKE_GH_FAIL_PATH:-}" ] && [[ "$*" == *"$FAKE_GH_FAIL_PATH"* ]]; then echo boom >&2; exit 1; fi',
     'case "$*" in',
+    '  *"/commits/"*"/pulls"*) cat "$FAKE_GH_PULLS" ;;',
     '  *"/check-runs"*) cat "$FAKE_GH_CHECKS" ;;',
-    '  *) cat "$FAKE_GH_RUNS" ;;',
+    '  *"/actions/workflows/ci.yml/runs"*) cat "$FAKE_GH_CI_RUNS" ;;',
+    '  *) cat "$FAKE_GH_HEAVY_RUNS" ;;',
     'esac',
     '',
   ].join('\n'))
@@ -172,8 +181,11 @@ async function fakePrecheckGh({ checks, runs }) {
   return {
     env: {
       PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
-      FAKE_GH_CHECKS: checksFile,
-      FAKE_GH_RUNS: runsFile,
+      FAKE_GH_CHECKS: files.checks,
+      FAKE_GH_PULLS: files.pulls,
+      FAKE_GH_CI_RUNS: files.ciRuns,
+      FAKE_GH_HEAVY_RUNS: files.heavyRuns,
+      FAKE_GH_FAIL_PATH: failPath,
       GH_TOKEN: 'test-token',
       GITHUB_REPOSITORY: 'owner/repo',
     },
@@ -181,12 +193,27 @@ async function fakePrecheckGh({ checks, runs }) {
   }
 }
 
-function successPrecheckGh(sha) {
+function mergedPull(releaseSha, headSha) {
+  return {
+    number: 7,
+    state: 'closed',
+    merged_at: '2026-12-04T00:00:00Z',
+    merge_commit_sha: releaseSha,
+    head: { sha: headSha },
+    base: { ref: 'main' },
+  }
+}
+
+function successPrecheckGh(sha, headSha = 'e'.repeat(40)) {
   return fakePrecheckGh({
+    pulls: [mergedPull(sha, headSha)],
     checks: {
-      check_runs: [{ name: 'Require all checks to pass', head_sha: sha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
+      check_runs: [{ name: 'Require all checks to pass', head_sha: headSha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
     },
-    runs: {
+    ciRuns: {
+      workflow_runs: [{ head_sha: sha, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }],
+    },
+    heavyRuns: {
       workflow_runs: [{ head_sha: sha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }],
     },
   })
@@ -202,7 +229,7 @@ test('the release precheck requires main ancestry, required check success, and H
       env: { ...process.env, ...gh.env, RELEASE_SHA: repo.releaseSha },
     })
     assert.equal(ok.status, 0, ok.stderr)
-    assert.match(ok.stdout, new RegExp(`Release precheck for ${repo.releaseSha}: on main, required check success, Heavy Nightly success`))
+    assert.match(ok.stdout, new RegExp(`Release precheck for ${repo.releaseSha}: on main, merged PR required check success, main push CI success, Heavy Nightly success`))
   } finally {
     await gh.cleanup()
     await repo.cleanup()
@@ -227,9 +254,12 @@ test('the release precheck requires main ancestry, required check success, and H
 
 test('the release precheck names how to fix missing required checks or Heavy Nightly', async () => {
   const repo = await gitReleaseFixture()
+  const headSha = 'e'.repeat(40)
   const noCheckGh = await fakePrecheckGh({
+    pulls: [mergedPull(repo.releaseSha, headSha)],
     checks: { check_runs: [] },
-    runs: { workflow_runs: [{ head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+    ciRuns: { workflow_runs: [{ head_sha: repo.releaseSha, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+    heavyRuns: { workflow_runs: [{ head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
   })
   try {
     const result = spawnSync(process.execPath, [precheckScript], {
@@ -239,16 +269,18 @@ test('the release precheck names how to fix missing required checks or Heavy Nig
     })
     assert.equal(result.status, 1)
     assert.match(result.stderr, /required check "Require all checks to pass" is missing/u)
-    assert.match(result.stderr, /rerun CI on that commit/u)
+    assert.match(result.stderr, /rerun CI on that PR head/u)
   } finally {
     await noCheckGh.cleanup()
   }
 
   const noNightlyGh = await fakePrecheckGh({
+    pulls: [mergedPull(repo.releaseSha, headSha)],
     checks: {
-      check_runs: [{ name: 'Require all checks to pass', head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
+      check_runs: [{ name: 'Require all checks to pass', head_sha: headSha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
     },
-    runs: { workflow_runs: [] },
+    ciRuns: { workflow_runs: [{ head_sha: repo.releaseSha, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+    heavyRuns: { workflow_runs: [] },
   })
   try {
     const result = spawnSync(process.execPath, [precheckScript], {
@@ -261,6 +293,102 @@ test('the release precheck names how to fix missing required checks or Heavy Nig
     assert.match(result.stderr, /dispatch heavy-nightly\.yml/u)
   } finally {
     await noNightlyGh.cleanup()
+    await repo.cleanup()
+  }
+})
+
+test('the release precheck fails closed when the merge commit has no merged PR', async () => {
+  const repo = await gitReleaseFixture()
+  const gh = await fakePrecheckGh({
+    pulls: [],
+    checks: { check_runs: [] },
+    ciRuns: { workflow_runs: [{ head_sha: repo.releaseSha, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+    heavyRuns: { workflow_runs: [{ head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+  })
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...gh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /was not produced by a merged pull request/u)
+    assert.match(result.stderr, /release only publishes PR merge commits/u)
+  } finally {
+    await gh.cleanup()
+    await repo.cleanup()
+  }
+})
+
+test('the release precheck rejects a merged PR whose head required check is red', async () => {
+  const repo = await gitReleaseFixture()
+  const headSha = 'e'.repeat(40)
+  const gh = await fakePrecheckGh({
+    pulls: [mergedPull(repo.releaseSha, headSha)],
+    checks: {
+      check_runs: [{ name: 'Require all checks to pass', head_sha: headSha, status: 'completed', conclusion: 'failure', started_at: '2026-12-04T00:00:00Z' }],
+    },
+    ciRuns: { workflow_runs: [{ head_sha: repo.releaseSha, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+    heavyRuns: { workflow_runs: [{ head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+  })
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...gh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /merged PR head .* required check "Require all checks to pass" is failure/u)
+  } finally {
+    await gh.cleanup()
+    await repo.cleanup()
+  }
+})
+
+test('the release precheck fails closed when the PR lookup API fails', async () => {
+  const repo = await gitReleaseFixture()
+  const gh = await fakePrecheckGh({
+    pulls: [],
+    checks: { check_runs: [] },
+    ciRuns: { workflow_runs: [] },
+    heavyRuns: { workflow_runs: [] },
+    failPath: '/pulls',
+  })
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...gh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(`${result.stdout}${result.stderr}`, /failed: boom/u)
+  } finally {
+    await gh.cleanup()
+    await repo.cleanup()
+  }
+})
+
+test('the release precheck rejects a failed main push CI run on the merge commit', async () => {
+  const repo = await gitReleaseFixture()
+  const headSha = 'e'.repeat(40)
+  const gh = await fakePrecheckGh({
+    pulls: [mergedPull(repo.releaseSha, headSha)],
+    checks: {
+      check_runs: [{ name: 'Require all checks to pass', head_sha: headSha, status: 'completed', conclusion: 'success', started_at: '2026-12-04T00:00:00Z' }],
+    },
+    ciRuns: { workflow_runs: [{ head_sha: repo.releaseSha, event: 'push', status: 'completed', conclusion: 'failure', created_at: '2026-12-04T00:00:00Z' }] },
+    heavyRuns: { workflow_runs: [{ head_sha: repo.releaseSha, status: 'completed', conclusion: 'success', created_at: '2026-12-04T00:00:00Z' }] },
+  })
+  try {
+    const result = spawnSync(process.execPath, [precheckScript], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ...gh.env, RELEASE_SHA: repo.releaseSha },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /main push CI \(ci\.yml\) is failure/u)
+  } finally {
+    await gh.cleanup()
     await repo.cleanup()
   }
 })

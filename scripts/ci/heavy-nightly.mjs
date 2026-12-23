@@ -12,7 +12,7 @@
  */
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HEAVY_NIGHTLY_STEPS, parseIssueArgs, reportNightly } from './nightly-issue.mjs'
+import { heavyNightlyStepLabels, parseIssueArgs, reportNightly } from './nightly-issue.mjs'
 import { renderHeavyNightlySummary, writeJobSummary } from './job-summary.mjs'
 import {
   configureGitDefaults,
@@ -89,7 +89,7 @@ export function writeNightlySummary({ environment = process.env, cwd = environme
     jobStatus: environment.JOB_STATUS ?? 'unknown',
     heavyOutcome: environment.HEAVY_OUTCOME ?? '',
     steps: parseStepOutcomes(environment.STEP_OUTCOMES),
-    labels: HEAVY_NIGHTLY_STEPS,
+    labels: heavyNightlyStepLabels(),
     ledger: latestNightlyLedger(cwd),
   })
   return writeJobSummary(document, { environment })

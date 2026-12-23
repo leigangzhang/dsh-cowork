@@ -112,7 +112,14 @@ jobs:
             fi
           done
           if [ -z "$source" ]; then
-            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
+            redact() {
+            printf '%s' "$1" | sed -E \
+              -e 's#(https?://)[^/@[:space:]]+@#\1[redacted]@#g' \
+              -e 's#([?&](token|access_token|authorization)=)[^&[:space:]]+#\1[redacted]#g' \
+              -e 's#([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*)[^[:space:]]+([[:space:]]+[^[:space:]]+)?#\1[redacted]#g' \
+              -e 's#(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)#[redacted]#g'
+          }
+          echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $(redact "$fetch_error")}; cannot start the job"
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
@@ -215,18 +222,14 @@ jobs:
           script=scripts/ci/mutation-nightly.mjs
           if [ -f "$script" ]; then
             node "$script" summarize-plan
-          else
-            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded plan summary"
-            SUMMARY_TITLE='Plan the mutation shards' SHARDS_RUNS_ON='["self-hosted","mutation","heavy"]' node --input-type=module -e '
-              import { appendFileSync } from "node:fs"
-              let steps = {}
-              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
-              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
-              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
-              if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `shards_runs_on=${process.env.SHARDS_RUNS_ON}\n`)
-            '
+            exit 0
           fi
+          echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded plan summary"
+          fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
+          [ -n "$fails" ] || fails='- bootstrap (the run scripts were not staged)'
+          document="$(printf '## Plan the mutation shards\n\n❌ failed — the nightly helper script was not staged in the workspace\n\n- run: %s\n\nFailed step(s):\n%s\n' "${RUN_URL:-unknown}" "$fails")"
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$document" >> "$GITHUB_STEP_SUMMARY"
+          [ -z "${GITHUB_OUTPUT:-}" ] || printf '%s\n' 'shards_runs_on=["self-hosted","mutation","heavy"]' >> "$GITHUB_OUTPUT"
 
   # Runs one cold matrix slice per job on whichever mutation runner is free;
   # placement follows plan's peer probe, so an offline macbook leaves every
@@ -282,7 +285,14 @@ jobs:
             fi
           done
           if [ -z "$source" ]; then
-            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
+            redact() {
+            printf '%s' "$1" | sed -E \
+              -e 's#(https?://)[^/@[:space:]]+@#\1[redacted]@#g' \
+              -e 's#([?&](token|access_token|authorization)=)[^&[:space:]]+#\1[redacted]#g' \
+              -e 's#([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*)[^[:space:]]+([[:space:]]+[^[:space:]]+)?#\1[redacted]#g' \
+              -e 's#(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)#[redacted]#g'
+          }
+          echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $(redact "$fetch_error")}; cannot start the job"
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
@@ -353,17 +363,13 @@ jobs:
           script=scripts/ci/mutation-nightly.mjs
           if [ -f "$script" ]; then
             node "$script" write-shard-summary
-          else
-            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded shard summary"
-            SUMMARY_TITLE="Run mutation shard $SHARD of $SHARDS" node --input-type=module -e '
-              import { appendFileSync } from "node:fs"
-              let steps = {}
-              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
-              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
-              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
-            '
+            exit 0
           fi
+          echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded shard summary"
+          fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
+          [ -n "$fails" ] || fails='- bootstrap (the run scripts were not staged)'
+          document="$(printf '## Run mutation shard %s of %s\n\n❌ failed — the nightly helper script was not staged in the workspace\n\n- run: %s\n\nFailed step(s):\n%s\n' "$SHARD" "${SHARDS:-6}" "${RUN_URL:-unknown}" "$fails")"
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$document" >> "$GITHUB_STEP_SUMMARY"
 
   # Always collects and reports after a dead shard: syncs both caches, merges
   # the ledgers, enforces the floors and cache check, publishes baseline/mutation,
@@ -420,7 +426,14 @@ jobs:
             fi
           done
           if [ -z "$source" ]; then
-            echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $fetch_error}; cannot start the job"
+            redact() {
+            printf '%s' "$1" | sed -E \
+              -e 's#(https?://)[^/@[:space:]]+@#\1[redacted]@#g' \
+              -e 's#([?&](token|access_token|authorization)=)[^&[:space:]]+#\1[redacted]#g' \
+              -e 's#([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*)[^[:space:]]+([[:space:]]+[^[:space:]]+)?#\1[redacted]#g' \
+              -e 's#(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)#[redacted]#g'
+          }
+          echo "::error::$GITHUB_SHA is not in the mutation stage or LOCAL_REPO${fetch_error:+; last fetch error: $(redact "$fetch_error")}; cannot start the job"
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
@@ -535,22 +548,16 @@ jobs:
           script=scripts/ci/mutation-nightly.mjs
           if [ -f "$script" ]; then
             node "$script" compose-summary
-          else
-            echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded collect summary"
-            SUMMARY_TITLE='Collect and publish the mutation results' node --input-type=module -e '
-              import { appendFileSync, writeFileSync } from "node:fs"
-              import { join } from "node:path"
-              let steps = {}
-              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failed = Object.entries(steps).filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome)).map(([id, step]) => `- ${id} (${step.outcome})`)
-              const lines = [`## ${process.env.SUMMARY_TITLE}`, "", "❌ failed — the nightly helper script was not staged in the workspace", "", `- run: ${process.env.RUN_URL || "unknown"}`, "", "Failed step(s):", ...(failed.length > 0 ? failed : ["- bootstrap (the run scripts were not staged)"])]
-              const document = `${lines.join("\n")}\n`
-              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, document)
-              if (process.env.RUNNER_TEMP) {
-                writeFileSync(join(process.env.RUNNER_TEMP, "nightly-summary.md"), document)
-                writeFileSync(join(process.env.RUNNER_TEMP, "nightly-failures.txt"), "bootstrap: the run scripts were not staged in the workspace\n")
-              }
-            '
+            exit 0
+          fi
+          echo "::warning::the mutation-nightly helper is missing from the workspace; writing a degraded collect summary"
+          fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
+          [ -n "$fails" ] || fails='- bootstrap (the run scripts were not staged)'
+          document="$(printf '## Collect and publish the mutation results\n\n❌ failed — the nightly helper script was not staged in the workspace\n\n- run: %s\n\nFailed step(s):\n%s\n' "${RUN_URL:-unknown}" "$fails")"
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$document" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${RUNNER_TEMP:-}" ]; then
+            printf '%s\n' "$document" > "$RUNNER_TEMP/nightly-summary.md"
+            printf '%s\n' 'bootstrap: the run scripts were not staged in the workspace' > "$RUNNER_TEMP/nightly-failures.txt"
           fi
 
       # Always runs so a green night comments recovery and closes the open issue;
@@ -580,30 +587,19 @@ jobs:
           script=scripts/ci/mutation-nightly.mjs
           if [ -f "$script" ]; then
             node "$script" issue
+            exit 0
+          fi
+          echo "::warning::the mutation-nightly helper is missing from the workspace; opening the issue through the bootstrap fallback"
+          fails="$(node -e 'const ignore=new Set(["sync","summary","issue","fail"]);for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(!ignore.has(id)&&st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
+          [ -n "$fails" ] || exit 0
+          body="$(printf '## mutation-nightly failed on main\n**Result:** ❌ failed — %s step(s) failed, 0 gate(s) failed\n**Failure class:** infrastructure\n\n### Failed steps\n%s' "$(printf '%s\n' "$fails" | wc -l | tr -d ' ')" "$fails")"
+          existing="$(gh issue list --label mutation-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
+          gh label create mutation-nightly --force --description 'Mutation nightly did not finish green'
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --title 'mutation-nightly: main is red' --body "$body"
+            gh issue comment "$existing" --body "$body"
           else
-            echo "::warning::the mutation-nightly helper is missing from the workspace; opening the issue through the bootstrap fallback"
-            node --input-type=module -e '
-              import { spawnSync } from "node:child_process"
-              const labels = { bootstrap: "Checkout run scripts", paths: "Prepare run paths", stage: "Prepare run worktree", copy: "Checkout staged worktree", node: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", deadline: "Prepare night deadline", snapshot: "Prepare cache snapshot", plan: "Prepare shard plan", collect: "Download shard ledgers", report: "Prepare shard status", merge: "Prepare merged ledger", floors: "Require mutation floors", drift: "Require cache match", publish: "Upload mutation baseline" }
-              const ignored = new Set(["sync", "summary", "issue", "fail"])
-              let steps = {}
-              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failures = Object.keys(labels)
-                .filter((id) => !ignored.has(id) && steps[id]?.outcome && !["success", "skipped"].includes(steps[id].outcome))
-                .map((id) => `- ${labels[id]} (${steps[id].outcome})`)
-              if (failures.length === 0) process.exit(0)
-              const body = ["## mutation-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "**Failure class:** infrastructure", "", "### Failed steps", ...failures].join("\n") + "\n"
-              const gh = (args) => {
-                const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
-                if (result.error) throw result.error
-                if (result.status !== 0) { console.error(result.stderr || `gh ${args[0]} failed`); process.exit(1) }
-                return String(result.stdout || "").trim()
-              }
-              const existing = gh(["issue", "list", "--label", "mutation-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
-              gh(["label", "create", "mutation-nightly", "--force", "--description", "Mutation nightly did not finish green"])
-              if (existing) { gh(["issue", "edit", existing, "--title", "mutation-nightly: main is red", "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
-              else gh(["issue", "create", "--title", "mutation-nightly: main is red", "--body", body, "--label", "mutation-nightly"])
-            '
+            gh issue create --title 'mutation-nightly: main is red' --body "$body" --label mutation-nightly
           fi
 
       # Repeats the failure after the issue and summary have been written.

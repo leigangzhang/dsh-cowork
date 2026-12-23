@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const workflow = read('.github/workflows/mutation-nightly.yml')
 const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
-const SCRIPT_CALL = /(?:^|[;&|]\s*|\s)(?:node\s+(?:--[^\s]+\s+)*(?:"?\$script"?(?=$|[\s;&|])|(?:\.\/)?scripts\/[^\s"';|]+)|bash\s+(?:\.\/)?scripts\/[^\s"';|]+|npm\s+run\b)/mu
+const SCRIPT_CALL = /(?:^|[;&|]\s*|\s)(?:node\s+(?:--[^\s]+\s+)*(?:"?\$script"?(?=$|[\s;&|])|["']?(?:\.\/)?scripts\/[^\s"';|]+)|bash\s+["']?(?:\.\/)?scripts\/[^\s"';|]+|npm\s+run\b)/mu
 
 /** The lines of one top-level job block. */
 function jobBlock(source, job) {
@@ -190,6 +190,7 @@ test('no workflow job calls repository scripts before its workspace has code', (
   for (const [label, command] of [
     ['quoted script variable', 'node "$script" summarize-plan'],
     ['relative scripts path', 'node ./scripts/ci/mutation-nightly.mjs resolve-paths'],
+    ['quoted scripts path', 'node "scripts/ci/mutation-nightly.mjs" resolve-paths'],
     ['bash scripts path', 'bash scripts/ci/mutation-nightly.mjs summarize-plan'],
   ]) {
     const early = workflow.replace(anchor, `      - name: Prepare early ${label}\n        run: ${command}\n\n${anchor}`)
@@ -264,6 +265,37 @@ test('the mutation bootstrap reports the last fetch stderr line when the commit 
     assert.notEqual(result.status, 0)
     const output = `${result.stdout}${result.stderr}`
     assert.match(output, /last fetch error: .+; cannot start the job/u)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('the mutation bootstrap redacts credentials from a fetch error before annotating it', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-fetch-redact-'))
+  try {
+    const repo = join(tmp, 'repo')
+    const workspace = join(tmp, 'workspace')
+    const home = join(tmp, 'home')
+    mkdirSync(repo)
+    mkdirSync(workspace)
+    mkdirSync(home)
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: gitEnv })
+    assert.equal(git(['init', '-q', '-b', 'main']).status, 0)
+    assert.equal(git(['remote', 'add', 'origin', 'http://secret-token@127.0.0.1:9/repo.git?token=leaked']).status, 0)
+    for (const [role, jobName] of [['plan', 'plan'], ['shards', 'shards'], ['collect', 'collect']]) {
+      const result = runStep(workflow, jobBlock(workflow, jobName), 'Checkout run scripts', {
+        HOME: home,
+        GITHUB_WORKSPACE: workspace,
+        GITHUB_SHA: 'a'.repeat(40),
+        LOCAL_REPO: repo,
+        PEER_HOST: 'macbook',
+      }, workspace)
+      assert.notEqual(result.status, 0, role)
+      const output = `${result.stdout}${result.stderr}`
+      assert.doesNotMatch(output, /secret-token|leaked/u, `${role} bootstrap leaked credentials: ${output}`)
+      assert.match(output, /last fetch error: .*\[redacted\]/u, `${role} bootstrap must redact the fetch error`)
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
@@ -632,7 +664,7 @@ test('the mutation issue and summary fallbacks open an issue and write a summary
       assert.equal(result.status, 0, `${label}: ${result.stderr}`)
       const calls = readFileSync(log, 'utf8')
       assert.match(calls, /issue create --title mutation-nightly: main is red/u, `${label} must still open the issue`)
-      assert.match(calls, /Checkout run scripts \(failure\)/u, `${label} must name the failed step`)
+      assert.match(calls, /bootstrap \(failure\)/u, `${label} must name the failed step`)
       assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u, `${label} must derive Result from steps`)
       assert.match(calls, /\*\*Failure class:\*\* infrastructure/u, `${label} must mark the missing helper as infrastructure`)
       assert.doesNotMatch(calls, /Job status:/u, `${label} must not print job.status`)

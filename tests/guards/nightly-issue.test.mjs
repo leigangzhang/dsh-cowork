@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  HEAVY_NIGHTLY_STEPS,
+  heavyNightlyStepLabels,
   classifyFailure,
   issueBody,
   ledgerGateFault,
@@ -79,7 +79,7 @@ test('both nightly helpers delegate issue rendering to nightly-issue.mjs', () =>
 
 test('job.status success cannot mask a failed step or a failed gate', () => {
   const steps = {
-    ...Object.fromEntries(Object.keys(HEAVY_NIGHTLY_STEPS).map((id) => [id, { outcome: 'success' }])),
+    ...Object.fromEntries(Object.keys(heavyNightlyStepLabels()).map((id) => [id, { outcome: 'success' }])),
     heavy: { outcome: 'failure' },
   }
   const decision = reportDecision({ steps })

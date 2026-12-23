@@ -102,7 +102,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `unit-coverage` 与 `visual`，`Run nightly lane` 前用 `heavy-visual-baselines.mjs` 准备 baselines；不含 `coverage-gaps`）和 host 矩阵 |
 | [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | Mutation Nightly | `schedule`、`workflow_dispatch` | 每晚分片跑完整变异测试 |
 | [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
-| [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag；`workflow_dispatch`（`dry_run` 默认 true） | 前置校验 tag 提交在 main、必需检查与 Heavy Nightly 成功，跑 `gates release` 后发布或演练 |
+| [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag；`workflow_dispatch`（`dry_run` 默认 true） | 前置校验 tag 提交在 main、合并 PR head 必需检查成功、main push CI 无失败、Heavy Nightly 成功，跑 `gates release` 后发布或演练 |
 
 `ci.yml` 的 PR job 都检出同一个合并提交 `refs/pull/N/merge`：`HEAD^1` 是 base，`HEAD^2` 是 PR head；PR job 不检出或修改 PR 分支本身。
 `live.yml` 使用独立 CI 账号，余额即硬上限；`Run the live evaluation` step 通过 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1）限制用量，并发固定 1；超限以非 0 退出并在日志与 job summary 写 `hit the live budget: N requests / M tokens`，余额不足提示请为 CI 账号充值。

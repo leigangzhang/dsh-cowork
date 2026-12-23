@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   buildPlan,
@@ -25,6 +26,7 @@ import {
   main,
   mergeCommand,
   missingPlanReason,
+  mutationStepLabels,
   publishBaseline,
   requireGreen,
   requireShard,
@@ -199,6 +201,28 @@ test('shardRunsOn keeps both machines only when peer staging and plan delivery s
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('mutation nightly step labels come from the workflow YAML and match the helper', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+  const workflowSource = readFileSync(join(root, '.github/workflows/mutation-nightly.yml'), 'utf8')
+  const reporting = { plan: new Set(['summarize']), shards: new Set(['summary']), collect: new Set() }
+  for (const job of ['plan', 'shards', 'collect']) {
+    const start = workflowSource.split('\n').findIndex((line) => line === `  ${job}:`)
+    const lines = workflowSource.split('\n')
+    const end = lines.findIndex((line, index) => index > start && /^  [a-z][a-z0-9-]*:$/u.test(line))
+    const block = lines.slice(start, end === -1 ? lines.length : end).join('\n')
+    const entries = [...block.matchAll(/^      - name: (.+)\n((?:        .*\n)*)/gmu)]
+      .map((match) => ({ name: match[1].trim(), id: /^        id: (\S+)$/mu.exec(match[2])?.[1] }))
+      .filter((entry) => entry.id !== undefined && !reporting[job].has(entry.id))
+    const expected = Object.fromEntries(entries.map((entry) => [entry.id, entry.name]))
+    assert.deepEqual(mutationStepLabels(job), expected, `${job} labels must match the workflow YAML`)
+  }
+  assert.throws(() => {
+    const stale = mutationStepLabels('plan')
+    stale.plan = 'Prepare shard plan (stale)'
+    assert.deepEqual(stale, mutationStepLabels('plan'))
+  }, 'a stale hand-written label must turn the step-list guard red')
 })
 
 test('deliverPlan verifies the peer hash and rejects a missing plan or mismatched copy', () => {

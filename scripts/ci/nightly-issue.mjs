@@ -16,25 +16,13 @@ import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
 import { GRAPH } from '../../tools/gates/graph.mjs'
 import { runScript } from '../cli-entry.mjs'
+import { workflowStepLabels } from './workflow-steps.mjs'
 
 /** Gate declarations by id for ledger records that omit allowFailure. */
 const GRAPH_GATES_BY_ID = new Map(GRAPH.gates.map((gate) => [gate.id, gate]))
 
 /** Author logins that the nightly token can create issues as. */
 const BOT_AUTHOR_LOGINS = ['github-actions[bot]', 'app/github-actions']
-
-/** The key heavy-nightly steps and their display names in issue reports. */
-export const HEAVY_NIGHTLY_STEPS = Object.freeze({
-  checkout: 'Checkout main',
-  runner_vars: 'Prepare runner variables',
-  node_version: 'Prepare Node version',
-  npm_cache: 'Prepare npm cache',
-  install: 'Install dependencies',
-  chromium: 'Install Chromium',
-  visual_baselines: 'Prepare visual baselines',
-  git_defaults: 'Prepare git defaults',
-  heavy: 'Run nightly lane',
-})
 
 /** Per-workflow issue metadata, reproduction commands, and documentation links. */
 export const NIGHTLY_WORKFLOWS = Object.freeze({
@@ -62,6 +50,18 @@ export const NIGHTLY_WORKFLOWS = Object.freeze({
 
 /** Steps that report the result itself and are never failure entries. */
 const REPORTING_STEP_IDS = new Set(['report_issue', 'fail_job', 'summary', 'issue', 'fail'])
+
+/** Step id -> display name for the heavy-nightly job, read from its workflow YAML. */
+export function heavyNightlyStepLabels(root) {
+  const labels = workflowStepLabels({ workflow: 'heavy-nightly.yml', job: 'heavy-nightly', root })
+  return Object.fromEntries(Object.entries(labels).filter(([id]) => !REPORTING_STEP_IDS.has(id)))
+}
+
+/** Default issue/summary step labels for one nightly workflow, read from YAML. */
+export function workflowIssueStepLabels(workflow, root) {
+  if (workflow === 'mutation-nightly') return workflowStepLabels({ workflow: 'mutation-nightly.yml', job: 'collect', root })
+  return heavyNightlyStepLabels(root)
+}
 
 /**
  * Foundational steps whose failure is runner or environment infrastructure,
@@ -131,7 +131,7 @@ function failedStepOf(steps, id, label) {
  * @param {string[]} [ignoredSteps] Step ids tolerated by the workflow.
  * @returns {Array<{id: string, label: string, outcome: string}>} Failed steps.
  */
-export function failedSteps(steps, labels = HEAVY_NIGHTLY_STEPS, ignoredSteps = []) {
+export function failedSteps(steps, labels = heavyNightlyStepLabels(), ignoredSteps = []) {
   if (typeof steps !== 'object' || steps === null || Array.isArray(steps)) return []
   const ignored = new Set(ignoredSteps)
   const known = Object.keys(labels)
@@ -269,7 +269,7 @@ export function ledgerGates(ledger) {
  */
 export function reportDecision({
   steps,
-  labels = HEAVY_NIGHTLY_STEPS,
+  labels = heavyNightlyStepLabels(),
   ignoredSteps = [],
   gates = [],
   diagnostics = [],
@@ -373,7 +373,7 @@ export function issueBody({
   gates = [],
   diagnostics = [],
   steps = null,
-  labels = HEAVY_NIGHTLY_STEPS,
+  labels = heavyNightlyStepLabels(),
   repo = '',
   ledgerStatus = null,
   duplicateIssues = [],
@@ -586,7 +586,7 @@ export function reportNightly(input) {
   const ledgerStatus = optionOr(input.ledgerStatus, null)
   const gates = optionOr(input.gates, null)
   const diagnostics = optionOr(input.diagnostics, [])
-  const labels = optionOr(input.labels, HEAVY_NIGHTLY_STEPS)
+  const labels = optionOr(input.labels, workflowIssueStepLabels(workflow))
   const ignoredSteps = optionOr(input.ignoredSteps, [])
   const extraInfrastructure = optionOr(input.extraInfrastructure, false)
   const startedAt = optionOr(input.startedAt, '')

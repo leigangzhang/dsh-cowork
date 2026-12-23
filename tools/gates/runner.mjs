@@ -73,6 +73,8 @@ export { validateGraph }
 const FORMAT_VERSION = 1
 const DEFAULT_MAX_GATES = 6
 const DEFAULT_LOCK_WAIT_SECONDS = 3600
+/** Grace between SIGTERM and SIGKILL for a cancelled lock waiter. */
+export const LOCK_CANCEL_GRACE_MS = 2_000
 /**
  * Time a terminating gate gets for its own cleanup before the group SIGKILL.
  *
@@ -368,14 +370,21 @@ function acquireMachineLock({ cwd, env, waitSeconds, signal }) {
     const onAbort = () => {
       if (settled || cancelled) return
       cancelled = true
-      child.kill('SIGTERM')
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
       killTimer = setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       }, LOCK_CANCEL_GRACE_MS)
     }
     child.stdout.on('data', (chunk) => {
       output += chunk.toString()
-      if (settled || !output.includes('LOCKED\n')) return
+      if (!output.includes('LOCKED\n')) return
+      // A holder that announces LOCKED after cancellation still owns the lock
+      // until its stdin closes; release it and never report acquisition.
+      if (cancelled) {
+        child.stdin.end()
+        return
+      }
+      if (settled) return
       settled = true
       cleanupListeners()
       resolveLock({

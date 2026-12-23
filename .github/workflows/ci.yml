@@ -235,7 +235,9 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
           config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
           chmod 600 "$config"
-          trap 'rm -f "$config"' EXIT INT TERM
+          trap 'rm -f "$config"' EXIT
+          trap 'rm -f "$config"; exit 130' INT
+          trap 'rm -f "$config"; exit 143' TERM
           printf '[http]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$config"
           git -c "include.path=$config" \
             fetch --no-tags "https://github.com/${{ github.repository }}.git" "$MERGE_REF"

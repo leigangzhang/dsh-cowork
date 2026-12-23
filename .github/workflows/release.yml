@@ -1,6 +1,7 @@
 # Publish the plugin from a v* tag only after validating existing evidence.
-# Release validates the tag commit (on main, required check success, Heavy
-# Nightly success), runs only the release gates, and never reruns PR checks.
+# Release validates the tag commit (on main, produced by a merged PR whose head
+# passed the required check, main push CI success, Heavy Nightly success), runs
+# only the release gates, and never reruns PR checks.
 # workflow_dispatch dry_run defaults to true: dry-run runs the prechecks and
 # `gates release` without publishing. Repository secret: none beyond the
 # job's own token; GH_TOKEN is github.token for the read-only GitHub queries.
@@ -55,9 +56,11 @@ jobs:
       - name: Run release gates
         run: npm run gates -- release
 
-      # Publishing is only for tag pushes (or an explicit workflow_dispatch with
-      # dry_run=false). The default dry-run validates everything above but skips
-      # every publish, provenance, tarball, and GitHub Release step.
+      # The publish steps run on a v* tag push, or on a workflow_dispatch whose
+      # selected ref is the matching v* tag with dry_run=false. A dispatch on
+      # main with dry_run=false still fails the tag/version check just below
+      # before any publish. The default dry_run=true validates everything above
+      # but skips every publish, provenance, tarball, and GitHub Release step.
       - name: Verify tag matches package version
         if: github.event_name == 'push' || inputs.dry_run == false
         run: |

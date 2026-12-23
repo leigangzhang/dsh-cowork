@@ -368,6 +368,32 @@ test('buffered usage enforcement applies only to the Messages generation endpoin
   }
 })
 
+test('SSE usage enforcement applies only to the Messages generation endpoint', async () => {
+  const provider = await startFakeProvider((request, response) => {
+    assert.match(request.url, /\/v1\/messages\/count_tokens$/u)
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end([
+      `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: {} })}\n\n`,
+      `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
+    ].join(''))
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    const response = await fetch(`${proxy.origin}/v1/messages/count_tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'test-key' },
+      body: '{}',
+    })
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), /message_stop/u)
+    assert.equal(proxy.snapshot().exceeded, null, 'an SSE non-generation endpoint must not fail closed for missing usage')
+    assert.doesNotThrow(() => proxy.assertWithin())
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
+
 test('an SSE 200 stream without usage frames fails closed', async () => {
   let forwarded = 0
   const provider = await startFakeProvider((_request, response) => {

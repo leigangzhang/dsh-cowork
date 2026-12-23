@@ -1060,6 +1060,14 @@ test('two real processes merging one work item at the same time run one at a tim
   assert.equal(existsSync(mergeLockRecord(repo)), false, 'the last merge released the lock')
 })
 
+test('settleOrWait rejects with the merge state after its fallback timeout', async () => {
+  const pending = new Promise(() => {})
+  await assert.rejects(
+    settleOrWait({ settled: false, promise: pending }, new Promise(() => {}), 25),
+    /merge did not enter the lock wait or settle within 25ms \(settled=false\)/u,
+  )
+})
+
 test('the in-process serializeMerge queue is gone; merges serialize on the cross-process lock', () => {
   assert.equal('serializeMerge' in isolationTools, false)
 })
