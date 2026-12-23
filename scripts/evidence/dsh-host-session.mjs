@@ -35,9 +35,9 @@ const packageRoot = resolve(here, '../..')
 const READY_PATTERN = /dsh web: (http:\/\/[^\s]+)/
 const READY_TIMEOUT_MS = 90_000
 const COMMAND_TIMEOUT_MS = 180_000
-const SHUTDOWN_TIMEOUT_MS = 5_000
+export const SHUTDOWN_TIMEOUT_MS = 5_000
 const STOP_POLL_MS = 50
-const CLEANUP_FORCE_EXIT_MS = 10_000
+export const CLEANUP_FORCE_EXIT_MS = 10_000
 const HOST_LOG_TAIL_CHARS = 64 * 1024
 const SIGNAL_EXIT_CODES = Object.freeze({ SIGHUP: 129, SIGINT: 130, SIGABRT: 134, SIGTERM: 143 })
 

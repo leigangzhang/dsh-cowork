@@ -47,6 +47,7 @@ import { fileURLToPath } from 'node:url'
 import { collectChangeScope } from '../../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
 import { buildArtifactSha256 } from '../../scripts/evidence/lane-result.mjs'
+import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
 import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
@@ -72,8 +73,16 @@ const FORMAT_VERSION = 1
 const DEFAULT_MAX_GATES = 6
 const DEFAULT_LOCK_WAIT_SECONDS = 3600
 const KILL_GRACE_MS = 500
-/** Time a timed-out gate gets for its own cleanup before the group SIGKILL. */
-const TIMEOUT_KILL_GRACE_MS = 6_000
+/**
+ * Time a timed-out gate gets for its own cleanup before the group SIGKILL.
+ *
+ * Detached host processes receive their signal only through the gate script's
+ * `installSignalCleanup`, which can spend `SHUTDOWN_TIMEOUT_MS` per `stopChild`
+ * grace and `CLEANUP_FORCE_EXIT_MS` on its hard exit. The timeout grace must
+ * cover that whole chain plus a margin for browser close and event-loop work,
+ * or the runner SIGKILLs the script before it can clean up the host groups.
+ */
+export const TIMEOUT_KILL_GRACE_MS = SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS + 5_000
 /** Per-gate memory cap before child output spills to a run log file. */
 const DEFAULT_GATE_OUTPUT_LIMIT_BYTES = 1024 * 1024
 /** States a gate never leaves. */

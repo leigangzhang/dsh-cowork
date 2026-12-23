@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { runGates } from '../../tools/gates/runner.mjs'
+import { runGates, TIMEOUT_KILL_GRACE_MS } from '../../tools/gates/runner.mjs'
+import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
 
 /**
  * Per-gate timeout behavior of `tools/gates/runner.mjs`.
@@ -135,6 +136,25 @@ setInterval(() => {}, 1000)
 async function readJsonl(path) {
   return (await readFile(path, 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
 }
+
+function assertTimeoutGraceCoversCleanup(graceMs) {
+  const cleanupChainMs = SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS
+  assert.ok(graceMs > cleanupChainMs, `timeout grace ${String(graceMs)}ms must exceed the ${String(cleanupChainMs)}ms host cleanup chain`)
+}
+
+test('timeout kill grace exceeds the whole host cleanup chain', () => {
+  assertTimeoutGraceCoversCleanup(TIMEOUT_KILL_GRACE_MS)
+  assert.throws(
+    () => assertTimeoutGraceCoversCleanup(SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS),
+    /host cleanup chain/u,
+    'a grace equal to the cleanup chain must turn the guard red',
+  )
+  assert.throws(
+    () => assertTimeoutGraceCoversCleanup(6_000),
+    /host cleanup chain/u,
+    'the old 6s grace must turn the guard red',
+  )
+})
 
 test('a timed-out gate terminates its process group, records timeout, and lets the run finish', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-timeout-basic-'))
