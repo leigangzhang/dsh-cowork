@@ -69,6 +69,7 @@ test('heavy nightly checks out the trigger commit inline from the local clone', 
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
     assert.match(checkout, /git -c "http\.extraheader=AUTHORIZATION: basic \$auth" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$GITHUB_SHA"/)
     assert.match(checkout, /git checkout --detach FETCH_HEAD/)
+    assert.match(checkout, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/, 'the checked-out commit must equal the run github.sha')
     assert.match(checkout, /git update-ref refs\/remotes\/origin\/main FETCH_HEAD/, 'origin/main must resolve in the local clone for --base origin/main')
     assert.doesNotMatch(checkout, /scripts\//, 'checkout runs before any repository script exists')
   }
@@ -88,6 +89,8 @@ test('heavy nightly checks out the trigger commit inline from the local clone', 
   assert.throws(() => assertCheckout(fetchMain), /\$GITHUB_SHA/u, 'fetching main instead of github.sha must turn the guard red')
   const withoutBaseRef = workflow.replace('          git update-ref refs/remotes/origin/main FETCH_HEAD\n', '')
   assert.throws(() => assertCheckout(withoutBaseRef), /origin\/main/u, 'dropping the origin/main pin must turn the guard red')
+  const wrongHeadCheck = workflow.replace('          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"\n', '')
+  assert.throws(() => assertCheckout(wrongHeadCheck), /rev-parse HEAD|github\.sha/u, 'dropping the HEAD check must turn the guard red')
 })
 
 test('a failed nightly creates the heavy-nightly issue when none is open', async () => {

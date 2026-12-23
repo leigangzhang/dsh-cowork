@@ -219,7 +219,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 
 合并到 `main` 产生一个 merge commit，来源分支自动删除；`push: main` 上的 `base-recheck` 会给其他打开的非草稿 PR 摘挂 `recheck`，使它们测试新的合并提交。合并后没有单独的 `main` 测试 workflow 兜底 PR 之外的变化；Heavy Nightly 负责每夜在 `main` 上验证宿主矩阵。
 
-合并到 `main` 不等于发布。与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：先校验版本与发布证据，运行测试、仓库约定和发布 gate，并要求发布 head（tag 指向的提交）上最近一次 Heavy Nightly 成功；nightly 未覆盖该提交时先手动 dispatch [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 并等待成功。发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`（`npm run evidence:record` 录制、`npm run verify:evidence` 校验 freshness、`npm run verify:release` 判定）。发布只在 tag 上发生，不随合并发生。
+合并到 `main` 不等于发布。与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：先校验版本与发布证据，运行测试、仓库约定和发布 gate，并通过 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 要求发布 head（tag 指向的提交）上最近一次 Heavy Nightly 成功（run 的 `head_sha` 必须等于 `RELEASE_SHA`）。若该提交没有成功的 Heavy Nightly 记录，先在指向该提交的 tag 或分支上 dispatch [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)：`gh workflow run heavy-nightly.yml --ref <tag 或分支>`。`--ref` 只接受分支或 tag 名，不能直接传任意提交 SHA；run 的 `head_sha` 是该 ref 当前指向的提交，workflow 内也按 `github.sha` 检出并记录同一提交。等待该 ref 的 Heavy Nightly 成功后再重跑 release；nightly 未覆盖该提交时不要发版。发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`（`npm run evidence:record` 录制、`npm run verify:evidence` 校验 freshness、`npm run verify:release` 判定）。发布只在 tag 上发生，不随合并发生。
 
 ## 8. 失败后从哪里继续
 
