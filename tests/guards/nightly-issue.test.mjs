@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   HEAVY_NIGHTLY_STEPS,
@@ -10,6 +11,7 @@ import {
   ledgerGateFault,
   ledgerGates,
   reportDecision,
+  reportNightly,
 } from '../../scripts/ci/nightly-issue.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -80,7 +82,7 @@ test('job.status success cannot mask a failed step or a failed gate', () => {
     ...Object.fromEntries(Object.keys(HEAVY_NIGHTLY_STEPS).map((id) => [id, { outcome: 'success' }])),
     heavy: { outcome: 'failure' },
   }
-  const decision = reportDecision({ jobStatus: 'success', steps })
+  const decision = reportDecision({ steps })
   assert.equal(decision.red, true)
   assert.equal(decision.failures.length, 1)
   const body = issueBody({
@@ -96,7 +98,167 @@ test('job.status success cannot mask a failed step or a failed gate', () => {
   assert.doesNotMatch(body, /\*\*Result:\*\*[^\n]*success|passed/u)
   assert.doesNotMatch(body, /Job status:/u)
   assert.equal(reportDecision({ steps: { heavy: { outcome: 'success' } } }).red, false)
+
+  const fixture = nightlyGhFixture()
+  try {
+    reportNightly({
+      options: { label: 'heavy-nightly', title: 'heavy-nightly: main is red', workflow: 'heavy-nightly' },
+      env: {
+        ...fixture.env,
+        JOB_STATUS: 'success',
+        STEP_OUTCOMES: JSON.stringify(steps),
+      },
+    })
+    const calls = readFileSync(fixture.log, 'utf8')
+    assert.match(calls, /issue create --title heavy-nightly: main is red/u)
+    assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u)
+    assert.doesNotMatch(calls, /Job status:|Result:\*\* ❌ failed[^\n]*success|passed/u)
+  } finally {
+    fixture.cleanup()
+  }
 })
+
+test('a passed ledger verdict or allowFailure gate stays green', () => {
+  const passedLedger = {
+    summary: { verdict: 'passed' },
+    gates: [{ id: 'e2e-bash', state: 'failed', exitCode: 1, command: { exitCode: 1 } }],
+  }
+  const fromVerdict = ledgerGates(passedLedger)
+  assert.equal(reportDecision({ steps: {}, gates: fromVerdict }).red, false)
+  const body = issueBody({
+    workflow: 'heavy-nightly',
+    headSha: 'a'.repeat(40),
+    runUrl: 'https://github.com/owner/repo/actions/runs/1',
+    failures: [],
+    gates: fromVerdict,
+    ledgerStatus: { state: 'ok' },
+  })
+  assert.match(body, /\*\*Result:\*\* ❌ failed — 0 step\(s\) failed, 0 gate\(s\) failed/u)
+  assert.match(body, /#### Non-blocking\n- e2e-bash \(failed\): exit 1 \(non-blocking\)/u)
+  const fromGraph = ledgerGates({
+    gates: [{ id: 'coverage-gaps', state: 'failed', exitCode: 1, command: { exitCode: 1 } }],
+  })
+  assert.equal(reportDecision({ steps: {}, gates: fromGraph }).red, false)
+  const blocking = ledgerGates({ gates: [{ id: 'normal', state: 'failed', exitCode: 1 }] })
+  assert.equal(reportDecision({ steps: {}, gates: blocking }).red, true)
+})
+
+test('the issue lifecycle updates the newest duplicate, warns, and records duplicates in the body', () => {
+  const fixture = nightlyGhFixture({
+    issues: [
+      { number: 52, author: { login: 'github-actions[bot]' }, createdAt: '2026-01-02T00:00:00Z' },
+      { number: 41, author: { login: 'github-actions[bot]' }, createdAt: '2026-01-01T00:00:00Z' },
+    ],
+  })
+  const logs = []
+  try {
+    const outcome = reportNightly({
+      options: { label: 'heavy-nightly', title: 'heavy-nightly: main is red', workflow: 'heavy-nightly' },
+      env: { ...fixture.env, STEP_OUTCOMES: JSON.stringify({ heavy: { outcome: 'failure' } }) },
+      log: (line) => logs.push(line),
+    })
+    assert.equal(outcome, 'updated')
+    assert.ok(logs.some((line) => line.includes('::warning::duplicate open heavy-nightly issue #41; using #52')), logs.join('\n'))
+    const calls = readFileSync(fixture.log, 'utf8')
+    assert.match(calls, /issue list --label heavy-nightly --state open --limit 1000 --json number,author,createdAt/u)
+    assert.match(calls, /issue edit 52 --title heavy-nightly: main is red --body /u)
+    assert.match(calls, /issue comment 52 --body /u)
+    assert.match(calls, /\*\*Duplicate open issues:\*\* #41/u)
+    assert.doesNotMatch(calls, /issue create/u)
+    assert.doesNotMatch(calls, /issue edit 41|issue comment 41/u)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('recovery closes only bot or current-token issues and leaves human issues open', () => {
+  const fixture = nightlyGhFixture({
+    login: 'current-token-bot',
+    issues: [
+      { number: 60, author: { login: 'github-actions[bot]' }, createdAt: '2026-01-03T00:00:00Z' },
+      { number: 59, author: { login: 'alice' }, createdAt: '2026-01-02T00:00:00Z' },
+      { number: 58, author: { login: 'current-token-bot' }, createdAt: '2026-01-01T00:00:00Z' },
+    ],
+  })
+  const logs = []
+  try {
+    const outcome = reportNightly({
+      options: { label: 'heavy-nightly', title: 'heavy-nightly: main is red', workflow: 'heavy-nightly' },
+      env: { ...fixture.env, STEP_OUTCOMES: JSON.stringify({ heavy: { outcome: 'success' } }), JOB_STATUS: 'success' },
+      log: (line) => logs.push(line),
+    })
+    assert.equal(outcome, 'recovered')
+    const calls = readFileSync(fixture.log, 'utf8')
+    assert.match(calls, /api user --jq \.login/u)
+    assert.match(calls, /issue comment 60 --body /u)
+    assert.match(calls, /issue close 60 --reason completed/u)
+    assert.match(calls, /issue comment 58 --body /u)
+    assert.match(calls, /issue close 58 --reason completed/u)
+    assert.doesNotMatch(calls, /issue comment 59|issue close 59/u)
+    assert.ok(logs.some((line) => line.includes('::warning::leaving heavy-nightly issue #59 open: author alice is not the nightly bot')), logs.join('\n'))
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('gh failures in issue list and issue edit surface instead of being swallowed', () => {
+  const listFixture = nightlyGhFixture()
+  try {
+    assert.throws(() => reportNightly({
+      options: { label: 'heavy-nightly', title: 'heavy-nightly: main is red', workflow: 'heavy-nightly' },
+      env: { ...listFixture.env, FAKE_GH_FAIL: 'issue list', STEP_OUTCOMES: JSON.stringify({ heavy: { outcome: 'failure' } }) },
+    }), /gh issue failed: boom/u)
+  } finally {
+    listFixture.cleanup()
+  }
+  const editFixture = nightlyGhFixture({
+    issues: [{ number: 42, author: { login: 'github-actions[bot]' }, createdAt: '2026-01-01T00:00:00Z' }],
+  })
+  try {
+    assert.throws(() => reportNightly({
+      options: { label: 'heavy-nightly', title: 'heavy-nightly: main is red', workflow: 'heavy-nightly' },
+      env: { ...editFixture.env, FAKE_GH_FAIL: 'issue edit', STEP_OUTCOMES: JSON.stringify({ heavy: { outcome: 'failure' } }) },
+    }), /gh issue failed: boom/u)
+  } finally {
+    editFixture.cleanup()
+  }
+})
+
+/** Fake gh fixture for the shared issue lifecycle tests. */
+function nightlyGhFixture({ issues = [], login = 'github-actions[bot]' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-nightly-issue-'))
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const gh = join(bin, 'gh')
+  writeFileSync(gh, [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
+    'if [ -n "${FAKE_GH_FAIL:-}" ] && [ "${1:-} ${2:-}" = "$FAKE_GH_FAIL" ]; then echo boom >&2; exit 1; fi',
+    'if [ "${1:-}" = "api" ] && [ "${2:-}" = "user" ]; then printf "%s" "${FAKE_GH_LOGIN:-github-actions[bot]}"; exit 0; fi',
+    'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then printf "%s" "${FAKE_GH_ISSUES:-[]}"; exit 0; fi',
+    'exit 0',
+    '',
+  ].join('\n'))
+  chmodSync(gh, 0o755)
+  const log = join(dir, 'gh.log')
+  writeFileSync(log, '')
+  return {
+    dir,
+    log,
+    env: {
+      PATH: `${bin}${process.env.PATH === undefined ? '' : `:${process.env.PATH}`}`,
+      FAKE_GH_LOG: log,
+      FAKE_GH_ISSUES: JSON.stringify(issues),
+      FAKE_GH_LOGIN: login,
+      GH_TOKEN: 'test-token',
+      GH_REPO: 'owner/repo',
+      HEAD_SHA: 'a'.repeat(40),
+      RUN_URL: 'https://github.com/owner/repo/actions/runs/1',
+    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
 
 test('missing ledger data renders a diagnostic body with failed Result and step outcomes', () => {
   const steps = { checkout: { outcome: 'success' }, install: { outcome: 'success' }, heavy: { outcome: 'success' } }

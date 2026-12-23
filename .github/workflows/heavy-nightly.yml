@@ -172,11 +172,11 @@ jobs:
               const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
               let steps = {}
               try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failures = Object.keys(labels)
-                .filter((id) => steps[id]?.outcome && !["success", "skipped"].includes(steps[id].outcome))
-                .map((id) => `- ${labels[id]} (${steps[id].outcome})`)
+              const failures = Object.entries(steps)
+                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
+                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
               if (failures.length === 0) process.exit(0)
-              const body = ["## heavy-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "", "### Failed steps", ...failures].join("\n") + "\n"
+              const body = ["## heavy-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "**Failure class:** infrastructure", "", "### Failed steps", ...failures].join("\n") + "\n"
               const gh = (args) => {
                 const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
                 if (result.error) throw result.error
@@ -184,8 +184,8 @@ jobs:
                 return String(result.stdout || "").trim()
               }
               const existing = gh(["issue", "list", "--label", "heavy-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
-              spawnSync("gh", ["label", "create", "heavy-nightly", "--force", "--description", "Nightly heavy failed on main"], { encoding: "utf8", env: process.env })
-              if (existing) { gh(["issue", "edit", existing, "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
+              gh(["label", "create", "heavy-nightly", "--force", "--description", "Nightly heavy failed on main"])
+              if (existing) { gh(["issue", "edit", existing, "--title", "heavy-nightly: main is red", "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
               else gh(["issue", "create", "--title", "heavy-nightly: main is red", "--body", body, "--label", "heavy-nightly"])
             '
           fi

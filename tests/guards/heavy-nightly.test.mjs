@@ -502,6 +502,7 @@ test('the heavy nightly issue and summary fallbacks open an issue and write a su
       assert.match(calls, /Checkout main \(failure\)/u, `${label} must name the failed step`)
       assert.match(calls, /## heavy-nightly failed on main/u, `${label} must use the unified heading`)
       assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u, `${label} must derive Result from steps`)
+      assert.match(calls, /\*\*Failure class:\*\* infrastructure/u, `${label} must mark the missing helper as infrastructure`)
       assert.match(calls, /### Failed steps/u, `${label} must keep the Failed steps section`)
     }
     await writeFile(fixture.log, '')
@@ -568,8 +569,15 @@ async function fakeGhFixture() {
     'set -euo pipefail',
     'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"',
     'if [ -n "${FAKE_GH_FAIL:-}" ] && [ "${1:-} ${2:-}" = "$FAKE_GH_FAIL" ]; then echo boom >&2; exit 1; fi',
+    'if [ "${1:-}" = "api" ] && [ "${2:-}" = "user" ]; then',
+    '  printf "%s" "${FAKE_GH_LOGIN:-github-actions[bot]}"',
+    '  exit 0',
+    'fi',
     'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "list" ]; then',
-    '  printf "%s" "${FAKE_GH_OPEN_ISSUE:-}"',
+    '  case " $* " in',
+    '    *" --jq "*) printf "%s" "${FAKE_GH_OPEN_ISSUE:-}" ;;',
+    '    *) printf "%s" "${FAKE_GH_ISSUES:-[]}" ;;',
+    '  esac',
     '  exit 0',
     'fi',
     'exit 0',
@@ -683,13 +691,13 @@ test('a failed nightly updates and comments the open heavy-nightly issue instead
   const fixture = await fakeGhFixture()
   try {
     const result = runStep(workflow, 'Prepare nightly issue', fixture, {
-      FAKE_GH_OPEN_ISSUE: '42',
+      FAKE_GH_ISSUES: JSON.stringify([{ number: 42, author: { login: 'github-actions[bot]' }, createdAt: '2026-01-01T00:00:00Z' }]),
       JOB_STATUS: 'failure',
       STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
     })
     assert.equal(result.status, 0, result.stderr)
     const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /issue edit 42 --body /)
+    assert.match(calls, /issue edit 42 --title heavy-nightly: main is red --body /)
     assert.match(calls, /issue comment 42 --body /)
     assert.match(calls, /Install dependencies \(failure\)/)
     assert.doesNotMatch(calls, /issue create/)
@@ -703,7 +711,7 @@ test('a recovered nightly comments the recovery run and commit and closes the op
   const workspace = await greenWorkspace(fixture)
   try {
     const result = runStep(workflow, 'Prepare nightly issue', fixture, {
-      FAKE_GH_OPEN_ISSUE: '42',
+      FAKE_GH_ISSUES: JSON.stringify([{ number: 42, author: { login: 'github-actions[bot]' }, createdAt: '2026-01-01T00:00:00Z' }]),
       GITHUB_WORKSPACE: workspace,
       JOB_STATUS: 'success',
       STEP_OUTCOMES: stepOutcomes(),
@@ -732,6 +740,50 @@ test('a failing step under job.status success renders Result failed without a su
     assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u)
     assert.doesNotMatch(calls, /Job status:/u)
     assert.doesNotMatch(calls, /\*\*Result:\*\*[^\n]*success|passed/u)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a passing ledger verdict with an allowFailure failure stays green', async () => {
+  const fixture = await fakeGhFixture()
+  const workspace = join(fixture.tmp, 'green-allow-failure')
+  await mkdir(join(workspace, '.dsh-cowork', 'gates'), { recursive: true })
+  await writeFile(join(workspace, '.dsh-cowork', 'gates', 'run.json'), JSON.stringify({
+    mode: 'nightly',
+    summary: { verdict: 'passed' },
+    gates: [{ id: 'e2e-bash', state: 'failed', exitCode: 1, command: { exitCode: 1 }, skipReason: '' }],
+  }))
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      GITHUB_WORKSPACE: workspace,
+      STEP_OUTCOMES: stepOutcomes(),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue list --label heavy-nightly --state open/u)
+    assert.doesNotMatch(calls, /issue (?:create|edit|comment|close)/u)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('the inline fallback lists unknown failed steps and marks infrastructure', async () => {
+  const fixture = await fakeGhFixture()
+  const workspace = join(fixture.tmp, 'workspace-fallback-unknown')
+  await mkdir(workspace)
+  try {
+    const result = runStep(workflow, 'Prepare nightly issue', fixture, {
+      LOCAL_REPO: '',
+      STEP_OUTCOMES: JSON.stringify({
+        ...JSON.parse(stepOutcomes({ install: { outcome: 'failure' } })),
+        extra_probe: { outcome: 'failure' },
+      }),
+    }, workspace)
+    assert.equal(result.status, 0, result.stderr)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /### Failed steps\n- Install dependencies \(failure\)\n- extra_probe \(failure\)/u)
+    assert.match(calls, /\*\*Failure class:\*\* infrastructure/u)
   } finally {
     await fixture.cleanup()
   }

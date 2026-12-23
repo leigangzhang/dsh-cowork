@@ -30,7 +30,7 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors the machine-local visual baselines into the heavy checkout. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
 | [ci/job-summary.mjs](ci/job-summary.mjs) | Shared job-summary format and 1 MiB writer. | imported by CI scripts |
-| [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Issue template. | both nightlies |
+| [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue template, classes, lifecycle. | both nightlies |
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes the head-bound `heavy-result.json` artifact. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
 | [ci/require-heavy-nightly.mjs](ci/require-heavy-nightly.mjs) | Requires a successful Heavy Nightly run on the release head. | `release.yml` job `publish` |

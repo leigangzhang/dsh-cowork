@@ -14,7 +14,14 @@
 
 import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
+import { GRAPH } from '../../tools/gates/graph.mjs'
 import { runScript } from '../cli-entry.mjs'
+
+/** Gate declarations by id for ledger records that omit allowFailure. */
+const GRAPH_GATES_BY_ID = new Map(GRAPH.gates.map((gate) => [gate.id, gate]))
+
+/** Author logins that the nightly token can create issues as. */
+const BOT_AUTHOR_LOGINS = ['github-actions[bot]', 'app/github-actions']
 
 /** The key heavy-nightly steps and their display names in issue reports. */
 export const HEAVY_NIGHTLY_STEPS = Object.freeze({
@@ -149,6 +156,22 @@ function isDesignGate(gate) {
   return gate !== null && typeof gate === 'object' && DESIGN_GATE_STATUSES.has(gate.status)
 }
 
+/** Whether a gate entry can fail the run. */
+function isBlockingGate(gate) {
+  return isOperationalGate(gate) && gate.blocking !== false
+}
+
+/** Whether a ledger gate is observational, using its record or the gate graph. */
+function gateAllowFailure(gate) {
+  if (typeof gate.allowFailure === 'boolean') return gate.allowFailure
+  return GRAPH_GATES_BY_ID.get(gate.id)?.allowFailure === true
+}
+
+/** Whether the ledger's own verdict says the run passed. */
+function ledgerVerdictPassed(ledger) {
+  return ledger?.summary?.verdict === 'passed'
+}
+
 /**
  * Whether a failed ledger gate is a recognizable gate fault.
  *
@@ -197,21 +220,24 @@ function isGateRecord(gate) {
 }
 
 /** Map one skipped gate record to its issue status. */
-function skippedGateEntry(id, reason) {
+function skippedGateEntry(id, reason, ledgerPassed) {
   if (reason === 'user skip') return { id, status: 'skipped-by-design', reason }
-  if (/fail-fast|signal|interrupted/u.test(reason)) return { id, status: 'interrupted', reason }
-  return { id, status: 'skipped', reason }
+  const status = /fail-fast|signal|interrupted/u.test(reason) ? 'interrupted' : 'skipped'
+  return { id, status, reason, blocking: !ledgerPassed }
 }
 
 /** Map one ledger gate record to an issue gate entry, or null when it passed. */
-function gateEntryOf(gate) {
+function gateEntryOf(gate, ledgerPassed) {
   if (!isGateRecord(gate)) return null
   const { id } = gate
   const state = typeof gate.state === 'string' ? gate.state : 'unknown'
   const reason = gateReasonOf(gate)
-  if (state === 'failed') return { id, status: 'failed', reason, fault: ledgerGateFault(gate) }
+  if (state === 'failed') {
+    const blocking = !(ledgerPassed || gateAllowFailure(gate))
+    return { id, status: 'failed', reason, fault: ledgerGateFault(gate), blocking }
+  }
   if (state === 'reused') return { id, status: 'reused', reason }
-  if (state === 'skipped') return skippedGateEntry(id, reason)
+  if (state === 'skipped') return skippedGateEntry(id, reason, ledgerPassed)
   if (state === 'not-selected') return { id, status: 'skipped-by-design', reason: 'not selected' }
   return null
 }
@@ -219,12 +245,17 @@ function gateEntryOf(gate) {
 /**
  * Map a gate ledger's non-passing gates into issue entries.
  *
+ * A passed ledger verdict or a gate's allowFailure (from the record or the
+ * graph) marks the failure non-blocking, so observational failures do not
+ * open an issue on their own.
+ *
  * @param {object|null} ledger Parsed gate ledger, or null.
- * @returns {Array<{id: string, status: string, reason: string, fault?: boolean}>} Gate entries.
+ * @returns {Array<{id: string, status: string, reason: string, fault?: boolean, blocking?: boolean}>} Gate entries.
  */
 export function ledgerGates(ledger) {
   if (ledger === null || typeof ledger !== 'object' || !Array.isArray(ledger.gates)) return []
-  return ledger.gates.map(gateEntryOf).filter((entry) => entry !== null)
+  const ledgerPassed = ledgerVerdictPassed(ledger)
+  return ledger.gates.map((gate) => gateEntryOf(gate, ledgerPassed)).filter((entry) => entry !== null)
 }
 
 /**
@@ -244,11 +275,11 @@ export function reportDecision({
   diagnostics = [],
 }) {
   const failures = failedSteps(steps, labels, ignoredSteps)
-  const operational = Array.isArray(gates) ? gates.filter(isOperationalGate) : []
+  const gateList = Array.isArray(gates) ? gates : []
   return {
-    red: failures.length > 0 || operational.length > 0 || diagnostics.length > 0,
+    red: failures.length > 0 || gateList.some(isBlockingGate) || diagnostics.length > 0,
     failures,
-    gates: Array.isArray(gates) ? gates : [],
+    gates: gateList,
   }
 }
 
@@ -272,8 +303,11 @@ export function classifyFailure({
   extraInfrastructure = false,
 }) {
   const foundational = INFRASTRUCTURE_STEPS[workflow] ?? new Set()
-  if (extraInfrastructure || failures.some((failure) => foundational.has(failure.id))) return 'infrastructure'
-  if (Array.isArray(gates) && gates.some((gate) => isOperationalGate(gate) && gate.fault === true)) return 'gate fault'
+  const blocking = Array.isArray(gates) ? gates.filter(isBlockingGate) : []
+  if (extraInfrastructure || failures.some((failure) => foundational.has(failure.id)) || blocking.some((gate) => gate.infrastructure === true)) {
+    return 'infrastructure'
+  }
+  if (blocking.some((gate) => gate.fault === true)) return 'gate fault'
   if (ledgerStatus !== null && ledgerStatus.state !== 'ok') return 'gate fault'
   return 'product'
 }
@@ -325,7 +359,8 @@ function gateLine(gate) {
  * @param {{workflow?: string, headSha?: string, runUrl?: string, trigger?: string,
  *   startedAt?: string, failures?: Array<{id?: string, label: string, outcome: string}>,
  *   gates?: object[], diagnostics?: string[], steps?: unknown, labels?: Record<string, string>,
- *   repo?: string, ledgerStatus?: {state: string, reason?: string}|null}} input Issue inputs.
+ *   repo?: string, ledgerStatus?: {state: string, reason?: string}|null, duplicateIssues?: number[],
+ *   extraInfrastructure?: boolean}} input Issue inputs.
  * @returns {string} Markdown issue body.
  */
 export function issueBody({
@@ -341,20 +376,28 @@ export function issueBody({
   labels = HEAVY_NIGHTLY_STEPS,
   repo = '',
   ledgerStatus = null,
+  duplicateIssues = [],
+  extraInfrastructure = false,
 }) {
   const operational = gates.filter(isOperationalGate)
+  const blocking = operational.filter(isBlockingGate)
+  const nonBlocking = operational.filter((gate) => !isBlockingGate(gate))
   const design = gates.filter(isDesignGate)
-  const failureClass = classifyFailure({ workflow, failures, gates, ledgerStatus })
+  const failureClass = classifyFailure({ workflow, failures, gates, ledgerStatus, extraInfrastructure })
   const gateLines = [
-    ...operational.map(gateLine),
+    ...blocking.map(gateLine),
     ...diagnostics.map((line) => `- ${line}`),
   ]
   const allSteps = stepResultsLine(steps, labels)
   if (diagnostics.length > 0 && allSteps !== null) gateLines.push(`- ${allSteps}`)
+  const duplicateLine = duplicateIssues.length > 0
+    ? [`**Duplicate open issues:** ${duplicateIssues.map((number) => `#${String(number)}`).join(', ')}`]
+    : []
   const lines = [
     `## ${workflow} failed on main`,
-    `**Result:** ❌ failed — ${failures.length} step(s) failed, ${operational.length} gate(s) failed`,
+    `**Result:** ❌ failed — ${failures.length} step(s) failed, ${blocking.length} gate(s) failed`,
     `**Failure class:** ${failureClass}`,
+    ...duplicateLine,
     '',
     '| Commit | Run | Trigger | Started |',
     '|---|---|---|---|',
@@ -365,6 +408,9 @@ export function issueBody({
     '',
     '### Gates',
     ...(gateLines.length > 0 ? gateLines : ['None.']),
+    ...(nonBlocking.length > 0
+      ? ['', '#### Non-blocking', ...nonBlocking.map((gate) => `${gateLine(gate)} (non-blocking)`)]
+      : []),
     '',
     '### Reused / skipped by design',
     ...(design.length > 0 ? design.map(gateLine) : ['None.']),
@@ -386,12 +432,48 @@ function checkedGh(args, env) {
   return String(result.stdout ?? '').trim()
 }
 
-/** Find the open issue with the given label, or the empty string. */
-function openIssue(env, label) {
-  return checkedGh([
-    'issue', 'list', '--label', label, '--state', 'open', '--limit', '1',
-    '--json', 'number', '--jq', '.[0].number // ""',
+/** Parse one gh issue list JSON payload into issue records. */
+function parseIssueList(raw) {
+  const text = String(raw ?? '').trim()
+  let parsed
+  try {
+    parsed = text === '' ? [] : JSON.parse(text)
+  } catch (error) {
+    throw new Error(`gh issue list returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!Array.isArray(parsed)) throw new Error('gh issue list did not return an array')
+  const issues = parsed
+    .filter((issue) => issue !== null && typeof issue === 'object' && Number.isInteger(issue.number))
+    .map((issue) => ({
+      number: issue.number,
+      author: issueAuthorLogin(issue),
+      createdAt: typeof issue.createdAt === 'string' ? issue.createdAt : '',
+    }))
+  return issues.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.number - left.number)
+}
+
+/** The author login of one issue record. */
+function issueAuthorLogin(issue) {
+  if (typeof issue.author === 'string') return issue.author
+  return typeof issue.author?.login === 'string' ? issue.author.login : ''
+}
+
+/** List every open issue with the label, newest first. */
+function openIssues(env, label) {
+  const raw = checkedGh([
+    'issue', 'list', '--label', label, '--state', 'open', '--limit', '1000',
+    '--json', 'number,author,createdAt',
   ], env)
+  return parseIssueList(raw)
+}
+
+/** Author logins the current token may close issues as. */
+function tokenLogins(env) {
+  const logins = new Set(BOT_AUTHOR_LOGINS)
+  if (env.GITHUB_ACTIONS === 'true') return logins
+  const login = checkedGh(['api', 'user', '--jq', '.login'], env).trim()
+  if (login !== '') logins.add(login)
+  return logins
 }
 
 /** Parse the steps context JSON from the environment. */
@@ -430,34 +512,59 @@ function issueInputsOf(env) {
   }
 }
 
-/** Comment the recovery run and commit and close the open issue. */
-function recoverIssue({ existing, env, log, workflow, runUrl, headSha }) {
-  if (existing === '') {
+/** Comment the recovery run and commit and close the bot-authored issues. */
+function recoverIssue({ issues, env, log, workflow, runUrl, headSha }) {
+  if (issues.length === 0) {
     log(`no open ${workflow} issue`)
     return 'clean'
   }
-  checkedGh([
-    'issue', 'comment', existing,
-    '--body', `Nightly \`${workflow}\` passed again on \`main\`.\n\nRun: ${runUrl}\nCommit: ${headSha}\nClosing; the next failure opens a new issue so an open issue always means main is red.`,
-  ], env)
-  checkedGh(['issue', 'close', existing, '--reason', 'completed'], env)
-  log(`commented and closed ${workflow} issue #${existing}`)
-  return 'recovered'
+  const allowed = tokenLogins(env)
+  const body = `Nightly \`${workflow}\` passed again on \`main\`.\n\nRun: ${runUrl}\nCommit: ${headSha}\nClosing; the next failure opens a new issue so an open issue always means main is red.`
+  let closed = 0
+  for (const issue of issues) {
+    if (!allowed.has(issue.author)) {
+      log(`::warning::leaving ${workflow} issue #${String(issue.number)} open: author ${issue.author || 'unknown'} is not the nightly bot`)
+      continue
+    }
+    checkedGh(['issue', 'comment', String(issue.number), '--body', body], env)
+    checkedGh(['issue', 'close', String(issue.number), '--reason', 'completed'], env)
+    log(`commented and closed ${workflow} issue #${String(issue.number)}`)
+    closed += 1
+  }
+  return closed > 0 ? 'recovered' : 'clean'
 }
 
 /** Open or update the issue for a red night. */
 function publishIssue({ existing, options, workflow, env, log, body }) {
   const description = NIGHTLY_WORKFLOWS[workflow]?.description ?? `${workflow} failed on main`
   checkedGh(['label', 'create', options.label, '--force', '--description', description], env)
-  if (existing !== '') {
-    log(`updating ${options.label} issue #${existing}`)
-    checkedGh(['issue', 'edit', existing, '--body', body], env)
-    checkedGh(['issue', 'comment', existing, '--body', body], env)
+  if (existing !== null) {
+    log(`updating ${options.label} issue #${String(existing.number)}`)
+    checkedGh(['issue', 'edit', String(existing.number), '--title', options.title, '--body', body], env)
+    checkedGh(['issue', 'comment', String(existing.number), '--body', body], env)
     return 'updated'
   }
   log(`creating the ${options.label} issue`)
   checkedGh(['issue', 'create', '--title', options.title, '--body', body, '--label', options.label], env)
   return 'created'
+}
+
+/** Return a defined value or its fallback. */
+function optionOr(value, fallback) {
+  return value === undefined || value === null ? fallback : value
+}
+
+/** The started timestamp from environment, caller, or ledger. */
+function startedAtOf(inputs, startedAt, ledger) {
+  return inputs.startedAt || startedAt || String(ledger?.summary?.startedAt ?? '') || 'unknown'
+}
+
+/** Log one warning per duplicate open issue, naming the newest target. */
+function logDuplicateIssues(log, label, existing, duplicates) {
+  for (const duplicate of duplicates) {
+    const target = existing === null ? 'none' : String(existing.number)
+    log(`::warning::duplicate open ${label} issue #${String(duplicate.number)}; using #${target}`)
+  }
 }
 
 /**
@@ -471,34 +578,36 @@ function publishIssue({ existing, options, workflow, env, log, body }) {
  *   log?: (line: string) => void}} input Run inputs.
  * @returns {string} Outcome (`created`, `updated`, `recovered`, or `clean`).
  */
-export function reportNightly({
-  options,
-  env,
-  ledger = null,
-  ledgerStatus = null,
-  gates = null,
-  diagnostics = [],
-  workflow = options.workflow ?? options.label,
-  labels = HEAVY_NIGHTLY_STEPS,
-  ignoredSteps = [],
-  extraInfrastructure = false,
-  startedAt = '',
-  log = (line) => console.log(line),
-}) {
+export function reportNightly(input) {
+  const options = input.options
+  const env = input.env
+  const workflow = optionOr(input.workflow, optionOr(options.workflow, options.label))
+  const ledger = optionOr(input.ledger, null)
+  const ledgerStatus = optionOr(input.ledgerStatus, null)
+  const gates = optionOr(input.gates, null)
+  const diagnostics = optionOr(input.diagnostics, [])
+  const labels = optionOr(input.labels, HEAVY_NIGHTLY_STEPS)
+  const ignoredSteps = optionOr(input.ignoredSteps, [])
+  const extraInfrastructure = optionOr(input.extraInfrastructure, false)
+  const startedAt = optionOr(input.startedAt, '')
+  const log = optionOr(input.log, (line) => console.log(line))
   const inputs = issueInputsOf(env)
   const gateEntries = gates === null ? ledgerGates(ledger) : gates
   const allDiagnostics = [...ledgerDiagnostics(ledgerStatus), ...diagnostics]
   const decision = reportDecision({ steps: inputs.steps, labels, ignoredSteps, gates: gateEntries, diagnostics: allDiagnostics })
-  const existing = openIssue(env, options.label)
+  const issues = openIssues(env, options.label)
+  const existing = issues[0] ?? null
+  const duplicates = issues.slice(1)
+  logDuplicateIssues(log, options.label, existing, duplicates)
   if (!decision.red) {
-    return recoverIssue({ existing, env, log, workflow, runUrl: inputs.runUrl, headSha: inputs.headSha })
+    return recoverIssue({ issues, env, log, workflow, runUrl: inputs.runUrl, headSha: inputs.headSha })
   }
   const body = issueBody({
     workflow,
     headSha: inputs.headSha,
     runUrl: inputs.runUrl,
     trigger: inputs.trigger,
-    startedAt: inputs.startedAt || startedAt || String(ledger?.summary?.startedAt ?? '') || 'unknown',
+    startedAt: startedAtOf(inputs, startedAt, ledger),
     failures: decision.failures,
     gates: decision.gates,
     diagnostics: allDiagnostics,
@@ -506,6 +615,8 @@ export function reportNightly({
     labels,
     repo: inputs.repo,
     ledgerStatus,
+    duplicateIssues: duplicates.map((issue) => issue.number),
+    extraInfrastructure,
   })
   return publishIssue({ existing, options, workflow, env, log, body })
 }

@@ -35,7 +35,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
-| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main, prepares visual baselines, and reports one issue. |
+| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main and reports one issue. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan, validation, retry, and check modes hold. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helper scripts branch correctly and fail on missing inputs. |
@@ -63,7 +63,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
 | [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
-| [nightly-issue.test.mjs](nightly-issue.test.mjs) | Guards. |
+| [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |

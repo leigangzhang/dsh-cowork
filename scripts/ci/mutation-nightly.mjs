@@ -478,13 +478,14 @@ function runTee({ command, args, cwd, env, logPath }) {
       log.end()
       reject(error)
     })
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       log.end(() => {
         const status = typeof code === 'number' ? code : 1
         const output = tail.text()
         emitBufferedOutput('mutation shard', output, status, env)
         resolve({
           status,
+          signal: signal ?? null,
           failLine: stderrLines.failLine() || stdoutLines.failLine(),
           logTail: output,
         })
@@ -508,10 +509,12 @@ export function missingPlanReason({ plan, delivery = 'unknown' } = {}) {
 }
 
 /** Write one shard metadata file. */
-function writeShardMeta(runDir, { shard, code, deadline, environment, reason }) {
+function writeShardMeta(runDir, { shard, code, deadline, environment, reason, stage = 'run', signal = null }) {
   const meta = {
     shard: Number(shard),
-    exitCode: Number(code),
+    exitCode: typeof code === 'number' ? code : null,
+    signal: signal ?? null,
+    stage,
     deadline,
     head: String(environment.GITHUB_SHA ?? ''),
     runner: String(environment.RUNNER_NAME ?? ''),
@@ -546,7 +549,10 @@ export async function runShardCommand({ environment = process.env, home = homeOf
   const shards = String(environment.SHARDS ?? '6')
   let code = 1
   let reason = ''
+  let stage = 'run'
+  let signal = null
   if (!existsSync(plan)) {
+    stage = 'plan'
     reason = missingPlanReason({ plan, delivery: planDelivery })
     console.error(`::error::${reason}`)
   } else {
@@ -558,11 +564,12 @@ export async function runShardCommand({ environment = process.env, home = homeOf
       logPath,
     })
     code = result.status
+    signal = result.signal
     if (code !== 0 && code !== 3) {
       reason = shardFailureReason({ code, log: result.failLine || result.logTail, runner: environment.RUNNER_NAME ?? '' })
     }
   }
-  writeShardMeta(runDir, { shard, code, deadline, environment, reason })
+  writeShardMeta(runDir, { shard, code, deadline, environment, reason, stage, signal })
   writeOutputs(environment, { exit_code: String(code) })
   return code === 0 || code === 3 ? 0 : code
 }
@@ -591,7 +598,7 @@ function shardLedgerFiles(runDir) {
     .map((name) => join(runDir, name))
 }
 
-/** Run one child, capture its output to a runner log, and return the code. */
+/** Run one child, capture its output to a runner log, and return the code and signal. */
 function captureLoggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync, spawnOptions = {} } = {}) {
   const logPath = join(runnerTempOf(environment), logName)
   const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', ...spawnOptions })
@@ -600,7 +607,14 @@ function captureLoggedCommand({ environment, command, args, cwd, logName, spawn 
   mkdirSync(dirname(logPath), { recursive: true })
   writeFileSync(logPath, output, 'utf8')
   const code = typeof result.status === 'number' ? result.status : 1
-  return { output, code }
+  return { output, code, signal: result.signal ?? null }
+}
+
+/** Append key=value lines only when Actions configured an output file. */
+function writeOptionalOutputs(environment, outputs) {
+  const target = environment.GITHUB_OUTPUT
+  if (typeof target !== 'string' || target === '') return
+  appendFileSync(target, Object.entries(outputs).map(([key, value]) => `${key}=${String(value)}\n`).join(''), 'utf8')
 }
 
 /** Merge the shard ledgers and copy the merged ledger to the next-plan cache. */
@@ -610,10 +624,10 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
   const shardFiles = shardLedgerFiles(runDir)
   if (shardFiles.length === 0) {
     console.log('no shard ledger reached collect')
-    writeOutputs(environment, { exit_code: '1' })
+    writeOutputs(environment, { exit_code: '1', signal: '' })
     return 1
   }
-  const { output, code } = captureLoggedCommand({
+  const { output, code, signal } = captureLoggedCommand({
     environment,
     command: 'npm',
     args: ['run', 'test:mutation', '--', 'merge', '--plan', plan, '--json', merged, ...shardFiles],
@@ -623,7 +637,7 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
     spawnOptions: { stdio: ['ignore', 'pipe', 'pipe'] },
   })
   emitBufferedOutput('mutation merge', output, code, environment)
-  writeOutputs(environment, { exit_code: String(code) })
+  writeOutputs(environment, { exit_code: String(code), signal: signal ?? '' })
   if (code !== 0) return code
   copyFileSync(merged, join(home, MUTATION_CACHE_ROOT, 'latest-ledger.json'))
   return 0
@@ -631,9 +645,9 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
 
 /** Run one logged gate command (floors or drift) and return its exit code. */
 function loggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync } = {}) {
-  const { output, code } = captureLoggedCommand({ environment, command, args, cwd, logName, spawn })
+  const { output, code, signal } = captureLoggedCommand({ environment, command, args, cwd, logName, spawn })
   emitBufferedOutput(logName.replace(/\.log$/u, ''), output, code, environment)
-  return code
+  return { code, signal }
 }
 
 /** Publish the merged cache to the baseline branch via the publisher script. */
@@ -759,6 +773,9 @@ export function composeSummary({ environment = process.env, home = homeOf(enviro
   return failures.length > 0 ? 1 : 0
 }
 
+const FAILED_OUTCOMES = new Set(['failure', 'cancelled'])
+const PREPARATION_STAGES = new Set(['bootstrap', 'copy', 'node', 'npm_cache', 'install'])
+
 /** The shard count from the environment, falling back to the workflow default. */
 function shardCountOf(environment) {
   const value = Number(environment.SHARDS ?? DEFAULT_SHARDS)
@@ -771,27 +788,110 @@ function issueRunDirOf(environment, home) {
   return explicit === '' ? runDirOf(environment, home) : explicit
 }
 
-/** Map shard status rows to gate entries, marking missing ledgers as faults. */
-function shardGateEntries(statuses, shards) {
-  return statuses.filter((status) => status.failure !== null).map((status) => {
-    const missing = status.ledger === 'missing' || status.ledger === 'unreadable'
-    const statusKind = status.ledger === 'partial' ? 'interrupted' : 'failed'
-    const fault = missing || /timeout|signal|exited 2\b/u.test(status.failure)
-    return { id: `shard ${String(status.shard)}/${String(shards)}`, status: statusKind, reason: status.failure, fault }
-  })
+/** Read one JSON file while distinguishing absence from malformed content. */
+function readJsonState(path) {
+  try {
+    return { state: 'ok', value: JSON.parse(readFileSync(path, 'utf8')) }
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { state: 'missing' }
+    return { state: 'invalid', reason: error instanceof Error ? error.message : String(error) }
+  }
 }
 
-/** Gate entries for plan and shard job results not already explained by shards. */
-function jobGateEntries(environment, statuses) {
+/** Whether a step/job outcome counts as a failure. */
+function isFailedOutcome(outcome) {
+  return FAILED_OUTCOMES.has(String(outcome ?? ''))
+}
+
+/** Whether an outcome was skipped rather than run or failed. */
+function isSkippedOutcome(outcome) {
+  const text = String(outcome ?? '')
+  return text !== '' && text !== 'success' && !isFailedOutcome(text)
+}
+
+/** A non-empty structured signal value, or null. */
+function structuredSignal(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+}
+
+/** Read one shard meta as an object, or null when absent or malformed. */
+function shardMetaValue(runDir, shard) {
+  const state = readJsonState(join(runDir, `meta-${String(shard)}.json`))
+  if (state.state !== 'ok' || state.value === null || typeof state.value !== 'object') return null
+  return state.value
+}
+
+/** Whether a shard failure is a gate fault rather than infrastructure or product. */
+function shardFault({ infrastructure, missingLedger, signal, exitCode }) {
+  if (infrastructure) return false
+  return missingLedger || structuredSignal(signal) !== null || exitCode === 2
+}
+
+/** Map one shard status to a structured gate entry. */
+function shardGateEntry(status, shards, runDir) {
+  const meta = shardMetaValue(runDir, status.shard)
+  const stage = typeof meta?.stage === 'string' ? meta.stage : ''
+  const exitCode = Number.isInteger(meta?.exitCode) ? meta.exitCode : status.exitCode
+  const missingLedger = status.ledger === 'missing' || status.ledger === 'unreadable'
+  const infrastructure = PREPARATION_STAGES.has(stage)
+  return {
+    id: `shard ${String(status.shard)}/${String(shards)}`,
+    status: status.ledger === 'partial' ? 'interrupted' : 'failed',
+    reason: status.failure,
+    blocking: true,
+    infrastructure,
+    fault: shardFault({ infrastructure, missingLedger, signal: meta?.signal, exitCode }),
+  }
+}
+
+/** Map shard status rows to gate entries, skipping shards that never ran. */
+function shardGateEntries(statuses, shards, runDir, shardOutcome) {
+  if (shardOutcome === 'skipped') return []
+  return statuses.filter((status) => status.failure !== null).map((status) => shardGateEntry(status, shards, runDir))
+}
+
+/** Diagnostics and entries for plan/shard job results not explained by shards. */
+function jobIssues(environment, statuses, shardOutcome) {
   const entries = []
-  if (environment.PLAN_RESULT !== undefined && environment.PLAN_RESULT !== 'success') {
-    entries.push({ id: 'plan job', status: 'failed', reason: `plan job: ${String(environment.PLAN_RESULT)}`, fault: false })
+  const diagnostics = []
+  const planResult = String(environment.PLAN_RESULT ?? '')
+  if (isFailedOutcome(planResult)) diagnostics.push(`plan job: ${planResult}`)
+  else if (isSkippedOutcome(planResult)) diagnostics.push(`plan job did not run (${planResult})`)
+  if (shardOutcome === 'skipped') {
+    diagnostics.push('shard jobs did not run (skipped)')
+  } else if (isFailedOutcome(shardOutcome) && !statuses.some((status) => status.failure !== null)) {
+    entries.push({
+      id: 'shard jobs',
+      status: 'failed',
+      reason: `shard jobs: ${shardOutcome}`,
+      blocking: true,
+      infrastructure: shardOutcome === 'cancelled',
+      fault: false,
+    })
   }
-  const shardFailed = environment.SHARD_RESULT !== undefined && environment.SHARD_RESULT !== 'success'
-  if (shardFailed && !statuses.some((status) => status.failure !== null)) {
-    entries.push({ id: 'shard jobs', status: 'failed', reason: `shard jobs: ${String(environment.SHARD_RESULT)}`, fault: false })
-  }
-  return entries
+  return { entries, diagnostics }
+}
+
+/** Parse an exit code string/number, or null when absent. */
+function numericExit(exitCode) {
+  if (exitCode === undefined || exitCode === null || exitCode === '') return null
+  const exit = Number(exitCode)
+  return Number.isFinite(exit) ? exit : null
+}
+
+/** Classify a structured command failure from its outcome, signal, and exit code. */
+function commandGateClass(outcome, signal, exit) {
+  const signalFailed = structuredSignal(signal) !== null
+  const infrastructure = outcome === 'cancelled' && !signalFailed
+  return { infrastructure, fault: !infrastructure && (signalFailed || exit === 2) }
+}
+
+/** Build one structured command gate entry, or null when it succeeded or skipped. */
+function commandGate({ id, outcome, exitCode, signal, reason }) {
+  const exit = numericExit(exitCode)
+  if (!isFailedOutcome(outcome) && !(exit !== null && exit !== 0)) return null
+  const { infrastructure, fault } = commandGateClass(outcome, signal, exit)
+  return { id, status: 'failed', reason, blocking: true, infrastructure, fault }
 }
 
 /** The reason line for a failed floors check, using the merged ledger when readable. */
@@ -808,51 +908,85 @@ function floorsFailureReason(environment, runDir, workspace) {
   }
 }
 
-/** Gate entries for the merge and floors checks. */
-function floorGateEntries(environment, runDir, workspace) {
-  const entries = []
-  const mergeExit = String(environment.MERGE_EXIT ?? '')
-  if (mergeExit !== '' && mergeExit !== '0') {
-    entries.push({ id: 'merge', status: 'failed', reason: `merge: exit ${mergeExit}`, fault: false })
-  }
-  if (!environment.FLOORS_OUTCOME || environment.FLOORS_OUTCOME === 'success') return entries
-  const reason = floorsFailureReason(environment, runDir, workspace)
-  entries.push({ id: 'floors', status: 'failed', reason, fault: false })
-  return entries
+/** Gate entries and skips for the merge and floors checks. */
+function floorGateEntries(environment, runDir, workspace, steps) {
+  const mergeOutcome = steps?.merge?.outcome ?? ''
+  const mergeExit = environment.MERGE_EXIT
+  const mergeReason = `merge: exit ${String(mergeExit === undefined || mergeExit === '' ? (mergeOutcome || 'none') : mergeExit)}`
+  const mergeEntry = commandGate({ id: 'merge', outcome: mergeOutcome, exitCode: mergeExit, signal: environment.MERGE_SIGNAL, reason: mergeReason })
+  const floorsOutcome = environment.FLOORS_OUTCOME
+  const floorsEntry = commandGate({
+    id: 'floors',
+    outcome: floorsOutcome,
+    exitCode: environment.FLOORS_EXIT,
+    signal: environment.FLOORS_SIGNAL,
+    reason: floorsFailureReason(environment, runDir, workspace),
+  })
+  const diagnostics = []
+  if (isSkippedOutcome(mergeOutcome)) diagnostics.push(`merge did not run (${mergeOutcome})`)
+  if (isSkippedOutcome(floorsOutcome)) diagnostics.push(`floors did not run (${floorsOutcome})`)
+  return { entries: [mergeEntry, floorsEntry].filter((entry) => entry !== null), diagnostics }
 }
 
-/** Gate entries for the cache drift check. */
+/** Gate entries and skips for the cache drift check. */
 function driftGateEntries(environment, runDir) {
-  if (environment.DRIFT_OUTCOME === undefined || environment.DRIFT_OUTCOME === 'success') return []
-  const reason = driftFailure(runDir, environment) ?? `cache check: ${String(environment.DRIFT_OUTCOME)}`
-  return [{ id: 'cache drift', status: 'failed', reason, fault: false }]
+  const outcome = environment.DRIFT_OUTCOME
+  const entry = commandGate({
+    id: 'cache drift',
+    outcome,
+    exitCode: environment.DRIFT_EXIT,
+    signal: environment.DRIFT_SIGNAL,
+    reason: driftFailure(runDir, environment) ?? `cache check: ${String(outcome)}`,
+  })
+  const diagnostics = isSkippedOutcome(outcome) ? [`cache drift did not run (${outcome})`] : []
+  return { entries: entry === null ? [] : [entry], diagnostics }
 }
 
-/** Build gate entries and ledger availability for the mutation-nightly issue. */
+/** Check merged and shard ledgers for existence and parseability. */
+function mutationLedgerStatus({ hasRunDir, runDir, statuses, shardError }) {
+  if (!hasRunDir) return { state: 'missing', reason: `run drop ${runDir} is missing` }
+  if (shardError !== null) return { state: 'invalid', reason: `shardStatuses failed: ${shardError}` }
+  const merged = readJsonState(join(runDir, 'merged.json'))
+  if (merged.state === 'invalid') return { state: 'invalid', reason: `merged ledger unparseable: ${merged.reason}` }
+  if (merged.state === 'missing') return { state: 'missing', reason: `merged ledger missing at ${join(runDir, 'merged.json')}` }
+  const unreadable = statuses.find((status) => status.ledger === 'unreadable')
+  if (unreadable !== undefined) return { state: 'invalid', reason: `shard ${String(unreadable.shard)} ledger unparseable` }
+  const missing = statuses.find((status) => status.ledger === 'missing')
+  if (missing !== undefined) return { state: 'missing', reason: `shard ${String(missing.shard)} ledger missing` }
+  return { state: 'ok' }
+}
+
+/** Build gate entries, diagnostics, and ledger availability for the mutation issue. */
 function mutationIssueData({ environment, home }) {
   const runDir = issueRunDirOf(environment, home)
   const shards = shardCountOf(environment)
+  const shardOutcome = String(environment.SHARD_RESULT ?? '')
   const hasRunDir = existsSync(runDir)
   let statuses = []
+  let shardError = null
   if (hasRunDir) {
     try {
       statuses = shardStatuses({ runDir, shards })
-    } catch {
-      statuses = []
+    } catch (error) {
+      shardError = error instanceof Error ? error.message : String(error)
     }
   }
+  if (shardOutcome === 'skipped') statuses = []
+  const steps = parseStepOutcomes(environment.STEP_OUTCOMES)
+  const job = jobIssues(environment, statuses, shardOutcome)
+  const floors = floorGateEntries(environment, runDir, workspaceOf(environment), steps)
+  const drift = driftGateEntries(environment, runDir)
   const gates = [
-    ...shardGateEntries(statuses, shards),
-    ...jobGateEntries(environment, statuses),
-    ...floorGateEntries(environment, runDir, workspaceOf(environment)),
-    ...driftGateEntries(environment, runDir),
+    ...shardGateEntries(statuses, shards, runDir, shardOutcome),
+    ...job.entries,
+    ...floors.entries,
+    ...drift.entries,
   ]
-  const ledgerStatus = hasRunDir
-    ? { state: 'ok' }
-    : { state: 'missing', reason: `run drop ${runDir} is missing` }
-  const merged = readJsonOrNull(join(runDir, 'merged.json'))
-  const startedAt = typeof merged?.startedAt === 'string' ? merged.startedAt : ''
-  return { gates, ledgerStatus, startedAt }
+  const diagnostics = [...job.diagnostics, ...floors.diagnostics, ...drift.diagnostics]
+  const ledgerStatus = mutationLedgerStatus({ hasRunDir, runDir, statuses, shardError })
+  const merged = readJsonState(join(runDir, 'merged.json'))
+  const startedAt = merged.state === 'ok' && typeof merged.value?.startedAt === 'string' ? merged.value.startedAt : ''
+  return { gates, diagnostics, ledgerStatus, startedAt }
 }
 
 /** Open/update or close the mutation-nightly issue through the shared template. */
@@ -865,9 +999,10 @@ export function issueCommand({ environment = process.env, home = homeOf(environm
     labels: COLLECT_STEP_LABELS,
     ignoredSteps: ISSUE_IGNORED_STEPS,
     gates: data.gates,
+    diagnostics: data.diagnostics,
     ledgerStatus: data.ledgerStatus,
     startedAt: data.startedAt,
-    extraInfrastructure: environment.PLAN_RESULT !== undefined && environment.PLAN_RESULT !== 'success',
+    extraInfrastructure: isFailedOutcome(environment.PLAN_RESULT),
     log,
   })
 }
@@ -880,6 +1015,32 @@ export function requireGreen({ environment = process.env } = {}) {
   }
 }
 
+/** The first failed or cancelled shard step in workflow order, or null. */
+function failedShardStep(steps) {
+  for (const id of Object.keys(SHARD_STEP_LABELS)) {
+    const outcome = typeof steps?.[id]?.outcome === 'string' ? steps[id].outcome : ''
+    if (outcome === 'failure' || outcome === 'cancelled') return { id, outcome }
+  }
+  return null
+}
+
+/** Record a missing meta for a preparation failure so collect has its stage. */
+function ensureShardMeta({ runDir, shard, environment, steps }) {
+  if (shard === '' || existsSync(join(runDir, `meta-${shard}.json`))) return
+  const failure = failedShardStep(steps)
+  if (failure === null) return
+  mkdirSync(runDir, { recursive: true })
+  writeShardMeta(runDir, {
+    shard,
+    code: null,
+    deadline: environment.DEADLINE ?? null,
+    environment,
+    reason: `shard ${failure.id} step failed (${failure.outcome})`,
+    stage: failure.id,
+    signal: null,
+  })
+}
+
 /**
  * Write the unified summary for one shard matrix job.
  *
@@ -890,6 +1051,8 @@ export function writeShardSummary({ environment = process.env, home = homeOf(env
   const shard = String(environment.SHARD ?? '')
   const shards = String(environment.SHARDS ?? '6')
   const runDir = runDirOf(environment, home)
+  const steps = parseStepOutcomes(environment.STEP_OUTCOMES)
+  ensureShardMeta({ runDir, shard, environment, steps })
   const meta = readJsonOrNull(join(runDir, `meta-${shard}.json`))
   const document = renderMutationShardSummary({
     shard,
@@ -898,7 +1061,7 @@ export function writeShardSummary({ environment = process.env, home = homeOf(env
     deadline: environment.DEADLINE ?? null,
     runner: environment.RUNNER_NAME ?? null,
     planDelivery: environment.PLAN_DELIVERY ?? null,
-    steps: parseStepOutcomes(environment.STEP_OUTCOMES),
+    steps,
     labels: SHARD_STEP_LABELS,
     meta,
     logTail: tailOfFile(join(runDir, `shard-${shard}.log`)),
@@ -924,7 +1087,7 @@ export function requireShard({ environment = process.env } = {}) {
  * @returns {number} Floors command exit code.
  */
 export function runFloors({ environment = process.env, home = homeOf(environment), runDir = resolveExistingRunDir(environment, home), cwd = workspaceOf(environment), spawn = spawnSync } = {}) {
-  return loggedCommand({
+  const result = loggedCommand({
     environment,
     command: 'npm',
     args: ['run', 'test:mutation', '--', '--floors-from', join(runDir, 'merged.json')],
@@ -932,6 +1095,8 @@ export function runFloors({ environment = process.env, home = homeOf(environment
     logName: 'floors.log',
     spawn,
   })
+  writeOptionalOutputs(environment, { exit_code: String(result.code), signal: result.signal ?? '' })
+  return result.code
 }
 
 /**
@@ -941,7 +1106,7 @@ export function runFloors({ environment = process.env, home = homeOf(environment
  * @returns {number} Drift check exit code.
  */
 export function runDrift({ environment = process.env, home = homeOf(environment), runDir = resolveExistingRunDir(environment, home), cwd = workspaceOf(environment), spawn = spawnSync } = {}) {
-  return loggedCommand({
+  const result = loggedCommand({
     environment,
     command: process.execPath,
     args: ['scripts/evidence/mutation-cache.mjs', 'verify', '--ledger', join(runDir, 'merged.json'), '--snapshot', join(runDir, 'snapshot.json'), '--out', join(runDir, 'drift.json')],
@@ -949,6 +1114,8 @@ export function runDrift({ environment = process.env, home = homeOf(environment)
     logName: 'drift.log',
     spawn,
   })
+  writeOptionalOutputs(environment, { exit_code: String(result.code), signal: result.signal ?? '' })
+  return result.code
 }
 
 const COMMAND_HANDLERS = Object.freeze({

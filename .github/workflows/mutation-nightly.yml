@@ -566,8 +566,13 @@ jobs:
           TRIGGER: ${{ github.event_name }}
           RUN_DIR: ${{ steps.paths.outputs.run_dir }}
           MERGE_EXIT: ${{ steps.merge.outputs.exit_code }}
+          MERGE_SIGNAL: ${{ steps.merge.outputs.signal }}
           FLOORS_OUTCOME: ${{ steps.floors.outcome }}
+          FLOORS_EXIT: ${{ steps.floors.outputs.exit_code }}
+          FLOORS_SIGNAL: ${{ steps.floors.outputs.signal }}
           DRIFT_OUTCOME: ${{ steps.drift.outcome }}
+          DRIFT_EXIT: ${{ steps.drift.outputs.exit_code }}
+          DRIFT_SIGNAL: ${{ steps.drift.outputs.signal }}
           SHARD_RESULT: ${{ needs.shards.result }}
           PLAN_RESULT: ${{ needs.plan.result }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
@@ -587,7 +592,7 @@ jobs:
                 .filter((id) => !ignored.has(id) && steps[id]?.outcome && !["success", "skipped"].includes(steps[id].outcome))
                 .map((id) => `- ${labels[id]} (${steps[id].outcome})`)
               if (failures.length === 0) process.exit(0)
-              const body = ["## mutation-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "", "### Failed steps", ...failures].join("\n") + "\n"
+              const body = ["## mutation-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "**Failure class:** infrastructure", "", "### Failed steps", ...failures].join("\n") + "\n"
               const gh = (args) => {
                 const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
                 if (result.error) throw result.error
@@ -595,8 +600,8 @@ jobs:
                 return String(result.stdout || "").trim()
               }
               const existing = gh(["issue", "list", "--label", "mutation-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
-              spawnSync("gh", ["label", "create", "mutation-nightly", "--force", "--description", "Mutation nightly did not finish green"], { encoding: "utf8", env: process.env })
-              if (existing) { gh(["issue", "edit", existing, "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
+              gh(["label", "create", "mutation-nightly", "--force", "--description", "Mutation nightly did not finish green"])
+              if (existing) { gh(["issue", "edit", existing, "--title", "mutation-nightly: main is red", "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
               else gh(["issue", "create", "--title", "mutation-nightly: main is red", "--body", body, "--label", "mutation-nightly"])
             '
           fi
