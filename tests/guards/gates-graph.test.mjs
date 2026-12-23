@@ -7,6 +7,8 @@ import ts from 'typescript'
 import {
   GATES,
   GRAPH,
+  HEAVY_JOB_RESERVE_MS,
+  HEAVY_JOB_TIMEOUT_MS,
   HOST_MATRIX_GATES,
   HOST_ROLES,
   MODES,
@@ -19,7 +21,7 @@ import {
   defaultFailFast,
 } from '../../tools/gates/graph.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
-import { validateGraph } from '../../tools/gates/runner.mjs'
+import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS, validateGraph } from '../../tools/gates/runner.mjs'
 import {
   graphSelfTestCases,
   graphSelfTestFailures,
@@ -154,18 +156,42 @@ test('GATES declares every field with a legal shape on every gate', () => {
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
 })
 
-test('every heavy gate declares a bounded timeout with the browser margin documented', () => {
+test('every heavy gate declares a bounded timeout within the heavy job budget', () => {
   const byId = new Map(GATES.map((gate) => [gate.id, gate]))
   for (const id of MODES.heavy) {
     const gate = byId.get(id)
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
   }
-  assert.equal(byId.get('browser').timeoutMs, 600_000)
-  assert.equal(byId.get('host-smoke').timeoutMs, 180_000)
-  assert.equal(byId.get('e2e').timeoutMs, 300_000)
-  assert.equal(byId.get('e2e-bash').timeoutMs, 180_000)
-  assert.equal(byId.get('visual').timeoutMs, 300_000)
+  assert.equal(byId.get('build').timeoutMs, 60_000)
+  assert.equal(byId.get('host-smoke').timeoutMs, 120_000)
+  assert.equal(byId.get('e2e').timeoutMs, 240_000)
+  assert.equal(byId.get('transcripts').timeoutMs, 90_000)
+  assert.equal(byId.get('browser').timeoutMs, 480_000)
+  assert.equal(byId.get('visual').timeoutMs, 90_000)
+  assert.equal(byId.get('layered').timeoutMs, 45_000)
+  assert.equal(byId.get('coverage-gaps').timeoutMs, 45_000)
+  assert.equal(byId.get('e2e-bash').timeoutMs, 90_000)
   assert.equal(byId.get('mutation').timeoutMs, 1_200_000)
+  const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
+  const budgetMs = HEAVY_JOB_TIMEOUT_MS - HEAVY_JOB_RESERVE_MS
+  for (const id of MODES.heavy) {
+    const gate = byId.get(id)
+    assert.ok(
+      gate.timeoutMs + cleanupMs < budgetMs,
+      `heavy gate ${id} timeout ${String(gate.timeoutMs)}ms plus cleanup ${String(cleanupMs)}ms must stay below the ${String(budgetMs)}ms job budget`,
+    )
+  }
+  const totalMs = MODES.heavy.reduce((sum, id) => sum + byId.get(id).timeoutMs + cleanupMs, 0)
+  assert.ok(totalMs < budgetMs, `heavy timeouts plus cleanup total ${String(totalMs)}ms must stay below the ${String(budgetMs)}ms job budget`)
+})
+
+test('every nightly gate declares a bounded timeout', () => {
+  const byId = new Map(GATES.map((gate) => [gate.id, gate]))
+  for (const id of MODES.nightly) {
+    const gate = byId.get(id)
+    assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `nightly gate ${id} has no timeoutMs`)
+  }
+  assert.equal(byId.get('typescript-check').timeoutMs, 90_000)
 })
 
 /**
