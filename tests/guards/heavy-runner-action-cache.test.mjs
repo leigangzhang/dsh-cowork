@@ -54,7 +54,6 @@ test('scanSelfHostedActions reads only actions used by self-hosted jobs', async 
       '    runs-on: [self-hosted, heavy]',
       '    steps:',
       `      - uses: actions/checkout@${CHECKOUT} # v7`,
-      '      - uses: ./local-action',
       '  listed:',
       '    runs-on:',
       '      - self-hosted',
@@ -70,6 +69,98 @@ test('scanSelfHostedActions reads only actions used by self-hosted jobs', async 
     ])
     assert.deepEqual(actions[0].usedBy, ['ci.yml#heavy'])
     assert.deepEqual(actions[1].usedBy, ['ci.yml#listed'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('scanSelfHostedActions accepts owner/repo/path@sha and caches the repository archive', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cowork-action-cache-subpath-'))
+  try {
+    const workflows = join(dir, '.github', 'workflows')
+    await mkdir(workflows, { recursive: true })
+    const subpathSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    await writeFile(join(workflows, 'ci.yml'), [
+      'jobs:',
+      '  heavy:',
+      '    runs-on: [self-hosted, heavy]',
+      '    steps:',
+      `      - uses: github/codeql-action/upload-sarif@${subpathSha}`,
+      '',
+    ].join('\n'))
+    const actions = scanSelfHostedActions({ workflowDir: workflows, repoRoot: dir })
+    assert.deepEqual(actions.map((entry) => entry.action), [`github/codeql-action@${subpathSha}`])
+    assert.deepEqual({ owner: actions[0].owner, repo: actions[0].repo, sha: actions[0].sha }, {
+      owner: 'github',
+      repo: 'codeql-action',
+      sha: subpathSha,
+    })
+    assert.equal(actionArchivePath('/cache', actions[0]), join('/cache', 'github_codeql-action', `${subpathSha}.tar.gz`))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('scanSelfHostedActions recursively follows local composite actions and skips docker://', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cowork-action-cache-composite-'))
+  try {
+    const workflows = join(dir, '.github', 'workflows')
+    const top = join(dir, '.github', 'actions', 'top')
+    const nested = join(dir, '.github', 'actions', 'nested')
+    await mkdir(workflows, { recursive: true })
+    await mkdir(top, { recursive: true })
+    await mkdir(nested, { recursive: true })
+    const nestedSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    await writeFile(join(top, 'action.yml'), [
+      'runs:',
+      '  using: composite',
+      '  steps:',
+      '    - uses: ./.github/actions/nested',
+      '    - uses: actions/upload-artifact@' + UPLOAD,
+      '    - uses: docker://alpine:3.20',
+      '',
+    ].join('\n'))
+    await writeFile(join(nested, 'action.yaml'), [
+      'runs:',
+      '  using: composite',
+      '  steps:',
+      `    - uses: actions/cache/restore@${nestedSha}`,
+      '    - uses: ./.github/actions/top',
+      '',
+    ].join('\n'))
+    await writeFile(join(workflows, 'ci.yml'), [
+      'jobs:',
+      '  heavy:',
+      '    runs-on: [self-hosted, heavy]',
+      '    steps:',
+      '      - uses: ./.github/actions/top',
+      '      - uses: docker://alpine:3.20',
+      '',
+    ].join('\n'))
+    const actions = scanSelfHostedActions({ workflowDir: workflows, repoRoot: dir })
+    assert.deepEqual(actions.map((entry) => entry.action), [
+      `actions/cache@${nestedSha}`,
+      `actions/upload-artifact@${UPLOAD}`,
+    ])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('scanSelfHostedActions skips docker:// references in self-hosted jobs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cowork-action-cache-docker-'))
+  try {
+    const workflows = join(dir, '.github', 'workflows')
+    await mkdir(workflows, { recursive: true })
+    await writeFile(join(workflows, 'ci.yml'), [
+      'jobs:',
+      '  heavy:',
+      '    runs-on: [self-hosted, heavy]',
+      '    steps:',
+      '      - uses: docker://alpine:3.20',
+      '',
+    ].join('\n'))
+    assert.deepEqual(scanSelfHostedActions({ workflowDir: workflows, repoRoot: dir }), [])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

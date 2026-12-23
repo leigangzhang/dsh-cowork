@@ -29,7 +29,7 @@ const CODELOAD_BASE = 'https://codeload.github.com'
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_RETRY_DELAYS_MS = Object.freeze([500, 1500])
 const REQUEST_HEADERS = Object.freeze({ 'user-agent': 'dsh-cowork-heavy-runner-action-cache' })
-const ACTION_REF = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)@([0-9a-f]{40})$/u
+const ACTION_REF = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/[A-Za-z0-9_.-]+)*@([0-9a-f]{40})$/u
 
 /**
  * Parse the shared `--base <ref> [--head <ref>]` style CLI options with the
@@ -62,22 +62,52 @@ export function parseActionCacheArgs(argv, environment = process.env) {
   return { cacheDir, check: values.check, help: values.help || values.h }
 }
 
-function actionReferenceProblem(reference) {
-  const value = reference.trim().replace(/^['"]|['"]$/gu, '')
-  if (value.startsWith('./') || value.startsWith('docker://')) return null
-  const match = ACTION_REF.exec(value)
-  if (match === null) return `unsupported action reference: ${reference}; expected owner/repo@<40-char sha>`
-  return null
+function actionValue(reference) {
+  return reference.trim().replace(/^['"]|['"]$/gu, '')
 }
 
-function parseActionReference(reference) {
-  const problem = actionReferenceProblem(reference)
-  if (problem !== null) throw new Error(problem)
-  const value = reference.trim().replace(/^['"]|['"]$/gu, '')
+function parseRemoteAction(reference) {
+  const value = actionValue(reference)
+  if (value.startsWith('./') || value.startsWith('docker://')) return null
   const match = ACTION_REF.exec(value)
   if (match === null) return null
   const [, owner, repo, sha] = match
   return { owner, repo, sha, action: `${owner}/${repo}@${sha}` }
+}
+
+function localActionFile(repoRoot, reference) {
+  const relative = actionValue(reference).slice(2).replace(/\/+$/u, '')
+  const base = resolve(repoRoot, relative)
+  const candidates = relative.endsWith('.yml') || relative.endsWith('.yaml')
+    ? [base]
+    : [join(base, 'action.yml'), join(base, 'action.yaml')]
+  const found = candidates.find((candidate) => existsSync(candidate))
+  if (found === undefined) {
+    throw new Error(`local action not found: ${reference} (expected ${relative}/action.yml or action.yaml)`)
+  }
+  return found
+}
+
+function collectActionReferences(text, context) {
+  const actions = []
+  for (const line of text.split(/\r?\n/u)) {
+    const match = /^\s*(?:-\s+)?uses:\s*(.+)$/u.exec(line)
+    if (match === null) continue
+    const reference = stripYamlValue(match[1])
+    const value = actionValue(reference)
+    if (value.startsWith('docker://')) continue
+    if (value.startsWith('./')) {
+      const file = localActionFile(context.repoRoot, reference)
+      if (context.visited.has(file)) continue
+      context.visited.add(file)
+      actions.push(...collectActionReferences(readFileSync(file, 'utf8'), context))
+      continue
+    }
+    const parsed = parseRemoteAction(reference)
+    if (parsed !== null) actions.push(parsed)
+    else throw new Error(`unsupported action reference: ${reference}; expected owner/repo[/path]@<40-char sha>`)
+  }
+  return actions
 }
 
 function stripYamlValue(raw) {
@@ -146,27 +176,17 @@ function runsOnSelfHosted(lines) {
   return false
 }
 
-function jobActions(job) {
-  const actions = []
-  for (const line of job.lines) {
-    const match = /^\s*(?:-\s+)?uses:\s*(.+)$/u.exec(line)
-    if (match === null) continue
-    const reference = stripYamlValue(match[1])
-    const problem = actionReferenceProblem(reference)
-    if (problem !== null) throw new Error(`${job.id}: ${problem}`)
-    const parsed = parseActionReference(reference)
-    if (parsed !== null) actions.push(parsed)
-  }
-  return actions
+function jobActions(job, repoRoot) {
+  return collectActionReferences(job.lines.join('\n'), { repoRoot, visited: new Set() })
 }
 
 /**
  * Collect every action used by a self-hosted workflow job.
  *
- * @param {{workflowDir?: string}} [options] Workflow lookup directory.
+ * @param {{workflowDir?: string, repoRoot?: string}} [options] Workflow lookup and local action root.
  * @returns {Array<{owner: string, repo: string, sha: string, action: string, usedBy: string[]}>} Unique actions.
  */
-export function scanSelfHostedActions({ workflowDir = DEFAULT_WORKFLOW_DIR } = {}) {
+export function scanSelfHostedActions({ workflowDir = DEFAULT_WORKFLOW_DIR, repoRoot = resolve(workflowDir, '../..') } = {}) {
   const byAction = new Map()
   const names = readdirSync(workflowDir)
     .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
@@ -175,7 +195,7 @@ export function scanSelfHostedActions({ workflowDir = DEFAULT_WORKFLOW_DIR } = {
     const text = readFileSync(join(workflowDir, name), 'utf8')
     for (const job of workflowJobs(text)) {
       if (!runsOnSelfHosted(job.lines)) continue
-      for (const action of jobActions(job)) {
+      for (const action of jobActions(job, repoRoot)) {
         const existing = byAction.get(action.action) ?? { ...action, usedBy: [] }
         existing.usedBy.push(`${name}#${job.id}`)
         byAction.set(action.action, existing)
