@@ -121,6 +121,7 @@ export function syntheticGateGraph() {
         retries: 0,
         retryReason: null,
         releaseLane: null,
+        base: 'none',
       },
       {
         id: 'graph-build',
@@ -141,6 +142,7 @@ export function syntheticGateGraph() {
         retries: 0,
         retryReason: null,
         releaseLane: null,
+        base: 'none',
       },
       {
         id: 'graph-test',
@@ -161,6 +163,7 @@ export function syntheticGateGraph() {
         retries: 0,
         retryReason: null,
         releaseLane: 'unit',
+        base: 'none',
       },
     ],
     modes: { quick: ['graph-check', 'graph-build', 'graph-test'] },
@@ -230,6 +233,13 @@ export function graphSelfTestCases() {
       pattern: /reuse must be "never" or "inputs"/u,
       mutate: (graph) => {
         graph.gates[2].reuse = 'sometimes'
+      },
+    },
+    {
+      name: 'unknown base requirement',
+      pattern: /base must be "required", "identity-only", or "none"/u,
+      mutate: (graph) => {
+        graph.gates[2].base = 'sometimes'
       },
     },
     {

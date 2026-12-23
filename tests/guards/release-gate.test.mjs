@@ -40,14 +40,15 @@ test('every blocking lane is recorded with a zero exit code in the current evide
   assert.ok(coverage.lanes.every((lane) => lane.passed))
 })
 
-test('the release workflow runs the gate after the evidence check and before publishing', () => {
+test('the release workflow runs the release aggregate after precheck and before publishing', () => {
   const workflow = read('.github/workflows/release.yml')
-  const evidence = workflow.indexOf('npm run verify:evidence')
-  const gate = workflow.indexOf('npm run verify:release')
+  const precheck = workflow.indexOf('scripts/ci/release-precheck.mjs')
+  const gates = workflow.indexOf('npm run gates -- release')
   const publish = workflow.indexOf('npm publish')
-  assert.ok(evidence >= 0, 'missing verify:evidence')
-  assert.ok(gate > evidence, 'verify:release must follow verify:evidence')
-  assert.ok(publish > gate, 'verify:release must run before npm publish')
+  assert.ok(precheck >= 0, 'missing release precheck')
+  assert.ok(gates > precheck, 'gates release must follow the precheck')
+  assert.ok(publish > gates, 'gates release must run before npm publish')
+  assert.deepEqual([...MODES.release], ['build', 'verify', 'release-verify', 'release-pack-check'])
 })
 
 test('the PR gate runs the static and heavy aggregates from the graph', () => {

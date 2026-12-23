@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATES, MODES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
+import { BASE_EQUALS_HEAD_SKIP_REASON, runGates } from '../../tools/gates/runner.mjs'
 
 /**
  * Guards for the check-system rules owned by docs/checks.md.
@@ -78,15 +81,35 @@ function rule1Problems({ workflows, githubAgents }) {
 }
 
 // Rule 2: one entry point.
-// Known pending for R1: the live violations below must match exactly; fixing or adding one reddens this guard.
+// Remaining violations must match exactly; each names the PR responsible and why it waits.
 const KNOWN_R2_VIOLATIONS = Object.freeze([
-  ".github/workflows/live.yml: calls npm run build directly (gate build, release-build)",
-  ".github/workflows/live.yml: calls npm run test:e2e:live directly (gate live)",
-  ".github/workflows/release.yml: calls npm run build directly (gate build, release-build)",
-  ".github/workflows/release.yml: calls npm run check directly (gate repo-rules-check)",
-  ".github/workflows/release.yml: calls npm run typecheck directly (gate typescript-check)",
-  ".github/workflows/release.yml: calls npm run verify:evidence directly (gate verify)",
+  {
+    owner: 'R1b',
+    reason: 'live is paused; route live.yml through gates live when live is redesigned',
+    problem: ".github/workflows/live.yml: calls npm run build directly (gate build, release-build)",
+  },
+  {
+    owner: 'R1b',
+    reason: 'live is paused; route live.yml through gates live when live is redesigned',
+    problem: ".github/workflows/live.yml: calls npm run test:e2e:live directly (gate live)",
+  },
 ])
+const knownProblems = (entries) => entries.map((entry) => entry.problem)
+
+/** Positive rule 2 assertions: every required entry point runs a gates mode. */
+function entryPointProblems({ ci, nightly, release, prePush }) {
+  const problems = []
+  const expect = (name, text, mode) => {
+    if (!new RegExp(`\\bnpm run gates -- ${mode}\\b`, 'u').test(text)) {
+      problems.push(`${name}: does not run npm run gates -- ${mode}`)
+    }
+  }
+  for (const mode of ['static', 'unit', 'heavy']) expect('.github/workflows/ci.yml', ci, mode)
+  expect('.github/workflows/heavy-nightly.yml', nightly, 'nightly')
+  expect('.github/workflows/release.yml', release, 'release')
+  expect('.githooks/pre-push', prePush, 'quick')
+  return problems
+}
 
 function gateOwnedScripts(gates = GATES) {
   const owners = new Map()
@@ -132,6 +155,8 @@ const KNOWN_R3_VIOLATIONS = Object.freeze([
   "gate mutation: no script name converts to mutation",
   "gate negative: no script name converts to negative",
   "gate release-build: no script name converts to release-build",
+  "gate release-pack-check: no script name converts to release-pack-check",
+  "gate release-verify: no script name converts to release-verify",
   "gate repo-rules-check: no script name converts to repo-rules-check",
   "gate rule-checker-test: no script name converts to rule-checker-test",
   "gate transcripts: no script name converts to transcripts",
@@ -232,55 +257,32 @@ const KNOWN_R4_VIOLATIONS = Object.freeze([
   ".github/workflows/heavy-nightly.yml: inline step label map #1",
   ".github/workflows/heavy-nightly.yml: inline step label map #2",
   ".github/workflows/mutation-nightly.yml: inline step label map #1",
-  "gate browser: missing base requirement",
   "gate browser: missing cleanupBudgetMs",
-  "gate budget: missing base requirement",
   "gate budget: missing cleanupBudgetMs",
-  "gate build: missing base requirement",
   "gate build: missing cleanupBudgetMs",
-  "gate code-health: missing base requirement",
   "gate code-health: missing cleanupBudgetMs",
-  "gate compose: missing base requirement",
   "gate compose: missing cleanupBudgetMs",
-  "gate coverage-gaps: missing base requirement",
   "gate coverage-gaps: missing cleanupBudgetMs",
-  "gate e2e-bash: missing base requirement",
   "gate e2e-bash: missing cleanupBudgetMs",
-  "gate e2e-floor: missing base requirement",
   "gate e2e-floor: missing cleanupBudgetMs",
-  "gate e2e: missing base requirement",
   "gate e2e: missing cleanupBudgetMs",
-  "gate host-smoke-floor: missing base requirement",
   "gate host-smoke-floor: missing cleanupBudgetMs",
-  "gate host-smoke: missing base requirement",
   "gate host-smoke: missing cleanupBudgetMs",
-  "gate invariant-delta-check: missing base requirement",
   "gate invariant-delta-check: missing cleanupBudgetMs",
-  "gate layered: missing base requirement",
   "gate layered: missing cleanupBudgetMs",
-  "gate live: missing base requirement",
   "gate live: missing cleanupBudgetMs",
-  "gate mutation: missing base requirement",
   "gate mutation: missing cleanupBudgetMs",
-  "gate negative: missing base requirement",
   "gate negative: missing cleanupBudgetMs",
-  "gate release-build: missing base requirement",
   "gate release-build: missing cleanupBudgetMs",
-  "gate repo-rules-check: missing base requirement",
+  "gate release-pack-check: missing cleanupBudgetMs",
+  "gate release-verify: missing cleanupBudgetMs",
   "gate repo-rules-check: missing cleanupBudgetMs",
-  "gate reproduce: missing base requirement",
   "gate reproduce: missing cleanupBudgetMs",
-  "gate rule-checker-test: missing base requirement",
   "gate rule-checker-test: missing cleanupBudgetMs",
-  "gate transcripts: missing base requirement",
   "gate transcripts: missing cleanupBudgetMs",
-  "gate typescript-check: missing base requirement",
   "gate typescript-check: missing cleanupBudgetMs",
-  "gate unit-coverage: missing base requirement",
   "gate unit-coverage: missing cleanupBudgetMs",
-  "gate verify: missing base requirement",
   "gate verify: missing cleanupBudgetMs",
-  "gate visual: missing base requirement",
   "gate visual: missing cleanupBudgetMs",
   "scripts/ci/mutation-nightly.mjs: COLLECT_STEP_LABELS hand-writes workflow step names",
   "scripts/ci/mutation-nightly.mjs: PLAN_STEP_LABELS hand-writes workflow step names",
@@ -321,12 +323,10 @@ function rule4Problems({ gates = GATES, texts, workflows }) {
 // Rule 5: modes compose from base sets.
 // Known pending for R2: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R5_VIOLATIONS = Object.freeze([
-  "gate verify: belongs to no mode",
   "tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets",
-  "tools/gates/runner.mjs: base equal to HEAD is not recorded as a skip",
 ])
 
-function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, graphSource, runnerSource }) {
+function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, graphSource }) {
   const problems = []
   if (!/export const BASE_SETS\b/u.test(graphSource)) {
     problems.push('tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets')
@@ -338,48 +338,40 @@ function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, gr
   for (const id of standalone) {
     if (!scheduled.has(id)) problems.push(`gate ${id}: belongs to no mode`)
   }
-  if (!/identity-only/u.test(`${graphSource}\n${runnerSource}`)) {
-    problems.push('tools/gates/runner.mjs: base equal to HEAD is not recorded as a skip')
-  }
   return [...new Set(problems)].sort()
 }
 
 // Rule 6: release validates, never reruns.
-// Known pending for R1: the live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R6_VIOLATIONS = Object.freeze([
-  ".github/workflows/release.yml: does not run npm run gates -- release",
-  ".github/workflows/release.yml: does not verify required PR checks passed",
-  ".github/workflows/release.yml: does not verify the tag commit is on main",
-  ".github/workflows/release.yml: reruns PR check `npm run check`",
-  ".github/workflows/release.yml: reruns PR check `npm run typecheck`",
-  ".github/workflows/release.yml: reruns PR check `npm test`",
-  "package.json: prepublishOnly allows a local publish",
-])
+// Every R1 rule 6 violation is fixed; any regression reddens this guard.
+const KNOWN_R6_VIOLATIONS = Object.freeze([])
 
-function rule6Problems({ releaseWorkflow, scripts }) {
-  const problems = []
-  if (!/is-ancestor|merge-base|branch --contains/u.test(releaseWorkflow)) {
-    problems.push('.github/workflows/release.yml: does not verify the tag commit is on main')
-  }
-  if (!/check-runs|required checks|require-checks|require-jobs/u.test(releaseWorkflow)) {
-    problems.push('.github/workflows/release.yml: does not verify required PR checks passed')
-  }
-  if (!/require-heavy-nightly\.mjs/u.test(releaseWorkflow)) {
-    problems.push('.github/workflows/release.yml: does not verify Heavy Nightly succeeded')
-  }
-  if (!/\bnpm run gates -- release\b/u.test(releaseWorkflow)) {
-    problems.push('.github/workflows/release.yml: does not run npm run gates -- release')
-  }
-  for (const token of ['npm run typecheck', 'npm test', 'npm run check']) {
-    if (releaseWorkflow.includes(token)) {
-      problems.push(`.github/workflows/release.yml: reruns PR check \`${token}\``)
-    }
-  }
+function rule6PrecheckProblems(releaseWorkflow, precheckSource) {
+  const checks = [
+    [/scripts\/ci\/release-precheck\.mjs/u, releaseWorkflow, 'does not run the release precheck script'],
+    [/is-ancestor|merge-base|branch --contains/u, precheckSource, 'does not verify the tag commit is on main'],
+    [/check-runs|required checks|require-checks|require-jobs/u, precheckSource, 'does not verify required PR checks passed'],
+    [/require-heavy-nightly|requireHeavyNightly/u, precheckSource, 'does not verify Heavy Nightly succeeded'],
+    [/\bnpm run gates -- release\b/u, releaseWorkflow, 'does not run npm run gates -- release'],
+  ]
+  return checks
+    .filter(([pattern, text]) => !pattern.test(text))
+    .map(([, , message]) => `.github/workflows/release.yml: ${message}`)
+}
+
+function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishGuardSource = '' }) {
+  const reruns = ['npm run typecheck', 'npm test', 'npm run check']
+    .filter((token) => releaseWorkflow.includes(token))
+    .map((token) => `.github/workflows/release.yml: reruns PR check \`${token}\``)
   const prepublish = String(scripts.prepublishOnly ?? '')
-  if (!/GITHUB_ACTIONS|release workflow/u.test(prepublish)) {
-    problems.push('package.json: prepublishOnly allows a local publish')
-  }
-  return [...new Set(problems)].sort()
+  const guard = `${prepublish}\n${publishGuardSource}`
+  const localPublish = /publish-guard\.mjs/u.test(prepublish) && /GITHUB_ACTIONS|release workflow/u.test(guard)
+    ? []
+    : ['package.json: prepublishOnly allows a local publish']
+  return [...new Set([
+    ...rule6PrecheckProblems(releaseWorkflow, precheckSource),
+    ...reruns,
+    ...localPublish,
+  ])].sort()
 }
 
 // Rule 7: processes and locks belong to the runner.
@@ -708,6 +700,8 @@ function liveInputs() {
     gates: GATES,
     graphSource: read('tools/gates/graph.mjs'),
     runnerSource: read('tools/gates/runner.mjs'),
+    precheckSource: read('scripts/ci/release-precheck.mjs'),
+    publishGuardSource: read('scripts/release/publish-guard.mjs'),
     graphValidationSource: read('tools/gates/graph-validation.mjs'),
     browserSource: read('scripts/evidence/browser-panel.mjs'),
     timeoutTestSource: read('tests/guards/gate-timeout.test.mjs'),
@@ -727,9 +721,25 @@ test('rule 1: CI step names and docs use lane only for release evidence (known p
   }).some((problem) => problem.includes('Run quick lane')))
 })
 
-test('rule 2: workflows do not call scripts owned by a gate directly (known pending: R1)', () => {
+test('rule 2: workflows do not call scripts owned by a gate directly (entry points use gates)', () => {
   const input = liveInputs()
-  assert.deepEqual(rule2Problems({ workflows: input.workflows, gates: input.gates }), KNOWN_R2_VIOLATIONS)
+  assert.deepEqual(rule2Problems({ workflows: input.workflows, gates: input.gates }), knownProblems(KNOWN_R2_VIOLATIONS))
+  for (const entry of KNOWN_R2_VIOLATIONS) {
+    assert.match(entry.owner, /^R\d+[a-z]?$/u, `${entry.problem} needs an owning R stage`)
+    assert.ok(entry.reason.trim() !== '', `${entry.problem} needs a reason`)
+  }
+  assert.deepEqual(entryPointProblems({
+    ci: read('.github/workflows/ci.yml'),
+    nightly: read('.github/workflows/heavy-nightly.yml'),
+    release: read('.github/workflows/release.yml'),
+    prePush: read('.githooks/pre-push'),
+  }), [])
+  assert.ok(entryPointProblems({
+    ci: '',
+    nightly: '',
+    release: '',
+    prePush: '',
+  }).some((problem) => problem.includes('does not run npm run gates -- static')))
   assert.ok(rule2Problems({
     workflows: [{ path: 'fixture.yml', text: '        run: npm run test:coverage\n' }],
     gates: input.gates,
@@ -762,20 +772,79 @@ test('rule 5: modes compose from base sets and cover every gate (known pending: 
     modes: MODES,
     standalone: STANDALONE_GATES,
     graphSource: input.graphSource,
-    runnerSource: input.runnerSource,
   }), KNOWN_R5_VIOLATIONS)
   assert.ok(rule5Problems({
     gates: [{ id: 'loose' }],
     modes: { quick: [] },
     standalone: [],
     graphSource: 'export const BASE_SETS = {}',
-    runnerSource: 'identity-only',
   }).some((problem) => problem.includes('gate loose: belongs to no mode')))
 })
 
-test('rule 6: release validates before publishing and forbids local publish (known pending: R1)', () => {
+test('rule 5: a base-required gate records a real skip when base equals HEAD', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'checks-rules-base-skip-'))
+  try {
+    writeFileSync(join(repo, 'README.md'), '# fixture\n')
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo })
+    execFileSync('git', ['add', 'README.md'], { cwd: repo })
+    execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd: repo })
+    const marker = join(repo, 'ran.txt')
+    const gates = [
+      {
+        id: 'needs-base',
+        label: 'needs-base',
+        command: process.execPath,
+        args: ['-e', "require('node:fs').writeFileSync(process.env.MARKER, 'ran')"],
+        env: { MARKER: marker },
+        needs: [],
+        after: [],
+        resource: null,
+        exclusive: false,
+        reach: [],
+        inputs: [],
+        reuse: 'never',
+        shards: 0,
+        allowFailure: false,
+        testGate: false,
+        retries: 0,
+        retryReason: null,
+        releaseLane: null,
+        base: 'required',
+        prepare: null,
+        timeoutMs: null,
+      },
+    ]
+    const result = await runGates({
+      graph: { gates, modes: { quick: ['needs-base'] }, resources: { host: 1 }, releaseLanes: [] },
+      mode: 'quick',
+      cwd: repo,
+      base: 'HEAD',
+      log: () => {},
+    })
+    const entry = result.ledger.gates[0]
+    assert.equal(entry.state, 'skipped')
+    assert.equal(entry.skipReason, BASE_EQUALS_HEAD_SKIP_REASON)
+    assert.match(entry.skipReason, /no change scope \(base equals HEAD\)/u)
+    assert.deepEqual(result.ledger.summary.skipped, ['needs-base'])
+    assert.deepEqual(result.ledger.summary.passed, [])
+    assert.equal(result.ledger.summary.verdict, 'passed')
+    assert.equal(existsSync(marker), false, 'a skipped gate must not execute its command')
+    assert.equal(result.exitCode, 0)
+    const saved = JSON.parse(readFileSync(result.ledgerPath, 'utf8'))
+    assert.equal(saved.gates[0].state, 'skipped')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('rule 6: release validates before publishing and forbids local publish', () => {
   const input = liveInputs()
-  assert.deepEqual(rule6Problems({ releaseWorkflow: read('.github/workflows/release.yml'), scripts: input.scripts }), KNOWN_R6_VIOLATIONS)
+  assert.deepEqual(rule6Problems({
+    releaseWorkflow: read('.github/workflows/release.yml'),
+    scripts: input.scripts,
+    precheckSource: input.precheckSource,
+    publishGuardSource: input.publishGuardSource,
+  }), knownProblems(KNOWN_R6_VIOLATIONS))
   const problems = rule6Problems({ releaseWorkflow: 'run: npm run typecheck\n', scripts: { prepublishOnly: 'npm run typecheck' } })
   assert.ok(problems.some((problem) => problem.includes('tag commit is on main')))
   assert.ok(problems.some((problem) => problem.includes('local publish')))

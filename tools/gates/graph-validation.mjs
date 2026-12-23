@@ -70,6 +70,7 @@ function gateProblems(gate, index, ctx) {
     ...gateReleaseLaneProblem(gate, label, ctx),
     ...gatePrepareProblem(gate, label),
     ...gateHostRoleProblem(gate, label),
+    ...gateBaseProblem(gate, label),
     ...gateTimeoutProblem(gate, label),
   ]
 }
@@ -216,6 +217,15 @@ function gateHostRoleProblem(gate, label) {
     problems.push(`${label} hostRole ${gate.hostRole} must be exported as DSH_HOST_ROLE in env`)
   }
   return problems
+}
+
+/** The allowed base requirement values (docs/checks.md rule 4). */
+const GATE_BASES = Object.freeze(['required', 'identity-only', 'none'])
+
+/** The `base` requirement problem, when the gate omits or misspells it. */
+function gateBaseProblem(gate, label) {
+  if (GATE_BASES.includes(gate.base)) return []
+  return [`${label} base must be "required", "identity-only", or "none"`]
 }
 
 /** The `timeoutMs` problem, when a gate declares an invalid bound. */

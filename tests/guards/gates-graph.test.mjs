@@ -65,8 +65,9 @@ const REQUIRED_FIELDS = [
   'releaseLane',
   'hostRole',
   'timeoutMs',
+  'base',
 ]
-const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'heavy', 'nightly']
+const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
 const RECORD_EXTRAS = ['visual', 'host-smoke-floor', 'e2e-floor', 'negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']
 
@@ -135,6 +136,7 @@ function assertGateScalarFlags(gate) {
   assert.equal(typeof gate.testGate, 'boolean')
   assert.ok(gate.releaseLane === null || RELEASE_LANES.includes(gate.releaseLane))
   assert.ok(gate.timeoutMs === null || (Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0), `${gate.id} timeoutMs must be null or a positive integer`)
+  assert.ok(['required', 'identity-only', 'none'].includes(gate.base), `${gate.id} base must be required, identity-only, or none`)
 }
 
 /**
@@ -417,7 +419,7 @@ test('every gate command is an existing npm script', () => {
   assert.equal(packageJson.scripts.gates, 'node tools/gates/cli.mjs')
 })
 
-test('MODES declares the seven aggregates and follows the mutation switch', () => {
+test('MODES declares the eight aggregates and follows the mutation switch', () => {
   assert.deepEqual(Object.keys(MODES).sort(), [...MODE_NAMES].sort())
   assert.deepEqual(MODES, buildModes(MUTATION_GATES_ENABLED), 'MODES is the committed switch build')
   const known = new Set(GATES.map((gate) => gate.id))
@@ -447,6 +449,8 @@ test('MODES declares the seven aggregates and follows the mutation switch', () =
   )
   assert.deepEqual(MODES.static, ['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check'])
   assert.deepEqual(MODES.unit, ['unit-coverage'])
+  assert.deepEqual(MODES.release, ['build', 'verify', 'release-verify', 'release-pack-check'])
+  assert.ok(MODES.release.includes('verify'), 'verify belongs to the release aggregate')
   assert.ok(!MODES.heavy.includes('typescript-check'), 'typescript-check belongs to the static lane, not heavy')
   assert.ok(MODES.heavy.includes('layered'))
   assert.ok(!MODES.quick.includes('build'), 'quick stays the local inner loop')
@@ -614,7 +618,7 @@ test('RESOURCES starts host and live at one, and release lanes cover every block
 
 test('fail-fast defaults on for CI aggregates and off for quick', () => {
   assert.equal(defaultFailFast('quick'), false)
-  for (const mode of ['pr', 'record', 'static', 'unit', 'heavy', 'nightly']) assert.equal(defaultFailFast(mode), true)
+  for (const mode of ['pr', 'record', 'static', 'unit', 'heavy', 'nightly', 'release']) assert.equal(defaultFailFast(mode), true)
 })
 
 test('the layered gate merges the coverage lanes instead of rerunning them', () => {
@@ -622,6 +626,17 @@ test('the layered gate merges the coverage lanes instead of rerunning them', () 
   // Without this flag the command rebuilds `lib/` and reruns the unit and
   // browser lanes, which is exactly what a record run just reused.
   assert.equal(layered.env.DSH_COVERAGE_MERGE_ONLY, '1')
+})
+
+test('base-required gates are the change-range gates and every gate declares base', () => {
+  const required = GATES.filter((gate) => gate.base === 'required').map((gate) => gate.id).sort()
+  assert.deepEqual(required, ['code-health', 'coverage-gaps', 'invariant-delta-check', 'mutation'])
+  for (const gate of GATES) assert.ok(['required', 'identity-only', 'none'].includes(gate.base), `${gate.id} has an invalid base`)
+  const releaseMode = MODES.release
+  assert.deepEqual(releaseMode, ['build', 'verify', 'release-verify', 'release-pack-check'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'release-verify').needs, ['verify'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'release-pack-check').needs, ['build', 'release-verify'])
+  assert.ok(!MODES.record.includes('verify'), 'verify still waits for the evidence-only commit')
 })
 
 test('the plan-named scheduling shape survives: budget alone, live on its own resource, outputs at the end', () => {
@@ -653,6 +668,7 @@ test('the graph counterexamples stay wired into check:self-test through the shar
     'exclusive gate marked reusable',
     'input glob escaping the repository',
     'unknown reuse policy',
+    'unknown base requirement',
     'non-positive gate timeout',
     'introduced complexity makes the local code-health gate red',
     'missing measured coverage degrades the local code-health gate to a warning',

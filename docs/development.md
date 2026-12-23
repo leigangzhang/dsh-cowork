@@ -86,6 +86,8 @@ npm run test:host-smoke    # 临时 DSH profile 启动检查，需要 dsh
 npm run test:e2e           # keyless E2E，需要 dsh
 ```
 
+单个 gate 的本地入口是 `npm run gates -- run <gate>`，由 runner 负责机器锁、超时并写 ledger；本地发布被 `prepublishOnly` 拒绝，只能由 release workflow 发布。
+
 `test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 需要 `DEEPSEEK_API_KEY` 等提供方配置；它写入 `release.json` 的 `live` 段，是 `evidence-compose` 的 `REQUIRED_LANES` 与 `verify:release` 的 blocking lane，不是仅观测 lane。
 
 ## GitHub Actions 与 CI
@@ -100,7 +102,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `unit-coverage` 与 `visual`，`Run nightly lane` 前用 `heavy-visual-baselines.mjs` 准备 baselines；不含 `coverage-gaps`）和 host 矩阵 |
 | [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | Mutation Nightly | `schedule`、`workflow_dispatch` | 每晚分片跑完整变异测试 |
 | [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
-| [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag | 校验证据与 Heavy Nightly 后发布 npm 包 |
+| [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag；`workflow_dispatch`（`dry_run` 默认 true） | 前置校验 tag 提交在 main、必需检查与 Heavy Nightly 成功，跑 `gates release` 后发布或演练 |
 
 `ci.yml` 的 PR job 都检出同一个合并提交 `refs/pull/N/merge`：`HEAD^1` 是 base，`HEAD^2` 是 PR head；PR job 不检出或修改 PR 分支本身。
 `live.yml` 使用独立 CI 账号，余额即硬上限；`Run the live evaluation` step 通过 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1）限制用量，并发固定 1；超限以非 0 退出并在日志与 job summary 写 `hit the live budget: N requests / M tokens`，余额不足提示请为 CI 账号充值。
@@ -139,7 +141,7 @@ node scripts/dev/heavy-runner-action-cache.mjs --cache-dir "$ACTIONS_RUNNER_ACTI
 ```
 
 - 本地证据选择见 [检查命令](#检查命令)、[testing.md](testing.md) 与 [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md)。
-- 核对设置：workflow 与命令看 [.github/workflows/](../.github/workflows/ci.yml)、[tools/workflow.json](../tools/workflow.json)、[tools/gates/graph.mjs](../tools/gates/graph.mjs)；跳过与聚合看 [classify-change.mjs](../scripts/ci/classify-change.mjs)、[require-jobs.mjs](../scripts/ci/require-jobs.mjs) 及其 guard；heavy 看 [.github/workflows/ci.yml](../.github/workflows/ci.yml)、[heavy-run.md](heavy-run.md)、[heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)；发布看 [release.yml](../.github/workflows/release.yml)、[require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs)；GitHub 远端 Rules 页面只要求 `Require all checks to pass`，合并方式为 merge commit。
+- 核对设置：workflow 与命令看 [.github/workflows/](../.github/workflows/ci.yml)、[tools/workflow.json](../tools/workflow.json)、[tools/gates/graph.mjs](../tools/gates/graph.mjs)；跳过与聚合看 [classify-change.mjs](../scripts/ci/classify-change.mjs)、[require-jobs.mjs](../scripts/ci/require-jobs.mjs) 及其 guard；heavy 看 [.github/workflows/ci.yml](../.github/workflows/ci.yml)、[heavy-run.md](heavy-run.md)、[heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)；发布看 [release.yml](../.github/workflows/release.yml)、[release-precheck.mjs](../scripts/ci/release-precheck.mjs)、[require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs)；GitHub 远端 Rules 页面只要求 `Require all checks to pass`，合并方式为 merge commit。
 
 ## 本地 git 钩子（可选）
 

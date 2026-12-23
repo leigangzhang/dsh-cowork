@@ -1,9 +1,21 @@
+# Publish the plugin from a v* tag only after validating existing evidence.
+# Release validates the tag commit (on main, required check success, Heavy
+# Nightly success), runs only the release gates, and never reruns PR checks.
+# workflow_dispatch dry_run defaults to true: dry-run runs the prechecks and
+# `gates release` without publishing. Repository secret: none beyond the
+# job's own token; GH_TOKEN is github.token for the read-only GitHub queries.
 name: Publish plugin
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run release prechecks and release gates without publishing
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -12,12 +24,13 @@ permissions:
 
 jobs:
   publish:
+    name: Publish plugin
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Freshness binds the release evidence to a recorded ancestor, so the
-          # job needs the history between the tag and that commit.
+          # Freshness binds the release evidence to a recorded ancestor, and the
+          # precheck needs main history between the tag and origin/main.
           fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,43 +39,27 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-        env:
-          DSH_COWORK_SOURCEMAP: '0'
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test
-
-      - name: Check repository conventions
-        run: npm run check
-
-      - name: Verify release evidence
-        run: npm run verify:evidence
-
-      - name: Verify the release gate
-        run: npm run verify:release
-
-      # A release head must carry a successful Heavy Nightly run on the tag
-      # commit. `actions: read` is the only token scope the query needs; the
-      # step never checks out PR code or writes a status.
-      - name: Require a passing Heavy Nightly on the release head
+      # Validate the release head before spending time on install or gates:
+      # tag commit on main, the required check success, and a passing Heavy
+      # Nightly on that commit. The script owns all three checks.
+      - name: Precheck the release head
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_SHA: ${{ github.sha }}
-        run: node scripts/ci/require-heavy-nightly.mjs
+        run: node scripts/ci/release-precheck.mjs
 
-      - name: Check publish artifact
-        run: npm run pack:check
+      - name: Install dependencies
+        run: npm ci
 
+      - name: Run release gates
+        run: npm run gates -- release
+
+      # Publishing is only for tag pushes (or an explicit workflow_dispatch with
+      # dry_run=false). The default dry-run validates everything above but skips
+      # every publish, provenance, tarball, and GitHub Release step.
       - name: Verify tag matches package version
+        if: github.event_name == 'push' || inputs.dry_run == false
         run: |
           TAG="${{ github.ref_name }}"
           VERSION="v$(node -p "require('./package.json').version")"
@@ -72,12 +69,15 @@ jobs:
           fi
 
       - name: Pack release tarball
+        if: github.event_name == 'push' || inputs.dry_run == false
         run: npm pack --ignore-scripts
 
       - name: Publish to npm
+        if: github.event_name == 'push' || inputs.dry_run == false
         run: npm publish --access public --provenance --ignore-scripts
 
       - name: Attach tarball to GitHub Release
+        if: github.event_name == 'push' || inputs.dry_run == false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

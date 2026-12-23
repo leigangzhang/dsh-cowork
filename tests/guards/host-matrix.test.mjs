@@ -357,6 +357,7 @@ function runnerGate(id, spec = {}) {
     retries: 0,
     retryReason: null,
     releaseLane: null,
+    base: 'none',
     prepare: null,
     hostRole: null,
     ...spec,

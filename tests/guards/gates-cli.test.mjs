@@ -69,6 +69,7 @@ function gate(id, spec = {}) {
     retries: 0,
     retryReason: null,
     releaseLane: null,
+    base: 'none',
     ...spec,
   }
 }
@@ -114,6 +115,17 @@ test('parseGatesArgs defaults and options', () => {
   assert.equal(parseGatesArgs(['record', '--no-fail-fast']).failFast, false)
   assert.equal(parseGatesArgs(['record', '--no-reuse']).reuse, false)
   assert.equal(parseGatesArgs(['record']).reuse, undefined)
+  assert.deepEqual(parseGatesArgs(['run', 'repo-rules-check']), {
+    command: 'run-gate',
+    gate: 'repo-rules-check',
+    base: 'HEAD',
+    failFast: true,
+    max: undefined,
+    skip: [],
+    dryRun: false,
+    commandsFile: undefined,
+    reuse: undefined,
+  })
   assert.deepEqual(parseGatesArgs(['report', '--since', 'HEAD']), { command: 'report', since: 'HEAD' })
   assert.equal(parseGatesArgs(['heavy', '--commands-file', '/tmp/heavy-commands.jsonl']).commandsFile, '/tmp/heavy-commands.jsonl')
   assert.equal(parseGatesArgs(['--help']).command, 'help')
@@ -132,6 +144,10 @@ test('parseGatesArgs rejects malformed invocations', () => {
   assert.throws(() => parseGatesArgs(['report', '--since', 'HEAD', '--commands-file', 'x']), /report does not take --commands-file/u)
   assert.throws(() => parseGatesArgs(['record', '--affected']), /record always runs the whole graph/u)
   assert.throws(() => parseGatesArgs(['quick', '--unknown']), /Unknown option/u)
+  assert.throws(() => parseGatesArgs(['run']), /run takes exactly one gate id/u)
+  assert.throws(() => parseGatesArgs(['run', 'a', 'b']), /run takes exactly one gate id/u)
+  assert.throws(() => parseGatesArgs(['run', 'a', '--affected']), /run does not take --affected/u)
+  assert.throws(() => parseGatesArgs(['run', 'a', '--skip', 'a']), /run does not take --skip/u)
 })
 
 test('main prints usage for --help and for a usage error', async () => {
@@ -151,7 +167,7 @@ test('main rejects an invalid graph and an unknown mode before running anything'
   const unknown = await runCli(['nowhere'])
   assert.equal(unknown.code, 2)
   assert.match(unknown.err, /unknown mode "nowhere"/u)
-  assert.match(unknown.err, /known modes: quick, pr, record, static, unit, heavy, nightly/u)
+  assert.match(unknown.err, /known modes: quick, pr, record, static, unit, release, heavy, nightly/u)
 })
 
 test('--dry-run prints the selected gates and their layers for the real graph', async () => {
@@ -166,6 +182,33 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.ok(!out.includes('compose'), 'record-only gates stay out of pr')
 })
 
+test('gates run <gate> runs only that gate through the runner and writes a ledger', async () => {
+  const isolated = await mkdtemp(join(tmpdir(), 'gates-run-cli-'))
+  try {
+    await writeFile(join(isolated, 'README.md'), '# fixture\n')
+    await exec('git', ['init', '-q', '-b', 'main'], { cwd: isolated })
+    await exec('git', ['add', 'README.md'], { cwd: isolated })
+    await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd: isolated })
+    const graph = graphOf([gate('one'), gate('two')], { quick: ['one', 'two'] })
+    const { code, out } = await runCli(['run', 'two'], { graph, cwd: isolated })
+    assert.equal(code, 0, out)
+    assert.match(out, /START two/u)
+    assert.match(out, /gates run: PASSED/u)
+    const runs = await readdir(join(isolated, '.dsh-cowork/gates'))
+    const ledger = JSON.parse(await readFile(join(isolated, '.dsh-cowork/gates', runs.at(-1)), 'utf8'))
+    assert.equal(ledger.mode, 'run')
+    assert.deepEqual(ledger.gates.map((entry) => [entry.id, entry.state]), [['two', 'passed']])
+    const unknown = await runCli(['run', 'ghost'], { graph, cwd: isolated })
+    assert.equal(unknown.code, 2)
+    assert.match(unknown.err, /unknown gate "ghost"/u)
+    const plan = await runCli(['run', 'two', '--dry-run'], { graph, cwd: isolated })
+    assert.equal(plan.code, 0)
+    assert.match(plan.out, /gates run \(dry run\): 1 selected/u)
+  } finally {
+    await rm(isolated, { recursive: true, force: true })
+  }
+})
+
 test('--dry-run plans the static and unit lanes', async () => {
   const staticPlan = await runCli(['static', '--dry-run'], { cwd: root })
   assert.equal(staticPlan.code, 0)
@@ -175,6 +218,15 @@ test('--dry-run plans the static and unit lanes', async () => {
   assert.equal(unitPlan.code, 0)
   assert.match(unitPlan.out, new RegExp(`gates unit \\(dry run\\): ${MODES.unit.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(unitPlan.out, /layer 0: unit-coverage/u)
+})
+
+test('--dry-run plans the release aggregate with only release gates', async () => {
+  const releasePlan = await runCli(['release', '--dry-run'], { cwd: root })
+  assert.equal(releasePlan.code, 0)
+  assert.match(releasePlan.out, new RegExp(`gates release \\(dry run\\): ${MODES.release.length} selected, 0 not-selected, 0 skipped`, 'u'))
+  assert.match(releasePlan.out, /layer 0: build, verify/u)
+  assert.match(releasePlan.out, /release-verify/u)
+  assert.match(releasePlan.out, /release-pack-check/u)
 })
 
 test('--dry-run follows the mutation switch for pr, record, heavy, and nightly', async () => {
