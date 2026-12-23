@@ -217,9 +217,10 @@ jobs:
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     # $LOCAL_REPO is a persistent host clone that only carries its own refs
     # (KI-88), so clone it without checkout, fetch the merge SHA from origin with
-    # an extraheader auth value (keeping the token out of the remote URL and
-    # logged output), clear the workspace first so stale host files cannot leak
-    # in, and detach at FETCH_HEAD to test exactly that commit.
+    # a 0600 temporary git config so the token stays out of the remote URL,
+    # logged output, and process arguments, clear the workspace first so stale
+    # host files cannot leak in, and detach at FETCH_HEAD to test exactly that
+    # commit.
     steps:
       - name: Checkout merge commit
         env:
@@ -232,8 +233,14 @@ jobs:
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
-          git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+          config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
+          chmod 600 "$config"
+          trap 'rm -f "$config"' EXIT INT TERM
+          printf '[http]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$config"
+          git -c "include.path=$config" \
             fetch --no-tags "https://github.com/${{ github.repository }}.git" "$MERGE_REF"
+          rm -f "$config"
+          trap - EXIT INT TERM
           git checkout --detach FETCH_HEAD
 
       # Guards against runner drift before install: checks Node against

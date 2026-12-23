@@ -73,12 +73,12 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
           config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
           chmod 600 "$config"
-          trap 'rm -f "$config"' EXIT
+          trap 'rm -f "$config"' EXIT INT TERM
           printf '[http]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$config"
           git -c "include.path=$config" \
             fetch --no-tags "https://github.com/${{ github.repository }}.git" "$GITHUB_SHA"
           rm -f "$config"
-          trap - EXIT
+          trap - EXIT INT TERM
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git update-ref refs/remotes/origin/main FETCH_HEAD

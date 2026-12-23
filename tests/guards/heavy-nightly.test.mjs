@@ -101,7 +101,8 @@ test('heavy nightly keeps its inline checkout as the first bootstrap step', () =
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
     assert.match(checkout, /config="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/git-auth\.XXXXXX"\)"/)
     assert.match(checkout, /chmod 600 "\$config"/)
-    assert.match(checkout, /trap 'rm -f "\$config"' EXIT/)
+    assert.match(checkout, /trap 'rm -f "\$config"' EXIT INT TERM/)
+    assert.match(checkout, /trap - EXIT INT TERM/)
     assert.match(checkout, /printf '\[http\]\\n\\textraheader = AUTHORIZATION: basic %s\\n' "\$auth" > "\$config"/)
     assert.match(checkout, /git -c "include\.path=\$config" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$GITHUB_SHA"/)
     assert.match(checkout, /rm -f "\$config"/)
@@ -486,16 +487,22 @@ test('the heavy nightly issue and summary fallbacks open an issue and write a su
   }
 })
 
-test('a gh failure while reporting the heavy nightly issue fails the step with its detail', async () => {
+test('a gh failure in the inline fallback fails the reporting step with its detail', async () => {
   const fixture = await fakeGhFixture()
+  const workspace = join(fixture.tmp, 'workspace-gh-fail')
+  await mkdir(workspace)
   try {
     const result = runStep(workflow, 'Prepare nightly issue', fixture, {
       FAKE_GH_FAIL: 'issue create',
+      LOCAL_REPO: '',
       JOB_STATUS: 'failure',
       STEP_OUTCOMES: stepOutcomes({ install: { outcome: 'failure' } }),
-    })
+    }, workspace)
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /gh issue failed: boom/u)
+    assert.match(result.stdout, /bootstrap fallback/u)
+    assert.match(result.stderr, /boom/u)
+    const calls = await readFile(fixture.log, 'utf8')
+    assert.match(calls, /issue create --title heavy-nightly: main is red/u)
   } finally {
     await fixture.cleanup()
   }
