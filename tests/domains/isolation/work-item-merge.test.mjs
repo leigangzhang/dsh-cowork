@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import '../../support/ts-hook.mjs'
+import { installMergeBarrier, mergeLockRecord, settleOrWait, signalingMergeLockHost } from '../../support/merge-lock-fixtures.mjs'
 
 /**
  * The work-item tool surface (M10.2b): `cowork_work_item_create` and
@@ -934,11 +935,6 @@ test('a dirty legacy thread clone is refused without merging or changing the ind
 
 // --- the cross-process merge lock (R5, v0.6/T2) --------------------------------
 
-/** The pid record of the merge lock: `merge.lock` plus the primitive's `.lock`. */
-function mergeLockRecord(repo) {
-  return join(repo, '.dsh-cowork', 'merge.lock.lock')
-}
-
 /** The two-child harness that runs one merge per OS process. */
 const MERGE_CHILD = fileURLToPath(new URL('../../support/merge-child.mjs', import.meta.url))
 
@@ -1044,17 +1040,9 @@ function track(promise) {
   return state
 }
 
-/** Wait a fixed time; used only to prove that a merge has NOT progressed. */
-function pause(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 test('two real processes merging one work item at the same time run one at a time', async (t) => {
   const { repo, base, clone } = await seedMergeableProject(t)
-  // The first merge parks in this hook while it writes its commit, so the two
-  // processes are demonstrably inside the merge at the same time without a lock.
-  writeFileSync(join(repo, '.git', 'hooks', 'pre-merge-commit'), '#!/bin/sh\nsleep 0.4\n')
-  chmodSync(join(repo, '.git', 'hooks', 'pre-merge-commit'), 0o755)
+  installMergeBarrier(repo)
 
   const first = spawnMergeChild(t, repo)
   const second = spawnMergeChild(t, repo)
@@ -1078,13 +1066,13 @@ test('the in-process serializeMerge queue is gone; merges serialize on the cross
 
 test('a merge waits for another process holding the merge lock and starts after its state is written', async (t) => {
   const { repo, base, clone } = await seedMergeableProject(t)
-  const { deps } = toolDeps()
+  const { host, entered } = signalingMergeLockHost()
+  const { deps } = toolDeps({ extra: { mergeLockHost: host } })
   const tools = registerToolSet(deps)
   const holder = await spawnLockHolder(t, repo)
 
   const merge = track(tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo)))
-  await pause(400)
-
+  assert.equal(await settleOrWait(merge, entered), 'waiting', 'the merge enters the lock wait before releasing the holder')
   assert.equal(merge.settled, false, 'the merge waits while another process holds the lock')
   assert.equal(gitSync(repo, ['rev-parse', 'HEAD']), base, 'the repository is untouched while waiting')
   assert.equal(readFileSync(mergeLockRecord(repo), 'utf8'), `${holder.pid}\n`)
@@ -1178,12 +1166,13 @@ test('an incomplete lock record is never taken over and is reported without a ho
 test('the merge-target precondition is checked inside the merge lock', async (t) => {
   const { repo } = await seedMergeableProject(t)
   const mainBefore = gitSync(repo, ['rev-parse', 'main'])
-  const { deps } = toolDeps()
+  const { host, entered } = signalingMergeLockHost()
+  const { deps } = toolDeps({ extra: { mergeLockHost: host } })
   const tools = registerToolSet(deps)
   const holder = await spawnLockHolder(t, repo)
 
   const merge = track(tools.merge.execute({ workItemId: 'wi-1' }, toolExec('session-master', repo)))
-  await pause(200)
+  assert.equal(await settleOrWait(merge, entered), 'waiting', 'the merge enters the lock wait before the branch changes')
   assert.equal(merge.settled, false)
   // While the merge waits, the repository leaves main.
   gitSync(repo, ['checkout', '-q', '-b', 'feature'])

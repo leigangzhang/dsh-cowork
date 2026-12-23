@@ -26,6 +26,7 @@ import {
 } from '../domains/isolation/checkout.js'
 import type { CheckoutStatus, GitRunner } from '../domains/isolation/checkout.js'
 import { withHostMergeLock } from '../platform/plan-merge-lock.js'
+import type { MergeLockHost } from '../domains/isolation/merge-lock.js'
 import {
   applyThreadStatus,
   describeError,
@@ -104,8 +105,9 @@ async function withMergeLockOrBusy<T>(
   repoPath: string,
   waitMs: number,
   operation: () => Promise<T>,
+  host?: MergeLockHost,
 ): Promise<T | ToolFailure> {
-  const outcome = await withHostMergeLock(repoPath, waitMs, operation)
+  const outcome = await withHostMergeLock(repoPath, waitMs, operation, host)
   if (outcome.ok) return outcome.value
   return mergeBusyFailure(repoPath, outcome.lockPath, waitMs, outcome.holderPid)
 }
@@ -247,6 +249,8 @@ export interface WorkItemToolDeps extends CoworkToolDeps {
 /** What `registerCheckoutTools` needs beyond the shared bag. */
 export interface CheckoutToolDeps extends CoworkToolDeps {
   runGit?: GitRunner
+  /** Test seam for the merge-lock host; production keeps the installed file lock. */
+  mergeLockHost?: MergeLockHost
 }
 
 /**
@@ -744,7 +748,7 @@ export function registerCheckoutTools(ctx: unknown, deps: CheckoutToolDeps): Arr
           return workItemId !== null
             ? mergeWorkItem({ opened, deps, gitDeps, workItemId, message })
             : mergeLegacyThread({ opened, deps, gitDeps, threadId: threadId as string, message })
-        })
+        }, deps.mergeLockHost)
         return toJson(await notifyMergeConflict(opened, result))
       } catch (error) {
         return toJson(mapError(error))
