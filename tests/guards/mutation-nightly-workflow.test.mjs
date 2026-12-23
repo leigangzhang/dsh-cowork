@@ -259,6 +259,33 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 }
 
+test('plan or shard failures reach the mutation-nightly issue', () => {
+  function assertMutationIssue(source) {
+    const collect = jobBlock(source, 'collect')
+    assert.match(collect, /- name: Compose the nightly summary\n        id: summary\n        if: always\(\)/u)
+    assert.ok(collect.includes('fail "plan job: $PLAN_RESULT"'), 'plan failure must enter the issue failure list')
+    assert.ok(collect.includes('while IFS= read -r line; do fail "$line"; done < "$RUNNER_TEMP/shard-failures.txt"'), 'shard failure reasons must enter the issue failure list')
+    assert.match(collect, /- name: Open, update, or close the mutation-nightly issue\n        if: always\(\)/u)
+    assert.ok(collect.includes('if [ -s "$RUNNER_TEMP/nightly-failures.txt" ]; then'), 'the issue step must act on the failure marker')
+  }
+  assertMutationIssue(workflow)
+  assert.throws(
+    () => assertMutationIssue(workflow.replace('          [ "$PLAN_RESULT" = "success" ] || fail "plan job: $PLAN_RESULT"\n', '')),
+    /plan failure/u,
+    'dropping the plan failure must turn the guard red',
+  )
+  assert.throws(
+    () => assertMutationIssue(workflow.replace('            while IFS= read -r line; do fail "$line"; done < "$RUNNER_TEMP/shard-failures.txt"\n', '')),
+    /shard failure reasons/u,
+    'dropping the shard failure reasons must turn the guard red',
+  )
+  assert.throws(
+    () => assertMutationIssue(workflow.replace('      - name: Open, update, or close the mutation-nightly issue\n        if: always()\n', '      - name: Open, update, or close the mutation-nightly issue\n        if: success()\n')),
+    /if: always/u,
+    'an issue step that skips on failure must turn the guard red',
+  )
+})
+
 test('only collect writes the baseline branch, and it reports before failing', () => {
   for (const other of ['heavy-nightly.yml', 'ci.yml', 'release.yml', 'live.yml']) {
     assert.ok(!read(`.github/workflows/${other}`).includes('baseline/mutation'), `${other} must not write the baseline branch`)

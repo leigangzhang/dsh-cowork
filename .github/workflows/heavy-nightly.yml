@@ -47,6 +47,7 @@ jobs:
     # because the nightly aggregate resolves `--base origin/main`.
     steps:
       - name: Checkout main
+        id: checkout
         env:
           SOURCE_TOKEN: ${{ github.token }}
         run: |
@@ -65,9 +66,11 @@ jobs:
           git update-ref refs/remotes/origin/main FETCH_HEAD
 
       - name: Verify the runner Node version
+        id: node_version
         run: test "$(node --version)" = "v$(cat .node-version)"
 
       - name: Configure npm cache
+        id: npm_cache
         run: |
           cache_dir="$HOME/.cache/dsh-cowork/npm"
           cache_limit_kb=2097152
@@ -80,18 +83,22 @@ jobs:
           echo "npm_config_cache=$cache_dir" >> "$GITHUB_ENV"
 
       - name: Install dependencies
+        id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Install Chromium
+        id: chromium
         run: npx playwright install chromium
 
       - name: Configure git defaults for temporary test repositories
+        id: git_defaults
         run: git config --global init.defaultBranch main
 
       # `MODES.heavy` merges the CI unit lane instead of rerunning it. A nightly
       # has no CI run to download, so it produces `coverage/unit.lcov` here and
       # `DSH_COVERAGE_MERGE_ONLY` keeps `layered` a merge rather than a rerun.
       - name: Run unit coverage for the layered merge
+        id: unit_coverage
         env:
           DSH_JOB_SUMMARY_EXTERNAL: "1"
         run: npm run test:coverage
@@ -114,20 +121,34 @@ jobs:
           DSH_BIN_FLOOR: /Users/ray/bin/dsh
         run: npm run gates -- nightly --base origin/main
 
-      - name: Open or update the heavy-nightly issue
-        if: steps.heavy.outcome == 'failure'
+      # Every key step has an id so the reporter can name the failing step from
+      # the `steps` context; this step runs on success too and closes the issue
+      # after recovery. The fallback covers a checkout failure that prevented
+      # the repository helper from existing in the workspace.
+      - name: Report the nightly issue
+        id: report_issue
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           set -euo pipefail
-          # The label is repository state, not workflow state: create or update
-          # it here so a fresh repository cannot fail the failure path itself.
-          gh label create heavy-nightly --force --description 'Nightly heavy aggregate failed on main' >/dev/null
+          script="scripts/ci/nightly-issue.mjs"
+          if [ ! -f "$script" ] && [ -n "${LOCAL_REPO:-}" ] && [ -f "$LOCAL_REPO/scripts/ci/nightly-issue.mjs" ]; then
+            script="$LOCAL_REPO/scripts/ci/nightly-issue.mjs"
+          fi
+          if [ -f "$script" ]; then
+            node "$script" --label heavy-nightly --title 'heavy-nightly: main is red'
+            exit 0
+          fi
+          echo "::error::scripts/ci/nightly-issue.mjs is unavailable because checkout failed; reporting with gh directly"
+          gh label create heavy-nightly --force --description 'Nightly heavy failed on main' >/dev/null 2>&1 || true
           existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          body="$(printf 'Nightly `gates nightly` failed on `main`.\n\nCommit: %s\nRun: %s\n' "$HEAD_SHA" "$RUN_URL")"
+          body="$(printf 'Nightly `gates nightly` failed on `main`.\n\nCommit: %s\nRun: %s\nJob status: %s\n\nFailed step(s):\n- Checkout main (failure)\n' "$HEAD_SHA" "$RUN_URL" "$JOB_STATUS")"
           if [ -n "$existing" ]; then
             echo "updating heavy-nightly issue #$existing"
             gh issue comment "$existing" --body "$body"
@@ -136,24 +157,12 @@ jobs:
             gh issue create --title 'heavy-nightly: main is red' --body "$body" --label heavy-nightly
           fi
 
-      - name: Close the heavy-nightly issue after recovery
-        if: steps.heavy.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - name: Fail the job when any nightly step failed
+        id: fail_job
+        if: always()
         run: |
-          set -euo pipefail
-          existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
-          if [ -z "$existing" ]; then
-            echo "no open heavy-nightly issue"
+          if [ "${{ job.status }}" = "success" ] && [ "${{ steps.heavy.outcome }}" = "success" ]; then
             exit 0
           fi
-          gh issue comment "$existing" --body "$(printf 'Nightly `gates nightly` passed again on `main`.\n\nRun: %s\nClosing; the next failure opens a new issue so an open issue always means main is red.' "$RUN_URL")"
-          gh issue close "$existing" --reason completed
-
-      - name: Fail the job when the nightly aggregate failed
-        if: steps.heavy.outcome == 'failure'
-        run: |
-          echo "::error::the nightly heavy aggregate failed on main; see the heavy-nightly issue and the run log"
+          echo "::error::the nightly heavy workflow failed on main; see the heavy-nightly issue and the run log"
           exit 1

@@ -15,20 +15,21 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Removes and re-adds one label on every open non-draft PR after main advances. | `ci.yml` job `base-recheck` |
-| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies outgoing PR paths and decides the heavy scope outputs. | `ci.yml` job `scope` |
+| [ci/base-recheck.mjs](ci/base-recheck.mjs) | Re-adds the recheck label on open non-draft PRs after main advances. | `ci.yml` job `base-recheck` |
+| [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies PR paths and decides the heavy scope outputs. | `ci.yml` job `scope` |
 | [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
 | [ci/fallow-health.mjs](ci/fallow-health.mjs) | Concise `fallow:health` log plus full Markdown report in `GITHUB_STEP_SUMMARY`. | `npm run fallow:health` |
 | [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `unit` (code-health step) |
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
 | [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |
 | [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI scripts. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
-| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy command table and same-merge-commit unit coverage reuse identity. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs), [heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs), and guard tests |
-| [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Verifies the runner Node version, sets npm cache, git default branch, and command ledger. | `ci.yml` job `heavy` |
-| [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses the same-run unit coverage by merge-commit identity or asks for the local unit lane. | `ci.yml` job `heavy` |
+| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy command and unit-coverage reuse table. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs), [heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs), and guard tests |
+| [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Verifies runner Node, sets npm cache, git default branch, and command ledger. | `ci.yml` job `heavy` |
+| [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses same-run unit coverage by merge-commit identity or requests local unit lane. | `ci.yml` job `heavy` |
 | [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors the machine-local visual baselines into the heavy checkout. | `ci.yml` job `heavy` |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
 | [ci/job-summary.mjs](ci/job-summary.mjs) | Shared job-summary format and 1 MiB writer. | imported by CI scripts |
+| [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue reporter. | `heavy-nightly.yml` |
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes the head-bound `heavy-result.json` artifact. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
 | [ci/require-heavy-nightly.mjs](ci/require-heavy-nightly.mjs) | Requires a successful Heavy Nightly run on the release head. | `release.yml` job `publish` |
