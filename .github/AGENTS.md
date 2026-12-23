@@ -16,6 +16,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 
 ## Rules
 
+- **Check-system rules live in [docs/checks.md](../docs/checks.md).**
 - **Frequency decides the file.** A new job joins its frequency's file.
 - **Shape jobs by cost.** Repeat setup inline over the npm cache; no composite actions. A cheap check sharing the install joins its job. Results go to job summary/PR description, not PR comments.
 - **One required check.** `pr-gate` (`Require all checks to pass`) needs every blocking job under `!cancelled()`. A needed job must succeed or be skipped only when `scope` declared it not required; anything else fails. Rename ruleset and display name together.

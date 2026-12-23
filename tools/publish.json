@@ -31,6 +31,10 @@
       "reason": "hand-written issue templates for bug and task reports; reporter forms, not published documentation"
     },
     {
+      "pattern": "docs/checks.md",
+      "reason": "owner of the check-system rules: gate, mode, job, and lane terms; naming, definitions, composition, release, process, module, and evidence rules; contributor rule guide, not user-facing guidance"
+    },
+    {
       "pattern": "tests/acceptance.md",
       "reason": "verification-contract rules beside the invariant, environment, and evidence files they govern; contributor reference, not user-facing guidance"
     },
