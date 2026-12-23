@@ -37,7 +37,7 @@ import { parseArgs } from 'node:util'
 import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
 import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
 import { faultById } from '../../tests/e2e/support/faults.mjs'
-import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, startDshHost } from './dsh-host-session.mjs'
+import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
 import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
 import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
@@ -1242,6 +1242,10 @@ async function main() {
   let host = null
   let artifact = null
   let runDir = null
+  const uninstall = installSignalCleanup(async () => {
+    if (host !== null) await host.stop()
+    if (model !== null) await model.close()
+  })
 
   try {
     model = hasLive ? liveModelStub() : await startScriptedModel()
@@ -1285,6 +1289,7 @@ async function main() {
       if (outcome.timedOut) break
     }
   } finally {
+    uninstall()
     if (host !== null) await host.stop()
     if (model !== null) await model.close()
     if (values.keep) console.log(`kept run root ${runRoot}`)

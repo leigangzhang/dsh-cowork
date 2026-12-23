@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { startDshHost } from './dsh-host-session.mjs'
+import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
 import {
   clientCoverageFromEntries,
   clientCoverageLcov,
@@ -434,14 +434,47 @@ async function loadChromium() {
   return { chromium: playwright.chromium, reason: null }
 }
 
-async function closeLane({ browser, host, planHost }) {
-  if (browser !== undefined) await browser.close().catch(() => {})
-  if (host !== undefined) await host.stop()
-  if (planHost !== undefined) await planHost.stop()
-}
-
 function errorText(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Own every resource one lane start creates so a setup failure still closes
+ * the browser and stops each started host process group.
+ *
+ * @param {string} laneRoot Temporary directory owned by the lane.
+ * @returns {{laneRoot: string, model?: object, host?: object, planHost?: object, browser?: object, dispose: () => Promise<void>}} Tracked resources.
+ */
+export function createLaneResources(laneRoot) {
+  const resources = { laneRoot, disposed: null }
+  resources.dispose = () => {
+    if (resources.disposed === null) resources.disposed = disposeLaneResources(resources)
+    return resources.disposed
+  }
+  return resources
+}
+
+async function closeResource(label, close, errors) {
+  try {
+    await close()
+  } catch (error) {
+    errors.push(`${label}: ${errorText(error)}`)
+  }
+}
+
+async function disposeLaneResources(resources) {
+  const errors = []
+  const tasks = []
+  if (resources.browser !== undefined) tasks.push(closeResource('browser', () => resources.browser.close(), errors))
+  if (resources.host !== undefined) tasks.push(closeResource('host', () => resources.host.stop(), errors))
+  if (resources.planHost !== undefined) tasks.push(closeResource('plan host', () => resources.planHost.stop(), errors))
+  if (resources.model !== undefined) tasks.push(closeResource('model', () => resources.model.close(), errors))
+  await Promise.all(tasks)
+  rmSync(resources.laneRoot, { recursive: true, force: true })
+  if (errors.length > 0) {
+    for (const error of errors) console.error(`WARN browser-panel cleanup: ${error}`)
+    process.exitCode = 1
+  }
 }
 
 async function reportLaneFailure({ page, error, pageErrors, consoleMessages, network, coverage, host, planHost }) {
@@ -552,10 +585,13 @@ function scriptedEntries(model) {
 }
 
 /** Start the scripted model, temporary hosts, and Chromium pages. */
-async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, planRepo, planEmptyRepo, state, withPlan }) {
-  const model = await startScriptedModel()
+async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, planRepo, planEmptyRepo, state, withPlan, resources, deps = {} }) {
+  const startHost = deps.startHost ?? startDshHost
+  const startModel = deps.startModel ?? startScriptedModel
+  const model = await startModel()
   model.setHandler(({ prompt }) => text(`收到：${prompt}`))
-  const host = await startDshHost({
+  resources.model = model
+  const host = await startHost({
     patchRepoPath: primaryRepo,
     cwd: primaryRepo,
     profileName: 'cowork-browser',
@@ -563,11 +599,12 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
     env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
     patchOptions: { extraEntries: scriptedEntries(model) },
   })
+  resources.host = host
   const fixtures = await prepareFixtures(host, primaryRepo, secondaryRepo, emptyRepo)
   let planHost
   let planFixtures
   if (withPlan) {
-    planHost = await startDshHost({
+    planHost = await startHost({
       patchRepoPath: planRepo,
       cwd: planRepo,
       profileName: 'cowork-browser-plan',
@@ -575,9 +612,11 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
       env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
       patchOptions: { superAgent: true, extraEntries: scriptedEntries(model) },
     })
+    resources.planHost = planHost
     planFixtures = await preparePlanFixtures(planHost, planRepo, planEmptyRepo)
   }
   const browser = await chromium.launch({ headless: !HEADFUL })
+  resources.browser = browser
   const page = await openBrowserPage(browser, host, state)
   // A blank Session renders no conversation views (and no view tabs); the
   // lane starts the primary Session once so the work-item tab has a home.
@@ -780,30 +819,16 @@ function manifestNeedsPlan(manifest) {
   return manifest.scenarios.some((scenario) => scenarioHost(scenario) === 'plan')
 }
 
-async function closeStartedLane(started) {
-  if (started === undefined) return
-  await closeLane({ browser: started.browser, host: started.host, planHost: started.planHost })
-  await started.model.close()
-}
-
-async function disposeLane(started, laneRoot) {
-  await closeStartedLane(started)
-  rmSync(laneRoot, { recursive: true, force: true })
-}
-
-async function fullLane({ chromium, probe, manifest, ledger, options }) {
-  const directories = laneDirectories('cowork-browser-lane-')
+async function fullLane({ chromium, directories, resources, probe, manifest, ledger, options, deps }) {
   const state = emptyState()
   let started
   try {
     const withPlan = manifestNeedsPlan(manifest)
-    started = await startLane({ chromium, ...directories, state, withPlan })
+    started = await startLane({ chromium, ...directories, state, withPlan, resources, deps })
     const outcome = await runFullLane({ ...started, probe, manifest, ledger, state, options })
     await reportFullOutcome({ started, probe, options, outcome, state })
   } catch (error) {
     await handleFullFailure({ started, probe, options, state, error })
-  } finally {
-    await disposeLane(started, directories.laneRoot)
   }
 }
 
@@ -845,13 +870,12 @@ function failedTargetPage(started) {
   return started.page
 }
 
-async function targetedLane({ chromium, probe, manifest, ledger, target, fault, options }) {
-  const directories = laneDirectories('cowork-browser-target-')
+async function targetedLane({ chromium, directories, resources, probe, manifest, ledger, target, fault, options, deps }) {
   const state = emptyState()
   let started
   try {
     const withPlan = needsPlanHost(target)
-    started = await startLane({ chromium, ...directories, state, withPlan })
+    started = await startLane({ chromium, ...directories, state, withPlan, resources, deps })
     const { scenario } = await runTargetedLane({
       page: started.page,
       planPage: started.planPage,
@@ -865,8 +889,6 @@ async function targetedLane({ chromium, probe, manifest, ledger, target, fault, 
     reportTargetedOutcome({ started, probe, options, fault, scenario, state })
   } catch (error) {
     await handleTargetedFailure({ fault, started, error, state, page: failedTargetPage(started) })
-  } finally {
-    await disposeLane(started, directories.laneRoot)
   }
 }
 
@@ -916,13 +938,29 @@ function selectTarget(manifest, options) {
   return scenarioSelection(manifest, options)
 }
 
-async function runBrowserLane({ chromium, probe, manifest, ledger, options }) {
+/**
+ * Run one browser lane under a single owner that closes every resource on
+ * normal exit, failure, and SIGINT/SIGTERM.
+ *
+ * @param {object} input Lane inputs and optional `deps` for failure-path tests.
+ * @returns {Promise<void>}
+ */
+export async function runBrowserLane({ chromium, probe, manifest, ledger, options, deps = {} }) {
   const { fault, target } = selectTarget(manifest, options)
-  if (fault !== undefined || target !== undefined) {
-    await targetedLane({ chromium, probe, manifest, ledger, target, fault, options })
-    return
+  const targeted = fault !== undefined || target !== undefined
+  const directories = laneDirectories(targeted ? 'cowork-browser-target-' : 'cowork-browser-lane-')
+  const resources = createLaneResources(directories.laneRoot)
+  const uninstall = installSignalCleanup(() => resources.dispose())
+  try {
+    if (targeted) {
+      await targetedLane({ chromium, directories, resources, probe, manifest, ledger, target, fault, options, deps })
+    } else {
+      await fullLane({ chromium, directories, resources, probe, manifest, ledger, options, deps })
+    }
+  } finally {
+    uninstall()
+    await resources.dispose()
   }
-  await fullLane({ chromium, probe, manifest, ledger, options })
 }
 
 /** Parse the lane's command-line switches. */

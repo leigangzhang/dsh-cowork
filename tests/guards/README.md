@@ -7,6 +7,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
 | [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
+| [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failure and signal paths close the browser and stop every started host process group. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [ci-workflow.test.mjs](ci-workflow.test.mjs) | The CI workflow owns six jobs, triggers, permissions, the job graph, pinned actions, and the removed old workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | The first-screen client bundle stays under the 4 MiB guard and an oversized synthetic bundle is rejected. |
