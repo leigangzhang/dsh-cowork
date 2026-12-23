@@ -79,15 +79,3 @@ export function workflowStepLabels({ workflow, job, root = REPO_ROOT }) {
   }
   return parseWorkflowStepLabels(source, job)
 }
-
-/**
- * Step labels for one nightly workflow job.
- *
- * @param {string} workflow Workflow file name under `.github/workflows/`.
- * @param {string} job Job id.
- * @param {string} [root] Optional repository root.
- * @returns {Record<string, string>} Labels.
- */
-export function nightlyWorkflowStepLabels(workflow, job, root) {
-  return workflowStepLabels({ workflow, job, root })
-}

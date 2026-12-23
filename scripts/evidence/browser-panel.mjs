@@ -457,7 +457,7 @@ export function createLaneResources(laneRoot) {
 const CLEANUP_POLL_MS = 25
 const BROWSER_KILL_WAIT_MS = 1_000
 const BROWSER_CLOSE_TIMEOUT_MS = 5_000
-const CHROMIUM_NAME = /^(?:chromium|chromium-browser|chrome|google-chrome|chrome-headless-shell|headless_shell)$/u
+const CHROMIUM_NAME = /^(?:chromium|chromium-browser|chrome|google-chrome|chrome-headless-shell|chrome-headless|headless_shell)$/u
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 
 function processAlive(pid) {
@@ -483,24 +483,30 @@ function isPositivePid(value) {
 }
 
 /**
- * The process table as `pid -> command line`, read through `pgrep`.
+ * Read one process identity without logging it.
  *
- * Playwright exposes no public Chromium pid, and `browser.pid` only exists on
- * injected test doubles. The OS process table is the public source; `pgrep`
- * is used instead of `/proc` so macOS and Linux behave the same, and the
- * command line is never logged. Returns an empty map when `pgrep` is absent.
+ * Linux exposes the full command line in `/proc/<pid>/cmdline` and the
+ * (possibly 15-character-truncated) comm in `/proc/<pid>/comm`; macOS has no
+ * `/proc`, so it falls back to `pgrep -l -f`, which prints the command line on
+ * that platform. On Linux a pgrep fallback only yields the truncated comm, so
+ * the name matcher accepts the truncated headless-shell comm as well.
  */
-function processTable() {
-  const result = spawnSync('pgrep', ['-l', '-f', '.'], { encoding: 'utf8' })
-  if (result.error !== undefined || result.status !== 0) return new Map()
-  const table = new Map()
-  for (const line of String(result.stdout ?? '').split('\n')) {
-    const separator = line.indexOf(' ')
-    if (separator <= 0) continue
-    const pid = Number(line.slice(0, separator))
-    if (isPositivePid(pid)) table.set(pid, line.slice(separator + 1))
+function processIdentityOf(pid) {
+  try {
+    const comm = readFileSync(`/proc/${String(pid)}/comm`, 'utf8').trim()
+    const commandLine = readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8')
+      .split('\0')
+      .filter((part) => part !== '')
+      .join(' ')
+    return { comm, commandLine }
+  } catch {
+    // macOS has no /proc; fall through to pgrep.
   }
-  return table
+  const result = spawnSync('pgrep', ['-l', '-f', '.'], { encoding: 'utf8' })
+  if (result.error !== undefined || result.status !== 0) return { comm: '', commandLine: '' }
+  const prefix = `${String(pid)} `
+  const line = String(result.stdout ?? '').split('\n').find((entry) => entry.startsWith(prefix))
+  return line === undefined ? { comm: '', commandLine: '' } : { comm: '', commandLine: line.slice(prefix.length) }
 }
 
 function childPidsOf(parentPid) {
@@ -516,8 +522,9 @@ function executableNameOf(commandLine) {
   return token.replace(/^['"]|['"]$/gu, '').split(/[\\/]/u).pop()?.toLowerCase() ?? ''
 }
 
-function isChromiumCommandLine(commandLine) {
-  return CHROMIUM_NAME.test(executableNameOf(commandLine))
+function isChromiumIdentity({ comm, commandLine }) {
+  const name = comm.toLowerCase()
+  return CHROMIUM_NAME.test(name) || CHROMIUM_NAME.test(executableNameOf(commandLine))
 }
 
 function directBrowserPid(browser) {
@@ -529,14 +536,14 @@ function directBrowserPid(browser) {
 }
 
 /** Find the Chromium process launched by this lane as a descendant of this process. */
-function discoverChromiumPid(table = processTable()) {
+function discoverChromiumPid() {
   const queue = childPidsOf(process.pid)
   const seen = new Set()
   while (queue.length > 0) {
     const pid = queue.shift()
     if (seen.has(pid)) continue
     seen.add(pid)
-    if (isChromiumCommandLine(table.get(pid) ?? '')) return pid
+    if (isChromiumProcess(pid)) return pid
     queue.push(...childPidsOf(pid))
   }
   return null
@@ -548,8 +555,8 @@ function browserProcessPid(browser) {
 }
 
 /** Whether `pid` belongs to a Chromium process; reads the OS process table, never logs it. */
-function isChromiumProcess(pid, table = processTable()) {
-  return isChromiumCommandLine(table.get(pid) ?? '')
+function isChromiumProcess(pid) {
+  return isChromiumIdentity(processIdentityOf(pid))
 }
 
 /** Signal a Chromium pid and its group; null when a signal unexpectedly fails. */

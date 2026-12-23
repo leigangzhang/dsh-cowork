@@ -93,6 +93,9 @@ function ghApi({ path, token, env }) {
  * @returns {{state: string, ok: boolean, path: string}} Observed state.
  */
 export function requireRequiredCheck({ repository, sha, token, env = process.env }) {
+  // GitHub returns the newest check runs first. A truncated page can only omit
+  // older runs: a missing success on this page is reported as `missing` and
+  // fails closed, and a newer non-success is never overridden by an older page.
   const path = `repos/${repository}/commits/${sha}/check-runs?check_name=${encodeURIComponent(REQUIRED_CHECK)}&per_page=20`
   const response = ghApi({ path, token, env })
   const state = requiredCheckState(response, sha)
@@ -152,6 +155,8 @@ export function mainPushCiState(response, sha) {
  * @returns {{state: string, ok: boolean, path: string}} Observed state.
  */
 export function requireMainPushCi({ repository, releaseSha, token, env = process.env }) {
+  // Runs are newest first as well; a truncated older page cannot supply a
+  // passing state that is absent from this page, so a missing page fails closed.
   const path = `repos/${repository}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${releaseSha}&per_page=20`
   const response = ghApi({ path, token, env })
   const state = mainPushCiState(response, releaseSha)
