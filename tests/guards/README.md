@@ -71,6 +71,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [source-budget.test.mjs](source-budget.test.mjs) | Source files stay under the read-size ceilings. |
 | [standing-links.test.mjs](standing-links.test.mjs) | Standing documents link only the plan index and state current behavior. |
 | [tool-schema-budget.test.mjs](tool-schema-budget.test.mjs) | The tool-schema budget accepts the surface and rejects one more tool. |
+| [test-git-init.test.mjs](test-git-init.test.mjs) | Test repositories initialize explicit main instead of relying on machine git config. |
 | [transcripts.test.mjs](transcripts.test.mjs) | Transcript snapshots are structurally valid and decision-bound. |
 | [typecheck-policy.test.mjs](typecheck-policy.test.mjs) | Both TypeScript configs keep the noUnused flags. |
 | [ui-style.test.mjs](ui-style.test.mjs) | Style-module scope and raw-color rules reject violations. |

@@ -47,7 +47,7 @@ function gitSync(cwd, args) {
 /** A real temporary repository whose one commit is checked out on `main`. */
 function initGitProject(t) {
   const repo = makeRepo(t)
-  gitSync(repo, ['init', '-q'])
+  gitSync(repo, ['init', '-q', '-b', 'main'])
   gitSync(repo, ['config', 'user.email', 'cowork-test@example.invalid'])
   gitSync(repo, ['config', 'user.name', 'Cowork Test'])
   writeFileSync(join(repo, '.gitignore'), '.dsh-cowork/\n')

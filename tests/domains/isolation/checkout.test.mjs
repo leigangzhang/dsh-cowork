@@ -964,7 +964,7 @@ function gitSync(cwd, args) {
 /** A real repository checked out on `main`; the legacy merge targets main. */
 function initLegacyProject(t) {
   const repo = makeRepo(t)
-  gitSync(repo, ['init', '-q'])
+  gitSync(repo, ['init', '-q', '-b', 'main'])
   gitSync(repo, ['config', 'user.email', 'cowork-test@example.invalid'])
   gitSync(repo, ['config', 'user.name', 'Cowork Test'])
   writeFileSync(join(repo, '.gitignore'), '.dsh-cowork/\n')

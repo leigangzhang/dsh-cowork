@@ -185,6 +185,7 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 - 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（仓库变量 `HEAVY_REPO_PATH`，dispatch 输入 `repo_path` 可覆盖）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 从本机 stage 复制进工作区；`LOCAL_REPO` 为空时 plan 明确报错。
 - plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook 并校验 sha256；peer 铺树或 plan 送达失败时用带 `heavy` 标签的 mac-mini 单机跑全部分片。
 - shards：checkout 当晚 sha、`npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`；每个分片在 `GIT_CONFIG_GLOBAL=/dev/null` 下运行，把失败首行 `FAIL test:mutation` 和 runner 写进 `meta-<n>.json`，并保留 `shard-<n>.log`（计划缺失时也写 meta）。
+- 测试仓库分支：测试与测试支持代码建仓必须显式 `git init -q -b main`，不能依赖 runner 的全局 `init.defaultBranch`。根因是 macbook 的 PATH 先解析到 `/usr/local/bin/git` 2.33.0，它不读 Apple 系统级 gitconfig 的 `init.defaultBranch=main`，`git init -q` 建出 `master` 使 `tests/domains/isolation/checkout.test.mjs` 的 `checkout/main-required` 用例失败；`-b` 需要 git ≥ 2.28（两台机器最旧 2.33.0）。分片保留 `GIT_CONFIG_GLOBAL=/dev/null` 隔离个人 hook/签名配置，因此测试必须自带分支名；guard 禁止测试代码出现不带 `-b`/`--initial-branch` 的 `git init`。
 - collect（`if: always()`）：同步缓存、取回 macbook 的账本、用 `mutation:cache -- report` 汇总每个分片的 runner、exit、账本状态和缺失原因、`merge` 并判下限、用运行前快照核对漂移、推孤立分支 `baseline/mutation`、开关 `mutation-nightly` 工单。
 - 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。macbook 离线本身不判红，分片会退回 mac-mini 独自跑完。
 

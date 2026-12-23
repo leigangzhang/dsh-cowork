@@ -350,7 +350,7 @@ const prFixture = {
 async function createPublisherFixture(project) {
   const repo = join(project, 'repo')
   mkdirSync(repo, { recursive: true })
-  git(repo, ['init', '-q'])
+  git(repo, ['init', '-q', '-b', 'main'])
   git(repo, ['config', 'user.name', 'test'])
   git(repo, ['config', 'user.email', 'test@example.com'])
   writeFileSync(join(repo, 'base.txt'), 'base\n')
@@ -607,7 +607,7 @@ test('heavy reuses a unit ledger from a clone whose object abbreviation differs,
     const unitRepo = join(project, 'unit-repo')
     const heavyRepo = join(project, 'heavy-repo')
     mkdirSync(unitRepo)
-    git(unitRepo, ['init', '-q'])
+    git(unitRepo, ['init', '-q', '-b', 'main'])
     git(unitRepo, ['config', 'user.email', 'fixture@example.invalid'])
     git(unitRepo, ['config', 'user.name', 'Fixture'])
     writeFileSync(join(unitRepo, 'tracked.txt'), 'base\n')

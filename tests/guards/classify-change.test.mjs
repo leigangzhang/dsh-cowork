@@ -118,7 +118,7 @@ test('scope decisions keep every skip counterexample blocked', () => {
 test('classifier reads the changed paths from git and writes the Actions output', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-classify-'))
   try {
-    git(repo, ['init', '-q'])
+    git(repo, ['init', '-q', '-b', 'main'])
     git(repo, ['config', 'user.name', 'test'])
     git(repo, ['config', 'user.email', 'test@example.com'])
     git(repo, ['config', 'gc.auto', '0'])
@@ -270,7 +270,7 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
   const repo = await mkdtemp(join(tmpdir(), 'cowork-classify-summary-'))
   const script = fileURLToPath(new URL('../../scripts/ci/classify-change.mjs', import.meta.url))
   try {
-    git(repo, ['init', '-q'])
+    git(repo, ['init', '-q', '-b', 'main'])
     git(repo, ['config', 'user.name', 'test'])
     git(repo, ['config', 'user.email', 'test@example.com'])
     git(repo, ['config', 'gc.auto', '0'])

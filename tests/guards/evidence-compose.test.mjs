@@ -154,7 +154,7 @@ function git(dir, args) {
 /** A committed fixture repository with one synthetic catalog and lane result set. */
 function fixtureRepo({ runId = 'run-fixture' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-compose-'))
-  git(dir, ['init', '-q'])
+  git(dir, ['init', '-q', '-b', 'main'])
   git(dir, ['config', 'user.email', 'compose@example.invalid'])
   git(dir, ['config', 'user.name', 'compose'])
   writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\ncoverage/\n')

@@ -17,7 +17,7 @@ function git(cwd, args) {
 test('change-scope separates committed, staged, unstaged, and untracked paths', () => {
   const repo = mkdtempSync(join(tmpdir(), 'cowork-change-scope-'))
   try {
-    git(repo, ['init', '-q'])
+    git(repo, ['init', '-q', '-b', 'main'])
     git(repo, ['config', 'user.email', 'review@example.invalid'])
     git(repo, ['config', 'user.name', 'Review Test'])
     writeFileSync(join(repo, 'tracked.txt'), 'base\n')
@@ -50,7 +50,7 @@ test('change-scope separates committed, staged, unstaged, and untracked paths', 
 test('change-scope fails closed for an unknown base', () => {
   const repo = mkdtempSync(join(tmpdir(), 'cowork-change-scope-bad-'))
   try {
-    git(repo, ['init', '-q'])
+    git(repo, ['init', '-q', '-b', 'main'])
     git(repo, ['config', 'user.email', 'review@example.invalid'])
     git(repo, ['config', 'user.name', 'Review Test'])
     writeFileSync(join(repo, 'tracked.txt'), 'base\n')

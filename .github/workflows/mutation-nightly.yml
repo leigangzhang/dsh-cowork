@@ -322,9 +322,11 @@ jobs:
       # writes a `complete: false` ledger with exit code 3 when the deadline
       # hits. Exit 0 and 3 both count as the shard doing its job; collect decides
       # from the ledger whether it can merge.
-      # The baseline tests create temporary git repositories; the runner user's
-      # personal global hooks or signing config must not decide their commits,
-      # same isolation the baseline publisher uses.
+      # Baseline tests create temporary repositories with an explicit
+      # `git init -q -b main`; they must not depend on the runner's global git
+      # config. The runner user's personal hooks or signing config must not
+      # decide their commits, same isolation the baseline publisher uses, so
+      # GIT_CONFIG_GLOBAL is cleared for the shard run.
       - name: Run the assigned shard cold
         id: run
         continue-on-error: true

@@ -993,7 +993,7 @@ test('unit coverage logs module blocks locally and in Actions without interleavi
     writeFileSync(join(dir, 'tests', 'client', 'a.test.mjs'), passing)
     writeFileSync(join(dir, 'tests', 'client', 'b.test.mjs'), passing)
     writeFileSync(join(dir, 'tests', 'domains', 'isolation', 'c.test.mjs'), passing)
-    spawnSync('git', ['init', '-q'], { cwd: dir })
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir })
     spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'add', '.'], { cwd: dir })
     spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'base'], { cwd: dir })
     const files = [
