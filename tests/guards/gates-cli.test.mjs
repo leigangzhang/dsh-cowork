@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { main, parseGatesArgs } from '../../tools/gates/cli.mjs'
 import { GRAPH, MODES } from '../../tools/gates/graph.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * The `npm run gates` command line: argument parsing, dry-run plans, ledger
@@ -42,8 +43,7 @@ async function git(args) {
 }
 
 function cleanEnv(extra = {}) {
-  const env = { ...process.env, DSH_HEAVY_LOCK: lockPath, ...extra }
-  if (!Object.hasOwn(extra, 'DSH_HEAVY_LOCK_HELD')) delete env.DSH_HEAVY_LOCK_HELD
+  const env = withoutLaneEnvironment(process.env, { DSH_HEAVY_LOCK: lockPath, ...extra })
   if (!Object.hasOwn(extra, 'GITHUB_STEP_SUMMARY')) delete env.GITHUB_STEP_SUMMARY
   if (!Object.hasOwn(extra, 'GITHUB_ACTIONS')) delete env.GITHUB_ACTIONS
   return env

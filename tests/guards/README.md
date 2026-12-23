@@ -10,7 +10,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close the browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow owns six jobs, triggers, permissions, the graph, pinned actions, and removed old workflows. |
-| [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under the 4 MiB guard and oversized fixtures are rejected. |
+| [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
 | [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
@@ -41,16 +41,17 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helper scripts branch correctly and fail on missing inputs. |
 | [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only, reuses unit coverage by identity, and writes its result artifact. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
-| [host-matrix.test.mjs](host-matrix.test.mjs) | Host version comparison and floor parsing follow prerelease ordering. |
+| [host-matrix.test.mjs](host-matrix.test.mjs) | Host matrix and floor parsing follow prerelease order. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
 | [index-coverage.test.mjs](index-coverage.test.mjs) | The architecture map and index coverage gates go red on their negative controls. |
 | [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
 | [job-summary.test.mjs](job-summary.test.mjs) | The shared job-summary format, truncation, skip, and per-job renderers hold. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite committed evidence. |
-| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id and results land under lanes. |
+| [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
+| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id; results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
-| [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, stops on limits, and names balance failures. |
+| [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, stops on limits, names balance failures. |
 | [live-preflight.test.mjs](live-preflight.test.mjs) | The live lane fails without a provider key or declared model identity. |
 | [live-workflow.test.mjs](live-workflow.test.mjs) | The live workflow runs only on trusted events and requires its secrets. |
 | [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | The v1-to-v2 migration drill prints and writes machine-readable evidence. |

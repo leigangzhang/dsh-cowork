@@ -17,6 +17,7 @@ import {
 } from '../../scripts/evidence/evidence-compose.mjs'
 import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
 import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * The compose contract.
@@ -602,6 +603,7 @@ test('the CLI refuses a run with no lane results and writes nothing', () => {
   const runId = `guard-compose-missing-${String(process.pid)}`
   const result = spawnSync(process.execPath, ['scripts/evidence/evidence-compose.mjs', '--run', runId], {
     cwd: repoRoot,
+    env: withoutLaneEnvironment(process.env),
     encoding: 'utf8',
     timeout: 60_000,
   })
@@ -631,6 +633,7 @@ test('the CLI refuses lanes whose identity disagrees, before packing', () => {
     }
     const result = spawnSync(process.execPath, ['scripts/evidence/evidence-compose.mjs', '--run', runId, '--out', join(directory, 'release.json')], {
       cwd: repoRoot,
+      env: withoutLaneEnvironment(process.env),
       encoding: 'utf8',
       timeout: 60_000,
     })
