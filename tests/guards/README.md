@@ -34,6 +34,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | The nightly runs on main, reports one labeled issue, and keeps its triggers. |
+| [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Heavy-nightly variables and final verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | The heavy runner action archive scan, validation, retry, and check modes hold. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy checkout, prepare, visual baseline, and unit-reuse scripts branch correctly and fail on missing inputs. |
 | [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | The CI heavy job runs same-repo only, uses the helper scripts, reuses unit coverage by identity, and writes only its result artifact. |
@@ -55,8 +56,10 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing creates and advances its orphan branch. |
 | [mutation-cache.test.mjs](mutation-cache.test.mjs) | Mutation cache paths, keys, and result format stay stable. |
 | [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | The mutation nightly is manual/scheduled and pins its machines. |
+| [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, merge, publish, summary, and issues. |
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
 | [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
+| [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly checks, cache, and worktree copy fail on bad inputs. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |

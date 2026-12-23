@@ -1,6 +1,6 @@
 # Scripts index
 
-Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A new script is registered here with its purpose and caller; a library used only by tests counts as called, while test files and files with no caller are not registered. `index-coverage` verifies that referenced scripts appear here and that every path written here exists.
+Scripts invoked by `package.json` scripts, workflows, or other scripts. Register each with its purpose and caller; `index-coverage` verifies referenced paths are listed and every listed path exists.
 
 ## Build and shared entry
 
@@ -18,14 +18,15 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [ci/base-recheck.mjs](ci/base-recheck.mjs) | Re-adds the recheck label on open non-draft PRs after main advances. | `ci.yml` job `base-recheck` |
 | [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies PR paths and decides the heavy scope outputs. | `ci.yml` job `scope` |
 | [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `fallow:audit` entry point. | `npm run fallow:audit` |
-| [ci/fallow-health.mjs](ci/fallow-health.mjs) | Concise `fallow:health` log plus full Markdown report in `GITHUB_STEP_SUMMARY`. | `npm run fallow:health` |
+| [ci/fallow-health.mjs](ci/fallow-health.mjs) | Concise `fallow:health` log and full report in the summary. | `npm run fallow:health` |
 | [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on severity-aware complexity findings. | `ci.yml` job `unit` (code-health step) |
 | [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of the code-health gate. | `npm run fallow:report` |
 | [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for the fallow scripts. | imported by the three fallow scripts |
 | [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI scripts. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
 | [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy command and unit-coverage reuse table. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs), [heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs), and guard tests |
-| [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Verifies runner Node, sets npm cache, git default branch, and command ledger. | `ci.yml` job `heavy` |
-| [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses same-run unit coverage by merge-commit identity or requests local unit lane. | `ci.yml` job `heavy` |
+| [ci/heavy-nightly.mjs](ci/heavy-nightly.mjs) | Heavy Nightly runner commands. | `heavy-nightly.yml` |
+| [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Runner Node check, npm cache, git default, command ledger. | `ci.yml` job `heavy` |
+| [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses same-run unit coverage by identity or requests the unit lane. | `ci.yml` job `heavy` |
 | [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors the machine-local visual baselines into the heavy checkout. | `ci.yml` job `heavy` |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run invariant-delta` |
 | [ci/job-summary.mjs](ci/job-summary.mjs) | Shared job-summary format and 1 MiB writer. | imported by CI scripts |
@@ -33,6 +34,8 @@ Scripts invoked by `package.json` scripts, GitHub workflows, or other scripts. A
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes the head-bound `heavy-result.json` artifact. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
 | [ci/require-heavy-nightly.mjs](ci/require-heavy-nightly.mjs) | Requires a successful Heavy Nightly run on the release head. | `release.yml` job `publish` |
+| [ci/mutation-nightly.mjs](ci/mutation-nightly.mjs) | Mutation Nightly runner commands. | `mutation-nightly.yml` |
+| [ci/nightly-common.mjs](ci/nightly-common.mjs) | Shared Nightly helpers. | imported by both Nightly scripts |
 | [ci/require-jobs.mjs](ci/require-jobs.mjs) | Applies the pr-gate need rule: success, or a skip scope declared. | `ci.yml` job `pr-gate` |
 | [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates a review-verdict marker for the reviewed commit. | imported by [verdict-marker.mjs](review/verdict-marker.mjs) |
 
