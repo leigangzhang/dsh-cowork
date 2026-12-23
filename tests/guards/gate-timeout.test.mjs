@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -652,7 +652,20 @@ async function waitForFileState(path, present, timeoutMs = 5_000) {
 }
 
 function killSpawned(child) {
-  if (child !== undefined && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  if (child === undefined) return
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  for (const pid of [child.pid]) {
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // The spawned process group already exited.
+    }
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // The spawned process already exited.
+    }
+  }
 }
 
 test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async () => {
@@ -708,6 +721,7 @@ const result = await runGates({
   cwd: process.env.REPO,
   base: 'HEAD',
   lockWaitSeconds: 3600,
+  ledgerDir: process.env.LEDGER_DIR,
   env,
   log: (line) => console.error(line),
 })
@@ -716,15 +730,17 @@ process.exitCode = result.exitCode
   const holder = spawn(
     process.execPath,
     [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
-    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore' },
+    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
   )
   let runner
   try {
     assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
+    const ledgerDir = join(dir, 'ledgers')
     runner = spawn(process.execPath, [childScript], {
       cwd: repo,
-      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath, HANDLER_MARKER: handlerMarkerPath }),
+      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath, HANDLER_MARKER: handlerMarkerPath, LEDGER_DIR: ledgerDir }),
       stdio: ['ignore', 'ignore', 'pipe'],
+      detached: true,
     })
     let stderr = ''
     runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
@@ -735,7 +751,13 @@ process.exitCode = result.exitCode
     const runnerExit = await waitChildClose(runner, 5_000)
     const elapsed = Date.now() - started
     assert.equal(runnerExit.code, 1, `expected runner exit 1, got code=${String(runnerExit.code)} signal=${String(runnerExit.signal)}; stderr=${stderr}`)
+    assert.doesNotMatch(stderr, /ReferenceError|LOCK_CANCEL_GRACE_MS/u, `runner crashed while cancelling the lock waiter: ${stderr}`)
     assert.ok(elapsed < 3_000, `runner took ${String(elapsed)}ms to exit while waiting for the lock`)
+    const ledgerNames = existsSync(ledgerDir) ? readdirSync(ledgerDir).filter((name) => name.endsWith('.json')) : []
+    assert.equal(ledgerNames.length, 1, `runner did not write a ledger after cancelling the lock wait: ${ledgerNames.join(', ')}`)
+    const ledger = JSON.parse(readFileSync(join(ledgerDir, ledgerNames[0]), 'utf8'))
+    assert.equal(ledger.gates.find((entry) => entry.id === 'locked').state, 'skipped')
+    assert.equal(ledger.gates.find((entry) => entry.id === 'locked').skipReason, 'signal')
     assert.equal(existsSync(lockPath), true, 'the runner removed the other process lock')
     holder.kill('SIGTERM')
     await waitChildClose(holder, 5_000)

@@ -163,13 +163,13 @@ function applyUsage(tokens, raw) {
 }
 
 /**
- * Whether a buffered response must carry usage before it is forwarded.
+ * Whether a response must carry usage before it is forwarded.
  *
  * Only the Messages generation endpoint is enforced; count_tokens and other
  * endpoints stay pass-through. Before re-enabling live, verify the provider's
  * response shape (重新启用 live 前，要先核实 provider 的响应结构).
  */
-function requiresBufferedUsage(requestUrl) {
+function requiresMessagesUsage(requestUrl) {
   const path = String(requestUrl ?? '').split('?')[0].replace(/\/+$/u, '')
   return /(?:^|\/)messages$/u.test(path)
 }
@@ -413,7 +413,7 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
       await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url })
       return
     }
-    await forwardSse({ upstream, response, state, config, exceed, stop, contentType })
+    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url })
   } finally {
     controllers.delete(controller)
   }
@@ -437,7 +437,7 @@ async function forwardUpstreamError({ upstream, response, state, stop }) {
 async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl }) {
   const text = await upstream.text()
   const usage = parseBufferedUsage(text)
-  if (requiresBufferedUsage(requestUrl) && usage === null) {
+  if (requiresMessagesUsage(requestUrl) && usage === null) {
     const message = stop('usage', 'live provider returned HTTP 200 without parseable token usage; failing closed so an unmetered response cannot pass')
     writeErrorResponse(response, 502, 'invalid_usage', message)
     return
@@ -480,7 +480,7 @@ function tokenTracker({ state, config, exceed, reader, response }) {
 }
 
 /** Forward an SSE response while counting provider-reported token usage. */
-async function forwardSse({ upstream, response, state, config, exceed, stop, contentType }) {
+async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl }) {
   response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
   const reader = upstream.body.getReader()
   const decoder = new TextDecoder()
@@ -501,7 +501,7 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
     tracker.check()
   }
   if (!tracker.isStopped()) {
-    if (!usageSeen) {
+    if (requiresMessagesUsage(requestUrl) && !usageSeen) {
       const message = stop('usage', 'live provider returned an SSE stream without token usage; failing closed so an unmetered response cannot pass')
       response.destroy(new Error(message))
       return

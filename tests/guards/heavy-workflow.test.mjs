@@ -79,7 +79,9 @@ test('heavy checkout is the inline bootstrap before any repository script exists
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
     assert.match(checkout, /config="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/git-auth\.XXXXXX"\)"/)
     assert.match(checkout, /chmod 600 "\$config"/)
-    assert.match(checkout, /trap 'rm -f "\$config"' EXIT INT TERM/)
+    assert.match(checkout, /trap 'rm -f "\$config"' EXIT/)
+    assert.match(checkout, /trap 'rm -f "\$config"; exit 130' INT/)
+    assert.match(checkout, /trap 'rm -f "\$config"; exit 143' TERM/)
     assert.match(checkout, /printf '\[http\]\\n\\textraheader = AUTHORIZATION: basic %s\\n' "\$auth" > "\$config"/)
     assert.match(checkout, /git -c "include\.path=\$config" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$MERGE_REF"/)
     assert.match(checkout, /rm -f "\$config"/)
@@ -93,8 +95,11 @@ test('heavy checkout is the inline bootstrap before any repository script exists
   const checkout = stepBlock(heavy, 'Checkout merge commit')
   const scriptFirst = workflow.replace(checkout, '      - name: Checkout merge commit\n        env:\n          SOURCE_TOKEN: ${{ github.token }}\n        run: node scripts/ci/heavy-prepare.mjs')
   assert.throws(() => assertBootstrap(scriptFirst), 'a script-based first step must turn the guard red')
-  const withoutTrap = workflow.replace("          trap 'rm -f \"$config\"' EXIT INT TERM\n", '')
+  const trapLines = "          trap 'rm -f \"$config\"' EXIT\n          trap 'rm -f \"$config\"; exit 130' INT\n          trap 'rm -f \"$config\"; exit 143' TERM\n"
+  const withoutTrap = workflow.replace(trapLines, '')
   assert.throws(() => assertBootstrap(withoutTrap), /trap/u, 'dropping the cleanup trap must turn the guard red')
+  const withoutExit = workflow.replace("          trap 'rm -f \"$config\"; exit 130' INT\n", "          trap 'rm -f \"$config\"' INT\n")
+  assert.throws(() => assertBootstrap(withoutExit), /exit 130/u, 'dropping exit from the INT trap must turn the guard red')
   const withHeaderArg = workflow.replace('          git checkout --detach FETCH_HEAD\n', '          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch\n          git checkout --detach FETCH_HEAD\n')
   assert.throws(() => assertBootstrap(withHeaderArg), /token must not be passed/u, 'putting the token in git arguments must turn the guard red')
   const heavyCheckout = '      - name: Checkout merge commit\n        env:\n          SOURCE_TOKEN: ${{ github.token }}\n'

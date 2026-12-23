@@ -31,7 +31,7 @@
 | 本机扩展测试 | 同仓库 PR 在 `scope` 判定 `heavy_run=true` 时进入 `[self-hosted, heavy]`；fork 不进入 heavy（见 [heavy-run.md](heavy-run.md)）；每夜另有 Heavy Nightly 在 `main` 上兜底 |
 | 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`verify` gate 跑 `verify:evidence` 校验 freshness；`release-verify` gate 在发布前按 severity 与 lane 判定 |
 | 代码审查 | 独立 review 由审查者在 PR 当前 head 上完成并写在 PR review 评论里；`review-verdict:v2` 标记只是本地记录，不是 CI 输入；维护者负责合并前确认 |
-| 自动发布 | 无；推送与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：校验提交在 main、必需检查与 Heavy Nightly 成功，只跑 `gates release` 后发布。本地 `npm publish` 被 `prepublishOnly` 拒绝；`workflow_dispatch` 的 `dry_run` 默认 true 可演练不发布 |
+| 自动发布 | 无；推送与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：校验提交在 main、来自合并且 PR head 必需检查成功、main push CI 无失败、Heavy Nightly 成功，只跑 `gates release` 后发布。本地 `npm publish` 被 `prepublishOnly` 拒绝；`workflow_dispatch` 的 `dry_run` 默认 true 可演练不发布 |
 
 当前设置以仓库 workflow、脚本和 `main` ruleset 页面为准；本文不把某个提交的 run id 当作长期事实。
 
@@ -171,7 +171,7 @@ flowchart LR
 | `heavy` | 真实宿主、浏览器、分层覆盖率、keyless E2E | 不审查代码 | `heavy-result` artifact、日志 | 不单独 required；通过 `pr-gate` 的 need 判定 |
 | 独立审查 | 审查者按范围复跑针对性检查；不能运行时声明静态审查 | 给出通过或需要修改的结论；实现者不能担任终审 | PR review 评论；可选本地 marker | 否，由维护者核对 |
 | 合并 | 不运行测试 | 维护者核对审查、检查与规则 | merge commit | 是（ruleset 只要求 `pr-gate`） |
-| 发布 | 发布 head 前置校验（main、必需检查、Heavy Nightly）与 `gates release` | 维护者核对发布证据 | `release.json`、release run | tag 触发的 release workflow |
+| 发布 | 发布 head 前置校验（main、合并 PR head 必需检查、main push CI、Heavy Nightly）与 `gates release` | 维护者核对发布证据 | `release.json`、release run | tag 触发的 release workflow |
 
 审查者不需要不加选择地重跑所有 CI 命令，而要按改动范围选择针对性验证。重点是确认测试是否覆盖了 PR 声称的行为、断言是否验证外部结果、`Not run` 是否写明，以及测试结果是否属于当前提交。`review-verdict:v2` 标记只记录审查身份、提交和结论，不记录测试命令；测试行为仍要看 PR 描述、review 内容和运行日志。
 
@@ -303,7 +303,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 
 合并到 `main` 产生一个 merge commit，来源分支自动删除；`push: main` 上的 `base-recheck` 会给其他打开的非草稿 PR 摘挂 `recheck`，使它们测试新的合并提交。合并后没有单独的 `main` 测试 workflow 兜底 PR 之外的变化；Heavy Nightly 负责每夜在 `main` 上验证 nightly 聚合（含 `unit-coverage` 与 `visual`）与宿主矩阵。
 
-合并到 `main` 不等于发布。与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：前置 [release-precheck.mjs](../scripts/ci/release-precheck.mjs) 确认发布 head（tag 指向的提交）在 `main` 上、该提交的必需检查 `Require all checks to pass` 是 success、[require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 检查的最新 Heavy Nightly 成功（`head_sha == RELEASE_SHA`）；任何一项不满足就失败并给出补法。若该提交没有成功的 Heavy Nightly 记录，先在指向该提交的 tag 或分支上 dispatch [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)：`gh workflow run heavy-nightly.yml --ref <tag 或分支>`。`--ref` 只接受分支或 tag 名，不能直接传任意提交 SHA；run 的 `head_sha` 是该 ref 当前指向的提交，workflow 内也按 `github.sha` 检出并记录同一提交。等待该 ref 的 Heavy Nightly 成功后再重跑 release；nightly 未覆盖该提交时不要发版。前置校验通过后只运行 `npm run gates -- release`（`build`、`verify`、`release-verify`、`release-pack-check`），不再重跑 typecheck、单测或 `npm run check`。`workflow_dispatch` 的 `dry_run` 默认 true：照常跑前置校验与 `gates release`，跳过 publish、provenance、打 tarball 与创建 GitHub Release。发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`（`npm run evidence:record` 录制，`verify` 与 `release-verify` 校验）。本地 `npm publish` 被 `prepublishOnly` 拒绝；发布只在 tag 上发生，不随合并发生。
+合并到 `main` 不等于发布。与 `package.json` 版本匹配的 `v*` tag 触发 [release.yml](../.github/workflows/release.yml)：前置 [release-precheck.mjs](../scripts/ci/release-precheck.mjs) 确认发布 head（tag 指向的提交）在 `main` 上、到 `/commits/<sha>/pulls` 找到产生该合并提交的 PR 且其 PR head 上的 `Require all checks to pass` 是 success、该提交在 main 上的 push CI（`base-recheck` 等）没有失败、以及 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 检查的最新 Heavy Nightly 成功（`head_sha == RELEASE_SHA`）；不在 PR 里产生的提交（例如直接 push）一律 fail closed，skipped 不算通过。Heavy Nightly 的前置校验只按 `head_sha == RELEASE_SHA` 匹配，不区分 run 由哪个 ref 触发；这已经足够，因为 heavy-nightly 按 `$GITHUB_SHA` 检出并用 `rev-parse HEAD == $GITHUB_SHA` 断言同一提交，任何 ref 上成功的 run 验证的都是同一个 SHA。任何一项不满足就失败并给出补法。若该提交没有成功的 Heavy Nightly 记录，先在指向该提交的 tag 或分支上 dispatch [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml)：`gh workflow run heavy-nightly.yml --ref <tag 或分支>`。`--ref` 只接受分支或 tag 名，不能直接传任意提交 SHA；run 的 `head_sha` 是该 ref 当前指向的提交，workflow 内也按 `github.sha` 检出并记录同一提交。等待该 ref 的 Heavy Nightly 成功后再重跑 release；nightly 未覆盖该提交时不要发版。前置校验通过后只运行 `npm run gates -- release`（`build`、`verify`、`release-verify`、`release-pack-check`），不再重跑 typecheck、单测或 `npm run check`。`workflow_dispatch` 的 `dry_run` 默认 true：照常跑前置校验与 `gates release`，跳过 publish、provenance、打 tarball 与创建 GitHub Release。发布前需要当前 HEAD 的 `tests/acceptance/evidence/release.json`（`npm run evidence:record` 录制，`verify` 与 `release-verify` 校验）。本地 `npm publish` 被 `prepublishOnly` 拒绝；发布只在 tag 上发生，不随合并发生。
 
 ## 8. 失败后从哪里继续
 

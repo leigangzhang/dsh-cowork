@@ -73,7 +73,9 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
           config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
           chmod 600 "$config"
-          trap 'rm -f "$config"' EXIT INT TERM
+          trap 'rm -f "$config"' EXIT
+          trap 'rm -f "$config"; exit 130' INT
+          trap 'rm -f "$config"; exit 143' TERM
           printf '[http]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$config"
           git -c "include.path=$config" \
             fetch --no-tags "https://github.com/${{ github.repository }}.git" "$GITHUB_SHA"
@@ -165,29 +167,19 @@ jobs:
           script=scripts/ci/heavy-nightly.mjs
           if [ -f "$script" ]; then
             node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
+            exit 0
+          fi
+          echo "::warning::the heavy-nightly helper is missing from the workspace; reporting through the bootstrap fallback"
+          fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
+          [ -n "$fails" ] || exit 0
+          body="$(printf '## heavy-nightly failed on main\n**Result:** ❌ failed — %s step(s) failed, 0 gate(s) failed\n**Failure class:** infrastructure\n\n### Failed steps\n%s' "$(printf '%s\n' "$fails" | wc -l | tr -d ' ')" "$fails")"
+          existing="$(gh issue list --label heavy-nightly --state open --limit 1 --json number --jq '.[0].number // ""')"
+          gh label create heavy-nightly --force --description 'Nightly heavy failed on main'
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --title 'heavy-nightly: main is red' --body "$body"
+            gh issue comment "$existing" --body "$body"
           else
-            echo "::warning::the heavy-nightly helper is missing from the workspace; reporting through the bootstrap fallback"
-            node --input-type=module -e '
-              import { spawnSync } from "node:child_process"
-              const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
-              let steps = {}
-              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failures = Object.entries(steps)
-                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
-                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
-              if (failures.length === 0) process.exit(0)
-              const body = ["## heavy-nightly failed on main", `**Result:** ❌ failed — ${failures.length} step(s) failed, 0 gate(s) failed`, "**Failure class:** infrastructure", "", "### Failed steps", ...failures].join("\n") + "\n"
-              const gh = (args) => {
-                const result = spawnSync("gh", args, { encoding: "utf8", env: process.env })
-                if (result.error) throw result.error
-                if (result.status !== 0) { console.error(result.stderr || `gh ${args[0]} failed`); process.exit(1) }
-                return String(result.stdout || "").trim()
-              }
-              const existing = gh(["issue", "list", "--label", "heavy-nightly", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number // \"\""])
-              gh(["label", "create", "heavy-nightly", "--force", "--description", "Nightly heavy failed on main"])
-              if (existing) { gh(["issue", "edit", existing, "--title", "heavy-nightly: main is red", "--body", body]); gh(["issue", "comment", existing, "--body", body]) }
-              else gh(["issue", "create", "--title", "heavy-nightly: main is red", "--body", body, "--label", "heavy-nightly"])
-            '
+            gh issue create --title 'heavy-nightly: main is red' --body "$body" --label heavy-nightly
           fi
 
       # Always writes the unified summary, including after a failed checkout;
@@ -207,29 +199,21 @@ jobs:
           script=scripts/ci/heavy-nightly.mjs
           if [ -f "$script" ]; then
             node "$script" write-summary
-          else
-            echo "::warning::the heavy-nightly helper is missing from the workspace; writing a degraded summary"
-            SUMMARY_TITLE='Run the heavy nightly checks' node --input-type=module -e '
-              import { appendFileSync } from "node:fs"
-              const labels = { checkout: "Checkout main", runner_vars: "Prepare runner variables", node_version: "Prepare Node version", npm_cache: "Prepare npm cache", install: "Install dependencies", chromium: "Install Chromium", visual_baselines: "Prepare visual baselines", git_defaults: "Prepare git defaults", heavy: "Run nightly lane" }
-              let steps = {}
-              try { steps = JSON.parse(process.env.STEP_OUTCOMES || "{}") } catch {}
-              const failures = Object.entries(steps)
-                .filter(([, step]) => step?.outcome && !["success", "skipped"].includes(step.outcome))
-                .map(([id, step]) => `- ${labels[id] ?? id} (${step.outcome})`)
-              const lines = [
-                `## ${process.env.SUMMARY_TITLE}`,
-                "",
-                "❌ failed — the heavy-nightly helper script was not staged in the workspace",
-                "",
-                `- run: ${process.env.RUN_URL || "unknown"}`,
-                "",
-                "Failed step(s):",
-                ...(failures.length > 0 ? failures : ["- checkout (the run commit was not checked out)"]),
-              ]
-              if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
-            '
+            exit 0
           fi
+          echo "::warning::the heavy-nightly helper is missing from the workspace; writing a degraded summary"
+          fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
+          [ -n "$fails" ] || fails='- checkout (the run commit was not checked out)'
+          {
+            echo "## Run the heavy nightly checks"
+            echo
+            echo "❌ failed — the heavy-nightly helper script was not staged in the workspace"
+            echo
+            echo "- run: ${RUN_URL:-unknown}"
+            echo
+            echo "Failed step(s):"
+            echo "$fails"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The aggregate step tolerates a non-zero exit so the issue and summary
       # still run; this final step makes any failed step fail the job.

@@ -1,6 +1,6 @@
 # Scripts index
 
-Scripts invoked by `package.json` scripts, workflows, or other scripts. Register each with its purpose and caller; `index-coverage` verifies referenced paths are listed and every listed path exists.
+Scripts invoked by `package.json`, workflows, or other scripts. Register with purpose and caller; `index-coverage` verifies listed paths exist and referenced paths are listed.
 
 ## Build and shared entry
 
@@ -34,9 +34,10 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes the head-bound `heavy-result.json` artifact. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes the nightly mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
 | [ci/require-heavy-nightly.mjs](ci/require-heavy-nightly.mjs) | Requires a successful Heavy Nightly run on the release head. | imported by [release-precheck.mjs](ci/release-precheck.mjs) |
-| [ci/release-precheck.mjs](ci/release-precheck.mjs) | Release head precheck: on main, required check, Heavy Nightly. | `release.yml` job `publish` |
+| [ci/release-precheck.mjs](ci/release-precheck.mjs) | Release head checks: main, PR check, push CI, Heavy Nightly. | `release.yml` job `publish` |
 | [ci/mutation-nightly.mjs](ci/mutation-nightly.mjs) | Mutation Nightly runner commands. | `mutation-nightly.yml` |
 | [ci/nightly-common.mjs](ci/nightly-common.mjs) | Shared Nightly helpers. | imported by both Nightly scripts |
+| [ci/workflow-steps.mjs](ci/workflow-steps.mjs) | Step labels from YAML. | Nightly scripts, guards |
 | [ci/require-jobs.mjs](ci/require-jobs.mjs) | Applies the pr-gate need rule: success, or a skip scope declared. | `ci.yml` job `pr-gate` |
 | [ci/review-verdict.mjs](ci/review-verdict.mjs) | Validates a review-verdict marker for the reviewed commit. | imported by [verdict-marker.mjs](review/verdict-marker.mjs) |
 
@@ -45,7 +46,7 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | File | Responsibility | Called by |
 |---|---|---|
 | [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes a stage closeout record from gate ledgers and `session:cost`. | `npm run closeout:record` |
-| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands with a machine-wide lock. | wraps heavy npm scripts (`test:browser`, `test:e2e`, `test:mutation`); gate input in [graph.mjs](../tools/gates/graph.mjs) |
+| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands with a machine-wide lock. | heavy npm scripts; gate input in [graph.mjs](../tools/gates/graph.mjs) |
 | [dev/heavy-runner-action-cache.mjs](dev/heavy-runner-action-cache.mjs) | Prefills/checks the heavy runner's action archive cache. | manual runner maintenance; `--check` |
 | [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs local git hooks in the current worktree. | `npm run hooks:install` |
 | [dev/plugin-profile.sh](dev/plugin-profile.sh) | Manages the local plugin profile: status, install, uninstall, hot | `npm run plugin:status`, `plugin:install`, `plugin:uninstall`, `plugin:hot` |
@@ -100,7 +101,7 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | [orchestration/api-digest.mjs](orchestration/api-digest.mjs) | Prints exported surfaces as a compact digest; exits 3 over `--budget`. | dispatcher sessions and `tests/orchestration/api-digest.test.mjs` |
 | [orchestration/apply-profile.mjs](orchestration/apply-profile.mjs) | Installs the AgentTeams profile entry into a DSH profile patch. | imported by [check-invariants.mjs](../tools/check-invariants.mjs); CLI for profile install |
 | [orchestration/dsh-orch.mjs](orchestration/dsh-orch.mjs) | Drives a running DSH host through its Node inspector. | imported by [event-watch.mjs](orchestration/event-watch.mjs); dispatcher sessions |
-| [orchestration/event-watch.mjs](orchestration/event-watch.mjs) | Watches execution sessions: dedupe state, pid lock, heartbeat, inspector rediscovery; `--status`/`--ack`/`--once --dry-run`. | dispatcher sessions and orchestration tests |
+| [orchestration/event-watch.mjs](orchestration/event-watch.mjs) | Watches execution sessions: dedupe, pid lock, heartbeat, rediscovery; `--status`/`--ack`/`--once --dry-run`. | dispatcher sessions and orchestration tests |
 | [orchestration/watch.sh](orchestration/watch.sh) | Starts event-watch.mjs detached with redirected stdio so prompts stay the only wake channel. | dispatcher sessions |
 | [orchestration/session-stats.mjs](orchestration/session-stats.mjs) | Reports DSH session steps, context pressure, token usage, and cost from `session-pricing.json`. | dispatcher sessions and `tests/orchestration/session-stats.test.mjs` |
 
@@ -111,5 +112,5 @@ Scripts invoked by `package.json` scripts, workflows, or other scripts. Register
 | [release/pack-check.mjs](release/pack-check.mjs) | Validates the publish artifact without writing a tarball. | `npm run pack:check` |
 | [release/publish-guard.mjs](release/publish-guard.mjs) | Refuses local publish outside the release workflow. | `prepublishOnly` |
 | [review/change-scope.mjs](review/change-scope.mjs) | Reports committed, staged, unstaged, and untracked paths. | `npm run change-scope`; imported by gate-artifact, verdict-marker, runner, coverage-gaps |
-| [review/gate-artifact.mjs](review/gate-artifact.mjs) | Binds verification or review to one artifact identity. | `npm run gate-artifact`; heavy job; imported by gate runner, coverage-gaps |
+| [review/gate-artifact.mjs](review/gate-artifact.mjs) | Binds verification or review to one artifact identity. | `npm run gate-artifact`; heavy job; gate runner, coverage-gaps |
 | [review/verdict-marker.mjs](review/verdict-marker.mjs) | Generates the v2 review-verdict marker for a review body. | `npm run review:marker` |

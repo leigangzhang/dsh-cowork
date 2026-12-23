@@ -35,12 +35,31 @@ export function signalingMergeLockHost() {
   }
 }
 
-/** Resolve once the merge entered the lock wait, or "settled" when it skipped it. */
-export function settleOrWait(merge, entered) {
-  return Promise.race([
-    entered.then(() => 'waiting'),
-    merge.promise.then(() => 'settled', () => 'settled'),
-  ])
+const SETTLE_OR_WAIT_TIMEOUT_MS = 30_000
+
+/**
+ * Resolve once the merge entered the lock wait, or "settled" when it skipped it.
+ * A hung merge rejects after a generous bound carrying its state at that moment.
+ */
+export function settleOrWait(merge, entered, timeoutMs = SETTLE_OR_WAIT_TIMEOUT_MS) {
+  return new Promise((resolveWait, rejectWait) => {
+    const timer = setTimeout(() => {
+      rejectWait(new Error(`merge did not enter the lock wait or settle within ${String(timeoutMs)}ms (settled=${String(merge.settled)})`))
+    }, timeoutMs)
+    Promise.race([
+      entered.then(() => 'waiting'),
+      merge.promise.then(() => 'settled', () => 'settled'),
+    ]).then(
+      (value) => {
+        clearTimeout(timer)
+        resolveWait(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        rejectWait(error)
+      },
+    )
+  })
 }
 
 /**

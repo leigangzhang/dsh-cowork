@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -65,6 +65,13 @@ async function waitUntilGone(pid, timeoutMs = 2_000) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 25))
   }
   return false
+}
+
+/** An executable symlink whose basename is a Chromium name. */
+function chromiumBinary(dir) {
+  const path = join(dir, 'chromium')
+  symlinkSync(process.execPath, path)
+  return path
 }
 
 /** Resolve when the child exits, or reject after its bound. */
@@ -167,7 +174,7 @@ test('browser.close failure force-terminates the browser process group and keeps
   const dir = mkdtempSync(join(tmpdir(), 'browser-force-kill-'))
   const warnings = []
   const originalError = console.error
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  const child = spawn(chromiumBinary(dir), ['-e', 'setInterval(() => {}, 1000)'], {
     detached: true,
     stdio: 'ignore',
   })
@@ -213,6 +220,138 @@ test('disposing after a lane failure keeps the non-zero exit code', async () => 
     assert.equal(process.exitCode, 1, 'the lane failure verdict must survive cleanup warnings')
   } finally {
     process.exitCode = previousExitCode
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a non-Chromium pid is never force-killed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-non-chromium-'))
+  const warnings = []
+  const originalError = console.error
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    detached: true,
+    stdio: 'ignore',
+  })
+  child.unref()
+  const pid = child.pid
+  const resources = createLaneResources(dir)
+  resources.browser = {
+    pid,
+    close: async () => { throw new Error('browser close hung') },
+  }
+  const previousExitCode = process.exitCode
+  process.exitCode = 0
+  console.error = (...args) => { warnings.push(args.join(' ')) }
+  try {
+    await resources.dispose()
+    assert.equal(process.exitCode, 1, 'a refused force-kill must fail the lane')
+    assert.equal(existsSync(`/proc/${String(pid)}`) || processAlive(pid), true, 'a non-Chromium process must survive')
+    assert.ok(warnings.some((line) => line.includes('failed to force-terminate the browser process')))
+  } finally {
+    console.error = originalError
+    process.exitCode = previousExitCode
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // The fixture process group already exited.
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+test('force-kill waits for the whole Chromium process group to empty', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-group-kill-'))
+  const childPidFile = join(dir, 'child.pid')
+  const warnings = []
+  const originalError = console.error
+  const script = `import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+writeFileSync(process.env.CHILD_PID_FILE, String(child.pid))
+setInterval(() => {}, 1000)
+`
+  writeFileSync(join(dir, 'runner.mjs'), script)
+  const leader = spawn(chromiumBinary(dir), [join(dir, 'runner.mjs')], {
+    detached: true,
+    stdio: 'ignore',
+    env: { ...process.env, CHILD_PID_FILE: childPidFile },
+  })
+  leader.unref()
+  const deadline = Date.now() + 2_000
+  while (Date.now() < deadline && !existsSync(childPidFile)) {
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+  }
+  const childPid = Number(readFileSync(childPidFile, 'utf8'))
+  const resources = createLaneResources(dir)
+  resources.browser = {
+    pid: leader.pid,
+    close: async () => { throw new Error('browser close hung') },
+  }
+  const previousExitCode = process.exitCode
+  process.exitCode = 0
+  console.error = (...args) => { warnings.push(args.join(' ')) }
+  try {
+    await resources.dispose()
+    assert.equal(process.exitCode, 0, 'killing the whole Chromium group keeps the lane verdict')
+    assert.equal(await waitUntilGone(leader.pid), true, 'the Chromium leader survived')
+    assert.equal(await waitUntilGone(childPid), true, 'a Chromium group child survived when only the leader was checked')
+    assert.ok(warnings.some((line) => line.includes('force-terminated the browser process group')))
+  } finally {
+    console.error = originalError
+    process.exitCode = previousExitCode
+    try {
+      process.kill(-leader.pid, 'SIGKILL')
+    } catch {
+      // The fixture process group already exited.
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a hanging browser.close times out and force-terminates Chromium', { timeout: 15_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-close-timeout-'))
+  const warnings = []
+  const originalError = console.error
+  const child = spawn(chromiumBinary(dir), ['-e', 'setInterval(() => {}, 1000)'], {
+    detached: true,
+    stdio: 'ignore',
+  })
+  child.unref()
+  const pid = child.pid
+  const resources = createLaneResources(dir)
+  resources.browser = {
+    pid,
+    close: () => new Promise(() => {}),
+  }
+  const previousExitCode = process.exitCode
+  process.exitCode = 0
+  console.error = (...args) => { warnings.push(args.join(' ')) }
+  try {
+    const started = Date.now()
+    await resources.dispose()
+    const elapsed = Date.now() - started
+    assert.equal(process.exitCode, 0, 'a successful forced termination after timeout keeps the lane verdict')
+    assert.equal(await waitUntilGone(pid), true, `Chromium fixture ${String(pid)} survived after close timeout`)
+    assert.ok(elapsed >= 4_500, `close timeout fired too early: ${String(elapsed)}ms`)
+    assert.ok(warnings.some((line) => line.includes('browser.close timed out')))
+    assert.ok(warnings.some((line) => line.includes('force-terminated the browser process group')))
+  } finally {
+    console.error = originalError
+    process.exitCode = previousExitCode
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // The fixture process group already exited.
+    }
     rmSync(dir, { recursive: true, force: true })
   }
 })

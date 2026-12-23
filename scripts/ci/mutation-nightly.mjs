@@ -36,6 +36,7 @@ import { dirname, join } from 'node:path'
 import { shardStatuses, renderShardStatus } from '../evidence/mutation-cache.mjs'
 import { mutationGateProblems, readMutationBaseline } from '../evidence/mutation/baseline.mjs'
 import { reportNightly } from './nightly-issue.mjs'
+import { workflowStepLabels } from './workflow-steps.mjs'
 import {
   renderMutationCollectSummary,
   renderMutationPlanSummary,
@@ -63,53 +64,27 @@ const TAIL_MAX_BYTES = 64 * 1024
 const TAIL_LINE_MAX = 2000
 const DEFAULT_SHARDS = 6
 
-const COLLECT_STEP_LABELS = Object.freeze({
-  bootstrap: 'Checkout run scripts',
-  copy: 'Checkout staged worktree',
-  node: 'Prepare Node version',
-  npm_cache: 'Prepare npm cache',
-  install: 'Install dependencies',
-  paths: 'Prepare run paths',
-  sync: 'Prepare post-run peer cache',
-  collect: 'Download shard ledgers',
-  report: 'Prepare shard status',
-  merge: 'Prepare merged ledger',
-  floors: 'Require mutation floors',
-  drift: 'Require cache match',
-  publish: 'Upload mutation baseline',
-  summary: 'Prepare job summary',
-  issue: 'Prepare nightly issue',
-  fail: 'Require nightly success',
+const MUTATION_WORKFLOW = 'mutation-nightly.yml'
+const JOB_STEP_EXCLUSIONS = Object.freeze({
+  plan: new Set(['summarize']),
+  shards: new Set(['summary']),
+  collect: new Set(),
 })
+
+/**
+ * Step id -> display name for one mutation-nightly job, read from the workflow
+ * YAML. `root` lets tests point at a mutated workflow copy.
+ */
+export function mutationStepLabels(job, { root } = {}) {
+  const labels = workflowStepLabels({ workflow: MUTATION_WORKFLOW, job, root })
+  const excluded = JOB_STEP_EXCLUSIONS[job] ?? new Set()
+  return Object.fromEntries(Object.entries(labels).filter(([id]) => !excluded.has(id)))
+}
 
 /** Steps tolerated as a degraded night or used only for reporting. */
 const ISSUE_IGNORED_STEPS = Object.freeze(['sync', 'summary', 'issue', 'fail'])
 
-const PLAN_STEP_LABELS = Object.freeze({
-  paths: 'Prepare run paths',
-  stage: 'Prepare run worktree',
-  peer: 'Prepare peer worktree',
-  copy: 'Checkout staged worktree',
-  node: 'Prepare Node version',
-  npm_cache: 'Prepare npm cache',
-  install: 'Install dependencies',
-  deadline: 'Prepare night deadline',
-  sync: 'Prepare peer cache',
-  snapshot: 'Prepare cache snapshot',
-  plan: 'Prepare shard plan',
-  deliver: 'Prepare peer plan',
-})
-
 const PLAN_TOLERATED_STEPS = Object.freeze(['peer', 'sync', 'deliver'])
-
-const SHARD_STEP_LABELS = Object.freeze({
-  copy: 'Checkout staged worktree',
-  node: 'Prepare Node version',
-  npm_cache: 'Prepare npm cache',
-  install: 'Install dependencies',
-  run: 'Run mutation lane',
-  require: 'Require shard ledger',
-})
 
 /** The home directory used for machine-local cache paths. */
 function homeOf(environment) {
@@ -420,7 +395,7 @@ function planSummaryModel(environment, runsOn, runDir) {
     localRepo: envOr(environment, 'LOCAL_REPO'),
     shards: envOr(environment, 'SHARDS', '6'),
     steps: parseStepOutcomes(environment.STEP_OUTCOMES),
-    labels: PLAN_STEP_LABELS,
+    labels: mutationStepLabels('plan'),
     tolerated: PLAN_TOLERATED_STEPS,
     runsOn,
     shardPlan: readJsonOrNull(join(runDir, 'plan.json')),
@@ -996,7 +971,7 @@ export function issueCommand({ environment = process.env, home = homeOf(environm
     options: { label: 'mutation-nightly', title: 'mutation-nightly: main is red', workflow: 'mutation-nightly' },
     env: environment,
     workflow: 'mutation-nightly',
-    labels: COLLECT_STEP_LABELS,
+    labels: mutationStepLabels('collect'),
     ignoredSteps: ISSUE_IGNORED_STEPS,
     gates: data.gates,
     diagnostics: data.diagnostics,
@@ -1017,7 +992,7 @@ export function requireGreen({ environment = process.env } = {}) {
 
 /** The first failed or cancelled shard step in workflow order, or null. */
 function failedShardStep(steps) {
-  for (const id of Object.keys(SHARD_STEP_LABELS)) {
+  for (const id of Object.keys(mutationStepLabels('shards'))) {
     const outcome = typeof steps?.[id]?.outcome === 'string' ? steps[id].outcome : ''
     if (outcome === 'failure' || outcome === 'cancelled') return { id, outcome }
   }
@@ -1062,7 +1037,7 @@ export function writeShardSummary({ environment = process.env, home = homeOf(env
     runner: environment.RUNNER_NAME ?? null,
     planDelivery: environment.PLAN_DELIVERY ?? null,
     steps,
-    labels: SHARD_STEP_LABELS,
+    labels: mutationStepLabels('shards'),
     meta,
     logTail: tailOfFile(join(runDir, `shard-${shard}.log`)),
     artifacts: [],

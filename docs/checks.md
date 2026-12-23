@@ -45,9 +45,9 @@ Guard: require composed base sets, reject a gate outside every mode, and assert 
 
 ## Rule 6 — Release validates, it does not rerun
 
-Before publishing, release verification checks that the tag commit is on `main`, that the commit's required checks passed, and that Heavy Nightly succeeded on that commit. Release then runs only its own gates. Local publish is forbidden: `prepublishOnly` refuses to run outside the release workflow.
+Before publishing, release verification checks that the tag commit is on `main`, that it came from a merged pull request whose head passed the required check `Require all checks to pass`, that the main push CI for the commit did not fail, and that Heavy Nightly succeeded on that commit. A commit not produced by a merged PR fails closed. Release then runs only its own gates. Local publish is forbidden: `prepublishOnly` refuses to run outside the release workflow.
 
-Guard: check the release precheck for main ancestry, required-check, and Heavy Nightly checks; check the workflow's `gates release` run, a dry-run that skips publishing, no PR-check reruns, and the local-publish refusal.
+Guard: check the release precheck for main ancestry, merged-PR required-check, main push CI, and Heavy Nightly checks in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs); check the workflow's `gates release` run, no PR-check reruns, and the local-publish refusal there. The dry-run skip-publishing guard lives in [tests/guards/release-workflow.test.mjs](../tests/guards/release-workflow.test.mjs).
 
 ## Rule 7 — Processes and locks belong to the runner
 

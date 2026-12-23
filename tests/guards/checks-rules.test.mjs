@@ -252,11 +252,8 @@ function rule3Problems({ scripts, gates = GATES }) {
 }
 
 // Rule 4: one definition.
-// Known pending for R2 (base) and R4 (cleanup budget, steps): the live violations below must match exactly; fixing or adding one reddens this guard.
+// Known pending for R4 only: cleanupBudgetMs per gate (cleanup budget) and PIPELINE_OUTCOMES in publish-heavy.mjs (the heavy job passes one env var per step outcome; migrating it needs a ci.yml env restructure outside R1's behavior fixes). The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R4_VIOLATIONS = Object.freeze([
-  ".github/workflows/heavy-nightly.yml: inline step label map #1",
-  ".github/workflows/heavy-nightly.yml: inline step label map #2",
-  ".github/workflows/mutation-nightly.yml: inline step label map #1",
   "gate browser: missing cleanupBudgetMs",
   "gate budget: missing cleanupBudgetMs",
   "gate build: missing cleanupBudgetMs",
@@ -284,17 +281,9 @@ const KNOWN_R4_VIOLATIONS = Object.freeze([
   "gate unit-coverage: missing cleanupBudgetMs",
   "gate verify: missing cleanupBudgetMs",
   "gate visual: missing cleanupBudgetMs",
-  "scripts/ci/mutation-nightly.mjs: COLLECT_STEP_LABELS hand-writes workflow step names",
-  "scripts/ci/mutation-nightly.mjs: PLAN_STEP_LABELS hand-writes workflow step names",
-  "scripts/ci/mutation-nightly.mjs: SHARD_STEP_LABELS hand-writes workflow step names",
-  "scripts/ci/nightly-issue.mjs: HEAVY_NIGHTLY_STEPS hand-writes workflow step names",
   "scripts/ci/publish-heavy.mjs: PIPELINE_OUTCOMES hand-writes workflow step names",
 ])
 const HAND_WRITTEN_STEP_LISTS = Object.freeze([
-  ['scripts/ci/nightly-issue.mjs', 'HEAVY_NIGHTLY_STEPS'],
-  ['scripts/ci/mutation-nightly.mjs', 'COLLECT_STEP_LABELS'],
-  ['scripts/ci/mutation-nightly.mjs', 'PLAN_STEP_LABELS'],
-  ['scripts/ci/mutation-nightly.mjs', 'SHARD_STEP_LABELS'],
   ['scripts/ci/publish-heavy.mjs', 'PIPELINE_OUTCOMES'],
 ])
 
@@ -375,9 +364,8 @@ function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishG
 }
 
 // Rule 7: processes and locks belong to the runner.
-// Known pending for R1 (L1-L6, timeout bound) and R4 (lock wrappers, cleanup budget): the live violations below must match exactly; fixing or adding one reddens this guard.
+// Known pending for R4 only: package.json still wraps heavy-lock outside the runner, and graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R7_VIOLATIONS = Object.freeze([
-  "docs/heavy-run.md: claims the lock file never remains",
   "package.json:evidence:record: wraps heavy-lock outside the runner",
   "package.json:reproduce: wraps heavy-lock outside the runner",
   "package.json:test:browser: wraps heavy-lock outside the runner",
@@ -389,14 +377,8 @@ const KNOWN_R7_VIOLATIONS = Object.freeze([
   "package.json:test:mutation: wraps heavy-lock outside the runner",
   "package.json:transcripts:check: wraps heavy-lock outside the runner",
   "package.json:verify:negative: wraps heavy-lock outside the runner",
-  "scripts/evidence/browser-panel.mjs: Chromium pid comes from private Playwright internals",
-  "scripts/evidence/browser-panel.mjs: browser.close has no timeout before force-kill",
-  "scripts/evidence/browser-panel.mjs: force-kill checks only the leader pid",
-  "tests/guards/gate-timeout.test.mjs: failure cleanup can orphan the lock holder child",
   "tools/gates/graph-validation.mjs: does not validate a gate timeout plus cleanup below its job limit",
   "tools/gates/graph.mjs: no lane declares cleanupBudgetMs",
-  "tools/gates/runner.mjs: LOCKED after cancellation still resolves as acquired",
-  "tools/gates/runner.mjs: LOCK_CANCEL_GRACE_MS is referenced but never defined",
 ])
 const LOCK_WRAPPER = 'scripts/dev/heavy-lock.mjs'
 
@@ -621,7 +603,7 @@ function workflowBootstrapProblemsForFile(workflow) {
       code = true
       continue
     }
-    const invokesRepo = /\b(?:node|npm run|bash)\s+(?:scripts\/|tools\/)/u.test(step) || /\bnpm run\b/u.test(step)
+    const invokesRepo = /\b(?:node|npm run|bash)\s+(?:--[^\s]+\s+)*["']?(?:\.\/)?(?:scripts|tools)\//u.test(step) || /\bnpm run\b/u.test(step)
     if (invokesRepo && !code) problems.push(`${workflow.path}: runs a repository command before the checkout/bootstrap`)
   }
   return problems
@@ -865,6 +847,17 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
   })
   assert.ok(problems.some((problem) => problem.includes('LOCK_CANCEL_GRACE_MS')))
   assert.ok(problems.some((problem) => problem.includes('wraps heavy-lock')))
+  const live = liveInputs()
+  const missingGrace = rule7Problems({
+    ...live,
+    runnerSource: live.runnerSource.replace(/export const LOCK_CANCEL_GRACE_MS = [^\n]*\n/u, ''),
+  })
+  assert.ok(missingGrace.some((problem) => problem.includes('LOCK_CANCEL_GRACE_MS')), 'dropping the lock cancel grace constant must turn the rule 7 guard red')
+  const allowingLateLocked = rule7Problems({
+    ...live,
+    runnerSource: live.runnerSource.replace('if (cancelled) {\n        child.stdin.end()', 'if (false) {\n        child.stdin.end()'),
+  })
+  assert.ok(allowingLateLocked.some((problem) => problem.includes('LOCKED after cancellation')), 'allowing a late LOCKED must turn the rule 7 guard red')
 })
 
 test('rule 8: runtime code, CI helpers, scheduling, and bootstrap keep their boundaries (known pending: R4)', () => {
@@ -872,19 +865,21 @@ test('rule 8: runtime code, CI helpers, scheduling, and bootstrap keep their bou
   assert.deepEqual(rule8Problems(input), KNOWN_R8_VIOLATIONS)
   assert.ok(runtimeTestImportProblems([{ path: 'scripts/x.mjs', text: "import { x } from '../tests/x.mjs'\n" }])
     .some((problem) => problem.includes('imports tests/x.mjs')))
-  assert.ok(workflowBootstrapProblemsForFile({
-    path: 'fixture.yml',
-    text: [
-      'jobs:',
-      '  job:',
-      '    steps:',
-      '      - name: Run helper',
-      '        run: node scripts/helper.mjs',
-      '      - name: Checkout',
-      '        uses: actions/checkout@v4',
-      '',
-    ].join('\n'),
-  }).some((problem) => problem.includes('before the checkout/bootstrap')))
+  for (const command of ['node scripts/helper.mjs', 'node "scripts/helper.mjs"', "node './scripts/helper.mjs'"]) {
+    assert.ok(workflowBootstrapProblemsForFile({
+      path: 'fixture.yml',
+      text: [
+        'jobs:',
+        '  job:',
+        '    steps:',
+        '      - name: Run helper',
+        `        run: ${command}`,
+        '      - name: Checkout',
+        '        uses: actions/checkout@v4',
+        '',
+      ].join('\n'),
+    }).some((problem) => problem.includes('before the checkout/bootstrap')), `${command} must be rejected before checkout`)
+  }
 })
 
 test('rule 9: change and evidence rules are present and guarded', () => {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { HEAVY_NIGHTLY_STEPS, failedSteps, issueBody, ledgerGates, reportDecision } from '../../scripts/ci/nightly-issue.mjs'
+import { failedSteps, heavyNightlyStepLabels, issueBody, ledgerGates, reportDecision } from '../../scripts/ci/nightly-issue.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
@@ -101,7 +101,9 @@ test('heavy nightly keeps its inline checkout as the first bootstrap step', () =
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
     assert.match(checkout, /config="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/git-auth\.XXXXXX"\)"/)
     assert.match(checkout, /chmod 600 "\$config"/)
-    assert.match(checkout, /trap 'rm -f "\$config"' EXIT INT TERM/)
+    assert.match(checkout, /trap 'rm -f "\$config"' EXIT/)
+    assert.match(checkout, /trap 'rm -f "\$config"; exit 130' INT/)
+    assert.match(checkout, /trap 'rm -f "\$config"; exit 143' TERM/)
     assert.match(checkout, /trap - EXIT INT TERM/)
     assert.match(checkout, /printf '\[http\]\\n\\textraheader = AUTHORIZATION: basic %s\\n' "\$auth" > "\$config"/)
     assert.match(checkout, /git -c "include\.path=\$config" \\\n\s+fetch --no-tags "https:\/\/github\.com\/\$\{\{ github\.repository \}\}\.git" "\$GITHUB_SHA"/)
@@ -186,8 +188,8 @@ test('heavy nightly has no separate unit step because the nightly aggregate runs
     assert.equal(stepBlock(job, 'Run unit lane'), '', 'the workflow must not keep a separate Run unit lane step')
     assert.doesNotMatch(job, /^      - name: Run unit lane$/mu, 'the workflow must not keep a separate Run unit lane step')
     assert.doesNotMatch(job, /npm run test:coverage\b/u, 'unit coverage runs through the unit-coverage gate inside Run nightly lane')
-    assert.equal(Object.hasOwn(HEAVY_NIGHTLY_STEPS, 'unit_coverage'), false, 'the step label list omits the removed unit step')
-    assert.equal(Object.values(HEAVY_NIGHTLY_STEPS).includes('Run unit lane'), false, 'the summary and issue labels omit Run unit lane')
+    assert.equal(Object.hasOwn(heavyNightlyStepLabels(), 'unit_coverage'), false, 'the step label list omits the removed unit step')
+    assert.equal(Object.values(heavyNightlyStepLabels()).includes('Run unit lane'), false, 'the summary and issue labels omit Run unit lane')
   }
   assertNoSeparateUnitStep(workflow)
   const withUnitStep = workflow.replace(
@@ -272,7 +274,7 @@ test('heavy nightly reports every failed key step through the issue helper', () 
     const issueRun = stepRun(issue)
     assert.ok(issueRun.includes(`node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'`), 'the reporter calls the nightly script')
     assert.match(issueRun, /if \[ -f "\$script" \]/u, 'the reporter branches when checkout left no helper')
-    assert.match(issueRun, /"issue", "create"/u, 'the fallback opens the issue directly')
+    assert.match(issueRun, /gh issue create --title 'heavy-nightly: main is red'/u, 'the fallback opens the issue directly')
     const final = stepBlock(job, 'Require nightly success')
     assert.match(final, /^        id: fail_job$/m)
     assert.match(final, /^        if: always\(\)$/m)
@@ -346,6 +348,19 @@ test('heavy nightly step names keep the shared prefixes and stay unique', () => 
     /Configure git defaults|step name prefix/u,
     'a step name outside the shared prefixes must turn the guard red',
   )
+})
+
+test('heavy nightly step labels come from the workflow YAML and match the helper', () => {
+  const reporting = new Set(['report_issue', 'summary', 'fail_job'])
+  const entries = [...jobBlock(workflow).matchAll(/^      - name: (.+)\n((?:        .*\n)*)/gmu)]
+    .map((match) => ({ name: match[1].trim(), id: /^        id: (\S+)$/mu.exec(match[2])?.[1] }))
+    .filter((entry) => entry.id !== undefined && !reporting.has(entry.id))
+  const expected = Object.fromEntries(entries.map((entry) => [entry.id, entry.name]))
+  assert.deepEqual(heavyNightlyStepLabels(), expected)
+  assert.throws(() => {
+    const mutated = { ...expected, heavy: 'Run nightly lane (stale)' }
+    assert.deepEqual(mutated, heavyNightlyStepLabels())
+  }, 'a stale hand-written label must turn the step-list guard red')
 })
 
 test('the nightly issue decision names every failed step, including non-aggregate failures', () => {
@@ -499,7 +514,7 @@ test('the heavy nightly issue and summary fallbacks open an issue and write a su
       assert.equal(result.status, 0, `${label}: ${result.stderr}`)
       const calls = await readFile(fixture.log, 'utf8')
       assert.match(calls, /issue create --title heavy-nightly: main is red/u, `${label} must still open the issue`)
-      assert.match(calls, /Checkout main \(failure\)/u, `${label} must name the failed step`)
+      assert.match(calls, /checkout \(failure\)/u, `${label} must name the failed step`)
       assert.match(calls, /## heavy-nightly failed on main/u, `${label} must use the unified heading`)
       assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u, `${label} must derive Result from steps`)
       assert.match(calls, /\*\*Failure class:\*\* infrastructure/u, `${label} must mark the missing helper as infrastructure`)
@@ -520,7 +535,7 @@ test('the heavy nightly issue and summary fallbacks open an issue and write a su
     const summary = await readFile(summaryPath, 'utf8')
     assert.match(summary, /^## Run the heavy nightly checks$/m)
     assert.match(summary, /❌ failed/u)
-    assert.match(summary, /Prepare visual baselines \(failure\)/u)
+    assert.match(summary, /visual_baselines \(failure\)/u)
     assert.match(summary, /actions\/runs\/1/u)
   } finally {
     await fixture.cleanup()
@@ -681,7 +696,7 @@ test('a checkout failure still opens the issue through the bootstrap fallback', 
     assert.equal(result.status, 0, result.stderr)
     const calls = await readFile(fixture.log, 'utf8')
     assert.match(calls, /issue create --title heavy-nightly: main is red/)
-    assert.match(calls, /### Failed steps\n- Checkout main \(failure\)/)
+    assert.match(calls, /### Failed steps\n- checkout \(failure\)/)
   } finally {
     await fixture.cleanup()
   }
@@ -782,7 +797,7 @@ test('the inline fallback lists unknown failed steps and marks infrastructure', 
     }, workspace)
     assert.equal(result.status, 0, result.stderr)
     const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /### Failed steps\n- Install dependencies \(failure\)\n- extra_probe \(failure\)/u)
+    assert.match(calls, /### Failed steps\n- install \(failure\)\n- extra_probe \(failure\)/u)
     assert.match(calls, /\*\*Failure class:\*\* infrastructure/u)
   } finally {
     await fixture.cleanup()
