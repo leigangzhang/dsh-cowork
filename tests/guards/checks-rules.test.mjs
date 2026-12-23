@@ -310,10 +310,8 @@ function rule4Problems({ gates = GATES, texts, workflows }) {
 }
 
 // Rule 5: modes compose from base sets.
-// Known pending for R2: the live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R5_VIOLATIONS = Object.freeze([
-  "tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets",
-])
+// R2 fixed the hand-written mode lists; any regression reddens this guard.
+const KNOWN_R5_VIOLATIONS = Object.freeze([])
 
 function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, graphSource }) {
   const problems = []
@@ -747,7 +745,7 @@ test('rule 4: gate definitions and step lists have one owner (known pending: R2/
   }).some((problem) => problem.includes('missing base requirement')))
 })
 
-test('rule 5: modes compose from base sets and cover every gate (known pending: R2)', () => {
+test('rule 5: modes compose from base sets and cover every gate', () => {
   const input = liveInputs()
   assert.deepEqual(rule5Problems({
     gates: input.gates,
@@ -761,6 +759,12 @@ test('rule 5: modes compose from base sets and cover every gate (known pending: 
     standalone: [],
     graphSource: 'export const BASE_SETS = {}',
   }).some((problem) => problem.includes('gate loose: belongs to no mode')))
+  assert.deepEqual(rule5Problems({
+    gates: input.gates,
+    modes: MODES,
+    standalone: STANDALONE_GATES,
+    graphSource: 'export const BASE_MODES = {}',
+  }), ['tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets'])
 })
 
 test('rule 5: a base-required gate records a real skip when base equals HEAD', async () => {

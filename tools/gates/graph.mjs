@@ -36,32 +36,17 @@ export const RESOURCES = Object.freeze({ host: 1, live: 1 })
  * The host roles the graph can schedule (PLAN-V0.4 §7 E10).
  *
  * `floor` is the minimum version `package.json` declares in `engines.dsh`;
- * `latest` is the newest binary the runner has. A host gate names its role in
- * `hostRole`, the runner exports it as `DSH_HOST_ROLE`, and the graph guard
- * keeps the declaration, the environment, and the two role families in sync.
+ * `latest` is the newest binary the runner has. A host gate declares the roles
+ * it runs as `roles`; `expandHostRoles` creates one instance per role, sets
+ * `hostRole` and `DSH_HOST_ROLE`, orders each floor instance after its latest
+ * instance, and derives the covering gate map used for same-version reuse.
  */
 export const HOST_ROLES = Object.freeze(['floor', 'latest'])
 
-/**
- * The host gates each role runs, in record order.
- *
- * `evidence:compose` reads these ids to build `release.json` `hosts[]`; the
- * floor family is scheduled by `record` and `nightly` only, so a PR's `heavy`
- * aggregate boots the newest host alone.
- */
-export const HOST_MATRIX_GATES = Object.freeze({
-  floor: Object.freeze(['host-smoke-floor', 'e2e-floor']),
-  latest: Object.freeze(['host-smoke', 'e2e']),
-})
-
-/**
- * The latest-role gate that covers each floor gate when both roles run one
- * host version. The runner records a floor gate as reused from this gate only
- * when the latest gate passed on the same version in the current run.
- */
-export const HOST_FLOOR_COVERING_GATE = Object.freeze({
-  'host-smoke-floor': 'host-smoke',
-  'e2e-floor': 'e2e',
+/** Role suffix and label for an expanded gate instance. */
+const HOST_ROLE_INSTANCE = Object.freeze({
+  latest: Object.freeze({ idSuffix: '', labelSuffix: '（最新版）' }),
+  floor: Object.freeze({ idSuffix: '-floor', labelSuffix: '（地板版）' }),
 })
 
 /**
@@ -99,7 +84,7 @@ export const MUTATION_GATES_ENABLED = true
  *
  * Kept beside the switch so the on/off difference is reviewable in one place:
  * `mutationGatesFor` returns an empty list when the switch is off, and
- * `buildModes` removes these ids from the on-shape lists in `BASE_MODES`. A
+ * `buildModes` removes these ids from the composed mode lists. A
  * gate's scheduling position therefore stays beside the other gates, and
  * `record` keeps the `pr` prefix and its final `compose`. `heavy` is the
  * channel a pull request runs, so the changed-line gate has to join it and
@@ -143,6 +128,7 @@ const DEFAULTS = Object.freeze({
   retryReason: null,
   releaseLane: null,
   prepare: null,
+  roles: Object.freeze([]),
   hostRole: null,
   timeoutMs: null,
   base: null,
@@ -163,6 +149,60 @@ const DEFAULTS = Object.freeze({
  */
 function gate(id, label, spec) {
   return Object.freeze({ ...DEFAULTS, ...spec, id, label })
+}
+
+/**
+ * Expand role-parameterized host gates into one instance per declared role.
+ *
+ * A gate declaring `roles: ['latest', 'floor']` becomes `<id>` and
+ * `<id>-floor`. The floor instance waits for the latest instance, holds the
+ * floor role in `DSH_HOST_ROLE`, and records its covering latest gate so the
+ * runner can reuse a passing latest lane when both roles resolve one host
+ * version.
+ *
+ * @param {readonly object[]} declarations Declared gates in source order.
+ * @returns {{gates: readonly object[], latest: readonly string[], floor: readonly string[], covering: Record<string, string>}} Expanded gates and role pairs.
+ */
+function expandHostRoles(declarations) {
+  const gates = []
+  const latest = []
+  const floor = []
+  const covering = {}
+  for (const declaration of declarations) {
+    const roles = declaration.roles ?? []
+    if (roles.length === 0) {
+      gates.push(declaration)
+      continue
+    }
+    for (const role of roles) gates.push(hostRoleInstance(declaration, role))
+    if (roles.includes('latest')) latest.push(declaration.id)
+    if (roles.includes('floor')) {
+      const floorId = `${declaration.id}-floor`
+      floor.push(floorId)
+      covering[floorId] = declaration.id
+    }
+  }
+  return {
+    gates: Object.freeze(gates),
+    latest: Object.freeze(latest),
+    floor: Object.freeze(floor),
+    covering: Object.freeze(covering),
+  }
+}
+
+/** One expanded instance of a role-parameterized gate declaration. */
+function hostRoleInstance(declaration, role) {
+  const instance = HOST_ROLE_INSTANCE[role]
+  if (instance === undefined) throw new Error(`gate "${declaration.id}" declares unknown host role "${role}"`)
+  const after = role === 'floor' ? [...new Set([...declaration.after, declaration.id])] : declaration.after
+  return Object.freeze({
+    ...declaration,
+    id: `${declaration.id}${instance.idSuffix}`,
+    label: `${declaration.label}${instance.labelSuffix}`,
+    env: { ...declaration.env, DSH_HOST_ROLE: role },
+    hostRole: role,
+    after,
+  })
 }
 
 /**
@@ -253,12 +293,13 @@ export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
  * step the runner performs in-process once the gate's dependencies are ready;
  * today only `compose` prepares the record lanes that no channel script writes.
  */
-export const GATES = Object.freeze([
+const GATE_DECLARATIONS = [
   // `repo-rules-check` and `rule-checker-test` read the whole repository and finish in seconds;
   // an empty `inputs` list means they always rerun rather than reason about a
-  // change set, and `reuse: 'never'` states that explicitly.
-  gate('repo-rules-check', '文档、工作流与导出约定', { args: ['run', 'check'], base: 'none' }),
-  gate('rule-checker-test', '守卫负向控制自测', { args: ['run', 'check:self-test'], base: 'none' }),
+  // change set, and `reuse: 'never'` states that explicitly. The static gates
+  // carry a timeout because `nightly` composes the whole `static` base set.
+  gate('repo-rules-check', '文档、工作流与导出约定', { args: ['run', 'check'], base: 'none', timeoutMs: 90_000 }),
+  gate('rule-checker-test', '守卫负向控制自测', { args: ['run', 'check:self-test'], base: 'none', timeoutMs: 90_000 }),
   gate('typescript-check', 'TypeScript 类型检查', {
     args: ['run', 'typecheck'],
     base: 'none',
@@ -286,6 +327,7 @@ export const GATES = Object.freeze([
   gate('invariant-delta-check', '不变量目录回归', {
     args: ['run', 'invariant-delta', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/invariant-delta.json'],
     base: 'required',
+    timeoutMs: 90_000,
     // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
     // must rerun the gate, so it stays in `inputs`. The gate always runs: its
     // result depends on the `{base}` ref, which the reuse key does not carry.
@@ -301,7 +343,6 @@ export const GATES = Object.freeze([
     reach: ['state'],
     inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
-    requiresBuild: true,
     testGate: true,
     releaseLane: 'unit',
   }),
@@ -313,44 +354,28 @@ export const GATES = Object.freeze([
     reuse: 'inputs',
     releaseLane: 'build',
   }),
-  gate('host-smoke', '宿主冒烟（最新版）', {
+  gate('host-smoke', '宿主冒烟', {
     args: ['run', 'test:host-smoke'],
     base: 'none',
     timeoutMs: 120_000,
-    env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'latest' },
+    env: { DSH_HOST_SMOKE_STRICT: '1' },
     needs: ['build'],
     resource: 'host',
     reach: ['cross-process'],
-    hostRole: 'latest',
+    roles: ['latest', 'floor'],
     inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
     requiresBuild: true,
     testGate: true,
   }),
-  gate('host-smoke-floor', '宿主冒烟（地板版）', {
-    args: ['run', 'test:host-smoke'],
-    base: 'none',
-    timeoutMs: 120_000,
-    env: { DSH_HOST_SMOKE_STRICT: '1', DSH_HOST_ROLE: 'floor' },
-    needs: ['build'],
-    after: ['host-smoke'],
-    resource: 'host',
-    reach: ['cross-process'],
-    hostRole: 'floor',
-    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
-    reuse: 'inputs',
-    requiresBuild: true,
-    testGate: true,
-  }),
-  gate('e2e', '无密钥端到端（最新版）', {
+  gate('e2e', '无密钥端到端', {
     args: ['run', 'test:e2e'],
     base: 'none',
     timeoutMs: 240_000,
-    env: { DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
     resource: 'host',
     reach: ['user-flow', 'cross-process'],
-    hostRole: 'latest',
+    roles: ['latest', 'floor'],
     inputs: [
       'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
@@ -360,25 +385,6 @@ export const GATES = Object.freeze([
     requiresBuild: true,
     testGate: true,
     releaseLane: 'keyless-e2e',
-  }),
-  gate('e2e-floor', '无密钥端到端（地板版）', {
-    args: ['run', 'test:e2e'],
-    base: 'none',
-    timeoutMs: 240_000,
-    env: { DSH_HOST_ROLE: 'floor' },
-    needs: ['build'],
-    after: ['e2e'],
-    resource: 'host',
-    reach: ['user-flow', 'cross-process'],
-    hostRole: 'floor',
-    inputs: [
-      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
-      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
-      'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
-    ],
-    reuse: 'inputs',
-    requiresBuild: true,
-    testGate: true,
   }),
   gate('transcripts', '转录声明校验', {
     args: ['run', 'transcripts:check'],
@@ -594,7 +600,6 @@ export const GATES = Object.freeze([
     after: ['browser', 'layered'],
     allowFailure: true,
     inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
-    requiresBuild: true,
     testGate: true,
   }),
   gate('e2e-bash', 'bash 沙箱（观察）', {
@@ -637,7 +642,33 @@ export const GATES = Object.freeze([
     reuse: 'never',
     testGate: true,
   }),
-])
+]
+
+const EXPANDED_HOST_GATES = expandHostRoles(GATE_DECLARATIONS)
+
+/** Every expanded gate, in declaration order. */
+export const GATES = EXPANDED_HOST_GATES.gates
+
+/**
+ * The host gates each role runs, in record order, derived from the `roles`
+ * declarations during expansion.
+ *
+ * `evidence:compose` reads these ids to build `release.json` `hosts[]`; the
+ * floor family is scheduled by `record` and `nightly` only, so a PR's `heavy`
+ * aggregate boots the newest host alone.
+ */
+export const HOST_MATRIX_GATES = Object.freeze({
+  floor: EXPANDED_HOST_GATES.floor,
+  latest: EXPANDED_HOST_GATES.latest,
+})
+
+/**
+ * The latest-role gate that covers each floor gate when both roles run one
+ * host version, derived from the same expansion. The runner records a floor
+ * gate as reused from this gate only when the latest gate passed on the same
+ * version in the current run.
+ */
+export const HOST_FLOOR_COVERING_GATE = EXPANDED_HOST_GATES.covering
 
 /**
  * Gates that no aggregate schedules because their step runs outside a gate run.
@@ -650,121 +681,93 @@ export const GATES = Object.freeze([
  * evidence-only change is committed. R1's order is `npm run gates -- record`
  * → commit the evidence-only change → `npm run gates -- release`; adding `verify`
  * back to `record` would make every record run fail at its last step. Every
- * gate now belongs to a mode; this list stays empty.
+ * gate now belongs to a base set and a mode; this list stays empty.
  */
 export const STANDALONE_GATES = Object.freeze([])
 
 /**
- * The aggregate gate lists in their on-switch shape.
+ * The base gate sets every mode composes from.
  *
- * The mutation gates sit where they run: after `layered` in `pr` and `record`
- * (so `record` keeps the `pr` prefix and still ends at `compose`) and after
- * `layered` in `heavy`, ahead of the observation channels. `buildModes` is the
- * only builder of the scheduled lists and removes them when the switch is off,
- * so the off and on states cannot drift from each other or from the switch.
+ * Each gate belongs to exactly one base set or the release-dedicated set; no
+ * mode hand-lists gate ids. A mode expression is the union of named sets, with
+ * the order below serving as the scheduling preference order. `change` holds the diff-dependent gates, `floor`
+ * holds the expanded floor host instances, `observe` holds the observation
+ * gates, and `evidence` holds the record-only lanes; `verify` belongs to the
+ * release-dedicated set because R1 runs it after the evidence-only commit.
  */
-const BASE_MODES = Object.freeze({
-  quick: Object.freeze(['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check', 'code-health']),
-  pr: Object.freeze([
-    'repo-rules-check',
-    'rule-checker-test',
-    'invariant-delta-check',
-    'typescript-check',
-    'code-health',
-    'unit-coverage',
-    'build',
-    'host-smoke',
-    'e2e',
-    'transcripts',
-    'browser',
-    'layered',
-    'mutation',
-  ]),
-  record: Object.freeze([
-    'repo-rules-check',
-    'rule-checker-test',
-    'invariant-delta-check',
-    'typescript-check',
-    'code-health',
-    'unit-coverage',
-    'build',
-    'host-smoke',
-    'e2e',
-    'transcripts',
-    'browser',
-    'layered',
-    'mutation',
-    'visual',
-    'host-smoke-floor',
-    'e2e-floor',
-    'negative',
-    'reproduce',
-    'live',
-    'budget',
-    'release-build',
-    'compose',
-  ]),
+export const BASE_SETS = Object.freeze({
   static: Object.freeze(['repo-rules-check', 'rule-checker-test', 'invariant-delta-check', 'typescript-check']),
+  health: Object.freeze(['code-health']),
   unit: Object.freeze(['unit-coverage']),
-  // Release validates an already-verified commit: build, evidence verification,
-  // the release evidence judgement, and the publish artifact check. The
-  // workflow's precheck owns the tag/passing-PR/heavy-nightly requirements.
-  release: Object.freeze(['build', 'verify', 'release-verify', 'release-pack-check']),
-  heavy: Object.freeze([
-    'build',
-    'host-smoke',
-    'e2e',
-    'transcripts',
-    'browser',
-    'visual',
-    'layered',
-    'mutation',
-    'coverage-gaps',
-    'e2e-bash',
-  ]),
-  // The nightly backstop owns the host matrix (PLAN-V0.4 §7 E10): it runs the
-  // heavy aggregate plus the floor host channels, while a PR's `heavy` boots
-  // only the latest host. `record` runs the same two roles through its own
-  // aggregate so its evidence can prove both. `visual` sits beside `browser`
-  // just like `heavy`; both workflows prepare the local baselines before their
-  // lane, and `nightly` drops `mutation` because mutation-nightly.yml owns it.
-  // `nightly` runs `unit-coverage` in the aggregate because it has no CI unit
-  // artifact to reuse; it omits `coverage-gaps` because the nightly checkout
-  // pins `origin/main` to the tested commit itself, so the changed-line list
-  // is always empty. PR `heavy` keeps `coverage-gaps` and reuses the CI unit
-  // artifact instead.
-  nightly: Object.freeze([
-    'typescript-check',
-    'build',
-    'unit-coverage',
-    'host-smoke',
-    'e2e',
-    'transcripts',
-    'browser',
-    'visual',
-    'layered',
-    'e2e-bash',
-    'host-smoke-floor',
-    'e2e-floor',
-  ]),
+  host: Object.freeze(['build', 'host-smoke', 'e2e', 'transcripts']),
+  ui: Object.freeze(['browser', 'visual', 'layered']),
+  change: Object.freeze(['mutation', 'coverage-gaps']),
+  floor: Object.freeze(['host-smoke-floor', 'e2e-floor']),
+  observe: Object.freeze(['e2e-bash']),
+  evidence: Object.freeze(['negative', 'reproduce', 'live', 'budget', 'release-build', 'compose']),
 })
+
+/**
+ * The release-dedicated gates that run after `build` in the release mode.
+ * The workflow's precheck owns the tag, passing-PR, and heavy-nightly
+ * requirements before this mode starts.
+ */
+export const RELEASE_GATES = Object.freeze(['verify', 'release-verify', 'release-pack-check'])
+
+/** The base sets every `pr`-composed mode starts from. */
+const PR_BASE_SETS = Object.freeze(['static', 'health', 'unit', 'host', 'ui', 'change'])
+
+/**
+ * The base-set names each mode composes, in scheduling preference order.
+ *
+ * `nightly` lists `host` before `unit` so `build` starts before
+ * `unit-coverage`; `release` is the one explicit expression because its first
+ * gate is `build` and the rest is the release-dedicated set. `record` repeats
+ * the `pr` sets so it keeps `pr` as an ordered prefix and still ends at
+ * `compose`.
+ */
+const MODE_COMPOSITIONS = Object.freeze({
+  quick: Object.freeze(['static', 'health']),
+  pr: PR_BASE_SETS,
+  record: Object.freeze([...PR_BASE_SETS, 'floor', 'evidence']),
+  static: Object.freeze(['static']),
+  unit: Object.freeze(['unit']),
+  release: Object.freeze([]),
+  // The nightly backstop owns the host matrix (PLAN-V0.4 §7 E10): static plus
+  // the unit, latest host, ui, floor host, and observation sets. `nightly`
+  // omits `change` because mutation-nightly.yml owns mutation and the checkout
+  // pins `origin/main` to the tested commit itself, so `coverage-gaps` would
+  // have an empty changed-line list.
+  heavy: Object.freeze(['host', 'ui', 'change', 'observe']),
+  nightly: Object.freeze(['static', 'host', 'unit', 'ui', 'floor', 'observe']),
+})
+
+/** Compose one mode from its declared base sets for a mutation-switch state. */
+function composeMode(mode, enabled) {
+  if (mode === 'release') return ['build', ...RELEASE_GATES]
+  const ids = []
+  for (const setName of MODE_COMPOSITIONS[mode]) {
+    const set = BASE_SETS[setName]
+    if (set === undefined) throw new Error(`mode "${mode}" references unknown base set "${setName}"`)
+    for (const id of set) if (!ids.includes(id)) ids.push(id)
+  }
+  const switched = new Set(enabled ? [] : mutationGatesFor(mode, true))
+  return ids.filter((id) => !switched.has(id))
+}
 
 /**
  * The aggregate map for one mutation-switch state.
  *
  * `MODES` uses the committed constant; tests and `--dry-run` build the other
- * state from the same lists, so flipping `MUTATION_GATES_ENABLED` needs no
- * aggregate edit.
+ * state from the same compositions, so flipping `MUTATION_GATES_ENABLED` needs
+ * no mode edit.
  *
  * @param {boolean} [enabled] Mutation switch state.
  * @returns {Record<string, readonly string[]>} Aggregate name to gate ids.
  */
 export function buildModes(enabled = MUTATION_GATES_ENABLED) {
   return Object.freeze(Object.fromEntries(
-    Object.entries(BASE_MODES).map(([mode, ids]) => {
-      const switched = new Set(enabled ? [] : mutationGatesFor(mode, true))
-      return [mode, Object.freeze(ids.filter((id) => !switched.has(id)))]
-    }),
+    Object.keys(MODE_COMPOSITIONS).map((mode) => [mode, Object.freeze(composeMode(mode, enabled))]),
   ))
 }
 
@@ -776,11 +779,11 @@ export function buildModes(enabled = MUTATION_GATES_ENABLED) {
  * that mode); the runner treats an upstream that is not part of the run as
  * satisfied instead of skipping the downstream gate.
  *
- * `record` runs the whole `pr` aggregate, including `layered`, plus its own
- * release lanes, and ends at `compose`; `verify` runs in `release` after the
- * evidence-only commit, not inside `record`. The mutation gates sit in `BASE_MODES` and are
- * filtered out by the switch when it is off (`MUTATION_GATES_ENABLED`), so the
- * lists here carry the on shape.
+ * `record` runs the whole `pr` aggregate, including `layered`, plus its floor
+ * and evidence sets, and ends at `compose`; `verify` runs in `release` after
+ * the evidence-only commit, not inside `record`. `change` gates are filtered
+ * out by the switch when it is off (`MUTATION_GATES_ENABLED`), so the lists
+ * here carry the on shape.
  */
 export const MODES = buildModes()
 

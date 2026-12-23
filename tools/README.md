@@ -40,7 +40,7 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 | File | Responsibility | Called by |
 |---|---|---|
 | [gates/cli.mjs](gates/cli.mjs) | `npm run gates` entry: choose a mode, run it, report the outcome. | `npm run gates`, `npm run evidence:record`; imports [runner.mjs](gates/runner.mjs) |
-| [gates/graph.mjs](gates/graph.mjs) | Gate declarations, modes, and shared-resource concurrency caps. | imported by gate, CI, and evidence scripts |
+| [gates/graph.mjs](gates/graph.mjs) | Gate declarations, base sets, composed modes, host-role expansion, and shared-resource concurrency caps. | imported by gate, CI, and evidence scripts |
 | [gates/graph-validation.mjs](gates/graph-validation.mjs) | Gate-graph declaration validation. | imported by [runner.mjs](gates/runner.mjs) |
 | [gates/runner.mjs](gates/runner.mjs) | Schedules one gate mode, records its ledger, reports the verdict. | imported by [cli.mjs](gates/cli.mjs) and [self-test.mjs](gates/self-test.mjs) |
 | [gates/gate-process.mjs](gates/gate-process.mjs) | Process-group termination helpers for gate timeouts and fail-fast. | imported by [runner.mjs](gates/runner.mjs) |

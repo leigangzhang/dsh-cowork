@@ -70,6 +70,7 @@ function gateProblems(gate, index, ctx) {
     ...gateBooleanAndRetryProblems(gate, label),
     ...gateReleaseLaneProblem(gate, label, ctx),
     ...gatePrepareProblem(gate, label),
+    ...gateRolesProblem(gate, label),
     ...gateHostRoleProblem(gate, label),
     ...gateBaseProblem(gate, label),
     ...gateTimeoutProblem(gate, label),
@@ -201,6 +202,33 @@ function gatePrepareProblem(gate, label) {
     return [`${label} prepare must be null or "record-lanes"`]
   }
   return []
+}
+
+/**
+ * The `roles` declaration problems: an expanded host gate lists the roles it
+ * came from, and each instance's `hostRole` must be one of them.
+ */
+function gateRolesProblem(gate, label) {
+  if (gate.roles == null) return []
+  if (!isStringArray(gate.roles)) return [`${label} roles must be an array of host roles`]
+  return [...gateRoleNameProblems(gate.roles, label), ...gateRoleMembershipProblems(gate, label)]
+}
+
+/** Duplicate and unknown role names in one `roles` list. */
+function gateRoleNameProblems(roles, label) {
+  const problems = []
+  if (new Set(roles).size !== roles.length) problems.push(`${label} roles must not repeat a role`)
+  for (const role of roles) {
+    if (!HOST_ROLES.includes(role)) problems.push(`${label} roles must use ${HOST_ROLES.join('|')}`)
+  }
+  return problems
+}
+
+/** Whether one expanded instance's `hostRole` matches its declared roles. */
+function gateRoleMembershipProblems(gate, label) {
+  if (gate.roles.length === 0) return []
+  if (gate.hostRole == null) return [`${label} roles require an expanded hostRole`]
+  return gate.roles.includes(gate.hostRole) ? [] : [`${label} hostRole ${gate.hostRole} must be listed in roles`]
 }
 
 /**

@@ -1,6 +1,6 @@
 /**
  * The visual lane's contract test: it fails when the darwin screenshot channel
- * is no longer reachable from `heavy`/`record`, when the tolerance or snapshot
+ * is no longer reachable from `pr`/`heavy`/`record`, when the tolerance or snapshot
  * path drifts, when a baseline becomes tracked, or when the client surface
  * stops asking for the lane.
  *
@@ -25,7 +25,7 @@ import {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
-test('the visual lane is wired into heavy, nightly, and record for darwin', () => {
+test('the visual lane is wired into pr, heavy, nightly, and record for darwin', () => {
   assert.deepEqual(visualLaneProblems(visualLaneInputs(root)), [])
 })
 
