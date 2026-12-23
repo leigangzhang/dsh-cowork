@@ -1,13 +1,17 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { runGates, TIMEOUT_KILL_GRACE_MS } from '../../tools/gates/runner.mjs'
+import {
+  runGates,
+  TIMEOUT_EXIT_FALLBACK_MS,
+  TIMEOUT_KILL_GRACE_MS,
+} from '../../tools/gates/runner.mjs'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
 
 /**
@@ -123,6 +127,19 @@ writeFileSync(process.env.PID_FILE, String(child.pid))
 setInterval(() => {}, 1000)
 `
 
+const DETACHED_STDOUT_GATE = `
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+console.log('detached-before-timeout')
+const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  detached: true,
+  stdio: ['ignore', 'inherit', 'inherit'],
+})
+grandchild.unref()
+writeFileSync(process.env.PID_FILE, String(grandchild.pid))
+setInterval(() => {}, 1000)
+`
+
 const STUBBORN_GATE = `
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -208,6 +225,87 @@ test('a timed-out gate terminates its process group, records timeout, and lets t
     await killIfAlive(grandchildPid)
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+function withDeadline(promise, ms, message) {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+test('a timed-out gate with a detached stdout-holding grandchild finishes via the fallback bound', { timeout: 10_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-timeout-detached-'))
+  const pidFile = join(dir, 'grandchild.pid')
+  const script = await fixture('detached-stdout-gate.mjs', DETACHED_STDOUT_GATE)
+  let grandchildPid
+  try {
+    const timeoutMs = 200
+    const timeoutKillGraceMs = 120
+    const graph = graphOf([
+      gate('detached', { args: [script], timeoutMs, env: { PID_FILE: pidFile } }),
+    ], { quick: ['detached'] })
+    const logs = []
+    const started = Date.now()
+    const result = await withDeadline(
+      runGates({
+        graph,
+        mode: 'quick',
+        cwd: repo,
+        base: 'HEAD',
+        failFast: false,
+        timeoutKillGraceMs,
+        timeoutExitFallbackMs: TIMEOUT_EXIT_FALLBACK_MS,
+        env: cleanEnv({ PID_FILE: pidFile }),
+        log: (line) => logs.push(line),
+      }),
+      timeoutMs + timeoutKillGraceMs + TIMEOUT_EXIT_FALLBACK_MS + 2_000,
+      'runner stayed blocked waiting for the inherited stdout pipe to close',
+    )
+    const elapsed = Date.now() - started
+    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    assert.equal(result.exitCode, 1)
+    const detached = result.ledger.gates.find((entry) => entry.id === 'detached')
+    assert.equal(detached.state, 'failed')
+    assert.equal(detached.skipReason, `timeout after ${String(timeoutMs)}ms`)
+    assert.ok(elapsed < timeoutMs + timeoutKillGraceMs + TIMEOUT_EXIT_FALLBACK_MS + 1_500, `runner took ${String(elapsed)}ms`)
+    assert.equal(isAlive(grandchildPid), true, 'the fixture grandchild should still hold stdout open when the runner finishes')
+    const text = logs.join('\n')
+    assert.ok(text.includes('detached-before-timeout'), 'cached output from before the timeout was lost')
+    assert.match(text, /^TIMEOUT detached after 200ms$/mu)
+    assert.match(text, /^FAIL detached \d+ms \(timeout after 200ms; signal SIGTERM\)$/mu)
+  } finally {
+    if (grandchildPid === undefined && existsSync(pidFile)) {
+      const value = Number((await readFile(pidFile, 'utf8').catch(() => '')).trim())
+      if (Number.isSafeInteger(value) && value > 0) grandchildPid = value
+    }
+    await killIfAlive(grandchildPid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+function assertTimeoutFallbackWiring(source) {
+  assert.match(source, /const TIMEOUT_EXIT_FALLBACK_MS = /u)
+  assert.match(source, /entry\.timeoutFallbackHandle = setTimeout\(/u)
+  assert.match(source, /destroyGateStreams\(entry\)/u)
+}
+
+test('removing the timeout exit fallback turns the detached-grandchild regression red', () => {
+  const source = readFileSync(resolve(root, 'tools/gates/runner.mjs'), 'utf8')
+  assertTimeoutFallbackWiring(source)
+  assert.throws(
+    () => assertTimeoutFallbackWiring(source.replaceAll('destroyGateStreams(entry)', 'void entry')),
+    /destroyGateStreams/u,
+    'removing the pipe destruction must turn the guard red',
+  )
+  assert.throws(
+    () => assertTimeoutFallbackWiring(source.replace('entry.timeoutFallbackHandle = setTimeout(', 'entry.timeoutFallbackHandle = undefined; void(')),
+    /timeoutFallbackHandle/u,
+    'removing the fallback timer must turn the guard red',
+  )
 })
 
 test('a SIGTERM-ignoring gate group is killed with SIGKILL after the grace', { timeout: 15_000 }, async () => {

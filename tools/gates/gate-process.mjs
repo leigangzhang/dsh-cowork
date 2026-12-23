@@ -26,7 +26,7 @@ export function killGroup(pid, signal) {
 }
 
 /** Whether any process still belongs to the group led by `pid`. */
-function processGroupAlive(pid) {
+export function processGroupAlive(pid) {
   try {
     process.kill(-pid, 0)
     return true

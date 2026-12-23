@@ -213,7 +213,10 @@ heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中�
 
 超时后的行为：
 
-- runner 向该 gate 的整个进程组发送 `SIGTERM`，等待 `timeoutKillGraceMs`（默认 6s，此时 browser-panel 会先关闭浏览器、终止自己启动的宿主进程组）后发送 `SIGKILL`；gate 的账本状态记为 `failed`，`skipReason` 为 `timeout after <ms>ms`，命令记录保留 `signal`（若进程以信号退出）和缓存输出，失败 footer 也会打印 `timeout after <ms>ms; signal …`。
+- runner 向该 gate 的整个进程组发送 `SIGTERM`，等待 `timeoutKillGraceMs`（默认 20s，严格大于宿主清理链，见下条）后，若进程组仍存活再发送 `SIGKILL`；gate 的账本状态记为 `failed`，`skipReason` 为 `timeout after <ms>ms`，命令记录保留 `signal`（若进程以信号退出）和缓存输出，失败 footer 也会打印 `timeout after <ms>ms; signal …`。
+- 宽限时间与清理链对齐：宿主进程在独立进程组（`detached: true`），runner 发给 gate 进程组的信号到不了它，只能靠 gate 脚本的 `installSignalCleanup` 清理——关浏览器 → `stopChild`（先 `SIGTERM`，最多等 `SHUTDOWN_TIMEOUT_MS` 5s，再 `SIGKILL`）→ `CLEANUP_FORCE_EXIT_MS` 10s 强制退出。`SHUTDOWN_TIMEOUT_MS` 与 `CLEANUP_FORCE_EXIT_MS` 由 [dsh-host-session.mjs](../scripts/evidence/dsh-host-session.mjs) 导出，[runner.mjs](../tools/gates/runner.mjs) 的 `TIMEOUT_KILL_GRACE_MS` 取两者之和再加 5s 余量（默认 20s）；宽限若只有 6s，脚本会先被 SIGKILL，宿主进程组反而留下。
+- 超时结束不依赖 `close`：超时升级后以 `exit` 事件或已空的进程组确定退出结果，并设 `TIMEOUT_EXIT_FALLBACK_MS`（默认 2s）兜底；到点主动 destroy 该 gate 的 `stdout`/`stderr` 并以 `failed`（`timeout after <ms>ms`）结束，已缓存输出仍保留。即使 detach 的孙进程继承了管道、`close` 一直不来，runner 也不会永久挂住。
+- 每次重试都重新计时，所以一个 gate 最多可能耗时 2 倍 `timeoutMs`。
 - 该失败按普通 blocking/observational 失败处理：`failFast` 开启时其余运行中 gate 照常被终止、未开始的 gate 标记 `skipped (fail-fast)`；`failFast` 关闭或 gate 是 `allowFailure` 时后续 gate 继续运行。无论哪种路径，runner 都会继续收尾、写 ledger 与 job summary（含 `--commands-file` 的 `exitCode=1` 行），并在调度循环结束时释放机器锁。
 - `browser-panel` 启动的宿主进程使用独立进程组（`detached: true`）；任何失败、异常、`SIGINT`/`SIGTERM` 都会先关闭 Chromium、对每个宿主进程组发 `SIGTERM`、超时后 `SIGKILL`，再以非 0 退出。`heavy-lock.mjs` 包装的子进程仍在 gate 进程组内，信号不会被拦截，外层锁由 runner 的 `finally` 释放，锁文件不会残留。
 
