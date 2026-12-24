@@ -119,45 +119,78 @@ export function pickFreePort() {
  * @param {{script?: string, cwd?: string, timeoutMs?: number}} [options] Test overrides.
  * @returns {Promise<{child: import('node:child_process').ChildProcess, port: number, output: () => string}>} Server handle.
  */
-export async function startHarnessServer(port, options = {}) {
-  const script = options.script ?? SERVER
-  const cwd = options.cwd ?? VISUAL_DIR
-  const timeoutMs = options.timeoutMs ?? SERVER_READY_TIMEOUT_MS
-  const child = spawn(process.execPath, [script], {
-    cwd,
+/** Launch the harness child in this process group and capture its output. */
+function spawnHarnessChild(port, options) {
+  const child = spawn(process.execPath, [options.script ?? SERVER], {
+    cwd: options.cwd ?? VISUAL_DIR,
     env: { ...process.env, VISUAL_HARNESS_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: false,
   })
-  let output = ''
+  const state = { output: '', error: null }
   const collect = (chunk) => {
-    output = `${output}${String(chunk)}`.slice(-16_384)
+    state.output = `${state.output}${String(chunk)}`.slice(-16_384)
   }
-  child.stdout?.setEncoding('utf8')
-  child.stderr?.setEncoding('utf8')
-  child.stdout?.on('data', collect)
-  child.stderr?.on('data', collect)
-  let spawnError = null
-  child.once('error', (error) => { spawnError = error })
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.setEncoding('utf8')
+    stream?.on('data', collect)
+  }
+  child.once('error', (error) => { state.error = error })
+  return { child, state }
+}
+
+/** Whether the harness answered its readiness probe. */
+async function harnessReady(port) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${String(port)}/`)
+    if (response.ok) return true
+    await response.body?.cancel()
+    return false
+  } catch {
+    return false
+  }
+}
+
+/** Throw when the harness child failed to spawn or exited before ready. */
+function assertHarnessRunning(child, state) {
+  if (state.error !== null) throw state.error
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error(`visual harness exited before ready (code ${String(child.exitCode)}, signal ${String(child.signalCode)}): ${state.output.trim()}`)
+  }
+}
+
+/** Whether the child is still running. */
+function childRunning(child) {
+  return child !== null && child !== undefined && child.exitCode === null && child.signalCode === null
+}
+
+/** Send one signal to our own child, ignoring a process that already exited. */
+function killQuietly(child, signal) {
+  try {
+    child.kill(signal)
+  } catch {
+    // The child has already exited.
+  }
+}
+
+/**
+ * Start the harness server as a child in this process group (never detached),
+ * so a gate terminating its process group also terminates the server.
+ *
+ * @param {number} port Loopback port.
+ * @param {{script?: string, cwd?: string, timeoutMs?: number}} [options] Test overrides.
+ * @returns {Promise<{child: import('node:child_process').ChildProcess, port: number, output: () => string}>} Server handle.
+ */
+export async function startHarnessServer(port, options = {}) {
+  const timeoutMs = options.timeoutMs ?? SERVER_READY_TIMEOUT_MS
+  const { child, state } = spawnHarnessChild(port, options)
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    if (spawnError !== null) {
-      await stopHarnessServer(child)
-      throw spawnError
-    }
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`visual harness exited before ready (code ${String(child.exitCode)}, signal ${String(child.signalCode)}): ${output.trim()}`)
-    }
-    try {
-      const response = await fetch(`http://127.0.0.1:${String(port)}/`)
-      if (response.ok) return { child, port, output: () => output }
-      await response.body?.cancel()
-    } catch {
-      // The server has not bound the port yet.
-    }
+    assertHarnessRunning(child, state)
+    if (await harnessReady(port)) return { child, port, output: () => state.output }
     if (Date.now() > deadline) {
       await stopHarnessServer(child)
-      throw new Error(`visual harness did not become ready on port ${String(port)}: ${output.trim()}`)
+      throw new Error(`visual harness did not become ready on port ${String(port)}: ${state.output.trim()}`)
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, 100))
   }
@@ -166,22 +199,17 @@ export async function startHarnessServer(port, options = {}) {
 /** Stop the harness server child started by {@link startHarnessServer}. */
 export async function stopHarnessServer(serverOrChild, timeoutMs = SERVER_STOP_TIMEOUT_MS) {
   const child = serverOrChild?.child ?? serverOrChild
-  if (child === null || child === undefined || child.exitCode !== null || child.signalCode !== null) return
+  if (!childRunning(child)) return
   await new Promise((resolveStop) => {
     const timer = setTimeout(() => {
-      try { child.kill('SIGKILL') } catch { /* already gone */ }
+      killQuietly(child, 'SIGKILL')
       resolveStop()
     }, timeoutMs)
     child.once('exit', () => {
       clearTimeout(timer)
       resolveStop()
     })
-    try {
-      child.kill('SIGTERM')
-    } catch {
-      clearTimeout(timer)
-      resolveStop()
-    }
+    killQuietly(child, 'SIGTERM')
   })
 }
 
