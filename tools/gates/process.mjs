@@ -13,22 +13,32 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 
 export const DEFAULT_LOCK_WAIT_SECONDS = 3600
 /** Grace between SIGTERM and SIGKILL for a cancelled lock waiter. */
 export const LOCK_CANCEL_GRACE_MS = 2_000
 /**
- * Time a terminating gate gets for its own cleanup before the group SIGKILL.
- *
- * Both timeout and fail-fast share this cleanup grace. Detached host processes
- * receive their signal only through the gate script's `installSignalCleanup`,
- * which can spend `SHUTDOWN_TIMEOUT_MS` per `stopChild` grace and
- * `CLEANUP_FORCE_EXIT_MS` on its hard exit. The grace must cover that whole
- * chain plus a margin for browser close and event-loop work, or the runner
- * SIGKILLs the script before it can clean up the host groups.
+ * Margin added on top of a gate's declared cleanup budget before the group
+ * SIGKILL. The budget covers the detached host's shutdown and hard-exit chain;
+ * the margin leaves room for browser close and event-loop work so the runner
+ * does not SIGKILL a script before it finishes cleanup.
  */
-export const CLEANUP_KILL_GRACE_MS = SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS + 5_000
+export const CLEANUP_GRACE_MARGIN_MS = 5_000
+
+/**
+ * The SIGTERM-to-SIGKILL grace for one gate: its declared cleanup budget plus
+ * the shared margin.
+ *
+ * @param {object} gate Gate declaration with a positive `cleanupBudgetMs`.
+ * @returns {number} Grace in milliseconds.
+ */
+export function cleanupGraceMs(gate) {
+  const budget = gate?.cleanupBudgetMs
+  if (!Number.isSafeInteger(budget) || budget <= 0) {
+    throw new Error(`gate ${String(gate?.id)} cleanupBudgetMs must be a positive integer`)
+  }
+  return budget + CLEANUP_GRACE_MARGIN_MS
+}
 /** Bound for a terminating gate's still-open output pipes after escalation. */
 export const TIMEOUT_EXIT_FALLBACK_MS = 2_000
 /** Per-gate memory cap before child output spills to a log file. */
@@ -406,11 +416,16 @@ function armTerminationFallback(ctx, entry) {
   }, ctx.timeoutExitFallbackMs)
 }
 
+/** The grace used for one gate, preferring an explicit run-level override. */
+function graceMsFor(ctx, gate) {
+  return ctx.timeoutKillGraceMs ?? cleanupGraceMs(gate)
+}
+
 /** Start one shared SIGTERM -> grace -> SIGKILL termination for a gate group. */
 function beginTermination(ctx, entry) {
   if (entry.terminationStarted) return
   entry.terminationStarted = true
-  const termination = terminateProcessGroup(entry.child.pid, ctx.timeoutKillGraceMs)
+  const termination = terminateProcessGroup(entry.child.pid, graceMsFor(ctx, entry.gate))
     .catch((error) => ctx.log(`WARN terminate ${entry.gate.id}: ${error.message}`))
     .finally(() => {
       entry.terminationEscalated = true
@@ -422,7 +437,7 @@ function beginTermination(ctx, entry) {
 
 /** Terminate the failed gate's leftover process group after it settled. */
 export function terminateGateGroup(ctx, entry) {
-  trackTermination(ctx, terminateProcessGroup(entry.child.pid, ctx.timeoutKillGraceMs)
+  trackTermination(ctx, terminateProcessGroup(entry.child.pid, graceMsFor(ctx, entry.gate))
     .catch((error) => ctx.log(`WARN terminate ${entry.gate.id}: ${error.message}`)))
 }
 

@@ -124,6 +124,7 @@ export function syntheticGateGraph() {
         retryReason: null,
         releaseLane: null,
         base: 'none',
+        cleanupBudgetMs: 15_000,
       },
       {
         id: 'graph-build',
@@ -146,6 +147,7 @@ export function syntheticGateGraph() {
         retryReason: null,
         releaseLane: null,
         base: 'none',
+        cleanupBudgetMs: 15_000,
       },
       {
         id: 'graph-test',
@@ -168,6 +170,7 @@ export function syntheticGateGraph() {
         retryReason: null,
         releaseLane: 'unit',
         base: 'none',
+        cleanupBudgetMs: 15_000,
       },
     ],
     modes: { quick: ['graph-check', 'graph-build', 'graph-test'] },

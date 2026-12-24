@@ -65,7 +65,6 @@ import {
   writeCommandResults,
 } from './ledger.mjs'
 import {
-  CLEANUP_KILL_GRACE_MS,
   DEFAULT_GATE_OUTPUT_LIMIT_BYTES,
   DEFAULT_LOCK_WAIT_SECONDS,
   TIMEOUT_EXIT_FALLBACK_MS,
@@ -347,10 +346,10 @@ function prepareRun(options) {
   return ctx
 }
 
-/** Resolve the cleanup grace and pipe-drain fallback bounds. */
+/** Resolve the optional cleanup grace override and pipe-drain fallback bound. */
 function resolveGraceOptions(options) {
-  const timeoutKillGraceMs = options.timeoutKillGraceMs ?? CLEANUP_KILL_GRACE_MS
-  if (!Number.isSafeInteger(timeoutKillGraceMs) || timeoutKillGraceMs <= 0) {
+  const timeoutKillGraceMs = options.timeoutKillGraceMs ?? null
+  if (timeoutKillGraceMs !== null && (!Number.isSafeInteger(timeoutKillGraceMs) || timeoutKillGraceMs <= 0)) {
     throw new Error(`timeoutKillGraceMs must be a positive integer, got ${String(timeoutKillGraceMs)}`)
   }
   const timeoutExitFallbackMs = options.timeoutExitFallbackMs ?? TIMEOUT_EXIT_FALLBACK_MS

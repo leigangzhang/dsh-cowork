@@ -105,6 +105,7 @@ function gate(id, spec = {}) {
     retryReason: null,
     releaseLane: null,
     base: 'none',
+    cleanupBudgetMs: 15_000,
     prepare: null,
     ...spec,
   }

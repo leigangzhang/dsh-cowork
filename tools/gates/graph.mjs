@@ -108,6 +108,14 @@ export function mutationGatesFor(mode, enabled = MUTATION_GATES_ENABLED) {
   return enabled ? [...(MUTATION_MODE_GATES[mode] ?? [])] : []
 }
 
+/**
+ * The default cleanup budget for one gate: the detached host's graceful
+ * shutdown bound plus its hard-exit bound. The runner adds a separate margin
+ * when it derives the SIGTERM-to-SIGKILL grace, so a gate's declared cleanup
+ * budget stays the part of the chain the gate itself can spend.
+ */
+export const DEFAULT_GATE_CLEANUP_BUDGET_MS = 15_000
+
 /** Field defaults; every gate below overrides only what it needs. */
 const DEFAULTS = Object.freeze({
   command: 'npm',
@@ -131,6 +139,7 @@ const DEFAULTS = Object.freeze({
   roles: Object.freeze([]),
   hostRole: null,
   timeoutMs: null,
+  cleanupBudgetMs: DEFAULT_GATE_CLEANUP_BUDGET_MS,
   base: null,
 })
 

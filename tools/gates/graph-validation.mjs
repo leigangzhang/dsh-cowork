@@ -9,7 +9,14 @@
  */
 
 import { REACH } from '../invariant-rules.mjs'
-import { HOST_ROLES } from './graph.mjs'
+import {
+  HEAVY_JOB_RESERVE_MS,
+  HEAVY_JOB_TIMEOUT_MS,
+  HOST_ROLES,
+  NIGHTLY_JOB_RESERVE_MS,
+  NIGHTLY_JOB_TIMEOUT_MS,
+} from './graph.mjs'
+import { cleanupGraceMs } from './process.mjs'
 
 export const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 export const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string')
@@ -74,6 +81,7 @@ function gateProblems(gate, index, ctx) {
     ...gateHostRoleProblem(gate, label),
     ...gateBaseProblem(gate, label),
     ...gateTimeoutProblem(gate, label),
+    ...gateCleanupBudgetProblem(gate, label),
   ]
 }
 
@@ -272,6 +280,46 @@ function gateTimeoutProblem(gate, label) {
   return []
 }
 
+/** The `cleanupBudgetMs` problem, when a gate omits or misspells its cleanup bound. */
+function gateCleanupBudgetProblem(gate, label) {
+  if (Number.isSafeInteger(gate.cleanupBudgetMs) && gate.cleanupBudgetMs > 0) return []
+  return [`${label} cleanupBudgetMs must be a positive integer`]
+}
+
+/** The job time limits that own a scheduled mode, keyed by mode name. */
+const JOB_TIME_LIMITS_MS = Object.freeze({
+  heavy: HEAVY_JOB_TIMEOUT_MS - HEAVY_JOB_RESERVE_MS,
+  nightly: NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS,
+})
+
+/**
+ * Timeout-plus-grace problems for every gate scheduled in a mode owned by a
+ * bounded CI job. Each gate's timeout plus its cleanup grace must stay below
+ * the job's wall-clock limit minus its reserved setup/publish time.
+ */
+function gateTimeBudgetProblems(gates, modes, ids) {
+  const byId = declaredGates(gates)
+  const problems = []
+  for (const [mode, limit] of Object.entries(JOB_TIME_LIMITS_MS)) {
+    const list = modes[mode]
+    if (!Array.isArray(list)) continue
+    for (const id of list) {
+      if (!ids.has(id)) continue
+      const gate = byId.get(id)
+      if (!Number.isSafeInteger(gate.timeoutMs) || gate.timeoutMs <= 0) {
+        problems.push(`mode "${mode}" gate "${id}" needs timeoutMs to fit its job time limit`)
+        continue
+      }
+      if (!Number.isSafeInteger(gate.cleanupBudgetMs) || gate.cleanupBudgetMs <= 0) continue
+      const total = gate.timeoutMs + cleanupGraceMs(gate)
+      if (total >= limit) {
+        problems.push(`mode "${mode}" gate "${id}" timeoutMs ${String(gate.timeoutMs)} plus cleanup ${String(cleanupGraceMs(gate))} must stay below the ${String(limit)}ms job limit`)
+      }
+    }
+  }
+  return problems
+}
+
 /**
  * Reject a graph the scheduler cannot run, before any process starts.
  *
@@ -294,6 +342,7 @@ export function validateGraph(graph) {
     ...graphShapeProblems(graph, gates, modes, resources),
     ...duplicateIdProblems(gates),
     ...gateDeclarationProblems(gates, ids, resources, releaseLanes),
+    ...gateTimeBudgetProblems(gates, modes, ids),
     ...resourceLimitProblems(resources),
     ...modeDeclarationProblems(modes, ids),
     ...buildDependencyProblems(gates, modes, ids),

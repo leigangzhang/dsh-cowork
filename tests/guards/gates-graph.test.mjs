@@ -29,7 +29,7 @@ import {
 } from '../../tools/gates/modes.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
 import { validateGraph } from '../../tools/gates/graph-validation.mjs'
-import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS } from '../../tools/gates/process.mjs'
+import { CLEANUP_GRACE_MARGIN_MS, TIMEOUT_EXIT_FALLBACK_MS, cleanupGraceMs } from '../../tools/gates/process.mjs'
 import {
   graphSelfTestCases,
   graphSelfTestFailures,
@@ -72,6 +72,7 @@ const REQUIRED_FIELDS = [
   'roles',
   'hostRole',
   'timeoutMs',
+  'cleanupBudgetMs',
   'base',
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
@@ -281,7 +282,7 @@ test('every heavy gate declares a bounded timeout within the heavy job budget', 
   assert.equal(byId.get('coverage-gaps').timeoutMs, 45_000)
   assert.equal(byId.get('test-e2e-bash').timeoutMs, 90_000)
   assert.equal(byId.get('test-mutation').timeoutMs, 1_200_000)
-  const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
+  const cleanupMs = cleanupGraceMs({ cleanupBudgetMs: 15_000 }) + TIMEOUT_EXIT_FALLBACK_MS
   const budgetMs = HEAVY_JOB_TIMEOUT_MS - HEAVY_JOB_RESERVE_MS
   for (const id of MODES.heavy) {
     const gate = byId.get(id)
@@ -308,7 +309,7 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
   assert.equal(byId.get('test-visual').timeoutMs, 90_000)
   assert.equal(byId.get('host-smoke-floor').timeoutMs, 120_000)
   assert.equal(byId.get('e2e-floor').timeoutMs, 240_000)
-  const cleanupMs = CLEANUP_KILL_GRACE_MS + TIMEOUT_EXIT_FALLBACK_MS
+  const cleanupMs = cleanupGraceMs({ cleanupBudgetMs: 15_000 }) + TIMEOUT_EXIT_FALLBACK_MS
   const budgetMs = NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS
   for (const id of MODES.nightly) {
     const gate = byId.get(id)
@@ -319,6 +320,17 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
   }
   const totalMs = MODES.nightly.reduce((sum, id) => sum + byId.get(id).timeoutMs + cleanupMs, 0)
   assert.ok(totalMs < budgetMs, `nightly timeouts plus cleanup total ${String(totalMs)}ms must stay below the ${String(budgetMs)}ms job budget`)
+})
+
+test('every gate cleanup grace still equals the historical 20s grace', () => {
+  const LEGACY_GRACE_MS = 20_000
+  assert.equal(cleanupGraceMs({ cleanupBudgetMs: 15_000 }), LEGACY_GRACE_MS)
+  assert.equal(CLEANUP_GRACE_MARGIN_MS, 5_000)
+  for (const gate of GATES) {
+    assert.equal(cleanupGraceMs(gate), LEGACY_GRACE_MS, `${gate.id} cleanup grace must stay ${String(LEGACY_GRACE_MS)}ms`)
+  }
+  assert.throws(() => cleanupGraceMs({ id: 'broken', cleanupBudgetMs: 0 }), /cleanupBudgetMs must be a positive integer/u)
+  assert.notEqual(cleanupGraceMs({ id: 'mutated', cleanupBudgetMs: 14_000 }), LEGACY_GRACE_MS)
 })
 
 /**

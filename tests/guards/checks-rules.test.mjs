@@ -251,33 +251,6 @@ function rule3Problems({ scripts, gates = GATES }) {
 // Rule 4: one definition.
 // Known pending for R4 only: cleanupBudgetMs per gate (cleanup budget) and PIPELINE_OUTCOMES in publish-heavy.mjs (the heavy job passes one env var per step outcome; migrating it needs a ci.yml env restructure outside R1's behavior fixes). The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R4_VIOLATIONS = Object.freeze([
-  "gate build: missing cleanupBudgetMs",
-  "gate check-code-health: missing cleanupBudgetMs",
-  "gate check-invariant-delta: missing cleanupBudgetMs",
-  "gate check-repo-rules: missing cleanupBudgetMs",
-  "gate check-rules-self-test: missing cleanupBudgetMs",
-  "gate check-transcripts: missing cleanupBudgetMs",
-  "gate check-typescript: missing cleanupBudgetMs",
-  "gate coverage-gaps: missing cleanupBudgetMs",
-  "gate coverage-layered: missing cleanupBudgetMs",
-  "gate e2e-floor: missing cleanupBudgetMs",
-  "gate e2e: missing cleanupBudgetMs",
-  "gate evidence-compose: missing cleanupBudgetMs",
-  "gate evidence-verify: missing cleanupBudgetMs",
-  "gate host-smoke-floor: missing cleanupBudgetMs",
-  "gate host-smoke: missing cleanupBudgetMs",
-  "gate release-build: missing cleanupBudgetMs",
-  "gate release-pack-check: missing cleanupBudgetMs",
-  "gate release-verify: missing cleanupBudgetMs",
-  "gate test-browser: missing cleanupBudgetMs",
-  "gate test-budget: missing cleanupBudgetMs",
-  "gate test-e2e-bash: missing cleanupBudgetMs",
-  "gate test-e2e-live: missing cleanupBudgetMs",
-  "gate test-mutation: missing cleanupBudgetMs",
-  "gate test-negative-controls: missing cleanupBudgetMs",
-  "gate test-reproductions: missing cleanupBudgetMs",
-  "gate test-unit: missing cleanupBudgetMs",
-  "gate test-visual: missing cleanupBudgetMs",
   "scripts/ci/publish-heavy.mjs: PIPELINE_OUTCOMES hand-writes workflow step names",
 ])
 const HAND_WRITTEN_STEP_LISTS = Object.freeze([
@@ -360,10 +333,7 @@ function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishG
 
 // Rule 7: processes and locks belong to the runner.
 // Known pending for R4 only: graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R7_VIOLATIONS = Object.freeze([
-  "tools/gates/graph-validation.mjs: does not validate a gate timeout plus cleanup below its job limit",
-  "tools/gates/graph.mjs: no lane declares cleanupBudgetMs",
-])
+const KNOWN_R7_VIOLATIONS = Object.freeze([])
 const LOCK_WRAPPER = 'scripts/dev/heavy-lock.mjs'
 
 function sliceFunction(source, name, nextMarker) {
@@ -797,6 +767,7 @@ test('rule 5: a base-required gate records a real skip when base equals HEAD', a
         retryReason: null,
         releaseLane: null,
         base: 'required',
+        cleanupBudgetMs: 15_000,
         prepare: null,
         timeoutMs: null,
       },
