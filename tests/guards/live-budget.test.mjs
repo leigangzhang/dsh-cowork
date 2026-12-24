@@ -424,3 +424,43 @@ test('an SSE 200 stream without usage frames fails closed', async () => {
     await provider.close()
   }
 })
+
+test('completing an SSE stream releases the concurrency slot even while the upstream connection stays open', async () => {
+  let providerCalls = 0
+  let activeGenerations = 0
+  let maxConcurrent = 0
+  const provider = await startFakeProvider(async (_request, response) => {
+    providerCalls += 1
+    activeGenerations += 1
+    maxConcurrent = Math.max(maxConcurrent, activeGenerations)
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.write(sseResponse())
+    activeGenerations -= 1
+    // Leave the connection open after the complete stream, as the provider did
+    // when the host opened its next request before the upstream reader finished.
+    await new Promise((resolve) => { response.once('close', resolve) })
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    const first = await post(proxy)
+    assert.equal(first.status, 200)
+    const reader = first.body.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    while (!text.includes('message_stop')) {
+      const { done, value } = await reader.read()
+      if (done) break
+      text += decoder.decode(value, { stream: true })
+    }
+    assert.match(text, /message_stop/u, 'the first stream must deliver message_stop before the second request')
+
+    const second = await post(proxy)
+    assert.equal(second.status, 200, 'the second request must not be rejected as concurrency')
+    assert.match(await second.text(), /message_stop/u)
+    assert.equal(providerCalls, 2)
+    assert.ok(maxConcurrent <= 1, `provider observed ${String(maxConcurrent)} simultaneous generations`)
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})

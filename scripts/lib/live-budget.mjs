@@ -379,20 +379,26 @@ async function handleRequest(input) {
   const { response, config, state, exceed } = input
   state.requests += 1
   state.active += 1
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    state.active -= 1
+  }
   try {
     const rejected = requestRejection(state, config, exceed)
     if (rejected !== null) {
       writeQuotaError(response, rejected)
       return
     }
-    await forwardRequest(input)
+    await forwardRequest({ ...input, release })
   } finally {
-    state.active -= 1
+    release()
   }
 }
 
 /** Forward one accepted request to the provider proxy target. */
-async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed, stop }) {
+async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed, stop, release }) {
   const controller = new AbortController()
   controllers.add(controller)
   state.currentTokens = emptyBudgetTokens()
@@ -413,7 +419,7 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
       await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url })
       return
     }
-    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url })
+    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url, release })
   } finally {
     controllers.delete(controller)
   }
@@ -480,13 +486,15 @@ function tokenTracker({ state, config, exceed, reader, response }) {
 }
 
 /** Forward an SSE response while counting provider-reported token usage. */
-async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl }) {
+async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl, release }) {
   response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
   const reader = upstream.body.getReader()
   const decoder = new TextDecoder()
   const tracker = tokenTracker({ state, config, exceed, reader, response })
   let pending = ''
   let usageSeen = false
+  let messageStopSeen = false
+  const missingUsageMessage = 'live provider returned an SSE stream without token usage; failing closed so an unmetered response cannot pass'
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -494,15 +502,29 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
     response.write(Buffer.from(value))
     pending += decoder.decode(value, { stream: true })
     pending = takeSseEvents(pending, (event) => {
+      if (messageStopSeen || tracker.isStopped()) return
       if (event?.type === 'message_start' && applyUsage(state.currentTokens, event.message?.usage)) usageSeen = true
       if (event?.type === 'message_delta' && applyUsage(state.currentTokens, event.usage)) usageSeen = true
       tracker.check()
+      if (tracker.isStopped() || event?.type !== 'message_stop') return
+      messageStopSeen = true
+      if (requiresMessagesUsage(requestUrl) && !usageSeen) {
+        const message = stop('usage', missingUsageMessage)
+        response.destroy(new Error(message))
+        void reader.cancel().catch(() => {})
+        return
+      }
+      if (!response.destroyed && !response.writableEnded) response.end()
+      recordCompletedTokens(state)
+      release()
+      void reader.cancel().catch(() => {})
     })
     tracker.check()
+    if (messageStopSeen || tracker.isStopped()) break
   }
-  if (!tracker.isStopped()) {
+  if (!messageStopSeen && !tracker.isStopped()) {
     if (requiresMessagesUsage(requestUrl) && !usageSeen) {
-      const message = stop('usage', 'live provider returned an SSE stream without token usage; failing closed so an unmetered response cannot pass')
+      const message = stop('usage', missingUsageMessage)
       response.destroy(new Error(message))
       return
     }
