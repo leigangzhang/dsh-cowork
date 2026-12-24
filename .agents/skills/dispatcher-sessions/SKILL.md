@@ -98,7 +98,7 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 ### Merge handoff
 
 - Merge only on an explicit user instruction, and treat a high-sensitivity path (tools, guards, e2e, workflows, testing policy, skills) as needing its own approval. A stage's completion is not merge authorization.
-- Review the current head with an independent reviewer. A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `pr-gate` (static, unit, and heavy as `scope` requires) on the final head; merging is a manual maintainer action with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and the `base-recheck` run on `main`.
+- Review the current head with an independent reviewer. The reviewer model and effort follow the route chosen at review start in [dispatcher.md §四「评审路由」](../../orchestration/dispatcher.md#评审路由). A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `pr-gate` (static, unit, and heavy as `scope` requires) on the final head; merging is a manual maintainer action with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and the `base-recheck` run on `main`.
 - The verdict is published by the review session. A read-only reviewer that cannot post it has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`; The review marker is a local record, not a CI check; no gate reads it.
 - Roll back by reverting the merge commit through a PR; never reset or rewrite pushed history.
 
