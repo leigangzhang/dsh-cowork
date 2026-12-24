@@ -48,7 +48,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 ## Commands
 
-`npm run gates -- <mode>` schedules [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check:repo-rules` rejects an aggregate or `gates:<mode>` marker the graph lacks, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
+`npm run gates -- <mode>` schedules the modes in [tools/gates/modes.mjs](../tools/gates/modes.mjs) over gates declared in [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check:repo-rules` rejects an aggregate or `gates:<mode>` marker the modes lack, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
 
 | Aggregate | Command | Runs | When |
 |---|---|---|---|
@@ -59,7 +59,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `release` | `npm run gates -- release` | `build`, `evidence-verify`, `release-verify`, `release-pack-check`; precheck first | Release workflow; `dry_run` dispatch |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit mode | Same-repo PR with `heavy_run` |
 | `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `release-build`, `evidence-compose` | After review on final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [modes.mjs](../tools/gates/modes.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/lanes/test-coverage.mjs), so a moved test cannot be skipped.
 
