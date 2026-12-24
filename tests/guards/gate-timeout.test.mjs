@@ -663,6 +663,20 @@ async function waitForFileState(path, present, timeoutMs = 5_000) {
   return existsSync(path) === present
 }
 
+async function waitForLockText(path, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const text = readFileSync(path, 'utf8')
+      if (text.trim() !== '') return text
+    } catch {
+      // The holder has not written the lock file yet.
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+  }
+  throw new Error(`holder did not write a lock record at ${path}`)
+}
+
 function killSpawned(child) {
   if (child === undefined) return
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
@@ -680,56 +694,55 @@ function killSpawned(child) {
   }
 }
 
-test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-signal-'))
-  const lockPath = join(dir, 'heavy.lock')
-  const markerPath = join(dir, 'runner.started')
-  const handlerMarkerPath = join(dir, 'handler.installed')
-  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
-  const childScript = join(dir, 'lock-wait-runner.mjs')
-  await writeFile(childScript, `
-import { writeFileSync } from 'node:fs'
-import { runGates } from ${JSON.stringify(runnerUrl)}
-
-const installOn = process.on.bind(process)
-process.on = (event, listener) => {
-  const result = installOn(event, listener)
-  if (event === 'SIGTERM' || event === 'SIGINT') writeFileSync(process.env.HANDLER_MARKER, event)
-  return result
+function waitForGatesReady(child, timeoutMs = 5_000) {
+  return new Promise((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => {
+      cleanup()
+      rejectReady(new Error('timed out waiting for the runner ready signal'))
+    }, timeoutMs)
+    const cleanup = () => {
+      clearTimeout(timer)
+      child.off('message', onMessage)
+      child.off('exit', onExit)
+    }
+    const onMessage = (message) => {
+      if (message === 'gates-ready') {
+        cleanup()
+        resolveReady()
+        return
+      }
+      if (message === 'gates-ready-missing-sigterm') {
+        cleanup()
+        rejectReady(new Error('runner reported ready before the SIGTERM handler was installed'))
+      }
+    }
+    const onExit = (code, signal) => {
+      cleanup()
+      rejectReady(new Error(`runner exited before ready (code=${String(code)}, signal=${String(signal)})`))
+    }
+    child.on('message', onMessage)
+    child.once('exit', onExit)
+  })
 }
 
+function lockWaitRunnerSource(runnerUrl) {
+  return `
+import { runGates } from ${JSON.stringify(runnerUrl)}
+const installOn = process.on.bind(process)
+process.on = (event, listener) => {
+  if (process.env.DROP_SIGTERM === '1' && event === 'SIGTERM') return process
+  return installOn(event, listener)
+}
 const gate = {
-  id: 'locked',
-  label: 'locked',
-  command: process.execPath,
-  args: ['-e', 'setInterval(() => {}, 1000)'],
-  env: {},
-  needs: [],
-  after: [],
-  resource: 'host',
-  exclusive: false,
-  reach: [],
-  inputs: [],
-  reuse: 'never',
-  requiresBuild: false,
-  shards: 0,
-  allowFailure: false,
-  testGate: false,
-  retries: 0,
-  retryReason: null,
-  releaseLane: null,
-  base: 'none',
-  cleanupBudgetMs: 15_000,
-  summary: 'gate',
-  prepare: null,
-  hostRole: null,
-  timeoutMs: null,
+  id: 'locked', label: 'locked', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'],
+  env: {}, needs: [], after: [], resource: 'host', exclusive: false, reach: [], inputs: [], reuse: 'never',
+  requiresBuild: false, shards: 0, allowFailure: false, testGate: false, retries: 0, retryReason: null,
+  releaseLane: null, base: 'none', cleanupBudgetMs: 15_000, summary: 'gate', prepare: null, hostRole: null, timeoutMs: null,
 }
 const graph = { gates: [gate], modes: { quick: ['locked'] }, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
 const env = { ...process.env, DSH_HEAVY_LOCK: process.env.LOCK_PATH }
 delete env.DSH_HEAVY_LOCK_HELD
 delete env.GITHUB_STEP_SUMMARY
-writeFileSync(process.env.MARKER, 'started')
 const result = await runGates({
   graph,
   mode: 'quick',
@@ -739,9 +752,22 @@ const result = await runGates({
   ledgerDir: process.env.LEDGER_DIR,
   env,
   log: (line) => console.error(line),
+  onReady: () => {
+    if (typeof process.send !== 'function') return
+    const ready = process.listenerCount('SIGINT') > 0 && process.listenerCount('SIGTERM') > 0
+    process.send(ready ? 'gates-ready' : 'gates-ready-missing-sigterm')
+  },
 })
 process.exitCode = result.exitCode
-`, 'utf8')
+`
+}
+
+test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-signal-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
+  const childScript = join(dir, 'lock-wait-runner.mjs')
+  await writeFile(childScript, lockWaitRunnerSource(runnerUrl), 'utf8')
   const holder = spawn(
     process.execPath,
     [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
@@ -753,14 +779,13 @@ process.exitCode = result.exitCode
     const ledgerDir = join(dir, 'ledgers')
     runner = spawn(process.execPath, [childScript], {
       cwd: repo,
-      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, MARKER: markerPath, HANDLER_MARKER: handlerMarkerPath, LEDGER_DIR: ledgerDir }),
-      stdio: ['ignore', 'ignore', 'pipe'],
+      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: ledgerDir }),
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       detached: true,
     })
     let stderr = ''
     runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
-    assert.equal(await waitForFileState(markerPath, true), true, `runner did not start: ${stderr}`)
-    assert.equal(await waitForFileState(handlerMarkerPath, true), true, `runner did not install its signal handler: ${stderr}`)
+    await waitForGatesReady(runner)
     const started = Date.now()
     runner.kill('SIGTERM')
     const runnerExit = await waitChildClose(runner, 5_000)
@@ -784,6 +809,33 @@ process.exitCode = result.exitCode
   }
 })
 
+test('a runner that only registers SIGINT never reports gates-ready', { timeout: 10_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-missing-sigterm-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
+  const childScript = join(dir, 'lock-wait-runner.mjs')
+  await writeFile(childScript, lockWaitRunnerSource(runnerUrl), 'utf8')
+  const holder = spawn(
+    process.execPath,
+    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
+  )
+  let runner
+  try {
+    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
+    runner = spawn(process.execPath, [childScript], {
+      cwd: repo,
+      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: join(dir, 'ledgers'), DROP_SIGTERM: '1' }),
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      detached: true,
+    })
+    await assert.rejects(waitForGatesReady(runner), /SIGTERM/u)
+  } finally {
+    killSpawned(runner)
+    killSpawned(holder)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 /** A live gate that owns a child and grandchild and can delete a selected input. */
 const LIVE_TREE_GATE = `
@@ -977,7 +1029,7 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
   let grandchildPid
   try {
     assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
-    const holderText = readFileSync(lockPath, 'utf8')
+    const holderText = await waitForLockText(lockPath)
     await mkdir(join(ledgerDir, runId, 'no-lock.log'), { recursive: true })
     const graph = graphOf([
       gate('waiting-lock', { resource: 'host' }),

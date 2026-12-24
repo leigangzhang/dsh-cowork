@@ -65,6 +65,7 @@ export async function runGateLoop(ctx) {
       })
       reuseReadyGates(ctx)
       startReadyGates(ctx)
+      await signalReadyWhenStarted(ctx)
       assertSchedulingProgress({ pendingCount: ctx.pending.length, runningCount: ctx.running.size, acquiring: ctx.lock.acquiring !== null })
       await nextSettle(ctx, abortWait)
     }
@@ -75,6 +76,20 @@ export async function runGateLoop(ctx) {
   } finally {
     ctx.abortWake = null
   }
+}
+
+/**
+ * Report readiness once both signal handlers are installed and any lock waiter
+ * spawned by the first scheduling pass exists. No callback means no output.
+ *
+ * @param {object} ctx Scheduler context.
+ * @returns {Promise<void>}
+ */
+async function signalReadyWhenStarted(ctx) {
+  if (ctx.onReady === null || ctx.readyReported) return
+  ctx.readyReported = true
+  await ctx.lock.waiterSpawn
+  ctx.onReady()
 }
 
 /**
@@ -187,7 +202,9 @@ export function installRunnerSignals(ctx) {
     interruptRunningGates(ctx)
   }
   const signals = ['SIGINT', 'SIGTERM']
-  for (const signal of signals) process.on(signal, onSignal)
+  // Register both synchronously, adjacent, before any lock wait starts.
+  process.on(signals[0], onSignal)
+  process.on(signals[1], onSignal)
   return () => {
     for (const signal of signals) process.off(signal, onSignal)
   }

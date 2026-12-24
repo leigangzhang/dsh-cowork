@@ -154,6 +154,7 @@ export function defaultMaxGates() {
  *   `dsh --version`, and the live model environment.
  * @param {(line: string) => void} [options.log] Progress sink.
  * @param {(line: string) => void} [options.errorLog] Error sink for persistence failures.
+ * @param {() => void} [options.onReady] Called once after signal handlers are installed and any lock waiter has spawned.
  * @returns {Promise<{ledger: object|null, ledgerPath: string|null, exitCode: number, aborted?: boolean}>} Ledger and verdict.
  */
 export async function runGates(options) {
@@ -205,12 +206,14 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     terminations: new Set(),
     // An inherited lock means an outer heavy command already owns the machine;
     // taking it again would deadlock, so gates run directly and inherit the flag.
-    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0 },
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0, waiterSpawn: null },
     stopReason: null,
     commandResults: new Map(),
     commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
     errorLog: options.errorLog ?? ((line) => process.stderr.write(`${line}\n`)),
+    onReady: options.onReady ?? null,
+    readyReported: false,
     abortError: null,
     abortReason: null,
     abortWake: null,
