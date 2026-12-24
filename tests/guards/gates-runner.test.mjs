@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { validateGraph } from '../../tools/gates/graph-validation.mjs'
 import {
   affectedFromChange,
   affectedFromPaths,
@@ -14,15 +15,14 @@ import {
   defaultMaxGates,
   runGates,
   selectGates,
-  validateGraph,
-} from '../../tools/gates/runner.mjs'
+} from '../../tools/gates/scheduler.mjs'
 import { createRunId, formatJobSummary, readLedgers } from '../../tools/gates/ledger.mjs'
 import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '../../tools/gates/self-test.mjs'
 import { writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
 import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
- * Scheduler behavior of `tools/gates/runner.mjs`.
+ * Scheduler behavior of `tools/gates/scheduler.mjs`.
  *
  * Every gate here is a small Node fixture: the tests prove ordering,
  * dependency propagation, the resource and `--max` caps, `exclusive` isolation,

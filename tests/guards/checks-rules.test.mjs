@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { GATES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
 import { BASE_EQUALS_HEAD_SKIP_REASON } from '../../tools/gates/ledger.mjs'
-import { runGates } from '../../tools/gates/runner.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
 
 /**
  * Guards for the check-system rules owned by docs/checks.md.

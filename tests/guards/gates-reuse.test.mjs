@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runGates } from '../../tools/gates/runner.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
 import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
  * E6 channel-result reuse: the scheduler-level behavior of
- * `tools/gates/runner.mjs`.
+ * `tools/gates/scheduler.mjs`.
  *
  * Split out of `gates-runner.test.mjs` to keep every guards file inside the
  * 1,200-line test budget. Each test runs a synthetic channel against a

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { runGates } from '../../tools/gates/runner.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
 import {
   CLEANUP_KILL_GRACE_MS,
   TIMEOUT_EXIT_FALLBACK_MS,
@@ -15,7 +15,7 @@ import {
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
 
 /**
- * Per-gate timeout behavior of `tools/gates/runner.mjs`.
+ * Per-gate timeout behavior of `tools/gates/scheduler.mjs`.
  *
  * Each fixture gate spawns a long-lived child process, so reverting the
  * timeout or process-group kill leaves the runner (and the test) hanging
@@ -387,7 +387,7 @@ test('removing the process-group liveness probe or interrupted fallback turns th
 })
 
 test('timeoutKillGraceMs is explicit, validated, and no longer falls back to killGraceMs', async () => {
-  const source = readFileSync(resolve(root, 'tools/gates/runner.mjs'), 'utf8')
+  const source = readFileSync(resolve(root, 'tools/gates/scheduler.mjs'), 'utf8')
   assert.match(source, /options\.timeoutKillGraceMs \?\? CLEANUP_KILL_GRACE_MS/u)
   assert.doesNotMatch(source, /options\.timeoutKillGraceMs \?\? options\.killGraceMs/u)
   const graph = graphOf([gate('only')], { quick: ['only'] })
@@ -566,7 +566,7 @@ test('SIGTERM to the runner terminates running gate groups and releases the mach
   const pidFile = join(dir, 'grandchild.pid')
   const lockPath = join(dir, 'heavy.lock')
   const script = await fixture('signal-runner-gate.mjs', STUBBORN_GATE)
-  const runnerUrl = new URL('../../tools/gates/runner.mjs', import.meta.url).href
+  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
   const childScript = join(dir, 'signal-runner.mjs')
   await writeFile(childScript, `
 import { runGates } from ${JSON.stringify(runnerUrl)}
@@ -675,7 +675,7 @@ test('SIGTERM while waiting for the machine lock cancels the waiter and exits pr
   const lockPath = join(dir, 'heavy.lock')
   const markerPath = join(dir, 'runner.started')
   const handlerMarkerPath = join(dir, 'handler.installed')
-  const runnerUrl = new URL('../../tools/gates/runner.mjs', import.meta.url).href
+  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
   const childScript = join(dir, 'lock-wait-runner.mjs')
   await writeFile(childScript, `
 import { writeFileSync } from 'node:fs'
