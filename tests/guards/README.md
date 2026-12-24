@@ -26,7 +26,6 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [evidence-compose.test.mjs](evidence-compose.test.mjs) | Release evidence composes from lane results and refuses failed lanes. |
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
 | [fallow-gate.test.mjs](fallow-gate.test.mjs) | The fallow gate accepts clean ranges and blocks introduced findings. |
-| [fixture-git.test.mjs](fixture-git.test.mjs) | E2E git fixtures ignore the machine global hooks and templates. |
 | [gate-artifact.test.mjs](gate-artifact.test.mjs) | Gate artifacts bind head, diff hash, porcelain, and scope groups. |
 | [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate with their groups and release the lock. |
 | [gates-cli.test.mjs](gates-cli.test.mjs) | The gates CLI parses options and rejects malformed invocations. |
