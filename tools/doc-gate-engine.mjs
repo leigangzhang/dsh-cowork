@@ -57,12 +57,12 @@ function matchesAny(rel, patterns) {
 
 function corpusPaths(rootDir) {
   try {
-    const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
-      cwd: rootDir,
+    const listed = execFileSync('git', ['-C', rootDir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
       encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
-    return new Set(listed.split('\0').filter(Boolean))
+    return [...new Set(listed.split('\0').filter(Boolean))].sort()
   } catch {
     return null
   }
@@ -82,21 +82,37 @@ function walkFiles(dir) {
   return out
 }
 
+function skippedByDirectory(rel) {
+  return rel.split('/').slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))
+}
+
 export function iterFiles(rootDir, patterns, exclude = []) {
-  const corpus = corpusPaths(rootDir)
+  const listed = corpusPaths(rootDir)
+  const candidates = listed !== null
+    ? listed.filter((rel) => !skippedByDirectory(rel))
+    : walkFiles(rootDir).map((full) => relative(rootDir, full).split(sep).join('/')).sort()
   const out = []
-  for (const full of walkFiles(rootDir).sort()) {
-    const rel = relative(rootDir, full).split(sep).join('/')
-    if (corpus !== null && !corpus.has(rel)) continue
+  for (const rel of candidates) {
     if (!matchesAny(rel, patterns) || matchesAny(rel, exclude)) continue
+    const full = join(rootDir, rel)
+    let size
     try {
-      if (lstatSync(full).size > MAX_FILE_BYTES) continue
-      const bytes = readFileSync(full)
-      if (bytes.includes(0)) continue
-      out.push([rel, bytes.toString('utf8')])
-    } catch {
-      continue
+      size = lstatSync(full).size
+    } catch (error) {
+      if (/** @type {{code?: string}} */ (error).code === 'ENOENT') {
+        throw new Error(`document gate input "${rel}" is missing from the worktree`)
+      }
+      throw error
     }
+    if (size > MAX_FILE_BYTES) continue
+    let bytes
+    try {
+      bytes = readFileSync(full)
+    } catch (error) {
+      throw new Error(`document gate cannot read input "${rel}": ${error.message}`)
+    }
+    if (bytes.includes(0)) continue
+    out.push([rel, bytes.toString('utf8')])
   }
   return out
 }

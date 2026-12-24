@@ -16,6 +16,7 @@ import { cpus } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { patternMatches } from '../../../tools/doc-gate-engine.mjs'
+import { gitListedFiles } from '../../lib/file-walk.mjs'
 import { ENGINE_FORMAT, hashParts, readSelectionEntry, writeSelectionEntry } from './cache.mjs'
 import { MUTATION_OPERATORS } from './operator-names.mjs'
 import { parseDiffLineRanges } from './operators.mjs'
@@ -41,6 +42,18 @@ const MAX_CHILD_OUTPUT_BYTES = 32 * 1024 * 1024
  * @returns {string[]} Sorted matching paths.
  */
 export function filesMatching(root, patterns) {
+  const listed = gitListedFiles(root)
+  if (listed !== null) {
+    const found = listed.filter((rel) => {
+      if (rel.split('/').slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))) return false
+      return patterns.some((pattern) => patternMatches(pattern, rel))
+    })
+    for (const rel of found) {
+      if (existsSync(join(root, rel))) continue
+      throw new Error(`mutation input "${rel}" is missing from the worktree`)
+    }
+    return found.sort()
+  }
   const found = []
   const visit = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -87,9 +100,21 @@ const COPY_ENTRIES = Object.freeze([
 export function copyProject({ root }) {
   const destination = join(mkdtempSync(join(tmpdir(), 'cowork-mutation-')), 'repo')
   mkdirSync(destination, { recursive: true })
-  for (const entry of COPY_ENTRIES) {
-    const source = join(root, entry)
-    if (existsSync(source)) cpSync(source, join(destination, entry), { recursive: true })
+  const listed = gitListedFiles(root)
+  if (listed === null) {
+    for (const entry of COPY_ENTRIES) {
+      const source = join(root, entry)
+      if (existsSync(source)) cpSync(source, join(destination, entry), { recursive: true })
+    }
+  } else {
+    const copied = listed.filter((rel) => COPY_ENTRIES.some((entry) => rel === entry || rel.startsWith(`${entry}/`)))
+    for (const rel of copied) {
+      const source = join(root, rel)
+      if (!existsSync(source)) throw new Error(`mutation copy input "${rel}" is missing from the worktree`)
+      const target = join(destination, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      cpSync(source, target)
+    }
   }
   const modules = join(root, 'node_modules')
   if (existsSync(modules)) symlinkSync(modules, join(destination, 'node_modules'), 'dir')
