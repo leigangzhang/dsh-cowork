@@ -45,7 +45,6 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 | [gates/graph-validation.mjs](gates/graph-validation.mjs) | Gate-graph declaration validation. | imported by [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/ledger.mjs](gates/ledger.mjs) | Run ledgers, result reuse, summaries. | imported by [scheduler.mjs](gates/scheduler.mjs) and [cli.mjs](gates/cli.mjs) |
 | [gates/scheduler.mjs](gates/scheduler.mjs) | Schedules a mode, records its ledger, reports the verdict. | imported by [cli.mjs](gates/cli.mjs) and [self-test.mjs](gates/self-test.mjs) |
-| [gates/runner.mjs](gates/runner.mjs) | Compatibility re-exports for historical imports and links. | docs/plan links |
 | [gates/process.mjs](gates/process.mjs) | Lock, process groups, spawning, capture, timeouts, termination. | imported by [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/host-floor.mjs](gates/host-floor.mjs) | Same-version floor-host reuse and lane copy. | imported by [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes scripts do not write. | imported by [scheduler.mjs](gates/scheduler.mjs) |

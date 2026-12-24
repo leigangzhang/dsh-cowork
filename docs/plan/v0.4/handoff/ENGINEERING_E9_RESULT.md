@@ -66,7 +66,7 @@
 | 5 | 3,947ms | 3,511ms | 3,511ms | 2,369ms | 675ms | 159ms |
 
 - p95（nearest-rank，n=5 → 第 5 个值）：6,578ms ≈ 6.6s；中位数 3,975ms；最大值 6,578ms。目标 ≤ 60s，达标，`tools/gates/graph.mjs` 未改。
-- 4 条 `quick` gate 每次都运行：`check`、`self-test` 无 `inputs`/`reach` 属静态 gate，`invariant-delta` 的 `reach` 为空也按静态 gate 处理（[runner.mjs](../../../../tools/gates/runner.mjs) 的 `affectedSelects`），所以 `--affected` 在本步没有削减 gate 数；这是 E4 图的既有语义，本步不修改。
+- 4 条 `quick` gate 每次都运行：`check`、`self-test` 无 `inputs`/`reach` 属静态 gate，`invariant-delta` 的 `reach` 为空也按静态 gate 处理（[scheduler.mjs](../../../../tools/gates/scheduler.mjs) 的 `affectedSelects`），所以 `--affected` 在本步没有削减 gate 数；这是 E4 图的既有语义，本步不修改。
 - `session:cost --team v04-w3` 原始输出（2026-12-03T20:04:46Z 快照）：
 
 ```text

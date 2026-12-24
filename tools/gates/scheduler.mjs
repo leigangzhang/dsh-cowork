@@ -145,26 +145,30 @@ function layersOf(gates) {
  * @returns {{mode: string, gates: object[], notSelected: string[], skippedByUser: string[], layers: string[][]}} Selection.
  * @throws {Error} When the mode is unknown or `--skip` names a gate outside it.
  */
+function validateSkipIds(skip, byId, modeGateIds, mode) {
+  for (const id of skip) {
+    if (!byId.has(id)) throw new Error(`--skip names unknown gate "${id}"`)
+    if (!modeGateIds.includes(id)) throw new Error(`--skip names gate "${id}", which mode "${mode}" does not run`)
+  }
+}
+
+function selectionBucket(id, { skipSet, affected, byId }) {
+  if (skipSet.has(id)) return 'skippedByUser'
+  if (affected !== null && !affectedSelects(byId.get(id), affected)) return 'notSelected'
+  return 'selected'
+}
+
 export function selectGates(graph, mode, options = {}) {
   const modeGateIds = graph.modes[mode]
   if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
   const byId = new Map(graph.gates.map((gate) => [gate.id, gate]))
   const skip = options.skip ?? []
-  for (const id of skip) {
-    if (!byId.has(id)) throw new Error(`--skip names unknown gate "${id}"`)
-    if (!modeGateIds.includes(id)) throw new Error(`--skip names gate "${id}", which mode "${mode}" does not run`)
-  }
-  const skipSet = new Set(skip)
-  const affected = options.affected ?? null
-  const selected = []
-  const notSelected = []
-  const skippedByUser = []
-  for (const id of modeGateIds) {
-    if (skipSet.has(id)) skippedByUser.push(id)
-    else if (affected !== null && !affectedSelects(byId.get(id), affected)) notSelected.push(id)
-    else selected.push(byId.get(id))
-  }
-  return { mode, gates: selected, notSelected, skippedByUser, layers: layersOf(selected) }
+  validateSkipIds(skip, byId, modeGateIds, mode)
+  const conditions = { skipSet: new Set(skip), affected: options.affected ?? null, byId }
+  const buckets = { selected: [], notSelected: [], skippedByUser: [] }
+  for (const id of modeGateIds) buckets[selectionBucket(id, conditions)].push(id)
+  const selected = buckets.selected.map((id) => byId.get(id))
+  return { mode, gates: selected, notSelected: buckets.notSelected, skippedByUser: buckets.skippedByUser, layers: layersOf(selected) }
 }
 
 /**
@@ -192,20 +196,32 @@ function readJson(cwd, rel) {
  * @param {{cwd?: string, paths: string[]}} options Changed paths and repository root.
  * @returns {{paths: string[], journeys: string[], reach: Set<string>}} Affected scope.
  */
-export function affectedFromPaths({ cwd = process.cwd(), paths }) {
-  const journeys = journeyList(readJson(cwd, 'tests/acceptance/journeys.json'))
+function readReachByInvariant(cwd) {
   const catalog = readJson(cwd, 'tests/acceptance/invariants.json')
   const invariants = Array.isArray(catalog?.invariants) ? catalog.invariants : []
-  const reachByInvariant = new Map(invariants.map((invariant) => [invariant.id, invariant.reach ?? []]))
+  return new Map(invariants.map((invariant) => [invariant.id, invariant.reach ?? []]))
+}
+
+function journeyTouches(journey, paths) {
+  if (!isStringArray(journey.paths)) return false
+  return journey.paths.some((pattern) => paths.some((path) => patternMatches(pattern, path)))
+}
+
+function addJourneyReach(reach, journey, reachByInvariant) {
+  for (const id of journey.invariants ?? []) {
+    for (const value of reachByInvariant.get(id) ?? []) reach.add(value)
+  }
+}
+
+export function affectedFromPaths({ cwd = process.cwd(), paths }) {
+  const journeys = journeyList(readJson(cwd, 'tests/acceptance/journeys.json'))
+  const reachByInvariant = readReachByInvariant(cwd)
   const matched = []
   const reach = new Set()
   for (const journey of journeys) {
-    if (!isStringArray(journey.paths)) continue
-    if (!journey.paths.some((pattern) => paths.some((path) => patternMatches(pattern, path)))) continue
+    if (!journeyTouches(journey, paths)) continue
     matched.push(journey.id)
-    for (const id of journey.invariants ?? []) {
-      for (const value of reachByInvariant.get(id) ?? []) reach.add(value)
-    }
+    addJourneyReach(reach, journey, reachByInvariant)
   }
   return { paths: [...paths], journeys: matched, reach }
 }
@@ -510,22 +526,25 @@ function reuseReadyGates(ctx) {
 }
 
 /** Start every startable gate up to the concurrency and resource caps. */
+function startReadyGate(ctx, gate) {
+  const record = ctx.records.get(gate.id)
+  record.startedAt ??= nowIso()
+  if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
+    record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
+    record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
+  }
+  startGate(ctx, gate)
+}
+
 function startReadyGates(ctx) {
   for (const gate of [...ctx.pending]) {
-    if (ctx.running.size >= ctx.max) break
+    if (ctx.running.size >= ctx.max) return
     const barrier = gateStartBarrier(ctx, gate)
     if (barrier === 'lock') {
       requestLock(ctx)
       continue
     }
-    if (barrier !== null) continue
-    const record = ctx.records.get(gate.id)
-    record.startedAt ??= nowIso()
-    if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
-      record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
-      record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
-    }
-    startGate(ctx, gate)
+    if (barrier === null) startReadyGate(ctx, gate)
   }
 }
 
