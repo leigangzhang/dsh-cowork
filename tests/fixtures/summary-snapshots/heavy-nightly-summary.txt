@@ -1,0 +1,36 @@
+## Run the heavy nightly checks
+
+❌ failed — Install dependencies (failure)
+
+### Inputs
+
+- event: schedule
+- base: origin/main
+- head: bbbbbbbb
+- run: 777
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| Checkout main | success | - | - |
+| Prepare runner variables | success | - | - |
+| Prepare Node version | unknown | - | unknown |
+| Install dependencies | failure | - | failure |
+| Install Chromium | skipped | - | skipped |
+| Prepare visual baselines | unknown | - | unknown |
+| Run nightly mode | success | - | - |
+| Prepare job summary | success | - | - |
+
+<details><summary>Gates (2)</summary>
+
+| gate | result | time | reason |
+| --- | --- | --- | --- |
+| build | passed | 7.0s | exit 0 |
+| test-e2e-bash | failed | 4.0s | exit 1 |
+
+</details>
+
+### Artifacts
+
+- `heavy-result`

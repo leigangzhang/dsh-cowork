@@ -1,0 +1,76 @@
+[
+  {
+    "job": "unit",
+    "unit": {
+      "ok": true,
+      "job": "unit",
+      "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "testFiles": 462,
+      "jobs": 4,
+      "durationMs": 79356,
+      "owner": {
+        "ok": true,
+        "files": 249,
+        "covered": 100,
+        "total": 100,
+        "failures": []
+      },
+      "modules": [
+        {
+          "module": "src/domains",
+          "files": 12,
+          "lines": {
+            "covered": 100,
+            "total": 100
+          },
+          "branches": {
+            "covered": 90,
+            "total": 100
+          },
+          "functions": {
+            "covered": 30,
+            "total": 30
+          }
+        },
+        {
+          "module": "src/store",
+          "files": 4,
+          "lines": {
+            "covered": 80,
+            "total": 100
+          },
+          "branches": {
+            "covered": 0,
+            "total": 10
+          },
+          "functions": {
+            "covered": 10,
+            "total": 10
+          }
+        }
+      ],
+      "errors": [],
+      "degraded": false
+    }
+  },
+  {
+    "job": "unit",
+    "fallowGate": {
+      "ok": true,
+      "introduced": 0,
+      "exempted": 1,
+      "worsened": 0,
+      "problems": []
+    }
+  },
+  {
+    "job": "unit",
+    "fallowHealth": {
+      "ok": true,
+      "decisionLine": "no health regressions",
+      "score": "B+",
+      "report": "# Fallow health\n\nAll modules within budget."
+    }
+  }
+]

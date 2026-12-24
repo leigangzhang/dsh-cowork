@@ -13,7 +13,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { renderBaseRecheckSummary, writeJobSummary } from '../lib/job-summary.mjs'
+import { renderJobSummary, shortSha, writeJobSummary } from '../lib/job-summary.mjs'
 
 /** Shared GitHub API headers. */
 function headers(token, body) {
@@ -145,6 +145,43 @@ export function parseBaseRecheckOptions(args) {
   if (values.label === undefined || values.label.trim() === '') throw new Error('missing required --label <name>')
   return { label: values.label.trim() }
 }
+
+/**
+ * Summary for the `base-recheck` job.
+ *
+ * @param {{label: string, outcome: {pulls?: object[], relabeled?: number[], skippedDrafts?: number[]}|null,
+ *   failures?: string[], event?: string, base?: string|null, head?: string|null}} input Relabel outcome.
+ * @returns {string} Summary Markdown.
+ */
+export function renderBaseRecheckSummary({ label, outcome, failures = [], event = 'local', base = null, head = null }) {
+  const entries = Array.isArray(outcome?.pulls) ? outcome.pulls : []
+  const results = entries.map((entry) => ({
+    check: `#${String(entry.number)} ${entry.title ?? '(untitled)'}`,
+    result: entry.action,
+    time: '-',
+    reason: entry.reason ?? '-',
+  }))
+  const failedEntries = entries.filter((entry) => entry.action === 'failed')
+  const relabeled = entries.filter((entry) => entry.action === 'relabeled').length
+  const drafts = entries.filter((entry) => entry.action === 'skipped-draft').length
+  const ok = failures.length === 0 && failedEntries.length === 0
+  return renderJobSummary({
+    title: 'Invalidate stale PR verdicts',
+    status: ok ? 'passed' : 'failed',
+    conclusion: ok
+      ? `processed ${String(entries.length)} PR(s): relabeled ${String(relabeled)}, skipped ${String(drafts)} draft(s)`
+      : `${String(failures.length + failedEntries.length)} failure(s): ${[...failures, ...failedEntries.map((entry) => entry.reason)].join('; ')}`,
+    inputs: [
+      { label: 'event', value: event },
+      { label: 'base', value: shortSha(base) },
+      { label: 'head', value: shortSha(head) },
+      { label: 'label', value: label },
+    ],
+    results,
+    artifacts: [],
+  })
+}
+
 
 function requiredEnv(name) {
   const value = process.env[name]

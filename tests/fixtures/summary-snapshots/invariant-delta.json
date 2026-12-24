@@ -1,0 +1,15 @@
+{
+  "affected": [
+    {
+      "id": "inv-1"
+    }
+  ],
+  "reportOnly": [
+    {
+      "id": "inv-2"
+    },
+    {
+      "id": "inv-3"
+    }
+  ]
+}

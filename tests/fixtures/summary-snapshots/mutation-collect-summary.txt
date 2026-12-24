@@ -1,0 +1,68 @@
+## Collect and publish the mutation results
+
+❌ failed — 4 failure(s): shard 1 partial at deadline; floors failed; drift failed; +1 more
+
+### Inputs
+
+- event: schedule
+- head: bbbbbbbb
+- run: https://github.com/o/r/actions/runs/777
+- peer: mini
+- shards: 6
+- plan peer delivery: success
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| plan job | success | - | peer plan delivery: success |
+| shard jobs | failure | - | - |
+| shard 1/6 | partial | 12m | macbook-mutation exit 3 |
+| shard 2/6 | complete | 8m | macbook-mutation exit 0 |
+| merge | passed | - | exit 0 |
+| floors | success | - | - |
+| cache check | success | - | drift 0 |
+| baseline publish | success | - | - |
+| peer cache sync | success | - | - |
+
+<details><summary>Shard status</summary>
+
+- shard 1 partial
+- shard 2 complete
+
+</details>
+
+<details><summary>merge log</summary>
+
+```
+merge log line
+```
+
+</details>
+
+<details><summary>floors log</summary>
+
+```
+floors log line
+```
+
+</details>
+
+<details><summary>drift log</summary>
+
+```
+drift log line
+```
+
+</details>
+
+<details><summary>Run drop files (2)</summary>
+
+- `a.json`
+- `b.json`
+
+</details>
+
+### Artifacts
+
+- `mutation-collect`

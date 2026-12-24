@@ -1,0 +1,41 @@
+{
+  "workflow": "mutation-nightly",
+  "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "runUrl": "https://github.com/o/r/actions/runs/778",
+  "trigger": "workflow_dispatch",
+  "startedAt": "unknown",
+  "failures": [
+    {
+      "id": "floors",
+      "label": "Require mutation floors",
+      "outcome": "failure"
+    }
+  ],
+  "gates": [
+    {
+      "id": "floors",
+      "status": "failed",
+      "reason": "mutation score 50 is below floor 80",
+      "fault": false,
+      "blocking": true
+    }
+  ],
+  "diagnostics": [],
+  "steps": {
+    "floors": {
+      "outcome": "failure"
+    },
+    "summary": {
+      "outcome": "success"
+    }
+  },
+  "labels": {
+    "floors": "Require mutation floors"
+  },
+  "repo": "",
+  "ledgerStatus": {
+    "state": "ok"
+  },
+  "duplicateIssues": [],
+  "extraInfrastructure": false
+}

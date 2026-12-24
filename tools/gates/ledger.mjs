@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join } from 'node:path'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
 import { buildArtifactSha256 } from '../../scripts/lib/lane-result.mjs'
-import { readJobFragments, renderGatesSummary, renderStaticSummary, renderUnitFragments, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
+import { readJobFragments, renderModeSummary, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
 import { isObject } from './graph-validation.mjs'
 import { commandResultRow } from './host-floor.mjs'
 import {
@@ -298,14 +298,13 @@ function readInvariantDelta(ledgerDir, runId) {
  * @returns {string} Summary Markdown.
  */
 export function formatJobSummary(ledger, options = {}) {
-  const event = options.event ?? 'local'
-  if (ledger.mode === 'static') {
-    return renderStaticSummary({ ledger, invariantDelta: options.invariantDelta ?? null, event })
-  }
-  return renderGatesSummary({
+  return renderModeSummary({
+    mode: ledger.mode,
     ledger,
-    title: options.title ?? MODE_TITLES[ledger.mode] ?? `Gates (${String(ledger.mode)})`,
-    event,
+    graph: options.graph ?? null,
+    invariantDelta: options.invariantDelta ?? null,
+    event: options.event ?? 'local',
+    title: options.title ?? MODE_TITLES[ledger.mode] ?? null,
   })
 }
 
@@ -321,9 +320,13 @@ export function formatJobSummary(ledger, options = {}) {
  * @param {object} ledger Run ledger.
  * @returns {void}
  */
-function unitSummaryForRun(ctx) {
+function unitSummaryForRun(ctx, ledger) {
   const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
-  return renderUnitFragments(fragments, {
+  return renderModeSummary({
+    mode: 'unit',
+    ledger,
+    graph: ctx.graph,
+    fragments,
     environment: {
       ...ctx.env,
       BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
@@ -333,9 +336,10 @@ function unitSummaryForRun(ctx) {
 }
 
 function formatRunSummary(ctx, ledger) {
-  if (ctx.mode === 'unit') return unitSummaryForRun(ctx)
+  if (ctx.mode === 'unit') return unitSummaryForRun(ctx, ledger)
   const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
   return formatJobSummary(ledger, {
+    graph: ctx.graph,
     invariantDelta,
     event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
   })

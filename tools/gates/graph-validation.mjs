@@ -11,6 +11,7 @@
 import { REACH } from '../invariant-rules.mjs'
 import {
   HEAVY_JOB_RESERVE_MS,
+  GATE_SUMMARY_KINDS,
   HEAVY_JOB_TIMEOUT_MS,
   HOST_ROLES,
   NIGHTLY_JOB_RESERVE_MS,
@@ -82,6 +83,7 @@ function gateProblems(gate, index, ctx) {
     ...gateBaseProblem(gate, label),
     ...gateTimeoutProblem(gate, label),
     ...gateCleanupBudgetProblem(gate, label),
+    ...gateSummaryProblem(gate, label),
   ]
 }
 
@@ -278,6 +280,12 @@ function gateTimeoutProblem(gate, label) {
     return [`${label} timeoutMs must be a positive integer or null`]
   }
   return []
+}
+
+/** The `summary` fragment-kind problem, when a gate omits or misspells it. */
+function gateSummaryProblem(gate, label) {
+  if (GATE_SUMMARY_KINDS.includes(gate.summary)) return []
+  return [`${label} summary must be one of ${GATE_SUMMARY_KINDS.join('|')}`]
 }
 
 /** The `cleanupBudgetMs` problem, when a gate omits or misspells its cleanup bound. */

@@ -1,0 +1,31 @@
+{
+  "input": {
+    "docsOnly": false,
+    "heavyRequired": true
+  },
+  "verdict": {
+    "ok": false,
+    "errors": [
+      "heavy failed"
+    ],
+    "rows": [
+      {
+        "job": "scope",
+        "result": "success",
+        "required": "true",
+        "verdict": "ok",
+        "reason": "scope succeeded"
+      },
+      {
+        "job": "heavy",
+        "result": "failure",
+        "required": "true",
+        "verdict": "failed",
+        "reason": "result failure"
+      }
+    ]
+  },
+  "event": "pull_request",
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

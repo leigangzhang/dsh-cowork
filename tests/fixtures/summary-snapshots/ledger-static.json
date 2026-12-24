@@ -1,0 +1,87 @@
+{
+  "formatVersion": 1,
+  "runId": "2026-01-02T03-04-05-000Z-fixture",
+  "mode": "static",
+  "identity": {
+    "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "gates": [
+    {
+      "id": "check-repo-rules",
+      "state": "passed",
+      "exitCode": 0,
+      "startedAt": "2026-01-02T03:00:00.000Z",
+      "finishedAt": "2026-01-02T03:00:08.000Z",
+      "durationMs": 8288,
+      "queueMs": 0,
+      "skipReason": null,
+      "signal": null,
+      "reusedFrom": null,
+      "command": {
+        "exitCode": 0
+      },
+      "reuseKey": null,
+      "artifactSha256": null,
+      "attempts": 1
+    },
+    {
+      "id": "check-rules-self-test",
+      "state": "failed",
+      "exitCode": 1,
+      "durationMs": 1200,
+      "queueMs": 10,
+      "skipReason": null,
+      "signal": null,
+      "reusedFrom": null,
+      "command": {
+        "exitCode": 1
+      },
+      "attempts": 1
+    },
+    {
+      "id": "check-invariant-delta",
+      "state": "skipped",
+      "exitCode": null,
+      "durationMs": null,
+      "skipReason": "no change scope (base equals HEAD)",
+      "signal": null,
+      "reusedFrom": null,
+      "command": null,
+      "attempts": 0
+    },
+    {
+      "id": "test-unit",
+      "state": "reused",
+      "exitCode": 0,
+      "durationMs": 0,
+      "skipReason": null,
+      "signal": null,
+      "reusedFrom": {
+        "runId": "prev-run",
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "exitCode": 0
+      },
+      "attempts": 0
+    },
+    {
+      "id": "test-browser",
+      "state": "not-selected",
+      "exitCode": null,
+      "durationMs": null,
+      "skipReason": null,
+      "signal": "SIGTERM",
+      "reusedFrom": null,
+      "command": null,
+      "attempts": 0
+    }
+  ],
+  "summary": {
+    "verdict": "failed",
+    "totalMs": 9500,
+    "startedAt": "2026-01-02T03:00:00.000Z",
+    "finishedAt": "2026-01-02T03:00:09.500Z"
+  }
+}

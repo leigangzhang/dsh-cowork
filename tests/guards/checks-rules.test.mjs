@@ -768,6 +768,7 @@ test('rule 5: a base-required gate records a real skip when base equals HEAD', a
         releaseLane: null,
         base: 'required',
         cleanupBudgetMs: 15_000,
+        summary: 'gate',
         prepare: null,
         timeoutMs: null,
       },

@@ -116,6 +116,13 @@ export function mutationGatesFor(mode, enabled = MUTATION_GATES_ENABLED) {
  */
 export const DEFAULT_GATE_CLEANUP_BUDGET_MS = 15_000
 
+/**
+ * Summary fragment kinds a gate may declare. `gate` is the generic ledger row;
+ * the other kinds name a fragment renderer the mode assembler adds for that
+ * gate.
+ */
+export const GATE_SUMMARY_KINDS = Object.freeze(['gate', 'unit', 'code-health', 'invariant-delta'])
+
 /** Field defaults; every gate below overrides only what it needs. */
 const DEFAULTS = Object.freeze({
   command: 'npm',
@@ -140,6 +147,7 @@ const DEFAULTS = Object.freeze({
   hostRole: null,
   timeoutMs: null,
   cleanupBudgetMs: DEFAULT_GATE_CLEANUP_BUDGET_MS,
+  summary: 'gate',
   base: null,
 })
 
@@ -337,10 +345,12 @@ const GATE_DECLARATIONS = [
   gate('check-code-health', '代码健康复杂度（本地与 CI 同口径）', {
     args: ['run', 'check:code-health', '--', '--base', '{base}'],
     base: 'required',
+    summary: 'code-health',
     inputs: [
       '.fallowrc.jsonc', 'tools/fallow-health-baseline.json', 'tools/fallow-dupes-baseline.json',
       'tools/code-health/cli.mjs', 'tools/code-health/fallow-audit.mjs', 'tools/code-health/fallow-gate.mjs',
       'tools/code-health/fallow-script-support.mjs', 'scripts/lib/job-summary.mjs',
+      'scripts/lib/gate-summary-fragments.mjs', 'scripts/lib/summary-format.mjs',
       'src/**', 'package.json', 'package-lock.json',
     ],
     reuse: 'never',
@@ -348,6 +358,7 @@ const GATE_DECLARATIONS = [
   gate('check-invariant-delta', '不变量目录回归', {
     args: ['run', 'check:invariant-delta', '--', '--base', '{base}', '--json', '.dsh-cowork/gates/{runId}/invariant-delta.json'],
     base: 'required',
+    summary: 'invariant-delta',
     timeoutMs: 90_000,
     // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
     // must rerun the gate, so it stays in `inputs`. The gate always runs: its
@@ -358,6 +369,7 @@ const GATE_DECLARATIONS = [
   gate('test-unit', '单元覆盖率门禁', {
     args: ['run', 'test:unit'],
     base: 'none',
+    summary: 'unit',
     timeoutMs: 240_000,
     needs: ['build'],
     after: ['check-repo-rules', 'check-rules-self-test', 'check-typescript', 'check-invariant-delta'],
@@ -442,7 +454,7 @@ const GATE_DECLARATIONS = [
       'scripts/lib/coverage-lcov.mjs', 'scripts/lib/coverage-istanbul.mjs',
       'scripts/lib/coverage-owners.mjs',
       'scripts/lanes/test-coverage.mjs', 'scripts/lib/lane-environment.mjs',
-      'scripts/lib/job-summary.mjs', 'scripts/review/change-scope.mjs',
+      'scripts/lib/job-summary.mjs', 'scripts/lib/gate-summary-fragments.mjs', 'scripts/lib/summary-format.mjs', 'scripts/review/change-scope.mjs',
       'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'scripts/lib/scripted-model.mjs',
       // The browser scenarios load the inbox/store fixtures through the TS hook,

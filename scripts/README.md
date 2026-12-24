@@ -24,6 +24,9 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses same-run unit coverage or requests unit mode. | `ci.yml` job `heavy` |
 | [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run check:invariant-delta` |
+| [ci/heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) | Heavy Nightly job summary. | [heavy-nightly.mjs](ci/heavy-nightly.mjs) |
+| [ci/heavy-summary.mjs](ci/heavy-summary.mjs) | Heavy job summary. | [publish-heavy.mjs](ci/publish-heavy.mjs) |
+| [ci/mutation-nightly-summary.mjs](ci/mutation-nightly-summary.mjs) | Mutation Nightly plan/shard/collect summaries. | [mutation-nightly.mjs](ci/mutation-nightly.mjs) |
 | [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue template, classes, lifecycle. | both nightlies |
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes head-bound `heavy-result.json`. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
@@ -93,7 +96,10 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/fixture.mjs](lib/fixture.mjs) | Throwaway repository and profile fixtures. | E2E, budget, transcripts, scenarios |
 | [lib/host-client.mjs](lib/host-client.mjs) | HTTP client for a DSH host. | transcripts, E2E context |
 | [lib/identity.mjs](lib/identity.mjs) | Worktree and artifact diff identities. | coverage, evidence, reviews, gates |
-| [lib/job-summary.mjs](lib/job-summary.mjs) | Shared job-summary format and 1 MiB writer. | CI scripts, gates, code-health |
+| [lib/gate-summary-fragments.mjs](lib/gate-summary-fragments.mjs) | Gate summary fragments and unit/code-health renderers. | gates, code-health, test coverage |
+| [lib/job-summary.mjs](lib/job-summary.mjs) | Mode-level summary assembly and fragment CLI. | CI scripts, gates, code-health |
+| [lib/summary-format.mjs](lib/summary-format.mjs) | Shared job-summary Markdown format and 1 MiB writer. | summary modules |
+| [lib/summary-steps.mjs](lib/summary-steps.mjs) | Step-outcome rows shared by nightly summaries. | nightly summary modules |
 | [lib/lane-environment.mjs](lib/lane-environment.mjs) | Isolates runner lane environment switches. | test-coverage, tests |
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |
 | [lib/lane-timeouts.mjs](lib/lane-timeouts.mjs) | Timing model for versioned E2E scenarios. | e2e lane, live scenarios |

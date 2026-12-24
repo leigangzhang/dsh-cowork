@@ -1,0 +1,41 @@
+## Run unit tests with coverage
+
+✅ passed — unit coverage: 462 test files, owner map 100.00%; fallow gate: 0 introduced (1 tool-declared warnings), 0 worsened; fallow health: no health regressions; health score B+
+
+### Inputs
+
+- event: pull_request
+- base: aaaaaaaa
+- head: bbbbbbbb
+- test files: 462
+- jobs: 4
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| test-unit | passed | 1m 19s | 462 test files on 4 worker(s) |
+| owner map | passed | - | owner map 249 files line 100.00% (100/100) |
+| fallow-gate | passed | - | 0 introduced (1 tool-declared warnings), 0 worsened |
+| fallow health | passed | - | no health regressions; health score B+ |
+
+<details><summary>Coverage by src module</summary>
+
+| Module | Files | Lines | Branches | Functions |
+|---|---:|---:|---:|---:|
+| `src/domains` | 12 | 100.00% | 90.00% | 100.00% |
+| `src/store` | 4 | 80.00% | 0.00% | 100.00% |
+
+</details>
+
+<details><summary>Fallow health report</summary>
+
+# Fallow health
+
+All modules within budget.
+
+</details>
+
+### Artifacts
+
+- `test-unit`

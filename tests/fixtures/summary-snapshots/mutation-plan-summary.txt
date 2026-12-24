@@ -1,0 +1,44 @@
+## Plan the mutation shards
+
+✅ passed — plan built and delivered for bbbbbbbb
+
+### Inputs
+
+- event: schedule
+- head: bbbbbbbb
+- run: 777
+- shards: 6
+- deadline: 2026-01-02T05:00:00Z
+- peer: mini
+- local checkout: /repo
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| Checkout run scripts | success | - | - |
+| Checkout run scripts | unknown | - | unknown |
+| Prepare pre-run peer cache | unknown | - | unknown |
+| Prepare shard plan | unknown | - | unknown |
+| Prepare peer worktree | unknown | - | unknown |
+| Prepare peer plan | unknown | - | unknown |
+| Prepare job summary | unknown | - | unknown |
+
+<details><summary>Shard plan (2 shards)</summary>
+
+| shard | files | mutants | estimate |
+| --- | --- | --- | --- |
+| shard 1/2 | 3 | 0 | 1m 1s |
+| shard 2/2 | 1 | 0 | 30.0s |
+
+</details>
+
+<details><summary>Shard placement</summary>
+
+runs-on: `["self-hosted","mutation"]`
+
+</details>
+
+### Artifacts
+
+- `mutation-plan`

@@ -37,12 +37,12 @@ import { shardStatuses, renderShardStatus } from '../lanes/mutation-cache.mjs'
 import { mutationGateProblems, readMutationBaseline } from '../lanes/mutation/baseline.mjs'
 import { reportNightly } from './nightly-issue.mjs'
 import { workflowStepLabels } from './workflow-steps.mjs'
+import { writeJobSummary } from '../lib/job-summary.mjs'
 import {
   renderMutationCollectSummary,
   renderMutationPlanSummary,
   renderMutationShardSummary,
-  writeJobSummary,
-} from '../lib/job-summary.mjs'
+} from './mutation-nightly-summary.mjs'
 import {
   MUTATION_CACHE_ROOT,
   MUTATION_STAGE_REPO,

@@ -1,0 +1,22 @@
+## Require all checks to pass
+
+❌ failed — 1 job check(s) failed: heavy failed
+
+### Inputs
+
+- event: pull_request
+- base: aaaaaaaa
+- head: bbbbbbbb
+- docs_only: false
+- heavy_required: true
+
+### Results
+
+| job | result | required? | verdict | reason |
+| --- | --- | --- | --- | --- |
+| scope | success | true | ok | scope succeeded |
+| heavy | failure | true | failed | result failure |
+
+### Artifacts
+
+- none

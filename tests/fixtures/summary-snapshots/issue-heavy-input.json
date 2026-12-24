@@ -1,0 +1,85 @@
+{
+  "workflow": "heavy-nightly",
+  "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "runUrl": "https://github.com/o/r/actions/runs/777",
+  "trigger": "schedule",
+  "startedAt": "2026-01-02T03:00:00.000Z",
+  "failures": [
+    {
+      "id": "install",
+      "label": "Install dependencies",
+      "outcome": "failure"
+    },
+    {
+      "id": "heavy",
+      "label": "Run nightly mode",
+      "outcome": "failure"
+    }
+  ],
+  "gates": [
+    {
+      "id": "test-visual",
+      "status": "failed",
+      "reason": "exit 1",
+      "fault": false,
+      "blocking": false
+    },
+    {
+      "id": "check-transcripts",
+      "status": "failed",
+      "reason": "timeout after 90000ms",
+      "fault": true,
+      "blocking": true
+    },
+    {
+      "id": "test-unit",
+      "status": "reused",
+      "reason": "reused from prev-run at aaaaaaaa"
+    },
+    {
+      "id": "coverage-gaps",
+      "status": "skipped-by-design",
+      "reason": "not selected"
+    }
+  ],
+  "diagnostics": [
+    "ledger unparseable: bad json"
+  ],
+  "steps": {
+    "checkout": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "runner_vars": {
+      "outcome": "success"
+    },
+    "install": {
+      "outcome": "failure",
+      "conclusion": "failure"
+    },
+    "chromium": {
+      "outcome": "skipped"
+    },
+    "heavy": {
+      "outcome": "success"
+    },
+    "summary": {
+      "outcome": "success"
+    }
+  },
+  "labels": {
+    "checkout": "Checkout main",
+    "install": "Install dependencies",
+    "heavy": "Run nightly mode",
+    "summary": "Prepare job summary"
+  },
+  "repo": "owner/repo",
+  "ledgerStatus": {
+    "state": "invalid",
+    "reason": "bad json"
+  },
+  "duplicateIssues": [
+    41
+  ],
+  "extraInfrastructure": false
+}

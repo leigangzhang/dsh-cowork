@@ -1,0 +1,48 @@
+{
+  "shard": 1,
+  "shards": 6,
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "deadline": "2026-01-02T05:00:00Z",
+  "runner": "macbook-mutation",
+  "planDelivery": "success",
+  "steps": {
+    "checkout": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "runner_vars": {
+      "outcome": "success"
+    },
+    "install": {
+      "outcome": "failure",
+      "conclusion": "failure"
+    },
+    "chromium": {
+      "outcome": "skipped"
+    },
+    "heavy": {
+      "outcome": "success"
+    },
+    "summary": {
+      "outcome": "success"
+    }
+  },
+  "labels": {
+    "bootstrap": "Checkout run scripts",
+    "copy": "Checkout staged worktree",
+    "node": "Prepare Node version",
+    "npm_cache": "Prepare npm cache",
+    "install": "Install dependencies",
+    "run": "Run mutation mode",
+    "require": "Require shard ledger",
+    "summary": "Prepare job summary"
+  },
+  "meta": {
+    "exitCode": 3,
+    "runner": "macbook-mutation"
+  },
+  "logTail": "line one\nline two\n",
+  "artifacts": [
+    "shard-1"
+  ]
+}

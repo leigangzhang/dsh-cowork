@@ -73,6 +73,7 @@ const REQUIRED_FIELDS = [
   'hostRole',
   'timeoutMs',
   'cleanupBudgetMs',
+  'summary',
   'base',
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
