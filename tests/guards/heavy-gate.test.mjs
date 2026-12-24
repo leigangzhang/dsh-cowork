@@ -23,6 +23,7 @@ import {
 import {
   buildHeavyResult,
   heavyDecision,
+  heavyPipelineReasons,
   MISSING_COVERAGE_GAPS,
   mergeCommandResults,
   readCommandResults,
@@ -30,6 +31,7 @@ import {
   sanitizeCoverageGapText,
   writeHeavyResult,
 } from '../../scripts/ci/publish-heavy.mjs'
+import { parseWorkflowStepLabels, parseWorkflowStepOutcomeRefs, workflowStepOutcomeLabels } from '../../scripts/ci/workflow-steps.mjs'
 
 const head = 'a'.repeat(40)
 const base = 'b'.repeat(40)
@@ -515,6 +517,25 @@ test('the publisher stages the result, command ledger, and gap report and publis
     Object.assign(prFixture, { repo: '', baseSha: '', headSha: '', beforeArtifact: null })
     rmSync(project, { recursive: true, force: true })
   }
+})
+
+test('heavy pipeline step outcomes and labels are read from ci.yml, not written twice', () => {
+  const workflow = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+  const labels = parseWorkflowStepLabels(workflow, 'heavy')
+  const refs = parseWorkflowStepOutcomeRefs(workflow, 'heavy', 'Prepare heavy result')
+  assert.ok(refs.length > 0, 'the Prepare heavy result step must expose its step outcome refs')
+  for (const { env, id } of refs) {
+    assert.ok(typeof labels[id] === 'string' && labels[id] !== '', `${env} must name a step id with a display name in ci.yml`)
+  }
+  const resolved = workflowStepOutcomeLabels({ workflow: 'ci.yml', job: 'heavy', stepName: 'Prepare heavy result' })
+  assert.deepEqual(resolved, refs.map(({ env, id }) => [env, labels[id].toLowerCase()]))
+  assert.deepEqual(heavyPipelineReasons({ HEAVY_LANE_OUTCOME: 'failure' }), ['run heavy mode step outcome failure'])
+  const source = readFileSync(resolve(repoRoot, 'scripts/ci/publish-heavy.mjs'), 'utf8')
+  assert.doesNotMatch(source, /PIPELINE_OUTCOMES|['"]run heavy mode['"]/u, 'publish-heavy must not hand-write step labels')
+  const mutated = workflow.replace('steps.heavy_lane.outcome', 'steps.renamed_lane.outcome')
+  const mutatedRefs = parseWorkflowStepOutcomeRefs(mutated, 'heavy', 'Prepare heavy result')
+  assert.notDeepEqual(mutatedRefs, refs, 'changing the workflow outcome reference must change the parsed refs')
+  assert.ok(!mutatedRefs.every(({ id }) => Object.hasOwn(labels, id)), 'an unknown step id must be visible to the guard')
 })
 
 test('the publisher fails the heavy result and summary when a heavy workflow step failed', async () => {

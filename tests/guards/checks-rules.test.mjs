@@ -249,13 +249,9 @@ function rule3Problems({ scripts, gates = GATES }) {
 }
 
 // Rule 4: one definition.
-// Known pending for R4 only: cleanupBudgetMs per gate (cleanup budget) and PIPELINE_OUTCOMES in publish-heavy.mjs (the heavy job passes one env var per step outcome; migrating it needs a ci.yml env restructure outside R1's behavior fixes). The live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R4_VIOLATIONS = Object.freeze([
-  "scripts/ci/publish-heavy.mjs: PIPELINE_OUTCOMES hand-writes workflow step names",
-])
-const HAND_WRITTEN_STEP_LISTS = Object.freeze([
-  ['scripts/ci/publish-heavy.mjs', 'PIPELINE_OUTCOMES'],
-])
+// R4 closed the remaining R4 rule-4 violations; any regression reddens this guard.
+const KNOWN_R4_VIOLATIONS = Object.freeze([])
+const HAND_WRITTEN_STEP_LISTS = Object.freeze([])
 
 function rule4Problems({ gates = GATES, texts, workflows }) {
   const problems = []
