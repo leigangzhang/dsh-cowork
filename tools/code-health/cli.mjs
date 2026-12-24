@@ -16,7 +16,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { readJobFragments, renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/lib/job-summary.mjs'
+import { readJobFragments, writeJobSummary, writeSummaryFragment } from '../../scripts/lib/job-summary.mjs'
+import { renderUnitSummary } from '../../scripts/lib/gate-summary-fragments.mjs'
 
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const FALLOW_AUDIT_SCRIPT = resolve(REPOSITORY_ROOT, 'tools/code-health/fallow-audit.mjs')

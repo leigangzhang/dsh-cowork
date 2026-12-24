@@ -11,7 +11,7 @@ import {
   releaseGateSelfTestCases,
   releaseGateSelfTestFailures,
 } from '../../tools/release-gate.mjs'
-import { HEAVY_COMMANDS } from '../../scripts/ci/heavy-contract.mjs'
+import { HEAVY_COMMANDS } from '../../scripts/lib/heavy-contract.mjs'
 import { RELEASE_LANES as GRAPH_RELEASE_LANES } from '../../tools/gates/graph.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
 
@@ -60,7 +60,7 @@ test('the PR gate runs the static and heavy aggregates from the graph', () => {
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...MODES.heavy])
   const scripts = JSON.parse(read('package.json')).scripts
   assert.equal(scripts['release:verify'], 'node scripts/evidence/release-gate.mjs')
-  assert.equal(scripts['check:invariant-delta'], 'node scripts/ci/invariant-delta.mjs')
+  assert.equal(scripts['check:invariant-delta'], 'node tools/invariant-delta.mjs')
 })
 
 test('the blocking release lanes are exactly the graph release lanes', () => {

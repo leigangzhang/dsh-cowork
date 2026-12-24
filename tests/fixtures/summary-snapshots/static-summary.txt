@@ -1,0 +1,26 @@
+## Run static checks
+
+❌ failed — static aggregate failed: check-rules-self-test; skipped: check-invariant-delta
+
+### Inputs
+
+- event: pull_request
+- base: aaaaaaaa
+- head: bbbbbbbb
+- run: 2026-01-02T03-04-05-000Z-fixture
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| check-repo-rules | passed | 8.3s | exit 0 |
+| check-rules-self-test | failed | 1.2s | exit 1 |
+| check-invariant-delta | skipped | - | no change scope (base equals HEAD) |
+| test-unit | reused | 0ms | reused from prev-run at aaaaaaaa |
+| test-browser | not-selected | - | not selected |
+| invariant-delta affected | 1 | - | 1 affected invariant(s) in the diff |
+| invariant-delta unchanged red | 2 | - | 2 unchanged red invariant(s), report-only |
+
+### Artifacts
+
+- none

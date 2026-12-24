@@ -33,7 +33,7 @@ V9 只加强制层和回流，不修复产品行为（`src/**` 不动），不�
 
 ### 2. PR 比较 `npm run invariant-delta -- --base <sha>`
 
-新增 `scripts/ci/invariant-delta.mjs`：
+新增 `tools/invariant-delta.mjs`：
 
 - 以 merge-base 的 catalog 为 base，head 的 catalog 为 head；受影响不变量 = 目录记录发生变化、或改动路径命中其旅程 `paths`、或命中其 `tests/**` 证据文件。
 - 对受影响不变量：base 的 passing check 在 head 必须仍 passing 且证据引用不减少；base 为 holds 的不得降级；不变量不得删除。
@@ -94,7 +94,7 @@ V9 只加门禁与回流，不改产品承诺，也不修复任何 critical/high
 
 - [A1] `npm run verify:release` 在 critical/high 未 holds 时非零退出，逐条列出 blocker；在合成的全 holds 目录上零退出 — `tools/release-gate.mjs`、`tests/guards/release-gate.test.mjs` — `release-evidence`
 - [A2] release workflow 在 `npm publish` 前运行 `verify:release`，且没有当前 HEAD 证据时先由 `verify:evidence` 失败 — `.github/workflows/release.yml`、`tests/guards/release-gate.test.mjs` — `ci-workflow`
-- [A3] `npm run invariant-delta -- --base <ref>` 对 passing→missing、证据引用丢失、holds 降级、invariant 删除非零退出；对未受影响的既有红色零退出 — `tests/guards/invariant-delta.test.mjs`、`scripts/ci/invariant-delta.mjs` — `ci-workflow`
+- [A3] `npm run invariant-delta -- --base <ref>` 对 passing→missing、证据引用丢失、holds 降级、invariant 删除非零退出；对未受影响的既有红色零退出 — `tests/guards/invariant-delta.test.mjs`、`tools/invariant-delta.mjs` — `ci-workflow`
 - [A4] 每个 RECON finding 有 `sources` 或 disposition；悬空 finding/KI、重复映射、无理由 disposition、source+disposition 重复都红 — `tools/recon-guard.mjs`、`tests/acceptance/dispositions.json`、`tests/guards/recon-guard.test.mjs` — `workflow`
 - [A5] 2026-12-01 起的新决策记录缺 `## Invariant impact` 即红 — `tools/invariant-catalog.mjs`、`tools/invariant-catalog-selftest.mjs` — `workflow`
 - [A6] 三个 skill 有 A1–A5 对应要求；`npm run check` 的 skill 骨架与触发描述仍绿 — `.agents/skills/pre-push-checks/SKILL.md`、`.agents/skills/code-review/SKILL.md`、`.agents/skills/pr-description/SKILL.md` — `agent-skills`

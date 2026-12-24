@@ -12,15 +12,16 @@
  */
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { heavyNightlyStepLabels, parseIssueArgs, reportNightly } from './nightly-issue.mjs'
-import { renderHeavyNightlySummary, writeJobSummary } from '../lib/job-summary.mjs'
+import { parseIssueArgs, reportNightly } from './nightly-issue.mjs'
+import { heavyNightlyStepLabels } from './nightly-issue-steps.mjs'
+import { writeJobSummary } from '../lib/job-summary.mjs'
+import { renderHeavyNightlySummary } from './heavy-nightly-summary.mjs'
 import {
   configureGitDefaults,
   configureNpmCache,
   parseStepOutcomes,
-  runCli,
-  verifyNodeVersion,
 } from './nightly-common.mjs'
+import { runCli, verifyNodeVersion } from '../lib/nightly-support.mjs'
 
 /**
  * Require the dsh binary variable and an executable binary.

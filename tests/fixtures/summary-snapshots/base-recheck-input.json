@@ -1,0 +1,31 @@
+{
+  "label": "recheck",
+  "outcome": {
+    "pulls": [
+      {
+        "number": 12,
+        "title": "Fix | thing",
+        "action": "relabeled",
+        "reason": "stale label removed and re-added"
+      },
+      {
+        "number": 13,
+        "title": "Draft work",
+        "action": "skipped-draft",
+        "reason": "draft"
+      },
+      {
+        "number": 14,
+        "title": "Broken <thing>",
+        "action": "failed",
+        "reason": "label edit failed"
+      }
+    ]
+  },
+  "failures": [
+    "rate limited"
+  ],
+  "event": "push",
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

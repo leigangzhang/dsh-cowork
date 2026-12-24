@@ -24,7 +24,7 @@
 ### outOfScope
 
 - `tools/**`：E4 的写域
-- `.github/workflows/**`、`scripts/ci/heavy-contract.mjs`、`tools/release-gate.mjs`：E5 的写域
+- `.github/workflows/**`、`scripts/lib/heavy-contract.mjs`、`tools/release-gate.mjs`：E5 的写域
 - `src/**` 与产品 API、运行时 wire、持久化格式
 - `docs/agent-teams.md`：工作树里有一处用户未提交的改动，不提交、不还原
 - 仓库开关（Heavy、`HEAVY_AUTO`、`MERGE_POLICY_MODE`、`CODE_HEALTH`）

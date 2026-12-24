@@ -1,0 +1,7 @@
+{
+  "GITHUB_EVENT_NAME": "pull_request",
+  "BASE_SHA": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "HEAD_SHA": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "UNIT_LANE_OUTCOME": "success",
+  "CODE_HEALTH_OUTCOME": "success"
+}

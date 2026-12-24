@@ -10,7 +10,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow owns six jobs, triggers, permissions, graph, pinned actions, and removed workflows. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, removed workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
@@ -40,13 +40,14 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan, validation, retry, and check modes hold. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helper scripts branch correctly and fail on missing inputs. |
-| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only, reuses unit coverage by identity, and writes its result artifact. |
+| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only, reuses unit coverage by identity, writes its result artifact. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
 | [host-matrix.test.mjs](host-matrix.test.mjs) | Host matrix and floor parsing follow prerelease order. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
 | [index-coverage.test.mjs](index-coverage.test.mjs) | Architecture and index coverage gates fail on negative controls. |
 | [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
 | [job-summary.test.mjs](job-summary.test.mjs) | Job-summary format, truncation, skip, renderers. |
+| [summary-snapshots.test.mjs](summary-snapshots.test.mjs) | Golden summary/issue snapshots. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite evidence. |
 | [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
@@ -71,7 +72,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
-| [release-workflow.test.mjs](release-workflow.test.mjs) | The release workflow requires a successful Heavy Nightly on the release head before publishing. |
+| [release-workflow.test.mjs](release-workflow.test.mjs) | Release requires successful Heavy Nightly on the release head before publishing. |
 | [require-jobs.test.mjs](require-jobs.test.mjs) | pr-gate accepts only successes and scope-declared skips and names a required heavy skip. |
 | [restatement.test.mjs](restatement.test.mjs) | Copied rules are red and pointers to their home are green. |
 | [review-gate.test.mjs](review-gate.test.mjs) | Review verdicts bind the reviewed head, base, and binary diff. |

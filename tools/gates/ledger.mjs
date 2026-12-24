@@ -1,19 +1,19 @@
 /**
- * Run ledgers, result reuse, and summaries.
+ * Run ledgers and result reuse.
  *
  * The ledger is `.dsh-cowork/gates/<runId>.json`; PLAN-V0.4 §4.2 owns its
  * fields. A record run also keeps intermediate recorder inputs under
  * `.dsh-cowork/gates/<runId>/`. This module reads and writes those ledger
- * files, decides reuse from `record-lanes.mjs`, and renders the job summary; it
- * never spawns a gate or acquires a process lock.
+ * files and decides reuse from `record-lanes.mjs`; summaries live in
+ * `summary.mjs`, finalization in `finalize.mjs`, and it never spawns a gate or
+ * acquires a process lock.
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
 import { buildArtifactSha256 } from '../../scripts/lib/lane-result.mjs'
-import { readJobFragments, renderGatesSummary, renderStaticSummary, renderUnitFragments, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
 import { isObject } from './graph-validation.mjs'
 import { commandResultRow } from './host-floor.mjs'
 import {
@@ -25,8 +25,6 @@ import {
   writeReusedLane,
 } from './record-lanes.mjs'
 
-/** Ledger format version; bump on an incompatible field change. */
-const FORMAT_VERSION = 1
 /** Skip reason recorded when a base-required gate has no change range. */
 export const BASE_EQUALS_HEAD_SKIP_REASON = 'no change scope (base equals HEAD)'
 /** Ledger directory relative to the repository root. */
@@ -265,254 +263,4 @@ export function writeCommandResults(ctx) {
       record: ctx.records.get(id),
     })))
   writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
-}
-
-/** Summary title for each aggregate; CI job display names match their mode. */
-const MODE_TITLES = Object.freeze({
-  static: 'Run static checks',
-  unit: 'Run unit tests with coverage',
-  heavy: 'Run host checks on the heavy runner',
-  quick: 'Quick aggregate',
-  pr: 'PR aggregate',
-  record: 'Record aggregate',
-  nightly: 'Heavy Nightly',
-  live: 'Live evaluation',
-  release: 'Publish plugin',
-})
-
-function readInvariantDelta(ledgerDir, runId) {
-  const path = join(ledgerDir, runId, 'invariant-delta.json')
-  if (!existsSync(path)) return null
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-/**
- * Format a run's gates as its GitHub job summary using the shared summary module.
- *
- * @param {object} ledger Run ledger.
- * @param {{title?: string, invariantDelta?: object|null, event?: string}} [options] Summary options.
- * @returns {string} Summary Markdown.
- */
-export function formatJobSummary(ledger, options = {}) {
-  const event = options.event ?? 'local'
-  if (ledger.mode === 'static') {
-    return renderStaticSummary({ ledger, invariantDelta: options.invariantDelta ?? null, event })
-  }
-  return renderGatesSummary({
-    ledger,
-    title: options.title ?? MODE_TITLES[ledger.mode] ?? `Gates (${String(ledger.mode)})`,
-    event,
-  })
-}
-
-/**
- * Append the job summary when Actions provided `GITHUB_STEP_SUMMARY`.
- *
- * `unit` and `heavy` have dedicated producers (test coverage and the heavy
- * publisher) that include more than the gate table, so the runner leaves those
- * summaries to them. A write failure is logged instead of replacing the gate
- * verdict with a runner error.
- *
- * @param {object} ctx Scheduler context.
- * @param {object} ledger Run ledger.
- * @returns {void}
- */
-function unitSummaryForRun(ctx) {
-  const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
-  return renderUnitFragments(fragments, {
-    environment: {
-      ...ctx.env,
-      BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
-      HEAD_SHA: ctx.env.HEAD_SHA ?? ctx.identity.headSha,
-    },
-  })
-}
-
-function formatRunSummary(ctx, ledger) {
-  if (ctx.mode === 'unit') return unitSummaryForRun(ctx)
-  const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
-  return formatJobSummary(ledger, {
-    invariantDelta,
-    event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
-  })
-}
-
-function writeJobSummaryForRun(ctx, ledger) {
-  if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
-  const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
-  if (typeof summaryPath !== 'string' || summaryPath === '') return
-  try {
-    writeJobSummary(formatRunSummary(ctx, ledger), { path: summaryPath })
-  } catch (error) {
-    ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
-  }
-}
-
-/** Build and write the run ledger, then return it with the verdict exit code. */
-export function finalizeRun(ctx) {
-  const ledgerGates = ctx.modeGateIds.map((id) => {
-    const record = ctx.records.get(id)
-    return {
-      id,
-      state: record.state,
-      exitCode: record.exitCode,
-      startedAt: record.startedAt,
-      finishedAt: record.finishedAt,
-      durationMs: record.durationMs,
-      queueMs: record.queueMs,
-      skipReason: record.skipReason,
-      signal: record.signal ?? null,
-      reusedFrom: record.reusedFrom,
-      command: record.command,
-      reuseKey: record.reuseKey,
-      artifactSha256: record.artifactSha256,
-      attempts: record.attempts,
-    }
-  })
-  const summary = summarizeRun(ctx, ledgerGates)
-  const ledger = {
-    formatVersion: FORMAT_VERSION,
-    runId: ctx.runId,
-    mode: ctx.mode,
-    argv: ctx.argv,
-    failFast: ctx.failFast,
-    identity: ctx.identity,
-    gates: ledgerGates,
-    summary,
-    duplicates: duplicatesOf(ctx.ledgerDir, ctx.identity, ctx.runId, ledgerGates),
-  }
-  mkdirSync(ctx.ledgerDir, { recursive: true })
-  const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
-  writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
-  writeJobSummaryForRun(ctx, ledger)
-  return { ledger, ledgerPath, exitCode: summary.verdict === 'passed' ? 0 : 1 }
-}
-
-/**
- * Compute the run verdict and the summary the ledger records: verdict, timing,
- * queue/lock time, critical path, resource busy time, and the per-state ids.
- */
-function summarizeRun(ctx, ledgerGates) {
-  const byId = new Map(ctx.graph.gates.map((gate) => [gate.id, gate]))
-  const verdict = runVerdict(byId, ledgerGates)
-  const finishedMs = Date.now()
-  const durations = new Map(ledgerGates.filter((gate) => gate.durationMs !== null).map((gate) => [gate.id, gate.durationMs]))
-  const stateIds = ledgerStateIds(ledgerGates)
-  return {
-    verdict,
-    startedAt: ctx.startedAt,
-    finishedAt: new Date(finishedMs).toISOString(),
-    totalMs: finishedMs - ctx.startedMs,
-    queueMs: ctx.lock.queueMs,
-    criticalPath: criticalPathOf(ctx.selection.gates, durations),
-    resources: resourceBusyMs(ctx.graph, ctx.selection.gates, durations),
-    passed: stateIds.passed,
-    reused: stateIds.reused,
-    failed: stateIds.failed,
-    skipped: stateIds.skipped,
-    notSelected: stateIds['not-selected'],
-  }
-}
-
-/** The verdict: failed on a blocking failure or skip, else incomplete or passed. */
-function runVerdict(byId, ledgerGates) {
-  const blocking = (gate) => !byId.get(gate.id).allowFailure
-  const failedBlocking = ledgerGates.filter((gate) => gate.state === 'failed' && blocking(gate))
-  const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate)
-    && gate.skipReason !== 'user skip' && gate.skipReason !== BASE_EQUALS_HEAD_SKIP_REASON)
-  const userSkippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate) && gate.skipReason === 'user skip')
-  if (failedBlocking.length + skippedBlocking.length > 0) return 'failed'
-  return userSkippedBlocking.length > 0 ? 'incomplete' : 'passed'
-}
-
-/** The ledger gate ids grouped by terminal state, in aggregate order. */
-function ledgerStateIds(ledgerGates) {
-  const ids = { passed: [], reused: [], failed: [], skipped: [], 'not-selected': [] }
-  for (const gate of ledgerGates) {
-    if (ids[gate.state] !== undefined) ids[gate.state].push(gate.id)
-  }
-  return ids
-}
-
-/**
- * The dependency chain with the largest summed measured duration.
- *
- * @param {object[]} gates Selected gates.
- * @param {Map<string, number>} durations Measured gate durations.
- * @returns {string[]} Gate ids along the critical path, empty when nothing ran.
- */
-function criticalPathOf(gates, durations) {
-  const byId = new Map(gates.map((gate) => [gate.id, gate]))
-  const memo = new Map()
-  const best = (id) => {
-    if (memo.has(id)) return memo.get(id)
-    const upstream = [...byId.get(id).needs, ...byId.get(id).after].filter((ref) => byId.has(ref) && durations.has(ref))
-    let tail = { ids: [], ms: 0 }
-    for (const ref of upstream) {
-      const candidate = best(ref)
-      if (candidate.ms > tail.ms) tail = candidate
-    }
-    const path = { ids: [...tail.ids, id], ms: tail.ms + durations.get(id) }
-    memo.set(id, path)
-    return path
-  }
-  let longest = { ids: [], ms: 0 }
-  for (const gate of gates) {
-    const candidate = best(gate.id)
-    if (candidate.ms > longest.ms) longest = candidate
-  }
-  return longest.ids
-}
-
-/**
- * Measured busy time per shared resource.
- *
- * @param {object} graph Gate graph.
- * @param {object[]} gates Selected gates.
- * @param {Map<string, number>} durations Measured gate durations.
- * @returns {Record<string, number>} Milliseconds per resource name.
- */
-function resourceBusyMs(graph, gates, durations) {
-  const busy = {}
-  for (const name of Object.keys(graph.resources)) {
-    busy[name] = gates
-      .filter((gate) => gate.resource === name && durations.has(gate.id))
-      .reduce((total, gate) => total + durations.get(gate.id), 0)
-  }
-  return busy
-}
-
-/**
- * Gates this run passed that an earlier run of the same identity already passed.
- *
- * Reported only; a duplicate is a signal that a run was repeated, not a failure.
- *
- * @param {string} ledgerDir Ledger directory.
- * @param {object} identity Current artifact identity.
- * @param {string} runId Current run id.
- * @param {object[]} gates Current ledger gates.
- * @returns {Array<{id: string, runId: string}>} Previously passing gates.
- */
-function duplicatesOf(ledgerDir, identity, runId, gates) {
-  const duplicates = []
-  const seen = new Set()
-  const passingIds = new Set(gates.filter((gate) => gate.state === 'passed').map((gate) => gate.id))
-  for (const previous of readLedgers(ledgerDir)) {
-    if (previous.runId === runId || !sameIdentity(previous, identity)) continue
-    for (const gate of previous.gates ?? []) {
-      if (gate.state !== 'passed' || seen.has(gate.id) || !passingIds.has(gate.id)) continue
-      seen.add(gate.id)
-      duplicates.push({ id: gate.id, runId: previous.runId })
-    }
-  }
-  return duplicates
-}
-
-/** Whether a previous ledger has the same artifact identity as the current run. */
-function sameIdentity(previous, identity) {
-  return previous.identity?.headSha === identity.headSha && previous.identity?.diffSha256 === identity.diffSha256
 }

@@ -1,0 +1,21 @@
+## mutation-nightly failed on main
+**Result:** ❌ failed — 1 step(s) failed, 1 gate(s) failed
+**Failure class:** product
+
+| Commit | Run | Trigger | Started |
+|---|---|---|---|
+| bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | https://github.com/o/r/actions/runs/778 | workflow_dispatch | unknown |
+
+### Failed steps
+- Require mutation floors (failure)
+
+### Gates
+- floors (failed): mutation score 50 is below floor 80
+
+### Reused / skipped by design
+None.
+
+### Reproduce
+- Run: `gh workflow run mutation-nightly.yml --ref main`
+- Run: `npm run test:mutation -- --shards 6`
+- Docs: `tests/mutation.md`, `docs/development.md`

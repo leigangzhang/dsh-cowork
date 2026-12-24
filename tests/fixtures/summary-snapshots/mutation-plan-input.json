@@ -1,0 +1,72 @@
+{
+  "event": "schedule",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "runId": "777",
+  "deadline": "2026-01-02T05:00:00Z",
+  "peerHost": "mini",
+  "localRepo": "/repo",
+  "shards": "6",
+  "steps": {
+    "checkout": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "runner_vars": {
+      "outcome": "success"
+    },
+    "install": {
+      "outcome": "failure",
+      "conclusion": "failure"
+    },
+    "chromium": {
+      "outcome": "skipped"
+    },
+    "heavy": {
+      "outcome": "success"
+    },
+    "summary": {
+      "outcome": "success"
+    }
+  },
+  "labels": {
+    "checkout": "Checkout run scripts",
+    "bootstrap": "Checkout run scripts",
+    "sync": "Prepare pre-run peer cache",
+    "plan": "Prepare shard plan",
+    "peer": "Prepare peer worktree",
+    "deliver": "Prepare peer plan",
+    "summarize": "Prepare job summary"
+  },
+  "tolerated": [
+    "peer",
+    "sync",
+    "deliver"
+  ],
+  "runsOn": "[\"self-hosted\",\"mutation\"]",
+  "shardPlan": {
+    "shards": [
+      {
+        "index": 0,
+        "files": [
+          1,
+          2,
+          3
+        ],
+        "mutants": 8,
+        "estimatedDurationMs": 61000
+      },
+      {
+        "index": 1,
+        "files": [
+          4
+        ],
+        "mutants": 3,
+        "estimatedDurationMs": 30000
+      }
+    ]
+  },
+  "jobStatus": "success",
+  "artifacts": [
+    "mutation-plan"
+  ]
+}

@@ -463,7 +463,10 @@ test('job-level env never references the runner context', () => {
 test('every CI job summary producer renders through the shared job-summary module', () => {
   for (const rel of [
     'scripts/ci/classify-change.mjs',
-    'tools/gates/ledger.mjs',
+    'scripts/ci/heavy-summary.mjs',
+    'scripts/ci/heavy-nightly-summary.mjs',
+    'scripts/ci/mutation-nightly-summary.mjs',
+    'tools/gates/summary.mjs',
     'scripts/lanes/test-coverage.mjs',
     'scripts/ci/publish-heavy.mjs',
     'scripts/ci/require-jobs.mjs',
@@ -471,6 +474,6 @@ test('every CI job summary producer renders through the shared job-summary modul
     'tools/code-health/fallow-gate.mjs',
     'tools/code-health/fallow-health.mjs',
   ]) {
-    assert.match(read(rel), /from '.*job-summary\.mjs'/u, `${rel} must use the shared job-summary module`)
+    assert.match(read(rel), /from '.*(?:job-summary|summary-format)\.mjs'/u, `${rel} must use the shared summary module`)
   }
 })

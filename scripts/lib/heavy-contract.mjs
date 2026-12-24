@@ -6,7 +6,7 @@
  * command, and the runner writes the same gate ids into the heavy
  * `{name, exitCode}` JSONL.
  *
- * `node scripts/ci/heavy-contract.mjs check-unit --ledger <path> --artifact
+ * `node scripts/lib/heavy-contract.mjs check-unit --ledger <path> --artifact
  * <path> [--unit-dir <dir>] [--github-output]` decides whether the heavy job may
  * reuse the unit coverage from the same CI run. Every ledger identity field must
  * equal this job's pre-run artifact identity for the same merge commit: head,
@@ -203,7 +203,7 @@ function main(argv) {
     strict: true,
   })
   if (values.help) {
-    console.log('usage: node scripts/ci/heavy-contract.mjs check-unit --ledger <json> --artifact <json> [--unit-dir <dir>] [--github-output]')
+    console.log('usage: node scripts/lib/heavy-contract.mjs check-unit --ledger <json> --artifact <json> [--unit-dir <dir>] [--github-output]')
     return 0
   }
   if (positionals.length !== 1 || positionals[0] !== 'check-unit') {

@@ -1,46 +1,43 @@
 /**
- * Gate process management: the machine lock, process groups, spawning,
- * output capture, timeouts, and termination.
+ * Gate process management: process groups, spawning, output capture, timeouts,
+ * and termination.
  *
  * Every gate runs in its own process group (`detached: true`), so one signal to
  * `-pid` reaches the npm process, the gate script, and every grandchild that
  * stayed in the group. Timeout, fail-fast, and job cancellation share one
- * SIGTERM -> grace -> SIGKILL sequence; only the runner acquires the
- * machine-wide heavy lock through `scripts/dev/heavy-lock.mjs`.
+ * SIGTERM -> grace -> SIGKILL sequence; the machine lock lives in `lock.mjs`.
  */
 
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 
-export const DEFAULT_LOCK_WAIT_SECONDS = 3600
-/** Grace between SIGTERM and SIGKILL for a cancelled lock waiter. */
-export const LOCK_CANCEL_GRACE_MS = 2_000
 /**
- * Time a terminating gate gets for its own cleanup before the group SIGKILL.
- *
- * Both timeout and fail-fast share this cleanup grace. Detached host processes
- * receive their signal only through the gate script's `installSignalCleanup`,
- * which can spend `SHUTDOWN_TIMEOUT_MS` per `stopChild` grace and
- * `CLEANUP_FORCE_EXIT_MS` on its hard exit. The grace must cover that whole
- * chain plus a margin for browser close and event-loop work, or the runner
- * SIGKILLs the script before it can clean up the host groups.
+ * Margin added on top of a gate's declared cleanup budget before the group
+ * SIGKILL. The budget covers the detached host's shutdown and hard-exit chain;
+ * the margin leaves room for browser close and event-loop work so the runner
+ * does not SIGKILL a script before it finishes cleanup.
  */
-export const CLEANUP_KILL_GRACE_MS = SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS + 5_000
+export const CLEANUP_GRACE_MARGIN_MS = 5_000
+
+/**
+ * The SIGTERM-to-SIGKILL grace for one gate: its declared cleanup budget plus
+ * the shared margin.
+ *
+ * @param {object} gate Gate declaration with a positive `cleanupBudgetMs`.
+ * @returns {number} Grace in milliseconds.
+ */
+export function cleanupGraceMs(gate) {
+  const budget = gate?.cleanupBudgetMs
+  if (!Number.isSafeInteger(budget) || budget <= 0) {
+    throw new Error(`gate ${String(gate?.id)} cleanupBudgetMs must be a positive integer`)
+  }
+  return budget + CLEANUP_GRACE_MARGIN_MS
+}
 /** Bound for a terminating gate's still-open output pipes after escalation. */
 export const TIMEOUT_EXIT_FALLBACK_MS = 2_000
 /** Per-gate memory cap before child output spills to a log file. */
 export const DEFAULT_GATE_OUTPUT_LIMIT_BYTES = 1024 * 1024
-const LOCK_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock.mjs', import.meta.url))
-/**
- * The idle child the heavy-lock wrapper holds for the run: it prints one line
- * when the lock is acquired and exits when the runner closes its stdin, which
- * releases the lock even if this process dies.
- */
-const LOCK_HOLD_SCRIPT = "process.stdout.write('LOCKED\\n');process.stdin.resume();process.stdin.on('end', () => process.exit(0))"
-
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 const STOP_POLL_MS = 50
 
@@ -113,113 +110,6 @@ export async function terminateProcessGroup(pid, graceMs) {
  */
 export function needsMachineLock(gate) {
   return gate.resource === 'host' || gate.resource === 'live' || gate.exclusive
-}
-
-/**
- * Take the machine-wide heavy lock through `scripts/dev/heavy-lock.mjs` and keep
- * it until the returned release is called.
- *
- * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal}} options Lock options.
- * @returns {Promise<{queueMs: number, release: () => Promise<void>}>} Held lock and its queue time.
- */
-export function acquireMachineLock({ cwd, env, waitSeconds, signal }) {
-  const lockEnv = { ...env }
-  delete lockEnv.DSH_HEAVY_LOCK_HELD
-  return new Promise((resolveLock, rejectLock) => {
-    const queuedAt = Date.now()
-    const child = spawn(process.execPath, [LOCK_SCRIPT, '--wait', String(waitSeconds), '--', process.execPath, '-e', LOCK_HOLD_SCRIPT], {
-      cwd,
-      env: lockEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    let output = ''
-    let stderr = ''
-    let settled = false
-    let cancelled = false
-    let killTimer
-    const cleanupListeners = () => {
-      if (killTimer !== undefined) clearTimeout(killTimer)
-      signal?.removeEventListener('abort', onAbort)
-    }
-    const failLock = (error) => {
-      if (settled) return
-      settled = true
-      cleanupListeners()
-      rejectLock(error)
-    }
-    const onAbort = () => {
-      if (settled || cancelled) return
-      cancelled = true
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-      }, LOCK_CANCEL_GRACE_MS)
-    }
-    child.stdout.on('data', (chunk) => {
-      output += chunk.toString()
-      if (!output.includes('LOCKED\n')) return
-      // A holder that announces LOCKED after cancellation still owns the lock
-      // until its stdin closes; release it and never report acquisition.
-      if (cancelled) {
-        child.stdin.end()
-        return
-      }
-      if (settled) return
-      settled = true
-      cleanupListeners()
-      resolveLock({
-        queueMs: Date.now() - queuedAt,
-        release: async () => {
-          child.stdin.end()
-          if (child.exitCode === null && child.signalCode === null) {
-            await new Promise((resolveExit) => child.once('exit', resolveExit))
-          }
-        },
-      })
-    })
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString()
-    })
-    child.once('error', (error) => failLock(error))
-    child.once('exit', (code) => {
-      if (cancelled) failLock(new Error('machine lock acquisition cancelled'))
-      else failLock(new Error(stderr.trim() || `heavy-lock exited with ${String(code)}`))
-    })
-    if (signal?.aborted) onAbort()
-    else signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-/** Take the machine lock once, if it is needed and not already held. */
-export function requestLock(ctx) {
-  if (ctx.lock.held || ctx.lock.acquiring !== null || ctx.lock.error !== null) return
-  const controller = new AbortController()
-  ctx.lock.abort = controller
-  ctx.lock.acquiring = acquireMachineLock({
-    cwd: ctx.cwd,
-    env: ctx.env,
-    waitSeconds: ctx.lockWaitSeconds,
-    signal: controller.signal,
-  }).then(
-    (held) => {
-      ctx.lock.held = true
-      ctx.lock.release = held.release
-      ctx.lock.queueMs += held.queueMs
-      ctx.lock.acquiring = null
-      ctx.lock.abort = null
-      ctx.log(`LOCK acquired after ${String(held.queueMs)}ms`)
-    },
-    (error) => {
-      ctx.lock.error = error.message
-      ctx.lock.acquiring = null
-      ctx.lock.abort = null
-    },
-  ).then(() => undefined)
-}
-
-/** Abort a lock waiter so its child exits and nextSettle wakes. */
-export function cancelLockAcquisition(ctx) {
-  if (ctx.lock.acquiring !== null && ctx.lock.abort !== null) ctx.lock.abort.abort()
 }
 
 /** Track one background termination promise until it settles before lock release. */
@@ -406,11 +296,16 @@ function armTerminationFallback(ctx, entry) {
   }, ctx.timeoutExitFallbackMs)
 }
 
+/** The grace used for one gate, preferring an explicit run-level override. */
+function graceMsFor(ctx, gate) {
+  return ctx.timeoutKillGraceMs ?? cleanupGraceMs(gate)
+}
+
 /** Start one shared SIGTERM -> grace -> SIGKILL termination for a gate group. */
 function beginTermination(ctx, entry) {
   if (entry.terminationStarted) return
   entry.terminationStarted = true
-  const termination = terminateProcessGroup(entry.child.pid, ctx.timeoutKillGraceMs)
+  const termination = terminateProcessGroup(entry.child.pid, graceMsFor(ctx, entry.gate))
     .catch((error) => ctx.log(`WARN terminate ${entry.gate.id}: ${error.message}`))
     .finally(() => {
       entry.terminationEscalated = true
@@ -422,7 +317,7 @@ function beginTermination(ctx, entry) {
 
 /** Terminate the failed gate's leftover process group after it settled. */
 export function terminateGateGroup(ctx, entry) {
-  trackTermination(ctx, terminateProcessGroup(entry.child.pid, ctx.timeoutKillGraceMs)
+  trackTermination(ctx, terminateProcessGroup(entry.child.pid, graceMsFor(ctx, entry.gate))
     .catch((error) => ctx.log(`WARN terminate ${entry.gate.id}: ${error.message}`)))
 }
 

@@ -249,40 +249,9 @@ function rule3Problems({ scripts, gates = GATES }) {
 }
 
 // Rule 4: one definition.
-// Known pending for R4 only: cleanupBudgetMs per gate (cleanup budget) and PIPELINE_OUTCOMES in publish-heavy.mjs (the heavy job passes one env var per step outcome; migrating it needs a ci.yml env restructure outside R1's behavior fixes). The live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R4_VIOLATIONS = Object.freeze([
-  "gate build: missing cleanupBudgetMs",
-  "gate check-code-health: missing cleanupBudgetMs",
-  "gate check-invariant-delta: missing cleanupBudgetMs",
-  "gate check-repo-rules: missing cleanupBudgetMs",
-  "gate check-rules-self-test: missing cleanupBudgetMs",
-  "gate check-transcripts: missing cleanupBudgetMs",
-  "gate check-typescript: missing cleanupBudgetMs",
-  "gate coverage-gaps: missing cleanupBudgetMs",
-  "gate coverage-layered: missing cleanupBudgetMs",
-  "gate e2e-floor: missing cleanupBudgetMs",
-  "gate e2e: missing cleanupBudgetMs",
-  "gate evidence-compose: missing cleanupBudgetMs",
-  "gate evidence-verify: missing cleanupBudgetMs",
-  "gate host-smoke-floor: missing cleanupBudgetMs",
-  "gate host-smoke: missing cleanupBudgetMs",
-  "gate release-build: missing cleanupBudgetMs",
-  "gate release-pack-check: missing cleanupBudgetMs",
-  "gate release-verify: missing cleanupBudgetMs",
-  "gate test-browser: missing cleanupBudgetMs",
-  "gate test-budget: missing cleanupBudgetMs",
-  "gate test-e2e-bash: missing cleanupBudgetMs",
-  "gate test-e2e-live: missing cleanupBudgetMs",
-  "gate test-mutation: missing cleanupBudgetMs",
-  "gate test-negative-controls: missing cleanupBudgetMs",
-  "gate test-reproductions: missing cleanupBudgetMs",
-  "gate test-unit: missing cleanupBudgetMs",
-  "gate test-visual: missing cleanupBudgetMs",
-  "scripts/ci/publish-heavy.mjs: PIPELINE_OUTCOMES hand-writes workflow step names",
-])
-const HAND_WRITTEN_STEP_LISTS = Object.freeze([
-  ['scripts/ci/publish-heavy.mjs', 'PIPELINE_OUTCOMES'],
-])
+// R4 closed the remaining R4 rule-4 violations; any regression reddens this guard.
+const KNOWN_R4_VIOLATIONS = Object.freeze([])
+const HAND_WRITTEN_STEP_LISTS = Object.freeze([])
 
 function rule4Problems({ gates = GATES, texts, workflows }) {
   const problems = []
@@ -360,10 +329,7 @@ function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishG
 
 // Rule 7: processes and locks belong to the runner.
 // Known pending for R4 only: graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R7_VIOLATIONS = Object.freeze([
-  "tools/gates/graph-validation.mjs: does not validate a gate timeout plus cleanup below its job limit",
-  "tools/gates/graph.mjs: no lane declares cleanupBudgetMs",
-])
+const KNOWN_R7_VIOLATIONS = Object.freeze([])
 const LOCK_WRAPPER = 'scripts/dev/heavy-lock.mjs'
 
 function sliceFunction(source, name, nextMarker) {
@@ -373,12 +339,12 @@ function sliceFunction(source, name, nextMarker) {
   return source.slice(start, end < 0 ? source.length : end)
 }
 
-function runnerLockProblems(processSource) {
+function runnerLockProblems(lockSource) {
   const problems = []
-  if (/\bLOCK_CANCEL_GRACE_MS\b/u.test(processSource) && !/(?:const|let|var)\s+LOCK_CANCEL_GRACE_MS\b/u.test(processSource)) {
+  if (/\bLOCK_CANCEL_GRACE_MS\b/u.test(lockSource) && !/(?:const|let|var)\s+LOCK_CANCEL_GRACE_MS\b/u.test(lockSource)) {
     problems.push('tools/gates/process.mjs: LOCK_CANCEL_GRACE_MS is referenced but never defined')
   }
-  const acquire = sliceFunction(processSource, 'function acquireMachineLock', '/** Take the machine lock once, if it is needed and not already held. */')
+  const acquire = sliceFunction(lockSource, 'function acquireMachineLock', '/** Take the machine lock once, if it is needed and not already held. */')
   const stdoutHandler = acquire.slice(acquire.indexOf("child.stdout.on('data'"), acquire.indexOf("child.stderr.on('data'"))
   if (stdoutHandler !== '' && !/cancelled/u.test(stdoutHandler)) {
     problems.push('tools/gates/process.mjs: LOCKED after cancellation still resolves as acquired')
@@ -425,9 +391,9 @@ function timeoutFixtureProblems(timeoutTestSource) {
   return ['tests/guards/gate-timeout.test.mjs: failure cleanup can orphan the lock holder child']
 }
 
-function rule7Problems({ processSource, browserSource, timeoutTestSource, heavyRunDoc, graphValidationSource, scripts, gates = GATES }) {
+function rule7Problems({ lockSource, browserSource, timeoutTestSource, heavyRunDoc, graphValidationSource, scripts, gates = GATES }) {
   const problems = [
-    ...runnerLockProblems(processSource),
+    ...runnerLockProblems(lockSource),
     ...browserCleanupProblems(browserSource),
     ...timeoutFixtureProblems(timeoutTestSource),
     ...lockWrapperProblems(scripts),
@@ -440,7 +406,6 @@ function rule7Problems({ processSource, browserSource, timeoutTestSource, heavyR
 // Rule 8: module boundaries.
 // Known pending for R4: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R8_VIOLATIONS = Object.freeze([
-  "package.json:check:invariant-delta: invokes a script under scripts/ci/ directly",
   "scripts/evidence/verification-report.mjs: imports tests/acceptance/support/cli.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/faults.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/fixtures.mjs",
@@ -455,7 +420,6 @@ const KNOWN_R8_VIOLATIONS = Object.freeze([
   "scripts/lanes/transcripts.mjs: imports tests/acceptance/transcripts/suites.mjs",
   "scripts/lanes/ui-capture.mjs: imports tests/browser/fixtures.mjs",
   "scripts/lanes/ui-capture.mjs: imports tests/browser/scenarios.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/invariant-delta.mjs",
 ])
 
 function importSpecifiers(text) {
@@ -646,6 +610,7 @@ function liveInputs() {
     texts,
     gates: GATES,
     modesSource: read('tools/gates/modes.mjs'),
+    lockSource: read('tools/gates/lock.mjs'),
     processSource: read('tools/gates/process.mjs'),
     precheckSource: read('scripts/ci/release-precheck.mjs'),
     publishGuardSource: read('scripts/release/publish-guard.mjs'),
@@ -797,6 +762,8 @@ test('rule 5: a base-required gate records a real skip when base equals HEAD', a
         retryReason: null,
         releaseLane: null,
         base: 'required',
+        cleanupBudgetMs: 15_000,
+        summary: 'gate',
         prepare: null,
         timeoutMs: null,
       },
@@ -841,7 +808,7 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
   const input = liveInputs()
   assert.deepEqual(rule7Problems({ ...input, scripts: input.scripts }), KNOWN_R7_VIOLATIONS)
   const problems = rule7Problems({
-    processSource: 'const x = LOCK_CANCEL_GRACE_MS',
+    lockSource: 'const x = LOCK_CANCEL_GRACE_MS',
     browserSource: 'browser._connection.toImpl(browser)',
     timeoutTestSource: "function killSpawned(child) { child.kill('SIGKILL') }",
     heavyRunDoc: '锁文件不会残留',
@@ -855,12 +822,12 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
   const live = liveInputs()
   const missingGrace = rule7Problems({
     ...live,
-    processSource: live.processSource.replace(/export const LOCK_CANCEL_GRACE_MS = [^\n]*\n/u, ''),
+    lockSource: live.lockSource.replace(/export const LOCK_CANCEL_GRACE_MS = [^\n]*\n/u, ''),
   })
   assert.ok(missingGrace.some((problem) => problem.includes('LOCK_CANCEL_GRACE_MS')), 'dropping the lock cancel grace constant must turn the rule 7 guard red')
   const allowingLateLocked = rule7Problems({
     ...live,
-    processSource: live.processSource.replace('if (cancelled) {\n        child.stdin.end()', 'if (false) {\n        child.stdin.end()'),
+    lockSource: live.lockSource.replace('if (cancelled) {\n        child.stdin.end()', 'if (false) {\n        child.stdin.end()'),
   })
   assert.ok(allowingLateLocked.some((problem) => problem.includes('LOCKED after cancellation')), 'allowing a late LOCKED must turn the rule 7 guard red')
 })

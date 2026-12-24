@@ -113,7 +113,7 @@ test('heavy prepare, visual baselines, and unit reuse run through scripts/ci', (
     assert.match(stepBlock(heavy, 'Prepare runner'), /run: node scripts\/ci\/heavy-prepare\.mjs/)
     assert.match(stepBlock(heavy, 'Install dependencies'), /npm ci --prefer-offline --no-audit --no-fund/)
     assert.match(stepBlock(heavy, 'Install dependencies'), /npx playwright install chromium/)
-    assert.match(stepBlock(heavy, 'Prepare visual baselines'), /run: node scripts\/ci\/heavy-visual-baselines\.mjs/)
+    assert.match(stepBlock(heavy, 'Prepare visual baselines'), /run: node scripts\/lib\/heavy-visual-baselines\.mjs/)
 
     const identity = stepBlock(heavy, 'Prepare pre-run identity')
     assert.match(identity, /node scripts\/review\/gate-artifact\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA" > "\$RUNNER_TEMP\/heavy-artifact\.before\.json"/)
@@ -126,7 +126,7 @@ test('heavy prepare, visual baselines, and unit reuse run through scripts/ci', (
   }
   assertHeavyScripts(workflow)
   assert.throws(
-    () => assertHeavyScripts(workflow.replace('run: node scripts/ci/heavy-visual-baselines.mjs', 'run: rsync -a "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/')),
+    () => assertHeavyScripts(workflow.replace('run: node scripts/lib/heavy-visual-baselines.mjs', 'run: rsync -a "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/')),
     /heavy-visual-baselines/u,
   )
 })

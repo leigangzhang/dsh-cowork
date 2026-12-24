@@ -22,10 +22,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GATES, MUTATION_GATES_ENABLED } from './graph.mjs'
+import { GATES, HEAVY_JOB_TIMEOUT_MS, MUTATION_GATES_ENABLED } from './graph.mjs'
 import { buildModes, GRAPH, MODES } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
-import { selectGates } from './scheduler.mjs'
+import { selectGates } from './selection.mjs'
 
 const CODE_HEALTH_SCRIPT = fileURLToPath(new URL('../code-health/cli.mjs', import.meta.url))
 const FALLOW_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).devDependencies.fallow
@@ -124,6 +124,8 @@ export function syntheticGateGraph() {
         retryReason: null,
         releaseLane: null,
         base: 'none',
+        cleanupBudgetMs: 15_000,
+        summary: 'gate',
       },
       {
         id: 'graph-build',
@@ -146,6 +148,8 @@ export function syntheticGateGraph() {
         retryReason: null,
         releaseLane: null,
         base: 'none',
+        cleanupBudgetMs: 15_000,
+        summary: 'gate',
       },
       {
         id: 'graph-test',
@@ -168,6 +172,8 @@ export function syntheticGateGraph() {
         retryReason: null,
         releaseLane: 'unit',
         base: 'none',
+        cleanupBudgetMs: 15_000,
+        summary: 'gate',
       },
     ],
     modes: { quick: ['graph-check', 'graph-build', 'graph-test'] },
@@ -272,6 +278,28 @@ export function graphSelfTestCases() {
       pattern: /timeoutMs must be a positive integer or null/u,
       mutate: (graph) => {
         graph.gates[2].timeoutMs = 0
+      },
+    },
+    {
+      name: 'non-positive cleanup budget',
+      pattern: /cleanupBudgetMs must be a positive integer/u,
+      mutate: (graph) => {
+        graph.gates[2].cleanupBudgetMs = -1
+      },
+    },
+    {
+      name: 'unknown summary kind',
+      pattern: /summary must be one of gate\|unit\|code-health\|invariant-delta/u,
+      mutate: (graph) => {
+        graph.gates[2].summary = 'narrative'
+      },
+    },
+    {
+      name: 'timeout plus cleanup grace beyond the job limit',
+      pattern: /mode "heavy" gate "graph-check" timeoutMs \d+ plus cleanup \d+ must stay below the \d+ms job limit/u,
+      mutate: (graph) => {
+        graph.gates[0].timeoutMs = HEAVY_JOB_TIMEOUT_MS
+        graph.modes = { quick: ['graph-check', 'graph-build', 'graph-test'], heavy: ['graph-check'] }
       },
     },
     {

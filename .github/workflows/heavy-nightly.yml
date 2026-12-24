@@ -118,7 +118,7 @@ jobs:
       # missing snapshots.
       - name: Prepare visual baselines
         id: visual_baselines
-        run: node scripts/ci/heavy-visual-baselines.mjs
+        run: node scripts/lib/heavy-visual-baselines.mjs
 
       # Temporary test repositories assume a main default branch; pin it before
       # any lane creates one.

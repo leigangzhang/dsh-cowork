@@ -26,7 +26,7 @@ import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { renderScopeSummary, writeJobSummary } from '../lib/job-summary.mjs'
+import { renderJobSummary, shortSha, writeJobSummary } from '../lib/job-summary.mjs'
 
 const PREVIEW_PATH_LIMIT = 10
 
@@ -259,6 +259,55 @@ export function formatScopeReport({ base, head, result, decision }) {
     ...pathPreviewLines(result.paths),
   ].join('\n')
 }
+
+function scopeOptionalInputs(inputs) {
+  const optional = [
+    ['head_ref', inputs.headRef, (value) => value !== undefined && value !== '', (value) => String(value)],
+    ['same_repo', inputs.sameRepo, (value) => value !== undefined, (value) => String(value)],
+    ['heavy_auto', inputs.heavyAuto, (value) => value !== undefined, (value) => value === '' ? 'unset' : String(value)],
+    ['heavy_label', inputs.heavyLabel, (value) => value !== undefined, (value) => String(value)],
+  ]
+  return optional
+    .filter(([, value, present]) => present(value))
+    .map(([label, value, , format]) => ({ label, value: format(value) }))
+}
+
+function scopeChangedPathsDetail(paths) {
+  if (paths.length === 0) return { summary: 'Changed paths (0)', content: 'no changed paths' }
+  return { summary: `Changed paths (${String(paths.length)})`, content: paths.map((path) => `- \`${path}\``).join('\n') }
+}
+
+/**
+ * Summary for the `scope` job.
+ *
+ * @param {{base: string, head: string, result: object, decision: object,
+ *   reasons: {docsOnly: string, coreOnly: string},
+ *   inputs?: Record<string, unknown>}} input Classification and decision.
+ * @returns {string} Summary Markdown.
+ */
+export function renderScopeSummary({ base, head, result, decision, reasons, inputs = {} }) {
+  return renderJobSummary({
+    title: 'Scope the change',
+    status: 'passed',
+    conclusion: `heavy ${decision.heavy} (${decision.heavyReason}); heavy_run=${String(decision.heavyRun)} (${decision.heavyRunReason})`,
+    inputs: [
+      { label: 'event', value: inputs.eventName ?? 'local' },
+      { label: 'base', value: shortSha(base) },
+      { label: 'head', value: shortSha(head) },
+      { label: 'changed paths', value: String(result.paths.length) },
+      ...scopeOptionalInputs(inputs),
+    ],
+    results: [
+      { check: 'docs_only', result: String(result.docsOnly), time: '-', reason: reasons.docsOnly },
+      { check: 'core_only', result: String(result.coreOnly), time: '-', reason: reasons.coreOnly },
+      { check: 'heavy', result: decision.heavy, time: '-', reason: decision.heavyReason },
+      { check: 'heavy_run', result: String(decision.heavyRun), time: '-', reason: decision.heavyRunReason },
+    ],
+    details: [scopeChangedPathsDetail(result.paths)],
+    artifacts: [],
+  })
+}
+
 
 function parseOptions(args) {
   const { values } = parseArgs({

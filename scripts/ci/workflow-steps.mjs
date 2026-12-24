@@ -79,3 +79,63 @@ export function workflowStepLabels({ workflow, job, root = REPO_ROOT }) {
   }
   return parseWorkflowStepLabels(source, job)
 }
+
+/** The name of one step entry, unquoted, or undefined when it has none. */
+function stepNameOf(entry) {
+  const block = entry.join('\n')
+  const name = /^ {6}- name:\s*(.+?)\s*$/mu.exec(block)?.[1] ?? /^ {8}name:\s*(.+?)\s*$/mu.exec(block)?.[1]
+  return name === undefined ? undefined : unquote(name)
+}
+
+/** The id of one step entry, or undefined when it has none. */
+function stepIdOf(entry) {
+  return /^ {8}id:\s*(\S+)\s*$/mu.exec(entry.join('\n'))?.[1]
+}
+
+/**
+ * Parse the step-outcome environment references of one named workflow step.
+ *
+ * Returns the `ENV_KEY` -> step id pairs in declaration order from lines of
+ * the form `KEY: ${{ steps.<id>.outcome }}` inside the step's `env:` block.
+ *
+ * @param {string} source Workflow YAML text.
+ * @param {string} job Job id.
+ * @param {string} stepName Exact step display name.
+ * @returns {Array<{env: string, id: string}>} Outcome environment references.
+ */
+export function parseWorkflowStepOutcomeRefs(source, job, stepName) {
+  const lines = jobLines(source, job)
+  const stepsAt = lines.findIndex((line) => line === '    steps:')
+  if (stepsAt < 0) return []
+  const entries = stepEntriesOf(lines.slice(stepsAt + 1))
+  const entry = entries.find((candidate) => stepNameOf(candidate) === stepName)
+  if (entry === undefined) return []
+  const refs = []
+  for (const line of entry) {
+    const match = /^\s*([A-Z][A-Z0-9_]*):\s*\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outcome\s*\}\}\s*$/u.exec(line)
+    if (match !== null) refs.push({ env: match[1], id: match[2] })
+  }
+  return refs
+}
+
+/**
+ * Step id -> lowercase display-name labels for the step outcomes one workflow
+ * step receives through its environment.
+ *
+ * The lookup reads the same workflow YAML that owns the steps; a renamed step
+ * changes the summary/issue wording without a second hand-written list.
+ *
+ * @param {{workflow: string, job: string, stepName: string, root?: string}} input Workflow, job, and owning step name.
+ * @returns {Array<[string, string]>} `[ENV_KEY, label]` pairs in YAML order.
+ */
+export function workflowStepOutcomeLabels({ workflow, job, stepName, root = REPO_ROOT }) {
+  let source
+  try {
+    source = readFileSync(join(root, '.github', 'workflows', workflow), 'utf8')
+  } catch {
+    return []
+  }
+  const labels = parseWorkflowStepLabels(source, job)
+  const refs = parseWorkflowStepOutcomeRefs(source, job, stepName)
+  return refs.map(({ env, id }) => [env, (labels[id] ?? id).toLowerCase()])
+}

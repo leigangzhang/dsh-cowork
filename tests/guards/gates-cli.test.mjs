@@ -71,6 +71,8 @@ function gate(id, spec = {}) {
     retryReason: null,
     releaseLane: null,
     base: 'none',
+    cleanupBudgetMs: 15_000,
+    summary: id === 'test-unit' ? 'unit' : id === 'check-invariant-delta' ? 'invariant-delta' : 'gate',
     ...spec,
   }
 }

@@ -1,0 +1,30 @@
+## Run host checks on the heavy runner
+
+❌ failed — heavy result fail: blocking command build failed; dirty worktree
+
+### Inputs
+
+- event: pull_request
+- base: aaaaaaaa
+- head: bbbbbbbb
+- current main: aaaaaaaa
+- run: heavy-run
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| test-unit source | reused | - | CI unit coverage identity matches this merge commit; run 424242 |
+| build | passed | 7.0s | blocking; exit 0 |
+| test-e2e-bash | failed | 4.0s | observational; exit 1; coverage gap report available |
+| heavy-result | fail | - | blocking command build failed; dirty worktree |
+
+<details><summary>Coverage gaps</summary>
+
+src/a.ts:3 uncovered
+
+</details>
+
+### Artifacts
+
+- `heavy-result`

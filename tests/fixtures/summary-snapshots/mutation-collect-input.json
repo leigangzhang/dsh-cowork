@@ -1,0 +1,51 @@
+{
+  "event": "schedule",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "runUrl": "https://github.com/o/r/actions/runs/777",
+  "peer": "mini",
+  "shards": "6",
+  "planResult": "success",
+  "planPeer": "success",
+  "shardResult": "failure",
+  "syncOutcome": "success",
+  "mergeExit": "0",
+  "floorsOutcome": "success",
+  "driftOutcome": "success",
+  "driftCount": 0,
+  "publishOutcome": "success",
+  "statuses": [
+    {
+      "shard": 1,
+      "ledger": "partial",
+      "minutes": 12,
+      "runner": "macbook-mutation",
+      "exitCode": 3
+    },
+    {
+      "shard": 2,
+      "ledger": "complete",
+      "minutes": 8,
+      "runner": "macbook-mutation",
+      "exitCode": 0
+    }
+  ],
+  "failures": [
+    "shard 1 partial at deadline",
+    "floors failed",
+    "drift failed",
+    "publish failed"
+  ],
+  "shardMarkdown": "- shard 1 partial\n- shard 2 complete",
+  "logs": {
+    "merge": "merge log line",
+    "floors": "floors log line",
+    "drift": "drift log line"
+  },
+  "runDropFiles": [
+    "a.json",
+    "b.json"
+  ],
+  "artifacts": [
+    "mutation-collect"
+  ]
+}

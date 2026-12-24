@@ -17,7 +17,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { renderPrGateSummary, writeJobSummary } from '../lib/job-summary.mjs'
+import { renderJobSummary, shortSha, writeJobSummary } from '../lib/job-summary.mjs'
 
 const JOB_RESULTS = new Set(['success', 'failure', 'cancelled', 'skipped'])
 const HEAVY_REQUIREMENTS = new Set(['required', 'skip'])
@@ -44,6 +44,40 @@ function resultOf(name, result) {
  * @returns {{ ok: boolean, errors: string[], lines: string[] }} Verdict and
  *   rendered lines (`ok`/`skip`/`::error::`) preserving the job order.
  */
+/**
+ * Summary for the `pr-gate` job.
+ *
+ * @param {{input: object, verdict: {ok: boolean, errors: string[], rows: object[]},
+ *   event?: string, base?: string|null, head?: string|null}} input Job results and verdict.
+ * @returns {string} Summary Markdown.
+ */
+export function renderPrGateSummary({ input, verdict, event = 'local', base = null, head = null }) {
+  const rows = (verdict.rows ?? []).map((row) => [
+    row.job,
+    row.result ?? 'missing',
+    row.required,
+    row.verdict,
+    row.reason,
+  ])
+  return renderJobSummary({
+    title: 'Require all checks to pass',
+    status: verdict.ok ? 'passed' : 'failed',
+    conclusion: verdict.ok
+      ? 'all required jobs succeeded or were skipped by scope'
+      : `${String(verdict.errors.length)} job check(s) failed: ${verdict.errors.join('; ')}`,
+    inputs: [
+      { label: 'event', value: event },
+      { label: 'base', value: shortSha(base) },
+      { label: 'head', value: shortSha(head) },
+      { label: 'docs_only', value: String(input.docsOnly) },
+      { label: 'heavy_required', value: String(input.heavyRequired) },
+    ],
+    table: { headers: ['job', 'result', 'required?', 'verdict', 'reason'], rows },
+    artifacts: [],
+  })
+}
+
+
 export function requireJobs(input) {
   const errors = []
   const lines = []

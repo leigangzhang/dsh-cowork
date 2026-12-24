@@ -68,7 +68,7 @@ W1（会话 `b7ac9c48`，2026-12-03 03:30–06:45）用 AgentTeams 并行交付 
 
 ### G2. 单一门禁图
 
-- `tools/gates/graph.mjs` 是唯一的检查清单；`heavy.yml`、`scripts/ci/heavy-contract.mjs`、`tools/release-gate.mjs` 的阻塞通道、`tools/workflow.json` 的代码类证据、`pre-push-checks` 技能和 `docs/testing.md` 都引用聚合名或从图中导出。
+- `tools/gates/graph.mjs` 是唯一的检查清单；`heavy.yml`、`scripts/lib/heavy-contract.mjs`、`tools/release-gate.mjs` 的阻塞通道、`tools/workflow.json` 的代码类证据、`pre-push-checks` 技能和 `docs/testing.md` 都引用聚合名或从图中导出。
 - 门禁图在运行前校验：id 唯一、依赖存在、无环、资源名已声明；`npm run check:self-test` 为每条图规则提供合成反例。
 
 ### G3. 跑一次，得到多个结论
@@ -284,7 +284,7 @@ flowchart LR
 | E1、E3、E8 | 已交付，见各自交接文件 |
 | E2 | `scripts/review/verdict-marker.mjs`、`scripts/ci/review-verdict.mjs`、`.agents/skills/code-review/**`、对应 `tests/guards/*` |
 | E4 | `tools/gates/**`、`tests/guards/gates*.test.mjs`、`tools/invariant-catalog-selftest.mjs`（追加图规则反例） |
-| E5 | `.github/workflows/{ci,pre-merge,heavy}.yml`、`scripts/ci/heavy-contract.mjs`、`tools/release-gate.mjs`、`tools/workflow.json`（代码类 surface）、`docs/testing.md`、`.agents/skills/pre-push-checks/**` |
+| E5 | `.github/workflows/{ci,pre-merge,heavy}.yml`、`scripts/lib/heavy-contract.mjs`、`tools/release-gate.mjs`、`tools/workflow.json`（代码类 surface）、`docs/testing.md`、`.agents/skills/pre-push-checks/**` |
 | E6 | `tools/gates/graph.mjs`（`inputs` 字段）、`scripts/evidence/{evidence-compose,verification-report}.mjs`、`tools/invariant-evidence.mjs` |
 | E7 | `scripts/ci/{classify-change,publish-gate}.mjs`、新 `.github/workflows/heavy-nightly.yml`、`.github/workflows/release.yml` |
 | E9 | `.githooks/**`、`scripts/dev/hooks-install.mjs` |
@@ -356,7 +356,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 - `.github/workflows/ci.yml` 的 `unit` 改为 `npm run gates -- ci-unit`，并把 `coverage/unit.lcov` 与身份文件作为 artifact 上传；`pre-merge.yml` 改为 `npm run gates -- pre-merge`。
 - `.github/workflows/heavy.yml` 的逐步命令改为一步 `npm run gates -- heavy --base <base>`；`heavy-commands.jsonl` 由 runner 按现有格式写出，`publish-heavy.mjs` 的契约不变。heavy 通过触发它的 CI 运行 id 下载 `unit.lcov`（`actions/download-artifact` 固定到 commit SHA）；artifact 缺失或身份不一致时，在 heavy 本地运行 `unit-coverage`，并在账本和 PR 评论中注明，不得静默通过。
 - 页面上必须保持的 workflow 结构（触发条件、可信源准备、strict 环境变量、fork 过滤，以及 E14 加入的 `HEAVY_AUTO` 条件）不变；只替换“跑哪些命令”。
-- `scripts/ci/heavy-contract.mjs` 的命令表、`tools/release-gate.mjs` 的阻塞通道清单改为从 `MODES.heavy` 与 `releaseLane` 导出；守卫断言两者与图一致。
+- `scripts/lib/heavy-contract.mjs` 的命令表、`tools/release-gate.mjs` 的阻塞通道清单改为从 `MODES.heavy` 与 `releaseLane` 导出；守卫断言两者与图一致。
 - `tools/workflow.json` 中代码类 surface 的 `evidence` 改为 `gates:<mode>` 记号，doc-gate 校验记号指向存在的聚合；`docs/testing.md` 的命令表改为聚合表，并由 `npm run check` 校验每个聚合名都存在；`pre-push-checks` 技能改为引用聚合。
 
 **完成标准**
@@ -380,7 +380,7 @@ W3 的 E5 与已合并的 E1 都改 `pre-push-checks`，E14 与 E5 都改 `heavy
 **完成标准**
 
 - 负向控制：录制后修改某通道 `inputs` 中的文件，再用复用结果 compose，`verify:evidence` 报该通道过期。
-- 复现 V9 的场景：只修改 `scripts/ci/invariant-delta.mjs` 与它的测试后重录，账本显示只有受影响的通道重跑，`gates record` ≤ 5 分钟。
+- 复现 V9 的场景：只修改 `tools/invariant-delta.mjs` 与它的测试后重录，账本显示只有受影响的通道重跑，`gates record` ≤ 5 分钟。
 - `budget` 在任何情况下都不出现 `reused`（守卫测试）。
 - `npm run verify:evidence`、`npm run verify:release`、`npm run check:self-test` 通过。
 

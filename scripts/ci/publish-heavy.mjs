@@ -22,8 +22,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
-import { HEAVY_COMMANDS } from './heavy-contract.mjs'
-import { renderHeavySummary, writeJobSummary } from '../lib/job-summary.mjs'
+import { HEAVY_COMMANDS } from '../lib/heavy-contract.mjs'
+import { writeJobSummary } from '../lib/job-summary.mjs'
+import { renderHeavySummary } from './heavy-summary.mjs'
+import { workflowStepOutcomeLabels } from './workflow-steps.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const RUN_ID = /^[1-9][0-9]*$/u
@@ -220,26 +222,21 @@ export function mergeCommandResults(exits, specs = HEAVY_COMMANDS) {
   })
 }
 
-const PIPELINE_OUTCOMES = Object.freeze([
-  ['PREPARE_RUNNER_OUTCOME', 'prepare runner'],
-  ['INSTALL_DEPS_OUTCOME', 'install dependencies'],
-  ['PREPARE_VISUAL_OUTCOME', 'prepare visual baselines'],
-  ['PRE_IDENTITY_OUTCOME', 'prepare pre-run identity'],
-  ['DOWNLOAD_UNIT_OUTCOME', 'download test-unit'],
-  ['PREPARE_UNIT_OUTCOME', 'prepare unit coverage reuse'],
-  ['UNIT_LANE_OUTCOME', 'run unit mode'],
-  ['HEAVY_LANE_OUTCOME', 'run heavy mode'],
-])
-
 /**
  * Turn failed/cancelled heavy workflow step outcomes into heavy-result reasons.
  *
  * @param {Record<string, string|undefined>} [environment] Workflow step outcomes.
  * @returns {string[]} One reason per failed or cancelled step.
  */
-export function heavyPipelineReasons(environment = process.env) {
+export function heavyPipelineReasons(environment = process.env, { root } = {}) {
   const reasons = []
-  for (const [key, label] of PIPELINE_OUTCOMES) {
+  const outcomes = workflowStepOutcomeLabels({
+    workflow: 'ci.yml',
+    job: 'heavy',
+    stepName: 'Prepare heavy result',
+    ...(root === undefined ? {} : { root }),
+  })
+  for (const [key, label] of outcomes) {
     const outcome = environment[key]
     if (typeof outcome === 'string' && outcome !== '' && outcome !== 'success' && outcome !== 'skipped') {
       reasons.push(`${label} step outcome ${outcome}`)

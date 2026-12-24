@@ -264,7 +264,7 @@ jobs:
       # or fail before the visual lane silently skips comparisons.
       - name: Prepare visual baselines
         id: visual_baselines
-        run: node scripts/ci/heavy-visual-baselines.mjs
+        run: node scripts/lib/heavy-visual-baselines.mjs
 
       # Capture the clean checkout identity before install or tests can touch the
       # workspace; publish-heavy compares it with the post-run identity and

@@ -1,0 +1,69 @@
+{
+  "event": "schedule",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "base": "origin/main",
+  "runId": "777",
+  "jobStatus": "success",
+  "heavyOutcome": "failure",
+  "steps": {
+    "checkout": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "runner_vars": {
+      "outcome": "success"
+    },
+    "install": {
+      "outcome": "failure",
+      "conclusion": "failure"
+    },
+    "chromium": {
+      "outcome": "skipped"
+    },
+    "heavy": {
+      "outcome": "success"
+    },
+    "summary": {
+      "outcome": "success"
+    }
+  },
+  "labels": {
+    "checkout": "Checkout main",
+    "runner_vars": "Prepare runner variables",
+    "node_version": "Prepare Node version",
+    "install": "Install dependencies",
+    "chromium": "Install Chromium",
+    "visual_baselines": "Prepare visual baselines",
+    "heavy": "Run nightly mode",
+    "summary": "Prepare job summary"
+  },
+  "ledger": {
+    "runId": "heavy-run",
+    "mode": "heavy",
+    "gates": [
+      {
+        "id": "build",
+        "state": "passed",
+        "durationMs": 7000,
+        "skipReason": null,
+        "command": {
+          "exitCode": 0
+        },
+        "signal": null
+      },
+      {
+        "id": "test-e2e-bash",
+        "state": "failed",
+        "durationMs": 4000,
+        "skipReason": "exit 1",
+        "command": {
+          "exitCode": 1
+        },
+        "signal": "SIGTERM"
+      }
+    ]
+  },
+  "artifacts": [
+    "heavy-result"
+  ]
+}

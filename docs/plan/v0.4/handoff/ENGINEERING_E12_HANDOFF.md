@@ -24,7 +24,7 @@
 
 ### outOfScope
 
-- E5 与 E9 的文件：`.github/workflows/`、`scripts/ci/heavy-contract.mjs`、`tools/release-gate.mjs`、`docs/testing.md`、`.agents/skills/pre-push-checks/`、`.githooks/`、`scripts/dev/hooks-install.mjs`
+- E5 与 E9 的文件：`.github/workflows/`、`scripts/lib/heavy-contract.mjs`、`tools/release-gate.mjs`、`docs/testing.md`、`.agents/skills/pre-push-checks/`、`.githooks/`、`scripts/dev/hooks-install.mjs`
 - `tools/workflow.json` 的 `surfaces[].evidence` 区段（E5 拥有）；本步只在 `checks` 末尾追加，不重排
 - 真实的 `docs/postmortem/000N-*.md` 记录：本步只登记家族与模板，第一条记录在首个系统性失败时写
 - `docs/README.md` 与 `.agents/skills/README.md` 的索引行：不在本步 inScope，见结果文档的遗留项

@@ -97,7 +97,7 @@ V4 只补接缝、transcript 与状态模型三个通道及其证据管道；不
 - 真实宿主上 reviewer 仍能看到合并/路由工具，master prompt 仍承诺 verdict 会回来；两者都是 reproduction，状态为 `violated`，删除条件写在 reproduction 的 `description` 里。
 - `release.json` 现在包含 seam 与 transcript reproduction 行；`summary` 的 `violated` 数增加。发布仍依赖 `npm run verify:evidence`。
 - 快照漂移是预期信号：宿主或插件升级会改变 prompt/tool 哈希，更新必须由决策记录接受，否则 heavy lane 红。
-- 新增 heavy 阻塞命令 `transcripts`，属于交接 inScope 之外的增量（`.github/workflows/heavy.yml` 与 `scripts/ci/heavy-contract.mjs`）；没有它无法把真实宿主快照接入 remote gate。
+- 新增 heavy 阻塞命令 `transcripts`，属于交接 inScope 之外的增量（`.github/workflows/heavy.yml` 与 `scripts/lib/heavy-contract.mjs`）；没有它无法把真实宿主快照接入 remote gate。
 - 若某个 seam/reproduction 在不改产品代码时无法构造真实测试，登记 `blocked` + KI 并写退出条件；V4 的两条 seam 都能构造，没有 blocked 项。
 
 ## Testing

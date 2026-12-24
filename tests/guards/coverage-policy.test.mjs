@@ -19,7 +19,8 @@ import { runCoverageCheck } from '../../scripts/lib/coverage-check.mjs'
 import { laneIdentityProblems, mergeCoverage } from '../../scripts/lib/coverage-merge.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../../scripts/lib/client-coverage.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/lib/coverage-owners.mjs'
-import { formatModuleCoverageTable, renderUnitSummary, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
+import { writeJobSummary } from '../../scripts/lib/job-summary.mjs'
+import { formatModuleCoverageTable, renderUnitSummary } from '../../scripts/lib/gate-summary-fragments.mjs'
 import {
   childTestEnvironment,
   coverageModuleRows,

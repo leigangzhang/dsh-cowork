@@ -1,0 +1,35 @@
+## Scope the change
+
+✅ passed — heavy required (code paths changed); heavy_run=true (same repo, agent/** branch, HEAVY_AUTO unset)
+
+### Inputs
+
+- event: pull_request
+- base: aaaaaaaa
+- head: bbbbbbbb
+- changed paths: 3
+- head_ref: agent/x
+- same_repo: true
+- heavy_auto: unset
+- heavy_label: false
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| docs_only | false | - | false (3 of 3 paths are code) |
+| core_only | false | - | false (2 of 3 paths leave the core tier, e.g. src/domains/a.ts) |
+| heavy | required | - | code paths changed |
+| heavy_run | true | - | same repo, agent/** branch, HEAVY_AUTO unset |
+
+<details><summary>Changed paths (3)</summary>
+
+- `src/domains/a.ts`
+- `src/client/b.tsx`
+- `docs/checks.md`
+
+</details>
+
+### Artifacts
+
+- none

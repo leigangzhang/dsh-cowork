@@ -1,0 +1,71 @@
+{
+  "result": {
+    "result": "fail",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "currentMain": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reasons": [
+      "blocking command build failed",
+      "dirty worktree"
+    ],
+    "unitCoverage": {
+      "source": "ci-run",
+      "runId": "424242",
+      "reason": "CI unit coverage identity matches this merge commit"
+    },
+    "coverageGaps": {
+      "available": true,
+      "text": "src/a.ts:3 uncovered",
+      "truncated": false
+    }
+  },
+  "ledger": {
+    "runId": "heavy-run",
+    "mode": "heavy",
+    "gates": [
+      {
+        "id": "build",
+        "state": "passed",
+        "durationMs": 7000,
+        "skipReason": null,
+        "command": {
+          "exitCode": 0
+        },
+        "signal": null
+      },
+      {
+        "id": "test-e2e-bash",
+        "state": "failed",
+        "durationMs": 4000,
+        "skipReason": "exit 1",
+        "command": {
+          "exitCode": 1
+        },
+        "signal": "SIGTERM"
+      }
+    ]
+  },
+  "commands": [
+    {
+      "name": "build",
+      "blocking": true,
+      "exitCode": 0,
+      "signal": null,
+      "state": "passed",
+      "durationMs": 7000,
+      "reason": null,
+      "detail": null
+    },
+    {
+      "name": "test-e2e-bash",
+      "blocking": false,
+      "exitCode": 1,
+      "signal": "SIGTERM",
+      "state": "failed",
+      "durationMs": 4000,
+      "reason": "exit 1",
+      "detail": "coverage gap report available"
+    }
+  ],
+  "event": "pull_request"
+}

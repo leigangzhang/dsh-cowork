@@ -1,0 +1,22 @@
+## Invalidate stale PR verdicts
+
+❌ failed — 2 failure(s): rate limited; label edit failed
+
+### Inputs
+
+- event: push
+- base: aaaaaaaa
+- head: bbbbbbbb
+- label: recheck
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| #12 Fix \| thing | relabeled | - | stale label removed and re-added |
+| #13 Draft work | skipped-draft | - | draft |
+| #14 Broken <thing> | failed | - | label edit failed |
+
+### Artifacts
+
+- none

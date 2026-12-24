@@ -1,0 +1,29 @@
+## heavy-nightly failed on main
+**Result:** ❌ failed — 2 step(s) failed, 1 gate(s) failed
+**Failure class:** infrastructure
+**Duplicate open issues:** #41
+
+| Commit | Run | Trigger | Started |
+|---|---|---|---|
+| bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | https://github.com/o/r/actions/runs/777 | schedule | 2026-01-02T03:00:00.000Z |
+
+### Failed steps
+- Install dependencies (failure)
+- Run nightly mode (failure)
+
+### Gates
+- check-transcripts (failed): timeout after 90000ms
+- ledger unparseable: bad json
+- Step results: Checkout main=success; Install dependencies=failure; Run nightly mode=success; Prepare job summary=success
+
+#### Non-blocking
+- test-visual (failed): exit 1 (non-blocking)
+
+### Reused / skipped by design
+- test-unit (reused): reused from prev-run at aaaaaaaa
+- coverage-gaps (skipped-by-design): not selected
+
+### Reproduce
+- Run: `npm run gates -- nightly --base origin/main`
+- Run: `gh workflow run heavy-nightly.yml --ref main`
+- Docs: [docs/heavy-run.md](https://github.com/owner/repo/blob/main/docs/heavy-run.md), [docs/development.md](https://github.com/owner/repo/blob/main/docs/development.md)

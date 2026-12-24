@@ -1,0 +1,38 @@
+## Run mutation shard 1 of 6
+
+⚠️ degraded — Install dependencies (failure)
+
+### Inputs
+
+- shard: 1/6
+- head: bbbbbbbb
+- deadline: 2026-01-02T05:00:00Z
+- runner: macbook-mutation
+- plan delivery: success
+
+### Results
+
+| check | result | time | reason |
+| --- | --- | --- | --- |
+| Checkout run scripts | unknown | - | unknown |
+| Checkout staged worktree | unknown | - | unknown |
+| Prepare Node version | unknown | - | unknown |
+| Prepare npm cache | unknown | - | unknown |
+| Install dependencies | failure | - | failure |
+| Run mutation mode | unknown | - | unknown |
+| Require shard ledger | unknown | - | unknown |
+| Prepare job summary | success | - | - |
+| shard ledger | partial | - | partial ledger at deadline on macbook-mutation |
+
+<details><summary>Shard log tail</summary>
+
+```
+line one
+line two
+```
+
+</details>
+
+### Artifacts
+
+- `shard-1`

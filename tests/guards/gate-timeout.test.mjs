@@ -9,10 +9,10 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import {
-  CLEANUP_KILL_GRACE_MS,
   TIMEOUT_EXIT_FALLBACK_MS,
 } from '../../tools/gates/process.mjs'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
+import { CLEANUP_GRACE_MARGIN_MS, cleanupGraceMs } from '../../tools/gates/process.mjs'
 
 /**
  * Per-gate timeout behavior of `tools/gates/scheduler.mjs`.
@@ -72,6 +72,9 @@ function gate(id, spec = {}) {
     retryReason: null,
     releaseLane: null,
     base: 'none',
+    cleanupBudgetMs: 15_000,
+  summary: 'gate',
+    summary: id === 'test-unit' ? 'unit' : id === 'check-invariant-delta' ? 'invariant-delta' : 'gate',
     prepare: null,
     timeoutMs: null,
     ...spec,
@@ -208,7 +211,10 @@ function assertTimeoutGraceCoversCleanup(graceMs) {
 }
 
 test('timeout kill grace exceeds the whole host cleanup chain', () => {
-  assertTimeoutGraceCoversCleanup(CLEANUP_KILL_GRACE_MS)
+  const graceMs = cleanupGraceMs({ cleanupBudgetMs: SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS })
+  assert.equal(CLEANUP_GRACE_MARGIN_MS, 5_000)
+  assert.equal(graceMs, 20_000)
+  assertTimeoutGraceCoversCleanup(graceMs)
   assert.throws(
     () => assertTimeoutGraceCoversCleanup(SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS),
     /host cleanup chain/u,
@@ -386,9 +392,11 @@ test('removing the process-group liveness probe or interrupted fallback turns th
   )
 })
 
-test('timeoutKillGraceMs is explicit, validated, and no longer falls back to killGraceMs', async () => {
+test('timeoutKillGraceMs is explicit, validated, and otherwise derived from the gate cleanup budget', async () => {
   const source = readFileSync(resolve(root, 'tools/gates/scheduler.mjs'), 'utf8')
-  assert.match(source, /options\.timeoutKillGraceMs \?\? CLEANUP_KILL_GRACE_MS/u)
+  const processSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
+  assert.doesNotMatch(source, /CLEANUP_KILL_GRACE_MS/u)
+  assert.match(processSource, /return budget \+ CLEANUP_GRACE_MARGIN_MS/u)
   assert.doesNotMatch(source, /options\.timeoutKillGraceMs \?\? options\.killGraceMs/u)
   const graph = graphOf([gate('only')], { quick: ['only'] })
   await assert.rejects(
@@ -592,6 +600,8 @@ const gate = {
   retryReason: null,
   releaseLane: null,
   base: 'none',
+  cleanupBudgetMs: 15_000,
+  summary: 'gate',
   prepare: null,
   hostRole: null,
   timeoutMs: null,
@@ -709,6 +719,8 @@ const gate = {
   retryReason: null,
   releaseLane: null,
   base: 'none',
+  cleanupBudgetMs: 15_000,
+  summary: 'gate',
   prepare: null,
   hostRole: null,
   timeoutMs: null,

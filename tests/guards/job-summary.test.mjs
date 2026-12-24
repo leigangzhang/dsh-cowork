@@ -7,22 +7,28 @@ import { spawnSync } from 'node:child_process'
 
 import {
   MAX_SUMMARY_BYTES,
-  renderBaseRecheckSummary,
-  renderHeavyNightlySummary,
-  renderHeavySummary,
   renderJobSummary,
-  renderMutationCollectSummary,
-  renderMutationPlanSummary,
-  renderMutationShardSummary,
-  renderPrGateSummary,
-  renderScopeSummary,
-  renderStaticSummary,
-  renderUnitFragments,
-  renderUnitSummary,
   truncateJobSummary,
   writeJobSummary,
   writeSummaryFragment,
 } from '../../scripts/lib/job-summary.mjs'
+import {
+  renderStaticSummary,
+  renderUnitFragments,
+  renderUnitSummary,
+} from '../../scripts/lib/gate-summary-fragments.mjs'
+import {
+  renderBaseRecheckSummary,
+} from '../../scripts/ci/base-recheck.mjs'
+import { renderHeavyNightlySummary } from '../../scripts/ci/heavy-nightly-summary.mjs'
+import { renderHeavySummary } from '../../scripts/ci/heavy-summary.mjs'
+import {
+  renderMutationCollectSummary,
+  renderMutationPlanSummary,
+  renderMutationShardSummary,
+} from '../../scripts/ci/mutation-nightly-summary.mjs'
+import { renderPrGateSummary } from '../../scripts/ci/require-jobs.mjs'
+import { renderScopeSummary } from '../../scripts/ci/classify-change.mjs'
 import { requireJobs } from '../../scripts/ci/require-jobs.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 

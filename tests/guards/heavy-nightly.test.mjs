@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { failedSteps, heavyNightlyStepLabels, issueBody, ledgerGates, reportDecision } from '../../scripts/ci/nightly-issue.mjs'
+import { failedSteps, heavyNightlyStepLabels } from '../../scripts/ci/nightly-issue-steps.mjs'
+import { issueBody, ledgerGates, reportDecision } from '../../scripts/ci/nightly-issue-render.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
@@ -157,7 +158,7 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
     assert.match(runnerVars, /^        run: node scripts\/ci\/heavy-nightly\.mjs require-vars$/m)
     assert.match(stepBlock(job, 'Prepare Node version'), /run: node scripts\/ci\/heavy-nightly\.mjs verify-node/)
     assert.match(stepBlock(job, 'Prepare npm cache'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-npm-cache/)
-    assert.match(stepBlock(job, 'Prepare visual baselines'), /run: node scripts\/ci\/heavy-visual-baselines\.mjs/)
+    assert.match(stepBlock(job, 'Prepare visual baselines'), /run: node scripts\/lib\/heavy-visual-baselines\.mjs/)
     assert.match(stepBlock(job, 'Prepare git defaults'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-git/)
     const lane = stepBlock(job, 'Run nightly mode')
     assert.match(lane, /^        id: heavy$/m)
@@ -218,7 +219,7 @@ test('heavy nightly prepares visual baselines after Chromium and before the nigh
     const step = stepBlock(job, 'Prepare visual baselines')
     assert.notEqual(step, '', 'workflow must contain the Prepare visual baselines step')
     assert.match(step, /^        id: visual_baselines$/m)
-    assert.match(step, /^        run: node scripts\/ci\/heavy-visual-baselines\.mjs$/m)
+    assert.match(step, /^        run: node scripts\/lib\/heavy-visual-baselines\.mjs$/m)
     assert.doesNotMatch(step, /^        if:/m, 'Prepare visual baselines must use the default success path')
     const names = ['Install Chromium', 'Prepare visual baselines', 'Run nightly mode']
     const positions = names.map((name) => job.indexOf(`      - name: ${name}`))
@@ -233,7 +234,7 @@ test('heavy nightly prepares visual baselines after Chromium and before the nigh
     'removing the baseline step must turn the guard red',
   )
   assert.throws(
-    () => assertVisualBaselines(workflow.replace('run: node scripts/ci/heavy-visual-baselines.mjs', 'run: rsync -a "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/')),
+    () => assertVisualBaselines(workflow.replace('run: node scripts/lib/heavy-visual-baselines.mjs', 'run: rsync -a "$LOCAL_REPO/tests/visual/__screenshots__/" tests/visual/__screenshots__/')),
     /heavy-visual-baselines/u,
     'bypassing the shared helper must turn the guard red',
   )
@@ -245,7 +246,7 @@ test('heavy nightly prepares visual baselines after Chromium and before the nigh
   const movedStep = [
     '      - name: Prepare visual baselines',
     '        id: visual_baselines',
-    '        run: node scripts/ci/heavy-visual-baselines.mjs',
+    '        run: node scripts/lib/heavy-visual-baselines.mjs',
   ].join('\n')
   const moved = workflow.replace(step, '').replace(
     '      - name: Prepare nightly issue\n',

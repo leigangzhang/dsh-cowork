@@ -1,0 +1,30 @@
+{
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "result": {
+    "docsOnly": false,
+    "coreOnly": false,
+    "paths": [
+      "src/domains/a.ts",
+      "src/client/b.tsx",
+      "docs/checks.md"
+    ]
+  },
+  "decision": {
+    "heavy": "required",
+    "heavyReason": "code paths changed",
+    "heavyRun": true,
+    "heavyRunReason": "same repo, agent/** branch, HEAVY_AUTO unset"
+  },
+  "reasons": {
+    "docsOnly": "false (3 of 3 paths are code)",
+    "coreOnly": "false (2 of 3 paths leave the core tier, e.g. src/domains/a.ts)"
+  },
+  "inputs": {
+    "eventName": "pull_request",
+    "headRef": "agent/x",
+    "sameRepo": "true",
+    "heavyAuto": "",
+    "heavyLabel": "false"
+  }
+}

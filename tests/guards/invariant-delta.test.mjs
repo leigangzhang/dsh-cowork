@@ -5,11 +5,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { deltaProblems } from '../../scripts/ci/invariant-delta.mjs'
+import { deltaProblems } from '../../tools/invariant-delta.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
-const DELTA_CLI = resolve(root, 'scripts/ci/invariant-delta.mjs')
+const DELTA_CLI = resolve(root, 'tools/invariant-delta.mjs')
 
 /** One passing invariant used by the pure comparisons. */
 function invariant(overrides = {}) {

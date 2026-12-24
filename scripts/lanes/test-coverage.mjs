@@ -40,7 +40,8 @@ import { failureTail, runScript } from '../lib/cli-support.mjs'
 import { gitState } from '../lib/identity.mjs'
 import { filesIn } from '../lib/file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../lib/lane-result.mjs'
-import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
+import { writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
+import { renderUnitSummary } from '../lib/gate-summary-fragments.mjs'
 import { LANE_ENV_PREFIX } from '../lib/lane-environment.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))

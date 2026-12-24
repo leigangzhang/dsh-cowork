@@ -1,0 +1,313 @@
+/**
+ * Scheduler state machine loop: dependency settling, reuse, concurrency and
+ * resource barriers, fail-fast, retries, gate completion, and process
+ * termination.
+ */
+import { reuseHostFloorGates } from './host-floor.mjs'
+import { budgetReportPath, deriveRecordLanes } from './record-lanes.mjs'
+import { nowIso, recordGateCommand, reuseKeyFor, tryReuseGate, writeCommandResults } from './ledger.mjs'
+import { cancelLockAcquisition, requestLock } from './lock.mjs'
+import {
+  flushGateOutput,
+  interruptGate,
+  needsMachineLock,
+  startGate,
+  terminateGateGroup,
+} from './process.mjs'
+
+/** States a gate never leaves. */
+const TERMINAL = new Set(['passed', 'failed', 'skipped', 'not-selected', 'reused'])
+
+/** States that satisfy a `needs` dependency: a reused result passed too. */
+const PASSING = new Set(['passed', 'reused'])
+
+/**
+ * The scheduler's progress invariant: a round with pending gates but nothing
+ * running and no lock acquisition in flight can never finish.
+ *
+ * Exported so the guard test can prove the assertion rejects that round; the
+ * scheduler calls it on every pass, and a validated acyclic graph never trips it.
+ *
+ * @param {{pendingCount: number, runningCount: number, acquiring: boolean}} round Scheduler round.
+ * @returns {void}
+ * @throws {Error} When the round cannot make progress.
+ */
+export function assertSchedulingProgress(round) {
+  if (round.pendingCount > 0 && round.runningCount === 0 && !round.acquiring) {
+    throw new Error(`gate scheduler cannot make progress: ${String(round.pendingCount)} gate(s) pending, nothing running`)
+  }
+}
+
+
+/**
+ * Run the scheduler loop until every selected gate is terminal, then release
+ * the machine lock.
+ *
+ * @param {object} ctx Scheduler context from `prepareRun`.
+ * @returns {Promise<void>}
+ */
+export async function runGateLoop(ctx) {
+  const uninstallSignals = installRunnerSignals(ctx)
+  try {
+    while (ctx.pending.length > 0 || ctx.running.size > 0) {
+      collectCompleted(ctx)
+      settleBlocked(ctx)
+      prepareReadyGates(ctx)
+      markReady(ctx)
+      reuseHostFloorGates(ctx, {
+        ready: (gate) => needsSatisfied(ctx, gate) && afterSettled(ctx, gate),
+        participates: (id) => participates(ctx, id),
+        now: nowIso,
+        flushCommands: writeCommandResults,
+      })
+      reuseReadyGates(ctx)
+      startReadyGates(ctx)
+      assertSchedulingProgress({ pendingCount: ctx.pending.length, runningCount: ctx.running.size, acquiring: ctx.lock.acquiring !== null })
+      await nextSettle(ctx)
+    }
+  } finally {
+    try {
+      await Promise.allSettled([...ctx.terminations])
+      if (ctx.lock.release !== null) await ctx.lock.release()
+    } finally {
+      uninstallSignals()
+    }
+  }
+}
+
+/** Install the runner's SIGINT/SIGTERM handling for one run. */
+function installRunnerSignals(ctx) {
+  let received = false
+  let repeatedLogged = false
+  const onSignal = (signal) => {
+    if (received) {
+      if (!repeatedLogged) {
+        repeatedLogged = true
+        ctx.log(`SIGNAL ${signal}: cleanup already in progress`)
+      }
+      return
+    }
+    received = true
+    ctx.stopReason = 'signal'
+    ctx.log(`SIGNAL ${signal}: terminating running gates`)
+    cancelLockAcquisition(ctx)
+    interruptRunningGates(ctx)
+  }
+  const signals = ['SIGINT', 'SIGTERM']
+  for (const signal of signals) process.on(signal, onSignal)
+  return () => {
+    for (const signal of signals) process.off(signal, onSignal)
+  }
+}
+
+/** Terminate every running gate group and mark its gate interrupted. */
+function interruptRunningGates(ctx) {
+  for (const entry of ctx.running.values()) interruptGate(ctx, entry)
+}
+
+/** Complete every running entry whose process already settled. */
+function collectCompleted(ctx) {
+  for (const entry of [...ctx.running.values()]) {
+    if (entry.result !== undefined) completeGate(ctx, entry)
+  }
+}
+
+/** Settle pending gates that can never run: stop, a needs blocker, or a lock failure. */
+function settleBlocked(ctx) {
+  for (const gate of [...ctx.pending]) {
+    if (ctx.stopReason !== null) {
+      settle(ctx, gate, 'skipped', ctx.stopReason)
+      continue
+    }
+    const blocker = needsBlocker(ctx, gate)
+    if (blocker !== null) settle(ctx, gate, 'skipped', `needs ${blocker.id} ${blocker.state}`)
+    else if (ctx.lock.error !== null && needsMachineLock(gate)) settle(ctx, gate, 'failed', `machine lock unavailable: ${ctx.lock.error}`)
+  }
+}
+
+/** Run each ready gate's in-process preparation once. */
+function prepareReadyGates(ctx) {
+  for (const gate of [...ctx.pending]) {
+    if (gate.prepare == null || ctx.prepared.has(gate.id) || !needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) continue
+    ctx.prepared.add(gate.id)
+    try {
+      const preparedLanes = deriveRecordLanes({ cwd: ctx.cwd, runId: ctx.runId, commands: ctx.gateCommands, budgetReport: budgetReportPath(ctx.runId) })
+      ctx.log(`PREPARED ${gate.id} (${gate.prepare}: ${String(preparedLanes.lanes.length)} lanes)`)
+    } catch (error) {
+      settle(ctx, gate, 'failed', `prepare ${gate.prepare}: ${error.message}`)
+    }
+  }
+}
+
+/** Record the moment each ready gate first became startable, for queue time. */
+function markReady(ctx) {
+  for (const gate of ctx.pending) {
+    if (!ctx.readyAt.has(gate.id) && needsSatisfied(ctx, gate) && afterSettled(ctx, gate)) ctx.readyAt.set(gate.id, Date.now())
+  }
+}
+
+/** Reuse a passing ancestor result for each ready reusable gate, before capping. */
+function reuseReadyGates(ctx) {
+  if (ctx.reuseContext === null) return
+  for (const gate of [...ctx.pending]) {
+    if (ctx.stopReason !== null) continue
+    if (!needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) continue
+    tryReuseGate(ctx, gate)
+  }
+}
+
+/** Start every startable gate up to the concurrency and resource caps. */
+function startReadyGate(ctx, gate) {
+  const record = ctx.records.get(gate.id)
+  record.startedAt ??= nowIso()
+  startGate(ctx, gate, () => {
+    if (ctx.reuseContext === null || gate.reuse !== 'inputs') return
+    record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
+    record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
+  })
+}
+
+function startReadyGates(ctx) {
+  for (const gate of [...ctx.pending]) {
+    if (ctx.running.size >= ctx.max) return
+    const barrier = gateStartBarrier(ctx, gate)
+    if (barrier === 'lock') {
+      requestLock(ctx)
+      continue
+    }
+    if (barrier === null) startReadyGate(ctx, gate)
+  }
+}
+
+/** Why a ready gate cannot start yet, or null when it can start now. */
+function gateStartBarrier(ctx, gate) {
+  if (!needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) return 'not-ready'
+  if (gate.exclusive && ctx.running.size > 0) return 'exclusive-waits'
+  if (hasRunningExclusive(ctx)) return 'exclusive-running'
+  if (!resourceFree(ctx, gate)) return 'resource-busy'
+  if (needsMachineLock(gate) && !ctx.lock.held) return 'lock'
+  return null
+}
+
+/** Wait for the first settled child or lock acquisition, if any is in flight. */
+function nextSettle(ctx) {
+  const waits = [...ctx.running.values()].map((entry) => entry.settled)
+  if (ctx.lock.acquiring !== null) waits.push(ctx.lock.acquiring)
+  return waits.length > 0 ? Promise.race(waits) : Promise.resolve()
+}
+
+/** Whether a gate's `needs` are all satisfied (a reused upstream passed too). */
+function needsSatisfied(ctx, gate) {
+  return gate.needs.every((id) => !participates(ctx, id) || PASSING.has(ctx.records.get(id).state))
+}
+
+/** The first unsatisfied `needs` upstream that is terminal, or null. */
+function needsBlocker(ctx, gate) {
+  for (const id of gate.needs) {
+    if (!participates(ctx, id)) continue
+    const upstream = ctx.records.get(id)
+    if (PASSING.has(upstream.state)) continue
+    return TERMINAL.has(upstream.state) ? upstream : null
+  }
+  return null
+}
+
+/** Whether a gate's `after` gates are all settled. */
+function afterSettled(ctx, gate) {
+  return gate.after.every((id) => !participates(ctx, id) || TERMINAL.has(ctx.records.get(id).state))
+}
+
+/** Whether a gate's shared resource still has a free slot. */
+function resourceFree(ctx, gate) {
+  if (gate.resource === null) return true
+  let used = 0
+  for (const entry of ctx.running.values()) if (entry.gate.resource === gate.resource) used += 1
+  return used < ctx.graph.resources[gate.resource]
+}
+
+/** Whether an exclusive gate is currently running. */
+function hasRunningExclusive(ctx) {
+  return [...ctx.running.values()].some((entry) => entry.gate.exclusive)
+}
+
+/** Whether a gate id participates in this run (selected or user-skipped). */
+function participates(ctx, id) {
+  return ctx.selectedIds.has(id) || ctx.skippedByUser.has(id)
+}
+
+/** Settle a pending gate into a terminal skipped/failed state. */
+function settle(ctx, gate, state, reason) {
+  Object.assign(ctx.records.get(gate.id), { state, skipReason: reason, finishedAt: nowIso() })
+  ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+  ctx.log(`${state === 'skipped' ? 'SKIP' : 'FAIL'} ${gate.id} (${reason})`)
+}
+
+/**
+ * Finish one settled gate: record its command, handle reuse re-keying, retries,
+ * and fail-fast, then update the record and possibly the pending list.
+ */
+function skipInterruptedGate(ctx, entry, record) {
+  const reason = ctx.stopReason ?? 'fail-fast'
+  record.state = 'skipped'
+  record.skipReason = reason
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (interrupted)`, true)
+  ctx.log(`SKIP ${entry.gate.id} (${reason})`)
+}
+
+function retryGate(ctx, entry, record) {
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
+  Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
+  ctx.pending.push(entry.gate)
+  ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
+}
+
+function failGate(ctx, entry, record, detail = failureDetail(entry.result), reason = entry.result.error) {
+  record.state = 'failed'
+  if (reason !== undefined) record.skipReason = reason
+  flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${detail})`, true)
+  if (!entry.gate.allowFailure && ctx.failFast) {
+    ctx.stopReason = 'fail-fast'
+    interruptRunningGates(ctx)
+    if (!entry.terminationStarted) terminateGateGroup(ctx, entry)
+  }
+}
+
+function completeGate(ctx, entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
+  ctx.running.delete(entry.gate.id)
+  const record = ctx.records.get(entry.gate.id)
+  recordGateCommand(ctx, entry, record)
+  if (entry.timedOut) {
+    failGate(ctx, entry, record, timeoutDetail(entry), `timeout after ${String(entry.gate.timeoutMs)}ms`)
+    return
+  }
+  if (entry.interrupted) {
+    skipInterruptedGate(ctx, entry, record)
+    return
+  }
+  if (entry.result.code === 0) {
+    record.state = 'passed'
+    flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
+    return
+  }
+  if (record.attempts <= entry.gate.retries) {
+    retryGate(ctx, entry, record)
+    return
+  }
+  failGate(ctx, entry, record)
+}
+
+function failureDetail(result) {
+  if (result.error !== undefined) return result.error
+  if (result.signal !== null && result.signal !== undefined) return `signal ${result.signal}`
+  return `exit=${String(result.code)}`
+}
+
+function timeoutDetail(entry) {
+  const signal = entry.result?.signal
+  const ended = signal !== null && signal !== undefined
+    ? `signal ${String(signal)}`
+    : `exit ${String(entry.result?.code)}`
+  return `timeout after ${String(entry.gate.timeoutMs)}ms; ${ended}`
+}
