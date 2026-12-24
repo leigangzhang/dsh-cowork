@@ -24,7 +24,7 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 
 Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke proves loading.
 
-Visual baselines are darwin-only and gitignored; sync them between Macs with `rsync -a --delete` (`mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`). Run `npm run dev:visual-update` only for intentional changes. The heavy/nightly/record checkout holds them locally; missing ones fail the lane; no linux lane.
+Visual baselines are darwin-only and gitignored; copy `tests/visual/__screenshots__` from the main checkout (`rsync -a --delete` between Macs). `npm run dev:visual-update` is the only baseline writer; checks set `updateSnapshots: 'none'`. On darwin, a selected visual gate with no local baseline PNG fails before any gate starts; Playwright reports partial gaps per file; no linux lane.
 
 ## 开发中定向验证、收尾全量
 

@@ -28,6 +28,9 @@ export default defineConfig({
   outputDir: './.output',
   forbidOnly: process.env.CI !== undefined,
   retries: 0,
+  // A check never writes a missing baseline; only `npm run dev:visual-update`
+  // passes `--update-snapshots` explicitly.
+  updateSnapshots: 'none',
   reporter: [['list']],
   expect: {
     toHaveScreenshot: {

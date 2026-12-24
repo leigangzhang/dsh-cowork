@@ -67,6 +67,7 @@ export function visualLaneInputs(root) {
     gitignore: read('.gitignore'),
     configText: read('tests/visual/playwright.config.ts'),
     specText: read('tests/visual/shell.spec.ts'),
+    docsTesting: read('docs/testing.md'),
     trackedBaselines: trackedBaselinePaths(root),
   }
 }
@@ -142,8 +143,18 @@ function configProblems(configText, specText) {
   return failedChecks([
     [configuredRatio(configText) !== MAX_DIFF_PIXEL_RATIO, `playwright.config.ts must keep maxDiffPixelRatio: ${MAX_DIFF_PIXEL_RATIO}`],
     [!configText.includes(`snapshotPathTemplate: '${SNAPSHOT_TEMPLATE}'`), 'playwright.config.ts must keep the darwin snapshot template'],
+    [/updateSnapshots:\s*'none'/u.test(configText) === false, "playwright.config.ts must set updateSnapshots: 'none'"],
     [/testDir:\s*'\.'/u.test(configText) === false, "playwright.config.ts must set testDir: '.' (it lives inside tests/visual)"],
     [specText.includes(DARWIN_SKIP) === false, 'the visual specs must skip on platforms other than darwin'],
+  ])
+}
+
+/** Baseline sync-source problems in the testing document. */
+function docsProblems(docsTesting) {
+  const text = docsTesting ?? ''
+  return failedChecks([
+    [!text.includes('tests/visual/__screenshots__'), 'docs/testing.md must name tests/visual/__screenshots__ as the sync source'],
+    [!text.includes('main checkout'), 'docs/testing.md must say to copy baselines from the main checkout'],
   ])
 }
 
@@ -192,6 +203,7 @@ export function visualLaneProblems(input) {
     ...missingAggregateProblems(input.modes),
     ...forbiddenAggregateProblems(input.modes),
     ...configProblems(input.configText, input.specText),
+    ...docsProblems(input.docsTesting),
     ...baselineProblems(input),
     ...scriptProblems(input.packageJson),
     ...versionProblems(input.packageJson),
@@ -279,8 +291,10 @@ function syntheticLaneInputs() {
       "testDir: '.',",
       `maxDiffPixelRatio: ${MAX_DIFF_PIXEL_RATIO},`,
       `snapshotPathTemplate: '${SNAPSHOT_TEMPLATE}',`,
+      "updateSnapshots: 'none',",
     ].join('\n'),
     specText: `${'test'}.${'skip'}(${DARWIN_SKIP}, 'visual baselines are darwin only')`,
+    docsTesting: 'copy tests/visual/__screenshots__ from the main checkout',
     trackedBaselines: [],
   }
 }
@@ -342,6 +356,22 @@ export function visualLaneSelfTestCases() {
         const input = syntheticLaneInputs()
         input.trackedBaselines = [`${BASELINE_DIR}/shell.spec.ts/shell-light-wide-darwin.png`]
         return visualLaneProblems(input).some((problem) => problem.includes('baselines must stay untracked'))
+      },
+    },
+    {
+      name: 'a config that writes missing snapshots is red',
+      fail: () => {
+        const input = syntheticLaneInputs()
+        input.configText = input.configText.replace("updateSnapshots: 'none'", "updateSnapshots: 'missing'")
+        return visualLaneProblems(input).some((problem) => problem.includes('updateSnapshots'))
+      },
+    },
+    {
+      name: 'a testing doc without the main checkout sync source is red',
+      fail: () => {
+        const input = syntheticLaneInputs()
+        input.docsTesting = 'Visual baselines are local.'
+        return visualLaneProblems(input).some((problem) => problem.includes('main checkout'))
       },
     },
     {

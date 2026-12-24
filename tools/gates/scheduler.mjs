@@ -39,7 +39,7 @@
  * on that HEAD takes their passing lanes instead of running them again.
  */
 
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readdirSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
 import { defaultFailFast } from './modes.mjs'
@@ -63,6 +63,53 @@ import { selectGates } from './selection.mjs'
 
 
 const DEFAULT_MAX_GATES = 6
+/** The visual gate whose local darwin baselines are untracked. */
+export const VISUAL_GATE_IDS = Object.freeze(['test-visual'])
+/** The baseline directory layout shared with the visual lane guard. */
+const VISUAL_BASELINE_DIR = Object.freeze(['tests', 'visual', '__screenshots__'])
+
+/**
+ * Every local baseline PNG under the visual baseline directory.
+ *
+ * @param {string} cwd Repository root.
+ * @returns {string[]} Sorted absolute PNG paths.
+ */
+export function localVisualBaselinePngs(cwd) {
+  const pngs = []
+  const visit = (directory) => {
+    let entries
+    try {
+      entries = readdirSync(directory, { withFileTypes: true })
+    } catch (error) {
+      if (/** @type {{code?: string}} */ (error).code === 'ENOENT' || /** @type {{code?: string}} */ (error).code === 'ENOTDIR') return
+      throw error
+    }
+    for (const entry of entries) {
+      const full = join(directory, entry.name)
+      if (entry.isDirectory()) visit(full)
+      else if (entry.isFile() && entry.name.endsWith('.png')) pngs.push(full)
+    }
+  }
+  visit(join(cwd, ...VISUAL_BASELINE_DIR))
+  return pngs.sort()
+}
+
+/**
+ * Fail before any gate starts when a selected visual gate has no local baseline
+ * PNG on darwin. A partially missing set is left to Playwright to report file by
+ * file; non-darwin runs skip the visual specs.
+ *
+ * @param {{cwd: string, gates: object[], platform?: string}} input Selected gates and platform.
+ * @returns {void}
+ * @throws {Error} When a selected visual gate has no local baseline PNG.
+ */
+export function assertVisualBaselinesReady({ cwd, gates, platform = process.platform }) {
+  if (platform !== 'darwin') return
+  if (!gates.some((gate) => VISUAL_GATE_IDS.includes(gate.id))) return
+  if (localVisualBaselinePngs(cwd).length > 0) return
+  const relativeDir = VISUAL_BASELINE_DIR.join('/')
+  throw new Error(`visual baselines are missing: no local PNG under ${relativeDir}; copy \`${relativeDir}\` from the main checkout (docs/testing.md; run npm run dev:visual-update only for intentional changes)`)
+}
 /**
  * The default global concurrency: the smaller of the CPU count and 6, and never
  * below one.
@@ -134,6 +181,7 @@ function prepareRun(options) {
   if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
   const run = resolveRunOptions(options, mode)
   const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
+  assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
   const identity = collectIdentity(run.cwd, run.base)
   const startedMs = Date.now()
   const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
