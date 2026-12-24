@@ -14,7 +14,6 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
-import { nowIso, reuseKeyFor } from './ledger.mjs'
 
 export const DEFAULT_LOCK_WAIT_SECONDS = 3600
 /** Grace between SIGTERM and SIGKILL for a cancelled lock waiter. */
@@ -308,7 +307,6 @@ export function flushGateOutput(ctx, entry, footer, failed) {
 export function startGate(ctx, gate) {
   const record = ctx.records.get(gate.id)
   record.attempts += 1
-  record.startedAt ??= nowIso()
   const startedAtMs = Date.now()
   const readyAtMs = ctx.readyAt.get(gate.id)
   record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
@@ -317,10 +315,6 @@ export function startGate(ctx, gate) {
   const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
   delete childEnv.GITHUB_STEP_SUMMARY
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
-  if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
-    record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
-    record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
-  }
   const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
   const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath)
   const child = spawn(gate.command, args, {

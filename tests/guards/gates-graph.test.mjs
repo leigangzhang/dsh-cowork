@@ -322,8 +322,7 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
 })
 
 /**
- * The script files one gate's npm script runs. A heavy-lock wrapper appears as
- * well as the channel script; matching one of them is what the guard needs.
+ * The script files one gate's npm script runs.
  *
  * @param {object} gate Gate declaration.
  * @returns {string[]} Repo-relative script paths.

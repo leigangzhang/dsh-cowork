@@ -519,6 +519,12 @@ function startReadyGates(ctx) {
       continue
     }
     if (barrier !== null) continue
+    const record = ctx.records.get(gate.id)
+    record.startedAt ??= nowIso()
+    if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
+      record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
+      record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
+    }
     startGate(ctx, gate)
   }
 }
