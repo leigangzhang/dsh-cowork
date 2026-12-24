@@ -112,15 +112,15 @@ function lanePayloads() {
       top: unitCommand,
       results: { tests: { 'tests/a.test.mjs': { 'a works': true } }, commands: [unitCommand] },
     },
-    e2e: {
+    'e2e': {
       top: commandLine('node scripts/evidence/e2e.mjs --out <tmp>/e2e.json'),
       results: { scenarios: [{ id: 'e2e-x', checks: [{ name: 'x', passed: true }] }] },
     },
-    browser: {
+    'test-browser': {
       top: commandLine('DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json'),
       results: { scenarios: [{ id: 'browser-x', checks: [{ name: 'x', passed: true }] }] },
     },
-    live: {
+    'test-e2e-live': {
       top: commandLine('node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json'),
       results: { live: LIVE_SECTION },
     },
@@ -128,7 +128,7 @@ function lanePayloads() {
       top: budgetCommand,
       results: { budgets: BUDGET_SECTION, commands: [budgetCommand] },
     },
-    negative: {
+    'test-negative-controls': {
       top: commandLine('node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json'),
       results: {
         controls: [
@@ -139,7 +139,7 @@ function lanePayloads() {
         ],
       },
     },
-    reproduction: {
+    'test-reproductions': {
       top: commandLine('node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json'),
       results: { reproductions: [] },
     },
@@ -232,13 +232,13 @@ test('a failed or mismatched lane is refused before composition', () => {
     assert.ok(laneRunProblems({ lanes: failed, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
       .some((problem) => problem.includes('the recorded command exited 1')))
     const mismatched = new Map(lanes)
-    mismatched.set('browser', { ...lanes.get('browser'), identity: { ...lanes.get('browser').identity, artifactSha256: 'f'.repeat(64) } })
+    mismatched.set('test-browser', { ...lanes.get('test-browser'), identity: { ...lanes.get('test-browser').identity, artifactSha256: 'f'.repeat(64) } })
     assert.ok(laneRunProblems({ lanes: mismatched, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
       .some((problem) => problem.includes('identity.artifactSha256 does not match')))
     const missing = new Map(lanes)
-    missing.delete('live')
+    missing.delete('test-e2e-live')
     assert.ok(laneRunProblems({ lanes: missing, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir })
-      .some((problem) => problem.includes('lane result live.json is missing')))
+      .some((problem) => problem.includes('lane result test-e2e-live.json is missing')))
   } finally {
     fixture.cleanup()
   }
@@ -317,6 +317,8 @@ test('a floor host row reused from the latest lanes carries its provenance annot
  * @param {string} floorBinary SHA-256 the floor role recorded.
  * @param {string} latestBinary SHA-256 the latest role recorded.
  */
+const HOST_SCRIPTS = Object.freeze({ 'e2e': 'e2e', 'host-smoke': 'host-smoke', 'e2e-floor': 'e2e', 'host-smoke-floor': 'host-smoke' })
+
 function writeHostLanes(fixture, floorBinary, latestBinary) {
   const existing = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
   const lane = (gateId, role, binary) => writeLaneResult({
@@ -324,7 +326,7 @@ function writeHostLanes(fixture, floorBinary, latestBinary) {
     gateId,
     runId: fixture.runId,
     identity: fixture.identity,
-    command: commandLine(`node scripts/evidence/${gateId}.mjs`),
+    command: commandLine(`node scripts/evidence/${HOST_SCRIPTS[gateId]}.mjs`),
     results: existing.get(gateId)?.results ?? { checks: [] },
     host: { role, version: '0.2.1-rc.2', binarySha256: binary },
   })
@@ -387,7 +389,7 @@ test('requiredLanes adds transcripts only when a passing check cites one', () =>
     evidence: ['transcript:suite#claim'],
     negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
   })
-  assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'transcripts'])
+  assert.deepEqual(requiredLanes(withTranscript), [...REQUIRED_LANES, 'check-transcripts'])
 })
 
 
@@ -420,7 +422,7 @@ test('a lane-level reuse record reaches the derived unit rows through their own 
   const fixture = fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    const reused = { runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId: 'unit-coverage' }
+    const reused = { runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId: 'test-unit' }
     lanes.set('unit', {
       ...lanes.get('unit'),
       reusedFrom: reused,
@@ -514,7 +516,7 @@ function reportIdentity(fixture) {
 function transcriptsLane(fixture) {
   return {
     formatVersion: 1,
-    gateId: 'transcripts',
+    gateId: 'check-transcripts',
     runId: fixture.runId,
     identity: fixture.identity,
     command: commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json'),
@@ -527,7 +529,7 @@ test('an incidental transcripts lane adds no command when the catalog does not r
   const fixture = fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    lanes.set('transcripts', transcriptsLane(fixture))
+    lanes.set('check-transcripts', transcriptsLane(fixture))
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
     assert.equal(report.commands.length, 9)
     assert.ok(!report.commands.some((row) => row.command.includes('scripts/evidence/transcripts.mjs')))
@@ -550,8 +552,8 @@ test('a required transcripts lane contributes exactly one command in order', () 
       negativeControl: { kind: 'fault', description: 'd', expectedFailure: 'frag-transcript' },
     })
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
-    lanes.set('transcripts', transcriptsLane(fixture))
-    lanes.get('negative').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
+    lanes.set('check-transcripts', transcriptsLane(fixture))
+    lanes.get('test-negative-controls').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
     const report = composeReport({ catalog, lanes, identity: reportIdentity(fixture) })
     const transcriptCommands = report.commands.filter((row) => row.command.includes('scripts/evidence/transcripts.mjs'))
     assert.equal(transcriptCommands.length, 1)

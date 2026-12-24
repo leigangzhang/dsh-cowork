@@ -46,7 +46,7 @@ test('收件箱：待处理卡片全部展开并按时间从新到旧排序', as
     'topics-inbox-card-I-question',
   ])
 
-  await expect(page.getByTestId('topics-inbox-approval-I-approval')).toHaveText('npm run check')
+  await expect(page.getByTestId('topics-inbox-approval-I-approval')).toHaveText('npm run check:repo-rules')
   await expect(page.getByTestId('topics-inbox-card-I-approval')).toContainText('权限审批：运行检查命令')
   await expect(page.getByTestId('topics-inbox-action-I-approval-allow_once')).toBeVisible()
   await expect(page.getByTestId('topics-inbox-action-I-approval-reject')).toBeVisible()

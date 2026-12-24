@@ -4,7 +4,7 @@
  * commit under review.
  *
  * v2 adds the review base and the binary-diff SHA-256, so a recorded review
- * names the reviewed patch. CI does not consume the marker: `review:marker`
+ * names the reviewed patch. CI does not consume the marker: `dev:review-marker`
  * uses the parser to round-trip its local output, and the marker is a local
  * review record rather than a gate input. v1 remains parseable for older
  * review bodies.

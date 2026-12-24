@@ -32,7 +32,7 @@ test('a copied retry count is red and a pointer to the root rule is green', () =
 })
 
 test('a co-located pre-push command list is red and the owning skill is exempt', () => {
-  const block = '先跑 `npm run change-scope -- --base <verified-base>`，再跑 `npm run gates -- pr --base <verified-base>`。\n'
+  const block = '先跑 `npm run dev:change-scope -- --base <verified-base>`，再跑 `npm run gates -- pr --base <verified-base>`。\n'
   assert.match(problemsIn('docs/agent-teams.md', block), /restates pre-push-selection \(change-scope and the pr aggregate in one block\)/u)
   assert.deepEqual(restatementProblems([{ path: '.agents/skills/pre-push-checks/SKILL.md', text: block }]), [])
   assert.deepEqual(restatementProblems([{ path: '.agents/orchestration/dispatcher.md', text: '推送前按 pre-push-checks 技能选择证据。\n' }]), [])

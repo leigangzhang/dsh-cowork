@@ -5,8 +5,8 @@
  * `tests/acceptance/evidence/release.json` is the only release evidence source;
  * this module decides whether that evidence allows a release. It does not
  * re-run lanes or re-record evidence: `npm run evidence:record` owns recording,
- * `npm run verify:evidence` owns freshness and structure, and
- * `npm run verify:release` (this module's CLI) owns the release decision.
+ * `npm run evidence:verify` owns freshness and structure, and
+ * `npm run release:verify` (this module's CLI) owns the release decision.
  *
  * Rules:
  * - `critical` and `high` invariants must `holds`; there is no waiver in V9.
@@ -37,7 +37,7 @@ const KI_ID = /^KI-\d+$/u
  * without a matcher fails closed at import instead of passing unverified.
  */
 const LANE_MATCHERS = Object.freeze({
-  build: (command) => command.includes('npm run build') && !command.includes('build:client'),
+  build: (command) => command.includes('npm run build') && !command.includes('dev:build-client'),
   unit: (command) => command.includes('node --test'),
   'keyless-e2e': (command) => command.includes('scripts/evidence/e2e.mjs') && !command.includes('--mode live'),
   browser: (command) => command.includes('scripts/evidence/browser-panel.mjs'),

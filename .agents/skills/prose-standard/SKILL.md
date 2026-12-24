@@ -80,7 +80,7 @@ After the user decides, distill the principle and versions into [the examples](r
 
 ## Verification
 
-- Run the narrow relevant checks for the touched surface; for documentation and skill changes at minimum `npm run check`, and `npm run check:self-test` when the guard itself changed.
+- Run the narrow relevant checks for the touched surface; for documentation and skill changes at minimum `npm run check:repo-rules`, and `npm run check:rules-self-test` when the guard itself changed.
 - Run `git diff --check`.
 - For visible strings, run the owning UI, localization, or contract tests and inspect the rendered wording.
 - Report the inspected scope, clear changes, deliberate keeps, deferred cases, and every command actually run.

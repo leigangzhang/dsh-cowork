@@ -48,34 +48,49 @@ function stripCommentLines(text) {
 }
 
 // Rule 1: terms.
-// Known pending for R3: the live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R1_VIOLATIONS = Object.freeze([
-  ".github/AGENTS.md: step-prefix rule prescribes Run `<lane>` lane",
-  ".github/workflows/ci.yml: step name \"Run base-recheck lane\" uses lane for a mode",
-  ".github/workflows/ci.yml: step name \"Run code-health lane\" uses lane for a mode",
-  ".github/workflows/ci.yml: step name \"Run heavy lane\" uses lane for a mode",
-  ".github/workflows/ci.yml: step name \"Run scope lane\" uses lane for a mode",
-  ".github/workflows/ci.yml: step name \"Run static lane\" uses lane for a mode",
-  ".github/workflows/ci.yml: step name \"Run unit lane\" #2 uses lane for a mode",
-  ".github/workflows/ci.yml: step name \"Run unit lane\" uses lane for a mode",
-  ".github/workflows/heavy-nightly.yml: step name \"Run nightly lane\" uses lane for a mode",
-  ".github/workflows/mutation-nightly.yml: step name \"Run mutation lane\" uses lane for a mode",
+// R3 cleared the step-name and documentation wording violations; any regression reddens this guard.
+const KNOWN_R1_VIOLATIONS = Object.freeze([])
+
+/** Documentation wording that uses lane for a mode, gate, job, step, or script. */
+const DOC_LANE_PATTERNS = Object.freeze([
+  [/\bRun\s+[A-Za-z0-9:_-]+\s+lane\b/iu, 'names a mode step with "lane"'],
+  [/\b(?:quick|pr|record|static|unit|release|heavy|nightly)\s+lane\b/iu, 'uses lane for a mode'],
+  [/\b(?:gate|mode|job|script|step)\s+lane\b/iu, 'uses lane for a non-evidence item'],
 ])
 
-function rule1Problems({ workflows, githubAgents }) {
+function workflowLaneProblems(workflow) {
   const problems = []
-  for (const workflow of workflows) {
-    const occurrences = new Map()
-    for (const match of workflow.text.matchAll(/^\s*- name:\s*(.+?)\s*$/gm)) {
-      const name = match[1].replace(/^['"]|['"]$/gu, '')
-      if (!/\bRun\b.*\blane\b/iu.test(name)) continue
-      const count = (occurrences.get(name) ?? 0) + 1
-      occurrences.set(name, count)
-      problems.push(`${workflow.path}: step name "${name}"${count > 1 ? ` #${count}` : ''} uses lane for a mode`)
+  const occurrences = new Map()
+  for (const match of workflow.text.matchAll(/^\s*- name:\s*(.+?)\s*$/gm)) {
+    const name = match[1].replace(/^['"]|['"]$/gu, '')
+    if (!/\bRun\b.*\blane\b/iu.test(name)) continue
+    const count = (occurrences.get(name) ?? 0) + 1
+    occurrences.set(name, count)
+    problems.push(`${workflow.path}: step name "${name}"${count > 1 ? ` #${count}` : ''} uses lane for a mode`)
+  }
+  return problems
+}
+
+function documentationLaneProblems(doc) {
+  const problems = []
+  for (const [index, line] of doc.text.split('\n').entries()) {
+    for (const [pattern, reason] of DOC_LANE_PATTERNS) {
+      if (pattern.test(line)) problems.push(`${doc.path}:${index + 1}: ${reason}`)
     }
   }
+  return problems
+}
+
+function rule1Problems({ workflows, githubAgents, docs = [] }) {
+  const problems = [
+    ...workflows.flatMap(workflowLaneProblems),
+    ...docs.flatMap(documentationLaneProblems),
+  ]
   if (/Run\s+`?<lane>`?\s+lane/u.test(githubAgents)) {
     problems.push('.github/AGENTS.md: step-prefix rule prescribes Run `<lane>` lane')
+  }
+  if (/gate\s+lanes\b/iu.test(githubAgents)) {
+    problems.push('.github/AGENTS.md: uses lane for gates')
   }
   return [...new Set(problems)].sort()
 }
@@ -86,12 +101,12 @@ const KNOWN_R2_VIOLATIONS = Object.freeze([
   {
     owner: 'R1b',
     reason: 'live is paused; route live.yml through gates live when live is redesigned',
-    problem: ".github/workflows/live.yml: calls npm run build directly (gate build, release-build)",
+    problem: ".github/workflows/live.yml: calls npm run build directly (gate build)",
   },
   {
     owner: 'R1b',
     reason: 'live is paused; route live.yml through gates live when live is redesigned',
-    problem: ".github/workflows/live.yml: calls npm run test:e2e:live directly (gate live)",
+    problem: ".github/workflows/live.yml: calls npm run test:e2e:live directly (gate test-e2e-live)",
   },
 ])
 const knownProblems = (entries) => entries.map((entry) => entry.problem)
@@ -138,101 +153,62 @@ function rule2Problems({ workflows, gates = GATES }) {
 }
 
 // Rule 3: naming.
-// Known pending for R3: the live violations below must match exactly; fixing or adding one reddens this guard.
-const KNOWN_R3_VIOLATIONS = Object.freeze([
-  "gate browser: no script name converts to browser",
-  "gate budget: no script name converts to budget",
-  "gate code-health: no script name converts to code-health",
-  "gate compose: no script name converts to compose",
-  "gate e2e-bash: no script name converts to e2e-bash",
-  "gate e2e-floor: no script name converts to e2e-floor",
-  "gate e2e: no script name converts to e2e",
-  "gate host-smoke-floor: no script name converts to host-smoke-floor",
-  "gate host-smoke: no script name converts to host-smoke",
-  "gate invariant-delta-check: no script name converts to invariant-delta-check",
-  "gate layered: no script name converts to layered",
-  "gate live: no script name converts to live",
-  "gate mutation: no script name converts to mutation",
-  "gate negative: no script name converts to negative",
-  "gate release-build: no script name converts to release-build",
-  "gate release-pack-check: no script name converts to release-pack-check",
-  "gate release-verify: no script name converts to release-verify",
-  "gate repo-rules-check: no script name converts to repo-rules-check",
-  "gate rule-checker-test: no script name converts to rule-checker-test",
-  "gate transcripts: no script name converts to transcripts",
-  "gate typescript-check: no script name converts to typescript-check",
-  "gate unit-coverage: no script name converts to unit-coverage",
-  "gate verify: no script name converts to verify",
-  "gate visual: no script name converts to visual",
-  "script build:client: name is not <domain>:<object> with a declared domain",
-  "script change-scope: name is not <domain>:<object> with a declared domain",
-  "script check: name is not <domain>:<object> with a declared domain",
-  "script check:clean: has no gate named check-clean",
-  "script check:self-test: has no gate named check-self-test",
-  "script closeout:record: name is not <domain>:<object> with a declared domain",
-  "script coverage:check: has no gate named coverage-check",
-  "script coverage:merge: has no gate named coverage-merge",
-  "script fallow:audit: name is not <domain>:<object> with a declared domain",
-  "script fallow:health: name is not <domain>:<object> with a declared domain",
-  "script fallow:report: name is not <domain>:<object> with a declared domain",
-  "script gate-artifact: name is not <domain>:<object> with a declared domain",
-  "script hooks:install: name is not <domain>:<object> with a declared domain",
-  "script invariant-delta: name is not <domain>:<object> with a declared domain",
-  "script mutation:cache: name is not <domain>:<object> with a declared domain",
-  "script pack:check: name is not <domain>:<object> with a declared domain",
-  "script plugin:hot: name is not <domain>:<object> with a declared domain",
-  "script plugin:install: name is not <domain>:<object> with a declared domain",
-  "script plugin:status: name is not <domain>:<object> with a declared domain",
-  "script plugin:uninstall: name is not <domain>:<object> with a declared domain",
-  "script release: name is not <domain>:<object> with a declared domain",
-  "script reproduce: name is not <domain>:<object> with a declared domain",
-  "script review:marker: name is not <domain>:<object> with a declared domain",
-  "script session:cost: name is not <domain>:<object> with a declared domain",
-  "script test:browser: has no gate named test-browser",
-  "script test:budget: has no gate named test-budget",
-  "script test:coverage: has no gate named test-coverage",
-  "script test:coverage:layered: has no gate named test-coverage-layered",
-  "script test:e2e: has no gate named test-e2e",
-  "script test:e2e:bash: has no gate named test-e2e-bash",
-  "script test:e2e:live: has no gate named test-e2e-live",
-  "script test:host-smoke: has no gate named test-host-smoke",
-  "script test:mutation: has no gate named test-mutation",
-  "script test:mutation:coverage: has no gate named test-mutation-coverage",
-  "script test:visual: has no gate named test-visual",
-  "script test:visual:update: changes files, so its domain must be dev, evidence, or release",
-  "script test:visual:update: has no gate named test-visual-update",
-  "script transcripts:check: name is not <domain>:<object> with a declared domain",
-  "script transcripts:record: name is not <domain>:<object> with a declared domain",
-  "script typecheck: name is not <domain>:<object> with a declared domain",
-  "script ui:capture: name is not <domain>:<object> with a declared domain",
-  "script verify:evidence: name is not <domain>:<object> with a declared domain",
-  "script verify:negative: name is not <domain>:<object> with a declared domain",
-  "script verify:release: name is not <domain>:<object> with a declared domain",
+// Four host-matrix gate ids are still referenced by committed release evidence
+// (release.json); re-recording that evidence needs live credentials and a heavy
+// host, so their rename waits for that re-record (docs/checks.md rule 9). Any
+// other naming violation reddens this guard.
+const RELEASE_EVIDENCE_DEFERRAL = '发布证据 release.json 引用；随证据重录一起改名（docs/checks.md 规则 9）'
+const DEFERRED_GATE_SCRIPTS = new Map([
+  ['host-smoke', 'test:host-smoke'],
+  ['host-smoke-floor', 'test:host-smoke'],
+  ['e2e', 'test:e2e'],
+  ['e2e-floor', 'test:e2e'],
 ])
+const KNOWN_R3_VIOLATIONS = Object.freeze(
+  [...DEFERRED_GATE_SCRIPTS.keys()]
+    .map((gateId) => ({ reason: RELEASE_EVIDENCE_DEFERRAL, problem: `gate ${gateId}: no script name converts to ${gateId}` }))
+    .sort((a, b) => (a.problem < b.problem ? -1 : a.problem > b.problem ? 1 : 0)),
+)
 const SCRIPT_DOMAINS = new Set(['check', 'test', 'coverage', 'evidence', 'release', 'dev'])
+const GATED_DOMAINS = new Set(['check', 'test', 'coverage'])
 const SCRIPT_ENTRY_POINTS = new Set(['build', 'test', 'gates', 'prepack', 'prepublishOnly'])
 
 function transformedScriptNames(scripts) {
   return new Map(Object.keys(scripts).map((name) => [name.replaceAll(':', '-'), name]))
 }
 
-function scriptNamingProblems(name, gateIds) {
-  if (SCRIPT_ENTRY_POINTS.has(name)) return []
+function scriptDomain(name) {
   const match = /^([a-z]+):(.+)$/u.exec(name)
-  if (match === null || !SCRIPT_DOMAINS.has(match[1])) {
+  return match === null ? null : match[1]
+}
+
+function scriptNameProblems(name) {
+  if (SCRIPT_ENTRY_POINTS.has(name)) return []
+  const domain = scriptDomain(name)
+  if (domain === null || !SCRIPT_DOMAINS.has(domain)) {
     return [`script ${name}: name is not <domain>:<object> with a declared domain`]
   }
-  const domain = match[1]
-  if (!['check', 'test', 'coverage'].includes(domain)) return []
-  const problems = []
+  return []
+}
+
+function scriptMissingGateProblems(name, gateIds, deferredScripts) {
+  if (!GATED_DOMAINS.has(scriptDomain(name)) || deferredScripts.has(name)) return []
   const expected = name.replaceAll(':', '-')
-  if (!gateIds.has(expected) && !gateIds.has(`${expected}-floor`)) {
-    problems.push(`script ${name}: has no gate named ${expected}`)
-  }
-  if (domain === 'test' && /:(?:update|record|capture|install)$/u.test(name)) {
-    problems.push(`script ${name}: changes files, so its domain must be dev, evidence, or release`)
-  }
-  return problems
+  if (gateIds.has(expected) || gateIds.has(`${expected}-floor`)) return []
+  return [`script ${name}: has no gate named ${expected}`]
+}
+
+function scriptMutationProblems(name) {
+  if (scriptDomain(name) !== 'test' || !/:(?:update|record|capture|install)$/u.test(name)) return []
+  return [`script ${name}: changes files, so its domain must be dev, evidence, or release`]
+}
+
+function scriptNamingProblems(name, gateIds, deferredScripts = new Set()) {
+  return [
+    ...scriptNameProblems(name),
+    ...scriptMissingGateProblems(name, gateIds, deferredScripts),
+    ...scriptMutationProblems(name),
+  ]
 }
 
 function gateNamingProblems(gate, transformed) {
@@ -241,12 +217,31 @@ function gateNamingProblems(gate, transformed) {
   return hasScript ? [] : [`gate ${gate.id}: no script name converts to ${gate.id}`]
 }
 
+/**
+ * The same-name script each gate must invoke: the script whose name converts
+ * to the gate id, or to the base id for a `-floor` instance. A deferred gate
+ * keeps the script it was paired with before the rename.
+ */
+function expectedGateScript(gate, transformed) {
+  if (DEFERRED_GATE_SCRIPTS.has(gate.id)) return DEFERRED_GATE_SCRIPTS.get(gate.id)
+  const baseId = gate.id.endsWith('-floor') ? gate.id.slice(0, -'-floor'.length) : gate.id
+  return transformed.get(baseId)
+}
+
+function gateCallProblems(gate, expected) {
+  if (expected === undefined) return []
+  const callsSame = gate.command === 'npm' && gate.args[0] === 'run' && gate.args[1] === expected
+  return callsSame ? [] : [`gate ${gate.id}: does not call its same-name script ${expected}`]
+}
+
 function rule3Problems({ scripts, gates = GATES }) {
   const gateIds = new Set(gates.map((gate) => gate.id))
   const transformed = transformedScriptNames(scripts)
+  const deferredScripts = new Set(DEFERRED_GATE_SCRIPTS.values())
   const problems = [
-    ...Object.keys(scripts).flatMap((name) => scriptNamingProblems(name, gateIds)),
+    ...Object.keys(scripts).flatMap((name) => scriptNamingProblems(name, gateIds, deferredScripts)),
     ...gates.flatMap((gate) => gateNamingProblems(gate, transformed)),
+    ...gates.flatMap((gate) => gateCallProblems(gate, expectedGateScript(gate, transformed))),
   ]
   return [...new Set(problems)].sort()
 }
@@ -254,33 +249,33 @@ function rule3Problems({ scripts, gates = GATES }) {
 // Rule 4: one definition.
 // Known pending for R4 only: cleanupBudgetMs per gate (cleanup budget) and PIPELINE_OUTCOMES in publish-heavy.mjs (the heavy job passes one env var per step outcome; migrating it needs a ci.yml env restructure outside R1's behavior fixes). The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R4_VIOLATIONS = Object.freeze([
-  "gate browser: missing cleanupBudgetMs",
-  "gate budget: missing cleanupBudgetMs",
   "gate build: missing cleanupBudgetMs",
-  "gate code-health: missing cleanupBudgetMs",
-  "gate compose: missing cleanupBudgetMs",
+  "gate check-code-health: missing cleanupBudgetMs",
+  "gate check-invariant-delta: missing cleanupBudgetMs",
+  "gate check-repo-rules: missing cleanupBudgetMs",
+  "gate check-rules-self-test: missing cleanupBudgetMs",
+  "gate check-transcripts: missing cleanupBudgetMs",
+  "gate check-typescript: missing cleanupBudgetMs",
   "gate coverage-gaps: missing cleanupBudgetMs",
-  "gate e2e-bash: missing cleanupBudgetMs",
+  "gate coverage-layered: missing cleanupBudgetMs",
   "gate e2e-floor: missing cleanupBudgetMs",
   "gate e2e: missing cleanupBudgetMs",
+  "gate evidence-compose: missing cleanupBudgetMs",
+  "gate evidence-verify: missing cleanupBudgetMs",
   "gate host-smoke-floor: missing cleanupBudgetMs",
   "gate host-smoke: missing cleanupBudgetMs",
-  "gate invariant-delta-check: missing cleanupBudgetMs",
-  "gate layered: missing cleanupBudgetMs",
-  "gate live: missing cleanupBudgetMs",
-  "gate mutation: missing cleanupBudgetMs",
-  "gate negative: missing cleanupBudgetMs",
   "gate release-build: missing cleanupBudgetMs",
   "gate release-pack-check: missing cleanupBudgetMs",
   "gate release-verify: missing cleanupBudgetMs",
-  "gate repo-rules-check: missing cleanupBudgetMs",
-  "gate reproduce: missing cleanupBudgetMs",
-  "gate rule-checker-test: missing cleanupBudgetMs",
-  "gate transcripts: missing cleanupBudgetMs",
-  "gate typescript-check: missing cleanupBudgetMs",
-  "gate unit-coverage: missing cleanupBudgetMs",
-  "gate verify: missing cleanupBudgetMs",
-  "gate visual: missing cleanupBudgetMs",
+  "gate test-browser: missing cleanupBudgetMs",
+  "gate test-budget: missing cleanupBudgetMs",
+  "gate test-e2e-bash: missing cleanupBudgetMs",
+  "gate test-e2e-live: missing cleanupBudgetMs",
+  "gate test-mutation: missing cleanupBudgetMs",
+  "gate test-negative-controls: missing cleanupBudgetMs",
+  "gate test-reproductions: missing cleanupBudgetMs",
+  "gate test-unit: missing cleanupBudgetMs",
+  "gate test-visual: missing cleanupBudgetMs",
   "scripts/ci/publish-heavy.mjs: PIPELINE_OUTCOMES hand-writes workflow step names",
 ])
 const HAND_WRITTEN_STEP_LISTS = Object.freeze([
@@ -346,7 +341,7 @@ function rule6PrecheckProblems(releaseWorkflow, precheckSource) {
 }
 
 function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishGuardSource = '' }) {
-  const reruns = ['npm run typecheck', 'npm test', 'npm run check']
+  const reruns = ['npm run check:typescript', 'npm test', 'npm run check:repo-rules']
     .filter((token) => releaseWorkflow.includes(token))
     .map((token) => `.github/workflows/release.yml: reruns PR check \`${token}\``)
   const prepublish = String(scripts.prepublishOnly ?? '')
@@ -364,17 +359,17 @@ function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishG
 // Rule 7: processes and locks belong to the runner.
 // Known pending for R4 only: package.json still wraps heavy-lock outside the runner, and graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R7_VIOLATIONS = Object.freeze([
+  "package.json:check:transcripts: wraps heavy-lock outside the runner",
+  "package.json:coverage:layered: wraps heavy-lock outside the runner",
   "package.json:evidence:record: wraps heavy-lock outside the runner",
-  "package.json:reproduce: wraps heavy-lock outside the runner",
   "package.json:test:browser: wraps heavy-lock outside the runner",
   "package.json:test:budget: wraps heavy-lock outside the runner",
-  "package.json:test:coverage:layered: wraps heavy-lock outside the runner",
   "package.json:test:e2e: wraps heavy-lock outside the runner",
   "package.json:test:e2e:bash: wraps heavy-lock outside the runner",
   "package.json:test:e2e:live: wraps heavy-lock outside the runner",
   "package.json:test:mutation: wraps heavy-lock outside the runner",
-  "package.json:transcripts:check: wraps heavy-lock outside the runner",
-  "package.json:verify:negative: wraps heavy-lock outside the runner",
+  "package.json:test:negative-controls: wraps heavy-lock outside the runner",
+  "package.json:test:reproductions: wraps heavy-lock outside the runner",
   "tools/gates/graph-validation.mjs: does not validate a gate timeout plus cleanup below its job limit",
   "tools/gates/graph.mjs: no lane declares cleanupBudgetMs",
 ])
@@ -454,10 +449,10 @@ function rule7Problems({ runnerSource, browserSource, timeoutTestSource, heavyRu
 // Rule 8: module boundaries.
 // Known pending for R4: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R8_VIOLATIONS = Object.freeze([
-  "package.json:fallow:audit: invokes a script under scripts/ci/ directly",
-  "package.json:fallow:health: invokes a script under scripts/ci/ directly",
-  "package.json:fallow:report: invokes a script under scripts/ci/ directly",
-  "package.json:invariant-delta: invokes a script under scripts/ci/ directly",
+  "package.json:check:invariant-delta: invokes a script under scripts/ci/ directly",
+  "package.json:dev:fallow-audit: invokes a script under scripts/ci/ directly",
+  "package.json:dev:fallow-health: invokes a script under scripts/ci/ directly",
+  "package.json:dev:fallow-report: invokes a script under scripts/ci/ directly",
   "scripts/ci/fallow-audit.mjs: local fallow tooling is not GitHub integration",
   "scripts/ci/fallow-gate.mjs: local fallow tooling is not GitHub integration",
   "scripts/ci/fallow-health.mjs: local fallow tooling is not GitHub integration",
@@ -689,16 +684,29 @@ function liveInputs() {
     runtimeFiles: [...walk('src', ['.ts', '.tsx']), ...walk('scripts', ['.mjs'])].map((path) => ({ path, text: read(path) })),
     scriptsCiFiles: ciFiles,
     schedulingFiles: walk('tools/gates', ['.mjs']).map((path) => ({ path, text: read(path) })),
+    docs: [...walk('docs', ['.md']), ...walk('.agents/skills', ['.md']), ...walk('tests', ['.md']), ...walk('scripts', ['.md']), ...walk('tools', ['.md']), ...walk('.github', ['.md'])]
+      .filter((path) => !path.startsWith('docs/plan/') && path !== 'docs/checks.md')
+      .map((path) => ({ path, text: read(path) })),
   }
 }
 
-test('rule 1: CI step names and docs use lane only for release evidence (known pending: R3)', () => {
+test('rule 1: CI step names and docs use lane only for release evidence', () => {
   const input = liveInputs()
-  assert.deepEqual(rule1Problems({ workflows: input.workflows, githubAgents: read('.github/AGENTS.md') }), KNOWN_R1_VIOLATIONS)
+  assert.deepEqual(rule1Problems({ workflows: input.workflows, githubAgents: read('.github/AGENTS.md'), docs: input.docs }), KNOWN_R1_VIOLATIONS)
   assert.ok(rule1Problems({
     workflows: [{ path: 'fixture.yml', text: '      - name: Run quick lane\n' }],
     githubAgents: '',
   }).some((problem) => problem.includes('Run quick lane')))
+  assert.ok(rule1Problems({
+    workflows: [],
+    githubAgents: '',
+    docs: [{ path: 'docs/guide.md', text: 'Run quick lane before merging.\n' }],
+  }).some((problem) => problem.includes('docs/guide.md:1')), 'docs wording using lane for a mode must turn the guard red')
+  assert.ok(rule1Problems({
+    workflows: [],
+    githubAgents: 'gate lanes: tools/gates/graph.mjs\n',
+    docs: [],
+  }).some((problem) => problem.includes('uses lane for gates')), '.github/AGENTS.md wording using lane for gates must turn the guard red')
 })
 
 test('rule 2: workflows do not call scripts owned by a gate directly (entry points use gates)', () => {
@@ -721,18 +729,37 @@ test('rule 2: workflows do not call scripts owned by a gate directly (entry poin
     prePush: '',
   }).some((problem) => problem.includes('does not run npm run gates -- static')))
   assert.ok(rule2Problems({
-    workflows: [{ path: 'fixture.yml', text: '        run: npm run test:coverage\n' }],
+    workflows: [{ path: 'fixture.yml', text: '        run: npm run test:unit\n' }],
     gates: input.gates,
-  }).some((problem) => problem.includes('npm run test:coverage')))
+  }).some((problem) => problem.includes('npm run test:unit')))
 })
 
-test('rule 3: npm script names and gate ids infer each other (known pending: R3)', () => {
+test('rule 3: npm script names and gate ids infer each other', () => {
   const input = liveInputs()
-  assert.deepEqual(rule3Problems({ scripts: input.scripts, gates: input.gates }), KNOWN_R3_VIOLATIONS)
+  assert.deepEqual(rule3Problems({ scripts: input.scripts, gates: input.gates }), knownProblems(KNOWN_R3_VIOLATIONS))
+  for (const entry of KNOWN_R3_VIOLATIONS) {
+    assert.ok(entry.reason.trim() !== '', `${entry.problem} needs a reason`)
+  }
   assert.ok(rule3Problems({
     scripts: { 'test:unit': 'node x', 'other:thing': 'node y' },
-    gates: [{ id: 'test-unit', args: [] }],
+    gates: [{ id: 'test-unit', command: 'npm', args: ['run', 'test:unit'] }],
   }).some((problem) => problem.includes('script other:thing')))
+  assert.ok(rule3Problems({
+    scripts: { 'test:unit': 'node x', 'test:e2e': 'node y' },
+    gates: [{ id: 'test-unit', command: 'npm', args: ['run', 'test:e2e'] }],
+  }).some((problem) => problem.includes('gate test-unit: does not call its same-name script test:unit')))
+  assert.ok(rule3Problems({
+    scripts: { 'test:unit': 'node y' },
+    gates: [{ id: 'test-unit-floor', command: 'npm', args: ['run', 'test:unit'] }],
+  }).length === 0, 'a floor instance calls the same script as its latest instance')
+  assert.ok(rule3Problems({
+    scripts: { 'test:unit': 'node x' },
+    gates: [{ id: 'unit', command: 'npm', args: ['run', 'test:unit'] }],
+  }).some((problem) => problem.includes('gate unit: no script name converts to unit')), 'a gate id outside the release-evidence deferral must turn the guard red')
+  assert.ok(rule3Problems({
+    scripts: input.scripts,
+    gates: input.gates.map((gate) => (gate.id === 'host-smoke' ? { ...gate, args: ['run', 'test:e2e'] } : gate)),
+  }).some((problem) => problem.includes('gate host-smoke: does not call its same-name script test:host-smoke')), 'a deferred gate must still call its own script')
 })
 
 test('rule 4: gate definitions and step lists have one owner (known pending: R2/R4)', () => {
@@ -832,7 +859,7 @@ test('rule 6: release validates before publishing and forbids local publish', ()
     precheckSource: input.precheckSource,
     publishGuardSource: input.publishGuardSource,
   }), knownProblems(KNOWN_R6_VIOLATIONS))
-  const problems = rule6Problems({ releaseWorkflow: 'run: npm run typecheck\n', scripts: { prepublishOnly: 'npm run typecheck' } })
+  const problems = rule6Problems({ releaseWorkflow: 'run: npm run check:typescript\n', scripts: { prepublishOnly: 'npm run check:typescript' } })
   assert.ok(problems.some((problem) => problem.includes('tag commit is on main')))
   assert.ok(problems.some((problem) => problem.includes('local publish')))
 })

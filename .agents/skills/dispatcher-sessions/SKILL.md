@@ -135,7 +135,7 @@ Use the stage report format: stage, status, branch and PR, head, commands with e
 
 - `node scripts/orchestration/dsh-orch.mjs targets/where/list` reaches the host and lists the session.
 - `node scripts/orchestration/event-watch.mjs --once --dry-run` stays silent on a normal session.
-- `npm run check` passes before a stage report is accepted as complete.
+- `npm run check:repo-rules` passes before a stage report is accepted as complete.
 - `gh pr view <n> --json state,headRefOid,mergeable`, `gh pr checks <n>`, and the gate status agree with the report; a review marker's head equals the current head.
 - After a merge, `git log --oneline -5 origin/main` contains the merge commit and the `base-recheck` job has run on the new main.
 - No wait used `sleep` polling, no secret was printed, and no approval was reused for a different action.

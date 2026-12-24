@@ -83,7 +83,7 @@ export interface Policy {
  * （`src/domains/plan/`，V0.7 L4）：
  * - forbid_path：写了 paths 里的路径（目录以 / 结尾，按前缀）；
  * - forbid_command：命令里出现 pattern（按子串）；
- * - require_before：命令里出现 trigger（例如 `gh pr merge`）之前，同一会话没有出现过退出码 0 的 required（例如 `npm run check`）。
+ * - require_before：命令里出现 trigger（例如 `gh pr merge`）之前，同一会话没有出现过退出码 0 的 required（例如 `npm run check:repo-rules`）。
  */
 export type PolicyCheck =
   | { readonly kind: 'forbid_path'; readonly paths: readonly RepoPath[] }

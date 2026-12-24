@@ -33,7 +33,7 @@ function withRepo(fn) {
     writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n')
     writeFileSync(join(repo, 'package.json'), `${JSON.stringify({
       private: true,
-      scripts: { 'review:marker': `node ${JSON.stringify(markerScript)}` },
+      scripts: { 'dev:review-marker': `node ${JSON.stringify(markerScript)}` },
     }, null, 2)}\n`)
     git(repo, ['add', 'tracked.txt', '.gitignore', 'package.json'])
     git(repo, ['commit', '-q', '-m', 'base'])
@@ -47,7 +47,7 @@ function runMarker(repo, args) {
   return spawnSync(process.execPath, [markerScript, ...args], { cwd: repo, encoding: 'utf8' })
 }
 
-test('review:marker prints one v2 marker that parses back to the reviewed identity', () => {
+test('dev:review-marker prints one v2 marker that parses back to the reviewed identity', () => {
   withRepo((repo, base) => {
     const baseBranch = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
     git(repo, ['checkout', '-q', '-b', 'feature'])
@@ -60,7 +60,7 @@ test('review:marker prints one v2 marker that parses back to the reviewed identi
     // wires the same script name to the repository file under test.
     const stdout = execFileSync(
       'npm',
-      ['run', '--silent', 'review:marker', '--', '--base', baseBranch, '--verdict', 'pass', '--model', 'test-model'],
+      ['run', '--silent', 'dev:review-marker', '--', '--base', baseBranch, '--verdict', 'pass', '--model', 'test-model'],
       { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
     )
     assert.equal(stdout.endsWith('\n'), true)
@@ -82,7 +82,7 @@ test('review:marker prints one v2 marker that parses back to the reviewed identi
   })
 })
 
-test('review:marker binds the merge base, not an advanced base tip', () => {
+test('dev:review-marker binds the merge base, not an advanced base tip', () => {
   withRepo((repo, base) => {
     const baseBranch = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
     git(repo, ['checkout', '-q', '-b', 'feature'])
@@ -109,7 +109,7 @@ test('review:marker binds the merge base, not an advanced base tip', () => {
   })
 })
 
-test('review:marker and the gate artifact keep one diff identity under another diff.algorithm', () => {
+test('dev:review-marker and the gate artifact keep one diff identity under another diff.algorithm', () => {
   withRepo((repo, base) => {
     git(repo, ['config', 'diff.algorithm', 'histogram'])
     const baseBranch = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -127,7 +127,7 @@ test('review:marker and the gate artifact keep one diff identity under another d
   })
 })
 
-test('review:marker refuses staged, unstaged, and untracked changes', () => {
+test('dev:review-marker refuses staged, unstaged, and untracked changes', () => {
   withRepo((repo, base) => {
     git(repo, ['checkout', '-q', '-b', 'feature'])
     writeFileSync(join(repo, 'feature.txt'), 'feature\n')
@@ -167,7 +167,7 @@ test('review:marker refuses staged, unstaged, and untracked changes', () => {
   })
 })
 
-test('review:marker rejects a missing base, an unknown verdict, and an unusable model', () => {
+test('dev:review-marker rejects a missing base, an unknown verdict, and an unusable model', () => {
   withRepo((repo, base) => {
     assert.throws(() => renderVerdictMarker([], repo), /--base/)
     assert.throws(() => renderVerdictMarker(['--base', base, '--verdict', 'lgtm', '--model', 'm'], repo), /--verdict/)
@@ -179,5 +179,5 @@ test('review:marker rejects a missing base, an unknown verdict, and an unusable 
 
 test('the repository wires the documented npm script to the generator', () => {
   const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-  assert.equal(packageJson.scripts['review:marker'], 'node scripts/review/verdict-marker.mjs')
+  assert.equal(packageJson.scripts['dev:review-marker'], 'node scripts/review/verdict-marker.mjs')
 })

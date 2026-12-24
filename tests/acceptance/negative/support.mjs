@@ -7,7 +7,7 @@
  * require every one of them to go red with the declared failure fragment.
  *
  * The copy shares `node_modules` through a symlink and strips the coverage
- * environment, so `npm test` and `npm run test:coverage` run the same meta-test
+ * environment, so `npm test` and `npm run test:unit` run the same meta-test
  * green without polluting the parent coverage run. The child test process is
  * what actually goes non-zero; the meta-test fails when that does not happen.
  */

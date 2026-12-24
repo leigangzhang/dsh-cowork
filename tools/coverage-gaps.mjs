@@ -3,7 +3,7 @@
  * Mechanical coverage contract and changed-file gap report.
  *
  * Two readers share this module:
- * - `npm run check` uses {@link coverageContractProblems} to reject a browser
+ * - `npm run check:repo-rules` uses {@link coverageContractProblems} to reject a browser
  *   TSX surface without a reviewed floor before any heavy run starts.
  * - `npm run coverage:gaps -- --base <ref>` uses {@link collectCoverageGaps} to
  *   bind the current worktree identity to the layered coverage reports, reuse
@@ -122,7 +122,7 @@ export function browserFloorFileProblems(parsed, byPath, options = {}) {
 }
 
 /**
- * Run the static half of the coverage contract used by `npm run check`.
+ * Run the static half of the coverage contract used by `npm run check:repo-rules`.
  *
  * A changed TSX surface cannot exist without a browser owner and a reviewed
  * floor: the owner map is validated against the whole source tree, then the
@@ -321,7 +321,7 @@ function readReports(cwd) {
     unitRecords = parseLcov(readFileSync(resolve(cwd, COVERAGE_GAP_PATHS.unitLcov), 'utf8'))
     browserRecords = parseLcov(readFileSync(resolve(cwd, COVERAGE_GAP_PATHS.browserLcov), 'utf8'))
   } catch (error) {
-    throw new Error(`coverage reports are not readable; run npm run test:coverage:layered -- --base <ref>: ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(`coverage reports are not readable; run npm run coverage:layered -- --base <ref>: ${error instanceof Error ? error.message : String(error)}`)
   }
   const layered = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.layered))
   return { unitRecords, browserRecords, coverageOk: layered?.ok ?? null }

@@ -109,7 +109,7 @@ The state of a check whose patterns match no file. It is a violation, never a pa
 
 ### self-test
 
-`npm run check:self-test`: the run that proves guards reject invalid fixtures.
+`npm run check:rules-self-test`: the run that proves guards reject invalid fixtures.
 
 ### seam
 

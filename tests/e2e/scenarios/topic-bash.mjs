@@ -13,7 +13,7 @@ import { text, tool } from '../support/scripted-model.mjs'
 
 export const topicBashId = 'topic-bash'
 
-const FILE_NAME = 'e2e-bash.txt'
+const FILE_NAME = 'test-e2e-bash.txt'
 const FILE_CONTENT = 'committed by the topic bash tool'
 const INTENT = 'Prove the topic bash tool can commit'
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `npm run verify:release`: prove the recorded release evidence allows a
+ * `npm run release:verify`: prove the recorded release evidence allows a
  * release, or name every promise that blocks it.
  *
  * It first runs `verification-report --verify` (the only freshness/structure

@@ -3,7 +3,7 @@
  * live-model checks.
  *
  * A `live:` check cannot carry a `fault` control that needs a provider:
- * `npm run verify:negative` runs without `DEEPSEEK_API_KEY`. This scenario is
+ * `npm run test:negative-controls` runs without `DEEPSEEK_API_KEY`. This scenario is
  * the control's home instead. It runs the same assertion helpers the live
  * scenarios use against a deterministic state, once clean (must pass) and once
  * corrupted by the active fault (must fail at the named live check). The live

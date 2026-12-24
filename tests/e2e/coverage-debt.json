@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "comment": "Surface keys with no keyless scenario yet. Every entry states why it is uncovered and the exit condition that removes it; `npm run check` fails when a new key appears without a scenario or a debt entry, and when an entry goes stale.",
+  "comment": "Surface keys with no keyless scenario yet. Every entry states why it is uncovered and the exit condition that removes it; `npm run check:repo-rules` fails when a new key appears without a scenario or a debt entry, and when an entry goes stale.",
   "entries": [
     {
       "key": "route:/api/cowork.artifact.open POST",

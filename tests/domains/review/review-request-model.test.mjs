@@ -232,7 +232,7 @@ test('verification must be a non-empty bounded array of complete rows', () => {
   assert.deepEqual(refusedFields(requestInput({ verification: 'npm test' })), ['verification'])
 
   const rows = Array.from({ length: REVIEW_VERIFICATION_MAX_ROWS + 1 }, (_, index) => ({
-    command: `npm run check #${index}`,
+    command: `npm run check:repo-rules #${index}`,
     exitCode: 0,
     evidence: 'ok',
   }))

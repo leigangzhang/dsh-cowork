@@ -16,7 +16,7 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 ## Hard rules
 
 - **Authorization answers only the question asked.** A yes to one step does not authorize a retry, a wider scope, or a merge ([agent-teams.md](./docs/agent-teams.md)).
-- **Numbers in reports cite their source.** Name the command, the gate ledger, or the `session:cost` output; mark what cannot be reproduced as unverified instead of estimating.
+- **Numbers in reports cite their source.** Name the command, the gate ledger, or the `dev:session-cost` output; mark what cannot be reproduced as unverified instead of estimating.
 - **Never read, echo, or commit secrets or personal data**, in files, logs, fixtures, or prompts, and never print a full process command line: query a PID and an executable name. No cloud upload, no `viking://` reads or writes from plugin code ([docs/testing.md](./docs/testing.md)).
 - **One workstream branch.** Keep one `agent/<topic>` branch per authorized workflow; do not branch per commit, review round, or subtask ([github-workflow.md](./docs/github-workflow.md)).
 - **Manual merge.** Merging is explicit and manual; no stack, auto-merge, or merge-queue machinery. One exception, under the user's long-term authorization recorded in the version handoff that [the plan index](./docs/plan/README.md) points at「自动执行规则」: the executing session may merge an `agent/redesign-*` PR only when every required check is green on the current head (`pr-gate` covers static, unit, heavy, and base freshness), the current head's `review-verdict:v2` is `pass` with no open findings, and the change is not high-sensitivity per the list there. Merge with `gh pr merge --merge`, never `--auto`. Every other PR stays a manual merge. If that authorization is moved or superseded, the exception lapses until the user re-authorizes it.
@@ -45,18 +45,18 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 Every command runs from the repository root.
 
 ```sh
-npm run check              # executable document, workflow, and budget conventions
-npm run check:self-test    # prove the guards can fail
+npm run check:repo-rules              # executable document, workflow, and budget conventions
+npm run check:rules-self-test    # prove the guards can fail
 npm test                   # contract and behavior tests
-npm run test:coverage      # deterministic per-file unit coverage gate
-npm run test:browser       # real host + Chromium panel lane
-npm run test:coverage:layered -- --base <verified-base>  # unit + browser, one artifact
+npm run test:unit      # deterministic per-file unit coverage gate
+npm run test:browser       # real host + Chromium panel check
+npm run coverage:layered -- --base <verified-base>  # unit + browser, one artifact
 npm run test:e2e           # keyless E2E scenarios in a temporary host
 npm run test:host-smoke    # pack current lib/ and boot a temporary DSH profile
-npm run typecheck          # TypeScript check
+npm run check:typescript          # TypeScript check
 npm run build              # host + client build from package-lock devDependencies
-npm run change-scope -- --base <verified-base>  # committed/staged/unstaged/untracked scope
-npm run fallow:audit -- --base <verified-base>  # introduced/worsened complexity and dead code
+npm run dev:change-scope -- --base <verified-base>  # committed/staged/unstaged/untracked scope
+npm run dev:fallow-audit -- --base <verified-base>  # introduced/worsened complexity and dead code
 ```
 
 ## Closing the gate
@@ -67,9 +67,9 @@ npm run fallow:audit -- --base <verified-base>  # introduced/worsened complexity
 
 ## Run relevant checks locally
 
-Before pushing, load [pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md), confirm the live base, and run `npm run change-scope -- --base <verified-base>`. Match evidence to the owning surface in [tools/workflow.json](./tools/workflow.json); run only the affected subset, and rehearse the full suite only on explicit request or when diagnosing CI. Report only commands that actually ran, with exit codes, and name every unrun check. `lib/` is gitignored build output: after changing `src/`, run `npm run build` before packaging or host-smoke, because a stale `lib/` is not detected by source hashes.
+Before pushing, load [pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md), confirm the live base, and run `npm run dev:change-scope -- --base <verified-base>`. Match evidence to the owning surface in [tools/workflow.json](./tools/workflow.json); run only the affected subset, and rehearse the full suite only on explicit request or when diagnosing CI. Report only commands that actually ran, with exit codes, and name every unrun check. `lib/` is gitignored build output: after changing `src/`, run `npm run build` before packaging or host-smoke, because a stale `lib/` is not detected by source hashes.
 
 ## Done
 
-- Run `npm run check` for every change; add `npm run check:self-test` after touching a skill, a guard, or `tools/workflow.json`.
+- Run `npm run check:repo-rules` for every change; add `npm run check:rules-self-test` after touching a skill, a guard, or `tools/workflow.json`.
 - Opening a PR starts a fresh independent review on the current head; a new commit needs a new verdict. PR text follows [pr-description](./.agents/skills/pr-description/SKILL.md).

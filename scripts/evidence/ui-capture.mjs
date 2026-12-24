@@ -24,7 +24,7 @@
  * It fails instead of falling back when the surface or the dark theme is
  * missing, because a wrong image is worse evidence than no image.
  *
- * Usage: `npm run ui:capture -- --phase <before|after> [--interface <name,all>] [--out <dir>]`
+ * Usage: `npm run evidence:ui-capture -- --phase <before|after> [--interface <name,all>] [--out <dir>]`
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'

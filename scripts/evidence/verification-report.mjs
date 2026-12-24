@@ -19,7 +19,7 @@
  * `--verify` applies the full contract in `tools/invariant-evidence.mjs`:
  * structure and exact references, then freshness (recorded HEAD is an ancestor
  * of HEAD, only evidence-only paths changed after it, the worktree diff,
- * catalog, and packed tarball still match). `npm run check` runs only the
+ * catalog, and packed tarball still match). `npm run check:repo-rules` runs only the
  * structure part. On top of that contract, every command row reused from an
  * ancestor run (`reusedFrom`, PLAN-V0.4 §7 E6) is checked against the gate's
  * declared inputs: a path changed between the reused HEAD and the current HEAD
@@ -193,7 +193,7 @@ function passingChecks(catalog) {
  *
  * The browser lane maps its coverage through lib/client.js.map, so the
  * measurement build keeps sourcemaps. The packed artifact is rebuilt in the
- * release mode afterwards, which is what verify:evidence re-packs on the tag.
+ * release mode afterwards, which is what evidence:verify re-packs on the tag.
  *
  * @returns {object} Command record.
  */
@@ -567,6 +567,6 @@ function assertVerifyDestination(values) {
 try {
   await main()
 } catch (error) {
-  console.error(`FAIL ${process.argv.includes('--verify') ? 'verify:evidence' : 'evidence:record'}: ${error instanceof Error ? error.message : String(error)}`)
+  console.error(`FAIL ${process.argv.includes('--verify') ? 'evidence:verify' : 'evidence:record'}: ${error instanceof Error ? error.message : String(error)}`)
   process.exitCode = 1
 }

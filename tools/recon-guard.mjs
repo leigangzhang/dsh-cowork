@@ -8,7 +8,7 @@
  * holds: a finding cited by an invariant or a disposition must exist in a
  * recon table, and a cited KI must exist in `docs/KNOWN_ISSUES.md`.
  *
- * The module is pure: callers supply the parsed files, so `npm run check`, the
+ * The module is pure: callers supply the parsed files, so `npm run check:repo-rules`, the
  * guard tests, and `--self-test` judge the same rules.
  */
 

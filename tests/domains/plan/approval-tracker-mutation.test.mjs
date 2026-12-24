@@ -71,6 +71,6 @@ test('pendingApproval：同一时刻的挂起请求按插入顺序取靠前的�
 })
 
 test('pendingApproval：带 tool 的请求返回完整对象', () => {
-  const state = foldApprovalSignal(EMPTY_APPROVALS, asked({ requestId: 'R1', tool: 'shell', command: 'npm run check' }))
-  assert.deepEqual(pendingApproval(state, 'S1'), { requestId: 'R1', tool: 'shell', command: 'npm run check' })
+  const state = foldApprovalSignal(EMPTY_APPROVALS, asked({ requestId: 'R1', tool: 'shell', command: 'npm run check:repo-rules' }))
+  assert.deepEqual(pendingApproval(state, 'S1'), { requestId: 'R1', tool: 'shell', command: 'npm run check:repo-rules' })
 })

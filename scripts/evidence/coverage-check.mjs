@@ -5,7 +5,7 @@
  * Inputs:
  * - `tools/coverage-map.json` assigns every TypeScript source file under
  *   `src/` (client TSX included) exactly one lane: `unit`, `browser`, or `dev`.
- * - `coverage/unit.lcov` + `coverage/unit.json` come from `test:coverage`.
+ * - `coverage/unit.lcov` + `coverage/unit.json` come from `test:unit`.
  * - `coverage/client.json` + `coverage/browser.lcov` come from `test:browser`.
  * - `tools/coverage-debt.json` records the reviewed baseline: uncovered line
  *   set plus branch/function counts per unit module. The line rule fails when
@@ -75,12 +75,12 @@ function missingMessage(path, command, error) {
 /** The sidecar must describe the tree the gate is judging now. */
 function freshnessFailures({ unitMeta, paths, currentWorktree }) {
   if (unitMeta === null || unitMeta.artifact === undefined || unitMeta.artifact === null) {
-    return [`${paths.unitMeta} carries no worktree identity; rerun npm run test:coverage`]
+    return [`${paths.unitMeta} carries no worktree identity; rerun npm run test:unit`]
   }
   const recorded = unitMeta.artifact
   if (recorded.head !== currentWorktree.head
     || JSON.stringify(recorded.gitStatus ?? []) !== JSON.stringify(currentWorktree.gitStatus)) {
-    return [`${paths.unitMeta}: coverage report is stale; rerun npm run test:coverage`]
+    return [`${paths.unitMeta}: coverage report is stale; rerun npm run test:unit`]
   }
   return []
 }
@@ -106,13 +106,13 @@ function loadUnitLane({ cwd, paths }) {
   try {
     unitRecords = parseLcov(readFileSync(resolve(cwd, paths.unitReport), 'utf8'))
   } catch (error) {
-    failures.push(missingMessage(paths.unitReport, 'npm run test:coverage', error))
+    failures.push(missingMessage(paths.unitReport, 'npm run test:unit', error))
   }
   let unitMeta = null
   try {
     unitMeta = readJson(resolve(cwd, paths.unitMeta))
   } catch (error) {
-    failures.push(missingMessage(paths.unitMeta, 'npm run test:coverage', error))
+    failures.push(missingMessage(paths.unitMeta, 'npm run test:unit', error))
   }
   return { failures, unitRecords, unitMeta }
 }
@@ -169,7 +169,7 @@ function unitHeadFailures(unitMeta, expectedArtifact) {
 
 function unitIdentityFailures(unitMeta, expectedArtifact) {
   if (unitMeta === null || unitMeta.gateArtifact === null || unitMeta.gateArtifact === undefined) {
-    return ['unit lane carries no layered artifact identity; run test:coverage:layered']
+    return ['unit lane carries no layered artifact identity; run coverage:layered']
   }
   const identity = sameArtifact(unitMeta.gateArtifact, expectedArtifact)
     ? []
@@ -232,7 +232,7 @@ function loadBaselineFile({ cwd, path, failures }) {
     return readJson(resolve(cwd, path))
   } catch (error) {
     failures.push(error?.code === 'ENOENT'
-      ? `${path} is missing; create it with npm run test:coverage -- --update-debt`
+      ? `${path} is missing; create it with npm run test:unit -- --update-debt`
       : `${path} is unreadable: ${error instanceof Error ? error.message : String(error)}`)
     return null
   }
@@ -315,7 +315,7 @@ function debtFailures(path, uncovered, debt) {
       : []
   }
   if (!Array.isArray(debt.uncoveredLines)) {
-    return [`${path}: baseline entry has no uncovered line list; regenerate it with npm run test:coverage -- --update-debt`]
+    return [`${path}: baseline entry has no uncovered line list; regenerate it with npm run test:unit -- --update-debt`]
   }
   const baseline = new Set(debt.uncoveredLines)
   const actual = new Set(uncovered)
@@ -638,7 +638,7 @@ async function main() {
     strict: true,
   })
   if (values.help) {
-    console.log('usage: npm run coverage:check [-- --require-browser --base <ref> | --update-debt [--accept-regression]]')
+    console.log('usage: npm run evidence:coverage-check [-- --require-browser --base <ref> | --update-debt [--accept-regression]]')
     return
   }
   let expectedArtifact = null

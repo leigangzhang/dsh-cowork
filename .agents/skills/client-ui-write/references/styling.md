@@ -24,7 +24,7 @@ Styles are injected as string constants in `<style data-plugin-css>`; do not int
 
 ## Mechanically checked rules
 
-`npm run check` runs [check-ui-style.mjs](../../../../tools/check-ui-style.mjs), reads style strings under `src/client/**`, and rejects:
+`npm run check:repo-rules` runs [check-ui-style.mjs](../../../../tools/check-ui-style.mjs), reads style strings under `src/client/**`, and rejects:
 
 - raw hex, `rgb()`, `hsl()`, `white`, or `black` in a value position;
 - a `border-radius` literal that is not a token;
@@ -49,6 +49,6 @@ Structural rules stay under review: [geometry.md](./geometry.md) owns nested con
 
 ## Verification
 
-- Style change: `npm run check`.
+- Style change: `npm run check:repo-rules`.
 - Change to visible output under `src/client/**`: choose the runtime-state checks by [review.md](../../client-ui-review/references/review.md) and run `npm run test:browser`.
-- Change to the guard, a skill, or `tools/workflow.json`: also run `npm run check:self-test`.
+- Change to the guard, a skill, or `tools/workflow.json`: also run `npm run check:rules-self-test`.

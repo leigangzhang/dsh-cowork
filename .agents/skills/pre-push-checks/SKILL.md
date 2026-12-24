@@ -14,10 +14,10 @@ Use this skill immediately before a commit that will be pushed, before marking a
 ## How
 
 1. **Order the work by the delivery protocol.** The order, its stop conditions, the waiting rule, and the parallel preconditions are owned by [docs/agent-teams.md](../../../docs/agent-teams.md#rules-that-hold-in-every-mode); this skill only chooses the lanes and the evidence.
-2. **Freeze the outgoing range.** Run `git status --short --branch`, verify the live PR base or parent branch, and fetch it. Run `npm run change-scope -- --base <verified-base>`; account for committed, staged, unstaged, and untracked paths. After a base merge, rerun the scope and only the checks the combined diff invalidates; do not rewrite the branch merely to refresh CI.
-3. **Name the invariant impact.** Map the changed paths to the affected invariant ids and journeys in [tests/acceptance/invariants.json](../../../tests/acceptance/invariants.json), or state that the change does not alter a product promise. Derive the required lanes from their `reach` and the owning surface. A release claim runs `npm run verify:release` against current evidence; a catalog change also runs `npm run invariant-delta -- --base <verified-base>`. Name every required lane that did not run instead of omitting it.
+2. **Freeze the outgoing range.** Run `git status --short --branch`, verify the live PR base or parent branch, and fetch it. Run `npm run dev:change-scope -- --base <verified-base>`; account for committed, staged, unstaged, and untracked paths. After a base merge, rerun the scope and only the checks the combined diff invalidates; do not rewrite the branch merely to refresh CI.
+3. **Name the invariant impact.** Map the changed paths to the affected invariant ids and journeys in [tests/acceptance/invariants.json](../../../tests/acceptance/invariants.json), or state that the change does not alter a product promise. Derive the required lanes from their `reach` and the owning surface. A release claim runs `npm run release:verify` against current evidence; a catalog change also runs `npm run check:invariant-delta -- --base <verified-base>`. Name every required lane that did not run instead of omitting it.
 4. **Select the owning aggregate.** Map the paths through [tools/workflow.json](../../../tools/workflow.json): a `gates:<mode>` marker means run that aggregate, and a `gates:<mode>/<gate>` marker means the named gate inside it. The graph in [tools/gates/graph.mjs](../../../tools/gates/graph.mjs) owns the command list, so this skill never copies one. Use focused `node --test tests/<owning>.test.mjs` for a narrow test change, then the aggregate when the change crosses a behavior or coverage surface.
-5. **Bound the evidence.** Delivery or merge on a source change runs `npm run gates -- pr --base <verified-base>` (it needs `dsh` and Chromium for the host channels); a narrow change may run the affected `gates:<mode>/<gate>` subset instead. Docs-only changes run `npm run check`. CI tests the PR merge commit (`refs/pull/N/merge`), and `base-recheck` re-adds `recheck` after `main` advances, so do not rewrite the branch.
+5. **Bound the evidence.** Delivery or merge on a source change runs `npm run gates -- pr --base <verified-base>` (it needs `dsh` and Chromium for the host channels); a narrow change may run the affected `gates:<mode>/<gate>` subset instead. Docs-only changes run `npm run check:repo-rules`. CI tests the PR merge commit (`refs/pull/N/merge`), and `base-recheck` re-adds `recheck` after `main` advances, so do not rewrite the branch.
 6. **Keep the local lib current.** `lib/` is gitignored build output. After changing `src/`, rebuild before packaging or host smoke; a stale local `lib/` is not detected by source hashes. Do not treat a hand-written `lib` edit as equivalent to a build.
 7. **Run the full local rehearsal only when it is justified.** Use it when the user explicitly asks, when diagnosing a CI failure, or when the change spans packaging, workflow, and runtime surfaces so widely that no narrower set is credible; then `npm run gates -- record` is the full rehearsal.
 8. **Record evidence once, at the end.** Run `npm run evidence:record` only after the review and its fixes settle, on the clean final HEAD, and commit the evidence. Re-recording before the HEAD changes produces no new evidence; a later recording only covers a new HEAD and states why it was needed.
@@ -25,9 +25,9 @@ Use this skill immediately before a commit that will be pushed, before marking a
 
 ## Verification
 
-- `npm run change-scope -- --base <verified-base>` covers every outgoing path.
+- `npm run dev:change-scope -- --base <verified-base>` covers every outgoing path.
 - The local checks ran before the affected lanes and before the PR; evidence was recorded once on the final HEAD, and any second recording names the HEAD change it covers.
-- The affected invariants and journeys were named, or the change states that no product promise moves; every gate their `reach` requires either ran inside its aggregate or is listed as not run, and a release claim includes `npm run verify:release`.
+- The affected invariants and journeys were named, or the change states that no product promise moves; every gate their `reach` requires either ran inside its aggregate or is listed as not run, and a release claim includes `npm run release:verify`.
 - The selected commands ran once after the latest edit and their exit codes are recorded.
 - Every wait longer than the [wait threshold](../../../docs/agent-teams.md#rules-that-hold-in-every-mode) used one background watch or a message handoff; no sleep polling ran.
 - No full process command line was printed, and no secret reached a command argument or a kept output.
@@ -39,7 +39,7 @@ Use this skill immediately before a commit that will be pushed, before marking a
 
 - Running the full suite before every push “just in case.”
 - Running an affected lane before the local checks, or recording evidence before the review and its fixes settle.
-- Claiming a release from stale evidence or without `npm run verify:release`.
+- Claiming a release from stale evidence or without `npm run release:verify`.
 - Repeating a passing check because a commit or push follows.
 - Polling a wait longer than the [wait threshold](../../../docs/agent-teams.md#rules-that-hold-in-every-mode) with `sleep` or repeated status checks instead of one background watch or a message handoff.
 - Printing a full process command line or passing a secret as a command argument.

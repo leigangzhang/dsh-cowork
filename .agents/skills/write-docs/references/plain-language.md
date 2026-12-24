@@ -65,7 +65,7 @@ The commands that actually ran and what they printed.
 
 A small executable rule that fails when a convention is violated.
 
-*Instead of* "check 红了" → *say* "`npm run check` 失败：某条约定被破坏了".
+*Instead of* "check 红了" → *say* "`npm run check:repo-rules` 失败：某条约定被破坏了".
 
 ### empty corpus
 

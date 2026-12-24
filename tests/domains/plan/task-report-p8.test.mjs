@@ -18,7 +18,7 @@ const HANDOFF = {
   summary: '完成',
   head: 'abc123',
   changedPaths: ['src/a.ts'],
-  commands: [{ command: 'npm run check', exitCode: 0 }],
+  commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
   openQuestions: ['分页大小要不要可配'],
   outputs: [{ kind: 'path', ref: 'docs/export.md', fromTaskId: 'T1' }],
 }

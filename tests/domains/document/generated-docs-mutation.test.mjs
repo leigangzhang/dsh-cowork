@@ -28,7 +28,7 @@ const HANDOFF = {
   summary: '完成',
   head: 'abc123',
   changedPaths: ['src/a.ts'],
-  commands: [{ command: 'npm run check', exitCode: 0 }],
+  commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
   openQuestions: [],
   outputs: [],
 }

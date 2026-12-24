@@ -40,7 +40,7 @@ function assertReleaseStructure(source) {
   const gates = source.indexOf('run: npm run gates -- release')
   const publish = source.indexOf('name: Publish to npm')
   assert.ok(precheck >= 0 && gates > precheck && publish > gates, 'precheck must precede gates release and publish')
-  for (const removed of ['npm run typecheck', 'npm test', 'npm run check', 'npm run verify:evidence', 'npm run verify:release']) {
+  for (const removed of ['npm run check:typescript', 'npm test', 'npm run check:repo-rules', 'npm run evidence:verify', 'npm run release:verify']) {
     assert.equal(source.includes(removed), false, `release workflow must not rerun ${removed}`)
   }
 }

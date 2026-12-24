@@ -95,7 +95,7 @@ test('the runtime imports and approves a plan, dispatches, reports, reviews and 
         summary: 'finished',
         head: 'h1',
         changedPaths: ['src/a.ts'],
-        commands: [{ command: 'npm run check', exitCode: 0 }],
+        commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
         openQuestions: [],
         outputs: [],
       },

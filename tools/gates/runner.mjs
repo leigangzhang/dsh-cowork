@@ -22,7 +22,7 @@
  * The ledger is `.dsh-cowork/gates/<runId>.json`; PLAN-V0.4 §4.2 owns its
  * fields. A record run also keeps intermediate recorder inputs under
  * `.dsh-cowork/gates/<runId>/`, and the gate that declares
- * `prepare: 'record-lanes'` (the `compose` gate) makes the runner derive, from
+ * `prepare: 'record-lanes'` (the `evidence-compose` gate) makes the runner derive, from
  * the completed gate records, the build/unit/budget lanes no channel script
  * writes. This module never calls `process.exit`; `tools/gates/cli.mjs` maps the
  * verdict to an exit code.
@@ -33,7 +33,7 @@
  * versions. `tools/gates/record-lanes.mjs` owns the key and the candidate
  * rules; the runner owns when the decision is made, records `state: 'reused'`
  * with `reusedFrom: { runId, headSha }`, and copies the lane into the current
- * run. `budget` and the other `reuse: 'never'` gates always run. A clean `pr`
+ * run. `test-budget` and the other `reuse: 'never'` gates always run. A clean `pr`
  * or `heavy` run records the same keys without reusing, so a later `record`
  * on that HEAD takes their passing lanes instead of running them again.
  */
@@ -277,7 +277,7 @@ export function readLedgers(ledgerDir) {
 }
 
 /**
- * The artifact identity shared with `npm run gate-artifact` and `change-scope`:
+ * The artifact identity shared with `npm run dev:gate-artifact` and `change-scope`:
  * the same HEAD, base, binary diff SHA-256, and porcelain lines.
  *
  * @param {string} cwd Repository root.
@@ -325,7 +325,7 @@ export function assertSchedulingProgress(round) {
 /**
  * Whether a gate must hold the machine-wide heavy lock.
  *
- * The `host` resource and every `exclusive` gate take it; a `live` gate's own
+ * The `host` resource and every `exclusive` gate take it; a `test-e2e-live` gate's own
  * command already wraps `scripts/dev/heavy-lock.mjs`.
  *
  * @param {object} gate Gate declaration.

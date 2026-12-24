@@ -15,7 +15,7 @@ test('投递正文：完整契约与长期规则', () => {
       title: '阶段 1',
       contract: {
         objective: '按 prompt-r2-w5.md 第 1 节执行',
-        acceptance: ['npm run check 全绿'],
+        acceptance: ['npm run check:repo-rules 全绿'],
         inScope: ['src/'],
         outOfScope: ['docs/'],
         inputs: [{ kind: 'doc', ref: 'prompt-r2-w5.md', fromTaskId: null }, { kind: 'handoff', ref: 'h-0', fromTaskId: 'T0' }],
@@ -30,7 +30,7 @@ test('投递正文：完整契约与长期规则', () => {
       '【调度会话 S-master】任务 T1：阶段 1',
       '计划 P1 rev3 · Feature F1「第五波」',
       '## 目标\n按 prompt-r2-w5.md 第 1 节执行',
-      '## 验收\n- npm run check 全绿',
+      '## 验收\n- npm run check:repo-rules 全绿',
       '## 写集合\n- src/',
       '## 不要改\n- docs/',
       '## 输入\n- doc：prompt-r2-w5.md\n- handoff：h-0（来自 T0）',

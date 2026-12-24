@@ -44,7 +44,7 @@ test('heavy and mutation issue bodies use the same shared section structure', ()
     failures: [{ id: 'lane', label: 'Run lane', outcome: 'failure' }],
     gates: [{ id: 'floor', status: 'reused', reason: 'same host' }],
     steps,
-    labels: { heavy: 'Run nightly lane', run: 'Run mutation lane' },
+    labels: { heavy: 'Run nightly mode', run: 'Run mutation mode' },
     repo: 'owner/repo',
   })
   const heavy = make('heavy-nightly')
@@ -90,7 +90,7 @@ test('job.status success cannot mask a failed step or a failed gate', () => {
     headSha: 'a'.repeat(40),
     runUrl: 'https://github.com/owner/repo/actions/runs/1',
     failures: decision.failures,
-    gates: [{ id: 'visual', status: 'failed', reason: 'exit 1', fault: false }],
+    gates: [{ id: 'test-visual', status: 'failed', reason: 'exit 1', fault: false }],
     steps,
     ledgerStatus: { state: 'ok' },
   })
@@ -121,7 +121,7 @@ test('job.status success cannot mask a failed step or a failed gate', () => {
 test('a passed ledger verdict or allowFailure gate stays green', () => {
   const passedLedger = {
     summary: { verdict: 'passed' },
-    gates: [{ id: 'e2e-bash', state: 'failed', exitCode: 1, command: { exitCode: 1 } }],
+    gates: [{ id: 'test-e2e-bash', state: 'failed', exitCode: 1, command: { exitCode: 1 } }],
   }
   const fromVerdict = ledgerGates(passedLedger)
   assert.equal(reportDecision({ steps: {}, gates: fromVerdict }).red, false)
@@ -134,7 +134,7 @@ test('a passed ledger verdict or allowFailure gate stays green', () => {
     ledgerStatus: { state: 'ok' },
   })
   assert.match(body, /\*\*Result:\*\* ❌ failed — 0 step\(s\) failed, 0 gate\(s\) failed/u)
-  assert.match(body, /#### Non-blocking\n- e2e-bash \(failed\): exit 1 \(non-blocking\)/u)
+  assert.match(body, /#### Non-blocking\n- test-e2e-bash \(failed\): exit 1 \(non-blocking\)/u)
   const fromGraph = ledgerGates({
     gates: [{ id: 'coverage-gaps', state: 'failed', exitCode: 1, command: { exitCode: 1 } }],
   })
@@ -262,7 +262,7 @@ function nightlyGhFixture({ issues = [], login = 'github-actions[bot]' } = {}) {
 
 test('missing ledger data renders a diagnostic body with failed Result and step outcomes', () => {
   const steps = { checkout: { outcome: 'success' }, install: { outcome: 'success' }, heavy: { outcome: 'success' } }
-  const labels = { checkout: 'Checkout main', install: 'Install dependencies', heavy: 'Run nightly lane' }
+  const labels = { checkout: 'Checkout main', install: 'Install dependencies', heavy: 'Run nightly mode' }
   const body = issueBody({
     workflow: 'heavy-nightly',
     headSha: 'a'.repeat(40),
@@ -278,7 +278,7 @@ test('missing ledger data renders a diagnostic body with failed Result and step 
   assert.match(body, /\*\*Result:\*\* ❌ failed — 0 step\(s\) failed, 0 gate\(s\) failed/u)
   assert.match(body, /\*\*Failure class:\*\* gate fault/u)
   assert.match(body, /ledger missing: no nightly ledger under \.dsh-cowork\/gates/u)
-  assert.match(body, /Step results: Checkout main=success; Install dependencies=success; Run nightly lane=success/u)
+  assert.match(body, /Step results: Checkout main=success; Install dependencies=success; Run nightly mode=success/u)
   assert.match(body, /### Gates\n- ledger missing/u)
 })
 
@@ -305,13 +305,13 @@ test('failure classification covers infrastructure, gate fault, and product', ()
   }), 'infrastructure')
   assert.equal(classifyFailure({
     workflow: 'heavy-nightly',
-    failures: [{ id: 'heavy', label: 'Run nightly lane', outcome: 'failure' }],
+    failures: [{ id: 'heavy', label: 'Run nightly mode', outcome: 'failure' }],
     gates: ledgerGates(ledger),
     ledgerStatus: { state: 'ok' },
   }), 'gate fault')
   assert.equal(classifyFailure({
     workflow: 'heavy-nightly',
-    failures: [{ id: 'heavy', label: 'Run nightly lane', outcome: 'failure' }],
+    failures: [{ id: 'heavy', label: 'Run nightly mode', outcome: 'failure' }],
     gates: ledgerGates({ mode: 'nightly', gates: [ledger.gates[0]] }),
     ledgerStatus: { state: 'ok' },
   }), 'product')

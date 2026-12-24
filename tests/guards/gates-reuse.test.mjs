@@ -191,39 +191,39 @@ test('record reuses a passing channel at the same HEAD without rerunning it', as
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-      channelGate(repo, 'unit-coverage', {
-        needs: ['typescript-check'],
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+      channelGate(repo, 'test-unit', {
+        needs: ['check-typescript'],
         inputs: ['inputs/**'],
         reuse: 'inputs',
-        env: { ...repo.env, FIXTURE_NAME: 'unit-coverage', FIXTURE_LANE: 'unit-coverage' },
+        env: { ...repo.env, FIXTURE_NAME: 'test-unit', FIXTURE_LANE: 'test-unit' },
         testGate: true,
         releaseLane: 'unit',
       }),
-    ], { record: ['typescript-check', 'unit-coverage'] })
+    ], { record: ['check-typescript', 'test-unit'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
-    assert.deepEqual(states(first.ledger), { 'typescript-check': 'passed', 'unit-coverage': 'passed' })
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 1, 'unit-coverage': 1 })
+    assert.deepEqual(states(first.ledger), { 'check-typescript': 'passed', 'test-unit': 'passed' })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 1, 'test-unit': 1 })
 
     const second = await runReuse(graph, 'record', repo)
     assert.equal(second.exitCode, 0)
-    assert.deepEqual(states(second.ledger), { 'typescript-check': 'reused', 'unit-coverage': 'reused' })
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 1, 'unit-coverage': 1 }, 'a reused channel ran again')
-    assert.deepEqual(second.ledger.summary.reused, ['typescript-check', 'unit-coverage'])
+    assert.deepEqual(states(second.ledger), { 'check-typescript': 'reused', 'test-unit': 'reused' })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 1, 'test-unit': 1 }, 'a reused channel ran again')
+    assert.deepEqual(second.ledger.summary.reused, ['check-typescript', 'test-unit'])
     assert.deepEqual(second.ledger.summary.passed, [])
     for (const entry of second.ledger.gates) {
       assert.equal(entry.durationMs, 0)
       assert.deepEqual(entry.reusedFrom, { runId: first.ledger.runId, headSha: first.ledger.identity.headSha, gateId: entry.id })
       assert.ok(entry.reuseKey !== null, `${entry.id} recorded no reuse key`)
     }
-    const lane = JSON.parse(await readFile(join(repo.cwd, '.dsh-cowork', 'lanes', second.ledger.runId, 'unit-coverage.json'), 'utf8'))
+    const lane = JSON.parse(await readFile(join(repo.cwd, '.dsh-cowork', 'lanes', second.ledger.runId, 'test-unit.json'), 'utf8'))
     assert.equal(lane.runId, second.ledger.runId)
     assert.equal(lane.identity.headSha, second.ledger.identity.headSha)
-    assert.deepEqual(lane.reusedFrom, { runId: first.ledger.runId, headSha: first.ledger.identity.headSha, gateId: 'unit-coverage' })
+    assert.deepEqual(lane.reusedFrom, { runId: first.ledger.runId, headSha: first.ledger.identity.headSha, gateId: 'test-unit' })
     assert.match(lane.reuse.key, /^[0-9a-f]{64}$/u)
     assert.equal(lane.reuse.files, 1)
-    assert.equal(lane.results.marker, 'unit-coverage')
+    assert.equal(lane.results.marker, 'test-unit')
   } finally {
     await repo.cleanup()
   }
@@ -233,20 +233,20 @@ test('reuse follows an ancestor HEAD when the inputs did not change', async () =
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { record: ['check-typescript'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '--allow-empty', '-m', 'advance'])
     const second = await runReuse(graph, 'record', repo)
     assert.notEqual(second.ledger.identity.headSha, first.ledger.identity.headSha)
-    assert.equal(states(second.ledger)['typescript-check'], 'reused')
+    assert.equal(states(second.ledger)['check-typescript'], 'reused')
     assert.deepEqual(second.ledger.gates[0].reusedFrom, {
       runId: first.ledger.runId,
       headSha: first.ledger.identity.headSha,
-      gateId: 'typescript-check',
+      gateId: 'check-typescript',
     })
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 1 })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 1 })
   } finally {
     await repo.cleanup()
   }
@@ -256,18 +256,18 @@ test('a changed input reruns only the affected channel', async () => {
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-      channelGate(repo, 'invariant-delta-check', { inputs: ['other/**'], reuse: 'inputs', testGate: true }),
-    ], { record: ['typescript-check', 'invariant-delta-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+      channelGate(repo, 'check-invariant-delta', { inputs: ['other/**'], reuse: 'inputs', testGate: true }),
+    ], { record: ['check-typescript', 'check-invariant-delta'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
     await writeFile(join(repo.cwd, 'inputs/data.txt'), 'two\n')
     await gitIn(repo.cwd, ['add', '-A'])
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'change input'])
     const second = await runReuse(graph, 'record', repo)
-    assert.deepEqual(states(second.ledger), { 'typescript-check': 'passed', 'invariant-delta-check': 'reused' })
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 2, 'invariant-delta-check': 1 })
-    assert.equal(second.ledger.gates.find((entry) => entry.id === 'typescript-check').reusedFrom, null)
+    assert.deepEqual(states(second.ledger), { 'check-typescript': 'passed', 'check-invariant-delta': 'reused' })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 2, 'check-invariant-delta': 1 })
+    assert.equal(second.ledger.gates.find((entry) => entry.id === 'check-typescript').reusedFrom, null)
   } finally {
     await repo.cleanup()
   }
@@ -278,8 +278,8 @@ test('an evidence-only commit keeps a channel reusable', async () => {
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['tests/**'], reuse: 'inputs' }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['tests/**'], reuse: 'inputs' }),
+    ], { record: ['check-typescript'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
     // `gates record` writes the release evidence last; committing it is the
@@ -290,14 +290,14 @@ test('an evidence-only commit keeps a channel reusable', async () => {
     await gitIn(repo.cwd, ['add', '-A'])
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'record evidence'])
     const second = await runReuse(graph, 'record', repo)
-    assert.equal(states(second.ledger)['typescript-check'], 'reused', 'the evidence commit must not expire the channel')
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 1 })
+    assert.equal(states(second.ledger)['check-typescript'], 'reused', 'the evidence commit must not expire the channel')
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 1 })
 
     await writeFile(join(repo.cwd, 'tests/a.test.mjs'), '// changed fixture test\n')
     await gitIn(repo.cwd, ['add', '-A'])
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'change a real input'])
     const third = await runReuse(graph, 'record', repo)
-    assert.equal(states(third.ledger)['typescript-check'], 'passed', 'a real input change still reruns the channel')
+    assert.equal(states(third.ledger)['check-typescript'], 'passed', 'a real input change still reruns the channel')
   } finally {
     await repo.cleanup()
   }
@@ -307,8 +307,8 @@ test('pr records reuse keys only from a clean tree, and record reuses them', asy
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-    ], { pr: ['typescript-check'], record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { pr: ['check-typescript'], record: ['check-typescript'] })
     const prRun = () => runGates({ graph, mode: 'pr', cwd: repo.cwd, stdio: 'ignore', env: cleanEnv(repo.env), versions: REUSE_VERSIONS })
     await writeFile(join(repo.cwd, 'dirty.txt'), 'not committed\n')
     const dirty = await prRun()
@@ -320,9 +320,9 @@ test('pr records reuse keys only from a clean tree, and record reuses them', asy
     assert.match(clean.ledger.gates[0].reuseKey, /^[0-9a-f]{64}$/u, 'a clean pr run must record the key')
     assert.equal(clean.ledger.gates[0].reusedFrom, null, 'pr does not reuse, it only records')
     const record = await runReuse(graph, 'record', repo)
-    assert.equal(states(record.ledger)['typescript-check'], 'reused')
+    assert.equal(states(record.ledger)['check-typescript'], 'reused')
     assert.equal(record.ledger.gates[0].reusedFrom.runId, clean.ledger.runId)
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 2 })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 2 })
   } finally {
     await repo.cleanup()
   }
@@ -332,12 +332,12 @@ test('a failed or skipped result is never reused', async () => {
   const repo = await reuseRepo()
   try {
     const failing = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs', env: { ...repo.env, FIXTURE_NAME: 'typescript-check', FIXTURE_EXIT: '1' } }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs', env: { ...repo.env, FIXTURE_NAME: 'check-typescript', FIXTURE_EXIT: '1' } }),
+    ], { record: ['check-typescript'] })
     assert.equal((await runReuse(failing, 'record', repo)).exitCode, 1)
     const failedAgain = await runReuse(failing, 'record', repo)
     assert.equal(failedAgain.exitCode, 1)
-    assert.equal(states(failedAgain.ledger)['typescript-check'], 'failed')
+    assert.equal(states(failedAgain.ledger)['check-typescript'], 'failed')
     assert.equal(failedAgain.ledger.gates[0].reusedFrom, null)
 
     const skipped = graphOf([
@@ -360,27 +360,27 @@ test('negative reruns after any test-file change, not only one inside its inputs
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'negative', {
+      channelGate(repo, 'test-negative-controls', {
         inputs: ['inputs/**'],
         reuse: 'inputs',
-        env: { ...repo.env, FIXTURE_NAME: 'negative', FIXTURE_LANE: 'negative' },
+        env: { ...repo.env, FIXTURE_NAME: 'test-negative-controls', FIXTURE_LANE: 'test-negative-controls' },
         testGate: true,
       }),
-      channelGate(repo, 'reproduce', {
+      channelGate(repo, 'test-reproductions', {
         inputs: ['other/**'],
         reuse: 'inputs',
-        env: { ...repo.env, FIXTURE_NAME: 'reproduce', FIXTURE_LANE: 'reproduction' },
+        env: { ...repo.env, FIXTURE_NAME: 'test-reproductions', FIXTURE_LANE: 'test-reproductions' },
         testGate: true,
       }),
-    ], { record: ['negative', 'reproduce'] })
+    ], { record: ['test-negative-controls', 'test-reproductions'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
     await writeFile(join(repo.cwd, 'tests/a.test.mjs'), '// changed fixture test\n')
     await gitIn(repo.cwd, ['add', '-A'])
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'change another test file'])
     const second = await runReuse(graph, 'record', repo)
-    assert.deepEqual(states(second.ledger), { negative: 'passed', reproduce: 'reused' }, 'the negative lane must not reuse after a test file changed')
-    assert.deepEqual(await channelCounts(repo), { negative: 2, reproduce: 1 })
+    assert.deepEqual(states(second.ledger), { 'test-negative-controls': 'passed', 'test-reproductions': 'reused' }, 'the negative lane must not reuse after a test file changed')
+    assert.deepEqual(await channelCounts(repo), { 'test-negative-controls': 2, 'test-reproductions': 1 })
   } finally {
     await repo.cleanup()
   }
@@ -390,14 +390,14 @@ test('a dirty worktree disables reuse', async () => {
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { record: ['check-typescript'] })
     assert.equal((await runReuse(graph, 'record', repo)).exitCode, 0)
     await writeFile(join(repo.cwd, 'dirty.txt'), 'not committed\n')
     const second = await runReuse(graph, 'record', repo)
-    assert.equal(states(second.ledger)['typescript-check'], 'passed')
+    assert.equal(states(second.ledger)['check-typescript'], 'passed')
     assert.equal(second.ledger.gates[0].reusedFrom, null)
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 2 })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 2 })
   } finally {
     await repo.cleanup()
   }
@@ -407,15 +407,15 @@ test('a prior HEAD that is not an ancestor is never reused', async () => {
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { record: ['check-typescript'] })
     const first = await runReuse(graph, 'record', repo)
     assert.equal(first.exitCode, 0)
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '--amend', '-m', 'rewritten base'])
     const second = await runReuse(graph, 'record', repo)
-    assert.equal(states(second.ledger)['typescript-check'], 'passed')
+    assert.equal(states(second.ledger)['check-typescript'], 'passed')
     assert.equal(second.ledger.gates[0].reusedFrom, null)
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 2 })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 2 })
   } finally {
     await repo.cleanup()
   }
@@ -425,25 +425,25 @@ test('live reuses only while the model version is unchanged', async () => {
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'live', {
+      channelGate(repo, 'test-e2e-live', {
         inputs: ['inputs/**'],
         reuse: 'inputs',
         resource: 'live',
-        env: { ...repo.env, FIXTURE_NAME: 'live', FIXTURE_LANE: 'live' },
+        env: { ...repo.env, FIXTURE_NAME: 'test-e2e-live', FIXTURE_LANE: 'test-e2e-live' },
         testGate: true,
       }),
-    ], { record: ['live'] })
+    ], { record: ['test-e2e-live'] })
     const first = await runReuse(graph, 'record', repo, { versions: { ...REUSE_VERSIONS, modelVersion: 'deepseek-official/m1@high' } })
     assert.equal(first.exitCode, 0)
     const changedModel = await runReuse(graph, 'record', repo, { versions: { ...REUSE_VERSIONS, modelVersion: 'deepseek-official/m2@high' } })
-    assert.equal(states(changedModel.ledger).live, 'passed')
+    assert.equal(states(changedModel.ledger)['test-e2e-live'], 'passed')
     assert.equal(changedModel.ledger.gates[0].reusedFrom, null)
     const missingModel = await runReuse(graph, 'record', repo, { versions: { ...REUSE_VERSIONS, modelVersion: null } })
-    assert.equal(states(missingModel.ledger).live, 'passed')
+    assert.equal(states(missingModel.ledger)['test-e2e-live'], 'passed')
     assert.equal(missingModel.ledger.gates[0].reusedFrom, null)
     const sameModel = await runReuse(graph, 'record', repo, { versions: { ...REUSE_VERSIONS, modelVersion: 'deepseek-official/m1@high' } })
-    assert.equal(states(sameModel.ledger).live, 'reused')
-    assert.deepEqual(await channelCounts(repo), { live: 3 })
+    assert.equal(states(sameModel.ledger)['test-e2e-live'], 'reused')
+    assert.deepEqual(await channelCounts(repo), { 'test-e2e-live': 3 })
   } finally {
     await repo.cleanup()
   }
@@ -510,13 +510,13 @@ test('an old ledger entry under a previous gate id reruns instead of erroring', 
     assert.equal(states(first.ledger)['legacy-gate'], 'passed')
 
     const renamed = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { record: ['check-typescript'] })
     const second = await runReuse(renamed, 'record', repo)
     assert.equal(second.exitCode, 0)
-    assert.equal(states(second.ledger)['typescript-check'], 'passed')
+    assert.equal(states(second.ledger)['check-typescript'], 'passed')
     assert.equal(second.ledger.gates[0].reusedFrom, null)
-    assert.deepEqual(await channelCounts(repo), { 'legacy-gate': 1, 'typescript-check': 1 })
+    assert.deepEqual(await channelCounts(repo), { 'legacy-gate': 1, 'check-typescript': 1 })
   } finally {
     await repo.cleanup()
   }
@@ -526,14 +526,14 @@ test('reuse can be disabled for a baseline run and records no key', async () => 
   const repo = await reuseRepo()
   try {
     const graph = graphOf([
-      channelGate(repo, 'typescript-check', { inputs: ['inputs/**'], reuse: 'inputs' }),
-    ], { record: ['typescript-check'] })
+      channelGate(repo, 'check-typescript', { inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { record: ['check-typescript'] })
     assert.equal((await runReuse(graph, 'record', repo, { reuse: false })).exitCode, 0)
     const second = await runReuse(graph, 'record', repo, { reuse: false })
-    assert.equal(states(second.ledger)['typescript-check'], 'passed')
+    assert.equal(states(second.ledger)['check-typescript'], 'passed')
     assert.equal(second.ledger.gates[0].reusedFrom, null)
     assert.equal(second.ledger.gates[0].reuseKey, null)
-    assert.deepEqual(await channelCounts(repo), { 'typescript-check': 2 })
+    assert.deepEqual(await channelCounts(repo), { 'check-typescript': 2 })
   } finally {
     await repo.cleanup()
   }

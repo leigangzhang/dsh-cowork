@@ -72,8 +72,8 @@ Do not hide a classified failure behind a retry, a wider timeout, a snapshot ref
 - The classification names its class and cites the frozen evidence: HEAD, run id or command, exit code, and the first signature.
 - The smallest topology either reproduces the signature or states the reproduction limit; a rerun alone is not a reproduction.
 - A fix carries a negative control: the old state fails and the same topology passes after, or the reason that control is impossible is written down.
-- A deferred failure has a KI row with a narrow re-evaluation trigger and an explicit unverified note; a systemic one has a postmortem that passes `npm run check`.
-- Run the owning command and, when [docs/KNOWN_ISSUES.md](../../../docs/KNOWN_ISSUES.md) or [docs/postmortem/](../../../docs/postmortem/README.md) changed, run `npm run check`.
+- A deferred failure has a KI row with a narrow re-evaluation trigger and an explicit unverified note; a systemic one has a postmortem that passes `npm run check:repo-rules`.
+- Run the owning command and, when [docs/KNOWN_ISSUES.md](../../../docs/KNOWN_ISSUES.md) or [docs/postmortem/](../../../docs/postmortem/README.md) changed, run `npm run check:repo-rules`.
 
 ## Anti-patterns
 

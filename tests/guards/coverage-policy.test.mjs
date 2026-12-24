@@ -846,7 +846,7 @@ test('the unit collector produces an identical merged report at one and six work
   }
 })
 
-test('coverage:merge refuses mismatched identities and missing reports', () => {
+test('evidence:coverage-merge refuses mismatched identities and missing reports', () => {
   const project = tempProject()
   try {
     const merged = mergeCoverage({

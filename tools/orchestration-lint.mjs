@@ -7,7 +7,7 @@
  * that is not in `.github/workflows/`, a protocol longer than the plugin shows,
  * or a credential pasted into an asset is invisible until the run goes wrong.
  * This module judges those properties from supplied text so the same rules run
- * in `npm run check`, the guard tests, and the negative-control self-test.
+ * in `npm run check:repo-rules`, the guard tests, and the negative-control self-test.
  *
  * The module is pure: callers read files and supply the catalogues. Profile
  * drift against the installed DSH profile is reported but does not fail the

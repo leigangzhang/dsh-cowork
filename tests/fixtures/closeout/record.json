@@ -20,6 +20,6 @@
   "totals": { "totalMs": 1234, "failed": 0, "tokens": 6200, "steps": 7 },
   "commands": {
     "gates": "npm run gates -- report --since bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "sessionCost": "npm run session:cost -- --session session-k7"
+    "sessionCost": "npm run dev:session-cost -- --session session-k7"
   }
 }

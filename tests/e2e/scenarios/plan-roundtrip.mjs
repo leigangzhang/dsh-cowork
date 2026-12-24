@@ -71,7 +71,7 @@ export async function runPlanRoundtrip(ctx) {
         summary: 'plan runtime roundtrip',
         head,
         changedPaths: ['plan-e2e.txt'],
-        commands: [{ command: 'npm run check', exitCode: 0 }],
+        commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
         openQuestions: [],
         outputs: [],
       },

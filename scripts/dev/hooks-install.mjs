@@ -3,7 +3,7 @@
  * Install the repository's local git hooks in the current worktree only.
  *
  * Usage:
- *   npm run hooks:install
+ *   npm run dev:hooks-install
  *
  * The command enables the `extensions.worktreeConfig` extension in the shared
  * repository config, then writes `core.hooksPath=.githooks` into this

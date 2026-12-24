@@ -2,7 +2,7 @@
 /**
  * The local, report-only half of the `code-health` gate.
  *
- * The hosted `code-health` job is the blocking half: it runs `fallow:audit`
+ * The hosted `code-health` job is the blocking half: it runs `dev:fallow-audit`
  * and `scripts/ci/fallow-gate.mjs` asserts that `complexity_introduced` and
  * `complexity_worsened` are both zero, so a pull request cannot land the
  * finding. The gate graph runs this script instead: it prints the same two

@@ -1,5 +1,5 @@
 /**
- * The negative controls `npm run check:self-test` runs for the mutation gate.
+ * The negative controls `npm run check:rules-self-test` runs for the mutation gate.
  *
  * They are deliberately end-to-end where it matters:
  *

@@ -19,7 +19,7 @@ import {
  * directory; the seven directory indexes must name existing paths, list every
  * referenced tool or script and every guard test, and cover every non-test
  * source file in their Source maps. The pure rules run on synthetic fixtures,
- * the live tree is checked, and the CLI run proves `npm run check` wires both.
+ * the live tree is checked, and the CLI run proves `npm run check:repo-rules` wires both.
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')

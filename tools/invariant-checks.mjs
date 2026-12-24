@@ -363,7 +363,7 @@ function faultCitationProblems(label, control, check, fault, ctx, lane) {
 /**
  * Problems where a live check's control would need a provider to run.
  *
- * `verify:negative` runs without a key, so the control replays the assertion in
+ * `test:negative-controls` runs without a key, so the control replays the assertion in
  * a keyless scenario instead of the live one.
  *
  * @param {string} label Check label for messages.

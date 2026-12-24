@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const workflow = read('.github/workflows/mutation-nightly.yml')
-const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
+const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ mode$|Upload |Require )/u
 const SCRIPT_CALL = /(?:^|[;&|]\s*|\s)(?:node\s+(?:--[^\s]+\s+)*(?:"?\$script"?(?=$|[\s;&|])|["']?(?:\.\/)?scripts\/[^\s"';|]+)|bash\s+["']?(?:\.\/)?scripts\/[^\s"';|]+|npm\s+run\b)/mu
 
 /** The lines of one top-level job block. */
@@ -414,7 +414,7 @@ test('the matrix splits the sweep into six slices and the shard command stays co
     const matrix = /matrix:\n\s+shard: \[([^\]]+)\]/u.exec(shards)
     assert.notEqual(matrix, null, 'the shards job declares a shard matrix')
     assert.deepEqual(matrix[1].split(',').map((value) => value.trim()), ['1', '2', '3', '4', '5', '6'])
-    const run = stepBlock(shards, 'Run mutation lane')
+    const run = stepBlock(shards, 'Run mutation mode')
     assert.match(run, /^        id: run$/m)
     assert.match(run, /^        continue-on-error: true$/m)
     assert.match(run, /^          GIT_CONFIG_GLOBAL: \/dev\/null$/m, 'baseline tests must not inherit the runner user global git hooks or signing config')

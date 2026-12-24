@@ -120,7 +120,7 @@ profile 检查: <apply-profile --check 的结果；不适用写「不适用」>
 
 ### 调度日志
 
-调度日志的位置、header、stage table、decisions、permission switches 和 exceptions 等叙述性字段归 [dispatcher-sessions 技能「Dispatch log」](../skills/dispatcher-sessions/SKILL.md#dispatch-log) 所有。本节拥有每阶段指标字段：模型和档位、执行会话数和总步数、第 20 步上下文、峰值上下文、费用、首轮评审结论和发现数、评审轮次、首次推送前本地 `fallow` 结果（complexity introduced / worsened）。步数、上下文、token 和费用统一由 `node scripts/orchestration/session-stats.mjs <会话 id>...` 配合 `scripts/orchestration/session-pricing.json` 生成，不手抄，不使用 `session:cost`；价格表来源页面与抓取日期在同一文件里，改价时一起更新。
+调度日志的位置、header、stage table、decisions、permission switches 和 exceptions 等叙述性字段归 [dispatcher-sessions 技能「Dispatch log」](../skills/dispatcher-sessions/SKILL.md#dispatch-log) 所有。本节拥有每阶段指标字段：模型和档位、执行会话数和总步数、第 20 步上下文、峰值上下文、费用、首轮评审结论和发现数、评审轮次、首次推送前本地 `fallow` 结果（complexity introduced / worsened）。步数、上下文、token 和费用统一由 `node scripts/orchestration/session-stats.mjs <会话 id>...` 配合 `scripts/orchestration/session-pricing.json` 生成，不手抄，不使用 `dev:session-cost`；价格表来源页面与抓取日期在同一文件里，改价时一起更新。
 
 ## 九、停止条件
 

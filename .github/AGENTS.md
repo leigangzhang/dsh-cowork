@@ -1,6 +1,6 @@
 # .github/ rules
 
-Rules for changing `.github/**`. Root rules: [AGENTS.md](../AGENTS.md); test tiers: [docs/testing.md](../docs/testing.md); gate lanes: [tools/gates/graph.mjs](../tools/gates/graph.mjs). Every path is high-sensitivity: humans review and merge.
+Rules for changing `.github/**`. Root rules: [AGENTS.md](../AGENTS.md); test tiers: [docs/testing.md](../docs/testing.md); gates: [tools/gates/graph.mjs](../tools/gates/graph.mjs). Every path is high-sensitivity: humans review and merge.
 
 ## Composition
 
@@ -20,11 +20,11 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 - **Frequency decides the file.** A new job joins its frequency's file.
 - **Shape jobs by cost.** Repeat setup inline over the npm cache; no composite actions. A cheap check sharing the install joins its job. Results go to job summary/PR description, not PR comments.
 - **One required check.** `pr-gate` (`Require all checks to pass`) needs every blocking job under `!cancelled()`. A needed job must succeed or be skipped only when `scope` declared it not required; anything else fails. Rename ruleset and display name together.
-- **Any label reruns everything.** A skipped `pr-gate` passes. `recheck` reruns the merge commit; `heavy` forces the heavy lane. On push to `main`, `base-recheck` re-adds `recheck` with `RECHECK_LABEL_TOKEN`; labels from `GITHUB_TOKEN` start no workflow.
+- **Any label reruns everything.** A skipped `pr-gate` passes. `recheck` reruns the merge commit; `heavy` forces the heavy mode. On push to `main`, `base-recheck` re-adds `recheck` with `RECHECK_LABEL_TOKEN`; labels from `GITHUB_TOKEN` start no workflow.
 - **Skip rules have one owner.** `scope` decides: docs-only skips `unit`/`heavy`; core-only skips `heavy` unless labeled `heavy`. Other jobs never reclassify.
 - **Code review is not a CI input.** Human merges enforce review; PR `ci.yml` computes `pr-gate`, so changes here need human review.
 - **Self-hosted runners run same-repository code only.** `scope` never sets `heavy_run` for a fork; `heavy-nightly`/`mutation-nightly` run only on `schedule` or `workflow_dispatch`; hosted `live` takes a `live-eval` label. Machine paths are repository variables (`HEAVY_REPO_PATH`), not literals.
-- **Nightly fails loudly.** `heavy-nightly`/`mutation-nightly` each keep one issue, opened on failure, closed on recovery; a lane keeps a partial ledger at deadline. `live` fails on missing secrets or a below-threshold trial.
+- **Nightly fails loudly.** `heavy-nightly`/`mutation-nightly` each keep one issue, opened on failure, closed on recovery; a gate keeps a partial ledger at deadline. `live` fails on missing secrets or a below-threshold trial.
 - **Release requires a current heavy night.** `release.yml` publishes only when the latest `Heavy Nightly` run on the release head (tag commit) succeeded.
 
 ## Writing workflow YAML
@@ -45,8 +45,8 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 - Above non-obvious steps: 1–3 lines of why, never restating commands.
 
 **Naming.**
-- Lane job id: its gates lane in kebab-case; display name: sentence-case verb phrase (`Run static checks`). Orchestration jobs (`scope`, `pr-gate`, `base-recheck`) named by responsibility.
-- Step prefix: Checkout, Prepare, Set up, Install, Download, Run `<lane>` lane, Upload, Require; one `Run` step per lane; gates write job summary.
+- Mode job id: its kebab-case name; display name: sentence-case verb phrase (`Run static checks`). Orchestration jobs (`scope`, `pr-gate`, `base-recheck`) named by responsibility.
+- Step prefix: Checkout, Prepare, Set up, Install, Download, Run `<mode>` mode, Upload, Require; one `Run` step per mode; gates write job summary.
 - Artifacts: `<job>-<content>`.
 
 **Logging.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs.)
@@ -54,7 +54,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 - Decision steps print their inputs (base/head and the env facts that drive the decision), every decision with its reason, and only the count plus the first few items of long lists; the full list goes to `$GITHUB_STEP_SUMMARY`.
 - CI logs do not print progress lines; only a local TTY refreshes in place. Long reports such as fallow health print the decision line, score, and baseline comparison to the log and put the full Markdown report in `$GITHUB_STEP_SUMMARY`; on failure every finding prints in full.
 - Suppress only a named harmless warning, with the reason documented in the owning script; never silence warnings globally (`NODE_NO_WARNINGS`).
-- Failure and degradation paths should emit `::warning::` / `::error::` annotations; current examples are the unit-coverage reuse fallback (`::warning::`) and `pr-gate` required-job failures (`::error::`).
+- Failure and degradation paths should emit `::warning::` / `::error::` annotations; current examples are the test-unit reuse fallback (`::warning::`) and `pr-gate` required-job failures (`::error::`).
 
 **Job summaries.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs.)
 - Every job appends one shared-format summary to `$GITHUB_STEP_SUMMARY`: `## <job display name>`, a `✅ passed` / `❌ failed` / `⚠️ degraded` verdict line with its reason, Inputs, a Results table, folded long content, and Artifacts; never include tokens or credentials.
@@ -62,4 +62,4 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 
 ## Verification
 
-The `*-workflow.test.mjs` guards in [tests/guards](../tests/guards) pin triggers, permissions, the job graph and names; run `npm run check` and those guards. `schedule` and `push` triggers read only the default branch's copy: verify after merge and record the run id.
+The `*-workflow.test.mjs` guards in [tests/guards](../tests/guards) pin triggers, permissions, the job graph and names; run `npm run check:repo-rules` and those guards. `schedule` and `push` triggers read only the default branch's copy: verify after merge and record the run id.

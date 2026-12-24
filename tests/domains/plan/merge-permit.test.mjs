@@ -11,7 +11,7 @@ const { mergePermit } = await import('../../../src/domains/plan/index.ts')
 const { contract, feature, task } = await import('../../fixtures/plan-builders.mjs')
 const { ruleOptions } = await import('./pending.mjs')
 
-const CHECK = 'npm run check'
+const CHECK = 'npm run check:repo-rules'
 
 function request(overrides = {}) {
   return {

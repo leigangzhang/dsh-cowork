@@ -25,10 +25,10 @@ Use [alignment.md](./references/alignment.md), [spacing.md](./references/spacing
 
 ## Verification
 
-- `npm run check` for styles, links, skills, and the client style guard.
-- `npm run check:self-test` when touching a skill, `tools/workflow.json`, or the style guard.
+- `npm run check:repo-rules` for styles, links, skills, and the client style guard.
+- `npm run check:rules-self-test` when touching a skill, `tools/workflow.json`, or the style guard.
 - `npm run test:browser` whenever `src/client/**` renders differently; a green unit test is not a visual result.
-- `npm run test:coverage`, `npm run typecheck`, and `npm run build` for `.ts`/`.tsx` changes; `npm run change-scope -- --base <verified-base>` selects the final evidence set.
+- `npm run test:unit`, `npm run check:typescript`, and `npm run build` for `.ts`/`.tsx` changes; `npm run dev:change-scope -- --base <verified-base>` selects the final evidence set.
 - Report every command actually run, its exit code, and every relevant check that did not run.
 
 ## Anti-patterns

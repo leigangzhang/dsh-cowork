@@ -72,7 +72,7 @@ test('heavy visual baselines mirror the local directory and fail when it is miss
       encoding: 'utf8',
     })
     assert.equal(missing.status, 1)
-    assert.match(missing.stderr, /visual baselines are missing; run npm run test:visual:update/)
+    assert.match(missing.stderr, /visual baselines are missing; run npm run dev:visual-update/)
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }
@@ -92,7 +92,7 @@ async function unitFixture({ reuse = true } = {}) {
   await writeFile(join(unitDir, '.dsh-cowork', 'gates', 'run-1.json'), JSON.stringify({
     mode: 'unit',
     identity: { headSha: head, baseSha: base, diffSha256: diff, porcelain: [] },
-    gates: [{ id: 'unit-coverage', state: 'passed' }],
+    gates: [{ id: 'test-unit', state: 'passed' }],
   }))
   await writeFile(join(unitDir, 'coverage', 'unit.lcov'), 'TN:\n')
   await writeFile(join(unitDir, 'coverage', 'unit.json'), '{}\n')
@@ -210,7 +210,7 @@ test('heavy visual baselines API mirrors the directory and rejects a missing sou
     assert.equal(await readFile(join(destination, 'a.png'), 'utf8'), 'new\n')
     assert.throws(
       () => prepareVisualBaselines({ workspace, localRepo: join(tmp, 'absent') }),
-      /visual baselines are missing; run npm run test:visual:update/,
+      /visual baselines are missing; run npm run dev:visual-update/,
     )
   } finally {
     await rm(tmp, { recursive: true, force: true })

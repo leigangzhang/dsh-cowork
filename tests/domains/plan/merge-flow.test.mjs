@@ -40,8 +40,8 @@ function request(t1     , extra                        = {})               {
     feature: F1,
     head: 'h1',
     changedPaths: ['src/a/x.ts'],
-    gates: [{ command: 'npm run check', exitCode: 0 }],
-    requiredGates: ['npm run check'],
+    gates: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
+    requiredGates: ['npm run check:repo-rules'],
     review: { head: 'h1', verdict: 'pass' },
     otherFeatures: [F1, F2],
     inFlight: [],
@@ -102,7 +102,7 @@ test('合并：仓库状态不满足前提 → refused，不写事件，任务�
 test('合并：门禁失败 → fix，blocked 带原因', opts, async () => {
   const { ports, flow, t1 } = await setup()
   const head = await ports.events.head()
-  const outcome = await flow.merge(request(t1, { gates: [{ command: 'npm run check', exitCode: 1 }] }))
+  const outcome = await flow.merge(request(t1, { gates: [{ command: 'npm run check:repo-rules', exitCode: 1 }] }))
   assert.deepEqual(outcome, { status: 'fix', reasons: ['gates_failed'] })
   assert.deepEqual(await written(ports, head), [
     ['task.status_changed', { taskId: 'T1', from: 'merge_ready', to: 'blocked', cause: 'blocker', note: '合并前要处理：gates_failed' }],

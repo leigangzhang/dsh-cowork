@@ -45,7 +45,7 @@ const HANDOFF = {
   summary: '完成',
   head: 'abc123',
   changedPaths: ['src/a.ts'],
-  commands: [{ command: 'npm run check', exitCode: 0 }],
+  commands: [{ command: 'npm run check:repo-rules', exitCode: 0 }],
   openQuestions: [],
   outputs: [{ kind: 'path', ref: 'docs/export.md', fromTaskId: 'T1' }],
 }
@@ -110,7 +110,7 @@ test('contractMarkdown 与契约文档的差异（有上一版才有 diff）', o
 
 test('generatedDocView：交接；未知 id 为 null', opts, () => {
   const doc = generatedDocView('handoff:M1', input)
-  assert.equal(doc?.text, '# 交接 · T1\n\n完成\n\nHEAD：abc123\n\n## 改动\n- src/a.ts\n\n## 命令\n- npm run check → 0\n\n## 未决问题\n（无）')
+  assert.equal(doc?.text, '# 交接 · T1\n\n完成\n\nHEAD：abc123\n\n## 改动\n- src/a.ts\n\n## 命令\n- npm run check:repo-rules → 0\n\n## 未决问题\n（无）')
   assert.deepEqual(doc?.refs, HANDOFF.outputs)
   assert.equal(generatedDocView('handoff:M2', input), null)
   assert.equal(generatedDocView('nope', input), null)

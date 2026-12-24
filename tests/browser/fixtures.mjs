@@ -210,7 +210,7 @@ export const BROWSER_REQUESTS = Object.freeze({
 const REVIEW_PAYLOAD = {
   purpose: '浏览器 lane 要验证用户评审卡的通过和退回路径。',
   changedPaths: ['src/client/panel.tsx', 'src/client/inbox.tsx'],
-  verification: [{ command: 'npm run check', exitCode: 0, evidence: 'check-invariants: ok' }],
+  verification: [{ command: 'npm run check:repo-rules', exitCode: 0, evidence: 'check-invariants: ok' }],
 }
 
 const AUTH_PAYLOAD = {

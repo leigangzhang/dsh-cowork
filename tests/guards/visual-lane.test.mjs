@@ -6,7 +6,7 @@
  *
  * The pixel cases are the synthetic counterexamples from
  * `visual-lane.mjs`, kept here so `npm test` exercises the tolerance rule on
- * every platform; `npm run check:self-test` runs the same cases as negative
+ * every platform; `npm run check:rules-self-test` runs the same cases as negative
  * controls that must go red.
  */
 import test from 'node:test'

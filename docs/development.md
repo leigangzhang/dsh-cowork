@@ -7,7 +7,7 @@
 - Node.js **>= 22.19**，版本下限由 `package.json` 的 `engines` 声明。
 - npm，仓库用 `package-lock.json` 锁定开发依赖；不要用未提交的浮动版本。
 - Git。
-- 运行插件和本地 smoke/E2E 需要已安装的 DSH app 与 `dsh` CLI。仅执行 `npm run build`、`npm run typecheck`、`npm test` 不需要 DSH app，也不需要 DSH 源码 checkout。
+- 运行插件和本地 smoke/E2E 需要已安装的 DSH app 与 `dsh` CLI。仅执行 `npm run build`、`npm run check:typescript`、`npm test` 不需要 DSH app，也不需要 DSH 源码 checkout。
 
 ## 首次搭建
 
@@ -15,14 +15,14 @@
 git clone https://github.com/leigangzhang/dsh-cowork.git
 cd dsh-cowork
 npm ci
-npm run typecheck
+npm run check:typescript
 npm run build
 npm test
 ```
 
 仓库根目录的 `.npmrc` 设置 `legacy-peer-deps=true`：`@deepseek-ai/dsh-tools` 等包把宿主包声明为 peer，npm 的严格 peer 解析会与开发锁文件冲突。运行时 peer 仍由 DSH 宿主提供。
 
-首次搭建完成的标志是 `npm run typecheck`、`npm run build` 和 `npm test` 都通过。
+首次搭建完成的标志是 `npm run check:typescript`、`npm run build` 和 `npm test` 都通过。
 
 ## 源码与构建产物
 
@@ -45,7 +45,7 @@ npm test
 第一次把当前 checkout 装进 profile：
 
 ```sh
-npm run plugin:install
+npm run dev:plugin-install
 ```
 
 该命令把插件以 `link:` 依赖挂到 `$DSH_PROFILE`（默认 `web`），不生成 tarball，也不重新解析整个 profile 的依赖树。随后重启 DSH，或让 live profile 应用变更。
@@ -53,16 +53,16 @@ npm run plugin:install
 日常改代码：
 
 ```sh
-npm run plugin:hot
+npm run dev:plugin-hot
 ```
 
-`plugin:hot` 执行构建并检查 link 状态；宿主是否免重启取决于当前 profile 的 live 能力，无法确认时重启 DSH。
+`dev:plugin-hot` 执行构建并检查 link 状态；宿主是否免重启取决于当前 profile 的 live 能力，无法确认时重启 DSH。
 
 其他命令：
 
 ```sh
-npm run plugin:status       # 检查 link、bundle 列表与构建产物
-npm run plugin:uninstall    # 移除 link 安装
+npm run dev:plugin-status       # 检查 link、bundle 列表与构建产物
+npm run dev:plugin-uninstall    # 移除 link 安装
 ```
 
 客户端 sourcemap 默认生成，供浏览器覆盖率使用；发布包通过 `files` 白名单排除。需要更小的本地构建时关闭：
@@ -76,11 +76,11 @@ sourcemap 只留在本地，不提交。
 ## 检查命令
 
 ```sh
-npm run check              # 可执行约定、文档发布清单、E2E 证据
-npm run check:self-test    # 证明检查本身能失败
+npm run check:repo-rules              # 可执行约定、文档发布清单、E2E 证据
+npm run check:rules-self-test    # 证明检查本身能失败
 npm test                   # 契约与行为测试
-npm run test:coverage      # 逐文件覆盖率门禁
-npm run typecheck          # host + client 类型检查
+npm run test:unit      # 逐文件覆盖率门禁
+npm run check:typescript          # host + client 类型检查
 npm run build              # host + client 构建
 npm run test:host-smoke    # 临时 DSH profile 启动检查，需要 dsh
 npm run test:e2e           # keyless E2E，需要 dsh
@@ -88,7 +88,44 @@ npm run test:e2e           # keyless E2E，需要 dsh
 
 单个 gate 的本地入口是 `npm run gates -- run <gate>`，由 runner 负责机器锁、超时并写 ledger；本地发布被 `prepublishOnly` 拒绝，只能由 release workflow 发布。
 
-`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 需要 `DEEPSEEK_API_KEY` 等提供方配置；它写入 `release.json` 的 `live` 段，是 `evidence-compose` 的 `REQUIRED_LANES` 与 `verify:release` 的 blocking lane，不是仅观测 lane。
+新旧命令对照（除下方 4 个暂不改的 gate 外，gate id 等于脚本名把 `:` 换成 `-`）：
+
+| 旧 | 新 |
+|---|---|
+| `npm run check` | `npm run check:repo-rules` |
+| `npm run check:self-test` | `npm run check:rules-self-test` |
+| `npm run typecheck` | `npm run check:typescript` |
+| `npm run invariant-delta` | `npm run check:invariant-delta` |
+| `npm run gates -- code-health` | `npm run check:code-health` |
+| `npm run transcripts:check` | `npm run check:transcripts` |
+| `npm run test:coverage` | `npm run test:unit` |
+| `npm run test:coverage:layered` | `npm run coverage:layered` |
+| 旧 gate `host-smoke`（脚本 `npm run test:host-smoke`） | 暂不改，随证据重录 |
+| 旧 gate `host-smoke-floor`（脚本 `npm run test:host-smoke`） | 暂不改，随证据重录 |
+| 旧 gate `e2e`（脚本 `npm run test:e2e`） | 暂不改，随证据重录 |
+| 旧 gate `e2e-floor`（脚本 `npm run test:e2e`） | 暂不改，随证据重录 |
+| `npm run verify:negative` | `npm run test:negative-controls` |
+| `npm run reproduce` | `npm run test:reproductions` |
+| `npm run verify:evidence` | `npm run evidence:verify` |
+| `npm run verify:release` | `npm run release:verify` |
+| `npm run pack:check` | `npm run release:pack-check` |
+| `npm run change-scope` | `npm run dev:change-scope` |
+| `npm run gate-artifact` | `npm run dev:gate-artifact` |
+| `npm run review:marker` | `npm run dev:review-marker` |
+| `npm run fallow:audit` / `fallow:health` / `fallow:report` | `npm run dev:fallow-audit` / `dev:fallow-health` / `dev:fallow-report` |
+| `npm run session:cost` / `closeout:record` | `npm run dev:session-cost` / `dev:closeout-record` |
+| `npm run hooks:install` | `npm run dev:hooks-install` |
+| `npm run plugin:status` / `install` / `uninstall` / `hot` | `npm run dev:plugin-status` / `dev:plugin-install` / `dev:plugin-uninstall` / `dev:plugin-hot` |
+| `npm run transcripts:record` | `npm run evidence:transcripts-record` |
+| `npm run coverage:check` / `coverage:merge` | `npm run evidence:coverage-check` / `evidence:coverage-merge` |
+| `npm run mutation:cache` | `npm run evidence:mutation-cache` |
+| `npm run ui:capture` | `npm run evidence:ui-capture` |
+| `npm run test:visual:update` | `npm run dev:visual-update` |
+| `npm run check:clean` | `npm run dev:clean-check` |
+| `npm run test:mutation:coverage` | `npm run dev:mutation-coverage` |
+| `npm run release` | `npm run release:publish` |
+
+`test:host-smoke` 和 `test:e2e` 使用临时 DSH home，不读写用户的真实 profile。`test:e2e:live` 需要 `DEEPSEEK_API_KEY` 等提供方配置；它写入 `release.json` 的 `live` 段，是 `evidence-compose` 的 `REQUIRED_LANES` 与 `release:verify` 的 blocking lane，不是仅观测 lane。
 
 ## GitHub Actions 与 CI
 
@@ -99,7 +136,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | 文件 | `name:` | 触发 | 职责 |
 |---|---|---|---|
 | [ci.yml](../.github/workflows/ci.yml) | CI | PR 更新或任何 label 事件；push 到 `main` | `scope`、`static`、`unit`、`heavy`、`pr-gate`；push 时只跑 `base-recheck` |
-| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `unit-coverage` 与 `visual`，`Run nightly lane` 前用 `heavy-visual-baselines.mjs` 准备 baselines；不含 `coverage-gaps`）和 host 矩阵 |
+| [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) | Heavy Nightly | `schedule`、`workflow_dispatch` | 在 `main` 上跑 nightly 聚合（含 `test-unit` 与 `test-visual`，`Run nightly mode` 前用 `heavy-visual-baselines.mjs` 准备 baselines；不含 `coverage-gaps`）和 host 矩阵 |
 | [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) | Mutation Nightly | `schedule`、`workflow_dispatch` | 每晚分片跑完整变异测试 |
 | [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
 | [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag；`workflow_dispatch`（`dry_run` 默认 true） | 前置校验 tag 提交在 main、合并 PR head 必需检查成功、main push CI 无失败、Heavy Nightly 成功，跑 `gates release` 后发布或演练 |
@@ -114,9 +151,9 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 | job | 显示名 | 运行条件 | 做什么 |
 |---|---|---|---|
 | `scope` | Scope the change | 非 push | 运行 [classify-change.mjs](../scripts/ci/classify-change.mjs)，输出 `base_sha`、`head_sha`、`docs_only`、`core_only`、`heavy`、`heavy_run` |
-| `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`repo-rules-check`、`rule-checker-test`、`invariant-delta-check`、`typescript-check`，docs-only 也跑 |
-| `unit` | Run unit tests with coverage | 非 docs-only | `npm run gates -- unit`，同一 job 内跑 `code-health`（`CODE_HEALTH=off` 时跳过）和 `fallow:health`，上传 `unit-coverage` |
-| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true`，且依赖的 `static`/`unit` 成功（依赖失败时自动 skipped，`pr-gate` 仍因失败 job 失败） | 在 `[self-hosted, heavy]` 上运行 heavy 聚合（含 `visual`，`Run heavy lane` 前准备视觉 baselines），上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
+| `static` | Run static checks | 非 push | `npm run gates -- static --base "$(git rev-parse HEAD^1)"`：`check-repo-rules`、`check-rules-self-test`、`check-invariant-delta`、`check-typescript`，docs-only 也跑 |
+| `unit` | Run unit tests with coverage | 非 docs-only | `npm run gates -- unit`，同一 job 内跑 `check-code-health`（`CODE_HEALTH=off` 时跳过）和 `dev:fallow-health`，上传 `test-unit` |
+| `heavy` | Run host checks on the heavy runner | `scope` 输出 `heavy_run=true`，且依赖的 `static`/`unit` 成功（依赖失败时自动 skipped，`pr-gate` 仍因失败 job 失败） | 在 `[self-hosted, heavy]` 上运行 heavy 聚合（含 `test-visual`，`Run heavy mode` 前准备视觉 baselines），上传 `heavy-result`；不写 GitHub 状态或 PR 评论 |
 | `pr-gate` | Require all checks to pass | 非 push，且 `!cancelled()` | 运行 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)：`scope`、`static` 必须成功；`unit` 只在 docs-only 时允许 skipped；`heavy` 只在 `scope` 判定不需要时允许 skipped（`static`/`unit` 失败导致 `heavy` 被依赖跳过时，仍按 `static`/`unit` 失败判红） |
 | `base-recheck` | Invalidate stale PR verdicts | 仅 push 到 `main` | 用 `secrets.RECHECK_LABEL_TOKEN` 给每个打开的非草稿 PR 先摘再挂 `recheck` 标签 |
 
@@ -135,8 +172,8 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 ### 本地检查与核对
 
 ```sh
-npm run change-scope -- --base origin/main
-npm run gate-artifact -- --base origin/main
+npm run dev:change-scope -- --base origin/main
+npm run dev:gate-artifact -- --base origin/main
 node scripts/dev/heavy-runner-action-cache.mjs --cache-dir "$ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE" --check
 ```
 
@@ -148,7 +185,7 @@ node scripts/dev/heavy-runner-action-cache.mjs --cache-dir "$ACTIONS_RUNNER_ACTI
 仓库在 `.githooks/` 提供两个钩子，可以装进当前 worktree：
 
 ```sh
-npm run hooks:install
+npm run dev:hooks-install
 ```
 
 - `pre-commit` 运行 `git diff --cached --check`，暂存内容有行尾空白等错误时阻止提交。
@@ -169,7 +206,7 @@ git config --worktree --unset core.hooksPath
 ## 常见问题
 
 - `tsc: not found`：依赖未安装，运行 `npm ci`。
-- `dsh: command not found`：`npm run build` 不需要 DSH，但 `plugin:install`、host smoke 和 E2E 需要安装 DSH app/CLI。
+- `dsh: command not found`：`npm run build` 不需要 DSH，但 `dev:plugin-install`、host smoke 和 E2E 需要安装 DSH app/CLI。
 - npm peer 冲突：确认仓库根 `.npmrc` 的 `legacy-peer-deps=true` 生效后运行 `npm ci`；不要用 `--force` 绕过。
 - `lib/` 缺失或过期：运行 `npm run build`；`lib/` 不入 git。
 - 安装后仍加载旧代码：重启 DSH；当前 profile 是否支持 live 应用以宿主能力为准。

@@ -66,13 +66,13 @@ test('addPolicy 带 check：合格的去空白后存进 policy，不合格整条
   assert.equal(n, 0)
 
   assert.deepEqual(
-    await commands.addPolicy({ text: '合并前跑 check', check: { kind: 'require_before', trigger: ' gh pr merge ', required: 'npm run check ' } }),
+    await commands.addPolicy({ text: '合并前跑 check', check: { kind: 'require_before', trigger: ' gh pr merge ', required: 'npm run check:repo-rules ' } }),
     { ok: true, policyId: 'POL1', rev: 2 },
  )
   assert.deepEqual(await commands.addPolicy({ text: '不碰 schema', check: { kind: 'forbid_path', paths: [' src/store/schema.ts'] } }), { ok: true, policyId: 'POL2', rev: 3 })
   assert.deepEqual(await commands.addPolicy({ text: '只靠提示' }), { ok: true, policyId: 'POL3', rev: 4 })
   assert.deepEqual((await store.snapshot()).plans.get('P1')?.policies, [
-    { policyId: 'POL1', text: '合并前跑 check', enforcedBy: null, createdAt: at(1), check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' } },
+    { policyId: 'POL1', text: '合并前跑 check', enforcedBy: null, createdAt: at(1), check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check:repo-rules' } },
     { policyId: 'POL2', text: '不碰 schema', enforcedBy: null, createdAt: at(1), check: { kind: 'forbid_path', paths: ['src/store/schema.ts'] } },
     { policyId: 'POL3', text: '只靠提示', enforcedBy: null, createdAt: at(1) },
   ])

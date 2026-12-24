@@ -22,7 +22,7 @@ const call = (min, command, writtenPaths = [], exitCode = 0) =>
 
 const PA = { policyId: 'pa', text: 'schema 归后端主题', enforcedBy: null, createdAt: at(0), check: { kind: 'forbid_path', paths: ['src/store/'] } }
 const PB = { policyId: 'pb', text: '不许强推', enforcedBy: null, createdAt: at(0), check: { kind: 'forbid_command', pattern: 'git push --force' } }
-const PC = { policyId: 'pc', text: '合并前跑 npm run check', enforcedBy: null, createdAt: at(0), check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' } }
+const PC = { policyId: 'pc', text: '合并前跑 npm run check:repo-rules', enforcedBy: null, createdAt: at(0), check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check:repo-rules' } }
 const PD = { policyId: 'pd', text: '只靠提示词', enforcedBy: null, createdAt: at(0) }
 
 const PLANS = [
@@ -37,10 +37,10 @@ const ASSIGNMENTS = [
 ]
 const S1_CALLS = [
   call(5, null, ['src/store/early.ts']),
-  call(11, 'npm run check', [], 1),
+  call(11, 'npm run check:repo-rules', [], 1),
   call(12, 'gh pr merge 3'),
   call(13, null, ['src/a.ts', 'src/store/schema.ts']),
-  call(14, 'npm run check'),
+  call(14, 'npm run check:repo-rules'),
   call(15, 'gh pr merge 4'),
   call(16, 'git push --force origin x'),
 ]
@@ -58,7 +58,7 @@ test('policyViolations：三种检查；派发前的调用、已释放的、已�
   assert.deepEqual(policyViolations({ plans: PLANS, tasks: TASKS, assignments: ASSIGNMENTS, toolCalls: TOOL_CALLS }), [
     v('pa', 13, '写了 src/store/schema.ts'),
     v('pb', 16, '命令含「git push --force」'),
-    v('pc', 12, '「gh pr merge」之前没有成功的「npm run check」'),
+    v('pc', 12, '「gh pr merge」之前没有成功的「npm run check:repo-rules」'),
   ])
 })
 
@@ -87,7 +87,7 @@ test('createPolicyChecker：写 policy_violation 信号并提醒会话；同一�
     [
       ['steer', '【规则提醒】schema 归后端主题：写了 src/store/schema.ts'],
       ['steer', '【规则提醒】不许强推：命令含「git push --force」'],
-      ['steer', '【规则提醒】合并前跑 npm run check：「gh pr merge」之前没有成功的「npm run check」'],
+      ['steer', '【规则提醒】合并前跑 npm run check:repo-rules：「gh pr merge」之前没有成功的「npm run check:repo-rules」'],
     ],
  )
 })

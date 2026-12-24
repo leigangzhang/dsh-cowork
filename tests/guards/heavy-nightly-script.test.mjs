@@ -67,9 +67,9 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
     writeFileSync(join(gates, 'run-1.json'), JSON.stringify({
       mode: 'nightly',
       gates: [
-        { id: 'typescript-check', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
-        { id: 'unit-coverage', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
-        { id: 'visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
+        { id: 'check-typescript', state: 'passed', durationMs: 500, command: { exitCode: 0 } },
+        { id: 'test-unit', state: 'passed', durationMs: 2500, command: { exitCode: 0 } },
+        { id: 'test-visual', state: 'passed', durationMs: 4000, command: { exitCode: 0 } },
         {
           id: 'host-smoke-floor',
           state: 'reused',
@@ -108,11 +108,11 @@ test('writeNightlySummary renders one unified summary with the gate ledger detai
     assert.match(document, /^- head: aaaaaaaa$/m)
     assert.match(document, /^- run: 4242$/m)
     assert.match(document, /^\| Prepare visual baselines \| success \|/m)
-    assert.match(document, /^\| Run nightly lane \| failure \|/m)
-    assert.doesNotMatch(document, /^\| Run unit lane \|/mu)
+    assert.match(document, /^\| Run nightly mode \| failure \|/m)
+    assert.doesNotMatch(document, /^\| Run unit mode \|/mu)
     assert.match(document, /<details><summary>Gates \(5\)<\/summary>/u)
-    assert.match(document, /\| unit-coverage \| passed \| 2\.5s \| exit 0 \|/u)
-    assert.match(document, /\| visual \| passed \| 4\.0s \| exit 0 \|/u)
+    assert.match(document, /\| test-unit \| passed \| 2\.5s \| exit 0 \|/u)
+    assert.match(document, /\| test-visual \| passed \| 4\.0s \| exit 0 \|/u)
     assert.match(document, /\| host-smoke-floor \| reused \| 0ms \| floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke \|/u)
     assert.match(document, /\| host-smoke \| failed \| 1\.5s \| exit 1 \|/u)
     assert.match(document, /^### Artifacts$/m)

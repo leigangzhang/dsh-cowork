@@ -3,7 +3,7 @@
  * dsh-cowork UI style guard.
  *
  * Turns the rules owned by `.agents/skills/client-ui-write/references/styling.md` into a check that runs inside
- * `npm run check`. It reads the
+ * `npm run check:repo-rules`. It reads the
  * CSS template literals in `src/client/**` as text (no browser, no renderer), so
  * a violation is reported at `file:line` with a rule id, the offending
  * declaration, and the fix.
@@ -812,7 +812,7 @@ export function readBaseline(root) {
 }
 
 /**
- * The guard entry point used by `npm run check`.
+ * The guard entry point used by `npm run check:repo-rules`.
  *
  * @param {string} root Repository root.
  * @returns {{problems: string[], report: object, baseline: object|null}}

@@ -22,12 +22,12 @@ import { evaluateTranscriptClaims, transcriptClaimRegistry } from '../acceptance
 /**
  * The transcript lane's structure guard.
  *
- * `npm run transcripts:check` owns the real-host comparison; this file proves
+ * `npm run check:transcripts` owns the real-host comparison; this file proves
  * the committed text and hash snapshots are well-formed, cite a decision record
  * that names the invariants they serve, cover exactly the presets the suite
  * registry can evaluate, and that the pure normalization, text-drift, diff,
  * size-cap, record-guard, and claim functions detect synthetic changes.
- * `npm run check` runs the snapshot half through tools/check-invariants.mjs.
+ * `npm run check:repo-rules` runs the snapshot half through tools/check-invariants.mjs.
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -203,7 +203,7 @@ test('a text snapshot with a broken section header is rejected', () => {
   assert.ok(transcriptTextContentProblems('cowork-master', broken, SNAPSHOT.presets['cowork-master']).length > 0)
 })
 
-test('transcripts:record refuses a missing or unbound decision and writes nothing', () => {
+test('evidence:transcripts-record refuses a missing or unbound decision and writes nothing', () => {
   const watched = [...TEXT_PATHS, 'tests/acceptance/transcripts/snapshots.json']
   const before = watched.map(read)
   const runRecord = (...args) => spawnSync(

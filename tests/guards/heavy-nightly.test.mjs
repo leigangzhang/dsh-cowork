@@ -11,7 +11,7 @@ import { failedSteps, heavyNightlyStepLabels, issueBody, ledgerGates, reportDeci
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')
 const KEY_STEP_IDS = ['checkout', 'runner_vars', 'node_version', 'npm_cache', 'install', 'chromium', 'visual_baselines', 'git_defaults', 'heavy']
-const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/u
+const STEP_PREFIX = /^(?:Checkout |Prepare |Set up |Install |Download |Run .+ mode$|Upload |Require )/u
 
 /** The lines of the heavy-nightly job block. */
 function jobBlock(source) {
@@ -159,7 +159,7 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
     assert.match(stepBlock(job, 'Prepare npm cache'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-npm-cache/)
     assert.match(stepBlock(job, 'Prepare visual baselines'), /run: node scripts\/ci\/heavy-visual-baselines\.mjs/)
     assert.match(stepBlock(job, 'Prepare git defaults'), /run: node scripts\/ci\/heavy-nightly\.mjs configure-git/)
-    const lane = stepBlock(job, 'Run nightly lane')
+    const lane = stepBlock(job, 'Run nightly mode')
     assert.match(lane, /^        id: heavy$/m)
     assert.match(lane, /^        continue-on-error: true$/m)
     assert.match(lane, /DSH_HOST_SMOKE_STRICT: "1"/)
@@ -182,32 +182,32 @@ test('heavy nightly moves runner setup and lanes into scripts and keeps YAML to 
   )
 })
 
-test('heavy nightly has no separate unit step because the nightly aggregate runs unit-coverage', () => {
+test('heavy nightly has no separate unit step because the nightly aggregate runs test-unit', () => {
   function assertNoSeparateUnitStep(source) {
     const job = jobBlock(source)
-    assert.equal(stepBlock(job, 'Run unit lane'), '', 'the workflow must not keep a separate Run unit lane step')
-    assert.doesNotMatch(job, /^      - name: Run unit lane$/mu, 'the workflow must not keep a separate Run unit lane step')
-    assert.doesNotMatch(job, /npm run test:coverage\b/u, 'unit coverage runs through the unit-coverage gate inside Run nightly lane')
+    assert.equal(stepBlock(job, 'Run unit mode'), '', 'the workflow must not keep a separate Run unit mode step')
+    assert.doesNotMatch(job, /^      - name: Run unit mode$/mu, 'the workflow must not keep a separate Run unit mode step')
+    assert.doesNotMatch(job, /npm run test:unit\b/u, 'unit coverage runs through the test-unit gate inside Run nightly mode')
     assert.equal(Object.hasOwn(heavyNightlyStepLabels(), 'unit_coverage'), false, 'the step label list omits the removed unit step')
-    assert.equal(Object.values(heavyNightlyStepLabels()).includes('Run unit lane'), false, 'the summary and issue labels omit Run unit lane')
+    assert.equal(Object.values(heavyNightlyStepLabels()).includes('Run unit mode'), false, 'the summary and issue labels omit Run unit mode')
   }
   assertNoSeparateUnitStep(workflow)
   const withUnitStep = workflow.replace(
-    '      - name: Run nightly lane\n',
+    '      - name: Run nightly mode\n',
     [
-      '      - name: Run unit lane',
+      '      - name: Run unit mode',
       '        id: unit_coverage',
       '        env:',
       '          DSH_JOB_SUMMARY_EXTERNAL: "1"',
-      '        run: npm run test:coverage -- --summary',
+      '        run: npm run test:unit -- --summary',
       '',
-      '      - name: Run nightly lane',
+      '      - name: Run nightly mode',
       '',
     ].join('\n'),
   )
   assert.throws(
     () => assertNoSeparateUnitStep(withUnitStep),
-    /Run unit lane|test:coverage/u,
+    /Run unit mode|test:unit/u,
     're-adding a separate unit step must turn the guard red',
   )
 })
@@ -220,10 +220,10 @@ test('heavy nightly prepares visual baselines after Chromium and before the nigh
     assert.match(step, /^        id: visual_baselines$/m)
     assert.match(step, /^        run: node scripts\/ci\/heavy-visual-baselines\.mjs$/m)
     assert.doesNotMatch(step, /^        if:/m, 'Prepare visual baselines must use the default success path')
-    const names = ['Install Chromium', 'Prepare visual baselines', 'Run nightly lane']
+    const names = ['Install Chromium', 'Prepare visual baselines', 'Run nightly mode']
     const positions = names.map((name) => job.indexOf(`      - name: ${name}`))
     assert.ok(positions.every((position) => position >= 0), 'the baseline step must sit between Chromium and the nightly lane')
-    assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]), 'visual baselines must be prepared before Run nightly lane')
+    assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]), 'visual baselines must be prepared before Run nightly mode')
   }
   assertVisualBaselines(workflow)
   const step = stepBlock(workflow, 'Prepare visual baselines')
@@ -253,7 +253,7 @@ test('heavy nightly prepares visual baselines after Chromium and before the nigh
   )
   assert.throws(
     () => assertVisualBaselines(moved),
-    /before Run nightly lane/u,
+    /before Run nightly mode/u,
     'moving the baseline step after the nightly lane must turn the guard red',
   )
 })
@@ -358,7 +358,7 @@ test('heavy nightly step labels come from the workflow YAML and match the helper
   const expected = Object.fromEntries(entries.map((entry) => [entry.id, entry.name]))
   assert.deepEqual(heavyNightlyStepLabels(), expected)
   assert.throws(() => {
-    const mutated = { ...expected, heavy: 'Run nightly lane (stale)' }
+    const mutated = { ...expected, heavy: 'Run nightly mode (stale)' }
     assert.deepEqual(mutated, heavyNightlyStepLabels())
   }, 'a stale hand-written label must turn the step-list guard red')
 })
@@ -368,7 +368,7 @@ test('the nightly issue decision names every failed step, including non-aggregat
   const failures = failedSteps(steps)
   assert.deepEqual(failures.map((failure) => [failure.label, failure.outcome]), [
     ['Install dependencies', 'failure'],
-    ['Run nightly lane', 'failure'],
+    ['Run nightly mode', 'failure'],
   ])
   assert.equal(reportDecision({ steps }).red, true)
   assert.equal(reportDecision({ steps: JSON.parse(stepOutcomes()) }).red, false)
@@ -381,7 +381,7 @@ test('the nightly issue decision names every failed step, including non-aggregat
   })
   assert.match(body, /^## heavy-nightly failed on main$/m)
   assert.match(body, /^\*\*Result:\*\* ❌ failed — 2 step\(s\) failed, 0 gate\(s\) failed$/m)
-  assert.match(body, /^### Failed steps\n- Install dependencies \(failure\)\n- Run nightly lane \(failure\)$/m)
+  assert.match(body, /^### Failed steps\n- Install dependencies \(failure\)\n- Run nightly mode \(failure\)$/m)
   assert.match(body, /^### Gates$/m)
   assert.equal(failedSteps({ checkout: { outcome: 'skipped' } }).length, 0, 'skipped steps are not failures')
 })
@@ -403,7 +403,7 @@ test('the nightly issue body names a reused floor gate and its reason', () => {
     workflow: 'heavy-nightly',
     headSha: 'aabbccddeeff',
     runUrl: 'https://github.com/owner/repo/actions/runs/1',
-    failures: [{ label: 'Run nightly lane', outcome: 'failure' }],
+    failures: [{ label: 'Run nightly mode', outcome: 'failure' }],
     gates: ledgerGates(ledger),
   })
   assert.match(body, /^### Reused \/ skipped by design\n- host-smoke-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke$/m)
@@ -411,7 +411,7 @@ test('the nightly issue body names a reused floor gate and its reason', () => {
     workflow: 'heavy-nightly',
     headSha: 'aabbccddeeff',
     runUrl: 'https://github.com/owner/repo/actions/runs/1',
-    failures: [{ label: 'Run nightly lane', outcome: 'failure' }],
+    failures: [{ label: 'Run nightly mode', outcome: 'failure' }],
     gates: ledgerGates({ mode: 'nightly', gates: [{ id: 'host-smoke-floor', state: 'passed' }] }),
   })
   assert.doesNotMatch(passedFloor, /host-smoke-floor/u, 'a passed floor gate must not render as skipped')
@@ -469,7 +469,7 @@ test('the nightly issue reporter writes a diagnostic body for a missing or unpar
       assert.match(calls, /\*\*Result:\*\* ❌ failed — 0 step\(s\) failed, 0 gate\(s\) failed/u, `${label} Result must be failed`)
       assert.match(calls, /\*\*Failure class:\*\* gate fault/u, `${label} must classify a missing ledger as gate fault`)
       assert.match(calls, expected, `${label} must name what is missing`)
-      assert.match(calls, /Step results: Checkout main=success; .*Run nightly lane=success/u, `${label} must list step outcomes`)
+      assert.match(calls, /Step results: Checkout main=success; .*Run nightly mode=success/u, `${label} must list step outcomes`)
       assert.match(calls, /### Reproduce/u, `${label} must keep the shared template`)
     }
   } finally {
@@ -644,7 +644,7 @@ test('a failed nightly creates the heavy-nightly issue when none is open', async
     assert.match(calls, /--label heavy-nightly/)
     assert.match(calls, /\| aabbccddeeff \| https:\/\/github\.com\/owner\/repo\/actions\/runs\/1 \|/u)
     assert.match(calls, /\*\*Result:\*\* ❌ failed — 1 step\(s\) failed, 0 gate\(s\) failed/u)
-    assert.match(calls, /Run nightly lane \(failure\)/)
+    assert.match(calls, /Run nightly mode \(failure\)/)
     assert.doesNotMatch(calls, /issue comment/)
   } finally {
     await fixture.cleanup()
@@ -767,7 +767,7 @@ test('a passing ledger verdict with an allowFailure failure stays green', async 
   await writeFile(join(workspace, '.dsh-cowork', 'gates', 'run.json'), JSON.stringify({
     mode: 'nightly',
     summary: { verdict: 'passed' },
-    gates: [{ id: 'e2e-bash', state: 'failed', exitCode: 1, command: { exitCode: 1 }, skipReason: '' }],
+    gates: [{ id: 'test-e2e-bash', state: 'failed', exitCode: 1, command: { exitCode: 1 }, skipReason: '' }],
   }))
   try {
     const result = runStep(workflow, 'Prepare nightly issue', fixture, {

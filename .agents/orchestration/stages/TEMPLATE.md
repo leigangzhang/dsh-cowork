@@ -30,9 +30,9 @@
 
 ### 完成检查
 
-每条检查写成「命令 → 期望结果」，或写成可由只读命令核对的事实。命令必须是仓库里现在就能跑的命令，例如 `npm run check`、`npm run gates -- pr --base origin/main`、`node scripts/dev/heavy-lock.mjs -- <命令>`、`npm run review:marker -- --base origin/main --verdict <pass|needs_revision|reject> --model <模型>`。门禁 id 和工作流名从 `tools/gates/graph.mjs` 与 `.github/workflows/` 取；计划中的检查不写成已存在。
+每条检查写成「命令 → 期望结果」，或写成可由只读命令核对的事实。命令必须是仓库里现在就能跑的命令，例如 `npm run check:repo-rules`、`npm run gates -- pr --base origin/main`、`node scripts/dev/heavy-lock.mjs -- <命令>`、`npm run dev:review-marker -- --base origin/main --verdict <pass|needs_revision|reject> --model <模型>`。门禁 id 和工作流名从 `tools/gates/graph.mjs` 与 `.github/workflows/` 取；计划中的检查不写成已存在。
 
-- 首次推送前本地跑 `npm run fallow:audit -- --base <base>`（先跑定向覆盖率），complexity introduced 和 worsened 都为 0。
+- 首次推送前本地跑 `npm run dev:fallow-audit -- --base <base>`（先跑定向覆盖率），complexity introduced 和 worsened 都为 0。
 - 本地检查、PR 状态、CI 的 `pr-gate`、独立评审 marker 各自一条。
 - 没跑成的检查写明哪条、为什么，不能写成通过。
 - 需要用户决定的事单独列出，不混进完成检查。
@@ -91,13 +91,13 @@
 ## 预先授权的动作
 
 - 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
-- 允许：运行 `npm run check`、`npm run gates -- pr --base <verified-base>`、`npm run review:marker ...`。
+- 允许：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
 - 不授权：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
 - 仓库外写入：`<无 | 在 PR 之后运行 node scripts/orchestration/apply-profile.mjs --check 与安装>`。
 
 ## 完成检查
 
-- `npm run check` → exit 0。
+- `npm run check:repo-rules` → exit 0。
 - `npm run gates -- pr --base <verified-base>` → exit 0；不能跑的项写明原因。
 - PR `<n>` 已开，`pr-gate` 在 head `<sha>` 上为绿。
 - 独立评审的 `pass` marker 在 head `<sha>` 上。

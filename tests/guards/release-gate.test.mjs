@@ -48,18 +48,18 @@ test('the release workflow runs the release aggregate after precheck and before 
   assert.ok(precheck >= 0, 'missing release precheck')
   assert.ok(gates > precheck, 'gates release must follow the precheck')
   assert.ok(publish > gates, 'gates release must run before npm publish')
-  assert.deepEqual([...MODES.release], ['build', 'verify', 'release-verify', 'release-pack-check'])
+  assert.deepEqual([...MODES.release], ['build', 'evidence-verify', 'release-verify', 'release-pack-check'])
 })
 
 test('the PR gate runs the static and heavy aggregates from the graph', () => {
   const ci = read('.github/workflows/ci.yml')
   assert.match(ci, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/u)
-  assert.ok(MODES.static.includes('invariant-delta-check'), 'the static aggregate keeps the catalog delta')
+  assert.ok(MODES.static.includes('check-invariant-delta'), 'the static aggregate keeps the catalog delta')
   assert.match(ci, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/u)
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...MODES.heavy])
   const scripts = JSON.parse(read('package.json')).scripts
-  assert.equal(scripts['verify:release'], 'node scripts/evidence/release-gate.mjs')
-  assert.equal(scripts['invariant-delta'], 'node scripts/ci/invariant-delta.mjs')
+  assert.equal(scripts['release:verify'], 'node scripts/evidence/release-gate.mjs')
+  assert.equal(scripts['check:invariant-delta'], 'node scripts/ci/invariant-delta.mjs')
 })
 
 test('the blocking release lanes are exactly the graph release lanes', () => {

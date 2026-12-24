@@ -5,7 +5,7 @@
  *
  * `tools/mutation-baseline.json` is committed data; a run never writes it, and
  * only `--floors-from <ledger> --write` (`floorsFromLedger`) proposes floors.
- * Three separate verdicts read it: `npm run check` runs the static half
+ * Three separate verdicts read it: `npm run check:repo-rules` runs the static half
  * (`baselineProblems`), a changed-line run compares it with its base ref
  * (`ratchetProblems`), and one run's per-file results are judged by
  * `mutationGateProblems`. [tests/mutation.md](../../../tests/mutation.md) owns
@@ -104,7 +104,7 @@ function sameScore(left, right) {
 }
 
 /**
- * The static baseline problems `npm run check` reports.
+ * The static baseline problems `npm run check:repo-rules` reports.
  *
  * @param {{path: string, root: string, baseline?: object, fileExists?: (rel: string) => boolean}} options Baseline query.
  * @returns {string[]} One message per violation.

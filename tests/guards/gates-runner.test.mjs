@@ -201,7 +201,7 @@ test('runs gates in declaration order and writes the documented ledger', async (
   assert.ok(result.ledgerPath.includes(join('.dsh-cowork', 'gates')))
 })
 
-test('the ledger identity matches npm run gate-artifact for the same base', async () => {
+test('the ledger identity matches npm run dev:gate-artifact for the same base', async () => {
   const ledgerDir = await mkdtemp(join(tmpdir(), 'gates-identity-'))
   const graph = graphOf([gate('identity')], { quick: ['identity'] })
   const result = await run(graph, 'quick', { ledgerDir })
@@ -699,13 +699,13 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
   await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
   const lanes = {
-    'unit-coverage': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
-    e2e: {},
-    browser: {},
-    live: {},
-    negative: {},
-    reproduction: {},
-    transcripts: {},
+    'test-unit': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
+    'e2e': {},
+    'test-browser': {},
+    'test-e2e-live': {},
+    'test-negative-controls': {},
+    'test-reproductions': {},
+    'check-transcripts': {},
   }
   for (const [gateId, results] of Object.entries(lanes)) {
     writeLaneResult({
@@ -731,18 +731,18 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
 function prepareGraph() {
   return graphOf([
     gate('build'),
-    gate('unit-coverage'),
-    gate('budget'),
-    gate('release-build', { needs: ['build', 'unit-coverage', 'budget'] }),
-    gate('compose', { needs: ['release-build'], prepare: 'record-lanes' }),
-  ], { record: ['build', 'unit-coverage', 'budget', 'release-build', 'compose'] })
+    gate('test-unit'),
+    gate('test-budget'),
+    gate('release-build', { needs: ['build', 'test-unit', 'test-budget'] }),
+    gate('evidence-compose', { needs: ['release-build'], prepare: 'record-lanes' }),
+  ], { record: ['build', 'test-unit', 'test-budget', 'release-build', 'evidence-compose'] })
 }
 
 test('record mode prepares the compose lanes from the finished run', async () => {
   const cwd = await prepareFixture('prepare')
   const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
   assert.equal(result.exitCode, 0)
-  assert.equal(result.ledger.gates.find((entry) => entry.id === 'compose').state, 'passed')
+  assert.equal(result.ledger.gates.find((entry) => entry.id === 'evidence-compose').state, 'passed')
   for (const gateId of ['build', 'unit', 'budget']) {
     assert.ok(existsSync(join(cwd, '.dsh-cowork/lanes', PREPARE_RUN, `${gateId}.json`)), `${gateId} lane was not derived`)
   }
@@ -754,7 +754,7 @@ test('a failed preparation fails the compose gate with its reason', async () => 
   const cwd = await prepareFixture('prepare-broken', { budgetReport: false })
   const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
   assert.equal(result.exitCode, 1)
-  const compose = result.ledger.gates.find((entry) => entry.id === 'compose')
+  const compose = result.ledger.gates.find((entry) => entry.id === 'evidence-compose')
   assert.equal(compose.state, 'failed')
   assert.match(compose.skipReason, /prepare record-lanes: .*cannot read the budget report/u)
   await rm(cwd, { recursive: true, force: true })
@@ -767,9 +767,9 @@ test('the job summary renders the unified static format with invariant counts', 
     identity: { baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) },
     summary: { verdict: 'passed', totalMs: 2500 },
     gates: [
-      { id: 'repo-rules-check', state: 'passed', durationMs: 1234, command: { exitCode: 0 }, reusedFrom: null },
-      { id: 'typescript-check', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
-      { id: 'invariant-delta-check', state: 'skipped', durationMs: null, skipReason: 'needs build failed', reusedFrom: null },
+      { id: 'check-repo-rules', state: 'passed', durationMs: 1234, command: { exitCode: 0 }, reusedFrom: null },
+      { id: 'check-typescript', state: 'reused', durationMs: 0, reusedFrom: { runId: 'prior', headSha: 'a'.repeat(40) } },
+      { id: 'check-invariant-delta', state: 'skipped', durationMs: null, skipReason: 'needs build failed', reusedFrom: null },
     ],
   }, {
     invariantDelta: { affected: [{ id: 'INV-A-1' }], reportOnly: [{ id: 'INV-B-1' }, { id: 'INV-C-1' }] },
@@ -781,9 +781,9 @@ test('the job summary renders the unified static format with invariant counts', 
   assert.match(table, /^- event: pull_request$/mu)
   assert.match(table, /^### Results$/mu)
   assert.match(table, /^\| check \| result \| time \| reason \|$/mu)
-  assert.match(table, /^\| repo-rules-check \| passed \| 1\.2s \| exit 0 \|$/mu)
-  assert.match(table, /^\| typescript-check \| reused \| 0ms \| reused from prior at aaaaaaaa \|$/mu)
-  assert.match(table, /^\| invariant-delta-check \| skipped \| - \| needs build failed \|$/mu)
+  assert.match(table, /^\| check-repo-rules \| passed \| 1\.2s \| exit 0 \|$/mu)
+  assert.match(table, /^\| check-typescript \| reused \| 0ms \| reused from prior at aaaaaaaa \|$/mu)
+  assert.match(table, /^\| check-invariant-delta \| skipped \| - \| needs build failed \|$/mu)
   assert.match(table, /^\| invariant-delta affected \| 1 \|/mu)
   assert.match(table, /^\| invariant-delta unchanged red \| 2 \|/mu)
   assert.match(table, /^### Artifacts$/mu)
@@ -1054,7 +1054,7 @@ test('unit mode aggregates summary fragments once, and external ownership writes
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 mkdirSync(process.env.DSH_SUMMARY_DIR, { recursive: true })
-writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'unit-coverage.json'), JSON.stringify({
+writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'test-unit.json'), JSON.stringify({
   job: 'unit',
   unit: {
     ok: true,
@@ -1068,7 +1068,7 @@ writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'unit-coverage.json'), JSON.stri
   },
 }))
 `)
-  const graph = graphOf([gate('unit-coverage', { args: [fragmentScript] })], { unit: ['unit-coverage'] })
+  const graph = graphOf([gate('test-unit', { args: [fragmentScript] })], { unit: ['test-unit'] })
   const dir = await mkdtemp(join(tmpdir(), 'gates-unit-summary-'))
   try {
     const summaryPath = join(dir, 'owned.md')
@@ -1076,8 +1076,8 @@ writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'unit-coverage.json'), JSON.stri
     assert.equal(owned.exitCode, 0)
     const summary = await readFile(summaryPath, 'utf8')
     assert.equal((summary.match(/^## Run unit tests with coverage$/gmu) ?? []).length, 1)
-    assert.match(summary, /^- `unit-coverage`$/mu)
-    assert.match(summary, /^\| unit-coverage \| passed \|/mu)
+    assert.match(summary, /^- `test-unit`$/mu)
+    assert.match(summary, /^\| test-unit \| passed \|/mu)
 
     const externalPath = join(dir, 'external.md')
     const external = await run(graph, 'unit', {

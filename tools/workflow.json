@@ -7,7 +7,7 @@
         "AGENTS.md"
       ],
       "evidence": [
-        "npm run check"
+        "npm run check:repo-rules"
       ],
       "why": "Always-loaded rules are a budget; they must stay short and every rule must link the file that owns the detail."
     },
@@ -18,7 +18,7 @@
         "docs/**/*.md"
       ],
       "evidence": [
-        "npm run check",
+        "npm run check:repo-rules",
         "read the changed section as its reader: does it still state current behaviour, and does its scope still match PLAN.md?"
       ],
       "why": "The plan is the single source of product scope and architecture; documentation edits are behaviour changes for the next agent."
@@ -29,7 +29,7 @@
         ".agents/notes/*.md"
       ],
       "evidence": [
-        "npm run check",
+        "npm run check:repo-rules",
         "read Alternatives considered yourself; a gate cannot judge it"
       ],
       "why": "A decision without what it rejected invites re-litigation."
@@ -40,8 +40,8 @@
         ".agents/skills/**/*"
       ],
       "evidence": [
-        "npm run check",
-        "npm run check:self-test",
+        "npm run check:repo-rules",
+        "npm run check:rules-self-test",
         "read the skill description as the loader: does it name when the skill applies, not what it contains?"
       ],
       "why": "A skill is loaded by its description and carries the writing procedure. Without its four sections, trigger-shaped description, and resolvable links, the procedure is an article nobody can reach or trust."
@@ -73,8 +73,8 @@
         "tools/fallow-dupes-baseline.json"
       ],
       "evidence": [
-        "gates:pr/code-health",
-        "npm run fallow:health",
+        "gates:pr/check-code-health",
+        "npm run dev:fallow-health",
         "read the changed function against the ceilings in src/AGENTS.md; the local lane reports and the hosted code-health job blocks"
       ],
       "why": "Complexity had no local execution point: the hosted code-health job blocked a PR, but `npm run gates -- pr` never ran the same analysis, so the thresholds stayed invisible while developing. The graph lane reports the two attribution counters and cannot fail a local aggregate; the CI job stays the blocker on the same counters."
@@ -122,7 +122,7 @@
       "evidence": [
         "gates:pr",
         "gates:heavy/coverage-gaps",
-        "gates:heavy/visual"
+        "gates:heavy/test-visual"
       ],
       "why": "The installed client bundle and the real host sidebar are the only honest place to execute React TSX and panel interactions. The standalone lane is diagnostic; the layered command binds both lanes to one artifact and applies the reviewed per-file floors in tools/coverage-browser-floors.json, so a missing lane, a page error, a missing host or Chromium, or a file below its floor is red before delivery."
     },
@@ -150,7 +150,7 @@
         "README.md"
       ],
       "evidence": [
-        "npm run check",
+        "npm run check:repo-rules",
         "read the changed document as its reader: does its kind, budget, and publication class still match its content?"
       ],
       "why": "A file existing is not a file shipping. Every Markdown file must be classified exactly once in tools/publish.json; documentation edits are behaviour changes for the next reader and the next agent."
@@ -186,7 +186,7 @@
       ],
       "evidence": [
         "gates:pr",
-        "npm run check:clean"
+        "npm run dev:clean-check"
       ],
       "why": "A guard is only real if a violation makes it red and it still runs without local runtime data; the workflow surface proves both. The UI style guard and the baseline it ratchets against live here for the same reason: a style rule that cannot go red is an article. The invariant contract rules are the same shape: tools/verify-invariants.mjs runs them, and the self-test proves a counterexample per rule."
     },
@@ -240,7 +240,7 @@
       "evidence": [
         "gates:pr"
       ],
-      "why": "Seam, property, and transcript checks are evidence only when their producer/consumer modules are real, their claims resolve to a static registry, and a snapshot change is accepted by a decision record. The snapshot half is structural in `npm run check`; the real-host half is `transcripts:check` in the heavy and release lanes."
+      "why": "Seam, property, and transcript checks are evidence only when their producer/consumer modules are real, their claims resolve to a static registry, and a snapshot change is accepted by a decision record. The snapshot half is structural in `npm run check:repo-rules`; the real-host half is `check:transcripts` in the heavy and release lanes."
     },
     {
       "name": "release-evidence",
@@ -266,8 +266,8 @@
       ],
       "evidence": [
         "gates:record",
-        "npm run verify:evidence",
-        "npm run verify:release"
+        "npm run evidence:verify",
+        "npm run release:verify"
       ],
       "why": "Every passing check needs a named evidence ID, an executed negative control, and a current release report; a passing check whose proof cannot fail, whose reproduction stopped reproducing, or whose report is stale must be red rather than assumed."
     },
@@ -286,7 +286,7 @@
         "tests/guards/mutation*.test.mjs"
       ],
       "evidence": [
-        "gates:pr/mutation",
+        "gates:pr/test-mutation",
         "read each surviving mutant and each equivalent registration's reason; the changed-line gate blocks on invariant-owner survivors and on a ratchet violation, and the nightly workflow's collect job blocks when the merged cold ledger falls below a file's floor; tests/mutation.md#门禁状态 owns the switch"
       ],
       "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate runs on every PR and is red when an invariant-owner file keeps a survivor on a changed line or the baseline violates the ratchet; the full-scope run is not an aggregate at all, because mutation-nightly.yml shards it across the two machines and enforces the floors from the merged ledger. Every equivalent registration is a reviewed exception with an exit condition."
@@ -418,7 +418,7 @@
         "## Tiers",
         "## Commands",
         "## Determinism",
-        "## Blocking and observational lanes",
+        "## Blocking and observational gates",
         "## Flake policy",
         "## Test gaps",
         "## Ratchets and exceptions",
@@ -434,7 +434,7 @@
         "docs/testing.md"
       ],
       "maxWords": 1850,
-      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings. 1,850 words fit the shared test-gap and ratchet rules, the darwin visual lane, and the unit-coverage/Istanbul and local-audit rules beside the tiers; the previous 1,760 was at its limit before the visual lane landed."
+      "why": "The testing policy is standing context on every test change, so it carries a ceiling. Lane rules that depend on their own data live in tests/<lane>.md under their own ceilings. 1,850 words fit the shared test-gap and ratchet rules, the darwin visual lane, and the test-unit/Istanbul and local-audit rules beside the tiers; the previous 1,760 was at its limit before the visual lane landed."
     },
     {
       "id": "test-lane-rules-budget",

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8')
-const STEP_PREFIX = /^      - name: (?:Checkout |Prepare |Set up |Install |Download |Run .+ lane$|Upload |Require )/m
+const STEP_PREFIX = /^      - name: (?:Checkout |Prepare |Set up |Install |Download |Run .+ mode$|Upload |Require )/m
 
 function jobsBlock(source) {
   const start = source.indexOf('\njobs:\n')
@@ -47,8 +47,8 @@ function assertHeavyJobEnv(source) {
   assert.doesNotMatch(heavy, /^    env:\n(?:      .*\n)*      HEAVY_COMMANDS_FILE:/m, 'HEAVY_COMMANDS_FILE must stay in step env')
   assert.doesNotMatch(heavy, /^    env:\n(?:      .*\n)*      HEAVY_GAP_REPORT:/m, 'HEAVY_GAP_REPORT must stay in step env')
   assert.match(stepBlock(heavy, 'Prepare runner'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
-  assert.match(stepBlock(heavy, 'Run heavy lane'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
-  assert.match(stepBlock(heavy, 'Run heavy lane'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
+  assert.match(stepBlock(heavy, 'Run heavy mode'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
+  assert.match(stepBlock(heavy, 'Run heavy mode'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
   assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
   assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
   assert.doesNotMatch(heavy, /\/Users\/ray\/Workspace\/dsh-cowork/)
@@ -121,7 +121,7 @@ test('heavy prepare, visual baselines, and unit reuse run through scripts/ci', (
     const reuse = stepBlock(heavy, 'Prepare unit coverage reuse')
     assert.match(reuse, /id: unit/)
     assert.match(reuse, /node scripts\/ci\/heavy-unit-coverage\.mjs --unit-dir "\$UNIT_DIR" --artifact "\$BEFORE_ARTIFACT" --github-output/)
-    assert.match(reuse, /UNIT_DIR: \$\{\{ runner\.temp \}\}\/unit-coverage/)
+    assert.match(reuse, /UNIT_DIR: \$\{\{ runner\.temp \}\}\/test-unit/)
     assert.match(reuse, /BEFORE_ARTIFACT: \$\{\{ runner\.temp \}\}\/heavy-artifact\.before\.json/)
   }
   assertHeavyScripts(workflow)
@@ -134,14 +134,14 @@ test('heavy prepare, visual baselines, and unit reuse run through scripts/ci', (
 test('heavy consumes the same-run unit artifact and falls back to the unit lane only on a reuse miss', () => {
   function assertUnitReuse(source) {
     const heavy = jobSection(source, 'heavy')
-    const download = stepBlock(heavy, 'Download unit-coverage')
+    const download = stepBlock(heavy, 'Download test-unit')
     assert.match(download, /uses: actions\/download-artifact@[0-9a-f]{40}/)
-    assert.match(download, /^          name: unit-coverage$/m)
-    assert.match(download, /^          path: \$\{\{ runner\.temp \}\}\/unit-coverage$/m)
-    const fallback = stepBlock(heavy, 'Run unit lane')
+    assert.match(download, /^          name: test-unit$/m)
+    assert.match(download, /^          path: \$\{\{ runner\.temp \}\}\/test-unit$/m)
+    const fallback = stepBlock(heavy, 'Run unit mode')
     assert.match(fallback, /^        if: steps\.unit\.outputs\.reuse == 'false'$/m)
     assert.match(fallback, /run: npm run gates -- unit --base "\$BASE_SHA"/)
-    const order = ['Download unit-coverage', 'Prepare unit coverage reuse', 'Run unit lane', 'Run heavy lane']
+    const order = ['Download test-unit', 'Prepare unit coverage reuse', 'Run unit mode', 'Run heavy mode']
       .map((name) => heavy.indexOf(`      - name: ${name}`))
     assert.ok(order.every((index) => index >= 0) && order.every((index, i) => i === 0 || index > order[i - 1]), 'unit coverage must be downloaded and validated before the lanes')
   }
@@ -152,21 +152,21 @@ test('heavy consumes the same-run unit artifact and falls back to the unit lane 
     'an unconditional unit fallback must turn the guard red',
   )
   assert.throws(
-    () => assertUnitReuse(workflow.replace('          name: unit-coverage\n          path: ${{ runner.temp }}/unit-coverage', '          name: ci-unit-coverage\n          path: ${{ runner.temp }}/unit-coverage')),
-    /unit-coverage/u,
+    () => assertUnitReuse(workflow.replace('          name: test-unit\n          path: ${{ runner.temp }}/test-unit', '          name: ci-unit-coverage\n          path: ${{ runner.temp }}/test-unit')),
+    /test-unit/u,
   )
 })
 
 test('heavy runs one aggregate and writes its result artifact without publishing status', () => {
   function assertHeavyAggregate(source) {
     const heavy = jobSection(source, 'heavy')
-    const lane = stepBlock(heavy, 'Run heavy lane')
+    const lane = stepBlock(heavy, 'Run heavy mode')
     assert.match(lane, /DSH_HOST_SMOKE_STRICT: "1"/)
     assert.match(lane, /DSH_E2E_STRICT: "1"/)
     assert.match(lane, /DSH_BROWSER_STRICT: "1"/)
     assert.match(lane, /DSH_COVERAGE_MERGE_ONLY: "1"/)
     assert.match(lane, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
-    assert.doesNotMatch(heavy, /npm run (?:typecheck|build|test:host-smoke|test:coverage:layered|coverage:gaps|test:e2e(?::bash)?|transcripts:check|invariant-delta)\b/u)
+    assert.doesNotMatch(heavy, /npm run (?:typecheck|build|test:host-smoke|coverage:layered|coverage:gaps|test:e2e(?::bash)?|check:transcripts|invariant-delta)\b/u)
 
     const publish = stepBlock(heavy, 'Prepare heavy result')
     assert.match(publish, /^        if: always\(\)$/m)
@@ -201,10 +201,10 @@ test('heavy step names keep the shared prefixes and the job uses only pinned art
       'Install dependencies',
       'Prepare visual baselines',
       'Prepare pre-run identity',
-      'Download unit-coverage',
+      'Download test-unit',
       'Prepare unit coverage reuse',
-      'Run unit lane',
-      'Run heavy lane',
+      'Run unit mode',
+      'Run heavy mode',
       'Prepare heavy result',
       'Upload heavy-result',
     ])

@@ -1,12 +1,12 @@
 # Tools index
 
-Files in `tools/` that are called, imported, or read as configuration by `npm run check`, the gate graph, the invariant contract, evidence scripts, or CI. A new tool is registered here with its purpose and caller; a library used only by tests counts as called, while test files and files with no caller are not registered. `index-coverage` verifies that referenced tools appear here and that every path written here exists.
+Files in `tools/` that are called, imported, or read as configuration by `npm run check:repo-rules`, the gate graph, the invariant contract, evidence scripts, or CI. A new tool is registered here with its purpose and caller; a library used only by tests counts as called, while test files and files with no caller are not registered. `index-coverage` verifies that referenced tools appear here and that every path written here exists.
 
 ## Conventions and gates
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [check-invariants.mjs](check-invariants.mjs) | Executable conventions runner: declared document checks plus project-specific gates. | `npm run check`, `npm run check:self-test`; run by [clean-check.mjs](../scripts/evidence/clean-check.mjs) |
+| [check-invariants.mjs](check-invariants.mjs) | Executable conventions runner: declared document checks plus project-specific gates. | `npm run check:repo-rules`, `npm run check:rules-self-test`; run by [clean-check.mjs](../scripts/evidence/clean-check.mjs) |
 | [doc-gate-engine.mjs](doc-gate-engine.mjs) | Config-driven document-check engine for declared workflow checks and budgets. | imported by [check-invariants.mjs](check-invariants.mjs) and gate/evidence scripts |
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era status words. | imported by [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | imported by [check-invariants.mjs](check-invariants.mjs) |
@@ -24,7 +24,7 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [verify-invariants.mjs](verify-invariants.mjs) | Executable verification-contract check and its self-test entry. | `npm run check`, `npm run check:self-test`; run by [clean-check.mjs](../scripts/evidence/clean-check.mjs) |
+| [verify-invariants.mjs](verify-invariants.mjs) | Executable verification-contract check and its self-test entry. | `npm run check:repo-rules`, `npm run check:rules-self-test`; run by [clean-check.mjs](../scripts/evidence/clean-check.mjs) |
 | [invariant-catalog.mjs](invariant-catalog.mjs) | Invariant, status, and record rules plus the verification-contract entry. | imported by [verify-invariants.mjs](verify-invariants.mjs) |
 | [invariant-checks.mjs](invariant-checks.mjs) | Evidence, check, and reproduction rules for the contract. | imported by [invariant-catalog.mjs](invariant-catalog.mjs) |
 | [invariant-journeys.mjs](invariant-journeys.mjs) | Environment, user-journey, and source-coverage rules. | imported by [invariant-catalog.mjs](invariant-catalog.mjs) |
@@ -50,7 +50,7 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 | [mutation-baseline.json](mutation-baseline.json) | Mutation per-file score floors and equivalent registrations. | read by mutation engine/baseline, [check-invariants.mjs](check-invariants.mjs), and [graph.mjs](gates/graph.mjs) |
 | [mutation-inputs.json](mutation-inputs.json) | Mutation input scope declarations. | read by mutation cache/project scripts |
 | [fallow-dupes-baseline.json](fallow-dupes-baseline.json) | Fallow duplicate baseline. | read by [fallow-audit.mjs](../scripts/ci/fallow-audit.mjs) and `ci.yml` code-health job |
-| [fallow-health-baseline.json](fallow-health-baseline.json) | Fallow health baseline. | read by `npm run fallow:health` and [graph.mjs](gates/graph.mjs) |
+| [fallow-health-baseline.json](fallow-health-baseline.json) | Fallow health baseline. | read by `npm run dev:fallow-health` and [graph.mjs](gates/graph.mjs) |
 | [export-baseline.json](export-baseline.json) | Reviewed test-only export allow-list. | read by [check-invariants.mjs](check-invariants.mjs) |
 | [ui-style-baseline.json](ui-style-baseline.json) | Reviewed UI-style baseline. | read by [check-ui-style.mjs](check-ui-style.mjs) |
 | [coverage-map.json](coverage-map.json) | Source file to exclusive test-owner map. | read by coverage scripts and [coverage-gaps.mjs](coverage-gaps.mjs) |
