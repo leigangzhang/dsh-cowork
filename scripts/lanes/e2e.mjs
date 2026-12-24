@@ -29,7 +29,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -41,7 +41,7 @@ import { scenarioCheckNames } from '../lib/checks.mjs'
 import { faultById } from '../lib/faults.mjs'
 import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { commandRecord, hashInputs, laneDirectory, resolveRunId, writeLaneResult } from '../lib/lane-result.mjs'
 import { createScenarioContext } from '../lib/context.mjs'
 import { fixtureFactoryFor, removeFixture } from '../lib/fixture.mjs'
 import { startScriptedModel } from '../lib/scripted-model.mjs'
@@ -848,6 +848,21 @@ function reportLiveBudget(budget) {
   console.log(`live budget: ${String(used.requests)}/${String(used.limit.maxRequests)} requests, ${String(used.tokens)}/${String(used.limit.maxTokens)} tokens`)
 }
 
+/** Write the request trace artifact for one live run, including failures. */
+function writeLiveBudgetTrace(budget) {
+  if (budget === null) return
+  const snapshot = budget.snapshot()
+  if (!Array.isArray(snapshot.trace)) return
+  const runId = resolveRunId()
+  const gateId = evidenceLaneId('live', 'latest')
+  const directory = laneDirectory(root, runId)
+  mkdirSync(directory, { recursive: true })
+  const path = join(directory, `${gateId}.trace.json`)
+  const temporary = `${path}.tmp-${String(process.pid)}`
+  writeFileSync(temporary, `${JSON.stringify({ formatVersion: 1, gateId, runId, requests: snapshot.trace }, null, 2)}\n`, 'utf8')
+  renameSync(temporary, path)
+}
+
 /** Boot the one host a run uses, with the provider patch the lane needs. */
 function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
   return startDshHost({
@@ -1334,6 +1349,8 @@ async function main() {
   } finally {
     uninstall()
     await stopE2eResources({ host, model, budget })
+    await new Promise((resolveTick) => setImmediate(resolveTick))
+    writeLiveBudgetTrace(budget)
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

@@ -275,6 +275,7 @@ export async function startLiveBudgetProxy(options = {}) {
     tokens: 0,
     exceeded: null,
     quotaMessage: null,
+    trace: [],
   }
   const controllers = new Set()
 
@@ -286,6 +287,10 @@ export async function startLiveBudgetProxy(options = {}) {
     tokensDetail: mergeCompletedTokens(state.completedTokens, state.currentTokens),
     exceeded: state.exceeded === null ? null : { ...state.exceeded },
     quotaMessage: state.quotaMessage,
+    trace: state.trace.map((entry) => ({
+      ...entry,
+      ...(Array.isArray(entry.overlapsWith) ? { overlapsWith: [...entry.overlapsWith] } : {}),
+    })),
   })
 
   const stop = (reason, message = null) => {
@@ -366,6 +371,41 @@ export async function startLiveBudgetProxy(options = {}) {
   return { origin, config, snapshot, assertWithin, close }
 }
 
+/** Monotonic milliseconds for one request trace row. */
+function traceNow() {
+  return performance.now()
+}
+
+/** Request path without the query string. */
+function tracePath(url) {
+  const raw = typeof url === 'string' ? url : ''
+  const query = raw.indexOf('?')
+  return query < 0 ? raw : raw.slice(0, query)
+}
+
+/** Only the model and stream flag from a request body; never the body itself. */
+function traceRequestFields(body) {
+  try {
+    const parsed = JSON.parse(Buffer.isBuffer(body) ? body.toString('utf8') : String(body ?? ''))
+    return {
+      model: typeof parsed?.model === 'string' ? parsed.model : null,
+      stream: typeof parsed?.stream === 'boolean' ? parsed.stream : null,
+    }
+  } catch {
+    return { model: null, stream: null }
+  }
+}
+
+/** One request trace row's visible summary, without bodies, headers, or credentials. */
+function traceSummary(entry) {
+  return `#${String(entry.seq)} ${String(entry.method)} ${String(entry.path)} model=${String(entry.model ?? 'unknown')} stream=${entry.stream === null ? 'unknown' : String(entry.stream)} started=${entry.startedMonoMs.toFixed(1)}ms active_at_entry=${String(entry.activeAtEntry)} saw_message_stop=${String(entry.sawMessageStop)}`
+}
+
+/** The two-request overlap summary attached to a concurrency rejection. */
+function overlapSummary(activeEntries, rejectedEntry) {
+  return `overlap: ${activeEntries.map(traceSummary).join(', ')} overlaps with ${traceSummary(rejectedEntry)}`
+}
+
 /** Why a new request must be rejected before forwarding, or null. */
 function requestRejection(state, config, exceed) {
   if (state.exceeded !== null) return state.exceeded.message
@@ -376,29 +416,53 @@ function requestRejection(state, config, exceed) {
 
 /** Handle one proxied model request with request/token/concurrency limits. */
 async function handleRequest(input) {
-  const { response, config, state, exceed } = input
+  const { request, response, config, state, exceed, body } = input
+  const trace = {
+    seq: state.requests + 1,
+    method: request.method ?? null,
+    path: tracePath(request.url),
+    ...traceRequestFields(body),
+    startedMonoMs: traceNow(),
+    endedMonoMs: null,
+    activeAtEntry: state.active,
+    sawMessageStop: false,
+    endReason: null,
+  }
+  state.trace.push(trace)
   state.requests += 1
   state.active += 1
   let released = false
   const release = () => {
     if (released) return
     released = true
+    if (trace.endedMonoMs === null) trace.endedMonoMs = traceNow()
     state.active -= 1
   }
   try {
     const rejected = requestRejection(state, config, exceed)
     if (rejected !== null) {
-      writeQuotaError(response, rejected)
+      const overlapping = state.trace.filter((entry) => entry.seq !== trace.seq && entry.endedMonoMs === null)
+      if (overlapping.length > 0) trace.overlapsWith = overlapping.map((entry) => entry.seq)
+      trace.endReason = `rejected:${String(state.exceeded?.reason ?? 'budget')}`
+      let message = rejected
+      if (state.exceeded?.reason === 'concurrency' && overlapping.length > 0 && state.exceeded.overlap === undefined) {
+        const summary = overlapSummary(overlapping, trace)
+        state.exceeded.overlap = { requests: [...overlapping.map((entry) => entry.seq), trace.seq], summary }
+        state.exceeded.message = `${state.exceeded.message}; ${summary}`
+        message = state.exceeded.message
+      }
+      writeQuotaError(response, message)
       return
     }
-    await forwardRequest({ ...input, release })
+    await forwardRequest({ ...input, release, trace })
   } finally {
+    if (trace.endReason === null) trace.endReason = 'error'
     release()
   }
 }
 
 /** Forward one accepted request to the provider proxy target. */
-async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed, stop, release }) {
+async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed, stop, release, trace }) {
   const controller = new AbortController()
   controllers.add(controller)
   state.currentTokens = emptyBudgetTokens()
@@ -411,39 +475,42 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
       redirect: 'error',
     })
     if (!upstream.ok) {
-      await forwardUpstreamError({ upstream, response, state, stop })
+      await forwardUpstreamError({ upstream, response, state, stop, trace })
       return
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/json'
     if (!contentType.includes('text/event-stream') || upstream.body === null) {
-      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url })
+      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url, trace })
       return
     }
-    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url, release })
+    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url, release, trace })
   } finally {
     controllers.delete(controller)
   }
 }
 
 /** Forward a provider error, rewriting balance/quota failures into the top-up message. */
-async function forwardUpstreamError({ upstream, response, state, stop }) {
+async function forwardUpstreamError({ upstream, response, state, stop, trace }) {
   const text = await upstream.text()
   const quota = providerQuotaMessage({ status: upstream.status, body: text })
   if (quota !== null) {
+    trace.endReason = 'quota'
     state.quotaMessage = quota
     stop('quota', quota)
     writeQuotaError(response, quota)
     return
   }
+  trace.endReason = 'upstream_error'
   response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' })
   response.end(text)
 }
 
 /** Forward a non-SSE success response only after metering the Messages usage payload. */
-async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl }) {
+async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl, trace }) {
   const text = await upstream.text()
   const usage = parseBufferedUsage(text)
   if (requiresMessagesUsage(requestUrl) && usage === null) {
+    trace.endReason = 'usage'
     const message = stop('usage', 'live provider returned HTTP 200 without parseable token usage; failing closed so an unmetered response cannot pass')
     writeErrorResponse(response, 502, 'invalid_usage', message)
     return
@@ -451,10 +518,12 @@ async function forwardBuffered({ upstream, response, state, contentType, config,
   if (usage !== null) state.currentTokens = usage
   recordCompletedTokens(state)
   if (state.tokens > config.maxTokens) {
+    trace.endReason = 'tokens'
     const message = exceed('tokens')
     writeQuotaError(response, message)
     return
   }
+  trace.endReason = 'buffered'
   response.writeHead(upstream.status, { 'content-type': contentType })
   response.end(text)
 }
@@ -486,7 +555,7 @@ function tokenTracker({ state, config, exceed, reader, response }) {
 }
 
 /** Forward an SSE response while counting provider-reported token usage. */
-async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl, release }) {
+async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl, release, trace }) {
   response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
   const reader = upstream.body.getReader()
   const decoder = new TextDecoder()
@@ -502,6 +571,7 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
     response.write(Buffer.from(value))
     pending += decoder.decode(value, { stream: true })
     pending = takeSseEvents(pending, (event) => {
+      if (event?.type === 'message_stop') trace.sawMessageStop = true
       if (messageStopSeen || tracker.isStopped()) return
       if (event?.type === 'message_start' && applyUsage(state.currentTokens, event.message?.usage)) usageSeen = true
       if (event?.type === 'message_delta' && applyUsage(state.currentTokens, event.usage)) usageSeen = true
@@ -509,11 +579,13 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
       if (tracker.isStopped() || event?.type !== 'message_stop') return
       messageStopSeen = true
       if (requiresMessagesUsage(requestUrl) && !usageSeen) {
+        trace.endReason = 'usage'
         const message = stop('usage', missingUsageMessage)
         response.destroy(new Error(message))
         void reader.cancel().catch(() => {})
         return
       }
+      trace.endReason = 'message_stop'
       if (!response.destroyed && !response.writableEnded) response.end()
       recordCompletedTokens(state)
       release()
@@ -522,12 +594,15 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
     tracker.check()
     if (messageStopSeen || tracker.isStopped()) break
   }
+  if (tracker.isStopped() && trace.endReason === null) trace.endReason = 'tokens'
   if (!messageStopSeen && !tracker.isStopped()) {
     if (requiresMessagesUsage(requestUrl) && !usageSeen) {
+      trace.endReason = 'usage'
       const message = stop('usage', missingUsageMessage)
       response.destroy(new Error(message))
       return
     }
+    trace.endReason = 'eof'
     if (!response.destroyed && !response.writableEnded) response.end()
     recordCompletedTokens(state)
   }

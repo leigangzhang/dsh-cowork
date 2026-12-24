@@ -464,3 +464,57 @@ test('completing an SSE stream releases the concurrency slot even while the upst
     await provider.close()
   }
 })
+
+test('the proxy trace records request summaries without bodies or headers and names the overlapping pair', async () => {
+  let markFirstStarted
+  let releaseFirst
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
+  const provider = await startFakeProvider(async (_request, response) => {
+    markFirstStarted()
+    await new Promise((resolve) => { releaseFirst = resolve })
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 } }))
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    const first = fetch(`${proxy.origin}/v1/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'secret-header-key' },
+      body: JSON.stringify({ model: 'deepseek-flash', stream: true, messages: [{ role: 'user', content: 'SECRET_PROMPT' }] }),
+    })
+    first.catch(() => {})
+    await firstStarted
+    const second = await fetch(`${proxy.origin}/v1/messages?trace=1`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'secret-header-key' },
+      body: JSON.stringify({ model: 'deepseek-pro', stream: false, messages: [{ role: 'user', content: 'SECRET_PROMPT' }] }),
+    })
+    assert.equal(second.status, 402)
+    assert.match((await second.json()).error.message, /hit the live budget: 2 requests \/ 0 tokens \(concurrency\)/u)
+    const snapshot = proxy.snapshot()
+    assert.deepEqual(snapshot.trace.map((entry) => ({
+      seq: entry.seq,
+      method: entry.method,
+      path: entry.path,
+      model: entry.model,
+      stream: entry.stream,
+      activeAtEntry: entry.activeAtEntry,
+    })), [
+      { seq: 1, method: 'POST', path: '/v1/messages', model: 'deepseek-flash', stream: true, activeAtEntry: 0 },
+      { seq: 2, method: 'POST', path: '/v1/messages', model: 'deepseek-pro', stream: false, activeAtEntry: 1 },
+    ])
+    assert.equal(snapshot.trace[1].endReason, 'rejected:concurrency')
+    assert.deepEqual(snapshot.trace[1].overlapsWith, [1])
+    assert.match(snapshot.exceeded.message, /overlap: #1 POST \/v1\/messages model=deepseek-flash stream=true/u)
+    assert.match(snapshot.exceeded.message, /overlaps with #2 POST \/v1\/messages model=deepseek-pro stream=false/u)
+    const serialized = JSON.stringify(snapshot)
+    assert.ok(!serialized.includes('SECRET_PROMPT'), 'the trace must never carry the request body')
+    assert.ok(!serialized.includes('secret-header-key'), 'the trace must never carry headers or keys')
+    assert.ok(!serialized.includes('trace=1'), 'the trace path must drop the query string')
+    releaseFirst()
+    assert.equal((await first).status, 200)
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
