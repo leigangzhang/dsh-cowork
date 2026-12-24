@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { runGates } from '../../tools/gates/runner.mjs'
 import {
   CLEANUP_KILL_GRACE_MS,
-  runGates,
   TIMEOUT_EXIT_FALLBACK_MS,
-} from '../../tools/gates/runner.mjs'
+} from '../../tools/gates/process.mjs'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
 
 /**
@@ -342,7 +342,7 @@ function assertTimeoutFallbackWiring(source) {
 }
 
 test('removing the timeout exit fallback turns the detached-grandchild regression red', () => {
-  const source = readFileSync(resolve(root, 'tools/gates/runner.mjs'), 'utf8')
+  const source = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
   assertTimeoutFallbackWiring(source)
   assert.throws(
     () => assertTimeoutFallbackWiring(source.replaceAll('destroyGateStreams(entry)', 'void entry')),
@@ -365,8 +365,8 @@ function assertFailFastGroupLivenessWiring(processSource, runnerSource) {
 }
 
 test('removing the process-group liveness probe or interrupted fallback turns the fail-fast guard red', () => {
-  const processSource = readFileSync(resolve(root, 'tools/gates/gate-process.mjs'), 'utf8')
-  const runnerSource = readFileSync(resolve(root, 'tools/gates/runner.mjs'), 'utf8')
+  const processSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
+  const runnerSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
   assertFailFastGroupLivenessWiring(processSource, runnerSource)
   assert.throws(
     () => assertFailFastGroupLivenessWiring(

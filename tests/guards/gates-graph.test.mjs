@@ -28,7 +28,8 @@ import {
   defaultFailFast,
 } from '../../tools/gates/modes.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
-import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS, validateGraph } from '../../tools/gates/runner.mjs'
+import { validateGraph } from '../../tools/gates/runner.mjs'
+import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS } from '../../tools/gates/process.mjs'
 import {
   graphSelfTestCases,
   graphSelfTestFailures,
