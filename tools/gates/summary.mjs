@@ -1,0 +1,96 @@
+/**
+ * Run-summary rendering for the gate runner: mode assembly over the shared
+ * job-summary fragments and the runner's GITHUB_STEP_SUMMARY sink.
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readJobFragments, renderModeSummary, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
+
+/** Summary title for each aggregate; CI job display names match their mode. */
+const MODE_TITLES = Object.freeze({
+  static: 'Run static checks',
+  unit: 'Run unit tests with coverage',
+  heavy: 'Run host checks on the heavy runner',
+  quick: 'Quick aggregate',
+  pr: 'PR aggregate',
+  record: 'Record aggregate',
+  nightly: 'Heavy Nightly',
+  live: 'Live evaluation',
+  release: 'Publish plugin',
+})
+
+function readInvariantDelta(ledgerDir, runId) {
+  const path = join(ledgerDir, runId, 'invariant-delta.json')
+  if (!existsSync(path)) return null
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Format a run's gates as its GitHub job summary using the shared summary module.
+ *
+ * @param {object} ledger Run ledger.
+ * @param {{title?: string, invariantDelta?: object|null, event?: string}} [options] Summary options.
+ * @returns {string} Summary Markdown.
+ */
+export function formatJobSummary(ledger, options = {}) {
+  return renderModeSummary({
+    mode: ledger.mode,
+    ledger,
+    graph: options.graph ?? null,
+    invariantDelta: options.invariantDelta ?? null,
+    event: options.event ?? 'local',
+    title: options.title ?? MODE_TITLES[ledger.mode] ?? null,
+  })
+}
+
+/**
+ * Append the job summary when Actions provided `GITHUB_STEP_SUMMARY`.
+ *
+ * `unit` and `heavy` have dedicated producers (test coverage and the heavy
+ * publisher) that include more than the gate table, so the runner leaves those
+ * summaries to them. A write failure is logged instead of replacing the gate
+ * verdict with a runner error.
+ *
+ * @param {object} ctx Scheduler context.
+ * @param {object} ledger Run ledger.
+ * @returns {void}
+ */
+function unitSummaryForRun(ctx, ledger) {
+  const fragments = readJobFragments('unit', { dir: ctx.summaryDir })
+  return renderModeSummary({
+    mode: 'unit',
+    ledger,
+    graph: ctx.graph,
+    fragments,
+    environment: {
+      ...ctx.env,
+      BASE_SHA: ctx.env.BASE_SHA ?? ctx.identity.baseSha,
+      HEAD_SHA: ctx.env.HEAD_SHA ?? ctx.identity.headSha,
+    },
+  })
+}
+
+function formatRunSummary(ctx, ledger) {
+  if (ctx.mode === 'unit') return unitSummaryForRun(ctx, ledger)
+  const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
+  return formatJobSummary(ledger, {
+    graph: ctx.graph,
+    invariantDelta,
+    event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
+  })
+}
+
+export function writeJobSummaryForRun(ctx, ledger) {
+  if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
+  const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
+  if (typeof summaryPath !== 'string' || summaryPath === '') return
+  try {
+    writeJobSummary(formatRunSummary(ctx, ledger), { path: summaryPath })
+  } catch (error) {
+    ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
+  }
+}

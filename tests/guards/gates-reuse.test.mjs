@@ -543,7 +543,7 @@ test('reuse can be disabled for a baseline run and records no key', async () => 
 })
 
 test('startGate samples queue time before the reuse key is hashed', () => {
-  const scheduler = readFileSync(resolve(root, 'tools/gates/scheduler.mjs'), 'utf8')
+  const scheduler = readFileSync(resolve(root, 'tools/gates/run-loop.mjs'), 'utf8')
   const process = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
   const startReady = scheduler.slice(scheduler.indexOf('function startReadyGate'), scheduler.indexOf('function startReadyGates'))
   const startGate = process.slice(process.indexOf('export function startGate'), process.indexOf('/** Whether a timeout'))

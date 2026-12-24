@@ -26,7 +26,8 @@ import { parseArgs } from 'node:util'
 import { GRAPH, defaultFailFast } from './modes.mjs'
 import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { validateGraph } from './graph-validation.mjs'
-import { affectedFromChange, defaultMaxGates, runGates, selectGates } from './scheduler.mjs'
+import { defaultMaxGates, runGates } from './scheduler.mjs'
+import { affectedFromChange, selectGates } from './selection.mjs'
 import { readLedgers } from './ledger.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']

@@ -8,15 +8,11 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { validateGraph } from '../../tools/gates/graph-validation.mjs'
-import {
-  affectedFromChange,
-  affectedFromPaths,
-  assertSchedulingProgress,
-  defaultMaxGates,
-  runGates,
-  selectGates,
-} from '../../tools/gates/scheduler.mjs'
-import { createRunId, formatJobSummary, readLedgers } from '../../tools/gates/ledger.mjs'
+import { defaultMaxGates, runGates } from '../../tools/gates/scheduler.mjs'
+import { assertSchedulingProgress } from '../../tools/gates/run-loop.mjs'
+import { affectedFromChange, affectedFromPaths, selectGates } from '../../tools/gates/selection.mjs'
+import { createRunId, readLedgers } from '../../tools/gates/ledger.mjs'
+import { formatJobSummary } from '../../tools/gates/summary.mjs'
 import { graphSelfTestCases, graphSelfTestFailures, syntheticGateGraph } from '../../tools/gates/self-test.mjs'
 import { writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'

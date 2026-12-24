@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import { GATES, MUTATION_GATES_ENABLED } from './graph.mjs'
 import { buildModes, GRAPH, MODES } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
-import { selectGates } from './scheduler.mjs'
+import { selectGates } from './selection.mjs'
 
 const CODE_HEALTH_SCRIPT = fileURLToPath(new URL('../code-health/cli.mjs', import.meta.url))
 const FALLOW_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).devDependencies.fallow
