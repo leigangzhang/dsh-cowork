@@ -99,7 +99,7 @@ function artifactIdentity(tarball) {
 
 function strictSkip(message) {
   if (STRICT) throw new Error(message)
-  console.log(`SKIP e2e: ${message} (set DSH_E2E_STRICT=1 to make this fatal)`)
+  console.log(`SKIP test-e2e: ${message} (set DSH_E2E_STRICT=1 to make this fatal)`)
 }
 
 /**
@@ -1137,7 +1137,7 @@ function failedRunError(results, activeFault) {
   if (results.every((result) => result.passed)) return null
   const failed = results.filter((result) => !result.passed).map((result) => result.id)
   const reason = activeFault !== null ? ` (expected for fault ${activeFault.fault.id})` : ''
-  return `e2e failed: ${failed.join(', ')}${reason}`
+  return `test-e2e failed: ${failed.join(', ')}${reason}`
 }
 
 /** Sum two scenario turn rows. */
@@ -1170,7 +1170,7 @@ function liveNoteOf(liveSection) {
 function finishRun({ results, mode, activeFault, liveSection, packageJson, dshVersion, role }) {
   const error = failedRunError(results, activeFault)
   if (error !== null) throw new Error(error)
-  const lane = mode === 'keyless' ? `e2e (${role})` : `${mode} e2e`
+  const lane = mode === 'keyless' ? `test-e2e (${role})` : `${mode} e2e`
   const checkCount = results.reduce((total, result) => total + result.checks.length, 0)
   const note = `${turnSummaryOf(results)}${liveNoteOf(liveSection)}`
   console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${note}, plugin ${packageJson.version} on DSH ${dshVersion}`)
@@ -1188,7 +1188,7 @@ function laneHostOf(host) {
 
 /** The lane result id of a completed full run; the observational bash mode has none. */
 function evidenceLaneId(mode, role) {
-  if (mode === 'keyless') return role === 'floor' ? 'e2e-floor' : 'e2e'
+  if (mode === 'keyless') return role === 'floor' ? 'test-e2e-floor' : 'test-e2e'
   if (mode === 'live') return 'test-e2e-live'
   return null
 }

@@ -100,7 +100,7 @@ async function makeRun(name = 'run', options = {}) {
       modules: 1,
       testFileCount: 2,
     }),
-    lane('e2e', 'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json', { scenarios: [] }),
+    lane('test-e2e', 'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json', { scenarios: [] }),
     lane('test-browser', 'node scripts/lanes/browser-panel.mjs --json <tmp>/browser.json', { scenarios: [] }),
     lane('test-e2e-live', 'node scripts/lanes/e2e.mjs --mode live --out <tmp>/live.json', { live: [] }),
     lane('test-negative-controls', 'node scripts/lanes/negative-controls.mjs --json <tmp>/negative.json', { controls: [] }),
@@ -204,7 +204,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     /no prior passing run/u,
   )
   const dependentGraph = {
-    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'e2e')],
+    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'test-e2e')],
     modes: {},
     resources: {},
     releaseLanes: [],
@@ -219,7 +219,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     graph: dependentGraph,
   })
   assert.match(
-    findReusedGate({ gate: GATES.find((gate) => gate.id === 'e2e'), context: missingArtifact }).reason,
+    findReusedGate({ gate: GATES.find((gate) => gate.id === 'test-e2e'), context: missingArtifact }).reason,
     /build artifact hash is missing/u,
     'a gate that depends on build must not reuse without the artifact digest',
   )
@@ -418,12 +418,12 @@ test('compose accepts the derived run: lane shapes, identities, and release-lane
 })
 
 test('the derived run is refused when a lane source is deleted', async () => {
-  const cwd = await makeRun('missing-source', { omitLane: 'e2e' })
+  const cwd = await makeRun('missing-source', { omitLane: 'test-e2e' })
   assert.throws(
     () => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }),
-    /missing required lane\(s\).*e2e/u,
+    /missing required lane\(s\).*test-e2e/u,
   )
-  assert.throws(() => assertRequiredLanes({ cwd, runId: RUN_ID, required: REQUIRED_LANES }), /e2e/u)
+  assert.throws(() => assertRequiredLanes({ cwd, runId: RUN_ID, required: REQUIRED_LANES }), /test-e2e/u)
 })
 
 test('the unit lane needs the coverage lane it derives from', async () => {
@@ -459,7 +459,7 @@ test('a lane is never derived from a missing or failing command record', async (
 })
 
 test('every required lane keeps a writer in the record graph', () => {
-  assert.deepEqual([...REQUIRED_LANES], ['build', 'unit', 'e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
+  assert.deepEqual([...REQUIRED_LANES], ['build', 'unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
   assert.deepEqual([...DERIVED_LANES], ['build', 'unit', 'budget'])
   const recordGates = new Set(MODES.record)
   const channelLanes = Object.keys(LANE_GATES).filter((laneId) => laneId !== 'check-transcripts' || REQUIRED_LANES.includes(laneId))

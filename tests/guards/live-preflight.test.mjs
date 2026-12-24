@@ -41,7 +41,7 @@ test('the live lane fails without a provider key instead of skipping', () => {
   const { status, output } = runLive({})
   assert.equal(status, 1)
   assert.match(output, /live-model scenarios need DEEPSEEK_API_KEY/)
-  assert.doesNotMatch(output, /SKIP e2e/)
+  assert.doesNotMatch(output, /SKIP test-e2e/)
 })
 
 test('the live lane fails without the declared model identity', () => {

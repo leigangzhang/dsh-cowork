@@ -696,7 +696,7 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
   const lanes = {
     'test-unit': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
-    'e2e': {},
+    'test-e2e': {},
     'test-browser': {},
     'test-e2e-live': {},
     'test-negative-controls': {},

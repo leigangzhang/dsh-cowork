@@ -25,4 +25,4 @@ New behavior belongs to the layer named in [docs/architecture.md](../docs/archit
 
 ## Verification
 
-The `source`, `browser`, and `code-health` surfaces in [tools/workflow.json](../tools/workflow.json) own the evidence set; select it with [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md). `lib/` is gitignored build output — run `npm run build` before packaging or host-smoke.
+The `source`, `browser`, and `code-health` surfaces in [tools/workflow.json](../tools/workflow.json) own the evidence set; select it with [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md). `lib/` is gitignored build output — run `npm run build` before packaging or test-host-smoke.

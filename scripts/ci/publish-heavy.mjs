@@ -457,7 +457,7 @@ function latestHeavyLedger(workspace) {
 
 function extractGateCount(logText, name) {
   const patterns = {
-    'e2e': /^(?:PASS|FAIL)\s+e2e[^:]*:\s+.*\bscenarios\b.*\bchecks\b.*$/mu,
+    'test-e2e': /^(?:PASS|FAIL)\s+test-e2e[^:]*:\s+.*\bscenarios\b.*\bchecks\b.*$/mu,
     'test-browser': /^(?:PASS\s+)?browser-panel:.*\bscenarios\b.*\bchecks\b.*$/mu,
     'test-visual': /^visual:\s+\d+ passed,.*$/mu,
   }
@@ -472,7 +472,7 @@ function extractGateCount(logText, name) {
 function gateCountDetails(ledgerInfo) {
   if (ledgerInfo === null) return {}
   const details = {}
-  for (const name of ['e2e', 'test-browser', 'test-visual']) {
+  for (const name of ['test-e2e', 'test-browser', 'test-visual']) {
     const path = join(ledgerInfo.logDir, `${name}.log`)
     if (!existsSync(path)) continue
     const line = extractGateCount(readFileSync(path, 'utf8'), name)

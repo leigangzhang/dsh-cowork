@@ -45,6 +45,6 @@ Use this skill immediately before a commit that will be pushed, before marking a
 - Printing a full process command line or passing a secret as a command argument.
 - Starting a parallel branch outside a wave of the current plan, or recording evidence before the previous step merged.
 - Pushing while a red check is still explained only by the self-report.
-- Editing `lib/` directly or claiming a host-smoke result without rebuilding after the last source edit.
+- Editing `lib/` directly or claiming a test-host-smoke result without rebuilding after the last source edit.
 - Using force, force-with-lease, or `--no-verify` to bypass a push problem.
 - Treating a green local check as proof that the remote/CI matrix is green.

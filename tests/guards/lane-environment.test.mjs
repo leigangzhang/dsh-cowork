@@ -119,7 +119,7 @@ test('an uncleaned runHostSmoke would inherit strict mode', () => {
       },
     })
     assert.equal(result.status, 0)
-    assert.match(result.stdout, /SKIP host-smoke: host matrix: DSH_BIN_FLOOR is required/u)
+    assert.match(result.stdout, /SKIP test-host-smoke: host matrix: DSH_BIN_FLOOR is required/u)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
