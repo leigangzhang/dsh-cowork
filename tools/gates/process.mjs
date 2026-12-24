@@ -130,19 +130,27 @@ export function interruptGate(ctx, entry) {
  * The first limit bytes stay in memory for the printed block; every byte also
  * lands in the log file once the cap is crossed.
  */
-function createGateCapture(limitBytes, logPath) {
+function createGateCapture(limitBytes, logPath, onError) {
   const chunks = []
   let previewBytes = 0
   let totalBytes = 0
   let initialized = false
+  let failed = false
   const append = (chunk) => {
+    if (failed) return
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
-    if (!initialized) {
-      mkdirSync(dirname(logPath), { recursive: true })
-      initialized = true
+    try {
+      if (!initialized) {
+        mkdirSync(dirname(logPath), { recursive: true })
+        initialized = true
+      }
+      totalBytes += buffer.length
+      appendFileSync(logPath, buffer)
+    } catch (error) {
+      failed = true
+      onError(error)
+      return
     }
-    totalBytes += buffer.length
-    appendFileSync(logPath, buffer)
     if (previewBytes >= limitBytes) return
     const remaining = limitBytes - previewBytes
     if (buffer.length <= remaining) {
@@ -212,7 +220,12 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
   beforeSpawn()
   const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
-  const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath)
+  const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath, (error) => {
+    const failure = new Error(`gate "${gate.id}" cannot write log "${displayLogPath(ctx, logPath)}": ${error.message}`)
+    failure.gateId = gate.id
+    if (typeof ctx.reportRunError === 'function') ctx.reportRunError(failure)
+    else throw failure
+  })
   const child = spawn(gate.command, args, {
     cwd: ctx.cwd,
     env: childEnv,

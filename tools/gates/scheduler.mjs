@@ -58,7 +58,7 @@ import {
 } from './ledger.mjs'
 import { DEFAULT_LOCK_WAIT_SECONDS } from './lock.mjs'
 import { DEFAULT_GATE_OUTPUT_LIMIT_BYTES, TIMEOUT_EXIT_FALLBACK_MS } from './process.mjs'
-import { runGateLoop } from './run-loop.mjs'
+import { abortRun, runGateLoop } from './run-loop.mjs'
 import { selectGates } from './selection.mjs'
 
 
@@ -106,12 +106,17 @@ export function defaultMaxGates() {
  *   Toolchain versions for the reuse key; defaults to `process.version`,
  *   `dsh --version`, and the live model environment.
  * @param {(line: string) => void} [options.log] Progress sink.
- * @returns {Promise<{ledger: object, ledgerPath: string, exitCode: number}>} Ledger and verdict.
+ * @param {(line: string) => void} [options.errorLog] Error sink for persistence failures.
+ * @returns {Promise<{ledger: object|null, ledgerPath: string|null, exitCode: number, aborted?: boolean}>} Ledger and verdict.
  */
 export async function runGates(options) {
   const ctx = prepareRun(options)
-  await runGateLoop(ctx)
-  return finalizeRun(ctx)
+  try {
+    await runGateLoop(ctx)
+    return finalizeRun(ctx)
+  } catch (error) {
+    return abortRun(ctx, error)
+  }
 }
 
 /**
@@ -157,6 +162,16 @@ function prepareRun(options) {
     commandResults: new Map(),
     commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
+    errorLog: options.errorLog ?? ((line) => process.stderr.write(`${line}\n`)),
+    abortError: null,
+    abortReason: null,
+    abortWake: null,
+  }
+  ctx.reportRunError = (error) => {
+    const failure = error instanceof Error ? error : new Error(String(error))
+    if (ctx.abortError !== null) return
+    ctx.abortError = failure
+    ctx.abortWake?.()
   }
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
   if (ctx.commandsPath !== null) writeCommandResults(ctx)

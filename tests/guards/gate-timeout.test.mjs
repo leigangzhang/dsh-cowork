@@ -783,3 +783,258 @@ process.exitCode = result.exitCode
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+/** A live gate that owns a child and grandchild and can delete a selected input. */
+const LIVE_TREE_GATE = `
+import { spawn } from 'node:child_process'
+import { rmSync, writeFileSync } from 'node:fs'
+const child = spawn(process.execPath, ['-e', "const { spawn } = require('node:child_process'); const { writeFileSync } = require('node:fs'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 15000)'], { stdio: 'ignore' }); writeFileSync(process.env.GRANDCHILD_PID, String(g.pid)); setTimeout(() => process.exit(0), 15000)"], { stdio: 'ignore', env: process.env })
+writeFileSync(process.env.CHILD_PID, String(child.pid))
+if (process.env.DELETE_INPUT !== undefined) rmSync(process.env.DELETE_INPUT, { force: true })
+if (process.env.SAY_AFTER_MS !== undefined) setTimeout(() => console.log('live-output'), Number(process.env.SAY_AFTER_MS))
+setTimeout(() => process.exit(0), 15000)
+`
+
+async function abortRepo(name) {
+  const cwd = await mkdtemp(join(tmpdir(), `gate-abort-${name}-`))
+  await mkdir(join(cwd, 'inputs'), { recursive: true })
+  await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\n')
+  await writeFile(join(cwd, 'README.md'), '# fixture repository\n')
+  await writeFile(join(cwd, 'inputs/reuse.txt'), 'one\n')
+  await exec('git', ['init', '-q', '-b', 'main'], { cwd })
+  await exec('git', ['add', '-A'], { cwd })
+  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
+  return cwd
+}
+
+async function readLeafPids(childFile, grandchildFile) {
+  return { childPid: Number(await readFile(childFile, 'utf8')), grandchildPid: Number(await readFile(grandchildFile, 'utf8')) }
+}
+
+async function killLiveFixture(childPid, grandchildPid) {
+  for (const pid of [grandchildPid, childPid]) {
+    if (pid !== undefined && Number.isSafeInteger(pid)) await killIfAlive(pid)
+  }
+}
+
+const REUSE_VERSIONS = Object.freeze({ nodeVersion: 'v-fixture', dshVersion: 'dsh-fixture', modelVersion: null })
+
+test('a reuse-input read error aborts the run, drains a live gate group, releases the lock, and writes a failed ledger', { timeout: 20_000 }, async () => {
+  const cwd = await abortRepo('reuse-error')
+  const lockDir = await mkdtemp(join(tmpdir(), 'gate-abort-reuse-lock-'))
+  const lockPath = join(lockDir, 'heavy.lock')
+  const pidDir = await mkdtemp(join(tmpdir(), 'gate-abort-reuse-pid-'))
+  const childFile = join(pidDir, 'child.pid')
+  const grandchildFile = join(pidDir, 'grandchild.pid')
+  const script = await fixture('abort-live-reuse.mjs', LIVE_TREE_GATE)
+  let childPid
+  let grandchildPid
+  try {
+    const graph = graphOf([
+      gate('live-synthetic', {
+        resource: 'live',
+        args: [script],
+        env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, DELETE_INPUT: join(cwd, 'inputs/reuse.txt') },
+        cleanupBudgetMs: 1_000,
+      }),
+      gate('prereq', { args: ['-e', 'setTimeout(() => process.exit(0), 600)'] }),
+      gate('check-typescript', { needs: ['prereq'], inputs: ['inputs/**'], reuse: 'inputs' }),
+    ], { record: ['live-synthetic', 'prereq', 'check-typescript'] })
+    const logs = []
+    const result = await runGates({
+      graph,
+      mode: 'record',
+      cwd,
+      base: 'HEAD',
+      failFast: true,
+      reuse: true,
+      versions: REUSE_VERSIONS,
+      timeoutKillGraceMs: 150,
+      timeoutExitFallbackMs: 150,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath, CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, DELETE_INPUT: join(cwd, 'inputs/reuse.txt') }),
+      log: (line) => logs.push(line),
+      errorLog: (line) => logs.push(line),
+    })
+    ;({ childPid, grandchildPid } = await readLeafPids(childFile, grandchildFile))
+    assert.equal(result.exitCode, 1)
+    const ledger = JSON.parse(await readFile(result.ledgerPath, 'utf8'))
+    assert.equal(ledger.summary.verdict, 'failed')
+    assert.match(ledger.abortReason, /inputs\/reuse\.txt/u)
+    const byId = new Map(ledger.gates.map((entry) => [entry.id, entry]))
+    assert.equal(byId.get('check-typescript').state, 'failed')
+    assert.match(byId.get('check-typescript').skipReason, /inputs\/reuse\.txt/u)
+    assert.equal(byId.get('live-synthetic').state, 'skipped')
+    assert.match(byId.get('live-synthetic').skipReason, /abort:/u)
+    assert.equal(await waitUntilGone(childPid), true, `child ${String(childPid)} survived the abort`)
+    assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived the abort`)
+    assert.equal(existsSync(lockPath), false, 'the machine lock outlived the aborted run')
+    assert.ok(logs.join('\n').includes('FAILED'), 'the abort path did not print the failed summary')
+    const next = await runGates({
+      graph: graphOf([gate('next', { resource: 'host' })], { quick: ['next'] }),
+      mode: 'quick',
+      cwd: repo,
+      base: 'HEAD',
+      lockWaitSeconds: 2,
+      timeoutKillGraceMs: 150,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
+      log: () => {},
+    })
+    assert.equal(next.exitCode, 0, 'the second runner could not take the released lock')
+    assert.equal(existsSync(lockPath), false)
+  } finally {
+    await killLiveFixture(childPid, grandchildPid)
+    await rm(cwd, { recursive: true, force: true })
+    await rm(lockDir, { recursive: true, force: true })
+    await rm(pidDir, { recursive: true, force: true })
+  }
+})
+
+test('a gate log write error aborts the run, drains the live gate group, releases the lock, and writes a failed ledger', { timeout: 20_000 }, async () => {
+  const cwd = await abortRepo('log-error')
+  const lockDir = await mkdtemp(join(tmpdir(), 'gate-abort-log-lock-'))
+  const lockPath = join(lockDir, 'heavy.lock')
+  const pidDir = await mkdtemp(join(tmpdir(), 'gate-abort-log-pid-'))
+  const childFile = join(pidDir, 'child.pid')
+  const grandchildFile = join(pidDir, 'grandchild.pid')
+  const ledgerDir = join(pidDir, 'ledgers')
+  const runId = 'run-log-error'
+  const script = await fixture('abort-live-log.mjs', LIVE_TREE_GATE)
+  let childPid
+  let grandchildPid
+  try {
+    await mkdir(join(ledgerDir, runId, 'live-synthetic.log'), { recursive: true })
+    const graph = graphOf([
+      gate('live-synthetic', {
+        resource: 'live',
+        args: [script],
+        env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, SAY_AFTER_MS: '80' },
+        cleanupBudgetMs: 1_000,
+      }),
+    ], { quick: ['live-synthetic'] })
+    const logs = []
+    const result = await runGates({
+      graph,
+      mode: 'quick',
+      cwd,
+      base: 'HEAD',
+      runId,
+      ledgerDir,
+      failFast: true,
+      timeoutKillGraceMs: 150,
+      timeoutExitFallbackMs: 150,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath, CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, SAY_AFTER_MS: '80' }),
+      log: (line) => logs.push(line),
+      errorLog: (line) => logs.push(line),
+    })
+    ;({ childPid, grandchildPid } = await readLeafPids(childFile, grandchildFile))
+    assert.equal(result.exitCode, 1)
+    const ledger = JSON.parse(await readFile(result.ledgerPath, 'utf8'))
+    assert.equal(ledger.summary.verdict, 'failed')
+    assert.match(ledger.abortReason, /live-synthetic.*log/u)
+    const entry = ledger.gates.find((item) => item.id === 'live-synthetic')
+    assert.equal(entry.state, 'failed')
+    assert.match(entry.skipReason, /log/u)
+    assert.equal(await waitUntilGone(childPid), true, `child ${String(childPid)} survived the log error abort`)
+    assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived the log error abort`)
+    assert.equal(existsSync(lockPath), false, 'the machine lock outlived the aborted run')
+    assert.ok(logs.join('\n').includes('FAILED'), 'the abort path did not print the failed summary')
+    const next = await runGates({
+      graph: graphOf([gate('next', { resource: 'host' })], { quick: ['next'] }),
+      mode: 'quick',
+      cwd: repo,
+      base: 'HEAD',
+      lockWaitSeconds: 2,
+      timeoutKillGraceMs: 150,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
+      log: () => {},
+    })
+    assert.equal(next.exitCode, 0, 'the second runner could not take the released lock')
+  } finally {
+    await killLiveFixture(childPid, grandchildPid)
+    await rm(cwd, { recursive: true, force: true })
+    await rm(lockDir, { recursive: true, force: true })
+    await rm(pidDir, { recursive: true, force: true })
+  }
+})
+
+test('the same abort while waiting for the machine lock cancels and joins the waiter without touching the holder lock', { timeout: 20_000 }, async () => {
+  const cwd = await abortRepo('lock-wait')
+  const lockDir = await mkdtemp(join(tmpdir(), 'gate-abort-wait-lock-'))
+  const lockPath = join(lockDir, 'heavy.lock')
+  const pidDir = await mkdtemp(join(tmpdir(), 'gate-abort-wait-pid-'))
+  const childFile = join(pidDir, 'child.pid')
+  const grandchildFile = join(pidDir, 'grandchild.pid')
+  const ledgerDir = join(pidDir, 'ledgers')
+  const runId = 'run-lock-wait-abort'
+  const script = await fixture('abort-lock-wait.mjs', LIVE_TREE_GATE)
+  const holder = spawn(
+    process.execPath,
+    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
+  )
+  let childPid
+  let grandchildPid
+  try {
+    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
+    const holderText = readFileSync(lockPath, 'utf8')
+    await mkdir(join(ledgerDir, runId, 'no-lock.log'), { recursive: true })
+    const graph = graphOf([
+      gate('waiting-lock', { resource: 'host' }),
+      gate('no-lock', {
+        args: [script],
+        env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, SAY_AFTER_MS: '80' },
+        cleanupBudgetMs: 1_000,
+      }),
+    ], { quick: ['waiting-lock', 'no-lock'] })
+    const logs = []
+    const result = await runGates({
+      graph,
+      mode: 'quick',
+      cwd,
+      base: 'HEAD',
+      runId,
+      ledgerDir,
+      failFast: true,
+      lockWaitSeconds: 3600,
+      timeoutKillGraceMs: 150,
+      timeoutExitFallbackMs: 150,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath, CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, SAY_AFTER_MS: '80' }),
+      log: (line) => logs.push(line),
+      errorLog: (line) => logs.push(line),
+    })
+    ;({ childPid, grandchildPid } = await readLeafPids(childFile, grandchildFile))
+    assert.equal(result.exitCode, 1)
+    const ledger = JSON.parse(await readFile(result.ledgerPath, 'utf8'))
+    assert.equal(ledger.summary.verdict, 'failed')
+    assert.match(ledger.abortReason, /no-lock.*log/u)
+    const byId = new Map(ledger.gates.map((entry) => [entry.id, entry]))
+    assert.equal(byId.get('no-lock').state, 'failed')
+    assert.equal(byId.get('waiting-lock').state, 'skipped')
+    assert.match(byId.get('waiting-lock').skipReason, /abort:/u)
+    assert.equal(await waitUntilGone(childPid), true)
+    assert.equal(await waitUntilGone(grandchildPid), true)
+    assert.equal(existsSync(lockPath), true, 'the aborted waiter removed the live holder lock')
+    assert.equal(readFileSync(lockPath, 'utf8'), holderText, 'the aborted waiter rewrote the live holder lock')
+    holder.kill('SIGTERM')
+    await waitChildClose(holder, 5_000)
+    assert.equal(await waitForFileState(lockPath, false, 3_000), true, 'the holder lock survived its exit')
+    const next = await runGates({
+      graph: graphOf([gate('next', { resource: 'host' })], { quick: ['next'] }),
+      mode: 'quick',
+      cwd: repo,
+      base: 'HEAD',
+      lockWaitSeconds: 2,
+      timeoutKillGraceMs: 150,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
+      log: () => {},
+    })
+    assert.equal(next.exitCode, 0, 'the next runner could not take the lock after the cancelled waiter joined')
+  } finally {
+    await killLiveFixture(childPid, grandchildPid)
+    killSpawned(holder)
+    await rm(cwd, { recursive: true, force: true })
+    await rm(lockDir, { recursive: true, force: true })
+    await rm(pidDir, { recursive: true, force: true })
+  }
+})

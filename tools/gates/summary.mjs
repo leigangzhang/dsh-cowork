@@ -94,3 +94,25 @@ export function writeJobSummaryForRun(ctx, ledger) {
     ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
   }
 }
+
+/**
+ * Print the ledger verdict, one line per gate, and the skipped ids.
+ *
+ * @param {object} ledger Written run ledger.
+ * @param {(line: string) => void} log Line sink.
+ * @returns {void}
+ */
+export function printLedgerSummary(ledger, log) {
+  const { summary } = ledger
+  log(`gates ${ledger.mode}: ${summary.verdict.toUpperCase()} in ${String(summary.totalMs)}ms (run ${ledger.runId})`)
+  if (typeof ledger.abortReason === 'string' && ledger.abortReason !== '') log(`abort: ${ledger.abortReason}`)
+  for (const gate of ledger.gates) {
+    log(`  ${gate.state.padEnd(12)} ${gate.id}${gate.skipReason === null ? '' : ` (${gate.skipReason})`}`)
+  }
+  const reused = summary.reused ?? []
+  const skipped = summary.skipped ?? []
+  const notSelected = summary.notSelected ?? []
+  if (reused.length > 0) log(`reused: ${reused.join(', ')} — results taken from an ancestor run with unchanged inputs`)
+  if (skipped.length > 0) log(`skipped: ${skipped.join(', ')} — the verdict does not count these as passed`)
+  if (notSelected.length > 0) log(`not-selected: ${notSelected.join(', ')}`)
+}

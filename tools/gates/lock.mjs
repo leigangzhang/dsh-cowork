@@ -124,3 +124,23 @@ export function requestLock(ctx) {
 export function cancelLockAcquisition(ctx) {
   if (ctx.lock.acquiring !== null && ctx.lock.abort !== null) ctx.lock.abort.abort()
 }
+
+/** Cancel a lock acquisition in flight and wait for its child to exit. */
+export async function cancelAndJoinLockAcquisition(ctx) {
+  const acquiring = ctx.lock.acquiring
+  if (acquiring === null) return
+  cancelLockAcquisition(ctx)
+  await acquiring.catch(() => {})
+}
+
+/** Release the machine lock this runner owns, if any. */
+export async function releaseMachineLock(ctx) {
+  const release = ctx.lock.release
+  if (release === null) return
+  ctx.lock.release = null
+  try {
+    await release()
+  } finally {
+    ctx.lock.held = false
+  }
+}

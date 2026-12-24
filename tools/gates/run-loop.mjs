@@ -6,7 +6,9 @@
 import { reuseHostFloorGates } from './host-floor.mjs'
 import { budgetReportPath, deriveRecordLanes } from './record-lanes.mjs'
 import { nowIso, recordGateCommand, reuseKeyFor, tryReuseGate, writeCommandResults } from './ledger.mjs'
-import { cancelLockAcquisition, requestLock } from './lock.mjs'
+import { cancelAndJoinLockAcquisition, cancelLockAcquisition, releaseMachineLock, requestLock } from './lock.mjs'
+import { reportPersistenceFailure, writeRunLedger } from './finalize.mjs'
+import { printLedgerSummary } from './summary.mjs'
 import {
   flushGateOutput,
   interruptGate,
@@ -48,8 +50,10 @@ export function assertSchedulingProgress(round) {
  */
 export async function runGateLoop(ctx) {
   const uninstallSignals = installRunnerSignals(ctx)
+  const abortWait = new Promise((resolveAbort) => { ctx.abortWake = resolveAbort })
   try {
     while (ctx.pending.length > 0 || ctx.running.size > 0) {
+      if (ctx.abortError !== null) throw ctx.abortError
       collectCompleted(ctx)
       settleBlocked(ctx)
       prepareReadyGates(ctx)
@@ -63,15 +67,94 @@ export async function runGateLoop(ctx) {
       reuseReadyGates(ctx)
       startReadyGates(ctx)
       assertSchedulingProgress({ pendingCount: ctx.pending.length, runningCount: ctx.running.size, acquiring: ctx.lock.acquiring !== null })
-      await nextSettle(ctx)
+      await nextSettle(ctx, abortWait)
     }
+    if (ctx.abortError !== null) throw ctx.abortError
+    await cancelAndJoinLockAcquisition(ctx)
+    await Promise.allSettled([...ctx.terminations])
+    await releaseMachineLock(ctx)
   } finally {
-    try {
-      await Promise.allSettled([...ctx.terminations])
-      if (ctx.lock.release !== null) await ctx.lock.release()
-    } finally {
-      uninstallSignals()
+    ctx.abortWake = null
+    uninstallSignals()
+  }
+}
+
+/**
+ * One abort path for scheduling and callback errors: stop scheduling, cancel
+ * and join a lock waiter, terminate every owned process group and wait for it
+ * to exit, release the lock, then atomically write and print the failed ledger.
+ *
+ * @param {object} ctx Scheduler context.
+ * @param {unknown} error Cause.
+ * @returns {Promise<{ledger: object|null, ledgerPath: string|null, exitCode: number, aborted: boolean}>} Abort result.
+ */
+export async function abortRun(ctx, error) {
+  const cause = error instanceof Error ? error : new Error(String(error))
+  if (ctx.abortReason === null) ctx.abortReason = cause.message
+  if (ctx.stopReason === null) ctx.stopReason = `abort: ${cause.message}`
+  settlePendingForAbort(ctx, cause)
+  await cancelAndJoinLockAcquisition(ctx)
+  await terminateOwnedGroups(ctx)
+  settleRunningForAbort(ctx, cause)
+  await releaseMachineLock(ctx)
+  try {
+    const result = writeRunLedger(ctx)
+    printLedgerSummary(result.ledger, ctx.log)
+    return { ...result, aborted: true }
+  } catch (persistError) {
+    reportPersistenceFailure(ctx, cause, persistError)
+    return { ledger: null, ledgerPath: null, exitCode: 2, aborted: true }
+  }
+}
+
+/** Stop scheduling and mark pending gates terminal before any cleanup work. */
+function settlePendingForAbort(ctx, cause) {
+  for (const gate of [...ctx.pending]) {
+    const record = ctx.records.get(gate.id)
+    const reason = cause.gateId === gate.id ? cause.message : `abort: ${cause.message}`
+    record.state = cause.gateId === gate.id ? 'failed' : 'skipped'
+    record.skipReason = reason
+    record.finishedAt = nowIso()
+    ctx.pending.splice(ctx.pending.indexOf(gate), 1)
+    ctx.log(`${record.state === 'failed' ? 'FAIL' : 'SKIP'} ${gate.id} (${reason})`)
+  }
+}
+
+/** Terminate every gate group this runner owns and wait until all are gone. */
+async function terminateOwnedGroups(ctx) {
+  for (const entry of [...ctx.running.values()]) {
+    if (entry.result === undefined) interruptGate(ctx, entry)
+    else if (!entry.terminationStarted) terminateGateGroup(ctx, entry)
+  }
+  await Promise.allSettled([...ctx.terminations])
+  await Promise.allSettled([...ctx.running.values()].map((entry) => entry.settled))
+  await Promise.allSettled([...ctx.terminations])
+}
+
+/** Record the final state of running gates after their groups have exited. */
+function settleRunningForAbort(ctx, cause) {
+  for (const entry of [...ctx.running.values()]) {
+    const record = ctx.records.get(entry.gate.id)
+    if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+    if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
+    const result = entry.result ?? { code: null, signal: null }
+    const finishedAt = nowIso()
+    record.exitCode = result.code ?? null
+    record.signal = result.signal ?? null
+    record.finishedAt = finishedAt
+    record.durationMs = Date.now() - entry.startedAtMs
+    record.command = {
+      command: entry.commandLine,
+      exitCode: result.code ?? null,
+      signal: result.signal ?? null,
+      startedAt: record.startedAt ?? finishedAt,
+      finishedAt,
     }
+    const failed = cause.gateId === entry.gate.id
+    record.state = failed ? 'failed' : 'skipped'
+    record.skipReason = failed ? cause.message : `abort: ${cause.message}`
+    ctx.log(`${failed ? 'FAIL' : 'SKIP'} ${entry.gate.id} (${record.skipReason})`)
+    ctx.running.delete(entry.gate.id)
   }
 }
 
@@ -134,7 +217,9 @@ function prepareReadyGates(ctx) {
       const preparedLanes = deriveRecordLanes({ cwd: ctx.cwd, runId: ctx.runId, commands: ctx.gateCommands, budgetReport: budgetReportPath(ctx.runId) })
       ctx.log(`PREPARED ${gate.id} (${gate.prepare}: ${String(preparedLanes.lanes.length)} lanes)`)
     } catch (error) {
-      settle(ctx, gate, 'failed', `prepare ${gate.prepare}: ${error.message}`)
+      const failure = new Error(`prepare ${gate.prepare}: ${error.message}`)
+      failure.gateId = gate.id
+      throw failure
     }
   }
 }
@@ -190,10 +275,12 @@ function gateStartBarrier(ctx, gate) {
 }
 
 /** Wait for the first settled child or lock acquisition, if any is in flight. */
-function nextSettle(ctx) {
+function nextSettle(ctx, abortWait) {
   const waits = [...ctx.running.values()].map((entry) => entry.settled)
   if (ctx.lock.acquiring !== null) waits.push(ctx.lock.acquiring)
-  return waits.length > 0 ? Promise.race(waits) : Promise.resolve()
+  if (waits.length === 0) return Promise.resolve()
+  waits.push(abortWait)
+  return Promise.race(waits)
 }
 
 /** Whether a gate's `needs` are all satisfied (a reused upstream passed too). */

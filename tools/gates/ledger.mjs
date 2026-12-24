@@ -33,10 +33,36 @@ export const LEDGER_HOME = ['.dsh-cowork', 'gates']
 export const nowIso = () => new Date().toISOString()
 
 /**
- * Read every ledger in one directory, skipping files that are not valid JSON.
+ * Structural problems in one prior ledger, or an empty list.
  *
- * A truncated ledger is not evidence; the run that owns it rewrites it, and a
- * later `report` must not fail because of it.
+ * @param {any} ledger Candidate ledger.
+ * @returns {string[]} Problems that make the ledger unusable as evidence.
+ */
+export function ledgerStructureProblems(ledger) {
+  if (!isObject(ledger)) return ['ledger must be an object']
+  const problems = []
+  if (typeof ledger.runId !== 'string' || ledger.runId === '') problems.push('runId must be a non-empty string')
+  if (!Array.isArray(ledger.gates)) {
+    problems.push('gates must be an array')
+  } else {
+    for (const [index, gate] of ledger.gates.entries()) {
+      if (!isObject(gate) || typeof gate.id !== 'string' || typeof gate.state !== 'string') {
+        problems.push(`gates[${String(index)}] must have string id and state`)
+      }
+    }
+  }
+  if (ledger.identity !== undefined && !isObject(ledger.identity)) problems.push('identity must be an object')
+  if (ledger.summary !== undefined && !isObject(ledger.summary)) problems.push('summary must be an object')
+  if (ledger.duplicates !== undefined && !Array.isArray(ledger.duplicates)) problems.push('duplicates must be an array')
+  return problems
+}
+
+/**
+ * Read every ledger in one directory, skipping files that are not valid JSON
+ * or whose structure cannot be used as evidence.
+ *
+ * A truncated or malformed ledger is not evidence; the run that owns it rewrites
+ * it, and a later `report` must not fail because of it.
  *
  * @param {string} ledgerDir Absolute ledger directory.
  * @returns {object[]} Parsed ledgers, oldest file name first.
@@ -53,7 +79,7 @@ export function readLedgers(ledgerDir) {
   for (const name of names) {
     try {
       const parsed = JSON.parse(readFileSync(join(ledgerDir, name), 'utf8'))
-      if (isObject(parsed)) ledgers.push(parsed)
+      if (ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
     } catch {
       // A half-written ledger is skipped; the run that owns it rewrites it.
     }
