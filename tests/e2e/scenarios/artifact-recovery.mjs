@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const artifactRecoveryId = 'artifact-recovery'
 
@@ -38,7 +38,7 @@ const STALE_ARTIFACT = 'artifact-00000000-0000-4000-8000-000000000001'
 const QUEUED_ARTIFACT = 'artifact-00000000-0000-4000-8000-000000000002'
 const FAILED_ARTIFACT = 'artifact-00000000-0000-4000-8000-000000000003'
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runArtifactRecovery(ctx) {
   const repo = await mkdtemp(join(tmpdir(), 'cowork-recovery-'))
   const content = '# recovery notes\n\nfirst line\n'

@@ -4,7 +4,7 @@
 
 ## 范围
 
-默认范围是 `src/domains/**` 与 `src/store/**`（[engine.mjs](../scripts/evidence/mutation/engine.mjs) 的 `DEFAULT_FILE_PATTERNS`），只变异 TypeScript 源文件，不含 `.d.ts`。范围扩大由当前版本计划决定，并在同一改动里改 `DEFAULT_FILE_PATTERNS` 与门禁的 `inputs`。算子表在 [operators.mjs](../scripts/evidence/mutation/operators.mjs)；不变异类型、JSDoc、日志与错误消息文本、`import` / `export`。
+默认范围是 `src/domains/**` 与 `src/store/**`（[engine.mjs](../scripts/lanes/mutation/engine.mjs) 的 `DEFAULT_FILE_PATTERNS`），只变异 TypeScript 源文件，不含 `.d.ts`。范围扩大由当前版本计划决定，并在同一改动里改 `DEFAULT_FILE_PATTERNS` 与门禁的 `inputs`。算子表在 [operators.mjs](../scripts/lanes/mutation/operators.mjs)；不变异类型、JSDoc、日志与错误消息文本、`import` / `export`。
 
 ## 命令
 

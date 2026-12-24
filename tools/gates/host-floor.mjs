@@ -15,8 +15,8 @@
  */
 import { readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { compareHostVersions, hostMatrixPreflight } from '../../scripts/evidence/dsh-host-session.mjs'
-import { laneResultPath, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { compareHostVersions, hostMatrixPreflight } from '../../scripts/lib/dsh-host-session.mjs'
+import { laneResultPath, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { HOST_FLOOR_COVERING_GATE } from './graph.mjs'
 
 const REUSABLE_STATES = new Set(['passed', 'reused'])

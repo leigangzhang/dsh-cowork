@@ -44,14 +44,14 @@ import {
 import { buildShardPlan, mergeShardLedgers, validateShardPlan } from './mutation/shards.mjs'
 
 const USAGE = [
-  'usage: node scripts/evidence/mutation.mjs [--files <glob>]... [--base <ref>]',
+  'usage: node scripts/lanes/mutation.mjs [--files <glob>]... [--base <ref>]',
   '                                            [--root <path>] [--tests <glob>]...',
   '                                            [--json <path>] [--concurrency <n>] [--no-recheck]',
   '                                            [--no-cache-read] [--deadline-minutes <n> | --deadline-at <iso>]',
-  '       node scripts/evidence/mutation.mjs plan --shards <n> [--from <ledger>] [--out <plan>]',
-  '       node scripts/evidence/mutation.mjs --shard <k>/<n> [--plan <plan>]',
-  '       node scripts/evidence/mutation.mjs merge <ledger>... [--plan <plan>]',
-  '       node scripts/evidence/mutation.mjs --floors-from <ledger> [--write] [--root <path>]',
+  '       node scripts/lanes/mutation.mjs plan --shards <n> [--from <ledger>] [--out <plan>]',
+  '       node scripts/lanes/mutation.mjs --shard <k>/<n> [--plan <plan>]',
+  '       node scripts/lanes/mutation.mjs merge <ledger>... [--plan <plan>]',
+  '       node scripts/lanes/mutation.mjs --floors-from <ledger> [--write] [--root <path>]',
 ].join('\n')
 
 /** The default shard plan path, under the gitignored mutation ledger dir. */

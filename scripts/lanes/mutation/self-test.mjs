@@ -75,7 +75,7 @@ export function syntheticSurvivalProbe() {
   const jsonPath = join(root, 'mutation.json')
   try {
     const result = spawnSync(process.execPath, [
-      join(REPO_ROOT, 'scripts', 'evidence', 'mutation.mjs'),
+      join(REPO_ROOT, 'scripts', 'lanes', 'mutation.mjs'),
       '--root', root,
       '--files', 'src/**',
       '--tests', 'tests/**',

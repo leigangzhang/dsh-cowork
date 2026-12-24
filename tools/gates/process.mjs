@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
+import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 
 export const DEFAULT_LOCK_WAIT_SECONDS = 3600
 /** Grace between SIGTERM and SIGKILL for a cancelled lock waiter. */
@@ -303,8 +303,13 @@ export function flushGateOutput(ctx, entry, footer, failed) {
   for (const line of lines) ctx.log(line)
 }
 
-/** Start one gate process, record its queue time, and enqueue its settle promise. */
-export function startGate(ctx, gate) {
+/**
+ * Start one gate process, record its queue time, and enqueue its settle promise.
+ *
+ * `beforeSpawn` runs after `startedAtMs` and `queueMs` are sampled and before
+ * the child starts, so reuse-key hashing stays out of the queue-time field.
+ */
+export function startGate(ctx, gate, beforeSpawn = () => {}) {
   const record = ctx.records.get(gate.id)
   record.attempts += 1
   const startedAtMs = Date.now()
@@ -315,6 +320,7 @@ export function startGate(ctx, gate) {
   const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
   delete childEnv.GITHUB_STEP_SUMMARY
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
+  beforeSpawn()
   const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
   const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath)
   const child = spawn(gate.command, args, {

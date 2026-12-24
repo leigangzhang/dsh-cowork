@@ -3,7 +3,7 @@
  * The local, report-only half of the `code-health` gate.
  *
  * The hosted `code-health` job is the blocking half: it runs `dev:fallow-audit`
- * and `scripts/ci/fallow-gate.mjs` asserts that `complexity_introduced` and
+ * and `tools/code-health/fallow-gate.mjs` asserts that `complexity_introduced` and
  * `complexity_worsened` are both zero, so a pull request cannot land the
  * finding. The gate graph runs this script instead: it prints the same two
  * counters but exits 0 when they are non-zero, so `npm run gates -- pr` reports
@@ -13,8 +13,8 @@
  * shows as a failed lane in the ledger and on the console.
  *
  * Usage:
- *   node scripts/ci/fallow-report.mjs --base <sha>
- *   node scripts/ci/fallow-report.mjs --audit <report.json>
+ *   node tools/code-health/fallow-report.mjs --base <sha>
+ *   node tools/code-health/fallow-report.mjs --audit <report.json>
  *
  * `--audit` reads an existing report (a saved CI artifact or a test fixture);
  * `--base` runs `fallow audit --base <sha> --format json` in this checkout.

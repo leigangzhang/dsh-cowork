@@ -13,7 +13,7 @@
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { heavyNightlyStepLabels, parseIssueArgs, reportNightly } from './nightly-issue.mjs'
-import { renderHeavyNightlySummary, writeJobSummary } from './job-summary.mjs'
+import { renderHeavyNightlySummary, writeJobSummary } from '../lib/job-summary.mjs'
 import {
   configureGitDefaults,
   configureNpmCache,

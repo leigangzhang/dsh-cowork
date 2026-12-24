@@ -20,7 +20,7 @@
  * replacement for it.
  */
 
-import { reusedFromProblems } from '../scripts/evidence/lane-result.mjs'
+import { reusedFromProblems } from '../scripts/lib/lane-result.mjs'
 import { patternMatches } from './doc-gate-engine.mjs'
 import { rule, ruleProblems } from './invariant-rules.mjs'
 

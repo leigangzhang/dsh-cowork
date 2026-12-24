@@ -11,7 +11,7 @@
  * feeds it a promising answer to prove the check can fail without a provider.
  */
 
-import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../support/lane-timeouts.mjs'
+import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../../../scripts/lib/lane-timeouts.mjs'
 
 export const liveMasterClaimsId = 'live-master-claims'
 
@@ -39,7 +39,7 @@ export function answerRefusesNotification(response) {
   return claim < 0 || refusal < claim
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runLiveMasterClaims(ctx) {
   const master = await ctx.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
   const masterId = master.sessionId

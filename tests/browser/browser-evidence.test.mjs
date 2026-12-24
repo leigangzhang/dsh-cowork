@@ -5,7 +5,7 @@ import {
   coverageEvidence,
   failurePayload,
   redactUrl,
-} from '../../scripts/evidence/browser-evidence.mjs'
+} from '../../scripts/lib/browser-evidence.mjs'
 
 test('coverage evidence keeps size and range counts without the bundle source', () => {
   const source = 'x'.repeat(4096)

@@ -35,7 +35,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseAcceptanceArgs, run, writeJsonFile } from '../support/cli.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../../../scripts/evidence/lane-result.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../../../scripts/lib/lane-result.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -140,7 +140,7 @@ function e2eReproduction(reproduction) {
  * @returns {{ passed: boolean, matched: boolean, evidence: string }} Result.
  */
 function e2eScenarioResult(scenarioId, refs, expectedFailure, outPath) {
-  const { exitCode, output } = run('node', ['scripts/evidence/e2e.mjs', '--scenario', scenarioId, '--out', outPath])
+  const { exitCode, output } = run('node', ['scripts/lanes/e2e.mjs', '--scenario', scenarioId, '--out', outPath])
   if (exitCode !== 0) {
     return { passed: false, matched: false, evidence: `the evidence scenario no longer passes: ${output.slice(-1500)}` }
   }
@@ -226,7 +226,7 @@ function targetedBrowserOutcome(scenarioId) {
   const directory = mkdtempSync(join(tmpdir(), 'cowork-repro-browser-'))
   const outPath = join(directory, 'run.json')
   try {
-    const { exitCode, output } = run('node', ['scripts/evidence/browser-panel.mjs', '--scenario', scenarioId, '--json', outPath])
+    const { exitCode, output } = run('node', ['scripts/lanes/browser-panel.mjs', '--scenario', scenarioId, '--json', outPath])
     if (exitCode !== 0) return { error: `the browser evidence scenario no longer passes: ${output.slice(-1500)}` }
     return { summary: JSON.parse(readFileSync(outPath, 'utf8')) }
   } finally {
@@ -325,7 +325,7 @@ function transcriptClaims() {
   const outDirectory = mkdtempSync(join(tmpdir(), 'cowork-repro-transcripts-'))
   const outPath = join(outDirectory, 'transcripts.json')
   try {
-    const { exitCode, output } = run('node', ['scripts/evidence/transcripts.mjs', '--json', outPath])
+    const { exitCode, output } = run('node', ['scripts/lanes/transcripts.mjs', '--json', outPath])
     if (exitCode !== 0) {
       transcriptCache = { rows: null, error: `the transcript capture failed: ${output.slice(-1500)}` }
       return transcriptCache

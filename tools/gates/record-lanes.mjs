@@ -49,8 +49,8 @@ import { patternMatches } from '../doc-gate-engine.mjs'
 import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
 import { runScript } from '../../scripts/cli-entry.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
-import { sha256 } from '../../scripts/evidence/git-state.mjs'
-import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { sha256 } from '../../scripts/lib/identity.mjs'
+import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 
 /** Lanes this module writes; every other required lane has its own writer. */
 export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])
@@ -272,7 +272,7 @@ export function deriveBudgetLane({ cwd, runId, lanes, commands, budgetReport }) 
   const budgets = readJsonFile(resolve(cwd, budgetReport), 'budget report')
   const gate = passingCommand(commands, 'test-budget')
   const command = {
-    command: `node scripts/evidence/budget.mjs --json ${budgetReport}`,
+    command: `node scripts/lanes/budget.mjs --json ${budgetReport}`,
     exitCode: 0,
     startedAt: gate.startedAt,
     finishedAt: gate.finishedAt,
@@ -513,7 +513,7 @@ export function reuseKeyOf({ gate, cwd, artifactSha256 = null, versions = {}, di
 /**
  * The live evaluation's model identity from the environment.
  *
- * `scripts/evidence/e2e.mjs` reads the same two variables to declare the model
+ * `scripts/lanes/e2e.mjs` reads the same two variables to declare the model
  * a live result was produced with; a key that omitted them would reuse a result
  * measured on a different model. The provider is the one that file hardcodes.
  *

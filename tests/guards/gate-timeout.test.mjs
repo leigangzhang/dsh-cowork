@@ -12,7 +12,7 @@ import {
   CLEANUP_KILL_GRACE_MS,
   TIMEOUT_EXIT_FALLBACK_MS,
 } from '../../tools/gates/process.mjs'
-import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/evidence/dsh-host-session.mjs'
+import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 
 /**
  * Per-gate timeout behavior of `tools/gates/scheduler.mjs`.

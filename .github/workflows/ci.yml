@@ -193,7 +193,7 @@ jobs:
           DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary
           UNIT_LANE_OUTCOME: ${{ steps.unit_lane.outcome }}
           CODE_HEALTH_OUTCOME: ${{ steps.code_health.outcome }}
-        run: node scripts/ci/job-summary.mjs write-unit
+        run: node scripts/lib/job-summary.mjs write-unit
 
   # Heavy runs only on the self-hosted runner for same-repository PRs; scope
   # never sets heavy_run for forks, and core-only PRs opt in with the heavy

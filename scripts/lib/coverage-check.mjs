@@ -42,7 +42,7 @@ import {
 import { CLIENT_BROWSER_BLOCKED, CLIENT_BROWSER_TSX, coverageCompletenessFailures, coverageGateFailures } from './client-coverage.mjs'
 import { browserFloorFileProblems } from '../../tools/coverage-gaps.mjs'
 import { runScript } from './cli-support.mjs'
-import { gitState } from './git-state.mjs'
+import { gitState } from './identity.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

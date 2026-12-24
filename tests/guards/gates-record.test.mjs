@@ -25,7 +25,7 @@ import {
   writeReusedLane,
 } from '../../tools/gates/record-lanes.mjs'
 import { REQUIRED_LANES, laneRunProblems, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
-import { readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { readLaneResults, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 
 /**
@@ -89,7 +89,7 @@ async function makeRun(name = 'run', options = {}) {
   await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
   const lanes = [
-    lane('test-unit', 'node scripts/evidence/test-coverage.mjs', {
+    lane('test-unit', 'node scripts/lanes/test-coverage.mjs', {
       jobs: 2,
       testFiles: {
         'tests/tools/route.test.mjs': { 'layer 1 reuses the focus topic': true },
@@ -100,12 +100,12 @@ async function makeRun(name = 'run', options = {}) {
       modules: 1,
       testFileCount: 2,
     }),
-    lane('e2e', 'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json', { scenarios: [] }),
-    lane('test-browser', 'node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json', { scenarios: [] }),
-    lane('test-e2e-live', 'node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json', { live: [] }),
-    lane('test-negative-controls', 'node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json', { controls: [] }),
+    lane('e2e', 'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json', { scenarios: [] }),
+    lane('test-browser', 'node scripts/lanes/browser-panel.mjs --json <tmp>/browser.json', { scenarios: [] }),
+    lane('test-e2e-live', 'node scripts/lanes/e2e.mjs --mode live --out <tmp>/live.json', { live: [] }),
+    lane('test-negative-controls', 'node scripts/lanes/negative-controls.mjs --json <tmp>/negative.json', { controls: [] }),
     lane('test-reproductions', 'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json', { reproductions: [] }),
-    lane('check-transcripts', 'node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json', { transcripts: [] }),
+    lane('check-transcripts', 'node scripts/lanes/transcripts.mjs --json <tmp>/transcripts.json', { transcripts: [] }),
   ]
   for (const entry of lanes) {
     if (options.omitLane === entry.gateId) continue
@@ -252,7 +252,7 @@ test('a reused channel contributes its provenance to the derived unit lane', asy
     gateId: 'test-unit',
     runId: RUN_ID,
     identity: IDENTITY,
-    command: command('node scripts/evidence/test-coverage.mjs'),
+    command: command('node scripts/lanes/test-coverage.mjs'),
     results: { testFiles: { 'tests/tools/route.test.mjs': { 'layer 1 reuses the focus topic': true } } },
     reusedFrom: REUSED,
   })
@@ -403,7 +403,7 @@ test('the record graph derives the three lanes no channel script writes', async 
 
   const budget = lanes.get('budget')
   assert.deepEqual(budget.results.budgets, { metrics: { 'budget-check': { passed: true, samples: 3 } } })
-  assert.equal(budget.command.command, `node scripts/evidence/budget.mjs --json ${budgetReportPath(RUN_ID)}`)
+  assert.equal(budget.command.command, `node scripts/lanes/budget.mjs --json ${budgetReportPath(RUN_ID)}`)
 })
 
 test('compose accepts the derived run: lane shapes, identities, and release-lane coverage', async () => {

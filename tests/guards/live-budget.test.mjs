@@ -14,7 +14,7 @@ import {
   parseBufferedUsage,
   providerQuotaMessage,
   startLiveBudgetProxy,
-} from '../e2e/support/live-budget.mjs'
+} from '../../scripts/lib/live-budget.mjs'
 
 /**
  * Guards for the CI-side live budget proxy.

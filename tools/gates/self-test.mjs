@@ -27,7 +27,7 @@ import { buildModes, GRAPH, MODES } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
 import { selectGates } from './scheduler.mjs'
 
-const CODE_HEALTH_SCRIPT = fileURLToPath(new URL('./cli.mjs', import.meta.url))
+const CODE_HEALTH_SCRIPT = fileURLToPath(new URL('../code-health/cli.mjs', import.meta.url))
 const FALLOW_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).devDependencies.fallow
 
 /** One synthetic audit report plus a matching measured-coverage stub. */
@@ -70,7 +70,6 @@ function runCodeHealthFixture({ report, coverage }, missingCoverage = false) {
     delete env.GITHUB_STEP_SUMMARY
     const result = spawnSync(process.execPath, [
       CODE_HEALTH_SCRIPT,
-      'code-health',
       '--audit', reportPath,
       '--coverage', missingCoverage ? join(directory, 'missing-coverage.json') : coveragePath,
     ], { encoding: 'utf8', env })

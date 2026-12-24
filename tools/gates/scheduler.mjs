@@ -10,10 +10,11 @@
  * order, and never propagate failure.
  *
  * Every gate runs in its own process group so fail-fast can terminate the whole
- * group, including grandchildren. Gates that hold the `host` resource or are
- * `exclusive` take the machine lock through `scripts/dev/heavy-lock.mjs`; when
- * the caller already inherited `DSH_HEAVY_LOCK_HELD=1` the run does not take it
- * again, and the ledger records how long the lock queue cost.
+ * group, including grandchildren. Gates that hold the `host` or `live`
+ * resource, or are `exclusive`, take the machine lock through
+ * `scripts/dev/heavy-lock.mjs`; when the caller already inherited
+ * `DSH_HEAVY_LOCK_HELD=1` the run does not take it again, and the ledger records
+ * how long the lock queue cost.
  *
  * When the run environment sets `GITHUB_STEP_SUMMARY`, a finished run also
  * appends one Markdown table of its gates to that file: gate, result, duration,
@@ -529,11 +530,11 @@ function reuseReadyGates(ctx) {
 function startReadyGate(ctx, gate) {
   const record = ctx.records.get(gate.id)
   record.startedAt ??= nowIso()
-  if (ctx.reuseContext !== null && gate.reuse === 'inputs') {
+  startGate(ctx, gate, () => {
+    if (ctx.reuseContext === null || gate.reuse !== 'inputs') return
     record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
     record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
-  }
-  startGate(ctx, gate)
+  })
 }
 
 function startReadyGates(ctx) {

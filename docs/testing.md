@@ -38,9 +38,9 @@ While iterating, run only the affected spec or scenario; full lanes run once bef
 
 A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; others run the required `heavy` job.
 
-`test:unit` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union, then [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt. Merged totals do not depend on worker count; a pass writes a `test-unit` lane result under `.dsh-cowork/lanes/<runId>/`.
+`test:unit` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union, then [coverage-check.mjs](../scripts/lib/coverage-check.mjs) applies the owner map and debt. Merged totals do not depend on worker count; a pass writes a `test-unit` lane result under `.dsh-cowork/lanes/<runId>/`.
 
-The unit gate also writes `coverage/istanbul/coverage-final.json` from merged records because `coverage/unit.lcov` drops function ranges. `code-health` feeds it to `fallow audit --coverage`; [fallow-gate.mjs](../scripts/ci/fallow-gate.mjs) rejects a missing, empty, or unmatched input, blocks `error` findings, exempts `warn` only with fallow's `gate_exemption`, and keeps `complexity_worsened` strict. `npm run dev:fallow-audit` derives both flags when the artifact exists and warns to run `test:unit` when it does not. `--dupes-baseline tools/fallow-dupes-baseline.json` freezes reviewed `main` duplication; new groups fail.
+The unit gate also writes `coverage/istanbul/coverage-final.json` from merged records because `coverage/unit.lcov` drops function ranges. `code-health` feeds it to `fallow audit --coverage`; [fallow-gate.mjs](../tools/code-health/fallow-gate.mjs) rejects a missing, empty, or unmatched input, blocks `error` findings, exempts `warn` only with fallow's `gate_exemption`, and keeps `complexity_worsened` strict. `npm run dev:fallow-audit` derives both flags when the artifact exists and warns to run `test:unit` when it does not. `--dupes-baseline tools/fallow-dupes-baseline.json` freezes reviewed `main` duplication; new groups fail.
 
 Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits on `ctx.sessionNotices` (KI-40), type-only files need no report, and an unloaded runtime file fails. Every owner-mapped unit module must reach 100% lines; debt is empty and a stale report is red. The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible ([coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins it).
 
@@ -48,7 +48,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 ## Commands
 
-`npm run gates -- <mode>` schedules [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check:repo-rules` rejects an aggregate or `gates:<mode>` marker the graph lacks, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
+`npm run gates -- <mode>` schedules the modes in [tools/gates/modes.mjs](../tools/gates/modes.mjs) over gates declared in [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check:repo-rules` rejects an aggregate or `gates:<mode>` marker the modes lack, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
 
 | Aggregate | Command | Runs | When |
 |---|---|---|---|
@@ -59,9 +59,9 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `release` | `npm run gates -- release` | `build`, `evidence-verify`, `release-verify`, `release-pack-check`; precheck first | Release workflow; `dry_run` dispatch |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit mode | Same-repo PR with `heavy_run` |
 | `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `release-build`, `evidence-compose` | After review on final HEAD |
-| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
+| `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [modes.mjs](../tools/gates/modes.mjs) owns the list | Nightly on `main` |
 
-`npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
+`npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/lanes/test-coverage.mjs), so a moved test cannot be skipped.
 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 

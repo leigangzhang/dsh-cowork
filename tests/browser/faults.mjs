@@ -3,7 +3,7 @@
  *
  * A fault is a documented defect at a browser boundary — the panel network of
  * the real host page — never a change to `src/**` and never an inverted
- * assertion. `node scripts/evidence/browser-panel.mjs --fault <id>` installs the
+ * assertion. `node scripts/lanes/browser-panel.mjs --fault <id>` installs the
  * fault's routes, runs only the registered scenario, and requires that
  * scenario's named check to fail with an `EXPECTED-FAILURE <scenario>:` line.
  *

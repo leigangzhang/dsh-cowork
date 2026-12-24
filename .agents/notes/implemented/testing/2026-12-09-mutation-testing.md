@@ -14,7 +14,7 @@ V0.6 的 G3 要求「变异测试可用且能失败」。今天仓库里只有 1
 
 ### 1. 引擎
 
-选方案 A：`scripts/evidence/mutation.mjs` 用 devDependency 里的 `typescript` 解析源码，按下面的算子表生成变异，复用 [negative-controls.mjs](../../../../scripts/evidence/negative-controls.mjs) 的复制树机制（复制 `src/`、`tests/`、`package.json`，`node_modules` 以符号链接共享），每个变异只跑基线覆盖证明会执行到该源文件的测试文件。
+选方案 A：`scripts/evidence/mutation.mjs` 用 devDependency 里的 `typescript` 解析源码，按下面的算子表生成变异，复用 [negative-controls.mjs](../../../../scripts/lanes/negative-controls.mjs) 的复制树机制（复制 `src/`、`tests/`、`package.json`，`node_modules` 以符号链接共享），每个变异只跑基线覆盖证明会执行到该源文件的测试文件。
 
 方案 A 的数字见第 8 节。它没有触发 §4.4 的任何一个切换条件：外推全量约 39 分钟（上限 60），引擎估计 750–850 行（上限 900）——探针核心 356 行（生成器 165、运行器 191），M2 再加改动行选择、缓存、账本、基线校验、棘轮和门禁接入约 400–500 行，不含测试。2026-12-09 的 D3 选择在探针数字下仍然成立。若 M2 的第一次全量运行实测超过 60 分钟，按 §4.4 重新报告用户，由用户决定改选 B，不自行切换。
 

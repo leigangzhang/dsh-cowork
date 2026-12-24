@@ -2,7 +2,7 @@
  * Real-host client for the versioned E2E lane.
  *
  * Two transports are used, both against the throwaway host started by
- * `scripts/evidence/dsh-host-session.mjs`:
+ * `scripts/lib/dsh-host-session.mjs`:
  *
  * - the host Remote API (`/api/<method>`) with the one-time session cookie, for
  *   creating and prompting real sessions and for reading their list state;

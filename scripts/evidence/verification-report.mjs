@@ -38,10 +38,10 @@ import { parseArgs } from 'node:util'
 import { GRAPH } from '../../tools/gates/modes.mjs'
 import { releaseEvidenceProblems, reuseFreshnessProblems } from '../../tools/invariant-evidence.mjs'
 import { run } from '../../tests/acceptance/support/cli.mjs'
-import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
+import { catalogSha256 } from '../lib/catalog.mjs'
 import { composeReleaseEvidence, EVIDENCE_PATH, packArtifact } from './evidence-compose.mjs'
-import { gitDiffSha256, gitHeadSha, gitPorcelain } from './git-state.mjs'
-import { hashInputs, laneIdentity, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
+import { gitDiffSha256, gitHeadSha, gitPorcelain } from '../lib/identity.mjs'
+import { hashInputs, laneIdentity, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../lib/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -223,7 +223,7 @@ function runMeasurementBuild() {
  * @returns {void}
  */
 function runKeylessLane(directory) {
-  runOrFail('node', ['scripts/evidence/e2e.mjs', '--out', join(directory, 'e2e.json')], 'the keyless E2E lane')
+  runOrFail('node', ['scripts/lanes/e2e.mjs', '--out', join(directory, 'e2e.json')], 'the keyless E2E lane')
 }
 
 /**
@@ -235,7 +235,7 @@ function runKeylessLane(directory) {
  */
 function runTranscriptLane(passing, directory) {
   if (!passing.some((row) => row.check.lane === 'transcript')) return
-  runOrFail('node', ['scripts/evidence/transcripts.mjs', '--json', join(directory, 'transcripts.json')], 'the transcript capture')
+  runOrFail('node', ['scripts/lanes/transcripts.mjs', '--json', join(directory, 'transcripts.json')], 'the transcript capture')
 }
 
 /**
@@ -248,7 +248,7 @@ function runTranscriptLane(passing, directory) {
 function runBrowserLane(passing, directory) {
   if (!passing.some((row) => row.check.lane === 'browser')) return null
   const runPath = join(directory, 'browser.json')
-  runOrFail('node', ['scripts/evidence/browser-panel.mjs', '--json', runPath], 'the browser lane', { env: { DSH_BROWSER_STRICT: '1' } })
+  runOrFail('node', ['scripts/lanes/browser-panel.mjs', '--json', runPath], 'the browser lane', { env: { DSH_BROWSER_STRICT: '1' } })
   return runPath
 }
 
@@ -259,7 +259,7 @@ function runBrowserLane(passing, directory) {
  * @returns {void}
  */
 function runLiveLane(directory) {
-  runOrFail('node', ['scripts/evidence/e2e.mjs', '--mode', 'live', '--out', join(directory, 'live.json')], 'the live evaluation lane')
+  runOrFail('node', ['scripts/lanes/e2e.mjs', '--mode', 'live', '--out', join(directory, 'live.json')], 'the live evaluation lane')
 }
 
 /**
@@ -271,7 +271,7 @@ function runLiveLane(directory) {
  * @returns {void}
  */
 function runBudgetLane(directory, identity, runId) {
-  const command = runOrFail('node', ['scripts/evidence/budget.mjs', '--json', join(directory, 'budget.json')], 'the budget lane')
+  const command = runOrFail('node', ['scripts/lanes/budget.mjs', '--json', join(directory, 'budget.json')], 'the budget lane')
   writeBudgetLane(command, join(directory, 'budget.json'), identity, runId)
 }
 
@@ -282,7 +282,7 @@ function runBudgetLane(directory, identity, runId) {
  * @returns {void}
  */
 function runNegativeLane(directory) {
-  runOrFail('node', ['scripts/evidence/negative-controls.mjs', '--json', join(directory, 'negative.json')], 'the negative-control runner')
+  runOrFail('node', ['scripts/lanes/negative-controls.mjs', '--json', join(directory, 'negative.json')], 'the negative-control runner')
 }
 
 /**

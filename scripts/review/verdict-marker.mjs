@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util'
 import { runRenderer } from '../cli-entry.mjs'
 import { parseReviewMarker } from '../ci/review-verdict.mjs'
 import { collectChangeScope } from './change-scope.mjs'
-import { binaryDiffSha } from './gate-artifact.mjs'
+import { binaryDiffSha } from '../lib/identity.mjs'
 
 const VERDICTS = new Set(['pass', 'needs_revision', 'reject'])
 const REVIEWERS = new Set(['agentteam', 'human'])

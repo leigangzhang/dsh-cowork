@@ -10,8 +10,8 @@
  * current behaviour, not passing evidence.
  */
 
-import { commitFile } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { commitFile } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const reviewAbortId = 'review-abort'
 
@@ -110,7 +110,7 @@ function scriptedTurn(state, role, prompt, toolResults) {
 /**
  * Wait for the reviewer's model request to be recorded but unanswered.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @returns {Promise<object>} The held call.
  */
 function waitForHeldReviewerTurn(ctx) {
@@ -122,7 +122,7 @@ function waitForHeldReviewerTurn(ctx) {
  * Cancel the reviewer turn through the host remote API and let the harness
  * answer the held request so the host can finish the aborted turn.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} reviewerId Reviewer session id.
  * @param {() => void} release Hold-release function.
  * @returns {Promise<void>}
@@ -137,7 +137,7 @@ async function cancelReviewer(ctx, reviewerId, release) {
 /**
  * Read the review request the topic wrote and assert it is still pending.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} requestId Review request id.
  * @returns {Promise<object>} The stored request.
  */
@@ -151,7 +151,7 @@ async function assertRequestPending(ctx, requestId) {
 /**
  * Assert the contradictory topic state the abort leaves behind (H2).
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} topicId Topic id.
  * @returns {Promise<void>}
  */
@@ -173,7 +173,7 @@ async function assertTopicState(ctx, topicId) {
 /**
  * Assert the cancelled reviewer session is still listed, so it was not archived.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} reviewerId Reviewer session id.
  * @returns {Promise<void>}
  */
@@ -187,7 +187,7 @@ async function assertReviewerListed(ctx, reviewerId) {
   )
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runReviewAbort(ctx) {
   const state = { workItem: null, reviewedHead: null }
   ctx.model.setHandler(({ role, prompt, toolResults }) => scriptedTurn(state, role, prompt, toolResults))

@@ -17,7 +17,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { renderPrGateSummary, writeJobSummary } from './job-summary.mjs'
+import { renderPrGateSummary, writeJobSummary } from '../lib/job-summary.mjs'
 
 const JOB_RESULTS = new Set(['success', 'failure', 'cancelled', 'skipped'])
 const HEAVY_REQUIREMENTS = new Set(['required', 'skip'])

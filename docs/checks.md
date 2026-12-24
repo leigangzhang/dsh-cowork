@@ -58,11 +58,12 @@ Guard: check the runner's lock cancellation and grace handling, the gate cleanup
 ## Rule 8 — Module boundaries
 
 - Runtime code (`src/**` and `scripts/**`) never imports `tests/`.
-- `scripts/ci/` holds GitHub integration only.
+- `scripts/ci/` holds GitHub integration only; `tools/code-health/` holds code-health.
+- `scripts/lanes/` runs tests; `scripts/evidence/` only assembles and verifies evidence; `scripts/lib/` holds shared libraries.
 - The scheduling layer (`tools/gates/`) never depends on `scripts/ci/`.
-- Before the checkout has repository code, a workflow may run only an inline bootstrap.
+- Before checkout provides repository code, workflows run only inline bootstrap.
 
-Guard: scan imports and script paths for the first three boundaries, and scan workflow job steps for a repository command before checkout.
+Guard: scan imports, script paths, evidence contents, and pre-checkout workflow steps.
 
 ## Rule 9 — Change and evidence
 

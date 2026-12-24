@@ -33,8 +33,8 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { shardStatuses, renderShardStatus } from '../evidence/mutation-cache.mjs'
-import { mutationGateProblems, readMutationBaseline } from '../evidence/mutation/baseline.mjs'
+import { shardStatuses, renderShardStatus } from '../lanes/mutation-cache.mjs'
+import { mutationGateProblems, readMutationBaseline } from '../lanes/mutation/baseline.mjs'
 import { reportNightly } from './nightly-issue.mjs'
 import { workflowStepLabels } from './workflow-steps.mjs'
 import {
@@ -42,7 +42,7 @@ import {
   renderMutationPlanSummary,
   renderMutationShardSummary,
   writeJobSummary,
-} from './job-summary.mjs'
+} from '../lib/job-summary.mjs'
 import {
   MUTATION_CACHE_ROOT,
   MUTATION_STAGE_REPO,
@@ -1084,7 +1084,7 @@ export function runDrift({ environment = process.env, home = homeOf(environment)
   const result = loggedCommand({
     environment,
     command: process.execPath,
-    args: ['scripts/evidence/mutation-cache.mjs', 'verify', '--ledger', join(runDir, 'merged.json'), '--snapshot', join(runDir, 'snapshot.json'), '--out', join(runDir, 'drift.json')],
+    args: ['scripts/lanes/mutation-cache.mjs', 'verify', '--ledger', join(runDir, 'merged.json'), '--snapshot', join(runDir, 'snapshot.json'), '--out', join(runDir, 'drift.json')],
     cwd,
     logName: 'drift.log',
     spawn,

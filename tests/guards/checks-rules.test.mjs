@@ -389,15 +389,15 @@ function runnerLockProblems(processSource) {
 function browserCleanupProblems(browserSource) {
   const problems = []
   if (/_connection\.toImpl|browserProcess\.process\.pid/u.test(browserSource)) {
-    problems.push('scripts/evidence/browser-panel.mjs: Chromium pid comes from private Playwright internals')
+    problems.push('scripts/lanes/browser-panel.mjs: Chromium pid comes from private Playwright internals')
   }
   const forceKill = sliceFunction(browserSource, 'async function forceKillBrowser', 'async function closeResource')
   if (/processAlive\(pid\)/u.test(forceKill) && !/processGroupAlive/u.test(forceKill)) {
-    problems.push('scripts/evidence/browser-panel.mjs: force-kill checks only the leader pid')
+    problems.push('scripts/lanes/browser-panel.mjs: force-kill checks only the leader pid')
   }
   const closeBrowser = sliceFunction(browserSource, 'async function closeBrowserResource', 'async function disposeLaneResources')
   if (/await browser\.close\(\)/u.test(closeBrowser) && !/Promise\.race|timeout/u.test(closeBrowser)) {
-    problems.push('scripts/evidence/browser-panel.mjs: browser.close has no timeout before force-kill')
+    problems.push('scripts/lanes/browser-panel.mjs: browser.close has no timeout before force-kill')
   }
   return problems
 }
@@ -441,57 +441,21 @@ function rule7Problems({ processSource, browserSource, timeoutTestSource, heavyR
 // Known pending for R4: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R8_VIOLATIONS = Object.freeze([
   "package.json:check:invariant-delta: invokes a script under scripts/ci/ directly",
-  "package.json:dev:fallow-audit: invokes a script under scripts/ci/ directly",
-  "package.json:dev:fallow-health: invokes a script under scripts/ci/ directly",
-  "package.json:dev:fallow-report: invokes a script under scripts/ci/ directly",
-  "scripts/ci/fallow-audit.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-gate.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-health.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-report.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-script-support.mjs: local fallow tooling is not GitHub integration",
-  "scripts/evidence/browser-panel.mjs: imports tests/browser/faults.mjs",
-  "scripts/evidence/browser-panel.mjs: imports tests/browser/fixtures.mjs",
-  "scripts/evidence/browser-panel.mjs: imports tests/browser/scenarios.mjs",
-  "scripts/evidence/browser-panel.mjs: imports tests/browser/support/checks.mjs",
-  "scripts/evidence/browser-panel.mjs: imports tests/e2e/support/scripted-model.mjs",
-  "scripts/evidence/budget.mjs: imports tests/e2e/support/context.mjs",
-  "scripts/evidence/budget.mjs: imports tests/e2e/support/fixture.mjs",
-  "scripts/evidence/budget.mjs: imports tests/e2e/support/scripted-model.mjs",
-  "scripts/evidence/dsh-host-session.mjs: imports tests/e2e/support/versions.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/scenarios/index.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/checks.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/context.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/faults.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/fixture.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/lane-timeouts.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/live-budget.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/scripted-model.mjs",
-  "scripts/evidence/e2e.mjs: imports tests/e2e/support/versions.mjs",
-  "scripts/evidence/evidence-compose.mjs: imports tests/e2e/support/catalog.mjs",
-  "scripts/evidence/negative-controls.mjs: imports tests/acceptance/support/cli.mjs",
-  "scripts/evidence/negative-controls.mjs: imports tests/acceptance/transcripts/faults.mjs",
-  "scripts/evidence/negative-controls.mjs: imports tests/browser/faults.mjs",
-  "scripts/evidence/negative-controls.mjs: imports tests/e2e/support/faults.mjs",
-  "scripts/evidence/transcripts.mjs: imports tests/acceptance/transcripts/faults.mjs",
-  "scripts/evidence/transcripts.mjs: imports tests/acceptance/transcripts/snapshot.mjs",
-  "scripts/evidence/transcripts.mjs: imports tests/acceptance/transcripts/suites.mjs",
-  "scripts/evidence/transcripts.mjs: imports tests/e2e/support/fixture.mjs",
-  "scripts/evidence/transcripts.mjs: imports tests/e2e/support/host-client.mjs",
-  "scripts/evidence/transcripts.mjs: imports tests/e2e/support/scripted-model.mjs",
-  "scripts/evidence/ui-capture.mjs: imports tests/browser/fixtures.mjs",
-  "scripts/evidence/ui-capture.mjs: imports tests/browser/scenarios.mjs",
-  "scripts/evidence/ui-capture.mjs: imports tests/e2e/support/scripted-model.mjs",
   "scripts/evidence/verification-report.mjs: imports tests/acceptance/support/cli.mjs",
-  "scripts/evidence/verification-report.mjs: imports tests/e2e/support/catalog.mjs",
-  "tools/gates/cli.mjs: depends on scripts/ci/fallow-audit.mjs",
-  "tools/gates/cli.mjs: depends on scripts/ci/fallow-gate.mjs",
-  "tools/gates/cli.mjs: depends on scripts/ci/job-summary.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/fallow-audit.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/fallow-gate.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/fallow-script-support.mjs",
+  "scripts/lanes/browser-panel.mjs: imports tests/browser/faults.mjs",
+  "scripts/lanes/browser-panel.mjs: imports tests/browser/fixtures.mjs",
+  "scripts/lanes/browser-panel.mjs: imports tests/browser/scenarios.mjs",
+  "scripts/lanes/browser-panel.mjs: imports tests/browser/support/checks.mjs",
+  "scripts/lanes/e2e.mjs: imports tests/e2e/scenarios/index.mjs",
+  "scripts/lanes/negative-controls.mjs: imports tests/acceptance/support/cli.mjs",
+  "scripts/lanes/negative-controls.mjs: imports tests/acceptance/transcripts/faults.mjs",
+  "scripts/lanes/negative-controls.mjs: imports tests/browser/faults.mjs",
+  "scripts/lanes/transcripts.mjs: imports tests/acceptance/transcripts/faults.mjs",
+  "scripts/lanes/transcripts.mjs: imports tests/acceptance/transcripts/snapshot.mjs",
+  "scripts/lanes/transcripts.mjs: imports tests/acceptance/transcripts/suites.mjs",
+  "scripts/lanes/ui-capture.mjs: imports tests/browser/fixtures.mjs",
+  "scripts/lanes/ui-capture.mjs: imports tests/browser/scenarios.mjs",
   "tools/gates/graph.mjs: depends on scripts/ci/invariant-delta.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/job-summary.mjs",
-  "tools/gates/ledger.mjs: depends on scripts/ci/job-summary.mjs",
 ])
 
 function importSpecifiers(text) {
@@ -593,11 +557,28 @@ function workflowBootstrapProblemsForFile(workflow) {
   return problems
 }
 
-function rule8Problems({ runtimeFiles, scriptsCiFiles, schedulingFiles, workflows, scripts }) {
+/**
+ * Scripts under `scripts/evidence/` that assemble or verify release evidence.
+ * A test runner belongs in `scripts/lanes/`; adding one here reddens rule 8.
+ */
+const EVIDENCE_ASSEMBLY_FILES = Object.freeze(new Set([
+  'evidence-compose.mjs',
+  'release-gate.mjs',
+  'verification-report.mjs',
+]))
+
+function evidenceDirectoryProblems(files) {
+  return files
+    .filter((file) => !EVIDENCE_ASSEMBLY_FILES.has(posix.basename(file.path)))
+    .map((file) => `${file.path}: test-running scripts belong in scripts/lanes/`)
+}
+
+function rule8Problems({ runtimeFiles, scriptsCiFiles, schedulingFiles, workflows, scripts, evidenceFiles }) {
   return [
     ...runtimeTestImportProblems(runtimeFiles),
     ...scriptsCiProblems({ files: scriptsCiFiles, scripts }),
     ...schedulingCiDependencyProblems(schedulingFiles),
+    ...evidenceDirectoryProblems(evidenceFiles),
     ...workflows.flatMap(workflowBootstrapProblemsForFile),
   ].sort()
 }
@@ -669,10 +650,11 @@ function liveInputs() {
     precheckSource: read('scripts/ci/release-precheck.mjs'),
     publishGuardSource: read('scripts/release/publish-guard.mjs'),
     graphValidationSource: read('tools/gates/graph-validation.mjs'),
-    browserSource: read('scripts/evidence/browser-panel.mjs'),
+    browserSource: read('scripts/lanes/browser-panel.mjs'),
     timeoutTestSource: read('tests/guards/gate-timeout.test.mjs'),
     heavyRunDoc: read('docs/heavy-run.md'),
     runtimeFiles: [...walk('src', ['.ts', '.tsx']), ...walk('scripts', ['.mjs'])].map((path) => ({ path, text: read(path) })),
+    evidenceFiles: walk('scripts/evidence', ['.mjs']).map((path) => ({ path, text: read(path) })),
     scriptsCiFiles: ciFiles,
     schedulingFiles: walk('tools/gates', ['.mjs']).map((path) => ({ path, text: read(path) })),
     docs: [...walk('docs', ['.md']), ...walk('.agents/skills', ['.md']), ...walk('tests', ['.md']), ...walk('scripts', ['.md']), ...walk('tools', ['.md']), ...walk('.github', ['.md'])]
@@ -888,6 +870,9 @@ test('rule 8: runtime code, CI helpers, scheduling, and bootstrap keep their bou
   assert.deepEqual(rule8Problems(input), KNOWN_R8_VIOLATIONS)
   assert.ok(runtimeTestImportProblems([{ path: 'scripts/x.mjs', text: "import { x } from '../tests/x.mjs'\n" }])
     .some((problem) => problem.includes('imports tests/x.mjs')))
+  assert.ok(evidenceDirectoryProblems([{ path: 'scripts/evidence/e2e.mjs', text: '' }])
+    .some((problem) => problem.includes('test-running scripts belong in scripts/lanes/')),
+  'a test-running script placed back in scripts/evidence must turn the guard red')
   for (const command of ['node scripts/helper.mjs', 'node "scripts/helper.mjs"', "node './scripts/helper.mjs'"]) {
     assert.ok(workflowBootstrapProblemsForFile({
       path: 'fixture.yml',

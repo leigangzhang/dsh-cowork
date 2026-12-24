@@ -14,8 +14,8 @@ Status: proposed（2026-12-12 用户确定方向：本地两机、每晚冷全�
 
 | 事实 | 来源 | 影响 |
 |---|---|---|
-| 引擎没有结果缓存，账本只在运行结束时写 | [engine.mjs](../../../../../scripts/evidence/mutation/engine.mjs) `runMutation` | 每次全量都重跑全部变异；中途终止，结果全部作废。M3c 前两次全量在 head 变化后主动终止，未写账本；第三次账本 `2026-12-11T12-56-05Z` 用时 217.9 分钟（M3c 报告，本机 `.dsh-cowork/orchestration/v06-w2-w4/`，未入库） |
-| 选择缓存只有一个整体键 | [project.mjs](../../../../../scripts/evidence/mutation/project.mjs) `selectionCacheKey` | 改任意一个源文件或测试，全部候选测试都要带覆盖重跑 |
+| 引擎没有结果缓存，账本只在运行结束时写 | [engine.mjs](../../../../../scripts/lanes/mutation/engine.mjs) `runMutation` | 每次全量都重跑全部变异；中途终止，结果全部作废。M3c 前两次全量在 head 变化后主动终止，未写账本；第三次账本 `2026-12-11T12-56-05Z` 用时 217.9 分钟（M3c 报告，本机 `.dsh-cowork/orchestration/v06-w2-w4/`，未入库） |
+| 选择缓存只有一个整体键 | [project.mjs](../../../../../scripts/lanes/mutation/project.mjs) `selectionCacheKey` | 改任意一个源文件或测试，全部候选测试都要带覆盖重跑 |
 | 首轮 timeout 偏多 | engine.mjs `recheckTimeouts` 注释（M2 743/6,452，M3a 664/4,301）；M3c 报告（537/4,301，复核后 503 个转为 killed） | 每个首轮 timeout 先耗满一轮超时，再复核一次。成因有两个：8 个 worker，且每个 `node --test` 子进程又按文件起子进程（过订阅）；mac 同时承担 heavy runner、DSH 会话、`gates -- pr` 与 pre-push 钩子 |
 | M2 已用两台 M4 手工分块 | M2 两机分块报告（本机，未入库） | 6,452 个变异分 10 块，两机墙钟 100 分 9.8 秒；续跑粒度是整块，macbook 的结果靠手工回传 |
 | 变异门禁当前关闭 | [tests/mutation.md「门禁状态」](../../../../../tests/mutation.md#门禁状态) | PR 不验证变异 |

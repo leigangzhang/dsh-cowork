@@ -17,7 +17,7 @@
 1. [AGENTS.md](../../../../AGENTS.md)、[docs/agent-teams.md](../../../agent-teams.md)、[docs/testing.md](../../../testing.md)：纪律、门禁、证据。
 2. [tool-domain-modules 提案](../../../../.agents/notes/implemented/architecture/2026-11-13-tool-domain-modules.md)：目标树、工具→领域映射、import 方向、A1–A10 验收、风险。
 3. [guardrails 交接](../../v0.4/handoff/CODE_HEALTH_GUARDRAILS_HANDOFF.md)：哪些门禁应当已经存在。
-4. [handoff 索引](../../README.md) 与 [package.json](../../../../package.json)、[scripts/test-coverage.mjs](../../../../scripts/evidence/test-coverage.mjs)：现有命令入口。
+4. [handoff 索引](../../README.md) 与 [package.json](../../../../package.json)、[scripts/test-coverage.mjs](../../../../scripts/lanes/test-coverage.mjs)：现有命令入口。
 
 ## 启动步骤
 

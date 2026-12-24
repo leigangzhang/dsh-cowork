@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { fallowGateProblems, pinnedFallowVersion } from '../../scripts/ci/fallow-gate.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { fallowGateProblems, pinnedFallowVersion } from '../../tools/code-health/fallow-gate.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const base = 'a'.repeat(40)
@@ -161,7 +161,7 @@ test('fallow gate CLI blocks an error finding and reports a tool-declared exempt
       attribution: { complexity_introduced: 2, complexity_worsened: 1 },
     })))
 
-    const args = ['scripts/ci/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
+    const args = ['tools/code-health/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
     const ok = spawnSync(process.execPath, [...args, '--audit', passing], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(ok.status, 0, ok.stderr)
     assert.match(ok.stdout, /1 introduced complexity findings \(1 tool-declared warnings\)/)
@@ -206,7 +206,7 @@ test('fallow gate proves the audit consumed a non-empty Istanbul input', () => {
     writeFileSync(estimated, JSON.stringify(audit({
       complexity: { findings: [], summary: {} },
     })))
-    const args = ['scripts/ci/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
+    const args = ['tools/code-health/fallow-gate.mjs', '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head]
 
     const ok = spawnSync(process.execPath, [...args, '--audit', passing, '--coverage-input', coverage], { cwd: root, env: withoutLaneEnvironment(process.env), encoding: 'utf8' })
     assert.equal(ok.status, 0, ok.stderr)

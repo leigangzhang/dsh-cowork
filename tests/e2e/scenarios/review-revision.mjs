@@ -8,8 +8,8 @@
  * asserted from the request files, the index, and the project inbox.
  */
 
-import { commitFile, readText, readGitHead } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { commitFile, readText, readGitHead } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const reviewRevisionId = 'review-revision'
 
@@ -24,7 +24,7 @@ const FIXED_CONTENT = 'second E2E review attempt'
  * The reviewer's verdict under the active fault: pass instead of
  * needs_revision, or needs_revision instead of reject.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} expectedVerdict The verdict the scenario expects.
  * @returns {string} The verdict to send.
  */
@@ -67,7 +67,7 @@ function verdictToolCall(requestId, verdict) {
 /**
  * Wait for one verdict and the topic projection that must agree with it.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} label Wait label.
  * @param {string} requestId Review request id.
  * @param {string} topicId Topic id.
@@ -84,7 +84,7 @@ async function settledVerdict(ctx, label, requestId, topicId) {
   })
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runReviewRevision(ctx) {
   let workItem = null
   let reviewedHead = null

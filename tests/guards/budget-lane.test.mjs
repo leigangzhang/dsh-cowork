@@ -5,12 +5,12 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, loadWaitTimeout, percentileOf, summarizeLatency, waitForBudgetLoad } from '../../scripts/evidence/budget.mjs'
+import { BUDGET_FAULTS, budgetEnvironment, budgetLoadStatus, loadWaitTimeout, percentileOf, summarizeLatency, waitForBudgetLoad } from '../../scripts/lanes/budget.mjs'
 import { GATES } from '../../tools/gates/graph.mjs'
 import { GRAPH } from '../../tools/gates/modes.mjs'
 import { findReusedGate } from '../../tools/gates/record-lanes.mjs'
 import { validateGraph } from '../../tools/gates/graph-validation.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -145,7 +145,7 @@ test('a loaded host exits 3 before writing a result', () => {
   try {
     const result = spawnSync(
       process.execPath,
-      ['scripts/evidence/budget.mjs', '--samples', '1', '--warmup', '0', '--json', report],
+      ['scripts/lanes/budget.mjs', '--samples', '1', '--warmup', '0', '--json', report],
       {
         cwd: root,
         encoding: 'utf8',
@@ -165,7 +165,7 @@ test('a loaded host exits 3 before writing a result', () => {
 test('a fault run skips the high-load precheck', () => {
   const result = spawnSync(
     process.execPath,
-    ['scripts/evidence/budget.mjs', '--fault', 'tool-schema-bytes-over-budget'],
+    ['scripts/lanes/budget.mjs', '--fault', 'tool-schema-bytes-over-budget'],
     {
       cwd: root,
       encoding: 'utf8',
@@ -184,7 +184,7 @@ test('host startup failure exits without hanging and removes metric temp roots',
     const startedAt = Date.now()
     const result = spawnSync(
       process.execPath,
-      ['scripts/evidence/budget.mjs', '--samples', '1', '--warmup', '0'],
+      ['scripts/lanes/budget.mjs', '--samples', '1', '--warmup', '0'],
       {
         cwd: root,
         encoding: 'utf8',

@@ -10,7 +10,7 @@
  * assertions read the real git repository and the plan's event projection.
  */
 import { join } from 'node:path'
-import { commitFile, readGitHead } from '../support/fixture.mjs'
+import { commitFile, readGitHead } from '../../../scripts/lib/fixture.mjs'
 import {
   approvePlan,
   configureCloneIdentity,
@@ -21,11 +21,11 @@ import {
   planScriptedHandler,
   probe,
 } from '../support/plan-probe.mjs'
-import { text } from '../support/scripted-model.mjs'
+import { text } from '../../../scripts/lib/scripted-model.mjs'
 
 export const planRoundtripId = 'plan-roundtrip'
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runPlanRoundtrip(ctx) {
   await enablePlanRuntime(ctx)
   ctx.model.setHandler(planScriptedHandler(() => text('Topic acknowledged.')))

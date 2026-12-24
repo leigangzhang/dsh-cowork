@@ -18,7 +18,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const interceptionId = 'interception'
 
@@ -166,7 +166,7 @@ function checkApprovals(ctx, listResult, decideResult, repeatedResult) {
   checkApprovalReuse(ctx, repeatedResult)
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runInterception(ctx) {
   await seedApproval(ctx.fixture.path)
   const session = await ctx.client.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-topic' })

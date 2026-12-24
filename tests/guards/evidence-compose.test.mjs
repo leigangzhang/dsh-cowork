@@ -15,9 +15,9 @@ import {
   packArtifact,
   requiredLanes,
 } from '../../scripts/evidence/evidence-compose.mjs'
-import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
-import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { gitDiffSha256, gitHeadSha } from '../../scripts/lib/identity.mjs'
+import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The compose contract.
@@ -102,7 +102,7 @@ function commandLine(command) {
  */
 function lanePayloads() {
   const unitCommand = commandLine('node --test --test-reporter=tap tests/a.test.mjs')
-  const budgetCommand = commandLine('node scripts/evidence/budget.mjs --json <tmp>/budget.json')
+  const budgetCommand = commandLine('node scripts/lanes/budget.mjs --json <tmp>/budget.json')
   return {
     build: {
       top: commandLine('npm run build'),
@@ -113,15 +113,15 @@ function lanePayloads() {
       results: { tests: { 'tests/a.test.mjs': { 'a works': true } }, commands: [unitCommand] },
     },
     'e2e': {
-      top: commandLine('node scripts/evidence/e2e.mjs --out <tmp>/e2e.json'),
+      top: commandLine('node scripts/lanes/e2e.mjs --out <tmp>/e2e.json'),
       results: { scenarios: [{ id: 'e2e-x', checks: [{ name: 'x', passed: true }] }] },
     },
     'test-browser': {
-      top: commandLine('DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json'),
+      top: commandLine('DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs --json <tmp>/browser.json'),
       results: { scenarios: [{ id: 'browser-x', checks: [{ name: 'x', passed: true }] }] },
     },
     'test-e2e-live': {
-      top: commandLine('node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json'),
+      top: commandLine('node scripts/lanes/e2e.mjs --mode live --out <tmp>/live.json'),
       results: { live: LIVE_SECTION },
     },
     budget: {
@@ -129,7 +129,7 @@ function lanePayloads() {
       results: { budgets: BUDGET_SECTION, commands: [budgetCommand] },
     },
     'test-negative-controls': {
-      top: commandLine('node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json'),
+      top: commandLine('node scripts/lanes/negative-controls.mjs --json <tmp>/negative.json'),
       results: {
         controls: [
           { id: 'unit-check', lane: 'unit', passed: true, expectedFailure: 'frag-unit', evidence: 'mutation ran' },
@@ -207,7 +207,7 @@ test('compose rebuilds the legacy release.json shape from lane results', async (
     assert.equal(report.commands[0].command, 'npm run build')
     assert.equal(report.commands.at(-1).command, 'npm run build')
     assert.deepEqual(laneCoverage(report.commands).problems, [], 'every blocking lane has a recorded command')
-    for (const marker of ['scripts/evidence/e2e.mjs', 'scripts/evidence/browser-panel.mjs', 'scripts/evidence/e2e.mjs --mode live', 'scripts/evidence/negative-controls.mjs', 'tests/acceptance/reproductions/index.mjs']) {
+    for (const marker of ['scripts/lanes/e2e.mjs', 'scripts/lanes/browser-panel.mjs', 'scripts/lanes/e2e.mjs --mode live', 'scripts/lanes/negative-controls.mjs', 'tests/acceptance/reproductions/index.mjs']) {
       assert.ok(report.commands.some((row) => row.command.includes(marker)), `missing runner command: ${marker}`)
     }
     assert.deepEqual(report.reproductions, [])
@@ -326,7 +326,7 @@ function writeHostLanes(fixture, floorBinary, latestBinary) {
     gateId,
     runId: fixture.runId,
     identity: fixture.identity,
-    command: commandLine(`node scripts/evidence/${HOST_SCRIPTS[gateId]}.mjs`),
+    command: commandLine(`node scripts/lanes/${HOST_SCRIPTS[gateId]}.mjs`),
     results: existing.get(gateId)?.results ?? { checks: [] },
     host: { role, version: '0.2.1-rc.2', binarySha256: binary },
   })
@@ -406,7 +406,7 @@ test('compose writes reusedFrom on every command row of a reused lane', () => {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     lanes.set('e2e', { ...lanes.get('e2e'), reusedFrom: REUSED })
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
-    const e2eRow = report.commands.find((row) => row.command.includes('scripts/evidence/e2e.mjs'))
+    const e2eRow = report.commands.find((row) => row.command.includes('scripts/lanes/e2e.mjs'))
     assert.deepEqual(e2eRow.reusedFrom, REUSED)
     const otherRow = report.commands.find((row) => row.command.includes('browser-panel.mjs'))
     assert.equal(Object.hasOwn(otherRow, 'reusedFrom'), false, 'a lane that ran must not claim a reuse record')
@@ -519,7 +519,7 @@ function transcriptsLane(fixture) {
     gateId: 'check-transcripts',
     runId: fixture.runId,
     identity: fixture.identity,
-    command: commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json'),
+    command: commandLine('node scripts/lanes/transcripts.mjs --json <tmp>/transcripts.json'),
     results: { claims: [{ id: 'suite#claim', passed: true, detail: 'prompt holds' }] },
     inputsSha256: {},
   }
@@ -532,7 +532,7 @@ test('an incidental transcripts lane adds no command when the catalog does not r
     lanes.set('check-transcripts', transcriptsLane(fixture))
     const report = composeReport({ catalog: CATALOG, lanes, identity: reportIdentity(fixture) })
     assert.equal(report.commands.length, 9)
-    assert.ok(!report.commands.some((row) => row.command.includes('scripts/evidence/transcripts.mjs')))
+    assert.ok(!report.commands.some((row) => row.command.includes('scripts/lanes/transcripts.mjs')))
   } finally {
     fixture.cleanup()
   }
@@ -555,17 +555,17 @@ test('a required transcripts lane contributes exactly one command in order', () 
     lanes.set('check-transcripts', transcriptsLane(fixture))
     lanes.get('test-negative-controls').results.controls.push({ id: 'transcript-check', lane: 'transcript', passed: true, expectedFailure: 'frag-transcript', evidence: 'fault ran' })
     const report = composeReport({ catalog, lanes, identity: reportIdentity(fixture) })
-    const transcriptCommands = report.commands.filter((row) => row.command.includes('scripts/evidence/transcripts.mjs'))
+    const transcriptCommands = report.commands.filter((row) => row.command.includes('scripts/lanes/transcripts.mjs'))
     assert.equal(transcriptCommands.length, 1)
     assert.deepEqual(report.commands.map((row) => row.command), [
       'npm run build',
       'node --test --test-reporter=tap tests/a.test.mjs',
-      'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json',
-      'node scripts/evidence/transcripts.mjs --json <tmp>/transcripts.json',
-      'DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json <tmp>/browser.json',
-      'node scripts/evidence/e2e.mjs --mode live --out <tmp>/live.json',
-      'node scripts/evidence/budget.mjs --json <tmp>/budget.json',
-      'node scripts/evidence/negative-controls.mjs --json <tmp>/negative.json',
+      'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json',
+      'node scripts/lanes/transcripts.mjs --json <tmp>/transcripts.json',
+      'DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs --json <tmp>/browser.json',
+      'node scripts/lanes/e2e.mjs --mode live --out <tmp>/live.json',
+      'node scripts/lanes/budget.mjs --json <tmp>/budget.json',
+      'node scripts/lanes/negative-controls.mjs --json <tmp>/negative.json',
       'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json',
       'npm run build',
     ])
@@ -581,7 +581,7 @@ test('compose refuses commands that do not cover every blocking lane and writes 
   try {
     const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'e2e.json')
     const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
-    lane.command = commandLine('node scripts/evidence/transcripts.mjs --json <tmp>/wrong.json')
+    lane.command = commandLine('node scripts/lanes/transcripts.mjs --json <tmp>/wrong.json')
     writeFileSync(lanePath, `${JSON.stringify(lane, null, 2)}\n`)
     await assert.rejects(
       composeReleaseEvidence({

@@ -21,17 +21,17 @@
  * The text snapshot normalizes values that are not product facts: the throwaway
  * repository, temporary, and DSH home paths, dsh/plugin versions, timestamps,
  * random ids, and ports become fixed markers, and credential-shaped substrings
- * are redacted by `scripts/evidence/evidence-sanitize.mjs`. Tools are written in
+ * are redacted by `scripts/lib/evidence-sanitize.mjs`. Tools are written in
  * name order with canonical JSON (sorted keys), one section per tool. The prompt
  * hash keeps the narrower normalization (repository path and timestamps) so the
  * hash still catches a version change the text deliberately masks.
  *
  * Usage:
- *   node scripts/evidence/transcripts.mjs --check
- *   node scripts/evidence/transcripts.mjs --record --decision <path> --reason <text>
- *   node scripts/evidence/transcripts.mjs --json <path> [--fault <id>]
- *   node scripts/evidence/transcripts.mjs --fault <id>
- *   node scripts/evidence/transcripts.mjs --list
+ *   node scripts/lanes/transcripts.mjs --check
+ *   node scripts/lanes/transcripts.mjs --record --decision <path> --reason <text>
+ *   node scripts/lanes/transcripts.mjs --json <path> [--fault <id>]
+ *   node scripts/lanes/transcripts.mjs --fault <id>
+ *   node scripts/lanes/transcripts.mjs --list
  */
 
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -40,9 +40,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
-import { createHostClient } from '../../tests/e2e/support/host-client.mjs'
-import { createDefaultFixture } from '../../tests/e2e/support/fixture.mjs'
-import { requestRole, startScriptedModel } from '../../tests/e2e/support/scripted-model.mjs'
+import { createHostClient } from '../lib/host-client.mjs'
+import { createDefaultFixture } from '../lib/fixture.mjs'
+import { requestRole, startScriptedModel } from '../lib/scripted-model.mjs'
 import { faultedTranscript, TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
 import {
   CAPTURED_PRESETS,
@@ -60,8 +60,8 @@ import {
   transcriptTextProblems,
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
-import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
+import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -412,7 +412,7 @@ async function jsonMode(values) {
 function jsonReport(values, capture, claims) {
   return {
     formatVersion: 1,
-    command: values.fault === undefined ? 'npm run check:transcripts' : `node scripts/evidence/transcripts.mjs --fault ${values.fault}`,
+    command: values.fault === undefined ? 'npm run check:transcripts' : `node scripts/lanes/transcripts.mjs --fault ${values.fault}`,
     generatedAt: new Date().toISOString(),
     dshVersion: capture.dshVersion,
     pluginVersion: capture.pluginVersion,
@@ -482,7 +482,7 @@ function listMode() {
 
 /** Print usage. */
 function usage() {
-  console.log('usage: node scripts/evidence/transcripts.mjs --check | --record --decision <path> --reason <text> | --json <path> [--fault <id>] | --fault <id> | --list')
+  console.log('usage: node scripts/lanes/transcripts.mjs --check | --record --decision <path> --reason <text> | --json <path> [--fault <id>] | --fault <id> | --list')
 }
 
 /**

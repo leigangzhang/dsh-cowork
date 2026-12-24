@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { main, parseGatesArgs } from '../../tools/gates/cli.mjs'
 import { GRAPH, MODES } from '../../tools/gates/modes.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The `npm run gates` command line: argument parsing, dry-run plans, ledger

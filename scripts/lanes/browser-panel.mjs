@@ -15,8 +15,8 @@
  * failure instead of a named skip.
  *
  * Usage:
- *   node scripts/evidence/browser-panel.mjs [--scenario <id>] [--fault <id>] [--json <path>]
- *   node scripts/evidence/browser-panel.mjs --list
+ *   node scripts/lanes/browser-panel.mjs [--scenario <id>] [--fault <id>] [--json <path>]
+ *   node scripts/lanes/browser-panel.mjs --list
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
+import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import {
   clientCoverageFromEntries,
   clientCoverageLcov,
@@ -34,16 +34,16 @@ import {
   coverageNavigationGuard,
   coverageCompletenessFailures,
   pluginBundleEntries,
-} from './client-coverage.mjs'
+} from '../lib/client-coverage.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
-import { failurePayload, redactUrl } from './browser-evidence.mjs'
+import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
   handleStartDialog,
   openHostPage,
   runCli,
   watchPage,
   writePageDiagnostics,
-} from './ui-capture-support.mjs'
+} from '../lib/ui-capture-support.mjs'
 import { seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
 import { BROWSER_SCENARIO_RUNNERS, engageSession } from '../../tests/browser/scenarios.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
@@ -55,9 +55,9 @@ import {
   mergedTimings,
   scenarioCheckLedger,
 } from '../../tests/browser/support/checks.mjs'
-import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
-import { startScriptedModel, text } from '../../tests/e2e/support/scripted-model.mjs'
+import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { startScriptedModel, text } from '../lib/scripted-model.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -693,7 +693,7 @@ function laneIdentity({ host, probe }) {
 function runSummary({ identity, scenarios, state, coverageReport }) {
   return {
     formatVersion: 1,
-    command: 'node scripts/evidence/browser-panel.mjs',
+    command: 'node scripts/lanes/browser-panel.mjs',
     artifact: identity,
     scenarios: scenarios.map((scenario) => ({
       id: scenario.id,
@@ -1140,8 +1140,8 @@ function parseLaneOptions() {
 }
 
 function printUsage() {
-  console.log('usage: node scripts/evidence/browser-panel.mjs [--scenario <id>] [--fault <id>] [--json <path>] [--detail]')
-  console.log('       node scripts/evidence/browser-panel.mjs --list')
+  console.log('usage: node scripts/lanes/browser-panel.mjs [--scenario <id>] [--fault <id>] [--json <path>] [--detail]')
+  console.log('       node scripts/lanes/browser-panel.mjs --list')
 }
 
 /** Report contract violations and say whether the lane may continue. */

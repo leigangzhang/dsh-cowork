@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
 import { HEAVY_COMMANDS } from './heavy-contract.mjs'
-import { renderHeavySummary, writeJobSummary } from './job-summary.mjs'
+import { renderHeavySummary, writeJobSummary } from '../lib/job-summary.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const RUN_ID = /^[1-9][0-9]*$/u

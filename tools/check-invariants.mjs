@@ -61,9 +61,9 @@ import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { restatementProblems } from './restatement-check.mjs'
 import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
 import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
-import { baselineProblems as mutationBaselineProblems } from '../scripts/evidence/mutation/baseline.mjs'
-import { mutationSelfTestCases } from '../scripts/evidence/mutation/self-test.mjs'
-import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/evidence/mutation/shards.mjs'
+import { baselineProblems as mutationBaselineProblems } from '../scripts/lanes/mutation/baseline.mjs'
+import { mutationSelfTestCases } from '../scripts/lanes/mutation/self-test.mjs'
+import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/lanes/mutation/shards.mjs'
 import { visualLaneSelfTestCases } from '../tests/guards/visual-lane.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))

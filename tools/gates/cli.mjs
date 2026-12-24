@@ -9,7 +9,6 @@
  *   npm run gates -- run <gate> [--base <ref>] [--dry-run]
  *   npm run gates -- report --since <ref>
  *   npm run gates -- heavy:rerun <run-id>
- *   npm run check:code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]
  *
  * The graph is validated before anything runs, so an invalid graph costs no
  * process. `--dry-run` prints the selected gates and their scheduler layers
@@ -21,9 +20,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { GRAPH, defaultFailFast } from './modes.mjs'
@@ -31,7 +28,6 @@ import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { validateGraph } from './graph-validation.mjs'
 import { affectedFromChange, defaultMaxGates, runGates, selectGates } from './scheduler.mjs'
 import { readLedgers } from './ledger.mjs'
-import { readJobFragments, renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/ci/job-summary.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const USAGE = [
@@ -41,7 +37,6 @@ const USAGE = [
   '       npm run gates -- run <gate> [--base <ref>] [--dry-run]',
   '       npm run gates -- report --since <ref>',
   '       npm run gates -- heavy:rerun <run-id>',
-  '       npm run check:code-health [--base <ref>] [--audit <report.json>] [--coverage <path>]',
 ].join('\n')
 
 /** Options `parseGatesArgs` accepts; anything else is a usage error. */
@@ -58,149 +53,6 @@ const GATES_OPTIONS = Object.freeze({
   help: { type: 'boolean', short: 'h', default: false },
 })
 
-const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const FALLOW_AUDIT_SCRIPT = resolve(REPOSITORY_ROOT, 'scripts/ci/fallow-audit.mjs')
-const FALLOW_GATE_SCRIPT = resolve(REPOSITORY_ROOT, 'scripts/ci/fallow-gate.mjs')
-const DUPES_BASELINE = 'tools/fallow-dupes-baseline.json'
-/** Upper bound for one audit report on stdout. */
-const AUDIT_MAX_BUFFER_BYTES = 64 * 1024 * 1024
-/** The unit lane's Istanbul report, compared to the hosted job's input path. */
-const COVERAGE_PATH = 'coverage/istanbul/coverage-final.json'
-
-/**
- * The warning printed when measured coverage is absent.
- *
- * @param {string} coveragePath Coverage path named in the message.
- * @returns {string} One-line warning with the command that produces coverage.
- */
-function missingCoverageWarning(coveragePath = COVERAGE_PATH) {
-  return `code-health: ${coveragePath} is missing; local complexity judgement is downgraded to a warning ` +
-    '(CI code-health still blocks). Run npm run test:unit, then rerun this gate, for measured introduced/worsened counters.'
-}
-
-/** Reject an empty value for an optional path flag. */
-function assertNonEmptyOption(flag, value) {
-  if (value !== undefined && value.trim() === '') throw new Error(`${flag} needs a value`)
-}
-
-/**
- * Parse the `code-health` subcommand's flags.
- *
- * @param {string[]} argv Arguments after `code-health`.
- * @returns {{command: string, help?: boolean, base?: string, audit?: string, coverage?: string}} Request.
- * @throws {Error} On an unknown flag, or when both `--base` and `--audit` are given.
- */
-function parseCodeHealthArgs(argv) {
-  const { values } = parseArgs({
-    args: argv,
-    allowPositionals: false,
-    options: {
-      base: { type: 'string' },
-      audit: { type: 'string' },
-      coverage: { type: 'string' },
-      help: { type: 'boolean', short: 'h', default: false },
-    },
-    strict: true,
-  })
-  if (values.help) return { command: 'help', help: true }
-  if (values.base !== undefined && values.audit !== undefined) {
-    throw new Error('code-health takes --base or --audit, not both')
-  }
-  assertNonEmptyOption('--audit', values.audit)
-  assertNonEmptyOption('--coverage', values.coverage)
-  return { command: 'code-health', base: values.base, audit: values.audit, coverage: values.coverage }
-}
-
-/** Resolve one commit ref to its full SHA. */
-function commitOf(cwd, ref) {
-  const result = spawnSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], { cwd, encoding: 'utf8' })
-  if (result.error !== undefined) throw new Error(`cannot run git: ${result.error.message}`)
-  if (result.status !== 0) throw new Error(`cannot resolve commit ${JSON.stringify(ref)}: ${result.stderr.trim()}`)
-  return result.stdout.trim()
-}
-
-/** Run the local fallow audit wrapper and return the JSON report text. */
-function auditReport({ cwd, base, coveragePath }) {
-  const args = [
-    FALLOW_AUDIT_SCRIPT,
-    '--base', base,
-    '--coverage', coveragePath,
-    '--dupes-baseline', DUPES_BASELINE,
-    '--format', 'json',
-  ]
-  const result = spawnSync(process.execPath, args, {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: AUDIT_MAX_BUFFER_BYTES,
-  })
-  if (result.error) throw new Error(`fallow-audit could not start: ${result.error.message}`)
-  const code = result.status
-  if (code !== 0 && code !== 1) throw new Error(`fallow-audit returned ${String(code)}: ${result.stderr.trim()}`)
-  return result.stdout
-}
-
-/**
- * Judge one saved report through `scripts/ci/fallow-gate.mjs`.
- *
- * @param {{cwd: string, reportText: string, baseSha?: string, headSha?: string, coveragePath: string}} input Report and identity.
- * @returns {number} The gate script's exit code (0 passes, 1 fails).
- */
-function judgeReport({ cwd, reportText, baseSha, headSha, coveragePath }) {
-  const directory = mkdtempSync(join(tmpdir(), 'cowork-code-health-'))
-  const reportPath = join(directory, 'audit.json')
-  try {
-    writeFileSync(reportPath, reportText, 'utf8')
-    const args = [
-      FALLOW_GATE_SCRIPT,
-      '--audit', reportPath,
-      '--coverage-input', resolve(cwd, coveragePath),
-    ]
-    if (baseSha !== undefined) args.push('--expect-base', baseSha)
-    if (headSha !== undefined) args.push('--expect-head', headSha)
-    const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit' })
-    if (result.error !== undefined) throw new Error(`cannot start fallow-gate: ${result.error.message}`)
-    if (result.signal !== null) throw new Error(`fallow-gate ended on signal ${result.signal}`)
-    return result.status ?? 1
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-}
-
-/**
- * Run the local code-health gate.
- *
- * @param {{cwd?: string, base?: string, audit?: string, coverage?: string, stderr?: (line: string) => void}} [options] Gate inputs.
- * @returns {{exitCode: number, degraded: boolean, reason?: string}} Verdict and whether coverage was missing.
- * @throws {Error} When the audit cannot produce a report or the gate script cannot start.
- */
-function runCodeHealth({
-  cwd = REPOSITORY_ROOT,
-  base,
-  audit,
-  coverage = COVERAGE_PATH,
-  stderr = (line) => process.stderr.write(`${line}\n`),
-} = {}) {
-  if (!existsSync(resolve(cwd, coverage))) {
-    const reason = missingCoverageWarning(coverage)
-    stderr(reason)
-    return { exitCode: 0, degraded: true, reason }
-  }
-  let reportText
-  let baseSha
-  let headSha
-  if (audit !== undefined) {
-    reportText = readFileSync(resolve(cwd, audit), 'utf8')
-  } else {
-    baseSha = commitOf(cwd, base ?? 'HEAD')
-    headSha = commitOf(cwd, 'HEAD')
-    reportText = auditReport({ cwd, base: baseSha, coveragePath: coverage })
-  }
-  return {
-    exitCode: judgeReport({ cwd, reportText, baseSha, headSha, coveragePath: coverage }),
-    degraded: false,
-  }
-}
-
 /**
  * Parse the command line into a report request or a mode run.
  *
@@ -209,7 +61,6 @@ function runCodeHealth({
  * @throws {Error} On an unknown flag, a missing mode, or a bad number.
  */
 export function parseGatesArgs(argv) {
-  if (argv[0] === 'code-health') return parseCodeHealthArgs(argv.slice(1))
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -515,62 +366,6 @@ function runReportCommand(parsed, cwd, stdout, stderr) {
 }
 
 /**
- * Run one `code-health` request and map failures to an exit code.
- *
- * @param {{base?: string, audit?: string, coverage?: string}} parsed Code-health request.
- * @param {string} cwd Repository root.
- * @param {(line: string) => void} stderr Error sink.
- * @returns {number} 0 passed or degraded, 1 failed.
- */
-function recordCodeHealthFragment(fallowGate) {
-  const environment = process.env
-  if (writeSummaryFragment('fallow-gate', { job: 'unit', fallowGate }, { environment })) return
-  if (environment.DSH_JOB_SUMMARY_EXTERNAL === '1') return
-  writeJobSummary(renderUnitSummary({
-    event: environment.GITHUB_EVENT_NAME ?? 'local',
-    base: environment.BASE_SHA ?? null,
-    head: environment.HEAD_SHA ?? environment.GITHUB_SHA ?? null,
-    codeHealth: { fallowGate },
-  }), { environment })
-}
-
-function hasFallowGateFragment(environment = process.env) {
-  if (typeof environment.DSH_SUMMARY_DIR !== 'string' || environment.DSH_SUMMARY_DIR === '') return false
-  return readJobFragments('unit', { dir: environment.DSH_SUMMARY_DIR })
-    .some((fragment) => fragment.fallowGate !== undefined)
-}
-
-function runCodeHealthCommand(parsed, cwd, stderr) {
-  try {
-    const result = runCodeHealth({
-      cwd,
-      base: parsed.base,
-      audit: parsed.audit,
-      coverage: parsed.coverage,
-      stderr,
-    })
-    if (result.degraded) {
-      recordCodeHealthFragment({
-        ok: true,
-        degraded: true,
-        problems: [result.reason ?? 'code-health degraded: measured coverage missing'],
-      })
-    } else if (result.exitCode !== 0 && process.env.DSH_SUMMARY_DIR && !hasFallowGateFragment()) {
-      recordCodeHealthFragment({
-        ok: false,
-        problems: [`code-health gate exited ${String(result.exitCode)} without a fallow-gate fragment`],
-      })
-    }
-    return result.exitCode
-  } catch (error) {
-    const message = `gates: code-health: ${error instanceof Error ? error.message : String(error)}`
-    stderr(message)
-    recordCodeHealthFragment({ ok: false, problems: [message] })
-    return 1
-  }
-}
-
-/**
  * Run one non-mode command, or return null when the parsed command is a mode.
  *
  * @param {{command: string}} parsed Parsed command.
@@ -583,7 +378,6 @@ function runCodeHealthCommand(parsed, cwd, stderr) {
 function runBuiltinCommand(parsed, cwd, stdout, stderr, options) {
   if (parsed.command === 'report') return runReportCommand(parsed, cwd, stdout, stderr)
   if (parsed.command === 'heavy-rerun') return runRerunCommand(parsed, cwd, stdout, options)
-  if (parsed.command === 'code-health') return runCodeHealthCommand(parsed, cwd, stderr)
   return null
 }
 

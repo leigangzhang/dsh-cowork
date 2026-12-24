@@ -1233,7 +1233,7 @@ export function renderMutationCollectSummary({
 function cliMain() {
   const command = process.argv[2]
   if (command !== 'write-unit') {
-    throw new Error('usage: node scripts/ci/job-summary.mjs write-unit (reads DSH_SUMMARY_DIR and GITHUB_STEP_SUMMARY)')
+    throw new Error('usage: node scripts/lib/job-summary.mjs write-unit (reads DSH_SUMMARY_DIR and GITHUB_STEP_SUMMARY)')
   }
   const fragments = readJobFragments('unit')
   const content = renderUnitFragments(fragments)

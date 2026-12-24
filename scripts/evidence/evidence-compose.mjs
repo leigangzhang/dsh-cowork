@@ -50,11 +50,11 @@ import { parseArgs } from 'node:util'
 import { evidenceSummary, hostMatrixWarnings, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
-import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
+import { catalogSha256 } from '../lib/catalog.mjs'
 import { checkoutPathProblems } from '../build/checkout-paths.mjs'
-import { runScript } from './cli-support.mjs'
-import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from './git-state.mjs'
-import { laneResultProblems, readLaneResults, reusedFromProblems } from './lane-result.mjs'
+import { runScript } from '../lib/cli-support.mjs'
+import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from '../lib/identity.mjs'
+import { laneResultProblems, readLaneResults, reusedFromProblems } from '../lib/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

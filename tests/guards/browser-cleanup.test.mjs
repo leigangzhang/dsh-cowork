@@ -6,10 +6,10 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createLaneResources, runBrowserLane } from '../../scripts/evidence/browser-panel.mjs'
+import { createLaneResources, runBrowserLane } from '../../scripts/lanes/browser-panel.mjs'
 
 /**
- * Cleanup contracts of `scripts/evidence/browser-panel.mjs`.
+ * Cleanup contracts of `scripts/lanes/browser-panel.mjs`.
  *
  * The reported hang was a setup failure after the host and browser were
  * started: the lane rethrew the error, never closed Chromium, and left the
@@ -18,7 +18,7 @@ import { createLaneResources, runBrowserLane } from '../../scripts/evidence/brow
  * released without booting Chromium or a real DSH host.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const browserPanelUrl = pathToFileURL(resolve(root, 'scripts/evidence/browser-panel.mjs')).href
+const browserPanelUrl = pathToFileURL(resolve(root, 'scripts/lanes/browser-panel.mjs')).href
 
 /** A fake host Remote API answering the two RPCs fixture setup makes. */
 async function startFakeHostServer() {

@@ -3,7 +3,7 @@
  *
  * A fault must break exactly one registered claim at the capture boundary, not
  * in the product: it adds a tool the role must not see or a promise the prompt
- * must not make. `scripts/evidence/transcripts.mjs --fault <id>` applies it after
+ * must not make. `scripts/lanes/transcripts.mjs --fault <id>` applies it after
  * the real host capture, and the negative-control runner requires the named
  * claim to go red. Keeping the registry here (not in the E2E fault file) is what
  * makes a fault in the wrong lane red: the contract rejects an id from the other

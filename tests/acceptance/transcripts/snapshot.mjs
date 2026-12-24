@@ -11,7 +11,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { sanitizeEvidenceText } from '../../../scripts/evidence/evidence-sanitize.mjs'
+import { sanitizeEvidenceText } from '../../../scripts/lib/evidence-sanitize.mjs'
 
 /** The committed snapshot path. */
 export const SNAPSHOT_PATH = 'tests/acceptance/transcripts/snapshots.json'
@@ -189,7 +189,7 @@ export function renderTranscriptText(presetId, preset) {
   return [
     TEXT_HEADER,
     `# preset: ${presetId}`,
-    `${TEXT_GENERATED_BY} (node scripts/evidence/transcripts.mjs --record --decision <path> --reason <text>)`,
+    `${TEXT_GENERATED_BY} (node scripts/lanes/transcripts.mjs --record --decision <path> --reason <text>)`,
     `# normalized: ${TEXT_MARKERS.join(' ')}`,
     '# order: role, system, then tools sorted by name; schemas are canonical JSON with sorted object keys',
     '',

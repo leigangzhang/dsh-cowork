@@ -1,13 +1,14 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runGates } from '../../tools/gates/scheduler.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * E6 channel-result reuse: the scheduler-level behavior of
@@ -129,7 +130,7 @@ async function reuseRepo() {
   await writeFile(join(cwd, 'tests/a.test.mjs'), '// fixture test\n')
   await writeFile(join(cwd, 'lib/index.js'), 'export const built = 1\n')
   await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\n')
-  const laneResultUrl = pathToFileURL(resolve(root, 'scripts/evidence/lane-result.mjs')).href
+  const laneResultUrl = pathToFileURL(resolve(root, 'scripts/lib/lane-result.mjs')).href
   await writeFile(join(cwd, 'scripts/run.mjs'), channelSource(laneResultUrl))
   await gitIn(cwd, ['init', '-q', '-b', 'main'])
   await gitIn(cwd, ['add', '-A'])
@@ -537,4 +538,18 @@ test('reuse can be disabled for a baseline run and records no key', async () => 
   } finally {
     await repo.cleanup()
   }
+})
+
+test('startGate samples queue time before the reuse key is hashed', () => {
+  const scheduler = readFileSync(resolve(root, 'tools/gates/scheduler.mjs'), 'utf8')
+  const process = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
+  const startReady = scheduler.slice(scheduler.indexOf('function startReadyGate'), scheduler.indexOf('function startReadyGates'))
+  const startGate = process.slice(process.indexOf('export function startGate'), process.indexOf('/** Whether a timeout'))
+  const startedAt = startGate.indexOf('const startedAtMs = Date.now()')
+  const queueAt = startGate.indexOf('record.queueMs =')
+  const beforeSpawn = startGate.indexOf('beforeSpawn()')
+  const spawn = startGate.indexOf('const child = spawn(')
+  assert.ok(startedAt >= 0 && startedAt < queueAt, 'startedAtMs must be sampled before queueMs')
+  assert.ok(queueAt < beforeSpawn && beforeSpawn < spawn, 'queueMs must be sampled before beforeSpawn and spawn')
+  assert.ok(startReady.indexOf('reuseKeyFor(') > startReady.indexOf('startGate('), 'reuseKeyFor must run in the before-spawn callback')
 })

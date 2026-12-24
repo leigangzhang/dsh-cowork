@@ -9,8 +9,8 @@
  * trees are absent, and runs `tools/check-invariants.mjs` there.
  *
  * Usage:
- *   node scripts/evidence/clean-check.mjs             # copy the working tree
- *   node scripts/evidence/clean-check.mjs --ref HEAD  # verify a committed tree
+ *   node scripts/lanes/clean-check.mjs             # copy the working tree
+ *   node scripts/lanes/clean-check.mjs --ref HEAD  # verify a committed tree
  */
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'

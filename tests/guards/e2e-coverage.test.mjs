@@ -9,15 +9,15 @@ import {
   WORK_ITEM_STORE_ONLY_STATUSES,
 } from '../../tools/e2e-coverage.mjs'
 import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
-import { createTurnLedger, summarizeTurns } from '../../tests/e2e/support/turns.mjs'
+import { createTurnLedger, summarizeTurns } from '../../scripts/lib/turns.mjs'
 import {
   LIVE_SCENARIO_SETUP_MS,
   LIVE_TURN_OBSERVATION_MS,
   LIVE_TURN_TIMEOUT_MS,
   liveScenarioTimeout,
   scenarioTimeoutOf,
-} from '../../tests/e2e/support/lane-timeouts.mjs'
-import { hostSupport, parseHostVersion } from '../../tests/e2e/support/versions.mjs'
+} from '../../scripts/lib/lane-timeouts.mjs'
+import { hostSupport, parseHostVersion } from '../../scripts/lib/versions.mjs'
 
 /**
  * The E2E catalog is two homes that must agree: the manifest declares what the

@@ -6,7 +6,7 @@
         "count": 2
       }
     },
-    "scripts/evidence/e2e.mjs": {
+    "scripts/lanes/e2e.mjs": {
       "complexity_critical": {
         "count": 1
       },
@@ -672,7 +672,7 @@
     "src/domains/plan/paths.ts:high impact",
     "src/domains/artifact/anchor.ts:high impact",
     "src/domains/artifact/attachments.ts:high impact",
-    "scripts/evidence/mutation/baseline.mjs:high impact",
+    "scripts/lanes/mutation/baseline.mjs:high impact",
     "src/store/artifact-schema.ts:high impact",
     "src/client/work-item/model.ts:complexity",
     "tools/doc-gate-engine.mjs:high impact",
@@ -685,8 +685,8 @@
     "src/client/work-item/panel.tsx:complexity",
     "scripts/ci/publish-gate.mjs:hidden coupling",
     "tests/e2e/scenarios/review-merge.mjs:hidden coupling",
-    "scripts/evidence/coverage-check.mjs:high impact",
-    "scripts/evidence/client-coverage.mjs:high impact",
+    "scripts/lib/coverage-check.mjs:high impact",
+    "scripts/lib/client-coverage.mjs:high impact",
     "src/client/list.tsx:hidden coupling",
     "tests/e2e/scenarios/topic-panel.mjs:untested risk",
     "tests/guards/invariants.test.mjs:hidden coupling",
@@ -706,7 +706,7 @@
     "src/client/api.ts:hidden coupling",
     "src/tools/route.ts:complexity",
     "src/client/work-item/viewers/viewer-document.tsx:hidden coupling",
-    "scripts/evidence/browser-panel.mjs:hidden coupling",
+    "scripts/lanes/browser-panel.mjs:hidden coupling",
     "src/domains/artifact/merge.ts:complexity",
     "src/domains/context/execution-policy.ts:high impact",
     "tools/closeout-verify.mjs:high impact",

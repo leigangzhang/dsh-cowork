@@ -24,7 +24,7 @@
 
 **结论：是。** 宿主的 workspace 注册表接受项目根目录之外的任意现有目录，包括 `.dsh-cowork/` 下的子目录；`cowork-reviewer` 和 `cowork-topic` 两种会话都能以这种目录为 cwd 创建、挂载预设、收到 prompt 并正常完成回合。
 
-**方法。** 用 [host-smoke](../../../../scripts/evidence/host-smoke.mjs) 相同的生命周期把当前 `lib/` 打进临时 profile，再通过宿主 Remote API 执行与 [session-slice.ts](../../../../src/platform/session-slice.ts) 相同的调用序列（`createCheckoutThread` 与 `createReviewSession` 的宿主侧等价物）。**这是对交接方法的偏离：** 探针没有直接调用插件内的 `SessionSlice.createReviewSession`，而是调用它在 :248-249 使用的同一条 `workspace/create` + `session/create` RPC；插件里的 preset 校验（:251-256）没有复刻，改为事后核对返回的 `agentPreset`。因此「插件会话切片本身可用」没有被这次探针直接覆盖。
+**方法。** 用 [host-smoke](../../../../scripts/lanes/host-smoke.mjs) 相同的生命周期把当前 `lib/` 打进临时 profile，再通过宿主 Remote API 执行与 [session-slice.ts](../../../../src/platform/session-slice.ts) 相同的调用序列（`createCheckoutThread` 与 `createReviewSession` 的宿主侧等价物）。**这是对交接方法的偏离：** 探针没有直接调用插件内的 `SessionSlice.createReviewSession`，而是调用它在 :248-249 使用的同一条 `workspace/create` + `session/create` RPC；插件里的 preset 校验（:251-256）没有复刻，改为事后核对返回的 `agentPreset`。因此「插件会话切片本身可用」没有被这次探针直接覆盖。
 
 ```text
 POST /api/workspace/create   {"path": "<repo>/.dsh-cowork/reviews/probe/checkout"}

@@ -22,9 +22,9 @@ import {
   truncateJobSummary,
   writeJobSummary,
   writeSummaryFragment,
-} from '../../scripts/ci/job-summary.mjs'
+} from '../../scripts/lib/job-summary.mjs'
 import { requireJobs } from '../../scripts/ci/require-jobs.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 const base = 'a'.repeat(40)
 const head = 'b'.repeat(40)
@@ -346,7 +346,7 @@ test('the unit summary accepts an outer title/artifacts and the CLI aggregates f
       job: 'unit',
       fallowHealth: { ok: true, decisionLine: '✓ 3 above threshold', score: '91 A', report: '## Health Score: 91 (A)\n' },
     }, { environment: { DSH_SUMMARY_DIR: fragmentDir } })
-    const result = spawnSync(process.execPath, ['scripts/ci/job-summary.mjs', 'write-unit'], {
+    const result = spawnSync(process.execPath, ['scripts/lib/job-summary.mjs', 'write-unit'], {
       cwd: join(import.meta.dirname, '..', '..'),
       env: withoutLaneEnvironment(process.env, {
         DSH_SUMMARY_DIR: fragmentDir,
@@ -422,7 +422,7 @@ test('the unit summary CLI writes a failed summary when a step failed before any
   const fragmentDir = join(dir, 'fragments')
   const summaryPath = join(dir, 'summary.md')
   try {
-    const result = spawnSync(process.execPath, ['scripts/ci/job-summary.mjs', 'write-unit'], {
+    const result = spawnSync(process.execPath, ['scripts/lib/job-summary.mjs', 'write-unit'], {
       cwd: join(import.meta.dirname, '..', '..'),
       env: withoutLaneEnvironment(process.env, {
         DSH_SUMMARY_DIR: fragmentDir,

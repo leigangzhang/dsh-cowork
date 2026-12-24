@@ -13,8 +13,8 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { commitFile, readGitHead, readText } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { commitFile, readGitHead, readText } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const mergeOnMainId = 'merge-on-main'
 
@@ -248,7 +248,7 @@ async function assertMainAdvanced(ctx, state) {
   ctx.check('the merge is recorded in the activity', mergedEvents.length === 1, String(mergedEvents.length))
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runMergeOnMain(ctx) {
   const state = initialScriptState()
   const { masterId, topicId } = await openProject(ctx, state)

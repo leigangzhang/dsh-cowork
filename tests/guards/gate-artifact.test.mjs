@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { binaryDiffSha, renderGateArtifact } from '../../scripts/review/gate-artifact.mjs'
+import { renderGateArtifact } from '../../scripts/review/gate-artifact.mjs'
+import { binaryDiffSha } from '../../scripts/lib/identity.mjs'
 
 /**
  * The gate artifact is the identity a verification or review binds to. These

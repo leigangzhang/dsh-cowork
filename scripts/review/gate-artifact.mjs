@@ -15,58 +15,11 @@
  *   node scripts/review/gate-artifact.mjs --base <ref> [--head <ref>]
  */
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { runRenderer } from '../cli-entry.mjs'
+import { ARTIFACT_DIFF_FLAGS, artifactDiffBytes, gitBytes, sha256 } from '../lib/identity.mjs'
 import { collectChangeScope, parseBaseHeadOptions } from './change-scope.mjs'
 
 const FORMAT_VERSION = 1
-const MAX_GIT_BUFFER = 64 * 1024 * 1024
-
-/**
- * The flags recorded in `diff.command`; the algorithm and object formatting are
- * fixed so every clone hashes the same bytes. `--full-index` keeps blob ids out
- * of `core.abbrev=auto`: abbreviation length follows the repository object
- * count, so a full clone and a ref-limited clone would otherwise emit different
- * `index` lines for the same commits and disagree on the diff SHA-256.
- */
-const DIFF_FLAGS = ['-c', 'diff.algorithm=myers', 'diff', '--no-ext-diff', '--no-textconv', '--binary', '--full-index']
-
-function gitBytes(cwd, args) {
-  const result = spawnSync('git', ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], {
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LANG: 'C', LC_ALL: 'C' },
-    maxBuffer: MAX_GIT_BUFFER,
-  })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    const detail = result.stderr.toString('utf8').trim() || `git exited with status ${String(result.status)}`
-    throw new Error(`git ${args.join(' ')}: ${detail}`)
-  }
-  return result.stdout
-}
-
-/**
- * The binary diff bytes for one base..head range with the fixed identity flags.
- *
- * @param {string} cwd Repository root.
- * @param {string} base Base commit SHA.
- * @param {string} head Head commit SHA.
- * @returns {Buffer} Binary diff bytes.
- */
-function binaryDiffBytes(cwd, base, head) {
-  return gitBytes(cwd, [...DIFF_FLAGS, `${base}..${head}`])
-}
-
-/**
- * Hash the binary diff for one base..head range with a fixed algorithm.
- *
- * @param {string} cwd Repository root.
- * @param {string} base Base commit SHA.
- * @param {string} head Head commit SHA.
- * @returns {string} SHA-256 of the binary diff.
- */
-export function binaryDiffSha(cwd, base, head) {
-  return createHash('sha256').update(binaryDiffBytes(cwd, base, head)).digest('hex')
-}
 
 /**
  * Return whether `ancestor` is an ancestor of `descendant` in the local repo.
@@ -97,8 +50,8 @@ export function collectGateArtifact(args, cwd = process.cwd()) {
   const options = parseBaseHeadOptions(args)
   const scope = collectChangeScope(['--base', options.base, '--head', options.head], cwd)
   const { baseSha, headSha } = scope.resolved
-  const command = ['git', ...DIFF_FLAGS, `${baseSha}..${headSha}`].join(' ')
-  const diff = binaryDiffBytes(scope.repositoryRoot, baseSha, headSha)
+  const command = ['git', ...ARTIFACT_DIFF_FLAGS, `${baseSha}..${headSha}`].join(' ')
+  const diff = artifactDiffBytes(scope.repositoryRoot, baseSha, headSha)
   const porcelain = gitBytes(scope.repositoryRoot, ['status', '--porcelain', '--untracked-files=all'])
     .toString('utf8')
     .split('\n')
@@ -108,7 +61,7 @@ export function collectGateArtifact(args, cwd = process.cwd()) {
     resolved: scope.resolved,
     diff: {
       command,
-      sha256: createHash('sha256').update(diff).digest('hex'),
+      sha256: sha256(diff),
       bytes: diff.length,
     },
     porcelain,

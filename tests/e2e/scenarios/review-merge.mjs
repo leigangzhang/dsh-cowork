@@ -8,8 +8,8 @@
  * asserts the merged work item, the advanced `main` ref and the removed clone.
  */
 
-import { commitFile, readText, readGitHead } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { commitFile, readText, readGitHead } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const reviewMergeId = 'review-merge'
 
@@ -24,7 +24,7 @@ const REVIEW_SUMMARY = 'The reviewed commit adds the expected E2E file.'
  * Wait for the pass verdict to reach the review file, the topic, and the work
  * item, then assert the review summary.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} reviewRequestId Review request id.
  * @param {string} topicId Topic id.
  * @param {{ workItemId: string }} workItem Created work item.
@@ -50,7 +50,7 @@ async function waitForPass(ctx, reviewRequestId, topicId, workItem) {
  * ref, and the removed clone. The negative-control fault lands a conflicting
  * commit on `main` first.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {{ workItemId: string, path: string }} workItem Created work item.
  * @returns {Promise<void>}
@@ -82,7 +82,7 @@ async function mergeReviewedRange(ctx, masterId, workItem) {
   ctx.check('main moved to the merge commit', readGitHead(ctx.fixture.path) !== ctx.fixture.head, 'main did not move')
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runReviewMerge(ctx) {
   let workItem = null
   let reviewedHead = null

@@ -17,8 +17,8 @@ import {
   readGitHead,
   readGitStatus,
   readText,
-} from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+} from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const mergeConflictId = 'merge-conflict'
 
@@ -142,7 +142,7 @@ async function bootProject(ctx) {
  * Create the work item and put the conflicting edits on both sides. The fault
  * skips the main edit, so the same merge would succeed.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {object} state Shared work-item facts.
  * @param {string} topicId Topic id.
  * @returns {Promise<void>}
@@ -210,7 +210,7 @@ async function handoffTopic(ctx, topicId) {
 /**
  * Ask the master to merge and fail the run when the merge is not refused.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {object} state Shared work-item facts.
  * @returns {Promise<object>} The merge tool payload.
@@ -272,7 +272,7 @@ async function assertIndexAfterConflict(ctx, state) {
   ctx.check('the conflict wrote no work-item-merged activity', mergedEvents.length === 0, String(mergedEvents.length))
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runMergeConflict(ctx) {
   const state = emptyState()
   ctx.model.setHandler(({ role, prompt, toolResults }) => scriptedReply(state, role, prompt, toolResults))

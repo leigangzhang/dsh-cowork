@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseShard, passingChecks, shardControls } from '../../scripts/evidence/negative-controls.mjs'
+import { parseShard, passingChecks, shardControls } from '../../scripts/lanes/negative-controls.mjs'
 
 /**
  * The negative-control shard contract.
@@ -54,7 +54,7 @@ test('round-robin sharding handles duplicate-free ids and a single shard', () =>
 })
 
 test('--list still prints every control without running one', () => {
-  const result = spawnSync(process.execPath, ['scripts/evidence/negative-controls.mjs', '--list'], {
+  const result = spawnSync(process.execPath, ['scripts/lanes/negative-controls.mjs', '--list'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,
@@ -66,7 +66,7 @@ test('--list still prints every control without running one', () => {
 })
 
 test('an out-of-range shard exits non-zero before running a control', () => {
-  const result = spawnSync(process.execPath, ['scripts/evidence/negative-controls.mjs', '--shard', '4/3'], {
+  const result = spawnSync(process.execPath, ['scripts/lanes/negative-controls.mjs', '--shard', '4/3'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,

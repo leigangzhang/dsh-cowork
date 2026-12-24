@@ -6,10 +6,10 @@
       "fidelity": "default",
       "description": "与真实首次使用一致：项目是一个只有 main 分支的 git 仓库，主仓库检出 main，第一个提交已经存在。",
       "reason": null,
-      "fixture": "tests/e2e/support/fixture.mjs#createDefaultFixture",
+      "fixture": "scripts/lib/fixture.mjs#createDefaultFixture",
       "sources": [
         ".agents/notes/implemented/testing/2026-12-01-verification-contract.md",
-        "tests/e2e/support/fixture.mjs"
+        "scripts/lib/fixture.mjs"
       ]
     },
     {
@@ -17,7 +17,7 @@
       "fidelity": "default",
       "description": "同样代表真实首次使用：一个尚未执行 git init 的空目录，例如真实宿主测试开始时的 cowork-livetest。",
       "reason": null,
-      "fixture": "tests/e2e/support/fixture.mjs#createUninitializedFixture",
+      "fixture": "scripts/lib/fixture.mjs#createUninitializedFixture",
       "sources": [
         "docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md"
       ]
@@ -49,7 +49,7 @@
       "reason": null,
       "fixture": "tests/browser/fixtures.mjs",
       "sources": [
-        "scripts/evidence/browser-panel.mjs",
+        "scripts/lanes/browser-panel.mjs",
         "tests/browser/fixtures.mjs"
       ]
     },
@@ -58,7 +58,7 @@
       "fidelity": "default",
       "description": "真实 DSH 宿主与真实模型 provider：live 场景使用部署的 API key 与真实模型。",
       "reason": null,
-      "fixture": "tests/e2e/support/fixture.mjs#createDefaultFixture",
+      "fixture": "scripts/lib/fixture.mjs#createDefaultFixture",
       "sources": [
         "tests/e2e/scenarios/live-route-unrelated.mjs",
         "tests/e2e/scenarios/live-master-claims.mjs",
@@ -70,10 +70,10 @@
       "fidelity": "default",
       "description": "真实 DSH 宿主上的固定工作负载：面板接口延迟、交付进度记录条数，以及工具 schema 大小在预算 lane 中重复测量。",
       "reason": null,
-      "fixture": "tests/e2e/support/fixture.mjs#createDefaultFixture",
+      "fixture": "scripts/lib/fixture.mjs#createDefaultFixture",
       "sources": [
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md",
-        "scripts/evidence/budget.mjs"
+        "scripts/lanes/budget.mjs"
       ]
     }
   ]

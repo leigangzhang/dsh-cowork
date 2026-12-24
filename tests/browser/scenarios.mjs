@@ -3,7 +3,7 @@
  *
  * `tests/browser/manifest.json` owns the evidence metadata (environment,
  * journeys, summary, coverage claims); this module owns only the executable
- * mapping. `scripts/evidence/browser-panel.mjs` refuses a manifest scenario
+ * mapping. `scripts/lanes/browser-panel.mjs` refuses a manifest scenario
  * without a runner and a runner without a manifest entry, so the two cannot
  * drift into a silently unexecuted check.
  *

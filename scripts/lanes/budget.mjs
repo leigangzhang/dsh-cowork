@@ -32,9 +32,9 @@
  * `BUDGET_LOADAVG` and `BUDGET_LOAD_WAIT_MS` are test-only overrides.
  *
  * Usage:
- *   node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>]
- *   node scripts/evidence/budget.mjs --fault <id>
- *   node scripts/evidence/budget.mjs --list
+ *   node scripts/lanes/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>]
+ *   node scripts/lanes/budget.mjs --fault <id>
+ *   node scripts/lanes/budget.mjs --list
  */
 
 import { spawnSync } from 'node:child_process'
@@ -45,10 +45,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { runScript } from '../cli-entry.mjs'
-import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
-import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
-import { createDefaultFixture } from '../../tests/e2e/support/fixture.mjs'
-import { startScriptedModel, text, tool } from '../../tests/e2e/support/scripted-model.mjs'
+import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { createScenarioContext } from '../lib/context.mjs'
+import { createDefaultFixture } from '../lib/fixture.mjs'
+import { startScriptedModel, text, tool } from '../lib/scripted-model.mjs'
 import { BUDGET_RATCHET } from '../../tools/invariant-rules.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -788,7 +788,7 @@ async function recordBudget(values) {
 /** Dispatch the CLI mode. */
 async function dispatchBudget(values) {
   if (values.help) {
-    console.log('usage: node scripts/evidence/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>] | --fault <id> | --list')
+    console.log('usage: node scripts/lanes/budget.mjs [--samples <n>] [--warmup <n>] [--json <path>] | --fault <id> | --list')
     console.log('environment: BUDGET_MAX_LOAD (default 0.7); BUDGET_LOAD_WAIT_MS (test bound); exit 3 = BLOCKED-ENV')
     return
   }

@@ -208,7 +208,7 @@ test('evidence:transcripts-record refuses a missing or unbound decision and writ
   const before = watched.map(read)
   const runRecord = (...args) => spawnSync(
     process.execPath,
-    [resolve(root, 'scripts/evidence/transcripts.mjs'), ...args],
+    [resolve(root, 'scripts/lanes/transcripts.mjs'), ...args],
     { cwd: root, encoding: 'utf8' },
   )
   const missing = runRecord('--record')

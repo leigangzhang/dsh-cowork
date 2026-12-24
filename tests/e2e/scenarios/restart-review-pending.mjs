@@ -12,8 +12,8 @@
  * request (KI-74), so this is a reproduction, not passing evidence.
  */
 
-import { commitFile } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { commitFile } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const restartReviewPendingId = 'restart-review-pending'
 
@@ -98,7 +98,7 @@ function scriptedTurn(state, role, prompt, toolResults) {
 /**
  * Wait for the reviewer's model request to be recorded but unanswered.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @returns {Promise<object>} The held call.
  */
 function waitForHeldReviewerTurn(ctx) {
@@ -109,7 +109,7 @@ function waitForHeldReviewerTurn(ctx) {
 /**
  * Assert the restart replaced the process identity a client is bound to.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {{ previousClient: object, previousOrigin: string, origin: string, client: object }} restarted Restart result.
  * @returns {void}
  */
@@ -130,7 +130,7 @@ function assertRestartedIdentity(ctx, restarted) {
  * Assert the pending request and its topic state were persisted without a
  * verdict.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} requestId Review request id.
  * @param {string} topicId Topic id.
  * @returns {Promise<void>}
@@ -163,7 +163,7 @@ async function assertReviewStillPending(ctx, requestId, topicId) {
 /**
  * Assert the reviewer session is not running in the restarted host.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} reviewerId Reviewer session id.
  * @returns {Promise<void>}
  */
@@ -180,7 +180,7 @@ async function assertReviewerStopped(ctx, reviewerId) {
 /**
  * Request the review with the reviewer held, then restart the host.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {{ workItem: object | null, reviewedHead: string | null }} state Shared work-item facts.
  * @param {string} topicId Topic id.
  * @returns {Promise<{ requestId: string, reviewerId: string, release: () => void }>} Request facts and the hold release.
@@ -207,7 +207,7 @@ async function requestReviewAndRestart(ctx, state, topicId) {
   return { requestId, reviewerId, release }
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runRestartReviewPending(ctx) {
   const state = { masterId: '', workItem: null, reviewedHead: null }
   ctx.model.setHandler(({ role, prompt, toolResults }) => scriptedTurn(state, role, prompt, toolResults))

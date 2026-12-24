@@ -380,7 +380,7 @@
           "lane": "keyless-e2e",
           "env": "default",
           "state": "blocked",
-          "description": "真实宿主里的 plan-roundtrip 场景已落地并通过（tests/e2e/scenarios/plan-roundtrip.mjs 的“the done handoff moved the task to review”“the passing review leaves the task merge-ready”“the merge succeeded”）：交接、独立评审与合并依次推进，验收过的文件进入 main。退出条件：在 tests/e2e/support/faults.mjs 注册该场景的 fault 负向控制并记录到 release evidence，本行改为 passing。",
+          "description": "真实宿主里的 plan-roundtrip 场景已落地并通过（tests/e2e/scenarios/plan-roundtrip.mjs 的“the done handoff moved the task to review”“the passing review leaves the task merge-ready”“the merge succeeded”）：交接、独立评审与合并依次推进，验收过的文件进入 main。退出条件：在 scripts/lib/faults.mjs 注册该场景的 fault 负向控制并记录到 release evidence，本行改为 passing。",
           "evidence": [],
           "source": "plan"
         }
@@ -1469,7 +1469,7 @@
           "lane": "keyless-e2e",
           "env": "default",
           "state": "blocked",
-          "description": "真实宿主里的 plan-roundtrip 场景已落地并通过（tests/e2e/scenarios/plan-roundtrip.mjs 的“the merge succeeded”“main advanced to the merge commit”“main is still at the fixture base before the merge”）：导入并批准计划、派发到主题克隆、提交、done 交接、pass 评审、expected-head 合并，main 在合并前不动、合并后前进到合并提交。退出条件：在 tests/e2e/support/faults.mjs 注册该场景的 fault 负向控制并记录到 release evidence，本行改为 passing。",
+          "description": "真实宿主里的 plan-roundtrip 场景已落地并通过（tests/e2e/scenarios/plan-roundtrip.mjs 的“the merge succeeded”“main advanced to the merge commit”“main is still at the fixture base before the merge”）：导入并批准计划、派发到主题克隆、提交、done 交接、pass 评审、expected-head 合并，main 在合并前不动、合并后前进到合并提交。退出条件：在 scripts/lib/faults.mjs 注册该场景的 fault 负向控制并记录到 release evidence，本行改为 passing。",
           "evidence": [],
           "source": "plan"
         }

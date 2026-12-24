@@ -14,8 +14,8 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import * as baseline from '../../scripts/evidence/mutation/baseline.mjs'
-import * as engine from '../../scripts/evidence/mutation/engine.mjs'
+import * as baseline from '../../scripts/lanes/mutation/baseline.mjs'
+import * as engine from '../../scripts/lanes/mutation/engine.mjs'
 import {
   MUTATION_OPERATORS,
   applyMutation,
@@ -26,10 +26,10 @@ import {
   normalizeFragment,
   parseDiffLineRanges,
   parseSource,
-} from '../../scripts/evidence/mutation/operators.mjs'
-import * as project from '../../scripts/evidence/mutation/project.mjs'
-import * as cli from '../../scripts/evidence/mutation.mjs'
-import * as selfTest from '../../scripts/evidence/mutation/self-test.mjs'
+} from '../../scripts/lanes/mutation/operators.mjs'
+import * as project from '../../scripts/lanes/mutation/project.mjs'
+import * as cli from '../../scripts/lanes/mutation.mjs'
+import * as selfTest from '../../scripts/lanes/mutation/self-test.mjs'
 
 /**
  * Guards for the mutation runner.
@@ -745,7 +745,7 @@ test('the CLI help, a normal run, a floor failure, a stale registration, and an 
   const errors = []
   const io = { log: (line) => lines.push(line), error: (line) => errors.push(line) }
   assert.equal(await cli.main(['--help'], io), 0)
-  assert.ok(lines[0].startsWith('usage: node scripts/evidence/mutation.mjs'))
+  assert.ok(lines[0].startsWith('usage: node scripts/lanes/mutation.mjs'))
 
   const root = makeProject({
     'src/classify.ts': "export function classify(value: number): string {\n  if (value > 0) return 'positive'\n  return 'other'\n}\n",
@@ -839,7 +839,7 @@ test('the CLI parser and report helpers expose the documented shapes', () => {
   assert.deepEqual(cli.fileScoreLines({ 'src/a.ts': { score: 90, mutants: 10, killed: 9, survived: 1, equivalent: 0 } }), ['   90.0%  src/a.ts (9/10)'])
   assert.ok(cli.summaryLine({ mutants: 10, killed: 8, survived: 2, equivalent: 0, timeout: 0, invalid: 0, score: 80, durationMs: 1500 }).includes('80.0% on 10 mutants'))
   assert.ok(cli.summaryLine({ mutants: 10, killed: 8, survived: 0, equivalent: 0, timeout: 2, invalid: 0, rechecked: 3, score: 100, durationMs: 1500 }).includes('2 timeout (3 rechecked)'))
-  assert.equal(cli.isMain(join(REPO_ROOT, 'scripts', 'evidence', 'mutation.mjs')), true)
+  assert.equal(cli.isMain(join(REPO_ROOT, 'scripts', 'lanes', 'mutation.mjs')), true)
   assert.equal(cli.isMain(join(REPO_ROOT, 'package.json')), false)
   assert.equal(cli.isMain(undefined), false)
 })

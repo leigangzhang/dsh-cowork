@@ -250,7 +250,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     assert.match(unitSummary, /^          DSH_SUMMARY_DIR: \$\{\{ runner\.temp \}\}\/job-summary$/m)
     assert.match(unitSummary, /^          UNIT_LANE_OUTCOME: \$\{\{ steps\.unit_lane\.outcome \}\}$/m)
     assert.match(unitSummary, /^          CODE_HEALTH_OUTCOME: \$\{\{ steps\.code_health\.outcome \}\}$/m)
-    assert.match(unitSummary, /run: node scripts\/ci\/job-summary\.mjs write-unit/)
+    assert.match(unitSummary, /run: node scripts\/lib\/job-summary\.mjs write-unit/)
 
     const heavy = jobSection(source, 'heavy')
     assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
@@ -464,12 +464,12 @@ test('every CI job summary producer renders through the shared job-summary modul
   for (const rel of [
     'scripts/ci/classify-change.mjs',
     'tools/gates/ledger.mjs',
-    'scripts/evidence/test-coverage.mjs',
+    'scripts/lanes/test-coverage.mjs',
     'scripts/ci/publish-heavy.mjs',
     'scripts/ci/require-jobs.mjs',
     'scripts/ci/base-recheck.mjs',
-    'scripts/ci/fallow-gate.mjs',
-    'scripts/ci/fallow-health.mjs',
+    'tools/code-health/fallow-gate.mjs',
+    'tools/code-health/fallow-health.mjs',
   ]) {
     assert.match(read(rel), /from '.*job-summary\.mjs'/u, `${rel} must use the shared job-summary module`)
   }

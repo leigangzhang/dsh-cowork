@@ -32,8 +32,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
-import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
+import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
 import {
   dismissFirstRun,
   handleStartDialog,
@@ -42,8 +42,8 @@ import {
   runCli,
   watchPage,
   writePageDiagnostics,
-} from './ui-capture-support.mjs'
-import { startScriptedModel, text } from '../../tests/e2e/support/scripted-model.mjs'
+} from '../lib/ui-capture-support.mjs'
+import { startScriptedModel, text } from '../lib/scripted-model.mjs'
 import { BROWSER_ARTIFACT, BROWSER_TOPICS, seedBrowserProject } from '../../tests/browser/fixtures.mjs'
 import { engageSession } from '../../tests/browser/scenarios.mjs'
 
@@ -850,7 +850,7 @@ function imageProblems(images) {
 // ---------------------------------------------------------------- manifest
 
 function commandLine(phase, interfaces, outArg) {
-  return `node scripts/evidence/ui-capture.mjs --phase ${phase} --interface ${interfaces.join(',')} --out ${outArg}`
+  return `node scripts/lanes/ui-capture.mjs --phase ${phase} --interface ${interfaces.join(',')} --out ${outArg}`
 }
 
 function buildManifest({ run, host, images, phase, interfaces, outArg }) {
@@ -1010,7 +1010,7 @@ function printRun(manifest, outDir) {
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (options.help === true) {
-    console.log('usage: node scripts/evidence/ui-capture.mjs --phase <before|after> [--interface <name,all>] [--out <dir>]')
+    console.log('usage: node scripts/lanes/ui-capture.mjs --phase <before|after> [--interface <name,all>] [--out <dir>]')
     return
   }
   const outDir = resolve(root, options.out)

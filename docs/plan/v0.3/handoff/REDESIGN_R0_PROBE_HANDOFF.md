@@ -12,7 +12,7 @@ R0 不改产品代码，只回答后续提案依赖的七个宿主和环境问�
 
 - 宿主为本机安装的 DSH，版本以 `dsh --version` 为准，写进结果文档。宿主不是 `0.2.1-rc.2` 时，结果文档要标明。
 - 沙箱策略为 `workspace-write`（KI-5）。其他策略下的结论不能代替。
-- 使用临时 profile 和临时 `DSH_HOME`，做法与 `npm run test:host-smoke`（[scripts/evidence/host-smoke.mjs](../../../../scripts/evidence/host-smoke.mjs)）相同。不要在用户的日常 profile 上做探针。
+- 使用临时 profile 和临时 `DSH_HOME`，做法与 `npm run test:host-smoke`（[scripts/evidence/host-smoke.mjs](../../../../scripts/lanes/host-smoke.mjs)）相同。不要在用户的日常 profile 上做探针。
 - 探针中创建的会话在结束时全部归档；无法归档的会话要列在结果文档中（参考 KI-34）。
 
 ## 要回答的问题
@@ -72,7 +72,7 @@ R0 不改产品代码，只回答后续提案依赖的七个宿主和环境问�
 
 服务于 R1 的 `restart-recovery` 场景。
 
-- 阅读 [scripts/evidence/e2e.mjs](../../../../scripts/evidence/e2e.mjs) 与 [tests/e2e/support/](../../../../tests/e2e/support)：目前宿主的启动和停止由 runner 负责（`host.stop()`），场景本身拿不到重启能力。
+- 阅读 [scripts/evidence/e2e.mjs](../../../../scripts/lanes/e2e.mjs) 与 [tests/e2e/support/](../../../../tests/e2e/support)：目前宿主的启动和停止由 runner 负责（`host.stop()`），场景本身拿不到重启能力。
 - 回答：给场景上下文加一个 `restartHost()`，需要改哪些文件；重启后 fixture 目录和临时 `DSH_HOME` 是否保留；脚本化模型的连接是否需要重建。只需要给出改动清单，不需要实现。
 
 ### P7 能否撤回排队中的 prompt

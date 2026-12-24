@@ -9,7 +9,7 @@
  * the model's prompts.
  */
 
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const topicPanelId = 'topic-panel'
 
@@ -24,7 +24,7 @@ const MOVE_INTENT = 'move the routed panel intent'
 /**
  * Move the scenario topic onto the target topic and assert the aliases.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {string} topicId Source topic id.
  * @param {string} targetTopicId Target topic id.
@@ -51,7 +51,7 @@ async function moveScenarioTopic(ctx, masterId, topicId, targetTopicId, intent) 
  * The four inbox-kind checks, with the aggregate first so a faulted kind fails
  * at the named composite check rather than at a per-kind assertion.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {object} results Panel responses and handled flags.
  * @returns {void}
  */
@@ -70,7 +70,7 @@ function inboxKindChecks(ctx, results) {
   ctx.check('POST inbox.resolve passes the user review', results.handledReview, JSON.stringify(results.passed.body?.item?.status))
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runTopicPanel(ctx) {
   let topicResolveArgs = null
   let routeArgs = { intent: TOPIC_INTENT, brief: TOPIC_BRIEF, title: 'Panel E2E topic', scope: 'Owns the panel E2E work' }

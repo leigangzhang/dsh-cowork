@@ -450,9 +450,9 @@ test('every reusable gate hashes its runner import closure through its inputs', 
   // The exact regression t6 found: a shared runner outside the key. Dropping it
   // must turn the guard red, not merely shrink the list silently.
   const droppedE2e = GATES.map((gate) => (gate.id === 'e2e'
-    ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/evidence/lane-result.mjs') }
+    ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/lib/lane-result.mjs') }
     : gate))
-  assert.deepEqual(importClosureProblems(droppedE2e), ['e2e: scripts/evidence/lane-result.mjs'])
+  assert.deepEqual(importClosureProblems(droppedE2e), ['e2e: scripts/lib/lane-result.mjs'])
   // The browser lane reaches store fixtures through the TS hook; a module that
   // is only visible in the closure must also be reported.
   const droppedBrowser = GATES.map((gate) => (gate.id === 'test-browser'

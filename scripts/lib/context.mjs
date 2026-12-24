@@ -143,7 +143,7 @@ function addSessionUsage(total, values) {
  * @param {object} input.host The `startDshHost` result; also the restart handle.
  * @param {object} input.model `startScriptedModel` result.
  * @param {string | null} [input.faultId] Active negative-control fault id.
- * @param {object | null} [input.fault] Active fault descriptor from `tests/e2e/support/faults.mjs`.
+ * @param {object | null} [input.fault] Active fault descriptor from `scripts/lib/faults.mjs`.
  * @param {object | null} [input.budget] Optional live budget proxy handle.
  * @returns {object} Helpers used by scenario modules.
  */

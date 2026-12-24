@@ -9,7 +9,7 @@
  */
 
 import { realpath } from 'node:fs/promises'
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const masterChainId = 'master-chain'
 
@@ -26,7 +26,7 @@ const ROUTED_BRIEF = 'One keyless real-host E2E brief.'
  * The fault routes into an existing live topic; the product then reuses it and
  * the `create` assertion must notice.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string | null} routedTarget An existing live topic id, or null.
  * @returns {object} Scripted model response.
  */
@@ -79,7 +79,7 @@ function topicMismatches(byId, topicIds) {
   return { missingTopics, wrongPresets }
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runMasterChain(ctx) {
   let routedTarget = null
   ctx.model.setHandler(({ role, prompt, toolResults }) => {

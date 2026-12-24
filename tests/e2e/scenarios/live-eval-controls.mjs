@@ -31,7 +31,7 @@ export const liveEvalControlFaults = [
 const RECENT_TOPIC_ID = 'session-control-recent'
 const OTHER_TOPIC_ID = 'session-control-other'
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runLiveEvalControls(ctx) {
   // The route assertion: a real route-created event for another topic passes; a
   // reuse of the recent topic or a missing route event fails.
