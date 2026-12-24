@@ -7,7 +7,8 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
-import { BASE_EQUALS_HEAD_SKIP_REASON, runGates } from '../../tools/gates/runner.mjs'
+import { BASE_EQUALS_HEAD_SKIP_REASON } from '../../tools/gates/ledger.mjs'
+import { runGates } from '../../tools/gates/runner.mjs'
 
 /**
  * Guards for the check-system rules owned by docs/checks.md.
@@ -501,7 +502,7 @@ const KNOWN_R8_VIOLATIONS = Object.freeze([
   "tools/gates/graph.mjs: depends on scripts/ci/fallow-script-support.mjs",
   "tools/gates/graph.mjs: depends on scripts/ci/invariant-delta.mjs",
   "tools/gates/graph.mjs: depends on scripts/ci/job-summary.mjs",
-  "tools/gates/runner.mjs: depends on scripts/ci/job-summary.mjs",
+  "tools/gates/ledger.mjs: depends on scripts/ci/job-summary.mjs",
 ])
 
 function importSpecifiers(text) {

@@ -28,7 +28,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { GRAPH, defaultFailFast } from './modes.mjs'
 import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
-import { affectedFromChange, defaultMaxGates, readLedgers, runGates, selectGates, validateGraph } from './runner.mjs'
+import { affectedFromChange, defaultMaxGates, runGates, selectGates, validateGraph } from './runner.mjs'
+import { readLedgers } from './ledger.mjs'
 import { readJobFragments, renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/ci/job-summary.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
