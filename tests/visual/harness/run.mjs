@@ -173,6 +173,21 @@ function killQuietly(child, signal) {
   }
 }
 
+/** Wait for the harness readiness probe until it answers or the deadline passes. */
+async function waitForHarness(child, state, port, deadline) {
+  for (;;) {
+    assertHarnessRunning(child, state)
+    if (await harnessReady(port)) return true
+    if (Date.now() > deadline) return false
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100))
+  }
+}
+
+/** The readiness timeout option, with the shared default. */
+function harnessTimeout(options) {
+  return options.timeoutMs ?? SERVER_READY_TIMEOUT_MS
+}
+
 /**
  * Start the harness server as a child in this process group (never detached),
  * so a gate terminating its process group also terminates the server.
@@ -182,18 +197,11 @@ function killQuietly(child, signal) {
  * @returns {Promise<{child: import('node:child_process').ChildProcess, port: number, output: () => string}>} Server handle.
  */
 export async function startHarnessServer(port, options = {}) {
-  const timeoutMs = options.timeoutMs ?? SERVER_READY_TIMEOUT_MS
   const { child, state } = spawnHarnessChild(port, options)
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    assertHarnessRunning(child, state)
-    if (await harnessReady(port)) return { child, port, output: () => state.output }
-    if (Date.now() > deadline) {
-      await stopHarnessServer(child)
-      throw new Error(`visual harness did not become ready on port ${String(port)}: ${state.output.trim()}`)
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100))
-  }
+  const ready = await waitForHarness(child, state, port, Date.now() + harnessTimeout(options))
+  if (ready) return { child, port, output: () => state.output }
+  await stopHarnessServer(child)
+  throw new Error(`visual harness did not become ready on port ${String(port)}: ${state.output.trim()}`)
 }
 
 /** Stop the harness server child started by {@link startHarnessServer}. */
