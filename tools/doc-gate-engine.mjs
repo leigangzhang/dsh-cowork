@@ -86,33 +86,39 @@ function skippedByDirectory(rel) {
   return rel.split('/').slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))
 }
 
-export function iterFiles(rootDir, patterns, exclude = []) {
+/** Every candidate repo-relative path from git, or the walked tree without git. */
+function candidatePaths(rootDir) {
   const listed = corpusPaths(rootDir)
-  const candidates = listed !== null
-    ? listed.filter((rel) => !skippedByDirectory(rel))
-    : walkFiles(rootDir).map((full) => relative(rootDir, full).split(sep).join('/')).sort()
+  if (listed !== null) return listed.filter((rel) => !skippedByDirectory(rel))
+  return walkFiles(rootDir).map((full) => relative(rootDir, full).split(sep).join('/')).sort()
+}
+
+/** Text of one selected input, or null when it is too large or binary. */
+function readCorpusText(rootDir, rel) {
+  const full = join(rootDir, rel)
+  try {
+    if (lstatSync(full).size > MAX_FILE_BYTES) return null
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') {
+      throw new Error(`document gate input "${rel}" is missing from the worktree`)
+    }
+    throw error
+  }
+  let bytes
+  try {
+    bytes = readFileSync(full)
+  } catch (error) {
+    throw new Error(`document gate cannot read input "${rel}": ${error.message}`)
+  }
+  return bytes.includes(0) ? null : bytes.toString('utf8')
+}
+
+export function iterFiles(rootDir, patterns, exclude = []) {
   const out = []
-  for (const rel of candidates) {
+  for (const rel of candidatePaths(rootDir)) {
     if (!matchesAny(rel, patterns) || matchesAny(rel, exclude)) continue
-    const full = join(rootDir, rel)
-    let size
-    try {
-      size = lstatSync(full).size
-    } catch (error) {
-      if (/** @type {{code?: string}} */ (error).code === 'ENOENT') {
-        throw new Error(`document gate input "${rel}" is missing from the worktree`)
-      }
-      throw error
-    }
-    if (size > MAX_FILE_BYTES) continue
-    let bytes
-    try {
-      bytes = readFileSync(full)
-    } catch (error) {
-      throw new Error(`document gate cannot read input "${rel}": ${error.message}`)
-    }
-    if (bytes.includes(0)) continue
-    out.push([rel, bytes.toString('utf8')])
+    const text = readCorpusText(rootDir, rel)
+    if (text !== null) out.push([rel, text])
   }
   return out
 }

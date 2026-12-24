@@ -129,25 +129,37 @@ async function terminateOwnedGroups(ctx) {
   await Promise.allSettled([...ctx.terminations])
 }
 
-/** Record the final state of running gates after their groups have exited. */
-function settleRunningForAbort(ctx, cause) {
-  for (const entry of [...ctx.running.values()]) {
-    const record = ctx.records.get(entry.gate.id)
-    if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
-    if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
-    const result = entry.result ?? { code: null, signal: null }
-    const finishedAt = nowIso()
-    record.exitCode = result.code ?? null
-    record.signal = result.signal ?? null
-    record.finishedAt = finishedAt
-    record.durationMs = Date.now() - entry.startedAtMs
-    record.command = {
+/** Clear one running entry's timeout and fallback timers. */
+function clearEntryTimers(entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
+}
+
+/** Command and exit fields of a gate terminated by the abort path. */
+function abortEntryFields(entry, record) {
+  const result = entry.result ?? { code: null, signal: null }
+  const finishedAt = nowIso()
+  return {
+    exitCode: result.code ?? null,
+    signal: result.signal ?? null,
+    finishedAt,
+    durationMs: Date.now() - entry.startedAtMs,
+    command: {
       command: entry.commandLine,
       exitCode: result.code ?? null,
       signal: result.signal ?? null,
       startedAt: record.startedAt ?? finishedAt,
       finishedAt,
-    }
+    },
+  }
+}
+
+/** Record the final state of running gates after their groups have exited. */
+function settleRunningForAbort(ctx, cause) {
+  for (const entry of [...ctx.running.values()]) {
+    const record = ctx.records.get(entry.gate.id)
+    clearEntryTimers(entry)
+    Object.assign(record, abortEntryFields(entry, record))
     const failed = cause.gateId === entry.gate.id
     record.state = failed ? 'failed' : 'skipped'
     record.skipReason = failed ? cause.message : `abort: ${cause.message}`

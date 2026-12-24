@@ -178,24 +178,19 @@ export async function runGates(options) {
  * @param {object} options Run options (see `runGates`).
  * @returns {object} The scheduler context.
  */
-function prepareRun(options) {
-  const graph = options.graph
-  validateGraph(graph)
-  const mode = options.mode
-  const modeGateIds = graph.modes[mode]
-  if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
-  const run = resolveRunOptions(options, mode)
-  const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
-  assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
-  const identity = collectIdentity(run.cwd, run.base)
-  const startedMs = Date.now()
-  const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
-  const ctx = {
+/** Summary directory for a run, preferring the environment override. */
+function summaryDirFor(run) {
+  const override = run.env.DSH_SUMMARY_DIR
+  if (typeof override === 'string' && override !== '') return override
+  return join(run.ledgerDir, run.runId, 'summary')
+}
+
+/** Build the mutable scheduler context for one prepared run. */
+function buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext }) {
+  return {
     ...run,
     graph, mode, modeGateIds, selection, identity, startedMs,
-    summaryDir: typeof run.env.DSH_SUMMARY_DIR === 'string' && run.env.DSH_SUMMARY_DIR !== ''
-      ? run.env.DSH_SUMMARY_DIR
-      : join(run.ledgerDir, run.runId, 'summary'),
+    summaryDir: summaryDirFor(run),
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
@@ -220,12 +215,32 @@ function prepareRun(options) {
     abortReason: null,
     abortWake: null,
   }
+}
+
+/** Attach the scheduler's fatal-error callback to one context. */
+function attachRunReporting(ctx) {
   ctx.reportRunError = (error) => {
     const failure = error instanceof Error ? error : new Error(String(error))
     if (ctx.abortError !== null) return
     ctx.abortError = failure
     ctx.abortWake?.()
   }
+}
+
+function prepareRun(options) {
+  const graph = options.graph
+  validateGraph(graph)
+  const mode = options.mode
+  const modeGateIds = graph.modes[mode]
+  if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
+  const run = resolveRunOptions(options, mode)
+  const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
+  assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
+  const identity = collectIdentity(run.cwd, run.base)
+  const startedMs = Date.now()
+  const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
+  const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })
+  attachRunReporting(ctx)
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
   if (ctx.commandsPath !== null) writeCommandResults(ctx)
   markInitialStates(ctx, selection, run)

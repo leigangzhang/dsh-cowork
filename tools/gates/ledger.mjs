@@ -32,6 +32,26 @@ export const LEDGER_HOME = ['.dsh-cowork', 'gates']
 
 export const nowIso = () => new Date().toISOString()
 
+/** Problems in each gate entry of a prior ledger. */
+function gateEntryProblems(gates) {
+  const problems = []
+  for (const [index, gate] of gates.entries()) {
+    const valid = isObject(gate) && typeof gate.id === 'string' && typeof gate.state === 'string'
+    if (!valid) problems.push(`gates[${String(index)}] must have string id and state`)
+  }
+  return problems
+}
+
+/** Problems in the optional object and array fields of a prior ledger. */
+function ledgerFieldProblems(ledger) {
+  const checks = [['identity', isObject, 'an object'], ['summary', isObject, 'an object'], ['duplicates', Array.isArray, 'an array']]
+  const problems = []
+  for (const [field, valid, expected] of checks) {
+    if (ledger[field] !== undefined && !valid(ledger[field])) problems.push(`${field} must be ${expected}`)
+  }
+  return problems
+}
+
 /**
  * Structural problems in one prior ledger, or an empty list.
  *
@@ -42,19 +62,9 @@ export function ledgerStructureProblems(ledger) {
   if (!isObject(ledger)) return ['ledger must be an object']
   const problems = []
   if (typeof ledger.runId !== 'string' || ledger.runId === '') problems.push('runId must be a non-empty string')
-  if (!Array.isArray(ledger.gates)) {
-    problems.push('gates must be an array')
-  } else {
-    for (const [index, gate] of ledger.gates.entries()) {
-      if (!isObject(gate) || typeof gate.id !== 'string' || typeof gate.state !== 'string') {
-        problems.push(`gates[${String(index)}] must have string id and state`)
-      }
-    }
-  }
-  if (ledger.identity !== undefined && !isObject(ledger.identity)) problems.push('identity must be an object')
-  if (ledger.summary !== undefined && !isObject(ledger.summary)) problems.push('summary must be an object')
-  if (ledger.duplicates !== undefined && !Array.isArray(ledger.duplicates)) problems.push('duplicates must be an array')
-  return problems
+  if (!Array.isArray(ledger.gates)) problems.push('gates must be an array')
+  else problems.push(...gateEntryProblems(ledger.gates))
+  return [...problems, ...ledgerFieldProblems(ledger)]
 }
 
 /**
