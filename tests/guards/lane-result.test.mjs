@@ -16,8 +16,8 @@ import {
   reusedFromProblems,
   serializableTests,
   writeLaneResult,
-} from '../../scripts/evidence/lane-result.mjs'
-import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
+} from '../../scripts/lib/lane-result.mjs'
+import { gitDiffSha256, gitHeadSha } from '../../scripts/lib/identity.mjs'
 
 /**
  * The lane result contract.

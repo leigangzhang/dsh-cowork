@@ -49,8 +49,8 @@ import { patternMatches } from '../doc-gate-engine.mjs'
 import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
 import { runScript } from '../../scripts/cli-entry.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
-import { sha256 } from '../../scripts/evidence/git-state.mjs'
-import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { sha256 } from '../../scripts/lib/identity.mjs'
+import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 
 /** Lanes this module writes; every other required lane has its own writer. */
 export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])

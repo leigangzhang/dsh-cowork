@@ -10,7 +10,7 @@ import { GATES } from '../../tools/gates/graph.mjs'
 import { GRAPH } from '../../tools/gates/modes.mjs'
 import { findReusedGate } from '../../tools/gates/record-lanes.mjs'
 import { validateGraph } from '../../tools/gates/graph-validation.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 

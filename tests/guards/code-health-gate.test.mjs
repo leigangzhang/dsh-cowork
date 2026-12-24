@@ -9,7 +9,7 @@ import { GATES } from '../../tools/gates/graph.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
 import { resolveAuditInvocation } from '../../scripts/ci/fallow-audit.mjs'
 import { formatHealthLog, resolveHealthInvocation, runFallowHealth } from '../../scripts/ci/fallow-health.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The `code-health` lane and its two consumers.

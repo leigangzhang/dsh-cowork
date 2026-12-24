@@ -13,7 +13,7 @@
 ## 开始前
 
 1. 确认当前分支是 `agent/verification-v2-environment`，工作区干净；如果不在该分支，从 `main` 最新的 V1 合并提交创建工作分支，不要回到旧分支重做。
-2. 阅读 [PLAN-V0.3](../PLAN.md) V2、[V2 决策](../../../../.agents/notes/implemented/testing/2026-12-01-real-environments-and-restart.md)、[V1 结果](./VERIFICATION_V1_RESULT.md)、[V1 决策](../../../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)、[当前环境登记](../../../../tests/acceptance/environments.json)、[fixture](../../../../tests/e2e/support/fixture.mjs)、[manifest](../../../../tests/e2e/manifest.json)、[E2E runner](../../../../scripts/lanes/e2e.mjs)、[宿主生命周期](../../../../scripts/evidence/dsh-host-session.mjs)、heavy lane（`.github/workflows/heavy.yml`）、[testing.md](../../../testing.md)、[KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md)。
+2. 阅读 [PLAN-V0.3](../PLAN.md) V2、[V2 决策](../../../../.agents/notes/implemented/testing/2026-12-01-real-environments-and-restart.md)、[V1 结果](./VERIFICATION_V1_RESULT.md)、[V1 决策](../../../../.agents/notes/implemented/testing/2026-12-01-verification-contract.md)、[当前环境登记](../../../../tests/acceptance/environments.json)、[fixture](../../../../scripts/lib/fixture.mjs)、[manifest](../../../../tests/e2e/manifest.json)、[E2E runner](../../../../scripts/lanes/e2e.mjs)、[宿主生命周期](../../../../scripts/lib/dsh-host-session.mjs)、heavy lane（`.github/workflows/heavy.yml`）、[testing.md](../../../testing.md)、[KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md)。
 3. 运行 `npm run change-scope -- --base <verified-base>`，确认脚手架提交只在文档、决策记录和索引内。
 4. 本步骤不修改 `src/**` 产品行为；发现必须改产品代码才能完成某项检查时，停下并记录 reproduction 或 KI，不要顺手修复。
 5. 本步骤会新增 keyless 场景并改变 `tests/e2e` 目录哈希，最终必须重录 `tests/e2e/evidence/0.2.1.json`。

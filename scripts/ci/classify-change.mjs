@@ -26,7 +26,7 @@ import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { renderScopeSummary, writeJobSummary } from './job-summary.mjs'
+import { renderScopeSummary, writeJobSummary } from '../lib/job-summary.mjs'
 
 const PREVIEW_PATH_LIMIT = 10
 

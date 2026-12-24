@@ -14,12 +14,12 @@ import {
   parseLcov,
   renderLcov,
   uncoveredLines,
-} from '../../scripts/evidence/coverage-lcov.mjs'
-import { runCoverageCheck } from '../../scripts/evidence/coverage-check.mjs'
-import { laneIdentityProblems, mergeCoverage } from '../../scripts/evidence/coverage-merge.mjs'
-import { CLIENT_BROWSER_BLOCKED } from '../../scripts/evidence/client-coverage.mjs'
-import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/evidence/coverage-owners.mjs'
-import { formatModuleCoverageTable, renderUnitSummary, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
+} from '../../scripts/lib/coverage-lcov.mjs'
+import { runCoverageCheck } from '../../scripts/lib/coverage-check.mjs'
+import { laneIdentityProblems, mergeCoverage } from '../../scripts/lib/coverage-merge.mjs'
+import { CLIENT_BROWSER_BLOCKED } from '../../scripts/lib/client-coverage.mjs'
+import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/lib/coverage-owners.mjs'
+import { formatModuleCoverageTable, renderUnitSummary, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
 import {
   childTestEnvironment,
   coverageModuleRows,

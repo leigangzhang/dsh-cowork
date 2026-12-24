@@ -31,7 +31,7 @@ import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { validateGraph } from './graph-validation.mjs'
 import { affectedFromChange, defaultMaxGates, runGates, selectGates } from './scheduler.mjs'
 import { readLedgers } from './ledger.mjs'
-import { readJobFragments, renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/ci/job-summary.mjs'
+import { readJobFragments, renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/lib/job-summary.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const USAGE = [

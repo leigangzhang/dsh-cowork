@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The live lane's strict preflight.

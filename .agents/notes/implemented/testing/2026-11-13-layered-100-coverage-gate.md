@@ -19,7 +19,7 @@ Class: testing
 
 **1. 行映射用 line-preserving 加载。** [tests/support/ts-hook.mjs](../../../../tests/support/ts-hook.mjs) 用 `stripTypeScriptTypes` 的 strip 模式加载 `.ts`，行号与列号保持原样；需要完整 transform 的语法回退到 transform + inline source map。`tests/guards/coverage-policy.test.mjs` 要求每个 `src` TypeScript 文件可 strip，并用真实 loader 的 fixture 证明“执行行算绿、未执行行必须红”；同一个 fixture 经过 transform-only hook 会误报未执行行，作为负向控制。
 
-**2. 逐文件确定性收集。** [scripts/evidence/test-coverage.mjs](../../../../scripts/lanes/test-coverage.mjs) 对每个 `*.test.mjs` 单独启动进程，写独立 LCOV，再按 `DA` 行并集合并（[coverage-lcov.mjs](../../../../scripts/evidence/coverage-lcov.mjs)）。任一测试文件非零退出或未写报告即失败；子进程环境不继承父测试上下文和 `NODE_V8_COVERAGE`。合并结果与进程顺序、调度无关：两次收集的 covered/uncovered 行集合逐文件相同。
+**2. 逐文件确定性收集。** [scripts/evidence/test-coverage.mjs](../../../../scripts/lanes/test-coverage.mjs) 对每个 `*.test.mjs` 单独启动进程，写独立 LCOV，再按 `DA` 行并集合并（[coverage-lcov.mjs](../../../../scripts/lib/coverage-lcov.mjs)）。任一测试文件非零退出或未写报告即失败；子进程环境不继承父测试上下文和 `NODE_V8_COVERAGE`。合并结果与进程顺序、调度无关：两次收集的 covered/uncovered 行集合逐文件相同。
 
 **3. 显式 owner map。** [tools/coverage-map.json](../../../../tools/coverage-map.json) 给每个源文件恰好一个 lane：`unit`、`browser` 或 `dev`。当前 73 个文件分为 unit 61、browser 6、dev 6。`dev` 只允许 `src/dev/m12-e2e*`，每条必须带 `reason` 和 `exitWhen`；browser 是 5 个 TSX 加 `client/contracts.ts`；其余归 unit（`panel-probe.ts` 与 `index.ts` 也在内）。未映射、重复、未知 lane、越界 `dev` 都是红。
 

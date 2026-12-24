@@ -12,8 +12,8 @@ import {
   releaseEvidenceProblems,
   reuseFreshnessProblems,
 } from '../../tools/invariant-evidence.mjs'
-import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
-import { catalogSha256 } from '../../tests/e2e/support/catalog.mjs'
+import { scenarioCheckNames } from '../../scripts/lib/checks.mjs'
+import { catalogSha256 } from '../../scripts/lib/catalog.mjs'
 import { tapTestFailed } from '../acceptance/negative/support.mjs'
 import { execFileSync } from 'node:child_process'
 

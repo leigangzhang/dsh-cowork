@@ -11,7 +11,7 @@ import {
   profilePatch,
   readyUrlFrom,
 } from '../../scripts/lanes/host-smoke.mjs'
-import { hostEnvironment, hostLayout, startDshHost } from '../../scripts/evidence/dsh-host-session.mjs'
+import { hostEnvironment, hostLayout, startDshHost } from '../../scripts/lib/dsh-host-session.mjs'
 
 test('readyUrlFrom extracts only the printed dsh web URL', () => {
   const url = 'http://127.0.0.1:50978/?token=abc_DEF-123'
@@ -309,7 +309,7 @@ test('installSignalCleanup still stops active host children when cleanup throws'
   const scriptDir = mkdtempSync(join(tmpdir(), 'cowork-signal-child-'))
   const readyFile = join(scriptDir, 'ready')
   const scriptPath = join(scriptDir, 'signal-child.mjs')
-  const dshSessionUrl = new URL('../../scripts/evidence/dsh-host-session.mjs', import.meta.url).href
+  const dshSessionUrl = new URL('../../scripts/lib/dsh-host-session.mjs', import.meta.url).href
   writeFileSync(scriptPath, `
 import { writeFileSync } from 'node:fs'
 import { installSignalCleanup, startDshHost } from ${JSON.stringify(dshSessionUrl)}

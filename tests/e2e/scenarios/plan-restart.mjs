@@ -8,7 +8,7 @@
  * tick must not read the restart as a silent idle and must not alert. The plan
  * projection and its branch mapping remain intact.
  */
-import { readGitHead } from '../support/fixture.mjs'
+import { readGitHead } from '../../../scripts/lib/fixture.mjs'
 import {
   enablePlanRuntime,
   planScriptedHandler,
@@ -16,11 +16,11 @@ import {
   probe,
   waitForPlanRuntime,
 } from '../support/plan-probe.mjs'
-import { text } from '../support/scripted-model.mjs'
+import { text } from '../../../scripts/lib/scripted-model.mjs'
 
 export const planRestartId = 'plan-restart'
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runPlanRestart(ctx) {
   await enablePlanRuntime(ctx)
   ctx.model.setHandler(planScriptedHandler(() => text('Topic acknowledged.')))

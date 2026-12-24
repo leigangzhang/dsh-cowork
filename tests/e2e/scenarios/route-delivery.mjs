@@ -13,7 +13,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const routeDeliveryId = 'route-delivery'
 
@@ -94,7 +94,7 @@ function resolutionPatch(resolved) {
 /**
  * Prompt the master with an explicit `cowork_route` call.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {object} args Tool arguments.
  * @returns {Promise<object>} The tool result with its parsed payload.
@@ -110,7 +110,7 @@ async function routeMaster(ctx, masterId, args) {
 /**
  * Create the profiled topic the related route must find.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @returns {Promise<{ topicId: string }>} The created topic.
  */
@@ -132,7 +132,7 @@ async function createProfiledTopic(ctx, masterId) {
 /**
  * Route one related intent and assert the structured layer reused the topic.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {string} topicId The profiled topic.
  * @returns {Promise<void>}
@@ -159,7 +159,7 @@ async function assertRelatedReuse(ctx, masterId, topicId) {
 /**
  * Archive a topic through the real panel route.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {string} topicId Topic to archive.
  * @returns {Promise<void>}
@@ -176,7 +176,7 @@ async function archiveTopic(ctx, masterId, topicId) {
 /**
  * Route the explicit archived target and assert resolved_match creates a topic.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {string} archivedId The archived topic id.
  * @returns {Promise<void>}
@@ -206,7 +206,7 @@ async function assertResolvedMatch(ctx, masterId, archivedId) {
  * Route a new topic with a master-supplied profile and assert both the title
  * and the stored scope/ownedPaths survive (H8, L8).
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @returns {Promise<{ topicId: string }>} The created topic.
  */
@@ -239,7 +239,7 @@ async function assertStoredProfile(ctx, masterId) {
  * Route an unrelated intent and assert it creates a new topic (L1): the
  * previous route target is not a locality fallback.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {string} previousTopicId The topic the previous route selected.
  * @returns {Promise<void>}
@@ -258,7 +258,7 @@ async function assertUnrelatedCreatesTopic(ctx, masterId, previousTopicId) {
   )
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runRouteDelivery(ctx) {
   ctx.model.setHandler(({ role, prompt, toolResults }) => {
     if (role === 'topic') return text('Topic brief acknowledged.')

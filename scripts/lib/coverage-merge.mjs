@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { runCoverageCheck } from './coverage-check.mjs'
 import { runScript } from './cli-support.mjs'
-import { gitState } from './git-state.mjs'
+import { gitState } from './identity.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

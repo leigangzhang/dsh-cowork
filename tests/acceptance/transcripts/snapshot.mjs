@@ -11,7 +11,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { sanitizeEvidenceText } from '../../../scripts/evidence/evidence-sanitize.mjs'
+import { sanitizeEvidenceText } from '../../../scripts/lib/evidence-sanitize.mjs'
 
 /** The committed snapshot path. */
 export const SNAPSHOT_PATH = 'tests/acceptance/transcripts/snapshots.json'

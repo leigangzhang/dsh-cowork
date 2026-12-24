@@ -32,8 +32,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { installSignalCleanup, startDshHost } from '../evidence/dsh-host-session.mjs'
-import { sanitizeEvidenceText } from '../evidence/evidence-sanitize.mjs'
+import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
 import {
   dismissFirstRun,
   handleStartDialog,
@@ -42,8 +42,8 @@ import {
   runCli,
   watchPage,
   writePageDiagnostics,
-} from '../evidence/ui-capture-support.mjs'
-import { startScriptedModel, text } from '../../tests/e2e/support/scripted-model.mjs'
+} from '../lib/ui-capture-support.mjs'
+import { startScriptedModel, text } from '../lib/scripted-model.mjs'
 import { BROWSER_ARTIFACT, BROWSER_TOPICS, seedBrowserProject } from '../../tests/browser/fixtures.mjs'
 import { engageSession } from '../../tests/browser/scenarios.mjs'
 

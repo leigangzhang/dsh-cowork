@@ -14,7 +14,7 @@
 
 import { rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const artifactChainId = 'artifact-chain'
 
@@ -533,7 +533,7 @@ async function runEditGuard(ctx, masterId, artifactId, specPath) {
   ctx.check('the denied edit left the file unchanged', guarded?.includes('GUARD TEST') === false, guarded?.slice(0, 40))
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runArtifactChain(ctx) {
   // The last annotation delivery the scripted model received, with the ids it
   // parsed out of the structured block; the assertions below pin the format so

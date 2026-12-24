@@ -30,7 +30,7 @@ V2 只改验证环境与宿主 harness，不改产品行为，也不实现 V3 �
 
 ### 3. fixture 工厂
 
-[tests/e2e/support/fixture.mjs](../../../../tests/e2e/support/fixture.mjs) 提供五个命名工厂：`createDefaultFixture`（`main` + 第一个提交，保持检出 `main`）、`createUninitializedFixture`（空目录，不执行 `git init`）、`createDirtyFixture`、`createConflictFixture`、`createWorkBranchFixture`（旧 `e2e-work` 行为，只供 `review-merge`）。所有工厂共用 `removeFixture` 的重试清理；`fixtureFactoryFor(environment)` 按环境登记里的 `fixture` 锚点解析工厂。
+[tests/e2e/support/fixture.mjs](../../../../scripts/lib/fixture.mjs) 提供五个命名工厂：`createDefaultFixture`（`main` + 第一个提交，保持检出 `main`）、`createUninitializedFixture`（空目录，不执行 `git init`）、`createDirtyFixture`、`createConflictFixture`、`createWorkBranchFixture`（旧 `e2e-work` 行为，只供 `review-merge`）。所有工厂共用 `removeFixture` 的重试清理；`fixtureFactoryFor(environment)` 按环境登记里的 `fixture` 锚点解析工厂。
 
 ### 4. 场景环境声明与 runner 前置校验
 
@@ -40,9 +40,9 @@ V2 只改验证环境与宿主 harness，不改产品行为，也不实现 V3 �
 
 ### 5. 宿主重启
 
-[scripts/evidence/dsh-host-session.mjs](../../../../scripts/evidence/dsh-host-session.mjs) 返回的 host 对象新增 `restart()`：停止子进程但复用 `DSH_HOME`、profile、已安装包和 `tempRoot`，在同一目录重新启动，重新取得 origin 与 cookie，并原地更新 host 字段。`logTail()` 保留重启前后的日志尾部；`stop()` 仍是最终清理，只删除一次临时树。
+[scripts/evidence/dsh-host-session.mjs](../../../../scripts/lib/dsh-host-session.mjs) 返回的 host 对象新增 `restart()`：停止子进程但复用 `DSH_HOME`、profile、已安装包和 `tempRoot`，在同一目录重新启动，重新取得 origin 与 cookie，并原地更新 host 字段。`logTail()` 保留重启前后的日志尾部；`stop()` 仍是最终清理，只删除一次临时树。
 
-[tests/e2e/support/host-client.mjs](../../../../tests/e2e/support/host-client.mjs) 在创建时固定 origin 与 cookie，重启后必须新建客户端；[tests/e2e/support/context.mjs](../../../../tests/e2e/support/context.mjs) 新增 `restartHost()`，重启后重新绑定客户端并返回新客户端与旧 origin。
+[tests/e2e/support/host-client.mjs](../../../../scripts/lib/host-client.mjs) 在创建时固定 origin 与 cookie，重启后必须新建客户端；[tests/e2e/support/context.mjs](../../../../scripts/lib/context.mjs) 新增 `restartHost()`，重启后重新绑定客户端并返回新客户端与旧 origin。
 
 [tests/e2e/scenarios/host-restart.mjs](../../../../tests/e2e/scenarios/host-restart.mjs)：建项目、建主题并写入 digest → 保留目录重启宿主 → 重新认证 → 断言新 origin、新客户端、panel overview 与项目索引里的 digest、同一 master 会话仍可运行。runner 的 `finally` 只做一次最终 `stop()`。
 

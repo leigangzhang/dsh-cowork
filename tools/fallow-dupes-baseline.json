@@ -1,7 +1,7 @@
 {
   "kind": "dupes",
   "clone_groups": [
-    "tests/browser/support/checks.mjs:22-101|tests/e2e/support/checks.mjs:17-96",
+    "tests/browser/support/checks.mjs:22-101|scripts/lib/checks.mjs:17-96",
     "src/panel/document-api.ts:336-346|src/panel/document-api.ts:357-367|src/panel/document-api.ts:449-459|src/panel/document-api.ts:469-479|src/panel/document-api.ts:486-496|src/panel/document-api.ts:504-514|src/panel/document-api.ts:656-666",
     "scripts/lanes/negative-controls.mjs:165-189|scripts/lanes/negative-controls.mjs:196-220|scripts/lanes/negative-controls.mjs:227-249|scripts/lanes/negative-controls.mjs:256-278",
     "tests/browser/scenarios/shared.mjs:325-341|tests/browser/scenarios/shared.mjs:349-366",

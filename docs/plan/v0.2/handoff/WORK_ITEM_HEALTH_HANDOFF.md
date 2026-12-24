@@ -69,7 +69,7 @@ PR #74 合并后的体检出现两个信号：
 要求：
 
 - 保留所有现有 `data-testid` 和 DOM 结构，避免浏览器场景无意义改写。
-- 新 TSX 文件同步登记 [tools/coverage-map.json](../../../../tools/coverage-map.json)、[scripts/evidence/client-coverage.mjs](../../../../scripts/evidence/client-coverage.mjs)、[tools/coverage-browser-floors.json](../../../../tools/coverage-browser-floors.json)。
+- 新 TSX 文件同步登记 [tools/coverage-map.json](../../../../tools/coverage-map.json)、[scripts/evidence/client-coverage.mjs](../../../../scripts/lib/client-coverage.mjs)、[tools/coverage-browser-floors.json](../../../../tools/coverage-browser-floors.json)。
 - 新组件优先由现有 browser 场景覆盖；只补真实未覆盖分支，不为重复断言加场景。
 
 硬目标：

@@ -10,7 +10,7 @@
  * reused.
  */
 
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const hostRestartId = 'host-restart'
 
@@ -18,7 +18,7 @@ const INTENT = 'Prove the project state survives a host restart'
 const DIGEST = 'The restart probe topic reported before the host stopped.'
 
 /**
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx
  */
 export async function runHostRestart(ctx) {
   ctx.model.setHandler(({ role, prompt, toolResults }) => {

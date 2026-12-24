@@ -18,9 +18,9 @@ Class: testing
 
 ## Decision
 
-**1. 隔离的真实浏览器 lane 从构建产物启动。** `npm run test:browser` 运行 [browser-panel.mjs](../../../../scripts/lanes/browser-panel.mjs)。它要求当前 `lib/` 存在，从已安装的 tarball 启动临时 DSH web profile，在临时 `DSH_HOME`、临时 workspace/session、临时 fixture 仓库和随机端口上工作；认证 cookie 只留在内存，浏览器、host、profile、cache、fixture 目录都在 `finally` 清理。共享的拉取、认证、profile patch 和关停逻辑在 [dsh-host-session.mjs](../../../../scripts/evidence/dsh-host-session.mjs)，`host-smoke` 与浏览器 lane 使用同一份实现。
+**1. 隔离的真实浏览器 lane 从构建产物启动。** `npm run test:browser` 运行 [browser-panel.mjs](../../../../scripts/lanes/browser-panel.mjs)。它要求当前 `lib/` 存在，从已安装的 tarball 启动临时 DSH web profile，在临时 `DSH_HOME`、临时 workspace/session、临时 fixture 仓库和随机端口上工作；认证 cookie 只留在内存，浏览器、host、profile、cache、fixture 目录都在 `finally` 清理。共享的拉取、认证、profile patch 和关停逻辑在 [dsh-host-session.mjs](../../../../scripts/lib/dsh-host-session.mjs)，`host-smoke` 与浏览器 lane 使用同一份实现。
 
-**2. 覆盖率来自宿主组合后的真实 bundle。** 浏览器覆盖映射的入口是 [client-coverage.mjs](../../../../scripts/evidence/client-coverage.mjs)：它读取 Playwright 的 JSCoverage `source` 与函数区间，用宿主返回的 combo indexed source map（由已安装包的 `lib/client.js.map` section 组成）和 Node 内置 `module.SourceMap.findOrigin` 映射回 `src/client/**`。`coverage/client.json` 记录 per-file line/function、未覆盖行、插件版本、HEAD、`lib/client.js` 与 `lib/client.js.map` 的 SHA-256，以及实际使用的 combo map URL。
+**2. 覆盖率来自宿主组合后的真实 bundle。** 浏览器覆盖映射的入口是 [client-coverage.mjs](../../../../scripts/lib/client-coverage.mjs)：它读取 Playwright 的 JSCoverage `source` 与函数区间，用宿主返回的 combo indexed source map（由已安装包的 `lib/client.js.map` section 组成）和 Node 内置 `module.SourceMap.findOrigin` 映射回 `src/client/**`。`coverage/client.json` 记录 per-file line/function、未覆盖行、插件版本、HEAD、`lib/client.js` 与 `lib/client.js.map` 的 SHA-256，以及实际使用的 combo map URL。
 
 `src/client/**/*.ts` 仍由 Node `test:coverage` 负责；浏览器 lane 首版只报告可达 TSX 的 per-file line/function，并先断言预期 TSX 集存在；连续三次 green 后再设 per-file 门槛。`.ts` 数据作为交叉信号报告，不伪造 branch。`src/client/notice.tsx` 必须以 `blocked` 状态存在于报告，并从计数和门槛中跳过；宿主提供 `ctx.sessionNotices`（KI-40 退休）后必须重新纳入。
 

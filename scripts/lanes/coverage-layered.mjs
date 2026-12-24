@@ -30,9 +30,9 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectGateArtifact } from '../review/gate-artifact.mjs'
-import { runScript, failureTail } from '../evidence/cli-support.mjs'
-import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from '../evidence/coverage-merge.mjs'
-import { runCoverageCheck } from '../evidence/coverage-check.mjs'
+import { runScript, failureTail } from '../lib/cli-support.mjs'
+import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from '../lib/coverage-merge.mjs'
+import { runCoverageCheck } from '../lib/coverage-check.mjs'
 import { REPO_ROOT, resolveJobs, runUnitCoverage } from './test-coverage.mjs'
 
 const BROWSER_TIMEOUT_MS = 15 * 60_000

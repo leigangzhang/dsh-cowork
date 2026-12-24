@@ -21,10 +21,10 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectChangeScope } from '../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../scripts/review/gate-artifact.mjs'
-import { CLIENT_BROWSER_BLOCKED } from '../scripts/evidence/client-coverage.mjs'
-import { parseLcov, uncoveredLines } from '../scripts/evidence/coverage-lcov.mjs'
-import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/evidence/coverage-owners.mjs'
-import { runScript } from '../scripts/evidence/cli-support.mjs'
+import { CLIENT_BROWSER_BLOCKED } from '../scripts/lib/client-coverage.mjs'
+import { parseLcov, uncoveredLines } from '../scripts/lib/coverage-lcov.mjs'
+import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/lib/coverage-owners.mjs'
+import { runScript } from '../scripts/lib/cli-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

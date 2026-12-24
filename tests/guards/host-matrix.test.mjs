@@ -14,13 +14,13 @@ import {
   hostIdentityFor,
   hostMatrixPreflight,
   hostRoleFrom,
-} from '../../scripts/evidence/dsh-host-session.mjs'
-import { parseHostVersion } from '../../tests/e2e/support/versions.mjs'
-import { hostProblems, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+} from '../../scripts/lib/dsh-host-session.mjs'
+import { parseHostVersion } from '../../scripts/lib/versions.mjs'
+import { hostProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { hostFloorReuse, writeHostFloorLane } from '../../tools/gates/host-floor.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import { hostMatrixWarnings } from '../../tools/invariant-evidence.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The host matrix contract (PLAN-V0.4 §7 E10).

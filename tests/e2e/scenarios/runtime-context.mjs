@@ -12,7 +12,7 @@
  * unknown first sample, and a numeric handoff warning on the second request.
  */
 
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const runtimeContextId = 'runtime-context'
 
@@ -44,7 +44,7 @@ function scriptedReply(request, masterId) {
   return tool('cowork_project_status', {}, { inputTokens: FIRST_SAMPLE_TOKENS })
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runRuntimeContext(ctx) {
   const master = await ctx.client.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
   const masterId = master.sessionId

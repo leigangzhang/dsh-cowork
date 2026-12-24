@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sanitizeEvidenceText } from '../../scripts/evidence/evidence-sanitize.mjs'
+import { sanitizeEvidenceText } from '../../scripts/lib/evidence-sanitize.mjs'
 
 test('failure evidence redacts URL tokens, cookies, and bearer values', () => {
   const input = [

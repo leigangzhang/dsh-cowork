@@ -32,7 +32,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { runScript } from '../scripts/evidence/cli-support.mjs'
+import { runScript } from '../scripts/lib/cli-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

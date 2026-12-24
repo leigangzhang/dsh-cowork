@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const SELF = resolve(fileURLToPath(import.meta.url))
-const SCAN_ROOTS = ['tests', 'scripts/evidence']
+const SCAN_ROOTS = ['tests', 'scripts/evidence', 'scripts/lanes', 'scripts/lib']
 const CODE_FILE = /\.(?:mjs|js|ts)$/u
 const CALL_PATTERN = /\b(?:git[A-Za-z0-9_]*|execFileSync|spawnSync|execSync|exec)\s*\(/gu
 const BRANCH_FLAG = /['"]-b['"]|['"]--initial-branch(?:=[^'"]*)?['"]/u

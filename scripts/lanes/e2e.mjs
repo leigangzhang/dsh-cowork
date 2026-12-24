@@ -35,23 +35,24 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { e2eWorktreeDiffSha256 } from '../lib/identity.mjs'
 import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
-import { scenarioCheckNames } from '../../tests/e2e/support/checks.mjs'
-import { faultById } from '../../tests/e2e/support/faults.mjs'
-import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../evidence/dsh-host-session.mjs'
-import { sanitizeEvidenceText } from '../evidence/evidence-sanitize.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../evidence/lane-result.mjs'
-import { createScenarioContext } from '../../tests/e2e/support/context.mjs'
-import { fixtureFactoryFor, removeFixture } from '../../tests/e2e/support/fixture.mjs'
-import { startScriptedModel } from '../../tests/e2e/support/scripted-model.mjs'
-import { scenarioTimeoutOf } from '../../tests/e2e/support/lane-timeouts.mjs'
-import { hostSupport } from '../../tests/e2e/support/versions.mjs'
+import { scenarioCheckNames } from '../lib/checks.mjs'
+import { faultById } from '../lib/faults.mjs'
+import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { createScenarioContext } from '../lib/context.mjs'
+import { fixtureFactoryFor, removeFixture } from '../lib/fixture.mjs'
+import { startScriptedModel } from '../lib/scripted-model.mjs'
+import { scenarioTimeoutOf } from '../lib/lane-timeouts.mjs'
+import { hostSupport } from '../lib/versions.mjs'
 import {
   appendLiveFailureSummary,
   liveBudgetConfig,
   liveFailureMessage as liveGuardFailureMessage,
   startLiveBudgetProxy,
-} from '../../tests/e2e/support/live-budget.mjs'
+} from '../lib/live-budget.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -88,15 +89,10 @@ function artifactIdentity(tarball) {
   const porcelain = gitOutput(['status', '--porcelain', '--untracked-files=all'])
     .split('\n')
     .filter((line) => line !== '')
-  const diff = spawnSync('git', ['-C', root, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD'], {
-    maxBuffer: 64 * 1024 * 1024,
-  })
-  if (diff.error !== undefined) throw diff.error
-  if (diff.status !== 0) throw new Error(`git diff HEAD: ${String(diff.status)}`)
   return {
     head,
     dirty: porcelain.length > 0,
-    workingDiffSha256: sha256(diff.stdout),
+    workingDiffSha256: e2eWorktreeDiffSha256(root),
     tarballSha256: sha256(readFileSync(tarball)),
   }
 }
@@ -196,7 +192,7 @@ function scenarioLedgerOf(id) {
  */
 function faultSelection(id, scenarios) {
   const fault = faultById(id)
-  if (fault === undefined) throw new Error(`--fault ${id} is not registered in tests/e2e/support/faults.mjs`)
+  if (fault === undefined) throw new Error(`--fault ${id} is not registered in scripts/lib/faults.mjs`)
   const scenario = scenarios.find((entry) => entry.id === fault.scenario)
   if (scenario === undefined) throw new Error(`fault ${id} names scenario ${fault.scenario}, which is not in the manifest`)
   if (scenario.mode !== 'keyless') throw new Error(`fault ${id} must run in a keyless scenario, not ${scenario.mode}`)

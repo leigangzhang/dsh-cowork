@@ -15,7 +15,7 @@ import {
   preparePlanDispatch,
   probe,
 } from '../support/plan-probe.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const planApprovalAlertId = 'plan-approval-alert'
 
@@ -24,7 +24,7 @@ function afterApprovalGrace(pendingSince) {
   return new Date(Date.parse(pendingSince) + 4 * 60_000).toISOString()
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runPlanApprovalAlert(ctx) {
   await enablePlanRuntime(ctx)
   ctx.model.setHandler(planScriptedHandler(({ prompt, toolResults }) => {

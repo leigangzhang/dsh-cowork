@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runScript } from '../cli-entry.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../evidence/lane-result.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
 import {
   authCookieFrom,
   hostChecks,
@@ -35,7 +35,7 @@ import {
   installSignalCleanup,
   readyUrlFrom,
   startDshHost,
-} from '../evidence/dsh-host-session.mjs'
+} from '../lib/dsh-host-session.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')

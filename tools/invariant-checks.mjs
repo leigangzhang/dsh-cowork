@@ -270,7 +270,7 @@ function faultControlProblems(label, control, check, ctx) {
  */
 function e2eFaultProblems(label, control, check, ctx) {
   const fault = ctx.faults.get(control.fault)
-  if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in tests/e2e/support/faults.mjs`]
+  if (fault === undefined) return [`${label}: negativeControl.fault ${control.fault} is not registered in scripts/lib/faults.mjs`]
   return [
     ...faultNameProblems(label, control, fault),
     ...faultScenarioProblems(label, control, check, fault, ctx, 'e2e'),

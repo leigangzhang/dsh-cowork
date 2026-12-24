@@ -13,7 +13,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { renderBaseRecheckSummary, writeJobSummary } from './job-summary.mjs'
+import { renderBaseRecheckSummary, writeJobSummary } from '../lib/job-summary.mjs'
 
 /** Shared GitHub API headers. */
 function headers(token, body) {

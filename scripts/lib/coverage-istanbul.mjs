@@ -182,7 +182,7 @@ function parseOptions(args) {
 function main() {
   const options = parseOptions(process.argv.slice(2))
   if (options.help === true) {
-    console.log('usage: node scripts/evidence/coverage-istanbul.mjs [--input <lcov>]... <lcov>... --output <coverage-final.json> [--root <dir>]')
+    console.log('usage: node scripts/lib/coverage-istanbul.mjs [--input <lcov>]... <lcov>... --output <coverage-final.json> [--root <dir>]')
     return
   }
   const root = resolve(options.root ?? process.cwd())

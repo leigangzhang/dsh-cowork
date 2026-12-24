@@ -35,7 +35,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseAcceptanceArgs, run, writeJsonFile } from '../support/cli.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../../../scripts/evidence/lane-result.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../../../scripts/lib/lane-result.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 

@@ -38,7 +38,7 @@ While iterating, run only the affected spec or scenario; full lanes run once bef
 
 A new interactive surface names its browser scenario in the owning test or review evidence; review judges meaning, controls, mocks, and unrun lanes. Docs-only/core-only changes are exempt; others run the required `heavy` job.
 
-`test:unit` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union, then [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) applies the owner map and debt. Merged totals do not depend on worker count; a pass writes a `test-unit` lane result under `.dsh-cowork/lanes/<runId>/`.
+`test:unit` runs each file in its own process through a bounded worker pool (`--jobs` or `COVERAGE_JOBS`, default `min(cpus - 1, 6)`), merges LCOV by union, then [coverage-check.mjs](../scripts/lib/coverage-check.mjs) applies the owner map and debt. Merged totals do not depend on worker count; a pass writes a `test-unit` lane result under `.dsh-cowork/lanes/<runId>/`.
 
 The unit gate also writes `coverage/istanbul/coverage-final.json` from merged records because `coverage/unit.lcov` drops function ranges. `code-health` feeds it to `fallow audit --coverage`; [fallow-gate.mjs](../scripts/ci/fallow-gate.mjs) rejects a missing, empty, or unmatched input, blocks `error` findings, exempts `warn` only with fallow's `gate_exemption`, and keeps `complexity_worsened` strict. `npm run dev:fallow-audit` derives both flags when the artifact exists and warns to run `test:unit` when it does not. `--dupes-baseline tools/fallow-dupes-baseline.json` freezes reviewed `main` duplication; new groups fail.
 

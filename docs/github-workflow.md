@@ -352,7 +352,7 @@ stateDiagram-v2
 3. **合并结果与 base 前进处理一致。** 每个 PR 运行都检出当前合并提交；`base-recheck` 用 PAT 重挂 `recheck`，不需要更新 PR 分支或把 `main` 合入 PR。
 4. **审查不再伪装成 CI。** CI 只证明测试和检查；审查者在当前 PR head 上给出结论，维护者核对独立性；`review-verdict` 只是本地记录，不再有跨 workflow 的 stale review 状态机。
 5. **测试分层清楚。** 本地按路径选证据，GitHub 托管 runner 跑可复现的静态/覆盖率/code-health，heavy 补充真实宿主、浏览器和 E2E，nightly 兜底 `main`。
-6. **文档与日志有单一格式。** 每个 job 通过 [job-summary.mjs](../scripts/ci/job-summary.mjs) 输出统一 summary，失败和无 fragment 的步骤也有明确结论；索引与格式说明集中在 [development.md](development.md#job-summaries)。
+6. **文档与日志有单一格式。** 每个 job 通过 [job-summary.mjs](../scripts/lib/job-summary.mjs) 输出统一 summary，失败和无 fragment 的步骤也有明确结论；索引与格式说明集中在 [development.md](development.md#job-summaries)。
 7. **发布与合并解耦。** 合并后不自动发布；`v*` tag 的 release workflow 验证证据和 nightly 后才发布。
 
 ## 10. 可能存在的挑战

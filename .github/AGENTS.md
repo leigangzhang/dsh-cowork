@@ -58,7 +58,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 
 **Job summaries.** (Applies to the `ci.yml`, `heavy-nightly.yml`, and `mutation-nightly.yml` jobs.)
 - Every job appends one shared-format summary to `$GITHUB_STEP_SUMMARY`: `## <job display name>`, a `✅ passed` / `❌ failed` / `⚠️ degraded` verdict line with its reason, Inputs, a Results table, folded long content, and Artifacts; never include tokens or credentials.
-- Render only through [job-summary.mjs](../scripts/ci/job-summary.mjs); it skips silently when the variable is unset and truncates the file at 1 MiB with a note. Full format and per-job contents live in [docs/development.md](../docs/development.md#job-summaries).
+- Render only through [job-summary.mjs](../scripts/lib/job-summary.mjs); it skips silently when the variable is unset and truncates the file at 1 MiB with a note. Full format and per-job contents live in [docs/development.md](../docs/development.md#job-summaries).
 
 ## Verification
 

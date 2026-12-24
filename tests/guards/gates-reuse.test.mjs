@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runGates } from '../../tools/gates/scheduler.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * E6 channel-result reuse: the scheduler-level behavior of
@@ -129,7 +129,7 @@ async function reuseRepo() {
   await writeFile(join(cwd, 'tests/a.test.mjs'), '// fixture test\n')
   await writeFile(join(cwd, 'lib/index.js'), 'export const built = 1\n')
   await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\n')
-  const laneResultUrl = pathToFileURL(resolve(root, 'scripts/evidence/lane-result.mjs')).href
+  const laneResultUrl = pathToFileURL(resolve(root, 'scripts/lib/lane-result.mjs')).href
   await writeFile(join(cwd, 'scripts/run.mjs'), channelSource(laneResultUrl))
   await gitIn(cwd, ['init', '-q', '-b', 'main'])
   await gitIn(cwd, ['add', '-A'])

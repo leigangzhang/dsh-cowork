@@ -34,7 +34,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { HOST_ROLES } from './dsh-host-session.mjs'
 import { filesIn } from './file-walk.mjs'
-import { gitDiffSha256, gitHeadSha, sha256 } from './git-state.mjs'
+import { gitDiffSha256, gitHeadSha, sha256 } from './identity.mjs'
 
 /** The lane result format this module reads and writes. */
 export const LANE_FORMAT_VERSION = 1

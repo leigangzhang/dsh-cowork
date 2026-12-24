@@ -167,7 +167,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 
 ### Job summaries
 
-每个 job 追加一份 [job-summary.mjs](../scripts/ci/job-summary.mjs) 渲染的 Markdown summary：`## <job 显示名>`、一句 `✅ passed`/`❌ failed`/`⚠️ degraded` 结论与原因、`### Inputs`、`### Results` 表格、折叠在 `<details>` 中的长内容、`### Artifacts`；不写 token 或凭据。本地未设置 `GITHUB_STEP_SUMMARY` 时静默跳过，单文件到 1 MiB 截断并写明提示。格式、日志和 YAML 约束以 [.github/AGENTS.md](../.github/AGENTS.md) 为准；为什么统一格式和失败/降级语义见 [github-workflow.md](github-workflow.md)。
+每个 job 追加一份 [job-summary.mjs](../scripts/lib/job-summary.mjs) 渲染的 Markdown summary：`## <job 显示名>`、一句 `✅ passed`/`❌ failed`/`⚠️ degraded` 结论与原因、`### Inputs`、`### Results` 表格、折叠在 `<details>` 中的长内容、`### Artifacts`；不写 token 或凭据。本地未设置 `GITHUB_STEP_SUMMARY` 时静默跳过，单文件到 1 MiB 截断并写明提示。格式、日志和 YAML 约束以 [.github/AGENTS.md](../.github/AGENTS.md) 为准；为什么统一格式和失败/降级语义见 [github-workflow.md](github-workflow.md)。
 
 ### 本地检查与核对
 

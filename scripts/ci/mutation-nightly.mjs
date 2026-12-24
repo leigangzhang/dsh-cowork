@@ -42,7 +42,7 @@ import {
   renderMutationPlanSummary,
   renderMutationShardSummary,
   writeJobSummary,
-} from './job-summary.mjs'
+} from '../lib/job-summary.mjs'
 import {
   MUTATION_CACHE_ROOT,
   MUTATION_STAGE_REPO,

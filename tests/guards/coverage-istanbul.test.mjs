@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { parseLcov, mergeLcovRecords } from '../../scripts/evidence/coverage-lcov.mjs'
-import { istanbulCoverageFromRecords, writeIstanbulCoverage } from '../../scripts/evidence/coverage-istanbul.mjs'
+import { parseLcov, mergeLcovRecords } from '../../scripts/lib/coverage-lcov.mjs'
+import { istanbulCoverageFromRecords, writeIstanbulCoverage } from '../../scripts/lib/coverage-istanbul.mjs'
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
@@ -165,7 +165,7 @@ test('CLI converts positional LCOV inputs into one Istanbul map', () => {
     writeFileSync(second, 'TN:\nSF:src/b.ts\nFN:1,b\nFNDA:1,b\nDA:1,1\nend_of_record\n')
     const output = join(project, 'coverage-final.json')
     const result = spawnSync(process.execPath, [
-      resolve(root, 'scripts/evidence/coverage-istanbul.mjs'),
+      resolve(root, 'scripts/lib/coverage-istanbul.mjs'),
       first,
       second,
       '--output',

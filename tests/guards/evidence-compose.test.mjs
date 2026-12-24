@@ -15,9 +15,9 @@ import {
   packArtifact,
   requiredLanes,
 } from '../../scripts/evidence/evidence-compose.mjs'
-import { gitDiffSha256, gitHeadSha } from '../../scripts/evidence/git-state.mjs'
-import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
-import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
+import { gitDiffSha256, gitHeadSha } from '../../scripts/lib/identity.mjs'
+import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The compose contract.
@@ -326,7 +326,7 @@ function writeHostLanes(fixture, floorBinary, latestBinary) {
     gateId,
     runId: fixture.runId,
     identity: fixture.identity,
-    command: commandLine(`node scripts/evidence/${HOST_SCRIPTS[gateId]}.mjs`),
+    command: commandLine(`node scripts/lanes/${HOST_SCRIPTS[gateId]}.mjs`),
     results: existing.get(gateId)?.results ?? { checks: [] },
     host: { role, version: '0.2.1-rc.2', binarySha256: binary },
   })

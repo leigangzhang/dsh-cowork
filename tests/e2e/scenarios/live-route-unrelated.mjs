@@ -12,7 +12,7 @@
  * the pass threshold come from `tests/e2e/manifest.json`.
  */
 
-import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../support/lane-timeouts.mjs'
+import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../../../scripts/lib/lane-timeouts.mjs'
 
 export const liveRouteUnrelatedId = 'live-route-unrelated'
 
@@ -45,7 +45,7 @@ export function unrelatedRouteStayedUnrelated(events, recentTopicId) {
   return typeof last.topicId === 'string' && last.topicId !== recentTopicId
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runLiveRouteUnrelated(ctx) {
   const master = await ctx.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
   const masterId = master.sessionId

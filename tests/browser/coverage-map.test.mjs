@@ -16,8 +16,8 @@ import {
   coverageNavigationGuard,
   flattenSourceMapSources,
   pluginBundleEntry,
-} from '../../scripts/evidence/client-coverage.mjs'
-import { parseLcov, uncoveredLines } from '../../scripts/evidence/coverage-lcov.mjs'
+} from '../../scripts/lib/client-coverage.mjs'
+import { parseLcov, uncoveredLines } from '../../scripts/lib/coverage-lcov.mjs'
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 

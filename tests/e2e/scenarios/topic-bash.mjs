@@ -8,8 +8,8 @@
  * not part of the keyless release evidence and never runs in the default lane.
  */
 
-import { readGitHead, readText } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { readGitHead, readText } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const topicBashId = 'topic-bash'
 
@@ -17,7 +17,7 @@ const FILE_NAME = 'test-e2e-bash.txt'
 const FILE_CONTENT = 'committed by the topic bash tool'
 const INTENT = 'Prove the topic bash tool can commit'
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runTopicBash(ctx) {
   let workItem = null
 

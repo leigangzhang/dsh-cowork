@@ -19,7 +19,7 @@ import { patternMatches } from '../../../tools/doc-gate-engine.mjs'
 import { ENGINE_FORMAT, hashParts, readSelectionEntry, writeSelectionEntry } from './cache.mjs'
 import { MUTATION_OPERATORS } from './operator-names.mjs'
 import { parseDiffLineRanges } from './operators.mjs'
-import { parseLcov } from '../../evidence/coverage-lcov.mjs'
+import { parseLcov } from '../../lib/coverage-lcov.mjs'
 
 /** Directories the file walk never enters; none of them holds testable source. */
 const SKIP_DIRECTORIES = new Set(['node_modules', 'lib', 'dist', 'coverage', '.dsh-cowork', '.fallow'])

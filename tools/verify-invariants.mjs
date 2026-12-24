@@ -27,9 +27,9 @@ import {
   mutationSwitchSelfTestFailures,
 } from './gates/self-test.mjs'
 import { releaseGateSelfTestCases, releaseGateSelfTestFailures } from './release-gate.mjs'
-import { scenarioCheckLedger } from '../tests/e2e/support/checks.mjs'
+import { scenarioCheckLedger } from '../scripts/lib/checks.mjs'
 import { browserManifestProblems, scenarioCheckLedger as browserCheckLedger } from '../tests/browser/support/checks.mjs'
-import { FAULTS } from '../tests/e2e/support/faults.mjs'
+import { FAULTS } from '../scripts/lib/faults.mjs'
 import { BROWSER_FAULTS } from '../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../tests/acceptance/transcripts/faults.mjs'
 import { transcriptClaimCounts, transcriptClaimRegistry } from '../tests/acceptance/transcripts/suites.mjs'

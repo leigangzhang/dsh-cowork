@@ -56,8 +56,8 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 | [export-baseline.json](export-baseline.json) | Reviewed test-only export allow-list. | read by [check-invariants.mjs](check-invariants.mjs) |
 | [ui-style-baseline.json](ui-style-baseline.json) | Reviewed UI-style baseline. | read by [check-ui-style.mjs](check-ui-style.mjs) |
 | [coverage-map.json](coverage-map.json) | Source file to exclusive test-owner map. | read by coverage scripts and [coverage-gaps.mjs](coverage-gaps.mjs) |
-| [coverage-debt.json](coverage-debt.json) | Reviewed uncovered-line exception list. | read by [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) and [test-coverage.mjs](../scripts/lanes/test-coverage.mjs) |
-| [coverage-browser-floors.json](coverage-browser-floors.json) | Reviewed per-file browser coverage floors. | read by [coverage-check.mjs](../scripts/evidence/coverage-check.mjs), [coverage-floors.mjs](coverage-floors.mjs), and [coverage-gaps.mjs](coverage-gaps.mjs) |
+| [coverage-debt.json](coverage-debt.json) | Reviewed uncovered-line exception list. | read by [coverage-check.mjs](../scripts/lib/coverage-check.mjs) and [test-coverage.mjs](../scripts/lanes/test-coverage.mjs) |
+| [coverage-browser-floors.json](coverage-browser-floors.json) | Reviewed per-file browser coverage floors. | read by [coverage-check.mjs](../scripts/lib/coverage-check.mjs), [coverage-floors.mjs](coverage-floors.mjs), and [coverage-gaps.mjs](coverage-gaps.mjs) |
 | [coverage-browser-floor-debt.json](coverage-browser-floor-debt.json) | Browser coverage floor debt list. | read by [coverage-floors.mjs](coverage-floors.mjs) |
 | [coverage-gaps.mjs](coverage-gaps.mjs) | Coverage contract and changed-file gap report. | `npm run coverage:gaps`; imported by [check-invariants.mjs](check-invariants.mjs) and coverage/gate scripts |
 | [coverage-floors.mjs](coverage-floors.mjs) | Browser coverage floor ratchet, debt list, and merge-base diff. | imported by [check-invariants.mjs](check-invariants.mjs) |

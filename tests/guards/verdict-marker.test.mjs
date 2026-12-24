@@ -7,7 +7,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { parseReviewMarker } from '../../scripts/ci/review-verdict.mjs'
-import { binaryDiffSha, collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
+import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
+import { binaryDiffSha } from '../../scripts/lib/identity.mjs'
 import { collectVerdictMarker, renderVerdictMarker } from '../../scripts/review/verdict-marker.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')

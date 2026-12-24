@@ -210,30 +210,41 @@ function hostRoleInstance(declaration, role) {
  *
  * A channel's result depends on every module its runner loads, not only on the
  * runner script itself, so each gate lists the shared imports it takes in
- * `inputs`. The list is explicit rather than a `scripts/evidence/**` glob: a
+ * `inputs`. The list is explicit rather than a `scripts/lib/**` glob: a
  * narrower key keeps unrelated channel changes out of this gate's reuse
  * decision. `tests/guards/gates-graph.test.mjs` walks each reusable runner's
  * local import closure and fails when one of these is missing, so a new shared
  * dependency cannot silently escape the key (PLAN-V0.4 §7 E6).
  */
 const EVIDENCE_LIBRARY = Object.freeze([
-  'scripts/evidence/file-walk.mjs',
-  'scripts/evidence/git-state.mjs',
-  'scripts/evidence/lane-result.mjs',
+  'scripts/lib/file-walk.mjs',
+  'scripts/lib/identity.mjs',
+  'scripts/lib/lane-result.mjs',
 ])
 
 /** The host-session, version-parser, and machine-lock helpers host lanes import. */
 const HOST_LIBRARY = Object.freeze([
   'scripts/dev/heavy-lock.mjs',
-  'scripts/evidence/dsh-host-session.mjs',
-  'tests/e2e/support/versions.mjs',
+  'scripts/lib/dsh-host-session.mjs',
+  'scripts/lib/versions.mjs',
 ])
 
 /** The scripted-host modules the `check-transcripts` and `e2e` lanes import. */
 const SUPPORT_LIBRARY = Object.freeze([
-  'tests/e2e/support/fixture.mjs',
-  'tests/e2e/support/host-client.mjs',
-  'tests/e2e/support/scripted-model.mjs',
+  'scripts/lib/fixture.mjs',
+  'scripts/lib/host-client.mjs',
+  'scripts/lib/scripted-model.mjs',
+])
+
+/** The E2E runner's scenario-support modules shared from scripts/lib. */
+const E2E_SUPPORT_LIBRARY = Object.freeze([
+  'scripts/lib/checks.mjs',
+  'scripts/lib/context.mjs',
+  'scripts/lib/faults.mjs',
+  'scripts/lib/lane-timeouts.mjs',
+  'scripts/lib/live-budget.mjs',
+  'scripts/lib/scripted-model.mjs',
+  'scripts/lib/turns.mjs',
 ])
 
 /**
@@ -377,8 +388,8 @@ const GATE_DECLARATIONS = [
     reach: ['user-flow', 'cross-process'],
     roles: ['latest', 'floor'],
     inputs: [
-      'tests/e2e/**', 'scripts/lanes/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
-      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      'tests/e2e/**', 'scripts/lanes/e2e.mjs', 'scripts/lib/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY, ...E2E_SUPPORT_LIBRARY,
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
     reuse: 'inputs',
@@ -397,7 +408,7 @@ const GATE_DECLARATIONS = [
       'tests/acceptance/transcripts/**', 'scripts/lanes/transcripts.mjs', 'scripts/cli-entry.mjs',
       // E11's transcript runner normalizes credential-shaped text through the
       // shared sanitizer, so the transcript lane's result depends on it too.
-      'scripts/evidence/evidence-sanitize.mjs',
+      'scripts/lib/evidence-sanitize.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY,
       'tests/acceptance/invariants.json', 'package.json',
     ],
@@ -415,15 +426,15 @@ const GATE_DECLARATIONS = [
     inputs: [
       'src/client/**', 'tests/browser/**', 'tests/e2e/**',
       'scripts/lanes/browser-panel.mjs', 'scripts/lanes/ui-capture.mjs',
-      'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs',
-      'scripts/evidence/evidence-sanitize.mjs', 'scripts/evidence/cli-support.mjs', 'scripts/cli-entry.mjs',
-      'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
-      'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-istanbul.mjs',
-      'scripts/evidence/coverage-owners.mjs',
-      'scripts/lanes/test-coverage.mjs', 'scripts/evidence/lane-environment.mjs',
-      'scripts/ci/job-summary.mjs', 'scripts/review/change-scope.mjs',
+      'scripts/lib/ui-capture-support.mjs', 'scripts/lib/browser-evidence.mjs',
+      'scripts/lib/evidence-sanitize.mjs', 'scripts/lib/cli-support.mjs', 'scripts/cli-entry.mjs',
+      'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs',
+      'scripts/lib/coverage-lcov.mjs', 'scripts/lib/coverage-istanbul.mjs',
+      'scripts/lib/coverage-owners.mjs',
+      'scripts/lanes/test-coverage.mjs', 'scripts/lib/lane-environment.mjs',
+      'scripts/lib/job-summary.mjs', 'scripts/review/change-scope.mjs',
       'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
-      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'scripts/lib/scripted-model.mjs',
       // The browser scenarios load the inbox/store fixtures through the TS hook,
       // so those modules decide the measured client behaviour too.
       'tests/support/inbox-fixtures.mjs', 'tests/support/ts-hook.mjs',
@@ -467,10 +478,10 @@ const GATE_DECLARATIONS = [
     // `DEEPSEEK_MODE_LEVEL` (see `record-lanes.mjs`). The prompt, tool schema,
     // and transcript inputs are files and stay in `inputs`.
     inputs: [
-      'tests/e2e/**', 'scripts/lanes/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
+      'tests/e2e/**', 'scripts/lanes/e2e.mjs', 'scripts/lib/evidence-sanitize.mjs',
       'scripts/cli-entry.mjs',
       'tests/acceptance/transcripts/**', 'tests/guards/tool-schema-budget.test.mjs',
-      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
+      ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY, ...E2E_SUPPORT_LIBRARY,
       'tests/acceptance/invariants.json', 'package.json',
     ],
     reuse: 'inputs',
@@ -487,7 +498,7 @@ const GATE_DECLARATIONS = [
     reach: ['nonfunctional'],
     // A latency measurement is a statement about this machine at this moment;
     // it is never reused, even when every input file is unchanged.
-    inputs: ['scripts/lanes/budget.mjs', 'scripts/evidence/dsh-host-session.mjs', 'tests/e2e/**', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: ['scripts/lanes/budget.mjs', 'scripts/lib/dsh-host-session.mjs', 'tests/e2e/**', 'tests/acceptance/invariants.json', 'package.json'],
     reuse: 'never',
     requiresBuild: true,
     testGate: true,
@@ -506,8 +517,8 @@ const GATE_DECLARATIONS = [
       'tests/acceptance/negative/**', 'scripts/lanes/negative-controls.mjs', 'scripts/cli-entry.mjs',
       'scripts/lanes/budget.mjs', 'tests/acceptance/support/cli.mjs',
       'tests/acceptance/transcripts/faults.mjs', 'tests/browser/faults.mjs',
-      'tests/e2e/support/context.mjs', 'tests/e2e/support/faults.mjs',
-      'tests/e2e/support/turns.mjs', ...SUPPORT_LIBRARY,
+      'scripts/lib/context.mjs', 'scripts/lib/faults.mjs',
+      'scripts/lib/turns.mjs', ...SUPPORT_LIBRARY,
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'tools/invariant-rules.mjs',
       'tests/acceptance/invariants.json', 'package.json',
     ],

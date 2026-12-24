@@ -15,7 +15,7 @@
  * a still-queued batch to prove the check can fail without a provider.
  */
 
-import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../support/lane-timeouts.mjs'
+import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../../../scripts/lib/lane-timeouts.mjs'
 
 export const liveArtifactReplyId = 'live-artifact-reply'
 
@@ -46,7 +46,7 @@ export function userReplyHandled(state) {
 /**
  * Wait for one dispatched batch to settle, returning its record.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} sessionId Owning session.
  * @param {string} artifactId Work item id.
  * @param {string} commentId Comment id the batch must carry.
@@ -148,7 +148,7 @@ function threadReplyState(record, batch) {
   return record?.activeDispatch?.dispatchId === batch.dispatchId ? record.activeDispatch.state : null
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runLiveArtifactReply(ctx) {
   const master = await ctx.createSession({ cwd: ctx.fixture.path, agentPreset: 'cowork-master' })
   const masterId = master.sessionId

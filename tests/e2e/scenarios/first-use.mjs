@@ -12,8 +12,8 @@
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { initializeRepository, readGitHead } from '../support/fixture.mjs'
-import { text, tool } from '../support/scripted-model.mjs'
+import { initializeRepository, readGitHead } from '../../../scripts/lib/fixture.mjs'
+import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const firstUseId = 'first-use'
 
@@ -83,7 +83,7 @@ function storedIndexPredicates(index, masterId, gitPresent) {
 /**
  * Assert the init payload and the on-disk index describe the same new project.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Calling master session id.
  * @param {object} payload `cowork_project_init` result.
  * @returns {Promise<object>} The stored index.
@@ -136,7 +136,7 @@ function statusPredicates(payload) {
 /**
  * Assert the panel and the status tool read the new project.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {object} index Stored index.
  * @returns {Promise<void>}
@@ -159,7 +159,7 @@ async function assertReadableProject(ctx, masterId, index) {
 /**
  * Assert the first commit did not disturb the initialized project.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {string} masterId Master session id.
  * @param {object} index Index stored before the commit.
  * @returns {Promise<void>}
@@ -183,7 +183,7 @@ async function assertProjectSurvivesFirstCommit(ctx, masterId, index) {
  * Create the work item and request a review of the first commit from the empty
  * tree base.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {object} state Shared work-item facts.
  * @param {string} topicId Topic id.
  * @returns {Promise<object>} The accepted tool payload.
@@ -231,7 +231,7 @@ function acceptancePredicates(payload) {
 /**
  * Assert the empty-tree base is accepted and leaves one pending request.
  *
- * @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
  * @param {object} accepted Accepted tool payload.
  * @param {string} topicId Topic id.
  * @returns {Promise<void>}
@@ -257,7 +257,7 @@ async function assertFirstCommitAccepted(ctx, accepted, topicId) {
   )
 }
 
-/** @param {ReturnType<import('../support/context.mjs').createScenarioContext>} ctx */
+/** @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx */
 export async function runFirstUse(ctx) {
   const state = emptyState()
   ctx.model.setHandler(({ role, prompt, toolResults }) => scriptedReply(state, role, prompt, toolResults))

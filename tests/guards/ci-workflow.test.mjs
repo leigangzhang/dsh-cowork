@@ -250,7 +250,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     assert.match(unitSummary, /^          DSH_SUMMARY_DIR: \$\{\{ runner\.temp \}\}\/job-summary$/m)
     assert.match(unitSummary, /^          UNIT_LANE_OUTCOME: \$\{\{ steps\.unit_lane\.outcome \}\}$/m)
     assert.match(unitSummary, /^          CODE_HEALTH_OUTCOME: \$\{\{ steps\.code_health\.outcome \}\}$/m)
-    assert.match(unitSummary, /run: node scripts\/ci\/job-summary\.mjs write-unit/)
+    assert.match(unitSummary, /run: node scripts\/lib\/job-summary\.mjs write-unit/)
 
     const heavy = jobSection(source, 'heavy')
     assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)

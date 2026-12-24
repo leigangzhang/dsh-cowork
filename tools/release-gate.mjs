@@ -36,14 +36,16 @@ const KI_ID = /^KI-\d+$/u
  * lane the graph removes can never be required here alone; a lane the graph adds
  * without a matcher fails closed at import instead of passing unverified.
  */
+const laneScript = (command, name) => new RegExp(`(?:^|[\\s/])${name}(?:\\s|$)`, 'u').test(command)
+
 const LANE_MATCHERS = Object.freeze({
   build: (command) => command.includes('npm run build') && !command.includes('dev:build-client'),
   unit: (command) => command.includes('node --test'),
-  'keyless-e2e': (command) => command.includes('scripts/lanes/e2e.mjs') && !command.includes('--mode live'),
-  browser: (command) => command.includes('scripts/lanes/browser-panel.mjs'),
-  live: (command) => command.includes('scripts/lanes/e2e.mjs') && command.includes('--mode live'),
-  budget: (command) => command.includes('scripts/lanes/budget.mjs'),
-  negative: (command) => command.includes('scripts/lanes/negative-controls.mjs'),
+  'keyless-e2e': (command) => laneScript(command, 'e2e\\.mjs') && !command.includes('--mode live'),
+  browser: (command) => laneScript(command, 'browser-panel\\.mjs'),
+  live: (command) => laneScript(command, 'e2e\\.mjs') && command.includes('--mode live'),
+  budget: (command) => laneScript(command, 'budget\\.mjs'),
+  negative: (command) => laneScript(command, 'negative-controls\\.mjs'),
   reproduction: (command) => command.includes('tests/acceptance/reproductions/index.mjs'),
 })
 

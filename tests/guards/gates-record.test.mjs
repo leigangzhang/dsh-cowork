@@ -25,7 +25,7 @@ import {
   writeReusedLane,
 } from '../../tools/gates/record-lanes.mjs'
 import { REQUIRED_LANES, laneRunProblems, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
-import { readLaneResults, writeLaneResult } from '../../scripts/evidence/lane-result.mjs'
+import { readLaneResults, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 
 /**
