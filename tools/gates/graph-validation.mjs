@@ -300,6 +300,29 @@ const JOB_TIME_LIMITS_MS = Object.freeze({
   nightly: NIGHTLY_JOB_TIMEOUT_MS - NIGHTLY_JOB_RESERVE_MS,
 })
 
+/** Whether a value is a declared positive millisecond bound. */
+function isPositiveMilliseconds(value) {
+  return Number.isSafeInteger(value) && value > 0
+}
+
+/** The time-budget problems of one gate in one bounded job mode. */
+function gateTimeProblems(mode, limit, gate) {
+  if (!isPositiveMilliseconds(gate.timeoutMs)) {
+    return [`mode "${mode}" gate "${gate.id}" needs timeoutMs to fit its job time limit`]
+  }
+  if (!isPositiveMilliseconds(gate.cleanupBudgetMs)) return []
+  const grace = cleanupGraceMs(gate)
+  if (gate.timeoutMs + grace < limit) return []
+  return [`mode "${mode}" gate "${gate.id}" timeoutMs ${String(gate.timeoutMs)} plus cleanup ${String(grace)} must stay below the ${String(limit)}ms job limit`]
+}
+
+/** Time-budget problems for every declared gate in one bounded job mode. */
+function modeTimeProblems(mode, limit, list, byId, ids) {
+  return list
+    .filter((id) => ids.has(id))
+    .flatMap((id) => gateTimeProblems(mode, limit, byId.get(id)))
+}
+
 /**
  * Timeout-plus-grace problems for every gate scheduled in a mode owned by a
  * bounded CI job. Each gate's timeout plus its cleanup grace must stay below
@@ -307,25 +330,9 @@ const JOB_TIME_LIMITS_MS = Object.freeze({
  */
 function gateTimeBudgetProblems(gates, modes, ids) {
   const byId = declaredGates(gates)
-  const problems = []
-  for (const [mode, limit] of Object.entries(JOB_TIME_LIMITS_MS)) {
-    const list = modes[mode]
-    if (!Array.isArray(list)) continue
-    for (const id of list) {
-      if (!ids.has(id)) continue
-      const gate = byId.get(id)
-      if (!Number.isSafeInteger(gate.timeoutMs) || gate.timeoutMs <= 0) {
-        problems.push(`mode "${mode}" gate "${id}" needs timeoutMs to fit its job time limit`)
-        continue
-      }
-      if (!Number.isSafeInteger(gate.cleanupBudgetMs) || gate.cleanupBudgetMs <= 0) continue
-      const total = gate.timeoutMs + cleanupGraceMs(gate)
-      if (total >= limit) {
-        problems.push(`mode "${mode}" gate "${id}" timeoutMs ${String(gate.timeoutMs)} plus cleanup ${String(cleanupGraceMs(gate))} must stay below the ${String(limit)}ms job limit`)
-      }
-    }
-  }
-  return problems
+  return Object.entries(JOB_TIME_LIMITS_MS)
+    .filter(([mode]) => Array.isArray(modes[mode]))
+    .flatMap(([mode, limit]) => modeTimeProblems(mode, limit, modes[mode], byId, ids))
 }
 
 /**
