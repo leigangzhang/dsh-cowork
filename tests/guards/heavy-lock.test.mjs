@@ -85,8 +85,12 @@ test('holder liveness accepts a live pid and rejects a missing pid', () => {
   assert.equal(holderIsAlive({ pid: '123' }), false)
 })
 
-test('every heavy npm entry point uses the machine lock wrapper', () => {
+test('no npm script wraps heavy-lock outside the runner', () => {
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  const wrapped = Object.entries(pkg.scripts)
+    .filter(([, command]) => String(command).includes('scripts/dev/heavy-lock.mjs'))
+    .map(([name]) => name)
+  assert.deepEqual(wrapped, [], `npm scripts must not wrap heavy-lock: ${wrapped.join(', ')}`)
   for (const name of [
     'test:browser',
     'coverage:layered',
@@ -98,8 +102,9 @@ test('every heavy npm entry point uses the machine lock wrapper', () => {
     'test:reproductions',
     'check:transcripts',
     'evidence:record',
+    'test:mutation',
   ]) {
-    assert.match(pkg.scripts[name], /^node scripts\/dev\/heavy-lock\.mjs -- /, `${name} is not lock-wrapped`)
+    assert.equal(typeof pkg.scripts[name], 'string', `${name} is missing`)
   }
 })
 

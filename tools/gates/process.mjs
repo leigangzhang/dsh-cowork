@@ -106,14 +106,14 @@ export async function terminateProcessGroup(pid, graceMs) {
 /**
  * Whether a gate must hold the machine-wide heavy lock.
  *
- * The `host` resource and every `exclusive` gate take it; a `test-e2e-live` gate's own
- * command already wraps `scripts/dev/heavy-lock.mjs`.
+ * The `host` and `live` resources and every `exclusive` gate take it. The
+ * runner is the only lock holder, so no gate command wraps `heavy-lock.mjs`.
  *
  * @param {object} gate Gate declaration.
  * @returns {boolean} True when the runner takes the lock for this gate.
  */
 export function needsMachineLock(gate) {
-  return gate.resource === 'host' || gate.exclusive
+  return gate.resource === 'host' || gate.resource === 'live' || gate.exclusive
 }
 
 /**

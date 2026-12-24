@@ -46,7 +46,7 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | File | Responsibility | Called by |
 |---|---|---|
 | [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes a stage closeout record from gate ledgers and `dev:session-cost`. | `npm run dev:closeout-record` |
-| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes heavy commands with a machine-wide lock. | heavy npm scripts; gate input in [graph.mjs](../tools/gates/graph.mjs) |
+| [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes gate runs with a machine-wide lock. | gate runner (internal); gate input in [graph.mjs](../tools/gates/graph.mjs) |
 | [dev/heavy-runner-action-cache.mjs](dev/heavy-runner-action-cache.mjs) | Prefills/checks the heavy runner's action archive cache. | manual runner maintenance; `--check` |
 | [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs local git hooks in the current worktree. | `npm run dev:hooks-install` |
 | [dev/plugin-profile.sh](dev/plugin-profile.sh) | Manages the local plugin profile: status, install, uninstall, hot | `npm run dev:plugin-status`, `dev:plugin-install`, `dev:plugin-uninstall`, `dev:plugin-hot` |

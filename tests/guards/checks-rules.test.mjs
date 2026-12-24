@@ -359,19 +359,8 @@ function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishG
 }
 
 // Rule 7: processes and locks belong to the runner.
-// Known pending for R4 only: package.json still wraps heavy-lock outside the runner, and graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
+// Known pending for R4 only: graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R7_VIOLATIONS = Object.freeze([
-  "package.json:check:transcripts: wraps heavy-lock outside the runner",
-  "package.json:coverage:layered: wraps heavy-lock outside the runner",
-  "package.json:evidence:record: wraps heavy-lock outside the runner",
-  "package.json:test:browser: wraps heavy-lock outside the runner",
-  "package.json:test:budget: wraps heavy-lock outside the runner",
-  "package.json:test:e2e: wraps heavy-lock outside the runner",
-  "package.json:test:e2e:bash: wraps heavy-lock outside the runner",
-  "package.json:test:e2e:live: wraps heavy-lock outside the runner",
-  "package.json:test:mutation: wraps heavy-lock outside the runner",
-  "package.json:test:negative-controls: wraps heavy-lock outside the runner",
-  "package.json:test:reproductions: wraps heavy-lock outside the runner",
   "tools/gates/graph-validation.mjs: does not validate a gate timeout plus cleanup below its job limit",
   "tools/gates/graph.mjs: no lane declares cleanupBudgetMs",
 ])
