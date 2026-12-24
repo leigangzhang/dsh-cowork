@@ -49,7 +49,6 @@ export function assertSchedulingProgress(round) {
  * @returns {Promise<void>}
  */
 export async function runGateLoop(ctx) {
-  const uninstallSignals = installRunnerSignals(ctx)
   const abortWait = new Promise((resolveAbort) => { ctx.abortWake = resolveAbort })
   try {
     while (ctx.pending.length > 0 || ctx.running.size > 0) {
@@ -75,7 +74,6 @@ export async function runGateLoop(ctx) {
     await releaseMachineLock(ctx)
   } finally {
     ctx.abortWake = null
-    uninstallSignals()
   }
 }
 
@@ -159,7 +157,7 @@ function settleRunningForAbort(ctx, cause) {
 }
 
 /** Install the runner's SIGINT/SIGTERM handling for one run. */
-function installRunnerSignals(ctx) {
+export function installRunnerSignals(ctx) {
   let received = false
   let repeatedLogged = false
   const onSignal = (signal) => {

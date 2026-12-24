@@ -58,7 +58,7 @@ import {
 } from './ledger.mjs'
 import { DEFAULT_LOCK_WAIT_SECONDS } from './lock.mjs'
 import { DEFAULT_GATE_OUTPUT_LIMIT_BYTES, TIMEOUT_EXIT_FALLBACK_MS } from './process.mjs'
-import { abortRun, runGateLoop } from './run-loop.mjs'
+import { abortRun, installRunnerSignals, runGateLoop } from './run-loop.mjs'
 import { selectGates } from './selection.mjs'
 
 
@@ -158,11 +158,16 @@ export function defaultMaxGates() {
  */
 export async function runGates(options) {
   const ctx = prepareRun(options)
+  const uninstallSignals = installRunnerSignals(ctx)
   try {
-    await runGateLoop(ctx)
-    return finalizeRun(ctx)
-  } catch (error) {
-    return abortRun(ctx, error)
+    try {
+      await runGateLoop(ctx)
+      return finalizeRun(ctx)
+    } catch (error) {
+      return await abortRun(ctx, error)
+    }
+  } finally {
+    uninstallSignals()
   }
 }
 
