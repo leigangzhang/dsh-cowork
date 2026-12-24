@@ -889,6 +889,9 @@ test('the graph counterexamples stay wired into check:rules-self-test through th
     'non-boolean requiresBuild',
     'build consumer without a mode-local build dependency',
     'non-positive gate timeout',
+    'non-positive cleanup budget',
+    'unknown summary kind',
+    'timeout plus cleanup grace beyond the job limit',
     'introduced complexity makes the local code-health gate red',
     'missing measured coverage degrades the local code-health gate to a warning',
   ])
