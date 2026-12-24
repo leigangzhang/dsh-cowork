@@ -12,7 +12,6 @@
  * the pass threshold come from `tests/e2e/manifest.json`.
  */
 
-import { realpath } from 'node:fs/promises'
 import { LIVE_TURN_TIMEOUT_MS, liveScenarioTimeout } from '../../../scripts/lib/lane-timeouts.mjs'
 
 export const liveRouteUnrelatedId = 'live-route-unrelated'
@@ -25,30 +24,6 @@ export const RECENT_TOPIC_TITLE = '修复登录超时'
 
 /** The intent is deliberately unrelated to the recent topic. */
 export const UNRELATED_INTENT = '为发布流程补充一份回滚演练手册'
-
-/**
- * Wait until every prompted topic session of this scenario has finished its
- * turn. The live budget allows one provider request at a time, and prompting a
- * topic session from a master tool is asynchronous: starting the next master
- * turn before that topic turn settles would overlap two model requests.
- *
- * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
- * @param {string} masterId Master session id.
- * @returns {Promise<object[]>} The settled topic sessions.
- */
-async function waitForPromptedTopicTurns(ctx, masterId) {
-  const fixturePath = await realpath(ctx.fixture.path).catch(() => ctx.fixture.path)
-  return ctx.waitUntil('prompted topic turns to finish before the next master turn', async () => {
-    const sessions = await ctx.client.listSessions()
-    const topics = sessions.filter((entry) => entry.sessionId !== masterId
-      && (entry.cwd === ctx.fixture.path || entry.cwd === fixturePath))
-    if (topics.length === 0) return undefined
-    return topics.every((entry) => entry.running === false
-      && Number(entry.projections?.values?.sessionStats?.turns ?? 0) > 0)
-      ? topics
-      : undefined
-  }, { timeoutMs: LIVE_TURN_TIMEOUT_MS })
-}
 
 /**
  * Whether the last route decision created a topic instead of reusing one.
@@ -102,7 +77,6 @@ export async function runLiveRouteUnrelated(ctx) {
   })
   const recentTopicId = created?.topics?.[0]?.topicId
   ctx.trialNote('recentTopicId', recentTopicId ?? null)
-  await waitForPromptedTopicTurns(ctx, masterId)
 
   const routed = await ctx.turn('master routes the unrelated intent', { dependsOn: ['master creates the recent topic'] }, async () => {
     await ctx.client.promptAndWait(
@@ -120,7 +94,6 @@ export async function runLiveRouteUnrelated(ctx) {
     }, { timeoutMs: LIVE_TURN_TIMEOUT_MS })
   })
 
-  await waitForPromptedTopicTurns(ctx, masterId)
   const index = await ctx.index()
   const activity = await ctx.activity()
   const routeEvents = activity.filter((event) =>
