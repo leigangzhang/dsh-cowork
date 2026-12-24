@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { GATES, MODES } from '../../tools/gates/graph.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 import {
   DERIVED_LANES,
   LANE_GATES,

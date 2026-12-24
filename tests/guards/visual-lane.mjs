@@ -22,7 +22,8 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { GATES, MODES } from '../../tools/gates/graph.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 
 /** Where the lane keeps its local, untracked baselines (PLAN-V0.7 §4.7). */
 export const BASELINE_DIR = 'tests/visual/__screenshots__'

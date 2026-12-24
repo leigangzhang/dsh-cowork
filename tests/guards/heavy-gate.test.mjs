@@ -8,7 +8,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
-import { GATES, MODES } from '../../tools/gates/graph.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 import {
   bindStandaloneLane,
   mergeOnlyRequested,

@@ -51,7 +51,7 @@ import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/eviden
 import { patternMatches } from '../doc-gate-engine.mjs'
 import { journeyList } from '../invariant-journeys.mjs'
 import { REACH } from '../invariant-rules.mjs'
-import { defaultFailFast } from './graph.mjs'
+import { defaultFailFast } from './modes.mjs'
 import { commandResultRow, reuseHostFloorGates } from './host-floor.mjs'
 import { readJobFragments, renderGatesSummary, renderStaticSummary, renderUnitFragments, writeJobSummary } from '../../scripts/ci/job-summary.mjs'
 import {

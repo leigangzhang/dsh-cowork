@@ -20,7 +20,8 @@ import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { GATES, MODES } from '../../tools/gates/graph.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 
 /** Gate ids the heavy aggregate runs, in aggregate order. */
 export const HEAVY_GATE_IDS = Object.freeze([...MODES.heavy])

@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GATES, MODES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
+import { GATES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 import { BASE_EQUALS_HEAD_SKIP_REASON, runGates } from '../../tools/gates/runner.mjs'
 
 /**
@@ -308,10 +309,10 @@ function rule4Problems({ gates = GATES, texts, workflows }) {
 // R2 fixed the hand-written mode lists; any regression reddens this guard.
 const KNOWN_R5_VIOLATIONS = Object.freeze([])
 
-function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, graphSource }) {
+function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, modesSource }) {
   const problems = []
-  if (!/export const BASE_SETS\b/u.test(graphSource)) {
-    problems.push('tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets')
+  if (!/export const BASE_SETS\b/u.test(modesSource)) {
+    problems.push('tools/gates/modes.mjs: modes are hand-written gate lists; no composed base sets')
   }
   const scheduled = new Set(Object.values(modes).flat())
   for (const gate of gates) {
@@ -673,7 +674,7 @@ function liveInputs() {
     workflows,
     texts,
     gates: GATES,
-    graphSource: read('tools/gates/graph.mjs'),
+    modesSource: read('tools/gates/modes.mjs'),
     runnerSource: read('tools/gates/runner.mjs'),
     precheckSource: read('scripts/ci/release-precheck.mjs'),
     publishGuardSource: read('scripts/release/publish-guard.mjs'),
@@ -778,20 +779,20 @@ test('rule 5: modes compose from base sets and cover every gate', () => {
     gates: input.gates,
     modes: MODES,
     standalone: STANDALONE_GATES,
-    graphSource: input.graphSource,
+    modesSource: input.modesSource,
   }), KNOWN_R5_VIOLATIONS)
   assert.ok(rule5Problems({
     gates: [{ id: 'loose' }],
     modes: { quick: [] },
     standalone: [],
-    graphSource: 'export const BASE_SETS = {}',
+    modesSource: 'export const BASE_SETS = {}',
   }).some((problem) => problem.includes('gate loose: belongs to no mode')))
   assert.deepEqual(rule5Problems({
     gates: input.gates,
     modes: MODES,
     standalone: STANDALONE_GATES,
-    graphSource: 'export const BASE_MODES = {}',
-  }), ['tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets'])
+    modesSource: 'export const BASE_MODES = {}',
+  }), ['tools/gates/modes.mjs: modes are hand-written gate lists; no composed base sets'])
 })
 
 test('rule 5: a base-required gate records a real skip when base equals HEAD', async () => {
