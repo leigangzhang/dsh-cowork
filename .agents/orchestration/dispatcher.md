@@ -65,6 +65,16 @@
    `node scripts/orchestration/dsh-orch.mjs prompt <WS> <sessionId> <阶段任务文件>`
    输出 `accepted: true` 后结束本轮，等事件唤醒。
 
+### 评审路由
+
+派发代码审查前，调度会话按评审会话**开始时刻**判定 DeepSeek 峰谷时段，并把路由结论（时段、模型、档位）写进评审任务和调度日志；评审中途跨出高峰不换模型。
+
+- **时段。** 高峰：周一至周五 UTC 01:00–04:00、06:00–10:00，即北京时间 09:00–12:00、14:00–18:00；其余为低谷。周六、周日全天按低谷；中国法定节假日全天按低谷，调休上班的周末也按低谷。峰谷计费自 2026-08-17 实施，08-23 起周末全天按低谷，09-19 起法定节假日全天按低谷。高峰价为低谷价 2 倍；同一时段 `deepseek-v4-pro` 单价约为 `deepseek-flash` 的 3–4 倍（例如输出 $3.96 对 $1.20，每百万 token）。
+- **低谷。** 现行规则：`deepseek-v4-pro`、effort `high`、provider `deepseek-account`。
+- **高峰（默认）。** `deepseek-flash`、effort `max`、provider `deepseek-account`。评审方法、权限档、marker 与发布方式都不变；marker 的 `--model` 写实际使用的模型（`deepseek-flash`）。
+- **高峰（可选 Claude）。** 调度方直接调用 Claude 模型审查，适用于高敏感 PR（门禁、`tools/**`、`.github/**`、并发/存储、安全、合并规则），或 flash 在大 diff 上给出 0 finding 的情况。Claude 审查同样遵守 [code-review 技能](../skills/code-review/SKILL.md)；需要本机执行的检查（`dev:fallow-audit`、mutant 等）仍由 DSH 会话执行；评审正文由具备写权限的 DSH 会话按原文转贴到 PR（带「转贴自」）；marker 的 `--model` 写实际使用的 Claude 模型。
+- **增量复审**沿用首轮路由规则，按复审开始时的时段判定。
+
 ## 五、观察
 
 派出任务后不要用 `sleep` 轮询，也不要每轮 `inspect`。用仓库内的统一包装启动观察进程：
