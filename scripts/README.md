@@ -26,7 +26,10 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | | [ci/heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) | Heavy Nightly job summary. | [heavy-nightly.mjs](ci/heavy-nightly.mjs) |
 | [ci/heavy-summary.mjs](ci/heavy-summary.mjs) | Heavy job summary. | [publish-heavy.mjs](ci/publish-heavy.mjs) |
 | [ci/mutation-nightly-summary.mjs](ci/mutation-nightly-summary.mjs) | Mutation Nightly plan/shard/collect summaries. | [mutation-nightly.mjs](ci/mutation-nightly.mjs) |
-| [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue template, classes, lifecycle. | both nightlies |
+| [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue CLI. | both nightlies |
+| [ci/nightly-issue-lifecycle.mjs](ci/nightly-issue-lifecycle.mjs) | Issue lifecycle. | [nightly-issue.mjs](ci/nightly-issue.mjs) |
+| [ci/nightly-issue-render.mjs](ci/nightly-issue-render.mjs) | Issue template/classes. | issue orchestrator, tests |
+| [ci/nightly-issue-steps.mjs](ci/nightly-issue-steps.mjs) | Nightly step outcomes and YAML labels. | issue modules, both nightlies |
 | [ci/publish-heavy.mjs](ci/publish-heavy.mjs) | Writes head-bound `heavy-result.json`. | `ci.yml` job `heavy` |
 | [ci/publish-mutation-baseline.mjs](ci/publish-mutation-baseline.mjs) | Publishes mutation cache to its orphan branch. | `mutation-nightly.yml` job `collect` |
 | [ci/require-heavy-nightly.mjs](ci/require-heavy-nightly.mjs) | Requires a successful Heavy Nightly on release head. | [release-precheck.mjs](ci/release-precheck.mjs) |
@@ -98,9 +101,9 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/gate-summary-fragments.mjs](lib/gate-summary-fragments.mjs) | Gate summary fragments and unit/code-health renderers. | gates, code-health, test coverage |
 | [lib/heavy-contract.mjs](lib/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
 | [lib/heavy-visual-baselines.mjs](lib/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
-| [lib/job-summary.mjs](lib/job-summary.mjs) | Mode-level summary assembly and fragment CLI. | CI scripts, gates, code-health |
-| [lib/summary-format.mjs](lib/summary-format.mjs) | Shared job-summary Markdown format and 1 MiB writer. | summary modules |
-| [lib/summary-steps.mjs](lib/summary-steps.mjs) | Step-outcome rows shared by nightly summaries. | nightly summary modules |
+| [lib/job-summary.mjs](lib/job-summary.mjs) | Mode summary assembly and fragment CLI. | CI scripts, gates, code-health |
+| [lib/summary-format.mjs](lib/summary-format.mjs) | Job-summary format and 1 MiB writer. | summary modules |
+| [lib/summary-steps.mjs](lib/summary-steps.mjs) | Step rows shared by nightly summaries. | nightly summary modules |
 | [lib/nightly-support.mjs](lib/nightly-support.mjs) | Pure nightly process and worktree helpers. | nightly scripts, tests |
 | [lib/lane-environment.mjs](lib/lane-environment.mjs) | Isolates runner lane environment switches. | test-coverage, tests |
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { failedSteps, heavyNightlyStepLabels, issueBody, ledgerGates, reportDecision } from '../../scripts/ci/nightly-issue.mjs'
+import { failedSteps, heavyNightlyStepLabels } from '../../scripts/ci/nightly-issue-steps.mjs'
+import { issueBody, ledgerGates, reportDecision } from '../../scripts/ci/nightly-issue-render.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflow = readFileSync(resolve(root, '.github/workflows/heavy-nightly.yml'), 'utf8')

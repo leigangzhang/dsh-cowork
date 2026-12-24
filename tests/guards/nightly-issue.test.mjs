@@ -4,15 +4,15 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { heavyNightlyStepLabels } from '../../scripts/ci/nightly-issue-steps.mjs'
 import {
-  heavyNightlyStepLabels,
   classifyFailure,
   issueBody,
   ledgerGateFault,
   ledgerGates,
   reportDecision,
-  reportNightly,
-} from '../../scripts/ci/nightly-issue.mjs'
+} from '../../scripts/ci/nightly-issue-render.mjs'
+import { reportNightly } from '../../scripts/ci/nightly-issue.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')

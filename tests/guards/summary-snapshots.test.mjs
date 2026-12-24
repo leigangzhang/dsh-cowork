@@ -15,7 +15,7 @@ import {
   renderMutationShardSummary,
 } from '../../scripts/ci/mutation-nightly-summary.mjs'
 import { renderPrGateSummary } from '../../scripts/ci/require-jobs.mjs'
-import { issueBody } from '../../scripts/ci/nightly-issue.mjs'
+import { issueBody } from '../../scripts/ci/nightly-issue-render.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const dir = join(root, 'tests/fixtures/summary-snapshots')
