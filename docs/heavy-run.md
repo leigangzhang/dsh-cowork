@@ -170,13 +170,13 @@ heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
 - 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；`host-smoke` 与 `e2e` 在 [graph.mjs](../tools/gates/graph.mjs) 声明 `roles: ['latest', 'floor']`，由展开逻辑生成 `<id>` 与 `<id>-floor`（floor 自动排在 latest 之后，同版本复用映射也来自展开），其它车道（browser、budget、live）始终用 `latest`。
 - 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`release:verify` 要求两个角色都有记录，缺地板记录时阻塞。同一版本时 `record` 的 floor 门禁也按上述规则跳过，floor lane 带 `reusedFrom`，`hosts[]` 的 floor 行带 `reusedFrom` 列表标注复用来源（`host-smoke`、`e2e`）；`release:verify` 接受这种带标注的同版本记录并保留同二进制警告，但缺任一角色或标注格式错误仍阻塞。
 - 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 nightly/record 的 floor 门禁按同版本规则复用 latest 并带 `reusedFrom` 标注；`evidence:compose` 与 `release:verify` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
-- 本地录制示例（路径按机器替换）：
+- 本地录制示例（路径按机器替换）；机器锁由 runner 在运行 host/live 门禁时统一获取，不再套外层 `heavy-lock`：
 
 ```sh
 export DSH_BIN_LATEST=/Users/ray/bin/dsh
 export DSH_BIN_FLOOR=/Users/ray/bin/dsh
 set -a; . ./.env; set +a
-node scripts/dev/heavy-lock.mjs -- npm run gates -- record
+npm run gates -- record
 ```
 
 ## 9. 变异 nightly 与两机 runner
@@ -208,7 +208,7 @@ node scripts/dev/heavy-lock.mjs -- npm run gates -- record
 - 列出 CI 运行：`gh run list --workflow=ci.yml --limit 5 --json databaseId,status,conclusion,headBranch,headSha,createdAt`；heavy 是其中的 `heavy` job。
 - 列出 nightly：`gh run list --workflow=heavy-nightly.yml --limit 5 --json databaseId,status,conclusion,headSha,createdAt`。
 - 看 heavy 结果：`gh run download <database-id> -n heavy-result`，读取 `heavy-result.json`、命令 JSONL、`coverage-gaps.txt`；先核对 head/base/currentMain/diff/porcelain 和 reasons，再看失败命令日志。
-- 本地复跑同一 mode：`npm run gates -- heavy --base <base-sha>`；需要覆盖率时先跑 `npm run test:unit`，或带 `DSH_COVERAGE_MERGE_ONLY=1` 合并已有 lane 报告。单独跑一个 gate 用 `npm run gates -- run <gate> --base <base-sha>`，由 runner 负责机器锁、超时与 ledger。`base` 等于 HEAD 时，`base: 'required'` 的 gate（`check-code-health`、`check-invariant-delta`、`coverage-gaps`、`test-mutation`）在 ledger 与 summary 里记为 `skipped (no change scope (base equals HEAD))`，不会执行也不会算作通过；nightly 把 `origin/main` 指向被测提交时因此不再空跑这些 gate。
+- 本地复跑同一 mode：`npm run gates -- heavy --base <base-sha>`；需要覆盖率时先跑 `npm run test:unit`，或带 `DSH_COVERAGE_MERGE_ONLY=1` 合并已有 lane 报告。单独跑一个 gate 用 `npm run gates -- run <gate> --base <base-sha>`，由 runner 负责机器锁、超时与 ledger。直接运行 `npm run test:browser`、`npm run test:e2e` 等重型 npm 脚本不会再获取机器锁；本地跑这些重型检查请用 `npm run gates -- run <gate>`。`base` 等于 HEAD 时，`base: 'required'` 的 gate（`check-code-health`、`check-invariant-delta`、`coverage-gaps`、`test-mutation`）在 ledger 与 summary 里记为 `skipped (no change scope (base equals HEAD))`，不会执行也不会算作通过；nightly 把 `origin/main` 指向被测提交时因此不再空跑这些 gate。
 - `Set up job` 阶段超时或失败：先确认 action 归档在缓存里（`heavy-runner-action-cache.mjs --check`），再看 runner `_diag/Worker_*.log` 的 `Found action archive` / `use cache True` 与 `_work/_actions`；必要时重启 launchd runner（先确认没有运行中的 job）。
 - 只有分片失败：`gh run rerun <run-id> --failed`；同一 sha 的冷跑有进度日志，重跑只补未完成的变异。
 - `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha。
@@ -225,9 +225,9 @@ heavy 的每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中�
 - runner 向该 gate 的整个进程组发送 `SIGTERM`，等待 `timeoutKillGraceMs`（默认即统一清理宽限 `CLEANUP_KILL_GRACE_MS`＝20s，严格大于宿主清理链，见下条）；进程组已经空了就提前返回，不再固定等满宽限。宽限后若进程组仍存活才发送 `SIGKILL`，再用 `processGroupAlive` 而不是 leader 的 `exitCode`/`signalCode` 判断，覆盖 leader 先退出但同组孙进程仍存活的情况。
 - 超时的 gate 账本状态记为 `failed`，`skipReason` 为 `timeout after <ms>ms`，命令记录保留 `signal`（若进程以信号退出）和缓存输出，失败 footer 也会打印 `timeout after <ms>ms; signal …`；超时的 gate 不进入重试路径。
 - 超时和 fail-fast 共用同一套终止路径与清理宽限：被中断的 gate 在升级后同样以 `exit` 事件或已空的进程组确定退出结果，设 `TIMEOUT_EXIT_FALLBACK_MS`（默认 2s）兜底；到点主动 destroy 该 gate 的 `stdout`/`stderr`，以 `skipped`/`fail-fast`（runner 收到信号时为 `signal`）结束，已缓存输出仍保留。即使 detach 的孙进程继承了管道且 `close` 一直不来，runner 也不会永久挂住。失败 gate 自己的进程组也会在 fail-fast 时被清理。
-- runner 自身监听 `SIGINT`/`SIGTERM`：收到信号时不再启动新 gate；如果正在等待机器锁，就终止正在等待的 `heavy-lock` 子进程并唤醒主循环；如果锁已经拿到，则在 `finally` 里释放。随后终止 `ctx.running` 里每一个 gate 进程组，等待这些终止完成并释放机器锁后才退出，避免 job 被取消时留下宿主或浏览器进程。信号 handler 保留到 `finally` 全部结束（终止完成且锁已释放）之后才卸载；清理期间再收到信号只打印一行 `SIGNAL …: cleanup already in progress`，不会让 runner 被默认信号处理直接杀掉。外层 `heavy-lock -- npm run gates` 场景下，外层 wrapper 持有锁并给子进程设置 `DSH_HEAVY_LOCK_HELD=1`，内层 runner 不申请也不释放锁；runner 收到信号终止自己的 gate 进程组并退出后，外层 wrapper 在自身 `finally` 中释放锁文件。
-- 宽限时间与清理链对齐：宿主进程在独立进程组（`detached: true`），runner 发给 gate 进程组的信号到不了它，只能靠 gate 脚本的 `installSignalCleanup` 清理——先执行 lane 自己的清理回调并并行关闭浏览器（`browser.close`）、宿主（`host.stop`）、plan 宿主（`planHost.stop`）与模型（`model.close`，`Promise.all`），再执行 `terminateActiveHostChildren()`；`stopChild` 先 `SIGTERM`，最多等 `SHUTDOWN_TIMEOUT_MS` 5s，再 `SIGKILL`；`CLEANUP_FORCE_EXIT_MS` 10s 的强制退出计时器在收到信号时启动，与上述清理并行计时，到点无论清理是否结束都退出。`installSignalCleanup` 的清理回调抛错只记录错误，之后仍会执行 `terminateActiveHostChildren()`，并在强制退出计时器之内等它完成。`SHUTDOWN_TIMEOUT_MS` 与 `CLEANUP_FORCE_EXIT_MS` 由 [dsh-host-session.mjs](../scripts/evidence/dsh-host-session.mjs) 导出，[runner.mjs](../tools/gates/runner.mjs) 的 `CLEANUP_KILL_GRACE_MS` 取两者之和再加 5s 余量（默认 20s）；宽限若只有 6s，脚本会先被 SIGKILL，宿主进程组反而留下。
-- `browser-panel` 的 `browser.close()` 有 5 秒超时；超时或失败时，从显式 pid 或本进程的 OS 进程树找到 Chromium pid，校验进程名/命令行确实是 Chromium 后才按进程组发送 `SIGKILL`，并以整个进程组清空（而不只是 leader 退出）作为成功判据；失败原因与强制终止结果都会写入输出。Playwright 没有公开的 Chromium pid API，因此不读取私有结构，命令行只用于身份校验、不写入日志。强制终止成功时 lane 结果维持原样，只打印 `WARN browser-panel cleanup`；取不到 pid、pid 不是 Chromium 或强制终止失败时把 `process.exitCode` 置为非 0。其它资源清理错误只打印 warning，不改变已有退出码。`browser-panel` 启动的宿主进程使用独立进程组（`detached: true`）；任何失败、异常、`SIGINT`/`SIGTERM` 都会按上述清理链关闭 Chromium、对每个宿主进程组发 `SIGTERM`、超时后 `SIGKILL`，再以非 0 退出。`heavy-lock.mjs` 包装的子进程仍在 gate 进程组内，信号不会被拦截，外层锁通常由持锁者收尾时的 `finally` 释放；如果持锁进程被 `SIGKILL` 或异常终止而来不及释放，锁文件会留在原处，但它记录了 holder pid，后续 `heavy-lock.mjs` 检测到 pid 不存在时会自动回收，不会永久占用。
+- runner 自身监听 `SIGINT`/`SIGTERM`：收到信号时不再启动新 gate；如果正在等待机器锁，就终止正在等待的 `heavy-lock` 子进程并唤醒主循环；如果锁已经拿到，则在 `finally` 里释放。随后终止 `ctx.running` 里每一个 gate 进程组，等待这些终止完成并释放机器锁后才退出，避免 job 被取消时留下宿主或浏览器进程。信号 handler 保留到 `finally` 全部结束（终止完成且锁已释放）之后才卸载；清理期间再收到信号只打印一行 `SIGNAL …: cleanup already in progress`，不会让 runner 被默认信号处理直接杀掉。包脚本不再套 `heavy-lock`；如果调用方已经持有锁并传入 `DSH_HEAVY_LOCK_HELD=1`，runner 不重复申请也不释放锁，否则由 runner 自己申请并在 `finally` 中释放锁文件。
+- 宽限时间与清理链对齐：宿主进程在独立进程组（`detached: true`），runner 发给 gate 进程组的信号到不了它，只能靠 gate 脚本的 `installSignalCleanup` 清理——先执行 lane 自己的清理回调并并行关闭浏览器（`browser.close`）、宿主（`host.stop`）、plan 宿主（`planHost.stop`）与模型（`model.close`，`Promise.all`），再执行 `terminateActiveHostChildren()`；`stopChild` 先 `SIGTERM`，最多等 `SHUTDOWN_TIMEOUT_MS` 5s，再 `SIGKILL`；`CLEANUP_FORCE_EXIT_MS` 10s 的强制退出计时器在收到信号时启动，与上述清理并行计时，到点无论清理是否结束都退出。`installSignalCleanup` 的清理回调抛错只记录错误，之后仍会执行 `terminateActiveHostChildren()`，并在强制退出计时器之内等它完成。`SHUTDOWN_TIMEOUT_MS` 与 `CLEANUP_FORCE_EXIT_MS` 由 [dsh-host-session.mjs](../scripts/evidence/dsh-host-session.mjs) 导出，[process.mjs](../tools/gates/process.mjs) 的 `CLEANUP_KILL_GRACE_MS` 取两者之和再加 5s 余量（默认 20s）；宽限若只有 6s，脚本会先被 SIGKILL，宿主进程组反而留下。
+- `browser-panel` 的 `browser.close()` 有 5 秒超时；超时或失败时，从显式 pid 或本进程的 OS 进程树找到 Chromium pid，校验进程名/命令行确实是 Chromium 后才按进程组发送 `SIGKILL`，并以整个进程组清空（而不只是 leader 退出）作为成功判据；失败原因与强制终止结果都会写入输出。Playwright 没有公开的 Chromium pid API，因此不读取私有结构，命令行只用于身份校验、不写入日志。强制终止成功时 lane 结果维持原样，只打印 `WARN browser-panel cleanup`；取不到 pid、pid 不是 Chromium 或强制终止失败时把 `process.exitCode` 置为非 0。其它资源清理错误只打印 warning，不改变已有退出码。`browser-panel` 启动的宿主进程使用独立进程组（`detached: true`）；任何失败、异常、`SIGINT`/`SIGTERM` 都会按上述清理链关闭 Chromium、对每个宿主进程组发 `SIGTERM`、超时后 `SIGKILL`，再以非 0 退出。runner 通过内部 `heavy-lock` 子进程持有锁；如果持锁进程被 `SIGKILL` 或异常终止而来不及释放，锁文件会留在原处，但它记录了 holder pid，后续 `heavy-lock.mjs` 检测到 pid 不存在时会自动回收，不会永久占用。
 - 同版本 floor 复用在 gate 启动前完成：被复用的 floor gate 不启动子进程，也不启动 `timeoutMs` 计时，在 ledger 中直接记为 `reused`；它不在 `ctx.running` 中，fail-fast 或 runner 信号不会把它改成 `skipped`，只有实际运行的 gate 会被中断或超时。
 - 该失败按普通 blocking/observational 失败处理：`failFast` 开启时其余运行中 gate 走同一个终止路径、未开始的 gate 标记 `skipped (fail-fast)`；`failFast` 关闭或 gate 是 `allowFailure` 时后续 gate 继续运行。无论哪种路径，runner 都会继续收尾、写 ledger 与 job summary（含 `--commands-file` 的 `exitCode=1` 行），并在调度循环结束时释放机器锁。
 
@@ -242,7 +242,7 @@ kill -TERM -- -<pgid>              # 向整个进程组发 SIGTERM
 kill -KILL -- -<pgid>
 ```
 
-机器锁 `/tmp/dsh-cowork-heavy.lock` 若其 holder pid 已不存在会被下一次 `heavy-lock.mjs` 自动回收；不要用 `cat` 打印整个锁文件。只有确认 pid 对应本仓库的宿主的可执行名后才整组清理。
+机器锁 `/tmp/dsh-cowork-heavy.lock` 若其 holder pid 已不存在会被下一次 runner 取锁时的 `heavy-lock.mjs` 自动回收；不要用 `cat` 打印整个锁文件。只有确认 pid 对应本仓库的宿主的可执行名后才整组清理。
 
 ## 11. 回滚
 

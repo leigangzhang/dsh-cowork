@@ -5,8 +5,10 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GATES, MODES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
-import { BASE_EQUALS_HEAD_SKIP_REASON, runGates } from '../../tools/gates/runner.mjs'
+import { GATES, STANDALONE_GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
+import { BASE_EQUALS_HEAD_SKIP_REASON } from '../../tools/gates/ledger.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
 
 /**
  * Guards for the check-system rules owned by docs/checks.md.
@@ -308,10 +310,10 @@ function rule4Problems({ gates = GATES, texts, workflows }) {
 // R2 fixed the hand-written mode lists; any regression reddens this guard.
 const KNOWN_R5_VIOLATIONS = Object.freeze([])
 
-function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, graphSource }) {
+function rule5Problems({ gates = GATES, modes, standalone = STANDALONE_GATES, modesSource }) {
   const problems = []
-  if (!/export const BASE_SETS\b/u.test(graphSource)) {
-    problems.push('tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets')
+  if (!/export const BASE_SETS\b/u.test(modesSource)) {
+    problems.push('tools/gates/modes.mjs: modes are hand-written gate lists; no composed base sets')
   }
   const scheduled = new Set(Object.values(modes).flat())
   for (const gate of gates) {
@@ -357,19 +359,8 @@ function rule6Problems({ releaseWorkflow, scripts, precheckSource = '', publishG
 }
 
 // Rule 7: processes and locks belong to the runner.
-// Known pending for R4 only: package.json still wraps heavy-lock outside the runner, and graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
+// Known pending for R4 only: graph.mjs/graph-validation.mjs still lack per-lane cleanup budgets and the timeout-plus-cleanup bound. The live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R7_VIOLATIONS = Object.freeze([
-  "package.json:check:transcripts: wraps heavy-lock outside the runner",
-  "package.json:coverage:layered: wraps heavy-lock outside the runner",
-  "package.json:evidence:record: wraps heavy-lock outside the runner",
-  "package.json:test:browser: wraps heavy-lock outside the runner",
-  "package.json:test:budget: wraps heavy-lock outside the runner",
-  "package.json:test:e2e: wraps heavy-lock outside the runner",
-  "package.json:test:e2e:bash: wraps heavy-lock outside the runner",
-  "package.json:test:e2e:live: wraps heavy-lock outside the runner",
-  "package.json:test:mutation: wraps heavy-lock outside the runner",
-  "package.json:test:negative-controls: wraps heavy-lock outside the runner",
-  "package.json:test:reproductions: wraps heavy-lock outside the runner",
   "tools/gates/graph-validation.mjs: does not validate a gate timeout plus cleanup below its job limit",
   "tools/gates/graph.mjs: no lane declares cleanupBudgetMs",
 ])
@@ -382,15 +373,15 @@ function sliceFunction(source, name, nextMarker) {
   return source.slice(start, end < 0 ? source.length : end)
 }
 
-function runnerLockProblems(runnerSource) {
+function runnerLockProblems(processSource) {
   const problems = []
-  if (/\bLOCK_CANCEL_GRACE_MS\b/u.test(runnerSource) && !/(?:const|let|var)\s+LOCK_CANCEL_GRACE_MS\b/u.test(runnerSource)) {
-    problems.push('tools/gates/runner.mjs: LOCK_CANCEL_GRACE_MS is referenced but never defined')
+  if (/\bLOCK_CANCEL_GRACE_MS\b/u.test(processSource) && !/(?:const|let|var)\s+LOCK_CANCEL_GRACE_MS\b/u.test(processSource)) {
+    problems.push('tools/gates/process.mjs: LOCK_CANCEL_GRACE_MS is referenced but never defined')
   }
-  const acquire = sliceFunction(runnerSource, 'function acquireMachineLock', '/** Schedule and run one mode')
+  const acquire = sliceFunction(processSource, 'function acquireMachineLock', '/** Take the machine lock once, if it is needed and not already held. */')
   const stdoutHandler = acquire.slice(acquire.indexOf("child.stdout.on('data'"), acquire.indexOf("child.stderr.on('data'"))
   if (stdoutHandler !== '' && !/cancelled/u.test(stdoutHandler)) {
-    problems.push('tools/gates/runner.mjs: LOCKED after cancellation still resolves as acquired')
+    problems.push('tools/gates/process.mjs: LOCKED after cancellation still resolves as acquired')
   }
   return problems
 }
@@ -434,9 +425,9 @@ function timeoutFixtureProblems(timeoutTestSource) {
   return ['tests/guards/gate-timeout.test.mjs: failure cleanup can orphan the lock holder child']
 }
 
-function rule7Problems({ runnerSource, browserSource, timeoutTestSource, heavyRunDoc, graphValidationSource, scripts, gates = GATES }) {
+function rule7Problems({ processSource, browserSource, timeoutTestSource, heavyRunDoc, graphValidationSource, scripts, gates = GATES }) {
   const problems = [
-    ...runnerLockProblems(runnerSource),
+    ...runnerLockProblems(processSource),
     ...browserCleanupProblems(browserSource),
     ...timeoutFixtureProblems(timeoutTestSource),
     ...lockWrapperProblems(scripts),
@@ -500,7 +491,7 @@ const KNOWN_R8_VIOLATIONS = Object.freeze([
   "tools/gates/graph.mjs: depends on scripts/ci/fallow-script-support.mjs",
   "tools/gates/graph.mjs: depends on scripts/ci/invariant-delta.mjs",
   "tools/gates/graph.mjs: depends on scripts/ci/job-summary.mjs",
-  "tools/gates/runner.mjs: depends on scripts/ci/job-summary.mjs",
+  "tools/gates/ledger.mjs: depends on scripts/ci/job-summary.mjs",
 ])
 
 function importSpecifiers(text) {
@@ -673,8 +664,8 @@ function liveInputs() {
     workflows,
     texts,
     gates: GATES,
-    graphSource: read('tools/gates/graph.mjs'),
-    runnerSource: read('tools/gates/runner.mjs'),
+    modesSource: read('tools/gates/modes.mjs'),
+    processSource: read('tools/gates/process.mjs'),
     precheckSource: read('scripts/ci/release-precheck.mjs'),
     publishGuardSource: read('scripts/release/publish-guard.mjs'),
     graphValidationSource: read('tools/gates/graph-validation.mjs'),
@@ -778,20 +769,20 @@ test('rule 5: modes compose from base sets and cover every gate', () => {
     gates: input.gates,
     modes: MODES,
     standalone: STANDALONE_GATES,
-    graphSource: input.graphSource,
+    modesSource: input.modesSource,
   }), KNOWN_R5_VIOLATIONS)
   assert.ok(rule5Problems({
     gates: [{ id: 'loose' }],
     modes: { quick: [] },
     standalone: [],
-    graphSource: 'export const BASE_SETS = {}',
+    modesSource: 'export const BASE_SETS = {}',
   }).some((problem) => problem.includes('gate loose: belongs to no mode')))
   assert.deepEqual(rule5Problems({
     gates: input.gates,
     modes: MODES,
     standalone: STANDALONE_GATES,
-    graphSource: 'export const BASE_MODES = {}',
-  }), ['tools/gates/graph.mjs: modes are hand-written gate lists; no composed base sets'])
+    modesSource: 'export const BASE_MODES = {}',
+  }), ['tools/gates/modes.mjs: modes are hand-written gate lists; no composed base sets'])
 })
 
 test('rule 5: a base-required gate records a real skip when base equals HEAD', async () => {
@@ -868,7 +859,7 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
   const input = liveInputs()
   assert.deepEqual(rule7Problems({ ...input, scripts: input.scripts }), KNOWN_R7_VIOLATIONS)
   const problems = rule7Problems({
-    runnerSource: 'const x = LOCK_CANCEL_GRACE_MS',
+    processSource: 'const x = LOCK_CANCEL_GRACE_MS',
     browserSource: 'browser._connection.toImpl(browser)',
     timeoutTestSource: "function killSpawned(child) { child.kill('SIGKILL') }",
     heavyRunDoc: '锁文件不会残留',
@@ -882,12 +873,12 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
   const live = liveInputs()
   const missingGrace = rule7Problems({
     ...live,
-    runnerSource: live.runnerSource.replace(/export const LOCK_CANCEL_GRACE_MS = [^\n]*\n/u, ''),
+    processSource: live.processSource.replace(/export const LOCK_CANCEL_GRACE_MS = [^\n]*\n/u, ''),
   })
   assert.ok(missingGrace.some((problem) => problem.includes('LOCK_CANCEL_GRACE_MS')), 'dropping the lock cancel grace constant must turn the rule 7 guard red')
   const allowingLateLocked = rule7Problems({
     ...live,
-    runnerSource: live.runnerSource.replace('if (cancelled) {\n        child.stdin.end()', 'if (false) {\n        child.stdin.end()'),
+    processSource: live.processSource.replace('if (cancelled) {\n        child.stdin.end()', 'if (false) {\n        child.stdin.end()'),
   })
   assert.ok(allowingLateLocked.some((problem) => problem.includes('LOCKED after cancellation')), 'allowing a late LOCKED must turn the rule 7 guard red')
 })

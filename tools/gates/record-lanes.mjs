@@ -36,7 +36,7 @@
  * must pass, and the lane copy a reused channel contributes to the current run.
  * A reused coverage lane also re-points its `coverage/` sidecar at the current
  * HEAD so the merge-only `coverage-layered` gate merges instead of rerunning both lanes.
- * `tools/gates/runner.mjs` owns when the decision is attempted; the data rules
+ * `tools/gates/scheduler.mjs` owns when the decision is attempted; the data rules
  * live here so the guard tests can exercise them without a scheduler.
  */
 

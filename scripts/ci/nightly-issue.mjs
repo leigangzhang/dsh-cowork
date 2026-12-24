@@ -14,7 +14,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
-import { GRAPH } from '../../tools/gates/graph.mjs'
+import { GRAPH } from '../../tools/gates/modes.mjs'
 import { runScript } from '../cli-entry.mjs'
 import { workflowStepLabels } from './workflow-steps.mjs'
 

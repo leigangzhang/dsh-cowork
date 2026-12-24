@@ -15,7 +15,8 @@ import {
   stageFieldProblems,
 } from '../../tools/orchestration-lint.mjs'
 import { parseYamlSubset } from '../../scripts/orchestration/apply-profile.mjs'
-import { GATES, MODES } from '../../tools/gates/graph.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 
 /**
  * The `orchestration-lint` guard.

@@ -463,7 +463,7 @@ test('job-level env never references the runner context', () => {
 test('every CI job summary producer renders through the shared job-summary module', () => {
   for (const rel of [
     'scripts/ci/classify-change.mjs',
-    'tools/gates/runner.mjs',
+    'tools/gates/ledger.mjs',
     'scripts/evidence/test-coverage.mjs',
     'scripts/ci/publish-heavy.mjs',
     'scripts/ci/require-jobs.mjs',

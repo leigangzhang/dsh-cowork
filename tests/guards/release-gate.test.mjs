@@ -12,7 +12,8 @@ import {
   releaseGateSelfTestFailures,
 } from '../../tools/release-gate.mjs'
 import { HEAVY_COMMANDS } from '../../scripts/ci/heavy-contract.mjs'
-import { MODES, RELEASE_LANES as GRAPH_RELEASE_LANES } from '../../tools/gates/graph.mjs'
+import { RELEASE_LANES as GRAPH_RELEASE_LANES } from '../../tools/gates/graph.mjs'
+import { MODES } from '../../tools/gates/modes.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')

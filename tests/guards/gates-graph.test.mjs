@@ -5,15 +5,12 @@ import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import {
-  BASE_SETS,
   GATES,
-  GRAPH,
   HEAVY_JOB_RESERVE_MS,
   HEAVY_JOB_TIMEOUT_MS,
   HOST_FLOOR_COVERING_GATE,
   HOST_MATRIX_GATES,
   HOST_ROLES,
-  MODES,
   MUTATION_GATES_ENABLED,
   MUTATION_MODE_GATES,
   NIGHTLY_JOB_RESERVE_MS,
@@ -22,11 +19,17 @@ import {
   RELEASE_LANES,
   RESOURCES,
   STANDALONE_GATES,
+} from '../../tools/gates/graph.mjs'
+import {
+  BASE_SETS,
+  GRAPH,
+  MODES,
   buildModes,
   defaultFailFast,
-} from '../../tools/gates/graph.mjs'
+} from '../../tools/gates/modes.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
-import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS, validateGraph } from '../../tools/gates/runner.mjs'
+import { validateGraph } from '../../tools/gates/graph-validation.mjs'
+import { CLEANUP_KILL_GRACE_MS, TIMEOUT_EXIT_FALLBACK_MS } from '../../tools/gates/process.mjs'
 import {
   graphSelfTestCases,
   graphSelfTestFailures,
@@ -319,8 +322,7 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
 })
 
 /**
- * The script files one gate's npm script runs. A heavy-lock wrapper appears as
- * well as the channel script; matching one of them is what the guard needs.
+ * The script files one gate's npm script runs.
  *
  * @param {object} gate Gate declaration.
  * @returns {string[]} Repo-relative script paths.

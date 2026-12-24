@@ -22,8 +22,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildModes, GATES, GRAPH, MODES, MUTATION_GATES_ENABLED } from './graph.mjs'
-import { selectGates, validateGraph } from './runner.mjs'
+import { GATES, MUTATION_GATES_ENABLED } from './graph.mjs'
+import { buildModes, GRAPH, MODES } from './modes.mjs'
+import { validateGraph } from './graph-validation.mjs'
+import { selectGates } from './scheduler.mjs'
 
 const CODE_HEALTH_SCRIPT = fileURLToPath(new URL('./cli.mjs', import.meta.url))
 const FALLOW_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).devDependencies.fallow

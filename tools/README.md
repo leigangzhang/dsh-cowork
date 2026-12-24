@@ -39,13 +39,15 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [gates/cli.mjs](gates/cli.mjs) | `npm run gates` entry: choose a mode, run it, report the outcome. | `npm run gates`, `npm run evidence:record`; imports [runner.mjs](gates/runner.mjs) |
-| [gates/graph.mjs](gates/graph.mjs) | Gate declarations, base sets, composed modes, host-role expansion, and shared-resource concurrency caps. | imported by gate, CI, and evidence scripts |
-| [gates/graph-validation.mjs](gates/graph-validation.mjs) | Gate-graph declaration validation. | imported by [runner.mjs](gates/runner.mjs) |
-| [gates/runner.mjs](gates/runner.mjs) | Schedules one gate mode, records its ledger, reports the verdict. | imported by [cli.mjs](gates/cli.mjs) and [self-test.mjs](gates/self-test.mjs) |
-| [gates/gate-process.mjs](gates/gate-process.mjs) | Process-group termination helpers for gate timeouts and fail-fast. | imported by [runner.mjs](gates/runner.mjs) |
-| [gates/host-floor.mjs](gates/host-floor.mjs) | Same-version floor-host reuse decision and lane copy. | imported by [runner.mjs](gates/runner.mjs) |
-| [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes the gate scripts do not write themselves. | imported by [runner.mjs](gates/runner.mjs) |
+| [gates/cli.mjs](gates/cli.mjs) | `npm run gates` entry: parse, run, report. | `npm run gates`, `npm run evidence:record`; imports [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/graph.mjs](gates/graph.mjs) | Gate declarations, host roles, lanes, resource caps. | imported by gate, CI, and evidence scripts |
+| [gates/modes.mjs](gates/modes.mjs) | Base sets, composed modes, runnable graph, fail-fast default. | imported by gate, CI, and evidence scripts |
+| [gates/graph-validation.mjs](gates/graph-validation.mjs) | Gate-graph declaration validation. | imported by [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/ledger.mjs](gates/ledger.mjs) | Run ledgers, result reuse, summaries. | imported by [scheduler.mjs](gates/scheduler.mjs) and [cli.mjs](gates/cli.mjs) |
+| [gates/scheduler.mjs](gates/scheduler.mjs) | Schedules a mode, records its ledger, reports the verdict. | imported by [cli.mjs](gates/cli.mjs) and [self-test.mjs](gates/self-test.mjs) |
+| [gates/process.mjs](gates/process.mjs) | Lock, process groups, spawning, capture, timeouts, termination. | imported by [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/host-floor.mjs](gates/host-floor.mjs) | Same-version floor-host reuse and lane copy. | imported by [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes scripts do not write. | imported by [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/rerun.mjs](gates/rerun.mjs) | Counted entry point for rerunning a heavy run. | imported by [cli.mjs](gates/cli.mjs) |
 | [mutation-baseline.json](mutation-baseline.json) | Mutation per-file score floors and equivalent registrations. | read by mutation engine/baseline, [check-invariants.mjs](check-invariants.mjs), and [graph.mjs](gates/graph.mjs) |
 | [mutation-inputs.json](mutation-inputs.json) | Mutation input scope declarations. | read by mutation cache/project scripts |

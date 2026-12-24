@@ -1,5 +1,5 @@
 /**
- * Gate-graph declaration validation for `tools/gates/runner.mjs`.
+ * Gate-graph declaration validation for `tools/gates/scheduler.mjs`.
  *
  * `validateGraph` rejects a graph the scheduler cannot run before the first
  * process starts. The same validator runs in `npm run check:rules-self-test` against

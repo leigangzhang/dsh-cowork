@@ -51,7 +51,7 @@ Guard: check the release precheck for main ancestry, merged-PR required-check, m
 
 ## Rule 7 — Processes and locks belong to the runner
 
-Only the gate runner acquires the machine lock. Every gate runs in its own process group, and timeout, fail-fast, and job cancellation share one sequence: SIGTERM, a grace period, SIGKILL, then a bounded fallback wait. The grace is derived from each gate's declared cleanup budget, not from constants aligned by hand. A gate's timeout plus its grace is shorter than its job's time limit. A gate script cleans up only the processes it started.
+Only the gate runner acquires the machine lock; npm scripts carry no wrapper. Every gate runs in its own process group; timeout, fail-fast, and cancellation share SIGTERM, grace, SIGKILL, then a bounded fallback wait. The grace is derived from each gate's declared cleanup budget, not from constants aligned by hand. A gate's timeout plus grace stays below its job limit. A gate script cleans up only the processes it started.
 
 Guard: check the runner's lock cancellation and grace handling, the gate cleanup paths, and the timeout-plus-grace bound.
 

@@ -35,7 +35,8 @@ import {
   selfTest as engineSelfTest,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
-import { buildModes, GATES, MODES, MUTATION_GATES_ENABLED, MUTATION_MODE_GATES } from './gates/graph.mjs'
+import { GATES, MUTATION_GATES_ENABLED, MUTATION_MODE_GATES } from './gates/graph.mjs'
+import { buildModes, MODES } from './gates/modes.mjs'
 import { coverageFloorDebtProblems, debtFileProblems } from './coverage-floors.mjs'
 import { collectSurfaceKeys, e2eManifestProblems } from './e2e-coverage.mjs'
 import { releaseEvidenceProblems } from './invariant-evidence.mjs'
