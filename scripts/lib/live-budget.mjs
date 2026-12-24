@@ -5,10 +5,10 @@
  * official Messages endpoint. This module sits between the host and that
  * endpoint as a loopback proxy: it counts every provider request and the
  * provider-reported token usage (uncached input, cache read, cache write, and
- * output), enforces concurrency 1, rejects requests beyond the configured
- * limits with a QUOTA error, and turns a provider balance/billing error into a
- * clear "top up the CI account" message. The proxy never logs credentials or
- * request bodies.
+ * output), allows concurrent requests while isolating each request's tokens,
+ * rejects requests beyond the configured request/token limits with a QUOTA
+ * error, and turns a provider balance/billing error into a clear "top up the
+ * CI account" message. The proxy never logs credentials or request bodies.
  *
  * Historical full-run usage (committed live record, 2026-12-05): 9 trials,
  * 1,090,164 total tokens (output 26,463; uncached input 22,421; cache read
@@ -28,9 +28,6 @@ export const LIVE_BUDGET_DEFAULTS = Object.freeze({
   maxTokens: 2_200_000,
   maxRetries: 1,
 })
-
-/** Provider concurrency is fixed: one model request in flight at a time. */
-export const LIVE_PROVIDER_CONCURRENCY = 1
 
 /** A provider balance/quota error we should explain as "top up the CI account". */
 const QUOTA_MESSAGE_PATTERN = /\binsufficient[\s_-]+(?:quota|balance|credits?)\b|\b(?:quota|usage[\s_-]+limit)[\s_-]+(?:exceeded|exhausted|reached)\b|\bexceed(?:ed|s)?[\s_-]+(?:(?:your|the)[\s_-]+)?(?:current[\s_-]+)?quota\b|\b(?:balance|credits?)[\s_-]+(?:exhausted|depleted)\b|\bout[\s_-]+of[\s_-]+(?:credits?|budget)\b|余额不足|欠费|请充值/iu
@@ -58,14 +55,13 @@ function positiveEnv(environment, name, fallback) {
  * Resolve the live budget from the workflow step environment.
  *
  * @param {Record<string, string | undefined>} [environment] Process environment.
- * @returns {{maxRequests: number, maxTokens: number, maxRetries: number, maxConcurrency: number}} Validated limits.
+ * @returns {{maxRequests: number, maxTokens: number, maxRetries: number}} Validated limits.
  */
 export function liveBudgetConfig(environment = process.env) {
   return {
     maxRequests: positiveEnv(environment, 'LIVE_MAX_REQUESTS', LIVE_BUDGET_DEFAULTS.maxRequests),
     maxTokens: positiveEnv(environment, 'LIVE_MAX_TOKENS', LIVE_BUDGET_DEFAULTS.maxTokens),
     maxRetries: positiveEnv(environment, 'LIVE_MAX_RETRIES', LIVE_BUDGET_DEFAULTS.maxRetries),
-    maxConcurrency: LIVE_PROVIDER_CONCURRENCY,
   }
 }
 
@@ -271,7 +267,7 @@ export async function startLiveBudgetProxy(options = {}) {
     requests: 0,
     active: 0,
     completedTokens: emptyBudgetTokens(),
-    currentTokens: emptyBudgetTokens(),
+    inFlightTokens: new Set(),
     tokens: 0,
     exceeded: null,
     quotaMessage: null,
@@ -279,22 +275,26 @@ export async function startLiveBudgetProxy(options = {}) {
   }
   const controllers = new Set()
 
-  const snapshot = () => ({
-    requests: state.requests,
-    tokens: state.tokens,
-    active: state.active,
-    limit: config,
-    tokensDetail: mergeCompletedTokens(state.completedTokens, state.currentTokens),
-    exceeded: state.exceeded === null ? null : { ...state.exceeded },
-    quotaMessage: state.quotaMessage,
-    trace: state.trace.map((entry) => ({
-      ...entry,
-      ...(Array.isArray(entry.overlapsWith) ? { overlapsWith: [...entry.overlapsWith] } : {}),
-    })),
-  })
+  const snapshot = () => {
+    const tokensDetail = accountedTokens(state)
+    return {
+      requests: state.requests,
+      tokens: totalBudgetTokens(tokensDetail),
+      active: state.active,
+      limit: config,
+      tokensDetail,
+      exceeded: state.exceeded === null ? null : { ...state.exceeded },
+      quotaMessage: state.quotaMessage,
+      trace: state.trace.map((entry) => ({
+        ...entry,
+        ...(Array.isArray(entry.overlapsWith) ? { overlapsWith: [...entry.overlapsWith] } : {}),
+      })),
+    }
+  }
 
   const stop = (reason, message = null) => {
     if (state.exceeded !== null) return state.exceeded.message
+    refreshTokens(state)
     state.exceeded = {
       reason,
       requests: state.requests,
@@ -303,6 +303,7 @@ export async function startLiveBudgetProxy(options = {}) {
       maxTokens: config.maxTokens,
       message: message ?? `${budgetMessage(state.requests, state.tokens)} (${reason})`,
     }
+    for (const controller of controllers) controller.abort()
     return state.exceeded.message
   }
   const exceed = (reason) => stop(reason)
@@ -396,27 +397,17 @@ function traceRequestFields(body) {
   }
 }
 
-/** One request trace row's visible summary, without bodies, headers, or credentials. */
-function traceSummary(entry) {
-  return `#${String(entry.seq)} ${String(entry.method)} ${String(entry.path)} model=${String(entry.model ?? 'unknown')} stream=${entry.stream === null ? 'unknown' : String(entry.stream)} started=${entry.startedMonoMs.toFixed(1)}ms active_at_entry=${String(entry.activeAtEntry)} saw_message_stop=${String(entry.sawMessageStop)}`
-}
-
-/** The two-request overlap summary attached to a concurrency rejection. */
-function overlapSummary(activeEntries, rejectedEntry) {
-  return `overlap: ${activeEntries.map(traceSummary).join(', ')} overlaps with ${traceSummary(rejectedEntry)}`
-}
-
 /** Why a new request must be rejected before forwarding, or null. */
 function requestRejection(state, config, exceed) {
   if (state.exceeded !== null) return state.exceeded.message
   if (state.requests > config.maxRequests) return exceed('requests')
-  if (state.active > config.maxConcurrency) return exceed('concurrency')
   return null
 }
 
-/** Handle one proxied model request with request/token/concurrency limits. */
+/** Handle one proxied model request with request and token limits. */
 async function handleRequest(input) {
   const { request, response, config, state, exceed, body } = input
+  const overlapping = state.trace.filter((entry) => entry.endedMonoMs === null)
   const trace = {
     seq: state.requests + 1,
     method: request.method ?? null,
@@ -427,6 +418,7 @@ async function handleRequest(input) {
     activeAtEntry: state.active,
     sawMessageStop: false,
     endReason: null,
+    ...(overlapping.length > 0 ? { overlapsWith: overlapping.map((entry) => entry.seq) } : {}),
   }
   state.trace.push(trace)
   state.requests += 1
@@ -441,20 +433,18 @@ async function handleRequest(input) {
   try {
     const rejected = requestRejection(state, config, exceed)
     if (rejected !== null) {
-      const overlapping = state.trace.filter((entry) => entry.seq !== trace.seq && entry.endedMonoMs === null)
-      if (overlapping.length > 0) trace.overlapsWith = overlapping.map((entry) => entry.seq)
       trace.endReason = `rejected:${String(state.exceeded?.reason ?? 'budget')}`
-      let message = rejected
-      if (state.exceeded?.reason === 'concurrency' && overlapping.length > 0 && state.exceeded.overlap === undefined) {
-        const summary = overlapSummary(overlapping, trace)
-        state.exceeded.overlap = { requests: [...overlapping.map((entry) => entry.seq), trace.seq], summary }
-        state.exceeded.message = `${state.exceeded.message}; ${summary}`
-        message = state.exceeded.message
-      }
-      writeQuotaError(response, message)
+      writeQuotaError(response, rejected)
       return
     }
     await forwardRequest({ ...input, release, trace })
+  } catch (error) {
+    if (state.exceeded === null) throw error
+    if (trace.endReason === null) trace.endReason = state.exceeded.reason
+    if (!response.destroyed && !response.writableEnded) {
+      if (response.headersSent) response.destroy(new Error(state.exceeded.message))
+      else writeQuotaError(response, state.exceeded.message)
+    }
   } finally {
     if (trace.endReason === null) trace.endReason = 'error'
     release()
@@ -465,7 +455,8 @@ async function handleRequest(input) {
 async function forwardRequest({ request, response, body, targetBase, fetchImpl, config, state, controllers, exceed, stop, release, trace }) {
   const controller = new AbortController()
   controllers.add(controller)
-  state.currentTokens = emptyBudgetTokens()
+  const tokens = emptyBudgetTokens()
+  state.inFlightTokens.add(tokens)
   try {
     const upstream = await fetchImpl(`${targetBase}${request.url ?? ''}`, {
       method: 'POST',
@@ -480,11 +471,12 @@ async function forwardRequest({ request, response, body, targetBase, fetchImpl, 
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/json'
     if (!contentType.includes('text/event-stream') || upstream.body === null) {
-      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url, trace })
+      await forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl: request.url, trace, tokens })
       return
     }
-    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url, release, trace })
+    await forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl: request.url, release, trace, tokens })
   } finally {
+    finishRequestTokens(state, tokens)
     controllers.delete(controller)
   }
 }
@@ -506,7 +498,7 @@ async function forwardUpstreamError({ upstream, response, state, stop, trace }) 
 }
 
 /** Forward a non-SSE success response only after metering the Messages usage payload. */
-async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl, trace }) {
+async function forwardBuffered({ upstream, response, state, contentType, config, exceed, stop, requestUrl, trace, tokens }) {
   const text = await upstream.text()
   const usage = parseBufferedUsage(text)
   if (requiresMessagesUsage(requestUrl) && usage === null) {
@@ -515,8 +507,8 @@ async function forwardBuffered({ upstream, response, state, contentType, config,
     writeErrorResponse(response, 502, 'invalid_usage', message)
     return
   }
-  if (usage !== null) state.currentTokens = usage
-  recordCompletedTokens(state)
+  if (usage !== null) Object.assign(tokens, usage)
+  refreshTokens(state)
   if (state.tokens > config.maxTokens) {
     trace.endReason = 'tokens'
     const message = exceed('tokens')
@@ -528,11 +520,24 @@ async function forwardBuffered({ upstream, response, state, contentType, config,
   response.end(text)
 }
 
-/** Fold the current request usage into the run totals. */
-function recordCompletedTokens(state) {
-  state.completedTokens = mergeCompletedTokens(state.completedTokens, state.currentTokens)
-  state.currentTokens = emptyBudgetTokens()
-  state.tokens = totalBudgetTokens(state.completedTokens)
+/** The completed totals plus every in-flight request's current token row. */
+function accountedTokens(state) {
+  let detail = state.completedTokens
+  for (const tokens of state.inFlightTokens) detail = mergeCompletedTokens(detail, tokens)
+  return detail
+}
+
+/** Recompute the cached total from completed and in-flight requests. */
+function refreshTokens(state) {
+  state.tokens = totalBudgetTokens(accountedTokens(state))
+  return state.tokens
+}
+
+/** Fold one request's token row into the completed totals exactly once. */
+function finishRequestTokens(state, tokens) {
+  if (!state.inFlightTokens.delete(tokens)) return
+  state.completedTokens = mergeCompletedTokens(state.completedTokens, tokens)
+  refreshTokens(state)
 }
 
 /** Create the token-limit checker shared by SSE events and stream progress. */
@@ -540,7 +545,7 @@ function tokenTracker({ state, config, exceed, reader, response }) {
   let stopped = false
   return {
     check() {
-      state.tokens = totalBudgetTokens(state.completedTokens) + totalBudgetTokens(state.currentTokens)
+      refreshTokens(state)
       if (stopped || state.tokens <= config.maxTokens || state.exceeded !== null) return stopped
       stopped = true
       const message = exceed('tokens')
@@ -555,7 +560,7 @@ function tokenTracker({ state, config, exceed, reader, response }) {
 }
 
 /** Forward an SSE response while counting provider-reported token usage. */
-async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl, release, trace }) {
+async function forwardSse({ upstream, response, state, config, exceed, stop, contentType, requestUrl, release, trace, tokens }) {
   response.writeHead(upstream.status, { 'content-type': contentType, 'cache-control': 'no-cache' })
   const reader = upstream.body.getReader()
   const decoder = new TextDecoder()
@@ -573,8 +578,8 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
     pending = takeSseEvents(pending, (event) => {
       if (event?.type === 'message_stop') trace.sawMessageStop = true
       if (messageStopSeen || tracker.isStopped()) return
-      if (event?.type === 'message_start' && applyUsage(state.currentTokens, event.message?.usage)) usageSeen = true
-      if (event?.type === 'message_delta' && applyUsage(state.currentTokens, event.usage)) usageSeen = true
+      if (event?.type === 'message_start' && applyUsage(tokens, event.message?.usage)) usageSeen = true
+      if (event?.type === 'message_delta' && applyUsage(tokens, event.usage)) usageSeen = true
       tracker.check()
       if (tracker.isStopped() || event?.type !== 'message_stop') return
       messageStopSeen = true
@@ -587,7 +592,7 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
       }
       trace.endReason = 'message_stop'
       if (!response.destroyed && !response.writableEnded) response.end()
-      recordCompletedTokens(state)
+      finishRequestTokens(state, tokens)
       release()
       void reader.cancel().catch(() => {})
     })
@@ -604,7 +609,7 @@ async function forwardSse({ upstream, response, state, config, exceed, stop, con
     }
     trace.endReason = 'eof'
     if (!response.destroyed && !response.writableEnded) response.end()
-    recordCompletedTokens(state)
+    finishRequestTokens(state, tokens)
   }
 }
 

@@ -10,11 +10,11 @@
  * The keyless run needs no model credentials and opens no provider connection.
  * `--mode live` is the observational lane: it uses the deployment's real provider
  * and `DEEPSEEK_API_KEY`, routed through the loopback live-budget proxy (request,
- * token, concurrency, and retry limits), so it is opt-in and never written to the
- * release summary. Neither run writes the user's profile; sessions, workspaces, and
- * fixtures live under one temporary root removed in `finally`. The only local
- * output is the gitignored `.dsh-cowork/e2e/<run>/` evidence directory, which
- * is intentionally kept for inspection.
+ * token, and retry limits; concurrent requests are allowed), so it is opt-in and
+ * never written to the release summary. Neither run writes the user's profile;
+ * sessions, workspaces, and fixtures live under one temporary root removed in
+ * `finally`. The only local output is the gitignored `.dsh-cowork/e2e/<run>/`
+ * evidence directory, which is intentionally kept for inspection.
  *
  * Usage:
  *   node scripts/lanes/e2e.mjs [--scenario <id>]... [--fault <id>] [--out <path>] [--keep] [--list]

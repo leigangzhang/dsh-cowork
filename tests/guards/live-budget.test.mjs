@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   LIVE_BUDGET_DEFAULTS,
-  LIVE_PROVIDER_CONCURRENCY,
   appendLiveFailureSummary,
   budgetMessage,
   liveBudgetConfig,
@@ -20,9 +19,9 @@ import {
  * Guards for the CI-side live budget proxy.
  *
  * The live lane spends real provider money; these tests use a local fake
- * provider to prove the proxy counts requests and provider-reported tokens,
- * aborts on the request/token/concurrency limits with the exact budget line,
- * and rewrites balance errors into the top-up message.
+ * provider to prove the proxy counts requests and provider-reported tokens
+ * across concurrent requests, aborts on the request/token limits with the exact
+ * budget line, and rewrites balance errors into the top-up message.
  */
 
 function sseResponse({ input = 10, output = 3, cacheRead = 5, cacheWrite = 2 } = {}) {
@@ -62,7 +61,7 @@ async function startFakeProvider(handler) {
 }
 
 function config(overrides = {}) {
-  return { maxRequests: 5, maxTokens: 100, maxRetries: 1, maxConcurrency: 1, ...overrides }
+  return { maxRequests: 5, maxTokens: 100, maxRetries: 1, ...overrides }
 }
 
 async function post(proxy, body = '{}') {
@@ -78,16 +77,13 @@ test('the live budget defaults are about twice the recorded full run and stay co
     maxRequests: LIVE_BUDGET_DEFAULTS.maxRequests,
     maxTokens: LIVE_BUDGET_DEFAULTS.maxTokens,
     maxRetries: LIVE_BUDGET_DEFAULTS.maxRetries,
-    maxConcurrency: LIVE_PROVIDER_CONCURRENCY,
   })
   assert.equal(LIVE_BUDGET_DEFAULTS.maxRequests, 110)
   assert.equal(LIVE_BUDGET_DEFAULTS.maxTokens, 2_200_000)
-  assert.equal(LIVE_PROVIDER_CONCURRENCY, 1)
   assert.deepEqual(liveBudgetConfig({ LIVE_MAX_REQUESTS: '3', LIVE_MAX_TOKENS: '99', LIVE_MAX_RETRIES: '2' }), {
     maxRequests: 3,
     maxTokens: 99,
     maxRetries: 2,
-    maxConcurrency: 1,
   })
   assert.throws(() => liveBudgetConfig({ LIVE_MAX_REQUESTS: '0' }), /LIVE_MAX_REQUESTS must be a positive integer/u)
   assert.throws(() => liveBudgetConfig({ LIVE_MAX_TOKENS: 'many' }), /LIVE_MAX_TOKENS must be a positive integer/u)
@@ -198,7 +194,7 @@ test('exceeding the token limit aborts the stream and marks the run over budget'
   }
 })
 
-test('provider concurrency is fixed at one and a second in-flight request is stopped', async () => {
+test('concurrent requests are accepted and each request token row counts toward the total', async () => {
   let providerCalls = 0
   let releaseFirst
   let markFirstStarted
@@ -208,22 +204,112 @@ test('provider concurrency is fixed at one and a second in-flight request is sto
     if (providerCalls === 1) {
       markFirstStarted()
       await new Promise((resolve) => { releaseFirst = resolve })
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end(sseResponse({ input: 10, output: 3, cacheRead: 5, cacheWrite: 2 }))
+      return
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    response.end(sseResponse())
+    response.end(sseResponse({ input: 4, output: 2, cacheRead: 1, cacheWrite: 0 }))
   })
   const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
   try {
-    const first = post(proxy)
+    const firstRequest = post(proxy)
     await firstStarted
     const second = await post(proxy)
-    assert.equal(second.status, 402)
-    assert.match((await second.json()).error.message, /hit the live budget: 2 requests \/ 0 tokens/u)
-    assert.equal(providerCalls, 1)
+    assert.equal(second.status, 200)
+    assert.match(await second.text(), /message_stop/u)
     releaseFirst()
-    assert.equal((await first).status, 200)
-    assert.equal(proxy.snapshot().exceeded?.reason, 'concurrency')
-    assert.throws(() => proxy.assertWithin(), /hit the live budget: 2 requests \/ 0 tokens/u)
+    const first = await firstRequest
+    assert.equal(first.status, 200)
+    assert.match(await first.text(), /message_stop/u)
+    const snapshot = proxy.snapshot()
+    assert.equal(snapshot.requests, 2)
+    assert.equal(snapshot.tokens, 27, 'the total must be the sum of both requests')
+    assert.deepEqual(snapshot.tokensDetail, {
+      uncachedInputTokens: 14,
+      outputTokens: 5,
+      cacheReadTokens: 6,
+      cacheWriteTokens: 2,
+    })
+    assert.equal(snapshot.exceeded, null)
+    assert.doesNotThrow(() => proxy.assertWithin())
+    assert.equal(providerCalls, 2)
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
+
+test('concurrent streams whose combined tokens exceed the limit stop and abort every in-flight request', async () => {
+  let providerCalls = 0
+  let markBothStarted
+  let releaseChunks
+  const bothStarted = new Promise((resolve) => { markBothStarted = resolve })
+  const chunksGate = new Promise((resolve) => { releaseChunks = resolve })
+  const openResponses = []
+  const provider = await startFakeProvider(async (_request, response) => {
+    providerCalls += 1
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.flushHeaders()
+    response.write(': ready\n\n')
+    openResponses.push(response)
+    if (providerCalls === 2) markBothStarted()
+    await chunksGate
+    response.write(`event: message_start\ndata: ${JSON.stringify({
+      type: 'message_start',
+      message: { usage: { input_tokens: 20, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
+    })}\n\n`)
+  })
+  const proxy = await startLiveBudgetProxy({ config: config({ maxTokens: 30 }), targetBaseURL: provider.url })
+  try {
+    const first = await post(proxy)
+    const second = await post(proxy)
+    assert.equal(first.status, 200)
+    assert.equal(second.status, 200)
+    await bothStarted
+    assert.equal(openResponses.length, 2)
+    releaseChunks()
+    const outcomes = await Promise.allSettled([first.text(), second.text()])
+    assert.ok(outcomes.every((outcome) => outcome.status === 'rejected'), 'both in-flight streams must be aborted')
+    const snapshot = proxy.snapshot()
+    assert.equal(snapshot.exceeded?.reason, 'tokens')
+    assert.ok(snapshot.tokens >= 40, `expected >= 40 tokens, got ${String(snapshot.tokens)}`)
+    assert.equal(snapshot.tokensDetail.uncachedInputTokens, 40)
+    assert.equal(snapshot.active, 0)
+    assert.deepEqual(snapshot.trace.map((entry) => entry.endReason), ['tokens', 'tokens'])
+    assert.throws(() => proxy.assertWithin(), /hit the live budget: \d+ requests \/ 40 tokens/u)
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})
+
+test('a concurrent request beyond the request limit is rejected', async () => {
+  let providerCalls = 0
+  let markFirstStarted
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
+  const provider = await startFakeProvider((_request, response) => {
+    providerCalls += 1
+    markFirstStarted()
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.write(`event: message_start\ndata: ${JSON.stringify({
+      type: 'message_start',
+      message: { usage: { input_tokens: 1, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
+    })}\n\n`)
+  })
+  const proxy = await startLiveBudgetProxy({ config: config({ maxRequests: 1 }), targetBaseURL: provider.url })
+  try {
+    const firstRequest = post(proxy)
+    await firstStarted
+    const first = await firstRequest
+    assert.equal(first.status, 200)
+    const second = await post(proxy)
+    assert.equal(second.status, 402)
+    assert.match((await second.json()).error.message, /hit the live budget: 2 requests \/ \d+ tokens \(requests\)/u)
+    assert.equal(providerCalls, 1)
+    assert.equal(proxy.snapshot().exceeded?.reason, 'requests')
+    assert.throws(() => proxy.assertWithin(), /hit the live budget: 2 requests \/ \d+ tokens \(requests\)/u)
+    await assert.rejects(first.text(), 'the in-flight request must be aborted when the request limit stops the run')
   } finally {
     await proxy.close()
     await provider.close()
@@ -425,53 +511,48 @@ test('an SSE 200 stream without usage frames fails closed', async () => {
   }
 })
 
-test('completing an SSE stream releases the concurrency slot even while the upstream connection stays open', async () => {
+test('completing an SSE stream credits its tokens at message_stop even while the upstream connection stays open', async () => {
   let providerCalls = 0
-  let activeGenerations = 0
-  let maxConcurrent = 0
-  const provider = await startFakeProvider(async (_request, response) => {
+  const provider = await startFakeProvider((_request, response) => {
     providerCalls += 1
-    activeGenerations += 1
-    maxConcurrent = Math.max(maxConcurrent, activeGenerations)
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.write(sseResponse())
-    activeGenerations -= 1
-    // Leave the connection open after the complete stream, as the provider did
+    // Leave the response open after the complete stream, as the provider did
     // when the host opened its next request before the upstream reader finished.
-    await new Promise((resolve) => { response.once('close', resolve) })
   })
   const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
   try {
     const first = await post(proxy)
     assert.equal(first.status, 200)
-    const reader = first.body.getReader()
-    const decoder = new TextDecoder()
-    let text = ''
-    while (!text.includes('message_stop')) {
-      const { done, value } = await reader.read()
-      if (done) break
-      text += decoder.decode(value, { stream: true })
-    }
-    assert.match(text, /message_stop/u, 'the first stream must deliver message_stop before the second request')
+    assert.match(await first.text(), /message_stop/u)
+    assert.equal(providerCalls, 1)
+    const afterFirst = proxy.snapshot()
+    assert.equal(afterFirst.tokens, 20, 'message_stop must credit the stream tokens immediately')
+    assert.equal(afterFirst.trace[0].endReason, 'message_stop')
+    assert.equal(afterFirst.exceeded, null)
 
     const second = await post(proxy)
-    assert.equal(second.status, 200, 'the second request must not be rejected as concurrency')
+    assert.equal(second.status, 200)
     assert.match(await second.text(), /message_stop/u)
     assert.equal(providerCalls, 2)
-    assert.ok(maxConcurrent <= 1, `provider observed ${String(maxConcurrent)} simultaneous generations`)
+    assert.equal(proxy.snapshot().tokens, 40)
   } finally {
     await proxy.close()
     await provider.close()
   }
 })
 
-test('the proxy trace records request summaries without bodies or headers and names the overlapping pair', async () => {
+test('the proxy trace records request summaries without bodies or headers and keeps overlap observations on concurrent requests', async () => {
+  let providerCalls = 0
   let markFirstStarted
   let releaseFirst
   const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
   const provider = await startFakeProvider(async (_request, response) => {
-    markFirstStarted()
-    await new Promise((resolve) => { releaseFirst = resolve })
+    providerCalls += 1
+    if (providerCalls === 1) {
+      markFirstStarted()
+      await new Promise((resolve) => { releaseFirst = resolve })
+    }
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 } }))
   })
@@ -489,9 +570,10 @@ test('the proxy trace records request summaries without bodies or headers and na
       headers: { 'content-type': 'application/json', 'x-api-key': 'secret-header-key' },
       body: JSON.stringify({ model: 'deepseek-pro', stream: false, messages: [{ role: 'user', content: 'SECRET_PROMPT' }] }),
     })
-    assert.equal(second.status, 402)
-    assert.match((await second.json()).error.message, /hit the live budget: 2 requests \/ 0 tokens \(concurrency\)/u)
+    assert.equal(second.status, 200)
+    assert.match(await second.text(), /"input_tokens":1/u)
     const snapshot = proxy.snapshot()
+    assert.equal(snapshot.exceeded, null)
     assert.deepEqual(snapshot.trace.map((entry) => ({
       seq: entry.seq,
       method: entry.method,
@@ -499,20 +581,21 @@ test('the proxy trace records request summaries without bodies or headers and na
       model: entry.model,
       stream: entry.stream,
       activeAtEntry: entry.activeAtEntry,
+      overlapsWith: entry.overlapsWith ?? null,
     })), [
-      { seq: 1, method: 'POST', path: '/v1/messages', model: 'deepseek-flash', stream: true, activeAtEntry: 0 },
-      { seq: 2, method: 'POST', path: '/v1/messages', model: 'deepseek-pro', stream: false, activeAtEntry: 1 },
+      { seq: 1, method: 'POST', path: '/v1/messages', model: 'deepseek-flash', stream: true, activeAtEntry: 0, overlapsWith: null },
+      { seq: 2, method: 'POST', path: '/v1/messages', model: 'deepseek-pro', stream: false, activeAtEntry: 1, overlapsWith: [1] },
     ])
-    assert.equal(snapshot.trace[1].endReason, 'rejected:concurrency')
-    assert.deepEqual(snapshot.trace[1].overlapsWith, [1])
-    assert.match(snapshot.exceeded.message, /overlap: #1 POST \/v1\/messages model=deepseek-flash stream=true/u)
-    assert.match(snapshot.exceeded.message, /overlaps with #2 POST \/v1\/messages model=deepseek-pro stream=false/u)
+    assert.equal(snapshot.trace[1].endReason, 'buffered')
     const serialized = JSON.stringify(snapshot)
     assert.ok(!serialized.includes('SECRET_PROMPT'), 'the trace must never carry the request body')
     assert.ok(!serialized.includes('secret-header-key'), 'the trace must never carry headers or keys')
     assert.ok(!serialized.includes('trace=1'), 'the trace path must drop the query string')
     releaseFirst()
-    assert.equal((await first).status, 200)
+    const firstResponse = await first
+    assert.equal(firstResponse.status, 200)
+    assert.match(await firstResponse.text(), /"input_tokens":1/u)
+    assert.equal(proxy.snapshot().tokens, 4)
   } finally {
     await proxy.close()
     await provider.close()
