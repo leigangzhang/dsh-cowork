@@ -27,15 +27,15 @@ Guard: scan every workflow's `run` commands for calls to a script referenced by 
 
 npm scripts are named `<domain>:<object>`; the domain is one of `check`, `test`, `coverage`, `evidence`, `release`, or `dev`. Every `check:`, `test:`, and `coverage:` script has a gate whose id is the script name with `:` replaced by `-`; a host-role variant adds the `-floor` suffix. A gate invokes the script whose name converts to its id; a `-floor` instance reuses its latest script. `dev:`, `evidence:`, and `release:` scripts change or generate files and need no gate. CI display names remain descriptive phrases, not gate ids.
 
-The entry-point scripts `build`, `test`, and `gates`, and npm lifecycle scripts such as `prepack` and `prepublishOnly`, are not named by this rule.
+`build`, `test`, `gates`, and npm lifecycle scripts (`prepack`, `prepublishOnly`) are exempt.
 
 Guard: assert script names and gate ids infer each other, every gate calls its same-name script, and every name uses a declared domain.
 
 ## Rule 4 — One definition
 
-A gate's command, dependencies, build-artifact requirement (`requiresBuild`), base requirement (`required`, `identity-only`, or `none`), host roles (`roles`, expanded to `-floor` instances), timeout, and cleanup budget are declared only in [tools/gates/graph.mjs](../tools/gates/graph.mjs). A gate that declares `requiresBuild` must reach `build` through `needs`/`after` in the full graph and inside every mode that schedules it with `build`. Workflows, job summaries, and nightly issues read the graph or the workflow YAML itself; they do not keep a second hand-written list. `graph-validation` rejects a graph that omits these declarations.
+A gate's command, dependencies, `requiresBuild`, base (`required`, `identity-only`, or `none`), host roles (`roles`, expanded to `-floor`), timeout, cleanup budget, and `summary` fragment kind are declared only in [tools/gates/graph.mjs](../tools/gates/graph.mjs). A gate that declares `requiresBuild` must reach `build` through `needs`/`after` in the full graph and inside every mode that schedules it with `build`. Workflows, job summaries, and nightly issues read the graph or the workflow YAML itself; they do not keep a second hand-written list. `graph-validation` rejects a graph that omits these declarations.
 
-Guard: check every gate declares its base and cleanup budget, and reject second step lists in summaries, issues, and workflows.
+Guard: check every gate declares its base, cleanup budget, and summary kind; reject second step lists in summaries, issues, and workflows; step labels come from workflow YAML.
 
 ## Rule 5 — Modes compose from base sets
 
@@ -47,18 +47,18 @@ Guard: require composed base sets, reject a gate outside every mode, and assert 
 
 Before publishing, release verification checks that the tag commit is on `main`, that it came from a merged pull request whose head passed the required check `Require all checks to pass`, that the main push CI for the commit did not fail, and that Heavy Nightly succeeded on that commit. A commit not produced by a merged PR fails closed. Release then runs only its own gates. Local publish is forbidden: `prepublishOnly` refuses to run outside the release workflow.
 
-Guard: check the release precheck for main ancestry, merged-PR required-check, main push CI, and Heavy Nightly checks in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs); check the workflow's `gates release` run, no PR-check reruns, and the local-publish refusal there. The dry-run skip-publishing guard lives in [tests/guards/release-workflow.test.mjs](../tests/guards/release-workflow.test.mjs).
+Guard: in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs), check main ancestry, merged-PR required-check, main push CI, Heavy Nightly, `gates release`, no PR-check reruns, and local-publish refusal; the dry-run guard lives in [release-workflow.test.mjs](../tests/guards/release-workflow.test.mjs).
 
 ## Rule 7 — Processes and locks belong to the runner
 
-Only the gate runner acquires the machine lock; npm scripts carry no wrapper. Every gate runs in its own process group; timeout, fail-fast, and cancellation share SIGTERM, grace, SIGKILL, then a bounded fallback wait. The grace is derived from each gate's declared cleanup budget, not from constants aligned by hand. A gate's timeout plus grace stays below its job limit. A gate script cleans up only the processes it started.
+Only the gate runner acquires the machine lock; npm scripts carry no wrapper. Every gate runs in its own process group; timeout, fail-fast, and cancellation share SIGTERM, grace, SIGKILL, then a bounded fallback wait. The grace is the gate's declared cleanup budget plus the shared margin, not aligned by hand. Its timeout plus grace stays below the job limit; `graph-validation` rejects a graph that exceeds it. A gate script cleans up only the processes it started.
 
-Guard: check the runner's lock cancellation and grace handling, the gate cleanup paths, and the timeout-plus-grace bound.
+Guard: check lock cancellation, grace handling, cleanup paths, and the timeout-plus-grace bound; assert every gate's computed grace still equals the historical 20s.
 
 ## Rule 8 — Module boundaries
 
 - Runtime code (`src/**` and `scripts/**`) never imports `tests/`.
-- `scripts/ci/` holds GitHub integration only; `tools/code-health/` holds code-health.
+- `scripts/ci/` holds GitHub integration only; `tools/` and `scripts/lib/` hold local checks and shared helpers.
 - `scripts/lanes/` runs tests; `scripts/evidence/` only assembles and verifies evidence; `scripts/lib/` holds shared libraries.
 - The scheduling layer (`tools/gates/`) never depends on `scripts/ci/`.
 - Before checkout provides repository code, workflows run only inline bootstrap.
