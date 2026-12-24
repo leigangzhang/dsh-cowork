@@ -410,7 +410,6 @@ function rule7Problems({ processSource, browserSource, timeoutTestSource, heavyR
 // Rule 8: module boundaries.
 // Known pending for R4: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R8_VIOLATIONS = Object.freeze([
-  "package.json:check:invariant-delta: invokes a script under scripts/ci/ directly",
   "scripts/evidence/verification-report.mjs: imports tests/acceptance/support/cli.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/faults.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/fixtures.mjs",
@@ -425,7 +424,6 @@ const KNOWN_R8_VIOLATIONS = Object.freeze([
   "scripts/lanes/transcripts.mjs: imports tests/acceptance/transcripts/suites.mjs",
   "scripts/lanes/ui-capture.mjs: imports tests/browser/fixtures.mjs",
   "scripts/lanes/ui-capture.mjs: imports tests/browser/scenarios.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/invariant-delta.mjs",
 ])
 
 function importSpecifiers(text) {

@@ -46,14 +46,16 @@ import {
 import {
   MUTATION_CACHE_ROOT,
   MUTATION_STAGE_REPO,
-  checkedRun,
   configureNpmCache,
-  copyStagedWorktree,
   parseStepOutcomes,
+} from './nightly-common.mjs'
+import {
+  checkedRun,
+  copyStagedWorktree,
   runCli,
   runRaw,
   verifyNodeVersion,
-} from './nightly-common.mjs'
+} from '../lib/nightly-support.mjs'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const RUN_RETENTION_MS = 30 * DAY_MS

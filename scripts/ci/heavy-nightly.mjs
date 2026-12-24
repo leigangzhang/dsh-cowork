@@ -19,9 +19,8 @@ import {
   configureGitDefaults,
   configureNpmCache,
   parseStepOutcomes,
-  runCli,
-  verifyNodeVersion,
 } from './nightly-common.mjs'
+import { runCli, verifyNodeVersion } from '../lib/nightly-support.mjs'
 
 /**
  * Require the dsh binary variable and an executable binary.

@@ -360,10 +360,10 @@ const GATE_DECLARATIONS = [
     base: 'required',
     summary: 'invariant-delta',
     timeoutMs: 90_000,
-    // `scripts/ci/invariant-delta.mjs` is the channel's own runner: editing it
+    // `tools/invariant-delta.mjs` is the channel's own runner: editing it
     // must rerun the gate, so it stays in `inputs`. The gate always runs: its
     // result depends on the `{base}` ref, which the reuse key does not carry.
-    inputs: ['tests/acceptance/**', 'tests/browser/manifest.json', 'tools/invariant-*.mjs', 'scripts/ci/invariant-delta.mjs', 'package.json'],
+    inputs: ['tests/acceptance/**', 'tests/browser/manifest.json', 'tools/invariant-*.mjs', 'tools/invariant-delta.mjs', 'package.json'],
     reuse: 'never',
   }),
   gate('test-unit', '单元覆盖率门禁', {

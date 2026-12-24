@@ -18,13 +18,12 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [ci/base-recheck.mjs](ci/base-recheck.mjs) | Re-adds the recheck label after main advances. | `ci.yml` job `base-recheck` |
 | [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies PR paths and heavy scope outputs. | `ci.yml` job `scope` |
 | [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
-| [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
+
 | [ci/heavy-nightly.mjs](ci/heavy-nightly.mjs) | Heavy Nightly runner commands. | `heavy-nightly.yml` |
 | [ci/heavy-prepare.mjs](ci/heavy-prepare.mjs) | Runner Node check, cache, git default, ledger. | `ci.yml` job `heavy` |
 | [ci/heavy-unit-coverage.mjs](ci/heavy-unit-coverage.mjs) | Reuses same-run unit coverage or requests unit mode. | `ci.yml` job `heavy` |
-| [ci/heavy-visual-baselines.mjs](ci/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
-| [ci/invariant-delta.mjs](ci/invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run check:invariant-delta` |
-| [ci/heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) | Heavy Nightly job summary. | [heavy-nightly.mjs](ci/heavy-nightly.mjs) |
+
+| | [ci/heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) | Heavy Nightly job summary. | [heavy-nightly.mjs](ci/heavy-nightly.mjs) |
 | [ci/heavy-summary.mjs](ci/heavy-summary.mjs) | Heavy job summary. | [publish-heavy.mjs](ci/publish-heavy.mjs) |
 | [ci/mutation-nightly-summary.mjs](ci/mutation-nightly-summary.mjs) | Mutation Nightly plan/shard/collect summaries. | [mutation-nightly.mjs](ci/mutation-nightly.mjs) |
 | [ci/nightly-issue.mjs](ci/nightly-issue.mjs) | Nightly issue template, classes, lifecycle. | both nightlies |
@@ -97,9 +96,12 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/host-client.mjs](lib/host-client.mjs) | HTTP client for a DSH host. | transcripts, E2E context |
 | [lib/identity.mjs](lib/identity.mjs) | Worktree and artifact diff identities. | coverage, evidence, reviews, gates |
 | [lib/gate-summary-fragments.mjs](lib/gate-summary-fragments.mjs) | Gate summary fragments and unit/code-health renderers. | gates, code-health, test coverage |
+| [lib/heavy-contract.mjs](lib/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
+| [lib/heavy-visual-baselines.mjs](lib/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [lib/job-summary.mjs](lib/job-summary.mjs) | Mode-level summary assembly and fragment CLI. | CI scripts, gates, code-health |
 | [lib/summary-format.mjs](lib/summary-format.mjs) | Shared job-summary Markdown format and 1 MiB writer. | summary modules |
 | [lib/summary-steps.mjs](lib/summary-steps.mjs) | Step-outcome rows shared by nightly summaries. | nightly summary modules |
+| [lib/nightly-support.mjs](lib/nightly-support.mjs) | Pure nightly process and worktree helpers. | nightly scripts, tests |
 | [lib/lane-environment.mjs](lib/lane-environment.mjs) | Isolates runner lane environment switches. | test-coverage, tests |
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |
 | [lib/lane-timeouts.mjs](lib/lane-timeouts.mjs) | Timing model for versioned E2E scenarios. | e2e lane, live scenarios |

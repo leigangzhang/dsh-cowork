@@ -13,7 +13,7 @@
 ## 开始前
 
 1. 确认 `main` 已包含 V1–V8（PR #104–#111），且起点只多了 V6/V7/V8 的提案与交接提交；从 `main` 创建本分支。
-2. 阅读 [PLAN-V0.3](../PLAN.md) 的 V9、§3（G6/G7/G8）、§4.6（严重度规则）、[V9 提案](../../../../.agents/notes/implemented/process/2026-12-02-release-report-and-enforcement.md)、[V8 结果](./VERIFICATION_V8_RESULT.md)、[testing.md](../../../testing.md)、[不变量目录](../../../../tests/acceptance/invariants.json)、[release.json](../../../../tests/acceptance/evidence/release.json)、[证据契约](../../../../tools/invariant-evidence.mjs)、[证据生成器](../../../../scripts/evidence/verification-report.mjs)、[workflow 命令表](../../../../tools/workflow.json)、[release workflow](../../../../.github/workflows/release.yml)、[ci workflow](../../../../.github/workflows/ci.yml)、[heavy 合约](../../../../scripts/ci/heavy-contract.mjs)、[KNOWN_ISSUES](../../../KNOWN_ISSUES.md)。
+2. 阅读 [PLAN-V0.3](../PLAN.md) 的 V9、§3（G6/G7/G8）、§4.6（严重度规则）、[V9 提案](../../../../.agents/notes/implemented/process/2026-12-02-release-report-and-enforcement.md)、[V8 结果](./VERIFICATION_V8_RESULT.md)、[testing.md](../../../testing.md)、[不变量目录](../../../../tests/acceptance/invariants.json)、[release.json](../../../../tests/acceptance/evidence/release.json)、[证据契约](../../../../tools/invariant-evidence.mjs)、[证据生成器](../../../../scripts/evidence/verification-report.mjs)、[workflow 命令表](../../../../tools/workflow.json)、[release workflow](../../../../.github/workflows/release.yml)、[ci workflow](../../../../.github/workflows/ci.yml)、[heavy 合约](../../../../scripts/lib/heavy-contract.mjs)、[KNOWN_ISSUES](../../../KNOWN_ISSUES.md)。
 3. 运行 `npm run change-scope -- --base f991f38` 与 `npm run gate-artifact -- --base f991f38`，确认起点只有 V7 合并后的内容。
 4. **先做 preflight**：`dsh --version`、Chromium、`DEEPSEEK_API_KEY`（`.env` 只在本地 source，不入库不回显）。缺任一项时 `evidence:record` 无法产生 honest 证据，按停点登记 blocked，绝不把 skip 当绿。
 5. 建立基线：`npm run check`、`npm run test:coverage`、`npm run test:e2e`；记录当前 `release.json` summary（1 holds / 11 violated / 2 unverified）与 critical/high 行。
@@ -25,7 +25,7 @@
 - `.agents/notes/implemented/process/2026-12-02-release-report-and-enforcement.md`（执行后迁移到这里）
 - `.agents/skills/pre-push-checks/SKILL.md`、`.agents/skills/code-review/SKILL.md`、`.agents/skills/pr-description/SKILL.md`
 - `tools/recon-guard.mjs`（新增）、`tools/release-gate.mjs`（新增）、`tools/verify-invariants.mjs`、`tools/invariant-catalog.mjs`、`tools/invariant-catalog-selftest.mjs`、`tools/workflow.json`
-- `scripts/evidence/release-gate.mjs`（新增）、`scripts/ci/invariant-delta.mjs`（新增）
+- `scripts/evidence/release-gate.mjs`（新增）、`tools/invariant-delta.mjs`（新增）
 - `tests/acceptance/dispositions.json`（新增）
 - `tests/acceptance/invariants.json`（仅 `INV-FLOW-1.sources` 增 H10；不改 state/statement/severity）
 - `tests/acceptance/evidence/release.json`（最终 HEAD 重录）
@@ -60,8 +60,8 @@
 
 ### 3. PR 强制
 
-1. 新增 `scripts/ci/invariant-delta.mjs`：merge-base catalog 比较、受影响判定、回归规则、`--json`；只读，不写文件。
-2. `package.json` 加 `invariant-delta`；`ci.yml` 的 pr-gate 用 `git merge-base origin/$base_ref $head` 运行；`heavy.yml` 用已解析的 `steps.base.outputs.sha` 运行，并把命令加进 `scripts/ci/heavy-contract.mjs` 的 blocking 集合。
+1. 新增 `tools/invariant-delta.mjs`：merge-base catalog 比较、受影响判定、回归规则、`--json`；只读，不写文件。
+2. `package.json` 加 `invariant-delta`；`ci.yml` 的 pr-gate 用 `git merge-base origin/$base_ref $head` 运行；`heavy.yml` 用已解析的 `steps.base.outputs.sha` 运行，并把命令加进 `scripts/lib/heavy-contract.mjs` 的 blocking 集合。
 3. `tests/guards/invariant-delta.test.mjs` 覆盖每类回归与“未受影响既有红色不阻塞”。
 
 ### 4. 文档与技能

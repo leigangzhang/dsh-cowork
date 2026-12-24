@@ -13,7 +13,7 @@
  * the head catalog and journeys, and nothing is written unless `--json` asks.
  *
  * Usage:
- *   node scripts/ci/invariant-delta.mjs --base <ref> [--head <ref>] [--root <path>] [--json <path>]
+ *   node tools/invariant-delta.mjs --base <ref> [--head <ref>] [--root <path>] [--json <path>]
  */
 
 import { spawnSync } from 'node:child_process'
@@ -21,10 +21,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { patternMatches } from '../../tools/doc-gate-engine.mjs'
+import { patternMatches } from './doc-gate-engine.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const DEFAULT_ROOT = resolve(here, '../..')
+const DEFAULT_ROOT = resolve(here, '..')
 const CATALOG_PATH = 'tests/acceptance/invariants.json'
 const JOURNEYS_PATH = 'tests/acceptance/journeys.json'
 const DELTA_FORMAT_VERSION = 1
@@ -229,7 +229,7 @@ function main() {
     strict: true,
   })
   if (values.help) {
-    console.log('usage: node scripts/ci/invariant-delta.mjs --base <ref> [--head <ref>] [--root <path>] [--json <path>]')
+    console.log('usage: node tools/invariant-delta.mjs --base <ref> [--head <ref>] [--root <path>] [--json <path>]')
     return 0
   }
   if (values.base === undefined) throw new Error('--base is required; pass the merge base with the protected branch')

@@ -10,7 +10,7 @@
 ## 实际改动
 
 - `tools/gates/runner.mjs`：新增 `commandsFile` 选项。每条完成的 gate 按聚合声明顺序写一行 `{"name","exitCode"}`（名字是 gate id）；重试只保留最终一行；`skipped`、`not-selected`、fail-fast 中断的 gate 不写。`tools/gates/cli.mjs` 新增 `--commands-file <path>` 并透传；`report` 拒绝该选项。
-- `scripts/ci/heavy-contract.mjs`：`HEAVY_COMMANDS` 改为从 `MODES.heavy` + `GATES` 派生（name/command/blocking；名字与 runner 写给 JSONL 的 gate id 一致）。新增 `ciUnitIdentityProblems`、`checkCiUnitArtifact` 与 `check-unit` CLI：比对 CI `ci-unit` 账本的 head/base/diff/porcelain 和本 job 预跑 artifact，输出 `reuse` 与单行 `reason`；不匹配只返回可回退决定，不伪造通过。
+- `scripts/lib/heavy-contract.mjs`：`HEAVY_COMMANDS` 改为从 `MODES.heavy` + `GATES` 派生（name/command/blocking；名字与 runner 写给 JSONL 的 gate id 一致）。新增 `ciUnitIdentityProblems`、`checkCiUnitArtifact` 与 `check-unit` CLI：比对 CI `ci-unit` 账本的 head/base/diff/porcelain 和本 job 预跑 artifact，输出 `reuse` 与单行 `reason`；不匹配只返回可回退决定，不伪造通过。
 - `scripts/ci/publish-heavy.mjs`：heavy 结果新增 `unitCoverage: {source, runId, reason}`，来源为 `HEAVY_UNIT_COVERAGE_*`；未知 source 或缺失 run id 让 publisher 失败（重放 `error` 状态），不静默。
 - `.github/workflows/ci.yml`：`unit` job 增加 merge-base 解析，改跑 `npm run gates -- ci-unit --base <merge-base>`；上传固定名 `ci-unit-coverage`（`coverage/unit.lcov`、`coverage/unit.json`、`.dsh-cowork/gates/*.json`）。触发条件、权限、env、node 缓存、job 名、`pr-gate` 聚合不变。
 - `.github/workflows/pre-merge.yml`：`check` + `test:coverage` 两步改为 `npm run gates -- pre-merge`；classify、临时 merge、publish 与 summary 字段不变。
@@ -42,7 +42,7 @@
 | `node --test tests/guards/ci-workflow.test.mjs tests/guards/pre-merge-workflow.test.mjs` | 0 | 13 pass（ci-unit 聚合与工件；pre-merge 单聚合） |
 | `node --test tests/guards/release-gate.test.mjs` | 0 | 7 pass（lane 与 graph 一致） |
 | `node --test tests/guards/workflow.test.mjs` | 0 | 14 pass（surface 记号与聚合表） |
-| `node scripts/ci/heavy-contract.mjs check-unit ...`（fixture 手工冒烟） | 0 | `reuse=true` 与 `reuse=false + reason` 两条路径 |
+| `node scripts/lib/heavy-contract.mjs check-unit ...`（fixture 手工冒烟） | 0 | `reuse=true` 与 `reuse=false + reason` 两条路径 |
 
 ### 负向控制
 
@@ -73,7 +73,7 @@ gates heavy: PASSED in 130434ms (run 2026-12-04T02-43-52-421Z-0bf0c0d2)
 - merge-only 生效：`PASS layered 347ms` 只把同一次 run 的 `browser` sidecar 与 unit lane 绑定后合并，未重跑 unit/browser、未重建 `lib/`；`layered coverage: 140 counted files, line 99.71% (43882/44011)`。
 - unit 回退：手动 dispatch 没有 `workflow_run`，download 步骤 skipped，`##[warning]CI unit coverage cannot be reused: not triggered by a CI run; running unit-coverage locally`；本地 `test:coverage` 30568ms、182 files、owner map `line 100.00% (37356/37356)`；`HEAVY_UNIT_COVERAGE_SOURCE=local`、`HEAVY_UNIT_COVERAGE_REASON=not triggered by a CI run` 进入 publisher env。
 - 两个 `allowFailure` gate 失败，原文：``FAIL e2e: lib/index.js is missing; run `npm run build` first`` → `FAIL e2e-bash exit=1`；`FAIL coverage-gaps: coverage reports are not readable; run npm run test:coverage:layered -- --base <ref>: ENOENT: no such file or directory, open '.../coverage/browser.lcov'` → `FAIL coverage-gaps exit=1`。两者在聚合开头与 `build` 并发启动：`e2e-bash` 需要 `lib/`，`coverage-gaps` 需要 `browser` lane 的 `coverage/browser.lcov`，fresh checkout 上会先失败（`tools/gates/graph.mjs:204`、`tools/gates/graph.mjs:210` 没有 `after`/`needs`）。这是聚合内 gate 启动顺序的缺陷，未在本次修复。
-- publish 失败：`publish-heavy: command result names unknown command: e2e`。heavy 按设计执行 `origin/main` 的可信 publisher（`$RUNNER_TEMP/heavy-trusted/scripts/ci/publish-heavy.mjs`）；main 的 `scripts/ci/heavy-contract.mjs` 仍是手写旧命令表（`e2e-keyless`、`coverage-layered`、`invariant-delta` 等 9 项），与本分支 `--commands-file` 写出的 gate id（`e2e`、`layered`、`browser`）不一致。结果：`heavy-result.json was not produced`，`heavy-gate` commit status 为 `error`（`heavy publisher failed`），`heavy-gate-result` display check 不存在，job 结论 failure。
+- publish 失败：`publish-heavy: command result names unknown command: e2e`。heavy 按设计执行 `origin/main` 的可信 publisher（`$RUNNER_TEMP/heavy-trusted/scripts/ci/publish-heavy.mjs`）；main 的 `scripts/lib/heavy-contract.mjs` 仍是手写旧命令表（`e2e-keyless`、`coverage-layered`、`invariant-delta` 等 9 项），与本分支 `--commands-file` 写出的 gate id（`e2e`、`layered`、`browser`）不一致。结果：`heavy-result.json was not produced`，`heavy-gate` commit status 为 `error`（`heavy publisher failed`），`heavy-gate-result` display check 不存在，job 结论 failure。
 - 因此本次只证明聚合在 7 个 blocking gate 上通过；`heavy-gate` 本身没有发布通过状态，E5 的 heavy 门禁留待 R1 在 `main` 上补验。
 - 窗口结束立即 disable Heavy（`disabled_manually`，workflow 419736915；`heavy-comment` 同步 disable）。同一 head 的 `pr-gate`、`pre-merge`、`unit` 在 02:40–02:42 各自 success（`gh api .../check-runs` 查询）。
 

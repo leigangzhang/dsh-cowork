@@ -20,8 +20,8 @@
 
 ### PR 比较与回流
 
-- 新增 `scripts/ci/invariant-delta.mjs` 与 `npm run invariant-delta -- --base <ref>`：以 merge-base 的目录为 base，拒绝受影响不变量丢失 passing 证据、证据引用在所属 lane 未变时被替换、`holds` 降级、删除不变量；未受影响的既有红色只进报告。
-- `pr-gate` 与 heavy 都用 merge-base 运行 delta；`scripts/ci/heavy-contract.mjs` 把 `invariant-delta` 登记为 blocking 命令。
+- 新增 `tools/invariant-delta.mjs` 与 `npm run invariant-delta -- --base <ref>`：以 merge-base 的目录为 base，拒绝受影响不变量丢失 passing 证据、证据引用在所属 lane 未变时被替换、`holds` 降级、删除不变量；未受影响的既有红色只进报告。
+- `pr-gate` 与 heavy 都用 merge-base 运行 delta；`scripts/lib/heavy-contract.mjs` 把 `invariant-delta` 登记为 blocking 命令。
 - 新增 `tools/recon-guard.mjs` 与 `tests/acceptance/dispositions.json`：解析 `docs/plan/*/handoff/*_RECON.md` 的 H/L 行，每个 finding 必须有 `sources` 或唯一 disposition；`known-issue` 校验真实 KI，`deferred` 指向 R 步骤，`no-defect`/`host-boundary` 必须写理由。`INV-FLOW-1.sources` 增 `H10`；H6/L13/L14 进入 dispositions。
 - `tools/invariant-catalog.mjs` 要求 2026-12-01 起的新决策记录有 `## Invariant impact`；`npm run check:self-test` 增加 catalog 反例。
 - 三个 skill 增加不变量影响、旅程、lane、负控、未运行 lane 与 release report 要求；`pr-description` 骨架增加 `### Invariant impact`。

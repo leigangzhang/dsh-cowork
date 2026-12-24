@@ -29,6 +29,7 @@ Files in `tools/` called, imported, or read by `npm run check:repo-rules`, the g
 | [invariant-checks.mjs](invariant-checks.mjs) | Evidence, check, and reproduction rules. | [invariant-catalog.mjs](invariant-catalog.mjs) |
 | [invariant-journeys.mjs](invariant-journeys.mjs) | Environment, user-journey, source-coverage rules. | [invariant-catalog.mjs](invariant-catalog.mjs) |
 | [invariant-evidence.mjs](invariant-evidence.mjs) | Release-evidence contract. | [check-invariants.mjs](check-invariants.mjs), evidence scripts, [release-gate.mjs](release-gate.mjs) |
+| [invariant-delta.mjs](invariant-delta.mjs) | Compares affected invariants against a base commit. | `npm run check:invariant-delta` |
 | [invariant-rules.mjs](invariant-rules.mjs) | Catalog format and shared rule types. | invariant modules, [recon-guard.mjs](recon-guard.mjs), [release-gate.mjs](release-gate.mjs), gate scripts |
 | [invariant-catalog-selftest.mjs](invariant-catalog-selftest.mjs) | Synthetic contract fixtures and negative controls. | [verify-invariants.mjs](verify-invariants.mjs) |
 | [recon-guard.mjs](recon-guard.mjs) | Recon-finding disposition contract. | [verify-invariants.mjs](verify-invariants.mjs) |

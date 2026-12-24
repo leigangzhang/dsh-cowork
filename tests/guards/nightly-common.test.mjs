@@ -6,13 +6,15 @@ import { join } from 'node:path'
 
 import {
   NPM_CACHE_LIMIT_KB,
-  checkedRun,
   configureGitDefaults,
   configureNpmCache,
+} from '../../scripts/ci/nightly-common.mjs'
+import {
+  checkedRun,
   copyStagedWorktree,
   runRaw,
   verifyNodeVersion,
-} from '../../scripts/ci/nightly-common.mjs'
+} from '../../scripts/lib/nightly-support.mjs'
 
 function tempDir(prefix = 'cowork-nightly-common-') {
   return mkdtempSync(join(tmpdir(), prefix))

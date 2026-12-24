@@ -2,7 +2,7 @@
 /**
  * Decide whether the heavy job may reuse the same run's unit coverage artifact.
  *
- * Both jobs test the same merge commit. `heavy-contract.mjs check-unit` proves
+ * Both jobs test the same merge commit. `scripts/lib/heavy-contract.mjs check-unit` proves
  * that the downloaded unit ledger records the same head, base, diff, clean
  * worktree, and a passing `test-unit` gate as this job's pre-run artifact.
  * When it does, the coverage files are copied into the workspace and the
@@ -16,7 +16,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { checkCiUnitArtifact } from './heavy-contract.mjs'
+import { checkCiUnitArtifact } from '../lib/heavy-contract.mjs'
 
 const COVERAGE_FILES = Object.freeze([
   'coverage/unit.lcov',

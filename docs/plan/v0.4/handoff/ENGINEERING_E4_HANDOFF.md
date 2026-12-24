@@ -21,7 +21,7 @@
 
 ### outOfScope
 
-- `.github/workflows/**`、`scripts/ci/heavy-contract.mjs`、`tools/release-gate.mjs`、`tools/workflow.json`、`docs/testing.md`、`.agents/skills/pre-push-checks/**`：E5 的写域
+- `.github/workflows/**`、`scripts/lib/heavy-contract.mjs`、`tools/release-gate.mjs`、`tools/workflow.json`、`docs/testing.md`、`.agents/skills/pre-push-checks/**`：E5 的写域
 - `scripts/review/verdict-marker.mjs`、`scripts/ci/review-verdict.mjs`、`scripts/ci/publish-gate.mjs`、`.agents/skills/code-review/**`：E2 的写域
 - `src/**` 与产品 API、运行时 wire、持久化格式
 - `docs/agent-teams.md`：工作树里有一处用户未提交的改动，不提交、不还原

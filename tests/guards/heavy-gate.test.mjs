@@ -19,7 +19,7 @@ import {
   ciUnitIdentityProblems,
   HEAVY_COMMANDS,
   HEAVY_GATE_IDS,
-} from '../../scripts/ci/heavy-contract.mjs'
+} from '../../scripts/lib/heavy-contract.mjs'
 import {
   buildHeavyResult,
   heavyDecision,

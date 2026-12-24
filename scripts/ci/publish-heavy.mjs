@@ -22,7 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
-import { HEAVY_COMMANDS } from './heavy-contract.mjs'
+import { HEAVY_COMMANDS } from '../lib/heavy-contract.mjs'
 import { writeJobSummary } from '../lib/job-summary.mjs'
 import { renderHeavySummary } from './heavy-summary.mjs'
 

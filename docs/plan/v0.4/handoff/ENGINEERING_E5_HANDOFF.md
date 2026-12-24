@@ -14,7 +14,7 @@
 - **并行步骤**：E5（收拢清单）、E9（worktree 本地 git 钩子）、E12（复盘与失败分类）。三个实现从同一 `main` HEAD `d09d3e2` 开工，各用独立 worktree：`.dsh-cowork/wt/e5`、`e9`、`e12`。
 - **合并顺序**：E15 → E12 → E9 → E5。E5 最后合并；每步在它前面全部合并后把 `origin/main` merge 进自己的分支，重跑当期轻量集，做唯一一次录制/补录（降载期按 §6.4），再交出 delta 评审结论。
 - **文件所有权**：
-  - E5：`.github/workflows/{ci,pre-merge,heavy}.yml`、`scripts/ci/heavy-contract.mjs`、`scripts/ci/publish-heavy.mjs`、`tools/release-gate.mjs`、`tools/gates/{runner,cli}.mjs`、`tools/check-invariants.mjs`、`scripts/evidence/coverage-layered.mjs`、`docs/testing.md`、`.agents/skills/pre-push-checks/**`、对应 `tests/guards/*`、本交接与结果。
+  - E5：`.github/workflows/{ci,pre-merge,heavy}.yml`、`scripts/lib/heavy-contract.mjs`、`scripts/ci/publish-heavy.mjs`、`tools/release-gate.mjs`、`tools/gates/{runner,cli}.mjs`、`tools/check-invariants.mjs`、`scripts/evidence/coverage-layered.mjs`、`docs/testing.md`、`.agents/skills/pre-push-checks/**`、对应 `tests/guards/*`、本交接与结果。
   - E9：`.githooks/**`、`scripts/dev/hooks-install.mjs`、`docs/development.md` 的钩子小节。
   - E12：`docs/postmortem/**`、`.agents/skills/failure-triage/**`、`tools/kinds.json`、`tools/publish.json`。
 - **共享登记文件**：`tools/workflow.json` 由 E12 先合并并拥有 `checks` 区段；E5 按 §6.3 只改各 surface 的 `evidence` 区段（`gates:<mode>` 记号），不重排文件、不改 `checks`。`docs/plan/README.md` 允许各步并行追加一行，由后合并者解决冲突。
@@ -26,7 +26,7 @@
 ### inScope
 
 - `.github/workflows/{ci,pre-merge,heavy}.yml`
-- `scripts/ci/heavy-contract.mjs`、`scripts/ci/publish-heavy.mjs`
+- `scripts/lib/heavy-contract.mjs`、`scripts/ci/publish-heavy.mjs`
 - `tools/gates/{runner,cli}.mjs`、`tools/release-gate.mjs`、`tools/check-invariants.mjs`
 - `scripts/evidence/coverage-layered.mjs`
 - `tools/workflow.json` 的 `surfaces[].evidence`（共享登记文件例外）
@@ -45,7 +45,7 @@
 ## 执行顺序
 
 1. `tools/gates/runner.mjs` 增加 `--commands-file`：每条完成的 gate 按聚合顺序写一行 `{"name","exitCode"}`，重试只留最终一行，被跳过/未选中的 gate 不写；`tools/gates/cli.mjs` 解析并透传该选项。
-2. `scripts/ci/heavy-contract.mjs` 的 `HEAVY_COMMANDS` 从 `MODES.heavy` + `GATES` 派生（名字为 gate id），并新增 `check-unit` CLI：比对 CI 账本的 head/base/diff/porcelain 与本 job 预跑 artifact，输出 `reuse` 与单行 `reason`。
+2. `scripts/lib/heavy-contract.mjs` 的 `HEAVY_COMMANDS` 从 `MODES.heavy` + `GATES` 派生（名字为 gate id），并新增 `check-unit` CLI：比对 CI 账本的 head/base/diff/porcelain 与本 job 预跑 artifact，输出 `reuse` 与单行 `reason`。
 3. `.github/workflows/ci.yml` 的 `unit` 增加 merge-base 步骤，改跑 `npm run gates -- ci-unit --base <merge-base>`，上传 `coverage/unit.lcov`、`coverage/unit.json` 与 `.dsh-cowork/gates/*.json` 为固定名 `ci-unit-coverage`。
 4. `.github/workflows/pre-merge.yml` 的 `check` + `test:coverage` 合并为 `npm run gates -- pre-merge`。
 5. `.github/workflows/heavy.yml`：逐条命令替换为 `npm run gates -- heavy --base <base> --commands-file $RUNNER_TEMP/heavy-commands.jsonl`；按 `github.event.workflow_run.id` 用固定 SHA 的 `actions/download-artifact` 下载 CI unit 工件，校验身份后复用；缺失/不一致时本地跑 `test:coverage` 并把原因写进 `HEAVY_UNIT_COVERAGE_*`；heavy 聚合的 `layered` 在 `DSH_COVERAGE_MERGE_ONLY=1` 下只合并。

@@ -9,12 +9,12 @@ import { fileURLToPath } from 'node:url'
 
 import { findUnitLedger, reuseUnitCoverage } from '../../scripts/ci/heavy-unit-coverage.mjs'
 import { prepareRunner } from '../../scripts/ci/heavy-prepare.mjs'
-import { prepareVisualBaselines } from '../../scripts/ci/heavy-visual-baselines.mjs'
+import { prepareVisualBaselines } from '../../scripts/lib/heavy-visual-baselines.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const scripts = {
   prepare: resolve(root, 'scripts/ci/heavy-prepare.mjs'),
-  visual: resolve(root, 'scripts/ci/heavy-visual-baselines.mjs'),
+  visual: resolve(root, 'scripts/lib/heavy-visual-baselines.mjs'),
   unit: resolve(root, 'scripts/ci/heavy-unit-coverage.mjs'),
 }
 

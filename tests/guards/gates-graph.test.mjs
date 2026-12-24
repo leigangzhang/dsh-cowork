@@ -491,7 +491,7 @@ test('the machine-sensitive gates can never be reused', () => {
     assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
   }
   assert.ok(
-    GATES.find((entry) => entry.id === 'check-invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    GATES.find((entry) => entry.id === 'check-invariant-delta').inputs.includes('tools/invariant-delta.mjs'),
     'the invariant-delta channel hashes its own runner script even though it always runs',
   )
   const budget = GATES.find((entry) => entry.id === 'test-budget')
@@ -504,12 +504,12 @@ test('the machine-sensitive gates can never be reused', () => {
 })
 
 test('the V9 replay change set reruns only the channels that own those files', () => {
-  // PLAN-V0.4 §7 E6's acceptance experiment edits `scripts/ci/invariant-delta.mjs`
+  // PLAN-V0.4 §7 E6's acceptance experiment edits `tools/invariant-delta.mjs`
   // and `tests/guards/invariant-delta.test.mjs`, then records again: the heavy
   // channels must stay reusable or the second `gates record` cannot finish.
   // `check-typescript` reads `scripts/**`, `test-unit` reads `tests/**` and
   // `scripts/**`; every other reusable channel must stay outside the change set.
-  const changed = ['scripts/ci/invariant-delta.mjs', 'tests/guards/invariant-delta.test.mjs']
+  const changed = ['tools/invariant-delta.mjs', 'tests/guards/invariant-delta.test.mjs']
   const touched = GATES
     .filter((gate) => gate.reuse === 'inputs')
     .filter((gate) => gate.inputs.some((pattern) => changed.some((path) => patternMatches(pattern, path))))
@@ -519,7 +519,7 @@ test('the V9 replay change set reruns only the channels that own those files', (
     assert.ok(!touched.includes(id), `${id} must reuse across the replay; its inputs must not cover the changed files`)
   }
   assert.ok(
-    GATES.find((gate) => gate.id === 'check-invariant-delta').inputs.includes('scripts/ci/invariant-delta.mjs'),
+    GATES.find((gate) => gate.id === 'check-invariant-delta').inputs.includes('tools/invariant-delta.mjs'),
     'the replayed channel hashes its own runner script',
   )
   // A guard anywhere under tests/ also invalidates the mutation controls; the

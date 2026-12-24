@@ -263,7 +263,7 @@
         "scripts/lanes/budget.mjs",
         "tests/e2e/scenarios/live-*.mjs",
         "scripts/evidence/release-gate.mjs",
-        "scripts/ci/invariant-delta.mjs"
+        "tools/invariant-delta.mjs"
       ],
       "evidence": [
         "gates:record",

@@ -84,7 +84,7 @@ npm run invariant-delta -- --base "$base"
 
 - 例外：步骤自己的 diff 改了某条暂停通道的 runner 或断言时，在锁内单独跑这一条通道一次，结果写进 `## Testing`。E14 合并前用 `lockf -k /tmp/dsh-cowork-heavy.lock <命令>`，合并后用 `node scripts/dev/heavy-lock.mjs -- <命令>`（或直接用已加锁的 npm 脚本）。
 - PR 的 `Not run` 固定写法：`降载期（PLAN-V0.4 §6.4）：未运行 <与本改动相关的暂停集命令>；在 R1/R2 于 main 上补跑。`
-- 改 heavy 接线面（`heavy.yml`、`scripts/ci/heavy-contract.mjs`、宿主会话脚本）的步骤（E14、E5）需要一个验证窗口：用户批准后执行 `gh workflow enable Heavy -R leigangzhang/dsh-cowork` → `gh workflow run Heavy -R leigangzhang/dsh-cowork --ref <分支>` → `gh run watch <run-id> -R leigangzhang/dsh-cowork` → `gh workflow disable Heavy -R leigangzhang/dsh-cowork`。E14 合并前，窗口期间不推送其他 `agent/**` 分支；E14 合并后，先把 `HEAVY_AUTO` 设为 `false`，窗口内就不会有自动触发。
+- 改 heavy 接线面（`heavy.yml`、`scripts/lib/heavy-contract.mjs`、宿主会话脚本）的步骤（E14、E5）需要一个验证窗口：用户批准后执行 `gh workflow enable Heavy -R leigangzhang/dsh-cowork` → `gh workflow run Heavy -R leigangzhang/dsh-cowork --ref <分支>` → `gh run watch <run-id> -R leigangzhang/dsh-cowork` → `gh workflow disable Heavy -R leigangzhang/dsh-cowork`。E14 合并前，窗口期间不推送其他 `agent/**` 分支；E14 合并后，先把 `HEAVY_AUTO` 设为 `false`，窗口内就不会有自动触发。
 
 ## R1 按需 heavy（E16 合并后）
 
@@ -214,4 +214,4 @@ MERGE_POLICY_MODE	block	2026-12-05T06:57:41Z
 
 ### 接线面核对
 
-`heavy.yml`、`pre-push-checks`、`docs/testing.md` 只引用 `npm run gates -- <mode>`，命令清单由 `tools/gates/graph.mjs` 拥有；`scripts/ci/heavy-contract.mjs` 直接 `import { GATES, MODES }`；`gate-graph` 守卫的 9 个反例在 `check:self-test` 中通过。`release-gate.mjs` 消费 `release.json` 与 `tools/release-gate.mjs` 的严重度规则，不复制通道清单。
+`heavy.yml`、`pre-push-checks`、`docs/testing.md` 只引用 `npm run gates -- <mode>`，命令清单由 `tools/gates/graph.mjs` 拥有；`scripts/lib/heavy-contract.mjs` 直接 `import { GATES, MODES }`；`gate-graph` 守卫的 9 个反例在 `check:self-test` 中通过。`release-gate.mjs` 消费 `release.json` 与 `tools/release-gate.mjs` 的严重度规则，不复制通道清单。

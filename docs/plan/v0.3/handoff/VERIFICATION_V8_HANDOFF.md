@@ -14,7 +14,7 @@
 ## 开始前
 
 1. 拿到本分支后，确认提案与交接提交是当前 HEAD 的祖先；在它之上创建 `agent/verification-v8-live-budget`。
-2. 阅读 [PLAN-V0.3](../PLAN.md) 的 V8、V3（证据生命周期）、§4（契约设计）、[V8 决策记录](../../../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md)、[V5 结果](./VERIFICATION_V5_RESULT.md)、[当前不变量目录](../../../../tests/acceptance/invariants.json)、[环境登记](../../../../tests/acceptance/environments.json)、[E2E manifest](../../../../tests/e2e/manifest.json)、[live 场景](../../../../tests/e2e/scenarios/live-route-unrelated.mjs)、[lane 预算](../../../../scripts/lib/lane-timeouts.mjs)、[e2e runner](../../../../scripts/lanes/e2e.mjs)、[证据生成器](../../../../scripts/evidence/verification-report.mjs)、[证据规则](../../../../tools/invariant-evidence.mjs)、[heavy 命令表](../../../../scripts/ci/heavy-contract.mjs)、[release workflow](../../../../.github/workflows/release.yml)、[testing.md](../../../testing.md)、[KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md)（KI-36/KI-49/KI-76）。
+2. 阅读 [PLAN-V0.3](../PLAN.md) 的 V8、V3（证据生命周期）、§4（契约设计）、[V8 决策记录](../../../../.agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md)、[V5 结果](./VERIFICATION_V5_RESULT.md)、[当前不变量目录](../../../../tests/acceptance/invariants.json)、[环境登记](../../../../tests/acceptance/environments.json)、[E2E manifest](../../../../tests/e2e/manifest.json)、[live 场景](../../../../tests/e2e/scenarios/live-route-unrelated.mjs)、[lane 预算](../../../../scripts/lib/lane-timeouts.mjs)、[e2e runner](../../../../scripts/lanes/e2e.mjs)、[证据生成器](../../../../scripts/evidence/verification-report.mjs)、[证据规则](../../../../tools/invariant-evidence.mjs)、[heavy 命令表](../../../../scripts/lib/heavy-contract.mjs)、[release workflow](../../../../.github/workflows/release.yml)、[testing.md](../../../testing.md)、[KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md)（KI-36/KI-49/KI-76）。
 3. 运行 `npm run change-scope -- --base a687cda` 与 `npm run gate-artifact -- --base a687cda`，确认起始分支只多了 V6/V7/V8 的提案与交接。
 4. **先做 preflight**：确认 `dsh --version` 可用、`DEEPSEEK_API_KEY` 存在（真实 provider 与可用额度）；缺任何一个时 V8 无法产生 live 证据，按停点登记 blocked + KI，绝不把 skip 当绿。
 5. 建立基线：`npm run test:e2e:live`（记录当前通过率/延迟/失败轨迹）、`npm run test:coverage`、`npm run test:e2e`；记录 `release.json` 当前 `live: null`、`budgets: null` 与 `notRun` 两条理由。
@@ -42,7 +42,7 @@
 - `tools/invariant-rules.mjs`、`tools/invariant-checks.mjs`、`tools/invariant-catalog.mjs`、`tools/invariant-catalog-selftest.mjs`、`tools/invariant-evidence.mjs`（`live:`/`budget:` 引用、metric、target、非空 live/budgets 证据）
 - `tools/workflow.json`（live/budget surface 与 release 命令）
 - `.github/workflows/live.yml`（新增 secret-bearing workflow）、`.github/workflows/release.yml`、`.github/workflows/heavy.yml`（仅在需要接入时）
-- `scripts/ci/heavy-contract.mjs`（仅当 budget/live 命令进入 heavy）
+- `scripts/lib/heavy-contract.mjs`（仅当 budget/live 命令进入 heavy）
 - `docs/testing.md`、`docs/plan/v0.3/handoff/VERIFICATION_V8_RESULT.md`、`docs/plan/README.md`、`docs/README.md`
 - 本交接（仅修正链接）
 
