@@ -23,7 +23,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
  * @returns {{ status: number | null, output: string }} Exit status and combined output.
  */
 function runLive(overrides) {
-  const result = spawnSync('node', ['scripts/evidence/e2e.mjs', '--mode', 'live'], {
+  const result = spawnSync('node', ['scripts/lanes/e2e.mjs', '--mode', 'live'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,

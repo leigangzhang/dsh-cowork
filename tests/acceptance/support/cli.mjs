@@ -1,7 +1,7 @@
 /**
  * Shared CLI plumbing for the acceptance-evidence runners.
  *
- * `scripts/evidence/negative-controls.mjs`,
+ * `scripts/lanes/negative-controls.mjs`,
  * `tests/acceptance/reproductions/index.mjs`, and
  * `scripts/evidence/verification-report.mjs` execute child lanes, parse the same
  * `--check/--list/--json/--help` surface, and write JSON results. Keeping that

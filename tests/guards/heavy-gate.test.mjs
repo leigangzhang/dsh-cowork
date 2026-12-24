@@ -13,7 +13,7 @@ import { MODES } from '../../tools/gates/modes.mjs'
 import {
   bindStandaloneLane,
   mergeOnlyRequested,
-} from '../../scripts/evidence/coverage-layered.mjs'
+} from '../../scripts/lanes/coverage-layered.mjs'
 import {
   checkCiUnitArtifact,
   ciUnitIdentityProblems,

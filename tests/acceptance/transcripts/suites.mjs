@@ -6,7 +6,7 @@
  * registry is the only place a `transcript:<suite>#<claim>` evidence reference
  * may resolve, and it is static so `npm run check:repo-rules` can reject an invented claim
  * without starting a host. Evaluation runs on the live capture supplied by
- * `scripts/evidence/transcripts.mjs`; the snapshot only stores hashes, so a claim
+ * `scripts/lanes/transcripts.mjs`; the snapshot only stores hashes, so a claim
  * never compares a full prompt against disk.
  *
  * A claim returns `holds: true` when the capture satisfies the promise. A

@@ -58,11 +58,11 @@ const CACHE_OPTIONS = Object.freeze({
 export const SNAPSHOT_FORMAT = 1
 
 const USAGE = [
-  'usage: node scripts/evidence/mutation-cache.mjs sync <host> [--cache-dir <path>] [--remote-cache <path>]',
-  '       node scripts/evidence/mutation-cache.mjs pull [--root <path>] [--branch <name>] [--cache-dir <path>]',
-  '       node scripts/evidence/mutation-cache.mjs snapshot --out <path> [--cache-dir <path>]',
-  '       node scripts/evidence/mutation-cache.mjs verify --ledger <path> --snapshot <path> [--out <path>]',
-  '       node scripts/evidence/mutation-cache.mjs report --run-dir <path> --shards <n> [--failures-out <path>]',
+  'usage: node scripts/lanes/mutation-cache.mjs sync <host> [--cache-dir <path>] [--remote-cache <path>]',
+  '       node scripts/lanes/mutation-cache.mjs pull [--root <path>] [--branch <name>] [--cache-dir <path>]',
+  '       node scripts/lanes/mutation-cache.mjs snapshot --out <path> [--cache-dir <path>]',
+  '       node scripts/lanes/mutation-cache.mjs verify --ledger <path> --snapshot <path> [--out <path>]',
+  '       node scripts/lanes/mutation-cache.mjs report --run-dir <path> --shards <n> [--failures-out <path>]',
 ].join('\n')
 
 const SHARD_REASON_LIMIT = 300

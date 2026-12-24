@@ -9,7 +9,7 @@ import { scenarioCheckLedger } from '../e2e/support/checks.mjs'
 import { scenarioCheckLedger as browserCheckLedger } from '../browser/support/checks.mjs'
 import { FAULTS } from '../e2e/support/faults.mjs'
 import { BROWSER_FAULTS } from '../browser/faults.mjs'
-import { BUDGET_FAULTS } from '../../scripts/evidence/budget.mjs'
+import { BUDGET_FAULTS } from '../../scripts/lanes/budget.mjs'
 import { TRANSCRIPT_FAULTS } from '../acceptance/transcripts/faults.mjs'
 import { transcriptClaimCounts, transcriptClaimRegistry } from '../acceptance/transcripts/suites.mjs'
 import {

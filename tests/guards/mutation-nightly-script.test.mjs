@@ -43,7 +43,7 @@ import {
   summarizePlan,
   writeShardSummary,
 } from '../../scripts/ci/mutation-nightly.mjs'
-import { main as reportMain, renderShardStatus, shardStatuses } from '../../scripts/evidence/mutation-cache.mjs'
+import { main as reportMain, renderShardStatus, shardStatuses } from '../../scripts/lanes/mutation-cache.mjs'
 
 function tempDir(prefix = 'cowork-mutation-nightly-') {
   return mkdtempSync(join(tmpdir(), prefix))
@@ -783,7 +783,7 @@ test('runFloors and runDrift run their commands, return the exit code, and captu
 
     const drift = stubSpawn((command, args) => {
       assert.equal(command, process.execPath)
-      assert.equal(args[0], 'scripts/evidence/mutation-cache.mjs')
+      assert.equal(args[0], 'scripts/lanes/mutation-cache.mjs')
       assert.deepEqual(args.slice(1, 5), ['verify', '--ledger', join(runDir, 'merged.json'), '--snapshot'])
       return { status: 0, stdout: 'cache-check: drift 0\n', stderr: '' }
     })

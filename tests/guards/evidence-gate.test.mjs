@@ -254,7 +254,7 @@ function reusedReport({ headSha, gateId = 'e2e', reusedFrom } = {}) {
   return {
     ...structuredClone(REPORT),
     commands: [{
-      command: 'node scripts/evidence/e2e.mjs --out <tmp>/e2e.json',
+      command: 'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json',
       exitCode: 0,
       startedAt: '2026-01-01T00:00:00.000Z',
       finishedAt: '2026-01-01T00:01:00.000Z',

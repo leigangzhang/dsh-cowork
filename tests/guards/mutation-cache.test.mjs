@@ -14,13 +14,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import * as cache from '../../scripts/evidence/mutation/cache.mjs'
-import * as engine from '../../scripts/evidence/mutation/engine.mjs'
-import { collectMutants } from '../../scripts/evidence/mutation/operators.mjs'
-import { candidateTests, fileEnvironmentHash, loadMutationInputs } from '../../scripts/evidence/mutation/project.mjs'
-import * as shards from '../../scripts/evidence/mutation/shards.mjs'
-import * as cli from '../../scripts/evidence/mutation.mjs'
-import * as cacheCli from '../../scripts/evidence/mutation-cache.mjs'
+import * as cache from '../../scripts/lanes/mutation/cache.mjs'
+import * as engine from '../../scripts/lanes/mutation/engine.mjs'
+import { collectMutants } from '../../scripts/lanes/mutation/operators.mjs'
+import { candidateTests, fileEnvironmentHash, loadMutationInputs } from '../../scripts/lanes/mutation/project.mjs'
+import * as shards from '../../scripts/lanes/mutation/shards.mjs'
+import * as cli from '../../scripts/lanes/mutation.mjs'
+import * as cacheCli from '../../scripts/lanes/mutation-cache.mjs'
 
 /**
  * Guards for the mutation cache, the shard planner, and the two-machine sync.

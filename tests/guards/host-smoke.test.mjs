@@ -10,7 +10,7 @@ import {
   hostChecks,
   profilePatch,
   readyUrlFrom,
-} from '../../scripts/evidence/host-smoke.mjs'
+} from '../../scripts/lanes/host-smoke.mjs'
 import { hostEnvironment, hostLayout, startDshHost } from '../../scripts/evidence/dsh-host-session.mjs'
 
 test('readyUrlFrom extracts only the printed dsh web URL', () => {

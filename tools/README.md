@@ -6,7 +6,7 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [check-invariants.mjs](check-invariants.mjs) | Executable conventions runner: declared document checks plus project-specific gates. | `npm run check:repo-rules`, `npm run check:rules-self-test`; run by [clean-check.mjs](../scripts/evidence/clean-check.mjs) |
+| [check-invariants.mjs](check-invariants.mjs) | Executable conventions runner: declared document checks plus project-specific gates. | `npm run check:repo-rules`, `npm run check:rules-self-test`; run by [clean-check.mjs](../scripts/lanes/clean-check.mjs) |
 | [doc-gate-engine.mjs](doc-gate-engine.mjs) | Config-driven document-check engine for declared workflow checks and budgets. | imported by [check-invariants.mjs](check-invariants.mjs) and gate/evidence scripts |
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era status words. | imported by [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | imported by [check-invariants.mjs](check-invariants.mjs) |
@@ -24,7 +24,7 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [verify-invariants.mjs](verify-invariants.mjs) | Executable verification-contract check and its self-test entry. | `npm run check:repo-rules`, `npm run check:rules-self-test`; run by [clean-check.mjs](../scripts/evidence/clean-check.mjs) |
+| [verify-invariants.mjs](verify-invariants.mjs) | Executable verification-contract check and its self-test entry. | `npm run check:repo-rules`, `npm run check:rules-self-test`; run by [clean-check.mjs](../scripts/lanes/clean-check.mjs) |
 | [invariant-catalog.mjs](invariant-catalog.mjs) | Invariant, status, and record rules plus the verification-contract entry. | imported by [verify-invariants.mjs](verify-invariants.mjs) |
 | [invariant-checks.mjs](invariant-checks.mjs) | Evidence, check, and reproduction rules for the contract. | imported by [invariant-catalog.mjs](invariant-catalog.mjs) |
 | [invariant-journeys.mjs](invariant-journeys.mjs) | Environment, user-journey, and source-coverage rules. | imported by [invariant-catalog.mjs](invariant-catalog.mjs) |
@@ -56,7 +56,7 @@ Files in `tools/` that are called, imported, or read as configuration by `npm ru
 | [export-baseline.json](export-baseline.json) | Reviewed test-only export allow-list. | read by [check-invariants.mjs](check-invariants.mjs) |
 | [ui-style-baseline.json](ui-style-baseline.json) | Reviewed UI-style baseline. | read by [check-ui-style.mjs](check-ui-style.mjs) |
 | [coverage-map.json](coverage-map.json) | Source file to exclusive test-owner map. | read by coverage scripts and [coverage-gaps.mjs](coverage-gaps.mjs) |
-| [coverage-debt.json](coverage-debt.json) | Reviewed uncovered-line exception list. | read by [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) and [test-coverage.mjs](../scripts/evidence/test-coverage.mjs) |
+| [coverage-debt.json](coverage-debt.json) | Reviewed uncovered-line exception list. | read by [coverage-check.mjs](../scripts/evidence/coverage-check.mjs) and [test-coverage.mjs](../scripts/lanes/test-coverage.mjs) |
 | [coverage-browser-floors.json](coverage-browser-floors.json) | Reviewed per-file browser coverage floors. | read by [coverage-check.mjs](../scripts/evidence/coverage-check.mjs), [coverage-floors.mjs](coverage-floors.mjs), and [coverage-gaps.mjs](coverage-gaps.mjs) |
 | [coverage-browser-floor-debt.json](coverage-browser-floor-debt.json) | Browser coverage floor debt list. | read by [coverage-floors.mjs](coverage-floors.mjs) |
 | [coverage-gaps.mjs](coverage-gaps.mjs) | Coverage contract and changed-file gap report. | `npm run coverage:gaps`; imported by [check-invariants.mjs](check-invariants.mjs) and coverage/gate scripts |

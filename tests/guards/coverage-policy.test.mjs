@@ -31,7 +31,7 @@ import {
   testFilesIn,
   testModuleOf,
   unitCoverageArgs,
-} from '../../scripts/evidence/test-coverage.mjs'
+} from '../../scripts/lanes/test-coverage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')

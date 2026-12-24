@@ -5,7 +5,7 @@
 - 分支：`agent/v04-e13-e14`，从 `main` `237bd51` 创建；接在 E13 之后，同一个 PR
 - 前置：E13 已完成；R0 已合并，Heavy 当前被手动禁用；用户已批准一次 E14 Heavy 验证窗口
 
-本文件只拥有 E14 的执行边界与合并顺序；锁的文件格式和命令契约由 [scripts/dev/heavy-lock.mjs](../../../../scripts/dev/heavy-lock.mjs) 拥有，预算 lane 的既有指标由 [scripts/evidence/budget.mjs](../../../../scripts/evidence/budget.mjs) 拥有。
+本文件只拥有 E14 的执行边界与合并顺序；锁的文件格式和命令契约由 [scripts/dev/heavy-lock.mjs](../../../../scripts/dev/heavy-lock.mjs) 拥有，预算 lane 的既有指标由 [scripts/evidence/budget.mjs](../../../../scripts/lanes/budget.mjs) 拥有。
 
 ## 冻结的边界
 

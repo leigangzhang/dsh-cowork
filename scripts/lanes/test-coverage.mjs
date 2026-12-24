@@ -34,14 +34,14 @@ import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from './coverage-lcov.mjs'
-import { writeIstanbulCoverage } from './coverage-istanbul.mjs'
-import { failureTail, runScript } from './cli-support.mjs'
-import { gitState } from './git-state.mjs'
-import { filesIn } from './file-walk.mjs'
-import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from './lane-result.mjs'
+import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from '../evidence/coverage-lcov.mjs'
+import { writeIstanbulCoverage } from '../evidence/coverage-istanbul.mjs'
+import { failureTail, runScript } from '../evidence/cli-support.mjs'
+import { gitState } from '../evidence/git-state.mjs'
+import { filesIn } from '../evidence/file-walk.mjs'
+import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../evidence/lane-result.mjs'
 import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../ci/job-summary.mjs'
-import { LANE_ENV_PREFIX } from './lane-environment.mjs'
+import { LANE_ENV_PREFIX } from '../evidence/lane-environment.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -511,7 +511,7 @@ export async function runUnitCoverage({
   const meta = {
     formatVersion: 1,
     lane: 'unit',
-    command: 'node scripts/evidence/test-coverage.mjs',
+    command: 'node scripts/lanes/test-coverage.mjs',
     exitCode: 0,
     testFiles: ordered.length,
     jobs,
@@ -653,7 +653,7 @@ async function collectUnitRun(jobs, values) {
 }
 
 async function runCoverageResult(values) {
-  const { runCoverageCheck } = await import('./coverage-check.mjs')
+  const { runCoverageCheck } = await import('../evidence/coverage-check.mjs')
   return runCoverageCheck({
     cwd: REPO_ROOT,
     updateDebt: values['update-debt'],

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as baseline from '../../scripts/ci/publish-mutation-baseline.mjs'
-import * as cache from '../../scripts/evidence/mutation/cache.mjs'
+import * as cache from '../../scripts/lanes/mutation/cache.mjs'
 
 /**
  * Guards for the orphan-branch publisher.

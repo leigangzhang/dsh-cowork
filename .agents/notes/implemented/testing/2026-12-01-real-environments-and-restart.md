@@ -34,7 +34,7 @@ V2 只改验证环境与宿主 harness，不改产品行为，也不实现 V3 �
 
 ### 4. 场景环境声明与 runner 前置校验
 
-[tests/e2e/manifest.json](../../../../tests/e2e/manifest.json) 每个场景声明 `env`；[scripts/evidence/e2e.mjs](../../../../scripts/evidence/e2e.mjs) 在启动宿主前解析环境与 fixture 工厂，未登记 `env`、无法解析的 fixture 锚点、缺少 `env` 都以可定位信息失败。fixture 由 `env` 选择，场景代码不能自行切换环境。keyless 场景除 `review-merge`（显式 `e2e-work`）外都在 `default` 运行，`topic-bash` 声明 `default`，live 场景声明 `live`。
+[tests/e2e/manifest.json](../../../../tests/e2e/manifest.json) 每个场景声明 `env`；[scripts/evidence/e2e.mjs](../../../../scripts/lanes/e2e.mjs) 在启动宿主前解析环境与 fixture 工厂，未登记 `env`、无法解析的 fixture 锚点、缺少 `env` 都以可定位信息失败。fixture 由 `env` 选择，场景代码不能自行切换环境。keyless 场景除 `review-merge`（显式 `e2e-work`）外都在 `default` 运行，`topic-bash` 声明 `default`，live 场景声明 `live`。
 
 [tools/e2e-coverage.mjs](../../../../tools/e2e-coverage.mjs) 校验 manifest 的 `env` 与登记表一致；[tools/check-invariants.mjs](../../../../tools/check-invariants.mjs) 读取登记表并接入该规则，`npm run check:self-test` 增加未登记与缺失 `env` 的反例。
 

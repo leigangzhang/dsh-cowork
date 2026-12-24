@@ -10,7 +10,7 @@
  *   copies the tree, injects the documented mutation, and fails when the
  *   check's own evidence test stays green. The meta-test is the command, so a
  *   broken mutation makes it non-zero.
- * - `fault`: `scripts/evidence/e2e.mjs --fault <id>` injects the registered
+ * - `fault`: `scripts/lanes/e2e.mjs --fault <id>` injects the registered
  *   boundary fault; the lane exits non-zero and prints an `EXPECTED-FAILURE`
  *   line naming the check. The marker is required, because a control that
  *   failed at a different check proves nothing about this one.
@@ -22,7 +22,7 @@
  * one process, so its lane file carries the whole set.
  *
  * Usage:
- *   node scripts/evidence/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]
+ *   node scripts/lanes/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]
  */
 
 import { readFileSync } from 'node:fs'
@@ -30,7 +30,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { BUDGET_FAULTS } from './budget.mjs'
-import { commandRecord, hashInputs, resolveRunId, writeLaneResult } from './lane-result.mjs'
+import { commandRecord, hashInputs, resolveRunId, writeLaneResult } from '../evidence/lane-result.mjs'
 import { FAULTS } from '../../tests/e2e/support/faults.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
@@ -161,7 +161,7 @@ function e2eFaultControl(row) {
   const fault = FAULTS.get(faultId)
   if (fault === undefined) throw new Error(`${checkId}: fault ${faultId} is not registered`)
   const expectedFailure = row.check.negativeControl.expectedFailure
-  const { exitCode, output } = run('node', ['scripts/evidence/e2e.mjs', '--fault', faultId])
+  const { exitCode, output } = run('node', ['scripts/lanes/e2e.mjs', '--fault', faultId])
   const marker = `EXPECTED-FAILURE ${fault.scenario}:`
   const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
   const matched = faultMatched(exitCode, markerLine, expectedFailure)
@@ -192,7 +192,7 @@ function browserFaultControl(row) {
   const fault = BROWSER_FAULTS.get(faultId)
   if (fault === undefined) throw new Error(`${checkId}: browser fault ${faultId} is not registered`)
   const expectedFailure = row.check.negativeControl.expectedFailure
-  const { exitCode, output } = run('node', ['scripts/evidence/browser-panel.mjs', '--fault', faultId], { timeoutMs: 900_000 })
+  const { exitCode, output } = run('node', ['scripts/lanes/browser-panel.mjs', '--fault', faultId], { timeoutMs: 900_000 })
   const marker = `EXPECTED-FAILURE ${fault.scenario}:`
   const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
   const matched = faultMatched(exitCode, markerLine, expectedFailure)
@@ -223,7 +223,7 @@ function transcriptFaultControl(row) {
   const fault = TRANSCRIPT_FAULTS.get(faultId)
   if (fault === undefined) throw new Error(`${checkId}: transcript fault ${faultId} is not registered`)
   const expectedFailure = row.check.negativeControl.expectedFailure
-  const { exitCode, output } = run('node', ['scripts/evidence/transcripts.mjs', '--fault', faultId])
+  const { exitCode, output } = run('node', ['scripts/lanes/transcripts.mjs', '--fault', faultId])
   const marker = `EXPECTED-FAILURE ${fault.suite}#${fault.claim}:`
   const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
   const matched = faultMatched(exitCode, markerLine, expectedFailure)
@@ -250,9 +250,9 @@ function budgetFixtureControl(row) {
   const checkId = row.check.id
   const faultId = row.check.negativeControl.fault
   const fault = BUDGET_FAULTS.get(faultId)
-  if (fault === undefined) throw new Error(`${checkId}: budget fault ${faultId} is not registered in scripts/evidence/budget.mjs`)
+  if (fault === undefined) throw new Error(`${checkId}: budget fault ${faultId} is not registered in scripts/lanes/budget.mjs`)
   const expectedFailure = row.check.negativeControl.expectedFailure
-  const { exitCode, output } = run('node', ['scripts/evidence/budget.mjs', '--fault', faultId], { timeoutMs: 900_000 })
+  const { exitCode, output } = run('node', ['scripts/lanes/budget.mjs', '--fault', faultId], { timeoutMs: 900_000 })
   const marker = `EXPECTED-FAILURE ${fault.metric}:`
   const markerLine = output.split('\n').find((line) => line.startsWith(marker)) ?? ''
   const matched = faultMatched(exitCode, markerLine, expectedFailure)
@@ -407,7 +407,7 @@ function listControls(rows) {
 function main() {
   const values = parseNegativeArgs()
   if (values.help) {
-    console.log('usage: node scripts/evidence/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]')
+    console.log('usage: node scripts/lanes/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]')
     return
   }
   const shard = parseShard(values.shard)

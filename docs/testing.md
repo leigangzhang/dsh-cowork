@@ -61,7 +61,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `release-build`, `evidence-compose` | After review on final HEAD |
 | `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [graph.mjs](../tools/gates/graph.mjs) owns the list | Nightly on `main` |
 
-`npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/evidence/test-coverage.mjs), so a moved test cannot be skipped.
+`npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/lanes/test-coverage.mjs), so a moved test cannot be skipped.
 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 

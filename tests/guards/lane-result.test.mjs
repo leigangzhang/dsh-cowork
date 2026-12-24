@@ -221,12 +221,12 @@ test('the shape checker rejects every malformed field', () => {
 test('the self command line is repo-relative and collapses temporary paths', () => {
   const record = commandRecord({
     cwd: repoRoot,
-    argv: [process.execPath, join(repoRoot, 'scripts/evidence/e2e.mjs'), '--out', join(tmpdir(), 'cowork-run', 'run.json')],
+    argv: [process.execPath, join(repoRoot, 'scripts/lanes/e2e.mjs'), '--out', join(tmpdir(), 'cowork-run', 'run.json')],
     envPrefix: ['DSH_BROWSER_STRICT=1'],
     startedAt: '2026-01-01T00:00:00.000Z',
     finishedAt: '2026-01-01T00:00:01.000Z',
   })
-  assert.equal(record.command, 'DSH_BROWSER_STRICT=1 node scripts/evidence/e2e.mjs --out <tmp>/cowork-run/run.json')
+  assert.equal(record.command, 'DSH_BROWSER_STRICT=1 node scripts/lanes/e2e.mjs --out <tmp>/cowork-run/run.json')
   assert.equal(record.exitCode, 0)
 })
 

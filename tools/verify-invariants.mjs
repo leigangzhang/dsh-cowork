@@ -17,7 +17,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { invariantCatalogProblems } from './invariant-catalog.mjs'
-import { BUDGET_FAULTS } from '../scripts/evidence/budget.mjs'
+import { BUDGET_FAULTS } from '../scripts/lanes/budget.mjs'
 import { invariantSelfTestCases, invariantSelfTestFailures } from './invariant-catalog-selftest.mjs'
 import { reconDispositionProblems, reconSelfTestCases, reconSelfTestFailures } from './recon-guard.mjs'
 import {

@@ -61,7 +61,7 @@ function hostFixture() {
 
 /** Run the host-smoke entry point with only the host variables this test sets. */
 function runHostSmoke(env) {
-  return spawnSync(process.execPath, ['scripts/evidence/host-smoke.mjs'], {
+  return spawnSync(process.execPath, ['scripts/lanes/host-smoke.mjs'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,
@@ -156,7 +156,7 @@ test('a lane result records the host block when the channel ran on a host', () =
       gateId: 'host-smoke-floor',
       runId: 'run-host-matrix',
       identity: { headSha: 'a'.repeat(40), artifactSha256: 'b'.repeat(64), diffSha256: 'c'.repeat(64) },
-      command: { command: 'node scripts/evidence/host-smoke.mjs', exitCode: 0, startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:00:00.000Z' },
+      command: { command: 'node scripts/lanes/host-smoke.mjs', exitCode: 0, startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:00:00.000Z' },
       results: { checks: [] },
       host,
     })
@@ -405,7 +405,7 @@ async function runFloorScenario(fixture, {
       gateId: 'host-smoke',
       runId,
       identity: { headSha: fixture.headSha, diffSha256: 'c'.repeat(64), artifactSha256: null },
-      command: { command: 'node scripts/evidence/host-smoke.mjs', exitCode: 0, startedAt: time, finishedAt: time },
+      command: { command: 'node scripts/lanes/host-smoke.mjs', exitCode: 0, startedAt: time, finishedAt: time },
       results: { marker: 'latest' },
       host: { role: 'latest', version: latestLaneVersion, binarySha256: 'b'.repeat(64) },
     })

@@ -186,7 +186,7 @@ jobs:
       # The pre-run cache index that the post-run drift check compares against.
       - name: Prepare cache snapshot
         id: snapshot
-        run: node scripts/evidence/mutation-cache.mjs snapshot --out "${{ steps.paths.outputs.run_dir }}/snapshot.json"
+        run: node scripts/lanes/mutation-cache.mjs snapshot --out "${{ steps.paths.outputs.run_dir }}/snapshot.json"
 
       # Uses the previous merged ledger's per-file durations when present; a
       # first night weights by mutant count.
@@ -482,7 +482,7 @@ jobs:
       # into the job summary, and missing reasons also feed the failure marker.
       - name: Prepare shard status
         id: report
-        run: node scripts/evidence/mutation-cache.mjs report --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS" --brief
+        run: node scripts/lanes/mutation-cache.mjs report --run-dir "${{ steps.paths.outputs.run_dir }}" --shards "$SHARDS" --brief
 
       # `merge` refuses a missing, duplicated, or partial piece and enforces the
       # per-file floors — the judgment the old `mutation-full` aggregate gate

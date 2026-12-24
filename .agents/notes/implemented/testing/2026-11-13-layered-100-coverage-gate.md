@@ -19,7 +19,7 @@ Class: testing
 
 **1. 行映射用 line-preserving 加载。** [tests/support/ts-hook.mjs](../../../../tests/support/ts-hook.mjs) 用 `stripTypeScriptTypes` 的 strip 模式加载 `.ts`，行号与列号保持原样；需要完整 transform 的语法回退到 transform + inline source map。`tests/guards/coverage-policy.test.mjs` 要求每个 `src` TypeScript 文件可 strip，并用真实 loader 的 fixture 证明“执行行算绿、未执行行必须红”；同一个 fixture 经过 transform-only hook 会误报未执行行，作为负向控制。
 
-**2. 逐文件确定性收集。** [scripts/evidence/test-coverage.mjs](../../../../scripts/evidence/test-coverage.mjs) 对每个 `*.test.mjs` 单独启动进程，写独立 LCOV，再按 `DA` 行并集合并（[coverage-lcov.mjs](../../../../scripts/evidence/coverage-lcov.mjs)）。任一测试文件非零退出或未写报告即失败；子进程环境不继承父测试上下文和 `NODE_V8_COVERAGE`。合并结果与进程顺序、调度无关：两次收集的 covered/uncovered 行集合逐文件相同。
+**2. 逐文件确定性收集。** [scripts/evidence/test-coverage.mjs](../../../../scripts/lanes/test-coverage.mjs) 对每个 `*.test.mjs` 单独启动进程，写独立 LCOV，再按 `DA` 行并集合并（[coverage-lcov.mjs](../../../../scripts/evidence/coverage-lcov.mjs)）。任一测试文件非零退出或未写报告即失败；子进程环境不继承父测试上下文和 `NODE_V8_COVERAGE`。合并结果与进程顺序、调度无关：两次收集的 covered/uncovered 行集合逐文件相同。
 
 **3. 显式 owner map。** [tools/coverage-map.json](../../../../tools/coverage-map.json) 给每个源文件恰好一个 lane：`unit`、`browser` 或 `dev`。当前 73 个文件分为 unit 61、browser 6、dev 6。`dev` 只允许 `src/dev/m12-e2e*`，每条必须带 `reason` 和 `exitWhen`；browser 是 5 个 TSX 加 `client/contracts.ts`；其余归 unit（`panel-probe.ts` 与 `index.ts` 也在内）。未映射、重复、未知 lane、越界 `dev` 都是红。
 
@@ -27,7 +27,7 @@ Class: testing
 
 **5. line 门禁加只减不增的基线。** [tools/coverage-debt.json](../../../../tools/coverage-debt.json) 记录每个未到 100 的 unit 模块的未覆盖行**集合**、行/分支/函数计数。门禁在三种情况下红：实际未覆盖行不在基线里、基线里的行已覆盖导致条目过期、或缺基线条目。只比较行数会漏掉“一行新增覆盖、另一行回退”的同数替换，所以基线存行号。`--update-debt` 在新增未覆盖行时拒绝写入，除非显式 `--accept-regression`；unit sidecar 记录 HEAD 与 porcelain，`coverage:check` 拒绝与当前工作树不一致的旧报告。当前基线为 60 个模块、1,055 行未覆盖（unit-owned line 95.68%），24 个模块已在 100；逐个模块清空是后续 ratchet 的目标。branch/function 计数只记录不阻断：V8 会随执行路径枚举不同的函数/区间，两次全量运行实测 branch 66.87% vs 67.02%、function 83.82% vs 83.86%，而 covered 行集合相同。
 
-**6. 两层门禁与同一 artifact。** `test:coverage` 是每次 `src/**` 变更的阻塞门禁。[scripts/evidence/coverage-layered.mjs](../../../../scripts/evidence/coverage-layered.mjs) 的 `test:coverage:layered -- --base <ref>` 再跑浏览器 lane，把同一个 gate artifact（HEAD、base、二进制 diff SHA-256、porcelain）写进两份 sidecar，缺失 lane、身份不一致、浏览器报告不完整或 browser LCOV 缺文件都失败；报告写 `coverage/layered.json`。浏览器 lane 在 layered 命令里强制 strict，缺 `dsh`/Chromium 不能被当成通过。
+**6. 两层门禁与同一 artifact。** `test:coverage` 是每次 `src/**` 变更的阻塞门禁。[scripts/evidence/coverage-layered.mjs](../../../../scripts/lanes/coverage-layered.mjs) 的 `test:coverage:layered -- --base <ref>` 再跑浏览器 lane，把同一个 gate artifact（HEAD、base、二进制 diff SHA-256、porcelain）写进两份 sidecar，缺失 lane、身份不一致、浏览器报告不完整或 browser LCOV 缺文件都失败；报告写 `coverage/layered.json`。浏览器 lane 在 layered 命令里强制 strict，缺 `dsh`/Chromium 不能被当成通过。
 
 **7. 浏览器覆盖归 browser lane。** `test:browser` 现在除 `coverage/client.json` 外还写 `coverage/browser.lcov`，并记录 `gateArtifact`。`src/client/notice.tsx` 因 KI-40 以 blocked 状态存在并跳过；其余 TSX 与 `client/contracts.ts` 必须出现在报告里。per-file line/function 门槛等有 reviewed 的 `tools/coverage-browser-floors.json` 才生效，且该文件必须覆盖每个 non-blocked 的 browser-owned 文件；当前没有该文件，浏览器百分比仍是 observational。
 

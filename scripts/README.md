@@ -56,42 +56,42 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [evidence/browser-evidence.mjs](evidence/browser-evidence.mjs) | Bounded, sanitized evidence for the browser panel lane. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) |
-| [evidence/browser-panel.mjs](evidence/browser-panel.mjs) | Real DSH browser panel lane. | `npm run test:browser` |
-| [evidence/budget.mjs](evidence/budget.mjs) | Budget lane for non-functional targets. | `npm run test:budget` |
-| [evidence/clean-check.mjs](evidence/clean-check.mjs) | Runs executable conventions in a tree without local runtime data. | `npm run dev:clean-check` |
+| [evidence/browser-evidence.mjs](evidence/browser-evidence.mjs) | Bounded, sanitized evidence for the browser panel lane. | imported by [browser-panel.mjs](lanes/browser-panel.mjs) |
+| [lanes/browser-panel.mjs](lanes/browser-panel.mjs) | Real DSH browser panel lane. | `npm run test:browser` |
+| [lanes/budget.mjs](lanes/budget.mjs) | Budget lane for non-functional targets. | `npm run test:budget` |
+| [lanes/clean-check.mjs](lanes/clean-check.mjs) | Runs executable conventions in a tree without local runtime data. | `npm run dev:clean-check` |
 | [evidence/cli-support.mjs](evidence/cli-support.mjs) | Shared CLI plumbing for evidence scripts. | imported by coverage, evidence-compose, and coverage contract scripts |
-| [evidence/client-coverage.mjs](evidence/client-coverage.mjs) | Maps Chromium coverage of the client bundle to client sources. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) and [coverage-check.mjs](evidence/coverage-check.mjs) |
+| [evidence/client-coverage.mjs](evidence/client-coverage.mjs) | Maps Chromium coverage of the client bundle to client sources. | imported by [browser-panel.mjs](lanes/browser-panel.mjs) and [coverage-check.mjs](evidence/coverage-check.mjs) |
 | [evidence/coverage-check.mjs](evidence/coverage-check.mjs) | Per-file coverage gate for the layered policy. | `npm run evidence:coverage-check`; imported by layered and merged coverage scripts |
-| [evidence/coverage-istanbul.mjs](evidence/coverage-istanbul.mjs) | Converts merged LCOV into Istanbul `coverage-final.json`. | imported by [test-coverage.mjs](evidence/test-coverage.mjs) |
-| [evidence/coverage-layered.mjs](evidence/coverage-layered.mjs) | Runs both coverage lanes against one artifact identity. | `npm run coverage:layered` |
+| [evidence/coverage-istanbul.mjs](evidence/coverage-istanbul.mjs) | Converts merged LCOV into Istanbul `coverage-final.json`. | imported by [test-coverage.mjs](lanes/test-coverage.mjs) |
+| [lanes/coverage-layered.mjs](lanes/coverage-layered.mjs) | Runs both coverage lanes against one artifact identity. | `npm run coverage:layered` |
 | [evidence/coverage-lcov.mjs](evidence/coverage-lcov.mjs) | Parses LCOV records shared by coverage gates. | imported by coverage and mutation scripts |
 | [evidence/coverage-merge.mjs](evidence/coverage-merge.mjs) | Merges the two coverage lanes from existing reports. | `npm run evidence:coverage-merge` |
 | [evidence/coverage-owners.mjs](evidence/coverage-owners.mjs) | Coverage ownership policy: which lane owns which source file. | imported by [coverage-check.mjs](evidence/coverage-check.mjs) and [coverage-gaps.mjs](../tools/coverage-gaps.mjs) |
 | [evidence/dsh-host-session.mjs](evidence/dsh-host-session.mjs) | Shared temporary DSH host lifecycle. | imported by browser, E2E, host-smoke, transcript, UI capture |
-| [evidence/e2e.mjs](evidence/e2e.mjs) | Versioned E2E lane with keyless, live, and bash modes. | `npm run test:e2e`, `test:e2e:live`, `test:e2e:bash` |
+| [lanes/e2e.mjs](lanes/e2e.mjs) | Versioned E2E lane with keyless, live, and bash modes. | `npm run test:e2e`, `test:e2e:live`, `test:e2e:bash` |
 | [evidence/evidence-compose.mjs](evidence/evidence-compose.mjs) | Composes release evidence from one run's lane results. | `npm run evidence:compose` |
 | [evidence/evidence-sanitize.mjs](evidence/evidence-sanitize.mjs) | Replaces credential-shaped substrings with a stable marker. | imported by evidence lanes |
 | [evidence/file-walk.mjs](evidence/file-walk.mjs) | Recursive file walker for evidence scripts. | imported by coverage owners, lane results, coverage lanes |
 | [evidence/git-state.mjs](evidence/git-state.mjs) | Working-tree identity shared by coverage lanes and their checker. | imported by coverage, evidence, and verification scripts |
-| [evidence/host-smoke.mjs](evidence/host-smoke.mjs) | Built-artifact host smoke in a temporary profile. | `npm run test:host-smoke` |
+| [lanes/host-smoke.mjs](lanes/host-smoke.mjs) | Built-artifact host smoke in a temporary profile. | `npm run test:host-smoke` |
 | [evidence/lane-result.mjs](evidence/lane-result.mjs) | Machine-readable lane result record for one run. | imported by evidence scripts and gate tooling |
-| [evidence/mutation.mjs](evidence/mutation.mjs) | Mutation-testing CLI. | `npm run test:mutation` |
-| [evidence/mutation-cache.mjs](evidence/mutation-cache.mjs) | Mutation cache, snapshot, and shard status command. | `npm run evidence:mutation-cache`; `mutation-nightly.yml` jobs `plan` and `collect` |
-| [evidence/mutation/baseline.mjs](evidence/mutation/baseline.mjs) | Per-file mutation score floors, equivalent registrations, and exceptions. | imported by mutation engine, CLI, self-test, and [check-invariants.mjs](../tools/check-invariants.mjs) |
-| [evidence/mutation/cache.mjs](evidence/mutation/cache.mjs) | Shared mutation cache and cold-run journal. | imported by mutation publisher, cache, engine, project, shards |
-| [evidence/mutation/engine.mjs](evidence/mutation/engine.mjs) | Generates mutants, selects tests, and classifies every mutant. | imported by [mutation.mjs](evidence/mutation.mjs) |
-| [evidence/mutation/operator-names.mjs](evidence/mutation/operator-names.mjs) | The operator names in table order. | imported by baseline, operators, and project scripts |
-| [evidence/mutation/operators.mjs](evidence/mutation/operators.mjs) | AST mutation operators. | imported by engine and project scripts |
-| [evidence/mutation/project.mjs](evidence/mutation/project.mjs) | Repository mechanics: discovery, isolated copy, changed lines, test baseline. | imported by [engine.mjs](evidence/mutation/engine.mjs) |
-| [evidence/mutation/self-test.mjs](evidence/mutation/self-test.mjs) | Negative controls for the mutation gate. | imported by [check-invariants.mjs](../tools/check-invariants.mjs) |
-| [evidence/mutation/shards.mjs](evidence/mutation/shards.mjs) | Shard planning and merging for mutation runs. | imported by mutation CLI, engine, self-test, and check-invariants |
-| [evidence/negative-controls.mjs](evidence/negative-controls.mjs) | Negative-control runner. | `npm run test:negative-controls` |
+| [lanes/mutation.mjs](lanes/mutation.mjs) | Mutation-testing CLI. | `npm run test:mutation` |
+| [lanes/mutation-cache.mjs](lanes/mutation-cache.mjs) | Mutation cache, snapshot, and shard status command. | `npm run evidence:mutation-cache`; `mutation-nightly.yml` jobs `plan` and `collect` |
+| [lanes/mutation/baseline.mjs](lanes/mutation/baseline.mjs) | Per-file mutation score floors, equivalent registrations, and exceptions. | imported by mutation engine, CLI, self-test, and [check-invariants.mjs](../tools/check-invariants.mjs) |
+| [lanes/mutation/cache.mjs](lanes/mutation/cache.mjs) | Shared mutation cache and cold-run journal. | imported by mutation publisher, cache, engine, project, shards |
+| [lanes/mutation/engine.mjs](lanes/mutation/engine.mjs) | Generates mutants, selects tests, and classifies every mutant. | imported by [mutation.mjs](lanes/mutation.mjs) |
+| [lanes/mutation/operator-names.mjs](lanes/mutation/operator-names.mjs) | The operator names in table order. | imported by baseline, operators, and project scripts |
+| [lanes/mutation/operators.mjs](lanes/mutation/operators.mjs) | AST mutation operators. | imported by engine and project scripts |
+| [lanes/mutation/project.mjs](lanes/mutation/project.mjs) | Repository mechanics: discovery, isolated copy, changed lines, test baseline. | imported by [engine.mjs](lanes/mutation/engine.mjs) |
+| [lanes/mutation/self-test.mjs](lanes/mutation/self-test.mjs) | Negative controls for the mutation gate. | imported by [check-invariants.mjs](../tools/check-invariants.mjs) |
+| [lanes/mutation/shards.mjs](lanes/mutation/shards.mjs) | Shard planning and merging for mutation runs. | imported by mutation CLI, engine, self-test, and check-invariants |
+| [lanes/negative-controls.mjs](lanes/negative-controls.mjs) | Negative-control runner. | `npm run test:negative-controls` |
 | [evidence/release-gate.mjs](evidence/release-gate.mjs) | Proves recorded release evidence allows a release. | `npm run release:verify` |
-| [evidence/test-coverage.mjs](evidence/test-coverage.mjs) | Unit coverage lane; isolates [lane-environment.mjs](evidence/lane-environment.mjs). | `npm run test:unit` |
-| [evidence/transcripts.mjs](evidence/transcripts.mjs) | Transcript lane capturing preset prompts and mounted tools. | `npm run check:transcripts`, `evidence:transcripts-record` |
-| [evidence/ui-capture-support.mjs](evidence/ui-capture-support.mjs) | Shared plumbing for the two browser evidence lanes. | imported by [browser-panel.mjs](evidence/browser-panel.mjs) and [ui-capture.mjs](evidence/ui-capture.mjs) |
-| [evidence/ui-capture.mjs](evidence/ui-capture.mjs) | Replayable UI screenshot matrix. | `npm run evidence:ui-capture` |
+| [lanes/test-coverage.mjs](lanes/test-coverage.mjs) | Unit coverage lane; isolates [lane-environment.mjs](evidence/lane-environment.mjs). | `npm run test:unit` |
+| [lanes/transcripts.mjs](lanes/transcripts.mjs) | Transcript lane capturing preset prompts and mounted tools. | `npm run check:transcripts`, `evidence:transcripts-record` |
+| [evidence/ui-capture-support.mjs](evidence/ui-capture-support.mjs) | Shared plumbing for the two browser evidence lanes. | imported by [browser-panel.mjs](lanes/browser-panel.mjs) and [ui-capture.mjs](lanes/ui-capture.mjs) |
+| [lanes/ui-capture.mjs](lanes/ui-capture.mjs) | Replayable UI screenshot matrix. | `npm run evidence:ui-capture` |
 | [evidence/verification-report.mjs](evidence/verification-report.mjs) | Generates and verifies the release evidence report. | `npm run evidence:verify` |
 
 ## Orchestration

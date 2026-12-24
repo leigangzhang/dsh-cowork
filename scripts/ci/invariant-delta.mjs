@@ -85,7 +85,7 @@ const LANE_OWNER = {
   live: (scenario) => `tests/e2e/scenarios/${scenario}.mjs`,
   browser: (scenario, modules) => modules.browser?.get(scenario) ?? null,
   transcript: () => 'tests/acceptance/transcripts/suites.mjs',
-  budget: () => 'scripts/evidence/budget.mjs',
+  budget: () => 'scripts/lanes/budget.mjs',
 }
 
 /** The module that owns one lane-qualified reference, or null when unknown. */

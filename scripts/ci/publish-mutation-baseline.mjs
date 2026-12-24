@@ -30,7 +30,7 @@ import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { cliSinks } from '../cli-entry.mjs'
-import { mutationCacheDir, unionCopy } from '../evidence/mutation/cache.mjs'
+import { mutationCacheDir, unionCopy } from '../lanes/mutation/cache.mjs'
 
 /** The orphan branch this script is the only writer of. */
 export const BASELINE_BRANCH = 'baseline/mutation'

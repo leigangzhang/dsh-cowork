@@ -27,11 +27,11 @@
  * hash still catches a version change the text deliberately masks.
  *
  * Usage:
- *   node scripts/evidence/transcripts.mjs --check
- *   node scripts/evidence/transcripts.mjs --record --decision <path> --reason <text>
- *   node scripts/evidence/transcripts.mjs --json <path> [--fault <id>]
- *   node scripts/evidence/transcripts.mjs --fault <id>
- *   node scripts/evidence/transcripts.mjs --list
+ *   node scripts/lanes/transcripts.mjs --check
+ *   node scripts/lanes/transcripts.mjs --record --decision <path> --reason <text>
+ *   node scripts/lanes/transcripts.mjs --json <path> [--fault <id>]
+ *   node scripts/lanes/transcripts.mjs --fault <id>
+ *   node scripts/lanes/transcripts.mjs --list
  */
 
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -60,8 +60,8 @@ import {
   transcriptTextProblems,
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
-import { installSignalCleanup, startDshHost } from './dsh-host-session.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from './lane-result.mjs'
+import { installSignalCleanup, startDshHost } from '../evidence/dsh-host-session.mjs'
+import { commandRecord, hashInputs, writeLaneResult } from '../evidence/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -412,7 +412,7 @@ async function jsonMode(values) {
 function jsonReport(values, capture, claims) {
   return {
     formatVersion: 1,
-    command: values.fault === undefined ? 'npm run check:transcripts' : `node scripts/evidence/transcripts.mjs --fault ${values.fault}`,
+    command: values.fault === undefined ? 'npm run check:transcripts' : `node scripts/lanes/transcripts.mjs --fault ${values.fault}`,
     generatedAt: new Date().toISOString(),
     dshVersion: capture.dshVersion,
     pluginVersion: capture.pluginVersion,
@@ -482,7 +482,7 @@ function listMode() {
 
 /** Print usage. */
 function usage() {
-  console.log('usage: node scripts/evidence/transcripts.mjs --check | --record --decision <path> --reason <text> | --json <path> [--fault <id>] | --fault <id> | --list')
+  console.log('usage: node scripts/lanes/transcripts.mjs --check | --record --decision <path> --reason <text> | --json <path> [--fault <id>] | --fault <id> | --list')
 }
 
 /**

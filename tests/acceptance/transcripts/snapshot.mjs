@@ -189,7 +189,7 @@ export function renderTranscriptText(presetId, preset) {
   return [
     TEXT_HEADER,
     `# preset: ${presetId}`,
-    `${TEXT_GENERATED_BY} (node scripts/evidence/transcripts.mjs --record --decision <path> --reason <text>)`,
+    `${TEXT_GENERATED_BY} (node scripts/lanes/transcripts.mjs --record --decision <path> --reason <text>)`,
     `# normalized: ${TEXT_MARKERS.join(' ')}`,
     '# order: role, system, then tools sorted by name; schemas are canonical JSON with sorted object keys',
     '',

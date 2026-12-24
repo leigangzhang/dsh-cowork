@@ -23,8 +23,8 @@
   // report the real entry files as unreachable. They are support entry points:
   // development tooling, not production roots.
   "supportEntry": [
-    "scripts/evidence/browser-panel.mjs",
-    "scripts/evidence/e2e.mjs",
+    "scripts/lanes/browser-panel.mjs",
+    "scripts/lanes/e2e.mjs",
     "tests/acceptance/reproductions/index.mjs"
   ],
   // apply.ts:56 computes a repo-relative path with new URL(..., import.meta.url);

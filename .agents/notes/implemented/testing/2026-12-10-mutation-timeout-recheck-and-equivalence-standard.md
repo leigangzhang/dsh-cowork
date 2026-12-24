@@ -17,9 +17,9 @@ Class: testing
 
 ## Decision
 
-- **timeout 自动复核。** 首轮结束后，`recheckTimeouts`（[engine.mjs](../../../../scripts/evidence/mutation/engine.mjs)）用至多 2 个 worker、`recheckTimeoutMs = max(60s, 首轮超时 × 2)` 重跑每个 timeout，状态以重跑结果为准；账本行带 `recheckedFrom: "timeout"`，`summary.rechecked` 记重跑数。`--no-recheck` 关闭复核，这样的账本不能定下限。
+- **timeout 自动复核。** 首轮结束后，`recheckTimeouts`（[engine.mjs](../../../../scripts/lanes/mutation/engine.mjs)）用至多 2 个 worker、`recheckTimeoutMs = max(60s, 首轮超时 × 2)` 重跑每个 timeout，状态以重跑结果为准；账本行带 `recheckedFrom: "timeout"`，`summary.rechecked` 记重跑数。`--no-recheck` 关闭复核，这样的账本不能定下限。
 - **一个公式。** 账本分数、两个门禁和下限都用 `(killed + timeout) / (mutants − equivalent)`；复核后剩下的 timeout 视为测试能发现的挂起。
-- **下限由账本命令生成。** `npm run test:mutation -- --floors-from <账本> [--write]`（`floorsFromLedger`，[baseline.mjs](../../../../scripts/evidence/mutation/baseline.mjs)）只上调或新增下限；账本值更低时保留原下限并打印 `KEEP`；拒绝按改动账本与未复核账本。`--concurrency <n>` 取代 `/tmp` 下的并发旁路。
+- **下限由账本命令生成。** `npm run test:mutation -- --floors-from <账本> [--write]`（`floorsFromLedger`，[baseline.mjs](../../../../scripts/lanes/mutation/baseline.mjs)）只上调或新增下限；账本值更低时保留原下限并打印 `KEEP`；拒绝按改动账本与未复核账本。`--concurrency <n>` 取代 `/tmp` 下的并发旁路。
 - **棘轮进入按改动门禁。** `mutation` 门禁（`pr`、`record`）读取 `git show <base>:tools/mutation-baseline.json`，执行 `ratchetProblems`：无例外的下调、删除仍存在文件的下限、以及 base 里没有的 `unclassified` 等价登记都会变红。
 - **等价登记带类别。** `category` ∈ `semantic-identity`、`redundant-guard`、`unreachable-branch`、`unclassified`；`unclassified` 只给本决定之前入库的 155 条，新登记必须选前三类之一。崩溃或竞态才有差别、依赖平台、夹具难构造、只影响错误文案，这些都不构成等价（[tests/mutation.md](../../../../tests/mutation.md)）。
 - **`killGroup` 容忍 `EPERM`。** 和 `ESRCH` 一样视为进程组已无法再发信号，该变异仍记为 timeout；其他 errno 照旧抛出。

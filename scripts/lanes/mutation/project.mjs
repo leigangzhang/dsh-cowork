@@ -2,7 +2,7 @@
  * Repository mechanics for the mutation runner: file discovery, the isolated
  * copy, git changed lines, and the per-test baseline coverage selection.
  *
- * The copy-tree rule is the one `scripts/evidence/negative-controls.mjs` uses:
+ * The copy-tree rule is the one `scripts/lanes/negative-controls.mjs` uses:
  * copy the source and test trees into a temporary directory and share
  * `node_modules` through a symlink. The mutation runner copies once per run
  * instead of once per mutant, then rewrites the one mutated file in place.
@@ -19,7 +19,7 @@ import { patternMatches } from '../../../tools/doc-gate-engine.mjs'
 import { ENGINE_FORMAT, hashParts, readSelectionEntry, writeSelectionEntry } from './cache.mjs'
 import { MUTATION_OPERATORS } from './operator-names.mjs'
 import { parseDiffLineRanges } from './operators.mjs'
-import { parseLcov } from '../coverage-lcov.mjs'
+import { parseLcov } from '../../evidence/coverage-lcov.mjs'
 
 /** Directories the file walk never enters; none of them holds testable source. */
 const SKIP_DIRECTORIES = new Set(['node_modules', 'lib', 'dist', 'coverage', '.dsh-cowork', '.fallow'])

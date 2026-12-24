@@ -304,7 +304,7 @@ export function reportsMatchArtifact({ cwd = REPO_ROOT, artifact }) {
 }
 
 function runLayeredCoverage({ cwd, base }) {
-  const result = spawnSync(process.execPath, ['scripts/evidence/coverage-layered.mjs', '--base', base], {
+  const result = spawnSync(process.execPath, ['scripts/lanes/coverage-layered.mjs', '--base', base], {
     cwd,
     stdio: 'inherit',
     timeout: 60 * 60_000,

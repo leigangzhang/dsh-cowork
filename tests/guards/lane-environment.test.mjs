@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { childTestEnvironment } from '../../scripts/evidence/test-coverage.mjs'
+import { childTestEnvironment } from '../../scripts/lanes/test-coverage.mjs'
 import { withoutLaneEnvironment } from '../../scripts/evidence/lane-environment.mjs'
 
 /**
@@ -106,7 +106,7 @@ test('an uncleaned runHostSmoke would inherit strict mode', () => {
     const latest = join(dir, 'latest.sh')
     writeFileSync(latest, '#!/bin/sh\\necho "0.2.2-rc.5"\\nexit 0\\n')
     chmodSync(latest, 0o755)
-    const result = spawnSync(process.execPath, ['scripts/evidence/host-smoke.mjs'], {
+    const result = spawnSync(process.execPath, ['scripts/lanes/host-smoke.mjs'], {
       cwd: root,
       encoding: 'utf8',
       timeout: 60_000,

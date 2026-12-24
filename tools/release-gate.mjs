@@ -39,11 +39,11 @@ const KI_ID = /^KI-\d+$/u
 const LANE_MATCHERS = Object.freeze({
   build: (command) => command.includes('npm run build') && !command.includes('dev:build-client'),
   unit: (command) => command.includes('node --test'),
-  'keyless-e2e': (command) => command.includes('scripts/evidence/e2e.mjs') && !command.includes('--mode live'),
-  browser: (command) => command.includes('scripts/evidence/browser-panel.mjs'),
-  live: (command) => command.includes('scripts/evidence/e2e.mjs') && command.includes('--mode live'),
-  budget: (command) => command.includes('scripts/evidence/budget.mjs'),
-  negative: (command) => command.includes('scripts/evidence/negative-controls.mjs'),
+  'keyless-e2e': (command) => command.includes('scripts/lanes/e2e.mjs') && !command.includes('--mode live'),
+  browser: (command) => command.includes('scripts/lanes/browser-panel.mjs'),
+  live: (command) => command.includes('scripts/lanes/e2e.mjs') && command.includes('--mode live'),
+  budget: (command) => command.includes('scripts/lanes/budget.mjs'),
+  negative: (command) => command.includes('scripts/lanes/negative-controls.mjs'),
   reproduction: (command) => command.includes('tests/acceptance/reproductions/index.mjs'),
 })
 
@@ -190,12 +190,12 @@ function selfTestReport(catalog) {
   const commands = [
     { command: 'npm run build', exitCode: 0 },
     { command: 'node --test --test-reporter=tap tests/a.test.mjs', exitCode: 0 },
-    { command: 'node scripts/evidence/e2e.mjs --out /tmp/run.json', exitCode: 0 },
-    { command: 'DSH_BROWSER_STRICT=1 node scripts/evidence/browser-panel.mjs --json /tmp/browser.json', exitCode: 0 },
-    { command: 'node scripts/evidence/transcripts.mjs --json /tmp/transcripts.json', exitCode: 0 },
-    { command: 'node scripts/evidence/e2e.mjs --mode live --out /tmp/live.json', exitCode: 0 },
-    { command: 'node scripts/evidence/budget.mjs --json /tmp/budget.json', exitCode: 0 },
-    { command: 'node scripts/evidence/negative-controls.mjs --json /tmp/negative.json', exitCode: 0 },
+    { command: 'node scripts/lanes/e2e.mjs --out /tmp/run.json', exitCode: 0 },
+    { command: 'DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs --json /tmp/browser.json', exitCode: 0 },
+    { command: 'node scripts/lanes/transcripts.mjs --json /tmp/transcripts.json', exitCode: 0 },
+    { command: 'node scripts/lanes/e2e.mjs --mode live --out /tmp/live.json', exitCode: 0 },
+    { command: 'node scripts/lanes/budget.mjs --json /tmp/budget.json', exitCode: 0 },
+    { command: 'node scripts/lanes/negative-controls.mjs --json /tmp/negative.json', exitCode: 0 },
     { command: 'node tests/acceptance/reproductions/index.mjs --json /tmp/reproduce.json', exitCode: 0 },
   ]
   const hosts = [

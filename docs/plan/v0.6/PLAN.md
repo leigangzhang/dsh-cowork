@@ -145,7 +145,7 @@
 
 **术语。** 变异：对源码做一处小改动（例如把 `<` 改成 `<=`）得到的版本。测试失败叫「杀死」；测试仍然通过叫「存活」，说明测试没有约束这段逻辑。改动后行为不变的变异叫「等价变异」。
 
-**与现有负向控制的关系。** 现有 13 个 `kind = mutation` 的负向控制是手写单点变异，证明一条检查能失败，保留为有名字的回归；变异测试回答被测代码里有多少逻辑没有测试约束。两者共用复制树机制（[negative-controls.mjs](../../../scripts/evidence/negative-controls.mjs)）。
+**与现有负向控制的关系。** 现有 13 个 `kind = mutation` 的负向控制是手写单点变异，证明一条检查能失败，保留为有名字的回归；变异测试回答被测代码里有多少逻辑没有测试约束。两者共用复制树机制（[negative-controls.mjs](../../../scripts/lanes/negative-controls.mjs)）。
 
 **引擎与算子。** M1 选方案 A（自有引擎，用 `typescript` 解析 AST、复用复制树、`node --test` 只跑相关测试）而非 StrykerJS；对比数字、切换条件与算子表见 [M1 决策](../../../.agents/notes/implemented/testing/2026-12-09-mutation-testing.md)。
 

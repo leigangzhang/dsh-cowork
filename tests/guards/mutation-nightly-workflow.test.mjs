@@ -510,7 +510,7 @@ test('collect gates floors, drift, and publish on a successful merge and reports
     assert.match(download, /^          RUN_DIR: \$\{\{ steps\.paths\.outputs\.run_dir \}\}$/m)
     assert.match(download, /run: node scripts\/ci\/mutation-nightly\.mjs collect-ledgers/)
     const report = stepBlock(collect, 'Prepare shard status')
-    assert.match(report, /node scripts\/evidence\/mutation-cache\.mjs report --run-dir "\$\{\{ steps\.paths\.outputs\.run_dir \}\}" --shards "\$SHARDS" --brief/)
+    assert.match(report, /node scripts\/lanes\/mutation-cache\.mjs report --run-dir "\$\{\{ steps\.paths\.outputs\.run_dir \}\}" --shards "\$SHARDS" --brief/)
     const merge = stepBlock(collect, 'Prepare merged ledger')
     assert.match(merge, /^        id: merge$/m)
     assert.match(merge, /^        continue-on-error: true$/m)

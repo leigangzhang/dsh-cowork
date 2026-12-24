@@ -363,7 +363,7 @@ const GATE_DECLARATIONS = [
     resource: 'host',
     reach: ['cross-process'],
     roles: ['latest', 'floor'],
-    inputs: ['scripts/evidence/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
+    inputs: ['scripts/lanes/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
     reuse: 'inputs',
     requiresBuild: true,
     testGate: true,
@@ -377,7 +377,7 @@ const GATE_DECLARATIONS = [
     reach: ['user-flow', 'cross-process'],
     roles: ['latest', 'floor'],
     inputs: [
-      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
+      'tests/e2e/**', 'scripts/lanes/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs', 'scripts/cli-entry.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
@@ -394,7 +394,7 @@ const GATE_DECLARATIONS = [
     resource: 'host',
     reach: ['model'],
     inputs: [
-      'tests/acceptance/transcripts/**', 'scripts/evidence/transcripts.mjs', 'scripts/cli-entry.mjs',
+      'tests/acceptance/transcripts/**', 'scripts/lanes/transcripts.mjs', 'scripts/cli-entry.mjs',
       // E11's transcript runner normalizes credential-shaped text through the
       // shared sanitizer, so the transcript lane's result depends on it too.
       'scripts/evidence/evidence-sanitize.mjs',
@@ -414,13 +414,13 @@ const GATE_DECLARATIONS = [
     reach: ['ui'],
     inputs: [
       'src/client/**', 'tests/browser/**', 'tests/e2e/**',
-      'scripts/evidence/browser-panel.mjs', 'scripts/evidence/ui-capture.mjs',
+      'scripts/lanes/browser-panel.mjs', 'scripts/lanes/ui-capture.mjs',
       'scripts/evidence/ui-capture-support.mjs', 'scripts/evidence/browser-evidence.mjs',
       'scripts/evidence/evidence-sanitize.mjs', 'scripts/evidence/cli-support.mjs', 'scripts/cli-entry.mjs',
       'scripts/evidence/client-coverage.mjs', 'scripts/evidence/coverage-check.mjs',
       'scripts/evidence/coverage-lcov.mjs', 'scripts/evidence/coverage-istanbul.mjs',
       'scripts/evidence/coverage-owners.mjs',
-      'scripts/evidence/test-coverage.mjs', 'scripts/evidence/lane-environment.mjs',
+      'scripts/lanes/test-coverage.mjs', 'scripts/evidence/lane-environment.mjs',
       'scripts/ci/job-summary.mjs', 'scripts/review/change-scope.mjs',
       'scripts/review/gate-artifact.mjs', 'tools/coverage-gaps.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
@@ -467,7 +467,7 @@ const GATE_DECLARATIONS = [
     // `DEEPSEEK_MODE_LEVEL` (see `record-lanes.mjs`). The prompt, tool schema,
     // and transcript inputs are files and stay in `inputs`.
     inputs: [
-      'tests/e2e/**', 'scripts/evidence/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
+      'tests/e2e/**', 'scripts/lanes/e2e.mjs', 'scripts/evidence/evidence-sanitize.mjs',
       'scripts/cli-entry.mjs',
       'tests/acceptance/transcripts/**', 'tests/guards/tool-schema-budget.test.mjs',
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY,
@@ -487,7 +487,7 @@ const GATE_DECLARATIONS = [
     reach: ['nonfunctional'],
     // A latency measurement is a statement about this machine at this moment;
     // it is never reused, even when every input file is unchanged.
-    inputs: ['scripts/evidence/budget.mjs', 'scripts/evidence/dsh-host-session.mjs', 'tests/e2e/**', 'tests/acceptance/invariants.json', 'package.json'],
+    inputs: ['scripts/lanes/budget.mjs', 'scripts/evidence/dsh-host-session.mjs', 'tests/e2e/**', 'tests/acceptance/invariants.json', 'package.json'],
     reuse: 'never',
     requiresBuild: true,
     testGate: true,
@@ -503,8 +503,8 @@ const GATE_DECLARATIONS = [
     // only a change inside these globs: a mutated test elsewhere can change the
     // controls' meaning.
     inputs: [
-      'tests/acceptance/negative/**', 'scripts/evidence/negative-controls.mjs', 'scripts/cli-entry.mjs',
-      'scripts/evidence/budget.mjs', 'tests/acceptance/support/cli.mjs',
+      'tests/acceptance/negative/**', 'scripts/lanes/negative-controls.mjs', 'scripts/cli-entry.mjs',
+      'scripts/lanes/budget.mjs', 'tests/acceptance/support/cli.mjs',
       'tests/acceptance/transcripts/faults.mjs', 'tests/browser/faults.mjs',
       'tests/e2e/support/context.mjs', 'tests/e2e/support/faults.mjs',
       'tests/e2e/support/turns.mjs', ...SUPPORT_LIBRARY,
@@ -634,7 +634,7 @@ const GATE_DECLARATIONS = [
     resource: 'host',
     reach: ['state'],
     inputs: [
-      'scripts/evidence/mutation.mjs', 'scripts/evidence/mutation/**',
+      'scripts/lanes/mutation.mjs', 'scripts/lanes/mutation/**',
       'tools/mutation-baseline.json', 'src/domains/**', 'src/store/**',
       'tests/**', 'package.json', 'package-lock.json',
     ],
