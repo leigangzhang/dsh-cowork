@@ -17,11 +17,6 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 |---|---|---|
 | [ci/base-recheck.mjs](ci/base-recheck.mjs) | Re-adds the recheck label after main advances. | `ci.yml` job `base-recheck` |
 | [ci/classify-change.mjs](ci/classify-change.mjs) | Classifies PR paths and heavy scope outputs. | `ci.yml` job `scope` |
-| [ci/fallow-audit.mjs](ci/fallow-audit.mjs) | Local `dev:fallow-audit` entry point. | `npm run dev:fallow-audit` |
-| [ci/fallow-health.mjs](ci/fallow-health.mjs) | Concise `dev:fallow-health` log and summary report. | `npm run dev:fallow-health` |
-| [ci/fallow-gate.mjs](ci/fallow-gate.mjs) | Gates a saved fallow report on complexity findings. | `ci.yml` job `unit` (code-health step) |
-| [ci/fallow-report.mjs](ci/fallow-report.mjs) | Local, report-only half of code-health. | `npm run dev:fallow-report` |
-| [ci/fallow-script-support.mjs](ci/fallow-script-support.mjs) | Shared plumbing for fallow scripts. | imported by the fallow scripts |
 | [ci/github-response.mjs](ci/github-response.mjs) | GitHub API read helpers for CI. | imported by [publish-heavy.mjs](ci/publish-heavy.mjs) |
 | [ci/heavy-contract.mjs](ci/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
 | [ci/heavy-nightly.mjs](ci/heavy-nightly.mjs) | Heavy Nightly runner commands. | `heavy-nightly.yml` |

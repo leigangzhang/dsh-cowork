@@ -7,15 +7,15 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATES } from '../../tools/gates/graph.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
-import { resolveAuditInvocation } from '../../scripts/ci/fallow-audit.mjs'
-import { formatHealthLog, resolveHealthInvocation, runFallowHealth } from '../../scripts/ci/fallow-health.mjs'
+import { resolveAuditInvocation } from '../../tools/code-health/fallow-audit.mjs'
+import { formatHealthLog, resolveHealthInvocation, runFallowHealth } from '../../tools/code-health/fallow-health.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
  * The `code-health` lane and its two consumers.
  *
  * The gate graph schedules the local gate, which judges a report through
- * `scripts/ci/fallow-gate.mjs` exactly as `.github/workflows/ci.yml` does when
+ * `tools/code-health/fallow-gate.mjs` exactly as `.github/workflows/ci.yml` does when
  * measured coverage exists; a missing coverage artifact degrades to a warning
  * instead of a static-estimate red. The negative control proves the local gate
  * and the CI assertion both exit 1 on one regression fixture. `npm run check:repo-rules`
@@ -100,8 +100,8 @@ test('the gate graph schedules code-health as a blocking lane in quick, pr, and 
   assert.equal(gate.reuse, 'never', 'the result depends on the base ref and must always rerun')
   assert.deepEqual(gate.args, ['run', 'check:code-health', '--', '--base', '{base}'])
   assert.ok(gate.inputs.includes('src/**'), 'source changes select the lane under --affected')
-  assert.ok(gate.inputs.includes('tools/gates/cli.mjs'), 'the lane hashes its own runner')
-  assert.ok(gate.inputs.includes('scripts/ci/fallow-gate.mjs'), 'the lane hashes the shared judgement script')
+  assert.ok(gate.inputs.includes('tools/code-health/cli.mjs'), 'the lane hashes its own runner')
+  assert.ok(gate.inputs.includes('tools/code-health/fallow-gate.mjs'), 'the lane hashes the shared judgement script')
   assert.ok(MODES.quick.includes('check-code-health'), 'pre-push quick must judge local code health')
   assert.ok(MODES.pr.includes('check-code-health'), 'pr must run the local gate')
   assert.ok(MODES.record.includes('check-code-health'), 'record runs the whole pr aggregate')
@@ -110,8 +110,7 @@ test('the gate graph schedules code-health as a blocking lane in quick, pr, and 
 test('the local code-health gate exits 1 on an introduced complexity finding', () => {
   const report = localFixture(measuredAudit({ findings: [finding()], introduced: 1 }))
   try {
-    const result = run('tools/gates/cli.mjs', [
-      'code-health',
+    const result = run('tools/code-health/cli.mjs', [
       '--audit', report.auditPath,
       '--coverage', report.coveragePath,
     ])
@@ -125,8 +124,7 @@ test('the local code-health gate exits 1 on an introduced complexity finding', (
 test('the local code-health gate passes a clean measured report', () => {
   const report = localFixture(measuredAudit())
   try {
-    const result = run('tools/gates/cli.mjs', [
-      'code-health',
+    const result = run('tools/code-health/cli.mjs', [
       '--audit', report.auditPath,
       '--coverage', report.coveragePath,
     ])
@@ -141,8 +139,7 @@ test('the local code-health gate passes a clean measured report', () => {
 test('the local code-health gate degrades to a warning when measured coverage is missing', () => {
   const report = localFixture(measuredAudit())
   try {
-    const result = run('tools/gates/cli.mjs', [
-      'code-health',
+    const result = run('tools/code-health/cli.mjs', [
       '--audit', report.auditPath,
       '--coverage', join(report.directory, 'absent.json'),
     ])
@@ -161,7 +158,7 @@ test('the report-only fallow-report script still exits 0 on a regression fixture
     complexity: { findings: [finding(), finding({ name: 'b', line: 2 })] },
   }))
   try {
-    const result = run('scripts/ci/fallow-report.mjs', ['--audit', report.path])
+    const result = run('tools/code-health/fallow-report.mjs', ['--audit', report.path])
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /2 introduced, 1 worsened complexity findings/u)
     assert.match(result.stdout, /report-only/u)
@@ -176,7 +173,7 @@ test('the CI assertion exits 1 on the same regression fixture', () => {
     complexity: { findings: [finding(), finding({ name: 'b', line: 2 })] },
   }))
   try {
-    const result = run('scripts/ci/fallow-gate.mjs', [
+    const result = run('tools/code-health/fallow-gate.mjs', [
       '--audit', report.path,
       '--expect-base', base,
       '--expect-head', head,
@@ -214,10 +211,10 @@ test('the local dev:fallow-audit wrapper mirrors the hosted coverage inputs', ()
   assert.equal(explicit.hint, null)
 
   const scripts = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).scripts
-  assert.equal(scripts['dev:fallow-audit'], 'node scripts/ci/fallow-audit.mjs', 'the npm script must route through the wrapper')
+  assert.equal(scripts['dev:fallow-audit'], 'node tools/code-health/fallow-audit.mjs', 'the npm script must route through the wrapper')
   assert.equal(
     scripts['dev:fallow-health'],
-    'node scripts/ci/fallow-health.mjs --baseline tools/fallow-health-baseline.json',
+    'node tools/code-health/fallow-health.mjs --baseline tools/fallow-health-baseline.json',
     'dev:fallow-health must route through the concise output wrapper',
   )
 })
@@ -227,7 +224,7 @@ test('the workflow surface names the code-health lane and its policy files', () 
   const surface = workflow.surfaces.find((entry) => entry.name === 'code-health')
   assert.ok(surface, 'tools/workflow.json is missing the code-health surface')
   assert.ok(surface.evidence.includes('gates:pr/check-code-health'), 'the surface must name the pr lane')
-  for (const path of ['scripts/ci/fallow-audit.mjs', 'scripts/ci/fallow-health.mjs', 'scripts/ci/fallow-report.mjs', 'scripts/ci/fallow-gate.mjs', 'scripts/ci/fallow-script-support.mjs', '.fallowrc.jsonc']) {
+  for (const path of ['tools/code-health/fallow-audit.mjs', 'tools/code-health/fallow-health.mjs', 'tools/code-health/fallow-report.mjs', 'tools/code-health/fallow-gate.mjs', 'tools/code-health/fallow-script-support.mjs', '.fallowrc.jsonc']) {
     assert.ok(surface.patterns.includes(path), `the code-health surface must own ${path}`)
   }
 })
@@ -371,7 +368,7 @@ test('the fallow health CLI wrapper fails when fallow fails', () => {
     writeFileSync(baselinePath, JSON.stringify({ kind: 'health', finding_counts: {} }))
     const result = spawnSync(
       process.execPath,
-      ['scripts/ci/fallow-health.mjs', '--baseline', baselinePath],
+      ['tools/code-health/fallow-health.mjs', '--baseline', baselinePath],
       {
         cwd: root,
         encoding: 'utf8',
@@ -415,7 +412,7 @@ test('fallow-gate writes a unified unit-job summary for pass and fail verdicts',
       HEAD_SHA: head,
     })
     const ok = spawnSync(process.execPath, [
-      'scripts/ci/fallow-gate.mjs', '--audit', passing,
+      'tools/code-health/fallow-gate.mjs', '--audit', passing,
       '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head,
     ], { cwd: root, env: { ...env, GITHUB_STEP_SUMMARY: passSummary }, encoding: 'utf8' })
     assert.equal(ok.status, 0, ok.stderr)
@@ -424,7 +421,7 @@ test('fallow-gate writes a unified unit-job summary for pass and fail verdicts',
     assert.match(pass, /^\| fallow-gate \| passed \| - \| 1 introduced \(1 tool-declared warnings\), 0 worsened \|$/mu)
 
     const blocked = spawnSync(process.execPath, [
-      'scripts/ci/fallow-gate.mjs', '--audit', failing,
+      'tools/code-health/fallow-gate.mjs', '--audit', failing,
       '--expect-version', '3.43.0', '--expect-base', base, '--expect-head', head,
     ], { cwd: root, env: { ...env, GITHUB_STEP_SUMMARY: failSummary }, encoding: 'utf8' })
     assert.equal(blocked.status, 1)
@@ -501,7 +498,7 @@ test('code-health writes degraded and exception fragments for the unit summary a
       HEAD_SHA: head,
     })
     const degraded = spawnSync(process.execPath, [
-      'tools/gates/cli.mjs', 'code-health',
+      'tools/code-health/cli.mjs',
       '--audit', report.auditPath,
       '--coverage', join(report.directory, 'absent.json'),
     ], { cwd: root, env, encoding: 'utf8' })
@@ -513,7 +510,7 @@ test('code-health writes degraded and exception fragments for the unit summary a
     assert.match(gateFragment.fallowGate.problems[0], /is missing; local complexity judgement is downgraded/u)
 
     const thrown = spawnSync(process.execPath, [
-      'tools/gates/cli.mjs', 'code-health',
+      'tools/code-health/cli.mjs',
       '--audit', join(dir, 'missing-audit.json'),
       '--coverage', report.coveragePath,
     ], { cwd: root, env, encoding: 'utf8' })

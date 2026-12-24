@@ -468,8 +468,8 @@ test('every CI job summary producer renders through the shared job-summary modul
     'scripts/ci/publish-heavy.mjs',
     'scripts/ci/require-jobs.mjs',
     'scripts/ci/base-recheck.mjs',
-    'scripts/ci/fallow-gate.mjs',
-    'scripts/ci/fallow-health.mjs',
+    'tools/code-health/fallow-gate.mjs',
+    'tools/code-health/fallow-health.mjs',
   ]) {
     assert.match(read(rel), /from '.*job-summary\.mjs'/u, `${rel} must use the shared job-summary module`)
   }

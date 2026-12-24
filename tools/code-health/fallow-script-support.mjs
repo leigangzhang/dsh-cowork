@@ -1,8 +1,8 @@
 /**
  * Shared plumbing for the two fallow scripts.
  *
- * `scripts/ci/fallow-gate.mjs` blocks CI on the attribution counters and
- * `scripts/ci/fallow-report.mjs` prints the same counters locally. Both read a
+ * `tools/code-health/fallow-gate.mjs` blocks CI on the attribution counters and
+ * `tools/code-health/fallow-report.mjs` prints the same counters locally. Both read a
  * saved report, both run their `main()` only as a process entry point, and both
  * name themselves in an error line; keeping those three pieces here means the
  * pair cannot drift and neither file copies the other.

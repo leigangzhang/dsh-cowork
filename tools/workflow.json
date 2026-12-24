@@ -65,11 +65,12 @@
         "src/**/*.tsx",
         ".fallowrc.jsonc",
         "tools/fallow-health-baseline.json",
-        "scripts/ci/fallow-gate.mjs",
-        "scripts/ci/fallow-audit.mjs",
-        "scripts/ci/fallow-health.mjs",
-        "scripts/ci/fallow-report.mjs",
-        "scripts/ci/fallow-script-support.mjs",
+        "tools/code-health/cli.mjs",
+        "tools/code-health/fallow-gate.mjs",
+        "tools/code-health/fallow-audit.mjs",
+        "tools/code-health/fallow-health.mjs",
+        "tools/code-health/fallow-report.mjs",
+        "tools/code-health/fallow-script-support.mjs",
         "tools/fallow-dupes-baseline.json"
       ],
       "evidence": [

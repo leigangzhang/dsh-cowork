@@ -17,7 +17,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { messageOf, readReport, runWhenMain } from './fallow-script-support.mjs'
-import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
+import { renderUnitSummary, writeJobSummary, writeSummaryFragment } from '../../scripts/lib/job-summary.mjs'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 

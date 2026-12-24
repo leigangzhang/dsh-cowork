@@ -441,14 +441,6 @@ function rule7Problems({ processSource, browserSource, timeoutTestSource, heavyR
 // Known pending for R4: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R8_VIOLATIONS = Object.freeze([
   "package.json:check:invariant-delta: invokes a script under scripts/ci/ directly",
-  "package.json:dev:fallow-audit: invokes a script under scripts/ci/ directly",
-  "package.json:dev:fallow-health: invokes a script under scripts/ci/ directly",
-  "package.json:dev:fallow-report: invokes a script under scripts/ci/ directly",
-  "scripts/ci/fallow-audit.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-gate.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-health.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-report.mjs: local fallow tooling is not GitHub integration",
-  "scripts/ci/fallow-script-support.mjs: local fallow tooling is not GitHub integration",
   "scripts/evidence/verification-report.mjs: imports tests/acceptance/support/cli.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/faults.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/fixtures.mjs",
@@ -463,11 +455,6 @@ const KNOWN_R8_VIOLATIONS = Object.freeze([
   "scripts/lanes/transcripts.mjs: imports tests/acceptance/transcripts/suites.mjs",
   "scripts/lanes/ui-capture.mjs: imports tests/browser/fixtures.mjs",
   "scripts/lanes/ui-capture.mjs: imports tests/browser/scenarios.mjs",
-  "tools/gates/cli.mjs: depends on scripts/ci/fallow-audit.mjs",
-  "tools/gates/cli.mjs: depends on scripts/ci/fallow-gate.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/fallow-audit.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/fallow-gate.mjs",
-  "tools/gates/graph.mjs: depends on scripts/ci/fallow-script-support.mjs",
   "tools/gates/graph.mjs: depends on scripts/ci/invariant-delta.mjs",
 ])
 
