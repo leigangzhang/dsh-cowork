@@ -904,10 +904,17 @@ test('a runner that only registers SIGINT never reports gates-ready', { timeout:
 /** A live gate that owns a child and grandchild and can delete a selected input. */
 const LIVE_TREE_GATE = `
 import { spawn } from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 const child = spawn(process.execPath, ['-e', "const { spawn } = require('node:child_process'); const { writeFileSync } = require('node:fs'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 15000)'], { stdio: 'ignore' }); writeFileSync(process.env.GRANDCHILD_PID, String(g.pid)); setTimeout(() => process.exit(0), 15000)"], { stdio: 'ignore', env: process.env })
 writeFileSync(process.env.CHILD_PID, String(child.pid))
-if (process.env.DELETE_INPUT !== undefined) rmSync(process.env.DELETE_INPUT, { force: true })
+if (process.env.DELETE_INPUT !== undefined) {
+  const timer = setInterval(() => {
+    if (!existsSync(process.env.GRANDCHILD_PID)) return
+    clearInterval(timer)
+    rmSync(process.env.DELETE_INPUT, { force: true })
+    if (process.env.DELETED_MARKER !== undefined) writeFileSync(process.env.DELETED_MARKER, 'deleted')
+  }, 10)
+}
 if (process.env.SAY_AFTER_MS !== undefined) setTimeout(() => console.log('live-output'), Number(process.env.SAY_AFTER_MS))
 setTimeout(() => process.exit(0), 15000)
 `
@@ -943,6 +950,8 @@ test('a reuse-input read error aborts the run, drains a live gate group, release
   const pidDir = await mkdtemp(join(tmpdir(), 'gate-abort-reuse-pid-'))
   const childFile = join(pidDir, 'child.pid')
   const grandchildFile = join(pidDir, 'grandchild.pid')
+  const deletedMarker = join(pidDir, 'deleted.marker')
+  const prereqScript = `const fs = require('node:fs'); let tries = 0; const timer = setInterval(() => { if (fs.existsSync(process.env.DELETED_MARKER)) { clearInterval(timer); process.exit(0) } if (++tries > 1000) { clearInterval(timer); process.exit(1) } }, 10)`
   const script = await fixture('abort-live-reuse.mjs', LIVE_TREE_GATE)
   let childPid
   let grandchildPid
@@ -951,10 +960,10 @@ test('a reuse-input read error aborts the run, drains a live gate group, release
       gate('live-synthetic', {
         resource: 'live',
         args: [script],
-        env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, DELETE_INPUT: join(cwd, 'inputs/reuse.txt') },
+        env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, DELETE_INPUT: join(cwd, 'inputs/reuse.txt'), DELETED_MARKER: deletedMarker },
         cleanupBudgetMs: 1_000,
       }),
-      gate('prereq', { args: ['-e', 'setTimeout(() => process.exit(0), 600)'] }),
+      gate('prereq', { args: ['-e', prereqScript], env: { DELETED_MARKER: deletedMarker } }),
       gate('check-typescript', { needs: ['prereq'], inputs: ['inputs/**'], reuse: 'inputs' }),
     ], { record: ['live-synthetic', 'prereq', 'check-typescript'] })
     const logs = []
