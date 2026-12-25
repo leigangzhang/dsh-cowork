@@ -72,6 +72,19 @@ async function post(proxy, body = '{}') {
   })
 }
 
+/** Bound an abort assertion so a missing abort fails the test instead of hanging teardown. */
+async function withinAbort(promise, message, timeoutMs = 5_000) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 test('the live budget defaults are about twice the recorded full run and stay configurable', () => {
   assert.deepEqual(liveBudgetConfig({}), {
     maxRequests: LIVE_BUDGET_DEFAULTS.maxRequests,
@@ -240,7 +253,7 @@ test('concurrent requests are accepted and each request token row counts toward 
   }
 })
 
-test('concurrent streams whose combined tokens exceed the limit stop and abort every in-flight request', async () => {
+test('concurrent streams whose combined tokens exceed the limit stop and abort every in-flight request', { timeout: 10_000 }, async () => {
   let providerCalls = 0
   let markBothStarted
   let releaseChunks
@@ -269,7 +282,7 @@ test('concurrent streams whose combined tokens exceed the limit stop and abort e
     await bothStarted
     assert.equal(openResponses.length, 2)
     releaseChunks()
-    const outcomes = await Promise.allSettled([first.text(), second.text()])
+    const outcomes = await withinAbort(Promise.allSettled([first.text(), second.text()]), 'in-flight streams were not aborted')
     assert.ok(outcomes.every((outcome) => outcome.status === 'rejected'), 'both in-flight streams must be aborted')
     const snapshot = proxy.snapshot()
     assert.equal(snapshot.exceeded?.reason, 'tokens')
@@ -284,7 +297,7 @@ test('concurrent streams whose combined tokens exceed the limit stop and abort e
   }
 })
 
-test('a concurrent request beyond the request limit is rejected', async () => {
+test('a concurrent request beyond the request limit is rejected', { timeout: 10_000 }, async () => {
   let providerCalls = 0
   let markFirstStarted
   const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
@@ -309,7 +322,10 @@ test('a concurrent request beyond the request limit is rejected', async () => {
     assert.equal(providerCalls, 1)
     assert.equal(proxy.snapshot().exceeded?.reason, 'requests')
     assert.throws(() => proxy.assertWithin(), /hit the live budget: 2 requests \/ \d+ tokens \(requests\)/u)
-    await assert.rejects(first.text(), 'the in-flight request must be aborted when the request limit stops the run')
+    await withinAbort(
+      assert.rejects(first.text(), 'the in-flight request must be aborted when the request limit stops the run'),
+      'the in-flight request was not aborted when the request limit stopped the run',
+    )
   } finally {
     await proxy.close()
     await provider.close()
