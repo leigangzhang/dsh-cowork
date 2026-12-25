@@ -11,8 +11,8 @@
  * Exit codes: 0 pass, 1 validation failure, 2 usage or IO error.
  * Neither command writes a file.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { decodeSnapshotBytes } from './decode.mjs'
 import { boundedQuote } from './format.mjs'
 import { validateSnapshot } from './snapshot.mjs'
@@ -78,11 +78,48 @@ function expectedKeyForFile(file) {
   return key === null ? undefined : key
 }
 
-function pathExistsInRepo(root, repoPath) {
-  const resolved = resolve(root, repoPath)
+function isOutsideRepo(root, resolved) {
   const rel = relative(root, resolved)
-  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return false
-  return existsSync(resolved)
+  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return true
+  return false
+}
+
+function repoRelativeSegments(root, repoPath) {
+  const trimmed = repoPath.replace(/\/+$/u, '')
+  if (trimmed === '') return null
+  const resolved = resolve(root, trimmed)
+  if (resolved === root || isOutsideRepo(root, resolved)) return null
+  return relative(root, resolved).split('/')
+}
+
+function lstatOrNull(path) {
+  try {
+    return lstatSync(path)
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  }
+}
+
+function canDescend(stats) {
+  return stats.isDirectory() && !stats.isSymbolicLink()
+}
+
+function probeSegments(root, segments) {
+  let current = root
+  const lastIndex = segments.length - 1
+  for (let index = 0; index < lastIndex; index += 1) {
+    current = join(current, segments[index])
+    const stats = lstatOrNull(current)
+    if (stats === null || !canDescend(stats)) return false
+  }
+  return lstatOrNull(join(current, segments[lastIndex])) !== null
+}
+
+function pathExistsInRepo(root, repoPath) {
+  const segments = repoRelativeSegments(root, repoPath)
+  if (segments === null) return false
+  return probeSegments(root, segments)
 }
 
 function formatIssue(issue) {

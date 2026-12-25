@@ -7,6 +7,7 @@
  */
 const MAX_DIAGNOSTIC_TEXT = 80
 const MAX_DIAGNOSTIC_PATH = 120
+const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
 const UTC_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?Z$/
 const LOWER_HEX_SHA = /^[0-9a-f]{40}$/
 
@@ -19,6 +20,12 @@ export function boundedText(text, limit = MAX_DIAGNOSTIC_TEXT) {
 export function boundedPath(path, limit = MAX_DIAGNOSTIC_PATH) {
   if (path.length <= limit) return path
   return `${path.slice(0, limit)}…(${path.length} chars)`
+}
+
+/** Append one dynamic JSON member key to a path with escaping and bounded length. */
+export function memberPath(parent, key) {
+  if (IDENTIFIER_KEY.test(key)) return `${parent}.${key}`
+  return `${parent}[${boundedQuote(key)}]`
 }
 
 function isPrimitive(value) {

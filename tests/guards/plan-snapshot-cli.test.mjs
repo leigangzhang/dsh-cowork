@@ -3,7 +3,7 @@ import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -703,6 +703,13 @@ test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bound
     assert.match(big.stdout, /\$\.schemaVersion/u)
     assert.equal(big.stdout.includes('x'.repeat(200)), false)
     assert.ok(big.stdout.length < 2000)
+
+    writePlanFile(directory, 'RANGE.lock.json', '{"schemaVersion":1e400}')
+    const range = runCli(directory, ['validate', 'RANGE'])
+    assert.equal(range.status, 1)
+    assert.match(range.stdout, /invalid_json/u)
+    assert.match(range.stdout, /number out of range/u)
+    assert.match(range.stdout, /\$\.schemaVersion/u)
   })
 })
 
@@ -753,6 +760,67 @@ test('__proto__ and prototype-looking unknown fields are rejected with paths', (
     assert.equal(duplicateResult.status, 1)
     assert.match(duplicateResult.stdout, /duplicate_member/u)
     assert.ok(duplicateResult.stdout.includes('$.__proto__'), duplicateResult.stdout)
+  })
+})
+
+test('path probes do not follow symlinks outside the repository', () => {
+  withTempDir((directory) => {
+    const repo = join(directory, 'repo')
+    const outside = join(directory, 'outside')
+    mkdirSync(join(outside, 'present'), { recursive: true })
+    mkdirSync(repo, { recursive: true })
+    symlinkSync(outside, join(repo, 'linked'), 'dir')
+    writeFileSync(join(repo, 'file'), 'not a directory')
+    symlinkSync(join(outside, 'missing-target'), join(repo, 'dangling'), 'dir')
+
+    const runScope = (scope) => {
+      writePlanFile(repo, 'SYM.lock.json', snapshot({
+        key: 'SYM',
+        tasks: [task({ key: 'T1', scope: [scope] })],
+      }))
+      return runCli(repo, ['validate', 'SYM'])
+    }
+
+    const present = runScope('linked/present/')
+    const absent = runScope('linked/absent/')
+    assert.equal(present.status, 0, present.stderr)
+    assert.equal(absent.status, 0, absent.stderr)
+    assert.match(present.stdout, /path_missing/u)
+    assert.match(absent.stdout, /path_missing/u)
+    assert.equal(present.stdout.replaceAll('present', 'absent'), absent.stdout)
+
+    const throughFile = runScope('file/child/')
+    assert.equal(throughFile.status, 0, throughFile.stderr)
+    assert.match(throughFile.stdout, /path_missing/u)
+
+    const dangling = runScope('dangling/')
+    assert.equal(dangling.status, 0, dangling.stderr)
+    assert.equal(dangling.stdout.includes('path_missing'), false)
+  })
+})
+
+test('unknown-field paths escape and truncate dynamic keys', () => {
+  withTempDir((directory) => {
+    const longKey = 'x'.repeat(4000)
+    const longText = JSON.stringify(snapshot({ key: 'LONGKEY' }))
+      .replace('{', `{${JSON.stringify(longKey)}:1,`)
+    writePlanFile(directory, 'LONGKEY.lock.json', longText)
+    const longResult = runCli(directory, ['validate', 'LONGKEY'])
+    assert.equal(longResult.status, 1)
+    assert.match(longResult.stdout, /unknown_field/u)
+    assert.ok(longResult.stdout.includes('…'), longResult.stdout)
+    assert.equal(longResult.stdout.includes('x'.repeat(200)), false)
+    assert.ok(longResult.stdout.trimEnd().split('\n').every((line) => line.length <= 300))
+
+    const newlineKey = 'bad\nkey'
+    const newlineText = JSON.stringify(snapshot({ key: 'NLKEY' }))
+      .replace('{', `{${JSON.stringify(newlineKey)}:1,`)
+    writePlanFile(directory, 'NLKEY.lock.json', newlineText)
+    const newlineResult = runCli(directory, ['validate', 'NLKEY'])
+    assert.equal(newlineResult.status, 1)
+    assert.match(newlineResult.stdout, /unknown_field/u)
+    assert.ok(newlineResult.stdout.includes('$["bad\\nkey"]'), newlineResult.stdout)
+    assert.equal(newlineResult.stdout.trimEnd().split('\n').length, 2)
   })
 })
 

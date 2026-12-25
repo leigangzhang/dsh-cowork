@@ -4,14 +4,15 @@
  * Bytes are decoded with fatal UTF-8 and a leading BOM is rejected. JSON is
  * scanned by a small dependency-free parser that rejects duplicate object
  * members at any nesting level and bounds nesting depth before recursion, so
- * malformed input answers with a JSON path instead of a crash.
+ * malformed input answers with a JSON path instead of a crash. Numbers must be
+ * finite values; this is stricter than JSON.parse, which accepts overflow such
+ * as 1e400 and returns Infinity.
  */
-import { boundedPath, boundedQuote } from './format.mjs'
+import { boundedPath, boundedQuote, memberPath } from './format.mjs'
 
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const BOM = '\uFEFF'
 const MAX_DEPTH = 64
-const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const WHITESPACE = new Set([' ', '\t', '\n', '\r'])
 const NUMBER_PATTERN = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y
 const SIMPLE_ESCAPES = new Map([
@@ -52,11 +53,6 @@ function expectChar(state, char, path) {
     fail('invalid_json', path, `expected ${JSON.stringify(char)} at position ${state.index}`)
   }
   state.index += 1
-}
-
-function memberPath(parent, key) {
-  if (IDENTIFIER_KEY.test(key)) return `${parent}.${key}`
-  return `${parent}[${boundedQuote(key)}]`
 }
 
 function parseStringRaw(state, path) {

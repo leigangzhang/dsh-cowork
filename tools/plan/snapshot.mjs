@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import './loader.mjs'
-import { boundedQuote, describeValue, isLowerHexSha, isUtcTimestamp } from './format.mjs'
+import { boundedPath, boundedQuote, describeValue, isLowerHexSha, isUtcTimestamp, memberPath } from './format.mjs'
 import { convertScopePath, scopePathProblem } from './scope.mjs'
 
 export { convertScopePath }
@@ -114,13 +114,13 @@ function isPlainObject(value) {
 }
 
 function pushIssue(issues, severity, code, path, message) {
-  issues.push({ severity, code, path, message })
+  issues.push({ severity, code, path: boundedPath(path), message })
 }
 
 function reportMissingFields(value, path, fields, issues) {
   for (const field of fields) {
     if (!Object.hasOwn(value, field)) {
-      pushIssue(issues, 'error', 'missing_field', `${path}.${field}`, 'missing required field')
+      pushIssue(issues, 'error', 'missing_field', memberPath(path, field), 'missing required field')
     }
   }
 }
@@ -131,7 +131,7 @@ function reportUnknownFields(value, path, fields, issues) {
     .filter((key) => !allowed.has(key))
     .sort(compareCodePoints)
   for (const field of unknown) {
-    pushIssue(issues, 'error', 'unknown_field', `${path}.${field}`, 'unknown field')
+    pushIssue(issues, 'error', 'unknown_field', memberPath(path, field), 'unknown field')
   }
 }
 
