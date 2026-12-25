@@ -1,6 +1,6 @@
 # Tools index
 
-`tools/` files called, imported, or read by `npm run check:repo-rules`, gate graph, invariant contract, evidence scripts, or CI. Register each called tool with purpose and caller; test and uncalled files stay unregistered. `index-coverage` verifies referenced tools appear here and paths exist.
+`tools/` files called, imported, or read by `npm run check:repo-rules`, gate graph, invariant contract, evidence scripts, or CI. Register called tools with purpose and caller; test and uncalled files stay unregistered. `index-coverage` checks referenced tools and paths.
 
 ## Conventions and gates
 
@@ -51,7 +51,7 @@
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [plan/cli.mjs](plan/cli.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/loader.mjs](plan/loader.mjs) | Snapshot schema/checksum, decode/scope, board/event mapping, read-only `validate`/`show`. | `npm run dev:plan`; `tests/guards/plan-snapshot-cli.test.mjs` |
+| [plan/cli.mjs](plan/cli.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/loader.mjs](plan/loader.mjs) | Snapshot/checksum, decode/scope/paths, board/events, read-only `validate`/`show`/`index`, SQLite store. | `npm run dev:plan`; `tests/guards/plan-*.test.mjs` |
 
 ## Gate graph, ledgers, and baselines
 

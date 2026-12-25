@@ -5,8 +5,8 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | Guard | What it proves |
 |---|---|
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs have recheck removed then re-added after main advances. |
-| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Open PRs recheck after main advances. |
+| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
@@ -14,9 +14,9 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built chunks register, materialize, reload; mismatched registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only/core-only classification stays narrow. |
-| [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
-| [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from their sources and bind their head. |
-| [code-health-gate.test.mjs](code-health-gate.test.mjs) | The gate graph schedules code-health as a report-only lane. |
+| [clean-check.test.mjs](clean-check.test.mjs) | Clean copy lists tracked files and runs conventions without runtime data. |
+| [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from sources and bind head. |
+| [code-health-gate.test.mjs](code-health-gate.test.mjs) | Gate graph schedules code-health as report-only. |
 | [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy their schema. |
 | [coverage-gaps.test.mjs](coverage-gaps.test.mjs) | Browser coverage floors accept complete sets and reject gaps. |
 | [coverage-istanbul.test.mjs](coverage-istanbul.test.mjs) | LCOV converts to Istanbul statements and function ranges. |
@@ -68,9 +68,10 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
-| [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
+| [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
 | [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot schema, checksum, board mapping, event validation, and CLI exit codes. |
+| [plan-store.test.mjs](plan-store.test.mjs) | SQLite schema, migrations, events, backup, index parity, read-only CLI. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
