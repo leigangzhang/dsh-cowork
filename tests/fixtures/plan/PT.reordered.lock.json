@@ -1,0 +1,60 @@
+{
+  "checksum": "sha256:45967b25354668ff3b99363006d662fd8903036ac36bd56fd3c09dc314593f2f",
+  "tasks": [
+    {
+      "finish": null,
+      "approval": {
+        "note": "high risk approved",
+        "at": "2026-12-24T09:05:00.000Z",
+        "by": "user",
+        "decision": "approved"
+      },
+      "resources": ["live"],
+      "sensitivity": "high",
+      "acceptance": ["validate passes"],
+      "dimension": "structure",
+      "outOfScope": ["src/"],
+      "scope": ["tools/plan/", "tests/fixtures/plan/**"],
+      "dependsOn": [],
+      "brief": "Snapshot schema and read-only commands",
+      "title": "Data model",
+      "key": "PT1"
+    },
+    {
+      "finish": {
+        "headSha": "0123456789abcdef0123456789abcdef01234567",
+        "by": "session",
+        "at": "2026-12-26T10:00:00.000Z"
+      },
+      "approval": null,
+      "resources": [],
+      "sensitivity": "low",
+      "acceptance": ["index compares projections"],
+      "dimension": "behavior",
+      "outOfScope": [],
+      "scope": ["tools/plan/index.mjs"],
+      "dependsOn": ["PT1"],
+      "brief": "Database schema and index command",
+      "title": "SQLite layer",
+      "key": "PT2"
+    }
+  ],
+  "approval": {
+    "note": "ok",
+    "at": "2026-12-24T09:00:00.000Z",
+    "by": "user",
+    "decision": "approved"
+  },
+  "source": {
+    "exportedAt": "2026-12-25T10:00:00.000Z",
+    "documentVersion": 3,
+    "documentId": 9,
+    "initiativeId": 2,
+    "project": "dsh-cowork",
+    "kind": "itsaplan"
+  },
+  "goal": "Read-only snapshot validation and display",
+  "title": "Plan tooling",
+  "key": "PT",
+  "schemaVersion": 1
+}

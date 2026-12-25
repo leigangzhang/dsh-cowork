@@ -1,19 +1,19 @@
 # Guard tests index
 
-Each guard test proves that its guard rejects an invalid fixture and accepts the live tree. A new guard adds one row here; `index-coverage` checks that every guard test is listed and that every path here exists. Run a guard with `node --test` and its file.
+Each guard proves it rejects an invalid fixture and accepts the live tree. A new guard adds one row here; `index-coverage` checks every guard is listed and every path exists. Run a guard with `node --test` and its file.
 
 | Guard | What it proves |
 |---|---|
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs have recheck removed then re-added after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
 | [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, removed workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
-| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
-| [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
+| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built chunks register, materialize, reload; mismatched registration is rejected. |
+| [classify-change.test.mjs](classify-change.test.mjs) | Docs-only/core-only classification stays narrow. |
 | [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
 | [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from their sources and bind their head. |
 | [code-health-gate.test.mjs](code-health-gate.test.mjs) | The gate graph schedules code-health as a report-only lane. |
@@ -70,6 +70,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
+| [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot schema, checksum, board mapping, event validation, and CLI exit codes. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
