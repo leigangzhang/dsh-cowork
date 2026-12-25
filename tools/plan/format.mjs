@@ -6,6 +6,7 @@
  * diagnostic. Timestamps are strict UTC ISO-8601 seconds/milliseconds.
  */
 const MAX_DIAGNOSTIC_TEXT = 80
+const MAX_DIAGNOSTIC_PATH = 120
 const UTC_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?Z$/
 const LOWER_HEX_SHA = /^[0-9a-f]{40}$/
 
@@ -13,6 +14,11 @@ export function boundedText(text, limit = MAX_DIAGNOSTIC_TEXT) {
   if (typeof text !== 'string') return describeValue(text)
   if (text.length <= limit) return text
   return `${text.slice(0, limit)}…(${text.length} chars)`
+}
+
+export function boundedPath(path, limit = MAX_DIAGNOSTIC_PATH) {
+  if (path.length <= limit) return path
+  return `${path.slice(0, limit)}…(${path.length} chars)`
 }
 
 function isPrimitive(value) {

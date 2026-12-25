@@ -165,6 +165,17 @@ test('non-BMP keys sort by code point and array order changes the checksum', () 
   assert.equal(validateSnapshot(reversed, { pathExists: () => true }).ok, true)
 })
 
+test('prototype-looking keys stay own properties in canonical JSON, checksum and spread', () => {
+  const parsed = JSON.parse('{"__proto__":{"a":1},"key":"K"}')
+  assert.equal(Object.hasOwn(parsed, '__proto__'), true)
+  assert.ok(canonicalJson(parsed).includes('"__proto__":{"a":1}'))
+  const other = JSON.parse('{"__proto__":{"a":2},"key":"K"}')
+  assert.notEqual(snapshotChecksum(parsed), snapshotChecksum(other))
+  const spread = { ...parsed }
+  assert.equal(Object.hasOwn(spread, '__proto__'), true)
+  assert.equal(Object.getPrototypeOf(spread), Object.prototype)
+})
+
 test('dependency chains pass and each task keeps its dependencies and completion', () => {
   const chained = snapshot({
     tasks: [
@@ -681,6 +692,8 @@ test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bound
     assert.equal(deepResult.status, 1, deepResult.stderr)
     assert.match(deepResult.stdout, /too_deep/u)
     assert.match(deepResult.stdout, /\$\.schemaVersion/u)
+    assert.match(deepResult.stdout, /…/u)
+    assert.ok(deepResult.stdout.trimEnd().split('\n').every((line) => line.length <= 300))
     assert.equal(deepResult.stdout.includes('RangeError'), false)
 
     const hugeVersion = snapshot({ key: 'BIG', schemaVersion: 'x'.repeat(5000) })
@@ -690,6 +703,56 @@ test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bound
     assert.match(big.stdout, /\$\.schemaVersion/u)
     assert.equal(big.stdout.includes('x'.repeat(200)), false)
     assert.ok(big.stdout.length < 2000)
+  })
+})
+
+test('__proto__ and prototype-looking unknown fields are rejected with paths', () => {
+  withTempDir((directory) => {
+    const inject = (key, text) => {
+      writePlanFile(directory, `${key}.lock.json`, text)
+      return runCli(directory, ['validate', key])
+    }
+    const invalidMember = (key, text, fieldPath) => {
+      const result = inject(key, text)
+      assert.equal(result.status, 1, result.stderr)
+      assert.match(result.stdout, /unknown_field/u)
+      assert.ok(result.stdout.includes(fieldPath), result.stdout)
+    }
+
+    const top = JSON.stringify(snapshot({ key: 'PROTO' }))
+    invalidMember('PROTO', `${top.slice(0, -1)},"__proto__":{"a":1}}`, '$.__proto__')
+
+    const taskText = JSON.stringify(snapshot({ key: 'PROTOT' }))
+      .replace('"tasks":[{', '"tasks":[{"__proto__":{"evil":true},')
+    invalidMember('PROTOT', taskText, '$.tasks[0].__proto__')
+
+    const sourceText = JSON.stringify(snapshot({ key: 'PROTOS' }))
+      .replace('"source":{', '"source":{"__proto__":{"a":1},')
+    invalidMember('PROTOS', sourceText, '$.source.__proto__')
+
+    const approvalSnapshot = {
+      decision: 'approved',
+      by: 'u',
+      at: '2026-12-24T09:00:00Z',
+      note: '',
+    }
+    const approvalText = JSON.stringify(snapshot({ key: 'PROTOA', approval: approvalSnapshot }))
+      .replace('"approval":{"decision"', '"approval":{"__proto__":{"a":1},"decision"')
+    invalidMember('PROTOA', approvalText, '$.approval.__proto__')
+
+    for (const [name, key] of [['constructor', 'CTOR'], ['toString', 'TOSTR'], ['hasOwnProperty', 'HASOWN']]) {
+      const text = JSON.stringify(snapshot({ key }))
+        .replace('{', `{${JSON.stringify(name)}:1,`)
+      invalidMember(key, text, `$.${name}`)
+    }
+
+    const duplicate = JSON.stringify(snapshot({ key: 'DUPPROTO' }))
+    const duplicateText = `${duplicate.slice(0, -1)},"__proto__":{"a":1},"__proto__":{"a":2}}`
+    writePlanFile(directory, 'DUPPROTO.lock.json', duplicateText)
+    const duplicateResult = runCli(directory, ['validate', 'DUPPROTO'])
+    assert.equal(duplicateResult.status, 1)
+    assert.match(duplicateResult.stdout, /duplicate_member/u)
+    assert.ok(duplicateResult.stdout.includes('$.__proto__'), duplicateResult.stdout)
   })
 })
 

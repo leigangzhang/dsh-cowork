@@ -6,7 +6,7 @@
  * members at any nesting level and bounds nesting depth before recursion, so
  * malformed input answers with a JSON path instead of a crash.
  */
-import { boundedQuote } from './format.mjs'
+import { boundedPath, boundedQuote } from './format.mjs'
 
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const BOM = '\uFEFF'
@@ -29,7 +29,7 @@ class DecodeFailure extends Error {
   constructor(code, path, message) {
     super(message)
     this.code = code
-    this.path = path
+    this.path = boundedPath(path)
   }
 }
 
@@ -137,7 +137,12 @@ function parseObjectMembers(state, path, depth, seen) {
     skipWhitespace(state)
     expectChar(state, ':', path)
     skipWhitespace(state)
-    object[key] = parseValue(state, memberPath(path, key), depth + 1)
+    Object.defineProperty(object, key, {
+      value: parseValue(state, memberPath(path, key), depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
     skipWhitespace(state)
     if (consumeChar(state, '}')) return object
     expectChar(state, ',', path)
