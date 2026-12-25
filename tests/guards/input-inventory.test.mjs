@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { iterFiles } from '../../tools/doc-gate-engine.mjs'
 import { repositoryFiles, reuseKeyOf } from '../../tools/gates/record-lanes.mjs'
@@ -21,6 +22,7 @@ import * as project from '../../scripts/lanes/mutation/project.mjs'
  * the digest.
  */
 const exec = promisify(execFile)
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 async function git(cwd, ...args) {
   return exec('git', args, { cwd })
@@ -151,5 +153,28 @@ test('mutation inventory and copy exclude generated artifacts and fail on a miss
     )
   } finally {
     await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test('git inventories and the guard self-test follow their -C directory under an inherited GIT_DIR', async () => {
+  const target = await gitRepo('target', { 'docs/guide.md': '# Guide\n' })
+  const decoy = await gitRepo('decoy', { 'docs/decoy.md': '# Decoy\n' })
+  const env = { ...process.env, GIT_DIR: join(decoy, '.git') }
+  try {
+    const probe = [
+      "import { gitListedFiles } from './scripts/lib/file-walk.mjs'",
+      "import { iterFiles } from './tools/doc-gate-engine.mjs'",
+      'const target = process.argv[1]',
+      "process.stdout.write(JSON.stringify({ listed: gitListedFiles(target), docs: iterFiles(target, ['docs/**']).map(([rel]) => rel) }))",
+    ].join('\n')
+    const probeResult = await exec(process.execPath, ['--input-type=module', '-e', probe, target], { cwd: root, env })
+    assert.deepEqual(JSON.parse(probeResult.stdout), {
+      listed: ['docs/guide.md'],
+      docs: ['docs/guide.md'],
+    })
+    await exec(process.execPath, ['--disable-warning=ExperimentalWarning', 'tools/check-invariants.mjs', '--self-test'], { cwd: root, env })
+  } finally {
+    await rm(target, { recursive: true, force: true })
+    await rm(decoy, { recursive: true, force: true })
   }
 })

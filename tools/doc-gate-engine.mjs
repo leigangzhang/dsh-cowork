@@ -7,7 +7,6 @@
  * because a guard with no subject cannot fail.
  */
 
-import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -20,6 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
+import { gitListedFiles } from '../scripts/lib/file-walk.mjs'
 
 export const SUPPORTED_KINDS = [
   'budget',
@@ -56,16 +56,7 @@ function matchesAny(rel, patterns) {
 }
 
 function corpusPaths(rootDir) {
-  try {
-    const listed = execFileSync('git', ['-C', rootDir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    return [...new Set(listed.split('\0').filter(Boolean))].sort()
-  } catch {
-    return null
-  }
+  return gitListedFiles(rootDir)
 }
 
 function walkFiles(dir) {
