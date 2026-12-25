@@ -52,17 +52,18 @@ export default defineConfig({
   },
   // The runner starts the server itself in the gate's process group, so a
   // terminated gate also terminates the server. Direct Playwright runs keep
-  // the built-in webServer fallback.
-  ...(EXTERNAL_SERVER
-    ? {}
+  // the built-in webServer fallback; external-server mode sets this static
+  // `webServer` property to undefined. `.fallowrc.jsonc` declares
+  // `harness/server.mjs` as a support entry because Playwright launches it as
+  // a `webServer.command` string.
+  webServer: EXTERNAL_SERVER
+    ? undefined
     : {
-        webServer: {
-          command: 'node harness/server.mjs',
-          url: ORIGIN,
-          // Never attach to a leftover server: a stale harness bundle would compare
-          // screenshots from code that is no longer on screen.
-          reuseExistingServer: false,
-          timeout: 120_000,
-        },
-      }),
+        command: 'node harness/server.mjs',
+        url: ORIGIN,
+        // Never attach to a leftover server: a stale harness bundle would compare
+        // screenshots from code that is no longer on screen.
+        reuseExistingServer: false,
+        timeout: 120_000,
+      },
 })

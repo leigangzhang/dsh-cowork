@@ -21,11 +21,14 @@
   // npm runs these through `node scripts/dev/heavy-lock.mjs -- <command>`, so
   // fallow cannot follow the nested node invocation from package.json and would
   // report the real entry files as unreachable. They are support entry points:
-  // development tooling, not production roots.
+  // development tooling, not production roots. The visual harness server is
+  // launched as a Playwright `webServer.command` string, which fallow cannot
+  // follow statically either.
   "supportEntry": [
     "scripts/lanes/browser-panel.mjs",
     "scripts/lanes/e2e.mjs",
-    "tests/acceptance/reproductions/index.mjs"
+    "tests/acceptance/reproductions/index.mjs",
+    "tests/visual/harness/server.mjs"
   ],
   // apply.ts:56 computes a repo-relative path with new URL(..., import.meta.url);
   // fallow treats it as a lazy module edge. architecture.test.mjs proves the

@@ -153,17 +153,22 @@ setInterval(() => {}, 1000)
 const node = process.execPath
 
 /** load the real visual config object through the test TypeScript hook. */
-function loadVisualConfig() {
+function loadVisualConfig(externalServer = true) {
   const hook = pathToFileURL(resolve(root, 'tests/support/ts-hook.mjs')).href
   const config = pathToFileURL(resolve(root, 'tests/visual/playwright.config.ts')).href
   const loaded = spawnSync(process.execPath, [
     '--import', hook,
     '--input-type=module',
     '-e', `const m = await import(${JSON.stringify(config)}); console.log(JSON.stringify(m.default))`,
-  ], { cwd: root, encoding: 'utf8', env: { ...process.env, VISUAL_HARNESS_EXTERNAL_SERVER: '1' } })
+  ], { cwd: root, encoding: 'utf8', env: { ...process.env, VISUAL_HARNESS_EXTERNAL_SERVER: externalServer ? '1' : '0' } })
   assert.equal(loaded.status, 0, loaded.stderr)
   return JSON.parse(loaded.stdout)
 }
+
+test('the visual config disables the built-in webServer only in external-server mode', () => {
+  assert.equal(loadVisualConfig(true).webServer, undefined)
+  assert.equal(loadVisualConfig(false).webServer?.command, 'node harness/server.mjs')
+})
 
 test('the visual config never writes baselines implicitly and keeps the explicit update command', async () => {
   const config = loadVisualConfig()
