@@ -10,11 +10,11 @@
  * The keyless run needs no model credentials and opens no provider connection.
  * `--mode live` is the observational lane: it uses the deployment's real provider
  * and `DEEPSEEK_API_KEY`, routed through the loopback live-budget proxy (request,
- * token, concurrency, and retry limits), so it is opt-in and never written to the
- * release summary. Neither run writes the user's profile; sessions, workspaces, and
- * fixtures live under one temporary root removed in `finally`. The only local
- * output is the gitignored `.dsh-cowork/e2e/<run>/` evidence directory, which
- * is intentionally kept for inspection.
+ * token, and retry limits; concurrent requests are allowed), so it is opt-in and
+ * never written to the release summary. Neither run writes the user's profile;
+ * sessions, workspaces, and fixtures live under one temporary root removed in
+ * `finally`. The only local output is the gitignored `.dsh-cowork/e2e/<run>/`
+ * evidence directory, which is intentionally kept for inspection.
  *
  * Usage:
  *   node scripts/lanes/e2e.mjs [--scenario <id>]... [--fault <id>] [--out <path>] [--keep] [--list]
@@ -29,7 +29,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -41,7 +41,7 @@ import { scenarioCheckNames } from '../lib/checks.mjs'
 import { faultById } from '../lib/faults.mjs'
 import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { commandRecord, hashInputs, laneTracePath, resolveRunId, writeLaneResult } from '../lib/lane-result.mjs'
 import { createScenarioContext } from '../lib/context.mjs'
 import { fixtureFactoryFor, removeFixture } from '../lib/fixture.mjs'
 import { startScriptedModel } from '../lib/scripted-model.mjs'
@@ -99,7 +99,7 @@ function artifactIdentity(tarball) {
 
 function strictSkip(message) {
   if (STRICT) throw new Error(message)
-  console.log(`SKIP e2e: ${message} (set DSH_E2E_STRICT=1 to make this fatal)`)
+  console.log(`SKIP test-e2e: ${message} (set DSH_E2E_STRICT=1 to make this fatal)`)
 }
 
 /**
@@ -848,6 +848,20 @@ function reportLiveBudget(budget) {
   console.log(`live budget: ${String(used.requests)}/${String(used.limit.maxRequests)} requests, ${String(used.tokens)}/${String(used.limit.maxTokens)} tokens`)
 }
 
+/** Write the request trace artifact for one live run, including failures. */
+function writeLiveBudgetTrace(budget) {
+  if (budget === null) return
+  const snapshot = budget.snapshot()
+  if (!Array.isArray(snapshot.trace)) return
+  const runId = resolveRunId()
+  const gateId = evidenceLaneId('live', 'latest')
+  const path = laneTracePath(root, runId, gateId)
+  mkdirSync(dirname(path), { recursive: true })
+  const temporary = `${path}.tmp-${String(process.pid)}`
+  writeFileSync(temporary, `${JSON.stringify({ formatVersion: 1, gateId, runId, requests: snapshot.trace }, null, 2)}\n`, 'utf8')
+  renameSync(temporary, path)
+}
+
 /** Boot the one host a run uses, with the provider patch the lane needs. */
 function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
   return startDshHost({
@@ -1137,7 +1151,7 @@ function failedRunError(results, activeFault) {
   if (results.every((result) => result.passed)) return null
   const failed = results.filter((result) => !result.passed).map((result) => result.id)
   const reason = activeFault !== null ? ` (expected for fault ${activeFault.fault.id})` : ''
-  return `e2e failed: ${failed.join(', ')}${reason}`
+  return `test-e2e failed: ${failed.join(', ')}${reason}`
 }
 
 /** Sum two scenario turn rows. */
@@ -1170,7 +1184,7 @@ function liveNoteOf(liveSection) {
 function finishRun({ results, mode, activeFault, liveSection, packageJson, dshVersion, role }) {
   const error = failedRunError(results, activeFault)
   if (error !== null) throw new Error(error)
-  const lane = mode === 'keyless' ? `e2e (${role})` : `${mode} e2e`
+  const lane = mode === 'keyless' ? `test-e2e (${role})` : `${mode} e2e`
   const checkCount = results.reduce((total, result) => total + result.checks.length, 0)
   const note = `${turnSummaryOf(results)}${liveNoteOf(liveSection)}`
   console.log(`PASS ${lane}: ${results.length} scenarios, ${checkCount} checks${note}, plugin ${packageJson.version} on DSH ${dshVersion}`)
@@ -1188,7 +1202,7 @@ function laneHostOf(host) {
 
 /** The lane result id of a completed full run; the observational bash mode has none. */
 function evidenceLaneId(mode, role) {
-  if (mode === 'keyless') return role === 'floor' ? 'e2e-floor' : 'e2e'
+  if (mode === 'keyless') return role === 'floor' ? 'test-e2e-floor' : 'test-e2e'
   if (mode === 'live') return 'test-e2e-live'
   return null
 }
@@ -1334,6 +1348,7 @@ async function main() {
   } finally {
     uninstall()
     await stopE2eResources({ host, model, budget })
+    writeLiveBudgetTrace(budget)
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

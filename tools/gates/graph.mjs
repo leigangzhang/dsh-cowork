@@ -246,7 +246,7 @@ const HOST_LIBRARY = Object.freeze([
   'scripts/lib/versions.mjs',
 ])
 
-/** The scripted-host modules the `check-transcripts` and `e2e` lanes import. */
+/** The scripted-host modules the `check-transcripts` and `test-e2e` lanes import. */
 const SUPPORT_LIBRARY = Object.freeze([
   'scripts/lib/fixture.mjs',
   'scripts/lib/host-client.mjs',
@@ -291,7 +291,7 @@ export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
  * Every check the repository can run, in scheduling preference order.
  *
  * Heavy and nightly gates declare `timeoutMs` from historical heavy ledger
- * durations (build ~7s, host-smoke ~24s, e2e ~49-66s, transcripts ~23s,
+ * durations (build ~7s, test-host-smoke ~24s, test-e2e ~49-66s, transcripts ~23s,
  * browser ~106-112s, visual ~21s, layered ~0.4s), leaving a three-to-five-times
  * margin so a hung process ends as a timeout failure instead of holding the
  * single heavy runner past its job timeout. `test-mutation` keeps the engine's
@@ -387,7 +387,7 @@ const GATE_DECLARATIONS = [
     reuse: 'inputs',
     releaseLane: 'build',
   }),
-  gate('host-smoke', '宿主冒烟', {
+  gate('test-host-smoke', '宿主冒烟', {
     args: ['run', 'test:host-smoke'],
     base: 'none',
     timeoutMs: 120_000,
@@ -401,7 +401,7 @@ const GATE_DECLARATIONS = [
     requiresBuild: true,
     testGate: true,
   }),
-  gate('e2e', '无密钥端到端', {
+  gate('test-e2e', '无密钥端到端', {
     args: ['run', 'test:e2e'],
     base: 'none',
     timeoutMs: 240_000,
@@ -570,7 +570,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'release:build'],
     base: 'none',
     env: { DSH_COWORK_SOURCEMAP: '0' },
-    needs: ['build', 'host-smoke', 'e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions'],
+    needs: ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions'],
     exclusive: true,
     reuse: 'never',
   }),
@@ -586,7 +586,7 @@ const GATE_DECLARATIONS = [
     timeoutMs: 45_000,
     env: { DSH_COVERAGE_MERGE_ONLY: '1' },
     needs: ['test-unit', 'test-browser'],
-    after: ['host-smoke', 'e2e', 'check-transcripts'],
+    after: ['test-host-smoke', 'test-e2e', 'check-transcripts'],
     resource: 'host',
     reach: ['ui', 'state'],
     requiresBuild: true,

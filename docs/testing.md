@@ -24,7 +24,7 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 
 Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke proves loading.
 
-Visual baselines are darwin-only and gitignored; sync them between Macs with `rsync -a --delete` (`mac-mini:Workspace/dsh-cowork/tests/visual/__screenshots__/`). Run `npm run dev:visual-update` only for intentional changes. The heavy/nightly/record checkout holds them locally; missing ones fail the lane; no linux lane.
+Visual baselines are darwin-only and gitignored; copy `tests/visual/__screenshots__` from the main checkout (`rsync -a --delete` between Macs). `npm run dev:visual-update` is the only baseline writer; checks set `updateSnapshots: 'none'`. On darwin, a selected visual gate with no local baseline PNG fails before any gate starts; Playwright reports partial gaps per file; no linux lane.
 
 ## 开发中定向验证、收尾全量
 
@@ -65,7 +65,7 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 `test:host-smoke` uses a temporary `DSH_HOME`, cache, and port; missing `dsh` skips unless `DSH_HOST_SMOKE_STRICT=1`.
 
-`test:e2e` packs `lib/`, boots a temporary host, drives real sessions/tools/panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects failure; `test:negative-controls` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing fails preflight. Each scenario runs three trials and records tokens/latency/cost. live 使用独立 CI 账号（余额即硬上限）；护栏 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1），并发 1；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
+`test:e2e` packs `lib/`, boots a temporary host, drives real sessions/tools/panel routes; `.dsh-cowork/e2e/` keeps run data. Missing `dsh` skips (`DSH_E2E_STRICT=1` fatal). Check names are static; `--fault <id>` expects failure; `test:negative-controls` runs controls by shard. `--mode live` needs `DEEPSEEK_API_KEY`/`DEEPSEEK_MODE`/`DEEPSEEK_MODE_LEVEL`; missing fails preflight. Each scenario runs three trials and records tokens/latency/cost. Request trace: `.dsh-cowork/lanes/<runId>/traces/`. live 使用独立 CI 账号（余额即硬上限）；护栏 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1）；不限并发，请求数和 token 上限不变；超限非 0 退出并把 `hit the live budget: N requests / M tokens` 写入日志与 job summary，余额错误提示充值。
 
 live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 

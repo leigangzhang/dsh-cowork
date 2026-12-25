@@ -539,6 +539,45 @@ test('readLedgers ignores a half-written file and an absent directory', async ()
   assert.deepEqual(result.ledger.duplicates, [])
 })
 
+test('a malformed prior ledger is ignored instead of breaking finalization', async () => {
+  const ledgerDir = await mkdtemp(join(tmpdir(), 'gates-malformed-prior-'))
+  await writeFile(join(ledgerDir, 'malformed.json'), JSON.stringify({
+    formatVersion: 1,
+    runId: 'prior-malformed',
+    mode: 'quick',
+    identity: { headSha: 'a'.repeat(40), baseSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64), porcelain: [] },
+    gates: { not: 'an array' },
+    summary: {},
+  }))
+  const graph = graphOf([gate('survives')], { quick: ['survives'] })
+  const result = await run(graph, 'quick', { ledgerDir })
+  assert.equal(result.exitCode, 0)
+  assert.deepEqual(result.ledger.duplicates, [])
+  assert.deepEqual(readLedgers(ledgerDir).map((ledger) => ledger.runId), [result.ledger.runId])
+  await rm(ledgerDir, { recursive: true, force: true })
+})
+
+test('a ledger persistence failure reports the reason and every gate state to stderr', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gates-persist-fail-'))
+  const ledgerDir = join(dir, 'not-a-directory')
+  await writeFile(ledgerDir, 'file\n')
+  const errors = []
+  try {
+    const graph = graphOf([
+      gate('one'),
+      gate('two', { args: ['-e', 'process.exit(2)'], allowFailure: true }),
+    ], { quick: ['one', 'two'] })
+    const result = await run(graph, 'quick', { ledgerDir, failFast: false, errorLog: (line) => errors.push(line) })
+    assert.equal(result.exitCode, 2)
+    const stderr = errors.join('\n')
+    assert.match(stderr, /ENOTDIR|EEXIST|not a directory/u)
+    assert.match(stderr, /one.*passed|passed.*one/u)
+    assert.match(stderr, /two.*failed|failed.*two/u)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('validateGraph rejects the four synthetic graph counterexamples', () => {
   assert.deepEqual(graphSelfTestFailures(), [])
   assert.doesNotThrow(() => validateGraph(syntheticGateGraph()))
@@ -696,7 +735,7 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
   const lanes = {
     'test-unit': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
-    'e2e': {},
+    'test-e2e': {},
     'test-browser': {},
     'test-e2e-live': {},
     'test-negative-controls': {},

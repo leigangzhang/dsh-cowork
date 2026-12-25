@@ -32,10 +32,10 @@ export const BASE_SETS = Object.freeze({
   static: Object.freeze(['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript']),
   health: Object.freeze(['check-code-health']),
   unit: Object.freeze(['test-unit']),
-  host: Object.freeze(['build', 'host-smoke', 'e2e', 'check-transcripts']),
+  host: Object.freeze(['build', 'test-host-smoke', 'test-e2e', 'check-transcripts']),
   ui: Object.freeze(['test-browser', 'test-visual', 'coverage-layered']),
   change: Object.freeze(['test-mutation', 'coverage-gaps']),
-  floor: Object.freeze(['host-smoke-floor', 'e2e-floor']),
+  floor: Object.freeze(['test-host-smoke-floor', 'test-e2e-floor']),
   observe: Object.freeze(['test-e2e-bash']),
   evidence: Object.freeze(['test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']),
 })

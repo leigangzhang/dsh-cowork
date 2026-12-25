@@ -22,10 +22,10 @@ const LOCK_HOLD_SCRIPT = "process.stdout.write('LOCKED\\n');process.stdin.resume
  * Take the machine-wide heavy lock through `scripts/dev/heavy-lock.mjs` and keep
  * it until the returned release is called.
  *
- * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal}} options Lock options.
+ * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal, onSpawn?: () => void}} options Lock options.
  * @returns {Promise<{queueMs: number, release: () => Promise<void>}>} Held lock and its queue time.
  */
-export function acquireMachineLock({ cwd, env, waitSeconds, signal }) {
+export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn }) {
   const lockEnv = { ...env }
   delete lockEnv.DSH_HEAVY_LOCK_HELD
   return new Promise((resolveLock, rejectLock) => {
@@ -35,6 +35,7 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal }) {
       env: lockEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    if (onSpawn !== undefined) child.once('spawn', () => onSpawn())
     let output = ''
     let stderr = ''
     let settled = false
@@ -98,11 +99,17 @@ export function requestLock(ctx) {
   if (ctx.lock.held || ctx.lock.acquiring !== null || ctx.lock.error !== null) return
   const controller = new AbortController()
   ctx.lock.abort = controller
+  let resolveWaiterSpawn
+  ctx.lock.waiterSpawn = new Promise((resolveSpawn) => { resolveWaiterSpawn = resolveSpawn })
+  // Settle the readiness handshake on both spawn and acquisition failure so a
+  // spawn error or early exit cannot leave the scheduler waiting forever.
+  const settleWaiterSpawn = () => resolveWaiterSpawn()
   ctx.lock.acquiring = acquireMachineLock({
     cwd: ctx.cwd,
     env: ctx.env,
     waitSeconds: ctx.lockWaitSeconds,
     signal: controller.signal,
+    onSpawn: settleWaiterSpawn,
   }).then(
     (held) => {
       ctx.lock.held = true
@@ -110,12 +117,14 @@ export function requestLock(ctx) {
       ctx.lock.queueMs += held.queueMs
       ctx.lock.acquiring = null
       ctx.lock.abort = null
+      settleWaiterSpawn()
       ctx.log(`LOCK acquired after ${String(held.queueMs)}ms`)
     },
     (error) => {
       ctx.lock.error = error.message
       ctx.lock.acquiring = null
       ctx.lock.abort = null
+      settleWaiterSpawn()
     },
   ).then(() => undefined)
 }
@@ -123,4 +132,24 @@ export function requestLock(ctx) {
 /** Abort a lock waiter so its child exits and nextSettle wakes. */
 export function cancelLockAcquisition(ctx) {
   if (ctx.lock.acquiring !== null && ctx.lock.abort !== null) ctx.lock.abort.abort()
+}
+
+/** Cancel a lock acquisition in flight and wait for its child to exit. */
+export async function cancelAndJoinLockAcquisition(ctx) {
+  const acquiring = ctx.lock.acquiring
+  if (acquiring === null) return
+  cancelLockAcquisition(ctx)
+  await acquiring.catch(() => {})
+}
+
+/** Release the machine lock this runner owns, if any. */
+export async function releaseMachineLock(ctx) {
+  const release = ctx.lock.release
+  if (release === null) return
+  ctx.lock.release = null
+  try {
+    await release()
+  } finally {
+    ctx.lock.held = false
+  }
 }

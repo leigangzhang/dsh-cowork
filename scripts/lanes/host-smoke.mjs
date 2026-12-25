@@ -16,7 +16,7 @@
  * binaries: a missing floor binary is a named skip outside strict mode and a
  * failure under `DSH_HOST_SMOKE_STRICT=1`, and a floor binary below
  * `package.json` `engines.dsh` always fails with the expected range. A passing
- * run writes `.dsh-cowork/lanes/<runId>/host-smoke[-floor].json` carrying the
+ * run writes `.dsh-cowork/lanes/<runId>/test-host-smoke[-floor].json` carrying the
  * role, version, and binary-path hash so `release.json` can list both hosts.
  */
 import { realpathSync } from 'node:fs'
@@ -61,7 +61,7 @@ function resolveLaneMatrix(role, packageJson) {
 
 /** The lane id one role writes: the floor role is its own evidence channel. */
 function laneIdFor(role) {
-  return role === 'floor' ? 'host-smoke-floor' : 'host-smoke'
+  return role === 'floor' ? 'test-host-smoke-floor' : 'test-host-smoke'
 }
 
 /** Record one passing smoke for the host matrix. */
@@ -85,7 +85,7 @@ async function main() {
     matrix = resolveLaneMatrix(role, packageJson)
   } catch (error) {
     if (strict) throw error
-    console.log(`SKIP host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
+    console.log(`SKIP test-host-smoke: ${error instanceof Error ? error.message : String(error)} (set DSH_HOST_SMOKE_STRICT=1 to make this fatal)`)
     return
   }
 
@@ -122,11 +122,11 @@ async function main() {
     })
     const failures = checks.filter((check) => !check.passed)
     if (failures.length > 0) {
-      throw new Error(`host-smoke checks failed: ${failures.map((entry) => `${entry.name}=${entry.detail}`).join(', ')}`)
+      throw new Error(`test-host-smoke checks failed: ${failures.map((entry) => `${entry.name}=${entry.detail}`).join(', ')}`)
     }
     recordSmoke({ role, host, checks, startedAt, finishedAt: new Date().toISOString() })
     const matrixNote = matrix === null ? '' : ` (matrix floor ${matrix.floor.version}, latest ${matrix.latest.version})`
-    console.log(`PASS host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version}${matrixNote}`)
+    console.log(`PASS test-host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version}${matrixNote}`)
   } finally {
     uninstall()
     if (host !== undefined) await host.stop()

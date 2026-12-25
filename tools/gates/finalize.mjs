@@ -2,7 +2,7 @@
  * Ledger finalization and verdict: write the run ledger, compute its summary,
  * and write the job summary through the summary module.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASE_EQUALS_HEAD_SKIP_REASON, readLedgers } from './ledger.mjs'
 import { writeJobSummaryForRun } from './summary.mjs'
@@ -10,8 +10,27 @@ import { writeJobSummaryForRun } from './summary.mjs'
 /** Ledger format version; bump on an incompatible field change. */
 const FORMAT_VERSION = 1
 
-/** Build and write the run ledger, then return it with the verdict exit code. */
-export function finalizeRun(ctx) {
+/**
+ * Write one file through a temporary sibling and rename, so a failed ledger
+ * write never leaves a truncated ledger behind.
+ *
+ * @param {string} path Destination path.
+ * @param {string} text Complete contents.
+ * @returns {void}
+ */
+function atomicWriteFile(path, text) {
+  const temporary = `${path}.tmp-${String(process.pid)}-${String(Date.now())}`
+  try {
+    writeFileSync(temporary, text)
+    renameSync(temporary, path)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
+}
+
+/** Build the ledger record for the current scheduler context. */
+export function buildRunLedger(ctx) {
   const ledgerGates = ctx.modeGateIds.map((id) => {
     const record = ctx.records.get(id)
     return {
@@ -32,22 +51,56 @@ export function finalizeRun(ctx) {
     }
   })
   const summary = summarizeRun(ctx, ledgerGates)
-  const ledger = {
+  return {
     formatVersion: FORMAT_VERSION,
     runId: ctx.runId,
     mode: ctx.mode,
     argv: ctx.argv,
     failFast: ctx.failFast,
     identity: ctx.identity,
+    ...(typeof ctx.abortReason === 'string' && ctx.abortReason !== '' ? { abortReason: ctx.abortReason } : {}),
     gates: ledgerGates,
     summary,
     duplicates: duplicatesOf(ctx.ledgerDir, ctx.identity, ctx.runId, ledgerGates),
   }
+}
+
+/** Build, write, and summarize the run ledger, then return it with the exit code. */
+export function writeRunLedger(ctx) {
+  const ledger = buildRunLedger(ctx)
   mkdirSync(ctx.ledgerDir, { recursive: true })
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
-  writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
+  atomicWriteFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
   writeJobSummaryForRun(ctx, ledger)
-  return { ledger, ledgerPath, exitCode: summary.verdict === 'passed' ? 0 : 1 }
+  return { ledger, ledgerPath, exitCode: ledger.summary.verdict === 'passed' ? 0 : 1 }
+}
+
+/** Build and write the run ledger, then return it with the verdict exit code. */
+export function finalizeRun(ctx) {
+  return writeRunLedger(ctx)
+}
+
+/**
+ * Report a persistence failure to stderr with the abort cause and every gate
+ * state, so a run whose ledger could not be written still leaves diagnostics.
+ *
+ * @param {object} ctx Scheduler context.
+ * @param {Error} cause Original abort cause.
+ * @param {Error} persistError Why the ledger write failed.
+ * @returns {void}
+ */
+export function reportPersistenceFailure(ctx, cause, persistError) {
+  const errorLog = ctx.errorLog ?? ((line) => process.stderr.write(`${line}\n`))
+  const causeMessage = cause instanceof Error ? cause.message : String(cause)
+  const persistMessage = persistError instanceof Error ? persistError.message : String(persistError)
+  errorLog(`gates: cannot persist the ledger for run ${ctx.runId}: ${persistMessage}`)
+  errorLog(`gates: abort reason: ${causeMessage}`)
+  errorLog(`gates: gate states (${ctx.mode}):`)
+  for (const id of ctx.modeGateIds) {
+    const record = ctx.records?.get(id)
+    if (record === undefined) continue
+    errorLog(`  ${record.state} ${id}${record.skipReason === null || record.skipReason === undefined ? '' : ` (${record.skipReason})`}`)
+  }
 }
 
 /**
@@ -56,7 +109,7 @@ export function finalizeRun(ctx) {
  */
 function summarizeRun(ctx, ledgerGates) {
   const byId = new Map(ctx.graph.gates.map((gate) => [gate.id, gate]))
-  const verdict = runVerdict(byId, ledgerGates)
+  const verdict = runVerdict(byId, ledgerGates, ctx.abortReason)
   const finishedMs = Date.now()
   const durations = new Map(ledgerGates.filter((gate) => gate.durationMs !== null).map((gate) => [gate.id, gate.durationMs]))
   const stateIds = ledgerStateIds(ledgerGates)
@@ -77,7 +130,8 @@ function summarizeRun(ctx, ledgerGates) {
 }
 
 /** The verdict: failed on a blocking failure or skip, else incomplete or passed. */
-function runVerdict(byId, ledgerGates) {
+function runVerdict(byId, ledgerGates, abortReason = null) {
+  if (typeof abortReason === 'string' && abortReason !== '') return 'failed'
   const blocking = (gate) => !byId.get(gate.id).allowFailure
   const failedBlocking = ledgerGates.filter((gate) => gate.state === 'failed' && blocking(gate))
   const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate)

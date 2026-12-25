@@ -24,8 +24,31 @@ const BASE_FILES = new Map([
   ['PLAN.md', '# Fixture plan\n\n1. Keep the fixture deterministic.\n'],
 ])
 
+/**
+ * Git environment for the throwaway fixtures: ignore the machine's global and
+ * system git config (personal hook paths, signing, templates), and never prompt.
+ */
+const FIXTURE_GIT_ENV = (() => {
+  const env = { ...process.env }
+  for (const key of [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_NAMESPACE',
+    'GIT_CONFIG_SYSTEM',
+  ]) {
+    delete env[key]
+  }
+  env.GIT_CONFIG_GLOBAL = '/dev/null'
+  env.GIT_CONFIG_NOSYSTEM = '1'
+  env.GIT_TERMINAL_PROMPT = '0'
+  return env
+})()
+
 function git(cwd, args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 60_000 })
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 60_000, env: FIXTURE_GIT_ENV })
   if (result.error !== undefined) throw result.error
   if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${result.stderr.trim()}`)
@@ -45,6 +68,9 @@ function git(cwd, args) {
  */
 export async function initializeRepository(path) {
   git(path, ['init', '-b', 'main'])
+  // A fixture repository must not run the machine's global hooks on commits,
+  // including commits issued later by the host's bash tool inside this repo.
+  git(path, ['config', 'core.hooksPath', '/dev/null'])
   git(path, ['config', 'user.email', 'e2e@dsh-cowork.invalid'])
   git(path, ['config', 'user.name', 'dsh-cowork e2e'])
   for (const [name, content] of BASE_FILES) await writeFile(join(path, name), content)
@@ -222,6 +248,7 @@ export function gitRefExists(repositoryPath, ref) {
     cwd: repositoryPath,
     encoding: 'utf8',
     timeout: 60_000,
+    env: FIXTURE_GIT_ENV,
   })
   if (result.error !== undefined) throw result.error
   return result.status === 0

@@ -29,6 +29,7 @@ import { validateGraph } from './graph-validation.mjs'
 import { defaultMaxGates, runGates } from './scheduler.mjs'
 import { affectedFromChange, selectGates } from './selection.mjs'
 import { readLedgers } from './ledger.mjs'
+import { printLedgerSummary } from './summary.mjs'
 
 const LEDGER_HOME = ['.dsh-cowork', 'gates']
 const USAGE = [
@@ -231,24 +232,6 @@ function printPlan(selection, settings, stdout) {
 }
 
 /**
- * Print the ledger verdict, one line per gate, and the skipped ids.
- *
- * @param {object} ledger Written run ledger.
- * @param {(line: string) => void} stdout Line sink.
- * @returns {void}
- */
-function printSummary(ledger, stdout) {
-  const { summary } = ledger
-  stdout(`gates ${ledger.mode}: ${summary.verdict.toUpperCase()} in ${String(summary.totalMs)}ms (run ${ledger.runId})`)
-  for (const gate of ledger.gates) {
-    stdout(`  ${gate.state.padEnd(12)} ${gate.id}${gate.skipReason === null ? '' : ` (${gate.skipReason})`}`)
-  }
-  if (summary.reused.length > 0) stdout(`reused: ${summary.reused.join(', ')} — results taken from an ancestor run with unchanged inputs`)
-  if (summary.skipped.length > 0) stdout(`skipped: ${summary.skipped.join(', ')} — the verdict does not count these as passed`)
-  if (summary.notSelected.length > 0) stdout(`not-selected: ${summary.notSelected.join(', ')}`)
-}
-
-/**
  * Resolve one git ref to its committer time.
  *
  * @param {string} cwd Repository root.
@@ -412,7 +395,7 @@ function resolveRunTarget(parsed, graph, stderr) {
  *   stdout: (line: string) => void, env?: object, argv: string[]}} input Run context.
  * @returns {Promise<number>} Exit code.
  */
-async function executeModeRun({ parsed, target, cwd, stdout, env, argv }) {
+async function executeModeRun({ parsed, target, cwd, stdout, stderr, env, argv }) {
   const affected = parsed.affected ? affectedFromChange({ cwd, base: parsed.base }) : null
   const selection = selectGates(target.graph, target.mode, { affected, skip: parsed.skip })
   if (parsed.dryRun) {
@@ -433,8 +416,9 @@ async function executeModeRun({ parsed, target, cwd, stdout, env, argv }) {
     argv,
     env,
     log: stdout,
+    errorLog: stderr,
   })
-  printSummary(result.ledger, stdout)
+  if (!result.aborted && result.ledger !== null) printLedgerSummary(result.ledger, stdout)
   return result.exitCode
 }
 
@@ -473,7 +457,7 @@ export async function main(argv, options = {}) {
   const target = resolveRunTarget(parsed, graph, stderr)
   if (target === null) return 2
   try {
-    return await executeModeRun({ parsed, target, cwd, stdout, env: options.env, argv })
+    return await executeModeRun({ parsed, target, cwd, stdout, stderr, env: options.env, argv })
   } catch (error) {
     stderr(`gates: ${error.message}`)
     return 2

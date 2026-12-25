@@ -42,10 +42,11 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { patternMatches } from '../doc-gate-engine.mjs'
+import { gitListedFiles } from '../../scripts/lib/file-walk.mjs'
 import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
 import { runScript } from '../../scripts/cli-entry.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
@@ -60,10 +61,10 @@ export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])
  * is conditional: it appears only when the catalog cites a transcript check.
  */
 export const LANE_GATES = Object.freeze({
-  'e2e': 'e2e',
-  'e2e-floor': 'e2e-floor',
-  'host-smoke': 'host-smoke',
-  'host-smoke-floor': 'host-smoke-floor',
+  'test-e2e': 'test-e2e',
+  'test-e2e-floor': 'test-e2e-floor',
+  'test-host-smoke': 'test-host-smoke',
+  'test-host-smoke-floor': 'test-host-smoke-floor',
   'test-browser': 'test-browser',
   'test-e2e-live': 'test-e2e-live',
   'test-negative-controls': 'test-negative-controls',
@@ -436,6 +437,20 @@ export function rebindReusedCoverageSidecar({ cwd, gateId, headSha }) {
  * @returns {string[]} Sorted paths.
  */
 export function repositoryFiles(cwd) {
+  const listed = gitListedFiles(cwd)
+  if (listed !== null) {
+    return listed.filter((path) => {
+      if (INPUT_SKIPPED_DIRECTORIES.has(path.split('/')[0])) return false
+      try {
+        return lstatSync(resolve(cwd, path)).isFile()
+      } catch (error) {
+        // A tracked path deleted from the worktree stays in the inventory so
+        // the digest fails with its path instead of silently skipping it.
+        if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return true
+        throw error
+      }
+    })
+  }
   const files = []
   const visit = (relativeDir) => {
     const directory = relativeDir === '' ? cwd : join(cwd, relativeDir)
@@ -470,7 +485,16 @@ function inputDigestOf({ gate, cwd, digestCache = new Map(), files = null }) {
   for (const path of matched) {
     let digest = digestCache.get(path)
     if (digest === undefined) {
-      digest = sha256(readFileSync(resolve(cwd, path)))
+      let bytes
+      try {
+        bytes = readFileSync(resolve(cwd, path))
+      } catch (error) {
+        const failure = new Error(`gate "${gate.id}" input "${path}" is missing or unreadable: ${error.message}`)
+        failure.gateId = gate.id
+        failure.inputPath = path
+        throw failure
+      }
+      digest = sha256(bytes)
       digestCache.set(path, digest)
     }
     hash.update(path)

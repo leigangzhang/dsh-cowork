@@ -16,8 +16,8 @@
       "version": "0.2.1-rc.2",
       "binarySha256": "59c87b206ea8c84456a213c486ceb40de2328d23b15c3a891dee723f5752f271",
       "gates": [
-        "host-smoke-floor",
-        "e2e-floor"
+        "test-host-smoke-floor",
+        "test-e2e-floor"
       ]
     },
     {
@@ -25,8 +25,8 @@
       "version": "0.2.1-rc.2",
       "binarySha256": "59c87b206ea8c84456a213c486ceb40de2328d23b15c3a891dee723f5752f271",
       "gates": [
-        "host-smoke",
-        "e2e"
+        "test-host-smoke",
+        "test-e2e"
       ]
     }
   ],

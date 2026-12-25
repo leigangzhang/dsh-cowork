@@ -9,6 +9,7 @@ import {
   LANE_FORMAT_VERSION,
   laneResultProblems,
   laneResultPath,
+  laneTracePath,
   laneIdentity,
   commandRecord,
   readLaneResults,
@@ -218,6 +219,32 @@ test('the shape checker rejects every malformed field', () => {
   assert.ok(laneResultProblems({ ...valid, inputsSha256: { 'package.json': 'short' } }).some((problem) => problem.includes('inputsSha256')))
 })
 
+test('readLaneResults ignores non-lane JSON names and rejects a mismatched gateId', () => {
+  const repo = tempRepo()
+  try {
+    const written = writeLaneResult({
+      cwd: repo.dir,
+      gateId: 'test-unit',
+      runId: 'run-reader',
+      command: COMMAND,
+      results: { totals: { lines: { total: 1, covered: 1 } } },
+    })
+    const directory = dirname(written.path)
+    writeFileSync(join(directory, 'test-unit.trace.json'), `${JSON.stringify({ formatVersion: 1, gateId: 'test-unit', runId: 'run-reader', requests: [] })}\n`)
+    const lanes = readLaneResults({ cwd: repo.dir, runId: 'run-reader' })
+    assert.deepEqual([...lanes.keys()], ['test-unit'])
+    assert.deepEqual(lanes.get('test-unit'), written.result)
+    writeFileSync(join(directory, 'test-browser.json'), `${JSON.stringify({ ...written.result, gateId: 'test-unit' })}\n`)
+    assert.throws(
+      () => readLaneResults({ cwd: repo.dir, runId: 'run-reader' }),
+      /test-browser\.json.*gateId/u,
+      'a lane file name that disagrees with its inner gateId must fail closed',
+    )
+  } finally {
+    repo.cleanup()
+  }
+})
+
 test('the self command line is repo-relative and collapses temporary paths', () => {
   const record = commandRecord({
     cwd: repoRoot,
@@ -237,4 +264,5 @@ test('test status maps serialize with repository-relative POSIX paths', () => {
   ]]), repoRoot)
   assert.deepEqual(serialized, { 'tests/app/entry.test.mjs': { 'a works': true, 'b fails': false } })
   assert.equal(laneResultPath(repoRoot, 'run-x', 'unit'), join(repoRoot, '.dsh-cowork/lanes/run-x/unit.json'))
+  assert.equal(laneTracePath(repoRoot, 'run-x', 'test-e2e-live'), join(repoRoot, '.dsh-cowork/lanes/run-x/traces/test-e2e-live.trace.json'))
 })

@@ -2,16 +2,17 @@
 /**
  * The visual harness server (test-only).
  *
- * Playwright's `webServer` starts this process before the shell spec runs. It
+ * The visual runner starts this process in the gate's process group before the
+ * shell spec runs, so terminating the gate also terminates this server. It
  * bundles `main.tsx` with the repository's esbuild, serves the built client
  * bundle from `lib/client.js`, and answers the two panel routes with the
  * in-memory fixtures. There is no host, no session service and no network: the
  * page is a component-layer fixture (PLAN-V0.7 §4.6, D5).
  *
- * The port is fixed so the Playwright config can declare its URL; override it
- * with `VISUAL_HARNESS_PORT` when the default is taken. `test:visual` builds
- * `lib/client.js` first when it is missing; the heavy aggregate's `build` gate
- * already produced it.
+ * The runner picks a free loopback port and passes it as `VISUAL_HARNESS_PORT`
+ * (default 4174 when Playwright starts the server directly). `test:visual`
+ * builds `lib/client.js` first when it is missing; the heavy aggregate's
+ * `build` gate already produced it.
  */
 import { mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'

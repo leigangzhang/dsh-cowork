@@ -39,7 +39,7 @@
  * on that HEAD takes their passing lanes instead of running them again.
  */
 
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readdirSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
 import { defaultFailFast } from './modes.mjs'
@@ -58,11 +58,58 @@ import {
 } from './ledger.mjs'
 import { DEFAULT_LOCK_WAIT_SECONDS } from './lock.mjs'
 import { DEFAULT_GATE_OUTPUT_LIMIT_BYTES, TIMEOUT_EXIT_FALLBACK_MS } from './process.mjs'
-import { runGateLoop } from './run-loop.mjs'
+import { abortRun, installRunnerSignals, runGateLoop } from './run-loop.mjs'
 import { selectGates } from './selection.mjs'
 
 
 const DEFAULT_MAX_GATES = 6
+/** The visual gate whose local darwin baselines are untracked. */
+export const VISUAL_GATE_IDS = Object.freeze(['test-visual'])
+/** The baseline directory layout shared with the visual lane guard. */
+const VISUAL_BASELINE_DIR = Object.freeze(['tests', 'visual', '__screenshots__'])
+
+/**
+ * Every local baseline PNG under the visual baseline directory.
+ *
+ * @param {string} cwd Repository root.
+ * @returns {string[]} Sorted absolute PNG paths.
+ */
+export function localVisualBaselinePngs(cwd) {
+  const pngs = []
+  const visit = (directory) => {
+    let entries
+    try {
+      entries = readdirSync(directory, { withFileTypes: true })
+    } catch (error) {
+      if (/** @type {{code?: string}} */ (error).code === 'ENOENT' || /** @type {{code?: string}} */ (error).code === 'ENOTDIR') return
+      throw error
+    }
+    for (const entry of entries) {
+      const full = join(directory, entry.name)
+      if (entry.isDirectory()) visit(full)
+      else if (entry.isFile() && entry.name.endsWith('.png')) pngs.push(full)
+    }
+  }
+  visit(join(cwd, ...VISUAL_BASELINE_DIR))
+  return pngs.sort()
+}
+
+/**
+ * Fail before any gate starts when a selected visual gate has no local baseline
+ * PNG on darwin. A partially missing set is left to Playwright to report file by
+ * file; non-darwin runs skip the visual specs.
+ *
+ * @param {{cwd: string, gates: object[], platform?: string}} input Selected gates and platform.
+ * @returns {void}
+ * @throws {Error} When a selected visual gate has no local baseline PNG.
+ */
+export function assertVisualBaselinesReady({ cwd, gates, platform = process.platform }) {
+  if (platform !== 'darwin') return
+  if (!gates.some((gate) => VISUAL_GATE_IDS.includes(gate.id))) return
+  if (localVisualBaselinePngs(cwd).length > 0) return
+  const relativeDir = VISUAL_BASELINE_DIR.join('/')
+  throw new Error(`visual baselines are missing: no local PNG under ${relativeDir}; copy \`${relativeDir}\` from the main checkout (docs/testing.md; run npm run dev:visual-update only for intentional changes)`)
+}
 /**
  * The default global concurrency: the smaller of the CPU count and 6, and never
  * below one.
@@ -106,12 +153,23 @@ export function defaultMaxGates() {
  *   Toolchain versions for the reuse key; defaults to `process.version`,
  *   `dsh --version`, and the live model environment.
  * @param {(line: string) => void} [options.log] Progress sink.
- * @returns {Promise<{ledger: object, ledgerPath: string, exitCode: number}>} Ledger and verdict.
+ * @param {(line: string) => void} [options.errorLog] Error sink for persistence failures.
+ * @param {() => void} [options.onReady] Test-only readiness hook: called once after signal handlers are installed and the lock waiter has spawned or failed to spawn. The production CLI does not pass it.
+ * @returns {Promise<{ledger: object|null, ledgerPath: string|null, exitCode: number, aborted?: boolean}>} Ledger and verdict.
  */
 export async function runGates(options) {
   const ctx = prepareRun(options)
-  await runGateLoop(ctx)
-  return finalizeRun(ctx)
+  const uninstallSignals = installRunnerSignals(ctx)
+  try {
+    try {
+      await runGateLoop(ctx)
+      return finalizeRun(ctx)
+    } catch (error) {
+      return await abortRun(ctx, error)
+    }
+  } finally {
+    uninstallSignals()
+  }
 }
 
 /**
@@ -121,23 +179,19 @@ export async function runGates(options) {
  * @param {object} options Run options (see `runGates`).
  * @returns {object} The scheduler context.
  */
-function prepareRun(options) {
-  const graph = options.graph
-  validateGraph(graph)
-  const mode = options.mode
-  const modeGateIds = graph.modes[mode]
-  if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
-  const run = resolveRunOptions(options, mode)
-  const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
-  const identity = collectIdentity(run.cwd, run.base)
-  const startedMs = Date.now()
-  const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
-  const ctx = {
+/** Summary directory for a run, preferring the environment override. */
+function summaryDirFor(run) {
+  const override = run.env.DSH_SUMMARY_DIR
+  if (typeof override === 'string' && override !== '') return override
+  return join(run.ledgerDir, run.runId, 'summary')
+}
+
+/** Build the mutable scheduler context for one prepared run. */
+function buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext }) {
+  return {
     ...run,
     graph, mode, modeGateIds, selection, identity, startedMs,
-    summaryDir: typeof run.env.DSH_SUMMARY_DIR === 'string' && run.env.DSH_SUMMARY_DIR !== ''
-      ? run.env.DSH_SUMMARY_DIR
-      : join(run.ledgerDir, run.runId, 'summary'),
+    summaryDir: summaryDirFor(run),
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
@@ -152,12 +206,44 @@ function prepareRun(options) {
     terminations: new Set(),
     // An inherited lock means an outer heavy command already owns the machine;
     // taking it again would deadlock, so gates run directly and inherit the flag.
-    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0 },
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0, waiterSpawn: null },
     stopReason: null,
     commandResults: new Map(),
     commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
+    errorLog: options.errorLog ?? ((line) => process.stderr.write(`${line}\n`)),
+    onReady: options.onReady ?? null,
+    readyReported: false,
+    abortError: null,
+    abortReason: null,
+    abortWake: null,
   }
+}
+
+/** Attach the scheduler's fatal-error callback to one context. */
+function attachRunReporting(ctx) {
+  ctx.reportRunError = (error) => {
+    const failure = error instanceof Error ? error : new Error(String(error))
+    if (ctx.abortError !== null) return
+    ctx.abortError = failure
+    ctx.abortWake?.()
+  }
+}
+
+function prepareRun(options) {
+  const graph = options.graph
+  validateGraph(graph)
+  const mode = options.mode
+  const modeGateIds = graph.modes[mode]
+  if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
+  const run = resolveRunOptions(options, mode)
+  const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
+  assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
+  const identity = collectIdentity(run.cwd, run.base)
+  const startedMs = Date.now()
+  const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
+  const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })
+  attachRunReporting(ctx)
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
   if (ctx.commandsPath !== null) writeCommandResults(ctx)
   markInitialStates(ctx, selection, run)

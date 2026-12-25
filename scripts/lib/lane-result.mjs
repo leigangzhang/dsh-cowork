@@ -57,6 +57,9 @@ const GATE_ID = /^[a-z0-9][a-z0-9-]*$/
 /** A run id that is also a safe directory name. */
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
+/** A lane result filename: exactly one safe gate id plus `.json`. */
+const LANE_RESULT_NAME = /^([a-z0-9][a-z0-9-]*)\.json$/u
+
 /**
  * Reject a run id that would escape the lane directory.
  *
@@ -107,6 +110,19 @@ export function laneDirectory(cwd, runId) {
  */
 export function laneResultPath(cwd, runId, gateId) {
   return join(laneDirectory(cwd, runId), `${gateId}.json`)
+}
+
+/**
+ * The request trace artifact for one live run, kept under a `traces/` subdirectory
+ * so lane-directory readers never mistake it for a lane result.
+ *
+ * @param {string} cwd Repository root.
+ * @param {string} runId Run id.
+ * @param {string} gateId Gate id whose requests the trace records.
+ * @returns {string} Absolute path.
+ */
+export function laneTracePath(cwd, runId, gateId) {
+  return join(laneDirectory(cwd, runId), 'traces', `${gateId}.trace.json`)
 }
 
 /**
@@ -451,7 +467,10 @@ export function writeLaneResult({
 }
 
 /**
- * Read every lane result of one run, keyed by gate id.
+ * Read every lane result of one run, keyed by gate id. Only `<gateId>.json`
+ * files are lane results; other names (and the `traces/` directory) are
+ * ignored, and a lane file whose inner `gateId` disagrees with its name fails
+ * closed instead of overwriting another result.
  *
  * @param {object} input
  * @param {string} [input.cwd] Repository root.
@@ -463,9 +482,15 @@ export function readLaneResults({ cwd = process.cwd(), runId }) {
   const results = new Map()
   if (!existsSync(directory)) return results
   for (const name of readdirSync(directory).sort()) {
-    if (!name.endsWith('.json') || name.includes('.tmp-')) continue
+    if (name.includes('.tmp-')) continue
+    const match = LANE_RESULT_NAME.exec(name)
+    if (match === null) continue
+    const gateId = match[1]
     const result = JSON.parse(readFileSync(join(directory, name), 'utf8'))
-    results.set(String(result?.gateId ?? name.slice(0, -'.json'.length)), result)
+    if (result?.gateId !== gateId) {
+      throw new Error(`lane result ${name} must contain gateId "${gateId}", got ${JSON.stringify(result?.gateId)}`)
+    }
+    results.set(gateId, result)
   }
   return results
 }

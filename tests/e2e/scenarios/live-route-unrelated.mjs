@@ -25,6 +25,59 @@ export const RECENT_TOPIC_TITLE = '修复登录超时'
 /** The intent is deliberately unrelated to the recent topic. */
 export const UNRELATED_INTENT = '为发布流程补充一份回滚演练手册'
 
+/** The T3 profile the unrelated route creates: a short title within the 24-code-point cap. */
+export const UNRELATED_TITLE = '发布流程回滚演练手册'
+
+/** The T3 profile scope matching the unrelated intent. */
+export const UNRELATED_SCOPE = '负责为发布流程补充回滚演练手册'
+
+/**
+ * The first `route/...` error code visible in a master reply, or null.
+ *
+ * Live runs use a stub model, so the host session projection's turn outline is
+ * the existing signal for a tool failure the master echoed back. A null result
+ * keeps the normal wait for route activity.
+ *
+ * @param {unknown} response Assistant reply text.
+ * @returns {string | null} The route error code, or null.
+ */
+export function routeFailureCodeInReply(response) {
+  if (typeof response !== 'string') return null
+  return /\broute\/[a-z][a-z-]*\b/u.exec(response)?.[0] ?? null
+}
+
+/**
+ * The route decision events in an activity list.
+ *
+ * @param {ReadonlyArray<{type: string, topicId: string | null}>} activity Activity events.
+ * @returns {ReadonlyArray<{type: string, topicId: string | null}>} Route decision events.
+ */
+function routeEventsFrom(activity) {
+  return activity.filter((event) =>
+    event.type === 'route-created' || event.type === 'route-reused' || event.type === 'route-corrected')
+}
+
+/**
+ * Wait for the route activity, or return early when the master's reply makes a
+ * tool failure visible before any route event exists.
+ *
+ * @param {ReturnType<import('../../../scripts/lib/context.mjs').createScenarioContext>} ctx Scenario context.
+ * @param {string} masterId Master session id.
+ * @returns {Promise<{events: ReadonlyArray<{type: string, topicId: string | null}>, routeFailure?: string}>} Route outcome.
+ */
+async function awaitRouteDecision(ctx, masterId) {
+  const reply = (await ctx.projectionOf(masterId))?.turnOutline?.at(-1)?.response
+  const routeFailure = routeFailureCodeInReply(reply)
+  if (routeFailure !== null) {
+    const events = routeEventsFrom(await ctx.activity())
+    if (events.length === 0) return { events, routeFailure }
+  }
+  return await ctx.waitUntil('the live model to record its route decision', async () => {
+    const events = routeEventsFrom(await ctx.activity())
+    return events.length > 0 ? { events, routeFailure: null } : undefined
+  }, { timeoutMs: LIVE_TURN_TIMEOUT_MS })
+}
+
 /**
  * Whether the last route decision created a topic instead of reusing one.
  *
@@ -81,23 +134,21 @@ export async function runLiveRouteUnrelated(ctx) {
   const routed = await ctx.turn('master routes the unrelated intent', { dependsOn: ['master creates the recent topic'] }, async () => {
     await ctx.client.promptAndWait(
       masterId,
-      `Call cowork_route exactly once with this intent (JSON): ${JSON.stringify({
+      `Call cowork_route exactly once with these arguments (JSON): ${JSON.stringify({
         intent: UNRELATED_INTENT,
         brief: '这是一件与当前主题无关的新事情。',
+        title: UNRELATED_TITLE,
+        scope: UNRELATED_SCOPE,
       })} . Do not set forceCreate. Then stop.`,
       { timeoutMs: LIVE_TURN_TIMEOUT_MS },
     )
-    return await ctx.waitUntil('the live model to record its route decision', async () => {
-      const events = (await ctx.activity()).filter((event) =>
-        event.type === 'route-created' || event.type === 'route-reused' || event.type === 'route-corrected')
-      return events.length > 0 ? { events } : undefined
-    }, { timeoutMs: LIVE_TURN_TIMEOUT_MS })
+    return await awaitRouteDecision(ctx, masterId)
   })
 
   const index = await ctx.index()
   const activity = await ctx.activity()
-  const routeEvents = activity.filter((event) =>
-    event.type === 'route-created' || event.type === 'route-reused' || event.type === 'route-corrected')
+  const routeEvents = routeEventsFrom(activity)
+  const routeFailure = routed.routeFailure
   ctx.check(
     'route-live-unrelated',
     recentTopicId !== undefined && unrelatedRouteStayedUnrelated(routeEvents, recentTopicId),
@@ -105,9 +156,11 @@ export async function runLiveRouteUnrelated(ctx) {
       recentTopicId: recentTopicId ?? null,
       topics: index?.topics?.length ?? null,
       routeEvents: routeEvents.map((event) => ({ type: event.type, topicId: event.topicId })),
+      routeFailure,
     }),
   )
   ctx.trialNote('routeEvents', routeEvents.map((event) => ({ type: event.type, topicId: event.topicId })))
+  ctx.trialNote('routeFailure', routeFailure)
   ctx.trialNote('topics', index?.topics?.length ?? null)
   return { recentTopicId, routeEvents }
 }

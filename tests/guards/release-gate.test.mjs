@@ -34,11 +34,23 @@ test('the current release evidence is blocked by its critical and high invariant
   assert.ok(decision.rows.every((row) => ['holds', 'violated', 'unverified'].includes(row.status)))
 })
 
-test('every blocking lane is recorded with a zero exit code in the current evidence', () => {
-  const coverage = laneCoverage(report.commands)
+test('the release gate matches lane commands by their scripts/lanes paths', () => {
+  const migrated = report.commands.map((row) => ({
+    ...row,
+    command: row.command.replaceAll('scripts/evidence/', 'scripts/lanes/'),
+  }))
+  const coverage = laneCoverage(migrated)
   assert.deepEqual(coverage.problems, [])
   assert.equal(coverage.lanes.length, 8)
   assert.ok(coverage.lanes.every((lane) => lane.passed))
+  // The committed evidence predates the lane move; exact path matching rejects
+  // the old scripts/evidence commands until the evidence is re-recorded.
+  const stale = laneCoverage(report.commands)
+  for (const lane of ['keyless-e2e', 'browser', 'live', 'budget', 'negative']) {
+    assert.ok(stale.problems.some((problem) => problem.includes(`blocking lane ${lane} has no recorded command`)), `${lane} must reject the old scripts/evidence path`)
+  }
+  const basenameOnly = laneCoverage([{ command: 'node e2e.mjs --out /tmp/e2e.json', exitCode: 0 }])
+  assert.ok(basenameOnly.problems.some((problem) => problem.includes('blocking lane keyless-e2e has no recorded command')), 'a bare basename must not satisfy the lane matcher')
 })
 
 test('the release workflow runs the release aggregate after precheck and before publishing', () => {
@@ -99,8 +111,8 @@ test('the release gate accepts a floor row annotated as reused from latest and r
     ? {
       ...row,
       reusedFrom: [
-        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
-        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'e2e' },
+        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'test-host-smoke' },
+        { runId: 'run-2026-12-03', headSha: 'a'.repeat(40), gateId: 'test-e2e' },
       ],
     }
     : row)

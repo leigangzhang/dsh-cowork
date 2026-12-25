@@ -38,7 +38,7 @@ import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, 
 import { writeIstanbulCoverage } from '../lib/coverage-istanbul.mjs'
 import { failureTail, runScript } from '../lib/cli-support.mjs'
 import { gitState } from '../lib/identity.mjs'
-import { filesIn } from '../lib/file-walk.mjs'
+import { filesIn, gitListedFiles } from '../lib/file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../lib/lane-result.mjs'
 import { writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
 import { renderUnitSummary } from '../lib/gate-summary-fragments.mjs'
@@ -101,7 +101,16 @@ export function childTestEnvironment(environment = process.env) {
  * and stay excluded by the `*.test.mjs` suffix.
  */
 export function testFilesIn(directory) {
-  return filesIn(directory, (name) => name.endsWith('.test.mjs'))
+  const listed = gitListedFiles(directory)
+  if (listed === null) return filesIn(directory, (name) => name.endsWith('.test.mjs'))
+  const matched = listed.filter((rel) => rel.endsWith('.test.mjs'))
+  const absolute = matched.map((rel) => join(directory, rel))
+  for (const file of absolute) {
+    if (existsSync(file)) continue
+    const rel = relative(directory, file).split(/[\\/]+/u).join('/')
+    throw new Error(`unit coverage input "tests/${rel}" is missing from the worktree`)
+  }
+  return absolute.sort()
 }
 
 /**

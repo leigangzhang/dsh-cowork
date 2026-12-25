@@ -17,8 +17,9 @@
  *   npm run test:visual [-- --spec <spec>]... [--grep <pattern>] [--detail]
  *   npm run dev:visual-update [-- --spec <spec>]... [--grep <pattern>]
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -30,6 +31,9 @@ const CLIENT_BUNDLE = join(ROOT, 'lib', 'client.js')
 const BUILD_SCRIPT = join(ROOT, 'scripts', 'build', 'build-client.mjs')
 const CLI = join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js')
 const CONFIG = join(HERE, '..', 'playwright.config.ts')
+const SERVER = join(HERE, 'server.mjs')
+const SERVER_READY_TIMEOUT_MS = 120_000
+const SERVER_STOP_TIMEOUT_MS = 5_000
 const FAILED_STATUSES = new Set(['failed', 'timedOut', 'interrupted'])
 const USAGE = [
   'usage: npm run test:visual -- [--spec <file>]... [--grep <pattern>] [--detail]',
@@ -85,10 +89,136 @@ function run(command, args, options = {}) {
 }
 
 /** Run one child process and capture its output. */
-function runCaptured(command, args) {
-  const result = spawnSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+function runCaptured(command, args, options = {}) {
+  const result = spawnSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options })
   if (result.error !== undefined) throw new Error(`${command} failed to start: ${result.error.message}`)
   return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr }
+}
+
+/** Pick an unused loopback port so a leftover server cannot fail this run. */
+export function pickFreePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const probe = createServer()
+    probe.once('error', rejectPort)
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address()
+      const port = address !== null && typeof address === 'object' ? address.port : null
+      probe.close(() => {
+        if (port === null) rejectPort(new Error('could not allocate a loopback port'))
+        else resolvePort(port)
+      })
+    })
+  })
+}
+
+/**
+ * Start the harness server as a child in this process group (never detached),
+ * so a gate terminating its process group also terminates the server.
+ *
+ * @param {number} port Loopback port.
+ * @param {{script?: string, cwd?: string, timeoutMs?: number}} [options] Test overrides.
+ * @returns {Promise<{child: import('node:child_process').ChildProcess, port: number, output: () => string}>} Server handle.
+ */
+/** Launch the harness child in this process group and capture its output. */
+function spawnHarnessChild(port, options) {
+  const child = spawn(process.execPath, [options.script ?? SERVER], {
+    cwd: options.cwd ?? VISUAL_DIR,
+    env: { ...process.env, VISUAL_HARNESS_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: false,
+  })
+  const state = { output: '', error: null }
+  const collect = (chunk) => {
+    state.output = `${state.output}${String(chunk)}`.slice(-16_384)
+  }
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.setEncoding('utf8')
+    stream?.on('data', collect)
+  }
+  child.once('error', (error) => { state.error = error })
+  return { child, state }
+}
+
+/** Whether the harness answered its readiness probe. */
+async function harnessReady(port) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${String(port)}/`)
+    if (response.ok) return true
+    await response.body?.cancel()
+    return false
+  } catch {
+    return false
+  }
+}
+
+/** Throw when the harness child failed to spawn or exited before ready. */
+function assertHarnessRunning(child, state) {
+  if (state.error !== null) throw state.error
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error(`visual harness exited before ready (code ${String(child.exitCode)}, signal ${String(child.signalCode)}): ${state.output.trim()}`)
+  }
+}
+
+/** Whether the child is still running. */
+function childRunning(child) {
+  return child !== null && child !== undefined && child.exitCode === null && child.signalCode === null
+}
+
+/** Send one signal to our own child, ignoring a process that already exited. */
+function killQuietly(child, signal) {
+  try {
+    child.kill(signal)
+  } catch {
+    // The child has already exited.
+  }
+}
+
+/** Wait for the harness readiness probe until it answers or the deadline passes. */
+async function waitForHarness(child, state, port, deadline) {
+  for (;;) {
+    assertHarnessRunning(child, state)
+    if (await harnessReady(port)) return true
+    if (Date.now() > deadline) return false
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100))
+  }
+}
+
+/** The readiness timeout option, with the shared default. */
+function harnessTimeout(options) {
+  return options.timeoutMs ?? SERVER_READY_TIMEOUT_MS
+}
+
+/**
+ * Start the harness server as a child in this process group (never detached),
+ * so a gate terminating its process group also terminates the server.
+ *
+ * @param {number} port Loopback port.
+ * @param {{script?: string, cwd?: string, timeoutMs?: number}} [options] Test overrides.
+ * @returns {Promise<{child: import('node:child_process').ChildProcess, port: number, output: () => string}>} Server handle.
+ */
+export async function startHarnessServer(port, options = {}) {
+  const { child, state } = spawnHarnessChild(port, options)
+  const ready = await waitForHarness(child, state, port, Date.now() + harnessTimeout(options))
+  if (ready) return { child, port, output: () => state.output }
+  await stopHarnessServer(child)
+  throw new Error(`visual harness did not become ready on port ${String(port)}: ${state.output.trim()}`)
+}
+
+/** Stop the harness server child started by {@link startHarnessServer}. */
+export async function stopHarnessServer(serverOrChild, timeoutMs = SERVER_STOP_TIMEOUT_MS) {
+  const child = serverOrChild?.child ?? serverOrChild
+  if (!childRunning(child)) return
+  await new Promise((resolveStop) => {
+    const timer = setTimeout(() => {
+      killQuietly(child, 'SIGKILL')
+      resolveStop()
+    }, timeoutMs)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolveStop()
+    })
+    killQuietly(child, 'SIGTERM')
+  })
 }
 
 /** The newest modification time under one directory, recursively. */
@@ -228,19 +358,38 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
     const built = run(process.execPath, [BUILD_SCRIPT])
     if (built !== 0) process.exit(built)
   }
-  const args = [CLI, 'test', ...specs, '--config', CONFIG]
-  if (options.update) args.push('--update-snapshots')
-  if (options.grep !== undefined) args.push('--grep', options.grep)
-  if (options.detail) {
-    args.push('--reporter=list')
-    process.exit(run(process.execPath, args))
+  const port = await pickFreePort()
+  const server = await startHarnessServer(port)
+  const env = { ...process.env, VISUAL_HARNESS_PORT: String(port), VISUAL_HARNESS_EXTERNAL_SERVER: '1' }
+  const onSignal = (signal) => {
+    try { server.child.kill('SIGTERM') } catch { /* already gone */ }
+    process.exit(signal === 'SIGINT' ? 130 : 143)
   }
-  args.push('--reporter=json')
-  const result = runCaptured(process.execPath, args)
-  if (!printCompactSummary(result.stdout)) {
-    if (result.stderr.trim() !== '') console.error(result.stderr.trim())
-    else console.error(result.stdout.trim())
-    process.exit(result.status === 0 ? 1 : result.status)
+  process.once('SIGTERM', onSignal)
+  process.once('SIGINT', onSignal)
+  let exitCode = 1
+  try {
+    const args = [CLI, 'test', ...specs, '--config', CONFIG]
+    if (options.update) args.push('--update-snapshots')
+    if (options.grep !== undefined) args.push('--grep', options.grep)
+    if (options.detail) {
+      args.push('--reporter=list')
+      exitCode = run(process.execPath, args, { env })
+    } else {
+      args.push('--reporter=json')
+      const result = runCaptured(process.execPath, args, { env })
+      if (!printCompactSummary(result.stdout)) {
+        if (result.stderr.trim() !== '') console.error(result.stderr.trim())
+        else console.error(result.stdout.trim())
+        exitCode = result.status === 0 ? 1 : result.status
+      } else {
+        exitCode = result.status
+      }
+    }
+  } finally {
+    process.off('SIGTERM', onSignal)
+    process.off('SIGINT', onSignal)
+    await stopHarnessServer(server)
   }
-  process.exit(result.status)
+  process.exit(exitCode)
 }

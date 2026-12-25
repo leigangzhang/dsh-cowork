@@ -7,7 +7,6 @@
  * because a guard with no subject cannot fail.
  */
 
-import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -20,6 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
+import { gitListedFiles } from '../scripts/lib/file-walk.mjs'
 
 export const SUPPORTED_KINDS = [
   'budget',
@@ -56,16 +56,7 @@ function matchesAny(rel, patterns) {
 }
 
 function corpusPaths(rootDir) {
-  try {
-    const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
-      cwd: rootDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    return new Set(listed.split('\0').filter(Boolean))
-  } catch {
-    return null
-  }
+  return gitListedFiles(rootDir)
 }
 
 function walkFiles(dir) {
@@ -82,21 +73,43 @@ function walkFiles(dir) {
   return out
 }
 
-export function iterFiles(rootDir, patterns, exclude = []) {
-  const corpus = corpusPaths(rootDir)
-  const out = []
-  for (const full of walkFiles(rootDir).sort()) {
-    const rel = relative(rootDir, full).split(sep).join('/')
-    if (corpus !== null && !corpus.has(rel)) continue
-    if (!matchesAny(rel, patterns) || matchesAny(rel, exclude)) continue
-    try {
-      if (lstatSync(full).size > MAX_FILE_BYTES) continue
-      const bytes = readFileSync(full)
-      if (bytes.includes(0)) continue
-      out.push([rel, bytes.toString('utf8')])
-    } catch {
-      continue
+function skippedByDirectory(rel) {
+  return rel.split('/').slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))
+}
+
+/** Every candidate repo-relative path from git, or the walked tree without git. */
+function candidatePaths(rootDir) {
+  const listed = corpusPaths(rootDir)
+  if (listed !== null) return listed.filter((rel) => !skippedByDirectory(rel))
+  return walkFiles(rootDir).map((full) => relative(rootDir, full).split(sep).join('/')).sort()
+}
+
+/** Text of one selected input, or null when it is too large or binary. */
+function readCorpusText(rootDir, rel) {
+  const full = join(rootDir, rel)
+  try {
+    if (lstatSync(full).size > MAX_FILE_BYTES) return null
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') {
+      throw new Error(`document gate input "${rel}" is missing from the worktree`)
     }
+    throw error
+  }
+  let bytes
+  try {
+    bytes = readFileSync(full)
+  } catch (error) {
+    throw new Error(`document gate cannot read input "${rel}": ${error.message}`)
+  }
+  return bytes.includes(0) ? null : bytes.toString('utf8')
+}
+
+export function iterFiles(rootDir, patterns, exclude = []) {
+  const out = []
+  for (const rel of candidatePaths(rootDir)) {
+    if (!matchesAny(rel, patterns) || matchesAny(rel, exclude)) continue
+    const text = readCorpusText(rootDir, rel)
+    if (text !== null) out.push([rel, text])
   }
   return out
 }

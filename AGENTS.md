@@ -67,7 +67,7 @@ npm run dev:fallow-audit -- --base <verified-base>  # introduced/worsened comple
 
 ## Run relevant checks locally
 
-Before pushing, load [pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md), confirm the live base, and run `npm run dev:change-scope -- --base <verified-base>`. Match evidence to the owning surface in [tools/workflow.json](./tools/workflow.json); run only the affected subset, and rehearse the full suite only on explicit request or when diagnosing CI. Report only commands that actually ran, with exit codes, and name every unrun check. `lib/` is gitignored build output: after changing `src/`, run `npm run build` before packaging or host-smoke, because a stale `lib/` is not detected by source hashes.
+Before pushing, load [pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md), confirm the live base, and run `npm run dev:change-scope -- --base <verified-base>`. Match evidence to the owning surface in [tools/workflow.json](./tools/workflow.json); run only the affected subset, and rehearse the full suite only on explicit request or when diagnosing CI. Report only commands that actually ran, with exit codes, and name every unrun check. `lib/` is gitignored build output: after changing `src/`, run `npm run build` before packaging or test-host-smoke, because a stale `lib/` is not detected by source hashes.
 
 ## Done
 

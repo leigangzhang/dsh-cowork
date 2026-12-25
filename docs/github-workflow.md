@@ -281,7 +281,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 - **解决什么问题。** GitHub 托管 runner 没有真实 DSH 宿主、Chromium 和机器本地 visual baselines，heavy 在只能在自托管机器上运行的测试中补充证据。
 - **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；fork 永不进入。
 - **PR heavy 一次运行。** 内联 checkout → 复用同一合并提交的 `test-unit` 或本地回退 → `npm run gates -- heavy` → 上传 `heavy-result` artifact → `pr-gate` 校验 need。
-- **PR heavy mode 的检查。** `build`、`host-smoke`、`e2e`、`check-transcripts`、`test-browser`、`test-visual`、`coverage-layered`、`test-mutation`、`coverage-gaps`、`test-e2e-bash`；其中 `coverage-gaps` 与 `test-e2e-bash` 是观察项、不阻断；unit 复用同 run 的 CI `test-unit` artifact。
+- **PR heavy mode 的检查。** `build`、`test-host-smoke`、`test-e2e`、`check-transcripts`、`test-browser`、`test-visual`、`coverage-layered`、`test-mutation`、`coverage-gaps`、`test-e2e-bash`；其中 `coverage-gaps` 与 `test-e2e-bash` 是观察项、不阻断；unit 复用同 run 的 CI `test-unit` artifact。
 - **nightly mode 的检查。** `gates nightly` 在同一个聚合里跑 `test-unit`（`build` 之后、`coverage-layered` 合并之前），同样包含 `test-visual`，不含 `test-mutation` 与 `coverage-gaps`（nightly 的 `origin/main` 指向被测提交本身，changed-line 列表恒为空），另跑 `check-typescript` 与 floor 宿主通道；没有单独的 unit 步骤。workflow 在 `Run nightly mode` 前用 `Prepare visual baselines` 从 `HEAVY_REPO_PATH` 镜像 darwin baselines，失败步骤会进入 issue 和 summary。
 - **风险分层。** docs-only 跳过 unit 与 heavy（`heavy` label 也不改变）；core-only 没有 `heavy` label 时跳过 heavy（即使 `agent/**` 且 `HEAVY_AUTO` 开启）。
 

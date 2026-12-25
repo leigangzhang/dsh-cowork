@@ -18,10 +18,10 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from their sources and bind their head. |
 | [code-health-gate.test.mjs](code-health-gate.test.mjs) | The gate graph schedules code-health as a report-only lane. |
 | [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy their schema. |
-| [coverage-gaps.test.mjs](coverage-gaps.test.mjs) | The static browser coverage contract accepts complete floors and rejects gaps. |
+| [coverage-gaps.test.mjs](coverage-gaps.test.mjs) | Browser coverage floors accept complete sets and reject gaps. |
 | [coverage-istanbul.test.mjs](coverage-istanbul.test.mjs) | LCOV converts to Istanbul statements and function ranges. |
 | [coverage-policy.test.mjs](coverage-policy.test.mjs) | Test-file discovery and coverage ownership stay on the declared paths. |
-| [dev-gate.test.mjs](dev-gate.test.mjs) | Config defaults keep dev routes and the plan superAgent switch off. |
+| [dev-gate.test.mjs](dev-gate.test.mjs) | Config defaults keep dev routes and superAgent off. |
 | [e2e-coverage.test.mjs](e2e-coverage.test.mjs) | The E2E matrix and live catalog stay complete. |
 | [evidence-compose.test.mjs](evidence-compose.test.mjs) | Release evidence composes from lane results and refuses failed lanes. |
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
@@ -38,13 +38,14 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main and reports one issue. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict fail on bad inputs. |
-| [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan, validation, retry, and check modes hold. |
-| [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helper scripts branch correctly and fail on missing inputs. |
-| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only, reuses unit coverage by identity, writes its result artifact. |
-| [hooks-install.test.mjs](hooks-install.test.mjs) | Checked-in hooks are executable and installation is idempotent. |
+| [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan and check modes hold. |
+| [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helpers branch correctly and fail on missing inputs. |
+| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only and reuses unit coverage by identity. |
+| [hooks-install.test.mjs](hooks-install.test.mjs) | Hooks are executable and install idempotently. |
 | [host-matrix.test.mjs](host-matrix.test.mjs) | Host matrix and floor parsing follow prerelease order. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
 | [index-coverage.test.mjs](index-coverage.test.mjs) | Architecture and index coverage gates fail on negative controls. |
+| [input-inventory.test.mjs](input-inventory.test.mjs) | Inputs come from git; artifacts excluded; missing inputs fail with path. |
 | [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
 | [job-summary.test.mjs](job-summary.test.mjs) | Job-summary format, truncation, skip, renderers. |
 | [summary-snapshots.test.mjs](summary-snapshots.test.mjs) | Golden summary/issue snapshots. |
@@ -58,7 +59,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [live-workflow.test.mjs](live-workflow.test.mjs) | The live workflow runs only on trusted events and requires its secrets. |
 | [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | The v1-to-v2 migration drill prints and writes machine-readable evidence. |
 | [marker-check.test.mjs](marker-check.test.mjs) | Evidence markers must match HEAD and list valid screenshots. |
-| [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing creates and advances its orphan branch. |
+| [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing advances its orphan branch. |
 | [mutation-cache.test.mjs](mutation-cache.test.mjs) | Mutation cache paths, keys, and result format stay stable. |
 | [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | The mutation nightly is manual/scheduled and pins its machines. |
 | [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, merge, publish, and issues. |

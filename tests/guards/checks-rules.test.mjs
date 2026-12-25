@@ -155,22 +155,8 @@ function rule2Problems({ workflows, gates = GATES }) {
 }
 
 // Rule 3: naming.
-// Four host-matrix gate ids are still referenced by committed release evidence
-// (release.json); re-recording that evidence needs live credentials and a heavy
-// host, so their rename waits for that re-record (docs/checks.md rule 9). Any
-// other naming violation reddens this guard.
-const RELEASE_EVIDENCE_DEFERRAL = '发布证据 release.json 引用；随证据重录一起改名（docs/checks.md 规则 9）'
-const DEFERRED_GATE_SCRIPTS = new Map([
-  ['host-smoke', 'test:host-smoke'],
-  ['host-smoke-floor', 'test:host-smoke'],
-  ['e2e', 'test:e2e'],
-  ['e2e-floor', 'test:e2e'],
-])
-const KNOWN_R3_VIOLATIONS = Object.freeze(
-  [...DEFERRED_GATE_SCRIPTS.keys()]
-    .map((gateId) => ({ reason: RELEASE_EVIDENCE_DEFERRAL, problem: `gate ${gateId}: no script name converts to ${gateId}` }))
-    .sort((a, b) => (a.problem < b.problem ? -1 : a.problem > b.problem ? 1 : 0)),
-)
+// The host-matrix gates were renamed with the rest in R3b, so every gate must
+// infer its same-name script and any violation reddens this guard.
 const SCRIPT_DOMAINS = new Set(['check', 'test', 'coverage', 'evidence', 'release', 'dev'])
 const GATED_DOMAINS = new Set(['check', 'test', 'coverage'])
 const SCRIPT_ENTRY_POINTS = new Set(['build', 'test', 'gates', 'prepack', 'prepublishOnly'])
@@ -193,8 +179,8 @@ function scriptNameProblems(name) {
   return []
 }
 
-function scriptMissingGateProblems(name, gateIds, deferredScripts) {
-  if (!GATED_DOMAINS.has(scriptDomain(name)) || deferredScripts.has(name)) return []
+function scriptMissingGateProblems(name, gateIds) {
+  if (!GATED_DOMAINS.has(scriptDomain(name))) return []
   const expected = name.replaceAll(':', '-')
   if (gateIds.has(expected) || gateIds.has(`${expected}-floor`)) return []
   return [`script ${name}: has no gate named ${expected}`]
@@ -205,10 +191,10 @@ function scriptMutationProblems(name) {
   return [`script ${name}: changes files, so its domain must be dev, evidence, or release`]
 }
 
-function scriptNamingProblems(name, gateIds, deferredScripts = new Set()) {
+function scriptNamingProblems(name, gateIds) {
   return [
     ...scriptNameProblems(name),
-    ...scriptMissingGateProblems(name, gateIds, deferredScripts),
+    ...scriptMissingGateProblems(name, gateIds),
     ...scriptMutationProblems(name),
   ]
 }
@@ -221,11 +207,9 @@ function gateNamingProblems(gate, transformed) {
 
 /**
  * The same-name script each gate must invoke: the script whose name converts
- * to the gate id, or to the base id for a `-floor` instance. A deferred gate
- * keeps the script it was paired with before the rename.
+ * to the gate id, or to the base id for a `-floor` instance.
  */
 function expectedGateScript(gate, transformed) {
-  if (DEFERRED_GATE_SCRIPTS.has(gate.id)) return DEFERRED_GATE_SCRIPTS.get(gate.id)
   const baseId = gate.id.endsWith('-floor') ? gate.id.slice(0, -'-floor'.length) : gate.id
   return transformed.get(baseId)
 }
@@ -239,9 +223,8 @@ function gateCallProblems(gate, expected) {
 function rule3Problems({ scripts, gates = GATES }) {
   const gateIds = new Set(gates.map((gate) => gate.id))
   const transformed = transformedScriptNames(scripts)
-  const deferredScripts = new Set(DEFERRED_GATE_SCRIPTS.values())
   const problems = [
-    ...Object.keys(scripts).flatMap((name) => scriptNamingProblems(name, gateIds, deferredScripts)),
+    ...Object.keys(scripts).flatMap((name) => scriptNamingProblems(name, gateIds)),
     ...gates.flatMap((gate) => gateNamingProblems(gate, transformed)),
     ...gates.flatMap((gate) => gateCallProblems(gate, expectedGateScript(gate, transformed))),
   ]
@@ -674,10 +657,7 @@ test('rule 2: workflows do not call scripts owned by a gate directly (entry poin
 
 test('rule 3: npm script names and gate ids infer each other', () => {
   const input = liveInputs()
-  assert.deepEqual(rule3Problems({ scripts: input.scripts, gates: input.gates }), knownProblems(KNOWN_R3_VIOLATIONS))
-  for (const entry of KNOWN_R3_VIOLATIONS) {
-    assert.ok(entry.reason.trim() !== '', `${entry.problem} needs a reason`)
-  }
+  assert.deepEqual(rule3Problems({ scripts: input.scripts, gates: input.gates }), [])
   assert.ok(rule3Problems({
     scripts: { 'test:unit': 'node x', 'other:thing': 'node y' },
     gates: [{ id: 'test-unit', command: 'npm', args: ['run', 'test:unit'] }],
@@ -693,11 +673,15 @@ test('rule 3: npm script names and gate ids infer each other', () => {
   assert.ok(rule3Problems({
     scripts: { 'test:unit': 'node x' },
     gates: [{ id: 'unit', command: 'npm', args: ['run', 'test:unit'] }],
-  }).some((problem) => problem.includes('gate unit: no script name converts to unit')), 'a gate id outside the release-evidence deferral must turn the guard red')
+  }).some((problem) => problem.includes('gate unit: no script name converts to unit')), 'a gate id with no same-name script must turn the guard red')
   assert.ok(rule3Problems({
     scripts: input.scripts,
-    gates: input.gates.map((gate) => (gate.id === 'host-smoke' ? { ...gate, args: ['run', 'test:e2e'] } : gate)),
-  }).some((problem) => problem.includes('gate host-smoke: does not call its same-name script test:host-smoke')), 'a deferred gate must still call its own script')
+    gates: [...input.gates, { id: 'host-smoke', command: 'npm', args: ['run', 'test:host-smoke'] }],
+  }).some((problem) => problem.includes('gate host-smoke: no script name converts to host-smoke')), 'a renamed gate id must not keep a leftover exemption')
+  assert.ok(rule3Problems({
+    scripts: input.scripts,
+    gates: input.gates.map((gate) => (gate.id === 'test-host-smoke' ? { ...gate, args: ['run', 'test:e2e'] } : gate)),
+  }).some((problem) => problem.includes('gate test-host-smoke: does not call its same-name script test:host-smoke')), 'every gate must call its own same-name script')
 })
 
 test('rule 4: gate definitions and step lists have one owner (known pending: R2/R4)', () => {

@@ -391,12 +391,12 @@ test('the nightly issue body names a reused floor gate and its reason', () => {
   const ledger = {
     mode: 'nightly',
     gates: [
-      { id: 'host-smoke', state: 'passed' },
+      { id: 'test-host-smoke', state: 'passed' },
       {
-        id: 'host-smoke-floor',
+        id: 'test-host-smoke-floor',
         state: 'reused',
-        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by host-smoke',
-        reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'host-smoke' },
+        skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by test-host-smoke',
+        reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'test-host-smoke' },
       },
     ],
   }
@@ -407,15 +407,15 @@ test('the nightly issue body names a reused floor gate and its reason', () => {
     failures: [{ label: 'Run nightly mode', outcome: 'failure' }],
     gates: ledgerGates(ledger),
   })
-  assert.match(body, /^### Reused \/ skipped by design\n- host-smoke-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by host-smoke$/m)
+  assert.match(body, /^### Reused \/ skipped by design\n- test-host-smoke-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by test-host-smoke$/m)
   const passedFloor = issueBody({
     workflow: 'heavy-nightly',
     headSha: 'aabbccddeeff',
     runUrl: 'https://github.com/owner/repo/actions/runs/1',
     failures: [{ label: 'Run nightly mode', outcome: 'failure' }],
-    gates: ledgerGates({ mode: 'nightly', gates: [{ id: 'host-smoke-floor', state: 'passed' }] }),
+    gates: ledgerGates({ mode: 'nightly', gates: [{ id: 'test-host-smoke-floor', state: 'passed' }] }),
   })
-  assert.doesNotMatch(passedFloor, /host-smoke-floor/u, 'a passed floor gate must not render as skipped')
+  assert.doesNotMatch(passedFloor, /test-host-smoke-floor/u, 'a passed floor gate must not render as skipped')
 })
 
 test('the nightly issue reporter reads a reused floor gate from the workspace ledger', async () => {
@@ -425,10 +425,10 @@ test('the nightly issue reporter reads a reused floor gate from the workspace le
   await writeFile(join(workspace, '.dsh-cowork', 'gates', 'run.json'), JSON.stringify({
     mode: 'nightly',
     gates: [{
-      id: 'e2e-floor',
+      id: 'test-e2e-floor',
       state: 'reused',
-      skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by e2e',
-      reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'e2e' },
+      skipReason: 'floor == latest (dsh 0.2.1-rc.2); covered by test-e2e',
+      reusedFrom: { runId: 'run-1', headSha: 'a'.repeat(40), gateId: 'test-e2e' },
     }],
   }))
   try {
@@ -439,7 +439,7 @@ test('the nightly issue reporter reads a reused floor gate from the workspace le
     })
     assert.equal(result.status, 0, result.stderr)
     const calls = await readFile(fixture.log, 'utf8')
-    assert.match(calls, /e2e-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by e2e/)
+    assert.match(calls, /test-e2e-floor \(reused\): floor == latest \(dsh 0\.2\.1-rc\.2\); covered by test-e2e/)
   } finally {
     await fixture.cleanup()
   }

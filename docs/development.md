@@ -88,7 +88,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 
 单个 gate 的本地入口是 `npm run gates -- run <gate>`，由 runner 负责机器锁、超时并写 ledger；本地发布被 `prepublishOnly` 拒绝，只能由 release workflow 发布。
 
-新旧命令对照（除下方 4 个暂不改的 gate 外，gate id 等于脚本名把 `:` 换成 `-`）：
+新旧命令对照（gate id 等于脚本名把 `:` 换成 `-`）：
 
 | 旧 | 新 |
 |---|---|
@@ -100,10 +100,10 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | `npm run transcripts:check` | `npm run check:transcripts` |
 | `npm run test:coverage` | `npm run test:unit` |
 | `npm run test:coverage:layered` | `npm run coverage:layered` |
-| 旧 gate `host-smoke`（脚本 `npm run test:host-smoke`） | 暂不改，随证据重录 |
-| 旧 gate `host-smoke-floor`（脚本 `npm run test:host-smoke`） | 暂不改，随证据重录 |
-| 旧 gate `e2e`（脚本 `npm run test:e2e`） | 暂不改，随证据重录 |
-| 旧 gate `e2e-floor`（脚本 `npm run test:e2e`） | 暂不改，随证据重录 |
+| 旧 gate `host-smoke`（脚本 `npm run test:host-smoke`） | 新 gate `test-host-smoke` |
+| 旧 gate `host-smoke-floor`（脚本 `npm run test:host-smoke`） | 新 gate `test-host-smoke-floor` |
+| 旧 gate `e2e`（脚本 `npm run test:e2e`） | 新 gate `test-e2e` |
+| 旧 gate `e2e-floor`（脚本 `npm run test:e2e`） | 新 gate `test-e2e-floor` |
 | `npm run verify:negative` | `npm run test:negative-controls` |
 | `npm run reproduce` | `npm run test:reproductions` |
 | `npm run verify:evidence` | `npm run evidence:verify` |
@@ -142,7 +142,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag；`workflow_dispatch`（`dry_run` 默认 true） | 前置校验 tag 提交在 main、合并 PR head 必需检查成功、main push CI 无失败、Heavy Nightly 成功，跑 `gates release` 后发布或演练 |
 
 `ci.yml` 的 PR job 都检出同一个合并提交 `refs/pull/N/merge`：`HEAD^1` 是 base，`HEAD^2` 是 PR head；PR job 不检出或修改 PR 分支本身。
-`live.yml` 使用独立 CI 账号，余额即硬上限；`Run the live evaluation` step 通过 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1）限制用量，并发固定 1；超限以非 0 退出并在日志与 job summary 写 `hit the live budget: N requests / M tokens`，余额不足提示请为 CI 账号充值。
+`live.yml` 使用独立 CI 账号，余额即硬上限；`Run the live evaluation` step 通过 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1）限制用量，不限并发，请求数和 token 上限不变；超限以非 0 退出并在日志与 job summary 写 `hit the live budget: N requests / M tokens`，余额不足提示请为 CI 账号充值。
 
 live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
 
