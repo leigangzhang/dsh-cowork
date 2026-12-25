@@ -1,0 +1,498 @@
+/**
+ * PT snapshot schema and pure validation layer.
+ *
+ * A snapshot is `.plan/<KEY>.lock.json`, schemaVersion 1. Validation runs in
+ * order: schemaVersion, structure, checksum, then the product `validatePlanDraft`
+ * rules through a synthetic single-feature PlanDraft. The snapshot stays a pure
+ * data document; path existence is injected by the caller.
+ */
+import { createHash } from 'node:crypto'
+import './loader.mjs'
+
+const { validatePlanDraft } = await import(
+  new URL('../../src/domains/plan/plan-validate.ts', import.meta.url).href
+)
+
+const SCHEMA_VERSION = 1
+
+const SNAPSHOT_FIELDS = [
+  'schemaVersion',
+  'key',
+  'title',
+  'goal',
+  'source',
+  'approval',
+  'tasks',
+  'checksum',
+]
+
+const TOP_LEVEL_REQUIRED_FIELDS = ['key', 'title', 'goal', 'source', 'approval', 'tasks', 'checksum']
+const SOURCE_FIELDS = [
+  'kind',
+  'project',
+  'initiativeId',
+  'documentId',
+  'documentVersion',
+  'exportedAt',
+]
+
+const TASK_FIELDS = [
+  'key',
+  'title',
+  'brief',
+  'dependsOn',
+  'scope',
+  'outOfScope',
+  'dimension',
+  'acceptance',
+  'sensitivity',
+  'resources',
+  'approval',
+  'finish',
+]
+
+const APPROVAL_FIELDS = ['decision', 'by', 'at', 'note']
+const FINISH_FIELDS = ['at', 'by', 'headSha']
+const TASK_STRING_FIELDS = ['key', 'title', 'brief', 'dimension']
+const TASK_STRING_LIST_FIELDS = ['dependsOn', 'acceptance']
+const TASK_SCOPE_LIST_FIELDS = ['scope', 'outOfScope']
+const APPROVAL_DECISIONS = new Set(['approved', 'rejected'])
+const SENSITIVITIES = new Set(['low', 'high'])
+const RESOURCES = new Set(['heavy', 'live', 'record', 'visual'])
+
+/** Statuses whose product plan issue is a warning or filtered by an approval. */
+const DOMAIN_WARNINGS = new Set(['path_missing', 'high_risk_gate'])
+
+/** Suffix for a domain issue that names exactly one task. */
+const DOMAIN_PATH_SUFFIX = new Map([
+  ['duplicate_id', '.key'],
+  ['unknown_dependency', '.dependsOn'],
+  ['glob_in_scope', '.scope'],
+  ['path_missing', '.scope'],
+  ['high_risk_gate', '.sensitivity'],
+])
+
+function compareCodePoints(left, right) {
+  const a = Array.from(left, (character) => character.codePointAt(0))
+  const b = Array.from(right, (character) => character.codePointAt(0))
+  const length = Math.min(a.length, b.length)
+  for (let index = 0; index < length; index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index]
+  }
+  return a.length - b.length
+}
+
+/**
+ * Canonical JSON: object keys sorted recursively by code point, arrays keep
+ * order, no whitespace and UTF-8 text. Used for the snapshot checksum.
+ */
+export function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`
+  const keys = Object.keys(value).sort(compareCodePoints)
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
+}
+
+/**
+ * The checksum of a snapshot body: sha256 over its canonical JSON without the
+ * top-level `checksum` field, formatted as `sha256:<hex>`.
+ */
+export function snapshotChecksum(snapshot) {
+  const { checksum: _checksum, ...body } = snapshot
+  const hex = createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex')
+  return `sha256:${hex}`
+}
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function pushIssue(issues, severity, code, path, message) {
+  issues.push({ severity, code, path, message })
+}
+
+function reportMissingFields(value, path, fields, issues) {
+  for (const field of fields) {
+    if (!Object.hasOwn(value, field)) {
+      pushIssue(issues, 'error', 'missing_field', `${path}.${field}`, 'missing required field')
+    }
+  }
+}
+
+function reportUnknownFields(value, path, fields, issues) {
+  const allowed = new Set(fields)
+  const unknown = Object.keys(value)
+    .filter((key) => !allowed.has(key))
+    .sort(compareCodePoints)
+  for (const field of unknown) {
+    pushIssue(issues, 'error', 'unknown_field', `${path}.${field}`, 'unknown field')
+  }
+}
+
+/** Report missing and unknown keys; returns false when value is not an object. */
+function checkObjectShape(value, path, fields, issues) {
+  if (!isPlainObject(value)) {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected an object')
+    return false
+  }
+  reportMissingFields(value, path, fields, issues)
+  reportUnknownFields(value, path, fields, issues)
+  return true
+}
+
+function checkString(value, path, issues, { nonEmpty = false } = {}) {
+  if (typeof value !== 'string') {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected a string')
+    return false
+  }
+  if (nonEmpty && value.trim() === '') {
+    pushIssue(issues, 'error', 'invalid_value', path, 'expected a non-empty string')
+    return false
+  }
+  return true
+}
+
+function checkStringArray(value, path, issues) {
+  if (!Array.isArray(value)) {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected an array of strings')
+    return
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    checkString(value[index], `${path}[${index}]`, issues, { nonEmpty: true })
+  }
+}
+
+function checkPresentStrings(value, path, fields, issues, { nonEmpty = true } = {}) {
+  for (const field of fields) {
+    if (Object.hasOwn(value, field)) {
+      checkString(value[field], `${path}.${field}`, issues, { nonEmpty })
+    }
+  }
+}
+
+function checkSchemaVersion(snapshot, issues) {
+  if (!Object.hasOwn(snapshot, 'schemaVersion')) {
+    pushIssue(issues, 'error', 'schema_version', '$.schemaVersion', `expected ${SCHEMA_VERSION}`)
+    return
+  }
+  if (snapshot.schemaVersion !== SCHEMA_VERSION) {
+    pushIssue(
+      issues,
+      'error',
+      'schema_version',
+      '$.schemaVersion',
+      `expected ${SCHEMA_VERSION}, got ${JSON.stringify(snapshot.schemaVersion)}`,
+    )
+  }
+}
+
+function checkTopLevelShape(snapshot, issues) {
+  if (!isPlainObject(snapshot)) {
+    pushIssue(issues, 'error', 'invalid_type', '$', 'expected an object')
+    return false
+  }
+  reportMissingFields(snapshot, '$', TOP_LEVEL_REQUIRED_FIELDS, issues)
+  reportUnknownFields(snapshot, '$', SNAPSHOT_FIELDS, issues)
+  return true
+}
+
+function checkSource(source, issues) {
+  if (!checkObjectShape(source, '$.source', SOURCE_FIELDS, issues)) return
+  checkPresentStrings(source, '$.source', SOURCE_FIELDS, issues)
+}
+
+function checkApprovalDecision(approval, path, issues) {
+  if (!Object.hasOwn(approval, 'decision')) return
+  if (APPROVAL_DECISIONS.has(approval.decision)) return
+  pushIssue(
+    issues,
+    'error',
+    'invalid_value',
+    `${path}.decision`,
+    `expected one of ${[...APPROVAL_DECISIONS].join(', ')}`,
+  )
+}
+
+function checkApproval(approval, path, issues) {
+  if (approval === null) return
+  if (!checkObjectShape(approval, path, APPROVAL_FIELDS, issues)) return
+  checkApprovalDecision(approval, path, issues)
+  checkPresentStrings(approval, path, ['by', 'at'], issues)
+  checkPresentStrings(approval, path, ['note'], issues, { nonEmpty: false })
+}
+
+function checkFinish(finish, path, issues) {
+  if (finish === null) return
+  if (!checkObjectShape(finish, path, FINISH_FIELDS, issues)) return
+  checkPresentStrings(finish, path, FINISH_FIELDS, issues)
+}
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+function scopePathProblem(entry) {
+  if (!isNonEmptyString(entry)) return 'expected a non-empty path string'
+  if (!/[*?[\]]/.test(entry)) return null
+  if (/^[^*?[\]]+\/\*\*$/.test(entry)) return null
+  return `unsupported scope glob: ${entry}`
+}
+
+/**
+ * Validate and normalize one scope entry: exact paths and directories pass
+ * through, `directory/**` becomes `directory/`, every other glob is rejected.
+ */
+export function convertScopePath(entry) {
+  const problem = scopePathProblem(entry)
+  if (problem !== null) throw new Error(problem)
+  return entry.endsWith('/**') ? entry.slice(0, -2) : entry
+}
+
+function checkScopeValue(entry, path, issues) {
+  if (typeof entry !== 'string') {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected a string')
+    return
+  }
+  const problem = scopePathProblem(entry)
+  if (problem !== null) pushIssue(issues, 'error', 'invalid_scope', path, problem)
+}
+
+function checkScopeList(value, path, issues) {
+  if (!Array.isArray(value)) {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected an array of paths')
+    return
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    checkScopeValue(value[index], `${path}[${index}]`, issues)
+  }
+}
+
+function checkResourceValue(value, itemPath, seen, issues) {
+  if (typeof value !== 'string') {
+    pushIssue(issues, 'error', 'invalid_type', itemPath, 'expected a string')
+    return
+  }
+  if (!RESOURCES.has(value)) {
+    pushIssue(issues, 'error', 'invalid_value', itemPath, `expected one of ${[...RESOURCES].join(', ')}`)
+    return
+  }
+  if (seen.has(value)) {
+    pushIssue(issues, 'error', 'invalid_value', itemPath, `duplicate resource: ${value}`)
+  }
+  seen.add(value)
+}
+
+function checkResources(resources, path, issues) {
+  if (!Array.isArray(resources)) {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected an array of resource names')
+    return
+  }
+  const seen = new Set()
+  resources.forEach((value, index) => checkResourceValue(value, `${path}[${index}]`, seen, issues))
+}
+
+function taskStringNonEmpty(field) {
+  return field === 'key' || field === 'dimension'
+}
+
+function checkTaskStrings(task, path, issues) {
+  for (const field of TASK_STRING_FIELDS) {
+    if (!Object.hasOwn(task, field)) continue
+    const nonEmpty = taskStringNonEmpty(field)
+    checkString(task[field], `${path}.${field}`, issues, { nonEmpty })
+  }
+}
+
+function checkTaskListField(field, value, path, issues) {
+  if (TASK_SCOPE_LIST_FIELDS.includes(field)) checkScopeList(value, path, issues)
+  else checkStringArray(value, path, issues)
+}
+
+function checkTaskLists(task, path, issues) {
+  const fields = [...TASK_STRING_LIST_FIELDS, ...TASK_SCOPE_LIST_FIELDS]
+  for (const field of fields) {
+    if (Object.hasOwn(task, field)) {
+      checkTaskListField(field, task[field], `${path}.${field}`, issues)
+    }
+  }
+}
+
+function checkSensitivity(task, path, issues) {
+  if (!Object.hasOwn(task, 'sensitivity')) return
+  if (SENSITIVITIES.has(task.sensitivity)) return
+  pushIssue(
+    issues,
+    'error',
+    'invalid_value',
+    `${path}.sensitivity`,
+    `expected one of ${[...SENSITIVITIES].join(', ')}`,
+  )
+}
+
+function checkTaskOptionalFields(task, path, issues) {
+  if (Object.hasOwn(task, 'resources')) checkResources(task.resources, `${path}.resources`, issues)
+  if (Object.hasOwn(task, 'approval')) checkApproval(task.approval, `${path}.approval`, issues)
+  if (Object.hasOwn(task, 'finish')) checkFinish(task.finish, `${path}.finish`, issues)
+}
+
+function checkTaskFields(task, path, issues) {
+  checkTaskStrings(task, path, issues)
+  checkTaskLists(task, path, issues)
+  checkSensitivity(task, path, issues)
+  checkTaskOptionalFields(task, path, issues)
+}
+
+function checkTaskKey(task, path, issues, seen) {
+  if (typeof task.key !== 'string' || task.key === '') return
+  if (seen.has(task.key)) {
+    pushIssue(issues, 'error', 'duplicate_key', `${path}.key`, `duplicate task key: ${task.key}`)
+  }
+  seen.add(task.key)
+}
+
+function checkTask(task, path, issues, seen) {
+  if (!checkObjectShape(task, path, TASK_FIELDS, issues)) return
+  checkTaskFields(task, path, issues)
+  checkTaskKey(task, path, issues, seen)
+}
+
+function checkTasks(tasks, issues) {
+  if (!Array.isArray(tasks)) {
+    pushIssue(issues, 'error', 'invalid_type', '$.tasks', 'expected an array of tasks')
+    return
+  }
+  const seen = new Set()
+  tasks.forEach((task, index) => checkTask(task, `$.tasks[${index}]`, issues, seen))
+}
+
+function checkRequiredStrings(snapshot, issues) {
+  for (const field of ['key', 'title', 'goal']) {
+    if (Object.hasOwn(snapshot, field)) {
+      checkString(snapshot[field], `$.${field}`, issues, { nonEmpty: true })
+    }
+  }
+}
+
+function checkOptionalSections(snapshot, issues) {
+  if (Object.hasOwn(snapshot, 'source')) checkSource(snapshot.source, issues)
+  if (Object.hasOwn(snapshot, 'approval')) checkApproval(snapshot.approval, '$.approval', issues)
+  if (Object.hasOwn(snapshot, 'tasks')) checkTasks(snapshot.tasks, issues)
+}
+
+function checkChecksumField(snapshot, issues) {
+  if (Object.hasOwn(snapshot, 'checksum')) {
+    checkString(snapshot.checksum, '$.checksum', issues, { nonEmpty: true })
+  }
+}
+
+function checkStructure(snapshot, issues) {
+  if (!checkTopLevelShape(snapshot, issues)) return
+  checkRequiredStrings(snapshot, issues)
+  checkOptionalSections(snapshot, issues)
+  checkChecksumField(snapshot, issues)
+}
+
+function snapshotToPlanDraft(snapshot) {
+  const featureId = snapshot.key
+  return {
+    goal: snapshot.goal,
+    features: [{ featureId, title: snapshot.title, dependsOn: [], ownedScope: [] }],
+    tasks: snapshot.tasks.map((task) => ({
+      taskId: task.key,
+      featureId,
+      title: task.title,
+      dependsOn: task.dependsOn,
+      contract: {
+        objective: task.brief,
+        acceptance: task.acceptance,
+        inScope: task.scope.map(convertScopePath),
+        outOfScope: task.outOfScope.map(convertScopePath),
+        inputs: [],
+        outputs: [],
+        estimate: { size: 'S', tokens: 0 },
+        risk: task.sensitivity,
+        affinity: { featureId, topicId: null },
+        reviewPolicy: 'none',
+      },
+    })),
+  }
+}
+
+function singleTaskPath(issue, taskIndex) {
+  const index = taskIndex.get(issue.taskIds[0])
+  if (index === undefined) return '$.tasks'
+  return `$.tasks[${index}]${DOMAIN_PATH_SUFFIX.get(issue.code) ?? ''}`
+}
+
+function domainIssuePath(issue, taskIndex) {
+  if (issue.taskIds.length === 0) return issue.code === 'too_many_tasks' ? '$.tasks' : '$'
+  if (issue.taskIds.length > 1) return '$.tasks'
+  return singleTaskPath(issue, taskIndex)
+}
+
+function taskByKey(snapshot, key) {
+  return snapshot.tasks.find((task) => task.key === key)
+}
+
+function skipHighRiskApproved(issue, snapshot) {
+  if (issue.code !== 'high_risk_gate') return false
+  const task = taskByKey(snapshot, issue.taskIds[0])
+  return task?.approval?.decision === 'approved'
+}
+
+function adaptDomainIssue(issue, taskIndex) {
+  return {
+    severity: DOMAIN_WARNINGS.has(issue.code) ? 'warning' : 'error',
+    code: issue.code,
+    path: domainIssuePath(issue, taskIndex),
+    message: issue.message,
+  }
+}
+
+function pathProbe(options) {
+  return typeof options.pathExists === 'function' ? options.pathExists : () => false
+}
+
+function domainIssues(snapshot, options) {
+  const pathExists = pathProbe(options)
+  const draft = snapshotToPlanDraft(snapshot)
+  const taskIndex = new Map(snapshot.tasks.map((task, index) => [task.key, index]))
+  const adapted = []
+  for (const issue of validatePlanDraft(draft, { pathExists })) {
+    if (skipHighRiskApproved(issue, snapshot)) continue
+    adapted.push(adaptDomainIssue(issue, taskIndex))
+  }
+  return adapted
+}
+
+/**
+ * Validate one parsed snapshot document.
+ *
+ * @param {unknown} snapshot Parsed JSON value.
+ * @param {{ pathExists?: (path: string) => boolean }} [options] Repository path probe.
+ * @returns {{ ok: boolean, issues: Array<{ severity: string, code: string, path: string, message: string }> }}
+ *   `ok` is true when no error-severity issue exists; warnings keep it true.
+ */
+export function validateSnapshot(snapshot, options = {}) {
+  const issues = []
+  if (!isPlainObject(snapshot)) {
+    pushIssue(issues, 'error', 'invalid_type', '$', 'expected an object')
+    return { ok: false, issues }
+  }
+  checkSchemaVersion(snapshot, issues)
+  checkStructure(snapshot, issues)
+  if (issues.length > 0) return { ok: false, issues }
+  const expected = snapshotChecksum(snapshot)
+  if (snapshot.checksum !== expected) {
+    pushIssue(
+      issues,
+      'error',
+      'checksum_mismatch',
+      '$.checksum',
+      `expected ${expected}, got ${snapshot.checksum}`,
+    )
+    return { ok: false, issues }
+  }
+  issues.push(...domainIssues(snapshot, options))
+  return { ok: !issues.some((issue) => issue.severity === 'error'), issues }
+}

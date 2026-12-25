@@ -291,6 +291,18 @@
         "read each surviving mutant and each equivalent registration's reason; the changed-line gate blocks on invariant-owner survivors and on a ratchet violation, and the nightly workflow's collect job blocks when the merged cold ledger falls below a file's floor; tests/mutation.md#门禁状态 owns the switch"
       ],
       "why": "Mutation scores are the only evidence that a test constrains a line rather than merely executing it. The changed-line gate runs on every PR and is red when an invariant-owner file keeps a survivor on a changed line or the baseline violates the ratchet; the full-scope run is not an aggregate at all, because mutation-nightly.yml shards it across the two machines and enforces the floors from the merged ledger. Every equivalent registration is a reviewed exception with an exit condition."
+    },
+    {
+      "name": "plan-tooling",
+      "patterns": [
+        "tools/plan/**",
+        ".plan/**"
+      ],
+      "evidence": [
+        "node --test tests/guards/plan-snapshot-cli.test.mjs",
+        "npm run dev:plan -- validate"
+      ],
+      "why": "Plan snapshots under .plan/ and their read-only CLI and pure layer under tools/plan/ form one tooling surface; its guard test proves schema, checksum, board mapping, event validation, and CLI exit codes."
     }
   ],
   "checks": [

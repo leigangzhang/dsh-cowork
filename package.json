@@ -80,6 +80,7 @@
     "dev:session-cost": "node scripts/dev/session-cost.mjs",
     "dev:closeout-record": "node scripts/dev/closeout-record.mjs",
     "dev:gate-artifact": "node scripts/review/gate-artifact.mjs",
+    "dev:plan": "node tools/plan/cli.mjs",
     "dev:review-marker": "node scripts/review/verdict-marker.mjs",
     "test": "node --test \"tests/**/*.test.mjs\"",
     "test:browser": "node scripts/lanes/browser-panel.mjs",
