@@ -617,3 +617,24 @@ test('the proxy trace records request summaries without bodies or headers and ke
     await provider.close()
   }
 })
+
+test('closing the proxy marks unfinished trace entries closed', { timeout: 10_000 }, async () => {
+  const provider = await startFakeProvider((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.flushHeaders()
+    response.write(': ready\n\n')
+  })
+  const proxy = await startLiveBudgetProxy({ config: config(), targetBaseURL: provider.url })
+  try {
+    const response = await post(proxy)
+    assert.equal(response.status, 200)
+    await proxy.close()
+    const snapshot = proxy.snapshot()
+    assert.equal(snapshot.trace.length, 1)
+    assert.equal(snapshot.trace[0].endReason, 'closed')
+    assert.notEqual(snapshot.trace[0].endedMonoMs, null)
+  } finally {
+    await proxy.close()
+    await provider.close()
+  }
+})

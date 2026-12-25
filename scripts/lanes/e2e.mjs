@@ -1348,7 +1348,6 @@ async function main() {
   } finally {
     uninstall()
     await stopE2eResources({ host, model, budget })
-    await new Promise((resolveTick) => setImmediate(resolveTick))
     writeLiveBudgetTrace(budget)
     if (values.keep) console.log(`kept run root ${runRoot}`)
     else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

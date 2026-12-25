@@ -343,10 +343,13 @@ export async function startLiveBudgetProxy(options = {}) {
         exceed,
         stop,
       }).catch((error) => {
-        if (!response.destroyed && !response.writableEnded) {
-          response.writeHead(502, { 'content-type': 'application/json' })
-          response.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `live budget proxy failed: ${error instanceof Error ? error.message : String(error)}` } }))
+        if (response.destroyed || response.writableEnded) return
+        if (response.headersSent) {
+          response.destroy(error instanceof Error ? error : new Error(String(error)))
+          return
         }
+        response.writeHead(502, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `live budget proxy failed: ${error instanceof Error ? error.message : String(error)}` } }))
       })
     })
   })
@@ -363,6 +366,11 @@ export async function startLiveBudgetProxy(options = {}) {
   const origin = `http://127.0.0.1:${String(address.port)}`
 
   const close = async () => {
+    for (const entry of state.trace) {
+      if (entry.endedMonoMs !== null) continue
+      entry.endedMonoMs = traceNow()
+      if (entry.endReason === null) entry.endReason = 'closed'
+    }
     for (const controller of controllers) controller.abort()
     controllers.clear()
     server.closeAllConnections?.()
