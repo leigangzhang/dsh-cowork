@@ -81,9 +81,11 @@ test('the CI workflow owns exactly six jobs with the documented ids and names', 
 
 test('triggers are PR events including labels plus push to main, with no manual dispatch', () => {
   function assertTriggers(source) {
-    assert.match(
-      source,
-      /^on:\n  pull_request:\n    branches: \[main, 'plan\/\*\*'\]\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]\n  push:\n    branches: \[main\]$/m,
+    const onBlock = /^on:\n[\s\S]*?(?=^permissions:$)/m.exec(source)
+    assert.ok(onBlock, 'workflow must define on: before permissions:')
+    assert.equal(
+      onBlock[0].trimEnd(),
+      "on:\n  pull_request:\n    branches: [main, 'plan/**']\n    types: [opened, synchronize, reopened, ready_for_review, labeled]\n  push:\n    branches: [main]",
     )
     assert.doesNotMatch(source, /pull_request_target/)
     assert.doesNotMatch(source, /^  workflow_dispatch:/m)
@@ -98,6 +100,16 @@ test('triggers are PR events including labels plus push to main, with no manual 
     () => assertTriggers(workflow.replace('  push:\n    branches: [main]', "  push:\n    branches: [main, 'plan/**']")),
     /AssertionError/u,
     'widening the push trigger beyond main must turn the guard red',
+  )
+  assert.throws(
+    () => assertTriggers(workflow.replace('  push:\n    branches: [main]\n', "  push:\n    branches: [main]\n    paths: ['docs/**']\n")),
+    /AssertionError/u,
+    'adding a paths filter to push must turn the guard red',
+  )
+  assert.throws(
+    () => assertTriggers(workflow.replace('on:\n', "on:\n  schedule:\n    - cron: '0 0 * * *'\n")),
+    /AssertionError/u,
+    'adding a schedule trigger under on must turn the guard red',
   )
   assert.throws(
     () => assertTriggers(workflow.replace('permissions:\n', '  workflow_dispatch:\n\npermissions:\n')),

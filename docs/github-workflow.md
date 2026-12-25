@@ -27,7 +27,7 @@
 | 合并前必需检查 | 当前 `main` ruleset 只要求 `pr-gate` 的显示名 `Require all checks to pass`；它由 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 汇总 `scope`、`static`、`unit`、`heavy` |
 | GitHub 自动测试 | 指向 `main` 或 `plan/**` 的 PR 触发 `ci.yml`：`scope` 分类路径，`static` 跑静态 gate，`unit` 跑 unit 覆盖率、`code-health` 与 `dev:fallow-health`，`heavy` 在需要的同仓库 PR 上跑本机宿主通道；PR 的六个 job 详情见 [development.md](development.md#github-actions-与-ci) |
 | 合并结果测试 | 所有 PR job 检出同一个合并提交 `refs/pull/N/merge`（`github.sha`）；`HEAD^1` 是当时 base，`HEAD^2` 是 PR head，不再单独运行 `pre-merge` |
-| Base 前进 | 不更新 PR 分支；`push: main` 的 `base-recheck` 给打开的 PR 摘挂 `recheck` 标签（PAT），触发新合并提交上的完整重跑 |
+| Base 前进 | 不更新 PR 分支；只有 push 到 `main` 才由 `base-recheck` 给打开的 PR 摘挂 `recheck` 标签（PAT），触发新合并提交上的完整重跑。Plan 分支前进不会触发重跑；打开的 Task PR 合并前由维护者手动摘下再挂上 `recheck` 标签，并确认新合并提交上的 `pr-gate` 成功 |
 | 本机扩展测试 | 同仓库 PR 在 `scope` 判定 `heavy_run=true` 时进入 `[self-hosted, heavy]`；fork 不进入 heavy（见 [heavy-run.md](heavy-run.md)）；每夜另有 Heavy Nightly 在 `main` 上兜底 |
 | 发布证据 | `npm run evidence:record` 在干净工作区生成 `tests/acceptance/evidence/release.json`；`evidence-verify` gate 跑 `evidence:verify` 校验 freshness；`release-verify` gate 在发布前按 severity 与 lane 判定 |
 | 代码审查 | 独立 review 由审查者在 PR 当前 head 上完成并写在 PR review 评论里；`review-verdict:v2` 标记只是本地记录，不是 CI 输入；维护者负责合并前确认 |
@@ -196,10 +196,10 @@ flowchart LR
 
 ### 4.3 本地测试并生成证据
 
-先从实际改动范围和当前基线确定范围：
+先从实际改动范围和当前基线确定范围。以下两条本地身份命令的 `--base` 都用已核对的 PR 目标分支：Task PR 用所属 Plan 分支，其余用 `origin/main`。
 
 ```sh
-npm run dev:change-scope -- --base origin/main
+npm run dev:change-scope -- --base <verified-base>
 ```
 
 `dev:change-scope` 列出 committed、staged、unstaged、untracked 四组路径。测试范围由改动路径决定：
@@ -212,10 +212,10 @@ npm run dev:change-scope -- --base origin/main
 
 **测试失败时先修复或补测试，不要通过放宽断言、跳过测试或删除覆盖来变绿；无法运行时，要在 PR 里写明原因，不能写成通过。**
 
-记录当前提交对应的本地身份（仅用于本地身份记录，不是 CI 必需检查）：
+记录当前提交对应的本地身份（仅用于本地身份记录，不是 CI 必需检查；`--base` 仍用上面已核对的 PR 目标分支）：
 
 ```sh
-npm run dev:gate-artifact -- --base origin/main
+npm run dev:gate-artifact -- --base <verified-base>
 ```
 
 `dev:gate-artifact` 输出候选 HEAD、合并 base、二进制 diff SHA-256、porcelain 和四组路径；任何一次编辑、暂存或新文件都会改变这些内容，改动后必须重新生成。按 [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) 和 [tools/workflow.json](../tools/workflow.json) 选择最小但完整的证据。本地测试通过只证明本机运行过，不能替代 CI 的 `pr-gate`、heavy 和 4.6 的独立审查。
@@ -232,7 +232,7 @@ npm run dev:gate-artifact -- --base origin/main
 
 以前 `pre-merge` 在临时合并结果上测试、`gate-artifact` 汇总判定；现在 CI 直接检出合并提交，判定由 `pr-gate` 承担。
 
-`main` 前进时由 `push: main` 上的 `base-recheck` 给打开的非草稿 PR 摘挂 `recheck`；新运行检出新的合并提交并重跑全部 job。普通 label 事件同样会重跑，但只有 `base-recheck` 会在 `main` 更新后主动触发其他 PR。
+只有 push 到 `main` 时，才由 `base-recheck` 给打开的非草稿 PR 摘挂 `recheck`；新运行检出新的合并提交并重跑全部 job。普通 label 事件同样会重跑，但 `base-recheck` 不会因 Plan 分支前进而触发：Plan 分支前进后，打开的 Task PR 不会自动重跑，合并前由维护者手动摘下再挂上 `recheck` 标签，并确认新合并提交上的 `pr-gate` 成功。
 
 ### 4.6 独立审查
 
@@ -295,7 +295,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 - [ ] heavy 在该提交上运行并通过（或在 `scope` 允许跳过时确认跳过原因）；审查者核对了 `heavy-result` 与日志。
 - [ ] 独立审查者在当前 PR head 上完成审查；实现者没有担任自己的最终审查者；未解决的 review 对话已处理。
 - [ ] 若审查后又 push 新提交或解决冲突改变了 head，已重新审查并重新运行 CI。
-- [ ] 若 `main` 前进，已由 `base-recheck` 触发新合并提交重跑并确认 `pr-gate` 绿；必要时维护者重新确认审查适用性。
+- [ ] 若 `main` 前进，已由 `base-recheck` 触发新合并提交重跑并确认 `pr-gate` 绿；若所属 Plan 分支前进，已手动摘下再挂上 `recheck` 标签并确认新合并提交上的 `pr-gate` 绿；必要时维护者重新确认审查适用性。
 - [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/acceptance/evidence/release.json` 对应当前提交；`npm run release:verify` 的 blocker 已逐条解释。
 - [ ] 默认由维护者核对后手动 merge commit，不使用 auto-merge、merge queue 或 merge train；授权例外见 [AGENTS.md](../AGENTS.md)。
 

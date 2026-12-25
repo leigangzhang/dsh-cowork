@@ -19,7 +19,7 @@ How dsh-cowork decides that something is verified. Lane rules that depend on the
 | Seam | `npm test` | Real producer/consumer; only host, model, network, clock replaced | Seams and every seam check |
 | Transcript | `npm run check:transcripts` | Real-host prompts and tool schemas match normalized decision-bound snapshots ([contract](../tests/acceptance.md#transcripts)) | Transcript capture |
 | Static | `npm run gates -- static --base <merge-base>` | Repository rules, rule-checker self-tests, invariant delta check, and TypeScript check | Every PR, including docs-only |
-| PR gate | `pr-gate` | Static on every PR; coverage for non-docs; heavy per `scope` | Every PR to `main` |
+| PR gate | `pr-gate` | Static on every PR; coverage for non-docs; heavy per `scope` | Every PR to `main`/`plan/**` |
 | Heavy | Heavy mode | Build, host smoke, browser, keyless E2E, transcript, layered coverage, mutation | Same-repo PR when `heavy_run` is true |
 
 Same-process values cannot prove cross-process claims (session waking, workspace attach, merge); host smoke proves loading.
