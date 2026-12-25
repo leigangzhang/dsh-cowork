@@ -8,9 +8,10 @@
 # main. PR updates and every labeled
 # event trigger a full rerun; a skipped required check counts as passing, so
 # labels must never reuse a partial run. Repository variables: HEAVY_AUTO
-# enables automatic heavy runs on agent/** PRs, HEAVY_REPO_PATH points at the
-# self-hosted clone, and CODE_HEALTH=off disables the code-health step. Secret:
-# RECHECK_LABEL_TOKEN is the PAT used by base-recheck.
+# enables automatic heavy runs on agent/**, task/**, and plan/** PRs,
+# HEAVY_REPO_PATH points at the self-hosted clone, and CODE_HEALTH=off disables
+# the code-health step. Secret: RECHECK_LABEL_TOKEN is the PAT used by
+# base-recheck.
 name: CI
 
 on:

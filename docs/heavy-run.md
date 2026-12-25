@@ -36,13 +36,13 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 - **docs-only**（只改 `docs/**` 与 `README.md`）跳过 `unit` 和 `heavy`；
 - **core-only**（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`；
-- 其余同仓库 PR 的 `heavy` 为 required；`heavy_run` 只有在 head 分支是 `agent/**` 且仓库变量 `HEAVY_AUTO` 不为 `false`，或者 PR 带 `heavy` label 时为 true；
+- 其余同仓库 PR 的 `heavy` 为 required；`heavy_run` 只有在 head 分支是 `agent/**`、`task/**`、`plan/**` 之一且仓库变量 `HEAVY_AUTO` 不为 `false`，或者 PR 带 `heavy` label 时为 true；
 - 非 docs-only 的 fork PR 的 `heavy` 仍为 required，但 `heavy_run=false`，`pr-gate` 失败并提示需要同仓库 PR；需要先把改动转到同仓库分支；
 - `heavy` 的 `needs` 是 `[scope, static, unit]`：`static` 或 `unit` 失败时 GitHub 自动把 `heavy` 标记为 skipped，这不是 `scope` 的跳过判定，`pr-gate` 仍因 `static`/`unit` 失败而失败；
 - 任何 label 事件都会完整重跑当前合并提交；`recheck` 用于重新运行，`heavy` 强制需要 heavy 的同仓库 PR 运行它；
 - `main` 上的 [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 与 [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`/`workflow_dispatch` 触发，不执行 PR head。
 
-设计理由：docs-only 改动不改变运行时行为；core-only 改动限定了影响面，显式 label 可以让人选择加强验证；`agent/**` 自动路径让日常开发默认获得本机证据，同时保留 `HEAVY_AUTO=false` 关闭自动运行的退路。分类逻辑和反例在 [classify-change.mjs](../scripts/ci/classify-change.mjs) 及其 guard 中。
+设计理由：docs-only 改动不改变运行时行为；core-only 改动限定了影响面，显式 label 可以让人选择加强验证；`agent/**`、`task/**`、`plan/**` 自动路径让日常开发默认获得本机证据，同时保留 `HEAVY_AUTO=false` 关闭自动运行的退路。分类逻辑和反例在 [classify-change.mjs](../scripts/ci/classify-change.mjs) 及其 guard 中。
 
 ### 3.2 信任边界与旧设计取舍
 
