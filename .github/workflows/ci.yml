@@ -3,8 +3,9 @@
 # same merge commit (`refs/pull/N/merge`): HEAD^1 is the base and HEAD^2 is the
 # PR head. Branching decisions live in scripts/ci/*.mjs, where they have unit
 # tests; this YAML keeps triggers, permissions, needs, if, and script calls.
-# Runs the PR checks (scope, static, unit with code-health, heavy, pr-gate) and
-# invalidates stale PR verdicts on pushes to main. PR updates and every labeled
+# Runs the PR checks (scope, static, unit with code-health, heavy, pr-gate) on
+# PRs targeting main or plan/** and invalidates stale PR verdicts on pushes to
+# main. PR updates and every labeled
 # event trigger a full rerun; a skipped required check counts as passing, so
 # labels must never reuse a partial run. Repository variables: HEAVY_AUTO
 # enables automatic heavy runs on agent/** PRs, HEAVY_REPO_PATH points at the
@@ -14,7 +15,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'plan/**']
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
     branches: [main]

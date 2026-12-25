@@ -22,10 +22,10 @@
 | 项目 | 当前值 |
 |---|---|
 | 仓库与默认分支 | `leigangzhang/dsh-cowork`，`main` |
-| 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；GitHub 不强制分支名 |
+| 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；Plan 用 `plan/<KEY>-<slug>`，Task 用 `task/<KEY>-<n>-<slug>`，见 4.1；GitHub 不强制分支名 |
 | 合并方式 | 默认人工 merge commit；自动合并例外见 [AGENTS.md](../AGENTS.md)；不使用 merge queue 或 merge train |
 | 合并前必需检查 | 当前 `main` ruleset 只要求 `pr-gate` 的显示名 `Require all checks to pass`；它由 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 汇总 `scope`、`static`、`unit`、`heavy` |
-| GitHub 自动测试 | `ci.yml` 的 `scope` 分类路径，`static` 跑静态 gate，`unit` 跑 unit 覆盖率、`code-health` 与 `dev:fallow-health`，`heavy` 在需要的同仓库 PR 上跑本机宿主通道；PR 的六个 job 详情见 [development.md](development.md#github-actions-与-ci) |
+| GitHub 自动测试 | 指向 `main` 或 `plan/**` 的 PR 触发 `ci.yml`：`scope` 分类路径，`static` 跑静态 gate，`unit` 跑 unit 覆盖率、`code-health` 与 `dev:fallow-health`，`heavy` 在需要的同仓库 PR 上跑本机宿主通道；PR 的六个 job 详情见 [development.md](development.md#github-actions-与-ci) |
 | 合并结果测试 | 所有 PR job 检出同一个合并提交 `refs/pull/N/merge`（`github.sha`）；`HEAD^1` 是当时 base，`HEAD^2` 是 PR head，不再单独运行 `pre-merge` |
 | Base 前进 | 不更新 PR 分支；`push: main` 的 `base-recheck` 给打开的 PR 摘挂 `recheck` 标签（PAT），触发新合并提交上的完整重跑 |
 | 本机扩展测试 | 同仓库 PR 在 `scope` 判定 `heavy_run=true` 时进入 `[self-hosted, heavy]`；fork 不进入 heavy（见 [heavy-run.md](heavy-run.md)）；每夜另有 Heavy Nightly 在 `main` 上兜底 |
@@ -188,7 +188,7 @@ flowchart LR
 
 ### 4.1 准备分支
 
-从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
+普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 用 merge，不 rebase。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
 
 ### 4.2 提交
 
@@ -208,7 +208,7 @@ npm run dev:change-scope -- --base origin/main
 - **源码和测试改动按 [testing.md](testing.md) 选择单元测试、覆盖率和相关检查；**
 - **客户端、打包、构建或 host 相关改动还要在具备环境时运行 browser、host smoke 或分层覆盖率；**
 - **版本或 E2E 范围变化要按 [testing.md](testing.md) 运行 `npm run test:e2e`，并在干净工作区更新当前版本的证据；**
-- **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时运行；fork PR 不进入 self-hosted；没有手动 dispatch；其中 host-bash 只作观测；live 是固定评测，在专用 secret workflow 运行。**
+- **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时运行，`plan/**`、`task/**` 的 PR 目前只有手动加 `heavy` label 才运行；fork PR 不进入 self-hosted；没有手动 dispatch；其中 host-bash 只作观测；live 是固定评测，在专用 secret workflow 运行。**
 
 **测试失败时先修复或补测试，不要通过放宽断言、跳过测试或删除覆盖来变绿；无法运行时，要在 PR 里写明原因，不能写成通过。**
 
@@ -222,11 +222,11 @@ npm run dev:gate-artifact -- --base origin/main
 
 ### 4.4 创建 PR
 
-向 `main` 创建 PR，标题使用 Conventional Commits；正文按 [pr-description](../.agents/skills/pr-description/SKILL.md) 写 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`。`Testing` 写实际命令和结果，未运行项写进 `Not run` 并说明原因；`Evidence` 放当前提交对应的记录，不能复制旧提交结果。PR 标题和正文没有单独的自动校验 workflow，真实性由作者和审查者负责。
+向目标分支创建 PR（Task PR 指向所属 Plan 分支，其余指向 `main`），标题使用 Conventional Commits；正文按 [pr-description](../.agents/skills/pr-description/SKILL.md) 写 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`。`Testing` 写实际命令和结果，未运行项写进 `Not run` 并说明原因；`Evidence` 放当前提交对应的记录，不能复制旧提交结果。PR 标题和正文没有单独的自动校验 workflow，真实性由作者和审查者负责。
 
 ### 4.5 CI 与 `pr-gate`
 
-PR 更新（`opened`、`synchronize`、`reopened`、`ready_for_review`、`labeled`）触发 `ci.yml`，所有 job 检出同一个合并提交。`scope` 先分类；`static` 始终运行；`unit` 在非 docs-only 时运行并包含 `code-health` 与 `dev:fallow-health`；`heavy` 在 `scope` 判定 `heavy_run=true` 时运行，除依赖 job `static`/`unit` 失败导致其被自动跳过外；`pr-gate` 在 `!cancelled()` 下汇总这些 needs，任一必需 job 失败或属于不允许的 skipped 就失败，`static`/`unit` 失败时即使 `heavy` 被依赖跳过，`pr-gate` 仍因 `static`/`unit` 失败而失败。
+指向 `main` 或 `plan/**` 的 PR 在更新（`opened`、`synchronize`、`reopened`、`ready_for_review`、`labeled`）时触发 `ci.yml`，所有 job 检出同一个合并提交。`scope` 先分类；`static` 始终运行；`unit` 在非 docs-only 时运行并包含 `code-health` 与 `dev:fallow-health`；`heavy` 在 `scope` 判定 `heavy_run=true` 时运行，除依赖 job `static`/`unit` 失败导致其被自动跳过外；`pr-gate` 在 `!cancelled()` 下汇总这些 needs，任一必需 job 失败或属于不允许的 skipped 就失败，`static`/`unit` 失败时即使 `heavy` 被依赖跳过，`pr-gate` 仍因 `static`/`unit` 失败而失败。
 
 任何 label 事件都会重跑完整合并提交，`recheck` 用于重新运行，`heavy` 额外要求 heavy 运行。`pr-gate` 本身被取消或跳过不算通过。各 job 的精确条件、跳过规则、本地命令和 job summary 要点统一见 [development.md](development.md#github-actions-与-ci)；heavy 的完整流程见 [heavy-run.md](heavy-run.md)。
 
@@ -279,7 +279,7 @@ ruleset 不能判断测试覆盖、审查独立性或证据质量；维护者在
 heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、机器本地 visual baselines 和较慢真实环境测试的问题；它不替代 `static`/`unit`，也不审查代码。
 
 - **解决什么问题。** GitHub 托管 runner 没有真实 DSH 宿主、Chromium 和机器本地 visual baselines，heavy 在只能在自托管机器上运行的测试中补充证据。
-- **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；fork 永不进入。
+- **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；`plan/**`、`task/**` 的 PR 目前只有手动加 `heavy` label 才运行；fork 永不进入。
 - **PR heavy 一次运行。** 内联 checkout → 复用同一合并提交的 `test-unit` 或本地回退 → `npm run gates -- heavy` → 上传 `heavy-result` artifact → `pr-gate` 校验 need。
 - **PR heavy mode 的检查。** `build`、`test-host-smoke`、`test-e2e`、`check-transcripts`、`test-browser`、`test-visual`、`coverage-layered`、`test-mutation`、`coverage-gaps`、`test-e2e-bash`；其中 `coverage-gaps` 与 `test-e2e-bash` 是观察项、不阻断；unit 复用同 run 的 CI `test-unit` artifact。
 - **nightly mode 的检查。** `gates nightly` 在同一个聚合里跑 `test-unit`（`build` 之后、`coverage-layered` 合并之前），同样包含 `test-visual`，不含 `test-mutation` 与 `coverage-gaps`（nightly 的 `origin/main` 指向被测提交本身，changed-line 列表恒为空），另跑 `check-typescript` 与 floor 宿主通道；没有单独的 unit 步骤。workflow 在 `Run nightly mode` 前用 `Prepare visual baselines` 从 `HEAVY_REPO_PATH` 镜像 darwin baselines，失败步骤会进入 issue 和 summary。
@@ -289,7 +289,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 
 ## 6. 合并前检查清单
 
-- [ ] PR 指向 `main`，标题符合 Conventional Commits，正文包含 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`。
+- [ ] PR 指向目标分支（Task PR 指向所属 Plan 分支，其余指向 `main`），标题符合 Conventional Commits，正文包含 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`。
 - [ ] `## Testing` 记录了实际运行的命令和结果，`Not run` 写明未运行项和原因。
 - [ ] `pr-gate` 在当前合并提交上成功；失败项已修复，而不是绕过。
 - [ ] heavy 在该提交上运行并通过（或在 `scope` 允许跳过时确认跳过原因）；审查者核对了 `heavy-result` 与日志。

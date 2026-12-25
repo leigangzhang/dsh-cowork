@@ -83,7 +83,7 @@ test('triggers are PR events including labels plus push to main, with no manual 
   function assertTriggers(source) {
     assert.match(
       source,
-      /^on:\n  pull_request:\n    branches: \[main\]\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]\n  push:\n    branches: \[main\]$/m,
+      /^on:\n  pull_request:\n    branches: \[main, 'plan\/\*\*'\]\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]\n  push:\n    branches: \[main\]$/m,
     )
     assert.doesNotMatch(source, /pull_request_target/)
     assert.doesNotMatch(source, /^  workflow_dispatch:/m)
@@ -93,6 +93,11 @@ test('triggers are PR events including labels plus push to main, with no manual 
     () => assertTriggers(workflow.replace('ready_for_review, labeled]', 'ready_for_review]')),
     /AssertionError|types/u,
     'dropping the labeled trigger must turn the guard red',
+  )
+  assert.throws(
+    () => assertTriggers(workflow.replace('  push:\n    branches: [main]', "  push:\n    branches: [main, 'plan/**']")),
+    /AssertionError/u,
+    'widening the push trigger beyond main must turn the guard red',
   )
   assert.throws(
     () => assertTriggers(workflow.replace('permissions:\n', '  workflow_dispatch:\n\npermissions:\n')),
