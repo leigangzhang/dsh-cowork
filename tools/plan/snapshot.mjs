@@ -78,7 +78,8 @@ const DOMAIN_PATH_SUFFIX = new Map([
   ['high_risk_gate', '.sensitivity'],
 ])
 
-function compareCodePoints(left, right) {
+/** Locale-independent code point order for strings. */
+export function compareCodePoints(left, right) {
   const a = Array.from(left, (character) => character.codePointAt(0))
   const b = Array.from(right, (character) => character.codePointAt(0))
   const length = Math.min(a.length, b.length)

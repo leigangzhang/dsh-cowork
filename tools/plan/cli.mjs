@@ -11,8 +11,9 @@
  * A bare KEY always resolves to `.plan/<KEY>.lock.json`; an argument is a file
  * path only when it contains `/` or `\`, or ends with `.json`.
  * Exit codes: 0 pass, 1 validation or consistency failure, 2 usage or IO error.
- * None of the commands writes a snapshot; only `index` reads a database and
- * never creates, migrates or modifies one.
+ * None of the commands writes a snapshot; `index` and `show` never create,
+ * migrate, or modify the database main file or any table, but SQLite may create
+ * `-wal` and `-shm` sidecars when opening a WAL-mode store read-only.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'

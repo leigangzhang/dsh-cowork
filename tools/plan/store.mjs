@@ -1,24 +1,49 @@
 /**
  * SQLite runtime store for plan events and projected state.
  *
- * The store is append-only at the event level: `appendEvents` validates the
- * new events, inserts them, folds the full event log through `projectEvents`
- * and rewrites the three state tables in one `BEGIN IMMEDIATE` transaction.
- * Migrations use `user_version` and run one version per transaction.
+ * `appendEvents` validates and canonicalizes new payloads, assigns contiguous
+ * seq values inside one `BEGIN IMMEDIATE` transaction, appends hash-chained
+ * events, folds the full log through `projectEvents`, replaces the three state
+ * tables, and records `meta.events_head` in the same transaction. Migrations
+ * use `user_version` and run one version per transaction.
+ *
+ * Tamper evidence: each event hash is
+ * `sha256(previous hash + canonical JSON(envelope))` starting from the
+ * all-zero 64-hex genesis hash, and `meta.events_head` stores the latest
+ * `{ seq, hash }`. This detects accidental edits, single-event payload/actor
+ * changes, deletions and reordering. It does not defend against an actor who
+ * can rewrite every event hash and `meta.events_head` together.
+ *
+ * Read-only opens of a WAL-mode store can create `-wal` and `-shm` sidecar
+ * files as part of SQLite's read-only WAL protocol; they never modify the main
+ * database file or any table.
+ *
+ * Caller authority for `recordSnapshot` (who may set the authoritative plan key
+ * and snapshot checksum) belongs to the PT2 lease contract, not this module.
  */
 import Database from 'better-sqlite3'
+import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import './loader.mjs'
 import { validateEvents } from './events.mjs'
-import { describeValue } from './format.mjs'
-import { snapshotChecksum } from './snapshot.mjs'
+import { describeValue, memberPath } from './format.mjs'
+import { canonicalJson, compareCodePoints, snapshotChecksum } from './snapshot.mjs'
 
 const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
 export const STORE_SCHEMA_VERSION = 1
+
+const GENESIS_HASH = '0'.repeat(64)
+const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
+const WAL_RETRY_TIMEOUT_MS = 5000
+const WAL_RETRY_MIN_DELAY_MS = 5
+const WAL_RETRY_MAX_DELAY_MS = 50
+const WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4))
+const ARRAY_INDEX_KEY = /^(?:0|[1-9]\d*)$/u
+const SHA256_HEX = /^[0-9a-f]{64}$/u
 
 const SCHEMA_V1 = `
 CREATE TABLE meta (
@@ -31,13 +56,19 @@ CREATE TABLE events (
   project_id TEXT NOT NULL,
   type TEXT NOT NULL,
   actor TEXT NOT NULL,
-  payload TEXT NOT NULL
+  payload TEXT NOT NULL,
+  hash TEXT NOT NULL
 );
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events
 BEGIN
   SELECT RAISE(ABORT, 'events are append-only');
 END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+BEGIN
+  SELECT RAISE(ABORT, 'events are append-only');
+END;
+CREATE TRIGGER events_no_duplicate BEFORE INSERT ON events
+WHEN EXISTS (SELECT 1 FROM events WHERE seq = NEW.seq)
 BEGIN
   SELECT RAISE(ABORT, 'events are append-only');
 END;
@@ -82,32 +113,342 @@ CREATE TABLE assignment_state (
 );
 `
 
-function pushIssue(issues, severity, code, path, message) {
-  issues.push({ severity, code, path, message })
+class StoreError extends Error {
+  constructor(code, path, message) {
+    super(message)
+    this.name = 'StoreError'
+    this.code = code
+    this.path = path
+  }
+}
+
+function issueData(severity, code, path, message) {
+  return { severity, code, path, message }
 }
 
 function errorIssue(issues, code, path, message) {
-  pushIssue(issues, 'error', code, path, message)
+  issues.push(issueData('error', code, path, message))
+}
+
+function pushStoreError(issues, error) {
+  if (error instanceof StoreError) {
+    errorIssue(issues, error.code, error.path, error.message)
+    return
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  errorIssue(issues, 'database_error', 'database', message)
+}
+
+function isPlainPrototype(proto) {
+  return proto === Object.prototype || proto === null
+}
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && isPlainPrototype(Object.getPrototypeOf(value))
+}
+
+function jsonKindOf(value) {
+  if (value === null) return 'null'
+  return Array.isArray(value) ? 'array' : typeof value
+}
+
+function validateJsonNumber(value, _seen, path) {
+  if (!Number.isFinite(value)) throw new Error(`${path}: number must be finite`)
+  if (Object.is(value, -0)) throw new Error(`${path}: negative zero is not lossless`)
+}
+
+function isAllowedArrayKey(key, length) {
+  if (key === 'length') return true
+  if (typeof key !== 'string' || !ARRAY_INDEX_KEY.test(key)) return false
+  return Number(key) < length
+}
+
+function arrayEntryProblem(value, index) {
+  const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+  return descriptor === undefined || !('value' in descriptor) || !descriptor.enumerable
+}
+
+function arrayHasBadEntry(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    if (arrayEntryProblem(value, index)) return true
+  }
+  return false
+}
+
+function checkArrayEntries(value, path) {
+  const extraKey = Reflect.ownKeys(value).find((key) => !isAllowedArrayKey(key, value.length))
+  if (extraKey !== undefined) throw new Error(`${path}: unsupported array property`)
+  if (arrayHasBadEntry(value)) throw new Error(`${path}: array must be dense with data entries`)
+}
+
+function validateJsonArray(value, seen, path) {
+  if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error(`${path}: array subclass is not supported`)
+  if (seen.has(value)) throw new Error(`${path}: circular reference`)
+  seen.add(value)
+  try {
+    checkArrayEntries(value, path)
+    for (let index = 0; index < value.length; index += 1) {
+      validateJsonValue(value[index], seen, `${path}[${index}]`)
+    }
+  } finally {
+    seen.delete(value)
+  }
+}
+
+function validateObjectMember(value, key, seen, path) {
+  if (typeof key !== 'string') throw new Error(`${path}: symbol keys are not supported`)
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  const member = memberPath(path, key)
+  if (!('value' in descriptor) || !descriptor.enumerable) {
+    throw new Error(`${member}: accessor or non-enumerable property is not supported`)
+  }
+  validateJsonValue(descriptor.value, seen, member)
+}
+
+function validateJsonObject(value, seen, path) {
+  if (!isPlainPrototype(Object.getPrototypeOf(value))) throw new Error(`${path}: expected a plain object`)
+  if (seen.has(value)) throw new Error(`${path}: circular reference`)
+  seen.add(value)
+  try {
+    for (const key of Reflect.ownKeys(value)) validateObjectMember(value, key, seen, path)
+  } finally {
+    seen.delete(value)
+  }
+}
+
+const JSON_VALIDATORS = new Map([
+  ['null', () => {}],
+  ['string', () => {}],
+  ['boolean', () => {}],
+  ['number', validateJsonNumber],
+  ['array', validateJsonArray],
+  ['object', validateJsonObject],
+])
+
+function validateJsonValue(value, seen = new WeakSet(), path = '$') {
+  const validator = JSON_VALIDATORS.get(jsonKindOf(value))
+  if (validator === undefined) throw new Error(`${path}: unsupported JSON value type ${typeof value}`)
+  validator(value, seen, path)
+}
+
+function normalizePayload(payload) {
+  validateJsonValue(payload, new WeakSet(), '$.payload')
+  const text = canonicalJson(payload)
+  return { text, value: JSON.parse(text) }
+}
+
+function eventEnvelope(event) {
+  return {
+    seq: event.seq,
+    at: event.at,
+    projectId: event.projectId,
+    type: event.type,
+    actor: event.actor,
+    payload: event.payload,
+  }
+}
+
+function computeEventHash(previousHash, event) {
+  return createHash('sha256').update(`${previousHash}${canonicalJson(eventEnvelope(event))}`, 'utf8').digest('hex')
+}
+
+function eventsHeadText(head) {
+  return canonicalJson({ seq: head.seq, hash: head.hash })
+}
+
+function expectedHead(log) {
+  if (log.events.length === 0) return { seq: 0, hash: GENESIS_HASH }
+  return { seq: log.events[log.events.length - 1].seq, hash: log.lastHash }
+}
+
+function readMeta(db, key) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key)
+  return row?.value
+}
+
+function setMetaValue(db, key, value) {
+  db.prepare(`
+    INSERT INTO meta (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(key, value)
+}
+
+function parseJsonText(text, label) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`${label} is not valid JSON`)
+  }
+}
+
+function isNonNegativeSafeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
+function isSha256Hex(value) {
+  return typeof value === 'string' && SHA256_HEX.test(value)
+}
+
+function hasOnlyHeadKeys(value) {
+  return Object.keys(value).length === 2 && Object.hasOwn(value, 'seq') && Object.hasOwn(value, 'hash')
+}
+
+function isValidHead(value) {
+  return isPlainObject(value) && hasOnlyHeadKeys(value) && isNonNegativeSafeInteger(value.seq) && isSha256Hex(value.hash)
+}
+
+function parseEventsHead(value) {
+  const parsed = parseJsonText(value, 'meta.events_head')
+  if (!isValidHead(parsed)) throw new Error('meta.events_head is invalid')
+  return { seq: parsed.seq, hash: parsed.hash }
+}
+
+function readEventsHead(db) {
+  const value = readMeta(db, 'events_head')
+  if (value === undefined) throw new StoreError('events_head_missing', 'meta:events_head', 'meta.events_head is missing')
+  try {
+    return parseEventsHead(value)
+  } catch (error) {
+    throw new StoreError('events_head_invalid', 'meta:events_head', error.message)
+  }
+}
+
+function parseEventRow(row, previousHash) {
+  let payload
+  try {
+    payload = JSON.parse(row.payload)
+  } catch {
+    throw new StoreError('event_payload_invalid', `events:${row.seq}`, 'event payload is not valid JSON')
+  }
+  if (row.payload !== canonicalJson(payload)) {
+    throw new StoreError('event_payload_not_canonical', `events:${row.seq}`, 'event payload is not canonical JSON')
+  }
+  const event = {
+    seq: row.seq,
+    at: row.at,
+    projectId: row.project_id,
+    type: row.type,
+    actor: row.actor,
+    payload,
+  }
+  const expected = computeEventHash(previousHash, event)
+  if (row.hash !== expected) {
+    throw new StoreError('event_hash_mismatch', `events:${row.seq}`, `expected ${expected}, got ${describeValue(row.hash)}`)
+  }
+  return { event, hash: expected }
+}
+
+function loadEventLog(db) {
+  const rows = db.prepare('SELECT seq, at, project_id, type, actor, payload, hash FROM events ORDER BY seq').all()
+  const events = []
+  const hashes = []
+  let previousHash = GENESIS_HASH
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]
+    if (row.seq !== index + 1) {
+      throw new StoreError('event_seq_gap', 'events', `expected seq ${index + 1}, got ${String(row.seq)}`)
+    }
+    const entry = parseEventRow(row, previousHash)
+    events.push(entry.event)
+    hashes.push(entry.hash)
+    previousHash = entry.hash
+  }
+  return { events, hashes, lastHash: previousHash }
+}
+
+/**
+ * Read persisted events in append order after validating canonical payloads
+ * and the hash chain.
+ *
+ * @param {import('better-sqlite3').Database} db Open store connection.
+ * @returns {object[]}
+ */
+export function readPersistedEvents(db) {
+  return loadEventLog(db).events
+}
+
+function checkEventsHead(db, log, issues) {
+  const expected = expectedHead(log)
+  let head
+  try {
+    head = readEventsHead(db)
+  } catch (error) {
+    pushStoreError(issues, error)
+    return
+  }
+  if (head.seq !== expected.seq || head.hash !== expected.hash) {
+    errorIssue(
+      issues,
+      'events_head_mismatch',
+      'meta:events_head',
+      `expected seq ${expected.seq} hash ${expected.hash}, got seq ${head.seq} hash ${head.hash}`,
+    )
+  }
 }
 
 function configureConnection(db) {
-  db.pragma('journal_mode = WAL')
   db.pragma('busy_timeout = 5000')
   db.pragma('foreign_keys = ON')
+  ensureWalMode(db)
 }
 
-function migrate(db) {
-  const version = db.pragma('user_version', { simple: true })
-  if (!Number.isInteger(version) || version < 0 || version > STORE_SCHEMA_VERSION) {
-    throw new Error(`unsupported database schema version: ${String(version)}`)
+function isBusyError(error) {
+  const message = error instanceof Error ? error.message : String(error)
+  return error?.code === 'SQLITE_BUSY' || /database is locked|database table is locked/u.test(message)
+}
+
+function waitBeforeRetry(delayMs) {
+  Atomics.wait(WAIT_BUFFER, 0, 0, delayMs)
+}
+
+function trySetWal(db) {
+  try {
+    const mode = db.pragma('journal_mode = WAL', { simple: true })
+    if (mode !== 'wal' && mode !== 'memory') return new Error(`cannot enable WAL journal mode: ${String(mode)}`)
+    return null
+  } catch (error) {
+    return error
   }
+}
+
+function shouldRetryWal(error, deadline) {
+  if (Date.now() >= deadline) return false
+  return isBusyError(error)
+}
+
+function ensureWalMode(db) {
+  const deadline = Date.now() + WAL_RETRY_TIMEOUT_MS
+  let delay = WAL_RETRY_MIN_DELAY_MS
+  let error = trySetWal(db)
+  while (error !== null && shouldRetryWal(error, deadline)) {
+    waitBeforeRetry(delay)
+    delay = Math.min(delay * 2, WAL_RETRY_MAX_DELAY_MS)
+    error = trySetWal(db)
+  }
+  if (error !== null) throw error
+}
+
+function currentVersion(db) {
+  return db.pragma('user_version', { simple: true })
+}
+
+function migrateLocked(db) {
+  const version = currentVersion(db)
   if (version === STORE_SCHEMA_VERSION) return
-  const upgrade = db.transaction(() => {
-    const current = db.pragma('user_version', { simple: true })
-    if (current !== 0) throw new Error(`unexpected database schema version during migration: ${String(current)}`)
-    db.exec(SCHEMA_V1)
-    db.pragma(`user_version = ${STORE_SCHEMA_VERSION}`)
-  })
+  if (version !== 0) throw new Error(`unsupported database schema version: ${String(version)}`)
+  db.exec(SCHEMA_V1)
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('events_head', GENESIS_HEAD_TEXT)
+  db.pragma(`user_version = ${STORE_SCHEMA_VERSION}`)
+}
+
+function runMigrateHook(options) {
+  if (typeof options.beforeMigrateLock === 'function') options.beforeMigrateLock()
+}
+
+function migrate(db, options) {
+  if (currentVersion(db) === STORE_SCHEMA_VERSION) return
+  runMigrateHook(options)
+  const upgrade = db.transaction(() => migrateLocked(db))
   upgrade.immediate()
 }
 
@@ -119,15 +460,19 @@ function createDatabase(dbPath) {
 /**
  * Open (creating if needed), configure and migrate a writable plan store.
  *
+ * `options.beforeMigrateLock` is an optional synchronization seam invoked after
+ * the first version read and before acquiring the migration write lock.
+ *
  * @param {string} dbPath SQLite database file path, or `:memory:`.
+ * @param {{ beforeMigrateLock?: () => void }} [options]
  * @returns {import('better-sqlite3').Database}
  */
-export function openStore(dbPath) {
+export function openStore(dbPath, options = {}) {
   if (typeof dbPath !== 'string' || dbPath === '') throw new Error('database path must be a non-empty string')
   const db = createDatabase(dbPath)
   try {
     configureConnection(db)
-    migrate(db)
+    migrate(db, options)
     return db
   } catch (error) {
     db.close()
@@ -136,7 +481,9 @@ export function openStore(dbPath) {
 }
 
 /**
- * Open an existing plan store read-only. Never creates or migrates a file.
+ * Open an existing plan store read-only. Never creates or migrates the main
+ * file or modifies any table; SQLite may create `-wal` and `-shm` sidecars for
+ * a cold WAL-mode database.
  *
  * @param {string} dbPath Existing SQLite database file path.
  * @returns {import('better-sqlite3').Database}
@@ -150,6 +497,15 @@ export function openReadOnlyStore(dbPath) {
   } catch (error) {
     db.close()
     throw error
+  }
+}
+
+function withReadTransaction(db, run) {
+  db.exec('BEGIN DEFERRED')
+  try {
+    return run()
+  } finally {
+    db.exec('ROLLBACK')
   }
 }
 
@@ -199,16 +555,10 @@ function assignmentStateRow(assignment) {
 }
 
 function sortRows(rows, idField) {
-  return rows.sort((left, right) => String(left[idField]).localeCompare(String(right[idField])))
+  return rows.sort((left, right) => compareCodePoints(String(left[idField]), String(right[idField])))
 }
 
-/**
- * Project one `projectEvents` result into the canonical state-row shape.
- *
- * @param {object} projection Result of `projectEvents`.
- * @returns {{ plans: object[], tasks: object[], assignments: object[] }}
- */
-export function stateRowsFromProjection(projection) {
+function stateRowsFromProjection(projection) {
   return {
     plans: sortRows([...projection.plans.values()].map(planStateRow), 'plan_id'),
     tasks: sortRows([...projection.tasks.values()].map(taskStateRow), 'task_id'),
@@ -241,57 +591,71 @@ export function readStateRows(db) {
   }
 }
 
-function parseEventRow(row) {
-  let payload
-  try {
-    payload = JSON.parse(row.payload)
-  } catch (error) {
-    throw new Error(`event ${row.seq} has invalid JSON payload: ${error.message}`)
-  }
-  return {
-    seq: row.seq,
-    at: row.at,
-    projectId: row.project_id,
-    type: row.type,
-    actor: row.actor,
-    payload,
-  }
-}
-
-/**
- * Read persisted events in append order.
- *
- * @param {import('better-sqlite3').Database} db Open store connection.
- * @returns {object[]}
- */
-export function readPersistedEvents(db) {
-  const rows = db.prepare('SELECT seq, at, project_id, type, actor, payload FROM events ORDER BY seq').all()
-  return rows.map(parseEventRow)
-}
-
-function seqGap(events) {
-  for (let index = 0; index < events.length; index += 1) {
-    if (events[index].seq !== index + 1) {
-      return `event seq must start at 1 and be contiguous: expected ${index + 1}, got ${events[index].seq}`
-    }
-  }
-  return null
-}
-
 function formatEventIssues(issues) {
   return issues
     .map((issue) => `${issue.code} ${issue.path}: ${issue.message}`)
     .join('; ')
 }
 
-function writeEvents(db, events) {
-  const insert = db.prepare(`
-    INSERT INTO events (seq, at, project_id, type, actor, payload)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `)
-  for (const event of events) {
-    insert.run(event.seq, event.at, event.projectId, event.type, event.actor, JSON.stringify(event.payload))
+function validateEventBatch(events) {
+  const validation = validateEvents(events)
+  if (!validation.ok) throw new Error(`invalid events: ${formatEventIssues(validation.issues)}`)
+}
+
+function prepareInputEvent(event) {
+  if (!isPlainObject(event)) throw new Error('event must be a plain object')
+  if (Object.hasOwn(event, 'seq')) throw new Error('event must not include seq; it is assigned under the write lock')
+  return {
+    at: event.at,
+    projectId: event.projectId,
+    type: event.type,
+    actor: event.actor,
+    payload: normalizePayload(event.payload),
   }
+}
+
+function prepareInputEvents(events) {
+  if (!Array.isArray(events)) throw new Error('events must be an array')
+  return events.map((event) => prepareInputEvent(event))
+}
+
+function canonicalizeInputEvents(inputs, startSeq) {
+  return inputs.map((input, index) => ({
+    event: {
+      seq: startSeq + index,
+      at: input.at,
+      projectId: input.projectId,
+      type: input.type,
+      actor: input.actor,
+      payload: input.payload.value,
+    },
+    payloadText: input.payload.text,
+  }))
+}
+
+function insertEventRecords(db, records, previousHash) {
+  const insert = db.prepare(`
+    INSERT INTO events (seq, at, project_id, type, actor, payload, hash)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `)
+  let hash = previousHash
+  for (const record of records) {
+    hash = computeEventHash(hash, record.event)
+    insert.run(
+      record.event.seq,
+      record.event.at,
+      record.event.projectId,
+      record.event.type,
+      record.event.actor,
+      record.payloadText,
+      hash,
+    )
+  }
+  return hash
+}
+
+function updateEventsHead(db, seq, hash) {
+  setMetaValue(db, 'events_head', eventsHeadText({ seq, hash }))
 }
 
 function replaceStateRows(db, projection) {
@@ -323,37 +687,83 @@ function replaceStateRows(db, projection) {
   for (const row of rows.assignments) insertAssignment.run(row)
 }
 
-function checkEventContinuity(existing, events) {
-  let previousSeq = existing.length === 0 ? 0 : existing[existing.length - 1].seq
-  for (const event of events) {
-    if (event.seq !== previousSeq + 1) {
-      throw new Error(`event seq must be contiguous: expected ${previousSeq + 1}, got ${event.seq}`)
-    }
-    previousSeq = event.seq
+function expectedLastSeqValue(options) {
+  if (typeof options === 'number') return options
+  return options?.expectedLastSeq
+}
+
+function enforceExpectedLastSeq(options, lastSeq) {
+  const expected = expectedLastSeqValue(options)
+  if (expected === undefined) return
+  if (!isNonNegativeSafeInteger(expected)) throw new Error('expectedLastSeq must be a non-negative safe integer')
+  if (expected !== lastSeq) throw new Error(`expected last seq ${expected}, got ${lastSeq}`)
+}
+
+function assertHeadMatches(head, log) {
+  const computed = expectedHead(log)
+  if (head.seq !== computed.seq || head.hash !== computed.hash) {
+    throw new Error('meta.events_head does not match the event log')
   }
 }
 
 /**
- * Append events atomically: validate, insert events, fold the projection and
- * replace the state tables. Any failure rolls the whole batch back.
+ * Append new events atomically. Input events follow the protocol
+ * `NewDomainEvent` shape without `seq`; contiguous seq values are assigned
+ * under the write lock. Returns the canonical events with seq and the new
+ * projection. Supplying `options.expectedLastSeq` rejects a stale writer and
+ * rolls the whole batch back.
  *
  * @param {import('better-sqlite3').Database} db Open store connection.
- * @param {object[]} events Complete DomainEvent envelopes with seq.
- * @returns {object} The resulting projection.
+ * @param {object[]} events New event envelopes without `seq`.
+ * @param {{ expectedLastSeq?: number } | number} [options]
+ * @returns {{ events: object[], projection: object }}
  */
-export function appendEvents(db, events) {
-  if (!Array.isArray(events)) throw new Error('events must be an array')
+export function appendEvents(db, events, options = {}) {
+  const inputs = prepareInputEvents(events)
   const execute = db.transaction(() => {
-    const validation = validateEvents(events)
-    if (!validation.ok) throw new Error(`invalid events: ${formatEventIssues(validation.issues)}`)
-    const existing = readPersistedEvents(db)
-    checkEventContinuity(existing, events)
-    writeEvents(db, events)
-    const projection = projectEvents(EMPTY_PROJECTION, [...existing, ...events])
+    const log = loadEventLog(db)
+    assertHeadMatches(readEventsHead(db), log)
+    const head = expectedHead(log)
+    enforceExpectedLastSeq(options, head.seq)
+    const records = canonicalizeInputEvents(inputs, head.seq + 1)
+    const canonicalEvents = records.map((record) => record.event)
+    validateEventBatch(canonicalEvents)
+    const projection = projectEvents(EMPTY_PROJECTION, [...log.events, ...canonicalEvents])
+    const lastHash = insertEventRecords(db, records, head.hash)
+    if (records.length > 0) updateEventsHead(db, canonicalEvents[canonicalEvents.length - 1].seq, lastHash)
     replaceStateRows(db, projection)
-    return projection
+    return { events: canonicalEvents, projection }
   })
   return execute.immediate()
+}
+
+function validateSnapshotRecord(snapshot) {
+  if (!isPlainObject(snapshot)) throw new Error('snapshot must be a plain object')
+  if (typeof snapshot.key !== 'string' || snapshot.key === '') throw new Error('snapshot.key must be a non-empty string')
+}
+
+/**
+ * Record the authoritative snapshot key and checksum in `meta`. Rejects a
+ * different `plan_key` once one is recorded; which caller may invoke this is
+ * governed by the PT2 lease contract.
+ *
+ * @param {import('better-sqlite3').Database} db Open store connection.
+ * @param {object} snapshot Validated snapshot document.
+ * @returns {string} The recorded checksum.
+ */
+export function recordSnapshot(db, snapshot) {
+  validateSnapshotRecord(snapshot)
+  const checksum = snapshotChecksum(snapshot)
+  const execute = db.transaction(() => {
+    const existing = readMeta(db, 'plan_key')
+    if (existing !== undefined && existing !== snapshot.key) {
+      throw new Error(`plan_key is already recorded as ${describeValue(existing)}`)
+    }
+    setMetaValue(db, 'plan_key', snapshot.key)
+    setMetaValue(db, 'snapshot_checksum', checksum)
+  })
+  execute.immediate()
+  return checksum
 }
 
 /**
@@ -377,8 +787,18 @@ export async function backupStore(db, destinationPath) {
   return destinationPath
 }
 
+function readTaskStatusesLocked(db) {
+  const version = currentVersion(db)
+  if (version !== STORE_SCHEMA_VERSION) throw new Error(`unsupported database schema version: ${String(version)}`)
+  return new Map(
+    db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()
+      .map((row) => [row.task_id, row.status]),
+  )
+}
+
 /**
- * Read each task's status from an existing store without migrating or writing.
+ * Read each task's status from an existing store in one deferred read
+ * transaction without migrating or writing.
  *
  * @param {string} dbPath Existing SQLite database path.
  * @returns {Map<string, string>}
@@ -386,12 +806,7 @@ export async function backupStore(db, destinationPath) {
 export function readTaskStatuses(dbPath) {
   const db = openReadOnlyStore(dbPath)
   try {
-    const version = db.pragma('user_version', { simple: true })
-    if (version !== STORE_SCHEMA_VERSION) throw new Error(`unsupported database schema version: ${String(version)}`)
-    return new Map(
-      db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()
-        .map((row) => [row.task_id, row.status]),
-    )
+    return withReadTransaction(db, () => readTaskStatusesLocked(db))
   } finally {
     db.close()
   }
@@ -429,13 +844,14 @@ function compareState(db, projection, issues) {
   compareRows('assignment_state', expected.assignments, actual.assignments, 'assignment_id', issues)
 }
 
+function foreignKeySortKey(row) {
+  return `${String(row.table)}\u0000${String(row.rowid)}\u0000${String(row.parent)}`
+}
+
 function checkForeignKeys(db, issues) {
   const violations = db.pragma('foreign_key_check')
   const list = Array.isArray(violations) ? [...violations] : []
-  list.sort((left, right) => {
-    const key = (row) => `${String(row.table)}\u0000${String(row.rowid)}\u0000${String(row.parent)}`
-    return key(left).localeCompare(key(right))
-  })
+  list.sort((left, right) => compareCodePoints(foreignKeySortKey(left), foreignKeySortKey(right)))
   for (const row of list) {
     errorIssue(
       issues,
@@ -446,40 +862,52 @@ function checkForeignKeys(db, issues) {
   }
 }
 
-function checkMeta(db, snapshot, issues) {
-  const meta = new Map(db.prepare('SELECT key, value FROM meta ORDER BY key').all().map((row) => [row.key, row.value]))
+function readMetaMap(db) {
+  return new Map(db.prepare('SELECT key, value FROM meta ORDER BY key').all().map((row) => [row.key, row.value]))
+}
+
+function checkPlanKeyMeta(meta, snapshot, issues) {
   if (!meta.has('plan_key')) {
     errorIssue(issues, 'meta_missing', 'meta:plan_key', 'meta.plan_key is missing')
-  } else if (meta.get('plan_key') !== snapshot.key) {
-    errorIssue(
-      issues,
-      'meta_plan_key_mismatch',
-      'meta:plan_key',
-      `expected ${describeValue(snapshot.key)}, got ${describeValue(meta.get('plan_key'))}`,
-    )
+    return
   }
+  if (meta.get('plan_key') === snapshot.key) return
+  errorIssue(
+    issues,
+    'meta_plan_key_mismatch',
+    'meta:plan_key',
+    `expected ${describeValue(snapshot.key)}, got ${describeValue(meta.get('plan_key'))}`,
+  )
+}
+
+function checkSnapshotChecksumMeta(meta, snapshot, issues) {
   if (!meta.has('snapshot_checksum')) {
     errorIssue(issues, 'meta_missing', 'meta:snapshot_checksum', 'meta.snapshot_checksum is missing')
     return
   }
   const expected = snapshotChecksum(snapshot)
-  if (meta.get('snapshot_checksum') !== expected) {
-    errorIssue(
-      issues,
-      'snapshot_checksum_mismatch',
-      'meta:snapshot_checksum',
-      `索引过期: expected ${expected}, got ${describeValue(meta.get('snapshot_checksum'))}`,
-    )
-  }
+  if (meta.get('snapshot_checksum') === expected) return
+  errorIssue(
+    issues,
+    'snapshot_checksum_mismatch',
+    'meta:snapshot_checksum',
+    `索引过期: expected ${expected}, got ${describeValue(meta.get('snapshot_checksum'))}`,
+  )
+}
+
+function checkMeta(db, snapshot, issues) {
+  const meta = readMetaMap(db)
+  checkPlanKeyMeta(meta, snapshot, issues)
+  checkSnapshotChecksumMeta(meta, snapshot, issues)
 }
 
 function checkTaskSet(db, snapshot, issues) {
   const snapshotKeys = new Set(snapshot.tasks.map((task) => task.key))
   const tableKeys = new Set(db.prepare('SELECT task_id FROM task_state ORDER BY task_id').all().map((row) => row.task_id))
-  for (const key of [...snapshotKeys].sort()) {
+  for (const key of [...snapshotKeys].sort(compareCodePoints)) {
     if (!tableKeys.has(key)) errorIssue(issues, 'task_set_mismatch', `task_state:${key}`, 'snapshot task missing from task_state')
   }
-  for (const key of [...tableKeys].sort()) {
+  for (const key of [...tableKeys].sort(compareCodePoints)) {
     if (!snapshotKeys.has(key)) errorIssue(issues, 'task_set_mismatch', `task_state:${key}`, 'task_state row missing from snapshot')
   }
 }
@@ -500,98 +928,128 @@ function finishIssues(task, status) {
   const finish = task.finish ?? null
   const path = `$.tasks[${task.key}]`
   if (doneWithoutFinish(status, finish)) {
-    return [{ severity: 'error', code: 'done_without_finish', path, message: 'task is done in task_state but snapshot has no finish' }]
+    return [issueData('error', 'done_without_finish', path, 'task is done in task_state but snapshot has no finish')]
   }
   if (cancelledWithFinish(status, finish)) {
-    return [{ severity: 'error', code: 'cancelled_with_finish', path, message: 'task is cancelled in task_state but snapshot has finish' }]
+    return [issueData('error', 'cancelled_with_finish', path, 'task is cancelled in task_state but snapshot has finish')]
   }
   if (finishBeforeDone(status, finish)) {
-    return [{ severity: 'warning', code: 'finish_before_done', path, message: `snapshot has finish while task_state status is ${status}` }]
+    return [issueData('warning', 'finish_before_done', path, `snapshot has finish while task_state status is ${status}`)]
   }
   return []
 }
 
 function checkFinish(snapshot, projection, issues) {
-  const tasks = [...snapshot.tasks].sort((left, right) => left.key.localeCompare(right.key))
+  const tasks = [...snapshot.tasks].sort((left, right) => compareCodePoints(left.key, right.key))
   for (const task of tasks) {
     const state = projection.tasks.get(task.key)
     if (state !== undefined) issues.push(...finishIssues(task, state.status))
   }
 }
 
-function projectionFromEvents(db, issues) {
-  let events
+function pushValidationIssues(issues, validationIssues) {
+  for (const issue of validationIssues) {
+    errorIssue(issues, issue.code, `events${issue.path.slice(1)}`, issue.message)
+  }
+}
+
+function verifyEventLog(db, issues) {
+  let log
   try {
-    events = readPersistedEvents(db)
+    log = loadEventLog(db)
   } catch (error) {
-    errorIssue(issues, 'event_payload_invalid', 'events', error.message)
+    pushStoreError(issues, error)
     return null
   }
-  const validation = validateEvents(events)
+  const validation = validateEvents(log.events)
   if (!validation.ok) {
-    for (const issue of validation.issues) {
-      errorIssue(issues, issue.code, `events${issue.path.slice(1)}`, issue.message)
-    }
+    pushValidationIssues(issues, validation.issues)
     return null
   }
-  const gap = seqGap(events)
-  if (gap !== null) {
-    errorIssue(issues, 'event_seq_gap', 'events', gap)
-    return null
-  }
+  checkEventsHead(db, log, issues)
+  return log
+}
+
+function projectVerifiedLog(log, issues) {
   try {
-    return projectEvents(EMPTY_PROJECTION, events)
+    return projectEvents(EMPTY_PROJECTION, log.events)
   } catch (error) {
     errorIssue(issues, 'projection_failed', 'events', error.message)
     return null
   }
 }
 
+function runEventsReadHook(options) {
+  if (typeof options.afterEventsRead === 'function') options.afterEventsRead()
+}
+
+function verifyProjectionState(snapshot, db, log, issues) {
+  const projection = projectVerifiedLog(log, issues)
+  if (projection === null) return
+  compareState(db, projection, issues)
+  checkMeta(db, snapshot, issues)
+  checkTaskSet(db, snapshot, issues)
+  checkFinish(snapshot, projection, issues)
+}
+
+function outcomeFromIssues(issues) {
+  return issues.some((issue) => issue.severity === 'error') ? 'invalid' : 'ok'
+}
+
+function verifyOpenStore(snapshot, db, options) {
+  const issues = []
+  const version = currentVersion(db)
+  if (version !== STORE_SCHEMA_VERSION) {
+    errorIssue(
+      issues,
+      'unsupported_schema_version',
+      'database',
+      `unsupported schema version: ${String(version)}; expected ${STORE_SCHEMA_VERSION}`,
+    )
+    return { status: 'io', issues }
+  }
+  const integrity = db.pragma('integrity_check', { simple: true })
+  if (integrity !== 'ok') {
+    errorIssue(issues, 'database_corrupt', 'database', `integrity_check failed: ${describeValue(integrity)}`)
+    return { status: 'io', issues }
+  }
+  checkForeignKeys(db, issues)
+  const log = verifyEventLog(db, issues)
+  if (log !== null) {
+    runEventsReadHook(options)
+    verifyProjectionState(snapshot, db, log, issues)
+  }
+  return { status: outcomeFromIssues(issues), issues }
+}
+
 /**
  * Read-only consistency check between a validated snapshot and a store file.
+ * All queries run inside one deferred read transaction so the version,
+ * integrity, foreign keys, event log, state tables and metadata share one
+ * snapshot even while another process commits. `options.afterEventsRead` is an
+ * optional synchronization seam invoked after the event log read and before
+ * the state-table read.
  *
  * @param {object} snapshot Validated snapshot document.
  * @param {string} dbPath Existing SQLite database path.
+ * @param {{ afterEventsRead?: () => void }} [options]
  * @returns {{ status: 'ok' | 'invalid' | 'io', issues: object[] }}
  */
-export function verifyStore(snapshot, dbPath) {
-  const issues = []
+export function verifyStore(snapshot, dbPath, options = {}) {
   let db
   try {
     db = openReadOnlyStore(dbPath)
   } catch (error) {
-    errorIssue(issues, 'database_open_failed', 'database', `cannot open database: ${error.message}`)
-    return { status: 'io', issues }
+    return { status: 'io', issues: [issueData('error', 'database_open_failed', 'database', `cannot open database: ${error.message}`)] }
   }
   try {
-    const version = db.pragma('user_version', { simple: true })
-    if (version !== STORE_SCHEMA_VERSION) {
-      errorIssue(
-        issues,
-        'unsupported_schema_version',
-        'database',
-        `unsupported schema version: ${String(version)}; expected ${STORE_SCHEMA_VERSION}`,
-      )
-      return { status: 'io', issues }
-    }
-    const integrity = db.pragma('integrity_check', { simple: true })
-    if (integrity !== 'ok') {
-      errorIssue(issues, 'database_corrupt', 'database', `integrity_check failed: ${describeValue(integrity)}`)
-      return { status: 'io', issues }
-    }
-    checkForeignKeys(db, issues)
-    const projection = projectionFromEvents(db, issues)
-    if (projection !== null) {
-      compareState(db, projection, issues)
-      checkMeta(db, snapshot, issues)
-      checkTaskSet(db, snapshot, issues)
-      checkFinish(snapshot, projection, issues)
-    }
+    return withReadTransaction(db, () => verifyOpenStore(snapshot, db, options))
   } catch (error) {
-    errorIssue(issues, 'database_read_failed', 'database', `cannot read database: ${error.message}`)
-    return { status: 'io', issues }
+    return {
+      status: 'io',
+      issues: [issueData('error', 'database_read_failed', 'database', `cannot read database: ${error.message}`)],
+    }
   } finally {
     db.close()
   }
-  return { status: issues.some((issue) => issue.severity === 'error') ? 'invalid' : 'ok', issues }
 }

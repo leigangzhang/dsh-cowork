@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { isOutsideRepo, repoRelativeSegments } from '../../tools/plan/paths.mjs'
 import {
   STORE_SCHEMA_VERSION,
@@ -18,6 +18,7 @@ import {
   readPersistedEvents,
   readStateRows,
   readTaskStatuses,
+  recordSnapshot,
   verifyStore,
 } from '../../tools/plan/store.mjs'
 
@@ -35,8 +36,8 @@ function at(seq) {
   return new Date(T0 + seq * 60_000).toISOString()
 }
 
-function ev(seq, type, payload, actor = 'plugin') {
-  return { seq, at: at(seq), projectId: 'proj', type, actor, payload }
+function event(type, payload, seqHint = 1, overrides = {}) {
+  return { at: at(seqHint), projectId: 'proj', type, actor: 'plugin', payload, ...overrides }
 }
 
 function snapshotTask(key, overrides = {}) {
@@ -86,21 +87,12 @@ function writeSnapshot(directory, snapshot) {
   return path
 }
 
-function setMeta(db, snapshot) {
-  const upsert = db.prepare(`
-    INSERT INTO meta (key, value) VALUES (?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value
-  `)
-  upsert.run('plan_key', snapshot.key)
-  upsert.run('snapshot_checksum', snapshot.checksum)
-}
-
-function createdEvent(seq = 1, overrides = {}) {
-  return ev(seq, 'plan.created', {
+function createdEvent(seqHint = 1, taskOverrides = {}) {
+  return event('plan.created', {
     plan: plan({ planId: 'P1', projectId: 'proj', status: 'active' }),
     features: [feature('A')],
-    tasks: [task('T1', 'A', { status: 'pending', readySince: null, ...overrides })],
-  })
+    tasks: [task('T1', 'A', { status: 'pending', readySince: null, ...taskOverrides })],
+  }, seqHint)
 }
 
 function reservedAssignment() {
@@ -120,52 +112,35 @@ function reservedAssignment() {
 function assignmentEvents() {
   return [
     createdEvent(1),
-    ev(2, 'task.status_changed', { taskId: 'T1', from: 'pending', to: 'ready', cause: 'deps_met', note: null }),
-    ev(3, 'task.status_changed', { taskId: 'T1', from: 'ready', to: 'reserved', cause: 'scheduled', note: null }),
-    ev(4, 'assignment.reserved', { assignment: reservedAssignment() }),
-    ev(5, 'task.status_changed', { taskId: 'T1', from: 'reserved', to: 'dispatched', cause: 'scheduled', note: null }),
-    ev(6, 'assignment.dispatched', {
+    event('task.status_changed', { taskId: 'T1', from: 'pending', to: 'ready', cause: 'deps_met', note: null }, 2),
+    event('task.status_changed', { taskId: 'T1', from: 'ready', to: 'reserved', cause: 'scheduled', note: null }, 3),
+    event('assignment.reserved', { assignment: reservedAssignment() }, 4),
+    event('task.status_changed', { taskId: 'T1', from: 'reserved', to: 'dispatched', cause: 'scheduled', note: null }, 5),
+    event('assignment.dispatched', {
       assignmentId: 'A1',
       topicId: 'topic-a',
       sessionId: 'S1',
       route: 'create',
       sessionTokens: 100,
-    }),
-    ev(7, 'task.status_changed', { taskId: 'T1', from: 'dispatched', to: 'running', cause: 'first_turn', note: null }),
-    ev(8, 'assignment.progress', { assignmentId: 'A1', at: at(8), sessionTokens: 250 }),
+    }, 6),
+    event('task.status_changed', { taskId: 'T1', from: 'dispatched', to: 'running', cause: 'first_turn', note: null }, 7),
+    event('assignment.progress', { assignmentId: 'A1', at: at(8), sessionTokens: 250 }, 8),
   ]
 }
 
 function fullSequenceEvents() {
   return [
     ...assignmentEvents(),
-    ev(9, 'task.status_changed', { taskId: 'T1', from: 'running', to: 'reported', cause: 'reported_done', note: null }),
-    ev(10, 'task.status_changed', { taskId: 'T1', from: 'reported', to: 'in_review', cause: 'review_requested', note: null }),
-    ev(11, 'task.status_changed', { taskId: 'T1', from: 'in_review', to: 'merge_ready', cause: 'review_pass', note: null }),
-    ev(12, 'assignment.released', { assignmentId: 'A1', reason: 'done' }),
-    ev(13, 'task.status_changed', { taskId: 'T1', from: 'merge_ready', to: 'done', cause: 'merged', note: null }),
+    event('task.status_changed', { taskId: 'T1', from: 'running', to: 'reported', cause: 'reported_done', note: null }, 9),
+    event('task.status_changed', { taskId: 'T1', from: 'reported', to: 'in_review', cause: 'review_requested', note: null }, 10),
+    event('task.status_changed', { taskId: 'T1', from: 'in_review', to: 'merge_ready', cause: 'review_pass', note: null }, 11),
+    event('assignment.released', { assignmentId: 'A1', reason: 'done' }, 12),
+    event('task.status_changed', { taskId: 'T1', from: 'merge_ready', to: 'done', cause: 'merged', note: null }, 13),
   ]
 }
 
 function finish() {
   return { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: HEAD_SHA }
-}
-
-function createStore(directory, options = {}) {
-  const snapshot = options.snapshot ?? snapshotWith([snapshotTask('T1')])
-  writeSnapshot(directory, snapshot)
-  const dbPath = options.dbPath ?? join(directory, 'runtime.db')
-  const db = openStore(dbPath)
-  const events = options.events ?? [createdEvent(1)]
-  if (events.length > 0) appendEvents(db, events)
-  if (options.meta !== false) setMeta(db, snapshot)
-  return { db, dbPath, snapshot }
-}
-
-function createClosedStore(directory, options = {}) {
-  const created = createStore(directory, options)
-  created.db.close()
-  return created
 }
 
 function withTempDir(run) {
@@ -186,6 +161,38 @@ async function withTempDirAsync(run) {
   }
 }
 
+function createClosedStore(directory, options = {}) {
+  const snapshot = options.snapshot ?? snapshotWith([snapshotTask('T1')])
+  writeSnapshot(directory, snapshot)
+  const dbPath = options.dbPath ?? join(directory, 'runtime.db')
+  const db = openStore(dbPath)
+  try {
+    if (options.events !== undefined) appendEvents(db, options.events)
+    recordSnapshot(db, snapshot)
+  } finally {
+    db.close()
+  }
+  return { dbPath, snapshot }
+}
+
+function withWritable(dbPath, run) {
+  const db = openStore(dbPath)
+  try {
+    return run(db)
+  } finally {
+    db.close()
+  }
+}
+
+function withReadOnly(dbPath, run) {
+  const db = openReadOnlyStore(dbPath)
+  try {
+    return run(db)
+  } finally {
+    db.close()
+  }
+}
+
 function runCli(cwd, args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
@@ -194,23 +201,149 @@ function runCli(cwd, args) {
   })
 }
 
-function indexPath(directory, dbPath, extra = []) {
-  return runCli(directory, ['index', 'PT', '--db', dbPath, ...extra])
+function issueCodes(result) {
+  return result.issues.map((issue) => issue.code)
 }
 
-function indexJson(directory, dbPath) {
-  const result = indexPath(directory, dbPath, ['--json'])
-  return { status: result.status, stderr: result.stderr, payload: result.status === 0 ? JSON.parse(result.stdout) : null, stdout: result.stdout }
+function assertOk(result) {
+  assert.equal(result.status, 'ok', JSON.stringify(result.issues))
 }
 
-function rewriteSnapshotWithMeta(directory, db, snapshot) {
+function assertInvalid(result, code) {
+  assert.equal(result.status, 'invalid', JSON.stringify(result.issues))
+  assert.ok(issueCodes(result).includes(code), `expected ${code}, got ${issueCodes(result).join(', ')}`)
+}
+
+function sidecars(dbPath) {
+  return { wal: existsSync(`${dbPath}-wal`), shm: existsSync(`${dbPath}-shm`) }
+}
+
+function updateSnapshot(directory, db, snapshot) {
   writeSnapshot(directory, snapshot)
-  db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(snapshot.checksum, 'snapshot_checksum')
+  recordSnapshot(db, snapshot)
   return snapshot
 }
 
-function withTriggersDropped(db) {
-  db.exec('DROP TRIGGER events_no_update; DROP TRIGGER events_no_delete;')
+// --- child process synchronization helpers ---------------------------------
+
+function spawnNode(script, env = {}) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const handle = { child, stdout: '', stderr: '', exited: false, exit: null }
+  child.stdin.on('error', () => {})
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
+  child.stdout.on('data', (chunk) => { handle.stdout += chunk })
+  child.stderr.on('data', (chunk) => { handle.stderr += chunk })
+  handle.exitPromise = new Promise((resolveExit) => {
+    let settled = false
+    const settle = (result) => {
+      if (settled) return
+      settled = true
+      handle.exited = true
+      handle.exit = result
+      resolveExit(result)
+    }
+    child.on('exit', (code, signal) => settle({ code, signal }))
+    child.on('error', (error) => settle({ code: null, signal: null, error }))
+  })
+  return handle
+}
+
+function waitForText(handle, text, timeoutMs = 15_000) {
+  const needle = `${text}\n`
+  return new Promise((resolveWait, rejectWait) => {
+    let timer
+    let settled = false
+    const cleanup = () => {
+      clearTimeout(timer)
+      handle.child.stdout.off('data', onData)
+      handle.child.off('exit', onExit)
+    }
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (error === undefined) resolveWait()
+      else rejectWait(error)
+    }
+    const onData = () => {
+      if (handle.stdout.includes(needle)) finish()
+    }
+    const onExit = () => {
+      if (handle.stdout.includes(needle)) finish()
+      else finish(new Error(`child exited before "${text}" (${JSON.stringify(handle.exit)}): ${handle.stderr}`))
+    }
+    timer = setTimeout(() => finish(new Error(`timed out waiting for "${text}": ${handle.stderr}`)), timeoutMs)
+    handle.child.stdout.on('data', onData)
+    handle.child.on('exit', onExit)
+    onData()
+  })
+}
+
+function waitForExit(handle, timeoutMs = 15_000) {
+  if (handle.exited) return Promise.resolve(handle.exit)
+  return new Promise((resolveExit, rejectExit) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      rejectExit(new Error(`timed out waiting for child exit: ${handle.stderr}`))
+    }, timeoutMs)
+    handle.exitPromise.then((result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveExit(result)
+    })
+  })
+}
+
+function waitForAbsentText(handle, text, waitMs = 300) {
+  const needle = `${text}\n`
+  return new Promise((resolveWait, rejectWait) => {
+    let timer
+    let settled = false
+    const cleanup = () => {
+      clearTimeout(timer)
+      handle.child.stdout.off('data', onData)
+      handle.child.off('exit', onExit)
+    }
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (error === undefined) resolveWait()
+      else rejectWait(error)
+    }
+    const onData = () => {
+      if (handle.stdout.includes(needle)) finish(new Error(`unexpected "${text}" from child: ${handle.stdout}`))
+    }
+    const onExit = () => finish(new Error(`child exited while lock was held (${JSON.stringify(handle.exit)}): ${handle.stderr}`))
+    if (handle.stdout.includes(needle)) {
+      finish(new Error(`unexpected "${text}" from child: ${handle.stdout}`))
+      return
+    }
+    if (handle.exited) {
+      finish(new Error(`child exited while lock was held (${JSON.stringify(handle.exit)}): ${handle.stderr}`))
+      return
+    }
+    timer = setTimeout(() => finish(), waitMs)
+    handle.child.stdout.on('data', onData)
+    handle.child.on('exit', onExit)
+  })
+}
+
+async function cleanupChildren(handles) {
+  for (const handle of handles) {
+    if (!handle.exited) handle.child.kill('SIGKILL')
+  }
+  await Promise.all(handles.map((handle) => (
+    handle.exited ? Promise.resolve() : waitForExit(handle, 2000).catch(() => {})
+  )))
 }
 
 // --- schema, migrations, pragmas --------------------------------------------
@@ -219,96 +352,246 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
-    assert.equal(db.pragma('journal_mode', { simple: true }), 'wal')
-    assert.equal(db.pragma('busy_timeout', { simple: true }), 5000)
-    assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
-    assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
-    assert.deepEqual(tables, ['assignment_state', 'events', 'meta', 'plan_state', 'task_state'])
-    assert.throws(
-      () => db.prepare(`
-        INSERT INTO assignment_state (assignment_id, task_id, state, reserved_at)
-        VALUES ('A1', 'missing-task', 'reserved', '${at(1)}')
-      `).run(),
-      /FOREIGN KEY/u,
-    )
-    assert.throws(
-      () => db.prepare(`
-        INSERT INTO plan_state (plan_id, project_id, rev, status, goal, autonomy, updated_at)
-        VALUES ('P9', 'proj', 1, 'unknown', 'goal', 'manual', '${at(1)}')
-      `).run(),
-      /CHECK/u,
-    )
-    db.close()
+    try {
+      assert.equal(db.pragma('journal_mode', { simple: true }), 'wal')
+      assert.equal(db.pragma('busy_timeout', { simple: true }), 5000)
+      assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
+      assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
+      assert.deepEqual(tables, ['assignment_state', 'events', 'meta', 'plan_state', 'task_state'])
+      assert.throws(
+        () => db.prepare(`
+          INSERT INTO assignment_state (assignment_id, task_id, state, reserved_at)
+          VALUES ('A1', 'missing-task', 'reserved', '${at(1)}')
+        `).run(),
+        /FOREIGN KEY/u,
+      )
+      assert.throws(
+        () => db.prepare(`
+          INSERT INTO plan_state (plan_id, project_id, rev, status, goal, autonomy, updated_at)
+          VALUES ('P9', 'proj', 1, 'unknown', 'goal', 'manual', '${at(1)}')
+        `).run(),
+        /CHECK/u,
+      )
+    } finally {
+      db.close()
+    }
   })
 })
 
 test('openStore refuses a database whose user_version is newer than supported', () => {
   withTempDir((directory) => {
-    const { db, dbPath } = createStore(directory)
-    db.pragma('user_version = 2')
-    db.close()
+    const { dbPath } = createClosedStore(directory)
+    withWritable(dbPath, (db) => {
+      db.pragma('user_version = 2')
+    })
     assert.throws(() => openStore(dbPath), /unsupported database schema version: 2/u)
   })
 })
 
-test('events are append-only: UPDATE and DELETE triggers reject both operations', () => {
+test('events reject UPDATE, DELETE and INSERT OR REPLACE at the table layer', () => {
   withTempDir((directory) => {
-    const { db } = createStore(directory)
-    assert.throws(() => db.prepare('UPDATE events SET actor = ? WHERE seq = 1').run('user'), /append-only/u)
-    assert.throws(() => db.prepare('DELETE FROM events WHERE seq = 1').run(), /append-only/u)
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM events').get().count, 1)
-    db.close()
+    const { dbPath } = createClosedStore(directory, { events: [createdEvent(1)] })
+    withWritable(dbPath, (db) => {
+      assert.throws(() => db.prepare('UPDATE events SET actor = ? WHERE seq = 1').run('user'), /append-only/u)
+      assert.throws(() => db.prepare('DELETE FROM events WHERE seq = 1').run(), /append-only/u)
+      assert.throws(
+        () => db.prepare(`
+          INSERT OR REPLACE INTO events (seq, at, project_id, type, actor, payload, hash)
+          VALUES (1, ?, 'proj', 'plan.created', 'user', '{}', '${'f'.repeat(64)}')
+        `).run(at(1)),
+        /append-only/u,
+      )
+      assert.throws(
+        () => db.prepare(`
+          INSERT INTO events (seq, at, project_id, type, actor, payload, hash)
+          VALUES (1, ?, 'proj', 'plan.created', 'user', '{}', '${'f'.repeat(64)}')
+        `).run(at(1)),
+        /append-only/u,
+      )
+      const rows = readPersistedEvents(db)
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].actor, 'plugin')
+      assert.equal(rows[0].type, 'plan.created')
+    })
   })
 })
 
-// --- positive event sequence and CLI index ----------------------------------
+// --- positive lifecycle and direct verification -----------------------------
 
-test('index matches after every event of a complete task lifecycle', async () => {
-  await withTempDir((directory) => {
+test('index matches after every event of a complete task lifecycle', () => {
+  withTempDir((directory) => {
     const noFinish = snapshotWith([snapshotTask('T1')])
-    const { db, dbPath } = createStore(directory, { snapshot: noFinish, events: [] })
-    const events = fullSequenceEvents()
-    for (const event of events.slice(0, 11)) {
-      appendEvents(db, [event])
-      const result = indexJson(directory, dbPath)
-      assert.equal(result.status, 0, result.stderr || result.stdout)
-      assert.equal(result.payload.ok, true)
-      assert.deepEqual(result.payload.issues, [])
+    writeSnapshot(directory, noFinish)
+    const dbPath = join(directory, 'runtime.db')
+    const db = openStore(dbPath)
+    try {
+      recordSnapshot(db, noFinish)
+      const events = fullSequenceEvents()
+      for (const next of events.slice(0, 11)) {
+        appendEvents(db, [next])
+        assertOk(verifyStore(noFinish, dbPath))
+      }
+
+      const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
+      updateSnapshot(directory, db, finished)
+      appendEvents(db, [events[11]])
+      const warning = verifyStore(finished, dbPath)
+      assertOk(warning)
+      assert.ok(warning.issues.some((issue) => issue.severity === 'warning' && issue.code === 'finish_before_done'))
+
+      appendEvents(db, [events[12]])
+      const done = verifyStore(finished, dbPath)
+      assertOk(done)
+      assert.deepEqual(done.issues, [])
+      assert.deepEqual([...readTaskStatuses(dbPath)], [['T1', 'done']])
+    } finally {
+      db.close()
     }
-
-    const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
-    rewriteSnapshotWithMeta(directory, db, finished)
-    appendEvents(db, [events[11]])
-    const warning = indexJson(directory, dbPath)
-    assert.equal(warning.status, 0, warning.stderr || warning.stdout)
-    assert.equal(warning.payload.ok, true)
-    assert.ok(warning.payload.issues.some((issue) => issue.severity === 'warning' && issue.code === 'finish_before_done'))
-
-    appendEvents(db, [events[12]])
-    const done = indexJson(directory, dbPath)
-    assert.equal(done.status, 0, done.stderr || done.stdout)
-    assert.deepEqual(done.payload.issues, [])
-    db.close()
   })
 })
 
-test('index CLI output is stable and supports --json', () => {
+test('appendEvents assigns contiguous seq, returns canonical events, and enforces expectedLastSeq', () => {
   withTempDir((directory) => {
-    const { dbPath } = createClosedStore(directory)
-    const first = indexPath(directory, dbPath)
-    const second = indexPath(directory, dbPath)
-    assert.equal(first.status, 0, first.stderr)
-    assert.match(first.stdout, /^通过 PT$/mu)
-    assert.equal(first.stdout, second.stdout)
-    assert.equal(first.stderr, second.stderr)
-    const json = runCli(directory, ['index', 'PT', '--db', dbPath, '--json'])
-    assert.equal(json.status, 0, json.stderr)
-    assert.deepEqual(JSON.parse(json.stdout), { ok: true, key: 'PT', issues: [] })
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    writeSnapshot(directory, snapshot)
+    const dbPath = join(directory, 'runtime.db')
+    const db = openStore(dbPath)
+    try {
+      recordSnapshot(db, snapshot)
+      const first = appendEvents(db, [createdEvent(1)])
+      assert.equal(first.events[0].seq, 1)
+      assert.equal(first.projection.seq, 1)
+      const batch = appendEvents(db, [
+        event('plan.validated', { planId: 'P1', rev: 1, issues: [] }, 2),
+        event('timer.cleared', { timerId: 'x' }, 3),
+      ])
+      assert.deepEqual(batch.events.map((entry) => entry.seq), [2, 3])
+      assert.deepEqual(readPersistedEvents(db).map((entry) => entry.seq), [1, 2, 3])
+
+      const expected = appendEvents(db, [event('plan.validated', { planId: 'P1', rev: 2, issues: [] }, 4)], { expectedLastSeq: 3 })
+      assert.equal(expected.events[0].seq, 4)
+
+      const beforeEvents = readPersistedEvents(db)
+      const beforeRows = readStateRows(db)
+      assert.throws(
+        () => appendEvents(db, [event('plan.validated', { planId: 'P1', rev: 3, issues: [] }, 5)], { expectedLastSeq: 3 }),
+        /expected last seq 3, got 4/u,
+      )
+      assert.deepEqual(readPersistedEvents(db), beforeEvents)
+      assert.deepEqual(readStateRows(db), beforeRows)
+      assert.throws(
+        () => appendEvents(db, [event('plan.validated', { planId: 'P1', rev: 3, issues: [] }, 5, { seq: 5 })]),
+        /must not include seq/u,
+      )
+      assert.deepEqual(readPersistedEvents(db), beforeEvents)
+      assert.deepEqual(readStateRows(db), beforeRows)
+      assertOk(verifyStore(snapshot, dbPath))
+    } finally {
+      db.close()
+    }
   })
 })
 
-// --- negative controls: state tables ----------------------------------------
+test('recordSnapshot writes the key and checksum and rejects a different plan_key', () => {
+  withTempDir((directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    writeSnapshot(directory, snapshot)
+    const dbPath = join(directory, 'runtime.db')
+    const db = openStore(dbPath)
+    try {
+      appendEvents(db, [createdEvent(1)])
+      assert.equal(recordSnapshot(db, snapshot), snapshot.checksum)
+      const other = snapshotWith([snapshotTask('T1')], { key: 'OTHER' })
+      assert.throws(() => recordSnapshot(db, other), /plan_key is already recorded as "PT"/u)
+    } finally {
+      db.close()
+    }
+    assertOk(verifyStore(snapshot, dbPath))
+  })
+})
+
+test('appendEvents rejects non-round-trippable payloads before writing events or state', () => {
+  withTempDir((directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    writeSnapshot(directory, snapshot)
+    const dbPath = join(directory, 'runtime.db')
+    const db = openStore(dbPath)
+    try {
+      recordSnapshot(db, snapshot)
+      appendEvents(db, [createdEvent(1)])
+      const beforeEvents = readPersistedEvents(db)
+      const beforeRows = readStateRows(db)
+      const sparse = []
+      sparse[1] = 'x'
+      const cyclic = {}
+      cyclic.self = cyclic
+      const invalidPayloads = [
+        { planId: 'P1', rev: 1, issues: [Infinity] },
+        { planId: 'P1', rev: 1, issues: [NaN] },
+        { planId: 'P1', rev: 1, issues: [undefined] },
+        { planId: 'P1', rev: 1, issues: [() => {}] },
+        { planId: 'P1', rev: 1, issues: [1n] },
+        { planId: 'P1', rev: 1, issues: [Symbol('x')] },
+        { planId: 'P1', rev: 1, issues: [-0] },
+        { planId: 'P1', rev: 1, issues: sparse },
+        { planId: 'P1', rev: 1, issues: [new Date()] },
+        { planId: 'P1', rev: 1, issues: [new Map()] },
+        { planId: 'P1', rev: 1, issues: [Object.create({})] },
+        { planId: 'P1', rev: 1, issues: [cyclic] },
+      ]
+      for (const payload of invalidPayloads) {
+        assert.throws(() => appendEvents(db, [event('plan.validated', payload, 2)]))
+        assert.deepEqual(readPersistedEvents(db), beforeEvents)
+        assert.deepEqual(readStateRows(db), beforeRows)
+      }
+
+      const validPayload = { issues: [{ z: 1, a: 2 }], planId: 'P1', rev: 1 }
+      const result = appendEvents(db, [event('plan.validated', validPayload, 2)])
+      assert.deepEqual(result.events[0].payload, validPayload)
+      assert.deepEqual(readPersistedEvents(db)[1], result.events[0])
+      const storedText = db.prepare('SELECT payload FROM events WHERE seq = 2').get().payload
+      assert.equal(storedText, canonicalJson(validPayload))
+      assertOk(verifyStore(snapshot, dbPath))
+    } finally {
+      db.close()
+    }
+  })
+})
+
+test('appendEvents rejects unknown event types and illegal transitions with full rollback', () => {
+  withTempDir((directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    writeSnapshot(directory, snapshot)
+    const dbPath = join(directory, 'runtime.db')
+    const db = openStore(dbPath)
+    try {
+      recordSnapshot(db, snapshot)
+      appendEvents(db, [createdEvent(1)])
+      const beforeEvents = readPersistedEvents(db)
+      const beforeRows = readStateRows(db)
+      assert.throws(() => appendEvents(db, [event('unknown.event', {}, 2)]), /unknown_event_type/u)
+      assert.deepEqual(readPersistedEvents(db), beforeEvents)
+      assert.deepEqual(readStateRows(db), beforeRows)
+
+      const validNext = event('plan.validated', { planId: 'P1', rev: 1, issues: [] }, 2)
+      const illegal = event('task.status_changed', {
+        taskId: 'T1',
+        from: 'pending',
+        to: 'done',
+        cause: 'merged',
+        note: null,
+      }, 3)
+      assert.throws(() => appendEvents(db, [validNext, illegal]))
+      assert.deepEqual(readPersistedEvents(db), beforeEvents)
+      assert.deepEqual(readStateRows(db), beforeRows)
+    } finally {
+      db.close()
+    }
+  })
+})
+
+// --- negative controls: state tables and snapshot checks --------------------
 
 test('index rejects modified, missing and extra state table rows', () => {
   const cases = [
@@ -338,304 +621,452 @@ test('index rejects modified, missing and extra state table rows', () => {
   for (const entry of cases) {
     withTempDir((directory) => {
       const events = entry.assignment ? assignmentEvents() : [createdEvent(1)]
-      const { db, dbPath } = createStore(directory, { events })
-      db.exec(entry.sql)
-      db.close()
-      const result = indexPath(directory, dbPath)
-      assert.equal(result.status, 1, `${entry.name}: ${result.stdout}${result.stderr}`)
-      assert.match(result.stdout, /state_(?:field_mismatch|missing_row|extra_row)/u, entry.name)
+      const { dbPath, snapshot } = createClosedStore(directory, { events })
+      withWritable(dbPath, (db) => {
+        db.exec(entry.sql)
+      })
+      const result = verifyStore(snapshot, dbPath)
+      assertInvalid(result, `state_${entry.name.includes('missing') ? 'missing_row' : entry.name.includes('extra') ? 'extra_row' : 'field_mismatch'}`)
     })
   }
 })
 
-test('index rejects tampered, deleted, skipped and unknown-type events', () => {
+test('index rejects stale checksum, different task set and completion mismatches', () => {
   withTempDir((directory) => {
-    const events = assignmentEvents().slice(0, 3)
-    const { db, dbPath } = createStore(directory, { events })
-    withTriggersDropped(db)
-    const payload = JSON.parse(db.prepare('SELECT payload FROM events WHERE seq = 2').get().payload)
-    payload.to = 'blocked'
-    db.prepare('UPDATE events SET payload = ? WHERE seq = 2').run(JSON.stringify(payload))
-    db.close()
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-  })
-  withTempDir((directory) => {
-    const events = assignmentEvents().slice(0, 3)
-    const { db, dbPath } = createStore(directory, { events })
-    withTriggersDropped(db)
-    db.prepare('DELETE FROM events WHERE seq = ?').run(3)
-    db.close()
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-  })
-  withTempDir((directory) => {
-    const events = [createdEvent(1), ev(2, 'plan.validated', { planId: 'P1', rev: 1, issues: [] })]
-    const { db, dbPath } = createStore(directory, { events })
-    withTriggersDropped(db)
-    db.prepare('UPDATE events SET seq = ? WHERE seq = ?').run(3, 2)
-    db.close()
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stdout, /event_seq_gap/u)
-  })
-  withTempDir((directory) => {
-    const events = [createdEvent(1), ev(2, 'plan.validated', { planId: 'P1', rev: 1, issues: [] })]
-    const { db, dbPath } = createStore(directory, { events })
-    withTriggersDropped(db)
-    db.prepare("UPDATE events SET type = 'unknown.event' WHERE seq = 2").run()
-    db.close()
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stdout, /unknown_event_type/u)
-  })
-})
-
-test('appendEvents rejects a backwards event and leaves the database unchanged', () => {
-  withTempDir((directory) => {
-    const { db } = createStore(directory)
-    const before = readPersistedEvents(db)
-    assert.throws(
-      () => appendEvents(db, [ev(1, 'plan.validated', { planId: 'P1', rev: 1, issues: [] })]),
-      /contiguous/u,
-    )
-    assert.deepEqual(readPersistedEvents(db), before)
-    db.close()
-  })
-})
-
-test('appendEvents rejects an illegal transition and rolls back the whole batch', () => {
-  withTempDir((directory) => {
-    const { db } = createStore(directory)
-    const beforeEvents = readPersistedEvents(db)
-    const beforeRows = readStateRows(db)
-    const validNext = ev(2, 'plan.validated', { planId: 'P1', rev: 1, issues: [] })
-    const illegal = ev(3, 'task.status_changed', {
-      taskId: 'T1',
-      from: 'pending',
-      to: 'done',
-      cause: 'merged',
-      note: null,
-    })
-    assert.throws(() => appendEvents(db, [validNext, illegal]))
-    assert.deepEqual(readPersistedEvents(db), beforeEvents)
-    assert.deepEqual(readStateRows(db), beforeRows)
-    db.close()
-  })
-})
-
-// --- negative controls: snapshot and completion checks ----------------------
-
-test('index rejects a stale snapshot checksum and a different task set', () => {
-  withTempDir((directory) => {
-    const { db, dbPath } = createStore(directory)
-    const changed = snapshotWith([snapshotTask('T1')], { title: 'Changed title' })
-    writeSnapshot(directory, changed)
-    db.close()
-    const stale = indexPath(directory, dbPath)
-    assert.equal(stale.status, 1, stale.stdout)
-    assert.match(stale.stdout, /snapshot_checksum_mismatch/u)
-  })
-  withTempDir((directory) => {
-    const { db, dbPath, snapshot } = createStore(directory)
-    const wider = snapshotWith([snapshotTask('T1'), snapshotTask('T2')])
-    rewriteSnapshotWithMeta(directory, db, wider)
-    assert.notEqual(wider.checksum, snapshot.checksum)
-    db.close()
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stdout, /task_set_mismatch/u)
-  })
-})
-
-test('index treats done-without-finish and cancelled-with-finish as errors', () => {
-  withTempDir((directory) => {
-    const { dbPath } = createClosedStore(directory, { events: fullSequenceEvents() })
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stdout, /done_without_finish/u)
-  })
-  withTempDir((directory) => {
-    const cancelled = [
-      createdEvent(1),
-      ev(2, 'task.status_changed', { taskId: 'T1', from: 'pending', to: 'cancelled', cause: 'cancelled', note: null }),
-    ]
-    const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
-    const { dbPath } = createClosedStore(directory, { snapshot: finished, events: cancelled })
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stdout, /cancelled_with_finish/u)
-  })
-})
-
-test('index warns when snapshot has finish before the table reaches done', () => {
-  withTempDir((directory) => {
-    const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
-    const { dbPath } = createClosedStore(directory, { snapshot: finished, events: assignmentEvents() })
-    const result = indexPath(directory, dbPath)
-    assert.equal(result.status, 0, result.stderr || result.stdout)
-    assert.match(result.stdout, /finish_before_done/u)
-  })
-})
-
-test('index exits 2 for unsupported version, corrupt file and missing database', () => {
-  withTempDir((directory) => {
-    const { db, dbPath } = createStore(directory)
-    db.pragma('user_version = 2')
-    db.close()
-    const version = indexPath(directory, dbPath)
-    assert.equal(version.status, 2, version.stdout)
-    assert.match(version.stderr, /unsupported schema version/u)
+    const { dbPath } = createClosedStore(directory)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1')], { title: 'Changed title' }))
+    assertInvalid(verifyStore(snapshotWith([snapshotTask('T1')], { title: 'Changed title' }), dbPath), 'snapshot_checksum_mismatch')
   })
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
-    writeFileSync(dbPath, Buffer.from('not a sqlite database at all'))
-    const corrupt = indexPath(directory, dbPath)
-    assert.equal(corrupt.status, 2, corrupt.stdout)
+    const wider = snapshotWith([snapshotTask('T1'), snapshotTask('T2')])
+    withWritable(dbPath, (db) => {
+      writeSnapshot(directory, wider)
+      recordSnapshot(db, wider)
+    })
+    assertInvalid(verifyStore(wider, dbPath), 'task_set_mismatch')
   })
   withTempDir((directory) => {
-    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
-    const missing = indexPath(directory, join(directory, 'missing.db'))
-    assert.equal(missing.status, 2, missing.stdout)
-    assert.match(missing.stderr, /数据库不存在/u)
+    const { dbPath, snapshot } = createClosedStore(directory, { events: fullSequenceEvents() })
+    assertInvalid(verifyStore(snapshot, dbPath), 'done_without_finish')
+  })
+  withTempDir((directory) => {
+    const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
+    const cancelled = [
+      createdEvent(1),
+      event('task.status_changed', { taskId: 'T1', from: 'pending', to: 'cancelled', cause: 'cancelled', note: null }, 2),
+    ]
+    const { dbPath } = createClosedStore(directory, { snapshot: finished, events: cancelled })
+    assertInvalid(verifyStore(finished, dbPath), 'cancelled_with_finish')
+  })
+  withTempDir((directory) => {
+    const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
+    const { dbPath } = createClosedStore(directory, { snapshot: finished, events: assignmentEvents() })
+    const result = verifyStore(finished, dbPath)
+    assertOk(result)
+    assert.ok(result.issues.some((issue) => issue.severity === 'warning' && issue.code === 'finish_before_done'))
   })
 })
 
-// --- backup, concurrency, read-only behavior --------------------------------
+test('index detects event actor and payload changes, tail deletion and reordering', () => {
+  const events = [
+    createdEvent(1),
+    event('plan.validated', { planId: 'P1', rev: 1, issues: [] }, 2),
+    event('timer.cleared', { timerId: 'x' }, 3),
+  ]
+  withTempDir((directory) => {
+    const { dbPath, snapshot } = createClosedStore(directory, { events })
+    withWritable(dbPath, (db) => {
+      db.exec('DROP TRIGGER events_no_update')
+      db.prepare("UPDATE events SET actor = 'user' WHERE seq = 2").run()
+    })
+    assertInvalid(verifyStore(snapshot, dbPath), 'event_hash_mismatch')
+  })
+  withTempDir((directory) => {
+    const { dbPath, snapshot } = createClosedStore(directory, { events })
+    withWritable(dbPath, (db) => {
+      db.exec('DROP TRIGGER events_no_update')
+      db.prepare('UPDATE events SET payload = ? WHERE seq = 2').run(canonicalJson({ planId: 'P1', rev: 2, issues: [] }))
+    })
+    assertInvalid(verifyStore(snapshot, dbPath), 'event_hash_mismatch')
+  })
+  withTempDir((directory) => {
+    const { dbPath, snapshot } = createClosedStore(directory, { events })
+    withWritable(dbPath, (db) => {
+      db.exec('DROP TRIGGER events_no_delete')
+      db.prepare('DELETE FROM events WHERE seq = 3').run()
+    })
+    assertInvalid(verifyStore(snapshot, dbPath), 'events_head_mismatch')
+  })
+  withTempDir((directory) => {
+    const { dbPath, snapshot } = createClosedStore(directory, { events })
+    withWritable(dbPath, (db) => {
+      db.exec('DROP TRIGGER events_no_update')
+      db.prepare('UPDATE events SET seq = 99 WHERE seq = 3').run()
+      db.prepare('UPDATE events SET seq = 3 WHERE seq = 2').run()
+      db.prepare('UPDATE events SET seq = 2 WHERE seq = 99').run()
+    })
+    assertInvalid(verifyStore(snapshot, dbPath), 'event_hash_mismatch')
+  })
+})
+
+// --- cross-process consistency and concurrency ------------------------------
+
+test('index sees one read snapshot when another process commits between events and state reads', () => {
+  withTempDir((directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    const { dbPath } = createClosedStore(directory, { snapshot, events: [createdEvent(1)] })
+    const commitScript = `
+      import { openStore, appendEvents } from ${JSON.stringify(STORE_URL)}
+      let db
+      try {
+        db = openStore(process.env.DB_PATH)
+        appendEvents(db, ${JSON.stringify([
+          event('task.status_changed', { taskId: 'T1', from: 'pending', to: 'ready', cause: 'deps_met', note: null }, 2),
+        ])})
+      } catch (error) {
+        process.stderr.write(String(error?.stack ?? error))
+        process.exitCode = 1
+      } finally {
+        db?.close()
+      }
+    `
+    let childStatus = null
+    const result = verifyStore(snapshot, dbPath, {
+      afterEventsRead: () => {
+        const child = spawnSync(process.execPath, ['--input-type=module', '-e', commitScript], {
+          cwd: ROOT,
+          env: { ...process.env, DB_PATH: dbPath },
+          encoding: 'utf8',
+          timeout: 30_000,
+        })
+        childStatus = child.status
+        assert.equal(child.status, 0, child.stderr)
+      },
+    })
+    assert.equal(childStatus, 0)
+    assertOk(result)
+    assert.equal(readTaskStatuses(dbPath).get('T1'), 'ready')
+    assertOk(verifyStore(snapshot, dbPath))
+  })
+})
+
+test('first open finishes when another process migrates before the lock and under a process barrier', async () => {
+  await withTempDirAsync(async (directory) => {
+    const dbPath = join(directory, 'first-sync.db')
+    const syncScript = `
+      import { openStore } from ${JSON.stringify(STORE_URL)}
+      import { readSync, writeSync } from 'node:fs'
+      let db
+      try {
+        db = openStore(process.env.DB_PATH, {
+          beforeMigrateLock: () => {
+            writeSync(1, 'paused\\n')
+            const buffer = Buffer.alloc(16)
+            readSync(0, buffer, 0, buffer.length, null)
+          },
+        })
+        writeSync(1, 'ok ' + db.pragma('user_version', { simple: true }) + '\\n')
+      } catch (error) {
+        writeSync(2, String(error?.stack ?? error))
+        process.exitCode = 1
+      } finally {
+        db?.close()
+      }
+    `
+    const handles = []
+    try {
+      const paused = spawnNode(syncScript, { DB_PATH: dbPath })
+      handles.push(paused)
+      await waitForText(paused, 'paused')
+      const parent = openStore(dbPath)
+      try {
+        assert.equal(parent.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
+      } finally {
+        parent.close()
+      }
+      paused.child.stdin.write('go\n')
+      const exit = await waitForExit(paused)
+      assert.equal(exit.code, 0, paused.stderr)
+      assert.match(paused.stdout, /^ok 1$/mu)
+    } finally {
+      await cleanupChildren(handles)
+    }
+  })
+
+  await withTempDirAsync(async (directory) => {
+    const dbPath = join(directory, 'first-many.db')
+    const barrierScript = `
+      import { openStore } from ${JSON.stringify(STORE_URL)}
+      import { readSync, writeSync } from 'node:fs'
+      writeSync(1, 'ready\\n')
+      const buffer = Buffer.alloc(16)
+      readSync(0, buffer, 0, buffer.length, null)
+      let db
+      try {
+        db = openStore(process.env.DB_PATH)
+        writeSync(1, 'ok ' + db.pragma('user_version', { simple: true }) + '\\n')
+      } catch (error) {
+        writeSync(2, String(error?.stack ?? error))
+        process.exitCode = 1
+      } finally {
+        db?.close()
+      }
+    `
+    const handles = []
+    try {
+      for (let index = 0; index < 6; index += 1) {
+        const handle = spawnNode(barrierScript, { DB_PATH: dbPath })
+        handles.push(handle)
+        await waitForText(handle, 'ready')
+      }
+      for (const handle of handles) handle.child.stdin.write('go\n')
+      const exits = await Promise.all(handles.map((handle) => waitForExit(handle)))
+      for (let index = 0; index < handles.length; index += 1) {
+        assert.equal(exits[index].code, 0, handles[index].stderr)
+        assert.match(handles[index].stdout, /^ok 1$/mu)
+      }
+      withWritable(dbPath, (db) => {
+        assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
+        assert.equal(db.prepare('SELECT COUNT(*) AS count FROM events').get().count, 0)
+      })
+    } finally {
+      await cleanupChildren(handles)
+    }
+  })
+})
+
+test('two processes append concurrently and both get contiguous seq values', async () => {
+  await withTempDirAsync(async (directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    const { dbPath } = createClosedStore(directory, { snapshot, events: [createdEvent(1)] })
+    const handles = []
+    try {
+      for (let index = 0; index < 2; index += 1) {
+        const script = `
+          import { openStore, appendEvents } from ${JSON.stringify(STORE_URL)}
+          import { readSync, writeSync } from 'node:fs'
+          writeSync(1, 'ready\\n')
+          const buffer = Buffer.alloc(16)
+          readSync(0, buffer, 0, buffer.length, null)
+          let db
+          try {
+            db = openStore(process.env.DB_PATH)
+            const result = appendEvents(db, ${JSON.stringify([
+              event('plan.validated', { planId: 'P1', rev: 1, issues: [`child ${index}`] }, 2),
+            ])})
+            writeSync(1, 'ok ' + result.events[0].seq + '\\n')
+          } catch (error) {
+            writeSync(2, String(error?.stack ?? error))
+            process.exitCode = 1
+          } finally {
+            db?.close()
+          }
+        `
+        const handle = spawnNode(script, { DB_PATH: dbPath })
+        handles.push(handle)
+        await waitForText(handle, 'ready')
+      }
+      for (const handle of handles) handle.child.stdin.write('go\n')
+      const exits = await Promise.all(handles.map((handle) => waitForExit(handle)))
+      const seqs = []
+      for (let index = 0; index < handles.length; index += 1) {
+        assert.equal(exits[index].code, 0, handles[index].stderr)
+        const match = /^ok (\d+)$/mu.exec(handles[index].stdout)
+        assert.ok(match, handles[index].stdout)
+        seqs.push(Number(match[1]))
+      }
+      assert.deepEqual(seqs.sort((left, right) => left - right), [2, 3])
+      const events = withReadOnly(dbPath, (db) => readPersistedEvents(db))
+      assert.deepEqual(events.map((entry) => entry.seq), [1, 2, 3])
+      assert.ok(events.some((entry) => entry.payload.issues?.[0] === 'child 0'))
+      assert.ok(events.some((entry) => entry.payload.issues?.[0] === 'child 1'))
+      assertOk(verifyStore(snapshot, dbPath))
+    } finally {
+      await cleanupChildren(handles)
+    }
+  })
+})
+
+test('a second writer waits while the first holds the lock instead of failing', async () => {
+  await withTempDirAsync(async (directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    const { dbPath } = createClosedStore(directory, { snapshot, events: [createdEvent(1)] })
+    const contenderScript = `
+      import { openStore, appendEvents } from ${JSON.stringify(STORE_URL)}
+      import { readSync, writeSync } from 'node:fs'
+      let db
+      try {
+        db = openStore(process.env.DB_PATH)
+        writeSync(1, 'ready\\n')
+        const buffer = Buffer.alloc(16)
+        readSync(0, buffer, 0, buffer.length, null)
+        writeSync(1, 'attempting\\n')
+        const result = appendEvents(db, ${JSON.stringify([
+          event('plan.validated', { planId: 'P1', rev: 1, issues: [] }, 2),
+        ])})
+        writeSync(1, 'done ' + result.events[0].seq + '\\n')
+      } catch (error) {
+        writeSync(2, String(error?.stack ?? error))
+        process.exitCode = 1
+      } finally {
+        db?.close()
+      }
+    `
+    const holderScript = `
+      import { openStore } from ${JSON.stringify(STORE_URL)}
+      import { readSync, writeSync } from 'node:fs'
+      let db
+      try {
+        db = openStore(process.env.DB_PATH)
+        db.exec('BEGIN IMMEDIATE')
+        db.prepare("INSERT INTO meta (key, value) VALUES ('lock_probe', 'held') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()
+        writeSync(1, 'held\\n')
+        const buffer = Buffer.alloc(16)
+        readSync(0, buffer, 0, buffer.length, null)
+        db.exec('COMMIT')
+        writeSync(1, 'released\\n')
+      } catch (error) {
+        writeSync(2, String(error?.stack ?? error))
+        process.exitCode = 1
+      } finally {
+        db?.close()
+      }
+    `
+    const handles = []
+    try {
+      const contender = spawnNode(contenderScript, { DB_PATH: dbPath })
+      handles.push(contender)
+      await waitForText(contender, 'ready')
+      const holder = spawnNode(holderScript, { DB_PATH: dbPath })
+      handles.push(holder)
+      await waitForText(holder, 'held')
+      contender.child.stdin.write('go\n')
+      await waitForText(contender, 'attempting')
+      await waitForAbsentText(contender, 'done', 300)
+      assert.equal(holder.exited, false)
+      holder.child.stdin.write('release\n')
+      await waitForText(holder, 'released')
+      await waitForText(contender, 'done 2')
+      const holderExit = await waitForExit(holder)
+      const contenderExit = await waitForExit(contender)
+      assert.equal(holderExit.code, 0, holder.stderr)
+      assert.equal(contenderExit.code, 0, contender.stderr)
+      const events = withReadOnly(dbPath, (db) => readPersistedEvents(db))
+      assert.deepEqual(events.map((entry) => entry.seq), [1, 2])
+      const probe = withReadOnly(dbPath, (db) => db.prepare("SELECT value FROM meta WHERE key = 'lock_probe'").get().value)
+      assert.equal(probe, 'held')
+      assertOk(verifyStore(snapshot, dbPath))
+    } finally {
+      await cleanupChildren(handles)
+    }
+  })
+})
+
+// --- backup, read-only contract and CLI edge cases --------------------------
 
 test('backupStore uses the backup API and the copy keeps events and state', async () => {
   await withTempDirAsync(async (directory) => {
     const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
-    const { db, dbPath, snapshot } = createStore(directory, { snapshot: finished, events: fullSequenceEvents() })
+    writeSnapshot(directory, finished)
+    const dbPath = join(directory, 'runtime.db')
     const backupPath = join(directory, 'backup', 'copy.db')
-    const returned = await backupStore(db, backupPath)
-    assert.equal(returned, backupPath)
-    assert.equal(existsSync(backupPath), true)
-    assert.deepEqual(readPersistedEvents(openReadOnlyStore(backupPath)), readPersistedEvents(db))
-    const copy = openReadOnlyStore(backupPath)
-    assert.deepEqual(readStateRows(copy), readStateRows(db))
-    copy.close()
-    const verified = verifyStore(snapshot, backupPath)
-    assert.equal(verified.status, 'ok', JSON.stringify(verified.issues))
-    db.close()
-    assert.equal(existsSync(dbPath), true)
+    const db = openStore(dbPath)
+    try {
+      recordSnapshot(db, finished)
+      appendEvents(db, fullSequenceEvents())
+      const returned = await backupStore(db, backupPath)
+      assert.equal(returned, backupPath)
+      assert.equal(existsSync(backupPath), true)
+      const originalEvents = readPersistedEvents(db)
+      const originalRows = readStateRows(db)
+      const copied = withReadOnly(backupPath, (copy) => ({
+        events: readPersistedEvents(copy),
+        rows: readStateRows(copy),
+        integrity: copy.pragma('integrity_check', { simple: true }),
+      }))
+      assert.equal(copied.integrity, 'ok')
+      assert.deepEqual(copied.events, originalEvents)
+      assert.deepEqual(copied.rows, originalRows)
+      assertOk(verifyStore(finished, backupPath))
+    } finally {
+      db.close()
+    }
   })
 })
 
-test('two connections: the second writer waits for the first lock and then succeeds', async () => {
-  await withTempDirAsync(async (directory) => {
-    const { dbPath } = createClosedStore(directory, { events: [], meta: false })
-    const holderScript = `
-      import { openStore } from ${JSON.stringify(STORE_URL)}
-      const db = openStore(process.env.DB_PATH)
-      db.exec('BEGIN IMMEDIATE')
-      db.prepare("INSERT INTO meta (key, value) VALUES ('lock_probe', 'held') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()
-      process.stdout.write('held\\n')
-      process.stdin.once('data', () => {
-        db.exec('COMMIT')
-        db.close()
-        process.exit(0)
-      })
-    `
-    const contenderScript = `
-      import { openStore, appendEvents } from ${JSON.stringify(STORE_URL)}
-      const db = openStore(process.env.DB_PATH)
-      process.stdout.write('contending\\n')
-      try {
-        appendEvents(db, ${JSON.stringify([createdEvent(1)])})
-        process.stdout.write('done\\n')
-        db.close()
-        process.exit(0)
-      } catch (error) {
-        process.stderr.write(String(error?.stack ?? error))
-        db.close()
-        process.exit(1)
-      }
-    `
-    const spawnChild = (script) => spawn(process.execPath, ['--input-type=module', '-e', script], {
-      cwd: ROOT,
-      env: { ...process.env, DB_PATH: dbPath },
-      stdio: ['pipe', 'pipe', 'pipe'],
+test('index reports an orphan assignment stored on disk as foreign_key_violation', () => {
+  withTempDir((directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    const { dbPath } = createClosedStore(directory, { snapshot, events: [createdEvent(1)] })
+    withWritable(dbPath, (db) => {
+      db.pragma('foreign_keys = OFF')
+      db.prepare(`
+        INSERT INTO assignment_state (assignment_id, task_id, state, reserved_at)
+        VALUES ('A_ORPHAN', 'MISSING', 'reserved', ?)
+      `).run(at(1))
     })
-    const waitLine = (child, expected) => new Promise((resolveLine, rejectLine) => {
-      let buffer = ''
-      let errorText = ''
-      child.stderr.setEncoding('utf8')
-      child.stderr.on('data', (chunk) => { errorText += chunk })
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data', (chunk) => {
-        buffer += chunk
-        if (buffer.includes(`${expected}\n`)) resolveLine()
-      })
-      child.on('error', rejectLine)
-      child.on('exit', (code) => {
-        if (!buffer.includes(`${expected}\n`)) rejectLine(new Error(`child exited ${code} before ${expected}: ${errorText}`))
-      })
-    })
-    const waitExit = (child) => new Promise((resolveExit) => {
-      child.on('exit', (code, signal) => resolveExit({ code, signal }))
-    })
-
-    const holder = spawnChild(holderScript)
-    await waitLine(holder, 'held')
-    const contender = spawnChild(contenderScript)
-    await waitLine(contender, 'contending')
-    holder.stdin.end('release\n')
-    const holderExit = await waitExit(holder)
-    const contenderExit = await waitExit(contender)
-    assert.equal(holderExit.code, 0, `holder exit: ${JSON.stringify(holderExit)}`)
-    assert.equal(contenderExit.code, 0, `contender exit: ${JSON.stringify(contenderExit)}`)
-    const db = openReadOnlyStore(dbPath)
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM events').get().count, 1)
-    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'lock_probe'").get().value, 'held')
-    db.close()
+    const result = verifyStore(snapshot, dbPath)
+    assertInvalid(result, 'foreign_key_violation')
   })
 })
 
-test('index and show leave the database main file byte-for-byte unchanged', () => {
+test('CLI index returns 2 for a corrupt-but-openable database and a missing database, and show notes absence', () => {
+  withTempDir((directory) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    const { dbPath } = createClosedStore(directory, { snapshot, events: [createdEvent(1)] })
+    let corruptOffset = 0
+    withWritable(dbPath, (db) => {
+      const pageSize = db.pragma('page_size', { simple: true })
+      db.prepare("INSERT INTO meta (key, value) VALUES ('filler', ?)").run('x'.repeat(pageSize * 4))
+      corruptOffset = pageSize * 2
+    })
+    const bytes = readFileSync(dbPath)
+    bytes.fill(0xff, corruptOffset, corruptOffset + 128)
+    writeFileSync(dbPath, bytes)
+    const corrupt = runCli(directory, ['index', 'PT', '--db', dbPath])
+    assert.equal(corrupt.status, 2, corrupt.stdout)
+    assert.match(corrupt.stderr, /database_corrupt|integrity_check/u)
+
+    const missing = runCli(directory, ['index', 'PT', '--db', join(directory, 'missing.db')])
+    assert.equal(missing.status, 2, missing.stdout)
+    assert.match(missing.stderr, /数据库不存在/u)
+
+    const otherDir = join(directory, 'show-missing')
+    writeSnapshot(otherDir, snapshot)
+    const showMissing = runCli(otherDir, ['show', 'PT'])
+    assert.equal(showMissing.status, 0, showMissing.stderr)
+    assert.match(showMissing.stdout, /^运行数据库: 没有运行数据库$/mu)
+  })
+})
+
+test('CLI index/show keep the main database unchanged and create WAL sidecars when reading a cold store', () => {
   withTempDir((directory) => {
     const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
     const dbPath = join(directory, '.dsh-cowork', 'plan', 'PT.db')
-    const { db } = createStore(directory, { snapshot: finished, events: fullSequenceEvents(), dbPath })
-    db.close()
+    createClosedStore(directory, { snapshot: finished, events: fullSequenceEvents(), dbPath })
+    assert.deepEqual(sidecars(dbPath), { wal: false, shm: false })
     const before = readFileSync(dbPath)
     const index = runCli(directory, ['index', 'PT'])
     assert.equal(index.status, 0, index.stderr || index.stdout)
-    const afterIndex = readFileSync(dbPath)
-    assert.equal(afterIndex.equals(before), true)
+    assert.match(index.stdout, /^通过 PT$/mu)
+    assert.equal(readFileSync(dbPath).equals(before), true)
+    assert.deepEqual(sidecars(dbPath), { wal: true, shm: true })
 
     const show = runCli(directory, ['show', 'PT'])
     assert.equal(show.status, 0, show.stderr || show.stdout)
     assert.match(show.stdout, /^运行数据库: 存在$/mu)
     assert.match(show.stdout, /^  运行状态: done$/mu)
     assert.match(show.stdout, /^  看板: Finish$/mu)
-    const afterShow = readFileSync(dbPath)
-    assert.equal(afterShow.equals(afterIndex), true)
+    assert.equal(readFileSync(dbPath).equals(before), true)
+    assert.deepEqual(sidecars(dbPath), { wal: true, shm: true })
 
     const json = runCli(directory, ['show', 'PT', '--json'])
+    assert.equal(json.status, 0, json.stderr)
     const parsed = JSON.parse(json.stdout)
     assert.equal(parsed.runtimeDatabase, 'present')
     assert.equal(parsed.tasks[0].status, 'done')
     assert.equal(parsed.tasks[0].boardColumn, 'Finish')
-  })
-})
-
-test('show notes 没有运行数据库 when the store file is absent and still exits 0', () => {
-  withTempDir((directory) => {
-    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
-    const show = runCli(directory, ['show', 'PT'])
-    assert.equal(show.status, 0, show.stderr)
-    assert.match(show.stdout, /^运行数据库: 没有运行数据库$/mu)
-    const json = runCli(directory, ['show', 'PT', '--json'])
-    assert.equal(json.status, 0, json.stderr)
-    assert.equal(JSON.parse(json.stdout).runtimeDatabase, 'missing')
-  })
-})
-
-test('readTaskStatuses reads task states read-only without migrating', () => {
-  withTempDir((directory) => {
-    const { dbPath } = createClosedStore(directory)
-    assert.deepEqual([...readTaskStatuses(dbPath)], [['T1', 'pending']])
   })
 })
 

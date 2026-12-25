@@ -71,7 +71,7 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
 | [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot schema, checksum, board mapping, event validation, and CLI exit codes. |
-| [plan-store.test.mjs](plan-store.test.mjs) | SQLite schema, migrations, events, backup, index parity, read-only CLI. |
+| [plan-store.test.mjs](plan-store.test.mjs) | SQLite schema, migrations, hash-chained events, backup, index parity, read-only CLI. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
