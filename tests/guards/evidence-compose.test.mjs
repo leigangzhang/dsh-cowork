@@ -222,6 +222,34 @@ test('compose rebuilds the legacy release.json shape from lane results', async (
   }
 })
 
+test('a live trace JSON beside a lane result never replaces the lane', async () => {
+  const fixture = fixtureRepo()
+  try {
+    const laneDir = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId)
+    writeFileSync(join(laneDir, 'test-e2e-live.trace.json'), `${JSON.stringify({
+      formatVersion: 1,
+      gateId: 'test-e2e-live',
+      runId: fixture.runId,
+      requests: [],
+    })}\n`)
+    const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
+    assert.equal(lanes.get('test-e2e-live').identity.headSha, fixture.identity.headSha)
+    assert.deepEqual(laneRunProblems({ lanes, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir }), [])
+    const report = await composeReleaseEvidence({
+      cwd: fixture.dir,
+      runId: fixture.runId,
+      outPath: 'tests/acceptance/evidence/release.json',
+      pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+      hostVersion: () => 'dsh-fixture',
+      catalogDigest: async () => 'd'.repeat(64),
+      log: () => {},
+    })
+    assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
+  } finally {
+    fixture.cleanup()
+  }
+})
+
 test('a failed or mismatched lane is refused before composition', () => {
   const fixture = fixtureRepo()
   try {

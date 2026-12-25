@@ -41,7 +41,7 @@ import { scenarioCheckNames } from '../lib/checks.mjs'
 import { faultById } from '../lib/faults.mjs'
 import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
-import { commandRecord, hashInputs, laneDirectory, resolveRunId, writeLaneResult } from '../lib/lane-result.mjs'
+import { commandRecord, hashInputs, laneTracePath, resolveRunId, writeLaneResult } from '../lib/lane-result.mjs'
 import { createScenarioContext } from '../lib/context.mjs'
 import { fixtureFactoryFor, removeFixture } from '../lib/fixture.mjs'
 import { startScriptedModel } from '../lib/scripted-model.mjs'
@@ -855,9 +855,8 @@ function writeLiveBudgetTrace(budget) {
   if (!Array.isArray(snapshot.trace)) return
   const runId = resolveRunId()
   const gateId = evidenceLaneId('live', 'latest')
-  const directory = laneDirectory(root, runId)
-  mkdirSync(directory, { recursive: true })
-  const path = join(directory, `${gateId}.trace.json`)
+  const path = laneTracePath(root, runId, gateId)
+  mkdirSync(dirname(path), { recursive: true })
   const temporary = `${path}.tmp-${String(process.pid)}`
   writeFileSync(temporary, `${JSON.stringify({ formatVersion: 1, gateId, runId, requests: snapshot.trace }, null, 2)}\n`, 'utf8')
   renameSync(temporary, path)
