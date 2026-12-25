@@ -1,6 +1,6 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -91,13 +91,24 @@ async function fixture(name, source) {
   return path
 }
 
+const TEST_PGID = (() => {
+  const pgid = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout?.trim())
+  return Number.isSafeInteger(pgid) && pgid > 1 ? pgid : process.pid
+})()
+const assertSafePid = (pid, label = 'PID') => {
+  assert.ok(Number.isSafeInteger(pid) && pid > 1, `${label} must be a positive integer greater than 1, got ${String(pid)}`)
+  assert.ok(pid !== process.pid && pid !== TEST_PGID, `${label} ${String(pid)} must not be the test process pid or process group id`)
+  return pid
+}
+async function readPidFile(path, label = 'PID') {
+  return assertSafePid(Number((await readFile(path, 'utf8')).trim()), label)
+}
+async function readOptionalPidFile(path, label = 'PID') {
+  try { return await readPidFile(path, label) } catch (error) { if (error?.code === 'ENOENT') return undefined; throw error }
+}
 function isAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
+  const safePid = assertSafePid(pid, 'fixture PID')
+  try { process.kill(safePid, 0); return true } catch { return false }
 }
 
 async function waitUntilGone(pid, timeoutMs = 3000) {
@@ -111,70 +122,69 @@ async function waitUntilGone(pid, timeoutMs = 3000) {
 
 async function killIfAlive(pid) {
   if (pid === undefined) return
-  for (const target of [-pid, pid]) {
-    try {
-      process.kill(target, 'SIGKILL')
-    } catch {
-      // The fixture process or group already exited.
-    }
+  const safePid = assertSafePid(pid, 'fixture PID')
+  for (const target of [-safePid, safePid]) {
+    try { process.kill(target, 'SIGKILL') } catch { /* already exited */ }
   }
 }
 
 /** Kill a fixture's gate process group and its recorded child, if either remains. */
 async function killFixture(pidFile, childPid) {
-  const gatePid = await readFile(`${pidFile}.gate`, 'utf8')
-    .then((text) => Number(text.trim()))
-    .catch(() => undefined)
+  const gatePid = await readOptionalPidFile(`${pidFile}.gate`, 'fixture gate PID')
   await killIfAlive(gatePid)
   await killIfAlive(childPid)
 }
 
 const SPAWNING_GATE = `
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
+const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
 console.log('hung-before-timeout')
 const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-writeFileSync(process.env.PID_FILE, String(child.pid))
-writeFileSync(process.env.PID_FILE + '.gate', String(process.pid))
+publishPid(process.env.PID_FILE, child.pid)
+publishPid(process.env.PID_FILE + '.gate', process.pid)
 setInterval(() => {}, 1000)
 `
 
 const DETACHED_STDOUT_GATE = `
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
+const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
 console.log('detached-before-timeout')
 const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
   detached: true,
   stdio: ['ignore', 'inherit', 'inherit'],
 })
 grandchild.unref()
-writeFileSync(process.env.PID_FILE, String(grandchild.pid))
-writeFileSync(process.env.PID_FILE + '.gate', String(process.pid))
+publishPid(process.env.PID_FILE, grandchild.pid)
+publishPid(process.env.PID_FILE + '.gate', process.pid)
 setInterval(() => {}, 1000)
 `
 
 const STUBBORN_GATE = `
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
+const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
 console.log('stubborn-before-timeout')
 process.on('SIGTERM', () => {})
 const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
-writeFileSync(process.env.PID_FILE, String(child.pid))
-writeFileSync(process.env.PID_FILE + '.gate', String(process.pid))
+publishPid(process.env.PID_FILE, child.pid)
+publishPid(process.env.PID_FILE + '.gate', process.pid)
 setInterval(() => {}, 1000)
 `
 
 const FAILFAST_SLOW_CLEANUP_GATE = `
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
+const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
 console.log('slow-cleanup-before-failfast')
 const host = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
   detached: true,
   stdio: 'ignore',
 })
 host.unref()
-writeFileSync(process.env.PID_FILE, String(host.pid))
-writeFileSync(process.env.PID_FILE + '.gate', String(process.pid))
+publishPid(process.env.PID_FILE, host.pid)
+publishPid(process.env.PID_FILE + '.gate', process.pid)
 process.on('SIGTERM', () => {
   setTimeout(() => {
     try {
@@ -190,13 +200,14 @@ setInterval(() => {}, 1000)
 
 const FAILFAST_STUBBORN_STDOUT_GATE = `
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
+const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
 console.log('stubborn-stdout-before-failfast')
 const grandchild = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], {
   stdio: ['ignore', 'inherit', 'inherit'],
 })
-writeFileSync(process.env.PID_FILE, String(grandchild.pid))
-writeFileSync(process.env.PID_FILE + '.gate', String(process.pid))
+publishPid(process.env.PID_FILE, grandchild.pid)
+publishPid(process.env.PID_FILE + '.gate', process.pid)
 process.on('SIGTERM', () => process.exit(0))
 setInterval(() => {}, 1000)
 `
@@ -227,6 +238,27 @@ test('timeout kill grace exceeds the whole host cleanup chain', () => {
   )
 })
 
+test('an empty PID file fails the guard without sending any signal', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-pid-empty-'))
+  const childFile = join(dir, 'child.pid'), grandchildFile = join(dir, 'grandchild.pid')
+  await writeFile(childFile, '')
+  await writeFile(grandchildFile, '')
+  const originalKill = process.kill
+  const signals = []
+  process.kill = (...args) => { signals.push(args); return true }
+  try {
+    await assert.rejects(() => readLeafPids(childFile, grandchildFile), /PID/u)
+    assert.throws(() => isAlive(0), /PID/u)
+    await assert.rejects(() => killIfAlive(0), /PID/u)
+    await assert.rejects(() => killIfAlive(process.pid), /PID/u)
+    await assert.rejects(() => killIfAlive(TEST_PGID), /PID/u)
+    assert.deepEqual(signals, [])
+  } finally {
+    process.kill = originalKill
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('a timed-out gate terminates its process group, records timeout, and lets the run finish', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-timeout-basic-'))
   const pidFile = join(dir, 'grandchild.pid')
@@ -251,7 +283,7 @@ test('a timed-out gate terminates its process group, records timeout, and lets t
       env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath, PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
-    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     assert.equal(result.exitCode, 1)
     assert.equal(result.ledger.summary.verdict, 'failed')
     const hung = result.ledger.gates.find((entry) => entry.id === 'hung')
@@ -320,7 +352,7 @@ test('a timed-out gate with a detached stdout-holding grandchild finishes via th
       'runner stayed blocked waiting for the inherited stdout pipe to close',
     )
     const elapsed = Date.now() - started
-    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     assert.equal(result.exitCode, 1)
     const detached = result.ledger.gates.find((entry) => entry.id === 'detached')
     assert.equal(detached.state, 'failed')
@@ -333,8 +365,7 @@ test('a timed-out gate with a detached stdout-holding grandchild finishes via th
     assert.match(text, /^FAIL detached \d+ms \(timeout after 200ms; signal SIGTERM\)$/mu)
   } finally {
     if (grandchildPid === undefined && existsSync(pidFile)) {
-      const value = Number((await readFile(pidFile, 'utf8').catch(() => '')).trim())
-      if (Number.isSafeInteger(value) && value > 0) grandchildPid = value
+      grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     }
     await killFixture(pidFile, grandchildPid)
     await rm(dir, { recursive: true, force: true })
@@ -429,7 +460,7 @@ test('a SIGTERM-ignoring gate group is killed with SIGKILL after the grace', { t
       env: cleanEnv({ PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
-    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     assert.equal(result.exitCode, 1)
     const stubborn = result.ledger.gates.find((entry) => entry.id === 'stubborn')
     assert.equal(stubborn.state, 'failed')
@@ -467,7 +498,7 @@ test('fail-fast waits the shared cleanup grace for a gate whose cleanup takes lo
       env: cleanEnv({ PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
-    hostPid = Number(await readFile(pidFile, 'utf8'))
+    hostPid = await readPidFile(pidFile, 'host PID')
     assert.equal(result.exitCode, 1)
     assert.equal(result.ledger.gates.find((entry) => entry.id === 'slow-cleanup').state, 'skipped')
     assert.equal(result.ledger.gates.find((entry) => entry.id === 'slow-cleanup').skipReason, 'fail-fast')
@@ -507,7 +538,7 @@ test('fail-fast kills a stubborn grandchild after its leader exits and still set
       'runner stayed blocked on a stubborn grandchild after the gate leader exited',
     )
     const elapsed = Date.now() - started
-    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     assert.equal(result.exitCode, 1)
     assert.equal(result.ledger.gates.find((entry) => entry.id === 'slow').state, 'skipped')
     assert.equal(result.ledger.gates.find((entry) => entry.id === 'slow').skipReason, 'fail-fast')
@@ -542,7 +573,7 @@ test('a timed-out gate whose heavy-lock wrapper holds the lock still releases it
       timeoutKillGraceMs: 100,
       env: cleanEnv({ DSH_HEAVY_LOCK: lockPath, PID_FILE: pidFile }),
     })
-    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     assert.equal(result.exitCode, 1)
     const locked = result.ledger.gates.find((entry) => entry.id === 'locked')
     assert.equal(locked.state, 'failed')
@@ -645,7 +676,7 @@ process.exitCode = result.exitCode
     assert.match(stderr, /SIGNAL SIGTERM: terminating running gates/u)
     assert.match(stderr, /SIGNAL SIGTERM: cleanup already in progress/u)
     assert.match(stderr, /SKIP locked \(signal\)/u)
-    grandchildPid = Number(await readFile(pidFile, 'utf8'))
+    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
     assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived runner SIGTERM`)
     assert.equal(existsSync(lockPath), false, 'the machine lock survived runner SIGTERM')
   } finally {
@@ -678,20 +709,11 @@ async function waitForLockText(path, timeoutMs = 5_000) {
 }
 
 function killSpawned(child) {
-  if (child === undefined) return
+  if (child === undefined || child.pid === undefined) return
+  const pid = assertSafePid(child.pid, 'spawned child PID')
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-  for (const pid of [child.pid]) {
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch {
-      // The spawned process group already exited.
-    }
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      // The spawned process already exited.
-    }
-  }
+  try { process.kill(-pid, 'SIGKILL') } catch { /* group already exited */ }
+  try { process.kill(pid, 'SIGKILL') } catch { /* process already exited */ }
 }
 
 function waitForGatesReady(child, timeoutMs = 5_000) {
@@ -904,9 +926,10 @@ test('a runner that only registers SIGINT never reports gates-ready', { timeout:
 /** A live gate that owns a child and grandchild and can delete a selected input. */
 const LIVE_TREE_GATE = `
 import { spawn } from 'node:child_process'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
-const child = spawn(process.execPath, ['-e', "const { spawn } = require('node:child_process'); const { writeFileSync } = require('node:fs'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 15000)'], { stdio: 'ignore' }); writeFileSync(process.env.GRANDCHILD_PID, String(g.pid)); setTimeout(() => process.exit(0), 15000)"], { stdio: 'ignore', env: process.env })
-writeFileSync(process.env.CHILD_PID, String(child.pid))
+import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
+const child = spawn(process.execPath, ['-e', "const { spawn } = require('node:child_process'); const { renameSync, writeFileSync } = require('node:fs'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 15000)'], { stdio: 'ignore' }); const tmp = process.env.GRANDCHILD_PID + '.tmp-' + String(process.pid); writeFileSync(tmp, String(g.pid)); renameSync(tmp, process.env.GRANDCHILD_PID); setTimeout(() => process.exit(0), 15000)"], { stdio: 'ignore', env: process.env })
+publishPid(process.env.CHILD_PID, child.pid)
 if (process.env.DELETE_INPUT !== undefined) {
   const timer = setInterval(() => {
     if (!existsSync(process.env.GRANDCHILD_PID)) return
@@ -932,12 +955,15 @@ async function abortRepo(name) {
 }
 
 async function readLeafPids(childFile, grandchildFile) {
-  return { childPid: Number(await readFile(childFile, 'utf8')), grandchildPid: Number(await readFile(grandchildFile, 'utf8')) }
+  return {
+    childPid: await readPidFile(childFile, 'child PID'),
+    grandchildPid: await readPidFile(grandchildFile, 'grandchild PID'),
+  }
 }
 
 async function killLiveFixture(childPid, grandchildPid) {
   for (const pid of [grandchildPid, childPid]) {
-    if (pid !== undefined && Number.isSafeInteger(pid)) await killIfAlive(pid)
+    if (pid !== undefined) await killIfAlive(pid)
   }
 }
 
