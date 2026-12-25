@@ -6,6 +6,7 @@
  * type, complete envelope fields). Projection stays in `projectEvents`.
  */
 import './loader.mjs'
+import { boundedQuote, isUtcTimestamp } from './format.mjs'
 
 const { EVENT_TYPES } = await import(new URL('../../src/protocol/index.ts', import.meta.url).href)
 
@@ -50,11 +51,16 @@ function checkSeq(event, path, issues, previousSeq) {
 function checkAt(event, path, issues) {
   if (!Object.hasOwn(event, 'at')) return
   if (typeof event.at !== 'string') {
-    pushIssue(issues, 'invalid_type', `${path}.at`, 'expected an ISO time string')
+    pushIssue(issues, 'invalid_type', `${path}.at`, 'expected a UTC timestamp string')
     return
   }
-  if (Number.isNaN(Date.parse(event.at))) {
-    pushIssue(issues, 'invalid_value', `${path}.at`, 'expected an ISO 8601 time')
+  if (!isUtcTimestamp(event.at)) {
+    pushIssue(
+      issues,
+      'invalid_value',
+      `${path}.at`,
+      `expected UTC timestamp YYYY-MM-DDTHH:mm:ss(.sss)?Z, got ${boundedQuote(event.at)}`,
+    )
   }
 }
 
@@ -76,7 +82,7 @@ function checkType(event, path, issues) {
     return
   }
   if (!EVENT_TYPE_SET.has(event.type)) {
-    pushIssue(issues, 'unknown_event_type', `${path}.type`, `unknown event type: ${event.type}`)
+    pushIssue(issues, 'unknown_event_type', `${path}.type`, `unknown event type: ${boundedQuote(event.type)}`)
   }
 }
 
@@ -87,7 +93,7 @@ function checkActor(event, path, issues) {
     return
   }
   if (!EVENT_ACTORS.has(event.actor)) {
-    pushIssue(issues, 'invalid_value', `${path}.actor`, `unknown event actor: ${event.actor}`)
+    pushIssue(issues, 'invalid_value', `${path}.actor`, `unknown event actor: ${boundedQuote(event.actor)}`)
   }
 }
 

@@ -5,7 +5,7 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | Guard | What it proves |
 |---|---|
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs get recheck re-added after main advances. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs have recheck removed then re-added after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |

@@ -11,7 +11,7 @@
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
-| [note-errors.mjs](note-errors.mjs) | Decision-record rules for `.agents/notes/`. | [check-invariants.mjs](check-invariants.mjs) |
+| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle rules for `.agents/notes/`. | [check-invariants.mjs](check-invariants.mjs) |
 | [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration-asset protocol lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Stage closeout numbers reproduce from sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |
 | [check-ui-style.mjs](check-ui-style.mjs) | UI style guard over modules and baseline. | [check-invariants.mjs](check-invariants.mjs); [ui-style-baseline.json](ui-style-baseline.json) |
@@ -33,7 +33,7 @@
 | [invariant-rules.mjs](invariant-rules.mjs) | Catalog format and shared rule types. | invariant modules, [recon-guard.mjs](recon-guard.mjs), [release-gate.mjs](release-gate.mjs), gate scripts |
 | [invariant-catalog-selftest.mjs](invariant-catalog-selftest.mjs) | Contract fixtures and negative controls. | [verify-invariants.mjs](verify-invariants.mjs) |
 | [recon-guard.mjs](recon-guard.mjs) | Recon-finding disposition contract. | [verify-invariants.mjs](verify-invariants.mjs) |
-| [release-gate.mjs](release-gate.mjs) | Severity rules and blocking-lane coverage over evidence. | [verify-invariants.mjs](verify-invariants.mjs), [scripts/evidence/release-gate.mjs](../scripts/evidence/release-gate.mjs) |
+| [release-gate.mjs](release-gate.mjs) | Severity rules and blocking-lane coverage over recorded evidence. | [verify-invariants.mjs](verify-invariants.mjs), [scripts/evidence/release-gate.mjs](../scripts/evidence/release-gate.mjs) |
 | [gates/self-test.mjs](gates/self-test.mjs) | Counterexamples for the gate-graph validator. | [verify-invariants.mjs](verify-invariants.mjs) |
 
 ## Code health
@@ -47,11 +47,11 @@
 | [code-health/fallow-report.mjs](code-health/fallow-report.mjs) | Report-only half of code-health. | `npm run dev:fallow-report` |
 | [code-health/fallow-script-support.mjs](code-health/fallow-script-support.mjs) | Shared plumbing for fallow scripts. | fallow scripts |
 
-## Plan tooling
+## Plan
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [plan/cli.mjs](plan/cli.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/loader.mjs](plan/loader.mjs) | Snapshot schema, checksum, board mapping, event validation, and read-only `validate`/`show`. | `npm run dev:plan`; `tests/guards/plan-snapshot-cli.test.mjs` |
+| [plan/cli.mjs](plan/cli.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/loader.mjs](plan/loader.mjs) | Snapshot schema/checksum, decode/scope, board/event mapping, read-only `validate`/`show`. | `npm run dev:plan`; `tests/guards/plan-snapshot-cli.test.mjs` |
 
 ## Gate graph, ledgers, and baselines
 

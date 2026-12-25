@@ -6,9 +6,9 @@
   "source": {
     "kind": "itsaplan",
     "project": "dsh-cowork",
-    "initiativeId": "INIT-1",
-    "documentId": "DOC-9",
-    "documentVersion": "3",
+    "initiativeId": 2,
+    "documentId": 9,
+    "documentVersion": 3,
     "exportedAt": "2026-12-25T10:00:00.000Z"
   },
   "approval": {
@@ -56,5 +56,5 @@
       }
     }
   ],
-  "checksum": "sha256:d929e9c4580d553b4a4a14fa24ea1e8ce751c0ee48c805d183ee2aaebf59501d"
+  "checksum": "sha256:45967b25354668ff3b99363006d662fd8903036ac36bd56fd3c09dc314593f2f"
 }

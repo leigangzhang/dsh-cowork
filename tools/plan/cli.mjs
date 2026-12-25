@@ -6,26 +6,42 @@
  *   validate [KEY|file]  schemaVersion, structure, checksum, validatePlanDraft
  *   show <KEY|file> [--json]  validated tasks, dependencies, completion
  *
+ * A bare KEY always resolves to `.plan/<KEY>.lock.json`; an argument is a file
+ * path only when it contains `/` or `\`, or ends with `.json`.
  * Exit codes: 0 pass, 1 validation failure, 2 usage or IO error.
  * Neither command writes a file.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import { decodeSnapshotBytes } from './decode.mjs'
+import { boundedQuote } from './format.mjs'
 import { validateSnapshot } from './snapshot.mjs'
 
 const EXIT_OK = 0
 const EXIT_INVALID = 1
 const EXIT_USAGE = 2
+const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json]>'
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isFilePathArgument(target) {
+  return target.includes('/') || target.includes('\\') || target.endsWith('.json')
+}
+
+function validateTargetArgument(target) {
+  if (target === null) return null
+  if (isFilePathArgument(target)) return target
+  if (!KEY_PATTERN.test(target)) throw new Error(`KEY 格式无效: ${boundedQuote(target)}`)
+  return target
+}
+
 function parseValidateArgs(rest) {
   const hasFlag = rest.some((argument) => argument.startsWith('-'))
   if (hasFlag || rest.length > 1) throw new Error('validate 只接受一个可选的 KEY 或文件参数')
-  return { command: 'validate', target: rest[0] ?? null, json: false }
+  return { command: 'validate', target: validateTargetArgument(rest[0] ?? null), json: false }
 }
 
 function parseShowArgs(rest) {
@@ -34,7 +50,7 @@ function parseShowArgs(rest) {
   if (unknown !== undefined) throw new Error(`未知选项: ${unknown}`)
   const positionals = rest.filter((argument) => !argument.startsWith('-'))
   if (positionals.length !== 1) throw new Error('show 需要一个 KEY 或文件参数')
-  return { command: 'show', target: positionals[0], json }
+  return { command: 'show', target: validateTargetArgument(positionals[0]), json }
 }
 
 function parseCommand(argv) {
@@ -44,25 +60,28 @@ function parseCommand(argv) {
   throw new Error('未知命令')
 }
 
-function hasPathSeparator(target) {
-  return target.includes('/') || target.includes('\\')
-}
-
-function isDirectTarget(root, target) {
-  if (hasPathSeparator(target)) return true
-  if (target.endsWith('.json')) return true
-  return existsSync(resolve(root, target))
-}
-
 function resolveSnapshotPath(root, target) {
-  const direct = resolve(root, target)
-  return isDirectTarget(root, target) ? direct : resolve(root, '.plan', `${target}.lock.json`)
+  if (isFilePathArgument(target)) return resolve(root, target)
+  return resolve(root, '.plan', `${target}.lock.json`)
+}
+
+function keyFromFileName(file) {
+  const name = basename(file)
+  if (!name.endsWith('.lock.json')) return null
+  const key = name.slice(0, -'.lock.json'.length)
+  return KEY_PATTERN.test(key) ? key : null
+}
+
+function expectedKeyForFile(file) {
+  if (basename(dirname(file)) !== '.plan') return undefined
+  const key = keyFromFileName(file)
+  return key === null ? undefined : key
 }
 
 function pathExistsInRepo(root, repoPath) {
   const resolved = resolve(root, repoPath)
-  const prefix = root.endsWith(sep) ? root : `${root}${sep}`
-  if (resolved !== root && !resolved.startsWith(prefix)) return false
+  const rel = relative(root, resolved)
+  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return false
   return existsSync(resolved)
 }
 
@@ -86,44 +105,20 @@ function labelOf(parsed, file) {
   return isUsableKey(parsed) ? parsed.key : basename(file)
 }
 
-function readParsedSnapshot(file) {
-  let text
+function validateFile(file, root) {
+  let bytes
   try {
-    text = readFileSync(file, 'utf8')
+    bytes = readFileSync(file)
   } catch (error) {
     return { ioError: error }
   }
-  try {
-    return { parsed: JSON.parse(text) }
-  } catch (error) {
-    return { parsed: null, invalidJson: invalidJsonResult(error) }
-  }
-}
-
-function invalidJsonResult(error) {
-  return {
-    ok: false,
-    issues: [
-      {
-        severity: 'error',
-        code: 'invalid_json',
-        path: '$',
-        message: `invalid JSON: ${error.message}`,
-      },
-    ],
-  }
-}
-
-function validateFile(file, root) {
-  const read = readParsedSnapshot(file)
-  if (read.ioError !== undefined) return { ioError: read.ioError }
-  if (read.invalidJson !== undefined) {
-    return { parsed: read.parsed, result: read.invalidJson }
-  }
-  const result = validateSnapshot(read.parsed, {
+  const decoded = decodeSnapshotBytes(bytes)
+  if (!decoded.ok) return { parsed: null, result: { ok: false, issues: [decoded.issue] } }
+  const result = validateSnapshot(decoded.value, {
     pathExists: (repoPath) => pathExistsInRepo(root, repoPath),
+    expectedKey: expectedKeyForFile(file),
   })
-  return { parsed: read.parsed, result }
+  return { parsed: decoded.value, result }
 }
 
 function snapshotFiles(root) {

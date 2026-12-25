@@ -20,7 +20,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
 const CLI = join(ROOT, 'tools', 'plan', 'cli.mjs')
 const FIXTURES = join(ROOT, 'tests', 'fixtures', 'plan')
-const FIXTURE_CHECKSUM = 'sha256:d929e9c4580d553b4a4a14fa24ea1e8ce751c0ee48c805d183ee2aaebf59501d'
+const FIXTURE_CHECKSUM = 'sha256:45967b25354668ff3b99363006d662fd8903036ac36bd56fd3c09dc314593f2f'
+const SHA = 'a'.repeat(40)
 
 const { TASK_STATUSES, EVENT_TYPES } = await import('../../src/protocol/index.ts')
 
@@ -55,9 +56,9 @@ function body(overrides = {}) {
     source: {
       kind: 'itsaplan',
       project: 'dsh-cowork',
-      initiativeId: 'INIT-1',
-      documentId: 'DOC-1',
-      documentVersion: '1',
+      initiativeId: 2,
+      documentId: 9,
+      documentVersion: 3,
       exportedAt: '2026-12-25T10:00:00.000Z',
     },
     approval: null,
@@ -112,6 +113,16 @@ function installFixture(directory, name = 'PT') {
   return target
 }
 
+function writePlanFile(directory, fileName, content) {
+  mkdirSync(join(directory, '.plan'), { recursive: true })
+  const path = join(directory, '.plan', fileName)
+  const text = typeof content === 'string' || Buffer.isBuffer(content)
+    ? content
+    : `${JSON.stringify(content, null, 2)}\n`
+  writeFileSync(path, text)
+  return path
+}
+
 // --- pure snapshot layer ----------------------------------------------------
 
 test('minimal legal snapshot and the committed fixture validate', () => {
@@ -138,6 +149,22 @@ test('key order and whitespace do not change the checksum', () => {
   assert.equal(canonicalJson({ tasks: [{ b: 1, a: 2 }] }), '{"tasks":[{"a":2,"b":1}]}')
 })
 
+test('non-BMP keys sort by code point and array order changes the checksum', () => {
+  const privateUse = '\uE000'
+  const emoji = '\u{1F600}'
+  assert.ok(emoji < privateUse, 'UTF-16 default ordering puts the surrogate pair first')
+  assert.equal(
+    canonicalJson({ [emoji]: 1, [privateUse]: 2 }),
+    `{${JSON.stringify(privateUse)}:2,${JSON.stringify(emoji)}:1}`,
+  )
+  assert.notEqual(canonicalJson([1, 2]), canonicalJson([2, 1]))
+  const forward = withChecksum(body({ tasks: [task({ key: 'A' }), task({ key: 'B' })] }))
+  const reversed = withChecksum(body({ tasks: [task({ key: 'B' }), task({ key: 'A' })] }))
+  assert.notEqual(snapshotChecksum(forward), snapshotChecksum(reversed))
+  assert.equal(validateSnapshot(forward, { pathExists: () => true }).ok, true)
+  assert.equal(validateSnapshot(reversed, { pathExists: () => true }).ok, true)
+})
+
 test('dependency chains pass and each task keeps its dependencies and completion', () => {
   const chained = snapshot({
     tasks: [
@@ -146,7 +173,7 @@ test('dependency chains pass and each task keeps its dependencies and completion
       task({
         key: 'T3',
         dependsOn: ['T2'],
-        finish: { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: 'a'.repeat(40) },
+        finish: { at: '2026-12-26T10:00:00Z', by: 'session', headSha: SHA },
       }),
     ],
   })
@@ -155,7 +182,7 @@ test('dependency chains pass and each task keeps its dependencies and completion
   assert.deepEqual(result.issues, [])
 })
 
-test('directory/** converts to a directory and every other glob is rejected', () => {
+test('directory/** converts to a directory and scope syntax is strict', () => {
   assert.equal(convertScopePath('src/**'), 'src/')
   assert.equal(convertScopePath('src/'), 'src/')
   assert.equal(convertScopePath('src/a.ts'), 'src/a.ts')
@@ -173,6 +200,57 @@ test('directory/** converts to a directory and every other glob is rejected', ()
   )
   assert.equal(result.ok, true)
   assert.deepEqual(probed, ['docs/'])
+  const valid = validateSnapshot(
+    snapshot({
+      tasks: [task({ scope: ['src/a.ts', 'src/', 'docs/**', '.github/**', 'a..b/'], outOfScope: [] })],
+    }),
+    { pathExists: () => true },
+  )
+  assert.equal(valid.ok, true)
+
+  const invalidScopes = [
+    '../sibling/',
+    'src/../a.ts',
+    '/absolute/source/',
+    'C:/repo/',
+    'C:\\repo\\',
+    'src\\a.ts',
+    './src/a.ts',
+    'src//a.ts',
+    'src//',
+    ' src/a.ts',
+    'src/a.ts ',
+    'src/a\u0000.ts',
+    'src/a\tb.ts',
+    'src/{a,b}.ts',
+    'src/[ab].ts',
+    'src/a?.ts',
+    'src/a!.ts',
+    'src/**/x',
+    'src/*/**',
+    '**',
+    'src/**/',
+    '',
+    ' ',
+  ]
+  for (const entry of invalidScopes) {
+    for (const field of ['scope', 'outOfScope']) {
+      let probedInvalid = false
+      const invalid = validateSnapshot(
+        snapshot({ tasks: [task({ [field]: [entry] })] }),
+        {
+          pathExists: () => {
+            probedInvalid = true
+            return true
+          },
+        },
+      )
+      assert.equal(invalid.ok, false, `${field} must reject ${JSON.stringify(entry)}`)
+      const issue = issueOf(invalid, 'invalid_scope')
+      assert.equal(issue.path, `$.tasks[0].${field}[0]`)
+      assert.equal(probedInvalid, false, 'invalid scope must fail before probing')
+    }
+  }
   for (const glob of ['src/*.ts', 'src/**/x', '*.md', 'src/[ab]', 'src/?']) {
     const invalid = validateSnapshot(snapshot({ tasks: [task({ scope: [glob] })] }), { pathExists: () => true })
     assert.equal(invalid.ok, false, `${glob} must be rejected`)
@@ -197,7 +275,7 @@ test('path_missing is a warning and high_risk_gate becomes a warning unless appr
       tasks: [
         task({
           sensitivity: 'high',
-          approval: { decision: 'approved', by: 'user', at: '2026-12-24T09:00:00.000Z', note: '' },
+          approval: { decision: 'approved', by: 'user', at: '2026-12-24T09:00:00Z', note: '' },
         }),
       ],
     }),
@@ -205,6 +283,56 @@ test('path_missing is a warning and high_risk_gate becomes a warning unless appr
   )
   assert.equal(approved.ok, true)
   assert.equal(approved.issues.some((entry) => entry.code === 'high_risk_gate'), false)
+})
+
+test('independent overlapping tasks warn scope_overlap while dependent tasks do not', () => {
+  const overlapping = snapshot({
+    tasks: [
+      task({ key: 'T1', scope: ['tools/plan/'] }),
+      task({ key: 'T2', scope: ['tools/plan/'] }),
+    ],
+  })
+  const result = validateSnapshot(overlapping, { pathExists: () => true })
+  assert.equal(result.ok, true)
+  const warning = issueOf(result, 'scope_overlap')
+  assert.equal(warning.severity, 'warning')
+  assert.equal(warning.path, '$.tasks')
+
+  const dependent = snapshot({
+    tasks: [
+      task({ key: 'T1', scope: ['tools/plan/'] }),
+      task({ key: 'T2', dependsOn: ['T1'], scope: ['tools/plan/'] }),
+    ],
+  })
+  const dependentResult = validateSnapshot(dependent, { pathExists: () => true })
+  assert.equal(dependentResult.ok, true)
+  assert.equal(dependentResult.issues.some((entry) => entry.code === 'scope_overlap'), false)
+
+  withTempDir((directory) => {
+    writePlanFile(directory, 'OVERLAP.lock.json', snapshot({
+      key: 'OVERLAP',
+      tasks: [
+        task({ key: 'T1', scope: ['tools/plan/'] }),
+        task({ key: 'T2', scope: ['tools/plan/'] }),
+      ],
+    }))
+    const cli = runCli(directory, ['validate', 'OVERLAP'])
+    assert.equal(cli.status, 0, cli.stderr)
+    assert.match(cli.stdout, /^通过 OVERLAP$/mu)
+    assert.match(cli.stdout, /scope_overlap/u)
+  })
+})
+
+test('40 tasks pass and 41 tasks fail too_many_tasks', () => {
+  const tasks40 = Array.from({ length: 40 }, (_, index) => task({ key: `T${index + 1}` }))
+  assert.deepEqual(
+    validateSnapshot(snapshot({ tasks: tasks40 }), { pathExists: () => true }),
+    { ok: true, issues: [] },
+  )
+  const tasks41 = Array.from({ length: 41 }, (_, index) => task({ key: `T${index + 1}` }))
+  const result = validateSnapshot(snapshot({ tasks: tasks41 }), { pathExists: () => true })
+  assert.equal(result.ok, false)
+  assert.equal(issueOf(result, 'too_many_tasks').path, '$.tasks')
 })
 
 test('boardColumn maps all 13 protocol statuses and throws on an unknown status', () => {
@@ -229,10 +357,10 @@ test('boardColumn maps all 13 protocol statuses and throws on an unknown status'
   assert.throws(() => boardColumn('unknown_status'), /unknown task status/u)
 })
 
-test('runtime events validate envelope, strict seq order, type and actor', () => {
+test('runtime events validate envelope, strict seq order, type, actor and timestamps', () => {
   const valid = [
-    { seq: 1, at: '2026-12-25T10:00:00.000Z', projectId: 'P', type: 'plan.validated', actor: 'user', payload: {} },
-    { seq: 2, at: '2026-12-25T10:01:00.000Z', projectId: 'P', type: EVENT_TYPES[0], actor: 'plugin', payload: { a: 1 } },
+    { seq: 1, at: '2026-12-25T10:00:00Z', projectId: 'P', type: 'plan.validated', actor: 'user', payload: {} },
+    { seq: 2, at: '2026-12-25T10:01:00.123Z', projectId: 'P', type: EVENT_TYPES[0], actor: 'plugin', payload: { a: 1 } },
   ]
   assert.deepEqual(validateEvents(valid), { ok: true, issues: [] })
 
@@ -260,6 +388,12 @@ test('runtime events validate envelope, strict seq order, type and actor', () =>
   const badPayload = validateEvents([{ ...valid[0], payload: [] }])
   assert.equal(badPayload.ok, false)
   assert.equal(issueOf(badPayload, 'invalid_type').path, '$[0].payload')
+
+  for (const badAt of ['2026-02-30T00:00:00Z', '2026-12-25 10:00:00Z', '2026-12-25T10:00:00+00:00']) {
+    const badTime = validateEvents([{ ...valid[0], at: badAt }])
+    assert.equal(badTime.ok, false, `${badAt} must be rejected`)
+    assert.equal(issueOf(badTime, 'invalid_value').path, '$[0].at')
+  }
 })
 
 // --- negative controls ------------------------------------------------------
@@ -269,9 +403,6 @@ test('structure negatives each fail red with a JSON path', () => {
   assertRed({ tasks: [task({ key: 'T1', dependsOn: ['T1'] })] }, 'cycle', '$.tasks[0]')
   assertRed({ tasks: [task({ key: 'T1', dependsOn: ['NOPE'] })] }, 'unknown_dependency', '$.tasks[0].dependsOn')
   assertRed({ tasks: [task({ key: 'T1' }), task({ key: 'T1' })] }, 'duplicate_key', '$.tasks[1].key')
-  assertRed({ tasks: [task({ scope: ['src/*.ts'] })] }, 'invalid_scope', '$.tasks[0].scope[0]')
-  assertRed({ tasks: [task({ scope: ['src/**/x'] })] }, 'invalid_scope', '$.tasks[0].scope[0]')
-  assertRed({ tasks: [task({ outOfScope: ['src/[ab]'] })] }, 'invalid_scope', '$.tasks[0].outOfScope[0]')
 
   const wrongChecksum = snapshot()
   wrongChecksum.checksum = `sha256:${'0'.repeat(64)}`
@@ -306,24 +437,86 @@ test('structure negatives each fail red with a JSON path', () => {
   assert.equal(missingVersionResult.ok, false)
   assert.equal(issueOf(missingVersionResult, 'schema_version').path, '$.schemaVersion')
 
+  assertRed({ tasks: [task({ title: '' })] }, 'invalid_value', '$.tasks[0].title')
+  assertRed({ tasks: [task({ title: '  ' })] }, 'invalid_value', '$.tasks[0].title')
+  assertRed({ tasks: [task({ brief: '' })] }, 'invalid_value', '$.tasks[0].brief')
+  assertRed({ tasks: [task({ dimension: '' })] }, 'invalid_value', '$.tasks[0].dimension')
+  assertRed({ tasks: [task({ acceptance: [] })] }, 'invalid_value', '$.tasks[0].acceptance')
+  assertRed({ tasks: [task({ acceptance: [''] })] }, 'invalid_value', '$.tasks[0].acceptance[0]')
+  assertRed({ tasks: [task({ dependsOn: [''] })] }, 'invalid_value', '$.tasks[0].dependsOn[0]')
   assertRed({ tasks: [task({ sensitivity: 'medium' })] }, 'invalid_value', '$.tasks[0].sensitivity')
   assertRed({ tasks: [task({ resources: ['heavy', 'gpu'] })] }, 'invalid_value', '$.tasks[0].resources[1]')
   assertRed({ tasks: [task({ resources: ['heavy', 'heavy'] })] }, 'invalid_value', '$.tasks[0].resources[1]')
   assertRed(
-    { tasks: [task({ approval: { decision: 'maybe', by: 'u', at: 't', note: '' } })] },
+    { tasks: [task({ approval: { decision: 'maybe', by: 'u', at: '2026-12-24T09:00:00Z', note: '' } })] },
     'invalid_value',
     '$.tasks[0].approval.decision',
   )
   assertRed(
-    { tasks: [task({ approval: { decision: 'approved', by: 'u', at: 't' } })] },
+    { tasks: [task({ approval: { decision: 'approved', by: 'u', at: '2026-12-24T09:00:00Z' } })] },
     'missing_field',
     '$.tasks[0].approval.note',
   )
   assertRed({ tasks: [task({ approval: 'approved' })] }, 'invalid_type', '$.tasks[0].approval')
-  assertRed({ tasks: [task({ finish: { at: 't', by: 'u' } })] }, 'missing_field', '$.tasks[0].finish.headSha')
-  assertRed({ source: { ...body().source, documentVersion: 3 } }, 'invalid_type', '$.source.documentVersion')
-  assertRed({ tasks: [task({ dimension: '' })] }, 'invalid_value', '$.tasks[0].dimension')
-  assertRed({ tasks: [task({ dependsOn: [''] })] }, 'invalid_value', '$.tasks[0].dependsOn[0]')
+  assertRed({ tasks: [task({ finish: { at: '2026-12-26T10:00:00Z', by: 'u' } })] }, 'missing_field', '$.tasks[0].finish.headSha')
+  assertRed({ source: { ...body().source, documentVersion: '3' } }, 'invalid_value', '$.source.documentVersion')
+  assertRed({ source: { ...body().source, kind: 'other' } }, 'invalid_value', '$.source.kind')
+  for (const idField of ['initiativeId', 'documentId', 'documentVersion']) {
+    for (const bad of [0, -1, 1.5, '3']) {
+      assertRed({ source: { ...body().source, [idField]: bad } }, 'invalid_value', `$.source.${idField}`)
+    }
+  }
+})
+
+test('timestamp and headSha formats reject impossible dates and wrong shapes', () => {
+  const valid = validateSnapshot(
+    snapshot({
+      source: { ...body().source, exportedAt: '2026-12-25T10:00:00Z' },
+      tasks: [
+        task({
+          approval: { decision: 'approved', by: 'u', at: '2026-12-24T09:00:00Z', note: '' },
+          finish: { at: '2026-12-26T10:00:00.123Z', by: 's', headSha: SHA },
+        }),
+      ],
+    }),
+    { pathExists: () => true },
+  )
+  assert.equal(valid.ok, true)
+
+  const badTimes = ['2026-02-30T10:00:00Z', '2026-12-25 10:00:00Z', '2026-12-25T10:00:00+00:00', '2026-12-25T24:00:00Z']
+  for (const bad of badTimes) {
+    assertRed({ source: { ...body().source, exportedAt: bad } }, 'invalid_value', '$.source.exportedAt')
+    assertRed(
+      { tasks: [task({ approval: { decision: 'approved', by: 'u', at: bad, note: '' } })] },
+      'invalid_value',
+      '$.tasks[0].approval.at',
+    )
+    assertRed(
+      { tasks: [task({ finish: { at: bad, by: 's', headSha: SHA } })] },
+      'invalid_value',
+      '$.tasks[0].finish.at',
+    )
+  }
+  for (const badSha of ['a'.repeat(39), 'a'.repeat(41), 'A'.repeat(40), 'g'.repeat(40)]) {
+    assertRed(
+      { tasks: [task({ finish: { at: '2026-12-26T10:00:00Z', by: 's', headSha: badSha } })] },
+      'invalid_value',
+      '$.tasks[0].finish.headSha',
+    )
+  }
+})
+
+test('schemaVersion diagnostics are bounded and never throw', () => {
+  const huge = validateSnapshot(snapshot({ schemaVersion: 'x'.repeat(5000) }), { pathExists: () => true })
+  assert.equal(huge.ok, false)
+  const hugeIssue = issueOf(huge, 'schema_version')
+  assert.equal(hugeIssue.path, '$.schemaVersion')
+  assert.ok(hugeIssue.message.length < 200)
+  assert.equal(hugeIssue.message.includes('x'.repeat(200)), false)
+  const nested = validateSnapshot(snapshot({ schemaVersion: [[[0]]] }), { pathExists: () => true })
+  assert.equal(nested.ok, false)
+  assert.equal(issueOf(nested, 'schema_version').path, '$.schemaVersion')
+  assert.match(issueOf(nested, 'schema_version').message, /array\(/u)
 })
 
 // --- CLI --------------------------------------------------------------------
@@ -374,6 +567,132 @@ test('validate and show are deterministic and exit 0 on a valid snapshot', () =>
   })
 })
 
+test('bare KEY ignores same-name files and directories while explicit paths still work', () => {
+  withTempDir((directory) => {
+    installFixture(directory)
+    mkdirSync(join(directory, 'PT'))
+    const validate = runCli(directory, ['validate', 'PT'])
+    assert.equal(validate.status, 0, validate.stderr)
+    assert.match(validate.stdout, /^通过 PT$/mu)
+    const show = runCli(directory, ['show', 'PT'])
+    assert.equal(show.status, 0, show.stderr)
+    assert.match(show.stdout, /^快照 PT$/mu)
+  })
+  withTempDir((directory) => {
+    installFixture(directory)
+    writeFileSync(join(directory, 'PT'), 'not a snapshot')
+    const validate = runCli(directory, ['validate', 'PT'])
+    assert.equal(validate.status, 0, validate.stderr)
+    assert.match(validate.stdout, /^通过 PT$/mu)
+    const show = runCli(directory, ['show', 'PT'])
+    assert.equal(show.status, 0, show.stderr)
+    assert.match(show.stdout, /^快照 PT$/mu)
+  })
+  withTempDir((directory) => {
+    copyFileSync(join(FIXTURES, 'PT.lock.json'), join(directory, 'PT'))
+    const validate = runCli(directory, ['validate', './PT'])
+    assert.equal(validate.status, 0, validate.stderr)
+    assert.match(validate.stdout, /^通过 PT$/mu)
+    const show = runCli(directory, ['show', './PT'])
+    assert.equal(show.status, 0, show.stderr)
+    assert.match(show.stdout, /^快照 PT$/mu)
+  })
+})
+
+test('invalid KEY arguments are usage errors', () => {
+  withTempDir((directory) => {
+    installFixture(directory)
+    for (const bad of ['PT.lock', '_PT', 'PT.extra', 'bad key']) {
+      const validate = runCli(directory, ['validate', bad])
+      assert.equal(validate.status, 2, `validate ${bad} must be usage error`)
+      const show = runCli(directory, ['show', bad])
+      assert.equal(show.status, 2, `show ${bad} must be usage error`)
+    }
+  })
+})
+
+test('.plan/<KEY>.lock.json must match the snapshot key; other filenames are not checked', () => {
+  withTempDir((directory) => {
+    writePlanFile(directory, 'OTHER.lock.json', snapshot({ key: 'MIN' }))
+    const validate = runCli(directory, ['validate', 'OTHER'])
+    assert.equal(validate.status, 1)
+    assert.match(validate.stdout, /key_mismatch/u)
+    assert.match(validate.stdout, /\$\.key/u)
+    const show = runCli(directory, ['show', 'OTHER'])
+    assert.equal(show.status, 1)
+    assert.match(show.stderr, /key_mismatch/u)
+    const all = runCli(directory, ['validate'])
+    assert.equal(all.status, 1)
+    assert.match(all.stdout, /key_mismatch/u)
+
+    writePlanFile(directory, 'renamed.lock.json', snapshot({ key: 'MIN' }))
+    const direct = join(directory, '.plan', 'renamed.lock.json')
+    const explicit = runCli(directory, ['validate', direct])
+    assert.equal(explicit.status, 1)
+
+    const rootFile = join(directory, 'custom.json')
+    writeFileSync(rootFile, `${JSON.stringify(snapshot({ key: 'MIN' }), null, 2)}\n`)
+    const unchecked = runCli(directory, ['validate', './custom.json'])
+    assert.equal(unchecked.status, 0, unchecked.stderr)
+  })
+  withTempDir((directory) => {
+    writePlanFile(directory, 'not.a-key.lock.json', snapshot({ key: 'MIN' }))
+    const unchecked = runCli(directory, ['validate', '.plan/not.a-key.lock.json'])
+    assert.equal(unchecked.status, 0, unchecked.stderr)
+  })
+})
+
+test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bounded diagnostics', () => {
+  withTempDir((directory) => {
+    writePlanFile(directory, 'UTF8.lock.json', Buffer.from([0x7b, 0xff, 0x7d]))
+    const versioned = runCli(directory, ['validate', 'UTF8'])
+    assert.equal(versioned.status, 1)
+    assert.match(versioned.stdout, /invalid_utf8/u)
+    const versionedShow = runCli(directory, ['show', 'UTF8'])
+    assert.equal(versionedShow.status, 1)
+
+    const bomBytes = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(`${JSON.stringify(snapshot(), null, 2)}\n`),
+    ])
+    writePlanFile(directory, 'BOM.lock.json', bomBytes)
+    const bom = runCli(directory, ['validate', 'BOM'])
+    assert.equal(bom.status, 1)
+    assert.match(bom.stdout, /bom/u)
+
+    const dupText = readFileSync(join(FIXTURES, 'PT.lock.json'), 'utf8')
+      .replace('"schemaVersion": 1,', '"schemaVersion": 1, "schemaVersion": 1,')
+    writePlanFile(directory, 'DUP.lock.json', dupText)
+    const duplicate = runCli(directory, ['validate', 'DUP'])
+    assert.equal(duplicate.status, 1)
+    assert.match(duplicate.stdout, /duplicate_member/u)
+    assert.match(duplicate.stdout, /\$\.schemaVersion/u)
+
+    const dupNested = JSON.stringify(snapshot()).replace('"key":"T1"', '"key":"T1","key":"T1"')
+    writePlanFile(directory, 'DUPNEST.lock.json', dupNested)
+    const nested = runCli(directory, ['validate', 'DUPNEST'])
+    assert.equal(nested.status, 1)
+    assert.match(nested.stdout, /duplicate_member/u)
+    assert.match(nested.stdout, /\$\.tasks\[0\]\.key/u)
+
+    const deep = `{"schemaVersion":${'['.repeat(12_000)}${']'.repeat(12_000)}}`
+    writePlanFile(directory, 'DEEP.lock.json', deep)
+    const deepResult = runCli(directory, ['validate', 'DEEP'])
+    assert.equal(deepResult.status, 1, deepResult.stderr)
+    assert.match(deepResult.stdout, /too_deep/u)
+    assert.match(deepResult.stdout, /\$\.schemaVersion/u)
+    assert.equal(deepResult.stdout.includes('RangeError'), false)
+
+    const hugeVersion = snapshot({ key: 'BIG', schemaVersion: 'x'.repeat(5000) })
+    writePlanFile(directory, 'BIG.lock.json', hugeVersion)
+    const big = runCli(directory, ['validate', 'BIG'])
+    assert.equal(big.status, 1)
+    assert.match(big.stdout, /\$\.schemaVersion/u)
+    assert.equal(big.stdout.includes('x'.repeat(200)), false)
+    assert.ok(big.stdout.length < 2000)
+  })
+})
+
 test('validate reports 没有快照 when .plan has no snapshot and commands write nothing', () => {
   withTempDir((directory) => {
     const absent = runCli(directory, ['validate'])
@@ -412,8 +731,7 @@ test('CLI usage, IO, and validation failures use exit codes 2, 2, and 1', () => 
     assert.equal(missingFile.status, 2)
     assert.equal(runCli(directory, ['show', 'NOPE']).status, 2)
 
-    const corrupted = join(directory, '.plan', 'BAD.lock.json')
-    writeFileSync(corrupted, '{"schemaVersion": 1,')
+    writePlanFile(directory, 'BAD.lock.json', '{"schemaVersion": 1,')
     const validateBad = runCli(directory, ['validate', 'BAD'])
     assert.equal(validateBad.status, 1)
     assert.match(validateBad.stdout, /失败 BAD/u)
@@ -423,7 +741,7 @@ test('CLI usage, IO, and validation failures use exit codes 2, 2, and 1', () => 
     assert.match(showBad.stderr, /invalid_json/u)
 
     const badVersion = snapshot({ key: 'OLD', schemaVersion: 2 })
-    writeFileSync(join(directory, '.plan', 'OLD.lock.json'), `${JSON.stringify(badVersion, null, 2)}\n`)
+    writePlanFile(directory, 'OLD.lock.json', badVersion)
     const validateOld = runCli(directory, ['validate', 'OLD'])
     assert.equal(validateOld.status, 1)
     assert.match(validateOld.stdout, /schema_version/u)

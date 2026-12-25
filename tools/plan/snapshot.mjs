@@ -2,12 +2,16 @@
  * PT snapshot schema and pure validation layer.
  *
  * A snapshot is `.plan/<KEY>.lock.json`, schemaVersion 1. Validation runs in
- * order: schemaVersion, structure, checksum, then the product `validatePlanDraft`
- * rules through a synthetic single-feature PlanDraft. The snapshot stays a pure
- * data document; path existence is injected by the caller.
+ * order: schemaVersion, structure, filename key, checksum, then the product
+ * `validatePlanDraft` rules through one synthetic Feature per Task. The
+ * snapshot stays a pure data document; path existence is injected by the caller.
  */
 import { createHash } from 'node:crypto'
 import './loader.mjs'
+import { boundedQuote, describeValue, isLowerHexSha, isUtcTimestamp } from './format.mjs'
+import { convertScopePath, scopePathProblem } from './scope.mjs'
+
+export { convertScopePath }
 
 const { validatePlanDraft } = await import(
   new URL('../../src/domains/plan/plan-validate.ts', import.meta.url).href
@@ -35,6 +39,7 @@ const SOURCE_FIELDS = [
   'documentVersion',
   'exportedAt',
 ]
+const SOURCE_INTEGER_FIELDS = ['initiativeId', 'documentId', 'documentVersion']
 
 const TASK_FIELDS = [
   'key',
@@ -56,12 +61,13 @@ const FINISH_FIELDS = ['at', 'by', 'headSha']
 const TASK_STRING_FIELDS = ['key', 'title', 'brief', 'dimension']
 const TASK_STRING_LIST_FIELDS = ['dependsOn', 'acceptance']
 const TASK_SCOPE_LIST_FIELDS = ['scope', 'outOfScope']
+const TASK_LIST_FIELDS = [...TASK_STRING_LIST_FIELDS, ...TASK_SCOPE_LIST_FIELDS]
 const APPROVAL_DECISIONS = new Set(['approved', 'rejected'])
 const SENSITIVITIES = new Set(['low', 'high'])
 const RESOURCES = new Set(['heavy', 'live', 'record', 'visual'])
 
 /** Statuses whose product plan issue is a warning or filtered by an approval. */
-const DOMAIN_WARNINGS = new Set(['path_missing', 'high_risk_gate'])
+const DOMAIN_WARNINGS = new Set(['path_missing', 'scope_overlap', 'high_risk_gate'])
 
 /** Suffix for a domain issue that names exactly one task. */
 const DOMAIN_PATH_SUFFIX = new Map([
@@ -181,7 +187,7 @@ function checkSchemaVersion(snapshot, issues) {
       'error',
       'schema_version',
       '$.schemaVersion',
-      `expected ${SCHEMA_VERSION}, got ${JSON.stringify(snapshot.schemaVersion)}`,
+      `expected ${SCHEMA_VERSION}, got ${describeValue(snapshot.schemaVersion)}`,
     )
   }
 }
@@ -196,9 +202,59 @@ function checkTopLevelShape(snapshot, issues) {
   return true
 }
 
+function isPositiveInteger(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function checkPositiveIntegerValue(value, path, issues) {
+  if (isPositiveInteger(value)) return
+  pushIssue(issues, 'error', 'invalid_value', path, 'expected a positive integer')
+}
+
+function checkTimestampField(object, path, field, issues) {
+  if (!Object.hasOwn(object, field)) return
+  const value = object[field]
+  if (isUtcTimestamp(value)) return
+  pushIssue(
+    issues,
+    'error',
+    'invalid_value',
+    `${path}.${field}`,
+    `expected UTC timestamp YYYY-MM-DDTHH:mm:ss(.sss)?Z, got ${describeValue(value)}`,
+  )
+}
+
+function checkSourceKind(source, issues) {
+  if (!Object.hasOwn(source, 'kind')) return
+  if (source.kind === 'itsaplan') return
+  pushIssue(
+    issues,
+    'error',
+    'invalid_value',
+    '$.source.kind',
+    `expected "itsaplan", got ${describeValue(source.kind)}`,
+  )
+}
+
+function checkSourceProject(source, issues) {
+  if (!Object.hasOwn(source, 'project')) return
+  checkString(source.project, '$.source.project', issues, { nonEmpty: true })
+}
+
+function checkSourceIntegers(source, issues) {
+  for (const field of SOURCE_INTEGER_FIELDS) {
+    if (Object.hasOwn(source, field)) {
+      checkPositiveIntegerValue(source[field], `$.source.${field}`, issues)
+    }
+  }
+}
+
 function checkSource(source, issues) {
   if (!checkObjectShape(source, '$.source', SOURCE_FIELDS, issues)) return
-  checkPresentStrings(source, '$.source', SOURCE_FIELDS, issues)
+  checkSourceKind(source, issues)
+  checkSourceProject(source, issues)
+  checkSourceIntegers(source, issues)
+  checkTimestampField(source, '$.source', 'exportedAt', issues)
 }
 
 function checkApprovalDecision(approval, path, issues) {
@@ -217,35 +273,34 @@ function checkApproval(approval, path, issues) {
   if (approval === null) return
   if (!checkObjectShape(approval, path, APPROVAL_FIELDS, issues)) return
   checkApprovalDecision(approval, path, issues)
-  checkPresentStrings(approval, path, ['by', 'at'], issues)
+  checkPresentStrings(approval, path, ['by'], issues)
+  checkTimestampField(approval, path, 'at', issues)
   checkPresentStrings(approval, path, ['note'], issues, { nonEmpty: false })
+}
+
+function checkHeadSha(finish, path, issues) {
+  if (!Object.hasOwn(finish, 'headSha')) return
+  const value = finish.headSha
+  if (typeof value !== 'string') {
+    pushIssue(issues, 'error', 'invalid_type', `${path}.headSha`, 'expected a string')
+    return
+  }
+  if (isLowerHexSha(value)) return
+  pushIssue(
+    issues,
+    'error',
+    'invalid_value',
+    `${path}.headSha`,
+    `expected a 40-character lowercase hex sha, got ${describeValue(value)}`,
+  )
 }
 
 function checkFinish(finish, path, issues) {
   if (finish === null) return
   if (!checkObjectShape(finish, path, FINISH_FIELDS, issues)) return
-  checkPresentStrings(finish, path, FINISH_FIELDS, issues)
-}
-
-function isNonEmptyString(value) {
-  return typeof value === 'string' && value.trim() !== ''
-}
-
-function scopePathProblem(entry) {
-  if (!isNonEmptyString(entry)) return 'expected a non-empty path string'
-  if (!/[*?[\]]/.test(entry)) return null
-  if (/^[^*?[\]]+\/\*\*$/.test(entry)) return null
-  return `unsupported scope glob: ${entry}`
-}
-
-/**
- * Validate and normalize one scope entry: exact paths and directories pass
- * through, `directory/**` becomes `directory/`, every other glob is rejected.
- */
-export function convertScopePath(entry) {
-  const problem = scopePathProblem(entry)
-  if (problem !== null) throw new Error(problem)
-  return entry.endsWith('/**') ? entry.slice(0, -2) : entry
+  checkTimestampField(finish, path, 'at', issues)
+  checkPresentStrings(finish, path, ['by'], issues)
+  checkHeadSha(finish, path, issues)
 }
 
 function checkScopeValue(entry, path, issues) {
@@ -291,15 +346,11 @@ function checkResources(resources, path, issues) {
   resources.forEach((value, index) => checkResourceValue(value, `${path}[${index}]`, seen, issues))
 }
 
-function taskStringNonEmpty(field) {
-  return field === 'key' || field === 'dimension'
-}
-
 function checkTaskStrings(task, path, issues) {
   for (const field of TASK_STRING_FIELDS) {
-    if (!Object.hasOwn(task, field)) continue
-    const nonEmpty = taskStringNonEmpty(field)
-    checkString(task[field], `${path}.${field}`, issues, { nonEmpty })
+    if (Object.hasOwn(task, field)) {
+      checkString(task[field], `${path}.${field}`, issues, { nonEmpty: true })
+    }
   }
 }
 
@@ -309,11 +360,24 @@ function checkTaskListField(field, value, path, issues) {
 }
 
 function checkTaskLists(task, path, issues) {
-  const fields = [...TASK_STRING_LIST_FIELDS, ...TASK_SCOPE_LIST_FIELDS]
-  for (const field of fields) {
+  for (const field of TASK_LIST_FIELDS) {
     if (Object.hasOwn(task, field)) {
       checkTaskListField(field, task[field], `${path}.${field}`, issues)
     }
+  }
+}
+
+function checkAcceptance(task, path, issues) {
+  if (!Object.hasOwn(task, 'acceptance')) return
+  const value = task.acceptance
+  if (Array.isArray(value) && value.length === 0) {
+    pushIssue(
+      issues,
+      'error',
+      'invalid_value',
+      `${path}.acceptance`,
+      'expected at least one acceptance criterion',
+    )
   }
 }
 
@@ -338,6 +402,7 @@ function checkTaskOptionalFields(task, path, issues) {
 function checkTaskFields(task, path, issues) {
   checkTaskStrings(task, path, issues)
   checkTaskLists(task, path, issues)
+  checkAcceptance(task, path, issues)
   checkSensitivity(task, path, issues)
   checkTaskOptionalFields(task, path, issues)
 }
@@ -345,7 +410,13 @@ function checkTaskFields(task, path, issues) {
 function checkTaskKey(task, path, issues, seen) {
   if (typeof task.key !== 'string' || task.key === '') return
   if (seen.has(task.key)) {
-    pushIssue(issues, 'error', 'duplicate_key', `${path}.key`, `duplicate task key: ${task.key}`)
+    pushIssue(
+      issues,
+      'error',
+      'duplicate_key',
+      `${path}.key`,
+      `duplicate task key: ${boundedQuote(task.key)}`,
+    )
   }
   seen.add(task.key)
 }
@@ -392,29 +463,46 @@ function checkStructure(snapshot, issues) {
   checkChecksumField(snapshot, issues)
 }
 
+function featureIdOf(task) {
+  return `feature:${task.key}`
+}
+
+function draftTask(task) {
+  const featureId = featureIdOf(task)
+  return {
+    taskId: task.key,
+    featureId,
+    title: task.title,
+    dependsOn: task.dependsOn,
+    contract: {
+      objective: task.brief,
+      acceptance: task.acceptance,
+      inScope: task.scope.map(convertScopePath),
+      outOfScope: task.outOfScope.map(convertScopePath),
+      inputs: [],
+      outputs: [],
+      estimate: { size: 'S', tokens: 0 },
+      risk: task.sensitivity,
+      affinity: { featureId, topicId: null },
+      reviewPolicy: 'none',
+    },
+  }
+}
+
+function draftFeature(task) {
+  return {
+    featureId: featureIdOf(task),
+    title: task.title,
+    dependsOn: [],
+    ownedScope: [],
+  }
+}
+
 function snapshotToPlanDraft(snapshot) {
-  const featureId = snapshot.key
   return {
     goal: snapshot.goal,
-    features: [{ featureId, title: snapshot.title, dependsOn: [], ownedScope: [] }],
-    tasks: snapshot.tasks.map((task) => ({
-      taskId: task.key,
-      featureId,
-      title: task.title,
-      dependsOn: task.dependsOn,
-      contract: {
-        objective: task.brief,
-        acceptance: task.acceptance,
-        inScope: task.scope.map(convertScopePath),
-        outOfScope: task.outOfScope.map(convertScopePath),
-        inputs: [],
-        outputs: [],
-        estimate: { size: 'S', tokens: 0 },
-        risk: task.sensitivity,
-        affinity: { featureId, topicId: null },
-        reviewPolicy: 'none',
-      },
-    })),
+    features: snapshot.tasks.map(draftFeature),
+    tasks: snapshot.tasks.map(draftTask),
   }
 }
 
@@ -465,11 +553,47 @@ function domainIssues(snapshot, options) {
   return adapted
 }
 
+function checkExpectedKey(snapshot, options, issues) {
+  if (typeof options.expectedKey !== 'string') return
+  if (snapshot.key === options.expectedKey) return
+  pushIssue(
+    issues,
+    'error',
+    'key_mismatch',
+    '$.key',
+    `expected key ${boundedQuote(options.expectedKey)}, got ${boundedQuote(snapshot.key)}`,
+  )
+}
+
+function checkSnapshotChecksum(snapshot, issues) {
+  const expected = snapshotChecksum(snapshot)
+  if (snapshot.checksum === expected) return
+  pushIssue(
+    issues,
+    'error',
+    'checksum_mismatch',
+    '$.checksum',
+    `expected ${expected}, got ${boundedQuote(snapshot.checksum)}`,
+  )
+}
+
+function validateDecodedSnapshot(snapshot, options, issues) {
+  checkSchemaVersion(snapshot, issues)
+  checkStructure(snapshot, issues)
+  if (issues.length > 0) return
+  checkExpectedKey(snapshot, options, issues)
+  if (issues.length > 0) return
+  checkSnapshotChecksum(snapshot, issues)
+  if (issues.length > 0) return
+  issues.push(...domainIssues(snapshot, options))
+}
+
 /**
  * Validate one parsed snapshot document.
  *
  * @param {unknown} snapshot Parsed JSON value.
- * @param {{ pathExists?: (path: string) => boolean }} [options] Repository path probe.
+ * @param {{ pathExists?: (path: string) => boolean, expectedKey?: string }} [options]
+ *   Repository path probe and expected key from a `.plan/<KEY>.lock.json` filename.
  * @returns {{ ok: boolean, issues: Array<{ severity: string, code: string, path: string, message: string }> }}
  *   `ok` is true when no error-severity issue exists; warnings keep it true.
  */
@@ -479,20 +603,6 @@ export function validateSnapshot(snapshot, options = {}) {
     pushIssue(issues, 'error', 'invalid_type', '$', 'expected an object')
     return { ok: false, issues }
   }
-  checkSchemaVersion(snapshot, issues)
-  checkStructure(snapshot, issues)
-  if (issues.length > 0) return { ok: false, issues }
-  const expected = snapshotChecksum(snapshot)
-  if (snapshot.checksum !== expected) {
-    pushIssue(
-      issues,
-      'error',
-      'checksum_mismatch',
-      '$.checksum',
-      `expected ${expected}, got ${snapshot.checksum}`,
-    )
-    return { ok: false, issues }
-  }
-  issues.push(...domainIssues(snapshot, options))
+  validateDecodedSnapshot(snapshot, options, issues)
   return { ok: !issues.some((issue) => issue.severity === 'error'), issues }
 }
