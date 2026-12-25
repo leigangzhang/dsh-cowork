@@ -154,7 +154,7 @@ export function defaultMaxGates() {
  *   `dsh --version`, and the live model environment.
  * @param {(line: string) => void} [options.log] Progress sink.
  * @param {(line: string) => void} [options.errorLog] Error sink for persistence failures.
- * @param {() => void} [options.onReady] Called once after signal handlers are installed and any lock waiter has spawned.
+ * @param {() => void} [options.onReady] Test-only readiness hook: called once after signal handlers are installed and the lock waiter has spawned or failed to spawn. The production CLI does not pass it.
  * @returns {Promise<{ledger: object|null, ledgerPath: string|null, exitCode: number, aborted?: boolean}>} Ledger and verdict.
  */
 export async function runGates(options) {

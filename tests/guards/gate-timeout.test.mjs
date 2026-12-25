@@ -809,6 +809,70 @@ test('SIGTERM while waiting for the machine lock cancels the waiter and exits pr
   }
 })
 
+function lockSpawnFailureRunnerSource(runnerUrl) {
+  return `
+import { runGates } from ${JSON.stringify(runnerUrl)}
+process.execPath = '/nonexistent/node-for-lock-spawn'
+const gate = {
+  id: 'locked', label: 'locked', command: 'node', args: ['-e', ''],
+  env: {}, needs: [], after: [], resource: 'host', exclusive: false, reach: [], inputs: [], reuse: 'never',
+  requiresBuild: false, shards: 0, allowFailure: false, testGate: false, retries: 0, retryReason: null,
+  releaseLane: null, base: 'none', cleanupBudgetMs: 15_000, summary: 'gate', prepare: null, hostRole: null, timeoutMs: null,
+}
+const graph = { gates: [gate], modes: { quick: ['locked'] }, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
+const env = { ...process.env, DSH_HEAVY_LOCK: process.env.LOCK_PATH }
+delete env.DSH_HEAVY_LOCK_HELD
+delete env.GITHUB_STEP_SUMMARY
+const result = await runGates({
+  graph,
+  mode: 'quick',
+  cwd: process.env.REPO,
+  base: 'HEAD',
+  ledgerDir: process.env.LEDGER_DIR,
+  lockWaitSeconds: 2,
+  env,
+  log: (line) => console.error(line),
+  onReady: () => {
+    if (typeof process.send === 'function') process.send('gates-ready')
+  },
+})
+process.exitCode = result.exitCode
+`
+}
+
+test('a lock waiter that cannot spawn reports ready, exits failed, and writes a failed ledger', { timeout: 10_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-spawn-error-'))
+  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
+  const childScript = join(dir, 'lock-spawn-error-runner.mjs')
+  await writeFile(childScript, lockSpawnFailureRunnerSource(runnerUrl), 'utf8')
+  const ledgerDir = join(dir, 'ledgers')
+  let runner
+  try {
+    runner = spawn(process.execPath, [childScript], {
+      cwd: repo,
+      env: cleanEnv({ REPO: repo, LOCK_PATH: join(dir, 'heavy.lock'), LEDGER_DIR: ledgerDir }),
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      detached: true,
+    })
+    let stderr = ''
+    runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
+    await waitForGatesReady(runner)
+    const runnerExit = await waitChildClose(runner, 5_000)
+    assert.equal(runnerExit.code, 1, `expected runner exit 1, got code=${String(runnerExit.code)} signal=${String(runnerExit.signal)}; stderr=${stderr}`)
+    const ledgerNames = existsSync(ledgerDir) ? readdirSync(ledgerDir).filter((name) => name.endsWith('.json')) : []
+    assert.equal(ledgerNames.length, 1, `runner did not write a failed ledger: ${ledgerNames.join(', ')}`)
+    const ledger = JSON.parse(readFileSync(join(ledgerDir, ledgerNames[0]), 'utf8'))
+    assert.equal(ledger.summary.verdict, 'failed')
+    assert.match(ledger.abortReason ?? '', /cannot make progress|ENOENT|spawn/u)
+    const locked = ledger.gates.find((entry) => entry.id === 'locked')
+    assert.equal(locked.state, 'skipped')
+    assert.match(locked.skipReason, /abort:/u)
+  } finally {
+    killSpawned(runner)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('a runner that only registers SIGINT never reports gates-ready', { timeout: 10_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-missing-sigterm-'))
   const lockPath = join(dir, 'heavy.lock')

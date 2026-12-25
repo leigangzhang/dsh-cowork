@@ -101,12 +101,15 @@ export function requestLock(ctx) {
   ctx.lock.abort = controller
   let resolveWaiterSpawn
   ctx.lock.waiterSpawn = new Promise((resolveSpawn) => { resolveWaiterSpawn = resolveSpawn })
+  // Settle the readiness handshake on both spawn and acquisition failure so a
+  // spawn error or early exit cannot leave the scheduler waiting forever.
+  const settleWaiterSpawn = () => resolveWaiterSpawn()
   ctx.lock.acquiring = acquireMachineLock({
     cwd: ctx.cwd,
     env: ctx.env,
     waitSeconds: ctx.lockWaitSeconds,
     signal: controller.signal,
-    onSpawn: () => resolveWaiterSpawn(),
+    onSpawn: settleWaiterSpawn,
   }).then(
     (held) => {
       ctx.lock.held = true
@@ -114,12 +117,14 @@ export function requestLock(ctx) {
       ctx.lock.queueMs += held.queueMs
       ctx.lock.acquiring = null
       ctx.lock.abort = null
+      settleWaiterSpawn()
       ctx.log(`LOCK acquired after ${String(held.queueMs)}ms`)
     },
     (error) => {
       ctx.lock.error = error.message
       ctx.lock.acquiring = null
       ctx.lock.abort = null
+      settleWaiterSpawn()
     },
   ).then(() => undefined)
 }

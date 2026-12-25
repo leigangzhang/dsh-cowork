@@ -80,7 +80,9 @@ export async function runGateLoop(ctx) {
 
 /**
  * Report readiness once both signal handlers are installed and any lock waiter
- * spawned by the first scheduling pass exists. No callback means no output.
+ * spawned by the first scheduling pass exists or has failed to spawn. The hook
+ * is test-only; the production CLI does not pass `onReady`. No callback means
+ * no output.
  *
  * @param {object} ctx Scheduler context.
  * @returns {Promise<void>}
