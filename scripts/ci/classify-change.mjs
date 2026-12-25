@@ -19,7 +19,8 @@
  * The same command decides whether the heavy job is required and whether it
  * should run: docs-only always skips it; core-only skips it unless the PR carries
  * the `heavy` label; a run happens only for same-repository PRs when the label is
- * present or `HEAVY_AUTO` is not false on an `agent/**` head branch.
+ * present or `HEAVY_AUTO` is not false on an `agent/**`, `task/**`, or `plan/**`
+ * head branch.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -29,6 +30,9 @@ import { parseArgs } from 'node:util'
 import { renderJobSummary, shortSha, writeJobSummary } from '../lib/job-summary.mjs'
 
 const PREVIEW_PATH_LIMIT = 10
+
+/** Head branch prefixes whose same-repository PRs run heavy automatically. */
+const HEAVY_AUTO_HEAD_PREFIXES = Object.freeze(['agent/', 'task/', 'plan/'])
 
 /**
  * Return whether one repository-relative path belongs to the docs-only lane.
@@ -132,15 +136,25 @@ function heavyRunBlockReason(input, heavy) {
 function autoBranchBlockReason(input, heavyLabel) {
   if (heavyLabel) return null
   if (!autoEnabled(input.heavyAuto)) return 'HEAVY_AUTO=false'
-  if (!String(input.headRef ?? '').startsWith('agent/')) return 'head branch is not agent/**'
+  if (autoHeavyPrefix(input.headRef) === null) {
+    const prefixes = HEAVY_AUTO_HEAD_PREFIXES.map((prefix) => `${prefix}**`).join(', ')
+    return `head branch is not one of ${prefixes}`
+  }
   return null
+}
+
+/** The automatic-heavy head prefix matched by a branch name, or null. */
+function autoHeavyPrefix(headRef) {
+  const branch = String(headRef ?? '')
+  return HEAVY_AUTO_HEAD_PREFIXES.find((prefix) => branch.startsWith(prefix)) ?? null
 }
 
 function heavyRunDetail(input, heavy, heavyLabel) {
   const blocked = heavyRunBlockReason(input, heavy) ?? autoBranchBlockReason(input, heavyLabel)
   if (blocked !== null) return { heavyRun: false, reason: blocked }
   if (heavyLabel) return { heavyRun: true, reason: 'heavy label present' }
-  return { heavyRun: true, reason: `same repo, agent/** branch, ${autoLabel(input.heavyAuto)}` }
+  const prefix = autoHeavyPrefix(input.headRef)
+  return { heavyRun: true, reason: `same repo, ${prefix}** branch, ${autoLabel(input.heavyAuto)}` }
 }
 
 /**
@@ -149,8 +163,8 @@ function heavyRunDetail(input, heavy, heavyLabel) {
  * `eventName` is the GitHub event name. Only `pull_request` can require a heavy
  * run; a `push` (base recheck) always skips it. `heavy` is `required` or `skip`;
  * `heavy_run` is true only for a same-repository PR that still requires heavy
- * and either carries the `heavy` label or is an `agent/**` branch with
- * automation enabled.
+ * and either carries the `heavy` label or is an `agent/**`, `task/**`, or
+ * `plan/**` branch with automation enabled.
  *
  * @param {{ eventName?: string, docsOnly?: boolean, coreOnly?: boolean,
  *   headRef?: string, sameRepo?: boolean | string, heavyAuto?: boolean | string,

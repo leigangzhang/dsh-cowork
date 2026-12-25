@@ -162,7 +162,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 ### 跳过规则与 base 前进
 
 - 除依赖 job 失败导致的跳过外，`scope` 是唯一决定 skipped 的地方：docs-only（只改 `docs/**` 和 `README.md`）跳过 `unit` 与 `heavy`；core-only（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`。`heavy` 的 `needs` 含 `static`、`unit`，它们失败时 GitHub 会自动跳过 `heavy`；这不是 `scope` 放宽，`pr-gate` 仍因 `static`/`unit` 失败而失败。
-- `heavy_run=true` 只有同仓库 PR 且满足下列之一：带 `heavy` label，或 head 分支以 `agent/` 开头且仓库变量 `HEAVY_AUTO` 不为 `false`。fork 的 `heavy_run` 恒为 `false`，非 docs-only 时 `pr-gate` 失败并提示改为同仓库分支；信任边界见 [heavy-run.md#3-触发条件与信任边界](heavy-run.md#3-触发条件与信任边界)。
+- `heavy_run=true` 只有同仓库 PR 且满足下列之一：带 `heavy` label，或 head 分支以 `agent/`、`task/` 或 `plan/` 开头且仓库变量 `HEAVY_AUTO` 不为 `false`。fork 的 `heavy_run` 恒为 `false`，非 docs-only 时 `pr-gate` 失败并提示改为同仓库分支；信任边界见 [heavy-run.md#3-触发条件与信任边界](heavy-run.md#3-触发条件与信任边界)。
 - 不因 `main` 前进更新 PR 分支。`push: main` 的 `base-recheck` 摘挂 `recheck` 标签触发新合并提交上的完整重跑；`GITHUB_TOKEN` 打的标签不会触发 workflow，所以使用 PAT；解决冲突会改变 head，需要重新审查。
 
 ### Job summaries

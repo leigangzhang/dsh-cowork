@@ -84,6 +84,8 @@ test('scope decides heavy and heavy_run from the event, branch, repository, labe
   }
   const decide = (overrides) => decideHeavy({ ...base, ...overrides })
   assert.deepEqual(decide({}), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ headRef: 'task/feature' }), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ headRef: 'plan/feature' }), { heavy: 'required', heavyRun: true })
   assert.deepEqual(decide({ heavyAuto: 'false' }), { heavy: 'required', heavyRun: false })
   assert.deepEqual(decide({ headRef: 'main' }), { heavy: 'required', heavyRun: false })
   assert.deepEqual(decide({ sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
@@ -92,6 +94,31 @@ test('scope decides heavy and heavy_run from the event, branch, repository, labe
   assert.deepEqual(decide({ coreOnly: true, heavyLabel: 'true', sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
   assert.deepEqual(decide({ docsOnly: true, heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
   assert.deepEqual(decide({ eventName: 'push', heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
+})
+
+test('task and plan heads keep every automatic heavy counterexample blocked', () => {
+  const base = {
+    eventName: 'pull_request',
+    docsOnly: false,
+    coreOnly: false,
+    headRef: 'task/feature',
+    sameRepo: 'true',
+    heavyAuto: '',
+    heavyLabel: 'false',
+  }
+  const decide = (overrides) => decideHeavy({ ...base, ...overrides })
+  for (const headRef of ['task/feature', 'plan/feature']) {
+    assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: true })
+    assert.deepEqual(decide({ headRef, sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
+    assert.deepEqual(decide({ headRef, sameRepo: 'false', heavyLabel: 'true' }), { heavy: 'required', heavyRun: false })
+    assert.deepEqual(decide({ headRef, heavyAuto: 'false' }), { heavy: 'required', heavyRun: false })
+    assert.deepEqual(decide({ headRef, heavyAuto: 'false', heavyLabel: 'true' }), { heavy: 'required', heavyRun: true })
+    assert.deepEqual(decide({ headRef, coreOnly: true }), { heavy: 'skip', heavyRun: false })
+    assert.deepEqual(decide({ headRef, docsOnly: true, heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
+  }
+  for (const headRef of ['tasks/x', 'planning/x', 'feature/task/x', 'feature/plan/x']) {
+    assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: false })
+  }
 })
 
 test('scope decisions keep every skip counterexample blocked', () => {
@@ -110,7 +137,7 @@ test('scope decisions keep every skip counterexample blocked', () => {
   assert.equal(decideHeavy({ ...base, coreOnly: true }).heavyRun, false)
   // A fork PR must never set heavy_run, label or not.
   assert.equal(decideHeavy({ ...base, sameRepo: 'false', heavyLabel: 'true' }).heavyRun, false)
-  // Only an explicitly false HEAVY_AUTO disables the agent branch automation.
+  // Only an explicitly false HEAVY_AUTO disables the branch automation.
   assert.equal(decideHeavy({ ...base, heavyAuto: 'true' }).heavyRun, true)
   assert.equal(decideHeavy({ ...base, heavyAuto: 'false', heavyLabel: 'true' }).heavyRun, true)
 })
@@ -189,13 +216,17 @@ test('scope decisions include a reason for every branch', () => {
   }
   const cases = [
     [{}, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO=true'],
+    [{ headRef: 'task/feature' }, 'required', 'code paths changed', true, 'same repo, task/** branch, HEAVY_AUTO=true'],
+    [{ headRef: 'plan/feature' }, 'required', 'code paths changed', true, 'same repo, plan/** branch, HEAVY_AUTO=true'],
+    [{ headRef: 'plan/feature', heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, plan/** branch, HEAVY_AUTO unset'],
     [{ heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
     [{ heavyLabel: 'true', sameRepo: 'false' }, 'required', 'heavy label present', false, 'fork pull request'],
     [{ sameRepo: 'false' }, 'required', 'code paths changed', false, 'fork pull request'],
     [{ sameRepo: undefined }, 'required', 'code paths changed', false, 'not a pull request run (SAME_REPO unset)'],
     [{ heavyAuto: 'false' }, 'required', 'code paths changed', false, 'HEAVY_AUTO=false'],
     [{ heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO unset'],
-    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not agent/**'],
+    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
+    [{ headRef: 'tasks/x' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
     [{ docsOnly: true }, 'skip', 'docs-only change', false, 'heavy is not required'],
     [{ coreOnly: true }, 'skip', 'core-only change without heavy label', false, 'heavy is not required'],
     [{ coreOnly: true, heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
