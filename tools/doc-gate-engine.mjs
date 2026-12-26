@@ -34,7 +34,7 @@ export const SUPPORTED_KINDS = [
   'kind-manifest',
 ]
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024
+export const MAX_FILE_BYTES = 2 * 1024 * 1024
 const TRIGGER_PREFIX = /^Use (?:when|before|after|during)\b/
 const SKIP_DIRECTORIES = new Set([
   '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', 'node_modules',
@@ -254,8 +254,26 @@ export function checkForbiddenRegex(rootDir, check) {
   return violations
 }
 
+function addLocalLinkTarget(targets, rawTarget, fromRel) {
+  let target = rawTarget.trim()
+  if (target.startsWith('<')) {
+    const close = target.indexOf('>')
+    if (close > 0) target = target.slice(1, close)
+  } else {
+    target = target.split(/\s+/)[0]
+  }
+  const pathPart = target.split('#')[0].split('?')[0]
+  if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) return
+  let decoded = pathPart
+  try { decoded = decodeURIComponent(pathPart) } catch {}
+  targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
+}
+
 /**
  * Local link targets in Markdown text, resolved from the linking file.
+ *
+ * Reference-style definitions count as links only when the colon is followed by
+ * whitespace, so CSS attribute selectors such as `[attr]:has(...)` are not links.
  *
  * @param {string} text Markdown text.
  * @param {string} fromRel Repo-relative path of the file the links appear in.
@@ -263,16 +281,8 @@ export function checkForbiddenRegex(rootDir, check) {
  */
 export function localLinkTargets(text, fromRel) {
   const targets = []
-  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-    let target = match[1].trim()
-    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
-    else target = target.split(/\s+/)[0]
-    const pathPart = target.split('#')[0].split('?')[0]
-    if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
-    let decoded = pathPart
-    try { decoded = decodeURIComponent(pathPart) } catch {}
-    targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
-  }
+  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) addLocalLinkTarget(targets, match[1], fromRel)
+  for (const match of text.matchAll(/^ {0,3}\[[^\]]+\]:[ \t]+(.+)$/gm)) addLocalLinkTarget(targets, match[1], fromRel)
   return targets
 }
 
@@ -750,8 +760,12 @@ function linkPrefixProbeFailures() {
     'docs/%70lan/README.md',
     'docs/other/../plan/README.md',
   ]
-  const missed = targets.filter((target) => withFixtures(
-    { 'AGENTS.md': `# A\n\nSee [the plan](${target}).\n` },
+  const documents = targets.flatMap((target) => [
+    `# A\n\nSee [the plan](${target}).\n`,
+    `# A\n\nSee [the plan][p].\n\n[p]: ${target}\n`,
+  ])
+  const missed = documents.filter((text) => withFixtures(
+    { 'AGENTS.md': text },
     (dir) => checkForbiddenRegex(dir, check).length === 0,
   ))
   const clean = withFixtures(

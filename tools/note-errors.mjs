@@ -12,7 +12,7 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { iterPaths } from './doc-gate-engine.mjs'
+import { MAX_FILE_BYTES, iterPaths } from './doc-gate-engine.mjs'
 
 function sectionBodyLines(doc, heading) {
   const lines = doc.split('\n')
@@ -167,13 +167,17 @@ const NOTE_ARCHIVE_ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
 const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-.+\.md$/
 
 /**
- * Decode one Markdown note as valid UTF-8 text without NUL bytes.
+ * Decode one Markdown note as valid UTF-8 text without NUL bytes, within the
+ * document scanner's size limit so hygiene checks cannot skip it.
  *
  * @param {string} rel Repo-relative path of the note.
  * @param {Uint8Array} bytes File bytes.
  * @returns {{ text: string } | { error: string }} Decoded text or one structural error.
  */
 export function decodeNoteMarkdown(rel, bytes) {
+  if (bytes.length > MAX_FILE_BYTES) {
+    return { error: `structure: ${rel}: note Markdown exceeds the 2 MiB document scan limit (${MAX_FILE_BYTES} bytes)` }
+  }
   if (bytes.includes(0)) return { error: `structure: ${rel}: note Markdown must not contain NUL bytes` }
   try {
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }

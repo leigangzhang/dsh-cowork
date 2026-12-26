@@ -11,7 +11,7 @@ const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
 const { noteErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
-const { checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
+const { MAX_FILE_BYTES, checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
 const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
 const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
 const {
@@ -355,6 +355,26 @@ test('notes layout uses file paths so binary INDEX.md and unscannable archived M
   }
 })
 
+test('notes structure rejects archived Markdown larger than the document scan limit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-tree-oversize-'))
+  try {
+    const notes = join(dir, '.agents/notes/archived')
+    mkdirSync(join(notes, 'feature'), { recursive: true })
+    writeFileSync(join(notes, 'AGENTS.md'), '# Archived\n')
+    const header = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\n'
+    const large = `${header}${'a'.repeat(MAX_FILE_BYTES)}\n<<<<<<< HEAD\n`
+    assert.ok(Buffer.byteLength(large) > MAX_FILE_BYTES)
+    writeFileSync(join(notes, 'feature/2026-01-02-x.md'), large)
+    writeFileSync(join(notes, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(large)),
+    }))
+    assert.ok(noteTreeRootErrors(dir).some((error) => error.includes('exceeds') && error.includes('scan limit')))
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('exceeds') && error.includes('scan limit')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the four record-rule homes agree on facts versus decisions', () => {
   const rule = 'Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one.'
   for (const rel of ['AGENTS.md', '.agents/notes/README.md', '.agents/notes/implemented/AGENTS.md', '.agents/notes/implemented/TEMPLATE.md']) {
@@ -477,6 +497,8 @@ test('skills do not require four sections and reject frozen plan references', ()
       'See [plan](../../../docs/%70lan/README.md).',
       'See [plan](../../../docs/x/../plan/README.md).',
       'See [plan][plan-link].\n\n[plan-link]: ../../../docs/plan/README.md',
+      'See [plan][plan-link].\n\n[plan-link]: ../../../docs/%70lan/README.md',
+      'See [plan][plan-link].\n\n[plan-link]: <../../../docs/%70lan/README.md>',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)), `plan reference was accepted: ${body}`)
@@ -657,13 +679,13 @@ test('archive verification rejects a symlinked archive root before reading or wr
   try {
     mkdirSync(join(migrated, 'feature'), { recursive: true })
     writeFileSync(join(migrated, 'AGENTS.md'), '# Archived\n')
-    writeFileSync(join(migrated, 'manifest.json'), renderArchiveManifest({
-      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(note)),
-    }))
+    mkdirSync(join(migrated, 'manifest.json'))
     writeFileSync(join(migrated, 'feature/2026-01-02-x.md'), note)
     symlinkSync(migrated, join(dir, '.agents/notes/archived'))
     const result = verifyArchivedNotes(dir, {}, { write: true })
-    assert.ok(result.errors.some((error) => error.includes('symbolic link')))
+    assert.equal(result.errors.length, 1)
+    assert.ok(result.errors[0].includes('symbolic link'))
+    assert.equal(result.errors.some((error) => /EISDIR|manifest\.json/.test(error)), false)
     assert.equal(result.written, false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -729,6 +751,7 @@ test('archive verification strips inherited git repository variables and reports
     assert.equal(nestedResult.gitAvailable, false)
     assert.ok(nestedResult.errors.some((error) => error.includes('--write requires a git worktree')))
     assert.equal(nestedResult.written, false)
+    mkdirSync(join(dir, '.git'))
     const fakeBin = join(other, 'bin')
     mkdirSync(fakeBin)
     writeFileSync(join(fakeBin, 'git'), '#!/bin/sh\necho "fatal: repository corrupt" >&2\nexit 128\n', { mode: 0o755 })
@@ -742,6 +765,41 @@ test('archive verification strips inherited git repository variables and reports
     else process.env.PATH = oldPath
     rmSync(dir, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('archive verification treats missing .git as a snapshot and corrupt .git as a probe failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-git-metadata-'))
+  const bin = mkdtempSync(join(tmpdir(), 'archived-notes-no-git-'))
+  const archive = join(dir, '.agents/notes/archived')
+  const note = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\np\n'
+  const oldPath = process.env.PATH
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(archive, 'feature/2026-01-02-x.md'), note)
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(note)),
+    }))
+    process.env.PATH = bin
+    const snapshot = verifyArchivedNotes(dir, {}, {})
+    assert.deepEqual(snapshot.errors, [])
+    assert.equal(snapshot.gitAvailable, false)
+    const snapshotWrite = verifyArchivedNotes(dir, {}, { write: true })
+    assert.equal(snapshotWrite.errors.some((error) => error.includes('git probe failed') || error.includes('ENOENT')), false)
+    assert.ok(snapshotWrite.errors.some((error) => error.includes('--write requires a git worktree')))
+    process.env.PATH = oldPath
+    mkdirSync(join(dir, '.git'))
+    const corrupt = verifyArchivedNotes(dir, {}, {})
+    assert.ok(corrupt.errors.some((error) => error.includes('git probe failed')))
+    process.env.PATH = bin
+    const missingGit = verifyArchivedNotes(dir, {}, {})
+    assert.ok(missingGit.errors.some((error) => error.includes('git probe failed')))
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH
+    else process.env.PATH = oldPath
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
   }
 })
 

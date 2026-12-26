@@ -118,10 +118,7 @@ export function archiveBaseRef(env = process.env) {
 function runGit(rootDir, args) {
   const result = spawnSync('git', ['-C', rootDir, ...args], { encoding: 'utf8', env: gitEnvironment() })
   if (result.error !== undefined) return { ok: false, error: result.error.message }
-  if (result.status !== 0) {
-    const error = result.stderr.trim() || `git exited with status ${result.status}`
-    return { ok: false, error, missingRepository: /not a git repository/i.test(error) }
-  }
+  if (result.status !== 0) return { ok: false, error: result.stderr.trim() || `git exited with status ${result.status}` }
   return { ok: true, stdout: result.stdout }
 }
 
@@ -133,16 +130,32 @@ function canonicalPath(path) {
   }
 }
 
-function gitWorktreeState(rootDir) {
-  const inside = runGit(rootDir, ['rev-parse', '--is-inside-work-tree'])
-  if (!inside.ok) {
-    if (inside.missingRepository) return { available: false, errors: [] }
-    return { available: false, errors: [`archived-notes: git probe failed: ${inside.error}`] }
+function hasGitMetadata(rootDir) {
+  try {
+    lstatSync(resolve(rootDir, '.git'))
+    return true
+  } catch (error) {
+    return /** @type {{ code?: string }} */ (error).code !== 'ENOENT'
   }
-  if (inside.stdout.trim() !== 'true') return { available: false, errors: [] }
+}
+
+function gitProbeFailure(error) {
+  return { available: false, errors: [`archived-notes: git probe failed: ${error}`] }
+}
+
+function worktreeProbeError(inside) {
+  return inside.ok ? `unexpected worktree probe result ${JSON.stringify(inside.stdout.trim())}` : inside.error
+}
+
+function gitWorktreeState(rootDir) {
+  if (!hasGitMetadata(rootDir)) return { available: false, errors: [] }
+  const inside = runGit(rootDir, ['rev-parse', '--is-inside-work-tree'])
+  if (!inside.ok || inside.stdout.trim() !== 'true') return gitProbeFailure(worktreeProbeError(inside))
   const top = runGit(rootDir, ['rev-parse', '--show-toplevel'])
-  if (!top.ok) return { available: false, errors: [`archived-notes: git probe failed: ${top.error}`] }
-  if (canonicalPath(top.stdout.trim()) !== canonicalPath(rootDir)) return { available: false, errors: [] }
+  if (!top.ok) return gitProbeFailure(top.error)
+  if (canonicalPath(top.stdout.trim()) !== canonicalPath(rootDir)) {
+    return gitProbeFailure(`repository root ${top.stdout.trim()} does not match ${rootDir}`)
+  }
   return { available: true, errors: [] }
 }
 
@@ -190,23 +203,26 @@ function readArchiveEntry(rootDir, entry, archive) {
 /** Read archive files, artifact buffers, and layout entries for structure checks. */
 function readArchive(rootDir) {
   const archiveRoot = resolve(rootDir, ARCHIVE_REL)
-  const archive = { artifacts: new Map(), entries: [], errors: [] }
+  const archive = { artifacts: new Map(), entries: [], errors: [], invalid: false }
   let stats
   try {
     stats = lstatSync(archiveRoot)
   } catch (error) {
     if (/** @type {{ code?: string }} */ (error).code === 'ENOENT') {
       archive.errors.push(`${ARCHIVE_REL}/ is missing`)
+      archive.invalid = true
       return archive
     }
     throw error
   }
   if (stats.isSymbolicLink()) {
     archive.errors.push(`${ARCHIVE_REL}/ must be a real directory, not a symbolic link`)
+    archive.invalid = true
     return archive
   }
   if (!stats.isDirectory()) {
     archive.errors.push(`${ARCHIVE_REL}/ must be a directory`)
+    archive.invalid = true
     return archive
   }
   for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
@@ -228,6 +244,10 @@ function readBaselineManifest(rootDir, ref) {
 export function verifyArchivedNotes(rootDir, env = process.env, { write = false } = {}) {
   const errors = []
   const archive = readArchive(rootDir)
+  const manifestPath = resolve(rootDir, MANIFEST_REL)
+  if (archive.invalid) {
+    return { errors: archive.errors, added: [], artifacts: archive.artifacts, manifestPath, baselineRef: null, gitAvailable: false, written: false }
+  }
   errors.push(...archive.errors, ...noteTreeErrors(archive.entries), ...requiredFileErrors(rootDir))
   const manifest = readCurrentManifest(rootDir, write, errors)
   const git = gitWorktreeState(rootDir)
@@ -235,7 +255,6 @@ export function verifyArchivedNotes(rootDir, env = process.env, { write = false 
   errors.push(...baseline.errors)
   const extended = extendArchiveManifest(manifest, archive.artifacts)
   errors.push(...extended.errors, ...unsealedErrors(extended.added, write))
-  const manifestPath = resolve(rootDir, MANIFEST_REL)
   const written = write && errors.length === 0 ? writeManifestIfChanged(manifestPath, extended.files) : false
   return { errors, added: extended.added, artifacts: archive.artifacts, manifestPath, baselineRef: baseline.ref, gitAvailable: git.available, written }
 }

@@ -24,6 +24,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  MAX_FILE_BYTES,
   changedPaths,
   iterFiles,
   listChecks,
@@ -1543,6 +1544,10 @@ function noteErrorsSelfTestCases() {
       name: 'notes Markdown rejects NUL bytes and invalid UTF-8',
       fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0x61, 0, 0x62]))
         && 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0xff, 0xfe])),
+    },
+    {
+      name: 'notes Markdown rejects files beyond the document scan limit',
+      fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.alloc(MAX_FILE_BYTES + 1, 0x61)),
     },
     {
       name: 'notes tree rejects an unknown lifecycle folder',
