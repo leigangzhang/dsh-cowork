@@ -2,7 +2,7 @@
 
 The documentation rules for this repository. Every command named here runs.
 
-A **skill** is the one kind whose reader is a model: its `description` is a load condition (`Use when …`), not a summary, and its body carries the decision logic. A skill carries no validation logic: the host owns the loader, and `npm run check:repo-rules` proves the description reads as a trigger, never that it loaded. Load [write-docs](../.agents/skills/write-docs/SKILL.md), [prose-standard](../.agents/skills/prose-standard/SKILL.md), or [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) for writing procedures.
+A **skill** is the one kind whose reader is a model: its `description` is a load condition (`Use when …`), not a summary, and its body carries the decision logic. A skill carries no validation logic: the host owns the loader, and `npm run check:repo-rules` proves the description reads as a trigger, never that it loaded. Skills: [write-docs](../.agents/skills/write-docs/SKILL.md) structure/placement/publication; [prose-standard](../.agents/skills/prose-standard/SKILL.md) text content/removal; [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) traces.
 
 ## Document kinds
 

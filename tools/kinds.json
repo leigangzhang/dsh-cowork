@@ -125,7 +125,10 @@
         ".agents/skills/client-ui-write/references/*.md",
         ".agents/skills/client-ui-review/references/*.md",
         ".agents/skills/dispatcher-sessions/references/*.md",
-        ".agents/skills/prose-standard/references/examples.md"
+        ".agents/skills/prose-standard/references/examples.md",
+        ".agents/skills/trim-cot-leakage/references/recall-batteries.md",
+        ".agents/skills/trim-cot-leakage/references/examples.md",
+        ".agents/skills/write-docs/references/structure-and-style.md"
       ],
       "exclude": [
         "docs/subsystems/README.md",

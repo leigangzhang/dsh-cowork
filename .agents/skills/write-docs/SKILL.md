@@ -1,6 +1,6 @@
 ---
 name: write-docs
-description: Use when creating, restructuring, auditing, or reviewing a README, guide, generated reference, or Markdown document — including editing one alongside a code change — or deciding its structure, placement, kind, budget, or publication, or before claiming a documented command, default, or error behaves as written.
+description: Use when creating, restructuring, auditing, or reviewing a README, guide, generated reference, or Markdown document — including editing one alongside a code change — or deciding its structure, placement, kind, budget, or publication, or before claiming a documented command, default, or error behaves as written; ordinary comments belong to prose-standard, while comments asserting command, default, or error behavior belong here.
 ---
 
 # Write documentation
@@ -42,12 +42,34 @@ Substantial as both means two documents. Classification comes first, then the ki
 - Open with what the reader can **do** with it, not with what it is internally.
 - Current state only. History lives in commits and decision records: no "it used to be", no "this version changed it".
 - Do not narrate control flow, tests, or your own reasoning path.
+- Follow [the structure-and-style reference](references/structure-and-style.md) for page order, reader-depth progression, H2 lead-ins, folds, and controlled technical English.
 
 **6. Work through a budget in order.** Over budget: **relocate → condense → raise the number last**, and say why when you raise it. Budgets are counted by lines, words, or bytes.
 
 **7. Publication is an explicit decision.** A new page must be classified `public` or `internal` in [tools/publish.json](../../../tools/publish.json); a file that is neither is a silent omission and the gate goes red. The manifest is the switch, not the projection.
 
 **8. Walk the slop checklist before handing it over.** Duplicated rules, history out of bounds, status annotations, hand-copied catalogs, reasoning-trace leakage, paragraph walls, emphasis inflation, prose restating code ([The slop checklist](../../../docs/AGENTS.md#the-slop-checklist)); whatever can be pinned as a check, pin.
+
+## Corpus audit
+
+When auditing a corpus, read the owning contracts first: [docs/AGENTS.md](../../../docs/AGENTS.md), [.agents/notes/README.md](../../../.agents/notes/README.md), and the root `AGENTS.md`. Exclude `.agents/notes/archived/` from audits and edits.
+
+Make one structural pass over every human-facing document in scope, not Agent Notes: identify its subject and location, set the detail level and move deeper material to its owner with a link, classify tutorial or reference by purpose, order tutorial concepts by prerequisite, split substantial mixed forms, and assign the kind by its mechanical facts. Check links and placement; a move updates inbound links and [tools/publish.json](../../../tools/publish.json) in the same change.
+
+Scan for slop with the cheapest probes first: delegate session leakage to [trim-cot-leakage](../trim-cot-leakage/SKILL.md), grep distinctive phrases for duplicated rules, replace hand-copied catalogs and status inventories with their owning source, and remove migration plans or future-tense spec language from implemented Agent Notes. Measure outlier pages and sections; if cutting prose changes promised behavior, propose the behavior change first. Keep each load-bearing rule, preferably one to three lines plus a link to its rationale.
+
+## Quality criteria
+
+Review against these definitions; every section opens with a short orienting paragraph before subsections or exhaustive detail.
+
+- **Brief:** the common path carries only facts needed for its outcome; exhaustive truth sits one direct link away.
+- **Intuitive:** prerequisites precede dependents, the next action is obvious, and headings use searchable terms.
+- **Friendly:** readers recognize success, see risk before acting, recover from failure, and can go deeper.
+- **Accurate:** each durable claim has one owner and a proportionate verification path.
+- **Agent-readable:** stable headings, anchors, terms, ownership, and status support targeted retrieval.
+- **Newcomer-complete:** a professional engineer with no repository context can reconstruct the subject through three to five linked pages.
+
+No universal word limit applies to exhaustive references. Measure entry-path length, unrelated material scanned per lookup, largest section, heading count, and page size; split by an existing domain owner when retrieval cost is high.
 
 ## Verification
 
