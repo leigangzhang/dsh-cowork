@@ -65,6 +65,7 @@ const TASK_STRING_LIST_FIELDS = ['dependsOn', 'acceptance']
 const TASK_SCOPE_LIST_FIELDS = ['scope', 'outOfScope']
 const TASK_LIST_FIELDS = [...TASK_STRING_LIST_FIELDS, ...TASK_SCOPE_LIST_FIELDS]
 const APPROVAL_DECISIONS = new Set(['approved', 'rejected'])
+const DIMENSIONS = new Set(['behavior', 'structure', 'naming'])
 const SENSITIVITIES = new Set(['low', 'high'])
 const RESOURCES = new Set(['heavy', 'live', 'record', 'visual'])
 
@@ -450,6 +451,19 @@ function checkAcceptance(task, path, issues) {
   }
 }
 
+function checkDimensionValue(task, path, issues) {
+  if (!Object.hasOwn(task, 'dimension')) return
+  if (typeof task.dimension !== 'string' || task.dimension.trim() === '') return
+  if (DIMENSIONS.has(task.dimension)) return
+  pushIssue(
+    issues,
+    'error',
+    'invalid_value',
+    `${path}.dimension`,
+    `expected one of ${[...DIMENSIONS].join(', ')}`,
+  )
+}
+
 function checkSensitivity(task, path, issues) {
   if (!Object.hasOwn(task, 'sensitivity')) return
   if (SENSITIVITIES.has(task.sensitivity)) return
@@ -472,6 +486,7 @@ function checkTaskFields(task, path, issues, planKey) {
   checkTaskStrings(task, path, issues)
   checkTaskLists(task, path, issues)
   checkAcceptance(task, path, issues)
+  checkDimensionValue(task, path, issues)
   checkSensitivity(task, path, issues)
   checkTaskOptionalFields(task, path, issues, planKey)
 }

@@ -28,6 +28,7 @@ import {
 import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 import { boundedQuote } from './format.mjs'
 import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-gate.mjs'
+import { PLAN_COMMANDS } from './commands.mjs'
 
 const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
@@ -107,18 +108,24 @@ function collectIndexPositionals(rest, state) {
   return positionals
 }
 
-const COMMAND_PARSERS = new Map([
-  ['validate', parseValidateArgs],
-  ['show', parseShowArgs],
-  ['index', parseIndexArgs],
-  ['lease', parseLeaseArgs],
-  ['gate', parseGateArgs],
-  ['merge', (rest) => (rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest))],
-  ['reopen', (rest) => parseMergeArgs('reopen', rest)],
-  ['dispatch', (rest) => parseWorkflowArgs('dispatch', rest)],
-  ['done', (rest) => parseWorkflowArgs('done', rest)],
-  ['review', (rest) => parseWorkflowArgs('review', rest)],
+const COMMAND_PARSER_LIST = Object.freeze([
+  parseValidateArgs,
+  parseShowArgs,
+  parseIndexArgs,
+  parseLeaseArgs,
+  parseGateArgs,
+  (rest) => (rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest)),
+  (rest) => parseMergeArgs('reopen', rest),
+  (rest) => parseWorkflowArgs('dispatch', rest),
+  (rest) => parseWorkflowArgs('done', rest),
+  (rest) => parseWorkflowArgs('review', rest),
 ])
+if (COMMAND_PARSER_LIST.length !== PLAN_COMMANDS.length) {
+  throw new Error('PLAN_COMMANDS and the CLI parser list are out of sync')
+}
+// The command words live only in commands.mjs; this table pairs them by index.
+const COMMAND_PARSERS = new Map(PLAN_COMMANDS.map((command, index) => [command, COMMAND_PARSER_LIST[index]]))
+
 function parseCommand(argv) {
   const [command, ...rest] = argv
   const parser = COMMAND_PARSERS.get(command)

@@ -15,7 +15,6 @@ import {
   MISSING_SNAPSHOT_WARNING,
   REMAINING_RULES_WARNING,
   SYNC_WARNING,
-  TASK_REMAINING_RULES_WARNING,
   checkRepository,
   evaluatePlanCheck,
   isManagedChange,
@@ -409,7 +408,7 @@ test('real git: shallow clone with a merge commit passes when the snapshot valid
     assert.equal(report.base, git(['rev-parse', 'HEAD^1'], clone).stdout.trim())
     assert.equal(report.head, git(['rev-parse', 'HEAD'], clone).stdout.trim())
     assert.ok(report.changed.includes('tools/plan/touch.txt'))
-    assert.ok(report.warnings.some((entry) => entry.message.includes(TASK_REMAINING_RULES_WARNING)))
+    assert.equal(report.warnings.some((entry) => entry.code === 'not_implemented'), false)
     assert.equal(report.warnings.some((entry) => entry.message.includes(REMAINING_RULES_WARNING)), false)
     assert.equal(report.warnings.some((entry) => entry.rule === 7), false, 'an existing snapshot never gets the rule 7 warning')
   })
