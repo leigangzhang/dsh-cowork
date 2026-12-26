@@ -231,6 +231,27 @@ test('the unit checkout fetches full history for fallow hotspot analysis', () =>
   )
 })
 
+test('the static checkout fetches full history only for sync/ PR heads', () => {
+  const expected = "          fetch-depth: ${{ startsWith(github.event.pull_request.head.ref, 'sync/') && '0' || 2 }}"
+  function assertStaticCheckout(source) {
+    const staticJob = jobSection(source, 'static')
+    const checkout = stepBlock(staticJob, 'Checkout merge commit')
+    assert.ok(checkout.includes(`${expected}\n`), 'sync PRs need full history while other PRs keep fetch-depth 2')
+    assert.doesNotMatch(staticJob, /run:.*github\.event\.pull_request\.head\.ref/u, 'the branch name stays in the expression, not in a shell command')
+  }
+  assertStaticCheckout(workflow)
+  assert.throws(
+    () => assertStaticCheckout(workflow.replace(expected, "          fetch-depth: ${{ startsWith(github.event.pull_request.head.ref, 'sync/') && 0 || 2 }}")),
+    /full history|fetch-depth/u,
+    'numeric 0 is falsy in GitHub expressions and would always yield 2',
+  )
+  assert.throws(
+    () => assertStaticCheckout(workflow.replace(expected, '          fetch-depth: 2')),
+    /full history|fetch-depth/u,
+    'a shallow static checkout must turn the guard red',
+  )
+})
+
 test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
   function assertScripts(source) {
     const scope = jobSection(source, 'scope')

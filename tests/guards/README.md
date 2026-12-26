@@ -70,9 +70,10 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. New g
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [plan-check.test.mjs](plan-check.test.mjs) | Direction/snapshots/shell-safety/shallow-trees/pre-push-bases. |
-| [plan-check-task.test.mjs](plan-check-task.test.mjs) | Rules-11-16. |
-| [plan-check-refs.test.mjs](plan-check-refs.test.mjs) | Rules-17-21. |
+|[plan-check.test.mjs](plan-check.test.mjs)| Direction/snapshots/shell-safety/shallow-trees/pre-push-bases. |
+|[plan-check-task.test.mjs](plan-check-task.test.mjs)| Rules-11-16. |
+|[plan-check-refs.test.mjs](plan-check-refs.test.mjs)| Rules-17-21. |
+| [plan-check-integration.test.mjs](plan-check-integration.test.mjs) | Rules-22-27. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease/lifecycle/fencing/snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gate/merge/reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents/abandon/idempotency. |

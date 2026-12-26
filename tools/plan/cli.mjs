@@ -108,23 +108,66 @@ function collectIndexPositionals(rest, state) {
   return positionals
 }
 
-const COMMAND_PARSER_LIST = Object.freeze([
-  parseValidateArgs,
-  parseShowArgs,
-  parseIndexArgs,
-  parseLeaseArgs,
-  parseGateArgs,
-  (rest) => (rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest)),
-  (rest) => parseMergeArgs('reopen', rest),
-  (rest) => parseWorkflowArgs('dispatch', rest),
-  (rest) => parseWorkflowArgs('done', rest),
-  (rest) => parseWorkflowArgs('review', rest),
-])
-if (COMMAND_PARSER_LIST.length !== PLAN_COMMANDS.length) {
-  throw new Error('PLAN_COMMANDS and the CLI parser list are out of sync')
+// Parser function names are the command words; PLAN_COMMANDS stays the only
+// list of command names. Pair by name and fail at load time when they differ.
+function validate(rest) {
+  return parseValidateArgs(rest)
 }
-// The command words live only in commands.mjs; this table pairs them by index.
-const COMMAND_PARSERS = new Map(PLAN_COMMANDS.map((command, index) => [command, COMMAND_PARSER_LIST[index]]))
+
+function show(rest) {
+  return parseShowArgs(rest)
+}
+
+function index(rest) {
+  return parseIndexArgs(rest)
+}
+
+function lease(rest) {
+  return parseLeaseArgs(rest)
+}
+
+function gate(rest) {
+  return parseGateArgs(rest)
+}
+
+function merge(rest) {
+  return rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest)
+}
+
+function reopen(rest) {
+  return parseMergeArgs('reopen', rest)
+}
+
+function dispatch(rest) {
+  return parseWorkflowArgs('dispatch', rest)
+}
+
+function done(rest) {
+  return parseWorkflowArgs('done', rest)
+}
+
+function review(rest) {
+  return parseWorkflowArgs('review', rest)
+}
+
+const COMMAND_PARSER_FUNCTIONS = Object.freeze([
+  validate, show, index, lease, gate, merge, reopen, dispatch, done, review,
+])
+
+function buildCommandParsers() {
+  const byName = new Map(COMMAND_PARSER_FUNCTIONS.map((parser) => [parser.name, parser]))
+  if (byName.size !== COMMAND_PARSER_FUNCTIONS.length) {
+    throw new Error('PLAN_COMMANDS and CLI parsers have duplicate parser names')
+  }
+  const missing = PLAN_COMMANDS.filter((command) => !byName.has(command))
+  const extra = [...byName.keys()].filter((name) => !PLAN_COMMANDS.includes(name))
+  if (missing.length > 0 || extra.length > 0) {
+    throw new Error(`PLAN_COMMANDS and CLI parsers are out of sync; missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'}`)
+  }
+  return byName
+}
+
+const COMMAND_PARSERS = buildCommandParsers()
 
 function parseCommand(argv) {
   const [command, ...rest] = argv

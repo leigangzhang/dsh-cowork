@@ -19,8 +19,11 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { decodeSnapshotBytes } from './decode.mjs'
+import { evaluateIntegrationRules } from './check-integration.mjs'
 import { evaluateNamingEntries } from './check-naming.mjs'
 import { checkReferences, extractReferences } from './check-refs.mjs'
+import { evaluateSyncRules } from './check-sync.mjs'
+import { readSyncFacts } from './check-sync-git.mjs'
 import { boundedQuote, describeValue, memberPath, PLAN_KEY_PATTERN } from './format.mjs'
 import { convertScopePath, scopeMatchesPath } from './scope.mjs'
 import { canonicalJson, compareCodePoints, validateSnapshot } from './snapshot.mjs'
@@ -35,8 +38,8 @@ export const BASE_REF_ENV = 'PLAN_CHECK_BASE_REF'
 /** Rule 7 is a warning while this is true; tighten the gate by flipping it once. */
 export const ALLOW_MISSING_SNAPSHOT = true
 export const MISSING_SNAPSHOT_WARNING = '这个 Plan 还没有快照'
-export const SYNC_WARNING = '同步规则尚未实现'
-export const REMAINING_RULES_WARNING = '其余快照规则在后续 PR 实现'
+export const SYNC_WARNING = '同步 PR：已跳过 scope、Finish 和批准检查，请评审核对下面的手工改动'
+export const STALE_BASE_SNAPSHOT_WARNING = 'main 上已有这个 Plan 的旧快照，差异由评审核对'
 export const FIRST_SNAPSHOT_WARNING = '第一次引入快照，没有 base 可比对，内容和批准记录由评审核对'
 
 /**
@@ -601,9 +604,11 @@ function evaluateManagedRules(result, input) {
   result.direction = direction.direction
   if (direction.warning !== undefined) result.warnings.push({ rule: 5, message: direction.warning })
   const entries = entriesOf(input)
-  const badPath = planPathProblem(entries, direction.key)
-  if (badPath !== null) {
-    failRule(result, 10, `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${direction.key}.lock.json`)
+  if (direction.direction !== 'sync-to-plan') {
+    const badPath = planPathProblem(entries, direction.key)
+    if (badPath !== null) {
+      failRule(result, 10, `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${direction.key}.lock.json`)
+    }
   }
   const invalid = entries.filter((entry) => !entry.valid)
   if (invalid.length > 0) failRule(result, 21, formatRule21Message(invalid))
@@ -632,11 +637,18 @@ function evaluateBranchRules(input) {
 function applySnapshotRules(result, input, key) {
   const baseHas = input.baseSnapshotExists ?? false
   const headHas = input.headSnapshotExists ?? false
-  if (!baseHas && !headHas) return missingSnapshotOutcome(result, input, key)
-  if (baseHas && !headHas) {
-    return failRule(result, 8, `规则 8：base 有 .plan/${key}.lock.json 但 head 没有；不能删除快照，下一步：恢复该文件`)
+  if (!baseHas && !headHas) missingSnapshotOutcome(result, input, key)
+  else if (baseHas && !headHas) {
+    failRule(result, 8, `规则 8：base 有 .plan/${key}.lock.json 但 head 没有；不能删除快照，下一步：恢复该文件`)
   }
-  return validateHeadOutcome(result, input, key)
+  if (headHas && validateHeadSnapshot(result, input, key)) applyHeadRules(result, input, key)
+  if (result.direction === 'sync-to-plan') applySyncOutcome(result, input, key)
+  return result
+}
+
+function applyHeadRules(result, input, key) {
+  if (result.direction === 'task-to-plan') applyTaskRules(result, input, key)
+  else if (result.direction === 'plan-to-main') applyIntegrationOutcome(result, input, key)
 }
 
 function missingSnapshotOutcome(result, input, key) {
@@ -647,22 +659,47 @@ function missingSnapshotOutcome(result, input, key) {
   return failRule(result, 7, `规则 7：找不到 .plan/${key}.lock.json；下一步：补充这个 Plan 的快照`)
 }
 
-function validateHeadOutcome(result, input, key) {
+function validateHeadSnapshot(result, input, key) {
   const checked = snapshotErrors(key, input.headSnapshot ?? null, input.headDecodeIssues ?? [], input.pathExists ?? (() => false))
   result.warnings.push(...checked.warnings)
   result.errors.push(...checked.errors)
-  if (result.direction !== 'task-to-plan') {
-    result.warnings.push({ rule: 9, code: 'not_implemented', message: `规则 9：${REMAINING_RULES_WARNING}` })
-  }
   if (checked.errors.length > 0) {
     result.ok = false
     result.exitCode = EXIT_RULE
-    return result
+    return false
   }
-  if (result.direction === 'task-to-plan' && (input.headSnapshotExists ?? false)) {
-    return applyTaskRules(result, input, key)
+  return true
+}
+
+function applyIntegrationOutcome(result, input, key) {
+  if (input.baseSnapshotExists ?? false) {
+    result.warnings.push({ rule: 13, code: 'stale_base_snapshot', message: STALE_BASE_SNAPSHOT_WARNING })
   }
-  return result
+  const outcome = evaluateIntegrationRules({
+    snapshot: input.headSnapshot,
+    entries: entriesOf(input),
+    key,
+    packageJsonChanged: input.packageJsonVersionChanged ?? true,
+    refFacts: input.refFacts,
+  }, {
+    isHighSensitivityPath,
+    missingHighSensitivity: rule16MissingItems,
+  })
+  for (const error of outcome.errors) failRule(result, error.rule, error.message, error.code)
+  result.warnings.push(...outcome.warnings)
+  applyRule18(result, input)
+}
+
+function applySyncOutcome(result, input, key) {
+  const outcome = evaluateSyncRules(input.syncFacts, key)
+  if (outcome.usage) {
+    result.ok = false
+    result.exitCode = EXIT_USAGE
+    result.errors.push(...outcome.errors)
+    return
+  }
+  for (const error of outcome.errors) failRule(result, error.rule, error.message, error.code)
+  result.warnings.push(...outcome.warnings)
 }
 
 /**
@@ -1087,10 +1124,14 @@ export function checkRepository({
   if (!result.ok || result.managed !== true || result.key === null) return { baseSha, headSha, changed, result }
   attachSnapshots(rootPath, result.key, baseSha, headSha, input, result.direction)
   input.gitContext = { root: rootPath, baseSha, headSha }
-  if (result.direction === 'task-to-plan' && changedEntries.some((entry) => entry.valid && entry.text === 'package.json')) {
+  if (result.direction === 'sync-to-plan') {
+    input.syncFacts = readSyncFacts({ root: rootPath, key: result.key, baseSha, headSha })
+  }
+  if ((result.direction === 'task-to-plan' || result.direction === 'plan-to-main')
+    && changedEntries.some((entry) => entry.valid && entry.text === 'package.json')) {
     input.packageJsonVersionChanged = packageJsonChangeFromTrees(rootPath, baseSha, headSha)
   }
-  if (result.direction === 'task-to-plan' && input.headSnapshotExists) {
+  if ((result.direction === 'task-to-plan' || result.direction === 'plan-to-main') && input.headSnapshotExists) {
     attachReferenceFacts(rootPath, headSha, input)
   }
   return { baseSha, headSha, changed, result: applySnapshotRules(result, input, result.key) }
