@@ -302,41 +302,6 @@ function waitForExit(handle, timeoutMs = 15_000) {
   })
 }
 
-function waitForAbsentText(handle, text, waitMs = 300) {
-  const needle = `${text}\n`
-  return new Promise((resolveWait, rejectWait) => {
-    let timer
-    let settled = false
-    const cleanup = () => {
-      clearTimeout(timer)
-      handle.child.stdout.off('data', onData)
-      handle.child.off('exit', onExit)
-    }
-    const finish = (error) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      if (error === undefined) resolveWait()
-      else rejectWait(error)
-    }
-    const onData = () => {
-      if (handle.stdout.includes(needle)) finish(new Error(`unexpected "${text}" from child: ${handle.stdout}`))
-    }
-    const onExit = () => finish(new Error(`child exited while lock was held (${JSON.stringify(handle.exit)}): ${handle.stderr}`))
-    if (handle.stdout.includes(needle)) {
-      finish(new Error(`unexpected "${text}" from child: ${handle.stdout}`))
-      return
-    }
-    if (handle.exited) {
-      finish(new Error(`child exited while lock was held (${JSON.stringify(handle.exit)}): ${handle.stderr}`))
-      return
-    }
-    timer = setTimeout(() => finish(), waitMs)
-    handle.child.stdout.on('data', onData)
-    handle.child.on('exit', onExit)
-  })
-}
-
 async function cleanupChildren(handles) {
   for (const handle of handles) {
     if (!handle.exited) handle.child.kill('SIGKILL')
@@ -898,10 +863,21 @@ test('a second writer waits while the first holds the lock instead of failing', 
       let db
       try {
         db = openStore(process.env.DB_PATH)
+        // Announce the write-lock attempt from inside appendEvents so the parent
+        // releases the holder only after this second writer reaches BEGIN IMMEDIATE.
+        const originalTransaction = db.transaction.bind(db)
+        db.transaction = (fn) => {
+          const execute = originalTransaction(fn)
+          return {
+            immediate: () => {
+              writeSync(1, 'locking\\n')
+              return execute.immediate()
+            },
+          }
+        }
         writeSync(1, 'ready\\n')
         const buffer = Buffer.alloc(16)
         readSync(0, buffer, 0, buffer.length, null)
-        writeSync(1, 'attempting\\n')
         const result = appendEvents(db, ${JSON.stringify([
           event('plan.validated', { planId: 'P1', rev: 1, issues: [] }, 2),
         ])})
@@ -942,8 +918,9 @@ test('a second writer waits while the first holds the lock instead of failing', 
       handles.push(holder)
       await waitForText(holder, 'held')
       contender.child.stdin.write('go\n')
-      await waitForText(contender, 'attempting')
-      await waitForAbsentText(contender, 'done', 300)
+      await waitForText(contender, 'locking')
+      assert.equal(contender.exited, false)
+      assert.equal(contender.stdout.includes('done'), false)
       assert.equal(holder.exited, false)
       holder.child.stdin.write('release\n')
       await waitForText(holder, 'released')
