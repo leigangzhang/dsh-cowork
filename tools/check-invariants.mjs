@@ -49,6 +49,13 @@ import {
   styleGuardProblems,
 } from './check-ui-style.mjs'
 import { noteErrors, noteTreeErrors } from './note-errors.mjs'
+import {
+  archiveContentHash,
+  extendArchiveManifest,
+  parseArchiveManifest,
+  validateArchiveManifestExtension,
+  verifyArchivedNotes,
+} from './archived-notes.mjs'
 import { orchestrationLintProblems } from './orchestration-lint.mjs'
 import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
 import {
@@ -396,6 +403,7 @@ function projectRuleErrors(config) {
   errors.push(...skillDirectoryErrors())
   errors.push(...noteRecordErrors(config))
   errors.push(...noteTreeRuleErrors())
+  errors.push(...verifyArchivedNotes(root, process.env).errors)
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
     iterFiles(root, ['tools/*.mjs']),
@@ -1562,6 +1570,63 @@ function noteErrorsSelfTestCases() {
   ]
 }
 
+/** Negative controls for the frozen archive manifest and artifact seals. */
+function archivedNotesSelfTestCases() {
+  const oldHash = archiveContentHash(Buffer.from('old'))
+  const newHash = archiveContentHash(Buffer.from('new'))
+  return [
+    {
+      name: 'archived-notes: a missing sealed manifest entry is red',
+      fail: () => validateArchiveManifestExtension(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        { version: 1, files: {} },
+      ).some((error) => error.includes('sealed manifest entry is missing')),
+    },
+    {
+      name: 'archived-notes: a changed sealed manifest hash is red',
+      fail: () => validateArchiveManifestExtension(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        { version: 1, files: { 'feature/a.md': newHash } },
+      ).some((error) => error.includes('sealed manifest hash changed')),
+    },
+    {
+      name: 'archived-notes: a changed sealed artifact is red',
+      fail: () => extendArchiveManifest(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        new Map([['feature/a.md', Buffer.from('new')]]),
+      ).errors.some((error) => error.includes('sealed content hash changed')),
+    },
+    {
+      name: 'archived-notes: a missing sealed artifact is red',
+      fail: () => extendArchiveManifest(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        new Map(),
+      ).errors.some((error) => error.includes('sealed artifact is missing')),
+    },
+    {
+      name: 'archived-notes: a new artifact is appended without rewriting existing seals',
+      fail: () => {
+        const result = extendArchiveManifest(
+          { version: 1, files: { 'feature/a.md': oldHash } },
+          new Map([['feature/a.md', Buffer.from('old')], ['feature/b.md', Buffer.from('new')]]),
+        )
+        return result.errors.length === 0 && result.added.join(',') === 'feature/b.md' && result.files['feature/a.md'] === oldHash
+      },
+    },
+    {
+      name: 'archived-notes: manifest parsing rejects unknown fields',
+      fail: () => {
+        try {
+          parseArchiveManifest('{"version":1,"files":{},"extra":true}')
+        } catch {
+          return true
+        }
+        return false
+      },
+    },
+  ]
+}
+
 /** Negative controls for the export audit's dead/test-only/stale categories. */
 function exportAuditSelfTestCases() {
   return [
@@ -2063,6 +2128,7 @@ function projectSelfTest() {
     ...gatesDocSelfTestCases(),
     ...mutationSwitchSelfTestCases(),
     ...noteErrorsSelfTestCases(),
+    ...archivedNotesSelfTestCases(),
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),
     ...toolOwnershipSelfTestCases(),

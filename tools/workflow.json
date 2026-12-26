@@ -595,6 +595,9 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        ".agents/notes/archived/**"
+      ],
       "manifest": "tools/publish.json",
       "why": "Every document is deliberately public or internal; an unclassified file is a silent omission, and a public entry with no file behind it is a broken promise."
     },
@@ -603,6 +606,9 @@
       "kind": "link-target",
       "patterns": [
         "*.md"
+      ],
+      "exclude": [
+        ".agents/notes/archived/**"
       ],
       "why": "Every tracked Markdown file must not cite a missing local file; external URLs are not fetched, but every relative link is resolvable."
     },
@@ -646,6 +652,9 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        ".agents/notes/archived/**"
+      ],
       "regex": [
         "^\\s*(?:setTimeout|sleep|waitForTimeout)\\s*\\("
       ],
@@ -661,6 +670,9 @@
         ".agents/notes/*.md",
         ".agents/skills/*.md",
         "tools/*.md"
+      ],
+      "exclude": [
+        ".agents/notes/archived/**"
       ],
       "regex": [
         "散文"
@@ -733,6 +745,9 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        ".agents/notes/archived/**"
+      ],
       "manifest": "tools/kinds.json",
       "declaredIn": "tools/workflow.json",
       "why": "Each Markdown file gets exactly one declared kind, and every assignment that claims a fixed skeleton points at a declared required-sections check."
@@ -744,7 +759,8 @@
         "*.md"
       ],
       "exclude": [
-        "docs/KNOWN_ISSUES.md"
+        "docs/KNOWN_ISSUES.md",
+        ".agents/notes/archived/**"
       ],
       "maxBytes": 53248,
       "why": "Markdown files are read whole; the ceiling keeps one page readable. It moved from 51,200 to 53,248 bytes in V0.5 K7 because every closed known-issue row now carries a committed evidence link and deleting history to fit the old ceiling would defeat the record. The known-issue list has its own measured ceiling below: its rows accumulate evidence over time, so it is not held to a single-page limit."
@@ -763,6 +779,9 @@
       "kind": "forbidden-regex",
       "patterns": [
         "*.md"
+      ],
+      "exclude": [
+        ".agents/notes/archived/**"
       ],
       "regex": [
         "\\]\\([^)]*\\.dsh-cowork/"

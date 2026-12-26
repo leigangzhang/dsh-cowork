@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -10,6 +11,16 @@ const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
 const { noteErrors, noteTreeErrors } = await import('../../tools/note-errors.mjs')
+const { checkForbiddenRegex, checkLinkTarget } = await import('../../tools/doc-gate-engine.mjs')
+const {
+  archiveBaseRef,
+  archiveContentHash,
+  extendArchiveManifest,
+  parseArchiveManifest,
+  renderArchiveManifest,
+  validateArchiveManifestExtension,
+  verifyArchivedNotes,
+} = await import('../../tools/archived-notes.mjs')
 function patternMatches(pattern, rel) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
   return new RegExp(`^${escaped}$`).test(rel)
@@ -454,5 +465,149 @@ test('the test suite keeps one definition of its shared setup', () => {
   for (const name of ['tests/guards/dev-gate.test.mjs', 'tests/panel/api-contract.test.mjs', 'tests/tools/project.test.mjs', 'tests/guards/source-budget.test.mjs', ...apiRouteTests]) {
     assert.match(read(name), /public-surface\.mjs/, `${name} must use the shared public surface`)
   }
+})
+
+test('the archive manifest is append-only and detects tampered seals', () => {
+  const hashA = archiveContentHash(Buffer.from('a'))
+  const hashB = archiveContentHash(Buffer.from('b'))
+  const rendered = renderArchiveManifest({ 'feature/2026-01-01-a.md': hashA })
+  assert.deepEqual(parseArchiveManifest(rendered), { version: 1, files: { 'feature/2026-01-01-a.md': hashA } })
+  assert.throws(() => parseArchiveManifest('{"version":1,"files":{"a":"bad"}}'), /invalid content hash/)
+  assert.throws(() => parseArchiveManifest('{"version":1,"files":{},"extra":true}'), /exactly the fields/)
+  const baseline = { version: 1, files: { 'feature/a.md': hashA } }
+  assert.deepEqual(validateArchiveManifestExtension(baseline, { version: 1, files: { 'feature/a.md': hashA } }), [])
+  assert.ok(validateArchiveManifestExtension(baseline, { version: 1, files: {} })
+    .some((error) => error.includes('sealed manifest entry is missing')))
+  assert.ok(validateArchiveManifestExtension(baseline, { version: 1, files: { 'feature/a.md': hashB } })
+    .some((error) => error.includes('sealed manifest hash changed')))
+  assert.ok(extendArchiveManifest(baseline, new Map([['feature/a.md', Buffer.from('b')]])).errors
+    .some((error) => error.includes('sealed content hash changed')))
+  assert.ok(extendArchiveManifest(baseline, new Map()).errors
+    .some((error) => error.includes('sealed artifact is missing')))
+  const appended = extendArchiveManifest(
+    baseline,
+    new Map([['feature/a.md', Buffer.from('a')], ['feature/b.md', Buffer.from('b')]]),
+  )
+  assert.deepEqual(appended.errors, [])
+  assert.deepEqual(appended.added, ['feature/b.md'])
+  assert.equal(appended.files['feature/a.md'], hashA)
+})
+
+test('archive verification handles no-git fixtures and --write without a baseline', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-'))
+  const archive = join(dir, '.agents/notes/archived')
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({}))
+    const note = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\np\n'
+    const notePath = join(archive, 'feature/2026-01-02-x.md')
+    writeFileSync(notePath, note)
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('not sealed in manifest.json')))
+    const blocked = verifyArchivedNotes(dir, {}, { write: true })
+    assert.ok(blocked.errors.some((error) => error.includes('--write requires a git worktree')))
+    assert.deepEqual(parseArchiveManifest(readFileSync(join(archive, 'manifest.json'), 'utf8')).files, {})
+    writeFileSync(
+      join(archive, 'manifest.json'),
+      renderArchiveManifest({ 'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(note)) }),
+    )
+    assert.deepEqual(verifyArchivedNotes(dir, {}, {}).errors, [])
+    writeFileSync(notePath, `${note}\nchanged\n`)
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('sealed content hash changed')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('archive verification compares HEAD and preserves sealed entries on --write', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-git-'))
+  const archive = join(dir, '.agents/notes/archived')
+  const git = (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({}))
+    git(['init', '-q', '-b', 'main'])
+    git(['add', '.'])
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'init'])
+    const first = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\np\n'
+    const firstPath = join(archive, 'feature/2026-01-02-x.md')
+    writeFileSync(firstPath, first)
+    const sealed = verifyArchivedNotes(dir, {}, { write: true })
+    assert.deepEqual(sealed.errors, [])
+    assert.deepEqual(sealed.added, ['feature/2026-01-02-x.md'])
+    const firstHash = parseArchiveManifest(readFileSync(join(archive, 'manifest.json'), 'utf8')).files['feature/2026-01-02-x.md']
+    assert.equal(firstHash, archiveContentHash(Buffer.from(first)))
+    git(['add', '.'])
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'seal first'])
+    writeFileSync(firstPath, `${first}\nchanged\n`)
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('sealed content hash changed')))
+    writeFileSync(firstPath, first)
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({}))
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('sealed manifest entry is missing')))
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({ 'feature/2026-01-02-x.md': firstHash }))
+    const second = '# Decision: y\n\nStatus: implemented\nArchived: 2026-01-03\nDate: 2026-01-03\nClass: feature\n\n## Problem\n\np\n'
+    writeFileSync(join(archive, 'feature/2026-01-03-y.md'), second)
+    const appended = verifyArchivedNotes(dir, {}, { write: true })
+    assert.deepEqual(appended.errors, [])
+    assert.deepEqual(appended.added, ['feature/2026-01-03-y.md'])
+    const files = parseArchiveManifest(readFileSync(join(archive, 'manifest.json'), 'utf8')).files
+    assert.equal(files['feature/2026-01-02-x.md'], firstHash)
+    assert.equal(files['feature/2026-01-03-y.md'], archiveContentHash(Buffer.from(second)))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('archive baseline ref prefers explicit env, then GitHub pull_request HEAD^1, then HEAD', () => {
+  assert.equal(archiveBaseRef({}), 'HEAD')
+  assert.equal(archiveBaseRef({ GITHUB_EVENT_NAME: 'pull_request' }), 'HEAD^1')
+  assert.equal(archiveBaseRef({ GITHUB_EVENT_NAME: 'push' }), 'HEAD')
+  assert.equal(archiveBaseRef({ DSH_ARCHIVE_BASE_REF: 'origin/main', GITHUB_EVENT_NAME: 'pull_request' }), 'origin/main')
+})
+
+test('Markdown doc checks skip archived notes while hygiene checks keep scanning them', () => {
+  const workflow = JSON.parse(read('tools/workflow.json'))
+  const byId = new Map(workflow.checks.map((check) => [check.id, check]))
+  for (const id of ['publish-manifest', 'markdown-links', 'kind-manifest', 'markdown-size', 'no-ignored-evidence-links', 'no-time-based-test-sync', 'banned-spellings']) {
+    assert.ok((byId.get(id)?.exclude ?? []).includes('.agents/notes/archived/**'), `${id} must exclude the archive`)
+  }
+  for (const id of ['no-conflict-markers', 'no-secrets']) {
+    assert.equal((byId.get(id)?.exclude ?? []).includes('.agents/notes/archived/**'), false, `${id} must keep scanning the archive`)
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'archived-skip-'))
+  try {
+    const archivedDir = join(dir, '.agents/notes/archived/feature')
+    mkdirSync(archivedDir, { recursive: true })
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(join(dir, 'docs/target.md'), '# target\n')
+    writeFileSync(
+      join(dir, 'docs/active.md'),
+      '[ok](target.md) [history](../.agents/notes/archived/feature/2026-01-01-old.md)\n',
+    )
+    const archivedPath = join(archivedDir, '2026-01-01-old.md')
+    const fakeSecret = `${['sk', ''].join('-')}${'a'.repeat(24)}`
+    writeFileSync(archivedPath, `[broken](missing.md)\n散文\n<<<<<<< HEAD\n${fakeSecret}\n`)
+    assert.deepEqual(checkLinkTarget(dir, byId.get('markdown-links')), [])
+    assert.deepEqual(checkForbiddenRegex(dir, byId.get('banned-spellings')), [])
+    assert.ok(checkForbiddenRegex(dir, byId.get('no-conflict-markers')).some((error) => error.includes('archived')))
+    assert.ok(checkForbiddenRegex(dir, byId.get('no-secrets')).some((error) => error.includes('archived')))
+    rmSync(archivedPath)
+    assert.ok(checkLinkTarget(dir, byId.get('markdown-links')).some((error) => error.includes('does not exist')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('.rgignore hides archived notes from repository searches', () => {
+  assert.match(read('.rgignore'), /^\/\.agents\/notes\/archived\/$/m)
+  const version = spawnSync('rg', ['--version'], { encoding: 'utf8' })
+  if (version.error !== undefined || version.status !== 0) return
+  const hidden = spawnSync('rg', ['--files', '.agents/notes'], { cwd: root, encoding: 'utf8' })
+  assert.equal(hidden.status, 0)
+  assert.equal(hidden.stdout.includes('archived/'), false)
+  const explicit = spawnSync('rg', ['--files', '.agents/notes/archived'], { cwd: root, encoding: 'utf8' })
+  assert.equal(explicit.status, 0)
+  assert.ok(explicit.stdout.includes('AGENTS.md'))
 })
 

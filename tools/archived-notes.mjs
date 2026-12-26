@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+/**
+ * Verify and append-seal the frozen Agent Note archive.
+ *
+ * The manifest records SHA-256 hashes for every file under `.agents/notes/archived/`.
+ * Verification compares the current manifest with the current artifacts, and with a
+ * git baseline when a git worktree is available: an explicit
+ * `DSH_ARCHIVE_BASE_REF` wins, GitHub pull requests use `HEAD^1`, and other
+ * local runs use `HEAD`. `--write` appends hashes for newly archived files only.
+ * Without `.git`, verification checks the current manifest hashes and `--write`
+ * fails, because there is no committed baseline to compare against.
+ */
+
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { noteTreeErrors } from './note-errors.mjs'
+
+const ARCHIVE_REL = '.agents/notes/archived'
+const MANIFEST_REL = `${ARCHIVE_REL}/manifest.json`
+const ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
+const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/
+
+/** Hash one archived artifact independently of Git object format. */
+export function archiveContentHash(content) {
+  return `sha256:${createHash('sha256').update(content).digest('hex')}`
+}
+
+/** Parse the archive manifest and reject fields or hashes outside its closed schema. */
+export function parseArchiveManifest(content) {
+  const value = JSON.parse(content)
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('expected a JSON object')
+  const fields = Object.keys(value).sort()
+  if (fields.join(',') !== 'files,version') throw new Error('expected exactly the fields `version` and `files`')
+  if (value.version !== 1) throw new Error('unsupported manifest version (expected 1)')
+  if (typeof value.files !== 'object' || value.files === null || Array.isArray(value.files)) {
+    throw new Error('`files` must be an object')
+  }
+  const files = {}
+  for (const [path, hash] of Object.entries(value.files)) {
+    if (typeof hash !== 'string' || !HASH_PATTERN.test(hash)) throw new Error(`invalid content hash for ${path}`)
+    files[path] = hash
+  }
+  return { version: 1, files }
+}
+
+/** Render the archive manifest with deterministic path ordering. */
+export function renderArchiveManifest(files) {
+  return `${JSON.stringify({
+    version: 1,
+    files: Object.fromEntries(Object.entries(files).sort(([left], [right]) => left.localeCompare(right))),
+  }, null, 2)}\n`
+}
+
+/** Reject changes or removals of entries sealed by a prior manifest. */
+export function validateArchiveManifestExtension(baseline, current) {
+  const errors = []
+  for (const [path, expected] of Object.entries(baseline.files)) {
+    const actual = current.files[path]
+    if (actual === undefined) errors.push(`${path}: sealed manifest entry is missing`)
+    else if (actual !== expected) errors.push(`${path}: sealed manifest hash changed`)
+  }
+  return errors
+}
+
+/** Preserve every sealed path/hash and append hashes for newly archived artifacts. */
+export function extendArchiveManifest(existing, artifacts) {
+  const errors = []
+  const files = { ...existing.files }
+  for (const [path, expected] of Object.entries(existing.files)) {
+    const content = artifacts.get(path)
+    if (content === undefined) errors.push(`${path}: sealed artifact is missing`)
+    else if (archiveContentHash(content) !== expected) errors.push(`${path}: sealed content hash changed`)
+  }
+  const added = []
+  for (const [path, content] of [...artifacts].sort(([left], [right]) => left.localeCompare(right))) {
+    if (files[path] !== undefined) continue
+    files[path] = archiveContentHash(content)
+    added.push(path)
+  }
+  return { files, added, errors }
+}
+
+/** The baseline ref for archive comparison: explicit env, PR base, then HEAD. */
+export function archiveBaseRef(env = process.env) {
+  const explicit = env.DSH_ARCHIVE_BASE_REF?.trim()
+  if (explicit !== undefined && explicit !== '') return explicit
+  if (env.GITHUB_EVENT_NAME === 'pull_request') return 'HEAD^1'
+  return 'HEAD'
+}
+
+function runGit(rootDir, args) {
+  const result = spawnSync('git', ['-C', rootDir, ...args], { encoding: 'utf8' })
+  if (result.error !== undefined) return { ok: false, error: result.error.message }
+  if (result.status !== 0) return { ok: false, error: result.stderr.trim() || `git exited with status ${result.status}` }
+  return { ok: true, stdout: result.stdout }
+}
+
+function gitWorktreeAvailable(rootDir) {
+  return runGit(rootDir, ['rev-parse', '--is-inside-work-tree']).ok
+}
+
+/** Read archive files, artifact buffers, and layout entries for structure checks. */
+function readArchive(rootDir) {
+  const archiveRoot = resolve(rootDir, ARCHIVE_REL)
+  const artifacts = new Map()
+  const entries = []
+  const errors = []
+  if (!existsSync(archiveRoot)) return { artifacts, entries, errors: [`${ARCHIVE_REL}/ is missing`] }
+  for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
+    const rel = `${ARCHIVE_REL}/${entry.name}`
+    if (entry.isFile()) {
+      const text = readFileSync(resolve(rootDir, rel), 'utf8')
+      entries.push({ path: rel, text })
+      if (!ROOT_FILES.has(entry.name)) errors.push(`${rel}: unexpected root file`)
+      continue
+    }
+    if (!entry.isDirectory()) {
+      errors.push(`${rel}: only regular files and kind directories are allowed`)
+      continue
+    }
+    for (const child of readdirSync(resolve(rootDir, rel), { withFileTypes: true })) {
+      const childRel = `${rel}/${child.name}`
+      if (!child.isFile()) {
+        errors.push(`${childRel}: archived kind directories contain regular files only`)
+        continue
+      }
+      const content = readFileSync(resolve(rootDir, childRel))
+      artifacts.set(`${entry.name}/${child.name}`, content)
+      entries.push({ path: childRel, text: content.toString('utf8') })
+    }
+  }
+  return { artifacts, entries, errors }
+}
+
+function readBaselineManifest(rootDir, ref) {
+  const exists = runGit(rootDir, ['ls-tree', '--name-only', ref, '--', MANIFEST_REL])
+  if (!exists.ok) throw new Error(exists.error)
+  if (exists.stdout.trim() === '') return { version: 1, files: {} }
+  const shown = runGit(rootDir, ['show', `${ref}:${MANIFEST_REL}`])
+  if (!shown.ok) throw new Error(shown.error)
+  return parseArchiveManifest(shown.stdout)
+}
+
+/** Run the archive verifier; returns errors and what a write would seal. */
+export function verifyArchivedNotes(rootDir, env = process.env, { write = false } = {}) {
+  const errors = []
+  const { artifacts, entries, errors: readErrors } = readArchive(rootDir)
+  errors.push(...readErrors)
+  errors.push(...noteTreeErrors(entries))
+  if (!existsSync(resolve(rootDir, `${ARCHIVE_REL}/AGENTS.md`))) errors.push(`${ARCHIVE_REL}/AGENTS.md is required`)
+  const manifestPath = resolve(rootDir, MANIFEST_REL)
+  let manifest = { version: 1, files: {} }
+  if (existsSync(manifestPath)) {
+    try {
+      manifest = parseArchiveManifest(readFileSync(manifestPath, 'utf8'))
+    } catch (error) {
+      errors.push(`${MANIFEST_REL}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  } else if (!write) {
+    errors.push(`${MANIFEST_REL} is required; seal new artifacts with \`node tools/archived-notes.mjs --write\``)
+  }
+  const gitAvailable = gitWorktreeAvailable(rootDir)
+  if (write && !gitAvailable) errors.push('archived-notes: --write requires a git worktree')
+  let baselineRef = null
+  if (gitAvailable) {
+    baselineRef = archiveBaseRef(env)
+    try {
+      const baseline = readBaselineManifest(rootDir, baselineRef)
+      errors.push(...validateArchiveManifestExtension(baseline, manifest))
+    } catch (error) {
+      errors.push(`${MANIFEST_REL}: cannot read baseline ${JSON.stringify(baselineRef)}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const extended = extendArchiveManifest(manifest, artifacts)
+  errors.push(...extended.errors)
+  if (!write) {
+    for (const path of extended.added) errors.push(`${path}: archived artifact is not sealed in manifest.json`)
+  }
+  let written = false
+  if (write && errors.length === 0) {
+    const rendered = renderArchiveManifest(extended.files)
+    if (!existsSync(manifestPath) || readFileSync(manifestPath, 'utf8') !== rendered) {
+      writeFileSync(manifestPath, rendered)
+      written = true
+    }
+  }
+  return { errors, added: extended.added, artifacts, manifestPath, baselineRef, gitAvailable, written }
+}
+
+function main() {
+  const args = process.argv.slice(2)
+  const write = args.length === 1 && args[0] === '--write'
+  if (args.length > 0 && !write) {
+    console.error('archived-notes: usage: node tools/archived-notes.mjs [--write]')
+    process.exit(1)
+  }
+  const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const result = verifyArchivedNotes(rootDir, process.env, { write })
+  if (result.errors.length > 0) {
+    console.error('archived-notes: archive rules violated:')
+    for (const error of result.errors) console.error(`  ${error}`)
+    process.exit(1)
+  }
+  if (!result.gitAvailable) console.log('archived-notes: no git worktree; baseline manifest comparison not-applicable')
+  if (write) {
+    console.log(`archived-notes: sealed ${result.added.length} new artifact(s); existing seals unchanged.`)
+  } else {
+    const kinds = new Set([...result.artifacts.keys()].map((path) => path.split('/')[0])).size
+    console.log(`archived-notes: ${result.artifacts.size} frozen artifact(s) checked across ${kinds} kind(s).`)
+  }
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) main()

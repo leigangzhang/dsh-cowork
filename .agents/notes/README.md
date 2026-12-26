@@ -16,7 +16,7 @@ The date in the filename is when the topic was **first proposed** (per git histo
 
 Every Agent Note has exactly one file: there is no `.zh.md` or sidecar counterpart here.
 
-The active lifecycle tree is the working inventory: browse its lifecycle/class folders or search the repository with `rg <keyword> .agents/notes`. From the repository root `rg` also needs `--hidden` to search dot-directories; to search the archive, name `.agents/notes/archived` directly. The root `.rgignore` hides that directory for normal searches, while `git grep` does not read `.rgignore` and still returns archived records. Do not add a centralized `INDEX.md`: it repeats the information already encoded in paths and makes unrelated changes contend for one shared file. Low-future-value implemented records move to the separate frozen `.agents/notes/archived/AGENTS.md` tree described below.
+The active lifecycle tree is the working inventory: browse its lifecycle/class folders or search the repository with `rg <keyword> .agents/notes`. From the repository root `rg` also needs `--hidden` to search dot-directories; to search the archive, name `.agents/notes/archived` directly. The root `.rgignore` hides that directory for normal searches, while `git grep` does not read `.rgignore` and still returns archived records. Do not add a centralized `INDEX.md`: it repeats the information already encoded in paths and makes unrelated changes contend for one shared file. Low-future-value implemented records move to the separate frozen [archived/](archived/AGENTS.md) tree described below.
 
 ## Classification
 
@@ -39,7 +39,7 @@ Delete an implemented Agent Note when it only records a small UI adjustment or a
 
 The archive is path-encoded as `archived/{class}/yyyy-mm-dd-topic-title.md`; `implemented` is deliberately absent because only implemented notes can enter it. An archival change moves the single file, retains `Status: implemented`, inserts an `Archived: YYYY-MM-DD` line immediately below that status, and repairs or deletes inbound links. These are the only permitted content changes during archival.
 
-Once sealed, every archived note is permanently frozen. Do not edit, translate, reformat, update, move, or delete it, and do not treat it as authority for current behavior. `archived/manifest.json` records the SHA-256 of every archived file and is append-only. Documentation gates skip archived sources, including their outbound links; active prose may still link into an archived note when it intentionally cites history, and the target must exist. `tools/archived-notes.mjs` enforces the closed class tree, archive metadata, and the append-only manifest; `node tools/archived-notes.mjs --write` appends hashes for newly archived files. Without `.git`, the check verifies only the current manifest hashes.
+Once sealed, every archived note is permanently frozen. Do not edit, translate, reformat, update, move, or delete it, and do not treat it as authority for current behavior. `archived/manifest.json` records the SHA-256 of every archived file and is append-only. Documentation gates skip archived sources, including their outbound links; active prose may still link into an archived note when it intentionally cites history, and the target must exist. [tools/archived-notes.mjs](../../tools/archived-notes.mjs) enforces the closed class tree, archive metadata, and the append-only manifest; `node tools/archived-notes.mjs --write` appends hashes for newly archived files. Without `.git`, the check verifies only the current manifest hashes.
 
 ## When to write one
 
