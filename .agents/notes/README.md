@@ -75,30 +75,32 @@ Every Agent Note opens its body with `## Problem` — the motivation, written to
 ```markdown
 ## Problem
 ## Proposal
+## Invariant impact
 …bespoke sections…
 ## Alternatives considered
 ## Acceptance criteria
 ## Risks
 ```
 
-`## Proposal` is the intended change and may legitimately speak in the future tense. `## Acceptance criteria` says what observable state means done. `## Risks` covers what could go wrong and what the change knowingly gives up.
+`## Proposal` is the intended change and may legitimately speak in the future tense. `## Invariant impact` says which product invariants the change adds, changes, or removes, or that it does not alter a product invariant; it is required only for records dated 2026-12-01 or later. `## Acceptance criteria` says what observable state means done. `## Risks` covers what could go wrong and what the change knowingly gives up.
 
 #### `implemented/`
 
 ```markdown
 ## Problem
 ## Decision
+## Invariant impact
 …bespoke sections…
 ## Alternatives considered
 ## Consequences
 ## Testing
 ```
 
-`## Decision` describes shipped reality in the present tense, and the whole file is kept current with it per [implemented/AGENTS.md](implemented/AGENTS.md). `## Consequences` records what the trade-off cost and bought. Proposal-era headings are spec-speak here and the gate rejects them: `## Proposal`, `## Plan`, `## Migration plan`, and `## Acceptance criteria` may not appear in an implemented record. `## Testing` carries criterion bullets that name an `[id]` and cite a declared workflow surface.
+`## Decision` describes shipped reality in the present tense, and the whole file is kept current with it per [implemented/AGENTS.md](implemented/AGENTS.md). `## Invariant impact` lists the product invariants the landed change added, changed, or removed, or states that it does not alter a product invariant; it is required only for records dated 2026-12-01 or later. `## Consequences` records what the trade-off cost and bought. Proposal-era headings are spec-speak here and the gate rejects them: `## Proposal`, `## Plan`, `## Migration plan`, and `## Acceptance criteria` may not appear in an implemented record. `## Testing` carries criterion bullets that name an `[id]` and cite a declared workflow surface.
 
 #### `rejected/`
 
-A rejected Agent Note is the proposal, frozen: it keeps whatever proposal-time sections it had, and the verdict lives in `## Why rejected`. Only the header block, the `## Problem` opener, a `## Proposal` section, `## Alternatives considered`, and `## Why rejected` apply. `## Why rejected` records the evidence, what the verdict rules out, and what would make a future proposal win.
+A rejected Agent Note is the proposal, frozen: it keeps whatever proposal-time sections it had, and the verdict lives in `## Why rejected`. The header block, `## Problem`, `## Proposal`, `## Alternatives considered`, and `## Why rejected` apply; records dated 2026-12-01 or later also carry `## Invariant impact` between `## Proposal` and `## Alternatives considered`, written like the implemented skeleton. `## Why rejected` records the evidence, what the verdict rules out, and what would make a future proposal win.
 
 ### Alternatives considered — mandatory
 

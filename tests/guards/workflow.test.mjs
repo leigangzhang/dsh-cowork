@@ -12,6 +12,8 @@ const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
 const { noteErrors, noteTreeErrors } = await import('../../tools/note-errors.mjs')
 const { checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
+const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
+const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
 const {
   archiveBaseRef,
   archiveContentHash,
@@ -247,20 +249,30 @@ test('note templates use the lifecycle header', () => {
 
 test('a new rejected record accepts the template and rejects missing metadata', () => {
   const template = read('.agents/notes/rejected/TEMPLATE.md')
+  assert.match(template, /Records dated 2026-12-01 or later also add `## Invariant impact`/)
   const record = template
     .replace('# Rejected: <topic>', '# Rejected: example')
     .replace('Date: <yyyy-mm-dd, the day the topic was first proposed>', 'Date: 2026-12-25')
     .replace('Class: feature | bug-fix | simplification | architecture | process | testing', 'Class: process')
   const rel = '.agents/notes/rejected/process/2026-12-25-example.md'
-  assert.match(record, /^## Invariant impact$/m)
-  assert.deepEqual(noteErrors(rel, record, new Set(['source'])), [])
-  assert.ok(noteErrors(rel, record.replace(/^Status: rejected$/m, ''), new Set(['source']))
+  const withImpact = record.replace(
+    '\n## Alternatives considered\n',
+    '\n## Invariant impact\n\nDoes not change a product invariant.\n\n## Alternatives considered\n',
+  )
+  assert.deepEqual(noteErrors(rel, withImpact, new Set(['source'])), [])
+  assert.deepEqual(invariantCatalogProblems(syntheticInvariantContract((input) => {
+    input.notes = [{ path: rel, text: withImpact }]
+  })), [])
+  assert.ok(invariantCatalogProblems(syntheticInvariantContract((input) => {
+    input.notes = [{ path: rel, text: record }]
+  })).some((error) => error.includes('## Invariant impact is required')))
+  assert.ok(noteErrors(rel, withImpact.replace(/^Status: rejected$/m, ''), new Set(['source']))
     .some((error) => error.includes('missing Status')))
-  assert.ok(noteErrors(rel, record.replace(/^Date: 2026-12-25$/m, ''), new Set(['source']))
+  assert.ok(noteErrors(rel, withImpact.replace(/^Date: 2026-12-25$/m, ''), new Set(['source']))
     .some((error) => error.includes('missing Date')))
-  assert.ok(noteErrors(rel, record.replace(/^Class: process$/m, ''), new Set(['source']))
+  assert.ok(noteErrors(rel, withImpact.replace(/^Class: process$/m, ''), new Set(['source']))
     .some((error) => error.includes('missing Class')))
-  assert.ok(noteErrors(rel.replace('2026-12-25', '2026-12-24'), record, new Set(['source']))
+  assert.ok(noteErrors(rel.replace('2026-12-25', '2026-12-24'), withImpact, new Set(['source']))
     .some((error) => error.includes('disagrees with filename')))
 })
 
@@ -276,6 +288,8 @@ test('the notes README documents browsing, search, and the no-index policy', () 
     'Archived: YYYY-MM-DD',
     'manifest.json',
     'append-only',
+    '## Invariant impact',
+    '2026-12-01',
   ]) {
     assert.ok(readme.includes(token), `.agents/notes/README.md is missing "${token}"`)
   }
@@ -640,11 +654,14 @@ test('Markdown doc checks skip archived notes while hygiene checks keep scanning
   }
 })
 
-test('.rgignore hides archived notes from repository searches', () => {
-  assert.match(read('.rgignore'), /^\/\.agents\/notes\/archived\/$/m)
+test('.rgignore hides archived notes from repository searches', (t) => {
+  assert.match(read('.rgignore'), /^archived\/$/m)
   const searchBinary = String.fromCharCode(114, 103)
   const version = spawnSync(searchBinary, ['--version'], { encoding: 'utf8' })
-  if (version.error !== undefined || version.status !== 0) return
+  if (version.error !== undefined || version.status !== 0) {
+    t.skip('ripgrep is not installed in this environment')
+    return
+  }
   const hidden = spawnSync(searchBinary, ['--files', '.agents/notes'], { cwd: root, encoding: 'utf8' })
   assert.equal(hidden.status, 0)
   assert.equal(hidden.stdout.includes('archived/'), false)

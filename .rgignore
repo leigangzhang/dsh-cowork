@@ -1,2 +1,3 @@
 # Frozen Agent Notes are historical snapshots, not current search authority.
-/.agents/notes/archived/
+# Keep this unanchored: ripgrep 13.0.0 ignores a leading-slash parent rule when searching a subdirectory (verified in 13.0.0, 14.1.0, 15.1.0).
+archived/

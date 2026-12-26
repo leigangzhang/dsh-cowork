@@ -4,7 +4,7 @@ Status: rejected
 Date: <yyyy-mm-dd, the day the topic was first proposed>
 Class: feature | bug-fix | simplification | architecture | process | testing
 
-> Copy this file to `.agents/notes/rejected/<class>/<yyyy-mm-dd>-<slug>.md`. A rejected record is a **proposal frozen at the moment it lost**: the verdict is the reason it is kept, and the body stays as it was proposed — do not rewrite it into a retrospective.
+> Copy this file to `.agents/notes/rejected/<class>/<yyyy-mm-dd>-<slug>.md`. A rejected record is a **proposal frozen at the moment it lost**: the verdict is the reason it is kept, and the body stays as it was proposed — do not rewrite it into a retrospective. Records dated 2026-12-01 or later also add `## Invariant impact` between `## Proposal` and `## Alternatives considered`, written like the implemented template.
 
 ## Problem
 
@@ -13,10 +13,6 @@ The motivation, written to stand without the solution. One paragraph a reader ca
 ## Proposal
 
 The change that was proposed, in the tense it was proposed in. Keep the interface, acceptance criteria, and plan that were on the table; a rejection is only useful if the reader can see exactly what lost.
-
-## Invariant impact
-
-<Which product invariants in `tests/acceptance/invariants.json` the proposal would have added, changed, or removed, and why; when it would move none, say that the proposal does not change a product invariant and give the reason.>
 
 ## Alternatives considered
 

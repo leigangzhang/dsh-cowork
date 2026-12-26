@@ -32,7 +32,6 @@ const HEADINGS = {
   rejected: {
     问题: 'Problem',
     方案: 'Proposal',
-    不变量影响: 'Invariant impact',
     考虑过的替代方案: 'Alternatives considered',
     驳回理由: 'Why rejected',
   },
