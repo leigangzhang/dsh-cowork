@@ -36,7 +36,9 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 | `tests/` | [docs/testing.md](./docs/testing.md), then [tests/AGENTS.md](./tests/AGENTS.md) |
 | UI under `src/client/` | [client-ui-write](./.agents/skills/client-ui-write/SKILL.md) to change it, [client-ui-review](./.agents/skills/client-ui-review/SKILL.md) to judge it; width, touch or truncation also [responsive-ui](./.agents/skills/responsive-ui/SKILL.md) |
 | `.github/` | [docs/development.md](./docs/development.md#github-actions-与-ci), then [.github/AGENTS.md](./.github/AGENTS.md) |
-| `docs/` or any Markdown | [docs/AGENTS.md](./docs/AGENTS.md) |
+| `docs/` or any Markdown | [docs/AGENTS.md](./docs/AGENTS.md); load [write-docs](./.agents/skills/write-docs/SKILL.md) |
+| comments, JSDoc, docs, prompts, or UI text written/edited alongside code | load [prose-standard](./.agents/skills/prose-standard/SKILL.md) |
+| cleaning session-voiced prose | load [trim-cot-leakage](./.agents/skills/trim-cot-leakage/SKILL.md) |
 | Execution, review, or merge process | [dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md), [github-workflow.md](./docs/github-workflow.md) |
 | A skill or process asset | [.agents/skills/README.md](./.agents/skills/README.md) |
 
