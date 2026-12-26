@@ -3,11 +3,13 @@ import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { canonicalJson, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { isOutsideRepo, repoRelativeSegments } from '../../tools/plan/paths.mjs'
 import {
   STORE_SCHEMA_VERSION,
@@ -201,6 +203,35 @@ function runCli(cwd, args) {
   })
 }
 
+async function runCliInProcess(cwd, args) {
+  let stdout = ''
+  let stderr = ''
+  const status = await runPlanCli(args, {
+    cwd,
+    stdout: { write: (text) => { stdout += text } },
+    stderr: { write: (text) => { stderr += text } },
+    resolveCheckoutRoot: (root) => root,
+  })
+  return { status, stdout, stderr }
+}
+
+function rehashEvents(rows) {
+  let previous = '0'.repeat(64)
+  return rows.map((row) => {
+    const event = {
+      seq: row.seq,
+      at: row.at,
+      projectId: row.project_id,
+      type: row.type,
+      actor: row.actor,
+      payload: JSON.parse(row.payload),
+    }
+    const hash = createHash('sha256').update(`${previous}${canonicalJson(event)}`, 'utf8').digest('hex')
+    previous = hash
+    return { ...row, hash }
+  })
+}
+
 function issueCodes(result) {
   return result.issues.map((issue) => issue.code)
 }
@@ -324,6 +355,9 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
       assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
       assert.deepEqual(tables, ['assignment_state', 'events', 'meta', 'plan_state', 'task_state'])
+      const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
+      assert.equal(tableSql.length, 5)
+      assert.ok(tableSql.every((row) => row.sql.trimEnd().endsWith('STRICT')))
       assert.throws(
         () => db.prepare(`
           INSERT INTO assignment_state (assignment_id, task_id, state, reserved_at)
@@ -395,7 +429,9 @@ test('index matches after every event of a complete task lifecycle', () => {
       const events = fullSequenceEvents()
       for (const next of events.slice(0, 11)) {
         appendEvents(db, [next])
-        assertOk(verifyStore(noFinish, dbPath))
+        const result = verifyStore(noFinish, dbPath)
+        assertOk(result)
+        assert.deepEqual(result.issues, [])
       }
 
       const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
@@ -863,8 +899,8 @@ test('a second writer waits while the first holds the lock instead of failing', 
       let db
       try {
         db = openStore(process.env.DB_PATH)
-        // Announce the write-lock attempt from inside appendEvents so the parent
-        // releases the holder only after this second writer reaches BEGIN IMMEDIATE.
+        // Announce the write-lock attempt from inside appendEvents while the holder
+        // still owns the lock; the busy_timeout=0 probe confirms the conflict.
         const originalTransaction = db.transaction.bind(db)
         db.transaction = (fn) => {
           const execute = originalTransaction(fn)
@@ -910,6 +946,8 @@ test('a second writer waits while the first holds the lock instead of failing', 
       }
     `
     const handles = []
+    const busyProbe = openStore(dbPath)
+    busyProbe.pragma('busy_timeout = 0')
     try {
       const contender = spawnNode(contenderScript, { DB_PATH: dbPath })
       handles.push(contender)
@@ -917,11 +955,17 @@ test('a second writer waits while the first holds the lock instead of failing', 
       const holder = spawnNode(holderScript, { DB_PATH: dbPath })
       handles.push(holder)
       await waitForText(holder, 'held')
+      let busyError = null
+      try { busyProbe.exec('BEGIN IMMEDIATE') } catch (error) { busyError = error }
+      assert.equal(busyError?.code, 'SQLITE_BUSY', String(busyError))
       contender.child.stdin.write('go\n')
       await waitForText(contender, 'locking')
       assert.equal(contender.exited, false)
       assert.equal(contender.stdout.includes('done'), false)
       assert.equal(holder.exited, false)
+      let busyWhileWaiting = null
+      try { busyProbe.exec('BEGIN IMMEDIATE') } catch (error) { busyWhileWaiting = error }
+      assert.equal(busyWhileWaiting?.code, 'SQLITE_BUSY', String(busyWhileWaiting))
       holder.child.stdin.write('release\n')
       await waitForText(holder, 'released')
       await waitForText(contender, 'done 2')
@@ -935,6 +979,7 @@ test('a second writer waits while the first holds the lock instead of failing', 
       assert.equal(probe, 'held')
       assertOk(verifyStore(snapshot, dbPath))
     } finally {
+      busyProbe.close()
       await cleanupChildren(handles)
     }
   })

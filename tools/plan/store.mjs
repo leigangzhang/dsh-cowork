@@ -49,7 +49,7 @@ const SCHEMA_V1 = `
 CREATE TABLE meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
-);
+) STRICT;
 CREATE TABLE events (
   seq INTEGER PRIMARY KEY,
   at TEXT NOT NULL,
@@ -58,7 +58,7 @@ CREATE TABLE events (
   actor TEXT NOT NULL,
   payload TEXT NOT NULL,
   hash TEXT NOT NULL
-);
+) STRICT;
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events
 BEGIN
   SELECT RAISE(ABORT, 'events are append-only');
@@ -80,7 +80,7 @@ CREATE TABLE plan_state (
   goal TEXT NOT NULL,
   autonomy TEXT NOT NULL CHECK (autonomy IN ('manual', 'auto-low', 'auto')),
   updated_at TEXT NOT NULL
-);
+) STRICT;
 CREATE TABLE task_state (
   task_id TEXT PRIMARY KEY,
   plan_id TEXT NOT NULL,
@@ -94,7 +94,7 @@ CREATE TABLE task_state (
   plan_rev INTEGER NOT NULL,
   ready_since TEXT,
   document_id TEXT
-);
+) STRICT;
 CREATE TABLE assignment_state (
   assignment_id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES task_state(task_id),
@@ -110,7 +110,7 @@ CREATE TABLE assignment_state (
   tokens_at_start INTEGER,
   tokens_at_end INTEGER,
   progress REAL
-);
+) STRICT;
 `
 
 class StoreError extends Error {
@@ -145,6 +145,11 @@ function isPlainPrototype(proto) {
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && isPlainPrototype(Object.getPrototypeOf(value))
+}
+
+function assertTextValue(value, path, label = 'string') {
+  if (!value.isWellFormed()) throw new Error(`${path}: ${label} is not well-formed Unicode`)
+  if (value.includes('\u0000')) throw new Error(`${path}: ${label} contains NUL`)
 }
 
 function jsonKindOf(value) {
@@ -197,8 +202,9 @@ function validateJsonArray(value, seen, path) {
 
 function validateObjectMember(value, key, seen, path) {
   if (typeof key !== 'string') throw new Error(`${path}: symbol keys are not supported`)
-  const descriptor = Object.getOwnPropertyDescriptor(value, key)
   const member = memberPath(path, key)
+  assertTextValue(key, member, 'object key')
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
   if (!('value' in descriptor) || !descriptor.enumerable) {
     throw new Error(`${member}: accessor or non-enumerable property is not supported`)
   }
@@ -216,9 +222,13 @@ function validateJsonObject(value, seen, path) {
   }
 }
 
+function validateJsonString(value, _seen, path) {
+  assertTextValue(value, path)
+}
+
 const JSON_VALIDATORS = new Map([
   ['null', () => {}],
-  ['string', () => {}],
+  ['string', validateJsonString],
   ['boolean', () => {}],
   ['number', validateJsonNumber],
   ['array', validateJsonArray],
@@ -232,7 +242,6 @@ function validateJsonValue(value, seen = new WeakSet(), path = '$') {
 }
 
 function normalizePayload(payload) {
-  validateJsonValue(payload, new WeakSet(), '$.payload')
   const text = canonicalJson(payload)
   return { text, value: JSON.parse(text) }
 }
@@ -566,6 +575,76 @@ function stateRowsFromProjection(projection) {
   }
 }
 
+const STATE_COLUMN_SPECS = Object.freeze({
+  plan_state: Object.freeze({
+    plan_id: { kind: 'text', nullable: false },
+    project_id: { kind: 'text', nullable: false },
+    rev: { kind: 'integer', nullable: false },
+    status: { kind: 'text', nullable: false },
+    goal: { kind: 'text', nullable: false },
+    autonomy: { kind: 'text', nullable: false },
+    updated_at: { kind: 'text', nullable: false },
+  }),
+  task_state: Object.freeze({
+    task_id: { kind: 'text', nullable: false },
+    plan_id: { kind: 'text', nullable: false },
+    feature_id: { kind: 'text', nullable: false },
+    title: { kind: 'text', nullable: false },
+    status: { kind: 'text', nullable: false },
+    attempts: { kind: 'integer', nullable: false },
+    plan_rev: { kind: 'integer', nullable: false },
+    ready_since: { kind: 'text', nullable: true },
+    document_id: { kind: 'text', nullable: true },
+  }),
+  assignment_state: Object.freeze({
+    assignment_id: { kind: 'text', nullable: false },
+    task_id: { kind: 'text', nullable: false },
+    state: { kind: 'text', nullable: false },
+    topic_id: { kind: 'text', nullable: true },
+    session_id: { kind: 'text', nullable: true },
+    document_id: { kind: 'text', nullable: true },
+    reserved_at: { kind: 'text', nullable: false },
+    dispatched_at: { kind: 'text', nullable: true },
+    started_at: { kind: 'text', nullable: true },
+    last_progress_at: { kind: 'text', nullable: true },
+    released_at: { kind: 'text', nullable: true },
+    tokens_at_start: { kind: 'integer', nullable: true },
+    tokens_at_end: { kind: 'integer', nullable: true },
+    progress: { kind: 'real', nullable: true },
+  }),
+})
+
+const COLUMN_VALUE_CHECKS = Object.freeze({
+  text: { valid: (value) => typeof value === 'string', expected: 'text' },
+  integer: { valid: (value) => Number.isSafeInteger(value), expected: 'a safe integer' },
+  real: { valid: (value) => typeof value === 'number' && Number.isFinite(value), expected: 'a finite number' },
+})
+
+function columnProblem(spec, value) {
+  if (value === null) return spec.nullable ? null : 'must not be null'
+  const check = COLUMN_VALUE_CHECKS[spec.kind]
+  return check.valid(value) ? null : `expected ${check.expected}, got ${describeValue(value)}`
+}
+
+function validateColumnValue(table, column, spec, value) {
+  const problem = columnProblem(spec, value)
+  if (problem !== null) throw new Error(`${table}.${column}: ${problem}`)
+}
+
+function validateStateRows(rows) {
+  const tables = [
+    ['plan_state', 'plans'],
+    ['task_state', 'tasks'],
+    ['assignment_state', 'assignments'],
+  ]
+  for (const [table, key] of tables) {
+    const specs = STATE_COLUMN_SPECS[table]
+    for (const row of rows[key]) {
+      for (const [column, spec] of Object.entries(specs)) validateColumnValue(table, column, spec, row[column])
+    }
+  }
+}
+
 /**
  * Read the three state tables in canonical row shape.
  *
@@ -602,9 +681,53 @@ function validateEventBatch(events) {
   if (!validation.ok) throw new Error(`invalid events: ${formatEventIssues(validation.issues)}`)
 }
 
-function prepareInputEvent(event) {
+function throwWriteVerificationErrors(issues) {
+  const errors = issues.filter((issue) => issue.severity === 'error')
+  if (errors.length > 0) throw new Error(`write verification failed: ${formatEventIssues(errors)}`)
+}
+
+function compareExpectedEventLog(expectedEvents, actualEvents, issues) {
+  if (expectedEvents.length !== actualEvents.length) {
+    errorIssue(
+      issues,
+      'event_log_mismatch',
+      'events',
+      `expected ${expectedEvents.length} events, got ${actualEvents.length}`,
+    )
+    return
+  }
+  for (let index = 0; index < expectedEvents.length; index += 1) {
+    if (canonicalJson(expectedEvents[index]) === canonicalJson(actualEvents[index])) continue
+    errorIssue(
+      issues,
+      'event_log_mismatch',
+      `events:${expectedEvents[index].seq}`,
+      'stored event does not match the appended canonical event',
+    )
+  }
+}
+
+function verifyWrittenEventsAndState(db, expectedEvents) {
+  const issues = []
+  const storedLog = verifyEventLog(db, issues)
+  if (storedLog !== null) {
+    compareExpectedEventLog(expectedEvents, storedLog.events, issues)
+    const projection = projectVerifiedLog(storedLog, issues)
+    if (projection !== null) compareState(db, projection, issues)
+  }
+  throwWriteVerificationErrors(issues)
+}
+
+function verifyWrittenMeta(db, snapshot) {
+  const issues = []
+  checkMeta(db, snapshot, issues)
+  throwWriteVerificationErrors(issues)
+}
+
+function prepareInputEvent(event, path) {
   if (!isPlainObject(event)) throw new Error('event must be a plain object')
   if (Object.hasOwn(event, 'seq')) throw new Error('event must not include seq; it is assigned under the write lock')
+  validateJsonValue(event, new WeakSet(), path)
   return {
     at: event.at,
     projectId: event.projectId,
@@ -616,7 +739,7 @@ function prepareInputEvent(event) {
 
 function prepareInputEvents(events) {
   if (!Array.isArray(events)) throw new Error('events must be an array')
-  return events.map((event) => prepareInputEvent(event))
+  return events.map((event, index) => prepareInputEvent(event, `$[${index}]`))
 }
 
 function canonicalizeInputEvents(inputs, startSeq) {
@@ -660,6 +783,7 @@ function updateEventsHead(db, seq, hash) {
 
 function replaceStateRows(db, projection) {
   const rows = stateRowsFromProjection(projection)
+  validateStateRows(rows)
   db.prepare('DELETE FROM assignment_state').run()
   db.prepare('DELETE FROM task_state').run()
   db.prepare('DELETE FROM plan_state').run()
@@ -732,6 +856,7 @@ export function appendEvents(db, events, options = {}) {
     const lastHash = insertEventRecords(db, records, head.hash)
     if (records.length > 0) updateEventsHead(db, canonicalEvents[canonicalEvents.length - 1].seq, lastHash)
     replaceStateRows(db, projection)
+    verifyWrittenEventsAndState(db, [...log.events, ...canonicalEvents])
     return { events: canonicalEvents, projection }
   })
   return execute.immediate()
@@ -740,6 +865,7 @@ export function appendEvents(db, events, options = {}) {
 function validateSnapshotRecord(snapshot) {
   if (!isPlainObject(snapshot)) throw new Error('snapshot must be a plain object')
   if (typeof snapshot.key !== 'string' || snapshot.key === '') throw new Error('snapshot.key must be a non-empty string')
+  assertTextValue(snapshot.key, 'snapshot.key')
 }
 
 /**
@@ -761,6 +887,7 @@ export function recordSnapshot(db, snapshot) {
     }
     setMetaValue(db, 'plan_key', snapshot.key)
     setMetaValue(db, 'snapshot_checksum', checksum)
+    verifyWrittenMeta(db, snapshot)
   })
   execute.immediate()
   return checksum
