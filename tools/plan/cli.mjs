@@ -18,6 +18,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { boardColumn } from './board.mjs'
 import { decodeSnapshotBytes } from './decode.mjs'
 import { boundedQuote } from './format.mjs'
@@ -217,62 +218,62 @@ function snapshotFiles(root) {
     .map((name) => resolve(directory, name))
 }
 
-function printIssueList(issues) {
-  for (const issue of issues) process.stdout.write(`${formatIssue(issue)}\n`)
+function printIssueList(issues, stdout) {
+  for (const issue of issues) stdout.write(`${formatIssue(issue)}\n`)
 }
 
-function printResult(label, result) {
+function printResult(label, result, stdout) {
   const { errors, warnings } = issueView(result.issues)
-  if (errors.length === 0) process.stdout.write(`通过 ${label}\n`)
-  else process.stdout.write(`失败 ${label}: ${errors.length} 个错误\n`)
-  printIssueList(errors)
-  printIssueList(warnings)
+  if (errors.length === 0) stdout.write(`通过 ${label}\n`)
+  else stdout.write(`失败 ${label}: ${errors.length} 个错误\n`)
+  printIssueList(errors, stdout)
+  printIssueList(warnings, stdout)
 }
 
-function checkTarget(root, target) {
+function checkTarget(root, target, io) {
   const file = resolveSnapshotPath(root, target)
   const checked = validateFile(file, root)
   if (checked.ioError !== undefined) {
-    process.stderr.write(`dev:plan: ${file}: ${checked.ioError.message}\n`)
+    io.stderr.write(`dev:plan: ${file}: ${checked.ioError.message}\n`)
     return null
   }
   return { file, ...checked }
 }
 
-function validateSingle(root, target) {
-  const checked = checkTarget(root, target)
+function validateSingle(root, target, io) {
+  const checked = checkTarget(root, target, io)
   if (checked === null) return EXIT_USAGE
-  printResult(labelOf(checked.parsed, checked.file), checked.result)
+  printResult(labelOf(checked.parsed, checked.file), checked.result, io.stdout)
   return checked.result.ok ? EXIT_OK : EXIT_INVALID
 }
 
-function validateAll(files, root) {
+function validateAll(files, root, io) {
   let failed = false
   for (const file of files) {
     const checked = validateFile(file, root)
     if (checked.ioError !== undefined) return { ioError: checked.ioError, file }
-    printResult(labelOf(checked.parsed, file), checked.result)
+    printResult(labelOf(checked.parsed, file), checked.result, io.stdout)
     failed = failed || !checked.result.ok
   }
   return { failed }
 }
 
-function validateNoTarget(root) {
+function validateNoTarget(root, io) {
   const files = snapshotFiles(root)
   if (files.length === 0) {
-    process.stdout.write('没有快照\n')
+    io.stdout.write('没有快照\n')
     return EXIT_OK
   }
-  const result = validateAll(files, root)
+  const result = validateAll(files, root, io)
   if (result.ioError !== undefined) {
-    process.stderr.write(`dev:plan: ${result.file}: ${result.ioError.message}\n`)
+    io.stderr.write(`dev:plan: ${result.file}: ${result.ioError.message}\n`)
     return EXIT_USAGE
   }
   return result.failed ? EXIT_INVALID : EXIT_OK
 }
 
-function runValidate(root, target) {
-  return target === null ? validateNoTarget(root) : validateSingle(root, target)
+function runValidate(root, target, io) {
+  return target === null ? validateNoTarget(root, io) : validateSingle(root, target, io)
 }
 
 function finishText(finish) {
@@ -318,9 +319,9 @@ function taskRuntimeLines(task, runtime) {
   return [`  运行状态: ${status}`, `  看板: ${boardColumn(status)}`]
 }
 
-function printShow(snapshot, json, runtime) {
+function printShow(snapshot, json, runtime, stdout) {
   if (json) {
-    process.stdout.write(`${JSON.stringify(showPayload(snapshot, runtime), null, 2)}\n`)
+    stdout.write(`${JSON.stringify(showPayload(snapshot, runtime), null, 2)}\n`)
     return
   }
   const lines = [
@@ -336,11 +337,11 @@ function printShow(snapshot, json, runtime) {
     lines.push(`  状态: ${finishText(task.finish)}`)
     lines.push(...taskRuntimeLines(task, runtime))
   }
-  process.stdout.write(`${lines.join('\n')}\n`)
+  stdout.write(`${lines.join('\n')}\n`)
 }
 
-function reportErrors(issues) {
-  for (const issue of issues) process.stderr.write(`${formatIssue(issue)}\n`)
+function reportErrors(issues, stderr) {
+  for (const issue of issues) stderr.write(`${formatIssue(issue)}\n`)
 }
 
 function mainCheckoutRoot(cwd) {
@@ -358,10 +359,10 @@ function mainCheckoutRoot(cwd) {
   }
 }
 
-function runtimeDbPath(cwd, key, dbOption) {
+function runtimeDbPath(cwd, key, dbOption, resolveCheckoutRoot = mainCheckoutRoot) {
   if (dbOption !== null) return resolve(cwd, dbOption)
   if (key === null || !KEY_PATTERN.test(key)) throw new Error('KEY 格式无效，无法定位运行数据库')
-  return resolve(mainCheckoutRoot(cwd), '.dsh-cowork', 'plan', `${key}.db`)
+  return resolve(resolveCheckoutRoot(cwd), '.dsh-cowork', 'plan', `${key}.db`)
 }
 
 function missingRuntime() {
@@ -382,110 +383,137 @@ async function loadStoreRuntime(dbPath) {
   }
 }
 
-async function loadShowRuntime(root, snapshot) {
+async function loadShowRuntime(root, snapshot, io) {
   const key = showRuntimeKey(snapshot)
   if (key === null) return missingRuntime()
-  const dbPath = runtimeDbPath(root, key, null)
+  const dbPath = runtimeDbPath(root, key, null, io.resolveCheckoutRoot)
   if (!existsSync(dbPath)) return missingRuntime()
   return loadStoreRuntime(dbPath)
 }
 
-async function runShow(root, target, json) {
-  const checked = checkTarget(root, target)
+async function runShow(root, target, json, io) {
+  const checked = checkTarget(root, target, io)
   if (checked === null) return EXIT_USAGE
   const { errors, warnings } = issueView(checked.result.issues)
   if (errors.length > 0) {
-    reportErrors(errors)
+    reportErrors(errors, io.stderr)
     return EXIT_INVALID
   }
-  reportErrors(warnings)
-  const runtime = await loadShowRuntime(root, checked.parsed)
-  printShow(checked.parsed, json, runtime)
+  reportErrors(warnings, io.stderr)
+  const runtime = await loadShowRuntime(root, checked.parsed, io)
+  printShow(checked.parsed, json, runtime, io.stdout)
   return EXIT_OK
 }
 
-function writeIndexJson(key, outcome) {
+function writeIndexJson(key, outcome, stdout) {
   const payload = { ok: outcome.status === 'ok', key, issues: outcome.issues }
-  process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+  stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
 }
 
-function writeIndexText(key, outcome) {
+function writeIndexText(key, outcome, stdout) {
   const { errors, warnings } = issueView(outcome.issues)
   const head = outcome.status === 'ok' ? `通过 ${key}` : `失败 ${key}: ${errors.length} 个错误`
-  process.stdout.write(`${head}\n`)
-  printIssueList(errors)
-  printIssueList(warnings)
+  stdout.write(`${head}\n`)
+  printIssueList(errors, stdout)
+  printIssueList(warnings, stdout)
 }
 
-function outputIndexResult(key, outcome, json) {
-  if (json) writeIndexJson(key, outcome)
-  else writeIndexText(key, outcome)
+function outputIndexResult(key, outcome, json, stdout) {
+  if (json) writeIndexJson(key, outcome, stdout)
+  else writeIndexText(key, outcome, stdout)
 }
 
-function prepareIndexTarget(root, parsed) {
-  const checked = checkTarget(root, parsed.target)
+function prepareIndexTarget(root, parsed, io) {
+  const checked = checkTarget(root, parsed.target, io)
   if (checked === null) return { exit: EXIT_USAGE }
   const key = labelOf(checked.parsed, checked.file)
   const { errors, warnings } = issueView(checked.result.issues)
   if (errors.length > 0) {
-    reportErrors(errors)
+    reportErrors(errors, io.stderr)
     return { exit: EXIT_INVALID }
   }
-  reportErrors(warnings)
+  reportErrors(warnings, io.stderr)
   return { exit: null, checked, key }
 }
 
-function resolveIndexDb(root, parsed, checked) {
+function resolveIndexDb(root, parsed, checked, io) {
   try {
-    return runtimeDbPath(root, isUsableKey(checked.parsed) ? checked.parsed.key : null, parsed.db)
+    return runtimeDbPath(
+      root,
+      isUsableKey(checked.parsed) ? checked.parsed.key : null,
+      parsed.db,
+      io.resolveCheckoutRoot,
+    )
   } catch (error) {
-    process.stderr.write(`dev:plan: ${error.message}\n`)
+    io.stderr.write(`dev:plan: ${error.message}\n`)
     return null
   }
 }
 
-function finishIndexOutcome(key, outcome, json) {
+function finishIndexOutcome(key, outcome, json, io) {
   if (outcome.status === 'io') {
-    reportErrors(outcome.issues)
+    reportErrors(outcome.issues, io.stderr)
     return EXIT_USAGE
   }
-  outputIndexResult(key, outcome, json)
+  outputIndexResult(key, outcome, json, io.stdout)
   return outcome.status === 'ok' ? EXIT_OK : EXIT_INVALID
 }
 
-async function runIndex(root, parsed) {
-  const prepared = prepareIndexTarget(root, parsed)
+async function runIndex(root, parsed, io) {
+  const prepared = prepareIndexTarget(root, parsed, io)
   if (prepared.exit !== null) return prepared.exit
-  const dbPath = resolveIndexDb(root, parsed, prepared.checked)
+  const dbPath = resolveIndexDb(root, parsed, prepared.checked, io)
   if (dbPath === null) return EXIT_USAGE
   if (!existsSync(dbPath)) {
-    process.stderr.write(`dev:plan: 数据库不存在: ${dbPath}\n`)
+    io.stderr.write(`dev:plan: 数据库不存在: ${dbPath}\n`)
     return EXIT_USAGE
   }
   const store = await import('./store.mjs')
-  return finishIndexOutcome(prepared.key, store.verifyStore(prepared.checked.parsed, dbPath), parsed.json)
+  return finishIndexOutcome(prepared.key, store.verifyStore(prepared.checked.parsed, dbPath), parsed.json, io)
 }
 
-async function executeCommand(root, parsed) {
-  if (parsed.command === 'validate') return runValidate(root, parsed.target)
-  if (parsed.command === 'index') return await runIndex(root, parsed)
-  return await runShow(root, parsed.target, parsed.json)
+async function executeCommand(root, parsed, io) {
+  if (parsed.command === 'validate') return runValidate(root, parsed.target, io)
+  if (parsed.command === 'index') return await runIndex(root, parsed, io)
+  return await runShow(root, parsed.target, parsed.json, io)
 }
 
-async function main(argv) {
+/**
+ * Run one CLI command in this process against the given directory and output
+ * streams. The executable entry below calls this with `process` defaults;
+ * tests call it directly so only a few cases pay for a Node child process.
+ *
+ * `resolveCheckoutRoot` defaults to the git common-directory probe; tests in
+ * temporary directories inject the root so they do not spawn git for a missing
+ * repository.
+ *
+ * @param {string[]} argv Command arguments without `node` and the script path.
+ * @param {{ cwd?: string, stdout?: { write: (text: string) => unknown }, stderr?: { write: (text: string) => unknown }, resolveCheckoutRoot?: (cwd: string) => string }} [options]
+ * @returns {Promise<number>} Exit code: 0 pass, 1 validation/consistency failure, 2 usage or IO error.
+ */
+export async function runCli(argv, options = {}) {
+  const io = {
+    cwd: options.cwd ?? process.cwd(),
+    stdout: options.stdout ?? process.stdout,
+    stderr: options.stderr ?? process.stderr,
+    resolveCheckoutRoot: options.resolveCheckoutRoot ?? mainCheckoutRoot,
+  }
   let parsed
   try {
     parsed = parseCommand(argv)
   } catch (error) {
-    process.stderr.write(`dev:plan: ${error.message}\n${USAGE}\n`)
+    io.stderr.write(`dev:plan: ${error.message}\n${USAGE}\n`)
     return EXIT_USAGE
   }
   try {
-    return await executeCommand(process.cwd(), parsed)
+    return await executeCommand(io.cwd, parsed, io)
   } catch (error) {
-    process.stderr.write(`dev:plan: ${error.message}\n`)
+    io.stderr.write(`dev:plan: ${error.message}\n`)
     return EXIT_USAGE
   }
 }
 
-process.exitCode = await main(process.argv.slice(2))
+const entryPath = process.argv[1] === undefined ? null : resolve(process.argv[1])
+if (entryPath === fileURLToPath(import.meta.url)) {
+  process.exitCode = await runCli(process.argv.slice(2))
+}
