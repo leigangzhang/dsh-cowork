@@ -306,7 +306,7 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
   assert.equal(byId.get('check-repo-rules').timeoutMs, 90_000)
   assert.equal(byId.get('check-rules-self-test').timeoutMs, 90_000)
   assert.equal(byId.get('check-invariant-delta').timeoutMs, 90_000)
-  assert.equal(byId.get('test-unit').timeoutMs, 240_000)
+  assert.equal(byId.get('test-unit').timeoutMs, 300_000)
   assert.equal(byId.get('test-visual').timeoutMs, 90_000)
   assert.equal(byId.get('test-host-smoke-floor').timeoutMs, 120_000)
   assert.equal(byId.get('test-e2e-floor').timeoutMs, 240_000)
