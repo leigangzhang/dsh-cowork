@@ -29,7 +29,7 @@ M9 的范围、工具角色表、预设与配置默认值由 [PLAN-V0.2](../../.
 - 纯函数、无 I/O、不读时钟：`tokenize`、`decideRoute`、`decideExplicitRoute`、`applyRouteCorrection`、`routeCreateTitle`、`withRouteTargets`；常量 `ROUTE_THRESHOLD=4`、`ROUTE_MARGIN=1`、`ROUTE_MAX_CANDIDATES=3`、`TOPIC_TITLE_MAX_CHARS=24`、`ALIAS_MAX_ITEMS=50`、`ALIAS_MAX_LENGTH=32`。
 - 第一层：显式 `topicId` 由工具层先处理；否则 `focusTopicId`、再 `lastRouteTopicId`，`active`/`idle` 且不含新主题信号时直接复用。第二层：路径/别名/标题/`scope`/`digest` 打分与 `reasons`，排除 `resolved`，0 个过线→`create`，明确领先→`reuse`，并列/紧邻→`needs_model` 且只带前 3 个候选。第三层只接收这 1–3 个候选。
 - 修正学习：`applyRouteCorrection` 只改 `aliases`（去重、单次 ≤8、列表 ≤50、单条 ≤32 字符）；自动标题取前 24 码点并折叠空白。
-- 实现时把 `src/router.ts` 的删除与 tools 调用点切换挪到 M9.3b 原子完成（原计划在 M9.1），否则中间态 typecheck 红、`simplify` 的旧调用者仍在；旧路由测试文件 随同一提交删除。
+- 实现时把 `src/router.ts` 的删除与 tools 调用点切换挪到 M9.3b 原子完成（原计划在 M9.1），否则中间态 typecheck 红、`simplify` 的旧调用者仍在；旧路由测试文件随同一提交删除。
 
 **3) 模型兜底与宿主端口（`src/domains/routing/router-model.ts`、`src/platform/llm-port.ts`）。**
 
