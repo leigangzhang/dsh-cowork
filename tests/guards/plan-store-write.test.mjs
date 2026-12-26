@@ -240,6 +240,29 @@ test('appendEvents and recordSnapshot roll back when read-back verification diff
   })
 })
 
+test('appendEvents validates projected state rows before executing any insert', () => {
+  withTempDir((directory) => {
+    const db = openStore(join(directory, 'runtime.db'))
+    try {
+      for (const table of ['events', 'meta', 'plan_state', 'task_state', 'assignment_state']) {
+        db.exec(`CREATE TRIGGER no_insert_${table} BEFORE INSERT ON ${table}
+          BEGIN SELECT RAISE(ABORT, 'unexpected insert into ${table}'); END`)
+      }
+      const before = persistedStore(db)
+      const invalid = createdEvent(1)
+      invalid.payload = { ...invalid.payload, plan: { ...invalid.payload.plan, goal: null } }
+      assert.throws(() => appendEvents(db, [invalid]), (error) => {
+        assert.match(error.message, /plan_state\.goal/u)
+        assert.doesNotMatch(error.message, /unexpected insert/u)
+        return true
+      })
+      assert.deepEqual(persistedStore(db), before)
+    } finally {
+      db.close()
+    }
+  })
+})
+
 test('a state table insert failure rolls back events, state and events_head', () => {
   withTempDir((directory) => {
     const snapshot = snapshotWith([snapshotTask('T1')])
@@ -271,10 +294,10 @@ test('CLI index text and JSON output are stable; version and non-SQLite failures
     assert.equal(json.status, 0, json.stderr)
     assert.deepEqual(JSON.parse(json.stdout), { ok: true, key: 'PT', issues: [] })
 
-    withWritable(dbPath, (db) => { db.pragma('user_version = 2') })
+    withWritable(dbPath, (db) => { db.pragma('user_version = 3') })
     const version = await runCliInProcess(directory, ['index', 'PT', '--db', dbPath])
     assert.equal(version.status, 2, version.stdout)
-    assert.match(version.stderr, /unsupported schema version/u)
+    assert.match(version.stderr, /版本不支持.*unsupported schema version/u)
 
     const otherDir = join(directory, 'non-sqlite')
     const other = createClosedStore(otherDir, { events: [createdEvent(1)] })

@@ -51,7 +51,7 @@
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [plan/cli.mjs](plan/cli.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/loader.mjs](plan/loader.mjs) | Snapshot/checksum, decode/scope/paths, board/events, read-only `validate`/`show`/`index`, hash-chained SQLite store. | `npm run dev:plan`; `tests/guards/plan-*.test.mjs` |
+| [plan/cli.mjs](plan/cli.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/lease.mjs](plan/lease.mjs), [plan/write.mjs](plan/write.mjs), [plan/loader.mjs](plan/loader.mjs) | Snapshot/decode/scope/paths/board/events, read-only `validate`/`show`/`index`/`lease show`, hash-chained SQLite. | `npm run dev:plan`; `tests/guards/plan-*.test.mjs` |
 
 ## Gate graph, ledgers, and baselines
 

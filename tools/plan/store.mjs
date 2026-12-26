@@ -28,13 +28,14 @@ import { dirname, resolve } from 'node:path'
 import './loader.mjs'
 import { validateEvents } from './events.mjs'
 import { describeValue, memberPath } from './format.mjs'
-import { canonicalJson, compareCodePoints, snapshotChecksum } from './snapshot.mjs'
+import { canonicalJson, compareCodePoints, snapshotChecksum, snapshotContentDigest } from './snapshot.mjs'
+import { writeTableIssues } from './lease.mjs'
 
 const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
-export const STORE_SCHEMA_VERSION = 1
+export const STORE_SCHEMA_VERSION = 2
 
 const GENESIS_HASH = '0'.repeat(64)
 const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
@@ -113,6 +114,48 @@ CREATE TABLE assignment_state (
 ) STRICT;
 `
 
+
+const SCHEMA_V2 = `
+CREATE TABLE leases (
+  lease_key TEXT PRIMARY KEY CHECK (lease_key = 'plan' OR (lease_key LIKE 'task:%' AND lease_key <> 'task:')),
+  holder_session TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK (generation >= 1),
+  acquired_at TEXT NOT NULL,
+  heartbeat_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  released_at TEXT
+) STRICT;
+CREATE TRIGGER leases_no_delete BEFORE DELETE ON leases
+BEGIN
+  SELECT RAISE(ABORT, 'leases cannot be deleted');
+END;
+CREATE TRIGGER leases_generation_monotonic BEFORE UPDATE ON leases
+WHEN NEW.generation < OLD.generation
+BEGIN
+  SELECT RAISE(ABORT, 'lease generation cannot decrease');
+END;
+CREATE TRIGGER leases_holder_needs_generation BEFORE UPDATE ON leases
+WHEN NEW.generation = OLD.generation AND NEW.holder_session <> OLD.holder_session
+BEGIN
+  SELECT RAISE(ABORT, 'lease holder change requires a new generation');
+END;
+CREATE TABLE command_log (
+  idempotency_key TEXT PRIMARY KEY,
+  command TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER command_log_no_update BEFORE UPDATE ON command_log
+BEGIN
+  SELECT RAISE(ABORT, 'command_log is append-only');
+END;
+CREATE TRIGGER command_log_no_delete BEFORE DELETE ON command_log
+BEGIN
+  SELECT RAISE(ABORT, 'command_log is append-only');
+END;
+`
+
 class StoreError extends Error {
   constructor(code, path, message) {
     super(message)
@@ -147,7 +190,7 @@ function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && isPlainPrototype(Object.getPrototypeOf(value))
 }
 
-function assertTextValue(value, path, label = 'string') {
+export function assertTextValue(value, path, label = 'string') {
   if (!value.isWellFormed()) throw new Error(`${path}: ${label} is not well-formed Unicode`)
   if (value.includes('\u0000')) throw new Error(`${path}: ${label} contains NUL`)
 }
@@ -441,13 +484,33 @@ function currentVersion(db) {
   return db.pragma('user_version', { simple: true })
 }
 
+const MIGRATIONS = [
+  Object.freeze({
+    version: 1,
+    apply(db) {
+      db.exec(SCHEMA_V1)
+      db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('events_head', GENESIS_HEAD_TEXT)
+    },
+  }),
+  Object.freeze({ version: 2, apply: (db) => db.exec(SCHEMA_V2) }),
+]
+
+function schemaVersionError(version, label = 'database schema version') {
+  const error = new Error(`版本不支持: unsupported ${label}: ${String(version)}`)
+  error.code = 'STORE_SCHEMA_UNSUPPORTED'
+  return error
+}
+
 function migrateLocked(db) {
-  const version = currentVersion(db)
-  if (version === STORE_SCHEMA_VERSION) return
-  if (version !== 0) throw new Error(`unsupported database schema version: ${String(version)}`)
-  db.exec(SCHEMA_V1)
-  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('events_head', GENESIS_HEAD_TEXT)
-  db.pragma(`user_version = ${STORE_SCHEMA_VERSION}`)
+  let version = currentVersion(db)
+  if (version > STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+  for (const migration of MIGRATIONS) {
+    if (version >= migration.version) continue
+    if (version !== migration.version - 1) throw schemaVersionError(version)
+    migration.apply(db)
+    db.pragma(`user_version = ${migration.version}`)
+    version = migration.version
+  }
 }
 
 function runMigrateHook(options) {
@@ -781,9 +844,7 @@ function updateEventsHead(db, seq, hash) {
   setMetaValue(db, 'events_head', eventsHeadText({ seq, hash }))
 }
 
-function replaceStateRows(db, projection) {
-  const rows = stateRowsFromProjection(projection)
-  validateStateRows(rows)
+function replaceStateRows(db, rows) {
   db.prepare('DELETE FROM assignment_state').run()
   db.prepare('DELETE FROM task_state').run()
   db.prepare('DELETE FROM plan_state').run()
@@ -830,6 +891,30 @@ function assertHeadMatches(head, log) {
   }
 }
 
+/** Run a callback inside one immediate transaction. */
+export function runWriteTransaction(db, run) {
+  const execute = db.transaction(run)
+  return execute.immediate()
+}
+
+function appendEventsLocked(db, inputs, options) {
+  const log = loadEventLog(db)
+  assertHeadMatches(readEventsHead(db), log)
+  const head = expectedHead(log)
+  enforceExpectedLastSeq(options, head.seq)
+  const records = canonicalizeInputEvents(inputs, head.seq + 1)
+  const canonicalEvents = records.map((record) => record.event)
+  validateEventBatch(canonicalEvents)
+  const projection = projectEvents(EMPTY_PROJECTION, [...log.events, ...canonicalEvents])
+  const rows = stateRowsFromProjection(projection)
+  validateStateRows(rows)
+  const lastHash = insertEventRecords(db, records, head.hash)
+  if (records.length > 0) updateEventsHead(db, canonicalEvents[canonicalEvents.length - 1].seq, lastHash)
+  replaceStateRows(db, rows)
+  verifyWrittenEventsAndState(db, [...log.events, ...canonicalEvents])
+  return { events: canonicalEvents, projection }
+}
+
 /**
  * Append new events atomically. Input events follow the protocol
  * `NewDomainEvent` shape without `seq`; contiguous seq values are assigned
@@ -844,22 +929,11 @@ function assertHeadMatches(head, log) {
  */
 export function appendEvents(db, events, options = {}) {
   const inputs = prepareInputEvents(events)
-  const execute = db.transaction(() => {
-    const log = loadEventLog(db)
-    assertHeadMatches(readEventsHead(db), log)
-    const head = expectedHead(log)
-    enforceExpectedLastSeq(options, head.seq)
-    const records = canonicalizeInputEvents(inputs, head.seq + 1)
-    const canonicalEvents = records.map((record) => record.event)
-    validateEventBatch(canonicalEvents)
-    const projection = projectEvents(EMPTY_PROJECTION, [...log.events, ...canonicalEvents])
-    const lastHash = insertEventRecords(db, records, head.hash)
-    if (records.length > 0) updateEventsHead(db, canonicalEvents[canonicalEvents.length - 1].seq, lastHash)
-    replaceStateRows(db, projection)
-    verifyWrittenEventsAndState(db, [...log.events, ...canonicalEvents])
-    return { events: canonicalEvents, projection }
-  })
-  return execute.immediate()
+  return runWriteTransaction(db, () => appendEventsLocked(db, inputs, options))
+}
+
+export function appendEventsInTransaction(db, events, options = {}) {
+  return appendEventsLocked(db, prepareInputEvents(events), options)
 }
 
 function validateSnapshotRecord(snapshot) {
@@ -877,20 +951,30 @@ function validateSnapshotRecord(snapshot) {
  * @param {object} snapshot Validated snapshot document.
  * @returns {string} The recorded checksum.
  */
-export function recordSnapshot(db, snapshot) {
+function recordSnapshotLocked(db, snapshot) {
   validateSnapshotRecord(snapshot)
   const checksum = snapshotChecksum(snapshot)
-  const execute = db.transaction(() => {
-    const existing = readMeta(db, 'plan_key')
-    if (existing !== undefined && existing !== snapshot.key) {
-      throw new Error(`plan_key is already recorded as ${describeValue(existing)}`)
-    }
-    setMetaValue(db, 'plan_key', snapshot.key)
-    setMetaValue(db, 'snapshot_checksum', checksum)
-    verifyWrittenMeta(db, snapshot)
-  })
-  execute.immediate()
+  const existing = readMeta(db, 'plan_key')
+  if (existing !== undefined && existing !== snapshot.key) {
+    throw new Error(`plan_key is already recorded as ${describeValue(existing)}`)
+  }
+  setMetaValue(db, 'plan_key', snapshot.key)
+  setMetaValue(db, 'snapshot_checksum', checksum)
+  setMetaValue(db, 'snapshot_content_digest', snapshotContentDigest(snapshot))
+  verifyWrittenMeta(db, snapshot)
+  if (readMeta(db, 'snapshot_content_digest') !== snapshotContentDigest(snapshot)) {
+    throw new Error('write verification failed: meta.snapshot_content_digest does not match')
+  }
   return checksum
+}
+
+export function recordSnapshot(db, snapshot) {
+  validateSnapshotRecord(snapshot)
+  return runWriteTransaction(db, () => recordSnapshotLocked(db, snapshot))
+}
+
+export function recordSnapshotInTransaction(db, snapshot) {
+  return recordSnapshotLocked(db, snapshot)
 }
 
 /**
@@ -916,7 +1000,7 @@ export async function backupStore(db, destinationPath) {
 
 function readTaskStatusesLocked(db) {
   const version = currentVersion(db)
-  if (version !== STORE_SCHEMA_VERSION) throw new Error(`unsupported database schema version: ${String(version)}`)
+  if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
   return new Map(
     db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()
       .map((row) => [row.task_id, row.status]),
@@ -1110,6 +1194,11 @@ function runEventsReadHook(options) {
   if (typeof options.afterEventsRead === 'function') options.afterEventsRead()
 }
 
+function verifyNow(options) {
+  const value = typeof options.clock === 'function' ? options.clock() : new Date()
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
+}
+
 function verifyProjectionState(snapshot, db, log, issues) {
   const projection = projectVerifiedLog(log, issues)
   if (projection === null) return
@@ -1131,7 +1220,7 @@ function verifyOpenStore(snapshot, db, options) {
       issues,
       'unsupported_schema_version',
       'database',
-      `unsupported schema version: ${String(version)}; expected ${STORE_SCHEMA_VERSION}`,
+      `版本不支持: unsupported schema version: ${String(version)}; expected ${STORE_SCHEMA_VERSION}`,
     )
     return { status: 'io', issues }
   }
@@ -1141,6 +1230,7 @@ function verifyOpenStore(snapshot, db, options) {
     return { status: 'io', issues }
   }
   checkForeignKeys(db, issues)
+  issues.push(...writeTableIssues(db, verifyNow(options)))
   const log = verifyEventLog(db, issues)
   if (log !== null) {
     runEventsReadHook(options)
@@ -1159,7 +1249,7 @@ function verifyOpenStore(snapshot, db, options) {
  *
  * @param {object} snapshot Validated snapshot document.
  * @param {string} dbPath Existing SQLite database path.
- * @param {{ afterEventsRead?: () => void }} [options]
+ * @param {{ afterEventsRead?: () => void, clock?: () => Date | string }} [options]
  * @returns {{ status: 'ok' | 'invalid' | 'io', issues: object[] }}
  */
 export function verifyStore(snapshot, dbPath, options = {}) {
