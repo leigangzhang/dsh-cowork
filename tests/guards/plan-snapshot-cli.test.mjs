@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import {
   canonicalJson,
   convertScopePath,
+  finishChecksum,
   snapshotChecksum,
   validateSnapshot,
 } from '../../tools/plan/snapshot.mjs'
@@ -21,7 +22,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
 const CLI = join(ROOT, 'tools', 'plan', 'cli.mjs')
 const FIXTURES = join(ROOT, 'tests', 'fixtures', 'plan')
-const FIXTURE_CHECKSUM = 'sha256:45967b25354668ff3b99363006d662fd8903036ac36bd56fd3c09dc314593f2f'
+const FIXTURE_CHECKSUM = 'sha256:74fbf7ae93974a5da215484c09ee06e74580033487816808e4a446bc8933c27e'
 const SHA = 'a'.repeat(40)
 
 const { TASK_STATUSES, EVENT_TYPES } = await import('../../src/protocol/index.ts')
@@ -74,6 +75,10 @@ function withChecksum(snapshotBody) {
 
 function snapshot(overrides = {}) {
   return withChecksum(body(overrides))
+}
+
+function finishOf(planKey, taskKey, fields) {
+  return { ...fields, checksum: finishChecksum(planKey, taskKey, fields) }
 }
 
 function issueOf(result, code) {
@@ -201,6 +206,159 @@ test('prototype-looking keys stay own properties in canonical JSON, checksum and
   assert.equal(Object.getPrototypeOf(spread), Object.prototype)
 })
 
+// --- finish snapshots and concurrent Task merges ----------------------------
+
+const FINISH_HEADS = ['a', 'b', 'c', 'd', 'e']
+
+function finishFor(taskKey, slot) {
+  return finishOf('MIN', taskKey, {
+    at: `2026-12-26T10:0${slot}:00.000Z`,
+    by: `session-${taskKey}`,
+    headSha: FINISH_HEADS[slot].repeat(40),
+  })
+}
+
+function formatSnapshot(document) {
+  return `${JSON.stringify(document, null, 2)}\n`
+}
+
+function withTaskFinish(document, taskKey, finish) {
+  const copy = structuredClone(document)
+  copy.tasks.find((entry) => entry.key === taskKey).finish = finish
+  return copy
+}
+
+function mergeFile(directory, current, base, other) {
+  const currentPath = join(directory, 'current.lock.json')
+  const basePath = join(directory, 'base.lock.json')
+  const otherPath = join(directory, 'other.lock.json')
+  writeFileSync(currentPath, current)
+  writeFileSync(basePath, base)
+  writeFileSync(otherPath, other)
+  return spawnSync('git', ['merge-file', '-p', currentPath, basePath, otherPath], {
+    cwd: directory,
+    encoding: 'utf8',
+  })
+}
+
+test('snapshots finishing different tasks merge without conflicts and still validate', () => {
+  withTempDir((directory) => {
+    const base = snapshot({
+      tasks: [task({ key: 'T1' }), task({ key: 'T2' }), task({ key: 'T3' }), task({ key: 'T4' })],
+    })
+    const baseText = formatSnapshot(base)
+    const scenarios = [
+      { name: 'adjacent tasks', edits: [['T1', 1], ['T2', 2]] },
+      { name: 'separated tasks', edits: [['T1', 1], ['T3', 2]] },
+      { name: 'first and last tasks', edits: [['T1', 1], ['T4', 2]] },
+    ]
+    for (const scenario of scenarios) {
+      const sides = scenario.edits.map(([taskKey, slot]) => formatSnapshot(
+        withTaskFinish(base, taskKey, finishFor(taskKey, slot)),
+      ))
+      const merged = mergeFile(directory, sides[0], baseText, sides[1])
+      assert.equal(merged.status, 0, `${scenario.name}: ${merged.stderr}`)
+      assert.equal(merged.stdout.includes('<<<<<<<'), false, scenario.name)
+      const parsed = JSON.parse(merged.stdout)
+      assert.equal(validateSnapshot(parsed, { pathExists: () => true }).ok, true, scenario.name)
+      for (const [taskKey, slot] of scenario.edits) {
+        assert.deepEqual(parsed.tasks.find((entry) => entry.key === taskKey).finish, finishFor(taskKey, slot))
+      }
+      const edited = new Set(scenario.edits.map(([taskKey]) => taskKey))
+      for (const entry of parsed.tasks) {
+        if (!edited.has(entry.key)) assert.equal(entry.finish, null)
+      }
+    }
+    let current = baseText
+    const sequential = [['T1', 1], ['T2', 2], ['T3', 3]]
+    for (const [taskKey, slot] of sequential) {
+      const branch = formatSnapshot(withTaskFinish(base, taskKey, finishFor(taskKey, slot)))
+      const merged = mergeFile(directory, current, baseText, branch)
+      assert.equal(merged.status, 0, `sequential ${taskKey}: ${merged.stderr}`)
+      assert.equal(merged.stdout.includes('<<<<<<<'), false, `sequential ${taskKey}`)
+      current = merged.stdout
+    }
+    const parsed = JSON.parse(current)
+    assert.equal(validateSnapshot(parsed, { pathExists: () => true }).ok, true)
+    for (const [taskKey, slot] of sequential) {
+      assert.deepEqual(parsed.tasks.find((entry) => entry.key === taskKey).finish, finishFor(taskKey, slot))
+    }
+    assert.equal(parsed.tasks.find((entry) => entry.key === 'T4').finish, null)
+  })
+})
+
+test('snapshots finishing the same task differently conflict instead of choosing a side', () => {
+  withTempDir((directory) => {
+    const base = snapshot({ tasks: [task({ key: 'T1' }), task({ key: 'T2' })] })
+    const left = formatSnapshot(withTaskFinish(base, 'T1', finishFor('T1', 1)))
+    const right = formatSnapshot(withTaskFinish(base, 'T1', finishFor('T1', 2)))
+    const merged = mergeFile(directory, left, formatSnapshot(base), right)
+    assert.notEqual(merged.status, 0)
+    assert.match(merged.stdout, /^<<<<<<< /mu)
+    assert.match(merged.stdout, /^>>>>>>> /mu)
+  })
+})
+
+test('finish checksum binds plan, task and fields; snapshot checksum ignores finish', () => {
+  const fields = { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: SHA }
+  assert.equal(
+    finishChecksum('MIN', 'T1', fields),
+    finishChecksum('MIN', 'T1', { headSha: SHA, by: 'session', at: fields.at }),
+  )
+  assert.notEqual(finishChecksum('MIN', 'T1', fields), finishChecksum('OTHER', 'T1', fields))
+  assert.notEqual(finishChecksum('MIN', 'T1', fields), finishChecksum('MIN', 'T2', fields))
+
+  const base = snapshot({ tasks: [task({ key: 'T1' }), task({ key: 'T2' })] })
+  const finished = finishOf('MIN', 'T1', fields)
+  const first = snapshot({ tasks: [task({ key: 'T1', finish: finished }), task({ key: 'T2' })] })
+  assert.equal(snapshotChecksum(first), snapshotChecksum(base))
+  assert.deepEqual(validateSnapshot(first, { pathExists: () => true }), { ok: true, issues: [] })
+
+  const otherPlan = snapshot({ key: 'OTHER', tasks: [task({ key: 'T1', finish: finished })] })
+  const otherPlanResult = validateSnapshot(otherPlan, { pathExists: () => true })
+  assert.equal(otherPlanResult.ok, false)
+  assert.equal(issueOf(otherPlanResult, 'finish_checksum_mismatch').path, '$.tasks[0].finish.checksum')
+
+  for (const [field, value] of [['at', '2026-12-27T10:00:00.000Z'], ['by', 'other'], ['headSha', 'b'.repeat(40)]]) {
+    const tampered = structuredClone(first)
+    tampered.tasks[0].finish[field] = value
+    const result = validateSnapshot(tampered, { pathExists: () => true })
+    assert.equal(result.ok, false, field)
+    assert.equal(issueOf(result, 'finish_checksum_mismatch').path, '$.tasks[0].finish.checksum')
+  }
+
+  const copied = snapshot({
+    tasks: [task({ key: 'T1', finish: finished }), task({ key: 'T2', finish: finished })],
+  })
+  const copiedResult = validateSnapshot(copied, { pathExists: () => true })
+  assert.equal(copiedResult.ok, false)
+  assert.equal(issueOf(copiedResult, 'finish_checksum_mismatch').path, '$.tasks[1].finish.checksum')
+
+  const retitled = snapshot({ tasks: [task({ key: 'T1' })] })
+  retitled.title = 'Changed title'
+  const retitledResult = validateSnapshot(retitled, { pathExists: () => true })
+  assert.equal(retitledResult.ok, false)
+  assert.equal(issueOf(retitledResult, 'checksum_mismatch').path, '$.checksum')
+
+  const missing = structuredClone(first)
+  delete missing.tasks[0].finish.checksum
+  const missingResult = validateSnapshot(missing, { pathExists: () => true })
+  assert.equal(missingResult.ok, false)
+  assert.equal(issueOf(missingResult, 'finish_checksum_mismatch').path, '$.tasks[0].finish.checksum')
+
+  const malformed = structuredClone(first)
+  malformed.tasks[0].finish.checksum = 'sha256:not-a-checksum'
+  const malformedResult = validateSnapshot(malformed, { pathExists: () => true })
+  assert.equal(malformedResult.ok, false)
+  assert.equal(issueOf(malformedResult, 'invalid_value').path, '$.tasks[0].finish.checksum')
+
+  const wrongType = structuredClone(first)
+  wrongType.tasks[0].finish.checksum = 7
+  const wrongTypeResult = validateSnapshot(wrongType, { pathExists: () => true })
+  assert.equal(wrongTypeResult.ok, false)
+  assert.equal(issueOf(wrongTypeResult, 'invalid_type').path, '$.tasks[0].finish.checksum')
+})
+
 test('dependency chains pass and each task keeps its dependencies and completion', () => {
   const chained = snapshot({
     tasks: [
@@ -209,7 +367,7 @@ test('dependency chains pass and each task keeps its dependencies and completion
       task({
         key: 'T3',
         dependsOn: ['T2'],
-        finish: { at: '2026-12-26T10:00:00Z', by: 'session', headSha: SHA },
+        finish: finishOf('MIN', 'T3', { at: '2026-12-26T10:00:00Z', by: 'session', headSha: SHA }),
       }),
     ],
   })
@@ -511,7 +669,7 @@ test('timestamp and headSha formats reject impossible dates and wrong shapes', (
       tasks: [
         task({
           approval: { decision: 'approved', by: 'u', at: '2026-12-24T09:00:00Z', note: '' },
-          finish: { at: '2026-12-26T10:00:00.123Z', by: 's', headSha: SHA },
+          finish: finishOf('MIN', 'T1', { at: '2026-12-26T10:00:00.123Z', by: 's', headSha: SHA }),
         }),
       ],
     }),
@@ -528,14 +686,14 @@ test('timestamp and headSha formats reject impossible dates and wrong shapes', (
       '$.tasks[0].approval.at',
     )
     assertRed(
-      { tasks: [task({ finish: { at: bad, by: 's', headSha: SHA } })] },
+      { tasks: [task({ finish: finishOf('MIN', 'T1', { at: bad, by: 's', headSha: SHA }) })] },
       'invalid_value',
       '$.tasks[0].finish.at',
     )
   }
   for (const badSha of ['a'.repeat(39), 'a'.repeat(41), 'A'.repeat(40), 'g'.repeat(40)]) {
     assertRed(
-      { tasks: [task({ finish: { at: '2026-12-26T10:00:00Z', by: 's', headSha: badSha } })] },
+      { tasks: [task({ finish: finishOf('MIN', 'T1', { at: '2026-12-26T10:00:00Z', by: 's', headSha: badSha }) })] },
       'invalid_value',
       '$.tasks[0].finish.headSha',
     )

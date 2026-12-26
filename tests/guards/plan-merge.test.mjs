@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { canonicalJson, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { openReadOnlyStore, openStore } from '../../tools/plan/store.mjs'
 const T0 = Date.parse('2026-12-26T06:00:00.000Z')
@@ -34,7 +34,11 @@ function writeSnapshot(directory, snapshot) {
   writeFileSync(join(directory, '.plan', `${snapshot.key}.lock.json`), `${JSON.stringify(snapshot, null, 2)}\n`)
 }
 function finishTask(directory, tasks, taskId, head, at) {
-  const updated = tasks.map((task) => (task.key === taskId ? { ...task, finish: { at, by: 'hook', headSha: head } } : task))
+  const updated = tasks.map((task) => {
+    if (task.key !== taskId) return task
+    const fields = { at, by: 'hook', headSha: head }
+    return { ...task, finish: { ...fields, checksum: finishChecksum('PT', taskId, fields) } }
+  })
   writeSnapshot(directory, snapshotWith(updated))
 }
 const runtimeDb = (directory) => join(directory, '.dsh-cowork', 'plan', 'PT.db')

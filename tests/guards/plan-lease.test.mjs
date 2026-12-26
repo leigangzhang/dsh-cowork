@@ -2,12 +2,13 @@ import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import Database from 'better-sqlite3'
-import { snapshotChecksum, snapshotContentDigest } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { parseLeaseScope } from '../../tools/plan/lease.mjs'
 import { acquireLease, PlanWriteError, releaseLease, runWriteCommand } from '../../tools/plan/write.mjs'
@@ -39,7 +40,10 @@ function snapshotWith(tasks, overrides = {}) {
   }
   return { ...body, checksum: snapshotChecksum(body) }
 }
-const finish = () => ({ at: '2026-12-26T05:00:00.000Z', by: 'session', headSha: SHA })
+const finish = (taskKey = 'T1') => {
+  const fields = { at: '2026-12-26T05:00:00.000Z', by: 'session', headSha: SHA }
+  return { ...fields, checksum: finishChecksum('PT', taskKey, fields) }
+}
 function writeSnapshot(directory, snapshot) {
   mkdirSync(join(directory, '.plan'), { recursive: true })
   writeFileSync(join(directory, '.plan', `${snapshot.key}.lock.json`), `${JSON.stringify(snapshot, null, 2)}\n`)
@@ -129,6 +133,10 @@ function assertRejected(result, code) {
   assert.equal(jsonOf(result).code, code)
   return result
 }
+function legacySnapshotChecksum(snapshot) {
+  const { checksum: _checksum, ...body } = snapshot
+  return `sha256:${createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex')}`
+}
 function coreState(db) {
   return {
     version: db.pragma('user_version', { simple: true }),
@@ -214,7 +222,7 @@ async function cleanupChildren(handles) {
 test('plan lease lifecycle initializes plan.created, renews, releases idempotently, and fences generations', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
-    writeSnapshot(directory, snapshotWith([snapshotTask('T1'), snapshotTask('T2', { finish: finish() })]))
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1'), snapshotTask('T2', { finish: finish('T2') })]))
     const first = assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
     const firstJson = jsonOf(first)
     assert.equal(firstJson.command, 'lease.acquire')
@@ -311,19 +319,24 @@ test('task leases require plan authority for first grant and holder changes, all
     assert.deepEqual(stateOf(runtimeDb(directory)), afterRevoke)
   })
 })
-test('plan-scope writes refresh finish-only snapshots and reject other changes; task scope ignores checksum', async () => {
+test('plan-scope writes accept finish-only snapshots without re-registering and reject other changes; task scope ignores checksum', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
-    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+    const original = snapshotWith([snapshotTask('T1')])
+    writeSnapshot(directory, original)
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
     clock.advance(1)
     const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])
     writeSnapshot(directory, finished)
+    assert.equal(snapshotChecksum(finished), snapshotChecksum(original))
     assertStatus(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 0)
     const meta = new Map(stateOf(runtimeDb(directory)).meta.map((row) => [row.key, row.value]))
     assert.equal(meta.get('snapshot_checksum'), snapshotChecksum(finished))
-    assert.equal(meta.get('snapshot_content_digest'), snapshotContentDigest(finished))
-    assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
+    assert.equal(meta.get('snapshot_content_digest'), snapshotChecksum(finished))
+    const index = assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
+    const indexPayload = JSON.parse(index.stdout)
+    assert.equal(indexPayload.ok, true)
+    assert.ok(indexPayload.issues.some((issue) => issue.code === 'finish_before_done'))
     writeSnapshot(directory, snapshotWith([snapshotTask('T1', { title: 'Changed title', finish: finish() })]))
     const beforeConflict = stateOf(runtimeDb(directory))
     const rejected = assertRejected(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 'snapshot_conflict')
@@ -882,7 +895,7 @@ test('plan writes reject a snapshot whose key differs from planKey before initia
     assert.deepEqual(stateOf(dbPath), before)
   })
 })
-test('v1 database without a content digest rejects finish-only refresh until a matching snapshot write', async () => {
+test('v1 database without a content digest rejects content refresh until a matching snapshot write', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     const original = snapshotWith([snapshotTask('T1')])
@@ -892,19 +905,61 @@ test('v1 database without a content digest rejects finish-only refresh until a m
     downgradeToV1(dbPath)
     openStore(dbPath).close()
     const before = stateOf(dbPath)
-    const changed = snapshotWith([snapshotTask('T1', { finish: finish() })])
-    writeSnapshot(directory, changed)
+    const contentChanged = snapshotWith([snapshotTask('T1')], { title: 'Changed title' })
+    writeSnapshot(directory, contentChanged)
     const rejected = assertRejected(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 'snapshot_digest_missing')
     assert.match(jsonOf(rejected).message, /Plan 租约命令/u)
     assert.deepEqual(stateOf(dbPath), before)
     writeSnapshot(directory, original)
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
     const filled = new Map(stateOf(dbPath).meta.map((row) => [row.key, row.value]))
-    assert.equal(filled.get('snapshot_content_digest'), snapshotContentDigest(original))
+    assert.equal(filled.get('snapshot_content_digest'), snapshotChecksum(original))
+    writeSnapshot(directory, contentChanged)
+    assertRejected(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 'snapshot_conflict')
+    const changed = snapshotWith([snapshotTask('T1', { finish: finish() })])
     writeSnapshot(directory, changed)
     assertStatus(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 0)
     const refreshed = new Map(stateOf(dbPath).meta.map((row) => [row.key, row.value]))
-    assert.equal(refreshed.get('snapshot_content_digest'), snapshotContentDigest(changed))
+    assert.equal(refreshed.get('snapshot_content_digest'), snapshotChecksum(changed))
+    assert.equal(refreshed.get('snapshot_checksum'), snapshotChecksum(changed))
+  })
+})
+test('legacy checksum registration is refreshed by a Plan lease renew while real content changes stay rejected', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    const snapshot = snapshotWith([snapshotTask('T1'), snapshotTask('T2', { finish: finish('T2') })])
+    writeSnapshot(directory, snapshot)
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
+    const dbPath = runtimeDb(directory)
+    const legacy = legacySnapshotChecksum(snapshot)
+    assert.notEqual(legacy, snapshotChecksum(snapshot))
+    const db = openStore(dbPath)
+    try {
+      db.prepare("UPDATE meta SET value = ? WHERE key = 'snapshot_checksum'").run(legacy)
+    } finally { db.close() }
+    const before = stateOf(dbPath)
+    const stale = assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 1)
+    const stalePayload = JSON.parse(stale.stdout)
+    assert.equal(stalePayload.ok, false)
+    const issue = stalePayload.issues.find((entry) => entry.code === 'snapshot_checksum_mismatch')
+    assert.ok(issue, 'index reports the legacy checksum as stale')
+    assert.match(issue.message, /Plan 租约命令/u)
+    assert.deepEqual(stateOf(dbPath), before)
+    clock.advance(1)
+    assertStatus(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 0)
+    const refreshed = new Map(stateOf(dbPath).meta.map((row) => [row.key, row.value]))
+    assert.equal(refreshed.get('snapshot_checksum'), snapshotChecksum(snapshot))
+    assert.equal(refreshed.get('snapshot_content_digest'), snapshotChecksum(snapshot))
+    const healthy = assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
+    assert.deepEqual(JSON.parse(healthy.stdout), { ok: true, key: 'PT', issues: [] })
+    const changed = snapshotWith([
+      snapshotTask('T1', { title: 'Changed title' }),
+      snapshotTask('T2', { finish: finish('T2') }),
+    ])
+    writeSnapshot(directory, changed)
+    const beforeConflict = stateOf(dbPath)
+    assertRejected(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 'snapshot_conflict')
+    assert.deepEqual(stateOf(dbPath), beforeConflict)
   })
 })
 test('lease --json reports recognized exit-2 errors on stdout with stable codes', async () => {

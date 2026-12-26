@@ -52,9 +52,10 @@
       "finish": {
         "at": "2026-12-26T10:00:00.000Z",
         "by": "session",
-        "headSha": "0123456789abcdef0123456789abcdef01234567"
+        "headSha": "0123456789abcdef0123456789abcdef01234567",
+        "checksum": "sha256:076ecbe0e1e0a8dad88ad97cb0e820e80b2d0e57ce979a35c952e2de79ba10ed"
       }
     }
   ],
-  "checksum": "sha256:45967b25354668ff3b99363006d662fd8903036ac36bd56fd3c09dc314593f2f"
+  "checksum": "sha256:74fbf7ae93974a5da215484c09ee06e74580033487816808e4a446bc8933c27e"
 }

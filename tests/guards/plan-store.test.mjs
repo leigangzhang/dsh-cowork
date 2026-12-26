@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { canonicalJson, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { isOutsideRepo, repoRelativeSegments } from '../../tools/plan/paths.mjs'
 import {
   STORE_SCHEMA_VERSION,
@@ -159,7 +159,8 @@ function seedSubmissionRow(db, appended) {
 }
 
 function finish() {
-  return { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: HEAD_SHA }
+  const fields = { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: HEAD_SHA }
+  return { ...fields, checksum: finishChecksum('PT', 'T1', fields) }
 }
 
 function withTempDir(run) {
