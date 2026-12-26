@@ -70,7 +70,7 @@ Use this exact skeleton in this order. Do not replace the headings with a prose 
 - Read the description back and confirm the four headings exist and every Changes item has a Testing or Evidence counterpart.
 - Run the listed commands or confirm their recorded results; mark an unrun command in `Not run` rather than implying it passed.
 - For a UI change, confirm the `test:browser` entry and the required runtime checks from [review.md](../client-ui-review/references/review.md) are present and reviewed; for a packaging change, include the owning lane's evidence.
-- For a `src/client/**` change, confirm the description does not present PLAN-V0.2's interface paragraphs as the current requirement or acceptance source.
+- For a `src/client/**` change, confirm the description does not present frozen plan interface paragraphs as the current requirement or acceptance source.
 - Confirm `### Invariant impact` names the affected invariants/journeys or states that no product promise moves, and that a release claim reports the current `release:verify` result.
 - Confirm the description does not contain secrets, tokens, machine-specific absolute paths, or unverified claims.
 

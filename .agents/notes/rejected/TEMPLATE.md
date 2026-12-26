@@ -14,6 +14,10 @@ The motivation, written to stand without the solution. One paragraph a reader ca
 
 The change that was proposed, in the tense it was proposed in. Keep the interface, acceptance criteria, and plan that were on the table; a rejection is only useful if the reader can see exactly what lost.
 
+## Invariant impact
+
+<Which product invariants in `tests/acceptance/invariants.json` the proposal would have added, changed, or removed, and why; when it would move none, say that the proposal does not change a product invariant and give the reason.>
+
 ## Alternatives considered
 
 Every genuine alternative and why it lost, one paragraph per alternative. Empty is a defect: a rejection with no alternatives is an opinion, not a record.

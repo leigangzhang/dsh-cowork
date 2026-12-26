@@ -182,8 +182,7 @@
       "kind": "skill",
       "patterns": [
         ".agents/skills/*/SKILL.md"
-      ],
-      "skeletonCheck": "skill-record"
+      ]
     },
     {
       "kind": "template",

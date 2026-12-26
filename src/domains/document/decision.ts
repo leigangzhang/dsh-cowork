@@ -6,7 +6,7 @@
  *    - proposed：必有 问题 / 方案 / 不变量影响 / 考虑过的替代方案 / 验收标准 / 风险；可选 交付阶段。
  *    - implemented：必有 问题 / 决定 / 不变量影响 / 考虑过的替代方案 / 后果 / 测试；不能有 方案 / 验收标准 / 风险 / 交付阶段
  *      （落地是骨架重写：方案 → 决定，验收标准与风险并进后果，验收编号留在测试）。
- *    - rejected：必有 问题 / 方案 / 考虑过的替代方案 / 驳回理由；不能有 决定 / 后果（问题与方案冻结在提出时的样子）。
+ *    - rejected：必有 问题 / 方案 / 不变量影响 / 考虑过的替代方案 / 驳回理由；不能有 决定 / 后果（问题与方案冻结在提出时的样子）。
  *    decisionTemplate(status, { title, class, date }) 给出该状态的模板（首行 `# 提案：` / `# 决定：` / `# 驳回：` + 标题，
  *    再是 `状态：`、`日期：`、`类别：` 三行，然后各小节带 `<…>` 占位）。class / date 为 null 时写占位（六个类别用 ` | ` 连接、
  *    `<yyyy-mm-dd，首次提出的日期>`）：skills/decision-record/templates/<status>.md 就是 title `<一句话标题>` 的这份。
@@ -93,7 +93,7 @@ const DECISION_SECTIONS: Readonly<Record<DecisionStatus, DecisionSkeleton>> = {
     forbidden: ['方案', '验收标准', '风险', '交付阶段', '驳回理由'],
   },
   rejected: {
-    required: ['问题', '方案', '考虑过的替代方案', '驳回理由'],
+    required: ['问题', '方案', '不变量影响', '考虑过的替代方案', '驳回理由'],
     optional: [],
     forbidden: ['决定', '后果'],
   },

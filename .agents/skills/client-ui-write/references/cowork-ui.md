@@ -2,18 +2,18 @@
 
 Status: current
 
-This page records dsh-cowork's current screens, code entry points, style homes, runtime theme binding and verification commands. Reusable UI rules live in the [client-ui-write](../SKILL.md) references and the review method in [client-ui-review](../../client-ui-review/SKILL.md); feature design intent lives in [docs/plan/v0.2/design/](../../../../docs/plan/v0.2/design/README.md). This page states product integration facts, not design-system rules.
+This page records dsh-cowork's current screens, code entry points, style homes, runtime theme binding and verification commands. Reusable UI rules live in the [client-ui-write](../SKILL.md) references and the review method in [client-ui-review](../../client-ui-review/SKILL.md); design intent comes from current rendered code and the feature's current design record when present, never from a frozen plan. This page states product integration facts, not design-system rules.
 
 ## Screens and entry points
 
-| Screen | Entry | Design record |
-|---|---|---|
-| Panel shell and tab row | [src/client/panel.tsx](../../../../src/client/panel.tsx) | [topic-page.md](../../../../docs/plan/v0.2/design/topic/topic-page.md) |
-| Topic page v2 (list, groups, cards, menu) | [src/client/list.tsx](../../../../src/client/list.tsx), [src/client/model.ts](../../../../src/client/model.ts) | [topic-page.md](../../../../docs/plan/v0.2/design/topic/topic-page.md) |
-| Inbox (request cards and notices) | [src/client/inbox.tsx](../../../../src/client/inbox.tsx), [src/client/inbox-model.ts](../../../../src/client/inbox-model.ts) | [topic-inbox.md](../../../../docs/plan/v0.2/design/inbox/topic-inbox.md) |
-| Work-item list and viewer | [src/client/work-item/](../../../../src/client/work-item) | [work-item/](../../../../docs/plan/v0.2/design/work-item) |
-| Project memory | tab exists, body is a placeholder | [project-memory-tab.md](../../../../docs/plan/v0.2/design/memory/project-memory-tab.md) |
-| Activity | tab exists, body is a placeholder | [artifact-studio-activity-stream.md](../../../../docs/plan/v0.2/design/artifact-studio/artifact-studio-activity-stream.md) |
+| Screen | Entry |
+|---|---|
+| Panel shell and tab row | [src/client/panel.tsx](../../../../src/client/panel.tsx) |
+| Topic page v2 (list, groups, cards, menu) | [src/client/list.tsx](../../../../src/client/list.tsx), [src/client/model.ts](../../../../src/client/model.ts) |
+| Inbox (request cards and notices) | [src/client/inbox.tsx](../../../../src/client/inbox.tsx), [src/client/inbox-model.ts](../../../../src/client/inbox-model.ts) |
+| Work-item list and viewer | [src/client/work-item/](../../../../src/client/work-item) |
+| Project memory | tab exists, body is a placeholder |
+| Activity | tab exists, body is a placeholder |
 
 The browser-half registration surface (tab type, tab body, title, bottom-bar entry, annotation node, work-item View) is in [src/client/index.tsx](../../../../src/client/index.tsx).
 
@@ -45,7 +45,7 @@ Styles are CSS string constants, injected once per screen as `<style data-plugin
 
 1. Load the [client-ui-write](../SKILL.md) skill; also load [responsive-ui](../../responsive-ui/SKILL.md) when the change affects width, touch, or truncation.
 2. Locate the screen, code entry and style owner on this page; `src/client/**` is the current rendered fact.
-3. Read the feature's design record to confirm intent; read [geometry.md](./geometry.md) for geometry values and [components.md](./components.md) for control choice.
+3. Confirm intent from current code and, when present, the feature's current design record; never revert to a frozen plan. Read [geometry.md](./geometry.md) for geometry values and [components.md](./components.md) for control choice.
 4. Choose the impact scope and evidence per [review.md](../../client-ui-review/references/review.md); an ordinary local change does not need a fixed screenshot matrix.
 5. After the change, run the style guard, the browser check and the behaviour tests the change hits; separate inspected-clean, defect and uninspected in the report.
 
@@ -60,6 +60,6 @@ Styles are CSS string constants, injected once per screen as `<style data-plugin
 ## Related
 
 - Reusable UI design system: [client-ui-write](../SKILL.md) and [client-ui-review](../../client-ui-review/SKILL.md)
-- Feature design index: [docs/plan/v0.2/design/README.md](../../../../docs/plan/v0.2/design/README.md)
+- Historical design indexes are not current authority; confirm intent from current code and the feature's current design record when present.
 - Test and evidence strategy: [docs/testing.md](../../../../docs/testing.md)
 - UI skills: [client-ui-write](../SKILL.md) · [client-ui-review](../../client-ui-review/SKILL.md) · [responsive-ui](../../responsive-ui/SKILL.md)

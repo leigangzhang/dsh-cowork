@@ -6,7 +6,7 @@ Implemented Agent Notes describe shipped decisions. Follow the [root instruction
 
 Keep paths, symbols, defaults, and mechanisms current in the same change that alters them. Rewrite stale facts in place; do not append change history.
 
-When a shipped note is unlikely to guide future work, archive it through the `archive-agent-notes` workflow instead of continuing to maintain it.
+When a shipped note is unlikely to guide future work, archive it through the [archive-agent-notes](../../skills/archive-agent-notes/SKILL.md) workflow instead of continuing to maintain it.
 
 ### This is not a license to rewrite the decision
 

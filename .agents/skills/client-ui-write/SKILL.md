@@ -13,7 +13,7 @@ Use before changing anything under `src/client/` that changes visible output, be
 
 ## How
 
-1. **Locate the surface.** Current screens, code entry points, style homes, runtime theme binding, and verification commands live in [cowork-ui.md](./references/cowork-ui.md). A feature's design intent lives in `docs/plan/v0.2/design/<feature>/`.
+1. **Locate the surface.** Current screens, code entry points, style homes, runtime theme binding, and verification commands live in [cowork-ui.md](./references/cowork-ui.md). Read a feature's design intent from the current rendered code and the feature's current design record when one exists; a historical plan is never the current appearance source.
 2. **Take facts in authority order.** The order and its conflict rule are owned by [review.md](../client-ui-review/references/review.md#authority-order): rendered source is as-is, the feature design record owns intent, this skill's references own reusable rules, and plans or archived history never define current appearance.
 3. **Reuse before adding.** Check the shared catalog in [components.md](./references/components.md) and its real usage in the assembled page. Extend an existing control with a variant or `data-*` state; do not create a second implementation of an existing role. Controls shared by several surfaces live in `src/client/ui/`.
 4. **Pick the rule owner.** Colour, tokens, and materials: [styling.md](./references/styling.md). Control catalog, states, and selection: [components.md](./references/components.md). Radii, nesting, and elevation: [geometry.md](./references/geometry.md). Responsive behaviour: [responsive-ui](../responsive-ui/SKILL.md).

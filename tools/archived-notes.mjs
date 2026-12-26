@@ -147,47 +147,63 @@ function readBaselineManifest(rootDir, ref) {
 /** Run the archive verifier; returns errors and what a write would seal. */
 export function verifyArchivedNotes(rootDir, env = process.env, { write = false } = {}) {
   const errors = []
-  const { artifacts, entries, errors: readErrors } = readArchive(rootDir)
-  errors.push(...readErrors)
-  errors.push(...noteTreeErrors(entries))
-  if (!existsSync(resolve(rootDir, `${ARCHIVE_REL}/AGENTS.md`))) errors.push(`${ARCHIVE_REL}/AGENTS.md is required`)
-  const manifestPath = resolve(rootDir, MANIFEST_REL)
-  let manifest = { version: 1, files: {} }
-  if (existsSync(manifestPath)) {
-    try {
-      manifest = parseArchiveManifest(readFileSync(manifestPath, 'utf8'))
-    } catch (error) {
-      errors.push(`${MANIFEST_REL}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  } else if (!write) {
-    errors.push(`${MANIFEST_REL} is required; seal new artifacts with \`node tools/archived-notes.mjs --write\``)
-  }
+  const archive = readArchive(rootDir)
+  errors.push(...archive.errors, ...noteTreeErrors(archive.entries), ...requiredFileErrors(rootDir))
+  const manifest = readCurrentManifest(rootDir, write, errors)
   const gitAvailable = gitWorktreeAvailable(rootDir)
+  const baseline = checkBaseline(rootDir, env, manifest, gitAvailable, write)
+  errors.push(...baseline.errors)
+  const extended = extendArchiveManifest(manifest, archive.artifacts)
+  errors.push(...extended.errors, ...unsealedErrors(extended.added, write))
+  const manifestPath = resolve(rootDir, MANIFEST_REL)
+  const written = write && errors.length === 0 ? writeManifestIfChanged(manifestPath, extended.files) : false
+  return { errors, added: extended.added, artifacts: archive.artifacts, manifestPath, baselineRef: baseline.ref, gitAvailable, written }
+}
+
+function requiredFileErrors(rootDir) {
+  return existsSync(resolve(rootDir, `${ARCHIVE_REL}/AGENTS.md`)) ? [] : [`${ARCHIVE_REL}/AGENTS.md is required`]
+}
+
+function readCurrentManifest(rootDir, write, errors) {
+  const manifestPath = resolve(rootDir, MANIFEST_REL)
+  if (!existsSync(manifestPath)) {
+    if (!write) errors.push(`${MANIFEST_REL} is required; seal new artifacts with \`node tools/archived-notes.mjs --write\``)
+    return { version: 1, files: {} }
+  }
+  try {
+    return parseArchiveManifest(readFileSync(manifestPath, 'utf8'))
+  } catch (error) {
+    errors.push(`${MANIFEST_REL}: ${error instanceof Error ? error.message : String(error)}`)
+    return { version: 1, files: {} }
+  }
+}
+
+function checkBaseline(rootDir, env, manifest, gitAvailable, write) {
+  const errors = []
   if (write && !gitAvailable) errors.push('archived-notes: --write requires a git worktree')
-  let baselineRef = null
-  if (gitAvailable) {
-    baselineRef = archiveBaseRef(env)
-    try {
-      const baseline = readBaselineManifest(rootDir, baselineRef)
-      errors.push(...validateArchiveManifestExtension(baseline, manifest))
-    } catch (error) {
-      errors.push(`${MANIFEST_REL}: cannot read baseline ${JSON.stringify(baselineRef)}: ${error instanceof Error ? error.message : String(error)}`)
-    }
+  if (!gitAvailable) return { errors, ref: null }
+  const ref = archiveBaseRef(env)
+  errors.push(...baselineComparisonErrors(rootDir, ref, manifest))
+  return { errors, ref }
+}
+
+function baselineComparisonErrors(rootDir, ref, manifest) {
+  try {
+    return validateArchiveManifestExtension(readBaselineManifest(rootDir, ref), manifest)
+  } catch (error) {
+    return [`${MANIFEST_REL}: cannot read baseline ${JSON.stringify(ref)}: ${error instanceof Error ? error.message : String(error)}`]
   }
-  const extended = extendArchiveManifest(manifest, artifacts)
-  errors.push(...extended.errors)
-  if (!write) {
-    for (const path of extended.added) errors.push(`${path}: archived artifact is not sealed in manifest.json`)
-  }
-  let written = false
-  if (write && errors.length === 0) {
-    const rendered = renderArchiveManifest(extended.files)
-    if (!existsSync(manifestPath) || readFileSync(manifestPath, 'utf8') !== rendered) {
-      writeFileSync(manifestPath, rendered)
-      written = true
-    }
-  }
-  return { errors, added: extended.added, artifacts, manifestPath, baselineRef, gitAvailable, written }
+}
+
+function unsealedErrors(added, write) {
+  return write ? [] : added.map((path) => `${path}: archived artifact is not sealed in manifest.json`)
+}
+
+function writeManifestIfChanged(manifestPath, files) {
+  const rendered = renderArchiveManifest(files)
+  if (existsSync(manifestPath) && readFileSync(manifestPath, 'utf8') === rendered) return false
+  writeFileSync(manifestPath, rendered)
+  return true
 }
 
 function main() {

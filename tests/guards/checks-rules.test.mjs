@@ -550,7 +550,7 @@ function pointerAndChecklistProblems({ reviewSkill, agents, githubAgents }) {
   const problems = []
   if (!agents.includes('docs/checks.md')) problems.push('AGENTS.md: missing the docs/checks.md pointer')
   if (!githubAgents.includes('docs/checks.md')) problems.push('.github/AGENTS.md: missing the docs/checks.md pointer')
-  for (const token of ['Check-system rules', 'docs/checks.md', 'one dimension', 'release.json', 'docs/plan/**', 'same PR']) {
+  for (const token of ['Check-system rules', 'docs/checks.md', 'one dimension', 'release.json', 'frozen version record', 'same PR']) {
     if (!reviewSkill.includes(token)) problems.push(`.agents/skills/code-review/SKILL.md: review checklist is missing "${token}"`)
   }
   return problems

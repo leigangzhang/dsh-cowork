@@ -44,7 +44,7 @@
         "npm run check:rules-self-test",
         "read the skill description as the loader: does it name when the skill applies, not what it contains?"
       ],
-      "why": "A skill is loaded by its description and carries the writing procedure. Without its four sections, trigger-shaped description, and resolvable links, the procedure is an article nobody can reach or trust."
+      "why": "A skill is loaded by its description and carries the writing procedure. Its description must open with a load trigger, its links must resolve, and it must not reference frozen plan paths."
     },
     {
       "name": "source",
@@ -555,27 +555,23 @@
       "why": "A term heading is an identifier; a translated heading would break anchor-based links into the entry."
     },
     {
-      "id": "skill-record",
-      "kind": "required-sections",
-      "patterns": [
-        ".agents/skills/*/SKILL.md"
-      ],
-      "sections": [
-        "## When to use",
-        "## How",
-        "## Verification",
-        "## Anti-patterns"
-      ],
-      "minBodyLines": 1,
-      "why": "A skill with no trigger, rule, verification step, or named failure mode is an article nobody opens."
-    },
-    {
       "id": "skill-trigger",
       "kind": "skill-trigger",
       "patterns": [
         ".agents/skills/*/SKILL.md"
       ],
       "why": "A skill is loaded by its description, so the description must open with a load trigger rather than a summary of the skill's contents."
+    },
+    {
+      "id": "skills-no-plan-references",
+      "kind": "forbidden-regex",
+      "patterns": [
+        ".agents/skills/**"
+      ],
+      "regex": [
+        "docs/plan/"
+      ],
+      "why": "A skill states process, facts, and rules; referencing a frozen plan file makes the skill stale when a version closes."
     },
     {
       "id": "contract-sections",

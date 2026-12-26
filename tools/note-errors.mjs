@@ -158,6 +158,7 @@ const NOTE_ARCHIVE = 'archived'
 const NOTE_ROOT_FILES = new Set(['README.md', 'AGENTS.md'])
 const NOTE_LIFECYCLE_FILES = new Set(['TEMPLATE.md', 'AGENTS.md'])
 const NOTE_ARCHIVE_ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
+const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-.+\.md$/
 
 /**
  * Structural problems in the `.agents/notes/` tree.
@@ -172,91 +173,125 @@ const NOTE_ARCHIVE_ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
 export function noteTreeErrors(entries) {
   const errors = []
   for (const entry of entries) {
-    if (!entry.path.startsWith(NOTE_ROOT)) continue
-    const rel = entry.path.slice(NOTE_ROOT.length)
-    const segments = rel.split('/')
-    if (segments.includes('INDEX.md')) {
-      errors.push(`structure: ${entry.path} — centralized Agent Note indexes are forbidden; browse the lifecycle/class tree or search the repository`)
-      continue
-    }
-    const [first, second, third, ...rest] = segments
-    if (segments.length === 1) {
-      if (!NOTE_ROOT_FILES.has(first)) errors.push(`structure: ${entry.path} — unexpected file at notes root`)
-      continue
-    }
-    if (first === NOTE_ARCHIVE) {
-      errors.push(...archivedTreeErrors(entry, segments))
-      continue
-    }
-    if (!NOTE_LIFECYCLES.includes(first)) {
-      errors.push(`structure: ${entry.path} — unknown lifecycle folder (allowed: ${NOTE_LIFECYCLES.join(', ')}, plus ${NOTE_ARCHIVE}/)`)
-      continue
-    }
-    if (segments.length === 2) {
-      if (!NOTE_LIFECYCLE_FILES.has(second)) {
-        errors.push(`structure: ${entry.path} — unexpected file at lifecycle root`)
-      }
-      continue
-    }
-    if (segments.length !== 3 || rest.length > 0 || second === undefined || third === undefined) {
-      errors.push(`structure: ${entry.path} — expected {lifecycle}/{class}/yyyy-mm-dd-topic.md (got depth ${segments.length})`)
-      continue
-    }
-    if (!NOTE_CLASSES.includes(second)) {
-      errors.push(`structure: ${entry.path} — unknown class folder "${second}" (allowed: ${NOTE_CLASSES.join(', ')})`)
-      continue
-    }
-    if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(third)) {
-      errors.push(`structure: ${entry.path} — filename must be yyyy-mm-dd-topic.md`)
-    }
+    if (entry.path.startsWith(NOTE_ROOT)) errors.push(...noteTreeEntryErrors(entry))
   }
   return errors
+}
+
+/** Layout errors for one file under the notes root. */
+function noteTreeEntryErrors(entry) {
+  const segments = entry.path.slice(NOTE_ROOT.length).split('/')
+  if (segments.includes('INDEX.md')) return [indexError(entry.path)]
+  if (segments[0] === NOTE_ARCHIVE) return archivedTreeErrors(entry, segments)
+  return topLevelErrors(entry.path, segments)
+}
+
+function indexError(rel) {
+  return `structure: ${rel} — centralized Agent Note indexes are forbidden; browse the lifecycle/class tree or search the repository`
+}
+
+function topLevelErrors(rel, segments) {
+  if (segments.length === 1) return rootFileErrors(rel, segments[0])
+  if (!NOTE_LIFECYCLES.includes(segments[0])) return [lifecycleError(rel)]
+  if (segments.length === 2) return lifecycleFileErrors(rel, segments[1])
+  return recordTreeErrors(rel, segments)
+}
+
+function rootFileErrors(rel, name) {
+  return NOTE_ROOT_FILES.has(name) ? [] : [`structure: ${rel} — unexpected file at notes root`]
+}
+
+function lifecycleError(rel) {
+  return `structure: ${rel} — unknown lifecycle folder (allowed: ${NOTE_LIFECYCLES.join(', ')}, plus ${NOTE_ARCHIVE}/)`
+}
+
+function lifecycleFileErrors(rel, name) {
+  return NOTE_LIFECYCLE_FILES.has(name) ? [] : [`structure: ${rel} — unexpected file at lifecycle root`]
+}
+
+function recordTreeErrors(rel, segments) {
+  if (segments.length !== 3) return [depthError(rel, segments.length)]
+  return classFileErrors(rel, segments[1], segments[2])
+}
+
+function depthError(rel, depth) {
+  return `structure: ${rel} — expected {lifecycle}/{class}/yyyy-mm-dd-topic.md (got depth ${depth})`
+}
+
+function classFileErrors(rel, cls, base) {
+  if (!NOTE_CLASSES.includes(cls)) return [classError(rel, cls)]
+  if (!NOTE_FILENAME.test(base)) return [filenameError(rel)]
+  return []
+}
+
+function classError(rel, cls) {
+  return `structure: ${rel} — unknown class folder "${cls}" (allowed: ${NOTE_CLASSES.join(', ')})`
+}
+
+function filenameError(rel) {
+  return `structure: ${rel} — filename must be yyyy-mm-dd-topic.md`
 }
 
 /** Layout and header rules for one file below `.agents/notes/archived/`. */
 function archivedTreeErrors(entry, segments) {
-  const errors = []
-  const [, cls, base, ...rest] = segments
-  if (segments.length === 2) {
-    if (!NOTE_ARCHIVE_ROOT_FILES.has(cls)) errors.push(`structure: ${entry.path} — unexpected root file in archived/`)
-    return errors
-  }
-  if (segments.length !== 3 || rest.length > 0 || cls === undefined || base === undefined) {
-    errors.push(`structure: ${entry.path} — expected archived/{class}/yyyy-mm-dd-topic.md`)
-    return errors
-  }
-  if (!NOTE_CLASSES.includes(cls)) {
-    errors.push(`structure: ${entry.path} — unknown class folder "${cls}" (allowed: ${NOTE_CLASSES.join(', ')})`)
-    return errors
-  }
-  if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(base)) {
-    errors.push(`structure: ${entry.path} — filename must be yyyy-mm-dd-topic.md`)
-    return errors
-  }
-  if (typeof entry.text === 'string') errors.push(...archivedHeaderErrors(entry.path, entry.text, base.slice(0, 10), cls))
-  return errors
+  if (segments.length === 2) return archivedRootFileErrors(entry.path, segments[1])
+  if (segments.length !== 3) return [`structure: ${entry.path} — expected archived/{class}/yyyy-mm-dd-topic.md`]
+  return archivedKindErrors(entry, segments[1], segments[2])
+}
+
+function archivedRootFileErrors(rel, name) {
+  return NOTE_ARCHIVE_ROOT_FILES.has(name) ? [] : [`structure: ${rel} — unexpected root file in archived/`]
+}
+
+function archivedKindErrors(entry, cls, base) {
+  if (!NOTE_CLASSES.includes(cls)) return [classError(entry.path, cls)]
+  if (!NOTE_FILENAME.test(base)) return [filenameError(entry.path)]
+  if (typeof entry.text !== 'string') return []
+  return archivedHeaderErrors(entry.path, entry.text, base.slice(0, 10), cls)
 }
 
 /** The frozen header of an archived note: implemented status, Archived line, Date, Class. */
 function archivedHeaderErrors(rel, doc, filenameDate, cls) {
-  const errors = []
   const lines = doc.split('\n')
+  return [
+    ...archivedTitleErrors(rel, lines),
+    ...archivedStatusLineErrors(rel, lines[2]),
+    ...archivedDateLineErrors(rel, lines[3], filenameDate),
+    ...archivedDateFieldErrors(rel, lines[4], filenameDate),
+    ...archivedClassFieldErrors(rel, lines[5], cls),
+  ]
+}
+
+function archivedTitleErrors(rel, lines) {
+  const errors = []
   if (!lines[0]?.startsWith('# Decision: ')) errors.push(`${rel}: title must start with "# Decision:"`)
   if (lines[1] !== '') errors.push(`${rel}: line 2 must be blank`)
-  if (lines[2] !== 'Status: implemented') errors.push(`${rel}: line 3 must be "Status: implemented"`)
-  const archived = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(lines[3] ?? '')?.[1]
-  if (archived === undefined || !validDate(archived)) {
-    errors.push(`${rel}: line 4 must be "Archived: YYYY-MM-DD" with a valid date`)
-  } else if (archived < filenameDate) {
-    errors.push(`${rel}: archive date ${archived} predates the note filename`)
-  }
-  const date = /^Date: (\d{4}-\d{2}-\d{2})$/.exec(lines[4] ?? '')?.[1]
-  if (date === undefined || date !== filenameDate) {
-    errors.push(`${rel}: line 5 must be "Date: ${filenameDate}" matching the filename`)
-  }
-  const declaredClass = /^Class: (.+)$/.exec(lines[5] ?? '')?.[1]
-  if (declaredClass !== cls) errors.push(`${rel}: line 6 must be "Class: ${cls}" matching the folder`)
   return errors
+}
+
+function archivedStatusLineErrors(rel, line) {
+  return line === 'Status: implemented' ? [] : [`${rel}: line 3 must be "Status: implemented"`]
+}
+
+function archivedDateLineErrors(rel, line, filenameDate) {
+  const archived = parseArchivedDate(line)
+  if (archived === undefined) return [`${rel}: line 4 must be "Archived: YYYY-MM-DD" with a valid date`]
+  return archived < filenameDate ? [`${rel}: archive date ${archived} predates the note filename`] : []
+}
+
+function parseArchivedDate(line) {
+  const value = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(line ?? '')?.[1]
+  return value !== undefined && validDate(value) ? value : undefined
+}
+
+function archivedDateFieldErrors(rel, line, filenameDate) {
+  const date = /^Date: (\d{4}-\d{2}-\d{2})$/.exec(line ?? '')?.[1]
+  return date === filenameDate ? [] : [`${rel}: line 5 must be "Date: ${filenameDate}" matching the filename`]
+}
+
+function archivedClassFieldErrors(rel, line, cls) {
+  const declaredClass = /^Class: (.+)$/.exec(line ?? '')?.[1]
+  return declaredClass === cls ? [] : [`${rel}: line 6 must be "Class: ${cls}" matching the folder`]
 }
 
 function validDate(value) {
