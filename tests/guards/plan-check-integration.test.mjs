@@ -636,24 +636,42 @@ test('sync still passes when the base moved after the PR opened', () => {
   })
 })
 
-test('local sync PR uses HEAD as C and still runs rules 26 and 27', () => {
+test('local sync PR compares whole HEAD with origin/main and reports the rule 26 merge bases', () => {
   withTemp((root) => {
-    const { repo, planBase } = createSource(root)
+    const repo = join(root, 'source')
+    mkdirSync(repo)
+    git(['init', '-q', '-b', 'main'], repo)
+    writeFiles(repo, { 'README.md': '# base\n' })
+    commitAll(repo, 'base')
+    git(['checkout', '-q', '-b', 'side'], repo)
+    writeFiles(repo, { 'side.txt': 'side\n' })
+    commitAll(repo, 'side')
+    const sideSha = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    git(['checkout', '-q', 'main'], repo)
+    writeFiles(repo, { 'main.txt': 'main line\n' })
+    commitAll(repo, 'main line')
+    git(['checkout', '-q', '-b', 'plan/PT-tooling'], repo)
+    writeSnapshot(repo, snapshotOf([task()]))
+    commitAll(repo, 'plan')
+    const planBase = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    git(['checkout', '-q', 'main'], repo)
+    git(['merge', '-q', '--no-ff', '-m', 'merge side into main', 'side'], repo)
+    const mainTip = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    git(['update-ref', 'refs/remotes/origin/main', mainTip], repo)
     const branch = 'sync/PT-20261231'
     git(['checkout', '-q', '-b', branch, planBase], repo)
-    advanceMain(repo, { 'main.txt': 'main\n' })
-    mergeMain(repo, branch)
+    git(['merge', '-q', '--no-ff', '-m', 'sync merge side', sideSha], repo)
     const syncHead = git(['rev-parse', 'HEAD'], repo).stdout.trim()
-    const mainTip = git(['rev-parse', 'main'], repo).stdout.trim()
-    git(['update-ref', 'refs/remotes/origin/main', mainTip], repo)
     const result = checkRepository({
       root: repo,
       base: planBase,
       head: syncHead,
       env: { [HEAD_REF_ENV]: branch, [BASE_REF_ENV]: 'plan/PT-tooling' },
     }).result
-    assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
-    assert.ok(result.warnings.some((entry) => entry.code === 'sync_hints'))
+    assert.equal(result.exitCode, EXIT_RULE)
+    assert.deepEqual(onlyRules(result), [26])
+    assert.match(result.errors[0].message, /多个合并基/u)
+    assert.equal(result.errors.some((entry) => entry.rule === 27), false)
   })
 })
 

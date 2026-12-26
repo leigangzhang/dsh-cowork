@@ -4,7 +4,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { decodeSnapshotBytes } from './decode.mjs'
-import { boundedQuote, PLAN_KEY_PATTERN } from './format.mjs'
+import { boundedQuote, cappedList, PLAN_KEY_PATTERN } from './format.mjs'
 import { convertScopePath, scopeMatchesPath } from './scope.mjs'
 import { validateSnapshot } from './snapshot.mjs'
 
@@ -23,29 +23,31 @@ export const HOT_FILES = Object.freeze([
 ])
 
 const HOT_FILE_SET = new Set(HOT_FILES)
-const MAX_LISTED = 10
-const MAX_BUFFER = 64 * 1024 * 1024
+const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024
 const KEY_BODY = PLAN_KEY_PATTERN.source.slice(1, -1)
 const OTHER_PLAN_REF = new RegExp(`^refs/remotes/origin/plan/(${KEY_BODY})-([A-Za-z0-9][A-Za-z0-9._-]*)$`, 'u')
 
-function cappedList(items) {
-  const shown = items.slice(0, MAX_LISTED).map((item) => boundedQuote(item))
-  const rest = items.length - shown.length
-  return `${shown.join('、')}${rest > 0 ? `；另有 ${String(rest)} 个未列出` : ''}`
+function gitFailure(reason) {
+  const error = new Error(reason)
+  error.reason = reason
+  return error
 }
 
-function runGit(root, args, { allowStatus = [0] } = {}) {
-  const result = spawnSync('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer: MAX_BUFFER })
-  if (result.error !== undefined) throw new Error(`git ${args.join(' ')}: ${result.error.message}`)
-  if (!allowStatus.includes(result.status)) {
-    const detail = Buffer.from(result.stderr ?? []).toString('utf8').trim()
-    throw new Error(`git ${args.join(' ')}: ${detail}`)
+function errorReason(error) {
+  return error !== null && typeof error === 'object' && typeof error.reason === 'string' ? error.reason : '读取异常'
+}
+
+function runGit(root, args, { maxBuffer = DEFAULT_MAX_BUFFER } = {}) {
+  const result = spawnSync('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer })
+  if (result.error !== undefined) {
+    throw gitFailure(result.error.code === 'ENOBUFS' ? '输出过大' : '无法启动 git')
   }
+  if (result.status !== 0) throw gitFailure('读取失败')
   return result
 }
 
-function listOtherPlanRefs(root, currentKey) {
-  const raw = runGit(root, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/plan']).stdout.toString('utf8')
+function listOtherPlanRefs(root, currentKey, maxBuffer) {
+  const raw = runGit(root, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/plan'], { maxBuffer }).stdout.toString('utf8')
   const refs = []
   for (const line of raw.split('\n')) {
     const ref = line.trim()
@@ -56,17 +58,20 @@ function listOtherPlanRefs(root, currentKey) {
   return refs
 }
 
-function readBranchSnapshotBytes(root, ref, key) {
+function readBranchSnapshotBytes(root, ref, key, maxBuffer) {
   const path = `.plan/${key}.lock.json`
-  const result = runGit(root, ['show', `${ref}:${path}`], { allowStatus: [0, 128] })
-  if (result.status !== 0) return { problem: `读取 ${boundedQuote(path)} 失败` }
-  return { bytes: Buffer.from(result.stdout ?? []) }
+  const result = runGit(root, ['show', `${ref}:${path}`], { maxBuffer })
+  return Buffer.from(result.stdout ?? [])
 }
 
-function readMainSnapshotBytes(root, key) {
+function readMainSnapshotBytes(root, key, maxBuffer) {
   const path = `.plan/${key}.lock.json`
-  const result = runGit(root, ['show', `refs/remotes/origin/main:${path}`], { allowStatus: [0, 128] })
-  return result.status === 0 ? Buffer.from(result.stdout ?? []) : null
+  try {
+    const result = runGit(root, ['show', `refs/remotes/origin/main:${path}`], { maxBuffer })
+    return Buffer.from(result.stdout ?? [])
+  } catch {
+    return null
+  }
 }
 
 function branchPathExists(root, ref) {
@@ -82,36 +87,40 @@ function branchPathExists(root, ref) {
 
 function decodeAndValidate(root, ref, key, bytes) {
   const decoded = decodeSnapshotBytes(bytes)
-  if (!decoded.ok) {
-    return { problem: `解码失败 [${decoded.issue.code}]（${decoded.issue.path}）：${decoded.issue.message}` }
-  }
+  if (!decoded.ok) return { problem: `解码失败 [${decoded.issue.code}]` }
   const validation = validateSnapshot(decoded.value, { expectedKey: key, pathExists: branchPathExists(root, ref) })
   const error = validation.issues.find((issue) => issue.severity === 'error')
-  if (error !== undefined) return { problem: `校验失败 [${error.code}]（${error.path}）：${error.message}` }
+  if (error !== undefined) return { problem: `校验失败 [${error.code}]` }
   return { snapshot: decoded.value }
 }
 
-function readOtherPlanFact(root, { ref, key }) {
-  const read = readBranchSnapshotBytes(root, ref, key)
-  if (read.problem !== undefined) return { key, ref, problem: read.problem }
-  const mainBytes = readMainSnapshotBytes(root, key)
-  if (mainBytes !== null && mainBytes.equals(read.bytes)) return { key, ref, mergedIntoMain: true }
-  const checked = decodeAndValidate(root, ref, key, read.bytes)
-  if (checked.problem !== undefined) return { key, ref, problem: checked.problem }
-  return { key, ref, snapshot: checked.snapshot }
+function readOtherPlanFact(root, { ref, key }, maxBuffer) {
+  try {
+    const bytes = readBranchSnapshotBytes(root, ref, key, maxBuffer)
+    const mainBytes = readMainSnapshotBytes(root, key, maxBuffer)
+    if (mainBytes !== null && mainBytes.equals(bytes)) return { key, ref, mergedIntoMain: true }
+    const checked = decodeAndValidate(root, ref, key, bytes)
+    if (checked.problem !== undefined) return { key, ref, problem: checked.problem }
+    return { key, ref, snapshot: checked.snapshot }
+  } catch (error) {
+    return { key, ref, problem: errorReason(error) }
+  }
 }
 
 /**
  * Read the other Plan branches visible in the local clone for rule 29.
  *
- * @param {{root: string, key: string}} input Repository root and current Plan KEY.
- * @returns {{otherPlans: Array<object>}} Facts consumed by rule 29.
+ * @param {{root: string, key: string, maxBuffer?: number}} input Repository root, current Plan KEY, and optional git read limit.
+ * @returns {{otherPlans: Array<object>, listFailed?: boolean}} Facts consumed by rule 29.
  */
-export function readHotFileFacts({ root, key }) {
-  const otherPlans = []
-  for (const plan of listOtherPlanRefs(root, key)) {
-    otherPlans.push(readOtherPlanFact(root, plan))
+export function readHotFileFacts({ root, key, maxBuffer = DEFAULT_MAX_BUFFER }) {
+  let refs
+  try {
+    refs = listOtherPlanRefs(root, key, maxBuffer)
+  } catch {
+    return { otherPlans: [], listFailed: true }
   }
+  const otherPlans = refs.map((plan) => readOtherPlanFact(root, plan, maxBuffer))
   return { otherPlans }
 }
 
@@ -138,6 +147,11 @@ function hasExactScopeEntry(converted, path) {
 
 function hotEntries(entries, snapshotPath) {
   return entries.filter((entry) => entry.matchPath !== snapshotPath && HOT_FILE_SET.has(entry.matchPath))
+}
+
+/** Whether a Task or integration PR changes any path in `HOT_FILES`. */
+export function hasHotFileChanges(entries, key) {
+  return hotEntries(entries, `.plan/${key}.lock.json`).length > 0
 }
 
 function taskHotPaths(entries, snapshotPath, targetTask) {
@@ -167,15 +181,17 @@ function rule28Message(direction, paths, targetKey) {
   return `规则 28：热点文件 ${listed} 没有覆盖它的 Task 在 scope 里单独写明完整路径（目录覆盖不算）；下一步：在覆盖它的某个 Task scope 里增加该精确路径`
 }
 
+function otherPlanWarning(key, problem) {
+  return {
+    rule: 29,
+    code: 'other_plan_unreadable',
+    message: `规则 29：Plan ${boundedQuote(key)} 的快照无法读取或校验不过：${problem}；未比对它的热点文件`,
+  }
+}
+
 function rule29PlanWarnings(plan, hotspots) {
   if (plan.mergedIntoMain === true) return []
-  if (plan.problem !== undefined) {
-    return [{
-      rule: 29,
-      code: 'other_plan_unreadable',
-      message: `规则 29：Plan ${boundedQuote(plan.key)} 的快照无法读取或校验不过：${plan.problem}；未比对它的热点文件`,
-    }]
-  }
+  if (plan.problem !== undefined) return [otherPlanWarning(plan.key, plan.problem)]
   const tasks = convertedTasks(plan.snapshot)
   const warnings = []
   for (const entry of hotspots) {
@@ -193,15 +209,26 @@ function rule29PlanWarnings(plan, hotspots) {
   return warnings
 }
 
+function rule29SafePlanWarnings(plan, hotspots) {
+  try {
+    return rule29PlanWarnings(plan, hotspots)
+  } catch (error) {
+    return [otherPlanWarning(plan.key, errorReason(error))]
+  }
+}
+
 function rule29Warnings(entries, snapshotPath, facts) {
   const hotspots = hotEntries(entries, snapshotPath)
   if (hotspots.length === 0) return []
+  if (facts?.listFailed === true) {
+    return [{ rule: 29, code: 'other_plans_unlistable', message: '规则 29：无法列出其他 Plan 分支，没有比对热点文件' }]
+  }
   const otherPlans = facts?.otherPlans ?? []
   if (otherPlans.length === 0) {
     return [{ rule: 29, code: 'no_other_plans', message: '规则 29：看不到其他 Plan 分支，没有比对热点文件' }]
   }
   const warnings = []
-  for (const plan of otherPlans) warnings.push(...rule29PlanWarnings(plan, hotspots))
+  for (const plan of otherPlans) warnings.push(...rule29SafePlanWarnings(plan, hotspots))
   return warnings
 }
 

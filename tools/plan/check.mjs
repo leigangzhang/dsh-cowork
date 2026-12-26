@@ -19,7 +19,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { decodeSnapshotBytes } from './decode.mjs'
-import { evaluateIntegrationHotFiles, evaluateTaskHotFiles, readHotFileFacts } from './check-hot-files.mjs'
+import { evaluateIntegrationHotFiles, evaluateTaskHotFiles, hasHotFileChanges, readHotFileFacts } from './check-hot-files.mjs'
 import { evaluateIntegrationRules } from './check-integration.mjs'
 import { evaluateNamingEntries } from './check-naming.mjs'
 import { checkReferences, extractReferences } from './check-refs.mjs'
@@ -1185,7 +1185,13 @@ function attachDirectionFacts(root, input, result, facts) {
     })
     return
   }
-  input.hotFileFacts = readHotFileFacts({ root, key: result.key })
+  if (hasHotFileChanges(facts.changedEntries, result.key)) {
+    input.hotFileFacts = readHotFileFacts({
+      root,
+      key: result.key,
+      maxBuffer: facts.hotFileMaxBuffer,
+    })
+  }
   attachIntegrationFacts(root, input, result, facts)
 }
 
@@ -1196,7 +1202,7 @@ function shouldStopAfterBranchRules(result) {
 /**
  * Read git facts and evaluate the check for one repository and branch pair.
  *
- * @param {{root: string, base: string, head?: string, env?: object, allowMissingSnapshot?: boolean}} options Check inputs.
+ * @param {{root: string, base: string, head?: string, env?: object, allowMissingSnapshot?: boolean, hotFileMaxBuffer?: number}} options Check inputs.
  * @returns {{baseSha: string, headSha: string, changed: string[], result: object}} Git facts and verdict.
  */
 export function checkRepository({
@@ -1205,6 +1211,7 @@ export function checkRepository({
   head = 'HEAD',
   env = process.env,
   allowMissingSnapshot = ALLOW_MISSING_SNAPSHOT,
+  hotFileMaxBuffer,
 }) {
   const rootPath = resolve(root)
   const context = detectPrContext(env)
@@ -1217,7 +1224,7 @@ export function checkRepository({
   if (shouldStopAfterBranchRules(result)) return { baseSha, headSha, changed: input.changed, result }
   attachSnapshots(rootPath, result.key, baseSha, headSha, input, result.direction)
   input.gitContext = { root: rootPath, baseSha, headSha }
-  attachDirectionFacts(rootPath, input, result, { baseSha, headSha, changedEntries })
+  attachDirectionFacts(rootPath, input, result, { baseSha, headSha, changedEntries, hotFileMaxBuffer })
   return { baseSha, headSha, changed: input.changed, result: applySnapshotRules(result, input, result.key) }
 }
 
