@@ -872,6 +872,31 @@ test('validate reports 没有快照 when .plan has no snapshot and commands writ
   })
 })
 
+test('the CLI entry executes when invoked through a symlinked path', () => {
+  withTempDir((directory) => {
+    const linkedRoot = join(directory, 'linked-repo')
+    symlinkSync(ROOT, linkedRoot, 'dir')
+    const linkedCli = join(linkedRoot, 'tools', 'plan', 'cli.mjs')
+
+    const usage = spawnSync(process.execPath, [linkedCli, 'nope'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    assert.equal(usage.status, 2, usage.stderr)
+    assert.match(usage.stderr, /未知命令/u)
+
+    writePlanFile(directory, 'BAD.lock.json', '{"schemaVersion": 1,')
+    const invalid = spawnSync(process.execPath, [linkedCli, 'validate', 'BAD'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    assert.equal(invalid.status, 1, invalid.stderr)
+    assert.match(invalid.stdout, /失败 BAD/u)
+  })
+})
+
 test('CLI usage, IO, and validation failures use exit codes 2, 2, and 1', async () => {
   await withTempDirAsync(async (directory) => {
     installFixture(directory)

@@ -16,7 +16,7 @@
  * `-wal` and `-shm` sidecars when opening a WAL-mode store read-only.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { boardColumn } from './board.mjs'
@@ -513,7 +513,11 @@ export async function runCli(argv, options = {}) {
   }
 }
 
-const entryPath = process.argv[1] === undefined ? null : resolve(process.argv[1])
-if (entryPath === fileURLToPath(import.meta.url)) {
+function isEntryPoint(scriptPath, moduleUrl) {
+  if (scriptPath === undefined) return false
+  return realpathSync(scriptPath) === realpathSync(fileURLToPath(moduleUrl))
+}
+
+if (isEntryPoint(process.argv[1], import.meta.url)) {
   process.exitCode = await runCli(process.argv.slice(2))
 }
