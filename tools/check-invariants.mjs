@@ -2037,6 +2037,48 @@ function orchestrationLintSelfTestCases() {
           && orchestrationLintProblems({ ...valid, contextCaps: consistent }).problems.length === 0
       },
     },
+    {
+      name: 'orchestration-lint: a profile member missing provider, model, or reasoning_effort is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n`
+        const problems = orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems
+        return ['provider', 'model', 'reasoning_effort']
+          .every((field) => problems.some((problem) => problem.includes(`missing ${field}`)))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile member provider other than deepseek-account is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-official\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('must be deepseek-account'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile selection table mismatch is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        const agentTeam = {
+          path: '.agents/skills/dispatcher-sessions/references/agent-team.md',
+          text: '# AgentTeam\n\n## Choose the profile\n\n| Work shape | Profile |\n|---|---|\n| routine | `other` |\n',
+        }
+        const problems = orchestrationLintProblems({
+          ...valid,
+          assets: [agentTeam],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems
+        return problems.some((problem) => problem.includes('missing profile demo'))
+          && problems.some((problem) => problem.includes('names other'))
+      },
+    },
   ]
 }
 

@@ -11,7 +11,7 @@ V0.4 收尾与版本复盘暴露的同类问题是「数字与结论不可回查
 ## Decision
 
 - 五个闸门挂在 `node tools/check-invariants.mjs` 的 `NAMED_GATES`，随完整 `npm run check` 运行，逐项打印 PASS 或 NOTE：
-  - `orchestration-lint`：阶段模板五个必填字段齐全且有序；`.agents/skills/dispatcher-sessions/assets/` 资产引用的 `npm run` 脚本、`node` 路径、workflow 名、门禁 id 与聚合都存在；profile protocol 不超过插件可见长度（队长 240 / 成员 400）；资产里没有密钥形状的值。安装副本与本仓库源的漂移默认只 NOTE，`strictProfile` 才失败。
+  - `orchestration-lint`：阶段模板五个必填字段齐全且有序；`.agents/skills/dispatcher-sessions/assets/` 资产引用的 `npm run` 脚本、`node` 路径、workflow 名、门禁 id 与聚合都存在；profile protocol 不超过插件可见长度（队长 240 / 成员 400）；每个 profile 成员写明 `provider`、`model`、`reasoning_effort` 且 provider 为 `deepseek-account`；`agent-team.md` 选择表与 profile 名单双向一致；资产里没有密钥形状的值。安装副本与本仓库源的漂移默认只 NOTE，`strictProfile` 才失败。
   - `ki-evidence`：`docs/KNOWN_ISSUES.md` 中状态为关闭的行必须引用一个已提交文件或 CI 运行 id；只引用缺失或未跟踪文件即失败。
   - `standing-links`：根与目录 `AGENTS.md`、`README.md`、`docs/AGENTS.md`、`docs/README.md`、`docs/architecture.md` 只通过 `docs/plan/README.md` 指向计划，且不出现「待实现」「将来」这类计划状态词。
   - `restatement`：推送前检查选择、重试次数、密钥与 `.env` 三条规则只在各自 owner 出现；作用域扩到 .agents/orchestration/**（这是当时的作用域路径），历史目录（`docs/plan/`、`.agents/notes/`、`docs/postmortem/`）豁免。

@@ -5,11 +5,15 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  PROFILE_MEMBER_FIELDS,
+  PROFILE_MEMBER_PROVIDER,
   PROTOCOL_LIMITS,
   STAGE_FIELDS,
   contextCapProblems,
   orchestrationLintProblems,
   profileDriftProblems,
+  profileMemberProblems,
+  profileTableProblems,
   protocolProblems,
   referenceProblems,
   secretProblems,
@@ -149,6 +153,87 @@ test('the repository profile stays inside the visible protocol limit', () => {
   assert.deepEqual(protocolProblems([asset], { parseYaml: parseYamlSubset }), [])
 })
 
+/** A synthetic profile asset carrying member rows under one profile. */
+function memberProfileAsset(memberRows) {
+  return {
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
+    text: `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        members:\n${memberRows}\n`,
+  }
+}
+
+test('every profile member declares provider, model, reasoning_effort, and the account provider', () => {
+  assert.deepEqual(PROFILE_MEMBER_FIELDS, ['provider', 'model', 'reasoning_effort'])
+  assert.equal(PROFILE_MEMBER_PROVIDER, 'deepseek-account')
+  const missing = memberProfileAsset('          - name: worker\n')
+  assert.match(profileMemberProblems([missing], { parseYaml: parseYamlSubset }).join('\n'), /missing provider/u)
+  assert.match(profileMemberProblems([missing], { parseYaml: parseYamlSubset }).join('\n'), /missing model/u)
+  assert.match(profileMemberProblems([missing], { parseYaml: parseYamlSubset }).join('\n'), /missing reasoning_effort/u)
+
+  const quoted = memberProfileAsset('          - name: worker\n            provider: "deepseek-official"\n            model: "deepseek-flash"\n            reasoning_effort: high # still wrong\n')
+  assert.match(profileMemberProblems([quoted], { parseYaml: parseYamlSubset }).join('\n'), /provider deepseek-official must be deepseek-account/u)
+
+  const flow = memberProfileAsset('          - { name: worker, provider: deepseek-official, model: deepseek-flash, reasoning_effort: high }\n')
+  assert.match(profileMemberProblems([flow], { parseYaml: parseYamlSubset }).join('\n'), /must be deepseek-account/u)
+
+  const valid = memberProfileAsset([
+    '          - name: worker',
+    '            provider: deepseek-account',
+    '            model: deepseek-flash',
+    '            reasoning_effort: high',
+    '          - { name: judge, provider: "deepseek-account", model: "deepseek-v4-pro", reasoning_effort: max } # comment',
+  ].join('\n'))
+  assert.deepEqual(profileMemberProblems([valid], { parseYaml: parseYamlSubset }), [])
+
+  const wrongDefault = {
+    ...valid,
+    text: valid.text.replace('memberLlmProvider: deepseek-account', 'memberLlmProvider: deepseek-official'),
+  }
+  assert.match(profileMemberProblems([wrongDefault], { parseYaml: parseYamlSubset }).join('\n'), /memberLlmProvider deepseek-official must be deepseek-account/u)
+  const missingDefault = {
+    ...valid,
+    text: valid.text.replace('    memberLlmProvider: deepseek-account\n', ''),
+  }
+  assert.match(profileMemberProblems([missingDefault], { parseYaml: parseYamlSubset }).join('\n'), /memberLlmProvider is missing/u)
+})
+
+test('the profile selection table and the declared profile roster agree in both directions', () => {
+  const asset = {
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
+    text: '- id: agent-teams\n  config:\n    profiles:\n      alpha:\n        members: []\n      beta:\n        members: []\n',
+  }
+  const table = (rows) => [
+    '# AgentTeam',
+    '',
+    '## Choose the profile',
+    '',
+    '| Work shape | Profile |',
+    '|---|---|',
+    ...rows,
+    '',
+    '## Next section',
+    '',
+    '| Other shape | `not-a-profile` |',
+  ].join('\n')
+  assert.deepEqual(profileTableProblems([asset], table(['| one | `alpha` |', '| two | `beta` |']), { parseYaml: parseYamlSubset }), [])
+  const missing = profileTableProblems([asset], table(['| one | `alpha` |']), { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(missing, /profile table is missing profile beta/u)
+  const extra = profileTableProblems([asset], table(['| one | `alpha` |', '| two | `beta` |', '| three | `gamma` |']), { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(extra, /profile table names gamma, which is not declared/u)
+})
+
+test('the live profile members and selection table satisfy the lint', () => {
+  const profileAsset = {
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
+    text: read('.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'),
+  }
+  assert.deepEqual(profileMemberProblems([profileAsset], { parseYaml: parseYamlSubset }), [])
+  assert.deepEqual(profileTableProblems(
+    [profileAsset],
+    read('.agents/skills/dispatcher-sessions/references/agent-team.md'),
+    { parseYaml: parseYamlSubset },
+  ), [])
+})
+
 test('installed profile drift is a note by default and a problem only in strict mode', () => {
   assert.deepEqual(profileDriftProblems(undefined, false), { problems: [], notes: [] })
 
@@ -212,6 +297,7 @@ test('profile cap numbers are checked per captain protocol in order and normaliz
   const profileText = (protocols) => [
     '- id: agent-teams',
     '  config:',
+    '    memberLlmProvider: deepseek-account',
     '    profiles:',
     ...protocols.flatMap(([name, protocol]) => [`      ${name}:`, `        protocol: "${protocol}"`]),
     '',

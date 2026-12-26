@@ -12,14 +12,13 @@ Profiles supply roles, models, effort, tool policies, and a short protocol. Choo
 
 | Work shape | Profile |
 |---|---|
-| parallel read-only audit or research | `audit-parallel` |
 | implementation + independent verification + verdict | `impl-review` |
 | two or three implementations with disjoint write scopes | `impl-review-parallel`, `impl-review-triangle` |
 | layered refactor with disjoint write scopes | `refactor-parallel` |
-| competing explanations of the same failure | `debug-hypotheses` |
 | a second pair of eyes on the captain's change | `pair-review` |
-| one writer per script, dedicated verification | `refactor-fanout` |
 | one-off task with fixed execution/verdict split | `ad-hoc` |
+
+Read-only audits, competing failure hypotheses, and multi-script fan-out use `ad-hoc` or a dispatcher session instead.
 
 Use `approval: "automatic"` only when the owner explicitly asks to start immediately, and state the roster and DAG in the reply; it conflicts with a plan that waits for Web approval. `automatic` does not authorize a merge, release, or deployment. Profiles are installed with [apply-profile.mjs](../assets/README.md#安装-profile); never install one as part of a check.
 
