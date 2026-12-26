@@ -474,13 +474,66 @@
       "why": "One page answers who executes a change and how it is dispatched: the three run modes, the rules shared by all of them, and the failure path. Without a mode section its rules have no home, and readers cannot compare the modes."
     },
     {
+      "id": "dispatcher-sessions-structure",
+      "kind": "required-sections",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/SKILL.md"
+      ],
+      "sections": [
+        "## Choose the mode",
+        "## Rules that hold in every mode",
+        "## Context caps",
+        "## Permission modes",
+        "## Baseline sync and delta review",
+        "## Host budget"
+      ],
+      "minBodyLines": 1,
+      "why": "The dispatcher-sessions skill is the single rule body for all three run modes; the mode choice, shared rules, context caps, permission modes, baseline sync, and host budget must stay as stated sections so rules cannot drift into a pointer-only page."
+    },
+    {
+      "id": "dispatcher-sessions-skill-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/SKILL.md"
+      ],
+      "maxWords": 2417,
+      "why": "The skill body is loaded by every dispatcher-sessions reader, so it carries a word ceiling with about 5% headroom over its measured 2,301 words; relocate mode detail to references rather than raise it silently."
+    },
+    {
+      "id": "dispatcher-dispatch-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/references/dispatch.md"
+      ],
+      "maxWords": 2653,
+      "why": "Dispatcher and single-session details are read together, so the reference carries a word ceiling with about 5% headroom over its measured 2,526 words after the approval and dispatch clarifications."
+    },
+    {
+      "id": "dispatcher-review-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/references/review-and-merge.md"
+      ],
+      "maxWords": 776,
+      "why": "Review routing and merge steps are a focused reference; 776 words gives about 5% headroom over its measured 739 words."
+    },
+    {
+      "id": "dispatcher-agent-team-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/references/agent-team.md"
+      ],
+      "maxWords": 1305,
+      "why": "AgentTeam rules are a focused reference; 1,305 words gives about 5% headroom over its measured 1,242 words."
+    },
+    {
       "id": "agent-teams-budget",
       "kind": "budget",
       "patterns": [
         "docs/agent-teams.md"
       ],
-      "maxWords": 2000,
-      "why": "Every session and every member reads the page before dispatch, so it is a budget. Relocate a rule to its owning skill or reference, condense, then raise the number and say why."
+      "maxWords": 167,
+      "why": "docs/agent-teams.md is now a pointer page that keeps the six headings frozen links target; 167 words gives about 5% headroom over its measured 159 words and keeps the page unable to grow rules."
     },
     {
       "id": "notes-readme",

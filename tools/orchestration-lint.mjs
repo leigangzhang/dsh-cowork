@@ -15,6 +15,7 @@
  * repository-external write; the strict owner of that comparison stays
  * `.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check`.
  */
+import { scanCapTokens } from './restatement-check.mjs'
 
 /** How much of a protocol the AgentTeams plugin shows to each reader. */
 export const PROTOCOL_LIMITS = Object.freeze({ captain: 240, member: 400 })
@@ -223,12 +224,168 @@ function oneProtocolProblems(path, name, protocol) {
 }
 
 /**
+ * Context-cap consistency across the owning skill, event-watch.mjs, and the
+ * AgentTeams profile. The skill owns the two cap pairs; event-watch carries the
+ * execution pair, and the profile protocols keep the default pair because they
+ * are injected at runtime and cannot read the skill.
+ *
+ * @param {{skillText: string, eventWatchText: string, profileText: string}} input Live texts.
+ * @returns {string[]} One problem per inconsistent cap source.
+ */
+export function contextCapProblems(input) {
+  const pairs = capPairs(input.skillText)
+  const eventPair = eventWatchCapPair(input.eventWatchText)
+  if (eventPair === null) return ['context caps: event-watch.mjs must declare CONTEXT_WARN and CONTEXT_STOP']
+  const problems = []
+  if (!pairs.some((pair) => samePair(pair, eventPair))) {
+    problems.push(`context caps: event-watch.mjs CONTEXT_WARN/CONTEXT_STOP (${String(eventPair.first)}/${String(eventPair.second)}) do not match .agents/skills/dispatcher-sessions/SKILL.md`)
+  }
+  const remaining = pairs.filter((pair) => !samePair(pair, eventPair))
+  if (remaining.length !== 1) {
+    problems.push(`context caps: .agents/skills/dispatcher-sessions/SKILL.md must state one default pair beside the event-watch pair ${String(eventPair.first)}/${String(eventPair.second)}; found ${String(remaining.length)}`)
+    return problems
+  }
+  problems.push(...profileCapProblems(remaining[0], input))
+  return problems
+}
+
+/** Every non-empty profile protocol with its profile name, parsed from profile assets. */
+function parsedProfileProtocols(profileAssets, yaml) {
+  if (!Array.isArray(profileAssets) || yaml === undefined) return null
+  const protocols = []
+  for (const asset of profileAssets) {
+    const profiles = profileMapOf(asset, yaml.parseYaml)
+    if (profiles instanceof Error) return null
+    for (const [name, profile] of Object.entries(profiles)) {
+      if (typeof profile?.protocol !== 'string' || profile.protocol.trim() === '') continue
+      protocols.push({ name, protocol: profile.protocol.replace(/\s+/gu, ' ').trim() })
+    }
+  }
+  return protocols
+}
+
+/** Ordered distinct cap tokens in one captain protocol text. */
+function orderedProtocolCaps(protocol) {
+  const captain = protocol.split('【成员】')[0]
+  const ordered = []
+  for (const value of scanCapTokens(captain)) {
+    if (!ordered.includes(value)) ordered.push(value)
+  }
+  return ordered
+}
+
+/** Display one normalized cap token as 万 when whole. */
+function formatCapToken(value) {
+  return value % 10_000 === 0 ? String(value / 10_000) : String(value)
+}
+
+/** Whether two cap pairs carry the same numbers. */
+function samePair(left, right) {
+  return left.first === right.first && left.second === right.second
+}
+
+/** Ordered per-protocol problems for parsed profile protocols. */
+function orderedProfileCapProblems(defaultPair, profileProtocols) {
+  const expected = `${String(defaultPair.first / 10_000)}/${String(defaultPair.second / 10_000)} 万`
+  const stated = profileProtocols
+    .map((entry) => ({ name: entry.name, tokens: orderedProtocolCaps(entry.protocol) }))
+    .filter((entry) => entry.tokens.length > 0)
+  if (stated.length === 0) return ['context caps: AgentTeams profile protocols must state the default cap pair']
+  const expectedValues = new Set([defaultPair.first, defaultPair.second])
+  return stated.flatMap((entry) => {
+    if (entry.tokens.length < 2) {
+      return [`context caps: AgentTeams profile ${entry.name} must state ordered handoff and stop cap numbers`]
+    }
+    const conflicting = entry.tokens.some((token) => !expectedValues.has(token))
+    const ordered = entry.tokens[0] === defaultPair.first && entry.tokens[1] === defaultPair.second
+    if (!conflicting && ordered) return []
+    const actual = `${entry.tokens.map(formatCapToken).join('/')} 万`
+    return [`context caps: AgentTeams profile ${entry.name} cap numbers (${actual}) do not match .agents/skills/dispatcher-sessions/SKILL.md (${expected})`]
+  })
+}
+
+/** Legacy whole-text profile cap comparison for callers that pass no parsed protocols. */
+function legacyProfileCapProblems(defaultPair, profileText) {
+  const expected = new Set([defaultPair.first / 10_000, defaultPair.second / 10_000])
+  const actual = profileCapNumbers(profileText)
+  if (actual.size === 0) return ['context caps: AgentTeams profile protocols must state the default cap pair']
+  if (sameNumberSet(actual, expected)) return []
+  return [`context caps: AgentTeams profile cap numbers (${[...actual].sort((a, b) => a - b).join('/')} 万) do not match .agents/skills/dispatcher-sessions/SKILL.md (${[...expected].sort((a, b) => a - b).join('/')} 万)`]
+}
+
+/** Profile consistency for the default pair that sits beside the event pair. */
+function profileCapProblems(defaultPair, input) {
+  if (defaultPair.first % 10_000 !== 0 || defaultPair.second % 10_000 !== 0) {
+    return [`context caps: default pair ${String(defaultPair.first)}/${String(defaultPair.second)} in .agents/skills/dispatcher-sessions/SKILL.md is not expressible as 万`]
+  }
+  return Array.isArray(input.profileProtocols)
+    ? orderedProfileCapProblems(defaultPair, input.profileProtocols)
+    : legacyProfileCapProblems(defaultPair, input.profileText)
+}
+
+/** Cap pairs stated as slash-separated token counts in prose. */
+function capPairs(text) {
+  const found = new Map()
+  for (const match of text.matchAll(/(\d[\d,_]*)\s*(k|K|万)?\s*\/\s*(\d[\d,_]*)\s*(k|K|万)?/gu)) {
+    const unit = match[2] ?? match[4]
+    const first = scaleCapNumber(match[1], unit)
+    const second = scaleCapNumber(match[3], match[4] ?? match[2])
+    if (!Number.isFinite(first) || !Number.isFinite(second)) continue
+    found.set(`${String(first)}/${String(second)}`, { first, second })
+  }
+  return [...found.values()]
+}
+
+/** One numeric token scaled by its unit. */
+function scaleCapNumber(raw, unit) {
+  const value = Number(raw.replace(/[,_]/gu, ''))
+  if (unit === 'k' || unit === 'K') return value * 1_000
+  if (unit === '万') return value * 10_000
+  return value
+}
+
+/** The execution cap pair declared by event-watch.mjs, or null. */
+function eventWatchCapPair(text) {
+  const warn = /\bCONTEXT_WARN\s*=\s*([0-9_]+)/u.exec(text)
+  const stop = /\bCONTEXT_STOP\s*=\s*([0-9_]+)/u.exec(text)
+  if (warn === null || stop === null) return null
+  return { first: Number(warn[1].replace(/_/gu, '')), second: Number(stop[1].replace(/_/gu, '')) }
+}
+
+/** Whole 万 numbers carried by protocol text; decimals such as comments are ignored. */
+function profileCapNumbers(text) {
+  const numbers = new Set()
+  for (const match of text.matchAll(/(?<![\d.])(\d+)\s*万/gu)) numbers.add(Number(match[1]))
+  for (const match of text.matchAll(/(?<![\d.])(\d+)\s*\/\s*(\d+)\s*万/gu)) {
+    numbers.add(Number(match[1]))
+    numbers.add(Number(match[2]))
+  }
+  return numbers
+}
+
+/** Whether two numeric sets contain the same members. */
+function sameNumberSet(left, right) {
+  if (left.size !== right.size) return false
+  for (const value of left) if (!right.has(value)) return false
+  return true
+}
+
+/** Context-cap consistency problems, using parsed profile protocols when available. */
+function contextCapSection(input) {
+  if (input.contextCaps === undefined) return []
+  const profileProtocols = parsedProfileProtocols(input.profileAssets, input.yaml)
+  const caps = profileProtocols === null ? input.contextCaps : { ...input.contextCaps, profileProtocols }
+  return contextCapProblems(caps)
+}
+
+/**
  * The full lint verdict.
  *
  * @param {object} input Lint inputs.
  * @param {Array<{path: string, text: string}>} input.assets Every orchestration asset.
  * @param {Array<{path: string, text: string}>} [input.profileAssets] Profile YAML assets.
  * @param {string} [input.stageTemplate] Stage template text.
+ * @param {{skillText: string, eventWatchText: string, profileText: string}} [input.contextCaps] Texts for the context-cap consistency check.
  * @param {{packageScripts?: object, gateIds?: string[], aggregates?: string[], workflowNames?: string[], fileExists?: (rel: string) => boolean, installedProfile?: {status: string, path?: string}, strictProfile?: boolean}} [input.catalogues] Known names, file probe, and drift status.
  * @param {{parseYaml: (text: string) => unknown}} [input.yaml] YAML parser.
  * @returns {{problems: string[], notes: string[]}} Blocking problems and explicit non-blocking notes.
@@ -238,10 +395,15 @@ export function orchestrationLintProblems(input) {
   const problems = []
   if (typeof input.stageTemplate === 'string') problems.push(...stageFieldProblems(input.stageTemplate))
   problems.push(...referenceProblems(input.assets, catalogues))
-  problems.push(...secretProblems(input.assets))
+  const secretTargets = [...input.assets]
+  for (const asset of Array.isArray(input.profileAssets) ? input.profileAssets : []) {
+    if (!secretTargets.some((target) => target.path === asset.path)) secretTargets.push(asset)
+  }
+  problems.push(...secretProblems(secretTargets))
   if (Array.isArray(input.profileAssets) && input.yaml !== undefined) {
     problems.push(...protocolProblems(input.profileAssets, input.yaml))
   }
+  problems.push(...contextCapSection(input))
   const drift = profileDriftProblems(catalogues.installedProfile, catalogues.strictProfile === true)
   return { problems: [...problems, ...drift.problems], notes: drift.notes }
 }

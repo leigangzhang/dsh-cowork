@@ -17,7 +17,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { OrchestrationError, buildPromptRequest, callController, runCommand } from './dsh-orch.mjs'
+import { OrchestrationError, buildPromptRequest, callController, queueCollectorSource, runCommand } from './dsh-orch.mjs'
 export const CONTEXT_WARN = 450_000
 export const CONTEXT_STOP = 500_000
 export const WATCH_EXIT = Object.freeze({ ok: 0, usage: 2, failed: 3, timeout: 4, locked: 5 })
@@ -35,6 +35,7 @@ const MAX_STATUS_SESSIONS = 50
 const MAX_DETAIL = 160
 const MAX_MESSAGE = 2000
 const DEFAULT_TIMEOUT_MINUTES = 240
+export const DEFAULT_WAIT_IDLE_TIMEOUT_MINUTES = 90
 const DEFAULT_PROJCACHE_DIR = join(homedir(), '.dsh', 'storages', 'session_projcache', 'sessions')
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u
 const DEFAULT_MUTEX_STALE_MS = 120_000
@@ -678,29 +679,58 @@ async function discoverWithFallback(options, deps) {
 		throw error
 	}
 }
-export async function inspectSessions(wsUrl, sessionIds) {
-	if (sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
-	return callController(wsUrl, `
+/** True only for the target session's own not-found failure message or code. */
+export function isTargetSessionNotFoundMessage(message, sessionId) {
+	const text = String(message)
+	return text.includes(`session "${String(sessionId)}" not found`) || text.includes('session/not-found')
+}
+export function buildInspectSessionsExpression(sessionIds, allowMissing = false) {
+	if (!Array.isArray(sessionIds) || sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
+	return `
+		${queueCollectorSource()}
 		const ids = ${JSON.stringify(sessionIds)}
+		const allowMissing = ${JSON.stringify(allowMissing === true)}
 		const listed = await sc.list({}, signal)
 		const byId = new Map((listed?.items ?? []).map((item) => [item.sessionId, item]))
 		const sessions = []
 		for (const sessionId of ids) {
-			const inspection = await sc.inspect(sessionId, signal)
-			const events = Array.isArray(inspection?.events) ? inspection.events : []
+			const summary = byId.get(sessionId)
+			let inspection
+			let exists = !(allowMissing && summary === undefined)
+			if (exists) {
+				try {
+					inspection = await sc.inspect(sessionId, signal)
+				} catch (error) {
+					const message = error && typeof error.message === 'string' ? error.message : String(error)
+					if (allowMissing && (${isTargetSessionNotFoundMessage.toString()})(message, sessionId)) exists = false
+					else throw error
+				}
+			}
+			if (!exists) {
+				sessions.push({ sessionId, exists: false, meta: null, running: false, eventCount: 0, last: null, lastTurnStart: null, lastTurnEnd: null, pendingApprovals: [], queued: [] })
+				continue
+			}
+			if (inspection === null || typeof inspection !== 'object' || !Array.isArray(inspection.events)) throw new Error('inspect returned no events for ' + sessionId)
+			const events = inspection.events
 			const decided = new Set(events.filter((e) => e.type === 'approval/decided').map((e) => e.data?.id))
 			const pendingApprovals = events
 				.filter((e) => e.type === 'approval/asked' && e.data?.id !== undefined && !decided.has(e.data.id))
 				.map((e) => ({ id: e.data.id, toolName: e.data.toolName ?? null, time: e.time, seq: e.seq }))
 			const last = events.length === 0 ? null : events[events.length - 1]
+			const turnStart = [...events].reverse().find((e) => e.type === 'turn/start')
 			const turnEnd = [...events].reverse().find((e) => e.type === 'turn/end')
-			const summary = byId.get(sessionId)
-			sessions.push({ sessionId, meta: inspection?.meta ?? null, running: summary?.running === true,
+			const queued = collectQueuedItems(events, null).pending
+			sessions.push({ sessionId, exists: true, meta: inspection?.meta ?? null, running: summary?.running === true,
 				eventCount: events.length, last: last === null ? null : { seq: last.seq, type: last.type, time: last.time },
+				lastTurnStart: turnStart === undefined ? null : { seq: turnStart.seq, time: turnStart.time, turn: turnStart.data?.turn ?? null },
 				lastTurnEnd: turnEnd === undefined ? null : { seq: turnEnd.seq, time: turnEnd.time, turn: turnEnd.data?.turn ?? null },
-				pendingApprovals })
+				pendingApprovals, queued })
 		}
-		return sessions`)
+		return sessions`
+}
+export async function inspectSessions(wsUrl, sessionIds, options = {}) {
+	if (sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
+	return callController(wsUrl, buildInspectSessionsExpression(sessionIds, options.allowMissing === true))
 }
 
 function watcherMeta(previous, { pid, startedAt, startedAtMs, now, pollMs, ws, lastPollOk }) {
@@ -1292,19 +1322,168 @@ export async function ackSession(stateDir, sessionId, options = {}) {
 		return { value: { sessionId, previousAckedSeq, ackedSeq: raw.ackedSeq, lastTurnEndSeq, acknowledgedExit, acknowledgedAt: raw.acknowledgedAt } }
 	}, { now, sleep: options.sleep, recoverCorrupt: false })
 }
-const USAGE = 'usage: event-watch.mjs --session <id>... --dispatcher <id> [options] | --status | --ack <sessionId> | --help'
-const HELP = `${USAGE}
+const USAGE = 'usage: event-watch.mjs --session <id>... --dispatcher <id> [options] | --wait-idle <id> [--after-seq <n>] [options] | --status | --ack <sessionId> | --help'
+export const HELP = `${USAGE}
 Alerts via sc.prompt: keys <session>:<kind>:<seq>, observedAt; turn/end > ackedSeq,
-approval, 20 min silent, context 450k/500k, timeout, non-zero exit.
+approval, 20 min silent, context ${String(CONTEXT_WARN / 1000)}k/${String(CONTEXT_STOP / 1000)}k, timeout, non-zero exit.
   --status bounded JSON (lastTurnEnd, ackedSeq, heartbeat age, pid alive, unhandled).
   --ack <id> advance ackedSeq; clear pending exit/recovery.
+  --wait-idle <id> [--after-seq <n>] exit 0 after a turn/end newer than n (or the
+    starting baseline), the session is not running, and no queued items remain;
+    exit 3 when the session is missing, 4 on timeout.
   --once [--dry-run] one poll; dry-run writes/notifies nothing.
 Exit 0 ok, 2 usage, 3 failure, 4 timeout, 5 already watched; start via watch.sh.`
+
+/** Whether a thrown failure means the target session itself does not exist. */
+function isSessionNotFoundError(error, sessionId) {
+	if (error !== null && typeof error === 'object' && error.code === 'session/not-found') return true
+	return isTargetSessionNotFoundMessage(messageOf(error), sessionId)
+}
+function lastTurnEndSeqForBaseline(snapshot) {
+	const seq = snapshot?.lastTurnEnd?.seq
+	return typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? seq : 0
+}
+function validateWaitSnapshot(snapshot) {
+	if (snapshot === null || typeof snapshot !== 'object') throw new OrchestrationError('wait-idle snapshot is missing', WATCH_EXIT.failed)
+	if (!Array.isArray(snapshot.queued)) throw new OrchestrationError('wait-idle snapshot is missing queued items', WATCH_EXIT.failed)
+	return snapshot
+}
+function validateWaitThreshold(threshold) {
+	if (!Number.isSafeInteger(threshold) || threshold < 0) throw new OrchestrationError('wait-idle after-seq must be a non-negative integer', WATCH_EXIT.failed)
+	return threshold
+}
+function waitTurnSeq(value, label) {
+	if (value === null || value === undefined) return null
+	const seq = value?.seq
+	if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
+		throw new OrchestrationError(`wait-idle snapshot ${label} seq is missing`, WATCH_EXIT.failed)
+	}
+	return seq
+}
+export function evaluateWaitIdleSnapshot(snapshot, threshold) {
+	const checked = validateWaitSnapshot(snapshot)
+	const minSeq = validateWaitThreshold(threshold)
+	const turnEndSeq = waitTurnSeq(checked.lastTurnEnd, 'turn/end')
+	const turnStartSeq = waitTurnSeq(checked.lastTurnStart, 'turn/start')
+	const turnActive = turnStartSeq !== null && (turnEndSeq === null || turnStartSeq > turnEndSeq)
+	const idle = !turnActive && checked.running !== true && turnEndSeq !== null && turnEndSeq > minSeq && checked.queued.length === 0
+	return { idle, turnEndSeq, queued: checked.queued.length }
+}
+function waitIdleFailureMessage(error) {
+	return clipMessage(messageOf(error))
+}
+function logWaitIdleOutcome(log, sessionId, status, code, extra = {}) {
+	log(JSON.stringify({ status, sessionId, ...extra }))
+	return code
+}
+function findWaitSnapshot(inspect, ws, sessionId) {
+	return inspect(ws, [sessionId]).then((snapshots) => {
+		if (!Array.isArray(snapshots)) return undefined
+		return snapshots.find((item) => item?.sessionId === sessionId)
+	})
+}
+async function pollWaitIdle(discover, inspect, sessionId) {
+	try {
+		const ws = await discover()
+		return { snapshot: await findWaitSnapshot(inspect, ws, sessionId), error: null }
+	} catch (error) {
+		return { snapshot: null, error }
+	}
+}
+function settleWaitIdleFailure({ sessionId, error, failures, options, now, deadline, log }) {
+	if (isSessionNotFoundError(error, sessionId)) {
+		logWaitIdleOutcome(log, sessionId, 'not-found', WATCH_EXIT.failed, { message: waitIdleFailureMessage(error) })
+		return { retry: false, code: WATCH_EXIT.failed }
+	}
+	if (failures >= options.maxFailures) {
+		logWaitIdleOutcome(log, sessionId, 'failed', WATCH_EXIT.failed, { message: waitIdleFailureMessage(error) })
+		return { retry: false, code: WATCH_EXIT.failed }
+	}
+	if (now() >= deadline) return { retry: false, code: logWaitIdleOutcome(log, sessionId, 'timeout', WATCH_EXIT.timeout) }
+	return { retry: true, code: null }
+}
+function judgeWaitIdleSnapshot(snapshot, threshold) {
+	if (snapshot === undefined || snapshot === null || snapshot.exists === false) return { kind: 'missing' }
+	const minSeq = threshold === null ? lastTurnEndSeqForBaseline(snapshot) : threshold
+	try {
+		const decision = evaluateWaitIdleSnapshot(snapshot, minSeq)
+		return { kind: decision.idle ? 'idle' : 'wait', threshold: minSeq, decision }
+	} catch (error) {
+		return { kind: 'invalid', threshold: minSeq, message: waitIdleFailureMessage(error) }
+	}
+}
+function waitIdleContext(options, deps) {
+	const now = deps.now ?? Date.now
+	const normalized = { wsUrl: options.wsUrl, guiPort: options.guiPort, repoRoot: options.repoRoot }
+	return {
+		now,
+		wait: deps.sleep ?? sleep,
+		log: deps.log ?? defaultLog,
+		sessionId: assertSessionId(options.sessionId),
+		discover: deps.discover ?? (() => discoverWithFallback(normalized, deps.discovery)),
+		inspect: deps.inspect ?? ((ws, ids) => inspectSessions(ws, ids, { allowMissing: true })),
+		deadline: now() + options.timeoutMs,
+		options,
+	}
+}
+function createWaitIdleState(options) {
+	return { threshold: options.afterSeq ?? null, failures: 0, delay: Math.min(options.pollMs, options.maxPollMs) }
+}
+async function handleWaitIdleFailure(poll, state, context) {
+	state.failures += 1
+	const outcome = settleWaitIdleFailure({
+		sessionId: context.sessionId,
+		error: poll.error,
+		failures: state.failures,
+		options: context.options,
+		now: context.now,
+		deadline: context.deadline,
+		log: context.log,
+	})
+	if (!outcome.retry) return { code: outcome.code }
+	await context.wait(Math.min(context.options.retryMs, Math.max(0, context.deadline - context.now())))
+	return { code: null }
+}
+export async function runWaitIdle(options, deps = {}) {
+	const context = waitIdleContext(options, deps)
+	const state = createWaitIdleState(options)
+	for (;;) {
+		const poll = await pollWaitIdle(context.discover, context.inspect, context.sessionId)
+		if (poll.error !== null) {
+			const handled = await handleWaitIdleFailure(poll, state, context)
+			if (handled.code !== null) return handled.code
+			continue
+		}
+		state.failures = 0
+		const judged = judgeWaitIdleSnapshot(poll.snapshot, state.threshold)
+		if (judged.kind === 'missing') return logWaitIdleOutcome(context.log, context.sessionId, 'not-found', WATCH_EXIT.failed)
+		if (judged.kind === 'invalid') {
+			return logWaitIdleOutcome(context.log, context.sessionId, 'failed', WATCH_EXIT.failed, { message: judged.message })
+		}
+		state.threshold = judged.threshold
+		if (judged.kind === 'idle') {
+			return logWaitIdleOutcome(context.log, context.sessionId, 'idle', WATCH_EXIT.ok, {
+				turnEndSeq: judged.decision.turnEndSeq,
+				queued: judged.decision.queued,
+			})
+		}
+		if (context.now() >= context.deadline) return logWaitIdleOutcome(context.log, context.sessionId, 'timeout', WATCH_EXIT.timeout)
+		await context.wait(Math.min(state.delay, Math.max(0, context.deadline - context.now())))
+		state.delay = nextPollDelay(state.delay, options.maxPollMs)
+	}
+}
 
 function positiveInteger(raw, fallback) {
 	if (raw === undefined) return fallback
 	const value = Number(raw)
 	if (!Number.isSafeInteger(value) || value <= 0) throw new OrchestrationError(`invalid positive integer: ${raw}`, WATCH_EXIT.usage)
+	return value
+}
+function nonNegativeInteger(raw, name) {
+	const text = typeof raw === 'string' ? raw.trim() : String(raw)
+	if (!/^\d+$/u.test(text)) throw new OrchestrationError(`invalid ${name}: ${String(raw)}`, WATCH_EXIT.usage)
+	const value = Number(text)
+	if (!Number.isSafeInteger(value) || value < 0) throw new OrchestrationError(`invalid ${name}: ${String(raw)}`, WATCH_EXIT.usage)
 	return value
 }
 function parseCliValues(argv) {
@@ -1313,7 +1492,7 @@ function parseCliValues(argv) {
 			args: argv,
 			options: {
 				...Object.fromEntries(['ws', 'dispatcher', 'port', 'state-dir', 'poll-ms', 'max-poll-ms', 'stall-minutes',
-					'timeout-minutes', 'projcache-dir', 'ack'].map((name) => [name, { type: 'string' }])),
+					'timeout-minutes', 'projcache-dir', 'ack', 'wait-idle', 'after-seq'].map((name) => [name, { type: 'string' }])),
 				session: { type: 'string', multiple: true },
 				once: { type: 'boolean', default: false }, 'dry-run': { type: 'boolean', default: false },
 				status: { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
@@ -1338,20 +1517,46 @@ function watchOptionsFromValues(values, stateDir) {
 		projcacheDir: values['projcache-dir'], once: values.once === true, dryRun: values['dry-run'] === true,
 	}
 }
-function parseOptions(argv) {
-	const values = parseCliValues(argv)
-	if (values.help === true) return { mode: 'help' }
-	const stateDir = values['state-dir'] !== undefined ? resolve(String(values['state-dir'])) : stateDirFor()
+function hasWatchFlags(values) {
+	return values.session !== undefined || values.dispatcher !== undefined || values.ack !== undefined || values.status === true
+}
+function waitIdleModeOptions(values) {
+	if (hasWatchFlags(values)) throw new OrchestrationError('--wait-idle cannot be combined with watch, --status, or --ack', WATCH_EXIT.usage)
+	const afterSeq = values['after-seq'] === undefined ? null : nonNegativeInteger(values['after-seq'], '--after-seq')
+	return {
+		mode: 'wait-idle',
+		sessionId: assertSessionId(values['wait-idle']),
+		wsUrl: values.ws,
+		guiPort: positiveInteger(values.port, DEFAULT_GUI_PORT),
+		repoRoot: process.cwd(),
+		pollMs: positiveInteger(values['poll-ms'], POLL_MIN_MS),
+		maxPollMs: positiveInteger(values['max-poll-ms'], POLL_MAX_MS),
+		timeoutMs: positiveInteger(values['timeout-minutes'], DEFAULT_WAIT_IDLE_TIMEOUT_MINUTES) * 60_000,
+		maxFailures: DEFAULT_MAX_FAILURES,
+		retryMs: DEFAULT_RETRY_MS,
+		afterSeq,
+	}
+}
+function parseControlOptions(values, stateDir) {
 	if (values.ack !== undefined && values.status === true) throw new OrchestrationError('--status and --ack cannot be combined', WATCH_EXIT.usage)
 	if (values.ack !== undefined) return { mode: 'ack', sessionId: assertSessionId(values.ack), stateDir }
 	if (values.status === true) return { mode: 'status', stateDir }
 	return watchOptionsFromValues(values, stateDir)
+}
+export function parseOptions(argv) {
+	const values = parseCliValues(argv)
+	if (values.help === true) return { mode: 'help' }
+	if (values['wait-idle'] !== undefined) return waitIdleModeOptions(values)
+	if (values['after-seq'] !== undefined) throw new OrchestrationError('--after-seq is only valid with --wait-idle', WATCH_EXIT.usage)
+	const stateDir = values['state-dir'] !== undefined ? resolve(String(values['state-dir'])) : stateDirFor()
+	return parseControlOptions(values, stateDir)
 }
 async function main() {
 	const options = parseOptions(process.argv.slice(2))
 	if (options.mode === 'help') console.log(HELP)
 	else if (options.mode === 'status') console.log(JSON.stringify(listWatchStatus(options.stateDir), null, 2))
 	else if (options.mode === 'ack') console.log(JSON.stringify(await ackSession(options.stateDir, options.sessionId), null, 2))
+	else if (options.mode === 'wait-idle') return runWaitIdle(options)
 	else return runWatcher(options)
 	return WATCH_EXIT.ok
 }

@@ -98,6 +98,6 @@ Every committed numeric floor only rises. Lowering a floor or accepting a gap ne
 
 ## Evidence per change
 
-Run `npm run dev:change-scope -- --base <verified-base>` and record the identity with `npm run dev:gate-artifact -- --base <verified-base>`; [docs/agent-teams.md](agent-teams.md) owns artifact reuse and scope reconciliation. [tools/workflow.json](../tools/workflow.json) maps each changed path to `gates:<mode>` (run that aggregate) or `gates:<mode>/<gate>` (the named gate inside it). A marker never restates a command list; prose notes beside it name the part a gate cannot judge.
+Run `npm run dev:change-scope -- --base <verified-base>` and record the identity with `npm run dev:gate-artifact -- --base <verified-base>`; [dispatcher-sessions](../.agents/skills/dispatcher-sessions/references/agent-team.md#evidence-and-review) owns artifact reuse and scope reconciliation. [tools/workflow.json](../tools/workflow.json) maps each changed path to `gates:<mode>` (run that aggregate) or `gates:<mode>/<gate>` (the named gate inside it). A marker never restates a command list; prose notes beside it name the part a gate cannot judge.
 
 Reports name run and unrun commands.

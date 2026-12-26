@@ -21,10 +21,10 @@
 
 ### 预先授权的动作
 
-逐条列出本阶段允许的动作与范围；没列出的动作都不授权。一个授权只放行它回答的那个动作，不推广成重试、扩大范围或合并。
+逐条列出本阶段允许的动作与范围；这里只抄写用户当次已经授权的动作，模板本身不产生授权。没列出的动作都不授权。一个授权只放行它回答的那个动作，不推广成重试、扩大范围或合并。
 
-- 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`；运行本阶段列出的检查。
-- 允许：安装 `.agents/skills/dispatcher-sessions/assets/profiles/` 里的 profile 源文件到本机（仅在固定顺序的第 2 段，且写明目标 profile）。
+- 允许（用户当次授权覆盖时才抄入）：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`；运行本阶段列出的检查。
+- 允许（用户当次授权覆盖时才抄入）：安装 `.agents/skills/dispatcher-sessions/assets/profiles/` 里的 profile 源文件到本机（仅在固定顺序的第 2 段，且写明目标 profile）。
 - 不授权：合并 PR、改 main、force push、改仓库变量/开关/workflow、改本机其他配置、安装软件、改 `.env`、写仓库外文件。
 - 超过本清单的动作，先停下来问调度会话；调度会话只在自己能决定的范围内答复，超出范围由它转给用户。不自行扩大。宿主弹出的权限审批不是调度会话能代答的：先改窄命令，再由调度会话判断是否需要用户点击。
 
@@ -39,7 +39,7 @@
 
 ### 报告格式
 
-统一用调度会话提示词第八节的格式；阶段任务里可以补充本阶段特有的证据项，但不改字段顺序，也不要求写交接文件、结果文件或决策提案。
+统一用 [references/dispatch.md](../../references/dispatch.md#dispatch-log-and-report) 的报告格式；阶段任务里可以补充本阶段特有的证据项，但不改字段顺序。阶段报告写到 `.dsh-cowork/orchestration/<run>/reports/<stage>.md`（不入库），回复只给阶段、状态、PR、head 和该路径；不往仓库提交交接文件、结果文件或决策提案。
 
 ## 读取纪律
 
@@ -90,10 +90,11 @@
 
 ## 预先授权的动作
 
-- 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
-- 允许：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
-- 不授权：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
-- 仓库外写入：`<无 | 在 PR 之后运行 node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check 与安装>`。
+- 授权出处：`<用户当次授权>`；以下为条件占位条目，只有用户当次授权点名包含的动作才抄入，模板本身不产生授权。
+- 条件条目（仅当用户当次授权包含时才写入）：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
+- 条件条目（仅当用户当次授权包含时才写入）：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
+- 不授权（始终列出）：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
+- 仓库外写入（仅当用户当次授权包含安装时才写入）：`<无 | 在 PR 之后运行 node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check 与安装>`。
 
 ## 完成检查
 
@@ -104,5 +105,5 @@
 
 ## 报告格式
 
-按调度会话提示词第八节的格式回复，只写实际跑过的命令与 exit code；在「下一阶段输入」里写 PR 状态和未完成项。
+按 [references/dispatch.md](../../references/dispatch.md#dispatch-log-and-report) 的报告格式写 `.dsh-cowork/orchestration/<run>/reports/<stage>.md`，回复阶段、状态、PR、head 和该路径；只写实际跑过的命令与 exit code，在「下一阶段输入」里写 PR 状态和未完成项。
 ```

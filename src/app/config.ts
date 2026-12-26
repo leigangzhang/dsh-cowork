@@ -53,7 +53,7 @@ export interface ReviewerConfig {
 /**
  * Context-pressure caps every session runs against (PLAN-V0.5 K5).
  *
- * `docs/agent-teams.md` owns what the lines mean; this table owns the numbers
+ * `.agents/skills/dispatcher-sessions/SKILL.md` owns what the lines mean; this table owns the numbers
  * the hook reads, so a deployment can move them without a code change. Two
  * pairs exist because a dispatcher-mode execution session rotates later than
  * every other session; the title marker selects the second pair.
