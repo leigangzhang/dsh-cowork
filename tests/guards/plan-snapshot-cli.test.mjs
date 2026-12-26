@@ -14,6 +14,7 @@ import {
   validateSnapshot,
 } from '../../tools/plan/snapshot.mjs'
 import { boardColumn } from '../../tools/plan/board.mjs'
+import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { validateEvents } from '../../tools/plan/events.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -89,6 +90,7 @@ function assertRed(overrides, code, path) {
   return result
 }
 
+// End-to-end cases that prove the real executable boundary.
 function runCli(cwd, args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
@@ -97,10 +99,33 @@ function runCli(cwd, args) {
   })
 }
 
+// In-process CLI runs keep every output and exit-code assertion without a Node
+// child process; the e2e set above covers the real process entry.
+async function runCliInProcess(cwd, args) {
+  let stdout = ''
+  let stderr = ''
+  const status = await runPlanCli(args, {
+    cwd,
+    stdout: { write: (text) => { stdout += text } },
+    stderr: { write: (text) => { stderr += text } },
+    resolveCheckoutRoot: (root) => root,
+  })
+  return { status, stdout, stderr }
+}
+
 function withTempDir(run) {
   const directory = mkdtempSync(join(tmpdir(), 'cowork-plan-test-'))
   try {
     return run(directory)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+async function withTempDirAsync(run) {
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-plan-test-'))
+  try {
+    return await run(directory)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
@@ -296,7 +321,7 @@ test('path_missing is a warning and high_risk_gate becomes a warning unless appr
   assert.equal(approved.issues.some((entry) => entry.code === 'high_risk_gate'), false)
 })
 
-test('independent overlapping tasks warn scope_overlap while dependent tasks do not', () => {
+test('independent overlapping tasks warn scope_overlap while dependent tasks do not', async () => {
   const overlapping = snapshot({
     tasks: [
       task({ key: 'T1', scope: ['tools/plan/'] }),
@@ -319,7 +344,7 @@ test('independent overlapping tasks warn scope_overlap while dependent tasks do 
   assert.equal(dependentResult.ok, true)
   assert.equal(dependentResult.issues.some((entry) => entry.code === 'scope_overlap'), false)
 
-  withTempDir((directory) => {
+  await withTempDirAsync(async (directory) => {
     writePlanFile(directory, 'OVERLAP.lock.json', snapshot({
       key: 'OVERLAP',
       tasks: [
@@ -327,7 +352,7 @@ test('independent overlapping tasks warn scope_overlap while dependent tasks do 
         task({ key: 'T2', scope: ['tools/plan/'] }),
       ],
     }))
-    const cli = runCli(directory, ['validate', 'OVERLAP'])
+    const cli = await runCliInProcess(directory, ['validate', 'OVERLAP'])
     assert.equal(cli.status, 0, cli.stderr)
     assert.match(cli.stdout, /^通过 OVERLAP$/mu)
     assert.match(cli.stdout, /scope_overlap/u)
@@ -532,18 +557,18 @@ test('schemaVersion diagnostics are bounded and never throw', () => {
 
 // --- CLI --------------------------------------------------------------------
 
-test('validate and show are deterministic and exit 0 on a valid snapshot', () => {
-  withTempDir((directory) => {
+test('validate and show are deterministic and exit 0 on a valid snapshot', async () => {
+  await withTempDirAsync(async (directory) => {
     installFixture(directory)
     const first = runCli(directory, ['validate', 'PT'])
     assert.equal(first.status, 0, first.stderr)
     assert.match(first.stdout, /^通过 PT$/mu)
-    const again = runCli(directory, ['validate', 'PT'])
+    const again = await runCliInProcess(directory, ['validate', 'PT'])
     assert.equal(again.status, 0)
     assert.equal(again.stdout, first.stdout)
     assert.equal(again.stderr, first.stderr)
 
-    const byFile = runCli(directory, ['validate', join(directory, '.plan', 'PT.lock.json')])
+    const byFile = await runCliInProcess(directory, ['validate', join(directory, '.plan', 'PT.lock.json')])
     assert.equal(byFile.status, 0)
     assert.equal(byFile.stdout, first.stdout)
 
@@ -559,11 +584,11 @@ test('validate and show are deterministic and exit 0 on a valid snapshot', () =>
     assert.match(show.stdout, /^  状态: 未完成$/mu)
     assert.match(show.stdout, /^  依赖: PT1$/mu)
     assert.match(show.stdout, /^  状态: 已完成 2026-12-26T10:00:00\.000Z 由 session head /mu)
-    const showAgain = runCli(directory, ['show', 'PT'])
+    const showAgain = await runCliInProcess(directory, ['show', 'PT'])
     assert.equal(showAgain.status, 0)
     assert.equal(showAgain.stdout, show.stdout)
 
-    const json = runCli(directory, ['show', 'PT', '--json'])
+    const json = await runCliInProcess(directory, ['show', 'PT', '--json'])
     assert.equal(json.status, 0, json.stderr)
     const parsed = JSON.parse(json.stdout)
     assert.equal(parsed.key, 'PT')
@@ -572,94 +597,94 @@ test('validate and show are deterministic and exit 0 on a valid snapshot', () =>
       ['PT2', ['PT1'], true],
     ])
     assert.equal(parsed.tasks[1].finish.headSha, '0123456789abcdef0123456789abcdef01234567')
-    const jsonAgain = runCli(directory, ['show', '--json', 'PT'])
+    const jsonAgain = await runCliInProcess(directory, ['show', '--json', 'PT'])
     assert.equal(jsonAgain.status, 0)
     assert.equal(jsonAgain.stdout, json.stdout)
   })
 })
 
-test('bare KEY ignores same-name files and directories while explicit paths still work', () => {
-  withTempDir((directory) => {
+test('bare KEY ignores same-name files and directories while explicit paths still work', async () => {
+  await withTempDirAsync(async (directory) => {
     installFixture(directory)
     mkdirSync(join(directory, 'PT'))
     const validate = runCli(directory, ['validate', 'PT'])
     assert.equal(validate.status, 0, validate.stderr)
     assert.match(validate.stdout, /^通过 PT$/mu)
-    const show = runCli(directory, ['show', 'PT'])
+    const show = await runCliInProcess(directory, ['show', 'PT'])
     assert.equal(show.status, 0, show.stderr)
     assert.match(show.stdout, /^快照 PT$/mu)
   })
-  withTempDir((directory) => {
+  await withTempDirAsync(async (directory) => {
     installFixture(directory)
     writeFileSync(join(directory, 'PT'), 'not a snapshot')
     const validate = runCli(directory, ['validate', 'PT'])
     assert.equal(validate.status, 0, validate.stderr)
     assert.match(validate.stdout, /^通过 PT$/mu)
-    const show = runCli(directory, ['show', 'PT'])
+    const show = await runCliInProcess(directory, ['show', 'PT'])
     assert.equal(show.status, 0, show.stderr)
     assert.match(show.stdout, /^快照 PT$/mu)
   })
-  withTempDir((directory) => {
+  await withTempDirAsync(async (directory) => {
     copyFileSync(join(FIXTURES, 'PT.lock.json'), join(directory, 'PT'))
-    const validate = runCli(directory, ['validate', './PT'])
+    const validate = await runCliInProcess(directory, ['validate', './PT'])
     assert.equal(validate.status, 0, validate.stderr)
     assert.match(validate.stdout, /^通过 PT$/mu)
-    const show = runCli(directory, ['show', './PT'])
+    const show = await runCliInProcess(directory, ['show', './PT'])
     assert.equal(show.status, 0, show.stderr)
     assert.match(show.stdout, /^快照 PT$/mu)
   })
 })
 
-test('invalid KEY arguments are usage errors', () => {
-  withTempDir((directory) => {
+test('invalid KEY arguments are usage errors', async () => {
+  await withTempDirAsync(async (directory) => {
     installFixture(directory)
     for (const bad of ['PT.lock', '_PT', 'PT.extra', 'bad key']) {
-      const validate = runCli(directory, ['validate', bad])
+      const validate = await runCliInProcess(directory, ['validate', bad])
       assert.equal(validate.status, 2, `validate ${bad} must be usage error`)
-      const show = runCli(directory, ['show', bad])
+      const show = await runCliInProcess(directory, ['show', bad])
       assert.equal(show.status, 2, `show ${bad} must be usage error`)
     }
   })
 })
 
-test('.plan/<KEY>.lock.json must match the snapshot key; other filenames are not checked', () => {
-  withTempDir((directory) => {
+test('.plan/<KEY>.lock.json must match the snapshot key; other filenames are not checked', async () => {
+  await withTempDirAsync(async (directory) => {
     writePlanFile(directory, 'OTHER.lock.json', snapshot({ key: 'MIN' }))
     const validate = runCli(directory, ['validate', 'OTHER'])
     assert.equal(validate.status, 1)
     assert.match(validate.stdout, /key_mismatch/u)
     assert.match(validate.stdout, /\$\.key/u)
-    const show = runCli(directory, ['show', 'OTHER'])
+    const show = await runCliInProcess(directory, ['show', 'OTHER'])
     assert.equal(show.status, 1)
     assert.match(show.stderr, /key_mismatch/u)
-    const all = runCli(directory, ['validate'])
+    const all = await runCliInProcess(directory, ['validate'])
     assert.equal(all.status, 1)
     assert.match(all.stdout, /key_mismatch/u)
 
     writePlanFile(directory, 'renamed.lock.json', snapshot({ key: 'MIN' }))
     const direct = join(directory, '.plan', 'renamed.lock.json')
-    const explicit = runCli(directory, ['validate', direct])
+    const explicit = await runCliInProcess(directory, ['validate', direct])
     assert.equal(explicit.status, 1)
 
     const rootFile = join(directory, 'custom.json')
     writeFileSync(rootFile, `${JSON.stringify(snapshot({ key: 'MIN' }), null, 2)}\n`)
-    const unchecked = runCli(directory, ['validate', './custom.json'])
+    const unchecked = await runCliInProcess(directory, ['validate', './custom.json'])
     assert.equal(unchecked.status, 0, unchecked.stderr)
   })
-  withTempDir((directory) => {
+  await withTempDirAsync(async (directory) => {
     writePlanFile(directory, 'not.a-key.lock.json', snapshot({ key: 'MIN' }))
-    const unchecked = runCli(directory, ['validate', '.plan/not.a-key.lock.json'])
+    const unchecked = await runCliInProcess(directory, ['validate', '.plan/not.a-key.lock.json'])
     assert.equal(unchecked.status, 0, unchecked.stderr)
   })
 })
 
-test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bounded diagnostics', () => {
-  withTempDir((directory) => {
+test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bounded diagnostics', async () => {
+  await withTempDirAsync(async (directory) => {
     writePlanFile(directory, 'UTF8.lock.json', Buffer.from([0x7b, 0xff, 0x7d]))
-    const versioned = runCli(directory, ['validate', 'UTF8'])
+    const versioned = await runCliInProcess(directory, ['validate', 'UTF8'])
     assert.equal(versioned.status, 1)
     assert.match(versioned.stdout, /invalid_utf8/u)
-    const versionedShow = runCli(directory, ['show', 'UTF8'])
+    const versionedShow = await runCliInProcess(directory, ['show', 'UTF8'])
     assert.equal(versionedShow.status, 1)
 
     const bomBytes = Buffer.concat([
@@ -667,28 +692,28 @@ test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bound
       Buffer.from(`${JSON.stringify(snapshot(), null, 2)}\n`),
     ])
     writePlanFile(directory, 'BOM.lock.json', bomBytes)
-    const bom = runCli(directory, ['validate', 'BOM'])
+    const bom = await runCliInProcess(directory, ['validate', 'BOM'])
     assert.equal(bom.status, 1)
     assert.match(bom.stdout, /bom/u)
 
     const dupText = readFileSync(join(FIXTURES, 'PT.lock.json'), 'utf8')
       .replace('"schemaVersion": 1,', '"schemaVersion": 1, "schemaVersion": 1,')
     writePlanFile(directory, 'DUP.lock.json', dupText)
-    const duplicate = runCli(directory, ['validate', 'DUP'])
+    const duplicate = await runCliInProcess(directory, ['validate', 'DUP'])
     assert.equal(duplicate.status, 1)
     assert.match(duplicate.stdout, /duplicate_member/u)
     assert.match(duplicate.stdout, /\$\.schemaVersion/u)
 
     const dupNested = JSON.stringify(snapshot()).replace('"key":"T1"', '"key":"T1","key":"T1"')
     writePlanFile(directory, 'DUPNEST.lock.json', dupNested)
-    const nested = runCli(directory, ['validate', 'DUPNEST'])
+    const nested = await runCliInProcess(directory, ['validate', 'DUPNEST'])
     assert.equal(nested.status, 1)
     assert.match(nested.stdout, /duplicate_member/u)
     assert.match(nested.stdout, /\$\.tasks\[0\]\.key/u)
 
     const deep = `{"schemaVersion":${'['.repeat(12_000)}${']'.repeat(12_000)}}`
     writePlanFile(directory, 'DEEP.lock.json', deep)
-    const deepResult = runCli(directory, ['validate', 'DEEP'])
+    const deepResult = await runCliInProcess(directory, ['validate', 'DEEP'])
     assert.equal(deepResult.status, 1, deepResult.stderr)
     assert.match(deepResult.stdout, /too_deep/u)
     assert.match(deepResult.stdout, /\$\.schemaVersion/u)
@@ -698,14 +723,14 @@ test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bound
 
     const hugeVersion = snapshot({ key: 'BIG', schemaVersion: 'x'.repeat(5000) })
     writePlanFile(directory, 'BIG.lock.json', hugeVersion)
-    const big = runCli(directory, ['validate', 'BIG'])
+    const big = await runCliInProcess(directory, ['validate', 'BIG'])
     assert.equal(big.status, 1)
     assert.match(big.stdout, /\$\.schemaVersion/u)
     assert.equal(big.stdout.includes('x'.repeat(200)), false)
     assert.ok(big.stdout.length < 2000)
 
     writePlanFile(directory, 'RANGE.lock.json', '{"schemaVersion":1e400}')
-    const range = runCli(directory, ['validate', 'RANGE'])
+    const range = await runCliInProcess(directory, ['validate', 'RANGE'])
     assert.equal(range.status, 1)
     assert.match(range.stdout, /invalid_json/u)
     assert.match(range.stdout, /number out of range/u)
@@ -713,29 +738,29 @@ test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bound
   })
 })
 
-test('__proto__ and prototype-looking unknown fields are rejected with paths', () => {
-  withTempDir((directory) => {
-    const inject = (key, text) => {
+test('__proto__ and prototype-looking unknown fields are rejected with paths', async () => {
+  await withTempDirAsync(async (directory) => {
+    const inject = async (key, text) => {
       writePlanFile(directory, `${key}.lock.json`, text)
-      return runCli(directory, ['validate', key])
+      return await runCliInProcess(directory, ['validate', key])
     }
-    const invalidMember = (key, text, fieldPath) => {
-      const result = inject(key, text)
+    const invalidMember = async (key, text, fieldPath) => {
+      const result = await inject(key, text)
       assert.equal(result.status, 1, result.stderr)
       assert.match(result.stdout, /unknown_field/u)
       assert.ok(result.stdout.includes(fieldPath), result.stdout)
     }
 
     const top = JSON.stringify(snapshot({ key: 'PROTO' }))
-    invalidMember('PROTO', `${top.slice(0, -1)},"__proto__":{"a":1}}`, '$.__proto__')
+    await invalidMember('PROTO', `${top.slice(0, -1)},"__proto__":{"a":1}}`, '$.__proto__')
 
     const taskText = JSON.stringify(snapshot({ key: 'PROTOT' }))
       .replace('"tasks":[{', '"tasks":[{"__proto__":{"evil":true},')
-    invalidMember('PROTOT', taskText, '$.tasks[0].__proto__')
+    await invalidMember('PROTOT', taskText, '$.tasks[0].__proto__')
 
     const sourceText = JSON.stringify(snapshot({ key: 'PROTOS' }))
       .replace('"source":{', '"source":{"__proto__":{"a":1},')
-    invalidMember('PROTOS', sourceText, '$.source.__proto__')
+    await invalidMember('PROTOS', sourceText, '$.source.__proto__')
 
     const approvalSnapshot = {
       decision: 'approved',
@@ -745,18 +770,18 @@ test('__proto__ and prototype-looking unknown fields are rejected with paths', (
     }
     const approvalText = JSON.stringify(snapshot({ key: 'PROTOA', approval: approvalSnapshot }))
       .replace('"approval":{"decision"', '"approval":{"__proto__":{"a":1},"decision"')
-    invalidMember('PROTOA', approvalText, '$.approval.__proto__')
+    await invalidMember('PROTOA', approvalText, '$.approval.__proto__')
 
     for (const [name, key] of [['constructor', 'CTOR'], ['toString', 'TOSTR'], ['hasOwnProperty', 'HASOWN']]) {
       const text = JSON.stringify(snapshot({ key }))
         .replace('{', `{${JSON.stringify(name)}:1,`)
-      invalidMember(key, text, `$.${name}`)
+      await invalidMember(key, text, `$.${name}`)
     }
 
     const duplicate = JSON.stringify(snapshot({ key: 'DUPPROTO' }))
     const duplicateText = `${duplicate.slice(0, -1)},"__proto__":{"a":1},"__proto__":{"a":2}}`
     writePlanFile(directory, 'DUPPROTO.lock.json', duplicateText)
-    const duplicateResult = runCli(directory, ['validate', 'DUPPROTO'])
+    const duplicateResult = await runCliInProcess(directory, ['validate', 'DUPPROTO'])
     assert.equal(duplicateResult.status, 1)
     assert.match(duplicateResult.stdout, /duplicate_member/u)
     assert.ok(duplicateResult.stdout.includes('$.__proto__'), duplicateResult.stdout)
@@ -799,13 +824,13 @@ test('path probes do not follow symlinks outside the repository', () => {
   })
 })
 
-test('unknown-field paths escape and truncate dynamic keys', () => {
-  withTempDir((directory) => {
+test('unknown-field paths escape and truncate dynamic keys', async () => {
+  await withTempDirAsync(async (directory) => {
     const longKey = 'x'.repeat(4000)
     const longText = JSON.stringify(snapshot({ key: 'LONGKEY' }))
       .replace('{', `{${JSON.stringify(longKey)}:1,`)
     writePlanFile(directory, 'LONGKEY.lock.json', longText)
-    const longResult = runCli(directory, ['validate', 'LONGKEY'])
+    const longResult = await runCliInProcess(directory, ['validate', 'LONGKEY'])
     assert.equal(longResult.status, 1)
     assert.match(longResult.stdout, /unknown_field/u)
     assert.ok(longResult.stdout.includes('…'), longResult.stdout)
@@ -816,7 +841,7 @@ test('unknown-field paths escape and truncate dynamic keys', () => {
     const newlineText = JSON.stringify(snapshot({ key: 'NLKEY' }))
       .replace('{', `{${JSON.stringify(newlineKey)}:1,`)
     writePlanFile(directory, 'NLKEY.lock.json', newlineText)
-    const newlineResult = runCli(directory, ['validate', 'NLKEY'])
+    const newlineResult = await runCliInProcess(directory, ['validate', 'NLKEY'])
     assert.equal(newlineResult.status, 1)
     assert.match(newlineResult.stdout, /unknown_field/u)
     assert.ok(newlineResult.stdout.includes('$["bad\\nkey"]'), newlineResult.stdout)
@@ -824,60 +849,85 @@ test('unknown-field paths escape and truncate dynamic keys', () => {
   })
 })
 
-test('validate reports 没有快照 when .plan has no snapshot and commands write nothing', () => {
-  withTempDir((directory) => {
-    const absent = runCli(directory, ['validate'])
+test('validate reports 没有快照 when .plan has no snapshot and commands write nothing', async () => {
+  await withTempDirAsync(async (directory) => {
+    const absent = await runCliInProcess(directory, ['validate'])
     assert.equal(absent.status, 0)
     assert.equal(absent.stdout, '没有快照\n')
     assert.equal(absent.stderr, '')
 
     mkdirSync(join(directory, '.plan'))
-    const empty = runCli(directory, ['validate'])
+    const empty = await runCliInProcess(directory, ['validate'])
     assert.equal(empty.status, 0)
     assert.equal(empty.stdout, '没有快照\n')
 
     const fixturePath = installFixture(directory)
     const beforeBytes = readFileSync(fixturePath, 'utf8')
     const beforeEntries = readdirSync(directory, { recursive: true }).sort()
-    assert.equal(runCli(directory, ['validate', 'PT']).status, 0)
-    assert.equal(runCli(directory, ['validate']).status, 0)
+    assert.equal((await runCliInProcess(directory, ['validate', 'PT'])).status, 0)
+    assert.equal((await runCliInProcess(directory, ['validate'])).status, 0)
     assert.equal(runCli(directory, ['show', 'PT', '--json']).status, 0)
     assert.equal(readFileSync(fixturePath, 'utf8'), beforeBytes)
     assert.deepEqual(readdirSync(directory, { recursive: true }).sort(), beforeEntries)
   })
 })
 
-test('CLI usage, IO, and validation failures use exit codes 2, 2, and 1', () => {
+test('the CLI entry executes when invoked through a symlinked path', () => {
   withTempDir((directory) => {
-    installFixture(directory)
-    assert.equal(runCli(directory, []).status, 2)
-    assert.equal(runCli(directory, ['nope']).status, 2)
-    assert.equal(runCli(directory, ['show']).status, 2)
-    assert.equal(runCli(directory, ['show', 'PT', '--bogus']).status, 2)
-    assert.equal(runCli(directory, ['validate', 'PT', 'extra']).status, 2)
+    const linkedRoot = join(directory, 'linked-repo')
+    symlinkSync(ROOT, linkedRoot, 'dir')
+    const linkedCli = join(linkedRoot, 'tools', 'plan', 'cli.mjs')
 
-    const missingKey = runCli(directory, ['validate', 'NOPE'])
+    const usage = spawnSync(process.execPath, [linkedCli, 'nope'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    assert.equal(usage.status, 2, usage.stderr)
+    assert.match(usage.stderr, /未知命令/u)
+
+    writePlanFile(directory, 'BAD.lock.json', '{"schemaVersion": 1,')
+    const invalid = spawnSync(process.execPath, [linkedCli, 'validate', 'BAD'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    assert.equal(invalid.status, 1, invalid.stderr)
+    assert.match(invalid.stdout, /失败 BAD/u)
+  })
+})
+
+test('CLI usage, IO, and validation failures use exit codes 2, 2, and 1', async () => {
+  await withTempDirAsync(async (directory) => {
+    installFixture(directory)
+    assert.equal((await runCliInProcess(directory, [])).status, 2)
+    assert.equal(runCli(directory, ['nope']).status, 2)
+    assert.equal((await runCliInProcess(directory, ['show'])).status, 2)
+    assert.equal((await runCliInProcess(directory, ['show', 'PT', '--bogus'])).status, 2)
+    assert.equal((await runCliInProcess(directory, ['validate', 'PT', 'extra'])).status, 2)
+
+    const missingKey = await runCliInProcess(directory, ['validate', 'NOPE'])
     assert.equal(missingKey.status, 2)
     const missingFile = runCli(directory, ['show', 'missing.json'])
     assert.equal(missingFile.status, 2)
-    assert.equal(runCli(directory, ['show', 'NOPE']).status, 2)
+    assert.equal((await runCliInProcess(directory, ['show', 'NOPE'])).status, 2)
 
     writePlanFile(directory, 'BAD.lock.json', '{"schemaVersion": 1,')
-    const validateBad = runCli(directory, ['validate', 'BAD'])
+    const validateBad = await runCliInProcess(directory, ['validate', 'BAD'])
     assert.equal(validateBad.status, 1)
     assert.match(validateBad.stdout, /失败 BAD/u)
     assert.match(validateBad.stdout, /invalid_json/u)
-    const showBad = runCli(directory, ['show', 'BAD'])
+    const showBad = await runCliInProcess(directory, ['show', 'BAD'])
     assert.equal(showBad.status, 1)
     assert.match(showBad.stderr, /invalid_json/u)
 
     const badVersion = snapshot({ key: 'OLD', schemaVersion: 2 })
     writePlanFile(directory, 'OLD.lock.json', badVersion)
-    const validateOld = runCli(directory, ['validate', 'OLD'])
+    const validateOld = await runCliInProcess(directory, ['validate', 'OLD'])
     assert.equal(validateOld.status, 1)
     assert.match(validateOld.stdout, /schema_version/u)
 
-    const allWithBad = runCli(directory, ['validate'])
+    const allWithBad = await runCliInProcess(directory, ['validate'])
     assert.equal(allWithBad.status, 1)
     assert.match(allWithBad.stdout, /失败 BAD/u)
     assert.match(allWithBad.stdout, /失败 OLD/u)

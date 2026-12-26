@@ -54,6 +54,7 @@
     "@types/react": "18.3.32",
     "@types/react-dom": "18.3.7",
     "@xyflow/react": "13.0.3",
+    "better-sqlite3": "13.2.0",
     "esbuild": "0.28.2",
     "fallow": "3.43.0",
     "markdown-it": "15.0.3",
