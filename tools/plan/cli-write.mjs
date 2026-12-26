@@ -10,7 +10,7 @@ import { decodeSnapshotBytes } from './decode.mjs'
 import { MAX_TTL_MINUTES, MIN_TTL_MINUTES, parseLeaseScope } from './lease.mjs'
 import { repoRelativeSegments } from './paths.mjs'
 import { validateSnapshot } from './snapshot.mjs'
-import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
+import { boundedQuote, PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 export const EXIT_OK = 0
 export const EXIT_INVALID = 1
 export const EXIT_USAGE = 2
@@ -26,6 +26,14 @@ function keyFromFileName(file) {
   if (!name.endsWith('.lock.json')) return null
   const key = name.slice(0, -'.lock.json'.length)
   return PLAN_KEY_PATTERN.test(key) ? key : null
+}
+function planSnapshotFileNameProblem(file) {
+  if (basename(dirname(file)) !== '.plan') return null
+  const name = basename(file)
+  if (!name.endsWith('.lock.json')) return null
+  const key = name.slice(0, -'.lock.json'.length)
+  if (PLAN_KEY_PATTERN.test(key)) return null
+  return `快照文件名 ${boundedQuote(name)} 不是合法 Plan KEY：${planKeyProblem(key)}`
 }
 function expectedKeyForFile(file) {
   if (basename(dirname(file)) !== '.plan') return undefined
@@ -80,6 +88,10 @@ export function validateFile(file, root) {
     bytes = readFileSync(file)
   } catch (error) {
     return { ioError: error }
+  }
+  const fileNameProblem = planSnapshotFileNameProblem(file)
+  if (fileNameProblem !== null) {
+    return { parsed: null, result: { ok: false, issues: [{ severity: 'error', code: 'invalid_plan_key', path: '$', message: fileNameProblem }] } }
   }
   const decoded = decodeSnapshotBytes(bytes)
   if (!decoded.ok) return { parsed: null, result: { ok: false, issues: [decoded.issue] } }
