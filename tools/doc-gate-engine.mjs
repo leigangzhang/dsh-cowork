@@ -236,16 +236,23 @@ function forbiddenLineErrors(rel, text, compiled) {
 const FRAGMENT_DELIMITERS = /[\s<>()[\]"'`]+/
 const ESCAPED_PUNCTUATION = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g
 const NUMERIC_ENTITY = /&#(?:(\d+)|[xX]([0-9a-fA-F]+));/g
+const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g
 const PATH_LOCATION_START = /[#?]/
 
-/** One decoding pass over a path fragment; malformed escapes stay literal. */
+/** Decode each valid run of percent-encoded bytes; malformed escapes stay literal. */
+function decodePercent(fragment) {
+  return fragment.replace(PERCENT_RUN, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+}
+
+/** One decoding pass: percent escapes, numeric entities, `&sol;`, escaped punctuation. */
 function decodeFragmentPass(fragment) {
-  let decoded = fragment
-  try {
-    decoded = decodeURIComponent(decoded)
-  } catch {
-    // A malformed percent escape leaves the fragment as text to keep checking.
-  }
+  let decoded = decodePercent(fragment)
   decoded = decoded.replace(NUMERIC_ENTITY, (entity, decimal, hex) => {
     const code = decimal !== undefined ? Number(decimal) : Number.parseInt(hex, 16)
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
@@ -265,34 +272,53 @@ function decodeFragment(fragment) {
   return current
 }
 
-/** Path-looking pieces of one line, split before and after decoding. */
+/** Path-looking pieces of one line, decoded once and split on delimiters. */
 function pathFragments(line) {
-  const fragments = []
-  for (const raw of line.split(FRAGMENT_DELIMITERS)) {
-    if (raw === '') continue
-    for (const piece of decodeFragment(raw).split(FRAGMENT_DELIMITERS)) {
-      const pathPart = piece.replace(/^:+/, '').split(PATH_LOCATION_START)[0]
-      if (pathPart !== '') fragments.push(pathPart)
-    }
-  }
-  return fragments
+  return decodeFragment(line)
+    .split(FRAGMENT_DELIMITERS)
+    .map((piece) => piece.split(PATH_LOCATION_START)[0])
+    .filter((pathPart) => pathPart !== '')
 }
 
 /** Repo-relative forms of a fragment: from the repository root and its own directory. */
 function fragmentPaths(fragment, fromRel) {
-  const rooted = normalize(fragment.replace(/^\/+/, ''))
-  if (fragment.startsWith('/')) return [rooted]
-  return [rooted, normalize(join(dirname(fromRel), fragment))]
+  return [
+    normalize(fragment.replace(/^\/+/, '')),
+    normalize(join(dirname(fromRel), fragment)),
+  ]
+}
+
+/** Escape a literal prefix for use inside a regular expression. */
+function escapeLiteral(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Segment-boundary matchers for each forbidden prefix. */
+function forbiddenSegmentMatchers(prefixes) {
+  return prefixes.map((prefix) => {
+    const base = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
+    return { prefix, pattern: new RegExp(`(?:^|[^A-Za-z0-9_-])${escapeLiteral(base)}(?:/|$)`) }
+  })
+}
+
+/** The first forbidden prefix matched by either direct normalization or a contained segment. */
+function forbiddenPrefixFor(fragment, fromRel, prefixes, segmentMatchers) {
+  for (const candidate of fragmentPaths(fragment, fromRel)) {
+    const direct = prefixes.find((prefix) => matchesLinkPrefix(candidate, prefix))
+    if (direct !== undefined) return direct
+    const segment = segmentMatchers.find(({ pattern }) => pattern.test(candidate))
+    if (segment !== undefined) return segment.prefix
+  }
+  return undefined
 }
 
 function forbiddenFragmentErrors(rel, text, prefixes) {
   if (prefixes.length === 0) return []
+  const segmentMatchers = forbiddenSegmentMatchers(prefixes)
   const violations = []
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
     for (const fragment of pathFragments(line)) {
-      const matched = fragmentPaths(fragment, rel)
-        .map((candidate) => prefixes.find((prefix) => matchesLinkPrefix(candidate, prefix)))
-        .find((prefix) => prefix !== undefined)
+      const matched = forbiddenPrefixFor(fragment, rel, prefixes, segmentMatchers)
       if (matched !== undefined) violations.push(`${rel}: text resolves to forbidden path '${matched}': ${fragment}`)
     }
   }
@@ -802,13 +828,14 @@ function linkPrefixProbeFailures() {
     id: 'self-link-prefix',
     kind: 'forbidden-regex',
     patterns: ['*.md'],
-    regex: ['docs/plan/'],
+    regex: ['(?<![A-Za-z0-9_-])docs/plan/'],
     linkPathPrefixes: ['docs/plan/'],
   }
   const targets = [
     'docs/plan/README.md',
     'docs/./plan/README.md',
     'docs/%70lan/README.md',
+    'docs/%70lan/%ZZ.md',
     'docs/other/../plan/README.md',
     'docs&#47;plan/README.md',
     'docs\\/plan/README.md',
@@ -821,6 +848,9 @@ function linkPrefixProbeFailures() {
     (target) => `# A\n\n> [the plan][p].\n>\n> [p]: ${target}\n`,
     (target) => `# A\n\n- [the plan][p].\n\n  [p]: ${target}\n`,
     (target) => `# A\n\n\`\`\`md\n[the plan](${target})\n\`\`\`\n`,
+    (target) => `# A\n\n**${target}**\n`,
+    (target) => `# A\n\nsee a,${target}\n`,
+    (target) => `# A\n\nhttps://github.com/x/y/blob/main/${target}\n`,
   ]
   const files = {}
   const expected = []
@@ -835,7 +865,7 @@ function linkPrefixProbeFailures() {
   const missed = expected.filter((name) => !caught.has(name))
   const clean = withFixtures(
     {
-      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md) and docs/checks.md.\n',
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, mydocs/plan/x, and a docs / plan b.\n',
     },
     (dir) => checkForbiddenRegex(dir, check),
   )

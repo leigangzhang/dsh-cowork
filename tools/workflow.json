@@ -569,7 +569,7 @@
         ".agents/skills/**"
       ],
       "regex": [
-        "docs/plan/"
+        "(?<![A-Za-z0-9_-])docs/plan/"
       ],
       "linkPathPrefixes": [
         "docs/plan/"

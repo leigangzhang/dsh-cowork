@@ -606,6 +606,8 @@ test('skills do not require four sections and reject frozen plan references', ()
       'See docs/checks.md.',
       '[data-x]:has(.y) { display: none }',
       'See [planning](../../../docs/planning.md).',
+      'See mydocs/plan/x.',
+      'a docs / plan b',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.deepEqual(checkForbiddenRegex(dir, planCheck), [], `unrelated text was rejected: ${body}`)
@@ -628,6 +630,10 @@ test('skills do not require four sections and reject frozen plan references', ()
       ['backslash escaped slash', 'See [plan](../../../docs\\/plan/README.md).'],
       ['dot segment', 'See [plan](../../../docs/./plan/README.md).'],
       ['parent segment', 'See [plan](../../../docs/x/../plan/README.md).'],
+      ['invalid percent beside valid escapes', 'See [plan](../../../docs/%70lan/%ZZ.md).'],
+      ['bold-wrapped path', '**docs/%70lan/R.md**'],
+      ['comma-prefixed path', 'see a,docs/%70lan/R.md'],
+      ['path inside external URL', 'https://github.com/x/y/blob/main/docs/%70lan/R.md'],
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)),
