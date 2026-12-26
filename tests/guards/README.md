@@ -1,6 +1,6 @@
 # Guard tests index
 
-Each guard proves it rejects an invalid fixture and accepts the live tree. A new guard adds one row here; `index-coverage` checks every guard is listed and every path exists. Run a guard with `node --test` and its file.
+Each guard proves it rejects an invalid fixture and accepts the live tree. New guards add one row here; `index-coverage` checks every guard is listed and every path exists. Run a guard with `node --test` and its file.
 
 | Guard | What it proves |
 |---|---|
@@ -70,8 +70,9 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [plan-check.test.mjs](plan-check.test.mjs) | Direction/snapshots/shell-safety, shallow-trees, pre-push bases. |
-| [plan-check-task.test.mjs](plan-check-task.test.mjs) | Rules 11-16. |
+| [plan-check.test.mjs](plan-check.test.mjs) | Direction/snapshots/shell-safety/shallow-trees/pre-push-bases. |
+| [plan-check-task.test.mjs](plan-check-task.test.mjs) | Rules-11-16. |
+| [plan-check-refs.test.mjs](plan-check-refs.test.mjs) | Rules-17-21. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease/lifecycle/fencing/snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gate/merge/reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents/abandon/idempotency. |

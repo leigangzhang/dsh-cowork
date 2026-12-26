@@ -19,6 +19,8 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { decodeSnapshotBytes } from './decode.mjs'
+import { evaluateNamingEntries } from './check-naming.mjs'
+import { checkReferences, extractReferences } from './check-refs.mjs'
 import { boundedQuote, describeValue, memberPath, PLAN_KEY_PATTERN } from './format.mjs'
 import { convertScopePath, scopeMatchesPath } from './scope.mjs'
 import { canonicalJson, compareCodePoints, validateSnapshot } from './snapshot.mjs'
@@ -35,7 +37,6 @@ export const ALLOW_MISSING_SNAPSHOT = true
 export const MISSING_SNAPSHOT_WARNING = '这个 Plan 还没有快照'
 export const SYNC_WARNING = '同步规则尚未实现'
 export const REMAINING_RULES_WARNING = '其余快照规则在后续 PR 实现'
-export const TASK_REMAINING_RULES_WARNING = '尚未实现的快照规则：验收标准引用、skill 命令、维度'
 export const FIRST_SNAPSHOT_WARNING = '第一次引入快照，没有 base 可比对，内容和批准记录由评审核对'
 
 /**
@@ -83,6 +84,7 @@ const SYNC_BRANCH = new RegExp(`^sync\\/(${KEY_BODY})-([0-9]{8})$`, 'u')
 const KEY_RULE_TEXT = `Plan KEY 必须匹配 ${PLAN_KEY_PATTERN.source}，不允许连字符（hyphens are not allowed）`
 const DIRECTIONS_TEXT = `task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>；${KEY_RULE_TEXT}`
 const MAX_REPORTED_DIFFS = 10
+const MAX_REPORTED_RENAMES = 20
 
 /**
  * Parse one branch name with full-match patterns; KEY is case-sensitive.
@@ -161,13 +163,41 @@ function directionError(headBranch, baseBranch, head, base) {
   return `${detail}。下一步：改为 ${DIRECTIONS_TEXT}`
 }
 
-function planPathProblem(changed, key) {
+function planPathProblem(entries, key) {
   const allowed = `.plan/${key}.lock.json`
-  for (const path of changed) {
+  for (const entry of entries) {
+    const path = entry.matchPath
     if (path !== '.plan' && !path.startsWith('.plan/')) continue
-    if (path !== allowed) return path
+    if (path !== allowed) return entry.display
   }
   return null
+}
+
+function pathEntryFromString(text) {
+  return { valid: true, key: `s:${text}`, text, matchPath: text, display: text }
+}
+
+function pathEntryFromBytes(bytes) {
+  const hex = bytes.toString('hex')
+  let valid = true
+  let text
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    valid = false
+    text = new TextDecoder('utf-8').decode(bytes)
+  }
+  return {
+    valid,
+    key: hex,
+    text,
+    matchPath: valid ? text : `\u0000invalid-utf8:${hex}`,
+    display: valid ? text : `${text}（无效 UTF-8：0x${hex}）`,
+  }
+}
+
+function entriesOf(input) {
+  return input.changedEntries ?? (input.changed ?? []).map(pathEntryFromString)
 }
 
 function isPlainObject(value) {
@@ -375,26 +405,86 @@ function applyRule14(result, target, base) {
   failRule(result, 14, `规则 14：目标 Task ${boundedQuote(target.key)} 的 finish 与 base 相同（at=${boundedQuote(finish.at)}，by=${boundedQuote(finish.by)}，headSha=${boundedQuote(finish.headSha)}）；下一步：这个 Task 已经完成，要先 reopen 或新建 Task`)
 }
 
-function applyRule15(result, target, key, changed) {
+function applyRule15(result, target, key, entries) {
   const scope = target.scope.map(convertScopePath)
   const outOfScope = target.outOfScope.map(convertScopePath)
   const allowedSnapshot = `.plan/${key}.lock.json`
   const violations = []
-  for (const path of changed) {
-    if (path === allowedSnapshot) continue
-    if (scopeMatchesPath(outOfScope, path)) violations.push({ path, kind: 'outOfScope' })
-    else if (!scopeMatchesPath(scope, path)) violations.push({ path, kind: 'notInScope' })
+  for (const entry of entries) {
+    if (entry.matchPath === allowedSnapshot) continue
+    if (scopeMatchesPath(outOfScope, entry.matchPath)) {
+      violations.push({ path: entry.display, kind: 'outOfScope' })
+    } else if (!scopeMatchesPath(scope, entry.matchPath)) {
+      violations.push({ path: entry.display, kind: 'notInScope' })
+    }
   }
   if (violations.length > 0) failRule(result, 15, formatRule15Message(target.key, violations))
 }
 
-function applyRule16(result, target, input, base, changed) {
+function applyRule16(result, target, input, base, entries) {
   const packageJsonChanged = input.packageJsonVersionChanged ?? true
-  const sensitive = changed.filter((path) => isHighSensitivityPath(path, { packageJsonChanged }))
+  const sensitive = entries
+    .filter((entry) => isHighSensitivityPath(entry.matchPath, { packageJsonChanged }))
+    .map((entry) => entry.display)
   if (sensitive.length === 0) return
   const record = base.valid ? base.target : target
   const missing = rule16MissingItems(record)
   if (missing.length > 0) failRule(result, 16, formatRule16Message(target.key, sensitive, missing))
+}
+
+function applyRule17(result, target, input) {
+  const refs = []
+  target.acceptance.forEach((item, index) => {
+    for (const ref of extractReferences(item)) refs.push({ ...ref, acceptanceIndex: index + 1 })
+  })
+  if (refs.length === 0) {
+    result.warnings.push({
+      rule: 17,
+      code: 'no_references',
+      message: `规则 17：目标 Task ${boundedQuote(target.key)} 的 acceptance 没有识别出任何引用，跳过引用检查`,
+    })
+    return
+  }
+  for (const missing of checkReferences(refs, input.refFacts)) {
+    failRule(result, 17, `规则 17：目标 Task ${boundedQuote(target.key)} 的 acceptance 第 ${missing.ref.acceptanceIndex} 条引用的 ${boundedQuote(missing.ref.text)} 不存在：${missing.reasons.join('；')}；下一步：改掉这个引用，或补上对应的脚本、gate、命令或测试文件`)
+  }
+}
+
+function applyRule18(result, input) {
+  const refs = []
+  for (const file of input.skillFiles ?? []) {
+    for (const ref of extractReferences(file.text)) refs.push({ ...ref, skillPath: file.path })
+  }
+  for (const missing of checkReferences(refs, input.refFacts)) {
+    const ref = missing.ref
+    failRule(result, 18, `规则 18：skill 文件 ${boundedQuote(ref.skillPath)} 第 ${ref.line} 行的引用 ${boundedQuote(ref.text)} 不存在：${missing.reasons.join('；')}；下一步：修正 skill 里的引用，或补上对应的脚本、gate、命令或测试文件`)
+  }
+}
+
+function formatNamingWarning(renames) {
+  const shown = renames.slice(0, MAX_REPORTED_RENAMES)
+    .map((pair) => `${boundedQuote(pair.oldName)} → ${boundedQuote(pair.newName)}`)
+  const rest = renames.length - shown.length
+  const list = shown.length === 0
+    ? '（没有名称变化）'
+    : `：${shown.join('、')}${rest > 0 ? `；另有 ${String(rest)} 对未列出` : ''}`
+  return `规则 20：naming 维度只识别出名称替换，请评审确认确实只是改名${list}`
+}
+
+function applyRule20(result, target, input, key) {
+  if (target.dimension !== 'naming') return
+  const snapshotPath = `.plan/${key}.lock.json`
+  const entries = input.namingEntries ?? readNamingEntries(input)
+  const checked = evaluateNamingEntries(
+    entries.filter((entry) => entry.oldPath !== snapshotPath && entry.newPath !== snapshotPath),
+  )
+  if (!checked.ok) {
+    for (const problem of checked.problems) {
+      failRule(result, 20, `规则 20：${boundedQuote(problem.file)} 第 ${problem.line} 行：${problem.reason}；下一步：naming 维度只允许改名并同步更新引用`)
+    }
+    return
+  }
+  result.warnings.push({ rule: 20, code: 'naming_renames', message: formatNamingWarning(checked.renames) })
 }
 
 function applyTaskRules(result, input, key) {
@@ -408,10 +498,17 @@ function applyTaskRules(result, input, key) {
     if (diffs.length > 0) failRule(result, 13, formatRule13Message(target.key, diffs))
   }
   applyRule14(result, target, base)
-  const changed = input.changed ?? []
-  applyRule15(result, target, key, changed)
-  applyRule16(result, target, input, base, changed)
+  const entries = entriesOf(input)
+  applyRule15(result, target, key, entries)
+  applyRule16(result, target, input, base, entries)
+  applyRule17(result, target, input)
+  applyRule18(result, input)
+  applyRule20(result, target, input, key)
   return result
+}
+
+function snapshotIssueRule(issue) {
+  return issue.code === 'invalid_value' && /^\$\.tasks\[\d+\]\.dimension$/u.test(issue.path) ? 19 : 9
 }
 
 function snapshotErrors(key, headSnapshot, headDecodeIssues, pathExists) {
@@ -426,7 +523,8 @@ function snapshotErrors(key, headSnapshot, headDecodeIssues, pathExists) {
   const validation = validateSnapshot(headSnapshot, { expectedKey: key, pathExists })
   for (const issue of validation.issues) {
     if (issue.severity === 'error') {
-      errors.push({ rule: 9, code: issue.code, message: `规则 9：快照 .plan/${key}.lock.json 校验失败 [${issue.code}]（${issue.path}）：${issue.message}` })
+      const rule = snapshotIssueRule(issue)
+      errors.push({ rule, code: issue.code, message: `规则 ${String(rule)}：快照 .plan/${key}.lock.json 校验失败 [${issue.code}]（${issue.path}）：${issue.message}` })
     } else {
       warnings.push({ rule: 9, code: issue.code, message: `规则 9 快照警告 [${issue.code}]（${issue.path}）：${issue.message}` })
     }
@@ -475,16 +573,25 @@ function ruleTwoFailure(result, missing) {
   return result
 }
 
+function formatRule21Message(entries) {
+  const shown = entries.slice(0, MAX_REPORTED_DIFFS).map((entry) => boundedQuote(entry.display))
+  const rest = entries.length - shown.length
+  return `规则 21：受管 PR 的改动路径不是合法 UTF-8：${shown.join('、')}${rest > 0 ? `；另有 ${String(rest)} 个路径未列出` : ''}；下一步：把文件名改成合法的 UTF-8 名称`
+}
+
 function evaluateManagedRules(result, input) {
   const direction = directionOf(input.headBranch, input.baseBranch)
   if (direction.error !== undefined) return failRule(result, 6, direction.error)
   result.key = direction.key
   result.direction = direction.direction
   if (direction.warning !== undefined) result.warnings.push({ rule: 5, message: direction.warning })
-  const badPath = planPathProblem(input.changed ?? [], direction.key)
+  const entries = entriesOf(input)
+  const badPath = planPathProblem(entries, direction.key)
   if (badPath !== null) {
-    return failRule(result, 10, `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${direction.key}.lock.json`)
+    failRule(result, 10, `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${direction.key}.lock.json`)
   }
+  const invalid = entries.filter((entry) => !entry.valid)
+  if (invalid.length > 0) failRule(result, 21, formatRule21Message(invalid))
   return result
 }
 
@@ -529,8 +636,9 @@ function validateHeadOutcome(result, input, key) {
   const checked = snapshotErrors(key, input.headSnapshot ?? null, input.headDecodeIssues ?? [], input.pathExists ?? (() => false))
   result.warnings.push(...checked.warnings)
   result.errors.push(...checked.errors)
-  const remaining = result.direction === 'task-to-plan' ? TASK_REMAINING_RULES_WARNING : REMAINING_RULES_WARNING
-  result.warnings.push({ rule: 9, code: 'not_implemented', message: `规则 9：${remaining}` })
+  if (result.direction !== 'task-to-plan') {
+    result.warnings.push({ rule: 9, code: 'not_implemented', message: `规则 9：${REMAINING_RULES_WARNING}` })
+  }
   if (checked.errors.length > 0) {
     result.ok = false
     result.exitCode = EXIT_RULE
@@ -567,15 +675,235 @@ function git(root, args, { buffer = false } = {}) {
   return result.stdout
 }
 
-function changedPaths(root, baseSha, headSha) {
-  const raw = String(git(root, [
+function splitNul(buffer) {
+  const tokens = []
+  let start = 0
+  for (let index = 0; index < buffer.length; index += 1) {
+    if (buffer[index] !== 0) continue
+    tokens.push(buffer.subarray(start, index))
+    start = index + 1
+  }
+  if (start < buffer.length) tokens.push(buffer.subarray(start))
+  return tokens
+}
+
+function changedPathEntries(root, baseSha, headSha) {
+  const raw = git(root, [
     'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', baseSha, headSha,
-  ]))
-  return [...new Set(raw.split('\0').filter((path) => path !== ''))]
+  ], { buffer: true })
+  const entries = []
+  const seen = new Set()
+  for (const bytes of splitNul(raw)) {
+    if (bytes.length === 0) continue
+    const entry = pathEntryFromBytes(bytes)
+    if (seen.has(entry.key)) continue
+    seen.add(entry.key)
+    entries.push(entry)
+  }
+  return entries
 }
 
 function treeHas(root, commit, path) {
   return String(git(root, ['ls-tree', '-z', commit, '--', path])) !== ''
+}
+
+function lsTreeEntry(root, commit, path) {
+  const raw = String(git(root, ['ls-tree', '-z', commit, '--', path]))
+  const record = raw.split('\0').find((item) => item !== '')
+  if (record === undefined) return null
+  const tab = record.indexOf('\t')
+  if (tab === -1) return null
+  const [mode, type, oid] = record.slice(0, tab).split(' ')
+  const entryPath = record.slice(tab + 1)
+  return entryPath === path ? { mode, type, oid } : null
+}
+
+function parseBatchOutput(out, count) {
+  const results = []
+  let offset = 0
+  for (let index = 0; index < count; index += 1) {
+    const newline = out.indexOf(0x0a, offset)
+    if (newline === -1) throw new Error('git cat-file --batch: truncated output')
+    const header = out.subarray(offset, newline).toString('utf8')
+    offset = newline + 1
+    const fields = header.split(' ')
+    if (fields.length < 3) {
+      results.push(null)
+      continue
+    }
+    const size = Number(fields[2])
+    if (!Number.isFinite(size)) {
+      results.push(null)
+      continue
+    }
+    const bytes = Buffer.from(out.subarray(offset, offset + size))
+    offset += size
+    if (out[offset] === 0x0a) offset += 1
+    results.push({ type: fields[1], bytes })
+  }
+  return results
+}
+
+function catFileBatch(root, requests) {
+  if (requests.length === 0) return []
+  const result = spawnSync('git', ['-C', root, 'cat-file', '--batch'], {
+    input: Buffer.from(`${requests.join('\n')}\n`),
+    encoding: 'buffer',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  if (result.error !== undefined) throw new Error(`git cat-file --batch: ${result.error.message}`)
+  if (result.status !== 0) {
+    throw new Error(`git cat-file --batch: ${Buffer.from(result.stderr ?? '').toString('utf8').trim()}`)
+  }
+  return parseBatchOutput(Buffer.from(result.stdout ?? []), requests.length)
+}
+
+function readBlobsByOid(root, oids) {
+  const blobs = new Map()
+  if (oids.length === 0) return blobs
+  const results = catFileBatch(root, oids)
+  oids.forEach((oid, index) => {
+    const result = results[index]
+    if (result === null || result.type !== 'blob') throw new Error(`git cat-file --batch: missing blob ${oid}`)
+    blobs.set(oid, result.bytes)
+  })
+  return blobs
+}
+
+function listSkillBlobs(root, commit) {
+  const raw = git(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', '.agents/skills'], { buffer: true })
+  const entries = []
+  for (const record of splitNul(raw)) {
+    if (record.length === 0) continue
+    const tab = record.indexOf(0x09)
+    if (tab === -1) continue
+    const meta = record.subarray(0, tab).toString('utf8').split(' ')
+    const path = record.subarray(tab + 1).toString('utf8')
+    if (meta[1] === 'blob' && path.endsWith('.md')) entries.push({ oid: meta[2], path })
+  }
+  return entries
+}
+
+function loadHeadReferenceSources(root, commit) {
+  const skills = listSkillBlobs(root, commit)
+  const results = catFileBatch(root, [`${commit}:package.json`, ...skills.map((skill) => skill.oid)])
+  let scripts = []
+  const packageBlob = results[0]
+  if (packageBlob !== null && packageBlob.type === 'blob') {
+    const parsed = parsePackageJsonText(packageBlob.bytes.toString('utf8'))
+    if (isPlainObject(parsed) && isPlainObject(parsed.scripts)) scripts = Object.keys(parsed.scripts)
+  }
+  const skillFiles = []
+  skills.forEach((skill, index) => {
+    const blob = results[index + 1]
+    if (blob !== null && blob.type === 'blob') skillFiles.push({ path: skill.path, text: blob.bytes.toString('utf8') })
+  })
+  return { scripts, skillFiles }
+}
+
+function headPathExistsSet(root, commit, paths) {
+  const existing = new Set()
+  const list = [...paths]
+  if (list.length === 0) return existing
+  const input = `${list.map((path) => `${commit}:${path}`).join('\n')}\n`
+  const result = spawnSync('git', ['-C', root, 'cat-file', '--batch-check'], {
+    input,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  if (result.error !== undefined) throw new Error(`git cat-file --batch-check: ${result.error.message}`)
+  if (result.status !== 0) throw new Error(`git cat-file --batch-check: ${String(result.stderr).trim()}`)
+  const lines = result.stdout.split('\n')
+  list.forEach((path, index) => {
+    const fields = (lines[index] ?? '').split(' ')
+    if (fields[1] === 'blob') existing.add(path)
+  })
+  return existing
+}
+
+function collectReferenceTestPaths(skillFiles, snapshot) {
+  const paths = new Set()
+  const add = (text) => {
+    for (const ref of extractReferences(text)) if (ref.kind === 'test-path') paths.add(ref.path)
+  }
+  for (const file of skillFiles) add(file.text)
+  const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : []
+  for (const task of tasks) {
+    const acceptance = Array.isArray(task?.acceptance) ? task.acceptance : []
+    for (const item of acceptance) if (typeof item === 'string') add(item)
+  }
+  return paths
+}
+
+function attachReferenceFacts(root, commit, input) {
+  const sources = loadHeadReferenceSources(root, commit)
+  const paths = collectReferenceTestPaths(sources.skillFiles, input.headSnapshot)
+  input.skillFiles = sources.skillFiles
+  input.refFacts = {
+    scripts: new Set(sources.scripts),
+    existingPaths: headPathExistsSet(root, commit, paths),
+  }
+}
+
+function decodePathLossy(bytes) {
+  return new TextDecoder('utf-8').decode(bytes)
+}
+
+function parseRawDiffZ(raw) {
+  const tokens = splitNul(raw)
+  const entries = []
+  let index = 0
+  while (index < tokens.length) {
+    const header = tokens[index].toString('utf8')
+    index += 1
+    if (header === '') continue
+    if (!header.startsWith(':')) throw new Error('unexpected git diff-tree raw output')
+    const [oldMode, newMode, oldOid, newOid, status] = header.slice(1).split(' ')
+    const first = decodePathLossy(tokens[index] ?? Buffer.alloc(0))
+    index += 1
+    let oldPath = first
+    let newPath = first
+    if (status !== undefined && (status.startsWith('R') || status.startsWith('C'))) {
+      newPath = decodePathLossy(tokens[index] ?? Buffer.alloc(0))
+      index += 1
+    }
+    entries.push({ oldMode, newMode, oldOid, newOid, status, oldPath, newPath })
+  }
+  return entries
+}
+
+function needsNamingBlobs(entry) {
+  const status = typeof entry.status === 'string' ? entry.status : ''
+  if (status !== 'M' && !status.startsWith('R')) return false
+  if (entry.oldMode !== entry.newMode) return false
+  if (entry.oldMode === '160000' || entry.newMode === '160000') return false
+  return entry.oldOid !== entry.newOid
+}
+
+function namingEntryWithBytes(entry, blobs) {
+  if (entry.oldOid === entry.newOid) {
+    const same = Buffer.alloc(0)
+    return { ...entry, oldBytes: same, newBytes: same }
+  }
+  return { ...entry, oldBytes: blobs.get(entry.oldOid), newBytes: blobs.get(entry.newOid) }
+}
+
+function readNamingEntries(input) {
+  const context = input.gitContext
+  if (context === undefined) return []
+  const raw = git(context.root, [
+    'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M', '-l0', '--ignore-submodules=none',
+    context.baseSha, context.headSha,
+  ], { buffer: true })
+  const entries = parseRawDiffZ(raw)
+  const needed = new Set()
+  for (const entry of entries) {
+    if (!needsNamingBlobs(entry)) continue
+    needed.add(entry.oldOid)
+    needed.add(entry.newOid)
+  }
+  const blobs = readBlobsByOid(context.root, [...needed])
+  return entries.map((entry) => namingEntryWithBytes(entry, blobs))
 }
 
 function treePathExists(root, commit) {
@@ -645,22 +973,62 @@ function printHuman(result, stdout, stderr) {
   else stderr.write(`FAIL plan-check: ${String(result.errors.length)} error(s)\n`)
 }
 
-function attachOneSnapshot(root, key, commit, prefix, input) {
+function attachHeadSnapshot(root, key, commit, input) {
   const snapshotPath = `.plan/${key}.lock.json`
   const bytes = git(root, ['show', `${commit}:${snapshotPath}`], { buffer: true })
   const decoded = decodeSnapshotBytes(bytes)
-  if (decoded.ok) input[`${prefix}Snapshot`] = decoded.value
-  else input[`${prefix}DecodeIssues`] = [decoded.issue]
-  if (prefix === 'base') input.basePathExists = treePathExists(root, commit)
-  else input.pathExists = treePathExists(root, commit)
+  if (decoded.ok) input.headSnapshot = decoded.value
+  else input.headDecodeIssues = [decoded.issue]
+  input.pathExists = treePathExists(root, commit)
 }
 
-function attachSnapshots(root, key, baseSha, headSha, input) {
+function baseSnapshotReadIssue(code, message) {
+  return { severity: 'error', code, path: '$', message }
+}
+
+function baseSnapshotEntryProblem(entry) {
+  if (entry === null) return '未找到普通文件条目'
+  if (entry.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) return `${entry.mode} ${entry.type}`
+  return null
+}
+
+function readBaseSnapshotBytes(root, commit, snapshotPath) {
+  try {
+    const results = catFileBatch(root, [`${commit}:${snapshotPath}`])
+    const blob = results[0]
+    if (blob === null || blob.type !== 'blob') {
+      return { issue: baseSnapshotReadIssue('missing_object', 'base 快照对象缺失或不是普通文件') }
+    }
+    return { bytes: blob.bytes }
+  } catch (error) {
+    return { issue: baseSnapshotReadIssue('unreadable_snapshot', error instanceof Error ? error.message : String(error)) }
+  }
+}
+
+function attachBaseSnapshot(root, key, commit, input) {
+  const snapshotPath = `.plan/${key}.lock.json`
+  input.basePathExists = treePathExists(root, commit)
+  const problem = baseSnapshotEntryProblem(lsTreeEntry(root, commit, snapshotPath))
+  if (problem !== null) {
+    input.baseDecodeIssues = [baseSnapshotReadIssue('invalid_file', `base 快照不是普通文件（${problem}）`)]
+    return
+  }
+  const read = readBaseSnapshotBytes(root, commit, snapshotPath)
+  if (read.issue !== undefined) {
+    input.baseDecodeIssues = [read.issue]
+    return
+  }
+  const decoded = decodeSnapshotBytes(read.bytes)
+  if (decoded.ok) input.baseSnapshot = decoded.value
+  else input.baseDecodeIssues = [decoded.issue]
+}
+
+function attachSnapshots(root, key, baseSha, headSha, input, direction) {
   const snapshotPath = `.plan/${key}.lock.json`
   input.baseSnapshotExists = treeHas(root, baseSha, snapshotPath)
   input.headSnapshotExists = treeHas(root, headSha, snapshotPath)
-  if (input.baseSnapshotExists) attachOneSnapshot(root, key, baseSha, 'base', input)
-  if (input.headSnapshotExists) attachOneSnapshot(root, key, headSha, 'head', input)
+  if (input.headSnapshotExists) attachHeadSnapshot(root, key, headSha, input)
+  if (direction === 'task-to-plan' && input.baseSnapshotExists) attachBaseSnapshot(root, key, baseSha, input)
 }
 
 function packageJsonChangeFromTrees(root, baseSha, headSha) {
@@ -689,14 +1057,22 @@ export function checkRepository({
   const rootPath = resolve(root)
   const baseSha = String(git(rootPath, ['rev-parse', '--verify', `${base}^{commit}`])).trim()
   const headSha = String(git(rootPath, ['rev-parse', '--verify', `${head}^{commit}`])).trim()
-  const changed = baseSha === headSha ? [] : changedPaths(rootPath, baseSha, headSha)
+  const changedEntries = baseSha === headSha ? [] : changedPathEntries(rootPath, baseSha, headSha)
+  const changed = changedEntries.map((entry) => entry.display)
   const { prContext, eventName } = detectPrContext(env)
-  const input = { prContext, eventName, headBranch: env[HEAD_REF_ENV], baseBranch: env[BASE_REF_ENV], changed, allowMissingSnapshot }
+  const input = {
+    prContext, eventName, headBranch: env[HEAD_REF_ENV], baseBranch: env[BASE_REF_ENV],
+    changed, changedEntries, allowMissingSnapshot,
+  }
   const result = evaluateBranchRules(input)
   if (!result.ok || result.managed !== true || result.key === null) return { baseSha, headSha, changed, result }
-  attachSnapshots(rootPath, result.key, baseSha, headSha, input)
-  if (result.direction === 'task-to-plan' && changed.includes('package.json')) {
+  attachSnapshots(rootPath, result.key, baseSha, headSha, input, result.direction)
+  input.gitContext = { root: rootPath, baseSha, headSha }
+  if (result.direction === 'task-to-plan' && changedEntries.some((entry) => entry.valid && entry.text === 'package.json')) {
     input.packageJsonVersionChanged = packageJsonChangeFromTrees(rootPath, baseSha, headSha)
+  }
+  if (result.direction === 'task-to-plan' && input.headSnapshotExists) {
+    attachReferenceFacts(rootPath, headSha, input)
   }
   return { baseSha, headSha, changed, result: applySnapshotRules(result, input, result.key) }
 }

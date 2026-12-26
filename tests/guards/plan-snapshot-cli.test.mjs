@@ -882,6 +882,16 @@ test('.plan/<KEY>.lock.json must match the snapshot key; invalid .plan filenames
   })
 })
 
+test('an invalid .plan filename reports the hyphen error before any missing-file read', async () => {
+  await withTempDirAsync(async (directory) => {
+    const result = await runCliInProcess(directory, ['validate', '.plan/PT-OPS.lock.json'])
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stdout, /invalid_plan_key/u)
+    assert.match(result.stdout, /hyphen|连字符/u)
+    assert.doesNotMatch(result.stderr, /ENOENT/u)
+  })
+})
+
 test('decode failures exit 1 for invalid UTF-8, BOM, duplicates, depth and bounded diagnostics', async () => {
   await withTempDirAsync(async (directory) => {
     writePlanFile(directory, 'UTF8.lock.json', Buffer.from([0x7b, 0xff, 0x7d]))

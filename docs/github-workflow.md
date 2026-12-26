@@ -188,7 +188,7 @@ flowchart LR
 
 ### 4.1 准备分支
 
-普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 用 merge，不 rebase。`check-plan-check` gate 校验受管 PR 的分支方向与快照规则（Task PR 还校验目标 Task 的 Finish、除 finish 外与 base 的快照差异、改动路径约束与高敏感路径批准；`sync/*` 同步规则目前只给警告）；pre-push 对 `task/*`/`sync/*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，对 `plan/*` 用 `origin/main`，受管分支必须指向当前 HEAD（否则先检出该分支再单独推送），匹配不到或不唯一时失败并提示 `git fetch origin`。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
+普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 用 merge，不 rebase。`check-plan-check` gate 校验受管 PR 的分支方向与快照规则（Task PR 还校验目标 Task 的 Finish、除 finish 外与 base 的快照差异、改动路径约束、高敏感路径批准、验收标准与 skill 引用的命令/测试存在、naming 维度只改名，受管 PR 的路径须为合法 UTF-8；`sync/*` 同步规则目前只给警告）；pre-push 对 `task/*`/`sync/*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，对 `plan/*` 用 `origin/main`，受管分支必须指向当前 HEAD（否则先检出该分支再单独推送），匹配不到或不唯一时失败并提示 `git fetch origin`。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
 
 ### 4.2 提交
 

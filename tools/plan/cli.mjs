@@ -119,6 +119,10 @@ const COMMAND_PARSERS = new Map([
   ['done', (rest) => parseWorkflowArgs('done', rest)],
   ['review', (rest) => parseWorkflowArgs('review', rest)],
 ])
+
+/** User-facing command words from the CLI command table; check-refs reads this. */
+export const PLAN_COMMANDS = Object.freeze([...COMMAND_PARSERS.keys()])
+
 function parseCommand(argv) {
   const [command, ...rest] = argv
   const parser = COMMAND_PARSERS.get(command)

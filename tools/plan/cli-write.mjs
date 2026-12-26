@@ -83,15 +83,15 @@ export function labelOf(parsed, file) {
   return isUsableKey(parsed) ? parsed.key : basename(file)
 }
 export function validateFile(file, root) {
+  const fileNameProblem = planSnapshotFileNameProblem(file)
+  if (fileNameProblem !== null) {
+    return { parsed: null, result: { ok: false, issues: [{ severity: 'error', code: 'invalid_plan_key', path: '$', message: fileNameProblem }] } }
+  }
   let bytes
   try {
     bytes = readFileSync(file)
   } catch (error) {
     return { ioError: error }
-  }
-  const fileNameProblem = planSnapshotFileNameProblem(file)
-  if (fileNameProblem !== null) {
-    return { parsed: null, result: { ok: false, issues: [{ severity: 'error', code: 'invalid_plan_key', path: '$', message: fileNameProblem }] } }
   }
   const decoded = decodeSnapshotBytes(bytes)
   if (!decoded.ok) return { parsed: null, result: { ok: false, issues: [decoded.issue] } }

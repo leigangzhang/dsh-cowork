@@ -12,7 +12,6 @@ import {
   FIRST_SNAPSHOT_WARNING,
   HEAD_REF_ENV,
   HIGH_SENSITIVITY_PATHS,
-  TASK_REMAINING_RULES_WARNING,
   evaluatePlanCheck,
   isHighSensitivityPath,
   packageJsonVersionChanged,
@@ -222,7 +221,8 @@ test('rule 11: target Task is the single <KEY><n> or <KEY>-<n> match', () => {
   assert.equal(pass.ok, true)
   assert.equal(pass.exitCode, EXIT_OK)
   assert.equal(pass.taskKey, 'PT1')
-  assert.ok(pass.warnings.some((entry) => entry.message.includes(TASK_REMAINING_RULES_WARNING)))
+  assert.ok(pass.warnings.some((entry) => entry.rule === 17 && entry.code === 'no_references'))
+  assert.equal(pass.warnings.some((entry) => entry.code === 'not_implemented'), false)
   assert.equal(pass.warnings.some((entry) => entry.message.includes('其余快照规则在后续 PR 实现')), false)
 
   const hyphenBase = snapshotOf([targetTask({ key: 'PT-1' }), otherTask()])
@@ -486,8 +486,40 @@ test('rule 15: changed paths must be inside scope and outside outOfScope', () =>
 
 // --- rule 16: high-sensitivity paths ---------------------------------------
 
+const EXPECTED_HIGH_SENSITIVITY_PATHS = [
+  'tools/',
+  'tests/guards/',
+  'tests/e2e/',
+  '.github/',
+  '.githooks/',
+  '.agents/skills/',
+  'scripts/ci/',
+  'scripts/evidence/',
+  'scripts/review/',
+  'scripts/release/',
+  'src/domains/isolation/',
+  'docs/plan/v0.2/design/github-flow/',
+  'AGENTS.md',
+  'docs/testing.md',
+  'docs/github-workflow.md',
+  'docs/agent-teams.md',
+  'docs/heavy-run.md',
+  'docs/plan/v0.3/handoff/REDESIGN_HANDOFF.md',
+  'src/store/schema.ts',
+  'src/store/migration.ts',
+  'src/tools/isolation.ts',
+  'src/panel/api.ts',
+  'src/panel/inbox-api.ts',
+  'src/domains/requests/authorization-decision.ts',
+  'package.json',
+]
+
+test('rule 16: the high-sensitivity list matches its independent expected list exactly', () => {
+  assert.deepEqual([...HIGH_SENSITIVITY_PATHS], EXPECTED_HIGH_SENSITIVITY_PATHS)
+})
+
 test('rule 16: every high-sensitivity path has a hit and an adjacent miss', () => {
-  for (const entry of HIGH_SENSITIVITY_PATHS) {
+  for (const entry of EXPECTED_HIGH_SENSITIVITY_PATHS) {
     assert.ok(existsSync(join(ROOT, entry)), `high-sensitivity path must exist: ${entry}`)
     let hitPath
     let missPath
@@ -654,7 +686,8 @@ test('real git: a shallow clone merge passes for a finished in-scope Task', () =
     assert.equal(result.status, 0, result.stderr)
     assert.equal(report.taskKey, 'PT1')
     assert.ok(report.changed.includes('tests/fixtures/plan/ok.txt'))
-    assert.ok(report.warnings.some((entry) => entry.message.includes(TASK_REMAINING_RULES_WARNING)))
+    assert.ok(report.warnings.some((entry) => entry.rule === 17 && entry.code === 'no_references'))
+    assert.equal(report.warnings.some((entry) => entry.code === 'not_implemented'), false)
   })
 })
 
