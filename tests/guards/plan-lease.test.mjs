@@ -44,6 +44,45 @@ function writeSnapshot(directory, snapshot) {
   mkdirSync(join(directory, '.plan'), { recursive: true })
   writeFileSync(join(directory, '.plan', `${snapshot.key}.lock.json`), `${JSON.stringify(snapshot, null, 2)}\n`)
 }
+function invalidateSnapshot(directory, kind) {
+  const file = join(directory, '.plan', 'PT.lock.json')
+  if (kind === 'missing') rmSync(file)
+  else writeFileSync(file, '{broken')
+}
+function lockAwareClock(dbPath, early, late) {
+  const probe = new Database(dbPath)
+  probe.pragma('busy_timeout = 0')
+  return {
+    clock: () => {
+      try {
+        probe.exec('BEGIN IMMEDIATE')
+        probe.exec('ROLLBACK')
+        return new Date(early)
+      } catch {
+        return new Date(late)
+      }
+    },
+    close: () => probe.close(),
+  }
+}
+function downgradeToV1(dbPath) {
+  const raw = new Database(dbPath)
+  try {
+    raw.exec(`
+      DROP TRIGGER command_log_no_update;
+      DROP TRIGGER command_log_no_delete;
+      DROP TABLE command_log;
+      DROP TRIGGER leases_no_delete;
+      DROP TRIGGER leases_generation_monotonic;
+      DROP TRIGGER leases_holder_needs_generation;
+      DROP TABLE leases;
+      DELETE FROM meta WHERE key = 'snapshot_content_digest';
+      PRAGMA user_version = 1;
+    `)
+  } finally {
+    raw.close()
+  }
+}
 const runtimeDb = (directory) => join(directory, '.dsh-cowork', 'plan', 'PT.db')
 async function withTempDir(run) {
   const directory = mkdtempSync(join(tmpdir(), 'cowork-plan-lease-'))
@@ -416,22 +455,7 @@ test('v1 database is upgraded by openStore and read-only commands report unsuppo
     writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
     const dbPath = runtimeDb(directory)
-    const raw = new Database(dbPath)
-    try {
-      raw.exec(`
-        DROP TRIGGER command_log_no_update;
-        DROP TRIGGER command_log_no_delete;
-        DROP TABLE command_log;
-        DROP TRIGGER leases_no_delete;
-        DROP TRIGGER leases_generation_monotonic;
-        DROP TRIGGER leases_holder_needs_generation;
-        DROP TABLE leases;
-        DELETE FROM meta WHERE key = 'snapshot_content_digest';
-        PRAGMA user_version = 1;
-      `)
-    } finally {
-      raw.close()
-    }
+    downgradeToV1(dbPath)
     const before = v1StateOf(dbPath)
     assert.equal(before.version, 1)
     for (const args of [['lease', 'show', 'PT'], ['index', 'PT'], ['show', 'PT']]) {
@@ -482,8 +506,7 @@ test('two processes racing for the plan lease produce exactly one winner', async
       writeSync(1, 'ready\\n')
       const buffer = Buffer.alloc(16)
       readSync(0, buffer, 0, buffer.length, null)
-      let stdout = ''
-      let stderr = ''
+      let stdout = '', stderr = ''
       const status = await runCli(['lease', 'acquire', 'PT', '--scope', 'plan', '--session', process.env.SESSION, '--json'], {
         cwd: process.env.DIR, resolveCheckoutRoot: (root) => root,
         clock: () => new Date(Number(process.env.NOW)),
@@ -536,8 +559,7 @@ test('SIGKILL before commit leaves data unchanged and the store writable', async
           db.prepare('INSERT INTO leases (lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run('task:T1', 'KILL', 1, now, now, later)
           db.prepare('INSERT INTO command_log (idempotency_key, command, request_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?)').run('kill-key', 'lease.acquire', '${'0'.repeat(64)}', '{}', now)
           writeSync(1, 'ready\\n')
-          const buffer = Buffer.alloc(16)
-          readSync(0, buffer, 0, buffer.length, null)
+          readSync(0, Buffer.alloc(16), 0, 16, null)
           return { ok: true }
         })
       } finally { db.close() }
@@ -652,7 +674,7 @@ test('omitted ttl never shortens expiry while explicit ttl does', async () => {
     try {
       clock.advance(1)
       runWriteCommand(db, {
-        command: 'test.auto', request: { command: 'test.auto' }, now: clock.now(),
+        command: 'test.auto', request: { command: 'test.auto' }, clock: clock.clock,
         lease: { leaseKey: 'plan', session: 'S1', generation: 1, ttlMinutes: 60 },
       }, () => ({ ok: true }))
     } finally {
@@ -686,5 +708,193 @@ test('plan release skips snapshot checks but still verifies plan key', async () 
     const keyMismatch = (error) => error instanceof PlanWriteError && error.code === 'plan_key_mismatch'
     assert.throws(() => releaseLease(runtimeDb(directory), { planKey: 'OTHER', scopeInfo: parseLeaseScope('plan'), session: 'S1', generation: 2, clock: clock.clock }), keyMismatch)
     assert.deepEqual(stateOf(runtimeDb(directory)), beforeMismatch)
+  })
+})
+test('write commands read the clock after the write lock and reject expired fences', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1'), snapshotTask('T2')]))
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--ttl-minutes', '5', '--json'], clock.clock), 0)
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'task:T1', '--session', 'W1', '--plan-session', 'S1', '--plan-generation', '1', '--ttl-minutes', '5', '--json'], clock.clock), 0)
+    const dbPath = runtimeDb(directory)
+    const initial = stateOf(dbPath)
+    const lockClock = lockAwareClock(dbPath, T0 + 60_000, T0 + 6 * 60_000)
+    try {
+      const rejected = async (args, code) => {
+        assertRejected(await lease(directory, [...args, '--json'], lockClock.clock), code)
+        assert.deepEqual(stateOf(dbPath), initial)
+      }
+      await rejected(['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1'], 'lease_not_held')
+      await rejected(['release', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1'], 'lease_not_held')
+      await rejected(['revoke', 'PT', '--scope', 'task:T1', '--plan-session', 'S1', '--plan-generation', '1'], 'plan_lease_not_held')
+      await rejected(['acquire', 'PT', '--scope', 'task:T2', '--session', 'W2', '--plan-session', 'S1', '--plan-generation', '1'], 'plan_lease_not_held')
+    } finally {
+      lockClock.close()
+    }
+  })
+})
+test('a lease renewal waiting behind another writer sees expiry that passed while locked', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--ttl-minutes', '5', '--json'], clock.clock), 0)
+    const dbPath = runtimeDb(directory)
+    const beforeLease = stateOf(dbPath).leases
+    const marker = join(directory, 'writer.lock')
+    const storeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
+    const cliUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'cli.mjs')).href
+    const writerScript = `
+      import { readSync, writeSync, writeFileSync, unlinkSync } from 'node:fs'
+      import { openStore, runWriteTransaction } from ${JSON.stringify(storeUrl)}
+      const db = openStore(process.env.DB_PATH)
+      try {
+        runWriteTransaction(db, () => {
+          writeFileSync(process.env.MARKER, 'locked')
+          writeSync(1, 'locked\\n')
+          readSync(0, Buffer.alloc(16), 0, 16, null)
+          unlinkSync(process.env.MARKER)
+          db.prepare('UPDATE meta SET value = value WHERE key = ?').run('events_head')
+        })
+      } finally { db.close() }
+    `
+    const renewScript = `
+      import { existsSync, writeSync } from 'node:fs'
+      import { runCli } from ${JSON.stringify(cliUrl)}
+      writeSync(1, 'ready\\n')
+      let stdout = '', stderr = ''
+      const status = await runCli(['lease', 'renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], {
+        cwd: process.env.DIR, resolveCheckoutRoot: (root) => root,
+        clock: () => new Date(existsSync(process.env.MARKER) ? Number(process.env.EARLY) : Number(process.env.LATE)),
+        stdout: { write: (text) => { stdout += text } }, stderr: { write: (text) => { stderr += text } },
+      })
+      writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
+    `
+    const handles = []
+    try {
+      const writer = spawnNode(writerScript, { DB_PATH: dbPath, MARKER: marker })
+      handles.push(writer)
+      await waitForText(writer, 'locked')
+      const renewer = spawnNode(renewScript, {
+        DIR: directory, MARKER: marker, EARLY: String(T0 + 60_000), LATE: String(T0 + 6 * 60_000),
+      })
+      handles.push(renewer)
+      await waitForText(renewer, 'ready')
+      writer.child.stdin.write('commit\n')
+      assert.equal((await waitForExit(writer)).code, 0, writer.stderr)
+      assert.equal((await waitForExit(renewer)).code, 0, renewer.stderr)
+      const result = JSON.parse(renewer.stdout.split('\n').find((entry) => entry.startsWith('{')))
+      assert.equal(result.status, 1, result.stderr)
+      assert.equal(JSON.parse(result.stdout).code, 'lease_not_held')
+      assert.deepEqual(stateOf(dbPath).leases, beforeLease)
+    } finally {
+      await cleanupChildren(handles)
+    }
+  })
+})
+test('snapshot failures still replay and conflict idempotently, and a missing database stays absent', async () => {
+  for (const kind of ['missing', 'invalid']) {
+    await withTempDir(async (directory) => {
+      const clock = fixedClock(T0)
+      writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+      const first = assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--key', 'acq-r', '--json'], clock.clock), 0)
+      const dbPath = runtimeDb(directory)
+      const before = stateOf(dbPath)
+      invalidateSnapshot(directory, kind)
+      clock.advance(5)
+      const replay = assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--key', 'acq-r', '--json'], clock.clock), 0)
+      assert.deepEqual(jsonOf(replay), jsonOf(first))
+      assert.deepEqual(stateOf(dbPath), before)
+      assertRejected(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S2', '--key', 'acq-r', '--json'], clock.clock), 'idempotency_conflict')
+      assert.deepEqual(stateOf(dbPath), before)
+      const failed = await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S3', '--json'], clock.clock)
+      if (kind === 'missing') {
+        assertStatus(failed, 2)
+        assert.equal(jsonOf(failed).code, 'snapshot_missing')
+      } else {
+        assertRejected(failed, 'snapshot_invalid')
+        assert.ok(jsonOf(failed).issues.length > 0)
+      }
+      assert.deepEqual(stateOf(dbPath), before)
+      const fresh = join(directory, 'fresh')
+      writeSnapshot(fresh, snapshotWith([snapshotTask('T1')]))
+      invalidateSnapshot(fresh, kind)
+      const noDb = await lease(fresh, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--key', 'k', '--json'], clock.clock)
+      assertStatus(noDb, kind === 'missing' ? 2 : 1)
+      assert.equal(jsonOf(noDb).code, kind === 'missing' ? 'snapshot_missing' : 'snapshot_invalid')
+      assert.equal(existsSync(join(fresh, '.dsh-cowork')), false)
+    })
+  }
+})
+test('plan writes reject a snapshot whose key differs from planKey before initializing', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    const dbPath = runtimeDb(directory)
+    openStore(dbPath).close()
+    const before = stateOf(dbPath)
+    const mismatch = (error) => error instanceof PlanWriteError && error.code === 'plan_key_mismatch'
+    assert.throws(() => acquireLease(dbPath, {
+      planKey: 'PT', snapshot: snapshotWith([snapshotTask('T1')], { key: 'OTHER' }), scopeInfo: parseLeaseScope('plan'), session: 'S1', clock: clock.clock,
+    }), mismatch)
+    assert.deepEqual(stateOf(dbPath), before)
+  })
+})
+test('v1 database without a content digest rejects finish-only refresh until a matching snapshot write', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    const original = snapshotWith([snapshotTask('T1')])
+    writeSnapshot(directory, original)
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
+    const dbPath = runtimeDb(directory)
+    downgradeToV1(dbPath)
+    openStore(dbPath).close()
+    const before = stateOf(dbPath)
+    const changed = snapshotWith([snapshotTask('T1', { finish: finish() })])
+    writeSnapshot(directory, changed)
+    const rejected = assertRejected(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 'snapshot_digest_missing')
+    assert.match(jsonOf(rejected).message, /Plan 租约命令/u)
+    assert.deepEqual(stateOf(dbPath), before)
+    writeSnapshot(directory, original)
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
+    const filled = new Map(stateOf(dbPath).meta.map((row) => [row.key, row.value]))
+    assert.equal(filled.get('snapshot_content_digest'), snapshotContentDigest(original))
+    writeSnapshot(directory, changed)
+    assertStatus(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 0)
+    const refreshed = new Map(stateOf(dbPath).meta.map((row) => [row.key, row.value]))
+    assert.equal(refreshed.get('snapshot_content_digest'), snapshotContentDigest(changed))
+  })
+})
+test('lease --json reports recognized exit-2 errors on stdout with stable codes', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    const ttl = assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--ttl-minutes', '4', '--json'], clock.clock), 2)
+    const ttlJson = jsonOf(ttl)
+    assert.deepEqual([ttlJson.ok, ttlJson.command, ttlJson.code], [false, 'lease.acquire', 'ttl_out_of_range'])
+    assert.match(ttlJson.message, /5 到 720/u)
+    const missing = assertStatus(await lease(directory, ['renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock.clock), 2)
+    assert.deepEqual([jsonOf(missing).command, jsonOf(missing).code], ['lease.renew', 'snapshot_missing'])
+    const dbPath = runtimeDb(directory)
+    const seed = openStore(dbPath); seed.pragma('user_version = 1'); seed.close()
+    const version = assertStatus(await lease(directory, ['show', 'PT', '--json'], clock.clock), 2)
+    assert.deepEqual([jsonOf(version).command, jsonOf(version).code], ['lease.show', 'store_schema_unsupported'])
+  })
+})
+test('snapshot registration verifies the content digest read-back and rolls back everything', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+    const dbPath = runtimeDb(directory)
+    mkdirSync(dirname(dbPath), { recursive: true })
+    openStore(dbPath).close()
+    const before = stateOf(dbPath)
+    const db = openStore(dbPath)
+    try {
+      db.exec(`CREATE TRIGGER skip_digest BEFORE INSERT ON meta WHEN NEW.key = 'snapshot_content_digest' BEGIN SELECT RAISE(IGNORE); END`)
+    } finally { db.close() }
+    const failed = assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--key', 'k1', '--json'], clock.clock), 2)
+    assert.match(failed.stderr, /snapshot_content_digest/u)
+    assert.deepEqual(stateOf(dbPath), before)
+    const cleanup = openStore(dbPath)
+    try { cleanup.exec('DROP TRIGGER skip_digest') } finally { cleanup.close() }
+    assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--key', 'k1', '--json'], clock.clock), 0)
   })
 })

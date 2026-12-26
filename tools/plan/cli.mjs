@@ -146,9 +146,12 @@ function parseScopeOption(value) {
 }
 
 function parseTtlOption(value) {
-  const ttl = parsePositiveInteger(value, '--ttl-minutes')
+  const fail = (message) => { throw Object.assign(new Error(message), { code: 'ttl_out_of_range' }) }
+  if (!/^[1-9]\d*$/u.test(value)) fail('--ttl-minutes 需要正整数')
+  const ttl = Number(value)
+  if (!Number.isSafeInteger(ttl)) fail('--ttl-minutes 需要正整数')
   if (ttl < MIN_TTL_MINUTES || ttl > MAX_TTL_MINUTES) {
-    throw new Error(`--ttl-minutes 必须在 ${MIN_TTL_MINUTES} 到 ${MAX_TTL_MINUTES} 之间`)
+    fail(`--ttl-minutes 必须在 ${MIN_TTL_MINUTES} 到 ${MAX_TTL_MINUTES} 之间`)
   }
   return ttl
 }
@@ -248,13 +251,18 @@ function validateLeaseActionFlags(action, state) {
 function parseLeaseArgs(rest) {
   const [action, key, ...optionArgs] = rest
   if (!LEASE_ACTIONS.has(action)) throw new Error('未知 lease 子命令')
-  if (typeof key !== 'string' || key.startsWith('-') || !KEY_PATTERN.test(key)) {
-    throw new Error(`lease ${action} 需要一个合法 KEY`)
+  try {
+    if (typeof key !== 'string' || key.startsWith('-') || !KEY_PATTERN.test(key)) {
+      throw new Error(`lease ${action} 需要一个合法 KEY`)
+    }
+    const state = collectLeaseOptions(optionArgs)
+    rejectUnexpectedLeaseOptions(action, state)
+    validateLeaseActionFlags(action, state)
+    return { command: 'lease', action, key, json: state.json, scopeInfo: state.scope, ...state }
+  } catch (error) {
+    if (typeof error.code !== 'string') error.code = 'invalid_request'
+    throw error
   }
-  const state = collectLeaseOptions(optionArgs)
-  rejectUnexpectedLeaseOptions(action, state)
-  validateLeaseActionFlags(action, state)
-  return { command: 'lease', action, key, json: state.json, scopeInfo: state.scope, ...state }
 }
 
 function parseCommand(argv) {
@@ -636,6 +644,23 @@ function leaseErrorPayload(action, error) {
   return payload
 }
 
+function reportLeaseUsageError(parsed, code, message, io) {
+  io.stderr.write(`dev:plan: ${message}\n`)
+  if (parsed.json) leaseJson({ ok: false, command: `lease.${parsed.action}`, code, message }, io.stdout)
+  return EXIT_USAGE
+}
+
+function reportLeaseJsonError(command, error, fallbackCode, io) {
+  const code = typeof error?.code === 'string' ? error.code : fallbackCode
+  leaseJson({ ok: false, command, code, message: error.message }, io.stdout)
+}
+function reportLeaseParseError(argv, error, io) {
+  if (argv[0] === 'lease' && LEASE_ACTIONS.has(argv[1]) && argv.includes('--json')) reportLeaseJsonError(`lease.${argv[1]}`, error, 'invalid_request', io)
+}
+function reportLeaseExecuteError(parsed, error, io) {
+  if (parsed.command === 'lease' && parsed.json) reportLeaseJsonError(`lease.${parsed.action}`, error, 'unexpected_error', io)
+}
+
 function leaseActionText(action, result) {
   const lease = result.lease
   const tail = `持有者 ${lease.holderSession} generation ${lease.generation} 到期 ${lease.expiresAt}`
@@ -672,8 +697,7 @@ async function runLeaseShow(root, parsed, io) {
     outcome = write.showLeases(dbPath, io.clock)
   } catch (error) {
     if (error?.code === 'STORE_SCHEMA_UNSUPPORTED') {
-      io.stderr.write(`dev:plan: ${error.message}\n`)
-      return EXIT_USAGE
+      return reportLeaseUsageError(parsed, 'store_schema_unsupported', error.message, io)
     }
     throw error
   }
@@ -692,27 +716,42 @@ const LEASE_WRITE_METHODS = new Map([
   ['revoke', 'revokeLease'],
 ])
 
-function leasePlanSnapshot(root, parsed, io) {
-  if (parsed.scopeInfo.scope !== 'plan' || parsed.action === 'release') return { snapshot: null }
-  const checked = checkTarget(root, parsed.key, io)
-  if (checked === null) return { exit: EXIT_USAGE }
+function loadLeaseSnapshot(write, root, parsed) {
+  if (parsed.scopeInfo.scope !== 'plan' || parsed.action === 'release') {
+    return { snapshot: null, failure: null, warnings: [] }
+  }
+  const file = resolveSnapshotPath(root, parsed.key)
+  const checked = validateFile(file, root)
+  if (checked.ioError !== undefined) {
+    const code = checked.ioError.code === 'ENOENT' ? 'snapshot_missing' : 'snapshot_io_error'
+    const failure = new write.PlanSnapshotError(code, `${file}: ${checked.ioError.message}`, { exitCode: EXIT_USAGE })
+    return { snapshot: null, failure, warnings: [] }
+  }
   const { errors, warnings } = issueView(checked.result.issues)
   if (errors.length > 0) {
-    if (parsed.json) {
-      leaseJson({ ok: false, command: `lease.${parsed.action}`, code: 'snapshot_invalid', message: '快照校验失败', issues: errors }, io.stdout)
-    } else {
-      reportErrors(errors, io.stderr)
-    }
-    return { exit: EXIT_INVALID }
+    const failure = new write.PlanSnapshotError('snapshot_invalid', '快照校验失败', { issues: errors })
+    return { snapshot: null, failure, warnings }
   }
-  reportErrors(warnings, io.stderr)
-  return { snapshot: checked.parsed }
+  return { snapshot: checked.parsed, failure: null, warnings }
 }
 
-function leaseCommandOptions(parsed, snapshot, io) {
+function reportSnapshotFailure(parsed, failure, io) {
+  if (failure.exitCode === EXIT_USAGE) {
+    return reportLeaseUsageError(parsed, failure.code, failure.message, io)
+  }
+  if (parsed.json) {
+    leaseJson({ ok: false, command: `lease.${parsed.action}`, code: failure.code, message: failure.message, issues: failure.issues }, io.stdout)
+  } else {
+    reportErrors(failure.issues, io.stderr)
+  }
+  return EXIT_INVALID
+}
+
+function leaseCommandOptions(parsed, loaded, io) {
   return {
-    planKey: parsed.key, scopeInfo: parsed.scopeInfo, snapshot, session: parsed.session,
-    generation: parsed.generation, ttlMinutes: parsed.ttlMinutes, planSession: parsed.planSession,
+    planKey: parsed.key, scopeInfo: parsed.scopeInfo, snapshot: loaded.snapshot,
+    snapshotFailure: loaded.failure, session: parsed.session, generation: parsed.generation,
+    ttlMinutes: parsed.ttlMinutes, planSession: parsed.planSession,
     planGeneration: parsed.planGeneration, idempotencyKey: parsed.idempotencyKey, clock: io.clock,
   }
 }
@@ -722,25 +761,26 @@ function runLeaseAction(write, action, dbPath, options) {
 }
 
 function reportLeaseWriteError(write, parsed, error, io) {
+  if (error instanceof write.PlanSnapshotError) return reportSnapshotFailure(parsed, error, io)
   if (error instanceof write.PlanWriteError) {
     if (parsed.json) leaseJson(leaseErrorPayload(parsed.action, error), io.stdout)
     else io.stderr.write(`dev:plan: ${error.message}\n`)
     return EXIT_INVALID
   }
   if (error?.code === 'STORE_SCHEMA_UNSUPPORTED') {
-    io.stderr.write(`dev:plan: ${error.message}\n`)
-    return EXIT_USAGE
+    return reportLeaseUsageError(parsed, 'store_schema_unsupported', error.message, io)
   }
   throw error
 }
 
 async function runLeaseWrite(root, parsed, io) {
   const write = await import('./write.mjs')
-  const loaded = leasePlanSnapshot(root, parsed, io)
-  if (loaded.exit !== undefined) return loaded.exit
+  const loaded = loadLeaseSnapshot(write, root, parsed)
   const dbPath = runtimeDbPath(root, parsed.key, null, io.resolveCheckoutRoot)
+  if (loaded.failure !== null && !existsSync(dbPath)) return reportSnapshotFailure(parsed, loaded.failure, io)
+  reportErrors(loaded.warnings, io.stderr)
   try {
-    const result = runLeaseAction(write, parsed.action, dbPath, leaseCommandOptions(parsed, loaded.snapshot, io))
+    const result = runLeaseAction(write, parsed.action, dbPath, leaseCommandOptions(parsed, loaded, io))
     if (parsed.json) leaseJson(result, io.stdout)
     else io.stdout.write(`${leaseActionText(parsed.action, result)}\n`)
     return EXIT_OK
@@ -787,12 +827,14 @@ export async function runCli(argv, options = {}) {
     parsed = parseCommand(argv)
   } catch (error) {
     io.stderr.write(`dev:plan: ${error.message}\n${USAGE}\n`)
+    reportLeaseParseError(argv, error, io)
     return EXIT_USAGE
   }
   try {
     return await executeCommand(io.cwd, parsed, io)
   } catch (error) {
     io.stderr.write(`dev:plan: ${error.message}\n`)
+    reportLeaseExecuteError(parsed, error, io)
     return EXIT_USAGE
   }
 }

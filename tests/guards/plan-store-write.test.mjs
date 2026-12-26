@@ -240,6 +240,29 @@ test('appendEvents and recordSnapshot roll back when read-back verification diff
   })
 })
 
+test('appendEvents validates projected state rows before executing any insert', () => {
+  withTempDir((directory) => {
+    const db = openStore(join(directory, 'runtime.db'))
+    try {
+      for (const table of ['events', 'meta', 'plan_state', 'task_state', 'assignment_state']) {
+        db.exec(`CREATE TRIGGER no_insert_${table} BEFORE INSERT ON ${table}
+          BEGIN SELECT RAISE(ABORT, 'unexpected insert into ${table}'); END`)
+      }
+      const before = persistedStore(db)
+      const invalid = createdEvent(1)
+      invalid.payload = { ...invalid.payload, plan: { ...invalid.payload.plan, goal: null } }
+      assert.throws(() => appendEvents(db, [invalid]), (error) => {
+        assert.match(error.message, /plan_state\.goal/u)
+        assert.doesNotMatch(error.message, /unexpected insert/u)
+        return true
+      })
+      assert.deepEqual(persistedStore(db), before)
+    } finally {
+      db.close()
+    }
+  })
+})
+
 test('a state table insert failure rolls back events, state and events_head', () => {
   withTempDir((directory) => {
     const snapshot = snapshotWith([snapshotTask('T1')])

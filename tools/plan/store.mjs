@@ -844,9 +844,7 @@ function updateEventsHead(db, seq, hash) {
   setMetaValue(db, 'events_head', eventsHeadText({ seq, hash }))
 }
 
-function replaceStateRows(db, projection) {
-  const rows = stateRowsFromProjection(projection)
-  validateStateRows(rows)
+function replaceStateRows(db, rows) {
   db.prepare('DELETE FROM assignment_state').run()
   db.prepare('DELETE FROM task_state').run()
   db.prepare('DELETE FROM plan_state').run()
@@ -908,9 +906,11 @@ function appendEventsLocked(db, inputs, options) {
   const canonicalEvents = records.map((record) => record.event)
   validateEventBatch(canonicalEvents)
   const projection = projectEvents(EMPTY_PROJECTION, [...log.events, ...canonicalEvents])
+  const rows = stateRowsFromProjection(projection)
+  validateStateRows(rows)
   const lastHash = insertEventRecords(db, records, head.hash)
   if (records.length > 0) updateEventsHead(db, canonicalEvents[canonicalEvents.length - 1].seq, lastHash)
-  replaceStateRows(db, projection)
+  replaceStateRows(db, rows)
   verifyWrittenEventsAndState(db, [...log.events, ...canonicalEvents])
   return { events: canonicalEvents, projection }
 }
@@ -962,6 +962,9 @@ function recordSnapshotLocked(db, snapshot) {
   setMetaValue(db, 'snapshot_checksum', checksum)
   setMetaValue(db, 'snapshot_content_digest', snapshotContentDigest(snapshot))
   verifyWrittenMeta(db, snapshot)
+  if (readMeta(db, 'snapshot_content_digest') !== snapshotContentDigest(snapshot)) {
+    throw new Error('write verification failed: meta.snapshot_content_digest does not match')
+  }
   return checksum
 }
 

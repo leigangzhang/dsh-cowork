@@ -6,7 +6,8 @@
  * unexpired), performs the writes, and reads the written rows back before
  * commit. Plan-scope writes compare snapshot checksums: a finish-only change
  * re-registers the snapshot, while any other change is rejected for the later
- * snapshot/sync flow (PT6). The clock is injectable; timestamps are UTC ISO.
+ * snapshot/sync flow (PT6). The clock is injectable and read once after the
+ * write lock is held; timestamps are UTC ISO.
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -30,6 +31,16 @@ export class PlanWriteError extends Error {
     this.name = 'PlanWriteError'
     this.code = code
     this.details = details
+  }
+}
+/** A snapshot loading failure deferred until the write transaction has no replay. */
+export class PlanSnapshotError extends Error {
+  constructor(code, message, { exitCode = 1, issues = null } = {}) {
+    super(message)
+    this.name = 'PlanSnapshotError'
+    this.code = code
+    this.exitCode = exitCode
+    this.issues = issues
   }
 }
 function requirementError(message) {
@@ -190,17 +201,20 @@ function verifyWrittenCommand(db, context, result) {
 }
 /**
  * Run one idempotent write in a single immediate transaction. `request` is
- * hashed as canonical JSON; `lease`, when present, is validated before the
- * callback and renewed afterwards unless `autoRenew` is false.
+ * hashed as canonical JSON; the clock is read once after `BEGIN IMMEDIATE`
+ * succeeds and reused for fencing, timestamps and the read-back check.
+ * `lease`, when present, is validated before the callback and renewed
+ * afterwards unless `autoRenew` is false.
  */
 export function runWriteCommand(db, options, execute) {
-  const { command, request, now, idempotencyKey = null, lease = null } = options
+  const { command, request, clock, idempotencyKey = null, lease = null } = options
   const requestHash = requestDigest(request)
   return runWriteTransaction(db, () => {
+    const now = nowIso(clock)
     const replay = readIdempotentResult(db, idempotencyKey, command, requestHash)
     if (replay !== null) return replay
     if (lease !== null) requireHeldLease(db, { ...lease, now })
-    const result = execute()
+    const result = execute(now)
     if (lease !== null && lease.autoRenew !== false) {
       touchLease(db, lease.leaseKey, now, lease.ttlMinutes, { explicit: lease.explicitTtl === true })
     }
@@ -254,6 +268,16 @@ function assertPlanKeyMatch(storedKey, snapshotKey) {
 }
 function ensurePlanSnapshot(db, snapshot, now) {
   const storedKey = readMetaValue(db, 'plan_key')
+  const checksum = snapshotChecksum(snapshot)
+  const storedChecksum = readMetaValue(db, 'snapshot_checksum')
+  const digest = readMetaValue(db, 'snapshot_content_digest')
+  if (storedChecksum !== undefined && storedChecksum !== checksum && digest === undefined) {
+    throw new PlanWriteError(
+      'snapshot_digest_missing',
+      '数据库缺少 snapshot_content_digest；请先用与登记校验和一致的快照执行一次 Plan 租约命令',
+      { expectedChecksum: storedChecksum, actualChecksum: checksum },
+    )
+  }
   if (readEventCount(db) === 0) {
     assertPlanKeyMatch(storedKey, snapshot.key)
     appendEventsInTransaction(db, [buildPlanCreatedEvent(snapshot, now)])
@@ -262,19 +286,18 @@ function ensurePlanSnapshot(db, snapshot, now) {
   }
   if (storedKey === undefined) throw new PlanWriteError('snapshot_not_registered', '数据库已有事件但没有登记快照')
   assertPlanKeyMatch(storedKey, snapshot.key)
-  const checksum = snapshotChecksum(snapshot)
-  if (readMetaValue(db, 'snapshot_checksum') === checksum) {
+  if (storedChecksum === checksum) {
     recordSnapshotInTransaction(db, snapshot)
     return { initialized: false, refreshed: false }
   }
-  if (readMetaValue(db, 'snapshot_content_digest') === snapshotContentDigest(snapshot)) {
+  if (digest === snapshotContentDigest(snapshot)) {
     recordSnapshotInTransaction(db, snapshot)
     return { initialized: false, refreshed: true }
   }
   throw new PlanWriteError(
     'snapshot_conflict',
     '快照除 finish 和校验和外的内容已变化，拒绝写入；请交由后续的 snapshot/sync 处理',
-    { expectedChecksum: readMetaValue(db, 'snapshot_checksum'), actualChecksum: checksum },
+    { expectedChecksum: storedChecksum, actualChecksum: checksum },
   )
 }
 function ensurePlanKey(db, planKey) {
@@ -357,11 +380,7 @@ function withWriteStore(dbPath, run) {
 function leaseWriteSetup(options) {
   const scopeInfo = leaseScopeOf(options)
   const explicitTtl = options.ttlMinutes !== null && options.ttlMinutes !== undefined
-  return { scopeInfo, explicitTtl, resolvedTtl: leaseTtlOf(scopeInfo, options.ttlMinutes), now: nowIso(options.clock) }
-}
-function leaseScopeAndNow(options) {
-  const scopeInfo = leaseScopeOf(options)
-  return { scopeInfo, now: nowIso(options.clock) }
+  return { scopeInfo, explicitTtl, resolvedTtl: leaseTtlOf(scopeInfo, options.ttlMinutes) }
 }
 function leaseScopeOf(options) {
   if (options.scopeInfo === null || options.scopeInfo === undefined) throw requirementError('缺少或无效的 --scope')
@@ -381,10 +400,14 @@ function leaseTtlOf(scopeInfo, ttlMinutes) {
 function leaseRequest(command, planKey, scopeInfo, fields) {
   return { command, key: planKey, scope: scopeInfo.scope, ...fields }
 }
-function ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now) {
+function ensureLeaseTarget(db, scopeInfo, planKey, snapshot, snapshotFailure, now) {
   if (scopeInfo.scope === 'plan') {
-    planScopeSnapshot(snapshot)
-    ensurePlanSnapshot(db, snapshot, now)
+    if (snapshotFailure !== null && snapshotFailure !== undefined) throw snapshotFailure
+    const document = planScopeSnapshot(snapshot)
+    if (document.key !== planKey) {
+      throw new PlanWriteError('plan_key_mismatch', `快照 key ${document.key} 与 plan_key ${planKey} 不一致`)
+    }
+    ensurePlanSnapshot(db, document, now)
     return
   }
   ensureTaskTarget(db, planKey, scopeInfo.taskId)
@@ -397,8 +420,8 @@ export function acquireLease(dbPath, options) {
   requireLeaseInputs(options)
   requireOptionalPlanSession(options.planSession)
   requireOptionalIdempotencyKey(options.idempotencyKey)
-  const { planKey, snapshot = null, idempotencyKey = null } = options
-  const { scopeInfo, explicitTtl, resolvedTtl, now } = leaseWriteSetup(options)
+  const { planKey, snapshot = null, snapshotFailure = null } = options
+  const { scopeInfo, explicitTtl, resolvedTtl } = leaseWriteSetup(options)
   return withWriteStore(dbPath, (db) => {
     const planFields = scopeInfo.scope === 'plan'
       ? { planSession: null, planGeneration: null }
@@ -406,32 +429,40 @@ export function acquireLease(dbPath, options) {
     const request = leaseRequest('lease.acquire', planKey, scopeInfo, {
       session: options.session, ...planFields, ttlMinutes: options.ttlMinutes ?? null,
     })
-    return runWriteCommand(db, { command: 'lease.acquire', request, now, idempotencyKey, lease: null }, () => {
-      ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now)
-      const { row, acquired } = acquireLeaseRow(db, {
-        scopeInfo, session: options.session, ttlMinutes: resolvedTtl, explicitTtl, now,
-        planSession: options.planSession, planGeneration: options.planGeneration,
-      })
-      return writeResult('lease.acquire', planKey, scopeInfo, { acquired }, row, now)
-    })
+    return runWriteCommand(
+      db,
+      { command: 'lease.acquire', request, clock: options.clock, idempotencyKey: options.idempotencyKey ?? null, lease: null },
+      (now) => {
+        ensureLeaseTarget(db, scopeInfo, planKey, snapshot, snapshotFailure, now)
+        const { row, acquired } = acquireLeaseRow(db, {
+          scopeInfo, session: options.session, ttlMinutes: resolvedTtl, explicitTtl, now,
+          planSession: options.planSession, planGeneration: options.planGeneration,
+        })
+        return writeResult('lease.acquire', planKey, scopeInfo, { acquired }, row, now)
+      },
+    )
   })
 }
 /** Renew a held lease; holder session and generation must match. */
 export function renewLease(dbPath, options) {
   requireLeaseInputs(options)
-  const { planKey, snapshot = null } = options
+  const { planKey, snapshot = null, snapshotFailure = null } = options
   const generation = leaseGenerationOf(options)
-  const { scopeInfo, explicitTtl, resolvedTtl, now } = leaseWriteSetup(options)
+  const { scopeInfo, explicitTtl, resolvedTtl } = leaseWriteSetup(options)
   return withWriteStore(dbPath, (db) => {
     const request = leaseRequest('lease.renew', planKey, scopeInfo, {
       session: options.session, generation, ttlMinutes: resolvedTtl,
     })
-    return runWriteCommand(db, { command: 'lease.renew', request, now, idempotencyKey: null, lease: null }, () => {
-      requireHeldLease(db, { leaseKey: scopeInfo.leaseKey, session: options.session, generation, now })
-      ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now)
-      const row = touchLease(db, scopeInfo.leaseKey, now, resolvedTtl, { explicit: explicitTtl })
-      return writeResult('lease.renew', planKey, scopeInfo, {}, row, now)
-    })
+    return runWriteCommand(
+      db,
+      { command: 'lease.renew', request, clock: options.clock, idempotencyKey: null, lease: null },
+      (now) => {
+        requireHeldLease(db, { leaseKey: scopeInfo.leaseKey, session: options.session, generation, now })
+        ensureLeaseTarget(db, scopeInfo, planKey, snapshot, snapshotFailure, now)
+        const row = touchLease(db, scopeInfo.leaseKey, now, resolvedTtl, { explicit: explicitTtl })
+        return writeResult('lease.renew', planKey, scopeInfo, {}, row, now)
+      },
+    )
   })
 }
 /** Release a held lease; repeated release for the same generation is a no-op. */
@@ -440,26 +471,30 @@ export function releaseLease(dbPath, options) {
   requireOptionalIdempotencyKey(options.idempotencyKey)
   const { planKey, idempotencyKey = null } = options
   const generation = leaseGenerationOf(options)
-  const { scopeInfo, now } = leaseScopeAndNow(options)
+  const scopeInfo = leaseScopeOf(options)
   return withWriteStore(dbPath, (db) => {
     const request = leaseRequest('lease.release', planKey, scopeInfo, { session: options.session, generation })
-    return runWriteCommand(db, { command: 'lease.release', request, now, idempotencyKey, lease: null }, () => {
-      const existing = readLeaseRow(db, scopeInfo.leaseKey)
-      if (existing === undefined) throw new PlanWriteError('lease_not_held', `没有租约 ${scopeInfo.leaseKey}`)
-      assertClockNotRegressed(existing, now)
-      if (existing.holder_session !== options.session || existing.generation !== generation) {
-        throw new PlanWriteError('lease_not_held', `调用方不持有租约 ${scopeInfo.leaseKey} 的这一代`)
-      }
-      if (scopeInfo.scope === 'plan') ensurePlanKey(db, planKey)
-      else ensureTaskTarget(db, planKey, scopeInfo.taskId)
-      if (existing.released_at !== null) {
-        return writeResult('lease.release', planKey, scopeInfo, { released: false }, existing, now)
-      }
-      if (isLeaseExpired(existing, now)) throw new PlanWriteError('lease_not_held', `租约 ${scopeInfo.leaseKey} 已过期`)
-      db.prepare('UPDATE leases SET released_at = ? WHERE lease_key = ?').run(now, scopeInfo.leaseKey)
-      const row = readLeaseRow(db, scopeInfo.leaseKey)
-      return writeResult('lease.release', planKey, scopeInfo, { released: true }, row, now)
-    })
+    return runWriteCommand(
+      db,
+      { command: 'lease.release', request, clock: options.clock, idempotencyKey, lease: null },
+      (now) => {
+        const existing = readLeaseRow(db, scopeInfo.leaseKey)
+        if (existing === undefined) throw new PlanWriteError('lease_not_held', `没有租约 ${scopeInfo.leaseKey}`)
+        assertClockNotRegressed(existing, now)
+        if (existing.holder_session !== options.session || existing.generation !== generation) {
+          throw new PlanWriteError('lease_not_held', `调用方不持有租约 ${scopeInfo.leaseKey} 的这一代`)
+        }
+        if (scopeInfo.scope === 'plan') ensurePlanKey(db, planKey)
+        else ensureTaskTarget(db, planKey, scopeInfo.taskId)
+        if (existing.released_at !== null) {
+          return writeResult('lease.release', planKey, scopeInfo, { released: false }, existing, now)
+        }
+        if (isLeaseExpired(existing, now)) throw new PlanWriteError('lease_not_held', `租约 ${scopeInfo.leaseKey} 已过期`)
+        db.prepare('UPDATE leases SET released_at = ? WHERE lease_key = ?').run(now, scopeInfo.leaseKey)
+        const row = readLeaseRow(db, scopeInfo.leaseKey)
+        return writeResult('lease.release', planKey, scopeInfo, { released: true }, row, now)
+      },
+    )
   })
 }
 /** Revoke a Task lease as the live Plan lease holder; Plan leases cannot be revoked. */
@@ -467,26 +502,30 @@ export function revokeLease(dbPath, options) {
   requireLeaseInputs(options, false)
   requireOptionalIdempotencyKey(options.idempotencyKey)
   const { planKey, idempotencyKey = null } = options
-  const { scopeInfo, now } = leaseScopeAndNow(options)
+  const scopeInfo = leaseScopeOf(options)
   if (scopeInfo.scope !== 'plan') requireSessionText(options.planSession, 'options.planSession', 'plan session')
   return withWriteStore(dbPath, (db) => {
     const request = leaseRequest('lease.revoke', planKey, scopeInfo, {
       planSession: options.planSession, planGeneration: options.planGeneration,
     })
-    return runWriteCommand(db, { command: 'lease.revoke', request, now, idempotencyKey, lease: null }, () => {
-      if (scopeInfo.scope === 'plan') {
-        throw new PlanWriteError('revoke_not_allowed', 'Plan 租约不能 revoke，只能释放或等待过期')
-      }
-      ensureLeaseTarget(db, scopeInfo, planKey, null, now)
-      requirePlanLease(db, options.planSession, options.planGeneration, now)
-      const existing = readLeaseRow(db, scopeInfo.leaseKey)
-      if (existing === undefined) throw new PlanWriteError('lease_not_found', `没有租约 ${scopeInfo.leaseKey}`)
-      assertClockNotRegressed(existing, now)
-      if (existing.released_at !== null) throw new PlanWriteError('lease_not_held', `租约 ${scopeInfo.leaseKey} 已释放`)
-      db.prepare('UPDATE leases SET released_at = ? WHERE lease_key = ?').run(now, scopeInfo.leaseKey)
-      const row = readLeaseRow(db, scopeInfo.leaseKey)
-      return writeResult('lease.revoke', planKey, scopeInfo, {}, row, now)
-    })
+    return runWriteCommand(
+      db,
+      { command: 'lease.revoke', request, clock: options.clock, idempotencyKey, lease: null },
+      (now) => {
+        if (scopeInfo.scope === 'plan') {
+          throw new PlanWriteError('revoke_not_allowed', 'Plan 租约不能 revoke，只能释放或等待过期')
+        }
+        ensureLeaseTarget(db, scopeInfo, planKey, null, null, now)
+        requirePlanLease(db, options.planSession, options.planGeneration, now)
+        const existing = readLeaseRow(db, scopeInfo.leaseKey)
+        if (existing === undefined) throw new PlanWriteError('lease_not_found', `没有租约 ${scopeInfo.leaseKey}`)
+        assertClockNotRegressed(existing, now)
+        if (existing.released_at !== null) throw new PlanWriteError('lease_not_held', `租约 ${scopeInfo.leaseKey} 已释放`)
+        db.prepare('UPDATE leases SET released_at = ? WHERE lease_key = ?').run(now, scopeInfo.leaseKey)
+        const row = readLeaseRow(db, scopeInfo.leaseKey)
+        return writeResult('lease.revoke', planKey, scopeInfo, {}, row, now)
+      },
+    )
   })
 }
 /** List leases read-only; a missing database returns `database: 'missing'` untouched. */
