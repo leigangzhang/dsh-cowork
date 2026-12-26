@@ -226,6 +226,25 @@ function verifyWrittenCommand(db, context, result) {
     throw new Error(`write verification failed: ${text}`)
   }
 }
+/** Whether `request` is the merge request whose intent row reserved its key. */
+export function isMergeIntentRequestOwner(command, request, intentRow) {
+  return command === 'merge' && request?.taskId === intentRow.task_id
+    && request?.pr === intentRow.pr && request?.planSession === intentRow.plan_session
+}
+/**
+ * Reject a key already reserved by a live merge intent unless this call is the
+ * owning merge request finishing that intent.
+ */
+export function assertIdempotencyKeyNotReserved(db, command, request, idempotencyKey) {
+  if (idempotencyKey === null) return
+  const row = db.prepare('SELECT task_id, pr, plan_session FROM merge_intents WHERE idempotency_key = ?').get(idempotencyKey)
+  if (row === undefined || isMergeIntentRequestOwner(command, request, row)) return
+  throw new PlanWriteError(
+    'idempotency_conflict',
+    `幂等键 ${idempotencyKey} 正被任务 ${row.task_id} 的合并意向占用`,
+    { idempotencyKey, taskId: row.task_id },
+  )
+}
 /**
  * Run one idempotent write in a single immediate transaction. `request` is
  * hashed as canonical JSON; the clock is read once after `BEGIN IMMEDIATE`
@@ -240,6 +259,7 @@ export function runWriteCommand(db, options, execute) {
     const now = nowIso(clock)
     const replay = readIdempotentResult(db, idempotencyKey, command, requestHash)
     if (replay !== null) return replay
+    assertIdempotencyKeyNotReserved(db, command, request, idempotencyKey)
     if (lease !== null) requireHeldLease(db, { ...lease, now })
     const result = execute(now)
     if (lease !== null && lease.autoRenew !== false) {

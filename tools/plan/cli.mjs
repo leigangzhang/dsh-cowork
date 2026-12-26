@@ -28,7 +28,7 @@ import {
 import { boundedQuote } from './format.mjs'
 import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-gate.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge|reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -112,7 +112,7 @@ const COMMAND_PARSERS = new Map([
   ['index', parseIndexArgs],
   ['lease', parseLeaseArgs],
   ['gate', parseGateArgs],
-  ['merge', (rest) => parseMergeArgs('merge', rest)],
+  ['merge', (rest) => (rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest))],
   ['reopen', (rest) => parseMergeArgs('reopen', rest)],
   ['dispatch', (rest) => parseWorkflowArgs('dispatch', rest)],
   ['done', (rest) => parseWorkflowArgs('done', rest)],
@@ -422,6 +422,7 @@ const COMMAND_RUNNERS = new Map([
   ['lease', runLease],
   ['gate', runGateCli],
   ['merge', runMergeCli],
+  ['merge.abandon', runMergeCli],
   ['reopen', runMergeCli],
   ['dispatch', runWorkflowCli],
   ['done', runWorkflowCli],

@@ -17,6 +17,7 @@ const GATE_ALLOWED_FIELDS = Object.freeze({
 })
 const MERGE_ALLOWED_FIELDS = Object.freeze({
   merge: new Set(['taskId', 'pr', 'planSession', 'planGeneration', 'idempotencyKey']),
+  'merge.abandon': new Set(['taskId', 'reason', 'planSession', 'planGeneration', 'idempotencyKey']),
   reopen: new Set(['taskId', 'reason', 'planSession', 'planGeneration', 'idempotencyKey']),
 })
 function requireKey(key, label) {
@@ -83,6 +84,7 @@ export function parseGateArgs(rest) {
 }
 const MERGE_REQUIRED_FIELDS = Object.freeze({
   merge: [['taskId', '--task'], ['pr', '--pr'], ['planSession', '--plan-session'], ['planGeneration', '--plan-generation']],
+  'merge.abandon': [['taskId', '--task'], ['reason', '--reason'], ['planSession', '--plan-session'], ['planGeneration', '--plan-generation']],
   reopen: [['taskId', '--task'], ['reason', '--reason'], ['planSession', '--plan-session'], ['planGeneration', '--plan-generation']],
 })
 export function parseMergeArgs(command, rest) {
@@ -174,13 +176,21 @@ export async function runMergeCli(root, parsed, io) {
         snapshotFailure: loaded.failure, planSession: parsed.planSession, planGeneration: parsed.planGeneration,
         idempotencyKey: parsed.idempotencyKey,
       }
+      if (parsed.command === 'merge.abandon') {
+        return merge.abandonMerge(dbPath, { ...base, reason: parsed.reason, gh: io.gh ?? defaultGh })
+      }
       if (parsed.command === 'merge') {
         return merge.mergeTask(dbPath, { ...base, pr: parsed.pr, gh: io.gh ?? defaultGh })
       }
       return merge.reopenTask(dbPath, { ...base, reason: parsed.reason })
     },
-    (result) => (parsed.command === 'merge'
-      ? `合并任务 ${result.taskId} PR #${result.pr} merge commit ${result.mergeCommit}`
-      : `任务 ${result.taskId} 已 reopen 到 running`),
+    (result) => {
+      if (parsed.command === 'merge.abandon') {
+        return `放弃合并任务 ${result.taskId} PR #${result.intent.pr}（PR 状态 ${result.prState}）：${result.reason}`
+      }
+      return parsed.command === 'merge'
+        ? `合并任务 ${result.taskId} PR #${result.pr} merge commit ${result.mergeCommit}`
+        : `任务 ${result.taskId} 已 reopen 到 running`
+    },
   )
 }

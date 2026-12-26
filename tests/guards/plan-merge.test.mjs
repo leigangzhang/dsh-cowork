@@ -877,9 +877,10 @@ test('fault injection rolls back intent write and intent delete transactions', a
     const before = stateOf(runtimeDb(directory))
     const gh = makeGh(prView(), { mergeResult: { status: 1, stdout: '', stderr: 'network failed' } })
     const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
-    assert.match(failed.stderr, /injected intent delete/u)
+    const payload = jsonOf(failed)
+    assert.deepEqual([payload.code, gh.state.mergeCalls, payload.details.cleanupError.message.includes('injected intent delete')], ['gh_failed', 1, true])
     const after = stateOf(runtimeDb(directory))
-    assert.deepEqual([gh.state.mergeCalls, withoutIntents(after), after.mergeIntents.length], [1, before, 1])
+    assert.deepEqual([withoutIntents(after), after.mergeIntents.length], [before, 1])
   })
 })
 test('a concurrent merge caller cannot delete an active intent or open gates', async () => {
@@ -943,12 +944,12 @@ test('intent deletion revalidates the Plan lease and exact intent identity', asy
     const before = stateOf(runtimeDb(directory))
     const gh = makeGh(prView(), {
       mergeResult: { status: 1, stdout: '', stderr: 'failed' },
-      onMerge: () => { tamper(runtimeDb(directory), "UPDATE merge_intents SET started_at = '2026-12-26T06:01:00.000Z' WHERE task_id = 'T1'") },
+      onMerge: () => { tamper(runtimeDb(directory), "UPDATE merge_intents SET intent_id = 'other-intent' WHERE task_id = 'T1'") },
     })
     const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
     const after = stateOf(runtimeDb(directory))
     assert.equal(jsonOf(failed).code, 'gh_failed')
-    assert.deepEqual([gh.state.mergeCalls, after.mergeIntents.length, after.mergeIntents[0].started_at, withoutIntents(after)], [1, 1, '2026-12-26T06:01:00.000Z', before])
+    assert.deepEqual([gh.state.mergeCalls, after.mergeIntents.length, after.mergeIntents[0].intent_id, withoutIntents(after)], [1, 1, 'other-intent', before])
   })
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
@@ -971,7 +972,7 @@ test('registration falls back to the merged-PR rule when the intent is missing o
             { state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('needs_revision', T1), submittedAt: '2026-12-26T06:30:00.000Z' },
           ],
         }
-        tamper(runtimeDb(directory), "UPDATE merge_intents SET started_at = '2026-12-26T06:01:00.000Z' WHERE task_id = 'T1'")
+        tamper(runtimeDb(directory), "UPDATE merge_intents SET intent_id = 'replaced-intent' WHERE task_id = 'T1'")
       },
     })
     const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
@@ -1041,7 +1042,7 @@ test('an interleaved stale merge rerun finishes with the same result and cleans 
 })
 test('a done Task with a merge intent fails index and the done registration branch removes it', async () => {
   const marker = canonicalJson({ markerVersion: 'v2', headSha: T1, baseSha: BASE, diffSha: DIFF, verdict: 'pass', reviewer: 'R1', model: 'gpt-test' })
-  const insertIntent = (dbPath) => tamper(dbPath, `INSERT INTO merge_intents (task_id, pr, head, review_marker, review_submitted_at, plan_session, started_at) VALUES ('T1', 12, '${T1}', '${marker}', '2026-12-26T06:00:00.000Z', 'S1', '2026-12-26T06:01:00.000Z')`)
+  const insertIntent = (dbPath) => tamper(dbPath, `INSERT INTO merge_intents (task_id, intent_id, pr, head, review_marker, review_submitted_at, plan_session, started_at) VALUES ('T1', 'intent-test', 12, '${T1}', '${marker}', '2026-12-26T06:00:00.000Z', 'S1', '2026-12-26T06:01:00.000Z')`)
   await withMergeReady(async (directory, clock) => {
     const dbPath = runtimeDb(directory)
     assertStatus(await cli(directory, mergeArgs('T1', 12), clock, makeGh(prView()).gh), 0)

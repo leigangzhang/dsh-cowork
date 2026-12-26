@@ -72,6 +72,7 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease/lifecycle/fencing/snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gate/merge/reopen. |
+| [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents/abandon/idempotency. |
 | [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot/schema/checksum/board. |
 | [plan-store.test.mjs](plan-store.test.mjs) | SQLite/schema/migrations/events/backup. |
 | [plan-store-write.test.mjs](plan-store-write.test.mjs) | Write/validation/types/rollback/parity. |

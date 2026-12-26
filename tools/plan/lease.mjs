@@ -156,7 +156,7 @@ const SUBMISSION_SELECT = `SELECT task_id, seq, assignment_id, head, base, sessi
 const REVIEW_SELECT = `SELECT task_id, seq, verdict, model, reviewer_session, review_url, reviewed_at, recorded_event_seq FROM reviews`
 const GATE_SELECT = `SELECT gate_id, task_id, question, options_json, opened_by, opened_at, answer, answered_by, answered_at FROM gates`
 const MERGE_SELECT = `SELECT task_id, submission_seq, pr, head, merge_commit, merged_at, merged_event_seq FROM merges`
-const MERGE_INTENT_SELECT = `SELECT task_id, pr, head, review_marker, review_submitted_at, plan_session, started_at FROM merge_intents`
+const MERGE_INTENT_SELECT = `SELECT task_id, intent_id, pr, head, review_marker, review_submitted_at, plan_session, started_at, idempotency_key FROM merge_intents`
 const MERGE_INTENT_KEYS = new Set(['markerVersion', 'headSha', 'baseSha', 'diffSha', 'verdict', 'reviewer', 'model'])
 const MARKER_BASE_SHA = /^[0-9a-f]{40}$/iu
 const MARKER_DIFF_SHA = /^[0-9a-f]{64}$/iu
@@ -484,6 +484,7 @@ function isMergedDoneEvent(event) {
     && event.payload?.to === 'done'
 }
 function mergeIntentFormatIssues(row, issues, path) {
+  textOrIssue(issues, 'merge_intent_id_invalid', `${path}.intent_id`, row.intent_id, 'expected a non-empty intent id')
   if (!Number.isSafeInteger(row.pr) || row.pr < 1) {
     pushLeaseError(issues, 'merge_intent_pr_invalid', path, 'expected a positive integer PR number')
   }
@@ -496,6 +497,31 @@ function mergeIntentFormatIssues(row, issues, path) {
   timestampProblem(row.review_submitted_at, `${path}.review_submitted_at`, issues, 'merge_intent_submitted_at_invalid')
   textOrIssue(issues, 'merge_intent_plan_session_invalid', `${path}.plan_session`, row.plan_session, 'expected a non-empty plan session')
   timestampProblem(row.started_at, `${path}.started_at`, issues, 'merge_intent_started_at_invalid')
+  if (row.idempotency_key !== null && !isTextValue(row.idempotency_key)) {
+    pushLeaseError(issues, 'merge_intent_idempotency_key_invalid', `${path}.idempotency_key`, 'expected null or a non-empty idempotency key')
+  }
+}
+function mergeIntentUniquenessIssues(db, intents, issues) {
+  const intentIds = new Set()
+  const keys = new Set()
+  const loggedKeys = new Set(db.prepare('SELECT idempotency_key FROM command_log').all().map((row) => row.idempotency_key))
+  for (const row of intents) {
+    const path = `merge_intents:${String(row.task_id)}`
+    if (isTextValue(row.intent_id)) {
+      if (intentIds.has(row.intent_id)) {
+        pushLeaseError(issues, 'merge_intent_id_duplicate', `${path}.intent_id`, 'intent_id must be unique')
+      }
+      intentIds.add(row.intent_id)
+    }
+    if (!isTextValue(row.idempotency_key)) continue
+    if (keys.has(row.idempotency_key)) {
+      pushLeaseError(issues, 'merge_intent_idempotency_key_duplicate', `${path}.idempotency_key`, 'idempotency_key must be unique')
+    }
+    keys.add(row.idempotency_key)
+    if (loggedKeys.has(row.idempotency_key)) {
+      pushLeaseError(issues, 'merge_intent_idempotency_conflict', `${path}.idempotency_key`, 'idempotency_key already appears in command_log')
+    }
+  }
 }
 function mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, path) {
   if (!isTextValue(row.task_id)) return
@@ -568,6 +594,7 @@ function workflowTableIssues(db, issues) {
   for (const row of gates) gateRowIssues(row, issues, taskIds)
   for (const row of merges) mergeRowIssues(row, issues, events, submissionMap, mergeCutoff, mergeRefs)
   for (const row of intents) mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions)
+  mergeIntentUniquenessIssues(db, intents, issues)
   sequenceGapIssues(submissions, 'submissions', 'submission_seq_gap', issues)
   reverseReferenceIssues(events, submissionRefs, isReportedEvent, REPORTED_CODES, 'reported event', cutoff, issues)
   reverseReferenceIssues(events, reviewRefs, isRecordedReviewEvent, REVIEW_CODES, 'review.recorded event', cutoff, issues)

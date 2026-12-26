@@ -252,12 +252,14 @@ BEGIN
 END;
 CREATE TABLE merge_intents (
   task_id TEXT PRIMARY KEY,
+  intent_id TEXT NOT NULL,
   pr INTEGER NOT NULL CHECK (pr >= 1),
   head TEXT NOT NULL,
   review_marker TEXT NOT NULL,
   review_submitted_at TEXT NOT NULL,
   plan_session TEXT NOT NULL,
-  started_at TEXT NOT NULL
+  started_at TEXT NOT NULL,
+  idempotency_key TEXT
 ) STRICT;
 `
 

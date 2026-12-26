@@ -297,8 +297,8 @@ export function parseWorkflowArgs(command, rest) {
   }
 }
 export function isWriteCommand(command) {
-  return command === 'lease' || command === 'gate' || command === 'merge' || command === 'reopen'
-    || WORKFLOW_COMMANDS.has(command)
+  return command === 'lease' || command === 'gate' || command === 'merge' || command === 'merge.abandon'
+    || command === 'reopen' || WORKFLOW_COMMANDS.has(command)
 }
 export function writeJson(payload, stdout) {
   stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
@@ -322,12 +322,13 @@ function reportJsonError(command, error, fallbackCode, io) {
   const code = typeof error?.code === 'string' ? error.code : fallbackCode
   writeJson({ ok: false, command, code, message: error.message }, io.stdout)
 }
+const JSON_PREFIXED_ACTIONS = new Map([['lease', LEASE_ACTIONS], ['gate', GATE_ACTIONS], ['merge', new Set(['abandon'])]])
+const JSON_PLAIN_COMMANDS = new Set(['merge', 'reopen', ...WORKFLOW_COMMANDS])
 function writeJsonTarget(argv) {
   if (!argv.includes('--json')) return null
-  if (argv[0] === 'lease' && LEASE_ACTIONS.has(argv[1])) return `lease.${argv[1]}`
-  if (argv[0] === 'gate' && GATE_ACTIONS.has(argv[1])) return `gate.${argv[1]}`
-  if (argv[0] === 'merge' || argv[0] === 'reopen' || WORKFLOW_COMMANDS.has(argv[0])) return argv[0]
-  return null
+  const actions = JSON_PREFIXED_ACTIONS.get(argv[0])
+  if (actions?.has(argv[1])) return `${argv[0]}.${argv[1]}`
+  return JSON_PLAIN_COMMANDS.has(argv[0]) ? argv[0] : null
 }
 export function reportWriteParseError(argv, error, io) {
   const command = writeJsonTarget(argv)
@@ -399,7 +400,7 @@ const WORKFLOW_METHODS = new Map([
   ['done', 'submitDone'],
   ['review', 'recordReview'],
 ])
-const PLAN_SNAPSHOT_COMMANDS = new Set(['merge', 'reopen', 'dispatch', 'review'])
+const PLAN_SNAPSHOT_COMMANDS = new Set(['merge', 'merge.abandon', 'reopen', 'dispatch', 'review'])
 function needsSnapshot(parsed) {
   if (parsed.command === 'lease') return parsed.scopeInfo.scope === 'plan' && parsed.action !== 'release'
   if (parsed.command === 'gate') {
