@@ -17,8 +17,8 @@ import { appendEventsInTransaction } from './store.mjs'
 import { convertScopePath } from './snapshot.mjs'
 import {
   assertNoOpenGates, ensurePlanTarget, ensureTaskTarget, latestActiveAssignment, leaseInsert, leaseTakeover, leaseTtlOf,
-  PlanWriteError, readLeaseRow, requireOptionalIdempotencyKey, requireSessionText, requireWriteText,
-  runWriteCommand, takeoverExpiry, withWriteStore, writeResult,
+  PlanWriteError, readLeaseRow, requireExistingStore, requireOptionalIdempotencyKey, requireSessionText,
+  requireWriteText, runWriteCommand, takeoverExpiry, withWriteStore, writeResult,
 } from './write.mjs'
 const TASK_LEASE_PREFIX = 'task:'
 const SHA_FIELDS = ['head', 'base']
@@ -33,6 +33,12 @@ export function planLeaseOption(planSession, planGeneration) {
     leaseKey: 'plan', session: planSession, generation: planGeneration,
     ttlMinutes: defaultTtlMinutes('plan'), explicitTtl: false, code: 'plan_lease_not_held',
   }
+}
+export function requirePlanLeaseCredentials(options, dbPath) {
+  requireSessionText(options.planSession, 'options.planSession', 'plan session')
+  requireGeneration(options.planGeneration)
+  requireOptionalIdempotencyKey(options.idempotencyKey)
+  requireExistingStore(dbPath)
 }
 export function readTaskRow(db, taskId) {
   const row = db.prepare(`

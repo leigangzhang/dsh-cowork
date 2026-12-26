@@ -3,9 +3,11 @@
  *
  * A lease prevents accidental writes from another session; it does not defend
  * against a malicious process that can write the database file. `leases` and
- * `command_log`, `submissions` and `reviews` live in schema v3 and are not part of
- * the event hash chain, so `index` can only detect structural problems in them.
+ * `command_log`, `submissions` and `reviews` live in schema v3, and `gates`,
+ * `merges` and `merge_intents` in schema v4; none are part of the event hash
+ * chain, so `index` can only detect structural problems in them.
  */
+import { canonicalJson } from './snapshot.mjs'
 import { isLowerHexSha, isUtcTimestamp } from './format.mjs'
 export const PLAN_LEASE_KEY = 'plan'
 export const PLAN_TTL_MINUTES = 60
@@ -154,6 +156,31 @@ const SUBMISSION_SELECT = `SELECT task_id, seq, assignment_id, head, base, sessi
 const REVIEW_SELECT = `SELECT task_id, seq, verdict, model, reviewer_session, review_url, reviewed_at, recorded_event_seq FROM reviews`
 const GATE_SELECT = `SELECT gate_id, task_id, question, options_json, opened_by, opened_at, answer, answered_by, answered_at FROM gates`
 const MERGE_SELECT = `SELECT task_id, submission_seq, pr, head, merge_commit, merged_at, merged_event_seq FROM merges`
+const MERGE_INTENT_SELECT = `SELECT task_id, pr, head, review_marker, review_submitted_at, plan_session, started_at FROM merge_intents`
+const MERGE_INTENT_KEYS = new Set(['markerVersion', 'headSha', 'baseSha', 'diffSha', 'verdict', 'reviewer', 'model'])
+const MARKER_BASE_SHA = /^[0-9a-f]{40}$/iu
+const MARKER_DIFF_SHA = /^[0-9a-f]{64}$/iu
+function markerObject(text) {
+  let parsed
+  try { parsed = JSON.parse(text) } catch { return null }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  if (Object.keys(parsed).some((key) => !MERGE_INTENT_KEYS.has(key))) return null
+  return parsed
+}
+function markerShapeValid(parsed) {
+  if (!isTextValue(parsed.reviewer) || !isTextValue(parsed.model)) return false
+  if (parsed.markerVersion === 'v1') return !('baseSha' in parsed) && !('diffSha' in parsed)
+  if (parsed.markerVersion !== 'v2') return false
+  return MARKER_BASE_SHA.test(parsed.baseSha ?? '') && MARKER_DIFF_SHA.test(parsed.diffSha ?? '')
+}
+/** Parse a normalized, verified passing review marker stored on a merge intent. */
+export function storedReviewMarker(text, head) {
+  if (typeof text !== 'string') return null
+  const parsed = markerObject(text)
+  if (parsed === null || !markerShapeValid(parsed)) return null
+  if (parsed.headSha !== head || parsed.verdict !== 'pass') return null
+  return canonicalJson(parsed) === text ? parsed : null
+}
 function isTextValue(value) {
   return isNonEmptyString(value) && !value.includes('\u0000')
 }
@@ -261,7 +288,17 @@ function reviewEventIssues(row, issues, events, cutoff, path) {
   if (!matches) pushLeaseError(issues, 'review_event_mismatch', path, 'expected a matching review.recorded event')
   return true
 }
-function reviewRowIssues(row, issues, events, submissionKeys, cutoff, refs) {
+function reviewOrderIssues(row, submission, next, issues, path) {
+  if (!Number.isSafeInteger(row.recorded_event_seq) || !Number.isSafeInteger(submission.reported_event_seq)) return
+  if (row.recorded_event_seq <= submission.reported_event_seq) {
+    pushLeaseError(issues, 'review_event_before_submission', `${path}.recorded_event_seq`, 'review event must be after the submission reported event')
+  }
+  if (next !== undefined && Number.isSafeInteger(next.reported_event_seq)
+    && row.recorded_event_seq >= next.reported_event_seq) {
+    pushLeaseError(issues, 'review_event_after_next_submission', `${path}.recorded_event_seq`, 'review event must be before the next submission reported event')
+  }
+}
+function reviewRowIssues(row, issues, events, submissionMap, cutoff, refs) {
   const path = `reviews:${String(row.task_id)}#${String(row.seq)}`
   textOrIssue(issues, 'review_task_invalid', path, row.task_id, 'expected a non-empty task id')
   seqOrIssue(issues, 'review_seq_invalid', path, row.seq)
@@ -272,8 +309,13 @@ function reviewRowIssues(row, issues, events, submissionKeys, cutoff, refs) {
     pushLeaseError(issues, 'review_url_invalid', `${path}.review_url`, 'expected an https URL or null')
   }
   timestampProblem(row.reviewed_at, `${path}.reviewed_at`, issues, 'review_timestamp_invalid')
-  if (!submissionKeys.has(`${String(row.task_id)}\u0000${String(row.seq)}`)) {
+  const key = `${String(row.task_id)}\u0000${String(row.seq)}`
+  const submission = submissionMap.get(key)
+  if (submission === undefined) {
     pushLeaseError(issues, 'review_submission_missing', path, 'no matching submission row')
+  } else {
+    const next = submissionMap.get(`${String(row.task_id)}\u0000${String(row.seq + 1)}`)
+    reviewOrderIssues(row, submission, next, issues, path)
   }
   if (reviewEventIssues(row, issues, events, cutoff, path)) {
     refs.set(row.recorded_event_seq, (refs.get(row.recorded_event_seq) ?? 0) + 1)
@@ -409,7 +451,13 @@ function mergeEventIssues(row, issues, events, cutoff, path) {
     pushLeaseError(issues, 'merge_event_missing', path, `event ${String(row.merged_event_seq)} is missing`)
     return true
   }
-  if (!mergeEventMatches(event, row)) pushLeaseError(issues, 'merge_event_mismatch', path, 'expected a merge_ready to done event for this task')
+  if (!mergeEventMatches(event, row)) {
+    pushLeaseError(issues, 'merge_event_mismatch', path, 'expected a merge_ready to done event for this task')
+    return true
+  }
+  if (event.payload?.note !== row.merge_commit) {
+    pushLeaseError(issues, 'merge_commit_event_mismatch', `${path}.merge_commit`, 'merge_commit differs from the merge event note')
+  }
   return true
 }
 function mergeRowIssues(row, issues, events, submissions, cutoff, refs) {
@@ -435,29 +483,56 @@ function isMergedDoneEvent(event) {
     && event.payload?.from === 'merge_ready'
     && event.payload?.to === 'done'
 }
+function mergeIntentFormatIssues(row, issues, path) {
+  if (!Number.isSafeInteger(row.pr) || row.pr < 1) {
+    pushLeaseError(issues, 'merge_intent_pr_invalid', path, 'expected a positive integer PR number')
+  }
+  if (!isLowerHexSha(row.head)) {
+    pushLeaseError(issues, 'merge_intent_head_invalid', `${path}.head`, 'expected 40 lowercase hex characters')
+  }
+  if (storedReviewMarker(row.review_marker, row.head) === null) {
+    pushLeaseError(issues, 'merge_intent_marker_invalid', `${path}.review_marker`, 'expected a normalized passing review marker for the intent head')
+  }
+  timestampProblem(row.review_submitted_at, `${path}.review_submitted_at`, issues, 'merge_intent_submitted_at_invalid')
+  textOrIssue(issues, 'merge_intent_plan_session_invalid', `${path}.plan_session`, row.plan_session, 'expected a non-empty plan session')
+  timestampProblem(row.started_at, `${path}.started_at`, issues, 'merge_intent_started_at_invalid')
+}
+function mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, path) {
+  if (!isTextValue(row.task_id)) return
+  if (!taskIds.has(row.task_id)) {
+    pushLeaseError(issues, 'merge_intent_task_missing', path, `task_state has no row for ${row.task_id}`)
+    return
+  }
+  if (taskStatuses.get(row.task_id) !== 'merge_ready') {
+    pushLeaseError(issues, 'merge_intent_task_status_invalid', path, `task_state status is ${String(taskStatuses.get(row.task_id))}, expected merge_ready`)
+  }
+  const latest = latestSubmissions.get(row.task_id)
+  if (latest === undefined) {
+    pushLeaseError(issues, 'merge_intent_submission_missing', path, 'task has no submission row')
+  } else if (String(latest.head) !== String(row.head)) {
+    pushLeaseError(issues, 'merge_intent_head_mismatch', `${path}.head`, 'head differs from the latest submission')
+  }
+}
+function mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions) {
+  const path = `merge_intents:${String(row.task_id)}`
+  textOrIssue(issues, 'merge_intent_task_invalid', path, row.task_id, 'expected a non-empty task id')
+  mergeIntentFormatIssues(row, issues, path)
+  mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, path)
+  issues.push({
+    severity: 'warning', code: 'merge_in_progress', path,
+    message: `task ${String(row.task_id)} has a pending merge intent; rerun merge to finish`,
+  })
+}
 const MERGE_CODES = Object.freeze({ missing: 'merge_missing', duplicate: 'merge_duplicate' })
-function workflowTableIssues(db, issues) {
-  const events = readEventRecords(db)
-  const cutoff = rowsAfterSeq(db, issues, events, WORKFLOW_ROWS_AFTER_SEQ_KEY, WORKFLOW_BOUNDARY_CODES)
-  const mergeCutoff = rowsAfterSeq(db, issues, events, MERGE_BOUNDARY_KEY, MERGE_BOUNDARY_CODES)
-  const taskIds = new Set(db.prepare('SELECT task_id FROM task_state').all().map((row) => row.task_id))
-  const assignments = new Map(
-    db.prepare('SELECT assignment_id, task_id, session_id FROM assignment_state').all()
-      .map((row) => [row.assignment_id, row]),
-  )
-  const submissions = db.prepare(`${SUBMISSION_SELECT} ORDER BY task_id, seq`).all()
-  const reviews = db.prepare(`${REVIEW_SELECT} ORDER BY task_id, seq`).all()
-  const gates = db.prepare(`${GATE_SELECT} ORDER BY gate_id`).all()
-  const merges = db.prepare(`${MERGE_SELECT} ORDER BY task_id`).all()
-  const submissionRefs = new Map()
-  const reviewRefs = new Map()
-  const mergeRefs = new Map()
-  for (const row of submissions) submissionRowIssues(row, issues, events, assignments, cutoff, submissionRefs)
-  const submissionKeys = new Set(submissions.map((row) => `${String(row.task_id)}\u0000${String(row.seq)}`))
-  const submissionMap = new Map(submissions.map((row) => [`${String(row.task_id)}\u0000${String(row.seq)}`, row]))
+function latestSubmissionsOf(submissions) {
+  const latestSubmissions = new Map()
+  for (const row of submissions) latestSubmissions.set(row.task_id, row)
+  return latestSubmissions
+}
+function checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewRefs) {
   const reviewTargets = new Map()
   for (const row of reviews) {
-    reviewRowIssues(row, issues, events, submissionKeys, cutoff, reviewRefs)
+    reviewRowIssues(row, issues, events, submissionMap, cutoff, reviewRefs)
     const key = `${String(row.task_id)}\u0000${String(row.seq)}`
     reviewTargets.set(key, (reviewTargets.get(key) ?? 0) + 1)
   }
@@ -466,8 +541,33 @@ function workflowTableIssues(db, issues) {
     const [taskId, seq] = key.split('\u0000')
     pushLeaseError(issues, 'review_duplicate_submission', `reviews:${taskId}#${seq}`, `submission has ${count} review rows`)
   }
+}
+function workflowTableIssues(db, issues) {
+  const events = readEventRecords(db)
+  const cutoff = rowsAfterSeq(db, issues, events, WORKFLOW_ROWS_AFTER_SEQ_KEY, WORKFLOW_BOUNDARY_CODES)
+  const mergeCutoff = rowsAfterSeq(db, issues, events, MERGE_BOUNDARY_KEY, MERGE_BOUNDARY_CODES)
+  const taskRows = db.prepare('SELECT task_id, status FROM task_state').all()
+  const taskIds = new Set(taskRows.map((row) => row.task_id))
+  const taskStatuses = new Map(taskRows.map((row) => [row.task_id, row.status]))
+  const assignments = new Map(
+    db.prepare('SELECT assignment_id, task_id, session_id FROM assignment_state').all()
+      .map((row) => [row.assignment_id, row]),
+  )
+  const submissions = db.prepare(`${SUBMISSION_SELECT} ORDER BY task_id, seq`).all()
+  const reviews = db.prepare(`${REVIEW_SELECT} ORDER BY task_id, seq`).all()
+  const gates = db.prepare(`${GATE_SELECT} ORDER BY gate_id`).all()
+  const merges = db.prepare(`${MERGE_SELECT} ORDER BY task_id`).all()
+  const intents = db.prepare(`${MERGE_INTENT_SELECT} ORDER BY task_id`).all()
+  const submissionRefs = new Map()
+  const reviewRefs = new Map()
+  const mergeRefs = new Map()
+  for (const row of submissions) submissionRowIssues(row, issues, events, assignments, cutoff, submissionRefs)
+  const submissionMap = new Map(submissions.map((row) => [`${String(row.task_id)}\u0000${String(row.seq)}`, row]))
+  const latestSubmissions = latestSubmissionsOf(submissions)
+  checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewRefs)
   for (const row of gates) gateRowIssues(row, issues, taskIds)
   for (const row of merges) mergeRowIssues(row, issues, events, submissionMap, mergeCutoff, mergeRefs)
+  for (const row of intents) mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions)
   sequenceGapIssues(submissions, 'submissions', 'submission_seq_gap', issues)
   reverseReferenceIssues(events, submissionRefs, isReportedEvent, REPORTED_CODES, 'reported event', cutoff, issues)
   reverseReferenceIssues(events, reviewRefs, isRecordedReviewEvent, REVIEW_CODES, 'review.recorded event', cutoff, issues)

@@ -20,6 +20,12 @@
  *
  * Caller authority for `recordSnapshot` (who may set the authoritative plan key
  * and snapshot checksum) belongs to the PT2 lease contract, not this module.
+ *
+ * Index splits the finish check deliberately: task-branch hooks (PT4/PT6) write
+ * finish into the snapshot and plan-check (PT3) enforces it in CI. The
+ * coordinator's local snapshot only gains finish after the merge result is
+ * pulled, so a done Task with a merges row and no finish is a warning, while a
+ * done Task without a merges row stays an error.
  */
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
@@ -244,6 +250,15 @@ CREATE TRIGGER merges_no_delete BEFORE DELETE ON merges
 BEGIN
   SELECT RAISE(ABORT, 'merges cannot be deleted');
 END;
+CREATE TABLE merge_intents (
+  task_id TEXT PRIMARY KEY,
+  pr INTEGER NOT NULL CHECK (pr >= 1),
+  head TEXT NOT NULL,
+  review_marker TEXT NOT NULL,
+  review_submitted_at TEXT NOT NULL,
+  plan_session TEXT NOT NULL,
+  started_at TEXT NOT NULL
+) STRICT;
 `
 
 class StoreError extends Error {
@@ -1340,10 +1355,16 @@ function finishBeforeDone(status, finish) {
   return finish !== null && status !== 'done'
 }
 
-function finishIssues(task, status) {
+function finishIssues(task, status, merged) {
   const finish = task.finish ?? null
   const path = `$.tasks[${task.key}]`
   if (doneWithoutFinish(status, finish)) {
+    if (merged) {
+      return [issueData(
+        'warning', 'finish_not_in_snapshot', path,
+        'task is done and has a merge record, but the local snapshot has no finish yet; pull the merge result into the snapshot',
+      )]
+    }
     return [issueData('error', 'done_without_finish', path, 'task is done in task_state but snapshot has no finish')]
   }
   if (cancelledWithFinish(status, finish)) {
@@ -1355,11 +1376,15 @@ function finishIssues(task, status) {
   return []
 }
 
-function checkFinish(snapshot, projection, issues) {
+function mergedTaskIds(db) {
+  return new Set(db.prepare('SELECT task_id FROM merges').all().map((row) => row.task_id))
+}
+
+function checkFinish(snapshot, projection, issues, merged) {
   const tasks = [...snapshot.tasks].sort((left, right) => compareCodePoints(left.key, right.key))
   for (const task of tasks) {
     const state = projection.tasks.get(task.key)
-    if (state !== undefined) issues.push(...finishIssues(task, state.status))
+    if (state !== undefined) issues.push(...finishIssues(task, state.status, merged.has(task.key)))
   }
 }
 
@@ -1410,7 +1435,7 @@ function verifyProjectionState(snapshot, db, log, issues) {
   compareState(db, projection, issues)
   checkMeta(db, snapshot, issues)
   checkTaskSet(db, snapshot, issues)
-  checkFinish(snapshot, projection, issues)
+  checkFinish(snapshot, projection, issues, mergedTaskIds(db))
 }
 
 function outcomeFromIssues(issues) {

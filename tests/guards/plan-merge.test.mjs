@@ -1,7 +1,7 @@
 import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -79,9 +79,11 @@ function stateOf(dbPath) {
       submissions: q('SELECT * FROM submissions ORDER BY task_id, seq'), reviews: q('SELECT * FROM reviews ORDER BY task_id, seq'),
       gates: tables.has('gates') ? q('SELECT * FROM gates ORDER BY gate_id') : [],
       merges: tables.has('merges') ? q('SELECT * FROM merges ORDER BY task_id') : [],
+      mergeIntents: tables.has('merge_intents') ? q('SELECT * FROM merge_intents ORDER BY task_id') : [],
     }
   })
 }
+function withoutIntents(state) { return { ...state, mergeIntents: [] } }
 function tamper(dbPath, sql) {
   const raw = new Database(dbPath)
   try { raw.exec(sql) } finally { raw.close() }
@@ -90,8 +92,18 @@ async function indexOk(directory, clock, gh) {
   const result = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock, gh), 0)
   assert.deepEqual(JSON.parse(result.stdout), { ok: true, key: 'PT', issues: [] })
 }
+async function indexWarning(directory, clock, gh, code) {
+  const payload = jsonOf(assertStatus(await cli(directory, ['index', 'PT', '--json'], clock, gh), 0))
+  assert.equal(payload.ok, true)
+  assert.deepEqual(payload.issues.map((issue) => [issue.severity, issue.code]), [['warning', code]])
+  return payload
+}
 async function acquirePlan(directory, clock, session = 'S1', generation = null) {
   const args = ['lease', 'acquire', 'PT', '--scope', 'plan', '--session', session, '--json']
+  return assertStatus(await cli(directory, args, clock), 0)
+}
+async function refreshSnapshot(directory, clock, session = 'S1', generation = 1) {
+  const args = ['lease', 'renew', 'PT', '--scope', 'plan', '--session', session, '--generation', String(generation), '--json']
   return assertStatus(await cli(directory, args, clock), 0)
 }
 const dispatchArgs = (taskId, session, extra = []) => ['dispatch', 'PT', '--task', taskId, '--session', session, '--plan-session', 'S1', '--plan-generation', '1', ...extra, '--json']
@@ -158,6 +170,25 @@ async function assertMergeRejected(directory, clock, gh, code, args = mergeArgs(
   assert.equal(gh.state.mergeCalls, 0)
   return rejected
 }
+async function withMergeReady(run) {
+  return await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    await prepareMergeReady(directory, clock)
+    return await run(directory, clock)
+  })
+}
+async function leaveIntent(directory, clock) {
+  await prepareMergeReady(directory, clock)
+  const base = makeGh(prView(), { mergeResult: { status: 1, stdout: '', stderr: 'network failed' } })
+  let views = 0
+  const gh = (args) => {
+    if (args[1] === 'view' && (views += 1) === 2) return { status: null, stdout: '', stderr: '', error: { code: 'ETIMEDOUT' } }
+    return base.gh(args)
+  }
+  const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh), 2)
+  assert.equal(jsonOf(failed).code, 'gh_failed')
+  return stateOf(runtimeDb(directory))
+}
 test('lease, dispatch, done, pass, merge, downstream ready, and downstream dispatch keep index clean', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
@@ -171,7 +202,6 @@ test('lease, dispatch, done, pass, merge, downstream ready, and downstream dispa
     assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, T1, BASE), clock), 0)
     assertStatus(await cli(directory, reviewArgs('T1', T1, BASE, 'pass', 'R1'), clock), 0)
     await indexOk(directory, clock)
-    finishTask(directory, tasks, 'T1', T1, clock.now())
     const { gh, calls } = makeGh(prView())
     const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh), 0)
     const mergedJson = jsonOf(merged)
@@ -192,6 +222,9 @@ test('lease, dispatch, done, pass, merge, downstream ready, and downstream dispa
     assert.equal(JSON.parse(doneEvent.payload).cause, 'merged')
     assert.equal(JSON.parse(doneEvent.payload).note, MERGE_COMMIT)
     assert.equal(state.merges[0].merged_event_seq, doneEvent.seq)
+    await indexWarning(directory, clock, undefined, 'finish_not_in_snapshot')
+    finishTask(directory, tasks, 'T1', T1, clock.now())
+    await refreshSnapshot(directory, clock)
     await indexOk(directory, clock)
     assertStatus(await cli(directory, dispatchArgs('T2', 'W2'), clock), 0)
     await indexOk(directory, clock)
@@ -233,12 +266,13 @@ test('reopen returns in_review and merge_ready tasks to running and allows new h
     assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, T3, BASE), clock), 0)
     assertStatus(await cli(directory, reviewArgs('T1', T3, BASE, 'pass', 'R1'), clock), 0)
     await indexOk(directory, clock)
-    finishTask(directory, tasks, 'T1', T3, clock.now())
     const { gh } = makeGh(prView({
       headRefOid: T3,
       reviews: [{ state: 'COMMENTED', commit: { oid: T3 }, body: markerBody('pass', T3), submittedAt: '2026-12-26T06:00:00.000Z' }],
     }))
     assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh), 0)
+    finishTask(directory, tasks, 'T1', T3, clock.now())
+    await refreshSnapshot(directory, clock)
     await indexOk(directory, clock)
     const afterDone = stateOf(runtimeDb(directory))
     assertRejected(await cli(directory, reopenArgs('T1', 'too late'), clock), 'invalid_transition')
@@ -305,7 +339,7 @@ test('Plan-scope gate, merge, and reopen commands return snapshot failures befor
     const clock = fixedClock(T0)
     await prepareMergeReady(directory, clock)
     const dbPath = runtimeDb(directory)
-    tamper(dbPath, "DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates; DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges; DELETE FROM meta WHERE key = 'merge_rows_after_seq'; PRAGMA user_version = 3;")
+    tamper(dbPath, "DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates; DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges; DROP TABLE merge_intents; DELETE FROM meta WHERE key = 'merge_rows_after_seq'; PRAGMA user_version = 3;")
     rmSync(join(directory, '.plan', 'PT.lock.json'))
     const beforeBytes = readFileSync(dbPath), gh = makeGh(prView())
     for (const args of [gateOpenArgs({ plan: { session: 'S1', generation: 1 } }), gateAnswerArgs('G1', 'yes'), mergeArgs('T1', 12), reopenArgs('T1', 'x')]) {
@@ -417,20 +451,22 @@ test('merge recovery registers after registration failure, accepts an actually m
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     const { tasks } = await prepareMergeReady(directory, clock)
-    finishTask(directory, tasks, 'T1', T1, clock.now())
     const { gh, state } = makeGh(prView())
     tamper(runtimeDb(directory), "CREATE TRIGGER fail_merge BEFORE INSERT ON merges BEGIN SELECT RAISE(ABORT, 'injected merge failure'); END")
     const before = stateOf(runtimeDb(directory))
     const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh), 2)
     assert.match(failed.stderr, /injected merge failure/u)
-    assert.deepEqual(stateOf(runtimeDb(directory)), before)
+    const failedState = stateOf(runtimeDb(directory))
+    assert.deepEqual(withoutIntents(failedState), before)
+    assert.equal(failedState.mergeIntents.length, 1)
+    assert.equal(failedState.mergeIntents[0].task_id, 'T1')
     assert.equal(state.mergeCalls, 1)
     tamper(runtimeDb(directory), 'DROP TRIGGER fail_merge')
     const first = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh), 0)
     assert.equal(state.mergeCalls, 1)
     const after = stateOf(runtimeDb(directory))
     assert.equal(after.tasks[0].status, 'done')
-    await indexOk(directory, clock)
+    assert.equal(after.mergeIntents.length, 0)
     const replay = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh), 0)
     assert.deepEqual(jsonOf(replay), jsonOf(first))
     assert.deepEqual(stateOf(runtimeDb(directory)), after)
@@ -438,11 +474,13 @@ test('merge recovery registers after registration failure, accepts an actually m
     const mismatch = assertRejected(await cli(directory, mergeArgs('T1', 13), clock, gh), 'merge_state_mismatch')
     assert.ok(mismatch)
     assert.deepEqual(stateOf(runtimeDb(directory)), after)
+    finishTask(directory, tasks, 'T1', T1, clock.now())
+    await refreshSnapshot(directory, clock)
+    await indexOk(directory, clock)
   })
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     const { tasks } = await prepareMergeReady(directory, clock)
-    finishTask(directory, tasks, 'T1', T1, clock.now())
     const gh = makeGh(prView(), {
       mergeResult: { status: 1, stdout: '', stderr: 'network failed' },
       onMerge: (state) => { state.pr = { ...state.pr, state: 'MERGED', mergedAt: '2026-12-26T06:00:00.000Z', mergeCommit: { oid: MERGE_COMMIT } } },
@@ -450,13 +488,14 @@ test('merge recovery registers after registration failure, accepts an actually m
     const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
     assert.equal(jsonOf(merged).status, 'done')
     assert.equal(gh.state.mergeCalls, 1)
+    finishTask(directory, tasks, 'T1', T1, clock.now())
+    await refreshSnapshot(directory, clock)
     await indexOk(directory, clock)
   })
   for (const mergeResult of [{ status: 1, stdout: '', stderr: 'network failed' }, { status: null, stdout: '', stderr: '', error: { code: 'ETIMEDOUT' } }]) {
     await withTempDir(async (directory) => {
       const clock = fixedClock(T0)
-      const { tasks } = await prepareMergeReady(directory, clock)
-      finishTask(directory, tasks, 'T1', T1, clock.now())
+      await prepareMergeReady(directory, clock)
       const gh = makeGh(prView(), { mergeResult })
       const before = stateOf(runtimeDb(directory))
       const failed = await cli(directory, mergeArgs('T1', 12), clock, gh.gh)
@@ -481,18 +520,21 @@ test('Plan lease expiry during merge rejects registration and a reacquired lease
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     const { tasks } = await prepareMergeReady(directory, clock)
-    finishTask(directory, tasks, 'T1', T1, clock.now())
     const gh = makeGh(prView(), { onMerge: () => clock.advance(61) })
     const before = stateOf(runtimeDb(directory))
     const rejected = assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 'plan_lease_not_held')
     assert.ok(rejected)
-    assert.deepEqual(stateOf(runtimeDb(directory)), before)
+    const failedState = stateOf(runtimeDb(directory))
+    assert.deepEqual(withoutIntents(failedState), before)
+    assert.equal(failedState.mergeIntents.length, 1)
     assert.equal(gh.state.mergeCalls, 1)
     const reacquired = assertStatus(await cli(directory, ['lease', 'acquire', 'PT', '--scope', 'plan', '--session', 'S2', '--json'], clock), 0)
     assert.equal(jsonOf(reacquired).lease.generation, 2)
     const merged = assertStatus(await cli(directory, mergeArgs('T1', 12, 'S2', 2), clock, gh.gh), 0)
     assert.equal(jsonOf(merged).status, 'done')
     assert.equal(gh.state.mergeCalls, 1)
+    finishTask(directory, tasks, 'T1', T1, clock.now())
+    await refreshSnapshot(directory, clock, 'S2', 2)
     await indexOk(directory, clock)
   })
 })
@@ -532,6 +574,7 @@ test('index rejects malformed merge rows and merge boundary metadata for every m
     ['merge_head_mismatch', `DROP TRIGGER merges_no_update; UPDATE merges SET head = '${T2}';`],
     ['merge_pr_invalid', 'PRAGMA ignore_check_constraints = ON; DROP TRIGGER merges_no_update; UPDATE merges SET pr = 0;'],
     ['merge_commit_invalid', "DROP TRIGGER merges_no_update; UPDATE merges SET merge_commit = 'bad';"],
+    ['merge_commit_event_mismatch', `DROP TRIGGER merges_no_update; UPDATE merges SET merge_commit = '${T2}' WHERE task_id = 'T1';`],
     ['merge_timestamp_invalid', "DROP TRIGGER merges_no_update; UPDATE merges SET merged_at = 'bad';"],
     ['merge_event_missing', 'DROP TRIGGER merges_no_update; UPDATE merges SET merged_event_seq = 9999;'],
     ['merge_event_seq_invalid', 'DROP TRIGGER merges_no_update; UPDATE merges SET merged_event_seq = 9007199254740992;'],
@@ -544,8 +587,7 @@ test('index rejects malformed merge rows and merge boundary metadata for every m
   for (const [code, sql] of cases) {
     await withTempDir(async (directory) => {
       const clock = fixedClock(T0)
-      const { tasks } = await prepareMergeReady(directory, clock)
-      finishTask(directory, tasks, 'T1', T1, clock.now())
+      await prepareMergeReady(directory, clock)
       const gh = makeGh(prView())
       assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
       let actualSql = sql
@@ -572,6 +614,7 @@ test('a v3 database upgrades to v4 with unchanged data and historical done event
     tamper(dbPath, `
       DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates;
       DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges;
+      DROP TABLE merge_intents;
       DELETE FROM meta WHERE key = 'merge_rows_after_seq';
       PRAGMA user_version = 3;
     `)
@@ -582,6 +625,7 @@ test('a v3 database upgrades to v4 with unchanged data and historical done event
       assert.equal(upgraded.pragma('user_version', { simple: true }), 4)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM gates').get().count, 0)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM merges').get().count, 0)
+      assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM merge_intents').get().count, 0)
     } finally { upgraded.close() }
     const after = stateOf(dbPath)
     assert.equal(after.version, 4)
@@ -591,13 +635,15 @@ test('a v3 database upgrades to v4 with unchanged data and historical done event
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     const { tasks } = await prepareMergeReady(directory, clock)
-    finishTask(directory, tasks, 'T1', T1, clock.now())
     const dbPath = runtimeDb(directory)
     assertStatus(await cli(directory, mergeArgs('T1', 12), clock, makeGh(prView()).gh), 0)
+    finishTask(directory, tasks, 'T1', T1, clock.now())
+    await refreshSnapshot(directory, clock)
     const doneSeq = stateOf(dbPath).events.at(-1).seq
     tamper(dbPath, `
       DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates;
       DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges;
+      DROP TABLE merge_intents;
       DELETE FROM meta WHERE key = 'merge_rows_after_seq';
       PRAGMA user_version = 3;
     `)
@@ -627,13 +673,14 @@ test('a mid-write failure rolls back gate, merge, and reopen commands', async ()
   })
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
-    const { tasks } = await prepareMergeReady(directory, clock)
-    finishTask(directory, tasks, 'T1', T1, clock.now())
+    await prepareMergeReady(directory, clock)
     tamper(runtimeDb(directory), "CREATE TRIGGER fail_log BEFORE INSERT ON command_log BEGIN SELECT RAISE(ABORT, 'injected log failure'); END")
     const before = stateOf(runtimeDb(directory))
     const failed = assertStatus(await cli(directory, mergeArgs('T1', 12, 'S1', 1, ['--key', 'km']), clock, makeGh(prView()).gh), 2)
     assert.match(failed.stderr, /injected log failure/u)
-    assert.deepEqual(stateOf(runtimeDb(directory)), before)
+    const failedState = stateOf(runtimeDb(directory))
+    assert.deepEqual(withoutIntents(failedState), before)
+    assert.equal(failedState.mergeIntents.length, 1)
   })
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
@@ -646,5 +693,190 @@ test('a mid-write failure rolls back gate, merge, and reopen commands', async ()
     const failed = assertStatus(await cli(directory, reopenArgs('T1', 'conflict', ['--key', 'kr']), clock), 2)
     assert.match(failed.stderr, /injected log failure/u)
     assert.deepEqual(stateOf(runtimeDb(directory)), before)
+  })
+})
+test('merge records an intent before merging, blocks gates and reopen during the merge, and consumes stored review evidence', async () => {
+  const { openGate } = await import('../../tools/plan/gate.mjs')
+  const { reopenTask } = await import('../../tools/plan/merge.mjs')
+  await withMergeReady(async (directory, clock) => {
+    const before = stateOf(runtimeDb(directory))
+    const base = makeGh(prView())
+    let opened = null
+    const gh = (args) => {
+      if (args[1] === 'view' && opened === null) opened = openGate(runtimeDb(directory), { planKey: 'PT', taskId: 'T1', question: 'Open during view?', options: ['yes', 'no'], session: 'W1', generation: 1, clock: clock.clock })
+      return base.gh(args)
+    }
+    const rejected = assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh), 'gate_open')
+    assert.deepEqual([opened.gateId, jsonOf(rejected).details.gateIds, base.state.mergeCalls], ['G1', ['G1'], 0])
+    const after = stateOf(runtimeDb(directory))
+    assert.deepEqual([after.gates.length, after.mergeIntents.length], [1, 0])
+    assert.deepEqual({ ...after, gates: [] }, before)
+  })
+  await withMergeReady(async (directory, clock) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    const attempts = []
+    const attempt = (label, run) => { try { run(); attempts.push([label, 'opened']) } catch (error) { attempts.push([label, error.code]) } }
+    const gh = makeGh(prView(), {
+      onMerge: () => {
+        const dbPath = runtimeDb(directory)
+        attempt('taskGate', () => openGate(dbPath, { planKey: 'PT', taskId: 'T1', question: 'Q', options: ['a', 'b'], session: 'W1', generation: 1, clock: clock.clock }))
+        attempt('planGate', () => openGate(dbPath, { planKey: 'PT', question: 'Q', options: ['a', 'b'], planSession: 'S1', planGeneration: 1, clock: clock.clock, snapshot, snapshotFailure: null }))
+        attempt('reopen', () => reopenTask(dbPath, { planKey: 'PT', taskId: 'T1', reason: 'try', planSession: 'S1', planGeneration: 1, clock: clock.clock, snapshot, snapshotFailure: null }))
+      },
+    })
+    const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
+    assert.deepEqual(attempts, [['taskGate', 'merge_in_progress'], ['planGate', 'merge_in_progress'], ['reopen', 'merge_in_progress']])
+    assert.deepEqual([jsonOf(merged).status, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 0])
+  })
+  await withMergeReady(async (directory, clock) => {
+    const gh = makeGh(prView(), {
+      onMerge: (state) => { state.pr = { ...state.pr, reviews: [{ state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('needs_revision', T1), submittedAt: '2026-12-26T09:00:00.000Z' }] } },
+    })
+    const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
+    assert.deepEqual([jsonOf(merged).status, gh.state.mergeCalls, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 1, 0])
+  })
+})
+test('a merge intent left after a crash reruns when the PR is open and is removed when checks fail', async () => {
+  await withMergeReady(async (directory, clock) => {
+    const base = makeGh(prView(), { mergeResult: { status: 1, stdout: '', stderr: 'network failed' } })
+    let views = 0
+    const flaky = (args) => {
+      if (args[1] === 'view' && (views += 1) === 2) return { status: null, stdout: '', stderr: '', error: { code: 'ETIMEDOUT' } }
+      return base.gh(args)
+    }
+    const before = stateOf(runtimeDb(directory)); const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, flaky), 2)
+    assert.deepEqual([jsonOf(failed).code, base.state.mergeCalls], ['gh_failed', 1])
+    const failedState = stateOf(runtimeDb(directory))
+    assert.deepEqual([withoutIntents(failedState), failedState.mergeIntents.length], [before, 1])
+    const working = makeGh(prView())
+    const rerun = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, working.gh), 0)
+    assert.deepEqual([jsonOf(rerun).status, working.state.mergeCalls, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 1, 0])
+  })
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0); const beforeIntent = await leaveIntent(directory, clock)
+    assert.equal(beforeIntent.mergeIntents.length, 1)
+    const gh = makeGh(prView({ reviews: [{ state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('needs_revision', T1), submittedAt: '2026-12-26T09:00:00.000Z' }] }))
+    assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 'pr_review_not_pass')
+    assert.deepEqual([gh.state.mergeCalls, stateOf(runtimeDb(directory))], [0, { ...beforeIntent, mergeIntents: [] }])
+  })
+})
+test('manual merge registration uses the latest review submitted no later than mergedAt', async () => {
+  await withMergeReady(async (directory, clock) => {
+    const gh = makeGh(prView({ state: 'MERGED', mergedAt: '2026-12-26T07:00:00.000Z', mergeCommit: { oid: MERGE_COMMIT }, reviews: [{ state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('pass', T1), submittedAt: '2026-12-26T06:00:00.000Z' }, { state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('needs_revision', T1), submittedAt: '2026-12-26T07:30:00.000Z' }] }))
+    const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
+    assert.deepEqual([jsonOf(merged).status, gh.state.mergeCalls, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 0, 0])
+    await indexWarning(directory, clock, undefined, 'finish_not_in_snapshot')
+  })
+  await withMergeReady(async (directory, clock) => {
+    const gh = makeGh(prView({ state: 'MERGED', mergedAt: '2026-12-26T05:00:00.000Z', mergeCommit: { oid: MERGE_COMMIT }, reviews: [{ state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('pass', T1), submittedAt: '2026-12-26T06:00:00.000Z' }] }))
+    await assertMergeRejected(directory, clock, gh, 'pr_review_missing')
+  })
+})
+test('an already registered merge with a new key records idempotency and replays or conflicts like the first key', async () => {
+  await withMergeReady(async (directory, clock) => {
+    const gh = makeGh(prView())
+    const first = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0); assert.equal(gh.state.mergeCalls, 1)
+    const firstState = stateOf(runtimeDb(directory))
+    const keyed = assertStatus(await cli(directory, mergeArgs('T1', 12, 'S1', 1, ['--key', 'fresh']), clock, gh.gh), 0)
+    assert.deepEqual(jsonOf(keyed), jsonOf(first))
+    const keyedState = stateOf(runtimeDb(directory))
+    assert.deepEqual({ ...keyedState, commandLog: [] }, { ...firstState, commandLog: [] })
+    assert.deepEqual([keyedState.commandLog.length, keyedState.commandLog.at(-1).idempotency_key, keyedState.commandLog.at(-1).command], [firstState.commandLog.length + 1, 'fresh', 'merge'])
+    const replay = assertStatus(await cli(directory, mergeArgs('T1', 12, 'S1', 1, ['--key', 'fresh']), clock, gh.gh), 0)
+    assert.deepEqual([jsonOf(replay), stateOf(runtimeDb(directory))], [jsonOf(keyed), keyedState])
+    assertRejected(await cli(directory, mergeArgs('T1', 13, 'S1', 1, ['--key', 'fresh']), clock, gh.gh), 'idempotency_conflict')
+    assert.deepEqual(stateOf(runtimeDb(directory)), keyedState)
+    assertRejected(await cli(directory, gateOpenArgs({ plan: { session: 'S1', generation: 1 }, extra: ['--key', 'fresh'] }), clock), 'idempotency_conflict')
+    assert.deepEqual(stateOf(runtimeDb(directory)), keyedState)
+  })
+})
+test('a failed merge command that leaves the PR unmerged keeps exit code 2 and reports head changes in details', async () => {
+  await withMergeReady(async (directory, clock) => {
+    const gh = makeGh(prView(), {
+      mergeResult: { status: 1, stdout: '', stderr: 'head moved' },
+      onMerge: (state) => { state.pr = { ...state.pr, headRefOid: T2 } },
+    })
+    const before = stateOf(runtimeDb(directory))
+    const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
+    const payload = jsonOf(failed)
+    assert.deepEqual([payload.code, payload.details.expectedHead, payload.details.actualHead, payload.details.headChanged], ['gh_failed', T1, T2, true])
+    assert.deepEqual([gh.state.mergeCalls, stateOf(runtimeDb(directory))], [1, before])
+  })
+})
+test('merge, reopen, and gate reject a missing runtime database without creating it', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+    const gh = makeGh(prView())
+    const commands = [mergeArgs('T1', 12), reopenArgs('T1', 'x'), gateOpenArgs({ plan: { session: 'S1', generation: 1 } }), gateOpenArgs({ taskId: 'T1', task: { session: 'W1', generation: 1 } }), gateAnswerArgs('G1', 'yes')]
+    for (const args of commands) {
+      assertRejected(await cli(directory, args, clock, gh.gh), 'snapshot_not_registered')
+      assert.equal(existsSync(runtimeDb(directory)) || existsSync(join(directory, '.dsh-cowork')), false)
+    }
+    assert.equal(gh.state.mergeCalls, 0)
+  })
+})
+test('index checks review event attribution between submissions and keeps legal review gaps valid', async () => {
+  await withMergeReady(async (directory, clock) => {
+    const reported = stateOf(runtimeDb(directory)).submissions[0].reported_event_seq
+    tamper(runtimeDb(directory), `DROP TRIGGER reviews_no_update; UPDATE reviews SET recorded_event_seq = ${reported} WHERE task_id = 'T1' AND seq = 1;`)
+    const codes = new Set(JSON.parse(assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1).stdout).issues.map((issue) => issue.code))
+    assert.ok(codes.has('review_event_before_submission'), [...codes].join(', '))
+  })
+  await withMergeReady(async (directory, clock) => {
+    assertStatus(await cli(directory, reopenArgs('T1', 'second'), clock), 0)
+    assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, T2, BASE), clock), 0)
+    await indexOk(directory, clock)
+    assertStatus(await cli(directory, reviewArgs('T1', T2, BASE, 'pass', 'R1'), clock), 0)
+    const state = stateOf(runtimeDb(directory))
+    const next = state.submissions.find((row) => row.seq === 2).reported_event_seq
+    const review2Seq = state.reviews.find((row) => row.seq === 2).recorded_event_seq; assert.ok(review2Seq >= next)
+    tamper(runtimeDb(directory), `DROP TRIGGER reviews_no_update; UPDATE reviews SET recorded_event_seq = ${review2Seq} WHERE task_id = 'T1' AND seq = 1;`)
+    const codes = new Set(JSON.parse(assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1).stdout).issues.map((issue) => issue.code))
+    assert.ok(codes.has('review_event_after_next_submission'), [...codes].join(', '))
+  })
+})
+test('index validates merge intent rows and warns while a merge intent is pending', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0); assert.equal((await leaveIntent(directory, clock)).mergeIntents.length, 1)
+    await indexWarning(directory, clock, undefined, 'merge_in_progress')
+  })
+  const cases = [
+    ['merge_intent_task_status_invalid', "UPDATE task_state SET status = 'running' WHERE task_id = 'T1';"],
+    ['merge_intent_pr_invalid', 'PRAGMA ignore_check_constraints = ON; UPDATE merge_intents SET pr = 0 WHERE task_id = \'T1\';'],
+    ['merge_intent_head_invalid', "UPDATE merge_intents SET head = 'bad' WHERE task_id = 'T1';"],
+    ['merge_intent_head_mismatch', `UPDATE merge_intents SET head = '${T2}' WHERE task_id = 'T1';`],
+    ['merge_intent_marker_invalid', "UPDATE merge_intents SET review_marker = 'not-json' WHERE task_id = 'T1';"],
+    ['merge_intent_submitted_at_invalid', "UPDATE merge_intents SET review_submitted_at = 'bad' WHERE task_id = 'T1';"],
+    ['merge_intent_plan_session_invalid', "UPDATE merge_intents SET plan_session = '' WHERE task_id = 'T1';"],
+    ['merge_intent_started_at_invalid', "UPDATE merge_intents SET started_at = 'bad' WHERE task_id = 'T1';"],
+    ['merge_intent_task_missing', "UPDATE merge_intents SET task_id = 'NOPE' WHERE task_id = 'T1';"],
+  ]
+  for (const [code, sql] of cases) {
+    await withTempDir(async (directory) => {
+      const clock = fixedClock(T0); await leaveIntent(directory, clock)
+      tamper(runtimeDb(directory), sql)
+      const codes = new Set(JSON.parse(assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1).stdout).issues.map((issue) => issue.code))
+      assert.ok(codes.has(code), `${code}: got ${[...codes].join(', ')}`)
+    })
+  }
+})
+test('fault injection rolls back intent write and intent delete transactions', async () => {
+  await withMergeReady(async (directory, clock) => {
+    tamper(runtimeDb(directory), "CREATE TRIGGER fail_intent BEFORE INSERT ON merge_intents BEGIN SELECT RAISE(ABORT, 'injected intent failure'); END")
+    const before = stateOf(runtimeDb(directory))
+    const gh = makeGh(prView())
+    const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
+    assert.match(failed.stderr, /injected intent failure/u)
+    assert.deepEqual([stateOf(runtimeDb(directory)), gh.state.mergeCalls], [before, 0])
+  })
+  await withMergeReady(async (directory, clock) => {
+    tamper(runtimeDb(directory), "CREATE TRIGGER fail_intent_delete BEFORE DELETE ON merge_intents BEGIN SELECT RAISE(ABORT, 'injected intent delete'); END")
+    const before = stateOf(runtimeDb(directory))
+    const gh = makeGh(prView(), { mergeResult: { status: 1, stdout: '', stderr: 'network failed' } })
+    const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
+    assert.match(failed.stderr, /injected intent delete/u)
+    const after = stateOf(runtimeDb(directory))
+    assert.deepEqual([gh.state.mergeCalls, withoutIntents(after), after.mergeIntents.length], [1, before, 1])
   })
 })

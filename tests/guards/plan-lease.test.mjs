@@ -82,6 +82,7 @@ function downgradeToV1(dbPath) {
       DROP TRIGGER merges_no_update;
       DROP TRIGGER merges_no_delete;
       DROP TABLE merges;
+      DROP TABLE merge_intents;
       DROP TRIGGER submissions_no_update;
       DROP TRIGGER submissions_no_delete;
       DROP TABLE submissions;

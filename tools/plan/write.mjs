@@ -82,6 +82,20 @@ export function assertNoOpenGates(db, taskId) {
   const gateIds = rows.map((row) => row.gate_id)
   throw new PlanWriteError('gate_open', `存在未回答的 gate: ${gateIds.join(', ')}`, { gateIds })
 }
+/** Reject commands that need a registered store without creating the file. */
+export function requireExistingStore(dbPath) {
+  if (!existsSync(dbPath)) {
+    throw new PlanWriteError('snapshot_not_registered', '运行数据库不存在，Plan 快照尚未登记')
+  }
+}
+/** A merge intent blocks gates and reopen for the Task until merge reruns. */
+export function assertNoMergeInProgress(db, taskId = null) {
+  const row = taskId === null
+    ? db.prepare('SELECT task_id FROM merge_intents ORDER BY task_id LIMIT 1').get()
+    : db.prepare('SELECT task_id FROM merge_intents WHERE task_id = ?').get(taskId)
+  if (row === undefined) return
+  throw new PlanWriteError('merge_in_progress', `任务 ${row.task_id} 正在合并中，请重跑 merge 收尾`, { taskId: row.task_id })
+}
 function readMetaValue(db, key) {
   return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value
 }

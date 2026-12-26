@@ -6,10 +6,10 @@ import { existsSync } from 'node:fs'
 import { defaultTtlMinutes } from './lease.mjs'
 import { openCurrentReadOnlyStore } from './store.mjs'
 import {
-  ensurePlanTarget, ensureTaskTarget, PlanWriteError,
+  ensurePlanTarget, ensureTaskTarget, PlanWriteError, assertNoMergeInProgress, requireExistingStore,
   requireOptionalIdempotencyKey, requireSessionText, requireWriteText, runWriteCommand, withWriteStore,
 } from './write.mjs'
-import { planLeaseOption, requireGeneration } from './workflow.mjs'
+import { planLeaseOption, requireGeneration, requirePlanLeaseCredentials } from './workflow.mjs'
 const GATE_ID = /^G([1-9]\d*)$/u
 function gateNumber(gateId) {
   const match = typeof gateId === 'string' ? GATE_ID.exec(gateId) : null
@@ -65,6 +65,7 @@ export function openGate(dbPath, options) {
     ? { leaseKey: `task:${taskId}`, session: credentials.session, generation: requireGeneration(credentials.generation), ttlMinutes: defaultTtlMinutes('task') }
     : credentials.lease
   requireOptionalIdempotencyKey(options.idempotencyKey)
+  requireExistingStore(dbPath)
   return withWriteStore(dbPath, (db) => {
     const request = {
       command: 'gate.open', key: options.planKey, taskId, question, options: choices,
@@ -75,6 +76,7 @@ export function openGate(dbPath, options) {
       db,
       { command: 'gate.open', request, clock: options.clock, idempotencyKey: options.idempotencyKey ?? null, lease },
       (now) => {
+        assertNoMergeInProgress(db, taskId)
         if (taskId === null) ensurePlanTarget(db, options.planKey, options.snapshot, options.snapshotFailure ?? null, now)
         else ensureTaskTarget(db, options.planKey, taskId)
         const gateId = nextGateId(db)
@@ -99,9 +101,7 @@ export function answerGate(dbPath, options) {
   requireWriteText(options.gateId, 'options.gateId', 'gate id')
   const answer = requireWriteText(options.answer, 'options.answer', 'answer')
   const answeredBy = requireWriteText(options.answeredBy, 'options.answeredBy', 'answered by')
-  requireSessionText(options.planSession, 'options.planSession', 'plan session')
-  requireGeneration(options.planGeneration)
-  requireOptionalIdempotencyKey(options.idempotencyKey)
+  requirePlanLeaseCredentials(options, dbPath)
   return withWriteStore(dbPath, (db) => {
     const request = {
       command: 'gate.answer', key: options.planKey, gateId: options.gateId, answer, answeredBy,
