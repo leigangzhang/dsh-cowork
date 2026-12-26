@@ -74,6 +74,7 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. New g
 | [plan-check-task.test.mjs](plan-check-task.test.mjs) | Task PR rules 11–16: target Task, snapshot diff, Finish, scope, approval. |
 | [plan-check-refs.test.mjs](plan-check-refs.test.mjs) | Task PR rules 17–21: acceptance and skill refs, dimension, naming, UTF-8 paths. |
 | [plan-check-integration.test.mjs](plan-check-integration.test.mjs) | Plan integration rules 22–25, sync rules 26–27, merge hints. |
+| [plan-check-hot-files.test.mjs](plan-check-hot-files.test.mjs) | Hot-file rules 28–29 and warnings. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease lifecycle, fencing, snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gates, merge, reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents, abandon, idempotency. |

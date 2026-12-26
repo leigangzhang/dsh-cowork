@@ -302,11 +302,11 @@
         "tests/fixtures/plan/**"
       ],
       "evidence": [
-        "node --test tests/guards/plan-check.test.mjs tests/guards/plan-check-task.test.mjs tests/guards/plan-check-refs.test.mjs tests/guards/plan-check-integration.test.mjs tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs tests/guards/plan-workflow.test.mjs tests/guards/plan-merge.test.mjs tests/guards/plan-merge-intent.test.mjs",
+        "node --test tests/guards/plan-check.test.mjs tests/guards/plan-check-task.test.mjs tests/guards/plan-check-refs.test.mjs tests/guards/plan-check-integration.test.mjs tests/guards/plan-check-hot-files.test.mjs tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs tests/guards/plan-workflow.test.mjs tests/guards/plan-merge.test.mjs tests/guards/plan-merge-intent.test.mjs",
         "gates:static/check-plan-check",
         "npm run dev:plan -- validate"
       ],
-      "why": "Plan snapshots under .plan/ and their CLI, pure layer, and SQLite store under tools/plan/ form one tooling surface; its guard tests prove schema, checksum, board mapping, event validation, store consistency, CLI exit codes, branch direction, snapshot rules, Task PR rules 11-16 (target Task, base diff, Finish, scope, sensitive-path approval), rules 17-21 (acceptance/skill refs, dimension/naming, UTF-8 paths), rules 22-27 (Plan integration and sync PRs plus hints), and pre-push bases."
+      "why": "Plan snapshots under .plan/ and their CLI, pure layer, and SQLite store under tools/plan/ form one tooling surface; its guard tests prove schema, checksum, board mapping, event validation, store consistency, CLI exit codes, branch direction, snapshot rules, Task PR rules 11-16 (target Task, base diff, Finish, scope, sensitive-path approval), rules 17-21 (acceptance/skill refs, dimension/naming, UTF-8 paths), rules 22-29 (Plan integration, sync PRs, hints, hot files), local merge-base and pre-push branch variables."
     }
   ],
   "checks": [

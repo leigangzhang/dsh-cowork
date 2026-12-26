@@ -1,7 +1,7 @@
 /**
- * Git fact reader for sync PR rules 26-27 and their review hints. Pure rule
- * evaluation lives in `check-sync.mjs`; this module only reads history, trees,
- * and `git merge-tree --write-tree` output.
+ * Git fact reader for sync PR rules 26-27, their review hints, and the local
+ * PR merge base. Pure rule evaluation lives in `check-sync.mjs`; this module
+ * only reads history, trees, and `git merge-tree --write-tree` output.
  */
 import { spawnSync } from 'node:child_process'
 import { boundedQuote } from './format.mjs'
@@ -99,6 +99,25 @@ function isAncestorCommit(root, ancestor, descendant) {
   return result.status === 0
 }
 
+/**
+ * Resolve the unique merge base for a local PR comparison.
+ *
+ * @param {string} root Repository root.
+ * @param {string} baseSha Resolved base commit SHA.
+ * @param {string} headSha Resolved head commit SHA.
+ * @returns {string} The single merge-base commit SHA.
+ */
+export function localMergeBase(root, baseSha, headSha) {
+  const bases = mergeBasesOf(root, baseSha, headSha)
+  if (bases.length === 0) {
+    throw new Error(`本地 PR 比较找不到 base（${baseSha}）与 head（${headSha}）的合并基；先 fetch 完整历史再重试`)
+  }
+  if (bases.length > 1) {
+    throw new Error(`本地 PR 比较的 base 与 head 有多个合并基（${boundedQuote(bases.join('、'))}）；先整理分支历史，只保留一个合并基再重试`)
+  }
+  return bases[0]
+}
+
 function parseMergeTreeOutput(raw) {
   const tokens = nulTokens(raw)
   if (tokens.length === 0) throw new Error('git merge-tree 没有输出')
@@ -149,13 +168,13 @@ function computeSyncHints(root, baseSha, mergeBaseSha, headSha) {
  * @param {{root: string, key: string, baseSha: string, headSha: string}} input
  * @returns {object} Facts consumed by `evaluateSyncRules`.
  */
-export function readSyncFacts({ root, key, baseSha, headSha }) {
+export function readSyncFacts({ root, key, baseSha, headSha, local = false }) {
   if (String(git(root, ['rev-parse', '--is-shallow-repository']).stdout).trim() === 'true') {
     return { problem: { code: 'shallow_clone' } }
   }
   if (!remoteMainExists(root)) return { problem: { code: 'missing_origin_main' } }
   const parents = commitParents(root, headSha)
-  const syncHead = parents.length >= 2 && parents[0] === baseSha ? parents[1] : headSha
+  const syncHead = !local && parents.length >= 2 && parents[0] === baseSha ? parents[1] : headSha
   const mergeBases = mergeBasesOf(root, syncHead, 'refs/remotes/origin/main')
   const snapshotPath = `.plan/${key}.lock.json`
   const baseSnapshotEntry = lsTreeEntry(root, baseSha, snapshotPath)

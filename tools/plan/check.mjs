@@ -19,11 +19,12 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { decodeSnapshotBytes } from './decode.mjs'
+import { evaluateIntegrationHotFiles, evaluateTaskHotFiles, readHotFileFacts } from './check-hot-files.mjs'
 import { evaluateIntegrationRules } from './check-integration.mjs'
 import { evaluateNamingEntries } from './check-naming.mjs'
 import { checkReferences, extractReferences } from './check-refs.mjs'
 import { evaluateSyncRules } from './check-sync.mjs'
-import { readSyncFacts } from './check-sync-git.mjs'
+import { localMergeBase, readSyncFacts } from './check-sync-git.mjs'
 import { boundedQuote, describeValue, memberPath, PLAN_KEY_PATTERN } from './format.mjs'
 import { convertScopePath, scopeMatchesPath } from './scope.mjs'
 import { canonicalJson, compareCodePoints, validateSnapshot } from './snapshot.mjs'
@@ -518,6 +519,13 @@ function applyTaskRules(result, input, key) {
   applyRule14(result, target, base)
   const entries = entriesOf(input)
   applyRule15(result, target, key, entries)
+  applyHotFileOutcome(result, evaluateTaskHotFiles({
+    snapshot: input.headSnapshot,
+    targetTask: target,
+    entries,
+    key,
+    hotFileFacts: input.hotFileFacts,
+  }))
   applyRule16(result, target, input, base, entries)
   applyRule17(result, target, input)
   applyRule18(result, input)
@@ -684,13 +692,19 @@ function validateHeadSnapshot(result, input, key) {
   return true
 }
 
+function applyHotFileOutcome(result, outcome) {
+  for (const error of outcome.errors) failRule(result, error.rule, error.message, error.code)
+  result.warnings.push(...outcome.warnings)
+}
+
 function applyIntegrationOutcome(result, input, key) {
   if (input.baseSnapshotExists ?? false) {
     result.warnings.push({ rule: 13, code: 'stale_base_snapshot', message: STALE_BASE_SNAPSHOT_WARNING })
   }
+  const entries = entriesOf(input)
   const outcome = evaluateIntegrationRules({
     snapshot: input.headSnapshot,
-    entries: entriesOf(input),
+    entries,
     key,
     packageJsonChanged: input.packageJsonVersionChanged ?? true,
     refFacts: input.refFacts,
@@ -700,6 +714,12 @@ function applyIntegrationOutcome(result, input, key) {
   })
   for (const error of outcome.errors) failRule(result, error.rule, error.message, error.code)
   result.warnings.push(...outcome.warnings)
+  applyHotFileOutcome(result, evaluateIntegrationHotFiles({
+    snapshot: input.headSnapshot,
+    entries,
+    key,
+    hotFileFacts: input.hotFileFacts,
+  }))
   applyRule18(result, input)
 }
 
@@ -1118,11 +1138,16 @@ function changedEntriesBetween(root, baseSha, headSha) {
   return baseSha === headSha ? [] : changedPathEntries(root, baseSha, headSha)
 }
 
-function buildCheckInput(env, allowMissingSnapshot, changedEntries) {
-  const { prContext, eventName } = detectPrContext(env)
+function isLocalPrContext(context) {
+  return context.eventName === null && context.prContext
+}
+
+function buildCheckInput(context, env, allowMissingSnapshot, changedEntries) {
+  const { prContext, eventName } = context
   return {
     prContext,
     eventName,
+    localPr: isLocalPrContext(context),
     headBranch: env[HEAD_REF_ENV],
     baseBranch: env[BASE_REF_ENV],
     changed: changedEntries.map((entry) => entry.display),
@@ -1151,9 +1176,16 @@ function attachIntegrationFacts(root, input, result, { baseSha, headSha, changed
 
 function attachDirectionFacts(root, input, result, facts) {
   if (result.direction === 'sync-to-plan') {
-    input.syncFacts = readSyncFacts({ root, key: result.key, baseSha: facts.baseSha, headSha: facts.headSha })
+    input.syncFacts = readSyncFacts({
+      root,
+      key: result.key,
+      baseSha: facts.baseSha,
+      headSha: facts.headSha,
+      local: input.localPr,
+    })
     return
   }
+  input.hotFileFacts = readHotFileFacts({ root, key: result.key })
   attachIntegrationFacts(root, input, result, facts)
 }
 
@@ -1175,10 +1207,12 @@ export function checkRepository({
   allowMissingSnapshot = ALLOW_MISSING_SNAPSHOT,
 }) {
   const rootPath = resolve(root)
-  const baseSha = commitSha(rootPath, base)
+  const context = detectPrContext(env)
+  const baseRefSha = commitSha(rootPath, base)
   const headSha = commitSha(rootPath, head)
+  const baseSha = isLocalPrContext(context) ? localMergeBase(rootPath, baseRefSha, headSha) : baseRefSha
   const changedEntries = changedEntriesBetween(rootPath, baseSha, headSha)
-  const input = buildCheckInput(env, allowMissingSnapshot, changedEntries)
+  const input = buildCheckInput(context, env, allowMissingSnapshot, changedEntries)
   const result = evaluateBranchRules(input)
   if (shouldStopAfterBranchRules(result)) return { baseSha, headSha, changed: input.changed, result }
   attachSnapshots(rootPath, result.key, baseSha, headSha, input, result.direction)

@@ -15,6 +15,7 @@ set -euo pipefail
 ZERO_SHA='0000000000000000000000000000000000000000'
 PLAN_KEY_REGEX='^[A-Za-z0-9][A-Za-z0-9_]*$'
 ref_lines=''
+unset PLAN_CHECK_HEAD_REF PLAN_CHECK_BASE_REF
 
 if [ ! -t 0 ]; then
   while IFS= read -r line || [ -n "$line" ]; do
@@ -91,8 +92,15 @@ resolve_base_for_branch() {
 
 run_for_base() {
   local base="$1"
+  local head_ref="${2:-}"
+  local base_ref="${3:-}"
   echo "pre-push: npm run gates -- quick --affected --base ${base}"
-  npm run gates -- quick --affected --base "${base}" < /dev/null
+  if [ -n "$head_ref" ]; then
+    PLAN_CHECK_HEAD_REF="$head_ref" PLAN_CHECK_BASE_REF="$base_ref" \
+      npm run gates -- quick --affected --base "${base}" < /dev/null
+  else
+    npm run gates -- quick --affected --base "${base}" < /dev/null
+  fi
 }
 
 if [ -z "$ref_lines" ]; then
@@ -104,7 +112,9 @@ if [ -z "$ref_lines" ]; then
 fi
 
 head_sha=''
-planned_bases=''
+planned_bases=()
+planned_head_refs=()
+planned_base_refs=()
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   local_ref=''
@@ -141,10 +151,22 @@ while IFS= read -r line; do
   if ! base="$(resolve_base_for_branch "$branch")"; then
     exit 1
   fi
-  planned_bases="${planned_bases}${base}"$'\n'
+  run_head_ref=''
+  run_base_ref=''
+  case "$branch" in
+    task/*|sync/*)
+      run_head_ref="$branch"
+      case "$base" in
+        refs/remotes/origin/*) run_base_ref="${base#refs/remotes/origin/}" ;;
+        *) run_base_ref="$base" ;;
+      esac
+      ;;
+  esac
+  planned_bases+=("$base")
+  planned_head_refs+=("$run_head_ref")
+  planned_base_refs+=("$run_base_ref")
 done <<< "$ref_lines"
 
-while IFS= read -r base; do
-  [ -n "$base" ] || continue
-  run_for_base "$base"
-done <<< "$planned_bases"
+for index in "${!planned_bases[@]}"; do
+  run_for_base "${planned_bases[$index]}" "${planned_head_refs[$index]}" "${planned_base_refs[$index]}"
+done

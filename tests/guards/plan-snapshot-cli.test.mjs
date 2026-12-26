@@ -22,6 +22,11 @@ import { parseLeaseScope } from '../../tools/plan/lease.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
 const CLI = join(ROOT, 'tools', 'plan', 'cli.mjs')
+const CLEAN_ENV = (() => {
+  const env = { ...process.env }
+  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
+  return env
+})()
 const FIXTURES = join(ROOT, 'tests', 'fixtures', 'plan')
 const FIXTURE_CHECKSUM = 'sha256:74fbf7ae93974a5da215484c09ee06e74580033487816808e4a446bc8933c27e'
 const SHA = 'a'.repeat(40)
@@ -101,6 +106,7 @@ function runCli(cwd, args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: 'utf8',
+    env: CLEAN_ENV,
     timeout: 60_000,
   })
 }
@@ -239,6 +245,7 @@ function mergeFile(directory, current, base, other) {
   return spawnSync('git', ['merge-file', '-p', currentPath, basePath, otherPath], {
     cwd: directory,
     encoding: 'utf8',
+    env: CLEAN_ENV,
   })
 }
 
@@ -1095,6 +1102,7 @@ test('the CLI entry executes when invoked through a symlinked path', () => {
     const usage = spawnSync(process.execPath, [linkedCli, 'nope'], {
       cwd: directory,
       encoding: 'utf8',
+      env: CLEAN_ENV,
       timeout: 60_000,
     })
     assert.equal(usage.status, 2, usage.stderr)
@@ -1104,6 +1112,7 @@ test('the CLI entry executes when invoked through a symlinked path', () => {
     const invalid = spawnSync(process.execPath, [linkedCli, 'validate', 'BAD'], {
       cwd: directory,
       encoding: 'utf8',
+      env: CLEAN_ENV,
       timeout: 60_000,
     })
     assert.equal(invalid.status, 1, invalid.stderr)
@@ -1119,7 +1128,7 @@ test('CLI parser pairing is by name and fails at load time on a missing or extra
     const cliUrl = pathToFileURL(join(copy, 'cli.mjs')).href
     const load = () => spawnSync(process.execPath, [
       '--input-type=module', '-e', `await import(${JSON.stringify(cliUrl)})`,
-    ], { encoding: 'utf8', timeout: 60_000 })
+    ], { encoding: 'utf8', env: CLEAN_ENV, timeout: 60_000 })
     assert.equal(load().status, 0)
     const commandsPath = join(copy, 'commands.mjs')
     const originalCommands = readFileSync(commandsPath, 'utf8')

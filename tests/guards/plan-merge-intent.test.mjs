@@ -13,6 +13,11 @@ import { openReadOnlyStore } from '../../tools/plan/store.mjs'
 const T0 = Date.parse('2026-12-26T06:00:00.000Z')
 const T1 = 'a'.repeat(40), T2 = 'c'.repeat(40), BASE = 'b'.repeat(40), MERGE_COMMIT = 'f'.repeat(40), DIFF = 'd'.repeat(64)
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/u, '')
+const CLEAN_ENV = (() => {
+  const env = { ...process.env }
+  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
+  return env
+})()
 const fixedClock = (startMs) => { let current = startMs; return { clock: () => new Date(current), advance(minutes) { current += minutes * 60_000 }, now() { return new Date(current).toISOString() } } }
 const snapshotTask = (key) => ({ key, title: `Task ${key}`, brief: 'Do the thing', dependsOn: [], scope: [], outOfScope: [], dimension: 'structure', acceptance: ['done'], sensitivity: 'low', resources: [], approval: null, finish: null })
 const snapshotWith = (tasks) => { const body = { schemaVersion: 1, key: 'PT', title: 'Plan gate merge', goal: 'Gate and merge writes', source: { kind: 'itsaplan', project: 'proj', initiativeId: 2, documentId: 9, documentVersion: 3, exportedAt: '2026-12-25T10:00:00.000Z' }, approval: null, tasks }; return { ...body, checksum: snapshotChecksum(body) } }
@@ -144,7 +149,7 @@ const status = await runCli(['merge', 'PT', '--task', 'T1', '--pr', '12', '--pla
 process.stdout.write(JSON.stringify({ status, mergeCalls, stdout, stderr }))
 process.exitCode = status
 `)
-    const spawnChild = () => spawn(process.execPath, [script, directory, ROOT, T1, BASE, MERGE_COMMIT, '2026-12-26T06:00:00.000Z'], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] })
+    const spawnChild = () => spawn(process.execPath, [script, directory, ROOT, T1, BASE, MERGE_COMMIT, '2026-12-26T06:00:00.000Z'], { env: CLEAN_ENV, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] })
     const children = [spawnChild(), spawnChild()], outputs = [null, null]
     let ready = 0
     await new Promise((resolve, reject) => {

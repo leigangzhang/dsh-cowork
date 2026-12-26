@@ -31,6 +31,7 @@ const GIT_ENV = (() => {
   for (const key of [
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_CONFIG_SYSTEM',
+    'GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF',
   ]) delete env[key]
   env.GIT_CONFIG_GLOBAL = '/dev/null'
   env.GIT_CONFIG_NOSYSTEM = '1'
@@ -632,6 +633,27 @@ test('sync still passes when the base moved after the PR opened', () => {
       },
     })
     assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
+  })
+})
+
+test('local sync PR uses HEAD as C and still runs rules 26 and 27', () => {
+  withTemp((root) => {
+    const { repo, planBase } = createSource(root)
+    const branch = 'sync/PT-20261231'
+    git(['checkout', '-q', '-b', branch, planBase], repo)
+    advanceMain(repo, { 'main.txt': 'main\n' })
+    mergeMain(repo, branch)
+    const syncHead = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    const mainTip = git(['rev-parse', 'main'], repo).stdout.trim()
+    git(['update-ref', 'refs/remotes/origin/main', mainTip], repo)
+    const result = checkRepository({
+      root: repo,
+      base: planBase,
+      head: syncHead,
+      env: { [HEAD_REF_ENV]: branch, [BASE_REF_ENV]: 'plan/PT-tooling' },
+    }).result
+    assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
+    assert.ok(result.warnings.some((entry) => entry.code === 'sync_hints'))
   })
 })
 
