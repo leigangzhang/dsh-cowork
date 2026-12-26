@@ -3,32 +3,31 @@
  *
  * Parsing is pure over text; fact resolution uses the merged tree's scripts and
  * files plus the current code exports: `MODES`/`GATES` from tools/gates and
- * `PLAN_COMMANDS` from tools/plan/cli.mjs.
+ * `PLAN_COMMANDS` from tools/plan/commands.mjs.
  */
 import { GATES } from '../gates/graph.mjs'
 import { MODES } from '../gates/modes.mjs'
-import { PLAN_COMMANDS } from './cli.mjs'
+import { PLAN_COMMANDS } from './commands.mjs'
 import { boundedQuote } from './format.mjs'
 
 const PLACEHOLDER = /[<>*$…]/u
 const SCRIPT_NAME = /[A-Za-z0-9:_.-]/u
 const COMMAND_NAME = /[a-z0-9-]/u
+const NON_MODE_COMMAND_NAME = /[a-z0-9:-]/u
+const GATE_NON_MODE_COMMANDS = new Set(['report', 'run', 'heavy:rerun'])
 const TEST_SUFFIXES = ['.test.mjs', '.test.js', '.test.ts', '.test.tsx']
+const TEST_PATH_STOP = /[\s'"`()<>*$…，。、；：！？（）【】「」]/u
+const TEST_PATH_CONTINUATION = /[\p{L}\p{N}_-]/u
 const QUOTES = new Set(["'", '"', '`'])
 const GATE_IDS = new Set(GATES.map((gate) => gate.id))
 const COMMANDS = new Set(PLAN_COMMANDS)
 const NPM_COMMAND = /\bnpm\s+(run(?=\s)|test(?![A-Za-z0-9:_-]))/gu
 const GATES_MARKER = /gates:/gu
-const TEST_PATH = /tests\/[A-Za-z0-9_./-]*/gu
 
 function skipSpace(line, start) {
   let pos = start
   while (pos < line.length && /\s/u.test(line[pos])) pos += 1
   return pos
-}
-
-function skipQuote(line, start) {
-  return start < line.length && QUOTES.has(line[start]) ? start + 1 : start
 }
 
 function tokenAt(line, start) {
@@ -44,18 +43,29 @@ function separatorEnd(line, start) {
   return separator !== null && separator.raw === '--' ? separator.end : null
 }
 
+function placeholderAt(line, end) {
+  const character = line[end] ?? ''
+  if (!PLACEHOLDER.test(character)) return false
+  // Markdown bold closes with `**` right after a name; a single `*` stays a placeholder.
+  return !(character === '*' && line[end + 1] === '*')
+}
+
 function readRawName(line, pos, pattern) {
   let end = pos
   while (end < line.length && pattern.test(line[end])) end += 1
-  if (end === pos || PLACEHOLDER.test(line[end] ?? '')) return null
+  if (end === pos || placeholderAt(line, end)) return null
   const raw = line.slice(pos, end).replace(/[.:]+$/u, '')
   return raw === '' ? null : { name: raw, end }
 }
 
 function readName(line, start, pattern, { quote = false } = {}) {
-  const pos = quote ? skipQuote(line, start) : start
+  const quoteCharacter = quote && QUOTES.has(line[start]) ? line[start] : null
+  const pos = quoteCharacter === null ? start : start + 1
   if (pos >= line.length || PLACEHOLDER.test(line[pos])) return null
-  return readRawName(line, pos, pattern)
+  const raw = readRawName(line, pos, pattern)
+  if (raw === null) return null
+  const end = quoteCharacter !== null && line[raw.end] === quoteCharacter ? raw.end + 1 : raw.end
+  return { name: raw.name, end }
 }
 
 function parseNpmScript(line, start) {
@@ -81,19 +91,27 @@ function parseModeAlternatives(line, start) {
   }
 }
 
+function gatesScriptRef(lineNumber, index) {
+  return { ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }
+}
+
+function gatesNonModeRef(line, lineNumber, index, sepEnd) {
+  const command = readName(line, skipSpace(line, sepEnd), NON_MODE_COMMAND_NAME, { quote: true })
+  if (command === null || line[command.end] === '|' || !GATE_NON_MODE_COMMANDS.has(command.name)) return null
+  if (command.name !== 'run') return [gatesScriptRef(lineNumber, index)]
+  const gate = readName(line, skipSpace(line, command.end), COMMAND_NAME, { quote: true })
+  if (gate === null) return []
+  return [{ ref: { kind: 'gates', gate: gate.name, text: `npm run gates -- run ${gate.name}`, line: lineNumber }, index }]
+}
+
 function gatesRefs(line, lineNumber, index, after) {
   const sepEnd = separatorEnd(line, after)
-  if (sepEnd === null) return [{ ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }]
-  if (line[skipSpace(line, sepEnd)] === '-') {
-    return [{ ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }]
-  }
+  if (sepEnd === null) return [gatesScriptRef(lineNumber, index)]
+  if (line[skipSpace(line, sepEnd)] === '-') return [gatesScriptRef(lineNumber, index)]
+  const nonMode = gatesNonModeRef(line, lineNumber, index, sepEnd)
+  if (nonMode !== null) return nonMode
   const parsed = parseModeAlternatives(line, sepEnd)
   if (parsed === null) return []
-  if (parsed.names.length === 1 && parsed.names[0] === 'run') {
-    const gate = readName(line, skipSpace(line, parsed.end), COMMAND_NAME, { quote: true })
-    if (gate === null) return []
-    return [{ ref: { kind: 'gates', gate: gate.name, text: `npm run gates -- run ${gate.name}`, line: lineNumber }, index }]
-  }
   return parsed.names.map((mode) => ({
     ref: { kind: 'gates', mode, gate: null, text: `npm run gates -- ${mode}`, line: lineNumber },
     index,
@@ -171,21 +189,49 @@ function scanGatesMarkers(line, lineNumber) {
   return refs
 }
 
+function findTestSuffix(segment) {
+  let best = null
+  for (const suffix of TEST_SUFFIXES) {
+    const suffixIndex = segment.indexOf(suffix, 'tests/'.length)
+    if (suffixIndex === -1) continue
+    if (best === null || suffixIndex < best.index || (suffixIndex === best.index && suffix.length > best.suffix.length)) {
+      best = { index: suffixIndex, suffix }
+    }
+  }
+  return best
+}
+
+function testPathBlocked(line, suffixEnd) {
+  const after = line[suffixEnd] ?? ''
+  if (TEST_PATH_CONTINUATION.test(after)) return true
+  return after === '.' && /[\p{L}\p{N}]/u.test(line[suffixEnd + 1] ?? '')
+}
+
 function scanTestPaths(line, lineNumber) {
   const refs = []
-  TEST_PATH.lastIndex = 0
-  let match = TEST_PATH.exec(line)
-  while (match !== null) {
-    const start = match.index
+  let search = 0
+  while (search < line.length) {
+    const start = line.indexOf('tests/', search)
+    if (start === -1) break
     const previous = start > 0 ? line[start - 1] : ''
-    const next = line[start + match[0].length] ?? ''
-    if (!/[A-Za-z0-9_./-]/u.test(previous) && !PLACEHOLDER.test(next)) {
-      const path = match[0].replace(/\.+$/u, '')
-      if (TEST_SUFFIXES.some((suffix) => path.endsWith(suffix))) {
+    if (/[A-Za-z0-9_./-]/u.test(previous)) {
+      search = start + 'tests/'.length
+      continue
+    }
+    let end = start + 'tests/'.length
+    while (end < line.length && !TEST_PATH_STOP.test(line[end])) end += 1
+    const segment = line.slice(start, end)
+    const suffix = findTestSuffix(segment)
+    if (suffix !== null) {
+      const suffixEnd = start + suffix.index + suffix.suffix.length
+      if (!testPathBlocked(line, suffixEnd)) {
+        const path = line.slice(start, suffixEnd)
         refs.push({ ref: { kind: 'test-path', path, text: path, line: lineNumber }, index: start })
+        search = suffixEnd
+        continue
       }
     }
-    match = TEST_PATH.exec(line)
+    search = start + 'tests/'.length
   }
   return refs
 }

@@ -85,6 +85,8 @@ const KEY_RULE_TEXT = `Plan KEY 必须匹配 ${PLAN_KEY_PATTERN.source}，不允
 const DIRECTIONS_TEXT = `task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>；${KEY_RULE_TEXT}`
 const MAX_REPORTED_DIFFS = 10
 const MAX_REPORTED_RENAMES = 20
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const LOSSY_UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
 
 /**
  * Parse one branch name with full-match patterns; KEY is case-sensitive.
@@ -182,10 +184,10 @@ function pathEntryFromBytes(bytes) {
   let valid = true
   let text
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    text = STRICT_UTF8.decode(bytes)
   } catch {
     valid = false
-    text = new TextDecoder('utf-8').decode(bytes)
+    text = LOSSY_UTF8.decode(bytes)
   }
   return {
     valid,
@@ -469,9 +471,13 @@ function applyRule18(result, input) {
   failRuleMessages(result, 18, messages)
 }
 
+function renamePairText(pair) {
+  if (pair.oldPath !== undefined) return `${boundedQuote(pair.oldPath)} → ${boundedQuote(pair.newPath)}`
+  return `${boundedQuote(pair.oldName)} → ${boundedQuote(pair.newName)}`
+}
+
 function formatNamingWarning(renames) {
-  const shown = renames.slice(0, MAX_REPORTED_RENAMES)
-    .map((pair) => `${boundedQuote(pair.oldName)} → ${boundedQuote(pair.newName)}`)
+  const shown = renames.slice(0, MAX_REPORTED_RENAMES).map(renamePairText)
   const rest = renames.length - shown.length
   const list = shown.length === 0
     ? '（没有名称变化）'
@@ -787,7 +793,7 @@ function listSkillBlobs(root, commit) {
     const tab = record.indexOf(0x09)
     if (tab === -1) continue
     const meta = record.subarray(0, tab).toString('utf8').split(' ')
-    const path = record.subarray(tab + 1).toString('utf8')
+    const path = LOSSY_UTF8.decode(record.subarray(tab + 1))
     if (meta[1] === 'blob' && path.endsWith('.md')) entries.push({ oid: meta[2], path })
   }
   return entries
@@ -855,7 +861,7 @@ function attachReferenceFacts(root, commit, input) {
 }
 
 function decodePathLossy(bytes) {
-  return new TextDecoder('utf-8').decode(bytes)
+  return LOSSY_UTF8.decode(bytes)
 }
 
 function parseRawDiffZ(raw) {
@@ -897,6 +903,10 @@ function namingEntryWithBytes(entry, blobs) {
   return { ...entry, oldBytes: blobs.get(entry.oldOid), newBytes: blobs.get(entry.newOid) }
 }
 
+// Git's default rename similarity is 50%: tiny files or heavily rewritten ones
+// become delete+add entries and rule 20 fails. Splitting a pure rename and its
+// reference edits into two commits does not change that classification; split
+// them into two PRs or mark the task `structure` instead.
 function readNamingEntries(input) {
   const context = input.gitContext
   if (context === undefined) return []

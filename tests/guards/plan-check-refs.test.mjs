@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -121,6 +121,63 @@ test('rules 17-18: names end at the first non-name character and keep adjacent r
   assert.deepEqual(modes.map((ref) => ref.mode), ['quick', 'pr'])
   assert.deepEqual(extractReferences('npm run dev:<name> npm run build$foo npm run build… npm run gates -- quick$ gates:pr…'), [])
 })
+test('rules 17-18: quoted script names and run keyword still check later tokens', () => {
+  for (const [text, pattern] of [
+    ['npm run "gates" -- made-up-mode', /mode/u],
+    ['npm run gates -- "run" made-up-gate', /gate/u],
+    ["npm run 'dev:plan' -- made-up-command", /dev:plan 命令/u],
+  ]) {
+    const refs = extractReferences(text)
+    assert.equal(refs.length, 1, text)
+    const missing = checkReferences(refs, { scripts: new Set(['gates', 'dev:plan']), existingPaths: new Set() })
+    assert.equal(missing.length, 1, text)
+    assert.match(missing[0].reasons.join('；'), pattern, text)
+  }
+  const wrapped = extractReferences('`npm run gates -- quick`')
+  assert.equal(wrapped.length, 1)
+  assert.equal(wrapped[0].mode, 'quick')
+  assert.deepEqual(checkReferences(wrapped, { scripts: new Set(['gates']), existingPaths: new Set() }), [])
+})
+test('rules 17-18: gates non-mode commands check only the npm script', () => {
+  const facts = { scripts: new Set(['gates']), existingPaths: new Set() }
+  for (const text of ['npm run gates -- report', 'npm run gates -- report --since HEAD', 'npm run gates -- heavy:rerun 123']) {
+    const refs = extractReferences(text)
+    assert.deepEqual(refs.map((ref) => ref.kind), ['npm-script'], text)
+    assert.equal(refs[0].name, 'gates', text)
+    assert.deepEqual(checkReferences(refs, facts), [], text)
+  }
+  const missingScript = checkReferences(extractReferences('npm run gates -- report'), { scripts: new Set() })
+  assert.equal(missingScript.length, 1)
+  assert.match(missingScript[0].reasons.join('；'), /scripts 没有 "gates"/u)
+  const missingGate = checkReferences(extractReferences('npm run gates -- run made-up-gate'), facts)
+  assert.equal(missingGate.length, 1)
+  assert.match(missingGate[0].reasons.join('；'), /gate/u)
+  const unknownMode = checkReferences(extractReferences('npm run gates -- made-up-mode'), facts)
+  assert.equal(unknownMode.length, 1)
+  assert.match(unknownMode[0].reasons.join('；'), /mode/u)
+})
+test('rules 17-18: test paths allow non-ASCII content and stop at boundaries', () => {
+  const paths = (text) => extractReferences(text).filter((ref) => ref.kind === 'test-path').map((ref) => ref.path)
+  assert.deepEqual(paths('tests/验收.test.mjs'), ['tests/验收.test.mjs'])
+  assert.deepEqual(paths('tests/input+output.test.mjs'), ['tests/input+output.test.mjs'])
+  assert.deepEqual(paths('tests/x.test.mjs，和tests/y.test.mjs'), ['tests/x.test.mjs', 'tests/y.test.mjs'])
+  assert.deepEqual(paths('tests/x.test.mjs。'), ['tests/x.test.mjs'])
+  assert.deepEqual(paths('tests/x.test.mjs5 tests/x.test.mjs-bak tests/x.test.mjs_x tests/x.test.mjs.bak'), [])
+  assert.deepEqual(extractReferences('tests/<name>.test.mjs tests/*.test.mjs tests/$x.test.mjs tests/….test.mjs'), [])
+  const facts = {
+    scripts: new Set(),
+    existingPaths: new Set(['tests/验收.test.mjs', 'tests/input+output.test.mjs']),
+  }
+  assert.deepEqual(checkReferences(extractReferences('tests/验收.test.mjs'), facts), [])
+  assert.equal(checkReferences(extractReferences('tests/未写.test.mjs'), facts).length, 1)
+})
+test('rules 17-18: markdown bold after a name is a boundary, not a placeholder', () => {
+  const one = (text) => extractReferences(text).map((ref) => ref.text)
+  assert.deepEqual(one('**npm run build**'), ['npm run build'])
+  assert.deepEqual(one('**npm test**'), ['npm test'])
+  assert.deepEqual(one('npm run build** also'), ['npm run build'])
+  assert.deepEqual(one('npm run build* npm run test:* npm run <script>'), [])
+})
 test('rules 17-18: every reference form has an existing and a missing case', () => {
   const facts = {
     scripts: new Set(['build', 'test', 'gates', 'dev:plan']),
@@ -213,6 +270,14 @@ test('rule 19: validateSnapshot accepts only behavior, structure, and naming for
   assertOnlyRule(check, 19)
   assert.match(check.errors[0].message, /invalid_value/u)
 })
+test('rule 7: importing check.mjs from stdin works without runnable CLI side effects', () => {
+  const code = `import { evaluatePlanCheck } from ${JSON.stringify(pathToFileURL(CHECK).href)}\nconsole.log(typeof evaluatePlanCheck)\n`
+  const result = spawnSync(process.execPath, ['--input-type=module', '-'], {
+    cwd: ROOT, input: code, encoding: 'utf8', env: GIT_ENV, timeout: 60_000,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /^function$/mu)
+})
 // --- rule 20: naming-dimension content --------------------------------------
 function naming(oldText, newText, overrides = {}) {
   return {
@@ -221,58 +286,91 @@ function naming(oldText, newText, overrides = {}) {
     oldBytes: Buffer.from(oldText ?? ''), newBytes: Buffer.from(newText ?? ''), ...overrides,
   }
 }
-test('rule 20: identifier renames, file renames, and same-name local edits pass', () => {
-  const identifier = evaluateNamingEntries([
-    naming('const oldName = 1\nconsole.log(oldName)\n', 'const newName = 1\nconsole.log(newName)\n'),
-  ])
-  assert.equal(identifier.ok, true)
-  assert.deepEqual(identifier.renames, [{ oldName: 'oldName', newName: 'newName' }])
-  const importRename = evaluateNamingEntries([
-    naming("import x from './old.mjs'\n", "import x from './new.mjs'\n", {
-      status: 'R100', oldPath: 'tests/fixtures/plan/old.mjs', newPath: 'tests/fixtures/plan/new.mjs',
-    }),
-  ])
-  assert.equal(importRename.ok, true)
-  assert.deepEqual(importRename.renames, [{ oldName: './old.mjs', newName: './new.mjs' }])
-  assert.equal(evaluateNamingEntries([
-    naming('export const a = 1\n', 'export const a = 1\n', { status: 'R100', oldPath: 'a.mjs', newPath: 'b.mjs' }),
-  ]).ok, true)
+function textFile(oldText, newText, overrides = {}) {
+  return naming(oldText, newText, {
+    oldPath: 'tests/fixtures/plan/a.md', newPath: 'tests/fixtures/plan/a.md', ...overrides,
+  })
+}
+test('rule 20: code files allow identifier, import, template, JSX, comment, and type renames', () => {
+  const cases = [
+    ['local variable', 'const oldName = 1\nconsole.log(oldName)\n', 'const newName = 1\nconsole.log(newName)\n', [{ oldName: 'oldName', newName: 'newName' }]],
+    ['import path', "import x from './old.mjs'\n", "import x from './new.mjs'\n", [{ oldName: './old.mjs', newName: './new.mjs' }]],
+    ['template identifier', 'const t = `hi ${oldName}`\n', 'const t = `hi ${newName}`\n', [{ oldName: 'oldName', newName: 'newName' }]],
+    ['comment name', '// oldName\nconst x = 1\n', '// newName\nconst x = 1\n', [{ oldName: 'oldName', newName: 'newName' }]],
+    ['JSDoc name', '/** oldName */\nconst x = 1\n', '/** newName */\nconst x = 1\n', [{ oldName: 'oldName', newName: 'newName' }]],
+    ['JSX component', 'const view = <OldBox title="x" />\n', 'const view = <NewBox title="x" />\n', [{ oldName: 'OldBox', newName: 'NewBox' }], { suffix: '.jsx' }],
+    ['TS type name', 'type OldType = string\nconst x: OldType = "a"\n', 'type NewType = string\nconst x: NewType = "a"\n', [{ oldName: 'OldType', newName: 'NewType' }], { suffix: '.ts' }],
+  ]
+  for (const [label, oldText, newText, renames, options = {}] of cases) {
+    const suffix = options.suffix ?? '.mjs'
+    const result = evaluateNamingEntries([
+      naming(oldText, newText, {
+        oldPath: `tests/fixtures/plan/a${suffix}`, newPath: `tests/fixtures/plan/a${suffix}`,
+      }),
+    ])
+    assert.equal(result.ok, true, `${label}: ${JSON.stringify(result.problems)}`)
+    assert.deepEqual(result.renames, renames, label)
+  }
   assert.equal(evaluateNamingEntries([
     naming('const a = 1\nconst b = 2\n', 'const x = 1\nconst b = 2\n'),
   ]).ok, true)
   assert.equal(evaluateNamingEntries([naming('const  x = 1\n', 'const x = 1\n')]).ok, true)
-  assert.equal(evaluateNamingEntries([naming('const x = check-import\n', 'const x = check-imports\n')]).ok, true)
-  assert.equal(evaluateNamingEntries([naming('const p = docs/v1/a\n', 'const p = docs/v2/a\n')]).ok, true)
-  assert.equal(evaluateNamingEntries([
-    naming('', '', { status: 'R100', oldPath: 'a.bin', newPath: 'b.bin', oldBytes: Buffer.from([0, 1]), newBytes: Buffer.from([0, 1]) }),
-  ]).ok, true)
 })
-test('rule 20: every forbidden content, entry, and mapping change fails with a reason', () => {
+test('rule 20: code files reject syntax errors and non-identifier token changes', () => {
   const cases = [
-    ['number change', [naming('const x = 1\n', 'const x = 2\n')], /数字和标点/u],
-    ['keyword change', [naming('const x = true\n', 'const x = false\n')], /关键字/u],
-    ['line added', [naming('const x = 1\n', 'const x = 1\nconst y = 2\n')], /行数不同/u],
-    ['indent changed', [naming('  const x = 1\n', '\tconst x = 1\n')], /缩进不同/u],
-    ['operator changed', [naming('const x = a + b\n', 'const x = a * b\n')], /其他字符不同/u],
-    ['name count changed', [naming('const x = a + b\n', 'const x = a - b\n')], /名称数量不同/u],
-    ['object number change', [naming('const x = {timeout:300}\n', 'const x = {timeout:600}\n')], /数值或字面量变化/u],
-    ['object literal change', [naming('const x = {ok:true}\n', 'const x = {ok:false}\n')], /数值或字面量变化/u],
-    ['ternary literal swap', [naming('const y = a?true:false\n', 'const y = a?false:true\n')], /数值或字面量变化/u],
-    ['numeric suffix change', [naming('const d = y-1\n', 'const d = y-2\n')], /数值或字面量变化/u],
-    ['version change', [naming('const v = left@1.2.3\n', 'const v = left@2.0.0\n')], /数值或字面量变化/u],
-    ['name swap', [naming('f(a, b)\n', 'f(b, a)\n')], /名称互换或连锁改名，机器分不清/u],
-    ['rename chain', [naming('const a = 1\nconst b = 2\n', 'const b = 1\nconst c = 2\n')], /名称互换或连锁改名，机器分不清/u],
+    ['division to subtraction', 'export const result = value/2\n', 'export const result = value-2\n', /记号种类不同/u],
+    ['ternary swap', 'export const result = flag?this:obj\n', 'export const result = flag?obj:this\n', /记号种类不同/u],
+    ['logical operator', 'export const ok = a&&b\n', 'export const ok = a||b\n', /记号种类不同/u],
+    ['string whitespace', 'export const s = "a  b"\n', 'export const s = "a b"\n', /其他字符不同/u],
+    ['regex content', 'export const r = /old/g\n', 'export const r = /new/g\n', /其他记号内容不同/u],
+    ['number change', 'export const n = 1\n', 'export const n = 2\n', /其他记号内容不同/u],
+    ['optional chain', 'export const v = a.b\n', 'export const v = a?.b\n', /记号种类不同|记号数量不同/u],
+    ['equality operator', 'export const e = a == b\n', 'export const e = a === b\n', /记号种类不同/u],
+    ['syntax error', 'export const x = (\n', 'export const x = 1\n', /无法解析/u],
+    ['quote kind', "export const q = 'a'\n", 'export const q = "a"\n', /引号种类不同/u],
+    ['line added', 'export const x = 1\n', 'export const x = 1\nexport const y = 2\n', /行数不同/u],
+    ['indent changed', '  const x = 1\n', '\tconst x = 1\n', /缩进不同/u],
+  ]
+  for (const [label, oldText, newText, pattern] of cases) {
+    const result = evaluateNamingEntries([naming(oldText, newText)])
+    assert.equal(result.ok, false, label)
+    assert.ok(result.problems.some((problem) => pattern.test(problem.reason)), `${label}: ${JSON.stringify(result.problems)}`)
+  }
+})
+test('rule 20: non-code text files allow renames and same-name local edits', () => {
+  assert.equal(evaluateNamingEntries([textFile('const a = 1\nconst b = 2\n', 'const x = 1\nconst b = 2\n')]).ok, true)
+  assert.equal(evaluateNamingEntries([textFile('const  x = 1\n', 'const x = 1\n')]).ok, true)
+  assert.equal(evaluateNamingEntries([textFile('const x = check-import\n', 'const x = check-imports\n')]).ok, true)
+  assert.equal(evaluateNamingEntries([textFile('const p = docs/v1/a\n', 'const p = docs/v2/a\n')]).ok, true)
+})
+test('rule 20: every forbidden text, entry, and mapping change fails with a reason', () => {
+  const cases = [
+    ['number change', [textFile('const x = 1\n', 'const x = 2\n')], /数字和标点/u],
+    ['keyword change', [textFile('const x = true\n', 'const x = false\n')], /关键字/u],
+    ['line added', [textFile('const x = 1\n', 'const x = 1\nconst y = 2\n')], /行数不同/u],
+    ['indent changed', [textFile('  const x = 1\n', '\tconst x = 1\n')], /缩进不同/u],
+    ['operator changed', [textFile('const x = a + b\n', 'const x = a * b\n')], /其他字符不同/u],
+    ['name count changed', [textFile('const x = a + b\n', 'const x = a - b\n')], /名称数量不同/u],
+    ['object number change', [textFile('const x = {timeout:300}\n', 'const x = {timeout:600}\n')], /数值或字面量变化/u],
+    ['object literal change', [textFile('const x = {ok:true}\n', 'const x = {ok:false}\n')], /数值或字面量变化/u],
+    ['ternary literal swap', [textFile('const y = a?true:false\n', 'const y = a?false:true\n')], /数值或字面量变化/u],
+    ['numeric suffix change', [textFile('const d = y-1\n', 'const d = y-2\n')], /数值或字面量变化/u],
+    ['version change', [textFile('const v = left@1.2.3\n', 'const v = left@2.0.0\n')], /数值或字面量变化/u],
+    ['name swap', [textFile('f(a, b)\n', 'f(b, a)\n')], /名称互换或连锁改名，机器分不清/u],
+    ['rename chain', [textFile('const a = 1\nconst b = 2\n', 'const b = 1\nconst c = 2\n')], /名称互换或连锁改名，机器分不清/u],
     ['same old two new', [
-      naming('const a = 1\n', 'const b = 1\n'),
-      naming('const a = 2\n', 'const c = 2\n', { oldPath: 'b.mjs', newPath: 'b.mjs' }),
+      textFile('const a = 1\n', 'const b = 1\n'),
+      textFile('const a = 2\n', 'const c = 2\n', { oldPath: 'tests/fixtures/plan/b.md', newPath: 'tests/fixtures/plan/b.md' }),
     ], /同时改成/u],
-    ['added file', [naming('', 'x = 1\n', { status: 'A', oldMode: '000000' })], /新增文件/u],
-    ['deleted file', [naming('x = 1\n', '', { status: 'D', newMode: '000000' })], /删除文件/u],
-    ['copied file', [naming('x = 1\n', 'x = 1\n', { status: 'C100', oldPath: 'a.mjs', newPath: 'b.mjs' })], /复制文件/u],
-    ['type change', [naming('x = 1\n', 'x = 1\n', { status: 'T' })], /文件类型变化/u],
-    ['permission change', [naming('x = 1\n', 'x = 1\n', { newMode: '100755' })], /权限/u],
-    ['submodule change', [naming('', '', { oldMode: '160000', newMode: '160000' })], /submodule/u],
-    ['binary change', [naming('', '', { oldBytes: Buffer.from([0, 1]), newBytes: Buffer.from([0, 2]) })], /二进制/u],
+    ['added file', [textFile('', 'x = 1\n', { status: 'A', oldMode: '000000' })], /新增文件/u],
+    ['deleted file', [textFile('x = 1\n', '', { status: 'D', newMode: '000000' })], /删除文件/u],
+    ['copied file', [textFile('x = 1\n', 'x = 1\n', {
+      status: 'C100', oldPath: 'tests/fixtures/plan/a.md', newPath: 'tests/fixtures/plan/b.md',
+    })], /复制文件/u],
+    ['type change', [textFile('x = 1\n', 'x = 1\n', { status: 'T' })], /文件类型变化/u],
+    ['permission change', [textFile('x = 1\n', 'x = 1\n', { newMode: '100755' })], /权限/u],
+    ['submodule change', [textFile('', '', { oldMode: '160000', newMode: '160000' })], /submodule/u],
+    ['binary change', [textFile('', '', { oldBytes: Buffer.from([0, 1]), newBytes: Buffer.from([0, 2]) })], /二进制/u],
   ]
   for (const [label, entries, pattern] of cases) {
     const result = evaluateNamingEntries(entries)
@@ -288,7 +386,7 @@ test('rule 20: the check reports only rule 20 and the warning caps at twenty pai
   const oldLine = Array.from({ length: 22 }, (_, index) => `old${String(index)}`).join(' ')
   const newLine = Array.from({ length: 22 }, (_, index) => `next${String(index)}`).join(' ')
   const pass = evaluatePlanCheck(pairInput({ dimension: 'naming' }, ['.plan/PT.lock.json'], {
-    namingEntries: [naming(`${oldLine}\n`, `${newLine}\n`)],
+    namingEntries: [textFile(`${oldLine}\n`, `${newLine}\n`)],
   }))
   assert.equal(pass.ok, true)
   const warning = pass.warnings.find((entry) => entry.rule === 20)
@@ -314,7 +412,7 @@ test('rules 17, 18, and 20 cap itemized failures at ten with a remaining count',
   const oldLine = Array.from({ length: 12 }, (_, index) => `a.${String(index + 1)}`).join(' ')
   const newLine = Array.from({ length: 12 }, (_, index) => `a.${String(index + 101)}`).join(' ')
   const r20 = evaluatePlanCheck(pairInput({ dimension: 'naming' }, ['.plan/PT.lock.json'], {
-    namingEntries: [naming(`${oldLine}\n`, `${newLine}\n`)],
+    namingEntries: [textFile(`${oldLine}\n`, `${newLine}\n`)],
   }))
   assertOnlyRule(r20, 20)
   assert.equal(r20.errors.length, 10)
@@ -420,6 +518,7 @@ test('real git: shallow clone covers rule 20 pass and fail', () => {
   for (const [oldText, newText, status, warning] of [
     ['export const oldName = 1\nconsole.log(oldName)\n', 'export const newName = 1\nconsole.log(newName)\n', 0, true],
     ['export const flag = true\n', 'export const flag = false\n', 1, false],
+    ['export const result = value/2\n', 'export const result = value-2\n', 1, false],
   ]) {
     withTemp((root) => {
       const { result, report } = mergeScenario(root, {
@@ -435,6 +534,82 @@ test('real git: shallow clone covers rule 20 pass and fail', () => {
       else assert.deepEqual(errorRules(report), [20])
     })
   }
+})
+test('real git: rule 20 lists Git file renames and fails when similarity is too low', () => {
+  const namingTask = task({ dimension: 'naming' })
+  withTemp((root) => {
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      baseFiles: { 'tests/fixtures/plan/old-file.mjs': 'export const kept = 1\n' },
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+        renameSync(join(repo, 'tests/fixtures/plan/old-file.mjs'), join(repo, 'tests/fixtures/plan/new-file.mjs'))
+      },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const warning = report.warnings.find((entry) => entry.rule === 20 && entry.code === 'naming_renames')
+    assert.ok(warning)
+    assert.match(warning.message, /old-file\.mjs/u)
+    assert.match(warning.message, /new-file\.mjs/u)
+  })
+  withTemp((root) => {
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      baseFiles: {
+        'tests/fixtures/plan/old-mod.mjs': 'export const kept = 1\n',
+        'tests/fixtures/plan/consumer.mjs': "import { kept } from './old-mod.mjs'\n",
+      },
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+        renameSync(join(repo, 'tests/fixtures/plan/old-mod.mjs'), join(repo, 'tests/fixtures/plan/new-mod.mjs'))
+        writeFiles(repo, { 'tests/fixtures/plan/consumer.mjs': "import { kept } from './new-mod.mjs'\n" })
+      },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const warning = report.warnings.find((entry) => entry.rule === 20 && entry.code === 'naming_renames')
+    assert.ok(warning)
+    assert.match(warning.message, /old-mod\.mjs/u)
+    assert.match(warning.message, /new-mod\.mjs/u)
+    assert.match(warning.message, /\.\/old-mod\.mjs/u)
+  })
+  withTemp((root) => {
+    const oldNames = Array.from({ length: 19 }, (_, index) => `old${String(index)}`).join(' ')
+    const newNames = Array.from({ length: 19 }, (_, index) => `next${String(index)}`).join(' ')
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      baseFiles: {
+        'tests/fixtures/plan/names.md': `${oldNames}\n`,
+        'tests/fixtures/plan/one.md': 'one\n',
+        'tests/fixtures/plan/two.md': 'two\n',
+      },
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+        writeFiles(repo, { 'tests/fixtures/plan/names.md': `${newNames}\n` })
+        renameSync(join(repo, 'tests/fixtures/plan/one.md'), join(repo, 'tests/fixtures/plan/one-new.md'))
+        renameSync(join(repo, 'tests/fixtures/plan/two.md'), join(repo, 'tests/fixtures/plan/two-new.md'))
+      },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const warning = report.warnings.find((entry) => entry.rule === 20 && entry.code === 'naming_renames')
+    assert.ok(warning)
+    assert.match(warning.message, /另有 1 对未列出/u)
+  })
+  withTemp((root) => {
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      baseFiles: { 'tests/fixtures/plan/tiny-a.mjs': 'alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\n' },
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+        rmSync(join(repo, 'tests/fixtures/plan/tiny-a.mjs'))
+        writeFiles(repo, { 'tests/fixtures/plan/tiny-b.mjs': 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n' })
+      },
+    })
+    assert.equal(result.status, 1, result.stderr)
+    assert.deepEqual(errorRules(report), [20])
+    assert.ok(report.errors.some((entry) => /新增文件/u.test(entry.message)))
+    assert.ok(report.errors.some((entry) => /删除文件/u.test(entry.message)))
+    assert.ok(report.errors.every((entry) => /两个 PR/u.test(entry.message) && /structure/u.test(entry.message)))
+  })
 })
 // --- rule 21 and the base-snapshot/filename fixes ---------------------------
 function rawTree(repo, entries) {
@@ -495,6 +670,87 @@ test('rule 21: invalid UTF-8 paths fail managed PRs, stay distinct, and leave un
     assert.equal(unmanagedReport.managed, false)
     assert.deepEqual(unmanagedReport.errors, [])
     assert.equal(unmanagedReport.changed.length, 2)
+  })
+})
+test('rule 21: paths with the same lossy decoding stay distinct', () => {
+  withTemp((root) => {
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    git(['init', '-q', '-b', 'main'], repo)
+    writeFiles(repo, { 'README.md': '# base\n' })
+    git(['add', '-A'], repo)
+    git(['commit', '-q', '-m', 'base'], repo)
+    const base = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'x\n', encoding: 'utf8', env: GIT_ENV })
+    assert.equal(blob.status, 0, blob.stderr)
+    const oid = blob.stdout.trim()
+    const srcTree = rawTree(repo, [
+      ['100644', 'blob', oid, Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')])],
+      ['100644', 'blob', oid, Buffer.from('bad-\ufffd.txt')],
+    ])
+    const readmeOid = git(['rev-parse', `${base}:README.md`], repo).stdout.trim()
+    const tree = rawTree(repo, [['100644', 'blob', readmeOid, 'README.md'], ['040000', 'tree', srcTree, 'src']])
+    const commit = git(['commit-tree', tree, '-p', base, '-m', 'head'], repo).stdout.trim()
+    git(['update-ref', 'refs/heads/plan/PT-tooling', commit], repo)
+    const managed = runCheck(repo, ['--base', 'main', '--head', commit], {
+      [HEAD_REF_ENV]: 'plan/PT-tooling', [BASE_REF_ENV]: 'main',
+    })
+    assert.equal(managed.status, 1, managed.stderr)
+    const report = JSON.parse(managed.stdout)
+    assert.deepEqual(errorRules(report), [21])
+    assert.equal(report.changed.length, 2)
+    assert.equal(new Set(report.changed).size, 2)
+    assert.ok(report.changed.some((path) => path.includes('0x')))
+    assert.ok(report.changed.some((path) => path.includes('\ufffd')))
+  })
+})
+test('rule 1: leading U+FEFF is preserved in changed, renamed, scope, and snapshot paths', () => {
+  const namingTask = task({ dimension: 'naming' })
+  const bomContent = evaluateNamingEntries([textFile('\uFEFFconst oldName = 1\n', 'const oldName = 1\n')])
+  assert.equal(bomContent.ok, false)
+  withTemp((root) => {
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+        writeFiles(repo, { '\uFEFF.plan/PT.lock.json': 'x\n' })
+      },
+    })
+    assert.equal(result.status, 1, result.stderr)
+    assert.ok(report.changed.includes('\uFEFF.plan/PT.lock.json'))
+    assert.ok(report.errors.some((entry) => entry.rule === 20 && entry.message.includes('\uFEFF.plan/PT.lock.json')))
+  })
+  withTemp((root) => {
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([task({ scope: ['src/'] })]),
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([task({ scope: ['src/'], finish: finishFor('PT1') })]))
+        writeFiles(repo, { '\uFEFFsrc/a.mjs': 'x\n' })
+      },
+    })
+    assert.equal(result.status, 1, result.stderr)
+    assert.deepEqual(errorRules(report), [15])
+    assert.ok(report.changed.includes('\uFEFFsrc/a.mjs'))
+    assert.match(report.errors[0].message, /\uFEFFsrc\/a\.mjs/u)
+    assert.match(report.errors[0].message, /不在 scope/u)
+  })
+  withTemp((root) => {
+    const { result, report } = mergeScenario(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      baseFiles: { 'tests/fixtures/plan/\uFEFFold-file.mjs': 'export const kept = 1\n' },
+      action: (repo) => {
+        writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+        renameSync(
+          join(repo, 'tests/fixtures/plan/\uFEFFold-file.mjs'),
+          join(repo, 'tests/fixtures/plan/\uFEFFnew-file.mjs'),
+        )
+      },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const warning = report.warnings.find((entry) => entry.rule === 20 && entry.code === 'naming_renames')
+    assert.ok(warning)
+    assert.match(warning.message, /\uFEFFold-file\.mjs/u)
+    assert.match(warning.message, /\uFEFFnew-file\.mjs/u)
   })
 })
 function baseWithSnapshotEntry(root, entry) {
