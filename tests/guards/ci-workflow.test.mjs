@@ -232,6 +232,7 @@ test('the unit checkout fetches full history for fallow hotspot analysis', () =>
 })
 
 test('the static checkout fetches full history only for sync/ PR heads', () => {
+  // GitHub 表达式的 startsWith 不区分大小写，SYNC/x 也会取完整历史；checker 只把 sync/ 当同步分支，不影响规则结果。
   const expected = "          fetch-depth: ${{ startsWith(github.event.pull_request.head.ref, 'sync/') && '0' || 2 }}"
   function assertStaticCheckout(source) {
     const staticJob = jobSection(source, 'static')

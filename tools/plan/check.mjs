@@ -634,14 +634,27 @@ function evaluateBranchRules(input) {
   return evaluateManagedRules(result, input)
 }
 
-function applySnapshotRules(result, input, key) {
-  const baseHas = input.baseSnapshotExists ?? false
-  const headHas = input.headSnapshotExists ?? false
-  if (!baseHas && !headHas) missingSnapshotOutcome(result, input, key)
-  else if (baseHas && !headHas) {
+function snapshotPresence(input) {
+  return {
+    baseHas: input.baseSnapshotExists ?? false,
+    headHas: input.headSnapshotExists ?? false,
+  }
+}
+
+function applySnapshotPresenceRules(result, input, key, { baseHas, headHas }) {
+  if (!baseHas && !headHas) {
+    missingSnapshotOutcome(result, input, key)
+    return
+  }
+  if (baseHas && !headHas) {
     failRule(result, 8, `规则 8：base 有 .plan/${key}.lock.json 但 head 没有；不能删除快照，下一步：恢复该文件`)
   }
-  if (headHas && validateHeadSnapshot(result, input, key)) applyHeadRules(result, input, key)
+}
+
+function applySnapshotRules(result, input, key) {
+  const presence = snapshotPresence(input)
+  applySnapshotPresenceRules(result, input, key, presence)
+  if (presence.headHas && validateHeadSnapshot(result, input, key)) applyHeadRules(result, input, key)
   if (result.direction === 'sync-to-plan') applySyncOutcome(result, input, key)
   return result
 }
@@ -1097,6 +1110,57 @@ function packageJsonChangeFromTrees(root, baseSha, headSha) {
   }
 }
 
+function commitSha(root, ref) {
+  return String(git(root, ['rev-parse', '--verify', `${ref}^{commit}`])).trim()
+}
+
+function changedEntriesBetween(root, baseSha, headSha) {
+  return baseSha === headSha ? [] : changedPathEntries(root, baseSha, headSha)
+}
+
+function buildCheckInput(env, allowMissingSnapshot, changedEntries) {
+  const { prContext, eventName } = detectPrContext(env)
+  return {
+    prContext,
+    eventName,
+    headBranch: env[HEAD_REF_ENV],
+    baseBranch: env[BASE_REF_ENV],
+    changed: changedEntries.map((entry) => entry.display),
+    changedEntries,
+    allowMissingSnapshot,
+  }
+}
+
+const INTEGRATION_DIRECTIONS = new Set(['task-to-plan', 'plan-to-main'])
+
+function isIntegrationDirection(direction) {
+  return INTEGRATION_DIRECTIONS.has(direction)
+}
+
+function packageJsonTouched(changedEntries) {
+  return changedEntries.some((entry) => entry.valid && entry.text === 'package.json')
+}
+
+function attachIntegrationFacts(root, input, result, { baseSha, headSha, changedEntries }) {
+  if (!isIntegrationDirection(result.direction)) return
+  if (packageJsonTouched(changedEntries)) {
+    input.packageJsonVersionChanged = packageJsonChangeFromTrees(root, baseSha, headSha)
+  }
+  if (input.headSnapshotExists) attachReferenceFacts(root, headSha, input)
+}
+
+function attachDirectionFacts(root, input, result, facts) {
+  if (result.direction === 'sync-to-plan') {
+    input.syncFacts = readSyncFacts({ root, key: result.key, baseSha: facts.baseSha, headSha: facts.headSha })
+    return
+  }
+  attachIntegrationFacts(root, input, result, facts)
+}
+
+function shouldStopAfterBranchRules(result) {
+  return !result.ok || result.managed !== true || result.key === null
+}
+
 /**
  * Read git facts and evaluate the check for one repository and branch pair.
  *
@@ -1111,30 +1175,16 @@ export function checkRepository({
   allowMissingSnapshot = ALLOW_MISSING_SNAPSHOT,
 }) {
   const rootPath = resolve(root)
-  const baseSha = String(git(rootPath, ['rev-parse', '--verify', `${base}^{commit}`])).trim()
-  const headSha = String(git(rootPath, ['rev-parse', '--verify', `${head}^{commit}`])).trim()
-  const changedEntries = baseSha === headSha ? [] : changedPathEntries(rootPath, baseSha, headSha)
-  const changed = changedEntries.map((entry) => entry.display)
-  const { prContext, eventName } = detectPrContext(env)
-  const input = {
-    prContext, eventName, headBranch: env[HEAD_REF_ENV], baseBranch: env[BASE_REF_ENV],
-    changed, changedEntries, allowMissingSnapshot,
-  }
+  const baseSha = commitSha(rootPath, base)
+  const headSha = commitSha(rootPath, head)
+  const changedEntries = changedEntriesBetween(rootPath, baseSha, headSha)
+  const input = buildCheckInput(env, allowMissingSnapshot, changedEntries)
   const result = evaluateBranchRules(input)
-  if (!result.ok || result.managed !== true || result.key === null) return { baseSha, headSha, changed, result }
+  if (shouldStopAfterBranchRules(result)) return { baseSha, headSha, changed: input.changed, result }
   attachSnapshots(rootPath, result.key, baseSha, headSha, input, result.direction)
   input.gitContext = { root: rootPath, baseSha, headSha }
-  if (result.direction === 'sync-to-plan') {
-    input.syncFacts = readSyncFacts({ root: rootPath, key: result.key, baseSha, headSha })
-  }
-  if ((result.direction === 'task-to-plan' || result.direction === 'plan-to-main')
-    && changedEntries.some((entry) => entry.valid && entry.text === 'package.json')) {
-    input.packageJsonVersionChanged = packageJsonChangeFromTrees(rootPath, baseSha, headSha)
-  }
-  if ((result.direction === 'task-to-plan' || result.direction === 'plan-to-main') && input.headSnapshotExists) {
-    attachReferenceFacts(rootPath, headSha, input)
-  }
-  return { baseSha, headSha, changed, result: applySnapshotRules(result, input, result.key) }
+  attachDirectionFacts(rootPath, input, result, { baseSha, headSha, changedEntries })
+  return { baseSha, headSha, changed: input.changed, result: applySnapshotRules(result, input, result.key) }
 }
 
 function emitResult(result, structured, values, stdout, stderr) {

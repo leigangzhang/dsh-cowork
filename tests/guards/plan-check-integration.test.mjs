@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -185,13 +185,20 @@ test('rule 25 reports Task, acceptance item, and missing reference for every Tas
   }))
   assert.equal(pass.ok, true)
   const red = evaluatePlanCheck(integrationInput({
-    headTasks: [task({ key: 'PT1', acceptance: ['done', 'npm run missing'] }), task({ key: 'PT2', acceptance: ['npm test'], finish: finishFor('PT2') })],
-    refFacts: { scripts: new Set(['test']), existingPaths: new Set() },
+    headTasks: [
+      task({ key: 'PT1', acceptance: ['done', 'npm run missing-one'] }),
+      task({ key: 'PT2', acceptance: ['npm run missing-two'], finish: finishFor('PT2') }),
+    ],
+    refFacts: { scripts: new Set(), existingPaths: new Set() },
   }))
   assertOnlyRule(red, 25)
+  assert.equal(red.errors.length, 2)
   assert.match(red.errors[0].message, /"PT1"/u)
   assert.match(red.errors[0].message, /第 2 条/u)
-  assert.match(red.errors[0].message, /npm run missing/u)
+  assert.match(red.errors[0].message, /npm run missing-one/u)
+  assert.match(red.errors[1].message, /"PT2"/u)
+  assert.match(red.errors[1].message, /第 1 条/u)
+  assert.match(red.errors[1].message, /npm run missing-two/u)
 })
 
 test('rule 18 also runs on Plan integration PRs', () => {
@@ -264,7 +271,12 @@ test('real git: plan integration passes with another KEY snapshot on main and wa
 // --- real git sync rules 26-27 ---------------------------------------------
 
 function git(args, cwd, options = {}) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: options.env ?? GIT_ENV })
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: options.env ?? GIT_ENV,
+    input: options.input,
+  })
   if (result.error !== undefined) throw result.error
   if (!options.allowFail && result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stdout}\n${result.stderr}`)
@@ -359,6 +371,65 @@ function syncScenario(root, { branch = 'sync/PT-20261231', action, ownSnapshot, 
   return { result, clone, baseSha, headSha }
 }
 
+const CONFLICT_TITLE = '有冲突、手工解决的文件'
+const MANUAL_TITLE = '没有冲突、但和自动合并结果不同的文件'
+
+function hintCategories(message) {
+  const conflictPrefix = `${CONFLICT_TITLE}：`
+  const manualMarker = `；${MANUAL_TITLE}：`
+  const start = message.indexOf(conflictPrefix)
+  const middle = message.indexOf(manualMarker)
+  assert.ok(start >= 0 && middle > start, `hint is missing both categories: ${message}`)
+  return {
+    conflicts: message.slice(start + conflictPrefix.length, middle),
+    manual: message.slice(middle + manualMarker.length),
+  }
+}
+
+function assertHintCategory(result, { conflicts = [], manual = [] }) {
+  const hint = result.warnings.find((entry) => entry.code === 'sync_hints')
+  assert.ok(hint, 'sync hint warning must be present')
+  assert.doesNotMatch(hint.message, /和自动合并结果完全一致/u)
+  const categories = hintCategories(hint.message)
+  for (const name of conflicts) {
+    assert.match(categories.conflicts, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'))
+    assert.doesNotMatch(categories.manual, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'))
+  }
+  for (const name of manual) {
+    assert.match(categories.manual, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'))
+    assert.doesNotMatch(categories.conflicts, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'))
+  }
+  return hint
+}
+
+function resolveConflictWithOurs(repo, path, expected) {
+  git(['checkout', '--ours', '--', path], repo)
+  assert.deepEqual(readFileSync(join(repo, path)), expected)
+}
+
+function writeObject(repo, content) {
+  return git(['hash-object', '-w', '--stdin'], repo, { input: content }).stdout.trim()
+}
+
+function treeWithEntries(repo, root, tag, baseCommit, entries) {
+  const env = { ...GIT_ENV, GIT_INDEX_FILE: join(root, `index-${tag}`) }
+  git(['read-tree', baseCommit], repo, { env })
+  const chunks = entries.map(({ oid, path }) => Buffer.concat([
+    Buffer.from(`100644 ${oid}\t`),
+    Buffer.isBuffer(path) ? path : Buffer.from(path, 'utf8'),
+    Buffer.from([0]),
+  ]))
+  git(['update-index', '-z', '--index-info'], repo, { env, input: Buffer.concat(chunks) })
+  return git(['write-tree'], repo, { env }).stdout.trim()
+}
+
+function commitTree(repo, tree, parents, message) {
+  const args = ['commit-tree', tree]
+  for (const parent of parents) args.push('-p', parent)
+  args.push('-m', message)
+  return git(args, repo).stdout.trim()
+}
+
 function onlyRules(result) {
   return [...new Set(result.errors.map((entry) => entry.rule))]
 }
@@ -391,10 +462,7 @@ test('sync with conflict and manual resolution passes and names the conflicted f
       },
     })
     assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
-    const hint = result.warnings.find((entry) => entry.code === 'sync_hints')
-    assert.ok(hint)
-    assert.match(hint.message, /有冲突、手工解决的文件/u)
-    assert.match(hint.message, /conflict\.txt/u)
+    assertHintCategory(result, { conflicts: ['conflict.txt'] })
   })
 })
 
@@ -409,10 +477,77 @@ test('sync with a clean merge but a manual edit passes and names the edited file
       },
     })
     assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
-    const hint = result.warnings.find((entry) => entry.code === 'sync_hints')
-    assert.ok(hint)
-    assert.match(hint.message, /没有冲突、但和自动合并结果不同的文件/u)
-    assert.match(hint.message, /manual\.txt/u)
+    assertHintCategory(result, { manual: ['manual.txt'] })
+  })
+})
+
+test('sync hints report binary conflicts solved to either side as conflicts', () => {
+  const planBytes = Buffer.from([0, 1, 2, 3, 255])
+  const mainBytes = Buffer.from([0, 1, 2, 3, 254])
+  for (const [label, expected] of [
+    ['plan side', planBytes],
+    ['main side', mainBytes],
+  ]) {
+    withTemp((root) => {
+      const { result } = syncScenario(root, {
+        planFiles: { 'asset.bin': planBytes },
+        action: (repo) => {
+          advanceMain(repo, { 'asset.bin': mainBytes })
+          git(['checkout', '-q', 'sync/PT-20261231'], repo)
+          const merged = git(['merge', '-q', '--no-ff', '-m', 'merge main', 'main'], repo, { allowFail: true })
+          assert.notEqual(merged.status, 0, `binary merge should conflict (${label})`)
+          if (label === 'plan side') resolveConflictWithOurs(repo, 'asset.bin', planBytes)
+          else {
+            git(['checkout', '--theirs', '--', 'asset.bin'], repo)
+            assert.deepEqual(readFileSync(join(repo, 'asset.bin')), expected)
+          }
+          commitAll(repo, `resolve binary conflict (${label})`)
+        },
+      })
+      assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
+      assertHintCategory(result, { conflicts: ['asset.bin'] })
+    })
+  }
+})
+
+test('sync hints report a text conflict whose result exactly equals one side as a conflict', () => {
+  for (const [label, content] of [['plan', 'plan\n'], ['main', 'main\n']]) {
+    withTemp((root) => {
+      const { result } = syncScenario(root, {
+        planFiles: { 'conflict.txt': 'plan\n' },
+        action: (repo) => {
+          advanceMain(repo, { 'conflict.txt': 'main\n' })
+          git(['checkout', '-q', 'sync/PT-20261231'], repo)
+          const merged = git(['merge', '-q', '--no-ff', '-m', 'merge main', 'main'], repo, { allowFail: true })
+          assert.notEqual(merged.status, 0, `text merge should conflict (${label})`)
+          writeFiles(repo, { 'conflict.txt': content })
+          commitAll(repo, `resolve text conflict with ${label} side`)
+        },
+      })
+      assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
+      assertHintCategory(result, { conflicts: ['conflict.txt'] })
+    })
+  }
+})
+
+test('sync hints report a modify/delete conflict as a conflict', () => {
+  withTemp((root) => {
+    const { result } = syncScenario(root, {
+      mainFiles: { 'modify-delete.txt': 'base version\n' },
+      planFiles: { 'modify-delete.txt': 'plan version\n' },
+      action: (repo) => {
+        git(['checkout', '-q', 'main'], repo)
+        git(['rm', '-q', 'modify-delete.txt'], repo)
+        git(['commit', '-q', '-m', 'main deletes file'], repo)
+        git(['checkout', '-q', 'sync/PT-20261231'], repo)
+        const merged = git(['merge', '-q', '--no-ff', '-m', 'merge main', 'main'], repo, { allowFail: true })
+        assert.notEqual(merged.status, 0)
+        resolveConflictWithOurs(repo, 'modify-delete.txt', Buffer.from('plan version\n'))
+        commitAll(repo, 'resolve modify/delete conflict')
+      },
+    })
+    assert.equal(result.ok, true, result.errors.map((entry) => entry.message).join('; '))
+    assertHintCategory(result, { conflicts: ['modify-delete.txt'] })
   })
 })
 
@@ -573,5 +708,40 @@ test('sync without a snapshot still runs rules 26 and 27', () => {
     })
     assert.equal(result.exitCode, EXIT_RULE)
     assert.deepEqual(onlyRules(result), [26])
+  })
+})
+
+test('rule 27 keys .plan entries by raw path bytes so an invalid UTF-8 path cannot hide a valid one', () => {
+  withTemp((root) => {
+    const repo = join(root, 'source')
+    mkdirSync(repo)
+    git(['init', '-q', '-b', 'main'], repo)
+    writeFiles(repo, { 'README.md': '# base\n' })
+    commitAll(repo, 'base')
+    const base = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    const legacyPath = Buffer.concat([Buffer.from('.plan/'), Buffer.from([0xff]), Buffer.from('.lock.json')])
+    const legacyTree = treeWithEntries(repo, root, 'legacy', base, [
+      { oid: writeObject(repo, 'legacy\n'), path: legacyPath },
+    ])
+    const legacyBase = commitTree(repo, legacyTree, [base], 'legacy invalid entry')
+    const validPath = Buffer.from('.plan/\uFFFD.lock.json', 'utf8')
+    const mainTree = treeWithEntries(repo, root, 'main-valid', legacyBase, [
+      { oid: writeObject(repo, 'valid\n'), path: validPath },
+    ])
+    const mainTip = commitTree(repo, mainTree, [legacyBase], 'main adds valid path')
+    const ownSnapshotText = `${JSON.stringify(snapshotOf([task()]), null, 2)}\n`
+    const planTree = treeWithEntries(repo, root, 'plan-own', legacyBase, [
+      { oid: writeObject(repo, ownSnapshotText), path: '.plan/PT.lock.json' },
+    ])
+    const planBase = commitTree(repo, planTree, [legacyBase], 'plan own snapshot')
+    const syncHead = commitTree(repo, planTree, [planBase, mainTip], 'sync keeps legacy and drops valid')
+    const prMerge = commitTree(repo, planTree, [planBase, syncHead], 'PR merge')
+    git(['update-ref', 'refs/remotes/origin/main', mainTip], repo)
+    const result = checkRepository({ root: repo, base: planBase, head: prMerge, env: prEnv('sync/PT-20261231') }).result
+    assert.equal(result.exitCode, EXIT_RULE)
+    assert.deepEqual(errorRules(result), [27])
+    const message = result.errors.map((entry) => entry.message).join('\n')
+    assert.match(message, /\.plan\/\uFFFD\.lock\.json/u)
+    assert.doesNotMatch(message, /无效 UTF-8/u)
   })
 })

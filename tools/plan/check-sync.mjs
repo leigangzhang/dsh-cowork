@@ -53,15 +53,21 @@ function rule27OwnMessage(key, facts) {
   }
 }
 
+function rawPathKey(text) {
+  return Buffer.from(text, 'utf8').toString('hex')
+}
+
 function otherPlanPaths(key, facts) {
-  const snapshotPath = `.plan/${key}.lock.json`
+  const snapshotKey = rawPathKey(`.plan/${key}.lock.json`)
   const headEntries = facts.headPlanEntries ?? new Map()
   const mergeBaseEntries = facts.mergeBasePlanEntries ?? null
   if (mergeBaseEntries === null) return []
   const paths = [...new Set([...headEntries.keys(), ...mergeBaseEntries.keys()])]
-    .filter((path) => path !== snapshotPath)
+    .filter((pathKey) => pathKey !== snapshotKey)
     .sort(compareText)
-  return paths.filter((path) => !sameEntry(headEntries.get(path) ?? null, mergeBaseEntries.get(path) ?? null))
+  return paths
+    .filter((pathKey) => !sameEntry(headEntries.get(pathKey) ?? null, mergeBaseEntries.get(pathKey) ?? null))
+    .map((pathKey) => (headEntries.get(pathKey) ?? mergeBaseEntries.get(pathKey)).display)
 }
 
 function rule27OtherMessage(key, facts) {
@@ -73,18 +79,19 @@ function rule27OtherMessage(key, facts) {
   }
 }
 
+function hintCategory(items) {
+  return items.length === 0 ? '无' : cappedList(items, MAX_HINT_LISTED)
+}
+
+function syncHintCategories(conflicts, manual) {
+  return `同步 PR 提示：有冲突、手工解决的文件：${hintCategory(conflicts)}；没有冲突、但和自动合并结果不同的文件：${hintCategory(manual)}`
+}
+
 function syncHintMessage(hints) {
   if (hints === undefined || hints === null) return null
-  if (hints.error !== undefined) {
-    return `同步 PR 提示未生成：${hints.error}`
-  }
-  const conflicts = hints.conflicts ?? []
-  const manual = hints.manual ?? []
-  if (conflicts.length === 0 && manual.length === 0) {
-    return '同步 PR 提示：和自动合并结果完全一致'
-  }
-  const category = (items) => (items.length === 0 ? '无' : cappedList(items, MAX_HINT_LISTED))
-  return `同步 PR 提示：有冲突、手工解决的文件：${category(conflicts)}；没有冲突、但和自动合并结果不同的文件：${category(manual)}`
+  if (hints.error !== undefined) return `同步 PR 提示未生成：${hints.error}`
+  if (hints.identical === true) return '同步 PR 提示：和自动合并结果完全一致'
+  return syncHintCategories(hints.conflicts ?? [], hints.manual ?? [])
 }
 
 function historyMessages(problem) {

@@ -65,8 +65,9 @@ function listPlanEntries(root, commit) {
     const tab = record.indexOf(0x09)
     if (tab === -1) continue
     const [mode, type, oid] = record.subarray(0, tab).toString('utf8').split(' ')
-    const path = LOSSY_UTF8.decode(record.subarray(tab + 1))
-    entries.set(path, { mode, type, oid })
+    const pathBytes = record.subarray(tab + 1)
+    // Key by raw path bytes (hex) so lossy decoding cannot merge two distinct paths.
+    entries.set(pathBytes.toString('hex'), { mode, type, oid, display: pathEntry(pathBytes).display })
   }
   return entries
 }
@@ -111,25 +112,31 @@ function parseMergeTreeOutput(raw) {
   return { treeOid, conflicts }
 }
 
-function computeSyncHints(root, baseSha, mergeBaseSha, headSha) {
-  let result
-  try {
-    result = git(root, [
-      'merge-tree', '--write-tree', '--name-only', '-z', baseSha, mergeBaseSha,
-    ], { buffer: true, allowStatus: [0, 1] })
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
+function readMergeTree(root, baseSha, mergeBaseSha) {
+  const result = git(root, [
+    'merge-tree', '--write-tree', '--name-only', '-z', baseSha, mergeBaseSha,
+  ], { buffer: true, allowStatus: [0, 1] })
+  return {
+    status: result.status,
+    ...parseMergeTreeOutput(Buffer.from(result.stdout ?? [])),
   }
+}
+
+function classifySyncChanges(root, mergeTree, headSha) {
+  const { status, treeOid, conflicts } = mergeTree
+  const conflictKeys = new Set(conflicts.map((entry) => entry.key))
+  const treeDiff = changedPaths(root, treeOid, headSha)
+  return {
+    conflicts: conflicts.map((entry) => entry.display),
+    manual: treeDiff.filter((entry) => !conflictKeys.has(entry.key)).map((entry) => entry.display),
+    identical: status === 0 && treeDiff.length === 0,
+  }
+}
+
+function computeSyncHints(root, baseSha, mergeBaseSha, headSha) {
   try {
-    const { treeOid, conflicts } = parseMergeTreeOutput(Buffer.from(result.stdout ?? []))
-    const conflictKeys = new Set(conflicts.map((entry) => entry.key))
-    const conflictsList = []
-    const manualList = []
-    for (const entry of changedPaths(root, treeOid, headSha)) {
-      if (conflictKeys.has(entry.key)) conflictsList.push(entry.display)
-      else manualList.push(entry.display)
-    }
-    return { conflicts: conflictsList, manual: manualList }
+    const mergeTree = readMergeTree(root, baseSha, mergeBaseSha)
+    return classifySyncChanges(root, mergeTree, headSha)
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
