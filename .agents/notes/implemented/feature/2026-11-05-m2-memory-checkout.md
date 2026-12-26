@@ -19,10 +19,10 @@ M2 仍是 host-only：新增项目记忆与 thread checkout 两个能力，工�
 
 **模块边界**
 
-- [`src/memory.ts`](../../../../src/domains/memory/memory.ts)：记忆文件的解析、校验、按预算拼注入块、关键词检索与追加写；文件 IO 由调用方注入，时钟可替换。
-- [`src/checkout.ts`](../../../../src/domains/isolation/checkout.ts)：`git` CLI 适配器，负责 clone/checkout/inspect/merge/remove 与错误码映射；所有 git 调用带 cwd、超时与参数数组。
-- [`src/memory-prompt.ts`](../../../../src/platform/memory-prompt.ts)：把记忆块注册为 agent 作用域的 system prompt 段落，按 preset 与项目根过滤，跟踪 disposer。
-- [`src/tools.ts`](../../../../src/app/tools.ts) / [`src/tool-model.ts`](../../../../src/platform/tool-model.ts) / [`src/store.ts`](../../../../src/store/project-store.ts) / [`src/session-slice.ts`](../../../../src/platform/session-slice.ts) / [`src/index.ts`](../../../../src/app/apply.ts)：工具面、错误包络、索引字段、clone 会话创建与装配。
+- [`src/domains/memory/memory.ts`](../../../../src/domains/memory/memory.ts)：记忆文件的解析、校验、按预算拼注入块、关键词检索与追加写；文件 IO 由调用方注入，时钟可替换。
+- [`src/domains/isolation/checkout.ts`](../../../../src/domains/isolation/checkout.ts)：`git` CLI 适配器，负责 clone/checkout/inspect/merge/remove 与错误码映射；所有 git 调用带 cwd、超时与参数数组。
+- [`src/platform/memory-prompt.ts`](../../../../src/platform/memory-prompt.ts)：把记忆块注册为 agent 作用域的 system prompt 段落，按 preset 与项目根过滤，跟踪 disposer。
+- [`src/app/tools.ts`](../../../../src/app/tools.ts) / [`src/platform/tool-model.ts`](../../../../src/platform/tool-model.ts) / [`src/store/project-store.ts`](../../../../src/store/project-store.ts) / [`src/platform/session-slice.ts`](../../../../src/platform/session-slice.ts) / [`src/index.ts`](../../../../src/app/apply.ts)：工具面、错误包络、索引字段、clone 会话创建与装配。
 
 **数据模型（索引 version 仍为 1）**
 
@@ -104,12 +104,12 @@ M2 仍是 host-only：新增项目记忆与 thread checkout 两个能力，工�
 
 ## Testing
 
-- [M2A1] `cowork_memory_write` 追加带来源的条目到对应 `memory/*.md`，另一个 thread 能检索到同一内容；写入原子、目录锁、损坏文件带行号报错 — `source`、`tests`：E2E run `m2-2d375750-…` 的 `memory-write`（原文见 [M2 结果](../../../../docs/plan/v0.1/handoff/M2_RESULT.md)）与 `memory-cross-thread`（`hits[0].title='E2E 约束'`、`score=6`）；`tests/memory.test.mjs` 29 用例覆盖损坏、预算与评分。
-- [M2A2] 新建或已存在的 cowork agent 在其 system prompt 中看到预算内记忆块；写入后下一次 assembly 重新求值 — `source`、`tests`：注入 seam 由 P0 证明（[M2-P0 §2](../../../../docs/plan/v0.1/handoff/M2_PROBE_RESULT.md)），`tests/memory-prompt.test.mjs` 19 用例覆盖 preset 过滤、digest 复用/更新、dispose；E2E 的 `memory-cross-thread` 证明 thread 可检索同一记忆（注入文本本身未从模型回复反证）。
-- [M2A3] `isolated: true` 的 thread 落到 `.dsh-cowork/threads/<threadId>`、分支 `cowork/<threadId>`，索引写 `checkoutPath`；失败不改索引、不留半成品 — `source`、`tests`：E2E `isolated-thread`（`sessionCwd == checkoutPath`、branch 输出）；`tests/checkout.test.mjs` 26 用例覆盖命令序列与失败清理。
+- [M2A1] `cowork_memory_write` 追加带来源的条目到对应 `memory/*.md`，另一个 thread 能检索到同一内容；写入原子、目录锁、损坏文件带行号报错 — `source`、`tests`：E2E run `m2-2d375750-…` 的 `memory-write`（原文见 [M2 结果](../../../../docs/plan/v0.1/handoff/M2_RESULT.md)）与 `memory-cross-thread`（`hits[0].title='E2E 约束'`、`score=6`）；`tests/domains/memory/memory.test.mjs` 29 用例覆盖损坏、预算与评分。
+- [M2A2] 新建或已存在的 cowork agent 在其 system prompt 中看到预算内记忆块；写入后下一次 assembly 重新求值 — `source`、`tests`：注入 seam 由 P0 证明（[M2-P0 §2](../../../../docs/plan/v0.1/handoff/M2_PROBE_RESULT.md)），`tests/platform/memory-prompt.test.mjs` 19 用例覆盖 preset 过滤、digest 复用/更新、dispose；E2E 的 `memory-cross-thread` 证明 thread 可检索同一记忆（注入文本本身未从模型回复反证）。
+- [M2A3] `isolated: true` 的 thread 落到 `.dsh-cowork/threads/<threadId>`、分支 `cowork/<threadId>`，索引写 `checkoutPath`；失败不改索引、不留半成品 — `source`、`tests`：E2E `isolated-thread`（`sessionCwd == checkoutPath`、branch 输出）；`tests/domains/isolation/checkout.test.mjs` 26 用例覆盖命令序列与失败清理。
 - [M2A4] thread 在 clone 中的提交经 `cowork_checkout_merge` 合入主分支后，主工作区没有该 thread 的未提交改动；clone 与分支被清理、索引 `checkoutPath=null` — `source`：E2E `thread-work`（commit `ad71b3e`）与 `merge-success`（`cleanup` 四项 true、`rev-parse` 分支 128、`e2e.txt` 进入主工作区）。
-- [M2A5] 冲突保留 clone/分支、索引 `blocked`；thread 解决后重试成功；脏树被 `checkout/dirty` 拒绝且不产生合并提交 — `source`：E2E `conflict-merge`（`merge-conflict`、`blocked`、主仓 `git status` 空）与 `conflict-retry`（`resolved`、`commit 84422ac…`、最终 `done`）；`tests/checkout.test.mjs` 覆盖 dirty 与 abort。
-- [M2A6] `src/memory.ts`、`src/checkout.ts`、`src/memory-prompt.ts` 纯逻辑有单测 — `tests`：`npm test` 145/145，其中 memory 29、checkout 26、memory-prompt 19。
+- [M2A5] 冲突保留 clone/分支、索引 `blocked`；thread 解决后重试成功；脏树被 `checkout/dirty` 拒绝且不产生合并提交 — `source`：E2E `conflict-merge`（`merge-conflict`、`blocked`、主仓 `git status` 空）与 `conflict-retry`（`resolved`、`commit 84422ac…`、最终 `done`）；`tests/domains/isolation/checkout.test.mjs` 覆盖 dirty 与 abort。
+- [M2A6] `src/domains/memory/memory.ts`、`src/domains/isolation/checkout.ts`、`src/platform/memory-prompt.ts` 纯逻辑有单测 — `tests`：`npm test` 145/145，其中 memory 29、checkout 26、memory-prompt 19。
 - [M2A7] `npm run typecheck`、`npm run build`、`npm run check`、`npm test` 全绿；`package.json` 不新增第三方协作运行时或记忆依赖 — `packaging`：集成装配验证与 E2E 驱动验证记录 typecheck/build/check/test exit 0；`package.json` 仍只有 `@deepseek-ai/*` peer 依赖。
 - [M2A8] M2 结果与限制写入 docs、`tools/publish.json` 分类、M2 交接文档更新，`npm run check` 通过 — `publication`：`docs/plan/v0.1/handoff/M2_PROBE_RESULT.md`、`docs/plan/v0.1/handoff/M2_RESULT.md`、本记录均在 `tools/publish.json` 有 internal 条目，`npm run check` 验证每份 Markdown 恰好分类一次。
 

@@ -10,11 +10,11 @@ M7 把索引落到 v2（`topics[]`/`workItems[]`）、实现迁移事务与 acti
 
 M8 的主需求规则由 [主题三态与已解决规则](../feature/2026-11-07-three-state-lifecycle.md) 拥有，数据模型由 [索引 v2 与迁移](2026-11-07-topic-store-v2.md) 拥有，状态机与验收见 [PLAN-V0.2](../../../../docs/plan/v0.2/PLAN.md) §2.3/§5.1/§5.6/§6 M8。本记录固定执行层：模块边界、store 扩展、评估时机、KI 处置与测试归属。
 
-写提案时核对过的 M7 执行缺口，M8 已全部补上：store 只有 v1 兼容视图而没有 canonical v2 文档读写；`ACTIVITY_TYPES` 没有 `topic-reopened`；`src/topic.ts`、`src/topic-events.ts`、`src/activity.ts`、`src/inbox.ts` 不存在；迁移 activity 先于 index 写（KI-20，已在 M8 修复并从 [KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md) 删除）。
+写提案时核对过的 M7 执行缺口，M8 已全部补上：store 只有 v1 兼容视图而没有 canonical v2 文档读写；`ACTIVITY_TYPES` 没有 `topic-reopened`；`src/domains/topic/topic.ts`、`src/platform/topic-events.ts`、`src/store/activity.ts`、`src/store/inbox.ts` 不存在；迁移 activity 先于 index 写（KI-20，已在 M8 修复并从 [KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md) 删除）。
 
 ## Decision
 
-**1) store 增加 canonical v2 文档读写（`src/store.ts`），v1 兼容层只减不增。**
+**1) store 增加 canonical v2 文档读写（`src/store/project-store.ts`），v1 兼容层只减不增。**
 
 - `readIndexDocument(): Promise<ProjectIndexV2>`：磁盘是 v2 时用 `normalizeProjectIndexV2` + `projectIndexV2Problems` 校验后返回；磁盘是 v1 时归一化并 `projectIndexV1Problems` 校验，再用 `migrateV1ToV2(normalized, { cancelInFlightReviews: false })` 在内存投影成 v2，最后对投影再跑 `projectIndexV2Problems`（投影可能因 v1 未知扩展字段撞名而违反 v2 schema，撞名即 `store/corrupt` fail closed）。全过程不写盘、不备份、不归档、不改 mtime；缺文件仍是 `store/not-found`，损坏仍是 `store/corrupt`。
 - `mutateIndexDocument(mutator: (document: ProjectIndexV2) => ProjectIndexV2 | null): Promise<ProjectIndexV2>`：`ensureProjectDir` → 项目锁 → `readIndexForWrite()`（必要时先完成 M7 迁移）→ mutator（拿到锁内重读的文档）→ 返回 `null` 表示放弃，返回锁内文档且不写盘（对已是 v2 的磁盘，`index.json` 字节与 mtime 不变）→ 否则 `projectIndexV2Problems` 校验后原子写 v2 并返回。
@@ -22,9 +22,9 @@ M8 的主需求规则由 [主题三态与已解决规则](../feature/2026-11-07-
 - `migrateV1ToV2(document, options?)` 新增 `{ cancelInFlightReviews?: boolean }`，默认 `true` 保持 M7 写语义（`awaiting_review` → active + `awaitingReview=false`、清 review 指针、reviewer 进 `pendingReviewerArchives`）；`false` 是只读投影（`awaitingReview=true`，保留 `reviewStatus`/`reviewerSessionId`，不产生归档意图）。`readIndexForWrite` 保持默认写模式。
 - 已知偏差，均为有意的边界：v1 未知 thread/document 扩展字段在 v1 兼容视图中不再透出（canonical v2 文档与 `applyLegacyView` 写回仍保留，不丢数据）；v1 磁盘上 `mutateIndexDocument` 即使 mutator 返回 `null` 也已先完成 M7 迁移写盘（`readIndexForWrite` 的固有语义）。
 
-**2) 纯规则模块（`src/topic.ts`）。** 三态判定、2 小时/3 天阈值（idle 严格 `>`、resolve `>=`）、五个已解决条件、无撤销、重开清 `resolvedAt`/`resolvedBy` 全部是纯函数；函数与默认值见 [主题三态与已解决规则](../feature/2026-11-07-three-state-lifecycle.md)，此处不重复。
+**2) 纯规则模块（`src/domains/topic/topic.ts`）。** 三态判定、2 小时/3 天阈值（idle 严格 `>`、resolve `>=`）、五个已解决条件、无撤销、重开清 `resolvedAt`/`resolvedBy` 全部是纯函数；函数与默认值见 [主题三态与已解决规则](../feature/2026-11-07-three-state-lifecycle.md)，此处不重复。
 
-**3) 事件监听（`src/topic-events.ts`，host-free、端口注入）。**
+**3) 事件监听（`src/platform/topic-events.ts`，host-free、端口注入）。**
 
 - `TopicEvents` 的端口是 `onSessionEvent`、`resolveRepoPath`、`storeFor`、`clock`、`log`；`attach()` 幂等并返回幂等 disposer。
 - `turn/end`：解析项目根 → `readIndexDocument` → 只有 `topicId === session.id` 的 known topic 才继续 → `mutateIndexDocument` 内重新查找并 `noteTopicActivity`，返回同一对象（resolved）时返回 `null` 放弃；不写活动事件，不处理 master/reviewer/外来会话。
@@ -33,15 +33,15 @@ M8 的主需求规则由 [主题三态与已解决规则](../feature/2026-11-07-
 - `src/index.ts` 只做装配：`ctx.on('session/event', …)`、`session.header.cwd` → `findProjectRoot`、按 repo 构造 `ProjectStore`（注入 `workspaceRegistry.archiveSession`）、`ctx.effect(() => topicEvents.attach(), 'dsh-cowork: topic lifecycle events')`。
 - 依赖与限制：`turn/end`/`user/message` 的宿主行为来自 [M6 探针结果](../../../../docs/plan/v0.2/handoff/M6_PROBE_RESULT.md) §2；`session.header.cwd` 解析项目根依赖 header 的稳定性，M6 未验证、M12 真实 E2E 首验（F2，未核实）。
 
-**4) 业务活动（`src/activity.ts`）。** 导出 `buildActivityEvent(input, now)`、`recordActivity(sink, input, now)`、`topicReopenedActivity(topic, now)`、`statusChangedActivity(...)`、`errorActivity(...)`；只构造与记录事件，文件 I/O 与 500 条 / 524288 B 上限、坏行跳过仍由 `src/store.ts` 的 `appendActivity`/`readActivity` 提供。`ACTIVITY_TYPES`（`src/store-schema.ts`）增加 `topic-reopened`。
-已知偏差（F1）：M8.2 在 `src/topic-events.ts` 内联构造 `topic-reopened`，未复用 `topicReopenedActivity`，两处形状/摘要不同（都经 store 校验）；这是 M8.1/M8.2 并行 worktree 的边界产物，当前不视为缺陷，M9 接线 `activity`/`cowork_project_status` 时统一。
+**4) 业务活动（`src/store/activity.ts`）。** 导出 `buildActivityEvent(input, now)`、`recordActivity(sink, input, now)`、`topicReopenedActivity(topic, now)`、`statusChangedActivity(...)`、`errorActivity(...)`；只构造与记录事件，文件 I/O 与 500 条 / 524288 B 上限、坏行跳过仍由 `src/store/project-store.ts` 的 `appendActivity`/`readActivity` 提供。`ACTIVITY_TYPES`（`src/store/schema.ts`）增加 `topic-reopened`。
+已知偏差（F1）：M8.2 在 `src/platform/topic-events.ts` 内联构造 `topic-reopened`，未复用 `topicReopenedActivity`，两处形状/摘要不同（都经 store 校验）；这是 M8.1/M8.2 并行 worktree 的边界产物，当前不视为缺陷，M9 接线 `activity`/`cowork_project_status` 时统一。
 
-**5) 收件箱（`src/inbox.ts`）。** `Inbox` 构造注入 store、prompt 端口与 clock；`enqueue(events)` 合并待办（每次 `INBOX_MAX_BATCH = 5`，摘要 `INBOX_SUMMARY_MAX_CHARS = 200`），`flush()` 逐批投递，成功把 `deliveredAt` 写回 `writeInbox`，失败保留未投递项；`replay()` 即再次 `flush()`。50 条上限与原子重写由 M7 store 的 `writeInbox` 提供。调用点（`cowork_project_status`）归 M9。
+**5) 收件箱（`src/store/inbox.ts`）。** `Inbox` 构造注入 store、prompt 端口与 clock；`enqueue(events)` 合并待办（每次 `INBOX_MAX_BATCH = 5`，摘要 `INBOX_SUMMARY_MAX_CHARS = 200`），`flush()` 逐批投递，成功把 `deliveredAt` 写回 `writeInbox`，失败保留未投递项；`replay()` 即再次 `flush()`。50 条上限与原子重写由 M7 store 的 `writeInbox` 提供。调用点（`cowork_project_status`）归 M9。
 已知偏差（F3）：`flush` 先投递成功、后 `writeInbox` 失败时，重放会重复投递（at-least-once）；M9 接线时需幂等/去重或在 prompt 端口处理，M8 只记录不修。
 
-**6) KI-20 顺序修复（`src/store.ts` 的迁移事务）。** 顺序改为「校验 → 备份 → 归档 → 写 v2 → 写迁移 activity」：v2 落盘之后才追加迁移活动；activity 写失败不再让迁移失败，原因记入 `MigrationReport.activityFailure`，v2 与备份保留。重试看到的已是 v2，走 pass-through，不重复迁移、不重复 `archiveSession`、不重复事件。
+**6) KI-20 顺序修复（`src/store/project-store.ts` 的迁移事务）。** 顺序改为「校验 → 备份 → 归档 → 写 v2 → 写迁移 activity」：v2 落盘之后才追加迁移活动；activity 写失败不再让迁移失败，原因记入 `MigrationReport.activityFailure`，v2 与备份保留。重试看到的已是 v2，走 pass-through，不重复迁移、不重复 `archiveSession`、不重复事件。
 
-**7) 评估时机与阶段边界。** M8 只实现规则与 `turn/end`/重开钩子；`cowork_project_status`、`cowork_route`、面板 overview 的读取点评估显式留给 M9/M11。M8 不改 `src/tools.ts`、`src/api.ts`、`src/api-contract.ts`、`src/client/**`、`presets/**`，不建 work item / review-request / session-visibility 模块，不跑真实宿主 E2E 或真实数据迁移（M12）。
+**7) 评估时机与阶段边界。** M8 只实现规则与 `turn/end`/重开钩子；`cowork_project_status`、`cowork_route`、面板 overview 的读取点评估显式留给 M9/M11。M8 不改 `src/app/tools.ts`、`src/panel/api.ts`、`src/panel/api-contract.ts`、`src/client/**`、`presets/**`，不建 work item / review-request / session-visibility 模块，不跑真实宿主 E2E 或真实数据迁移（M12）。
 
 ## Alternatives considered
 
@@ -67,19 +67,19 @@ M8 的主需求规则由 [主题三态与已解决规则](../feature/2026-11-07-
 - 读取点尚未接入：`cowork_project_status`/`cowork_route`/面板读取不会主动评估，主题可能显示旧 `idle` 或满足条件却未标记，直到 M9/M11。重审条件：M9 未按计划接入读取点，或用户报告状态长期不更新。
 - `workItems` 在 M8 恒为 `[]`，第三个已解决条件恒真；M10 必须把真实 active 工作项计数传入 `evaluateTopicLifecycle`，否则可能误标还在进行的主题。
 - KI-20 已修复：迁移先写 v2 再写活动，`MigrationReport.activityFailure` 记录活动失败且不推翻迁移，重试不再重复归档或重复事件；KI-20 行已从 [KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md) 删除。KI-19（`lastMigrationReport` 只在内存）保持不变，重启后证据仍是 activity 与 `index.v1.backup.json`。
-- 预算：`src/store.ts` 48,524 B（< 49,152 B）；`src/**/*.ts` 最大 49,923 B（`src/m2-e2e.ts`，< 51,200 B）；新增模块 `src/topic.ts`、`src/topic-events.ts`、`src/activity.ts`、`src/inbox.ts` 都独立成文件，`src/store.ts` 只保留存储与锁。
+- 预算：`src/store/project-store.ts` 48,524 B（< 49,152 B）；`src/**/*.ts` 最大 49,923 B（`src/m2-e2e.ts`，< 51,200 B）；新增模块 `src/domains/topic/topic.ts`、`src/platform/topic-events.ts`、`src/store/activity.ts`、`src/store/inbox.ts` 都独立成文件，`src/store/project-store.ts` 只保留存储与锁。
 - v1 兼容层继续存在，M8 的新代码一律用 canonical v2 API；v1 未知扩展字段在 v1 兼容视图里不再透出（canonical v2 文档与 legacy 写回仍保留，不丢数据）；v1 磁盘上 `mutateIndexDocument(null)` 仍先完成 M7 迁移写盘。
 - 已知 low 级偏差（均不阻塞 M8，归属已定）：F1 `activity.ts` builder 暂时无生产调用者、`topic-events.ts` 内联同名事件，M9 统一；F2 事件监听的 `session.header.cwd` 依赖未在 M6 探针记录，M12 真实 E2E 首验；F3 `Inbox.flush` 的 at-least-once 重复投递风险，M9 接线前处理。
 - 范围与未验证：不改 tools/api/api-contract/presets/panel；不建 M9–M12 模块；真实宿主 E2E 与真实 v1 数据迁移未跑（KI-22，M12）；`turn/end`/`user/message` 的宿主行为只在 M6 探针的进程内与 host-free fake 事件源上验证过（每会话 500 条缓冲上限未验证）。
 
 ## Testing
 
-- [A1] canonical v2 读写：v1 只读投影不写盘/不备份/不归档且投影按 v2 schema fail closed，`mutateIndexDocument` 首次写迁移并归档、`null` 不写盘 — `tests`：`tests/store-v2.test.mjs`（`readIndexDocument projects a v1 index without writing the migration`、`readIndexDocument fails closed when a v1 extension collides with a v2 field`、`mutateIndexDocument returning null writes nothing`、`the first mutateIndexDocument write migrates a v1 index for real`）
-- [A2] 三态与两标记、2 小时边界、flags 抑制 idle、新活动回 active — `tests`：`tests/topic.test.mjs`（`an active topic turns idle only after the two-hour window`、`awaitingReview and blocked suppress idle…`）
-- [A3] 五条件逐条缺失不标记、3 天边界、无撤销 — `tests`：`tests/topic.test.mjs`（`a topic is resolved only when all five conditions hold`、`the three-day threshold is inclusive and wins over idle`、`the module exposes no undo path`）
-- [A4] `turn/end` 锁内更新并回 active；`user/message` 重开且只写一条事件；锁内放弃不写不发事件 — `tests`：`tests/topic-events.test.mjs`（`turn/end returns an idle topic to active…`、`user/message reopens a resolved topic and records one topic-reopened event`、`a reopen abandoned under the lock writes nothing and records no event`）
-- [A5] 活动类型含 `topic-reopened`，文件层复用 500 条/524288 B 与坏行跳过 — `tests`：`tests/activity.test.mjs` 与 `tests/store-schema.test.mjs`（`the exported enumerations match PLAN-V0.2 §4.3`）
-- [A6] 收件箱合并/投递/重放/50 条上限 — `tests`：`tests/inbox.test.mjs`
-- [A7] KI-20 顺序：v2 落盘后 activity 失败记录 `activityFailure` 且不推翻迁移，重试不重复归档 — `tests`：`tests/store-v2.test.mjs` 的迁移顺序用例
-- [A8] 模块边界、预算与不改 tools/api/presets/panel — `source`：`npm test`（485 pass / 0 fail / 0 skip / 0 todo）、`npm run typecheck`、`npm run build`、`npm run check` 均 exit 0；`src/store.ts` 48,524 B，`src` 最大 49,923 B；`git diff --name-only 06ff66b..HEAD` 不含 `src/tools.ts`、`src/api.ts`、`src/api-contract.ts`、`src/client/**`、`presets/**`
-- [A9] `migrateV1ToV2` 两种模式：默认写模式取消评审并产生待归档列表；只读模式保留指针且不产生归档意图；v1 上 `readIndexDocument` 与 `readIndex()` 一致 — `tests`：`tests/store-migration.test.mjs`（`the default migration mode is the write mode`、`the read-only mode keeps an in-flight review in place`、`both modes agree on every state except the in-flight review`）与 `tests/store-v2.test.mjs`（`readIndex matches the read-only document projection on v1 and v2`）
+- [A1] canonical v2 读写：v1 只读投影不写盘/不备份/不归档且投影按 v2 schema fail closed，`mutateIndexDocument` 首次写迁移并归档、`null` 不写盘 — `tests`：`tests/store/store-v2.test.mjs`（`readIndexDocument projects a v1 index without writing the migration`、`readIndexDocument fails closed when a v1 extension collides with a v2 field`、`mutateIndexDocument returning null writes nothing`、`the first mutateIndexDocument write migrates a v1 index for real`）
+- [A2] 三态与两标记、2 小时边界、flags 抑制 idle、新活动回 active — `tests`：`tests/domains/topic/topic.test.mjs`（`an active topic turns idle only after the two-hour window`、`awaitingReview and blocked suppress idle…`）
+- [A3] 五条件逐条缺失不标记、3 天边界、无撤销 — `tests`：`tests/domains/topic/topic.test.mjs`（`a topic is resolved only when all five conditions hold`、`the three-day threshold is inclusive and wins over idle`、`the module exposes no undo path`）
+- [A4] `turn/end` 锁内更新并回 active；`user/message` 重开且只写一条事件；锁内放弃不写不发事件 — `tests`：`tests/platform/topic-events.test.mjs`（`turn/end returns an idle topic to active…`、`user/message reopens a resolved topic and records one topic-reopened event`、`a reopen abandoned under the lock writes nothing and records no event`）
+- [A5] 活动类型含 `topic-reopened`，文件层复用 500 条/524288 B 与坏行跳过 — `tests`：`tests/store/activity.test.mjs` 与 `tests/store/store-schema.test.mjs`（`the exported enumerations match PLAN-V0.2 §4.3`）
+- [A6] 收件箱合并/投递/重放/50 条上限 — `tests`：`tests/store/inbox.test.mjs`
+- [A7] KI-20 顺序：v2 落盘后 activity 失败记录 `activityFailure` 且不推翻迁移，重试不重复归档 — `tests`：`tests/store/store-v2.test.mjs` 的迁移顺序用例
+- [A8] 模块边界、预算与不改 tools/api/presets/panel — `source`：`npm test`（485 pass / 0 fail / 0 skip / 0 todo）、`npm run typecheck`、`npm run build`、`npm run check` 均 exit 0；`src/store/project-store.ts` 48,524 B，`src` 最大 49,923 B；`git diff --name-only 06ff66b..HEAD` 不含 `src/app/tools.ts`、`src/panel/api.ts`、`src/panel/api-contract.ts`、`src/client/**`、`presets/**`
+- [A9] `migrateV1ToV2` 两种模式：默认写模式取消评审并产生待归档列表；只读模式保留指针且不产生归档意图；v1 上 `readIndexDocument` 与 `readIndex()` 一致 — `tests`：`tests/store/store-migration.test.mjs`（`the default migration mode is the write mode`、`the read-only mode keeps an in-flight review in place`、`both modes agree on every state except the in-flight review`）与 `tests/store/store-v2.test.mjs`（`readIndex matches the read-only document projection on v1 and v2`）

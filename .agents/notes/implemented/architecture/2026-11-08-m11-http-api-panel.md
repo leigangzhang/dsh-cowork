@@ -8,8 +8,8 @@ Class: architecture
 
 M10 把运行时的数据模型收口到 canonical v2（`topics`/`workItems`/评审请求文件/activity/inbox），但面板与 HTTP API 在 M11 启动时仍是 M3 的 thread 形态：
 
-- `src/api-contract.ts` 只描述 v1：`PanelThread`、五态 `PanelThreadStatus`、`PanelHandoffRecord`、`PanelReviewPayload`，以及 `OVERVIEW_PATH`/`HANDOFF_PATH` 两条路径；评审字段来自索引里的 `reviewStatus`/`latestReviewPath`。
-- `src/api.ts` 只注册 overview 与 legacy handoff 两条路由，overview 读 legacy `readIndex()`，评审卡取 `latestReviewPath`。M10 后新评审写请求文件、不再写 `latestReviewPath`，面板评审卡会变空（KI-18）。
+- `src/panel/api-contract.ts` 只描述 v1：`PanelThread`、五态 `PanelThreadStatus`、`PanelHandoffRecord`、`PanelReviewPayload`，以及 `OVERVIEW_PATH`/`HANDOFF_PATH` 两条路径；评审字段来自索引里的 `reviewStatus`/`latestReviewPath`。
+- `src/panel/api.ts` 只注册 overview 与 legacy handoff 两条路由，overview 读 legacy `readIndex()`，评审卡取 `latestReviewPath`。M10 后新评审写请求文件、不再写 `latestReviewPath`，面板评审卡会变空（KI-18）。
 - `src/client/*` 仍按 thread 列表/详情/交接单渲染：排序与计数按五态 thread，详情读 handoff；没有工作项、评审请求、活动流、已解决/重开/改投入口。
 - 左侧栏与 reviewer 可见性没有在插件侧收口：M6 决策 (b) 是「主题可见、reviewer 隐藏」，但面板没有过滤 reviewer，也没有把「打开主题只切主区」的交互落地（KI-28）。
 
@@ -17,7 +17,7 @@ M11 的验收要求面板显示主题列表/详情/活动、无 thread 行与 re
 
 ## Decision
 
-**1) Wire v2（`src/api-contract.ts`，17,046 B）。** 用 v2 类型替换 thread 形态，v1 类型与 `HANDOFF_PATH` 随 M11 删除（0.2.0 破坏性变更，M12 README 记录）：
+**1) Wire v2（`src/panel/api-contract.ts`，17,046 B）。** 用 v2 类型替换 thread 形态，v1 类型与 `HANDOFF_PATH` 随 M11 删除（0.2.0 破坏性变更，M12 README 记录）：
 
 - 六条路径：`OVERVIEW_PATH`、`ACTIVITY_PATH`、`TOPIC_PATH`、`RESOLVE_PATH`、`REOPEN_PATH`、`ROUTE_MOVE_PATH`（`/api/cowork.*`）。
 - `PanelTopic`：`topicId/title/status(active|idle|resolved)/blocked/awaitingReview/reviewStatus/latestReviewRequestId/digest(≤200)/scope/ownedPaths(≤50)/lastActiveAt/updatedAt/lastDeliveryConfirmedAt/resolvedAt/resolvedBy/activeWorkItems`。
@@ -25,16 +25,16 @@ M11 的验收要求面板显示主题列表/详情/活动、无 thread 行与 re
 - `PanelReviewRequest`：`requestId/topicId/workItemId/purpose/status/baseCommit/headCommit/changedPaths(≤50)/requestedAt/reviewedAt/summary(≤200)/findings(≤20)/verification(≤10)`；不回传 reviewerSessionId 与 handoff 全文。
 - `PanelActivityEvent`、`PanelInboxItem`（`id/time/topicId/kind/summary/deliveredAt`）、`PanelCounts`（10 个扁平计数：三态主题、两个标记、pending review、工作项四态）、`PanelProject`。
 - 上界常量：`MAX_PANEL_TOPICS=500`、`ACTIVITY_DEFAULT_LIMIT=50`、`ACTIVITY_MAX_LIMIT=200`、`TOPIC_ACTIVITY_LIMIT=50`、`MAX_TOPIC_WORK_ITEMS=50`、`MAX_TOPIC_REVIEW_REQUESTS=10`、`MAX_REVIEW_FINDINGS=20`、`MAX_REVIEW_VERIFICATION=10`、`MAX_REVIEW_CHANGED_PATHS=50`、`MAX_TOPIC_OWNED_PATHS=50`、`MAX_SUMMARY_CHARS=200`、`MAX_INBOX_ITEMS=20`、`MAX_REQUEST_BODY_BYTES=8192`。
-- 错误信封沿用 M3 形状（`{ok:false,error:{code,message,path?}}`）；`PanelErrorCode` 收齐 17 个码（含 `request/*`、`request/not-master`、`topic/not-found`、`topic/not-resolved`、`route/move-invalid`）；`src/api.ts` 用 `Record<PanelErrorCode, number>` 映射状态，漏一个码即编译错。
+- 错误信封沿用 M3 形状（`{ok:false,error:{code,message,path?}}`）；`PanelErrorCode` 收齐 17 个码（含 `request/*`、`request/not-master`、`topic/not-found`、`topic/not-resolved`、`route/move-invalid`）；`src/panel/api.ts` 用 `Record<PanelErrorCode, number>` 映射状态，漏一个码即编译错。
 
-**2) 读路由（`src/api.ts`，39,114 B）。**
+**2) 读路由（`src/panel/api.ts`，39,114 B）。**
 
 - `GET overview?sessionId`：项目定位沿用 `sessionId` → `sessionController.list` 元数据 cwd → `findProjectRoot`，保留 30 s 列表超时与 `session/unknown`、`session/cwd-unavailable`、`session/list-timeout`、`project/not-initialized` 语义；读前在项目锁内跑 `evaluateProjectLifecycle`，传 `activeWorkItemsOf: (topicId, doc) => activeWorkItemCount(doc, topicId)`（KI-24），其 `activityErrors` 只进 `ports.log`；返回 v2 主题（≤500、面板排序）、`countPanel` 计数、≤20 条未投递 inbox，不含 thread/reviewer/handoff 字段。
 - `GET activity?sessionId&limit`：`limit` 缺省 50、必须 1..200 的整数，否则 400 `request/invalid-query`；返回事件尾部与 `skippedLines`，不做生命周期评估。
 - `GET topic?sessionId&topicId`：主题行 + 工作项（该主题、`updatedAt` 降序、≤50）+ 评审请求（从 `store.reviewsDir` 列 `<topicId>-*.json`，逐个 `readText` → `parseReviewRequestRecord`，文件名必须等于 `reviewRequestFileName(record.topicId, record.requestId)`，按 `requestedAt` 降序取 ≤10）+ 该主题活动（`readActivity(200)` 过滤后取最后 50 条）。
 - 评审请求读取不调用 `store.listReviews`/`latestReviews`/`writeReview`，`latestReviewPath` 不再作为当前状态来源（KI-18 收口到剩余只读面）。
 
-**3) 写路由与安全（`src/api.ts`）。**
+**3) 写路由与安全（`src/panel/api.ts`）。**
 
 - 统一前置：Host 必须是 loopback（`isLoopbackHost`）、存在 Origin 时必须与 Host 同源（否则 403 `request/origin`）、`content-type: application/json`（否则 415）、body ≤8 KiB（否则 413）、合法 JSON 对象（否则 400）、必填 id 非空白（否则 400）；`openWrite` 读文档并做 master 校验（403 `request/not-master`），锁内再校验一次。
 - `POST resolve {sessionId,topicId}`：一次 `mutateIndexDocument` 内查找/查重；已 `resolved` 返回 200 + `alreadyResolved:true` 且不写；否则置 `status='resolved'`、`resolvedBy='user'`、`resolvedAt`/`updatedAt=now`，锁外追加 `status-changed` 活动（`details.from/to/by`）。
@@ -62,7 +62,7 @@ M11 的验收要求面板显示主题列表/详情/活动、无 thread 行与 re
 
 **引入第三方编排器（AgentTeams runtime、dsh-agent-hub、dsh-forge）。** 否决：会抢 `sessionController`/`workspaceRegistry`/子代理池；AGENTS.md 禁止 multi-orchestrator；cowork 只借隔离与评审语义，面板与 API 自己拥有。
 
-**继续用 `latestReviewPath`/legacy review 文件渲染评审卡。** 否决：M10 已不再写该字段，新评审在 `reviews/` 请求文件里；旧文件只读；继续读会让面板在 M10 后变空，且无法绑定 requestId。落地后 `tests/api.test.mjs` 用「文件名与记录不一致即跳过」和「store 端口上没有 legacy 方法」把这条否决钉住。
+**继续用 `latestReviewPath`/legacy review 文件渲染评审卡。** 否决：M10 已不再写该字段，新评审在 `reviews/` 请求文件里；旧文件只读；继续读会让面板在 M10 后变空，且无法绑定 requestId。落地后 `tests/panel/api-read.test.mjs` 用「文件名与记录不一致即跳过」和「store 端口上没有 legacy 方法」把这条否决钉住。
 
 **用 archive 隐藏主题以缩小左侧栏。** 否决：M6 探针 3 证明归档后 turn `blocked`、消息不落盘，unarchive 才恢复；决策 (b) 已放弃该路径。M11 只在打开已归档主题时容错 unarchive。
 
@@ -87,13 +87,13 @@ M11 的验收要求面板显示主题列表/详情/活动、无 thread 行与 re
 
 ## Testing
 
-- [A1] v2 wire 提供六条路径、13 条上界与 17 个错误码，v1 `PanelThread`/`PanelHandoffRecord`/`HANDOFF_PATH` 不存在 — `tests`：`tests/api-contract.test.mjs`（19/19）
-- [A2] overview 读前在锁内评估生命周期并传真实工作项计数；主题 ≤500、排序正确、无 thread/reviewer/handoff 字段；inbox 只列未投递 — `tests`：`tests/api.test.mjs`（生命周期/上限/排序/键集/inbox 用例）与真实 Chrome overview 200（`docs/plan/v0.2/handoff/M11_RESULT.md` A2）
-- [A3] activity 默认 50/上限 200/非法 400 且透出 `skippedLines`；topic 详情 workItems ≤50、reviewRequests ≤10、findings ≤20、verification ≤10、changedPaths ≤50、活动 ≤50；评审请求只从 `reviews/*.json` 读取（坏 JSON、文件名不匹配、legacy 判决文件被跳过） — `tests`：`tests/api.test.mjs`（真实 tmpdir 请求文件与截断用例）
-- [A4] resolve/reopen/route.move 只允许 master、要求 `sessionId`、锁内原子且幂等，写对应活动且活动失败不失败请求；415/413/400/403 与错误码可读 — `tests`：`tests/api.test.mjs`（幂等/409/route.move 拒绝/非 master/真实 `ProjectStore` 全链路/安全矩阵）与真实 Chrome 写路由 200 与 403/415/400（`docs/plan/v0.2/handoff/M11_RESULT.md` A4）
-- [A5] 主题保留可见、reviewer 不作为行、插件不对主题 `archiveSession`；打开主题只切主区、面包屑回 master；预归档主题才 unarchive — `tests`：`tests/panel-model.test.mjs`（`openTopicSteps`）与真实 Chrome 截图 05/06；unarchive 真机路径未覆盖（`docs/plan/v0.2/handoff/M11_RESULT.md` D4）
-- [A6] CoWork 是右侧栏 tab、默认不自动打开、footer 入口可用；列表/详情/活动/操作齐全，已解决主题仍列出并显示来源 — `tests`：`tests/panel-model.test.mjs` 与真实 Chrome 截图 01–04、06
-- [A7] 评审卡来自请求文件（requestId/范围/verdict/findings/verification），legacy `latestReviewPath`/`listReviews`/`latestReviews`/`writeReview` 不再是读取面 — `tests`：`tests/api.test.mjs`、`tests/source-budget.test.mjs`；`grep -n "latestReviewPath\|listReviews\|latestReviews\|writeReview" src/api.ts` 无匹配
+- [A1] v2 wire 提供六条路径、13 条上界与 17 个错误码，v1 `PanelThread`/`PanelHandoffRecord`/`HANDOFF_PATH` 不存在 — `tests`：`tests/panel/api-contract.test.mjs`（19/19）
+- [A2] overview 读前在锁内评估生命周期并传真实工作项计数；主题 ≤500、排序正确、无 thread/reviewer/handoff 字段；inbox 只列未投递 — `tests`：`tests/panel/api-read.test.mjs`（生命周期/上限/排序/键集/inbox 用例）与真实 Chrome overview 200（`docs/plan/v0.2/handoff/M11_RESULT.md` A2）
+- [A3] activity 默认 50/上限 200/非法 400 且透出 `skippedLines`；topic 详情 workItems ≤50、reviewRequests ≤10、findings ≤20、verification ≤10、changedPaths ≤50、活动 ≤50；评审请求只从 `reviews/*.json` 读取（坏 JSON、文件名不匹配、legacy 判决文件被跳过） — `tests`：`tests/panel/api-read.test.mjs`（真实 tmpdir 请求文件与截断用例）
+- [A4] resolve/reopen/route.move 只允许 master、要求 `sessionId`、锁内原子且幂等，写对应活动且活动失败不失败请求；415/413/400/403 与错误码可读 — `tests`：`tests/panel/api-write.test.mjs`（幂等/409/route.move 拒绝/非 master/真实 `ProjectStore` 全链路/安全矩阵）与真实 Chrome 写路由 200 与 403/415/400（`docs/plan/v0.2/handoff/M11_RESULT.md` A4）
+- [A5] 主题保留可见、reviewer 不作为行、插件不对主题 `archiveSession`；打开主题只切主区、面包屑回 master；预归档主题才 unarchive — `tests`：`tests/client/panel-model.test.mjs`（`openTopicSteps`）与真实 Chrome 截图 05/06；unarchive 真机路径未覆盖（`docs/plan/v0.2/handoff/M11_RESULT.md` D4）
+- [A6] CoWork 是右侧栏 tab、默认不自动打开、footer 入口可用；列表/详情/活动/操作齐全，已解决主题仍列出并显示来源 — `tests`：`tests/client/panel-model.test.mjs` 与真实 Chrome 截图 01–04、06
+- [A7] 评审卡来自请求文件（requestId/范围/verdict/findings/verification），legacy `latestReviewPath`/`listReviews`/`latestReviews`/`writeReview` 不再是读取面 — `tests`：`tests/panel/api-read.test.mjs`、`tests/guards/source-budget.test.mjs`；`grep -n "latestReviewPath\|listReviews\|latestReviews\|writeReview" src/api.ts` 无匹配
 - [A8] 真实 Chrome：已认证同源写路由 200 且回显 body；R8 预算（`bsk_session` 3 次 start、>60 s 等待 0）；R9 fixture apply/restore ≤5 s、真实 index hash 恢复 — `decisions`：`.dsh-cowork/e2e/m11/panel-run.json`、6 张 jpg、`INTEGRATION_READY.json`（gitignored），摘要见 `docs/plan/v0.2/handoff/M11_RESULT.md` A8
-- [A9] `typecheck`/`build`/`check` 通过；`lib/client.js` 由构建产出；`src/**/*.ts` <51,200 B，client 按模块拆分 — `source`：`tests/source-budget.test.mjs`、`scripts/build.sh`；`npm test` 732/732
+- [A9] `typecheck`/`build`/`check` 通过；`lib/client.js` 由构建产出；`src/**/*.ts` <51,200 B，client 按模块拆分 — `source`：`tests/guards/source-budget.test.mjs`、`scripts/build/build.sh`；`npm test` 732/732
 - [A10] M11 收口：M11_RESULT/HANDOFF/KNOWN_ISSUES/publish.json/README/PLAN-V0.2 更新；3 份决策记录迁为 implemented；单一评审负责人边界写入文档 — `plan-docs`：`docs/plan/v0.2/handoff/M11_RESULT.md`、`docs/plan/v0.2/PLAN.md`、`docs/KNOWN_ISSUES.md`、`tools/publish.json`、`docs/README.md`

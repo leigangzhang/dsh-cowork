@@ -48,8 +48,8 @@ M11 只能在两条路里选：打开前 unarchive、离开再 archive 的可见
 
 ## Testing
 
-- [A1] 左侧栏显示 master 与主题会话；reviewer 不出现在左侧栏与 CoWork 列表 — `tests`：`tests/panel-model.test.mjs`（列表模型无 reviewer 行）；真实 Chrome 截图 01（左侧栏与面板列表）
-- [A2] 打开主题不调用 unarchive；仅当会话已被归档时先 unarchive 再打开 — `tests`：`tests/panel-model.test.mjs` 的 `openTopicSteps`（顺序与分支）
-- [A3] 插件不用 archiveSession 隐藏主题；archiveSession 只出现在 reviewer 回收路径（verdict 后、`stopActivity:true`） — `source`：`src/session-visibility.ts` 与 `src/client/**`（打开路径不 archive）
+- [A1] 左侧栏显示 master 与主题会话；reviewer 不出现在左侧栏与 CoWork 列表 — `tests`：`tests/client/panel-model.test.mjs`（列表模型无 reviewer 行）；真实 Chrome 截图 01（左侧栏与面板列表）
+- [A2] 打开主题不调用 unarchive；仅当会话已被归档时先 unarchive 再打开 — `tests`：`tests/client/panel-model.test.mjs` 的 `openTopicSteps`（顺序与分支）
+- [A3] 插件不用 archiveSession 隐藏主题；archiveSession 只出现在 reviewer 回收路径（verdict 后、`stopActivity:true`） — `source`：`src/platform/session-visibility.ts` 与 `src/client/**`（打开路径不 archive）
 - [A4] PLAN-V0.2 §4.5 会话表、M11_HANDOFF 指针按本决定更新；`npm run check` 通过 — `decisions`：`docs/plan/v0.2/PLAN.md`、`docs/plan/v0.2/handoff/M11_HANDOFF.md`、`docs/plan/v0.2/handoff/M11_RESULT.md`
 - [A5] M12 真实 E2E 覆盖「主题在左侧栏可见 → 经 CoWork 打开 → 对话」与「reviewer verdict 后归档」，不再验证隐藏 — `tests`：待 M12（`docs/KNOWN_ISSUES.md` KI-22/KI-28）

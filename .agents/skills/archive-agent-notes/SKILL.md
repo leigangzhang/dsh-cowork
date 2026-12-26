@@ -26,7 +26,13 @@ Apply these lifecycle-specific outcomes:
 - **Rejected — keep only as a guardrail:** retain a rejection only when the losing proposal remains a tempting, meaningful mistake and the note explains why it loses.
 - **Rejected — delete:** delete the note when the rejected idea is obsolete, superseded, no longer plausible, or unlikely to prevent re-litigation. Repair or delete inbound links.
 
-Do not archive toward a quota. Inspect every note in scope, classify analogous groups under one principle, use best judgment for close cases, and record genuinely borderline decisions for the handoff. Calibration examples are selected from this repository's own records when the first archive lands.
+Do not archive toward a quota. Inspect every note in scope, classify analogous groups under one principle, use best judgment for close cases, and record genuinely borderline decisions for the handoff.
+
+## Calibration examples
+
+- **Keep:** `.agents/notes/implemented/architecture/2026-12-09-super-mode-hardening.md` stays active because its rejected alternatives and security boundary (no host-side sandbox, no self-approval) still constrain a future execution-policy change; `.agents/notes/implemented/testing/2026-11-13-versioned-e2e-harness.md` stays active because the rejected fake-provider-plugin option still warns against coupling tests to DSH internals, even though the current contract lives in docs.
+- **Archive:** `.agents/notes/archived/process/2026-11-13-executable-test-lanes.md` moved because the old global coverage thresholds and `test:coverage` command were superseded by per-file owner-map gates now stated in `docs/testing.md`; `.agents/notes/archived/architecture/2026-11-05-m0-api-probe.md` moved because the probe's run/status and `cowork_probe` surface were retired and the remaining constraints live in code and docs.
+- **Delete:** this repository's archive batch had no implemented note that only recorded a small UI adjustment or a mechanical change, so it has no real deletion example.
 
 ## Archive one implemented note
 

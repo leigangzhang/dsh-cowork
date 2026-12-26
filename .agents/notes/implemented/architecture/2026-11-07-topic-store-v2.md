@@ -69,8 +69,8 @@ M4 的 `.dsh-cowork/index.json` 是 thread 中心：`threads[]`、六态、`chec
 
 ## Testing
 
-- [A1] v1 六态逐条迁移到 v2；`awaiting_review` 取消在途评审并归档旧 reviewer；`done/archived` 转 resolved — `tests`：`tests/store-v2.test.mjs`
-- [A2] 迁移前写 `index.v1.backup.json`；迁移失败保留备份并报 `store/corrupt`，不静默重建 — `tests`：`tests/store-v2.test.mjs`
-- [A3] v2 round-trip 读写稳定；写只写 v2，读兼容 v1；索引/活动/收件箱共用锁 — `tests`：`tests/store-v2.test.mjs`、`tests/store.test.mjs`
-- [A4] 活动流上限 500 条/512 KiB 并裁剪最旧；收件箱投递失败保留并可重放 — `tests`：`tests/activity.test.mjs`、`tests/inbox.test.mjs`
+- [A1] v1 六态逐条迁移到 v2；`awaiting_review` 取消在途评审并归档旧 reviewer；`done/archived` 转 resolved — `tests`：`tests/store/store-v2.test.mjs`
+- [A2] 迁移前写 `index.v1.backup.json`；迁移失败保留备份并报 `store/corrupt`，不静默重建 — `tests`：`tests/store/store-v2.test.mjs`
+- [A3] v2 round-trip 读写稳定；写只写 v2，读兼容 v1；索引/活动/收件箱共用锁 — `tests`：`tests/store/store-v2.test.mjs`、`tests/store/store.test.mjs`
+- [A4] 活动流上限 500 条/512 KiB 并裁剪最旧；收件箱投递失败保留并可重放 — `tests`：`tests/store/activity.test.mjs`、`tests/store/inbox.test.mjs`
 - [A5] 旧工具/preset 别名映射到 v2；`0.2.0` 的迁移、回滚与别名写进 README 与 M12 交接 — `decisions`：本记录、[PLAN-V0.2](../../../../docs/plan/v0.2/PLAN.md) §4.3/§5.2、[README](../../../../README.md)、[M12 交接](../../../../docs/plan/v0.2/handoff/M12_HANDOFF.md)

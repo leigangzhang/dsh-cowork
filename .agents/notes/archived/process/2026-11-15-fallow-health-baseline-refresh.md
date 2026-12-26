@@ -1,6 +1,7 @@
 # Decision: 刷新 fallow health 评审基线并清理浏览器 lane 的复杂函数
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-15
 Class: process
 

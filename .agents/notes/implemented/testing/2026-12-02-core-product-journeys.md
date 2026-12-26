@@ -40,7 +40,7 @@ V5 把核心产品旅程变成可执行证据，不修复产品行为（`src/**`
 ### 3. 工作项旅程（J-WORK-ITEM）
 
 - 新文件 `tests/acceptance/properties/review-request.test.mjs` 用真实 review 工具、真实 git 与真实 store 固定 H5/H10：共享树请求（`workItemId: null`）被接受并创建 reviewer（reproduction `review-shared-tree`）；空树哈希 `4b825dc…` 作为 `baseCommit` 返回 `review/request-invalid` 且 `baseFound:false`（reproduction `review-initial-commit`）。两条同名 missing 检查删除。
-- 新增 `tests/e2e/scenarios/review-abort.mjs`（keyless、`default`、`journeys: ["J-WORK-ITEM"]`）：主题创建隔离工作项并请求评审；`tests/e2e/support/scripted-model.mjs` 的 `hold`/`releaseHold` 通道让 reviewer 回合保持运行；场景用 `ctx.client.rpc('session/cancel', { sessionId })` 取消，再让主题正常 handoff。请求文件仍 `pending`、主题 `reviewStatus: pending` 而 `awaitingReview: false`、reviewer 会话仍列出，即 KI-75 的状态。reproduction `review-reviewer-aborted`，同名 missing 检查删除。handoff 是场景的一部分：现场证据里该状态就是“请求永久 pending + 主题继续交接”后的样子。
+- 新增 `tests/e2e/scenarios/review-abort.mjs`（keyless、`default`、`journeys: ["J-WORK-ITEM"]`）：主题创建隔离工作项并请求评审；`scripts/lib/scripted-model.mjs` 的 `hold`/`releaseHold` 通道让 reviewer 回合保持运行；场景用 `ctx.client.rpc('session/cancel', { sessionId })` 取消，再让主题正常 handoff。请求文件仍 `pending`、主题 `reviewStatus: pending` 而 `awaitingReview: false`、reviewer 会话仍列出，即 KI-75 的状态。reproduction `review-reviewer-aborted`，同名 missing 检查删除。handoff 是场景的一部分：现场证据里该状态就是“请求永久 pending + 主题继续交接”后的样子。
 - `merge-on-main` 的 manifest 绑定 `J-WORK-ITEM`；其 reproduction 在 V4 已存在，本步不新增。missing 检查行保留（`INV-FLOW-1` 的其余检查都在 `e2e-work` 变体上，`default` 环境覆盖规则需要一条 default check）。
 - L6 的 `acceptance-does-not-advance-workitem` 保持 unit reproduction，由 `J-WORK-ITEM` 场景的旅程绑定进入旅程级证据；不新增重复 E2E。
 

@@ -69,7 +69,7 @@ Cowork 右栏原本只有主题列表。需要用户行动的事件分散在主�
 ## Testing
 
 - [R1] 设计文档覆盖四类请求、五类通知（含自动评审结果）、左右对话、宽/窄布局、固定主题栏、独立滚动、主题卡筛选按钮和宿主降级路径，未实现项明确标注 — `plan-docs`
-- [R2] 请求记录、工具、解决 API、错误码、角色、幂等、路径和旧 inbox 边界完整，前后端字段一一对应；`RequestRecordV1`/`InboxResponse` 由 `src/inbox-contract.ts` 一处定义 — `tests` + `source`
+- [R2] 请求记录、工具、解决 API、错误码、角色、幂等、路径和旧 inbox 边界完整，前后端字段一一对应；`RequestRecordV1`/`InboxResponse` 由 `src/panel/inbox-contract.ts` 一处定义 — `tests` + `source`
 - [R3] 前端视图模型能排序、筛选、计数、显示左右消息和动作可用性；主题卡筛选按钮不触发展开会话；窄栏只统计 pending 请求 — `tests`
 - [R4] PLAN/提案只按 `requestId`/`noticeId` 打开仓库内文件；宿主无打开能力时明确失败，不出现侧边抽屉；真实 Chrome 下 `{ ok: true, opened: true }` 已验证 — `tests` + `plan-docs`
 - [R5] authorization 仍维持主题阻塞/解锁和通知更新；旧 `authorization.resolve` 路由决策后收敛请求卡终态；自动评审结果只投影为无动作灰字；新请求不依赖 A2，旧 `.dsh-cowork/inbox.json` 不被读写 — `tests`

@@ -1,6 +1,7 @@
 # Decision: head-bound heavy lane gate with mechanical coverage gaps
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-20
 Class: process
 

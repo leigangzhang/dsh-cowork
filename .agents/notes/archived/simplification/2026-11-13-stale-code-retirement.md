@@ -1,6 +1,7 @@
 # Decision: 退役过期代码与历史开发面
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-13
 Class: simplification
 

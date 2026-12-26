@@ -1,6 +1,7 @@
 # Decision: verdict 后必须唤醒 master（review 响应投递）
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-07
 Class: bug-fix
 

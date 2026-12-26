@@ -1,6 +1,7 @@
 # Decision: 把测试分层落成可执行门禁
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-13
 Class: process
 

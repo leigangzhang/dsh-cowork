@@ -1,6 +1,7 @@
 # Decision: 浏览器与面板验证优化（真实 UI / fixture）
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-06
 Class: process
 

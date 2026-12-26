@@ -18,11 +18,11 @@ M3 的能力已经可用，但只以 `dev_inject_plugin` 的 runtime 注入形�
 
 **交付形态是一个 bundle 包。** `package.json` 声明 `dsh.bundle.patch: ./cordis.patch.yml`、版本 `0.1.0`、`files: [lib, cordis.patch.yml, README.md, LICENSE]`，并保持 `private: true`。`cordis.patch.yml` 只做一行 `insert`：`id: dsh-cowork`、`name: '@dsh-external/dsh-cowork'`，行名与工具、preset、client 共用同一实例；`tools/`、`tests/`、`docs/`、`.dsh-cowork/` 不进包。M4 只承诺本地 tarball 安装（`dsh plugin --profile <p> add ./dsh-external-dsh-cowork-0.1.0.tgz`）；npm 未发布，git 安装不支持。
 
-**preset 持久化保留 runtime registration。** `src/presets.ts` 仍是三个 cowork preset 的唯一事实源；bundle 安装后由宿主 Loader 挂载插件，`apply` 里的 `agentPresets.register` 在重启后稳定生效，dev 注入复用同一份定义。不迁声明式 `@deepseek-ai/dsh-agent-preset` 行，也不把 `agent-preset-registry` 的 `default` 改成 cowork——cowork 是用户在新建会话时显式选择的 workflow。
+**preset 持久化保留 runtime registration。** `src/platform/presets.ts` 仍是三个 cowork preset 的唯一事实源；bundle 安装后由宿主 Loader 挂载插件，`apply` 里的 `agentPresets.register` 在重启后稳定生效，dev 注入复用同一份定义。不迁声明式 `@deepseek-ai/dsh-agent-preset` 行，也不把 `agent-preset-registry` 的 `default` 改成 cowork——cowork 是用户在新建会话时显式选择的 workflow。
 
 **正式入口与 dev 探针分离。** `Config` 增加 `enableDevRoutes: z.boolean().default(false)`。默认 `false` 时，`src/index.ts` 不注册 `/dsh-cowork/probe/*` 与 `/dsh-cowork/e2e/*` 路由、不注册 `cowork_probe` / `cowork_identity_probe`、也不挂 M0/S0/M2/M3 runner 的 session 事件监听；11 个业务工具、三个 preset、panel API 与 memory prompt 不受影响。维护者用 profile patch 覆盖 `id: dsh-cowork` 的 `config`（`enableDevRoutes: true`、`repoPath`）跑 installed-profile E2E。
 
-**软链路径在 dev 面规范化。** `src/probe-model.ts` 的 `canonicalRepoPath` 在路径存在时 `realpath`、缺失时原样返回；`src/index.ts` 的 dev 配置用它在启动时规范化 `repoPath`，使 runner 的 fixture、会话 cwd 与证据断言共用同一前缀。业务工具按调用者 cwd 找项目，`repoPath` 只在失败提示里回显为插件默认仓库；只有 dev runner 用它定位 fixture 与证据。
+**软链路径在 dev 面规范化。** `src/panel/probe-model.ts` 的 `canonicalRepoPath` 在路径存在时 `realpath`、缺失时原样返回；`src/index.ts` 的 dev 配置用它在启动时规范化 `repoPath`，使 runner 的 fixture、会话 cwd 与证据断言共用同一前缀。业务工具按调用者 cwd 找项目，`repoPath` 只在失败提示里回显为插件默认仓库；只有 dev runner 用它定位 fixture 与证据。
 
 **README 是用户手册。** [README](../../../../README.md) 写安装（build → pack → 新 profile → add → 重启）、选择 preset、使用流程、数据落点、卸载与升级、限制与前提；不再把交接与探针事实写进用户文档。
 

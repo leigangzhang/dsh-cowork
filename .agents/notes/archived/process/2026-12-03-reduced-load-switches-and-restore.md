@@ -1,6 +1,7 @@
 # Decision: 降载期只关开关、不改标准，R2 恢复
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-12-03
 Class: process
 

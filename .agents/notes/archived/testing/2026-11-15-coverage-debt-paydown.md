@@ -1,6 +1,7 @@
 # Decision: 分批清零逐文件覆盖率债务
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-15
 Class: testing
 

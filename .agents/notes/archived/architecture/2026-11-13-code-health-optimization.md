@@ -1,6 +1,7 @@
 # Decision: 收敛代码健康度 1-11 项（入口、投递、事务与测试面）
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-13
 Class: architecture
 

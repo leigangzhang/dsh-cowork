@@ -20,7 +20,7 @@ M4 的侧栏把 master、thread、reviewer 都当普通会话平铺。两个使�
 
 **reviewer。** reviewer 不出现在主题列表，也不出现在左侧栏；它作为一次评审请求的执行会话被创建，verdict 后归档（M6 探针 4：创建后立即归档会让 turn `blocked`）。评审结果以评审卡挂在主题详情，包含请求范围、verdict、findings、verification，数据来自 `reviews/<topicId>-<requestId>.json`（`GET /api/cowork.topic`）。宿主左侧栏仍可能看到 live reviewer，是接受的上限（KI-28）。
 
-**面板操作。** 主题列表显示状态、标记、摘要、最近活动；详情显示摘要、工作项、评审请求、活动与操作。操作包括：打开主题、标记已解决、重新打开、移动到其他主题、复制路径。写操作走三条 `POST` 路由（`resolve`/`reopen`/`route.move`），请求体带当前 `sessionId`，只允许该项目的 master；沿用 loopback，并增加 `Origin`/`Host` 同源与 JSON content-type 检查（`src/api.ts`）。
+**面板操作。** 主题列表显示状态、标记、摘要、最近活动；详情显示摘要、工作项、评审请求、活动与操作。操作包括：打开主题、标记已解决、重新打开、移动到其他主题、复制路径。写操作走三条 `POST` 路由（`resolve`/`reopen`/`route.move`），请求体带当前 `sessionId`，只允许该项目的 master；沿用 loopback，并增加 `Origin`/`Host` 同源与 JSON content-type 检查（`src/panel/api.ts`）。
 
 **活动流。** 路由、状态、评审、合并、错误都写活动；面板读尾部（`GET /api/cowork.activity`，默认 50、上限 200）。流程事件不进 master 对话；master 只接收需要决定的事件。活动流在上限内保留，超出删最旧，不在 UI 里无限增长。
 
@@ -54,8 +54,8 @@ M4 的侧栏把 master、thread、reviewer 都当普通会话平铺。两个使�
 
 ## Testing
 
-- [A1] 左侧栏显示 master 与主题会话（决策 b），reviewer 不在 CoWork 列表；主题可从面板打开并继续对话，不需要 unarchive — `tests`：`tests/panel-model.test.mjs`（无 reviewer 行/主题行模型）与真实 Chrome 截图 01/05（`.dsh-cowork/e2e/m11/`）
+- [A1] 左侧栏显示 master 与主题会话（决策 b），reviewer 不在 CoWork 列表；主题可从面板打开并继续对话，不需要 unarchive — `tests`：`tests/client/panel-model.test.mjs`（无 reviewer 行/主题行模型）与真实 Chrome 截图 01/05（`.dsh-cowork/e2e/m11/`）
 - [A2] CoWork 是右侧栏 tab，默认 tab 仍是普通会话；CoWork 不自动打开；footer 入口可用 — `source`：`src/client/panel.tsx`、`src/client/index.tsx`；真实 Chrome 截图 01
-- [A3] 打开主题只切换主区，不新增/移除左侧栏条目、不新开窗口；面包屑或左侧栏可回 master — `tests`：`tests/panel-model.test.mjs` 的 `openTopicSteps`；真实 Chrome 截图 05/06
-- [A4] reviewer 不出现在列表；评审卡挂主题详情；verdict 后 reviewer 归档 — `tests`：`tests/panel-model.test.mjs`、`tests/api.test.mjs`（评审请求来自请求文件）；真实 Chrome 截图 01（评审卡）
-- [A5] 面板写操作只允许 master，校验 session、同源与 content-type；活动流有上限 — `tests`：`tests/api.test.mjs`（403/415/400 与活动上限）；真实 Chrome 写路由 200/403/415/400（`docs/plan/v0.2/handoff/M11_RESULT.md` A4）
+- [A3] 打开主题只切换主区，不新增/移除左侧栏条目、不新开窗口；面包屑或左侧栏可回 master — `tests`：`tests/client/panel-model.test.mjs` 的 `openTopicSteps`；真实 Chrome 截图 05/06
+- [A4] reviewer 不出现在列表；评审卡挂主题详情；verdict 后 reviewer 归档 — `tests`：`tests/client/panel-model.test.mjs`、`tests/panel/api-read.test.mjs`（评审请求来自请求文件）；真实 Chrome 截图 01（评审卡）
+- [A5] 面板写操作只允许 master，校验 session、同源与 content-type；活动流有上限 — `tests`：`tests/panel/api-write.test.mjs`、`tests/panel/api-read.test.mjs`（403/415/400 与活动上限）；真实 Chrome 写路由 200/403/415/400（`docs/plan/v0.2/handoff/M11_RESULT.md` A4）

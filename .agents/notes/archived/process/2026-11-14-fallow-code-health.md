@@ -1,6 +1,7 @@
 # Decision: 采用 fallow 作为受审的代码健康信号
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-14
 Class: process
 
