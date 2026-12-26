@@ -23,12 +23,41 @@ Use this skill immediately before a commit that will be pushed, before marking a
 8. **Record evidence once, at the end.** Run `npm run evidence:record` only after the review and its fixes settle, on the clean final HEAD, and commit the evidence. Re-recording before the HEAD changes produces no new evidence; a later recording only covers a new HEAD and states why it was needed.
 9. **Push safely.** Stage only the files owned by this change; scan the staged diff with `gitleaks protect --staged --redact --no-banner`. Keep secrets in `.env` and the environment, never in a command argument; stop using an output that may contain one and report it instead of repeating it. Do not use `--force`, `--force-with-lease`, or hook bypasses. After pushing, verify `git rev-parse HEAD` equals `git rev-parse origin/<branch>`.
 
+### Focused coverage is diagnostic only
+
+Test selection and coverage selection are two separate choices: `--test tests/<layer>/<module>/x.test.mjs` chooses which tests run, while `--test-coverage-include='src/<layer>/<module>/x.ts'` chooses which source files the report measures. A test that imports `src/**` needs `import '../../support/ts-hook.mjs'` before its dynamic imports. To inspect one changed module while iterating on Node 22.22.1:
+
+```sh
+node --experimental-test-coverage \
+  --test-coverage-include='src/<layer>/<module>/x.ts' \
+  --test tests/<layer>/<module>/x.test.mjs
+```
+
+This command is for diagnosis only. The owner map in [tools/coverage-map.json](../../../tools/coverage-map.json) and the 100% per-file line requirement are decided by the complete `npm run test:unit` through [scripts/lanes/test-coverage.mjs](../../../scripts/lanes/test-coverage.mjs); a focused run never replaces the required gate evidence. Do not use `--test-coverage-exclude`, lower `--test-coverage-lines`, or narrow the include to hide an uncovered affected file. Guard against an empty selection: `node --test` with no matching tests and a `--test-coverage-include` that matches no file both exit 0 (the latter prints an empty 100% table), so confirm the selected test count and that the coverage table names the intended source file.
+
+### Prove an environment-specific failure
+
+If a required local check fails before an ordinary push, stop and fix it or report the blocker; do not push and hope CI differs. When the failure looks environment-specific, record the exact command, failing test, and platform-specific mismatch, confirm the relevant non-platform evidence, and prefer fixing cross-platform nondeterminism when the check is required. Use [failure-triage](../failure-triage/SKILL.md) for the classification and smallest-topology reproduction rather than repeating its classes here. Bypass a local hook only when the user explicitly asks or agrees, and report exactly what failed and why CI is expected to differ.
+
+### Diagnose a PR with no CI checks
+
+When `gh pr checks` reports no checks and the Actions runs endpoint `/actions/runs?head_sha=<sha>` has `total_count: 0`, read mergeability before suspecting a dropped event or infrastructure:
+
+```sh
+gh pr view <number> --json mergeable,mergeStateStatus
+```
+
+GitHub creates no `pull_request` workflow runs while the PR is `CONFLICTING` or `DIRTY`; resolving the conflict is the only fix. Confirm the conflicting paths with `git merge-tree --write-tree HEAD origin/<base>` when the branch cannot be merged locally yet. Empty commits (`--allow-empty`), draft/ready toggles, and revert-and-restore pushes leave `total_count` at zero and add history without creating a run.
+
 ## Verification
 
 - `npm run dev:change-scope -- --base <verified-base>` covers every outgoing path.
 - The local checks ran before the affected lanes and before the PR; evidence was recorded once on the final HEAD, and any second recording names the HEAD change it covers.
 - The affected invariants and journeys were named, or the change states that no product promise moves; every gate their `reach` requires either ran inside its aggregate or is listed as not run, and a release claim includes `npm run release:verify`.
 - The selected commands ran once after the latest edit and their exit codes are recorded.
+- Any focused coverage run is reported as diagnostic, with the source file and owning tests named, and the complete `npm run test:unit` result is still the gate evidence.
+- An environment-specific failure names the exact command, failing test, platform mismatch, and non-platform evidence, or is reported as an unresolved blocker before pushing.
+- Missing PR checks were diagnosed from mergeability and the Actions runs count before attributing them to infrastructure.
 - Every wait longer than the [wait threshold](../dispatcher-sessions/SKILL.md#rules-that-hold-in-every-mode) used one background watch or a message handoff; no sleep polling ran.
 - No full process command line was printed, and no secret reached a command argument or a kept output.
 - `lib/` was rebuilt after the last `src/` edit when packaging or host smoke is claimed.
@@ -48,3 +77,6 @@ Use this skill immediately before a commit that will be pushed, before marking a
 - Editing `lib/` directly or claiming a test-host-smoke result without rebuilding after the last source edit.
 - Using force, force-with-lease, or `--no-verify` to bypass a push problem.
 - Treating a green local check as proof that the remote/CI matrix is green.
+- Treating a focused coverage command as the owner-map or 100% per-file gate, or hiding an uncovered file with an exclude or lowered threshold.
+- Pushing past an environment-specific failure without the requested command, mismatch, and non-platform evidence, or bypassing a hook without explicit user agreement.
+- Pushing empty commits, toggling draft state, or revert-and-restore cycles to force CI on a conflicting PR.
