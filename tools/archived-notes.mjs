@@ -13,10 +13,11 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { noteTreeErrors } from './note-errors.mjs'
+import { gitEnvironment } from '../scripts/lib/file-walk.mjs'
+import { decodeNoteMarkdown, noteTreeErrors } from './note-errors.mjs'
 
 const ARCHIVE_REL = '.agents/notes/archived'
 const MANIFEST_REL = `${ARCHIVE_REL}/manifest.json`
@@ -115,21 +116,47 @@ export function archiveBaseRef(env = process.env) {
 }
 
 function runGit(rootDir, args) {
-  const result = spawnSync('git', ['-C', rootDir, ...args], { encoding: 'utf8' })
+  const result = spawnSync('git', ['-C', rootDir, ...args], { encoding: 'utf8', env: gitEnvironment() })
   if (result.error !== undefined) return { ok: false, error: result.error.message }
-  if (result.status !== 0) return { ok: false, error: result.stderr.trim() || `git exited with status ${result.status}` }
+  if (result.status !== 0) {
+    const error = result.stderr.trim() || `git exited with status ${result.status}`
+    return { ok: false, error, missingRepository: /not a git repository/i.test(error) }
+  }
   return { ok: true, stdout: result.stdout }
 }
 
-function gitWorktreeAvailable(rootDir) {
-  return runGit(rootDir, ['rev-parse', '--is-inside-work-tree']).ok
+function canonicalPath(path) {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+function gitWorktreeState(rootDir) {
+  const inside = runGit(rootDir, ['rev-parse', '--is-inside-work-tree'])
+  if (!inside.ok) {
+    if (inside.missingRepository) return { available: false, errors: [] }
+    return { available: false, errors: [`archived-notes: git probe failed: ${inside.error}`] }
+  }
+  if (inside.stdout.trim() !== 'true') return { available: false, errors: [] }
+  const top = runGit(rootDir, ['rev-parse', '--show-toplevel'])
+  if (!top.ok) return { available: false, errors: [`archived-notes: git probe failed: ${top.error}`] }
+  if (canonicalPath(top.stdout.trim()) !== canonicalPath(rootDir)) return { available: false, errors: [] }
+  return { available: true, errors: [] }
 }
 
 /** Read one regular file at the archive root. */
 function readArchiveRootFile(rootDir, entry, rel, archive) {
-  const text = readFileSync(resolve(rootDir, rel), 'utf8')
-  archive.entries.push({ path: rel, text })
+  const content = readFileSync(resolve(rootDir, rel))
   if (!ROOT_FILES.has(entry.name)) archive.errors.push(`${rel}: unexpected root file`)
+  if (!entry.name.endsWith('.md')) {
+    archive.entries.push({ path: rel })
+    return
+  }
+  const decoded = decodeNoteMarkdown(rel, content)
+  if ('error' in decoded) archive.errors.push(decoded.error)
+  else archive.entries.push({ path: rel, text: decoded.text })
 }
 
 /** Read the regular files of one archived kind directory. */
@@ -142,7 +169,13 @@ function readArchiveKindDirectory(rootDir, entry, rel, archive) {
     }
     const content = readFileSync(resolve(rootDir, childRel))
     archive.artifacts.set(`${entry.name}/${child.name}`, content)
-    archive.entries.push({ path: childRel, text: content.toString('utf8') })
+    if (!child.name.endsWith('.md')) {
+      archive.entries.push({ path: childRel })
+      continue
+    }
+    const decoded = decodeNoteMarkdown(childRel, content)
+    if ('error' in decoded) archive.errors.push(decoded.error)
+    else archive.entries.push({ path: childRel, text: decoded.text })
   }
 }
 
@@ -158,8 +191,22 @@ function readArchiveEntry(rootDir, entry, archive) {
 function readArchive(rootDir) {
   const archiveRoot = resolve(rootDir, ARCHIVE_REL)
   const archive = { artifacts: new Map(), entries: [], errors: [] }
-  if (!existsSync(archiveRoot)) {
-    archive.errors.push(`${ARCHIVE_REL}/ is missing`)
+  let stats
+  try {
+    stats = lstatSync(archiveRoot)
+  } catch (error) {
+    if (/** @type {{ code?: string }} */ (error).code === 'ENOENT') {
+      archive.errors.push(`${ARCHIVE_REL}/ is missing`)
+      return archive
+    }
+    throw error
+  }
+  if (stats.isSymbolicLink()) {
+    archive.errors.push(`${ARCHIVE_REL}/ must be a real directory, not a symbolic link`)
+    return archive
+  }
+  if (!stats.isDirectory()) {
+    archive.errors.push(`${ARCHIVE_REL}/ must be a directory`)
     return archive
   }
   for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
@@ -183,14 +230,14 @@ export function verifyArchivedNotes(rootDir, env = process.env, { write = false 
   const archive = readArchive(rootDir)
   errors.push(...archive.errors, ...noteTreeErrors(archive.entries), ...requiredFileErrors(rootDir))
   const manifest = readCurrentManifest(rootDir, write, errors)
-  const gitAvailable = gitWorktreeAvailable(rootDir)
-  const baseline = checkBaseline(rootDir, env, manifest, gitAvailable, write)
+  const git = gitWorktreeState(rootDir)
+  const baseline = checkBaseline(rootDir, env, manifest, git, write)
   errors.push(...baseline.errors)
   const extended = extendArchiveManifest(manifest, archive.artifacts)
   errors.push(...extended.errors, ...unsealedErrors(extended.added, write))
   const manifestPath = resolve(rootDir, MANIFEST_REL)
   const written = write && errors.length === 0 ? writeManifestIfChanged(manifestPath, extended.files) : false
-  return { errors, added: extended.added, artifacts: archive.artifacts, manifestPath, baselineRef: baseline.ref, gitAvailable, written }
+  return { errors, added: extended.added, artifacts: archive.artifacts, manifestPath, baselineRef: baseline.ref, gitAvailable: git.available, written }
 }
 
 function requiredFileErrors(rootDir) {
@@ -211,10 +258,10 @@ function readCurrentManifest(rootDir, write, errors) {
   }
 }
 
-function checkBaseline(rootDir, env, manifest, gitAvailable, write) {
-  const errors = []
-  if (write && !gitAvailable) errors.push('archived-notes: --write requires a git worktree')
-  if (!gitAvailable) return { errors, ref: null }
+function checkBaseline(rootDir, env, manifest, git, write) {
+  const errors = [...git.errors]
+  if (write && !git.available && git.errors.length === 0) errors.push('archived-notes: --write requires a git worktree')
+  if (!git.available) return { errors, ref: null }
   const ref = archiveBaseRef(env)
   errors.push(...baselineComparisonErrors(rootDir, ref, manifest))
   return { errors, ref }

@@ -4,9 +4,15 @@
  * `noteErrors` validates one record or template against the lifecycle its path
  * names: required sections, proposal-era headings, the metadata lines, and the
  * criterion bullets. `noteTreeErrors` validates the closed directory layout,
- * forbids `INDEX.md`, and checks archived note headers. `tools/check-invariants.mjs`
- * imports both so the executable check and its self-test cases share one home.
+ * forbids `INDEX.md`, and checks archived note headers. `noteTreeRootErrors`
+ * lists every path before reading content, so a binary or non-UTF-8 file cannot
+ * hide from the layout rules or from the hygiene scans. `tools/check-invariants.mjs`
+ * imports these checks so the executable check and its self-test cases share one home.
  */
+
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { iterPaths } from './doc-gate-engine.mjs'
 
 function sectionBodyLines(doc, heading) {
   const lines = doc.split('\n')
@@ -159,6 +165,51 @@ const NOTE_ROOT_FILES = new Set(['README.md', 'AGENTS.md'])
 const NOTE_LIFECYCLE_FILES = new Set(['TEMPLATE.md', 'AGENTS.md'])
 const NOTE_ARCHIVE_ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
 const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-.+\.md$/
+
+/**
+ * Decode one Markdown note as valid UTF-8 text without NUL bytes.
+ *
+ * @param {string} rel Repo-relative path of the note.
+ * @param {Uint8Array} bytes File bytes.
+ * @returns {{ text: string } | { error: string }} Decoded text or one structural error.
+ */
+export function decodeNoteMarkdown(rel, bytes) {
+  if (bytes.includes(0)) return { error: `structure: ${rel}: note Markdown must not contain NUL bytes` }
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  } catch {
+    return { error: `structure: ${rel}: note Markdown must be valid UTF-8 text` }
+  }
+}
+
+/**
+ * Layout, archive-header, and Markdown-text errors over the live notes tree.
+ *
+ * The path list comes from Git or the filesystem walk, so a file whose content
+ * is binary still reaches the layout rules. Only Markdown entries are read, and
+ * they must be UTF-8 text without NUL bytes so hygiene checks can scan them.
+ *
+ * @param {string} rootDir Repository root.
+ * @returns {string[]} One message per structural violation.
+ */
+export function noteTreeRootErrors(rootDir) {
+  const entries = []
+  const errors = []
+  for (const rel of iterPaths(rootDir, ['.agents/notes/**'])) {
+    if (!rel.endsWith('.md')) {
+      entries.push({ path: rel })
+      continue
+    }
+    const decoded = decodeNoteMarkdown(rel, readFileSync(resolve(rootDir, rel)))
+    if ('error' in decoded) {
+      errors.push(decoded.error)
+      entries.push({ path: rel })
+    } else {
+      entries.push({ path: rel, text: decoded.text })
+    }
+  }
+  return [...errors, ...noteTreeErrors(entries)]
+}
 
 /**
  * Structural problems in the `.agents/notes/` tree.

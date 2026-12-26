@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
-const { noteErrors, noteTreeErrors } = await import('../../tools/note-errors.mjs')
+const { noteErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
 const { checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
 const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
 const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
@@ -295,6 +295,25 @@ test('the notes README documents browsing, search, and the no-index policy', () 
   }
 })
 
+test('notes rules delete merged or superseded proposals and keep the consolidation conditions', () => {
+  const readme = read('.agents/notes/README.md')
+  const skill = read('.agents/skills/archive-agent-notes/SKILL.md')
+  const notesAgents = read('.agents/notes/AGENTS.md')
+  for (const [rel, doc] of [['.agents/notes/README.md', readme], ['.agents/skills/archive-agent-notes/SKILL.md', skill], ['.agents/notes/AGENTS.md', notesAgents]]) {
+    assert.equal(/reject an obsolete proposal|reject obsolete proposals/i.test(doc), false, `${rel} still routes obsolete proposals to rejected/`)
+  }
+  for (const token of ['merged into a plan', 'superseded', 'disposition record', 'delete it directly', 'rejected/']) {
+    assert.ok(readme.includes(token), `.agents/notes/README.md is missing "${token}"`)
+  }
+  for (const token of ['absorbed', 'superseded', 'disposition record', 'delete it directly', 'never move it to `rejected/`']) {
+    assert.ok(skill.includes(token), `.agents/skills/archive-agent-notes/SKILL.md is missing "${token}"`)
+  }
+  for (const token of ['rationale', 'alternative', 'consequence', 'required verification', 'named coverage gap', 'inbound link', 'Partial supersession']) {
+    assert.ok(readme.includes(token), `.agents/notes/README.md consolidation rule is missing "${token}"`)
+  }
+  assert.ok(skill.includes('../../notes/README.md#consolidation'), 'archive skill must link the consolidation rule')
+})
+
 test('the notes tree check accepts the live tree and rejects layout violations', () => {
   assert.deepEqual(noteTreeErrors([{ path: '.agents/notes/README.md', text: '# Notes\n' }]), [])
   assert.deepEqual(noteTreeErrors([{
@@ -311,6 +330,29 @@ test('the notes tree check accepts the live tree and rejects layout violations',
     path: '.agents/notes/archived/architecture/2026-01-02-x.md',
     text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-01\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
   }]).some((error) => error.includes('predates the note filename')))
+})
+
+test('notes layout uses file paths so binary INDEX.md and unscannable archived Markdown are rejected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-tree-paths-'))
+  try {
+    const notes = join(dir, '.agents/notes')
+    mkdirSync(join(notes, 'archived/feature'), { recursive: true })
+    writeFileSync(join(notes, 'README.md'), '# Notes\n')
+    writeFileSync(join(notes, 'INDEX.md'), Buffer.from([0x23, 0x20, 0, 0x49, 0x0a]))
+    assert.ok(noteTreeRootErrors(dir).some((error) => error.includes('INDEX.md')))
+    rmSync(join(notes, 'INDEX.md'))
+    writeFileSync(join(notes, 'archived/AGENTS.md'), '# Archived\n')
+    writeFileSync(join(notes, 'archived/manifest.json'), renderArchiveManifest({}))
+    const archivedNote = join(notes, 'archived/feature/2026-01-02-x.md')
+    writeFileSync(archivedNote, Buffer.from([0x23, 0x20, 0x44, 0, 0x0a]))
+    assert.ok(noteTreeRootErrors(dir).some((error) => error.includes('must not contain NUL')))
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('must not contain NUL')))
+    writeFileSync(archivedNote, Buffer.from([0x23, 0x20, 0xff, 0x0a]))
+    assert.ok(noteTreeRootErrors(dir).some((error) => error.includes('valid UTF-8')))
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('valid UTF-8')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('the four record-rule homes agree on facts versus decisions', () => {
@@ -420,15 +462,41 @@ test('skills do not require four sections and reject frozen plan references', ()
     const skill = join(dir, '.agents/skills/example/SKILL.md')
     mkdirSync(dirname(skill), { recursive: true })
     const trigger = { patterns: ['.agents/skills/*/SKILL.md'] }
-    writeFileSync(skill, '---\nname: example\ndescription: Use when testing a skill without four sections.\n---\n\n# Example\n\nA procedure with no fixed section skeleton.\n')
+    const front = '---\nname: example\ndescription: Use when testing a skill without four sections.\n---\n\n'
+    writeFileSync(skill, `${front}# Example\n\nA procedure with no fixed section skeleton.\n`)
     assert.deepEqual(checkSkillTrigger(dir, trigger), [])
     assert.deepEqual(checkForbiddenRegex(dir, planCheck), [])
     writeFileSync(skill, '---\nname: example\ndescription: Summarizes the procedure.\n---\n\n# Example\n')
     assert.ok(checkSkillTrigger(dir, trigger).some((error) => error.includes('description must open')))
-    writeFileSync(skill, '---\nname: example\ndescription: Use when testing a plan reference.\n---\n\nSee docs/plan/v0.2/PLAN.md.\n')
-    assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => error.includes('forbidden pattern')))
+    writeFileSync(skill, front)
+    assert.ok(checkSkillTrigger(dir, trigger).some((error) => error.includes('body is empty')))
+    for (const body of [
+      'See docs/plan/v0.2/PLAN.md.',
+      'See [plan](../../../docs/plan/README.md).',
+      'See [plan](../../../docs/./plan/README.md).',
+      'See [plan](../../../docs/%70lan/README.md).',
+      'See [plan](../../../docs/x/../plan/README.md).',
+      'See [plan][plan-link].\n\n[plan-link]: ../../../docs/plan/README.md',
+    ]) {
+      writeFileSync(skill, `${front}${body}\n`)
+      assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)), `plan reference was accepted: ${body}`)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('code-review starts from the root AGENTS entry for current scope and acceptance criteria', () => {
+  const skill = read('.agents/skills/code-review/SKILL.md')
+  for (const token of [
+    'root AGENTS.md',
+    "current version's scope and acceptance criteria",
+    'before the diff',
+    'a closed version is history',
+    'rendered code is as-is',
+    'feature design record',
+  ]) {
+    assert.ok(skill.includes(token), `.agents/skills/code-review/SKILL.md is missing "${token}"`)
   }
 })
 
@@ -582,6 +650,26 @@ test('archive verification rejects unexpected archive entries', () => {
   }
 })
 
+test('archive verification rejects a symlinked archive root before reading or writing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-symlink-root-'))
+  const migrated = join(dir, '.agents/notes/migrated')
+  const note = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\np\n'
+  try {
+    mkdirSync(join(migrated, 'feature'), { recursive: true })
+    writeFileSync(join(migrated, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(migrated, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(note)),
+    }))
+    writeFileSync(join(migrated, 'feature/2026-01-02-x.md'), note)
+    symlinkSync(migrated, join(dir, '.agents/notes/archived'))
+    const result = verifyArchivedNotes(dir, {}, { write: true })
+    assert.ok(result.errors.some((error) => error.includes('symbolic link')))
+    assert.equal(result.written, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('archive verification handles no-git fixtures and --write without a baseline', () => {
   const dir = mkdtempSync(join(tmpdir(), 'archived-notes-'))
   const archive = join(dir, '.agents/notes/archived')
@@ -605,6 +693,55 @@ test('archive verification handles no-git fixtures and --write without a baselin
     assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('sealed content hash changed')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('archive verification strips inherited git repository variables and reports probe failures', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-inherited-git-'))
+  const other = mkdtempSync(join(tmpdir(), 'archived-notes-other-repo-'))
+  const archive = join(dir, '.agents/notes/archived')
+  const note = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\np\n'
+  const oldGitDir = process.env.GIT_DIR
+  const oldPath = process.env.PATH
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({}))
+    writeFileSync(join(archive, 'feature/2026-01-02-x.md'), note)
+    execFileSync('git', ['-C', other, 'init', '-q', '-b', 'main'])
+    writeFileSync(join(other, 'marker.txt'), 'other repo\n')
+    execFileSync('git', ['-C', other, 'add', '.'])
+    execFileSync('git', ['-C', other, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'init'])
+    process.env.GIT_DIR = join(other, '.git')
+    const inherited = verifyArchivedNotes(dir, {}, { write: true })
+    assert.equal(inherited.gitAvailable, false)
+    assert.ok(inherited.errors.some((error) => error.includes('--write requires a git worktree')))
+    assert.equal(inherited.written, false)
+    assert.deepEqual(parseArchiveManifest(readFileSync(join(archive, 'manifest.json'), 'utf8')).files, {})
+    delete process.env.GIT_DIR
+    const nested = join(other, 'nested')
+    const nestedArchive = join(nested, '.agents/notes/archived')
+    mkdirSync(join(nestedArchive, 'feature'), { recursive: true })
+    writeFileSync(join(nestedArchive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(nestedArchive, 'manifest.json'), renderArchiveManifest({}))
+    writeFileSync(join(nestedArchive, 'feature/2026-01-02-x.md'), note)
+    const nestedResult = verifyArchivedNotes(nested, {}, { write: true })
+    assert.equal(nestedResult.gitAvailable, false)
+    assert.ok(nestedResult.errors.some((error) => error.includes('--write requires a git worktree')))
+    assert.equal(nestedResult.written, false)
+    const fakeBin = join(other, 'bin')
+    mkdirSync(fakeBin)
+    writeFileSync(join(fakeBin, 'git'), '#!/bin/sh\necho "fatal: repository corrupt" >&2\nexit 128\n', { mode: 0o755 })
+    process.env.PATH = fakeBin
+    const failed = verifyArchivedNotes(dir, {}, {})
+    assert.ok(failed.errors.some((error) => error.includes('git probe failed')))
+  } finally {
+    if (oldGitDir === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = oldGitDir
+    if (oldPath === undefined) delete process.env.PATH
+    else process.env.PATH = oldPath
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(other, { recursive: true, force: true })
   }
 })
 
@@ -643,6 +780,54 @@ test('archive verification compares HEAD and preserves sealed entries on --write
     const files = parseArchiveManifest(readFileSync(join(archive, 'manifest.json'), 'utf8')).files
     assert.equal(files['feature/2026-01-02-x.md'], firstHash)
     assert.equal(files['feature/2026-01-03-y.md'], archiveContentHash(Buffer.from(second)))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('archive verification uses the pull_request first-parent baseline on a two-parent merge commit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-pr-merge-'))
+  const archive = join(dir, '.agents/notes/archived')
+  const notePath = join(archive, 'feature/2026-01-02-x.md')
+  const git = (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
+  const commit = (message) => {
+    git(['add', '.'])
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', message])
+    return git(['rev-parse', 'HEAD'])
+  }
+  const oldNote = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\nold\n'
+  const newNote = oldNote.replace('old', 'new')
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(notePath, oldNote)
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(oldNote)),
+    }))
+    git(['init', '-q', '-b', 'main'])
+    commit('base')
+    git(['checkout', '-q', '-b', 'feature'])
+    writeFileSync(notePath, newNote)
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(newNote)),
+    }))
+    const featureSha = commit('feature updates archive and manifest')
+    git(['checkout', '-q', 'main'])
+    writeFileSync(join(dir, 'main-only.txt'), 'main\n')
+    commit('main advances')
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'merge', '--no-ff', '-q', '-m', 'merge feature', 'feature'])
+    assert.equal(git(['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 3, 'fixture HEAD must be a two-parent merge commit')
+    assert.deepEqual(verifyArchivedNotes(dir, {}, {}).errors, [])
+    const pullRequest = verifyArchivedNotes(dir, { GITHUB_EVENT_NAME: 'pull_request' }, {})
+    assert.ok(pullRequest.errors.some((error) => error.includes('sealed manifest hash changed')))
+    const explicit = verifyArchivedNotes(dir, {
+      GITHUB_EVENT_NAME: 'pull_request',
+      DSH_ARCHIVE_BASE_REF: featureSha,
+    }, {})
+    assert.deepEqual(explicit.errors, [])
+    assert.equal(explicit.baselineRef, featureSha)
+    const unreadable = verifyArchivedNotes(dir, { DSH_ARCHIVE_BASE_REF: 'refs/heads/missing' }, {})
+    assert.ok(unreadable.errors.some((error) => error.includes('cannot read baseline')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

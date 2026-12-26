@@ -48,7 +48,7 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { noteErrors, noteTreeErrors } from './note-errors.mjs'
+import { decodeNoteMarkdown, noteErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
 import {
   archiveContentHash,
   extendArchiveManifest,
@@ -660,8 +660,7 @@ function skillFileErrors(skillNames) {
 
 /** Structural rules over the `.agents/notes/` tree, including the archive. */
 function noteTreeRuleErrors() {
-  const entries = iterFiles(root, ['.agents/notes/**']).map(([path, text]) => ({ path, text }))
-  return noteTreeErrors(entries)
+  return noteTreeRootErrors(root)
 }
 
 /** Decision-record templates and records validated against the declared surfaces. */
@@ -1534,6 +1533,16 @@ function noteErrorsSelfTestCases() {
       name: 'notes tree rejects INDEX.md',
       fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md', text: '# Index\n' }])
         .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes tree rejects INDEX.md from its path alone',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md' }])
+        .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes Markdown rejects NUL bytes and invalid UTF-8',
+      fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0x61, 0, 0x62]))
+        && 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0xff, 0xfe])),
     },
     {
       name: 'notes tree rejects an unknown lifecycle folder',
