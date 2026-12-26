@@ -85,3 +85,19 @@ export function isUtcTimestamp(value) {
 export function isLowerHexSha(value) {
   return typeof value === 'string' && LOWER_HEX_SHA.test(value)
 }
+
+/** Plan KEY format shared by snapshots, CLI keys, and branch names. */
+export const PLAN_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_]*$/u
+
+/**
+ * Describe why a value is not a Plan KEY, or null when it is valid.
+ * Task KEYs (for example `PT-1` and `task:<KEY>` leases) are separate and may
+ * contain hyphens.
+ *
+ * @param {unknown} value Candidate Plan KEY.
+ * @returns {string | null} Diagnostic with the format and the hyphen rule.
+ */
+export function planKeyProblem(value) {
+  if (typeof value === 'string' && PLAN_KEY_PATTERN.test(value)) return null
+  return `Plan KEY 必须匹配 ${PLAN_KEY_PATTERN.source}，不允许连字符（hyphens are not allowed）`
+}

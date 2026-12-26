@@ -108,6 +108,7 @@
     "release:verify": "node scripts/evidence/release-gate.mjs",
     "release:build": "npm run build",
     "check:invariant-delta": "node tools/invariant-delta.mjs",
+    "check:plan-check": "node tools/plan/check.mjs",
     "dev:plugin-status": "bash scripts/dev/plugin-profile.sh status",
     "dev:plugin-install": "bash scripts/dev/plugin-profile.sh install",
     "dev:plugin-uninstall": "bash scripts/dev/plugin-profile.sh uninstall",

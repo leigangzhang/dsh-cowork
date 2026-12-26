@@ -367,6 +367,15 @@ const GATE_DECLARATIONS = [
     inputs: ['tests/acceptance/**', 'tests/browser/manifest.json', 'tools/invariant-*.mjs', 'tools/invariant-delta.mjs', 'package.json'],
     reuse: 'never',
   }),
+  gate('check-plan-check', 'Plan 分支与快照校验', {
+    args: ['run', 'check:plan-check', '--', '--base', '{base}'],
+    base: 'required',
+    timeoutMs: 90_000,
+    // The plan checker reads snapshots from the `{base}` and head git trees,
+    // so its result depends on the base ref and is never reused.
+    inputs: ['tools/plan/**', 'package.json'],
+    reuse: 'never',
+  }),
   gate('test-unit', '单元覆盖率门禁', {
     args: ['run', 'test:unit'],
     base: 'none',

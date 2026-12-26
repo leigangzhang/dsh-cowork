@@ -6,15 +6,15 @@
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [check-invariants.mjs](check-invariants.mjs) | Conventions runner: document checks and project gates. | `npm run check:repo-rules`, `npm run check:rules-self-test`; [clean-check.mjs](../scripts/lanes/clean-check.mjs) |
-| [doc-gate-engine.mjs](doc-gate-engine.mjs) | Document-check engine for declared checks and budgets. | [check-invariants.mjs](check-invariants.mjs), gate/evidence scripts |
+| [check-invariants.mjs](check-invariants.mjs) | Conventions runner: document checks, project gates. | `npm run check:repo-rules`, `npm run check:rules-self-test`; [clean-check.mjs](../scripts/lanes/clean-check.mjs) |
+| [doc-gate-engine.mjs](doc-gate-engine.mjs) | Document-check engine: declared checks and budgets. | [check-invariants.mjs](check-invariants.mjs), gate/evidence scripts |
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
 | [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle rules for `.agents/notes/`. | [check-invariants.mjs](check-invariants.mjs) |
 | [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration-asset protocol lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Stage closeout numbers reproduce from sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |
-| [check-ui-style.mjs](check-ui-style.mjs) | UI style guard over modules and baseline. | [check-invariants.mjs](check-invariants.mjs); [ui-style-baseline.json](ui-style-baseline.json) |
+| [check-ui-style.mjs](check-ui-style.mjs) | UI style guard: modules and baseline. | [check-invariants.mjs](check-invariants.mjs); [ui-style-baseline.json](ui-style-baseline.json) |
 | [index-coverage.mjs](index-coverage.mjs) | Architecture map and index coverage gates. | [check-invariants.mjs](check-invariants.mjs) |
 | [e2e-coverage.mjs](e2e-coverage.mjs) | Versioned E2E catalog checker. | [check-invariants.mjs](check-invariants.mjs) |
 | [check-evidence-marker.mjs](check-evidence-marker.mjs) | Evidence-marker check for closeout records. | `tests/guards/marker-check.test.mjs` |
@@ -51,7 +51,7 @@
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [plan/cli.mjs](plan/cli.mjs), [plan/cli-write.mjs](plan/cli-write.mjs), [plan/cli-gate.mjs](plan/cli-gate.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/lease.mjs](plan/lease.mjs), [plan/write.mjs](plan/write.mjs), [plan/workflow.mjs](plan/workflow.mjs), [plan/gate.mjs](plan/gate.mjs), [plan/merge.mjs](plan/merge.mjs), [plan/ready.mjs](plan/ready.mjs), [plan/loader.mjs](plan/loader.mjs) | `validate`/`show`/`index`/SQLite. | `npm run dev:plan`; `tests/guards/plan-*.test.mjs` |
+| [plan/check.mjs](plan/check.mjs), [plan/cli.mjs](plan/cli.mjs), [plan/cli-write.mjs](plan/cli-write.mjs), [plan/cli-gate.mjs](plan/cli-gate.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/lease.mjs](plan/lease.mjs), [plan/write.mjs](plan/write.mjs), [plan/workflow.mjs](plan/workflow.mjs), [plan/gate.mjs](plan/gate.mjs), [plan/merge.mjs](plan/merge.mjs), [plan/ready.mjs](plan/ready.mjs), [plan/loader.mjs](plan/loader.mjs) | `validate`/`show`/`index`/SQLite/`check:plan-check`. | `npm run dev:plan`; `check:plan-check`; `tests/guards/plan-*.test.mjs` |
 
 ## Gate graph, ledgers, and baselines
 

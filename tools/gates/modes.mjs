@@ -29,7 +29,7 @@ import {
  * release-dedicated set because R1 runs it after the evidence-only commit.
  */
 export const BASE_SETS = Object.freeze({
-  static: Object.freeze(['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript']),
+  static: Object.freeze(['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-plan-check']),
   health: Object.freeze(['check-code-health']),
   unit: Object.freeze(['test-unit']),
   host: Object.freeze(['build', 'test-host-smoke', 'test-e2e', 'check-transcripts']),

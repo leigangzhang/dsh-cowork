@@ -5,9 +5,10 @@
  */
 import { spawnSync } from 'node:child_process'
 import {
-  collectOptions, EXIT_OK, EXIT_USAGE, executeWriteCli, GATE_ACTIONS, KEY_PATTERN, rejectUnexpectedOptions,
+  collectOptions, EXIT_OK, EXIT_USAGE, executeWriteCli, GATE_ACTIONS, rejectUnexpectedOptions,
   requireFlag, runtimeDbPath, writeJson,
 } from './cli-write.mjs'
+import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 const GATE_ALLOWED_FIELDS = Object.freeze({
   open: new Set([
     'taskId', 'question', 'options', 'planSession', 'planGeneration', 'session', 'generation', 'idempotencyKey',
@@ -21,8 +22,8 @@ const MERGE_ALLOWED_FIELDS = Object.freeze({
   reopen: new Set(['taskId', 'reason', 'planSession', 'planGeneration', 'idempotencyKey']),
 })
 function requireKey(key, label) {
-  if (typeof key !== 'string' || key.startsWith('-') || !KEY_PATTERN.test(key)) {
-    throw new Error(`${label} 需要一个合法 KEY`)
+  if (typeof key !== 'string' || key.startsWith('-') || !PLAN_KEY_PATTERN.test(key)) {
+    throw new Error(`${label} 需要一个合法 KEY：${planKeyProblem(key)}`)
   }
   return key
 }
