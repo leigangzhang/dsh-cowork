@@ -190,7 +190,7 @@ function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && isPlainPrototype(Object.getPrototypeOf(value))
 }
 
-function assertTextValue(value, path, label = 'string') {
+export function assertTextValue(value, path, label = 'string') {
   if (!value.isWellFormed()) throw new Error(`${path}: ${label} is not well-formed Unicode`)
   if (value.includes('\u0000')) throw new Error(`${path}: ${label} contains NUL`)
 }
@@ -893,18 +893,7 @@ function assertHeadMatches(head, log) {
   }
 }
 
-/**
- * Append new events atomically. Input events follow the protocol
- * `NewDomainEvent` shape without `seq`; contiguous seq values are assigned
- * under the write lock. Returns the canonical events with seq and the new
- * projection. Supplying `options.expectedLastSeq` rejects a stale writer and
- * rolls the whole batch back.
- *
- * @param {import('better-sqlite3').Database} db Open store connection.
- * @param {object[]} events New event envelopes without `seq`.
- * @param {{ expectedLastSeq?: number } | number} [options]
- * @returns {{ events: object[], projection: object }}
- */
+/** Run a callback inside one immediate transaction. */
 export function runWriteTransaction(db, run) {
   const execute = db.transaction(run)
   return execute.immediate()
@@ -926,6 +915,18 @@ function appendEventsLocked(db, inputs, options) {
   return { events: canonicalEvents, projection }
 }
 
+/**
+ * Append new events atomically. Input events follow the protocol
+ * `NewDomainEvent` shape without `seq`; contiguous seq values are assigned
+ * under the write lock. Returns the canonical events with seq and the new
+ * projection. Supplying `options.expectedLastSeq` rejects a stale writer and
+ * rolls the whole batch back.
+ *
+ * @param {import('better-sqlite3').Database} db Open store connection.
+ * @param {object[]} events New event envelopes without `seq`.
+ * @param {{ expectedLastSeq?: number } | number} [options]
+ * @returns {{ events: object[], projection: object }}
+ */
 export function appendEvents(db, events, options = {}) {
   const inputs = prepareInputEvents(events)
   return runWriteTransaction(db, () => appendEventsLocked(db, inputs, options))

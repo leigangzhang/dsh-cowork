@@ -693,7 +693,7 @@ const LEASE_WRITE_METHODS = new Map([
 ])
 
 function leasePlanSnapshot(root, parsed, io) {
-  if (parsed.scopeInfo.scope !== 'plan') return { snapshot: null }
+  if (parsed.scopeInfo.scope !== 'plan' || parsed.action === 'release') return { snapshot: null }
   const checked = checkTarget(root, parsed.key, io)
   if (checked === null) return { exit: EXIT_USAGE }
   const { errors, warnings } = issueView(checked.result.issues)

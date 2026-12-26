@@ -12,19 +12,17 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
   addMinutes, defaultTtlMinutes, isLeaseExpired, isValidTtlMinutes, leaseView,
-  MAX_TTL_MINUTES, MIN_TTL_MINUTES, nowIso, PLAN_LEASE_KEY,
+  MAX_TTL_MINUTES, MIN_TTL_MINUTES, nowIso, PLAN_LEASE_KEY, writtenRecordIssues,
 } from './lease.mjs'
 import {
-  appendEventsInTransaction, openReadOnlyStore, openStore,
+  appendEventsInTransaction, assertTextValue, openReadOnlyStore, openStore,
   recordSnapshotInTransaction, runWriteTransaction, STORE_SCHEMA_VERSION,
 } from './store.mjs'
 import {
   canonicalJson, convertScopePath, featureIdOf, snapshotChecksum, snapshotContentDigest,
 } from './snapshot.mjs'
 import './loader.mjs'
-
 const { DEFAULT_BUDGETS } = await import(new URL('../../src/protocol/index.ts', import.meta.url).href)
-
 /** A stable business rejection: exit code 1, with `code` and optional details. */
 export class PlanWriteError extends Error {
   constructor(code, message, details = null) {
@@ -34,34 +32,52 @@ export class PlanWriteError extends Error {
     this.details = details
   }
 }
-
 function requirementError(message) {
   return new PlanWriteError('invalid_request', message)
 }
-
+const MAX_SESSION_LENGTH = 200
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/u
+function requireWriteText(value, path, label) {
+  if (!isNonEmptyString(value)) throw requirementError(`${path}: ${label} must be a non-empty string`)
+  try {
+    assertTextValue(value, path, label)
+  } catch (error) {
+    throw requirementError(error instanceof Error ? error.message : String(error))
+  }
+  return value
+}
+function requireSessionText(value, path, label) {
+  requireWriteText(value, path, label)
+  if (value.length > MAX_SESSION_LENGTH) {
+    throw requirementError(`${path}: ${label} must be at most ${MAX_SESSION_LENGTH} characters`)
+  }
+  if (CONTROL_CHARACTERS.test(value)) throw requirementError(`${path}: ${label} must not contain control characters`)
+  return value
+}
+function requireOptionalIdempotencyKey(value) {
+  if (value !== null && value !== undefined) requireWriteText(value, 'options.idempotencyKey', 'idempotency key')
+}
+function requireOptionalPlanSession(value) {
+  if (value !== null && value !== undefined) requireSessionText(value, 'options.planSession', 'plan session')
+}
 function readMetaValue(db, key) {
   return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value
 }
-
 function readLeaseRow(db, leaseKey) {
   return db.prepare(`
     SELECT lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at, released_at
     FROM leases WHERE lease_key = ?
   `).get(leaseKey)
 }
-
 function readEventCount(db) {
   return db.prepare('SELECT COUNT(*) AS count FROM events').get().count
 }
-
 function isNonEmptyString(value) {
   return typeof value === 'string' && value !== ''
 }
-
 function hasValidGeneration(value) {
   return Number.isSafeInteger(value) && value >= 1
 }
-
 function leaseIsHeld(row, session, generation, now) {
   return row !== undefined
     && row.released_at === null
@@ -69,37 +85,48 @@ function leaseIsHeld(row, session, generation, now) {
     && row.generation === generation
     && !isLeaseExpired(row, now)
 }
-
+function assertClockNotRegressed(row, now) {
+  if (row === undefined || Date.parse(now) >= Date.parse(row.heartbeat_at)) return
+  throw new PlanWriteError(
+    'clock_regressed',
+    `当前时间 ${now} 早于租约 ${row.lease_key} 的 heartbeat_at ${row.heartbeat_at}`,
+    { leaseKey: row.lease_key, heartbeatAt: row.heartbeat_at },
+  )
+}
+function laterTimestamp(left, right) {
+  return Date.parse(left) >= Date.parse(right) ? left : right
+}
 /** Check holder, generation, unreleased and unexpired in one lease row. */
 export function requireHeldLease(db, { leaseKey, session, generation, now }) {
   const row = readLeaseRow(db, leaseKey)
+  assertClockNotRegressed(row, now)
   if (!leaseIsHeld(row, session, generation, now)) {
     throw new PlanWriteError('lease_not_held', `调用方不持有有效租约 ${leaseKey}`, { leaseKey })
   }
   return row
 }
-
-/** Extend the current holder's lease in place without changing generation. */
-export function touchLease(db, leaseKey, now, ttlMinutes) {
-  const expiresAt = addMinutes(now, ttlMinutes)
+/** Extend a held lease in place without changing generation; omitted TTL never shortens expiry. */
+export function touchLease(db, leaseKey, now, ttlMinutes, { explicit = false } = {}) {
+  const row = readLeaseRow(db, leaseKey)
+  assertClockNotRegressed(row, now)
+  const candidate = addMinutes(now, ttlMinutes)
+  const expiresAt = explicit || row === undefined ? candidate : laterTimestamp(row.expires_at, candidate)
   db.prepare('UPDATE leases SET heartbeat_at = ?, expires_at = ? WHERE lease_key = ?').run(now, expiresAt, leaseKey)
   return readLeaseRow(db, leaseKey)
 }
-
 function requirePlanLease(db, planSession, planGeneration, now) {
   if (!isNonEmptyString(planSession) || !hasValidGeneration(planGeneration)) {
     throw new PlanWriteError('plan_lease_not_held', '需要有效的 Plan 租约持有者凭据')
   }
   const row = readLeaseRow(db, PLAN_LEASE_KEY)
+  assertClockNotRegressed(row, now)
   if (!leaseIsHeld(row, planSession, planGeneration, now)) {
     throw new PlanWriteError('plan_lease_not_held', 'Plan 租约持有者凭据无效或已过期')
   }
 }
-
 function requestDigest(request) {
   return createHash('sha256').update(canonicalJson(request), 'utf8').digest('hex')
 }
-
 function parseStoredResult(text) {
   try {
     return JSON.parse(text)
@@ -107,7 +134,6 @@ function parseStoredResult(text) {
     throw new Error('command_log.result_json is not valid JSON')
   }
 }
-
 function readIdempotentResult(db, idempotencyKey, command, requestHash) {
   if (idempotencyKey === null) return null
   const row = db.prepare(`
@@ -119,7 +145,6 @@ function readIdempotentResult(db, idempotencyKey, command, requestHash) {
   }
   return parseStoredResult(row.result_json)
 }
-
 function writeCommandLog(db, { idempotencyKey, command, requestHash, result, now }) {
   if (idempotencyKey === null) return
   db.prepare(`
@@ -127,13 +152,11 @@ function writeCommandLog(db, { idempotencyKey, command, requestHash, result, now
     VALUES (?, ?, ?, ?, ?)
   `).run(idempotencyKey, command, requestHash, canonicalJson(result), now)
 }
-
 function leaseViewFromResult(result) {
   if (result === null || typeof result !== 'object') return null
   if (typeof result.lease?.leaseKey !== 'string') return null
   return result.lease
 }
-
 function verifyLeaseReadBack(db, expectedLease, now) {
   if (expectedLease === null) return
   const row = readLeaseRow(db, expectedLease.leaseKey)
@@ -142,7 +165,6 @@ function verifyLeaseReadBack(db, expectedLease, now) {
     throw new Error(`write verification failed: lease ${expectedLease.leaseKey} does not match`)
   }
 }
-
 function verifyCommandLogReadBack(db, { idempotencyKey, command, requestHash, result, now }) {
   if (idempotencyKey === null) return
   const row = db.prepare(`
@@ -154,13 +176,18 @@ function verifyCommandLogReadBack(db, { idempotencyKey, command, requestHash, re
     throw new Error('write verification failed: command_log row does not match')
   }
 }
-
 function verifyWrittenCommand(db, context, result) {
   verifyCommandLogReadBack(db, { ...context, result })
   const expectedLease = leaseViewFromResult(result)
   if (expectedLease !== null) verifyLeaseReadBack(db, expectedLease, context.now)
+  const leaseKey = context.leaseKey ?? expectedLease?.leaseKey ?? null
+  const issues = writtenRecordIssues(db, { leaseKey, idempotencyKey: context.idempotencyKey, now: context.now })
+  const errors = issues.filter((issue) => issue.severity === 'error')
+  if (errors.length > 0) {
+    const text = errors.map((issue) => `${issue.code} ${issue.path}: ${issue.message}`).join('; ')
+    throw new Error(`write verification failed: ${text}`)
+  }
 }
-
 /**
  * Run one idempotent write in a single immediate transaction. `request` is
  * hashed as canonical JSON; `lease`, when present, is validated before the
@@ -174,20 +201,24 @@ export function runWriteCommand(db, options, execute) {
     if (replay !== null) return replay
     if (lease !== null) requireHeldLease(db, { ...lease, now })
     const result = execute()
-    if (lease !== null && lease.autoRenew !== false) touchLease(db, lease.leaseKey, now, lease.ttlMinutes)
+    if (lease !== null && lease.autoRenew !== false) {
+      touchLease(db, lease.leaseKey, now, lease.ttlMinutes, { explicit: lease.explicitTtl === true })
+    }
     writeCommandLog(db, { idempotencyKey, command, requestHash, result, now })
-    verifyWrittenCommand(db, { idempotencyKey, command, requestHash, now }, result)
+    verifyWrittenCommand(
+      db,
+      { idempotencyKey, command, requestHash, now, leaseKey: lease?.leaseKey ?? null },
+      result,
+    )
     return result
   })
 }
-
 function planScopeSnapshot(snapshot) {
   if (snapshot === undefined || snapshot === null) {
     throw new PlanWriteError('snapshot_invalid', 'Plan 范围的写命令需要有效快照')
   }
   return snapshot
 }
-
 function buildPlanCreatedEvent(snapshot, now) {
   const planId = snapshot.key
   const projectId = snapshot.source.project
@@ -217,12 +248,10 @@ function buildPlanCreatedEvent(snapshot, now) {
   }))
   return { at: now, projectId, type: 'plan.created', actor: 'master', payload: { plan, features, tasks } }
 }
-
 function assertPlanKeyMatch(storedKey, snapshotKey) {
   if (storedKey === undefined || storedKey === snapshotKey) return
   throw new PlanWriteError('plan_key_mismatch', `plan_key 已登记为 ${storedKey}，与快照 ${snapshotKey} 不一致`)
 }
-
 function ensurePlanSnapshot(db, snapshot, now) {
   const storedKey = readMetaValue(db, 'plan_key')
   if (readEventCount(db) === 0) {
@@ -248,17 +277,18 @@ function ensurePlanSnapshot(db, snapshot, now) {
     { expectedChecksum: readMetaValue(db, 'snapshot_checksum'), actualChecksum: checksum },
   )
 }
-
-function ensureTaskTarget(db, planKey, taskId) {
+function ensurePlanKey(db, planKey) {
   const storedKey = readMetaValue(db, 'plan_key')
   if (storedKey === undefined || storedKey !== planKey) {
     throw new PlanWriteError('plan_key_mismatch', `plan_key 与 ${planKey} 不一致或尚未登记`)
   }
+}
+function ensureTaskTarget(db, planKey, taskId) {
+  ensurePlanKey(db, planKey)
   if (db.prepare('SELECT task_id FROM task_state WHERE task_id = ?').get(taskId) === undefined) {
     throw new PlanWriteError('task_not_found', `task_state 中没有任务 ${taskId}`)
   }
 }
-
 function leaseInsert(db, leaseKey, session, now, expiresAt) {
   db.prepare(`
     INSERT INTO leases (lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at, released_at)
@@ -266,7 +296,6 @@ function leaseInsert(db, leaseKey, session, now, expiresAt) {
   `).run(leaseKey, session, now, now, expiresAt)
   return readLeaseRow(db, leaseKey)
 }
-
 function leaseTakeover(db, leaseKey, session, generation, now, expiresAt) {
   db.prepare(`
     UPDATE leases
@@ -275,23 +304,36 @@ function leaseTakeover(db, leaseKey, session, generation, now, expiresAt) {
   `).run(session, generation, now, now, expiresAt, leaseKey)
   return readLeaseRow(db, leaseKey)
 }
-
-function acquireLeaseRow(db, { scopeInfo, session, ttlMinutes, now, planSession, planGeneration }) {
-  const existing = readLeaseRow(db, scopeInfo.leaseKey)
-  if (existing !== undefined && existing.released_at === null && !isLeaseExpired(existing, now)) {
-    if (existing.holder_session === session) {
-      return { row: touchLease(db, scopeInfo.leaseKey, now, ttlMinutes), acquired: false }
-    }
+function activeLeaseAcquire(db, existing, params) {
+  const { scopeInfo, session, ttlMinutes, explicitTtl, now } = params
+  if (existing === undefined || existing.released_at !== null || isLeaseExpired(existing, now)) return null
+  if (existing.holder_session !== session) {
     throw new PlanWriteError(
       'lease_held',
       `租约 ${scopeInfo.leaseKey} 由 ${existing.holder_session} 持有，到 ${existing.expires_at} 过期`,
       { holderSession: existing.holder_session, expiresAt: existing.expires_at, generation: existing.generation },
     )
   }
-  if (scopeInfo.scope !== 'plan' && (existing === undefined || existing.holder_session !== session)) {
+  return { row: touchLease(db, scopeInfo.leaseKey, now, ttlMinutes, { explicit: explicitTtl }), acquired: false }
+}
+function requiresPlanAuthority(existing, session) {
+  return existing === undefined || existing.holder_session !== session || existing.released_at !== null
+}
+function takeoverExpiry(existing, session, explicitTtl, now, ttlMinutes) {
+  const candidate = addMinutes(now, ttlMinutes)
+  if (existing === undefined || existing.holder_session !== session || explicitTtl) return candidate
+  return laterTimestamp(existing.expires_at, candidate)
+}
+function acquireLeaseRow(db, params) {
+  const { scopeInfo, session, ttlMinutes, explicitTtl, now, planSession, planGeneration } = params
+  const existing = readLeaseRow(db, scopeInfo.leaseKey)
+  assertClockNotRegressed(existing, now)
+  const active = activeLeaseAcquire(db, existing, params)
+  if (active !== null) return active
+  if (scopeInfo.scope !== 'plan' && requiresPlanAuthority(existing, session)) {
     requirePlanLease(db, planSession, planGeneration, now)
   }
-  const expiresAt = addMinutes(now, ttlMinutes)
+  const expiresAt = takeoverExpiry(existing, session, explicitTtl, now, ttlMinutes)
   if (existing === undefined) {
     return { row: leaseInsert(db, scopeInfo.leaseKey, session, now, expiresAt), acquired: true }
   }
@@ -300,22 +342,35 @@ function acquireLeaseRow(db, { scopeInfo, session, ttlMinutes, now, planSession,
     acquired: true,
   }
 }
-
 function requireLeaseInputs(options, needsSession = true) {
-  if (!isNonEmptyString(options.planKey)) throw requirementError('缺少 KEY')
-  if (needsSession && !isNonEmptyString(options.session)) throw requirementError('缺少 --session')
+  requireWriteText(options.planKey, 'options.planKey', 'plan key')
+  if (needsSession) requireSessionText(options.session, 'options.session', 'session')
 }
-
+function withWriteStore(dbPath, run) {
+  const db = openStore(dbPath)
+  try {
+    return run(db)
+  } finally {
+    db.close()
+  }
+}
+function leaseWriteSetup(options) {
+  const scopeInfo = leaseScopeOf(options)
+  const explicitTtl = options.ttlMinutes !== null && options.ttlMinutes !== undefined
+  return { scopeInfo, explicitTtl, resolvedTtl: leaseTtlOf(scopeInfo, options.ttlMinutes), now: nowIso(options.clock) }
+}
+function leaseScopeAndNow(options) {
+  const scopeInfo = leaseScopeOf(options)
+  return { scopeInfo, now: nowIso(options.clock) }
+}
 function leaseScopeOf(options) {
   if (options.scopeInfo === null || options.scopeInfo === undefined) throw requirementError('缺少或无效的 --scope')
   return options.scopeInfo
 }
-
 function leaseGenerationOf(options) {
   if (!hasValidGeneration(options.generation)) throw requirementError('缺少有效的 --generation')
   return options.generation
 }
-
 function leaseTtlOf(scopeInfo, ttlMinutes) {
   const resolved = ttlMinutes ?? defaultTtlMinutes(scopeInfo.scope)
   if (!isValidTtlMinutes(resolved)) {
@@ -323,11 +378,9 @@ function leaseTtlOf(scopeInfo, ttlMinutes) {
   }
   return resolved
 }
-
 function leaseRequest(command, planKey, scopeInfo, fields) {
   return { command, key: planKey, scope: scopeInfo.scope, ...fields }
 }
-
 function ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now) {
   if (scopeInfo.scope === 'plan') {
     planScopeSnapshot(snapshot)
@@ -336,101 +389,87 @@ function ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now) {
   }
   ensureTaskTarget(db, planKey, scopeInfo.taskId)
 }
-
 function writeResult(command, planKey, scopeInfo, extra, row, now) {
   return { ok: true, command, key: planKey, scope: scopeInfo.scope, ...extra, lease: leaseView(row, now) }
 }
-
 /** Acquire or renew a Plan or Task lease; Task grant/change needs Plan authority. */
 export function acquireLease(dbPath, options) {
   requireLeaseInputs(options)
+  requireOptionalPlanSession(options.planSession)
+  requireOptionalIdempotencyKey(options.idempotencyKey)
   const { planKey, snapshot = null, idempotencyKey = null } = options
-  const scopeInfo = leaseScopeOf(options)
-  const resolvedTtl = leaseTtlOf(scopeInfo, options.ttlMinutes)
-  const now = nowIso(options.clock)
-  const db = openStore(dbPath)
-  try {
+  const { scopeInfo, explicitTtl, resolvedTtl, now } = leaseWriteSetup(options)
+  return withWriteStore(dbPath, (db) => {
     const planFields = scopeInfo.scope === 'plan'
       ? { planSession: null, planGeneration: null }
       : { planSession: options.planSession ?? null, planGeneration: options.planGeneration ?? null }
     const request = leaseRequest('lease.acquire', planKey, scopeInfo, {
-      session: options.session, ...planFields, ttlMinutes: resolvedTtl,
+      session: options.session, ...planFields, ttlMinutes: options.ttlMinutes ?? null,
     })
     return runWriteCommand(db, { command: 'lease.acquire', request, now, idempotencyKey, lease: null }, () => {
       ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now)
       const { row, acquired } = acquireLeaseRow(db, {
-        scopeInfo, session: options.session, ttlMinutes: resolvedTtl, now,
+        scopeInfo, session: options.session, ttlMinutes: resolvedTtl, explicitTtl, now,
         planSession: options.planSession, planGeneration: options.planGeneration,
       })
       return writeResult('lease.acquire', planKey, scopeInfo, { acquired }, row, now)
     })
-  } finally {
-    db.close()
-  }
+  })
 }
-
 /** Renew a held lease; holder session and generation must match. */
 export function renewLease(dbPath, options) {
   requireLeaseInputs(options)
   const { planKey, snapshot = null } = options
-  const scopeInfo = leaseScopeOf(options)
   const generation = leaseGenerationOf(options)
-  const resolvedTtl = leaseTtlOf(scopeInfo, options.ttlMinutes)
-  const now = nowIso(options.clock)
-  const db = openStore(dbPath)
-  try {
+  const { scopeInfo, explicitTtl, resolvedTtl, now } = leaseWriteSetup(options)
+  return withWriteStore(dbPath, (db) => {
     const request = leaseRequest('lease.renew', planKey, scopeInfo, {
       session: options.session, generation, ttlMinutes: resolvedTtl,
     })
     return runWriteCommand(db, { command: 'lease.renew', request, now, idempotencyKey: null, lease: null }, () => {
       requireHeldLease(db, { leaseKey: scopeInfo.leaseKey, session: options.session, generation, now })
       ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now)
-      const row = touchLease(db, scopeInfo.leaseKey, now, resolvedTtl)
+      const row = touchLease(db, scopeInfo.leaseKey, now, resolvedTtl, { explicit: explicitTtl })
       return writeResult('lease.renew', planKey, scopeInfo, {}, row, now)
     })
-  } finally {
-    db.close()
-  }
+  })
 }
-
 /** Release a held lease; repeated release for the same generation is a no-op. */
 export function releaseLease(dbPath, options) {
   requireLeaseInputs(options)
-  const { planKey, snapshot = null, idempotencyKey = null } = options
-  const scopeInfo = leaseScopeOf(options)
+  requireOptionalIdempotencyKey(options.idempotencyKey)
+  const { planKey, idempotencyKey = null } = options
   const generation = leaseGenerationOf(options)
-  const now = nowIso(options.clock)
-  const db = openStore(dbPath)
-  try {
+  const { scopeInfo, now } = leaseScopeAndNow(options)
+  return withWriteStore(dbPath, (db) => {
     const request = leaseRequest('lease.release', planKey, scopeInfo, { session: options.session, generation })
     return runWriteCommand(db, { command: 'lease.release', request, now, idempotencyKey, lease: null }, () => {
       const existing = readLeaseRow(db, scopeInfo.leaseKey)
       if (existing === undefined) throw new PlanWriteError('lease_not_held', `没有租约 ${scopeInfo.leaseKey}`)
+      assertClockNotRegressed(existing, now)
       if (existing.holder_session !== options.session || existing.generation !== generation) {
         throw new PlanWriteError('lease_not_held', `调用方不持有租约 ${scopeInfo.leaseKey} 的这一代`)
       }
+      if (scopeInfo.scope === 'plan') ensurePlanKey(db, planKey)
+      else ensureTaskTarget(db, planKey, scopeInfo.taskId)
       if (existing.released_at !== null) {
         return writeResult('lease.release', planKey, scopeInfo, { released: false }, existing, now)
       }
       if (isLeaseExpired(existing, now)) throw new PlanWriteError('lease_not_held', `租约 ${scopeInfo.leaseKey} 已过期`)
-      ensureLeaseTarget(db, scopeInfo, planKey, snapshot, now)
       db.prepare('UPDATE leases SET released_at = ? WHERE lease_key = ?').run(now, scopeInfo.leaseKey)
       const row = readLeaseRow(db, scopeInfo.leaseKey)
       return writeResult('lease.release', planKey, scopeInfo, { released: true }, row, now)
     })
-  } finally {
-    db.close()
-  }
+  })
 }
-
 /** Revoke a Task lease as the live Plan lease holder; Plan leases cannot be revoked. */
 export function revokeLease(dbPath, options) {
   requireLeaseInputs(options, false)
+  requireOptionalIdempotencyKey(options.idempotencyKey)
   const { planKey, idempotencyKey = null } = options
-  const scopeInfo = leaseScopeOf(options)
-  const now = nowIso(options.clock)
-  const db = openStore(dbPath)
-  try {
+  const { scopeInfo, now } = leaseScopeAndNow(options)
+  if (scopeInfo.scope !== 'plan') requireSessionText(options.planSession, 'options.planSession', 'plan session')
+  return withWriteStore(dbPath, (db) => {
     const request = leaseRequest('lease.revoke', planKey, scopeInfo, {
       planSession: options.planSession, planGeneration: options.planGeneration,
     })
@@ -442,16 +481,14 @@ export function revokeLease(dbPath, options) {
       requirePlanLease(db, options.planSession, options.planGeneration, now)
       const existing = readLeaseRow(db, scopeInfo.leaseKey)
       if (existing === undefined) throw new PlanWriteError('lease_not_found', `没有租约 ${scopeInfo.leaseKey}`)
+      assertClockNotRegressed(existing, now)
       if (existing.released_at !== null) throw new PlanWriteError('lease_not_held', `租约 ${scopeInfo.leaseKey} 已释放`)
       db.prepare('UPDATE leases SET released_at = ? WHERE lease_key = ?').run(now, scopeInfo.leaseKey)
       const row = readLeaseRow(db, scopeInfo.leaseKey)
       return writeResult('lease.revoke', planKey, scopeInfo, {}, row, now)
     })
-  } finally {
-    db.close()
-  }
+  })
 }
-
 /** List leases read-only; a missing database returns `database: 'missing'` untouched. */
 export function showLeases(dbPath, clock) {
   if (!existsSync(dbPath)) return { database: 'missing', leases: [] }
